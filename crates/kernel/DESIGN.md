@@ -43,7 +43,7 @@ Of these only `wasm` has `unsafe`, where an export needs it. The shell's crates,
 
 ### 1.2 The walls, as tests
 
-Each crate reads its own source in `tests/rules.rs`. The head of each file lists every ban and why.
+Each crate reads its own source in `tests/rules.rs`. The head of each file lists every ban and why; the kernel's has a file a wall, in `tests/walls/`.
 
 | Test | Holds |
 |---|---|
@@ -100,7 +100,7 @@ One `Group` is one group on one copy. `Chunks`, the resource's list of places, i
 | `index.rs`, `overlay.rs` | the key index, a key's hash to its row number or overlay id; and the keys judged with no place yet. A key leaves the overlay at its first whole-row record applied, and its place takes its log-end facts, so no count of pending records is kept |
 | `end.rs` | a key's log-end facts: from its place, else the overlay, else (0, 0) and not there |
 | `streams.rs`, `seq.rs`, `time.rs` | applied and at the log end: each `(slot, stream)`'s mark and kept answers, slot sequences, writer time; and the members' clock readings |
-| `judge.rs`, `shape.rs`, `whole.rs`, `run_stream.rs`, `calls.rs`, `hand.rs`, `lapse.rs` | the judge, its read of a value at the log end, a batch judged whole, `retry` behind a live call, calls, hand-ins, ended sessions (2.5) |
+| `judge.rs`, `reckon.rs`, `end_value.rs`, `shape.rs`, `whole.rs`, `run_stream.rs`, `calls.rs`, `hand.rs`, `lapse.rs` | the judge, the most an ask can add, its read of a value at the log end and the walk that folds it, what is judged whole, `retry` behind a live call, calls, hand-ins, ended sessions (2.5) |
 | `batch.rs` | the open batch, the record writer, the seal and its cap (2.4) |
 | `tail.rs`, `apply.rs`, `fold.rs` | what a leader holds until its entries apply; a committed entry, from its tail rows or its bytes; one change into its place, by `wire`'s edits (2.6) |
 | `lead.rs`, `expiry.rs`, `window.rs` | leadership and the log's end (2.7); a row's end (SURFACE 5.13); the take and the reads as of it (2.4) |
@@ -186,11 +186,11 @@ A **kernel fault** or a **caller's fault** is a panic that names the fault, with
 | the same, while the batch before waits for its place | an ask, a mark or a call is refused `retry`. A hand-in is judged past the cap. Node never meets this: it places a batch in the step that seals it |
 | it could never fit an empty batch | an ask or a call is refused `too-large`. A hand-in is taken write by write across batches, or, when it is to be taken whole, its first change is refused `too-large` |
 
-**The take.** `Take` closes the window and gives its notices. A notice carries the row's bytes only while something listens, and only when the record changed the row and left it there (`row-store.4`). `Listen` asks for a switch, which the next take makes, so all notices of one window are of one kind, which `fx.listened` names. Two things come only while something listens:
-- **The row before.** A row's first notice in the window has bit 2 set and the next span of `fx.before`: the row as the last take left it, or length 0 for no row (`commit-object.2`).
-- **Read again** (SHAPES 10.3 kind 8). When something listens now, but nothing listened at some moment since the take before, the notices cannot be trusted to carry bytes. The take gives `fx.again` in their place: each row the window's notices named, once, in row number order, with the row as the last take left it. An off and on between two takes is seen too.
+**The take.** `Take` closes the window and gives its notices, one a row whose version the window's records moved, in the order of each row's first such record (V5-72, SURFACE 5.15). A record folds into its row's notice: its version, its type, bit 3 while every record left the row as it was, bit 5 when the row was there as the last take left it and is not now. The notice's place is kept in the row's saved copy, or in a made place's spare word: a record whose row the window saved or made in that record pushes it with no look, any other finds it out of line (`Window::fold`), and a later record of a run folds into its run's (`Window::notice_at`). A row made and removed in one window gets no notice: its notice is let go at the take. A notice carries the row's bytes only while something listens, and only when bits 3 and 5 are clear (`row-store.4`); the take writes them, the row as it leaves it, in one pass. `Listen` asks for a switch, which the next take makes, so all notices of one window are of one kind, which `fx.listened` names. Two things come only while something listens:
+- **The row before.** Each notice has bit 2 set and the next span of `fx.before`: the row as the last take left it, from its saved copy, or length 0 for no row (`commit-object.2`).
+- **Read again** (SHAPES 10.3 kind 8). When something listens now, but nothing listened at some moment since the take before, the notices cannot be trusted to carry bytes. The take gives `fx.again` in their place: each row whose version a record of the window moved, once, in row number order, with the row as the last take left it. An off and on between two takes is seen too.
 
-Not built yet: a bound on a window that is never taken (`row-store.8`, HEAL 2.16). Until then its notices and saved copies grow, and past 4 GiB of row bytes the kernel stops (SURFACE 7.2 item 30).
+Not built yet: a bound on a window that is never taken (`row-store.8`, HEAL 2.16). Until then its notices and saved copies grow, and a listened take of more than 4 GiB of row bytes stops the kernel (SURFACE 7.2 item 30); one row's notice holds its bytes twice at most.
 
 **The reads** (`view.rs`; SHAPES 10.1 call 6) show the rows as the last take left them (`row-store.3`): `read` and `read_row` by key, `key_at` by row number, `read_pass_from` a pass from a place on, `count` with no pass, since the window keeps the row count and the apply moves it. A read fills a buffer the caller owns, since a view holds the group shared. Node's pass over a whole resource gives group 0's places, then group 1's; its cursor holds the group above bit 32. `marks` is the exception to the last take: it gives a deriver's applied marks above 0 as they stand at the call, never one still in the tail (`srchi-marks.14`). That is safe because an applied mark only rises.
 
@@ -291,7 +291,7 @@ The record sets the op's **result** as a plain value, so no copy of the group wo
 
 #### Rows with an end
 
-A ttl becomes an end, W + ttl. **W** is the writer time of the leader's last seal in its term, an empty batch's seal included. It never goes back in a term, and there is none before the term's first seal, when a write with a ttl is `retry` (`writer-time.4`; SURFACE 5.13).
+A ttl becomes an end, W + ttl. **W** is the largest writer time of the leader's judged steps and seals in its term, so it never goes back in one. Node sets it before each step it hands the group to judge (`Group::clocked`): a step's end seals only the groups the step touched, so a quiet group's last seal may be an hour old. A write with a ttl that finds no W is `retry` (`writer-time.4`; SURFACE 5.13).
 - A whole-row write with a ttl sets the end, one without clears it, a whole remove drops it, a field write keeps it.
 - A **touch** (`judged-writes.5`) logs a whole-row set of the value at the log end with a new end, so no copy learns a new kind of record. On a row not there it is `absent-row`. It is reckoned once the value is read: `too-large` past an empty batch's room, `retry` if it does not fit what is left.
 - A **seal** first stamps W, then makes an expiry record for each row whose end is below W, the earliest first, while each fits the batch; the rest wait for the next seal (`writer-time.5`). An expiry is in the slot leader's own stream and makes no answer. A group that takes no write still seals once an end passes: Node keeps each group's earliest end as a wake (`Group::take_wake`).
@@ -426,7 +426,7 @@ The judge pushes a tail row or a rest, and `Seal` a batch row. `Appended` writes
 
 **The apply** reads the tail rows when the oldest batch row is the entry, by index and term, and was judged in the term this copy leads in (`row-store.2`, `.9`): no key hashed, no record parsed. Else it reads the entry's bytes. Then the rows at or below the entry go, at an empty entry too. A batch whose commit was never given may not apply, since its answers have not gone: the kernel panics. A key in the overlay moves to a place at its first whole-row set applied, with the overlay's log-end facts, and its index entry moves with no new hash. A place's log-end facts are left alone when they are past the record: with the record's facts instead, a guard on a later pending version would be refused.
 
-**A run in the apply.** A run is two or more records in a row in one entry, each a field set one text step deep, on one row that is there as applied and has no end (`Rows::can_run`). A merge makes them. While nothing listens the apply folds a run in one pass (`fold_run`): the row is read once and written once, then each record gets what its own fold gives beside the row (`Rows::ran`). `Rows::change` and `Rows::ran` are one law: a step added to one is mirrored in the other, or makes `can_run` false. A row that is not an object, and every run while something listens, folds a record at a time, since each notice carries its row after its own record; whether that changes is the owner's (SURFACE 7.3 item 28). A run is looked for only in a batch that may hold one: from tail rows, one a merge was judged into (`Tail::may_run`) or one folded at a gain; from bytes, one with two records in a row on one key.
+**A run in the apply.** A run is two or more records in a row in one entry, each a field set one text step deep, on one row that is there as applied and has no end (`Rows::can_run`). A merge makes them. The apply folds a run in one pass (`fold_run`), listening or not: the row is read once and written once, then each record gets what its own fold gives beside the row (`Rows::ran`), its notice folded into the run's. `Rows::change` and `Rows::ran` are one law: a step added to one is mirrored in the other, or makes `can_run` false. A row that is not an object folds a record at a time. With the tally, `Group::fold_runs` turns the pass off, for the twin of `tests/runs.rs`. A run is looked for only in a batch that may hold one: from tail rows, one a merge was judged into (`Tail::may_run`) or one folded at a gain; from bytes, one with two records in a row on one key.
 
 **A loss** answers every waiting answer `unknown`, in the order judged, the open batch's too (`writer-judging.3`), then each running call, in the order taken. It puts the log end back where the tail names it (`writer-judging.5`), drops the overlay and its ids in the key index, and clears the open batch, the tail and the term. So a row judged in one term never applies in another, and a seal panics until the next gain.
 
@@ -580,13 +580,13 @@ An off form is a block (skipped), a guard (lets all through) or a value (the pla
 | `fold-all.1` | `fold.rs` | block: field writes and field removes skipped, the version still moved | X7 | rows |
 | `row-version.1` | `fold.rs` | value: a field write or a field remove leaves the version | none | rows |
 | `row-store.3` | `window.rs` | value: read as applied now | M6 | reads |
-| `row-store.4` | `window.rs` | block: no notice while listened | M7 | mirror |
-| `shape-rule.3` | `judge.rs` | guard: the field write is taken | none | judge |
+| `row-store.4` | `window.rs` | block: no notice at a listened take | M7 | mirror |
+| `shape-rule.3` | `end_value.rs` | guard: the field write is taken | none | judge |
 | `shape-rule.2` | `judge.rs` | guard: the write or the remove is taken | none | judge |
 
 An id with no plant of the page gets the off form above. A row's monitors are written before its first run, and only the owner widens one after a run (V5-47).
 
-- **Sites the table leaves out.** `fold-all.1` and `row-version.1` are also read in `apply.rs`: off, a run of field sets folds a record at a time, so the site in `fold.rs` still bites. `batch-checksum.1` also guards a member's entries at the link's read (`consensus/verbs.rs`). `row-store.4` is read twice in `window.rs`: at a notice, and at the take's choice to read again. `row-store.9`'s site at the loss is seen alone only by `tests/lead.rs`, with `tally`, since the apply's own check of the term covers for it.
+- **Sites the table leaves out.** `fold-all.1` and `row-version.1` are also read in `apply.rs`: off, a run of field sets folds a record at a time, so the site in `fold.rs` still bites. `batch-checksum.1` also guards a member's entries at the link's read (`consensus/verbs.rs`). `row-store.4` is read twice in `window.rs`, both at the take: at a listened take's notices, and at the choice to read again. `row-store.9`'s site at the loss is seen alone only by `tests/lead.rs`, with `tally`, since the apply's own check of the term covers for it.
 - **`row-store.3` and `.4` in the world.** No copy of the leader-path world stops listening, and it reads between takes only by key, in the `listen` configuration and two scripts. So plants M6 and M7 lean on E13's event tables (5.2). `row-store.3` off turns off only the read by key.
 - **Counted only if reached:** `shape-rule.3`, and `stream-numbers.8` writes-only, where s10's script cannot run. Reached by no part, a row reads `unproven`, never caught.
 - **`row-store.2`** is caught by a minimum counted on the branch its switch turns off, which is no catch by the world.

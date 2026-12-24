@@ -2,8 +2,7 @@
 // refusal by name, in wire's order, and a DELTA's must-understand record under `subscribe.42`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Reader, Writer, type Why } from '../src/codec/num.ts'
-import { readMessage } from '../src/codec/frame.ts'
+import { type Why } from '../src/codec/num.ts'
 import { type SlotAt } from '../src/codec/cursor.ts'
 import { type LogRecord, putRecord } from '../src/codec/record.ts'
 import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
@@ -11,23 +10,7 @@ import {
   type Sub, type Snap, type Delta, type End, LOG, ONE_READ, PARTITION, STATE, WHOLE,
   putSub, putSnap, putDelta, putEnd, readSub, readSnap, readDelta, readEnd,
 } from '../src/codec/flow.ts'
-import { hex, bytes, refuses, write } from './bytes.ts'
-
-/** Writes a message with `put`, then reads it back whole with `read`. */
-const again = <T>(put: (w: Writer, v: T) => void, read: (flags: number, body: Uint8Array) => T, v: T): T => {
-  const r = new Reader(write((w) => put(w, v)))
-  const m = readMessage(r)
-  assert.ok(r.done(), 'bytes after the message')
-  return read(m.flags, m.body)
-}
-
-/** Asserts `put` refuses `v` as `why` and leaves the writer as it was. */
-const putRefuses = <T>(put: (w: Writer, v: T) => void, v: T, why: Why, what = ''): void => {
-  const w = new Writer()
-  w.raw(bytes('aabb'))
-  refuses(() => put(w, v), why, what)
-  assert.equal(hex(w.bytes()), 'aabb', `${what}: a refused write left bytes`)
-}
+import { again, hex, bytes, putRefuses, refuses, write } from './bytes.ts'
 
 const R = new Uint8Array(16).fill(7)
 const at = (slot: number, epoch: number, seq: number): SlotAt => ({ slot, at: { epoch, seq } })

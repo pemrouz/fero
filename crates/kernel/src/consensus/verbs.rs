@@ -81,7 +81,7 @@ pub(crate) fn put(out: &mut Vec<u8>, group: Group, m: &pb::Message) -> bool {
             for e in entries {
                 assert!(
                     e.get_type() == pb::EntryNormal,
-                    "kernel: slice 1 proposes no member change (spec/SHELL.md 2.6)"
+                    "kernel: no member change is proposed yet (spec/SHELL.md 2.6)"
                 );
                 verbs::put_entry(out, e.get_term(), e.data.as_deref().filter(|d| !d.is_empty()));
             }

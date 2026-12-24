@@ -64,6 +64,10 @@ use homes::{even_slots, first_placement, founding, hint, members, settings, upda
 use kernel::home::{moved, Applied, Home};
 use wire::Reader;
 
+#[path = "common/timing.rs"]
+mod timing;
+use timing::{places, shown, tenths, Read, WARM};
+
 const INPUTS: u32 = 1_000_000;
 
 /// The tables of one size, and the records the cases apply.
@@ -155,22 +159,6 @@ fn room(_: &Tables) -> u64 {
 
 /// A case: it runs on warm tables and gives the count of its inputs.
 type Case = fn(&mut Tables) -> u32;
-
-/// Tenths of a nanosecond an input.
-fn tenths(start: Instant, inputs: u32) -> u128 {
-    start.elapsed().as_nanos() * 10 / u128::from(inputs)
-}
-
-/// Tenths as a number with one place.
-fn shown(tenths: u128) -> String {
-    format!("{}.{}", tenths / 10, tenths % 10)
-}
-
-/// The median of a list.
-fn median(mut v: Vec<u128>) -> u128 {
-    v.sort_unstable();
-    v[v.len() / 2]
-}
 
 /// Writes `at` into an update's last eight bytes, where its `at` is.
 #[inline]
@@ -331,50 +319,17 @@ fn yard(t: &mut Tables, which: Yard) -> u128 {
             });
         }
     }
-    tenths(start, INPUTS)
+    tenths(start.elapsed().as_nanos(), INPUTS)
 }
 
-/// What one case read: its median time, the yardstick's median beside it,
-/// the median of the runs' ratios in hundredths, the warm runs it took and
-/// the room the timed runs grew.
-struct Read {
-    case: u128,
-    yard: u128,
-    ratio: u128,
-    warmed: u32,
-    grew: u64,
-}
-
-/// `case` on warm tables: runs of it and of the yardstick in turn until
-/// the case holds within 5 %, then 5 timed pairs.
+/// `case` on warm tables, beside its yardstick.
 fn time(t: &mut Tables, case: Case, which: Yard) -> Read {
     let run = |t: &mut Tables| {
         let start = Instant::now();
         let inputs = case(t);
-        tenths(start, inputs)
+        tenths(start.elapsed().as_nanos(), inputs)
     };
-    let mut last = u128::MAX;
-    let mut warmed = 0;
-    while warmed < 30 {
-        black_box(yard(t, which));
-        let took = run(t);
-        warmed += 1;
-        if warmed >= 3 && took.abs_diff(last) * 20 <= last {
-            break;
-        }
-        last = took;
-    }
-    let before = room(t);
-    let (mut cases, mut yards, mut ratios) = (Vec::new(), Vec::new(), Vec::new());
-    for _ in 0..5 {
-        let y = yard(t, which).max(1);
-        let took = run(t);
-        cases.push(took);
-        yards.push(y);
-        ratios.push(took * 100 / y);
-    }
-    let grew = room(t) - before;
-    Read { case: median(cases), yard: median(yards), ratio: median(ratios), warmed, grew }
+    timing::time(t, WARM, room, run, |t| yard(t, which))
 }
 
 #[test]
@@ -398,11 +353,10 @@ fn speed() {
                 _ => "a record read",
             };
             println!(
-                "{groups:>7} groups  {name:<9} {:>6} ns an input  {yard} {:>5} ns  {}.{:02} of it  warm runs {:>2}  room grew {}",
+                "{groups:>7} groups  {name:<9} {:>6} ns an input  {yard} {:>5} ns  {} of it  warm runs {:>2}  room grew {}",
                 shown(r.case),
                 shown(r.yard),
-                r.ratio / 100,
-                r.ratio % 100,
+                places(r.ratio),
                 r.warmed,
                 r.grew
             );

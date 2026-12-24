@@ -689,7 +689,7 @@ impl Made {
         format!(
             "{MADE_HEAD} every={} me={} hosts={} seed={} key={} held={} thread={} group={} threads={}{cores} first={} \
              tick-ms={} committed={} inflight={} uncommitted={} memory={} ping-ms={} ping-most-ms={} \
-             restore-at-open={} ping-idle={} transfer={} ring={} queue={} part={} frame={} past={} fresh-ms={} \
+             restore-at-open=1 ping-idle={} transfer={} ring={} queue={} part={} frame={} past={} fresh-ms={} \
              session-ms={} election-ms={} project={}\n",
             self.every,
             self.me,
@@ -708,7 +708,6 @@ impl Made {
             r.memory_cap,
             r.ping_ms,
             r.ping_most_ms,
-            u8::from(r.restore_at_open),
             u8::from(r.ping_idle),
             transfer,
             f.ring_cap,
@@ -782,7 +781,10 @@ impl Made {
         raft.memory_cap = num("memory", next("memory")?)?;
         raft.ping_ms = num("ping-ms", next("ping-ms")?)?;
         raft.ping_most_ms = num("ping-most-ms", next("ping-most-ms")?)?;
-        raft.restore_at_open = flag("restore-at-open", next("restore-at-open")?)?;
+        // Every life restores its copies at their open, and the field says so.
+        if !flag("restore-at-open", next("restore-at-open")?)? {
+            return Err("node settings: `restore-at-open=0`".into());
+        }
         raft.ping_idle = flag("ping-idle", next("ping-idle")?)?;
         raft.transfer = match next("transfer")? {
             "none" => None,
@@ -1189,7 +1191,8 @@ mod tests {
             line.replace("ping-idle=0", "ping-idle=2"),
             line.replace("transfer=1:2", "transfer=1"),
             line.replace('\n', " more=1\n"),
-            line.replace("restore-at-open=0 ", ""),
+            line.replace("restore-at-open=1 ", ""),
+            line.replace("restore-at-open=1", "restore-at-open=0"),
         ] {
             assert!(Made::parse(&bad).is_err(), "{bad}");
         }

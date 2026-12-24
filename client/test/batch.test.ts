@@ -8,10 +8,7 @@ import { versionText } from '../src/codec/version.ts'
 import { type AskItem, encodeAskItems, putAsk, readAsk } from '../src/codec/ask.ts'
 import { Reader, Writer } from '../src/codec/num.ts'
 import { readFrame, readMessage } from '../src/codec/frame.ts'
-import { fails, keyIn, opened, positionBytes, Script, settle, settled } from './script.ts'
-
-/** A value as app code gives it, untyped. */
-type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+import { fails, keyIn, opened, positionBytes, Script, settle, settled, type Any } from './script.ts'
 
 /** The writes of an ASK: its first and the batch's others. */
 const writesOf = (items: { item: AskItem | null, more?: AskItem[] }): AskItem[] => [items.item as AskItem, ...(items.more ?? [])]
@@ -107,7 +104,7 @@ test('C1: each refusal at issue rejects with its code and sends nothing (5.8 pic
     [[{ key: [k], value: 1, while: 'session' }], undefined, 'bad-arg', /not built yet/],
     [[{ key: [k, 'a'], value: { b: op.incr(1) } }, { key: [k, 'c'], value: 1 }], undefined, 'bad-arg', /whole value/],
     [[{ key: [k, 'a'], value: op.push(1) }], undefined, 'bad-arg', /not built yet/],
-    // A merge goes on its own, not as an item yet (spec/SURFACE.md 5.9, what changed, item 1).
+    // A merge goes on its own, not as an item yet (spec/SURFACE.md 5.9, merges, item 1).
     [[{ key: [k], value: op.merge({ a: 1 }) }, { key: [k, 'c'], value: 1 }], undefined, 'bad-arg', /on its own/],
     [[{ key: [k], value: op.merge({ a: 1 }) }], undefined, 'bad-arg', /on its own/],
     [[{ key: [k, 'a'], value: op.merge({ a: 1 }) }, { key: [k, 'c'], value: 1 }], undefined, 'bad-arg', /Merge into a row/],

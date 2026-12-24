@@ -16,6 +16,7 @@ pub mod rows;
 pub mod three;
 
 use kernel::quiet::{Facts, Fx, Quiet, State};
+pub use rule::plants::{hold, same, Table};
 use wire::raft_heal::{Head, Message, Quiet as Said, Verb};
 use wire::tape::Group;
 
@@ -92,24 +93,6 @@ pub fn quiet_follower() -> Result<(Quiet, Fx), String> {
     Ok((q, fx))
 }
 
-/// `Err` naming `what` unless `ok`.
-pub fn hold(ok: bool, what: &str) -> Result<(), String> {
-    if ok {
-        Ok(())
-    } else {
-        Err(what.to_string())
-    }
-}
-
-/// `Err` with both sides when they differ.
-pub fn same<X: core::fmt::Debug + PartialEq>(what: &str, got: X, want: X) -> Result<(), String> {
-    if got == want {
-        Ok(())
-    } else {
-        Err(format!("{what}: got {got:?}, want {want:?}"))
-    }
-}
-
 /// `Err` unless the copy is awake.
 pub fn awake(q: &Quiet, what: &str) -> Result<(), String> {
     hold(q.ticks() && matches!(q.state(), State::Awake { .. }), &format!("{what}: {:?}", q.state()))
@@ -119,6 +102,3 @@ pub fn awake(q: &Quiet, what: &str) -> Result<(), String> {
 pub fn asleep(q: &Quiet, what: &str) -> Result<(), String> {
     hold(!q.ticks() && matches!(q.state(), State::Quiet { .. }), &format!("{what}: {:?}", q.state()))
 }
-
-/// One row: `Ok` when the code gives what the row says.
-pub type Row = fn() -> Result<(), String>;

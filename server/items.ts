@@ -25,6 +25,7 @@
 // fault or the line's, never the app's, so the caller lets it go up.
 import { Reader } from '../client/src/codec/num.ts'
 import { readId16 } from '../client/src/codec/cursor.ts'
+import { SLOTS } from '../client/src/codec/slot.ts'
 import { type End, readEnd } from '../client/src/codec/flow.ts'
 import { type Answer, readAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
@@ -36,7 +37,7 @@ export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWER
 export interface Group { readonly id: Uint8Array, readonly group: number }
 
 /** One slot run of a layout: `len` slots from `first`, held by `group`. */
-export interface Run { readonly first: number, readonly len: number, readonly group: number }
+export interface SlotRun { readonly first: number, readonly len: number, readonly group: number }
 
 /** One item of a take. Bodies handed on as bytes are views into the take's buffer. */
 export type Item =
@@ -46,7 +47,7 @@ export type Item =
   | { kind: typeof NOTICES, group: Group, notices: Uint8Array }
   | { kind: typeof AGAIN, group: Group, rows: Uint8Array }
   | { kind: typeof ANSWERS, link: number, ask: number, number: number, message: Uint8Array, said: Answer }
-  | { kind: typeof OPENED, number: number, id: Uint8Array, runs: number, layout: Run[], rows: number }
+  | { kind: typeof OPENED, number: number, id: Uint8Array, runs: number, layout: SlotRun[], rows: number }
   | { kind: typeof ENDED, sub: number, end: End }
   | { kind: typeof FRESH, point: number, reached: boolean }
   | { kind: typeof MORE }
@@ -118,18 +119,18 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
       if (number === 0) fail(at, kind, 'resource number 0')
       const id = readId16(r)
       const runs = r.varint()
-      const layout: Run[] = []
+      const layout: SlotRun[] = []
       let next = 0
       for (let k = 0; k < runs; k++) {
         const first = r.u16()
         const len = r.varint()
         const group = r.u16()
         const zero = r.u32()
-        if (first !== next || len === 0 || first + len > 4096 || group > 1 || zero !== 0) fail(at, kind, `a slot run from ${first} of ${len}`)
+        if (first !== next || len === 0 || first + len > SLOTS || group > 1 || zero !== 0) fail(at, kind, `a slot run from ${first} of ${len}`)
         layout.push({ first, len, group })
         next = first + len
       }
-      if (next !== 4096) fail(at, kind, `a layout that ends at slot ${next}`)
+      if (next !== SLOTS) fail(at, kind, `a layout that ends at slot ${next}`)
       const rows = r.varint()
       if (!r.done()) fail(at, kind, 'bytes after the row count')
       return { kind, number, id, runs, layout, rows }
@@ -153,7 +154,7 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
       if (!r.done()) fail(at, kind, 'a body')
       return { kind }
     default:
-      return fail(at, kind, 'a kind slice 1a never gives')
+      return fail(at, kind, 'a kind Node never gives here')
   }
 }
 

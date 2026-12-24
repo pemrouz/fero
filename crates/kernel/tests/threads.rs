@@ -1,7 +1,7 @@
 //! Node over a set of groups (spec/SHELL.md 2.15): Nodes of one server
 //! under `Threads::Group`, each a kernel thread that holds one group of a
 //! resource, or none (the front, thread 0), each driving its own Raft
-//! through the harness of `tests/common/inside.rs`. Every hand-off between
+//! through the harness of `tests/common/peers.rs`. Every hand-off between
 //! them (tape kind 23) is carried by hand, as `io` will carry it, and the
 //! hub's pure part (`kernel::hub`) merges and takes their gathers.
 //!
@@ -37,7 +37,6 @@
 //! lapse's two phases are each switched off in a copy of this binary,
 //! which must fail (gate 10).
 
-#[allow(dead_code)]
 mod common;
 
 extern crate alloc;
@@ -45,7 +44,7 @@ extern crate alloc;
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use common::inside::{self, Key, Peers, Raft};
+use common::peers::{self, framed, group_of, hello, key_of, lease, part, session, Key, Peers, Raft};
 use kernel::hub::{self, merge, tag, Calls, Gathered, List};
 use kernel::{resource_id, HandTo, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 #[cfg(feature = "switch")]
@@ -53,8 +52,9 @@ use rule::copy::bites;
 use wire::answer::{Member, DONE, LAPSED};
 use wire::ask::{begin_ask, put_ask_mark, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
+use wire::code::NO_LEADER;
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, SNAP};
-use wire::link::{put_hello, Hello, Role};
+use wire::link::Role;
 use wire::raft::Kind;
 use wire::tape::{self, put_sessions, read_hand, Hand, Header};
 use wire::value::{put_value, Value};
@@ -83,9 +83,6 @@ const ITEMS_NO: u64 = 3;
 /// The client link every row's asks come on.
 const LINK: u32 = 1;
 
-/// `no-leader`'s code (`kernel/src/lead.rs`).
-const NO_LEADER: u8 = 140;
-
 /// Field 12's hints: this server is third by peer id; 255, none known.
 const ME: u8 = 2;
 const NONE: u8 = 255;
@@ -101,31 +98,6 @@ const MORE: u8 = 13;
 
 fn id(name: &str) -> [u8; 16] {
     resource_id("shop", name)
-}
-
-/// A group of `name` by its resource id and number.
-fn key_of(name: &str, g: u16) -> Key {
-    (id(name), g)
-}
-
-/// The group of a resource a key's first step falls in.
-fn group_of(k: &str) -> u16 {
-    u16::from(wire::slot::slot_of(k.as_bytes(), 4095) >= 2048)
-}
-
-/// A partition of group `g`.
-fn part(g: u16) -> String {
-    (b'a'..=b'z').map(|c| String::from(char::from(c))).find(|p| group_of(p) == g).unwrap()
-}
-
-/// A lease row's key: a session's id in 16 lower-case hex digits.
-fn lease(session: u64) -> String {
-    format!("{session:016x}")
-}
-
-/// The first session from `from` whose lease row falls in group `g`.
-fn session(g: u16, from: u64) -> u64 {
-    (from..).find(|&s| group_of(&lease(s)) == g).unwrap()
 }
 
 /// A write to `name`'s row `rows`, ask `ask`, number `number` in `stream`:
@@ -214,22 +186,6 @@ fn call(ask: u64, g: u16) -> Vec<u8> {
     m
 }
 
-/// One whole frame of version 1 holding `messages`.
-fn framed(messages: &[u8]) -> Vec<u8> {
-    let mut f = Vec::new();
-    frame::begin(&mut f);
-    f.extend_from_slice(messages);
-    frame::seal(&mut f, 1, &[]).unwrap();
-    f
-}
-
-/// A `HELLO` body.
-fn hello(role: Role, member: [u8; 16]) -> Vec<u8> {
-    let mut m = Vec::new();
-    put_hello(&mut m, &Hello { project: "shop", version: 1, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
-    m[6..].to_vec()
-}
-
 /// A list's items, each its kind and body.
 fn items(mut b: &[u8]) -> Vec<(u8, Vec<u8>)> {
     let mut out = Vec::new();
@@ -278,9 +234,6 @@ struct T {
     holds: Vec<(u64, u16)>,
     /// The answers on client links, each its link, ask number and code.
     said: Vec<(u32, u64, u8)>,
-    /// The batches appended and not yet committed, each its group, index
-    /// and bytes.
-    pending: Vec<(Key, u64, Vec<u8>)>,
 }
 
 impl Raft for T {
@@ -302,7 +255,7 @@ impl T {
     /// Kernel thread `thread` of a server of life seed 7, with a first tick
     /// at 1 ms.
     fn new(thread: u64) -> T {
-        T::with(thread, inside::DIALS)
+        T::with(thread, peers::DIALS)
     }
 
     /// The same, its Raft on `dials`.
@@ -329,7 +282,6 @@ impl T {
             hands: Vec::new(),
             holds: Vec::new(),
             said: Vec::new(),
-            pending: Vec::new(),
         };
         t.tick(1);
         t
@@ -339,23 +291,11 @@ impl T {
     /// answers on client links.
     fn step(&mut self, i: NodeIn<'_>) {
         self.node.step(i, &mut self.tape, &mut self.out);
-        self.peers.saw(&self.out);
+        self.peers.saw(&self.node, &self.out);
         self.hands.extend(self.out.hands.iter().cloned());
-        for r in &self.out.rows {
-            let key = (r.group.resource, r.group.group);
-            match &r.body {
-                RowBody::Entry { index, batch, .. } if !batch.is_empty() => {
-                    self.pending.push((key, *index, batch.clone()));
-                }
-                RowBody::Cut { from } => self.pending.retain(|p| p.0 != key || p.1 < *from),
-                _ => {}
-            }
-        }
-        let commits: Vec<(Key, u64)> = self.node.copies().map(|(k, v)| (k, v.commit)).collect();
-        self.pending.retain(|p| !commits.iter().any(|c| c.0 == p.0 && c.1 >= p.1));
         let mut keys = Keys::new();
         for (link, f) in &self.out.frames {
-            if *link >= inside::LINK {
+            if *link >= peers::LINK {
                 continue;
             }
             let read = frame::read(f, frame::CAP).unwrap();
@@ -364,11 +304,6 @@ impl T {
                 self.said.push((*link, a.ask, a.code));
             }
         }
-    }
-
-    /// A tick at `ms` on the steady clock.
-    fn tick(&mut self, ms: u64) {
-        self.step(NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
     }
 
     /// One hand-off, from its kind 23 body.
@@ -409,28 +344,10 @@ impl T {
         self.step(NodeIn::Boot { first, last, end: true, rows: &rows });
     }
 
-    /// This copy leads group `g` of `name` in the term after its own.
-    fn gain(&mut self, name: &str, g: u16) {
-        let key = key_of(name, g);
-        let term = self.view(key).term + 1;
-        self.elect(key, term);
-    }
-
     /// Server `leader` leads group `g` of `name` in term 1, by its
     /// heartbeat.
     fn follows(&mut self, name: &str, g: u16, leader: u32) {
         self.heartbeat(key_of(name, g), 1, leader);
-    }
-
-    /// Every batch appended for group `g` of `name` committed and applied,
-    /// as its leader.
-    fn commit(&mut self, name: &str, g: u16) {
-        let key = key_of(name, g);
-        while self.pending.iter().any(|p| p.0 == key) {
-            let before = self.pending.len();
-            self.ack(key);
-            assert!(self.pending.len() < before, "a commit of {name}'s group {g} commits nothing");
-        }
     }
 
     /// The helper's `APPENDED` up to entry `index` of group `g` of `name`,
@@ -441,20 +358,20 @@ impl T {
         let p = self.peers.helper();
         let (from, me) = (self.peers.id(p), self.peers.me_id());
         let term = self.view(key).term;
-        self.by_peer(p, &inside::appended(key, (from, me, term), index, Kind::Entries, None));
+        self.by_peer(p, &peers::appended(key, (from, me, term), index, Kind::Entries, None));
     }
 
     /// The index of the first batch appended for group `g` of `name` and
     /// not yet committed.
     fn first_pending(&self, name: &str, g: u16) -> u64 {
         let key = key_of(name, g);
-        self.pending.iter().find(|p| p.0 == key).expect("a batch appended and not committed").1
+        self.peers.pending(key).next().expect("a batch appended and not committed").1
     }
 
     /// The batches appended for group `g` of `name` and not yet committed.
     fn proposed(&self, name: &str, g: u16) -> usize {
         let key = key_of(name, g);
-        self.pending.iter().filter(|p| p.0 == key).count()
+        self.peers.pending(key).count()
     }
 
     /// A client's link `link` comes up.
@@ -969,7 +886,7 @@ impl T {
         let v = self.view(key);
         let ctx = self.peers.context(point);
         let (from, me) = (self.peers.id(1), self.peers.me_id());
-        let m = inside::appended(key, (from, me, v.term), index, Kind::ReadIndex, Some(&ctx));
+        let m = peers::appended(key, (from, me, v.term), index, Kind::ReadIndex, Some(&ctx));
         self.by_peer(1, &m);
     }
 
@@ -1026,9 +943,8 @@ fn forms_6_and_11_a_fresh_point_s_halves_and_one_kind_12() {
     }
 }
 
-/// HT1's review fixes, pick 6: the home thread keeps a fresh point's
-/// halves with its resource's number, and a close drops them with its
-/// points. Red on HT1's code, whose halves outlived the close.
+/// The home thread keeps a fresh point's halves with its resource's
+/// number, and a close drops them with its points.
 #[test]
 fn a_close_drops_a_fresh_point_s_halves() {
     let (mut a, _) = two();
@@ -1040,21 +956,20 @@ fn a_close_drops_a_fresh_point_s_halves() {
     a.done();
 }
 
-/// Forms 5 and 6 behind the rows they speak of (spec/SHELL.md 2.15, after
-/// its review, 1): group 1's thread applies a change and with it reaches a
-/// point, and is opened again over its rows. Neither half goes home before
-/// the gather that takes the change, since the main thread reads these
-/// rows as of it; with nothing waiting to be gathered a half goes at once.
-/// Red on HT1's code, which handed both at once, so that a take that
-/// gathered the home thread alone said "reached" or "open" while a read of
-/// group 1's rows missed them.
+/// Forms 5 and 6 behind the rows they speak of (spec/SHELL.md 2.15): group
+/// 1's thread applies a change and with it reaches a point, and is opened
+/// again over its rows. Neither half goes home before the gather that takes
+/// the change, since the main thread reads these rows as of it; with
+/// nothing waiting to be gathered a half goes at once. Handed both at once,
+/// a take that gathered the home thread alone would say "reached" or "open"
+/// while a read of group 1's rows missed them.
 #[test]
 fn a_half_waits_for_the_gather_of_the_rows_it_speaks_of() {
     let (_, mut leads) = two();
     leads.gain(ORDERS, 1);
     leads.client(LINK);
     leads.send(LINK, &write(1, ORDERS, &[&part(1), "r"], 5, 1));
-    let batch = leads.pending.last().expect("the write's batch").2.clone();
+    let batch = leads.peers.pending.last().expect("the write's batch").2.clone();
     let (_, mut b) = two();
     b.follows(ORDERS, 1, 1);
     b.gather();
@@ -1183,7 +1098,7 @@ fn kind_25_each_thread_takes_only_its_listed_messages() {
     }
 }
 
-/// HT4's review fixes, pick 5: a frame taken in part with the link
+/// A frame taken in part with the link
 /// thread's parts (`Node::step_part`) is walked by them, and Node reads no
 /// frame itself. Lent the good frame's parts beside a frame whose checksum
 /// is broken, each thread takes its own listed write and proposes its
@@ -1297,7 +1212,7 @@ fn a_forward_s_ask_number_is_its_thread_s_tag() {
     b.done();
 }
 
-// Who pings (2.15 item 3, "Pings").
+// Who pings (`link-pings.1`).
 
 /// Under `Threads::Group` each thread's first frame on a member link is a
 /// `PING`, and after it the front alone pings the link, every `ping_ms`,
@@ -1308,7 +1223,7 @@ fn a_forward_s_ask_number_is_its_thread_s_tag() {
 #[test]
 fn after_each_thread_s_first_ping_the_front_alone_pings_every_ping_ms() {
     const PEER_LINK: u32 = 7;
-    let dials = kernel::Dials { ping_ms: 100, ping_most_ms: 1_000, ..inside::DIALS };
+    let dials = kernel::Dials { ping_ms: 100, ping_most_ms: 1_000, ..peers::DIALS };
     for idle in [false, true] {
         let dials = kernel::Dials { ping_idle: idle, ..dials };
         let (mut front, mut b) = (T::with(0, dials), T::with(2, dials));
@@ -1338,7 +1253,7 @@ fn after_each_thread_s_first_ping_the_front_alone_pings_every_ping_ms() {
 /// `#sessions` on threads 1 and 2, `ORDERS`' group 0 on thread 3, and the
 /// front, thread 0: each leading its group, a client on `LINK` of each.
 fn lapse_world() -> World {
-    lapse_world_with(inside::DIALS)
+    lapse_world_with(peers::DIALS)
 }
 
 /// The same, `#sessions`' group 0 thread's Raft on `dials`.
@@ -1425,7 +1340,7 @@ fn forms_2_3_4_and_7_a_lapse_in_two_phases() {
     w.ts[4].send(LINK, &write(3, ITEMS, &[&p, "r"], s, 1));
     for i in [3, 4] {
         assert_eq!(w.ts[i].said(), [], "held: no answer");
-        assert_eq!(w.ts[i].pending.len(), 0, "held: no end before the apply");
+        assert_eq!(w.ts[i].peers.pending.len(), 0, "held: no end before the apply");
     }
     // Another session goes by.
     let other = session(0, s + 1);
@@ -1528,7 +1443,7 @@ fn a_lost_lead_lets_its_held_attempts_go_as_now() {
     // Form 7 finds nothing held.
     t.form(&Hand::Applied { resource: SESSIONS_NO, sessions: &list, applied: false });
     assert_eq!(t.said(), []);
-    assert_eq!(t.pending.len(), 0);
+    assert_eq!(t.peers.pending.len(), 0);
     t.done();
 }
 
@@ -1568,16 +1483,14 @@ fn a_close_drops_its_held_attempts_and_its_kept_entries() {
     w.ts[1].done();
 }
 
-/// HT1's review fixes, pick 4: forms 2, 3 and 7 carry the `#sessions`
+/// Forms 2, 3 and 7 carry the `#sessions`
 /// open's number. `#sessions` closes with its lapse's entry kept, its
 /// form 3 and form 7 (0) still on their way, and opens again: its restored
 /// entry is kept behind a form 2 of the reopen's number, which `ORDERS`'
 /// thread keeps with the session it holds. The old open's form 3 applies
 /// nothing on the reopen, a form 3 of the reopen naming other sessions
 /// applies nothing, and the old open's form 7 lets no hold of the reopen
-/// go; the reopen's own form 3 applies, and its form 7 releases. Red on
-/// HT1's code, whose stale form 3 applied the reopen's kept entry and
-/// whose stale form 7 let its hold go.
+/// go; the reopen's own form 3 applies, and its form 7 releases.
 #[test]
 fn a_stale_form_3_or_7_of_a_closed_sessions_open_does_nothing_on_its_reopen() {
     let mut w = lapse_world();
@@ -1662,7 +1575,7 @@ fn root_end(link: u32, ask: u64) -> Vec<u8> {
     [&0u32.to_le_bytes()[..], &[0, 0], &len, &b].concat()
 }
 
-/// HT1's review fixes, pick 2, Node's half: under `group` a root call of a
+/// Under `group` a root call of a
 /// link that went down goes at the down, and its end, which the hub sends
 /// to the front once it has let the link's calls go, is dropped with
 /// nothing done, on the front and on the home thread alike. An end on a
@@ -1690,13 +1603,12 @@ fn a_root_call_s_end_after_its_link_went_down_is_dropped() {
     f.done();
 }
 
-/// HT1's review fixes, pick 1: a `#sessions` copy that keeps its lapse's
+/// A `#sessions` copy that keeps its lapse's
 /// entry K, with K + 1 appended after it, then loses its lead and gains
 /// it again before form 3, folds the kept entry ahead of Raft's tail,
 /// whose applied index counts K as given: its log end is built through
 /// every entry its log holds. At form 3 the kept entries apply in order,
-/// form 7 goes out, and the copy goes on leading. Red on HT1's code,
-/// whose gain's tail started at K + 1 and failed its log end's check.
+/// form 7 goes out, and the copy goes on leading.
 #[test]
 fn a_lead_lost_and_gained_while_a_lapse_entry_is_kept_folds_it_ahead() {
     let mut w = lapse_world();
@@ -1736,10 +1648,10 @@ fn a_lead_lost_and_gained_while_a_lapse_entry_is_kept_folds_it_ahead() {
 /// the next batch (its bytes past the dial's uncommitted cap). The drop's
 /// tail starts past K, as the gain's does; the kept entry is folded ahead
 /// of it, the batch dropped is answered `no-leader`, and at form 3 K
-/// applies, then K + 1 commits and applies. Red on HT1's code.
+/// applies, then K + 1 commits and applies.
 #[test]
 fn a_batch_dropped_while_a_lapse_entry_is_kept_folds_it_ahead() {
-    let mut w = lapse_world_with(kernel::Dials { uncommitted: 1, ..inside::DIALS });
+    let mut w = lapse_world_with(kernel::Dials { uncommitted: 1, ..peers::DIALS });
     let s = session(0, 1);
     lapse_proposed(&mut w, s);
     let k = w.ts[1].first_pending(SESSIONS, 0);
@@ -2107,13 +2019,13 @@ fn row_13_marks_and_restores_by_own_numbers() {
     assert!(past.is_err(), "a mark by the stream's last chain number is past the thread's own rows");
 }
 
-/// Row 13, the boot under `group` (HT2 review fix 1): a thread whose life
+/// Row 13, the boot under `group`: a thread whose life
 /// begins on a journal that holds rows. Its first chain number is 1 (its
-/// own numbers start over), `held` tells the journal holds rows, and
-/// `restore_at_open` is on, so the first open of a resource asks a restore
-/// by its own last row, 0, and its group; the rows come in pieces of the
+/// own numbers start over), and `held` tells the journal holds rows, so
+/// the first open of a resource asks a restore by its own last row, 0, and
+/// its group; the rows come in pieces of the
 /// group's rows alone, and the copy comes back as the first life left it.
-/// Red on a build that reads the dial as `first_chain > 1`, which under
+/// Red on a build that reads `held` as `first_chain > 1`, which under
 /// `group` is never so, and starts the copy empty.
 #[test]
 fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
@@ -2139,7 +2051,7 @@ fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
     a.durable();
     b.durable();
     let before = [a.view(key_of(ORDERS, 0)), b.view(key_of(ORDERS, 1))];
-    let dials = kernel::Dials { held: true, restore_at_open: true, ..inside::DIALS };
+    let dials = kernel::Dials { held: true, ..peers::DIALS };
     for (old, thread, g) in [(&a, 1u64, 0u16), (&b, 2, 1)] {
         let mut t = T::with(thread, dials);
         t.open(ORDERS_NO, g, ORDERS);
@@ -2180,7 +2092,7 @@ fn kind_25_s_pointer_form_names_its_own_rows_alone() {
     lb.client(LINK);
     la.send(LINK, &write(1, ORDERS, &[&part(0), "r"], 5, 1));
     lb.send(LINK, &write(2, ORDERS, &[&part(1), "r"], 6, 1));
-    let batch = |t: &T, g: u16| t.pending.iter().find(|p| p.0 == key_of(ORDERS, g)).unwrap().2.clone();
+    let batch = |t: &T, g: u16| t.peers.pending(key_of(ORDERS, g)).next().unwrap().2.clone();
     let batches = [batch(&la, 0), batch(&lb, 1)];
 
     let (mut fa, mut fb) = two();
@@ -2189,11 +2101,11 @@ fn kind_25_s_pointer_form_names_its_own_rows_alone() {
     let (from, me) = (fa.peers.id(1), fa.peers.me_id());
     let mut m = Vec::new();
     for (g, b) in [(0u16, &batches[0]), (1, &batches[1])] {
-        let append = |k| inside::append(k, (from, me, 1), (0, 0), 0, Kind::Entries, None, &[(1, Some(b.as_slice()))]);
+        let append = |k| peers::append(k, (from, me, 1), (0, 0), 0, Kind::Entries, None, &[(1, Some(b.as_slice()))]);
         m.extend_from_slice(&append(key_of(ORDERS, g)));
     }
     let f = framed(&m);
-    let link = inside::LINK + 1;
+    let link = peers::LINK + 1;
     for (t, place, g) in [(&mut fa, 0u64, 0usize), (&mut fb, 1, 1)] {
         let mut list = Vec::new();
         tape::put_rising(&mut list, &[place]);
@@ -2252,7 +2164,7 @@ fn home(r: u64) -> u16 {
 /// A thread of `n` groups, each of a resource of its own, on the shell's
 /// Raft tick.
 fn crowd(n: u64) -> T {
-    let mut t = T::with(1, kernel::Dials { tick_ms: 50, ..inside::DIALS });
+    let mut t = T::with(1, kernel::Dials { tick_ms: 50, ..peers::DIALS });
     for r in 1..=n {
         t.open(r, home(r), &format!("r{r}"));
     }
@@ -2683,8 +2595,7 @@ fn the_hub_s_reads_put_both_groups_answers_back_as_one() {
 /// Call 6's form 5 through the hub: a name's marks on both groups, group
 /// 0's first, whole or not at all in every room. Red on a hub that takes a
 /// thread's 0 for no marks: in a room the other thread's marks fit, those
-/// come back as if they were every one (spec/SHELL.md 2.15, after its
-/// review, 6).
+/// come back as if they were every one (spec/SHELL.md 2.15).
 #[test]
 fn the_hub_s_marks_are_every_one_or_none() {
     const H: u64 = 0x2a;
@@ -2855,7 +2766,7 @@ fn the_hub_s_other_calls_reach_their_threads() {
     assert_eq!(door.parts, [(1, hub::Ask::Sub(m0))]);
     line.call(3, &i1, &mut [], &mut door);
     let mut end = Vec::new();
-    wire::flow::put_end(&mut end, 9, wire::flow::ENDED, None, None).unwrap();
+    wire::flow::put_end(&mut end, 9, wire::code::END, None, None).unwrap();
     assert_eq!(door.parts, [(1, hub::Ask::Sub(end)), (2, hub::Ask::Sub(m1))]);
     line.call(8, &[2, 1], &mut [], &mut door);
     assert_eq!(line.router.threads(1), None);

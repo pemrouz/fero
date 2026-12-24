@@ -19,8 +19,9 @@ Each file's head says how it works.
 | `overlay.rs`, `end.rs` | keys judged with no place yet; a key's facts at the log end |
 | `streams.rs`, `seq.rs`, `time.rs` | each writer's mark and kept answers; slot sequences; writer time |
 | `judge.rs` | the judge: every check, in its one order |
-| `shape.rs` | a row's value at the log end, folded when a check needs it |
-| `whole.rs` | a batch taken all or none, and its undo |
+| `reckon.rs` | the most bytes an ask can add to the open batch |
+| `end_value.rs`, `shape.rs` | a row's value at the log end, read when a check, an op or a touch needs it; the walk that folds it |
+| `whole.rs` | what is taken all or none, a batch, a room write or a merge, and its undo |
 | `calls.rs`, `run_stream.rs`, `hand.rs` | the running calls; `retry` behind one; what a handler hands in |
 | `lapse.rs`, `expiry.rs` | sessions that lapsed; rows with an end |
 | `batch.rs` | the open batch, the record writer, the seal |
@@ -106,19 +107,21 @@ An id that is switched off must turn a named row red. The switch is one for the 
 | `tape.rs` | each input on the tape as `wire`'s golden bytes, and the digest |
 | `threads.rs`, `hub.rs` | Nodes of several threads, hand-offs carried by hand; the hub's merge, router and splits |
 | `alloc.rs` | no heap call a record in steady state (CP1) |
-| `rules.rs` | the walls, below |
+| `rules.rs` | the walls, below, a file each in `walls/` |
 
 Each file of healing has a set named after it. `<name>.rs` runs its rows, kept in a folder beside it (`machines/` for `members.rs`, else the plural), then switches each of its ids off in turn ([rule](../rule/src/plants.rs)); `PLANTS_SHOW=<id>` prints every row one id turns red. `<name>_room.rs` holds its hot path to no heap call. `<name>_speed.rs` is a timed reading. `version.rs` shares the last two with `stop.rs`.
 
 The timed readings, `*_speed.rs` and `*_time.rs`, are ignored in the suite. Each one's head has its command.
 
-`common::group` makes a test's group with every rule on, so a stray `RULE_OFF` in the shell turns no test red, and `rules.rs` fails a test file that makes one itself. A test that reaches a marker with no group must call `common::arm` first: nothing checks that. `common/inside.rs` plays a Node's Raft peers.
+`common::group` makes a test's group with every rule on, so a stray `RULE_OFF` in the shell turns no test red, and `rules.rs` fails a test file that makes one itself. A test that reaches a marker with no group must call `common::arm` first: nothing checks that. `common/peers.rs` plays a Node's Raft peers.
+
+A test of one group builds its asks with `common/ask.rs` and gives them on the bench of `common/bench.rs`, which keeps the log beside the group and reads each answer into named fields. `common/notices.rs` is the plain model of a take, and `common/timing.rs` the loops of the timed readings.
 
 From outside, `sim` runs the kernel beside a plain model and in the full-stack world, native and as WASM (DESIGN 5.2, 5.3), and [codec-guard](../codec-guard/src/main.rs) holds the apply's rows to the client's fold.
 
 ## The walls
 
-`tests/rules.rs` reads the source and the manifest, and plants bad lines to show that it sees them. Its head lists every ban with its reason (DESIGN 1.2).
+`tests/rules.rs` reads the source and the manifest, and plants bad lines to show that it sees them. Each wall is a file of `tests/walls/`, whose head lists every ban with its reason (DESIGN 1.2).
 
 - **Dependencies**: [wire](../wire/README.md), [rule](../rule/src/lib.rs), [flow](../flow/README.md) and [raft](../raft/README.md), no other, and no build script. Only `src/consensus/` names `raft`.
 - **`no_std`** with `alloc`, and no `unsafe`.

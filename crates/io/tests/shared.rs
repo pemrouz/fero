@@ -25,28 +25,18 @@ use ::io::server::{hand_call, Opts, Server, SHARED_PIECE};
 use ::io::tape::{Threads, Trace};
 use kernel::resource_id;
 use wire::answer::{DONE, WRONG_CLUSTER};
-use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
-use wire::change::{Step, Type};
-use wire::frame::end_message;
+use wire::ask::{AskHead, AskKind, Guard, NO_PATH};
+use wire::code::CONFLICT;
+use wire::line::item;
 use wire::tape::Event;
-use wire::value::{put_value, Value};
 use wire::version::Version;
 
 use common::bare::{boot_dir, cluster_up, logs, tokens, until, Draw, Proc, LEASE, PROJECT};
-use common::client::{head, part, sealed, Client};
+use common::client::{call_under, head, int, part, sealed, write_under, Client};
 use common::grows::{opts, red_rows};
 use common::replay::{replay_dir, Replayed};
-use common::server::{halted, ports, turn_all, Halts};
+use common::server::{halted, open, ports, take, turn_all, Halts};
 use common::Scratch;
-
-/// A write guarded on a row that is there, and refused for it.
-const CONFLICT: u8 = 50;
-/// The kinds of a take's items (SHAPES 10.3): a group's notices, a resource
-/// opened, a fresh point ended, more to take.
-const NOTICES: u8 = 7;
-const OPENED: u8 = 10;
-const FRESH: u8 = 12;
-const MORE: u8 = 13;
 
 #[test]
 fn every_row_of_a_thread_a_group_holds_on_two_shared_threads() {
@@ -69,10 +59,6 @@ fn start(dir: &Scratch, hosts: &[String], threads: Threads, halts: &Halts) -> Se
     Server::start(Opts { threads, ..opts(dir, hosts, 0, halts) }).unwrap()
 }
 
-fn open(s: &Server, name: &str) -> u64 {
-    s.call(Call::Open { name: name.into(), options: vec![8, 0] }).line
-}
-
 fn close(s: &Server, number: u64) {
     let _ = s.call(Call::Close { resource: number });
 }
@@ -84,12 +70,8 @@ fn write(resource: &str, ask: u64, (stream, number): (u64, u64), (g, row): (u16,
     let mut m = Vec::new();
     let h =
         AskHead { resource: resource_id("shop", resource), ..head(ask, AskKind::Write, stream, number, NO_PATH, 1) };
-    let at = begin_ask(&mut m, &h);
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(i32::try_from(ask).unwrap()));
     let guard = if new { Guard::Version(Version::ZERO) } else { Guard::None };
-    put_ask_write(&mut m, Type::Update, &[Step::Text(&part(g)), Step::Text(row)], &[], None, Some(&v), guard);
-    end_message(&mut m, at, 0).unwrap();
+    write_under(&mut m, &h, &[&part(g), row], Some(&int(ask)), guard);
     sealed(&m)
 }
 
@@ -118,16 +100,9 @@ fn taken(s: &Server, room: &mut Room, why: &str, what: impl Fn(&[(u8, Vec<u8>)])
         assert!(Instant::now() < end, "{why}: not in 20 seconds; {} items", all.len());
         let _ = s.wait_wake(Duration::from_millis(5));
         loop {
-            let a = s.call(Call::Take(std::mem::take(room)));
-            *room = a.room.unwrap();
-            let mut items = room.filled(a.line);
-            let mut more = false;
-            while let [kind, l0, l1, l2, l3, rest @ ..] = items {
-                let (item, next) = rest.split_at(usize::try_from(u32::from_le_bytes([*l0, *l1, *l2, *l3])).unwrap());
-                more = *kind == MORE;
-                all.push((*kind, item.to_vec()));
-                items = next;
-            }
+            let mut items = take(s, room);
+            let more = items.last().is_some_and(|i| i.0 == item::MORE);
+            all.append(&mut items);
             if !more {
                 break;
             }
@@ -146,13 +121,13 @@ fn named_by(items: &[(u8, Vec<u8>)], kind: u8) -> BTreeSet<u64> {
 /// leader, which ends a point at once.
 fn opened(s: &Server, room: &mut Room, numbers: &[u64]) {
     let all: BTreeSet<u64> = numbers.iter().copied().collect();
-    let _ = taken(s, room, "each open told", |items| named_by(items, OPENED).is_superset(&all));
+    let _ = taken(s, room, "each open told", |items| named_by(items, item::OPENED).is_superset(&all));
     for &n in numbers {
         let end = Instant::now() + Duration::from_secs(20);
         loop {
             let point = s.call(Call::Fresh { resource: n }).line;
-            let items = taken(s, room, "a point ended", |items| named_by(items, FRESH).contains(&point));
-            let reached = |i: &(u8, Vec<u8>)| i.0 == FRESH && i.1.last() == Some(&0);
+            let items = taken(s, room, "a point ended", |items| named_by(items, item::FRESH).contains(&point));
+            let reached = |i: &(u8, Vec<u8>)| i.0 == item::FRESH && i.1.last() == Some(&0);
             if items.iter().any(|i| reached(i) && wire::Reader::new(&i.1).varint().unwrap() == point) {
                 break;
             }
@@ -270,33 +245,22 @@ fn a_root_call_ends_after_another_resource_of_its_thread_closed() {
     let s = start(&dir, &hosts, Threads::Shared(2), &halts);
     let mut room = Room::new(1 << 20);
     let first = open(&s, "a");
-    let _ = open(&s, "b");
-    let _ = open(&s, "c");
+    open(&s, "b");
+    open(&s, "c");
     assert_eq!(s.seats(3), Some([1, 2]), "`c`'s home thread holds `a`'s group 0 too");
     let mut c = Client::new(&hosts[0]);
     let mut m = Vec::new();
     // Numbered 0, as a call with no row is.
-    let h = AskHead { resource: resource_id("shop", "c"), floor: 0, ..head(1, AskKind::Call, 7, 0, NO_PATH, 0) };
-    let at = begin_ask(&mut m, &h);
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(7));
-    put_call(&mut m, "m", &v);
-    end_message(&mut m, at, 0).unwrap();
+    let h = AskHead { resource: resource_id("shop", "c"), ..head(1, AskKind::Call, 7, 0, NO_PATH, 0) };
+    call_under(&mut m, &h);
     c.send(&sealed(&m));
     // Taken by hand, so the close comes between the call and its end.
     let mut hands = Vec::new();
     let end = Instant::now() + Duration::from_secs(10);
     while hands.is_empty() && Instant::now() < end {
         let _ = s.wait_wake(Duration::from_millis(5));
-        let a = s.call(Call::Take(std::mem::take(&mut room)));
-        room = a.room.unwrap();
-        let mut items = room.filled(a.line);
-        while let [kind, l0, l1, l2, l3, rest @ ..] = items {
-            let (item, next) = rest.split_at(usize::try_from(u32::from_le_bytes([*l0, *l1, *l2, *l3])).unwrap());
-            if *kind == 2 {
-                hand_call(item, &mut hands);
-            }
-            items = next;
+        for (_, call) in take(&s, &mut room).iter().filter(|i| i.0 == 2) {
+            hand_call(call, &mut hands);
         }
     }
     assert!(!hands.is_empty(), "the call is taken");
@@ -348,12 +312,12 @@ fn lives_on_shared_threads_replay_the_same() {
     let mut room = Room::new(1 << 20);
     let s = start(&dir, &hosts, Threads::Shared(2), &halts);
     for name in ["a", "b", "c"] {
-        let _ = open(&s, name);
+        open(&s, name);
     }
     writes(&s, &mut room, &hosts, &["a", "b", "c"], 400, 0x100);
     close(&s, 2);
     writes(&s, &mut room, &hosts, &["a", "c"], 200, 0x200);
-    let _ = open(&s, "b");
+    open(&s, "b");
     writes(&s, &mut room, &hosts, &["a", "b", "c"], 200, 0x300);
     assert!(s.stop(), "a clean stop");
     // The next life, on another number of threads and in another order.
@@ -395,8 +359,9 @@ fn listened(s: &Server, room: &mut Room, hosts: &[String], (name, number): (&str
     let mut ask = 0;
     let id = resource_id("shop", name);
     for g in [0u16, 1] {
-        let before =
-            |i: &(u8, Vec<u8>)| i.0 == NOTICES && i.1[..16] == id && i.1[16..18] == g.to_le_bytes() && i.1[18] & 4 != 0;
+        let before = |i: &(u8, Vec<u8>)| {
+            i.0 == item::NOTICES && i.1[..16] == id && i.1[16..18] == g.to_le_bytes() && i.1[18] & 4 != 0
+        };
         for n in 1..=3 {
             assert_eq!(
                 told(s, &mut c, room, &mut ask, |a| write(name, a, (90 + u64::from(g), n), (g, "l"), false)),
@@ -419,7 +384,7 @@ fn a_reopen_behind_writes_on_their_way_loses_none() {
     let hosts = ports(1);
     let mut room = Room::new(1 << 20);
     let s = start(&dir, &hosts, Threads::Shared(2), &halts);
-    let _ = open(&s, "b");
+    open(&s, "b");
     let mut a = open(&s, "a");
     opened(&s, &mut room, &[a]);
     // Rows of `b` first, so each thread's own numbers run ahead of `a`'s.
@@ -525,7 +490,7 @@ fn a_large_open_and_a_flood_beside_it_take_turns() {
     let hosts = ports(1);
     let mut room = Room::new(1 << 20);
     let s = start(&dir, &hosts, Threads::Shared(2), &halts);
-    let _ = open(&s, "big");
+    open(&s, "big");
     let mut o = load::Opts::new("shop", &hosts, "big", 0x5eed);
     (o.bytes, o.window, o.rows, o.spread) = (4_000, 16, 200, true);
     let w = thread::spawn(move || Load::new(o).run(3_000, &AtomicBool::new(false), true));
@@ -553,7 +518,7 @@ fn a_large_open_and_a_flood_beside_it_take_turns() {
     let asks = || s.views().iter().skip(1).map(|v| v.stats.asks.load(Ordering::Acquire)).min().unwrap();
     assert!(turn_all(&[&s], &mut room, 30_000, || asks() > 10_000), "the flood comes");
     let big = open(&s, "big");
-    let _ = taken(&s, &mut room, "`big` told open", |items| named_by(items, OPENED).contains(&big));
+    let _ = taken(&s, &mut room, "`big` told open", |items| named_by(items, item::OPENED).contains(&big));
     let most: Vec<u64> = s.views().iter().map(|v| v.stats.pieces.load(Ordering::Acquire)).collect();
     stop.store(true, Ordering::Release);
     assert!(turn_all(&[&s], &mut room, 30_000, || flood.iter().all(thread::JoinHandle::is_finished)), "it ends");
@@ -598,7 +563,7 @@ fn forty_resources_on_two_threads_replay_the_same() {
         close(&s, n);
     }
     for name in &names[10..15] {
-        let _ = open(&s, name);
+        open(&s, name);
     }
     writes(&s, &mut room, &hosts, &["r0", "r12", "r39"], 200, 0x600);
     assert_eq!(s.views().len(), 3, "a front and two threads");

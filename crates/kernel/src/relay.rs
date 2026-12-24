@@ -23,7 +23,7 @@ use wire::frame::end_message;
 use wire::num::ix64;
 
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
-use crate::link::{Kept, Links};
+use crate::link::{KeptMessage, Links};
 use crate::node::{Node, NodeOut, LOCAL};
 use crate::route::fits;
 
@@ -161,7 +161,7 @@ impl Node {
     /// An `ANSWER` a member sent on `link`: to its relay entry, which it
     /// ends, and back to the client. One with no entry, late or unknown,
     /// is dropped.
-    pub(crate) fn relayed(&mut self, k: Kept, bytes: &[u8], out: &mut NodeOut) {
+    pub(crate) fn relayed(&mut self, k: KeptMessage, bytes: &[u8], out: &mut NodeOut) {
         let body = &bytes[ix64(k.from)..ix64(k.to)];
         let mut keys = core::mem::take(&mut self.keys);
         let said = read_answer(k.flags, body, &mut keys).expect("kernel: an answer kept reads, as it did at the frame");

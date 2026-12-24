@@ -337,8 +337,8 @@ struct Ask<'a> {
     bare: Option<u16>,
     /// How many items the ask says it holds.
     count: u64,
-    /// A `lock` guard in place of the version guard: slice 4 leaves it out
-    /// until A3.
+    /// A `lock` guard in place of the version guard: left out until fences are
+    /// built (spec/SURFACE.md 2.1).
     lock: bool,
 }
 
@@ -1533,12 +1533,15 @@ fn want_taken(b: &Bench, wanted: &[Noted], listened: bool, what: &str) -> Result
     want(ix(carried) == arena, &format!("{what}: the arena holds {arena} bytes, the take's spans {carried}"))
 }
 
-/// E13, the take with nothing listening (CP5). The take hands on each
-/// notice the window made, in the order made: its change type and its bits
-/// for a record that left the row as it was (3) or took it out (5), its row
-/// number and its version, and no bytes, with the arena empty. It sets the
-/// taken index to the applied one. A record that moved no version makes no
-/// notice, and a take of an empty window hands on nothing.
+/// E13, the take with nothing listening (CP5). The take hands on one
+/// notice for each row the window's records reached, in the order of each
+/// row's first record (spec/SURFACE.md 5.15): its last record's change type
+/// and version, bit 3 only if every record left the row as it was, bit 5
+/// for a row there as the last take left it and not now, its row number,
+/// and no bytes, with the arena empty. A row made and taken out in the
+/// window gets none. It sets the taken index to the applied one. A record
+/// that moved no version is no record of the row's, and a take of an empty
+/// window hands on nothing.
 fn take_table(b: &mut Bench) -> Result<(), String> {
     b.step(Input::Take);
     want_taken(b, &[], false, "a new copy's first take")?;
@@ -1558,28 +1561,32 @@ fn take_table(b: &mut Bench) -> Result<(), String> {
     b.step(Input::Take);
     let (set, cut) = (Type::Update.code(), Type::Remove.code());
     let (same, gone) = (kernel::Notice::SAME, kernel::Notice::GONE);
-    let wanted = [
-        (set, 0, 1, None),
-        (set, 1, 2, None),
-        (set | same, 0, 3, None),
-        (cut | same, 0, 5, None),
-        (cut | gone, 1, 6, None),
-    ];
-    want_taken(b, &wanted, false, "the take after entry 2")?;
+    // x made, left as it was, then a field it lacks removed: one notice,
+    // the last record's; y made and taken out: none.
+    want_taken(b, &[(cut, 0, 5, None)], false, "the take after entry 2")?;
     want(b.g.taken() == 2, "the take sets the taken index to the applied one")?;
     b.step(Input::Take);
     want_taken(b, &[], false, "a take of an empty window")?;
-    want(b.g.taken() == 2, "a take of an empty window keeps the taken index")
+    want(b.g.taken() == 2, "a take of an empty window keeps the taken index")?;
+    // Every record of x leaves it as it was: bit 3; y made again.
+    let recs = [Rec::Set("x", &["a"], Value::Int(1)), Rec::Remove("x", &["b"]), Rec::Set("y", &[], Value::Int(4))];
+    apply(b, 3, 1, &batch(1, 8, &recs));
+    b.step(Input::Take);
+    want_taken(b, &[(cut | same, 0, 9, None), (set, 1, 10, None)], false, "the take after entry 3")?;
+    // y there as the last take left it, written, then taken out: bit 5.
+    apply(b, 4, 1, &batch(1, 11, &[Rec::Set("y", &[], Value::Int(5)), Rec::Remove("y", &[])]));
+    b.step(Input::Take);
+    want_taken(b, &[(cut | gone, 1, 12, None)], false, "the take after entry 4")
 }
 
 /// E13 with a listener (`row-store.4`). `Listen` switches the listener at
 /// the next take, so the window open when it was asked runs as it was.
-/// While something listens, a notice carries the row's bytes after its
-/// record, a long row's among them, unless the record left the row as it
-/// was or took it out; and the take says whether something listened in the
-/// window it closed. A row's first notice in a take, while something
-/// listens, has bit 2 and the row as the last take left it, or no row
-/// (SHAPES 10.6 field 5). At a take something listens to whose window had
+/// While something listens, a row's one notice carries its bytes as the
+/// take leaves it, a long row's among them, unless its records left it as
+/// it was or took it out; and the take says whether something listened in
+/// the window it closed. Every notice, while something listens, has bit 2
+/// and the row as the last take left it, or no row (SHAPES 10.6 field 5;
+/// spec/SURFACE.md 5.15). At a take something listens to whose window had
 /// nothing listening at some moment since the take before, the take gives
 /// each row the window's notices named, once, in row number order, as the
 /// last take left it, in place of the notices (SHAPES 10.3 kind 8): the
@@ -1588,7 +1595,7 @@ fn take_table(b: &mut Bench) -> Result<(), String> {
 /// set again keeps its row number.
 fn listen_table(b: &mut Bench) -> Result<(), String> {
     let (set, cut) = (Type::Update.code(), Type::Remove.code());
-    let (first, same, gone) = (kernel::Notice::BEFORE, kernel::Notice::SAME, kernel::Notice::GONE);
+    let (first, gone) = (kernel::Notice::BEFORE, kernel::Notice::GONE);
     b.step(Input::Listen(true));
     apply(b, 1, 1, &[]);
     apply(b, 2, 1, &batch(1, 1, &[Rec::Set("x", &[], obj(&[("a", 1)]))]));
@@ -1604,13 +1611,9 @@ fn listen_table(b: &mut Bench) -> Result<(), String> {
     ];
     apply(b, 3, 1, &batch(1, 2, &recs));
     b.step(Input::Take);
-    let wanted = [
-        (set | first, 0, 2, Some(bytes(&obj(&[("a", 2)])))),
-        (set | same, 0, 3, None),
-        (set | first, 1, 4, Some(bytes(&wide(Value::Int(1), Value::Int(2))))),
-        (cut | gone, 0, 5, None),
-        (set, 1, 6, Some(bytes(&wide(Value::Int(3), Value::Int(2))))),
-    ];
+    // x written, then taken out: bit 5, no bytes; y made long, then written.
+    let wanted =
+        [(cut | gone | first, 0, 5, None), (set | first, 1, 6, Some(bytes(&wide(Value::Int(3), Value::Int(2)))))];
     want_taken(b, &wanted, true, "the first window with a listener")?;
     want_reread(b, &[Some(bytes(&obj(&[("a", 1)]))), None], &[], "the first window with a listener")?;
     // Off and on again between two takes: some of the window's records

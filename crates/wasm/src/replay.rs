@@ -30,7 +30,7 @@ use std::cell::RefCell;
 
 thread_local! {
     /// Where a replay is. Boxed, so its address stays the instance's. The
-    /// line view (`calls.rs`) writes here too.
+    /// views' replays (`views.rs`) write here too.
     pub(crate) static AT: RefCell<Box<At>> = RefCell::new(Box::new([0; 4]));
 }
 

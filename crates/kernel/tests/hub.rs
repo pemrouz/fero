@@ -138,7 +138,7 @@ fn row_12_the_merge_lays_every_kind_out_in_pick_16_s_order_both_groups_side_by_s
     assert_eq!(calls.get(&(0, 7)), Some(&(1, 1)));
 }
 
-/// HT1's review fixes, pick 8: two resources, each with both groups, and
+/// Two resources, each with both groups, and
 /// the front, given in no order: within each kind the parts go by
 /// resource number, then group, the front first.
 #[test]
@@ -267,7 +267,7 @@ fn row_12_the_take_fills_the_room_with_kind_13_and_loses_nothing() {
         assert!(l.is_empty(), "the last take hands the list's last item, with no kind 13");
         assert_eq!(got, whole, "room {room}: nothing is lost and nothing comes twice");
     }
-    // A room the first entry does not fit is the caller's fault, as at H4c.
+    // A room the first entry does not fit is the caller's fault.
     let mut buf = vec![0; 8];
     assert!(std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| hub::take(&mut list, &mut buf))).is_err());
 }
@@ -309,7 +309,7 @@ fn ask_write(ask: u64, name: &str, p: &str) -> Vec<u8> {
 fn part(g: u16) -> String {
     (b'a'..=b'z')
         .map(|c| String::from(char::from(c)))
-        .find(|p| u16::from(wire::slot::slot_of(p.as_bytes(), 4095) >= 2048) == g)
+        .find(|p| wire::slot::part_group(p.as_bytes()) == g)
         .expect("a letter for each half")
 }
 
@@ -546,11 +546,10 @@ fn root_end(link: u32, ask: u64) -> Vec<u8> {
     e
 }
 
-/// HT1's review fixes, pick 2: the hub keeps only root calls, and a
+/// The hub keeps only root calls, and a
 /// link's leave at its down, so a stale pair never sends a root call's
-/// end to a thread that holds no such call. Red on HT1's code, which kept
-/// every call for ever: a path call laid out later on a link number used
-/// again took the first root call's end.
+/// end to a thread that holds no such call, when a path call
+/// is laid out later on a link number used again.
 #[test]
 fn the_hub_keeps_root_calls_alone_and_drops_a_link_s_at_its_down() {
     let mut r = Router::new();
@@ -580,10 +579,9 @@ fn the_hub_keeps_root_calls_alone_and_drops_a_link_s_at_its_down() {
     assert!(r.calls.is_empty(), "a close drops its root calls");
 }
 
-/// HT1's review fixes, pick 3: a member's `ANSWER` goes by its tag only on
+/// A member's `ANSWER` goes by its tag only on
 /// a member link and only to a thread the table names; one on a client
-/// link, or naming no thread of the table, goes to the front. Red on
-/// HT1's code, which took any number's bits from 40 for a thread.
+/// link, or naming no thread of the table, goes to the front.
 #[test]
 fn an_answer_goes_by_its_tag_only_on_a_member_link_to_a_thread_the_table_names() {
     let mut r = Router::new();

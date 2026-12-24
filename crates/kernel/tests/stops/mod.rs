@@ -20,8 +20,8 @@ pub mod world;
 
 use kernel::stop::{Dials, Kind};
 
-pub use crate::heals::{hold, same, Row};
 use crate::heals::{peer, Built, Got, NOW, W};
+pub use rule::plants::{hold, same, Table};
 
 /// `leave.ms` in the rows, in milliseconds.
 pub const LEAVE: u64 = 20_000;

@@ -24,9 +24,6 @@ use crate::line::item;
 use crate::node::{HandTo, Node, NodeOut, Resource};
 use wire::tape::Hand;
 
-/// SHAPES 10.3's kind 12, a fresh point ended.
-pub(crate) const FRESH_ENDED: u8 = 12;
-
 /// One open fresh point.
 #[derive(Debug)]
 pub(crate) struct Point {
@@ -53,7 +50,7 @@ impl Node {
         let point = self.point_next;
         assert!(
             point <= MOST_TARGET,
-            "kernel: a life's fresh points pass 2^32, Raft's target bound (SHAPES 10.4; server/DESIGN.md 2.13)"
+            "kernel: a life's fresh points pass 2^32, Raft's target bound (SHAPES 10.1, call 9; server/DESIGN.md 2.13)"
         );
         self.point_next += 1;
         if r.groups.iter().flatten().any(|h| h.leader.is_none()) {
@@ -208,7 +205,7 @@ impl Node {
 /// A point's kind 12 item, at a take's gathering: its number, then 0 for
 /// reached or 1 for not.
 pub(crate) fn ended_item(items: &mut Vec<u8>, point: u64, reached: bool) {
-    item(items, FRESH_ENDED, |b| {
+    item(items, wire::line::item::FRESH, |b| {
         put_varint(b, point);
         b.push(u8::from(!reached));
     });

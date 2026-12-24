@@ -34,16 +34,13 @@ use wire::ask::Write;
 use wire::change::Type;
 use wire::hand::Writes;
 
-use crate::calls::call_answer;
-use crate::effect::{Effects, Verdict};
+use crate::effect::{Answer, Effects, Verdict};
 use crate::group::Group;
 use crate::input::{Ask, CallAsk};
-use crate::judge::{answer, judged};
+use crate::judge::judged;
 use crate::members::{Machine, FULL};
 
-/// SHAPES 11.7's `disk-full`: a "not now" code (70 to 89), given at once
-/// with no record.
-pub const DISK_FULL: u8 = 71;
+pub use wire::code::DISK_FULL;
 
 /// How far past its line free space must come before a level goes (HEAL
 /// 2.11): one batch's cap (`links.4`), the most one seal hands `io`, so
@@ -230,7 +227,7 @@ pub(crate) fn refused(ask: &Ask<'_>, w: &Write<'_>, fx: &mut Effects) -> bool {
     if !data(w) && !w.more().any(|m| m.is_ok_and(|m| data(&m))) {
         return false;
     }
-    fx.answers.push(answer(ask, DISK_FULL, None, None, false));
+    fx.answers.push(ask.answer(DISK_FULL));
     // Nothing of the stream is read, so the judgement's mark is 0, as at
     // the cap's `retry`.
     judged(fx, Verdict::Refused(DISK_FULL), None, 0);
@@ -252,7 +249,7 @@ pub(crate) fn call_refused(call: &CallAsk<'_>, fx: &mut Effects) -> bool {
     if !rule!("journal.15", true, off = false) {
         return false;
     }
-    fx.answers.push(call_answer(call, DISK_FULL));
+    fx.answers.push(Answer::plain(call.reply, call.copy, DISK_FULL));
     judged(fx, Verdict::Refused(DISK_FULL), None, 0);
     true
 }

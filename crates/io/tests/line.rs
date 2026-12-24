@@ -232,7 +232,7 @@ fn drive(threads: Option<Threads>) {
     assert!(e.to_string().contains("holds the take room"), "{e}");
     let _ = fs::remove_dir_all(&beside);
     // No line of the stopped server is woken again: every thread that
-    // could is joined (2.15 item 7's row 19).
+    // could is joined.
     assert!(shell.stop(), "the lock released its own record");
     assert_eq!(Arc::strong_count(&wakes), 1, "nothing holds the wake after the stop");
     // What each kernel thread's node file says it ran.

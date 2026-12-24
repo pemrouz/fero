@@ -4,10 +4,10 @@
 use kernel::members::{DRAINED, DRAINING, RETIRING};
 use kernel::stop::{carried, free, keeps, refusal, writes, Exit, Going, Kind, Refusal, Report, Stop};
 
-use super::{asked, hold, same, step_yes, stopping, Row, DIALS, LEAVE};
+use super::{asked, hold, same, step_yes, stopping, Table, DIALS, LEAVE};
 use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E, M, NOW, UP, W};
 
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("a_drain_says_draining_and_a_leave_retiring", a_drain_says_draining_and_a_leave_retiring),
     ("a_leave_goes_only_once_a_ping_said_retiring", a_leave_goes_only_once_a_ping_said_retiring),
     ("a_drain_goes_only_once_a_ping_said_draining", a_drain_goes_only_once_a_ping_said_draining),

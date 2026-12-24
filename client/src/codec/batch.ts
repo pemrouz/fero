@@ -31,13 +31,13 @@ import { crc32 } from './crc.ts'
 import { type LogRecord, putRecordLoose, readRecordLoose, checkSafe } from './record.ts'
 
 /** Bytes of a batch's head, fields 1 to 8 (4 + 18 + 8 + 8 + 8 + 1 + 4). */
-export const HEAD = 51
+const HEAD = 51
 /** Bytes of the checksum. */
-export const CRC_LEN = 4
+const CRC_LEN = 4
 /** Bytes of an empty batch. */
 export const EMPTY = HEAD + CRC_LEN
 
-export const ENTRY_RECORDS = 0
+const ENTRY_RECORDS = 0
 
 /** A batch's head fields that its writer gives: 2, 3, 5 and 6. */
 export interface Head { resource: Uint8Array, group: number, term: number, base: number, time: number }

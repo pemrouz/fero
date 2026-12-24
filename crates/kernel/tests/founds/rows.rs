@@ -15,15 +15,12 @@ use wire::Reader;
 use super::world::{none, runs as drawn, standard};
 use super::{
     bad, first_entry, founding, founding_by, group_record, hold, home_of, id, none_held, opening, outcome_record,
-    own_of, page_first, page_first_entry, page_opening, read_back, row_of, same, whole, Read, Rows, Run, A, B, C, D,
-    FIRST, T0,
+    own_of, page_first, page_first_entry, page_opening, read_back, row_of, same, whole, Read, Rows, Run, Table, A, B,
+    C, D, FIRST, T0,
 };
 
-/// A row: its name and its check.
-pub type Row = (&'static str, fn() -> Result<(), String>);
-
 /// Every row.
-pub const ROWS: &[Row] = &[
+pub const ROWS: Table = &[
     // The opener on one box.
     ("a_dir_with_nothing_writes_a_candidate_first", a_dir_with_nothing_writes_a_candidate_first),
     ("the_store_is_asked_only_once_the_candidate_is_written", the_store_is_asked_only_once_the_candidate_is_written),
@@ -827,10 +824,9 @@ fn the_check_and_the_entries_agree() -> Result<(), String> {
     Ok(())
 }
 
-/// The review's state, and others like it: an opener on one box with the
-/// check's answer founds only a founding whose first entry and every
-/// opening are made, so the store never holds a name that never opens
-/// whole.
+/// An opener on one box with the check's answer founds only a founding
+/// whose first entry and every opening are made, so the store never holds a
+/// name that never opens whole.
 fn no_name_is_stored_that_cannot_be_founded() -> Result<(), String> {
     for (groups, n, slot) in [(2, 11, 3_000), (2, 11, 5), (1, 11, 9), (3, 12, 4_000), (2, 10, 3_000)] {
         let rows = big(n, slot);

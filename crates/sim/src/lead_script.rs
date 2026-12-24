@@ -581,8 +581,9 @@ fn read_between<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioRepo
     Ok(ScenarioReport { name: r.name, what: format!("read {:?} as of the take, after a write", got.map(|g| g.0)) })
 }
 
-/// `listen-window` (M7, a listener on): a window with notices on two rows,
-/// and two records on one row.
+/// `listen-window` (M7, a listener on): a window with records on two rows,
+/// two of them on one row, which the kernel tells one notice a row
+/// (spec/SURFACE.md 5.15).
 fn listen_window<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let cfg = Config { listen: true, reads_per_take: 8, ..script_config("listen-window") };
     let mut r = Run::<P>::with("listen-window", plant, opt, cfg)?;
@@ -604,9 +605,9 @@ fn listen_window<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioRep
     r.until(10, "the leader applied the writes", |w| w.applied_of(l, 0) >= to)?;
     r.take(l);
     let c = r.w().counters;
-    r.expect(c.notices_listened >= 3 && c.windows_two >= 1, "the window held three notices, two on one row")?;
+    r.expect(c.notices_listened >= 3 && c.windows_two >= 1, "the window held three records, two on one row")?;
     r.finish()?;
-    Ok(ScenarioReport { name: r.name, what: format!("{} notices taken with a listener", c.notices_listened) })
+    Ok(ScenarioReport { name: r.name, what: format!("{} records told to a listener", c.notices_listened) })
 }
 
 /// `late-hand-in` (X4, s03): a run's hand-in held on its way down while its

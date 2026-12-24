@@ -575,13 +575,13 @@ fn joined<T>(t: thread::JoinHandle<T>, who: &str) -> Result<T, String> {
     t.join().map_err(|_| format!("{who} panicked"))
 }
 
-/// `.9`, `.11`: the review's race 1, three heirs and a stale marker. The
-/// second judges the marker stale and pauses before it acts on it; the
-/// first moves the marker, claims its own and pauses before it removes the
-/// lock; then the second wakes. Were the second to take the first's marker
-/// away to look at it, the third would claim a marker in that moment, and
-/// two heirs would each hold one. Whatever the order, one heir holds the
-/// dir and the lock is its.
+/// `.9`, `.11`: three heirs and a stale marker. The second judges the
+/// marker stale and pauses before it acts on it; the first moves the
+/// marker, claims its own and pauses before it removes the lock; then the
+/// second wakes. Were the second to take the first's marker away to look at
+/// it, the third would claim a marker in that moment, and two heirs would
+/// each hold one. Whatever the order, one heir holds the dir and the lock
+/// is its.
 fn three_heirs_and_a_stale_marker_one_holds() -> Result<(), String> {
     let dir = Arc::new(Scratch::new());
     let w = World::new();
@@ -625,12 +625,12 @@ fn three_heirs_and_a_stale_marker_one_holds() -> Result<(), String> {
     Ok(())
 }
 
-/// `.12`: the review's race 2. A holder judged by its lease stops touching
-/// (it paused); an heir judges it stale, claims the marker, looks again and
-/// pauses before it removes the lock. The holder wakes and releases, and a
-/// new starter comes. The release must not make way for the starter, whose
-/// lock the heir would then remove: it leaves the lock, one process holds,
-/// and the lock is its.
+/// `.12`: a holder judged by its lease stops touching (it paused); an heir
+/// judges it stale, claims the marker, looks again and pauses before it
+/// removes the lock. The holder wakes and releases, and a new starter
+/// comes. The release must not make way for the starter, whose lock the
+/// heir would then remove: it leaves the lock, one process holds, and the
+/// lock is its.
 fn release_during_a_takeover_leaves_the_lock() -> Result<(), String> {
     let dir = Arc::new(Scratch::new());
     let w = World::new();

@@ -64,7 +64,7 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   // a row again before its last write's answer; since C9c (2.21 pick 9) the Rust half's own, with
   // `flow`'s part cap, frame budget and ring of its own (`Sim.flowDial`).
   churn: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
-  // H4c (spec/SHELL.md 5.1): `base`'s world under `Inside`, the Rust half's own, whose flushes take
+  // `base`'s world (spec/SHELL.md 5.1), the Rust half's own, whose flushes take
   // E-01's times, drawn, and whose crashes are three times as likely.
   disk: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   // The server's S5b (server/DESIGN.md 2.12): `base`'s world, the Rust half's own, in which client
@@ -200,7 +200,6 @@ interface Exports {
   full_log(len: number, group: number): number
   full_replay(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, first: number, lives: number, len: number): number
   full_replay_at(): number
-  full_replay_lines(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, life: number, len: number): number
   full_replay_sent(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, life: number, thread: number, len: number): number
   full_replay_views(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, life: number, len: number): number
   full_rot(config: number, server: number): void
@@ -288,10 +287,9 @@ export class Sim {
   /** The output buffer's bytes, as a view valid until the next call. */
   output(): Uint8Array { return new Uint8Array(this.x.memory.buffer, this.x.full_out_ptr(), this.x.full_out_len()) }
 
-  /** The text of the panic that trapped the module, or '' when none did. */
+  /** The text of the panic that trapped the module, without its first line, which says where it was raised; '' when none did. */
   panicText(): string {
-    const len = this.x.panic_len()
-    return len === 0 ? '' : new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.panic_ptr(), len))
+    return new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.panic_ptr(), this.x.panic_len())).replace(/^panicked at [^\n]*:\n/, '')
   }
 
   begin(config: ConfigName, seed: bigint): void {
@@ -360,8 +358,7 @@ export class Sim {
   // R4's (spec/RECORDER.md 5.1).
   /** The trap table's address: `TRAP_THREADS` rows a server, each four u64, read after a trap with no call. */
   tapes(): number { return this.x.full_tapes() >>> 0 }
-  // HT3's (spec/SHELL.md 2.15).
-  /** How a server's groups sit on its kernel threads, in the seeds begun after. */
+  /** How a server's groups sit on its kernel threads (spec/SHELL.md 2.15), in the seeds begun after. */
   threads(t: Threads): void {
     this.x.full_threads(THREADS.indexOf(t))
     this.#run.threads = t
@@ -415,17 +412,6 @@ export class Sim {
     return Number(new DataView(out.buffer, out.byteOffset, 8).getBigUint64(0, true))
   }
   /**
-   * R9's (spec/RECORDER.md 2.8): one life replayed, `bytes` that life's tapes then the server's
-   * journal in `full_trace`'s layout, and its line view, copied; or the text of the first
-   * difference. Of a run under `group` it runs the line's hub again over the front's records, each
-   * part the thread's own replay's. A fault in Node traps: read `replayAt` then.
-   */
-  replayLines(run: RunInfo, server: number, life: number, bytes: Uint8Array): Uint8Array | string {
-    const n = this.x.full_replay_lines(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, THREADS.indexOf(run.threads), life, this.input(bytes))
-    const out = this.output()
-    return n !== 0 ? new TextDecoder().decode(out) : out.slice()
-  }
-  /**
    * R7's (spec/RECORDER.md 2.10): the tape of one kernel thread of a life replayed, `bytes` that
    * tape alone then the server's journal in `full_trace`'s layout, and its sent view, copied: for
    * each input the frames Node handed out and the batches it proposed; or the text of the first
@@ -437,10 +423,11 @@ export class Sim {
     return n !== 0 ? new TextDecoder().decode(out) : out.slice()
   }
   /**
-   * HT6's (spec/SHELL.md 2.15): one life replayed, each of its `count` kernel threads once, `bytes`
+   * One life replayed (spec/SHELL.md 2.15), each of its `count` kernel threads once, `bytes`
    * their tapes then the server's journal in `full_trace`'s layout: each thread's sent view, in
-   * thread order, and the life's line view, copied; or the text of the first difference. A fault in
-   * Node traps: read `replayAt` then.
+   * thread order, and the life's line view (spec/RECORDER.md 2.8), copied; or the text of the first
+   * difference. The line view of several threads is the line's hub run again over the front's
+   * records, each part the thread's own replay's. A fault in Node traps: read `replayAt` then.
    */
   replayViews(run: RunInfo, server: number, life: number, count: number, bytes: Uint8Array): { sent: Uint8Array[], lines: Uint8Array } | string {
     const n = this.x.full_replay_views(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, THREADS.indexOf(run.threads), life, this.input(bytes))

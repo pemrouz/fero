@@ -144,14 +144,13 @@ use ::io::server::{Opts, Server};
 use ::io::tape::{Threads, Trace};
 use kernel::resource_id;
 use wire::answer::{DONE, WRONG_CLUSTER};
-use wire::ask::{begin_ask, put_ask_write, AskKind, Guard, NO_PATH};
-use wire::change::{Step, Type};
-use wire::frame::{self, end_message, CAP};
+use wire::ask::{AskKind, Guard, NO_PATH};
+use wire::frame::{self, CAP};
 use wire::tape::{kind, Event};
 use wire::value::{put_value, Value};
 
-use super::client::{call, head, part, root_call, sealed, write, write_row, Client, Flowed};
-use super::server::{self, halted, leads, ports, turn_all, Halts};
+use super::client::{call, head, int, part, root_call, sealed, write, write_row, write_under, Client, Flowed};
+use super::server::{self, halted, leads, load_while_turning, open, ports, take, turn_all, Halts};
 use super::{Row, Scratch, DIALS};
 use crate::check;
 
@@ -251,7 +250,7 @@ pub fn holders() -> usize {
 /// Opens `orders`, resource 1, and those beside it.
 fn open_orders(s: &Server) {
     for name in std::iter::once(&"orders").chain(beside()) {
-        let _ = s.call(Call::Open { name: (*name).into(), options: vec![8, 0] });
+        open(s, name);
     }
 }
 
@@ -298,12 +297,8 @@ pub fn told(
 /// in stream 0, which the door answers `forbidden` at once, on whatever
 /// copy takes it.
 fn forbidden(m: &mut Vec<u8>, n: u64, g: u16) {
-    let at = begin_ask(m, &head(n, AskKind::Write, 0, 1, NO_PATH, 1));
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
-    let (p, r) = (part(g), format!("r{n}"));
-    put_ask_write(m, Type::Update, &[Step::Text(&p), Step::Text(&r)], &[], None, Some(&v), Guard::None);
-    end_message(m, at, 0).unwrap();
+    let h = head(n, AskKind::Write, 0, 1, NO_PATH, 1);
+    write_under(m, &h, &[&part(g), &format!("r{n}")], Some(&int(n)), Guard::None);
 }
 
 /// Call 1's entry: the end of root call `ask` on `link`, group "none".
@@ -321,17 +316,8 @@ pub fn root_end(link: u32, ask: u64) -> Vec<u8> {
 fn taken_call(s: &Server, room: &mut Room) -> Result<u32, String> {
     let end = Instant::now() + Duration::from_secs(10);
     while Instant::now() < end {
-        let a = s.call(Call::Take(std::mem::take(room)));
-        *room = a.room.ok_or("a take's answer gives its room back")?;
-        let buf = room.filled(a.line);
-        let mut at = 0;
-        while at < buf.len() {
-            let len =
-                usize::try_from(u32::from_le_bytes([buf[at + 1], buf[at + 2], buf[at + 3], buf[at + 4]])).unwrap();
-            if buf[at] == 2 {
-                return Ok(u32::from_le_bytes([buf[at + 5], buf[at + 6], buf[at + 7], buf[at + 8]]));
-            }
-            at += 5 + len;
+        if let Some((_, call)) = take(s, room).iter().find(|i| i.0 == 2) {
+            return Ok(u32::from_le_bytes(call[..4].try_into().unwrap()));
         }
         thread::sleep(Duration::from_millis(5));
     }
@@ -471,9 +457,7 @@ fn answers_to_two_threads_forwards_on_one_member_link_reach_each() -> Result<(),
     // write again gets one through on both groups first.
     let mut o = load::Opts::new("shop", &hosts, "orders", 0x79);
     (o.first, o.rows, o.spread) = (1, 64, true);
-    let first = thread::spawn(move || Load::new(o).run(64, &AtomicBool::new(false), true));
-    check!(turn_all(&servers, &mut room, 20_000, || first.is_finished()), "the first writes end");
-    first.join().map_err(|_| "load panicked".to_string())??;
+    load_while_turning(&servers, o, 64, 20_000)?;
     let mut c = Client::new(&hosts[1]);
     let mut m = Vec::new();
     write(&mut m, 1, 1, 0);
@@ -511,12 +495,7 @@ fn a_thread_made_after_its_links_are_up_holds_them() -> Result<(), String> {
     }
     let led = |g: usize| servers.iter().any(|s| s.stats().leads[g].load(Ordering::Acquire));
     check!(turn_all(&servers, &mut room, 20_000, || led(0) && led(1)), "both groups elect a leader");
-    let stop = Arc::new(AtomicBool::new(false));
-    let o = load::Opts::new("shop", &hosts, "orders", 0x7a);
-    let st = Arc::clone(&stop);
-    let writer = thread::spawn(move || Load::new(o).run(400, &st, true));
-    check!(turn_all(&servers, &mut room, 30_000, || writer.is_finished()), "the writes end");
-    writer.join().unwrap()?;
+    load_while_turning(&servers, load::Opts::new("shop", &hosts, "orders", 0x7a), 400, 30_000)?;
     for s in started {
         check!(s.stop(), "a clean stop");
     }
@@ -544,7 +523,7 @@ fn calls_forwarded_from_two_threads_keep_their_member_link() -> Result<(), Strin
     }
     let servers: Vec<&Server> = started.iter().collect();
     for s in &servers {
-        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+        open(s, "orders");
     }
     let mut room = Room::new(1 << 20);
     let heard = |s: &Server| (0..2).all(|g| s.stats().commit[g].load(Ordering::Acquire) > 0);
@@ -595,7 +574,7 @@ fn an_ask_read_after_a_reopen_is_stepped_after_its_open() -> Result<(), String> 
     check!(gap.load(Ordering::Acquire) == 2, "group 0's thread never held");
     // The reopen: form 10 waits on the held thread's line queue, and the
     // table is on every link thread once call 8 returns.
-    let number = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+    let number = open(&s, "orders");
     let mut m = Vec::new();
     write(&mut m, 1, 1, 0);
     c.send(&sealed(&m));
@@ -620,7 +599,7 @@ fn an_open_of_a_name_open_gives_its_number() -> Result<(), String> {
     let mut c = Client::new(&hosts[0]);
     // `orders` is open as 1: a second open answers 1, makes no thread and
     // sends no form 10, as Node does under `one`.
-    let again = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+    let again = open(&s, "orders");
     let threads = s.views().len();
     let mut m = Vec::new();
     write(&mut m, 1, 1, 0);
@@ -877,7 +856,7 @@ fn call_8_returns_once_every_link_thread_holds_the_table() -> Result<(), String>
             let_go.store(true, Ordering::Release);
             links.hold(false);
         });
-        let number = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+        let number = open(&s, "orders");
         let early = !let_go.load(Ordering::Acquire);
         let mut m = Vec::new();
         write(&mut m, 1, 1, 0);
@@ -980,7 +959,7 @@ fn an_end_then_a_sub_of_its_number_waits_for_the_old_thread() -> Result<(), Stri
     }
     check!(gap.load(Ordering::Acquire) == 2, "group 0's thread never held");
     let mut m = Vec::new();
-    wire::flow::put_end(&mut m, 5, wire::flow::ENDED, None, None).unwrap();
+    wire::flow::put_end(&mut m, 5, wire::code::END, None, None).unwrap();
     wire::flow::put_sub(&mut m, 5, &id, wire::flow::WHOLE, wire::flow::STATE, 1, &[], None).unwrap();
     c.send(&sealed(&m));
     let early = turn_all(&[&s], &mut room, 300, || pictured(&c, 1));
@@ -1053,10 +1032,7 @@ fn a_take_s_record_names_each_thread_it_gathered() -> Result<(), String> {
     let _ = s.call(Call::Listen { resource: 1, on: true, fields: vec![0] });
     let mut o = load::Opts::new("shop", &hosts, "orders", 0x21);
     o.spread = true;
-    let stop = AtomicBool::new(false);
-    let writer = thread::spawn(move || Load::new(o).run(200, &stop, true));
-    check!(turn_all(&[&s], &mut room, 30_000, || writer.is_finished()), "the writes end");
-    writer.join().unwrap()?;
+    load_while_turning(&[&s], o, 200, 30_000)?;
     let _ = turn_all(&[&s], &mut room, 100, || false);
     check!(s.stop(), "a clean stop");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
@@ -1134,7 +1110,7 @@ fn a_late_thread_hears_each_link_down() -> Result<(), String> {
         check!(turn_all(&servers, &mut room, 20_000, linked), "the links come up before any open");
         // Each group's thread is made now, after its links are up.
         for s in &servers {
-            let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+            open(s, "orders");
         }
         let led = |g: usize| servers.iter().any(|s| s.stats().leads[g].load(Ordering::Acquire));
         check!(turn_all(&servers, &mut room, 20_000, || led(0) && led(1)), "both groups elect a leader");
@@ -1489,12 +1465,9 @@ fn a_link_one_thread_closes_hands_out_what_waits_for_another() -> Result<(), Str
     let mut all = Vec::new();
     for n in 1..=20 {
         let mut m = Vec::new();
-        let at = begin_ask(&mut m, &head(2 * n, AskKind::Write, 100, n, NO_PATH, 1));
-        let mut v = Vec::new();
-        put_value(&mut v, &Value::Text("x".repeat(20 << 10)));
-        let (p, r) = (part(0), format!("r{n}"));
-        put_ask_write(&mut m, Type::Update, &[Step::Text(&p), Step::Text(&r)], &[], None, Some(&v), Guard::None);
-        end_message(&mut m, at, 0).unwrap();
+        let h = head(2 * n, AskKind::Write, 100, n, NO_PATH, 1);
+        let long = Value::Text("x".repeat(20 << 10));
+        write_under(&mut m, &h, &[&part(0), &format!("r{n}")], Some(&long), Guard::None);
         write(&mut m, 2 * n + 1, n, 1);
         all.extend_from_slice(&sealed(&m));
     }
@@ -1582,7 +1555,7 @@ fn a_closed_resource_leaves_each_thread_s_table() -> Result<(), String> {
     let mut number = 1;
     for _ in 0..20 {
         let _ = s.call(Call::Close { resource: number });
-        number = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+        number = open(&s, "orders");
     }
     let views = s.views();
     let tables = || views.iter().map(|v| v.stats.routes.load(Ordering::Acquire)).collect::<Vec<u64>>();
@@ -1639,7 +1612,7 @@ fn a_reopen_behind_writes_on_their_way_loses_none() -> Result<(), String> {
         let come = turn_all(&[&s], &mut room, 10_000, || asks() >= from + 30 && round_done() >= 4);
         check!(come, "round {round}: the writes come");
         let _ = s.call(Call::Close { resource: number });
-        number = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+        number = open(&s, "orders");
         check!(halted(&halts).is_empty(), "round {round}: halted: {:?}", halted(&halts));
     }
     let _ = turn_all(&[&s], &mut room, 300, || false);

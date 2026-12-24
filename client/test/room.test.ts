@@ -6,32 +6,15 @@
 // resource in key.ts's `DEEP`, the list only tests fill.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { FeroError } from '../src/error.ts'
 import { DEEP } from '../src/key.ts'
 import { QUEUE_MOST } from '../src/queue.ts'
 import { NOT_NOW_MS } from '../src/route.ts'
 import { op } from '../src/index.ts'
 import { versionText } from '../src/codec/version.ts'
 import { CAP } from '../src/codec/frame.ts'
-import { type AskItem } from '../src/codec/ask.ts'
-import { fails, keyIn, opened, Script, settle } from './script.ts'
-
-/** The lens as app code holds it, untyped. */
-type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+import { fails, keyIn, lastWrite, opened, Script, settle, throwsCode, type Any } from './script.ts'
 
 DEEP.add('orders')
-
-/** The write of the last ASK sent. */
-const lastWrite = (s: Script): AskItem & { kind: 'write' } => {
-  const item = s.last().ask.item
-  assert.ok(item !== null && item.kind === 'write')
-  return item
-}
-
-/** `fn` throws a FeroError of `code`, its hint matching `hint`. */
-const throwsCode = (fn: () => unknown, code: string, hint?: RegExp): void => {
-  assert.throws(fn, (e: unknown) => e instanceof FeroError && e.code === code && (hint === undefined || hint.test(e.hint)))
-}
 
 const WAY = /Write a room with room\.set\(rows\) or room\.remove\(\)/
 

@@ -28,19 +28,20 @@ Words used throughout:
 **Files.**
 
 ```
-client/src/   index.ts (the open)  client.ts (the step object)  live.ts (drives one on Node's sockets)
+client/src/   index.ts (the open)  opening.ts (what a server's open checks too)
+              client.ts (the step object)  live.ts (drives one on Node's sockets)
               world.ts (clock, ids, timers)  node.ts (sockets, child processes)
               rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
               data.ts (the one seam onto data 5)
-              link opens route session attempts queue behind lease (each keeps its part's state)
+              net link opens route stream attempt attempts queue behind lease (each keeps its part's state)
               lens key size write op batch room setfn call handle error (the verbs)
-              select fold connect get positions (the reads)
+              select reads subs picture fold connect get positions (the reads)
               codec/ num text crc version slot value change record batch frame cursor link ask answer code flow
 client/test/  node --test; golden.test.ts reads crates/wire/golden
 crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  snap.rs  queue.rs
 ```
 
-`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `attempts.ts` the writes and calls not ended, `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
+`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `stream.ts` the session and the other streams, `attempts.ts` the writes and calls not ended (one of them is `attempt.ts`'s `Attempt`), `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `select.ts` keeps one read side a resource (`reads.ts`: its store, its selections, what each frame does); `subs.ts` puts the subscriptions on their links, and `picture.ts` joins a picture's parts. `net.ts` is what `client.ts` gives them all: the time, the links, the ways out. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
 
 **Walls**, held by `tools/walls.mjs`, and `flow`'s by its `tests/rules.rs`:
 
@@ -133,7 +134,7 @@ A write is checked in full before it takes a number (`write-surface.3`). One tha
 - One write's records stay under the kernel's batch cut of 1 MiB, reckoned as the kernel reckons it: the change's bytes, `RECORD_MOST` 52, `OP_MORE` 8 for an op, `TTL_MORE` 11 for a ttl. A batch sums its items. A merge counts, a key, `RECORD_MOST`, the row key's bytes and `FIELD_MORE` 2.
 - One ask stays under the frame cap of 4 MiB.
 
-A row's own bound of 64 MiB is not checked here: the client does not see the row. The kernel answers `too-large`.
+A row's own bound of 64 MiB is not checked here: the client does not see the row. The kernel answers `too-large` to an op whose result would pass it; a plain field write is not checked yet ([SURFACE.md](../spec/SURFACE.md) 7.2 item 16).
 
 **The queue** (`write-surface.12`). At 512 unanswered writes (`QUEUE_MOST`), or when a write would take their bytes past 64 MiB (`QUEUE_BYTES`), a write is refused `backpressure` with a retry-after of 50 ms. It counts a set, a remove, a touch, an op, a batch or a room write (as one) and each write of a `set(fn)`. It never counts fero's own (marked writes, bare marks, the lease's), calls, or a server's asks.
 
@@ -319,7 +320,7 @@ A client has one `data` Runtime and one store a resource (`whole-hold.1`), which
 
 The handle has:
 
-- `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is one live view.
+- `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is one live view. A handle kept after its end still says the place it ended at.
 - `ready`, and `closed`, which resolves when the link ends by its own `disconnect` or its resource's `destroy`. Each promise is made when first read.
 - a bound `disconnect`, safe twice.
 - no `then` (`connect.5`).
@@ -556,20 +557,20 @@ Equal bytes are half of it. The other half is that the kernel's apply, into byte
 
 [rule.ts](src/rule.ts) wraps the code that holds a rule: a block, a guard or a value. Switched off, the body is not run and the third argument stands in for it. [rule-env.ts](src/rule-env.ts), which only a runner loads, reads `RULE_OFF=<id>[:rust|:ts]`; no suffix switches both sides. It also makes the file `RULE_HIT_FILE` names once the switched marker is reached, so a runner can tell a rule no test reaches from one whose tests stay green.
 
-It lives in `client/` because the server imports the client's session code, and a browser loads `client/` alone. `flow` uses `rule!`.
+It lives in `client/` because the server imports the client's stream code, and a browser loads `client/` alone. `flow` uses `rule!`.
 
 ### 4.2 Ids held here
 
-The code is the list. `node tools/rule-scan.mjs --list` names every site in `client/src` and `crates/flow`, and the comment beside each says what it does when off. `node tools/bite.mjs client` turns each TypeScript id red, [crates/flow/tests/plants.rs](../crates/flow/tests/plants.rs) each of `flow`'s, and [world/plants.ts](../world/plants.ts) names the seeded catches (5.4).
+The code is the list. `node tools/rule-scan.mjs --list` names every site in `client/src` and `crates/flow`, and the comment beside each says what it does when off. `node tools/bite.mjs client` turns each TypeScript id red, [crates/flow/tests/plants.rs](../crates/flow/tests/plants.rs) each of `flow`'s, and [world/tally.ts](../world/tally.ts) names the seeded catches (5.4).
 
 These ids have no switch. A test holds each:
 
 | Id | Held by |
 |---|---|
 | `lens.1` | `write.test.ts`: a million steps keep and send nothing |
-| `subscribe.24`, `.26` | the rows of `write.test.ts` and `select.test.ts` on when a write resolves; no test names `.26` |
+| `subscribe.24`, `.26` | `write.test.ts` and `behind.test.ts`; no test names `.26` alone |
 | `subscribe.12` | `fold.test.ts` |
-| `subscribe.28` | `select.test.ts`; `flow`'s table |
+| `subscribe.28` | `get.test.ts`; `flow`'s table |
 | `subscribe.3` | `flow`'s table |
 | `write-surface.10`, `whole-hold.1` (the client's half) | `fold.test.ts`: only `fold.ts` writes the store, and a resource has one store |
 | `connect.1` | `fold.test.ts` |
@@ -637,8 +638,10 @@ No monitor sees a client that stops reading: its configuration, `slow`, is not b
 
 A table holds inputs against outputs, with no world. The client's run on `client/test/script.ts`, a scripted server on the client's own codec.
 
-- **C-open**, **C-write**, **C-link**, **C-select** and **C-fold** are the files of those names in `client/test/`; `lease.test.ts` is C-open's too.
-- **C-answer** (`answer.test.ts`) is 2.4's table row by row, for a write, a call and a stream the caller gives, with holes and a new life.
+- **C-open**, **C-link** and **C-fold** are the files of those names in `client/test/`; `lease.test.ts` is C-open's too.
+- **C-select** is `select.test.ts`, and beside it `picture`, `delta`, `subs`, `get` and `behind`, one file a subject.
+- **C-write** is `write.test.ts`, and beside it `issue`, `size`, `guard`, `op`, `ttl` and `queue`: what a write says, and what is refused where it is called.
+- **C-answer** is `answer.test.ts`, 2.4's table row by row, and beside it `wait`, `stream`, `call` and `mark`.
 - **C-codec** is `golden.test.ts` and `codec-*.test.ts` (3.3).
 - **F-flow** ([crates/flow/tests/common](../crates/flow/tests/common)) gives `flow` each input in each state, in both modes, holds its frames byte for byte to `wire`'s golden files, and holds CL4.
 
@@ -648,7 +651,7 @@ A change to behaviour adds or changes a row here first. A fix ships the row that
 
 A rule switched off must turn a test red, and each half of a rule with two is planted apart. The event tables catch every id.
 
-Slice 1 also has a bar on seeds: of its 62 sites with a switch (50 in TypeScript, 9 in `flow`, 3 in both), a seed must catch at least 39 (V5-61). `node world/plants.ts` reads it: seeds 1 to 20 on `base`, then `churn`, then `solo` (`methods` for a call's ids, `lapse` first for `presence-rows.1`). A catch counts only on a seed that is green with every rule on. It reads 40 ([tally.txt](../world/sweep/tally.txt)). Do not tune `churn` until a plant goes red: write down the case it should reach first.
+Slice 1 also has a bar on seeds: of its 62 sites with a switch (50 in TypeScript, 9 in `flow`, 3 in both), a seed must catch at least 39 (V5-61). `node world/tally.ts --page client` reads it: seeds 1 to 20 on `base`, then `churn`, then `solo` (`methods` for a call's ids, `lapse` first for `presence-rows.1`). A catch counts only on a seed that is green with every rule on. It reads 40 ([tally.txt](../world/sweep/tally.txt)). Do not tune `churn` until a plant goes red: write down the case it should reach first.
 
 Nine no seed catches:
 
@@ -714,7 +717,7 @@ The gates are rows of [tools/gates.mjs](../tools/gates.mjs): the quick set befor
 - `typecheck` allows only syntax that Node's type stripping can erase.
 - The client's tests need `data` linked ([tools/data.mjs](../tools/data.mjs)). The world's need Go too.
 - A change that moves a seed's line shows in `world-group` and `world-one`. Say which lines move and why. `churn` is not among the configurations they run, so after a change to the live link run `node world/sweep.ts --kept --configs churn` too.
-- `world/plants.ts` is in neither set. Run it, with the ids named, after a change to a site that has a seeded catch.
+- `node world/tally.ts --page client` is in neither set, only in `--nightly` (`world-plants`). Run it, with the ids named, after a change to a site that has a seeded catch.
 
 ## 6. Order of work
 

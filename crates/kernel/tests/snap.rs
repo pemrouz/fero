@@ -20,8 +20,7 @@ use rule::plants::Plants;
 /// the cut, and a loaded copy that judges a repeat and an ended session's
 /// attempt anew); `tier.8`, `trim-safe` with a history setting; `tier.10`,
 /// a reader or a pin that names log or a snapshot file the trim would
-/// drop. And since G4's review, whose wall reads the port's word outside
-/// strings, the `raft-snapshot` records the kernel holds: `.1`, a cut
+/// drop. And the `raft-snapshot` records the kernel holds: `.1`, a cut
 /// named one past its applied index (9 rows red); `.4`, the floor with no
 /// snapshot flushed (1); `.5`, the floor one past the flushed snapshot's
 /// index (4); `.9`, an install that keeps the log by its index alone (1).

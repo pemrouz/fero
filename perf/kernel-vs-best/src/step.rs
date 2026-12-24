@@ -1110,8 +1110,8 @@ pub(crate) fn first_green(
     }
 }
 
-/// One side alone for cachegrind: its store made and one untimed round
-/// run, then `steps` steps more. Two runs that differ only in `steps` give
+/// One side alone for cachegrind: its store of `rows` rows made and one
+/// untimed round run, then `steps` steps more. Two runs that differ only in `steps` give
 /// the counts of the steps between them. The client makes and hears each
 /// step's asks there too, so `kernel-client` and `best-client` run the
 /// same round, then only the client's part of `steps` steps more: its asks
@@ -1121,11 +1121,11 @@ pub(crate) fn first_green(
 /// untimed round, then `steps` steps more, where only `follower` has the
 /// follower apply each step's batch from its bytes and take; so
 /// `follower`'s count less `follower-leader`'s is the follower's alone.
-pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize) {
+pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize, rows: u32) {
     assert!(steps <= STEPS, "at most {STEPS} steps");
     match side {
         "kernel" | "kernel-client" => {
-            let (mut l, mut cl) = Leader::new(writers, ROWS, Shape::Whole, |_| {});
+            let (mut l, mut cl) = Leader::new(writers, rows, Shape::Whole, |_| {});
             kernel_round(&mut l, &mut cl, a, STEPS);
             if side == "kernel" {
                 kernel_round(&mut l, &mut cl, a, steps);
@@ -1139,7 +1139,7 @@ pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize) {
             println!("count: {side} with {writers} writers, {steps} steps after a round, {} asks taken", l.taken);
         }
         "best" | "best-client" => {
-            let (mut b, mut cl) = BestSide::new(ROWS, Shape::Whole, false, |_| {});
+            let (mut b, mut cl) = BestSide::new(rows, Shape::Whole, false, |_| {});
             best_round(&mut b, &mut cl, a, STEPS);
             if side == "best" {
                 best_round(&mut b, &mut cl, a, steps);
@@ -1154,7 +1154,7 @@ pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize) {
         }
         "follower" | "follower-leader" => {
             let mut kf = Follower::new();
-            let (mut l, mut cl) = Leader::new(1, ROWS, Shape::Whole, |l| {
+            let (mut l, mut cl) = Leader::new(1, rows, Shape::Whole, |l| {
                 kf.follow(l);
             });
             let mut part = [0u64; 8];

@@ -5,7 +5,7 @@
 // draws the same steps. Planted: `add` putting a number first; the made list left out.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Stream } from '../src/session.ts'
+import { Stream } from '../src/stream.ts'
 
 /** A fixed draw: a linear congruential generator, so every run is the same. */
 const draws = (seed: number): ((n: number) => number) => {

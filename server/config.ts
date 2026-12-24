@@ -433,8 +433,8 @@ const show = (v: unknown): string => {
 const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
   const v = typeof f.value === 'string' && f.from !== 'call' ? f.value.trim() : f.value
   // The text forms (`true`, `1`, digits, a list at commas) are a flag's and a variable's alone,
-  // which can carry nothing but text: a file's and the call's values are what they are (the
-  // frame's table).
+  // which can carry nothing but text: a file's and the call's values are what they are (5.7
+  // pick 7).
   const text = f.from === 'flag' || f.from === 'env'
   // A flag given more than once gives a list: `hosts` takes it, every other key one value.
   if (f.from === 'flag' && Array.isArray(v) && key !== 'hosts') return { why: `a flag given more than once gives a list, and ${key} takes one value` }

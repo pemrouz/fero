@@ -1219,13 +1219,13 @@ pub fn run(seed: u64, steps: u64) -> World {
     w
 }
 
-/// The review's case (HEAL 2.12 item 1, fixed at G13's review): leader 1
-/// commits index 3 on copies 1 and 3; copy 3 crashes and its flushed end
-/// row, index 3, goes bad, so boot cuts it and the copy is unsure; leader
-/// 1's heartbeat carries its commit held to its stale match for copy 3 (3)
-/// and to copy 3's last index (2), which lands on entry 2, of the leader's
-/// term; leader 1 goes down, and copy 3 stands for copy 2's vote. Copy 2
-/// never had index 3. Gives the world after the stand and a calm part.
+/// HEAL 2.12 item 1: leader 1 commits index 3 on copies 1 and 3; copy 3
+/// crashes and its flushed end row, index 3, goes bad, so boot cuts it and
+/// the copy is unsure; leader 1's heartbeat carries its commit held to its
+/// stale match for copy 3 (3) and to copy 3's last index (2), which lands
+/// on entry 2, of the leader's term; leader 1 goes down, and copy 3 stands
+/// for copy 2's vote. Copy 2 never had index 3. Gives the world after the
+/// stand and a calm part.
 pub fn unsure_after_a_heartbeat_below_its_cut() -> World {
     let mut w = World::three(5);
     w.write(false);
@@ -1371,19 +1371,19 @@ pub fn a_keep_replaced_before_its_flush() -> World {
     w
 }
 
-/// HEAL 7.2 item 14, the review's case, on the plain Raft stand-in: copy 2
-/// leads at term 2 with copy 3's vote while copy 1, its leader at term 1,
-/// does not hear it, and still leads. With `lost`, copy 3's vote row, the
-/// last row of its journal, goes bad: boot cuts it, so copy 3 comes back
-/// unsure at term 1, its vote for copy 2 gone; without, it comes back at
-/// term 2. Copy 1 writes a batch at term 1 and sends it to copy 3, then
-/// copy 2 sends its own. With the row kept, copy 3 refuses copy
-/// 1's term and copy 1 steps down; with it lost, copy 3 takes copy 1's
-/// batch, copy 1 commits it on copies 1 and 3, and copy 2's append of its
-/// own new batch then replaces it on copy 3 and commits there: a committed
-/// batch lost. Copy 3's log ends at term 1, so `takes` does not stop it: no
-/// guard of the copy's own bounds the term it lost. Gives the world after
-/// copy 2's commit, and a calm part if nothing broke.
+/// HEAL 7.2 item 14, on the plain Raft stand-in: copy 2 leads at term 2
+/// with copy 3's vote while copy 1, its leader at term 1, does not hear it,
+/// and still leads. With `lost`, copy 3's vote row, the last row of its
+/// journal, goes bad: boot cuts it, so copy 3 comes back unsure at term 1,
+/// its vote for copy 2 gone; without, it comes back at term 2. Copy 1
+/// writes a batch at term 1 and sends it to copy 3, then copy 2 sends its
+/// own. With the row kept, copy 3 refuses copy 1's term and copy 1 steps
+/// down; with it lost, copy 3 takes copy 1's batch, copy 1 commits it on
+/// copies 1 and 3, and copy 2's append of its own new batch then replaces
+/// it on copy 3 and commits there: a committed batch lost. Copy 3's log
+/// ends at term 1, so `takes` does not stop it: no guard of the copy's own
+/// bounds the term it lost. Gives the world after copy 2's commit, and a
+/// calm part if nothing broke.
 pub fn a_vote_row_lost_at_the_journals_end(lost: bool) -> World {
     let mut w = World::three(13);
     w.c(1).up = false;

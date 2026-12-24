@@ -93,7 +93,6 @@ extern crate alloc;
 mod heals;
 
 use core::hint::black_box;
-use std::time::Instant;
 
 use heals::{healthy, peer, Built, A, B, C, D, E, NOW, UP, W};
 use kernel::heal::{Facts, Fx, Heal, Opts, Out};
@@ -101,6 +100,10 @@ use kernel::home::{Home, Own};
 use kernel::members::{Machines, DRAINING, RETIRING};
 use kernel::stop::{free, free_rows, keeps, keeps_rows, Dials, Going, Kind, Report, Stop};
 use kernel::version::{self, Build, Gate, Held};
+
+#[path = "common/timing.rs"]
+mod timing;
+use timing::{places, shown, time_alone, timed, Read, Warm};
 
 /// The hand-over's heal: its `won` 2 ms, its answers' time and its
 /// machines' reach long, so each step may give the transfer again.
@@ -201,106 +204,40 @@ impl Front for Summed {
     }
 }
 
-/// One timed run of `inputs` inputs of `f`, in tenths of a ns an input.
-fn timed(inputs: u32, mut f: impl FnMut(u32)) -> u128 {
-    let start = Instant::now();
-    for k in 0..inputs {
-        f(k);
-    }
-    start.elapsed().as_nanos() * 10 / u128::from(inputs)
-}
-
-fn median(mut v: Vec<u128>) -> u128 {
-    v.sort_unstable();
-    v[v.len() / 2]
-}
-
-fn shown(tenths: u128) -> String {
-    format!("{}.{}", tenths / 10, tenths % 10)
-}
-
 /// The fewest warming runs, and the most.
-const WARM: (u32, u32) = (10, 60);
-
-/// Warms each case with its yardstick before it, in turn, until each
-/// case's time holds within 5 % from one run to the next, at least
-/// [`WARM`]'s first and at most its second; gives the runs made.
-fn warm(cases: &mut [&mut dyn FnMut() -> u128], yard: &mut dyn FnMut() -> u128) -> u32 {
-    let mut last = vec![u128::MAX; cases.len()];
-    let mut warmed = 0;
-    while warmed < WARM.1 {
-        let mut held = true;
-        for (case, last) in cases.iter_mut().zip(&mut last) {
-            black_box(yard());
-            let took = case();
-            held &= took.abs_diff(*last).saturating_mul(20) <= *last;
-            *last = took;
-        }
-        warmed += 1;
-        if warmed >= WARM.0 && held {
-            break;
-        }
-    }
-    warmed
-}
+const WARM: Warm = (10, 60);
 
 /// One line: a case's median time, its yardstick's, the median ratio, and
 /// with `groups` above 1 the time a group.
-fn line(name: &str, groups: u32, times: Vec<u128>, yards: Vec<u128>, ratios: Vec<u128>, warmed: u32, inputs: u32) {
-    let ratio = median(ratios);
-    let time = median(times);
-    let each = if groups > 1 { format!(", {} ns a group", shown(time / u128::from(groups))) } else { String::new() };
+fn line(name: &str, groups: u32, inputs: u32, r: &Read) {
+    let each = if groups > 1 { format!(", {} ns a group", shown(r.case / u128::from(groups))) } else { String::new() };
     println!(
-        "{name:<28} {:>9} ns, its yardstick {:>9} ns, {}.{:02} times{each}; warmed {warmed}, {inputs} inputs",
-        shown(time),
-        shown(median(yards)),
-        ratio / 100,
-        ratio % 100,
+        "{name:<28} {:>9} ns, its yardstick {:>9} ns, {} times{each}; warmed {}, {inputs} inputs",
+        shown(r.case),
+        shown(r.yard),
+        places(r.ratio),
+        r.warmed,
     );
 }
 
-/// A case, warmed, then 5 rounds of its yardstick and it.
-fn read(name: &str, groups: u32, inputs: u32, mut case: impl FnMut() -> u128, mut yard: impl FnMut() -> u128) {
-    let warmed = warm(&mut [&mut case], &mut yard);
-    let (mut times, mut yards, mut ratios) = (Vec::new(), Vec::new(), Vec::new());
-    for _ in 0..5 {
-        let y = yard().max(1);
-        let took = case();
-        times.push(took);
-        yards.push(y);
-        ratios.push(took * 100 / y);
-    }
-    line(name, groups, times, yards, ratios, warmed, inputs);
+/// A case beside its yardstick: its line.
+fn read(name: &str, groups: u32, inputs: u32, case: impl FnMut() -> u128, yard: impl FnMut() -> u128) {
+    line(name, groups, inputs, &time_alone(WARM, case, yard));
 }
 
-/// The kept form and the other, warmed together, then 5 rounds, each
-/// form's run right after a run of its yardstick, the order changed every
-/// round.
+/// The kept form and the other, in turn: a line each.
 fn pair(
     name: &str,
     other: &str,
     groups: u32,
     inputs: u32,
-    mut kept: impl FnMut() -> u128,
-    mut first: impl FnMut() -> u128,
-    mut yard: impl FnMut() -> u128,
+    kept: impl FnMut() -> u128,
+    first: impl FnMut() -> u128,
+    yard: impl FnMut() -> u128,
 ) {
-    let warmed = warm(&mut [&mut kept, &mut first], &mut yard);
-    let mut runs = [(Vec::new(), Vec::new(), Vec::new()), (Vec::new(), Vec::new(), Vec::new())];
-    for round in 0..5 {
-        for turn in 0..2 {
-            let which = (round + turn) % 2;
-            let y = yard().max(1);
-            let took = if which == 0 { kept() } else { first() };
-            let (times, yards, ratios) = &mut runs[which];
-            times.push(took);
-            yards.push(y);
-            ratios.push(took * 100 / y);
-        }
-    }
-    let [(kt, ky, kr), (ft, fy, fr)] = runs;
-    line(&format!("{name}, kept"), groups, kt, ky, kr, warmed, inputs);
-    line(&format!("{name}, {other}"), groups, ft, fy, fr, warmed, inputs);
+    let [k, f] = timing::pair(WARM, kept, first, yard);
+    line(&format!("{name}, kept"), groups, inputs, &k);
+    line(&format!("{name}, {other}"), groups, inputs, &f);
 }
 
 /// A heal's step on a built world at `now`, its facts built as Node
@@ -449,11 +386,11 @@ fn speed() {
     let inputs = 4_000_000;
     let b = healthy().build();
     let mut home: Home = b.home.clone();
-    home.apply(100, &versions_settings(2)).expect("settings");
-    home.apply(101, &versions_version(2)).expect("a version");
+    home.apply(100, &versions::settings(2, &heals::HASH, None)).expect("settings");
+    home.apply(101, &versions::version(2)).expect("a version");
     let mut own = Own::new(1);
-    own.apply(10, &versions_settings_taken(2)).expect("a take-up");
-    own.apply(11, &versions_version_taken(2)).expect("a take-up");
+    own.apply(10, &versions::settings_taken(2)).expect("a take-up");
+    own.apply(11, &versions::version_taken(2)).expect("a take-up");
     let build = Build::new(1, 3, &[(1, 1), (1, 2)]);
     let mut gate = Gate::new();
     gate.read(&home, &own, &build, Held::default());
@@ -679,23 +616,6 @@ fn consume<T>(v: T) {
 fn front_case(f: &mut impl Front, k: u32, r: Report) {
     black_box(&mut *f).told(black_box(k % THREADS), black_box(r));
     black_box(f.exits(black_box(NOW)));
-}
-
-/// The settings record of version `v`, the gate open, the old hash.
-fn versions_settings(v: u64) -> Vec<u8> {
-    versions::settings(v, &heals::HASH, None)
-}
-
-fn versions_version(v: u8) -> Vec<u8> {
-    versions::version(v)
-}
-
-fn versions_settings_taken(v: u64) -> Vec<u8> {
-    versions::settings_taken(v)
-}
-
-fn versions_version_taken(v: u8) -> Vec<u8> {
-    versions::version_taken(v)
 }
 
 mod versions;

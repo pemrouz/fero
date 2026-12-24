@@ -54,6 +54,9 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
 mod common;
+#[path = "common/timing.rs"]
+mod timing;
+use timing::{median, places, shown, tenths};
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [12; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
@@ -305,16 +308,6 @@ fn run(
     (took, yard)
 }
 
-fn median(mut v: Vec<u128>) -> u128 {
-    v.sort_unstable();
-    v[v.len() / 2]
-}
-
-/// Tenths of a nanosecond an ask, shown.
-fn shown(tenths: u128) -> String {
-    format!("{}.{}", tenths / 10, tenths % 10)
-}
-
 /// A case warmed, then timed: its line.
 #[allow(clippy::print_stdout)]
 fn read(
@@ -334,13 +327,11 @@ fn read(
         yards.push(yard * 10 / asks);
         ratios.push(took * 100 / yard.max(1));
     }
-    let ratio = median(ratios);
     println!(
-        "{name:<16} {:>7} ns an ask, the asks' CRC-32 {:>6} ns, {}.{:02} times",
+        "{name:<16} {:>7} ns an ask, the asks' CRC-32 {:>6} ns, {} times",
         shown(median(times)),
         shown(median(yards)),
-        ratio / 100,
-        ratio % 100
+        places(median(ratios))
     );
 }
 
@@ -374,7 +365,7 @@ fn the_refusal_times() {
     }
     let took = t.elapsed().as_nanos();
     assert_eq!(changed, n, "each post moves the level");
-    println!("post             {:>7} ns a post", shown(took * 10 / u128::from(n)));
+    println!("post             {:>7} ns a post", shown(tenths(took, n)));
     space.post(1 << 40, 0);
     let t = Instant::now();
     for _ in 0..n {
@@ -382,5 +373,5 @@ fn the_refusal_times() {
     }
     let took = t.elapsed().as_nanos();
     assert_eq!(changed, n, "no row handed moves the level");
-    println!("spent            {:>7} ns a row", shown(took * 10 / u128::from(n)));
+    println!("spent            {:>7} ns a row", shown(tenths(took, n)));
 }

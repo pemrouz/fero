@@ -56,6 +56,7 @@ use std::time::Duration;
 use kernel::hub::{Ask, Calls, Door, Got, Line, Part, Router, Seats, FRONT};
 use kernel::{resource_id, Tape};
 use rule::rule;
+use wire::line::call::TAKE;
 use wire::tape::{called, put_hand, put_rising, Event, Hand, Header};
 
 use crate::clock;
@@ -75,9 +76,6 @@ use crate::server::{kernel_thread, node_of, DIGEST_EVERY};
 use crate::steps::StepTimes;
 use crate::tape::{Made, TapeWriter};
 use crate::wake::Hook;
-
-/// Call 2's number (SHAPES 10.1), a take.
-const TAKE: u8 = 2;
 
 /// The most rooms out at once: a read asks two threads, health every
 /// thread, in turns of this many.

@@ -21,10 +21,10 @@
 //! **The judge** moves the log-end end (`judge.rs`): a whole-row set with
 //! a ttl, a whole-row op with one and a touch set it to W + ttl; a
 //! whole-row set or op without one, and a whole remove, clear it; a field
-//! write keeps it. W is the writer time of the leader's last seal in its
-//! term, an empty batch's seal included, and never goes back in the term
-//! ([`Expiry::now`]); before the term's first seal there is none, and
-//! what needs it is refused `retry`.
+//! write keeps it. W is the largest writer time of the leader's judged
+//! steps and seals in its term ([`Expiry::now`]), so it never goes back in
+//! the term; before the first of them there is none, and what needs it is
+//! refused `retry`.
 //!
 //! **The leader's table of ends ordered by time** is a binary heap of
 //! (end, row) pairs with lazy removal: a moved or dropped end leaves its
@@ -48,18 +48,18 @@ use alloc::vec::Vec;
 use core::cmp::Reverse;
 
 use rule::rule;
+use wire::code::DONE;
 use wire::num::{len64, Reader};
 use wire::record::{Numbers, Reason};
 
 use crate::batch::{Fit, Put, RECORD_MOST};
 use crate::chunks::Chunks;
-use crate::end::may_hold;
 use crate::group::Group;
 use crate::hand::OWN;
 use crate::judge::version_of;
 use crate::place::Place;
 use crate::streams::{Kept, Side};
-use crate::tail::{Bytes, Kind, Row, Spot};
+use crate::tail::{Kind, Row, Spot};
 
 /// A heap pair's second half for a key in the overlay: its id past this
 /// bit. A place's is its row number, below it.
@@ -68,9 +68,6 @@ const IN_OVERLAY: u64 = 1 << 32;
 /// The pairs the heap may hold past twice the live ends before it is made
 /// again from them (spec/SURFACE.md 5.13 pick 5).
 const SLACK: u64 = 64;
-
-/// The answer an expiry keeps in its stream: done, with no answer sent.
-const DONE: u8 = 0;
 
 /// A group's ends: the side table every copy keeps, and the leader's heap.
 #[derive(Debug, Default)]
@@ -92,11 +89,11 @@ pub(crate) struct Expiry {
     /// Whether Node is owed this group's earliest end as its wake: set when
     /// an end goes below every end the heap holds, when the heap is built,
     /// and by Node when the group's wake passes ([`Expiry::take_wake`];
-    /// spec/SURFACE.md 5.13, "Found on v5"). A plain write never sets it,
+    /// spec/SURFACE.md 5.13, "A quiet group"). A plain write never sets it,
     /// and it sits in the struct's spare room, so its size is as before.
     owes: bool,
-    /// W: the largest writer time of the leader's seals in its term, the
-    /// seal of an empty batch included; none before the term's first seal.
+    /// W: the largest writer time of the leader's judged steps and seals in
+    /// its term, an empty batch's seal included; none before the first.
     pub(crate) now: Option<u64>,
     /// Room for an expired row's key, and for a place's key unpacked.
     key: Vec<u8>,
@@ -339,7 +336,7 @@ impl Group {
     /// batch.
     #[cold]
     pub(crate) fn expire(&mut self, c: &mut Chunks, now: u64) {
-        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
+        let mask = self.opts.mask();
         let mut key = core::mem::take(&mut self.expiry.key);
         while let Some((end, who)) = self.expiry.due(now) {
             // The pair's row, if its end at the log end is still this one.
@@ -399,31 +396,13 @@ impl Group {
         let Some(w) = written else { return };
         let v = version_of(w.seq);
         match spot {
-            Spot::Row(r) => {
-                let p = c.place_mut(r);
-                let settled = p.end() == p.applied();
-                let bytes = may_hold(p.bytes_applied(), p.bytes_pending(), settled, false);
-                p.set_end(v, false);
-                p.set_bytes_pending(bytes);
-            }
+            Spot::Row(r) => c.place_mut(r).move_end(v, false, false),
             Spot::Overlay(id) => self.overlay.expired(id, v),
             Spot::None => {}
         }
         let sid = self.streams.find(slot, OWN);
         let kept = Kept::new(s, DONE, false, Some(v), None, self.tail.open_mark());
         self.streams.note(sid, Side::End, s, kept, true);
-        self.tail.push_quiet(Row {
-            seq: w.seq,
-            number: s,
-            floor: s,
-            sid,
-            slot,
-            kind: Kind::Remove,
-            spot,
-            path: w.path,
-            value: Bytes::default(),
-            version: v,
-            reply: None,
-        });
+        self.tail.push_silent(Row { spot, path: w.path, version: v, ..Row::new(w.seq, &n, sid, slot, Kind::Remove) });
     }
 }

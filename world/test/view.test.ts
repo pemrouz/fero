@@ -16,9 +16,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { readArgs } from '../options.ts'
 import { Runner } from '../runner.ts'
-import { HEADER, type SeedTrace, events, writeTrace } from '../tape.ts'
+import { HEADER, type SeedTrace, TAPE, events, writeTrace } from '../tape.ts'
 import { type Hop, type Path, follow, hops, page, text } from '../follow.ts'
-import { type At, type Source, Trace, messagesOf, readReal, whereOf, worldSource } from '../trace.ts'
+import { messagesOf } from '../frames.ts'
+import { type At, type Source, Trace, readReal, whereOf, worldSource } from '../trace.ts'
 import { type Counts, check, checkTrace, isDone, pick, sealLost } from '../view.ts'
 import { lostOf } from '../debug.ts'
 import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
@@ -125,9 +126,9 @@ for (const threads of THREADS) test(`TEST-08: every write answered done on base 
   else assert.ok(sum.hands > 0 && sum.parts > 0, `hand-offs and frames taken in part: ${JSON.stringify(sum)}`)
 })
 
-// Under `Inside` (spec/SHELL.md 5.1), on `disk`: no tape holds a Raft fact, so the appended, commit
+// No tape holds a Raft fact, so the appended, commit
 // and apply hops come from the replay's sent view, and the check holds the same.
-for (const threads of THREADS) test(`TEST-08 under Inside: every write answered done on disk seeds 1 to 3 is found once and in time order, under ${threads}`, async (t) => {
+for (const threads of THREADS) test(`TEST-08 on disk: every write answered done on seeds 1 to 3 is found once and in time order, under ${threads}`, async (t) => {
   const r = runner(t, threads)
   const sim = new Sim(module)
   let done = 0, appended = 0, commits = 0
@@ -231,7 +232,7 @@ for (const threads of THREADS) test(`the check's rows: each fault planted in wha
     ['a DELTA on another thread than its apply', { ...p, carried: p.applies.slice(0, 1).map((x) => ({ ...x, k: x.k + 1, n: 1e9, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch, seq: placed.seq, resource: placed.resource })) }, /: out of time order: a DELTA on server \d life \d+ thread \d+ before that (?:life|thread) applied it$/],
     ['a callback before its DELTA', calledBack, /: out of time order: client \d's DELTA before its callback \(\d+ ms after -?\d+ ms\)$/],
     ['no appended fact', { ...p, appended: null }, /: on the leader's disk: no appended fact for its index on the sealing server$/],
-    // An ask makes as many records as it has writes, one after another in one batch (spec/SHELL.md 2.15, HT6's picks, 18).
+    // An ask makes as many records as it has writes, one after another in one batch.
     ['a record more than its ask makes', made([placed.seq - 1, placed.seq], 1), /: its record: 2 in one batch, the last at \d+:\d+, and its ask makes 1$/],
     ['a record fewer', made([placed.seq], 2), /: its record: 1 in one batch, the last at \d+:\d+, and its ask makes 2$/],
     ['a record of another between them', made([placed.seq - 2, placed.seq], 2), /: its records: at \d+:-?\d+, \d+:\d+, not one after another$/],
@@ -332,7 +333,7 @@ for (const threads of ['group', 'shared4'] as const) test(`what a life's threads
     })))),
   })
   const red = (tr: Trace, want: RegExp, name: string): void => assert.match(checkTrace(tr).red ?? 'green', want, name)
-  const PART = 25, HAND = 23
+  const { part: PART, hand: HAND } = TAPE
   // A frame with asks that two threads took in part, and one thread's part of it: the event there.
   let part: { s: number, l: number, k: number, e: number } | null = null
   for (const [s, st] of trace.entries()) for (const [i, tapes] of st.tapes.entries()) for (const [k, tape] of tapes.entries()) {
@@ -387,7 +388,7 @@ for (const threads of ['group', 'shared4'] as const) test(`what a life's threads
 })
 
 test('a lapse\'s hand-offs go to every thread but the sender where groups of several resources share the threads, and to neither of `#sessions`\' two under group', async (t) => {
-  const HAND = 23
+  const HAND = TAPE.hand
   for (const threads of ['shared2', 'group'] as const) {
     const r = runner(t, threads)
     const sim = new Sim(module)
@@ -489,7 +490,9 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
     r.close()
   }
   const src = worldSource(sim, 'base-2', trace)
-  const FRAME = 1, LINK_DOWN = 10, PART = 25, HAND = 23, DIGEST = 17
+  const { frame: FRAME, part: PART, hand: HAND, digest: DIGEST } = TAPE
+  /** A link's down (SHAPES 11.10), its own number here: the viewer reads it by `TAPE`'s. */
+  const LINK_DOWN = 10
   type Events = ReturnType<typeof events>
   const lives = src.servers.map((ls) => ls.map((x) => ({ x, views: x.views(), evs: x.threads.map((th) => events(th.tape)) })))
   const headOf = (tape: Uint8Array, evs: Events): Uint8Array => tape.subarray(0, (evs[0] as Events[number]).bytes.byteOffset - tape.byteOffset)

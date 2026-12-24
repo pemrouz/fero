@@ -1,7 +1,7 @@
 //! N-sessions (server/DESIGN.md 2.12): `#sessions`' leader half in Node,
-//! with no world, on a Node of a cluster of three that drives its own Raft
-//! (`Inside`), its peers' messages written by the harness of
-//! `tests/common/inside.rs`, as `tests/node.rs` does.
+//! with no world, on a Node of a cluster of three that drives its own
+//! Raft, its peers' messages written by the harness of
+//! `tests/common/peers.rs`, as `tests/node.rs` does.
 //!
 //! - A lease row's table entry comes from an applied update. No lapse
 //!   comes before the lease's end, nor before `election_ms` after a gain;
@@ -20,20 +20,20 @@
 
 extern crate alloc;
 
-#[allow(dead_code)]
 mod common;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
-use common::inside::{self, Key, Peers, Raft};
-use kernel::{resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape};
+use common::peers::{self, framed, group_of, hello, key_of, lease, part, session, Key, Peers, Raft};
+use kernel::{resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
 #[cfg(feature = "switch")]
 use rule::copy::bites;
 use wire::answer::{Member, DONE, LAPSED};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
+use wire::code::CONFLICT;
 use wire::frame::{self, end_message, ANSWER};
-use wire::link::{put_hello, Hello, Role};
+use wire::link::Role;
 use wire::record::Body;
 use wire::tape::{self, Header};
 use wire::value::{put_value, Value};
@@ -50,34 +50,11 @@ const MEMBERS: [Member<'static>; 3] = [
 const SESSION_MS: u64 = 1_500;
 const ELECTION_MS: u64 = 10;
 
-/// SHAPES 11.7's `conflict` and `unknown`.
-const CONFLICT: u8 = 50;
-
 const SESSIONS: &str = "#sessions";
 const ORDERS: &str = "orders";
 
 /// The client link every row's asks come on.
 const LINK: u32 = 1;
-
-/// A lease row's key: a session's id in 16 lower-case hex digits.
-fn key(session: u64) -> String {
-    format!("{session:016x}")
-}
-
-/// The group of a resource a one-step key falls in.
-fn group_of(k: &str) -> u16 {
-    u16::from(wire::slot::slot_of(k.as_bytes(), 4095) >= 2048)
-}
-
-/// The first session from `from` whose lease row falls in group `g`.
-fn session(g: u16, from: u64) -> u64 {
-    (from..).find(|&s| group_of(&key(s)) == g).unwrap()
-}
-
-/// A partition of group `g`, for a write to `orders`.
-fn part(g: u16) -> String {
-    (b'a'..=b'z').map(|c| String::from(char::from(c))).find(|p| group_of(p) == g).unwrap()
-}
 
 /// The lapse writer's stream for a life of `seed`: the low 63 bits of
 /// FNV-1a 64 over the seed and the word `lapse` (S5b's pick 6).
@@ -123,7 +100,7 @@ fn records(batch: &[u8]) -> Vec<R> {
 
 /// The writer's remove of `session`'s lease, number `number` in its stream.
 fn lapse(seed: u8, session: u64, number: u64) -> R {
-    R { ty: Some(Type::Remove), rows: vec![key(session)], stream: writer(seed), number }
+    R { ty: Some(Type::Remove), rows: vec![lease(session)], stream: writer(seed), number }
 }
 
 /// A write a row sends: to `name`'s row `rows`, in `stream`, its number and
@@ -142,11 +119,6 @@ fn set<'a>(name: &'a str, rows: &'a [&'a str], stream: u64, number: u64) -> W<'a
     W { name, rows, stream, number, before: number - 1, remove: false, guard: None }
 }
 
-/// A group of `name` by its resource id and number.
-fn key_of(name: &str, g: u16) -> Key {
-    (resource_id("shop", name), g)
-}
-
 /// A Node, its tape and its effects, the harness's peers, and what a row
 /// reads of them.
 struct T {
@@ -154,9 +126,6 @@ struct T {
     tape: Tape,
     out: NodeOut,
     peers: Peers,
-    /// The entries with a batch Node appended and its Raft has not yet
-    /// committed: group, index and bytes, in the order appended.
-    pending: Vec<(Key, u64, Vec<u8>)>,
     /// Every entry with a batch committed, in order: group and bytes.
     entries: Vec<(Key, Vec<u8>)>,
     /// The answers on `LINK`, each its ask number and code, and the
@@ -207,7 +176,7 @@ impl T {
             fresh_ms: 20,
             session_ms: SESSION_MS,
             election_ms: ELECTION_MS,
-            consensus: inside::DIALS,
+            consensus: peers::DIALS,
             threads: kernel::Threads::One,
         };
         let mut t = T {
@@ -215,7 +184,6 @@ impl T {
             tape: Tape::new(&Header { epoch: 1, member: [1; 16] }, 1),
             out: NodeOut::default(),
             peers: Peers::new("shop", &MEMBERS, [1; 16], [seed; 16]),
-            pending: Vec::new(),
             entries: Vec::new(),
             said: Vec::new(),
             versions: BTreeMap::new(),
@@ -223,11 +191,7 @@ impl T {
         };
         assert_eq!(t.open(SESSIONS), 1);
         assert_eq!(t.open(ORDERS), 2);
-        let mut m = Vec::new();
-        let hello =
-            Hello { project: "shop", version: 1, lowest: 1, role: Role::Client, member: [0; 16], nonce: [5; 16] };
-        put_hello(&mut m, &hello).unwrap();
-        t.step(NodeIn::LinkUp { link: LINK, hello: &m[6..] });
+        t.step(NodeIn::LinkUp { link: LINK, hello: &hello(Role::Client, [0; 16]) });
         t
     }
 
@@ -235,26 +199,12 @@ impl T {
     /// answered.
     fn step(&mut self, i: NodeIn<'_>) {
         self.node.step(i, &mut self.tape, &mut self.out);
-        self.peers.saw(&self.out);
+        let committed = self.peers.saw(&self.node, &self.out);
+        self.entries.extend(committed);
         assert_eq!(self.out.closed, [], "a row closes no link");
-        for r in &self.out.rows {
-            let key = (r.group.resource, r.group.group);
-            match &r.body {
-                RowBody::Entry { index, batch, .. } if !batch.is_empty() => {
-                    self.pending.push((key, *index, batch.clone()));
-                }
-                RowBody::Cut { from } => self.pending.retain(|p| p.0 != key || p.1 < *from),
-                _ => {}
-            }
-        }
-        let commits: Vec<(Key, u64)> = self.node.copies().map(|(k, v)| (k, v.commit)).collect();
-        let committed = |p: &(Key, u64, Vec<u8>)| commits.iter().any(|c| c.0 == p.0 && c.1 >= p.1);
-        let (done, left): (Vec<_>, Vec<_>) = self.pending.drain(..).partition(committed);
-        self.pending = left;
-        self.entries.extend(done.into_iter().map(|p| (p.0, p.2)));
         let mut keys = Keys::new();
         for (link, f) in &self.out.frames {
-            if *link >= inside::LINK {
+            if *link >= peers::LINK {
                 // The harness's member links: Raft's messages.
                 continue;
             }
@@ -274,19 +224,6 @@ impl T {
     fn open(&mut self, name: &str) -> u64 {
         self.step(NodeIn::Line(LineCall::Open { name, options: &[8, 0] }));
         self.out.line
-    }
-
-    /// A tick at `ms` on the steady clock; the wall clock is 1,700,000,000
-    /// seconds and `ms`.
-    fn tick(&mut self, ms: u64) {
-        self.step(NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
-    }
-
-    /// This copy leads group `g` of `name` in the term after its own.
-    fn gain(&mut self, name: &str, g: u16) {
-        let key = key_of(name, g);
-        let term = self.view(key).term + 1;
-        self.elect(key, term);
     }
 
     /// This copy loses group `g` of `name`, and the new leader's log
@@ -329,11 +266,7 @@ impl T {
             put_ask_write(&mut m, Type::Update, &rows, &[], None, Some(&v), guard);
         }
         end_message(&mut m, at, 0).unwrap();
-        let mut f = Vec::new();
-        frame::begin(&mut f);
-        f.extend_from_slice(&m);
-        frame::seal(&mut f, 1, &[]).unwrap();
-        self.step(NodeIn::Frame { link: LINK, bytes: &f });
+        self.step(NodeIn::Frame { link: LINK, bytes: &framed(&m) });
         ask
     }
 
@@ -341,18 +274,7 @@ impl T {
     /// yet committed.
     fn proposed(&self, name: &str, g: u16) -> Vec<R> {
         let key = key_of(name, g);
-        self.pending.iter().filter(|p| p.0 == key).flat_map(|p| records(&p.2)).collect()
-    }
-
-    /// Commits and applies each batch appended for group `g` of `name`,
-    /// and any it seals meanwhile, as its leader.
-    fn commit(&mut self, name: &str, g: u16) {
-        let key = key_of(name, g);
-        while self.pending.iter().any(|p| p.0 == key) {
-            let before = self.pending.len();
-            self.ack(key);
-            assert!(self.pending.len() < before, "a commit of {name}'s group {g} commits nothing");
-        }
+        self.peers.pending(key).flat_map(|p| records(&p.2)).collect()
     }
 
     /// Commits and applies `batch` in group `key`, as a follower of the
@@ -374,7 +296,7 @@ impl T {
     /// the session's first write in its slot, and commits it: its version's
     /// sequence.
     fn register(&mut self, session: u64, g: u16) -> u64 {
-        let k = key(session);
+        let k = lease(session);
         let ask = self.send(&set(SESSIONS, &[&k], session, 1));
         self.commit(SESSIONS, g);
         assert_eq!(self.said(), [(ask, DONE)]);
@@ -458,7 +380,7 @@ fn a_renew_first_wins_and_the_lease_lapses_at_its_own_end() {
     // The renew, guarded at the registered version, judged at 1,400 ms and
     // proposed, but not yet applied.
     t.tick(1_400);
-    let k = key(s);
+    let k = lease(s);
     let renew = t.send(&W { guard: Some(v), ..set(SESSIONS, &[&k], s, 2) });
     assert_eq!(t.proposed(SESSIONS, 0).len(), 1);
     t.tick(2 + SESSION_MS);
@@ -485,7 +407,7 @@ fn a_lapse_first_refuses_the_renew() {
     let v = t.register(s, 0);
     t.tick(2 + SESSION_MS);
     assert_eq!(t.proposed(SESSIONS, 0), [lapse(7, s, 1)]);
-    let k = key(s);
+    let k = lease(s);
     let renew = t.send(&W { guard: Some(v), ..set(SESSIONS, &[&k], s, 2) });
     // A refusal on a row at the log end rests on it until it commits.
     assert_eq!(t.said(), []);
@@ -530,7 +452,7 @@ fn a_committed_lapse_feeds_every_other_group() {
     let v = t.register(other, 0);
     // Renewed so as not to lapse with `s`.
     t.tick(1_400);
-    let k = key(other);
+    let k = lease(other);
     let renew = t.send(&W { guard: Some(v), ..set(SESSIONS, &[&k], other, 2) });
     t.commit(SESSIONS, 0);
     assert_eq!(t.said(), [(renew, DONE)]);
@@ -605,10 +527,9 @@ fn a_row_that_is_no_lease_is_passed_over() {
     let mut t = T::new(7);
     t.gain(SESSIONS, 0);
     t.gain(SESSIONS, 1);
-    let lease = key(session(0, 1));
-    let (zero, high) = (key(0), key(1 << 63 | 5));
+    let (own, zero, high) = (lease(session(0, 1)), lease(0), lease(1 << 63 | 5));
     let rows: [&[&str]; 6] =
-        [&["00000000000000AB"], &["000000000000001"], &["zzzzzzzzzzzzzzzz"], &[&zero], &[&high], &[&lease, "x"]];
+        [&["00000000000000AB"], &["000000000000001"], &["zzzzzzzzzzzzzzzz"], &[&zero], &[&high], &[&own, "x"]];
     // Each row in a stream of its own: numbers 1, then 2.
     let write = |t: &mut T, k: usize, number: u64, remove: bool| {
         let ask = t.send(&W { remove, ..set(SESSIONS, rows[k], 10 + k as u64, number) });
@@ -699,7 +620,7 @@ fn a_close_of_sessions_keeps_the_writer_s_numbers() {
     t.step(NodeIn::Boot { first, last, end: true, rows: &rows });
     t.gain(SESSIONS, 0);
     // The session renews, its second write in its slot.
-    let k = key(s);
+    let k = lease(s);
     let ask = t.send(&set(SESSIONS, &[&k], s, 2));
     t.commit(SESSIONS, 0);
     assert_eq!(t.said(), [(ask, DONE)]);

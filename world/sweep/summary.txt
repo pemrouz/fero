@@ -1,86 +1,86 @@
-sweep base: seeds 1..1000, 1000 green, 0 red, 0 not run; 635.6 ms a seed (provisional)
+sweep base: seeds 1..1000, 1000 green, 0 red, 0 not run; 753.7 ms a seed (provisional)
   client reach: a 124, b 124, c 0, d 0, e 0; at 0: c, d, e
   refused: conflict 3862, unknown 10737, no-leader 695816, moved 66905, lapsed 709
   handoffs: 1 352052, 2 25320, 3 5064, 4 63894, 5 31535, 6 76123, 7 25320, 8 31263, 9 933, 10 63894, 11 158638, 12 887013
   lapse: removed 1723, ended 435, told lapsed 709
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 247; at 0: renewed late, answered late
   fresh: asked 79319, reached 30835, not 44732, another life's 0; at 0: another life's
-sweep solo: seeds 1..1000, 1000 green, 0 red, 0 not run; 165.8 ms a seed (provisional)
-  client reach: a 180, b 142, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 240, no-leader 8831
-  handoffs: 1 102563, 2 0, 3 0, 4 31864, 5 15344, 6 0, 7 0, 8 14965, 9 0, 10 31864, 11 0, 12 76920; at 0: 2, 3, 6, 7, 9, 11
-  lapse: removed 0, ended 0, told lapsed 0; at 0: removed, ended, told lapsed
-  lease: lapsed 0, stopped 0, renewed late 0, answered late 0, renews told conflict 0; at 0: lapsed, stopped, renewed late, answered late, renews told conflict
-sweep derive: seeds 1..1000, 1000 green, 0 red, 0 not run; 1105.7 ms a seed (provisional)
-  reach: a 1040, b 3924, c 8969, d 1536, e 11052, f 1276, g 0, h 0, i 0; at 0: g, h, i
-  client reach: a 100, b 100, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 12884, unknown 36790, no-leader 1928314, moved 311196, lapsed 650
-  handoffs: 1 469905, 2 34440, 3 4920, 4 85752, 5 42296, 6 0, 7 34440, 8 41945, 9 0, 10 85752, 11 0, 12 1698503; at 0: 6, 9, 11
-  lapse: removed 1680, ended 405, told lapsed 650
-  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 245; at 0: renewed late, answered late
-sweep crash: seeds 1..1000, 1000 green, 0 red, 0 not run; 1339.9 ms a seed (provisional)
-  reach: a 1100, b 797, c 7101, d 1777, e 7353, f 1670, g 0, h 0, i 0; at 0: g, h, i
-  client reach: a 119, b 119, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 8585, unknown 37180, no-leader 3248075, moved 282244, lapsed 893
-  handoffs: 1 702194, 2 53067, 3 7581, 4 192416, 5 92993, 6 99972, 7 53067, 8 90827, 9 0, 10 192416, 11 214906, 12 2782490; at 0: 9
-  lapse: removed 2595, ended 511, told lapsed 893
-  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 229; at 0: renewed late, answered late
-  fresh: asked 107453, reached 25566, not 72433, another life's 0; at 0: another life's
-sweep two: seeds 1..1000, 1000 green, 0 red, 0 not run; 1064.6 ms a seed (provisional)
-  reach: a 1233, b 23795, c 14742, d 3990, e 41307, f 2301, g 0, h 0, i 0; at 0: g, h, i
-  client reach: a 98, b 98, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 19320, unknown 56583, no-leader 2477255, moved 510749, lapsed 691
-  handoffs: 1 465507, 2 34062, 3 4866, 4 84024, 5 41469, 6 0, 7 34062, 8 41146, 9 0, 10 84024, 11 0, 12 1947795; at 0: 6, 9, 11
-  lapse: removed 1663, ended 425, told lapsed 691
-  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 248; at 0: renewed late, answered late
-sweep methods: seeds 1..1000, 1000 green, 0 red, 0 not run; 777.1 ms a seed (provisional)
+sweep methods: seeds 1..1000, 1000 green, 0 red, 0 not run; 911.5 ms a seed (provisional)
   client reach: a 103, b 103, c 0, d 0, e 0; at 0: c, d, e
   refused: conflict 5224, threw 4192, unknown 17327, no-leader 815656, moved 88183, retry 4458, gap 61384, lapsed 1052
   handoffs: 1 349570, 2 24510, 3 4902, 4 63138, 5 31203, 6 0, 7 24510, 8 30964, 9 0, 10 63138, 11 0, 12 1008093; at 0: 6, 9, 11
   lapse: removed 1675, ended 491, told lapsed 760
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 246; at 0: renewed late, answered late
-sweep behind: seeds 1..1000, 1000 green, 0 red, 0 not run; 1680.6 ms a seed (provisional)
-  reach: a 589, b 4639, c 26942, d 2469, e 14995, f 837, g 0, h 0, i 62720; at 0: g, h
-  client reach: a 108, b 108, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 30724, unknown 28294, no-leader 1755365, moved 234102, lapsed 682
-  handoffs: 1 470156, 2 34545, 3 4935, 4 85112, 5 42013, 6 0, 7 34545, 8 41657, 9 0, 10 85112, 11 0, 12 2396891; at 0: 6, 9, 11
-  lapse: removed 1681, ended 430, told lapsed 682
-  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 247; at 0: renewed late, answered late
-sweep cut: seeds 1..1000, 1000 green, 0 red, 0 not run; 1488.9 ms a seed (provisional)
-  reach: a 1046, b 4851, c 27063, d 5083, e 15085, f 1651, g 12, h 721, i 1628
-  client reach: a 104, b 104, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 31583, unknown 38140, no-leader 2072504, moved 326179, lapsed 763
-  handoffs: 1 474325, 2 37254, 3 5322, 4 87184, 5 43032, 6 78010, 7 37254, 8 42685, 9 0, 10 87184, 11 162616, 12 2709095; at 0: 9
-  lapse: removed 1806, ended 459, told lapsed 763
-  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 246; at 0: renewed late, answered late
-  fresh: asked 81308, reached 31221, not 46122, another life's 0; at 0: another life's
-sweep cut-one: seeds 1..1000, 1000 green, 0 red, 0 not run; 1711.2 ms a seed (provisional)
-  reach: a 958, b 335, c 1846, d 2800, e 5378, f 1498, g 0, h 1000, i 0; at 0: g, i
-  client reach: a 115, b 115, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 3344, unknown 36331, no-leader 3207888, moved 277456, lapsed 885
-  handoffs: 1 698951, 2 53067, 3 7581, 4 191480, 5 92115, 6 1000, 7 53067, 8 89875, 9 0, 10 191480, 11 2000, 12 2834942; at 0: 9
-  lapse: removed 2590, ended 494, told lapsed 885
-  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 236; at 0: renewed late, answered late
-sweep churn: seeds 1..1000, 1000 green, 0 red, 0 not run; 897.5 ms a seed (provisional)
-  client reach: a 154, b 154, c 464, d 609, e 0; at 0: e
-  refused: bad-shape 401, absent-row 9390, conflict 6934, unknown 14296, no-leader 737340, moved 75666, gap 13925, lapsed 1073
-  handoffs: 1 354328, 2 25620, 3 5124, 4 64200, 5 31724, 6 0, 7 25620, 8 31454, 9 0, 10 64200, 11 0, 12 869369; at 0: 6, 9, 11
-  lapse: removed 1757, ended 483, told lapsed 1073
-  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 248; at 0: renewed late, answered late
-sweep disk: seeds 1..1000, 1000 green, 0 red, 0 not run; 1045.5 ms a seed (provisional)
+sweep lapse: seeds 1..1000, 1000 green, 0 red, 0 not run; 965.4 ms a seed (provisional)
+  client reach: a 86, b 86, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 2984, lapsed 2929, unknown 10415, no-leader 696394, moved 66560
+  handoffs: 1 352278, 2 98655, 3 19731, 4 63462, 5 31324, 6 0, 7 98655, 8 31060, 9 0, 10 63462, 11 0, 12 846490; at 0: 6, 9, 11
+  lapse: removed 6728, ended 1800, told lapsed 2929
+  lease: lapsed 1000, stopped 1000, renewed late 0, answered late 0, renews told conflict 940; at 0: renewed late, answered late
+sweep disk: seeds 1..1000, 1000 green, 0 red, 0 not run; 610.7 ms a seed (provisional)
   client reach: a 107, b 107, c 0, d 0, e 0; at 0: c, d, e
   refused: conflict 1515, unknown 17218, no-leader 1449583, moved 115078, lapsed 857
   handoffs: 1 528480, 2 38835, 3 7767, 4 143988, 5 69560, 6 99948, 7 38835, 8 68000, 9 0, 10 143988, 11 215444, 12 1475771; at 0: 9
   lapse: removed 2652, ended 486, told lapsed 857
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 243; at 0: renewed late, answered late
   fresh: asked 107722, reached 26252, not 71723, another life's 0; at 0: another life's
-sweep lapse: seeds 1..1000, 1000 green, 0 red, 0 not run; 983.1 ms a seed (provisional)
-  client reach: a 86, b 86, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 2984, lapsed 2929, unknown 10415, no-leader 696394, moved 66560
-  handoffs: 1 352278, 2 98655, 3 19731, 4 63462, 5 31324, 6 0, 7 98655, 8 31060, 9 0, 10 63462, 11 0, 12 846490; at 0: 6, 9, 11
-  lapse: removed 6728, ended 1800, told lapsed 2929
-  lease: lapsed 1000, stopped 1000, renewed late 0, answered late 0, renews told conflict 940; at 0: renewed late, answered late
-sweep text-key: seeds 1..1000, 1000 green, 0 red, 0 not run; 1115.3 ms a seed (provisional)
+sweep crash: seeds 1..1000, 1000 green, 0 red, 0 not run; 1328.7 ms a seed (provisional)
+  reach: a 1149, b 792, c 7049, d 1762, e 7079, f 1656, g 0, h 0, i 0; at 0: g, h, i
+  client reach: a 129, b 129, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 8531, unknown 36980, no-leader 3214029, moved 280915, lapsed 874
+  handoffs: 1 698379, 2 53235, 3 7605, 4 191792, 5 92440, 6 99626, 7 53235, 8 90148, 9 0, 10 191792, 11 214240, 12 2756244; at 0: 9
+  lapse: removed 2588, ended 499, told lapsed 874
+  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 229; at 0: renewed late, answered late
+  fresh: asked 107120, reached 25736, not 71950, another life's 0; at 0: another life's
+sweep two: seeds 1..1000, 1000 green, 0 red, 0 not run; 1148.2 ms a seed (provisional)
+  reach: a 1291, b 23472, c 14663, d 4048, e 41323, f 2410, g 0, h 0, i 0; at 0: g, h, i
+  client reach: a 109, b 109, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 19216, unknown 57425, no-leader 2542152, moved 536262, lapsed 693
+  handoffs: 1 471591, 2 35007, 3 5001, 4 85296, 5 42068, 6 0, 7 35007, 8 41718, 9 0, 10 85296, 11 0, 12 1965820; at 0: 6, 9, 11
+  lapse: removed 1721, ended 429, told lapsed 693
+  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 247; at 0: renewed late, answered late
+sweep solo: seeds 1..1000, 1000 green, 0 red, 0 not run; 169.2 ms a seed (provisional)
+  client reach: a 180, b 142, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 240, no-leader 8831
+  handoffs: 1 102563, 2 0, 3 0, 4 31864, 5 15344, 6 0, 7 0, 8 14965, 9 0, 10 31864, 11 0, 12 76920; at 0: 2, 3, 6, 7, 9, 11
+  lapse: removed 0, ended 0, told lapsed 0; at 0: removed, ended, told lapsed
+  lease: lapsed 0, stopped 0, renewed late 0, answered late 0, renews told conflict 0; at 0: lapsed, stopped, renewed late, answered late, renews told conflict
+sweep derive: seeds 1..1000, 1000 green, 0 red, 0 not run; 1237.2 ms a seed (provisional)
+  reach: a 1022, b 3630, c 8716, d 1540, e 11102, f 1271, g 0, h 0, i 0; at 0: g, h, i
+  client reach: a 85, b 85, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 12510, unknown 38190, no-leader 1967946, moved 315953, lapsed 663
+  handoffs: 1 468937, 2 34944, 3 4992, 4 85832, 5 42359, 6 0, 7 34944, 8 41977, 9 0, 10 85832, 11 0, 12 1687515; at 0: 6, 9, 11
+  lapse: removed 1704, ended 414, told lapsed 663
+  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 245; at 0: renewed late, answered late
+sweep behind: seeds 1..1000, 1000 green, 0 red, 0 not run; 1924.4 ms a seed (provisional)
+  reach: a 601, b 4603, c 26826, d 2533, e 15095, f 860, g 0, h 0, i 62891; at 0: g, h
+  client reach: a 118, b 118, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 30778, unknown 28358, no-leader 1763665, moved 234380, lapsed 686
+  handoffs: 1 468085, 2 34461, 3 4923, 4 85928, 5 42386, 6 0, 7 34461, 8 42002, 9 0, 10 85928, 11 0, 12 2394892; at 0: 6, 9, 11
+  lapse: removed 1678, ended 424, told lapsed 686
+  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 244; at 0: renewed late, answered late
+sweep cut: seeds 1..1000, 1000 green, 0 red, 0 not run; 2151.7 ms a seed (provisional)
+  reach: a 1033, b 6036, c 27257, d 4989, e 16159, f 1642, g 8, h 760, i 1626
+  client reach: a 96, b 96, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 31888, unknown 37401, no-leader 2003595, moved 324177, lapsed 764
+  handoffs: 1 466383, 2 35469, 3 5067, 4 84888, 5 41939, 6 76806, 7 35469, 8 41611, 9 0, 10 84888, 11 160048, 12 2662040; at 0: 9
+  lapse: removed 1723, ended 476, told lapsed 764
+  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 244; at 0: renewed late, answered late
+  fresh: asked 80024, reached 31083, not 45127, another life's 0; at 0: another life's
+sweep cut-one: seeds 1..1000, 1000 green, 0 red, 0 not run; 1997.6 ms a seed (provisional)
+  reach: a 921, b 328, c 1924, d 2815, e 5288, f 1483, g 0, h 1000, i 0; at 0: g, i
+  client reach: a 115, b 115, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 3440, unknown 36694, no-leader 3189216, moved 278492, lapsed 832
+  handoffs: 1 699805, 2 52626, 3 7518, 4 190624, 5 91925, 6 1000, 7 52626, 8 89698, 9 0, 10 190624, 11 2000, 12 2822009; at 0: 9
+  lapse: removed 2575, ended 472, told lapsed 832
+  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 236; at 0: renewed late, answered late
+sweep churn: seeds 1..1000, 1000 green, 0 red, 0 not run; 661.0 ms a seed (provisional)
+  client reach: a 165, b 165, c 456, d 601, e 0; at 0: e
+  refused: bad-shape 399, absent-row 9371, conflict 6832, unknown 14314, no-leader 738987, moved 75942, gap 14141, lapsed 1067
+  handoffs: 1 356110, 2 25605, 3 5121, 4 64314, 5 31775, 6 0, 7 25605, 8 31495, 9 0, 10 64314, 11 0, 12 869068; at 0: 6, 9, 11
+  lapse: removed 1751, ended 485, told lapsed 1067
+  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 246; at 0: renewed late, answered late
+sweep text-key: seeds 1..1000, 1000 green, 0 red, 0 not run; 846.1 ms a seed (provisional)
   client reach: a 114, b 114, c 0, d 0, e 0; at 0: c, d, e
   refused: conflict 4107, unknown 10639, no-leader 693144, moved 67243, lapsed 752
   handoffs: 1 352591, 2 25515, 3 5103, 4 63612, 5 31418, 6 0, 7 25515, 8 31156, 9 0, 10 63612, 11 0, 12 820365; at 0: 6, 9, 11

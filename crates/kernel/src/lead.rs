@@ -63,30 +63,22 @@ use rule::rule;
 use wire::batch::HEAD;
 use wire::change::Type;
 use wire::num::len32;
-use wire::record::{Body, Outcome};
+use wire::record::Body;
 use wire::Version;
 
 use crate::apply::{check_head, kept, parts, version};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects};
-use crate::end::{after, may_hold};
+use crate::end::after;
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::Entry;
-use crate::judge::CONFLICT;
 use crate::lapse::ends;
 use crate::place::KeyWords;
 use crate::streams::Side;
 use crate::tail::{Bytes, Kind, Row, Spot};
 
-/// The refusal a deposed leader gives every answer still waiting: it cannot
-/// know whether the record will commit (SHAPES 11.7).
-pub(crate) const UNKNOWN: u8 = 91;
-/// The refusal of a write dropped while no leader is known (SHAPES 11.7).
-pub(crate) const NO_LEADER: u8 = 140;
-/// The refusal of a write dropped by a leader transfer, naming its target
-/// (SHAPES 11.7).
-pub(crate) const MOVED: u8 = 141;
+pub(crate) use wire::code::{MOVED, NO_LEADER, UNKNOWN};
 
 impl Group {
     /// E8: this copy leads in `term`. Its log end is built again from the
@@ -303,7 +295,7 @@ impl Group {
         let head = batch.head();
         check_head(opts, e, &head, base, "at the log end");
         time.end = time.end.max(head.time);
-        let mask = u16::try_from(opts.slots - 1).expect("kernel: at most 65,536 slots");
+        let mask = opts.mask();
         // Where each record starts in the entry: the batch's records come
         // after its head.
         let mut at = HEAD;
@@ -326,19 +318,7 @@ impl Group {
                 let sid = streams.find(slot, numbers.stream);
                 let k = kept(&rec.body, numbers.number, version(e.index, rec.seq), Version::ZERO, e.index);
                 streams.note(sid, Side::End, numbers.floor, k, true);
-                tail.push_folded(Row {
-                    seq: rec.seq,
-                    number: numbers.number,
-                    floor: numbers.floor,
-                    sid,
-                    slot,
-                    kind: Kind::Mark,
-                    spot: Spot::None,
-                    path: Bytes::default(),
-                    value: Bytes::default(),
-                    version: Version::ZERO,
-                    reply: None,
-                });
+                tail.push_silent(Row::new(rec.seq, &numbers, sid, slot, Kind::Mark));
                 rows += 1;
                 continue;
             }
@@ -371,8 +351,8 @@ impl Group {
                 let k = kept(&rec.body, numbers.number, v, before, e.index);
                 streams.note(sid, Side::End, numbers.floor, k, true);
             }
-            let (kind, answer, path, value) = match (change, &rec.body) {
-                (Some(ch), _) => {
+            let (kind, path, value) = match change {
+                Some(ch) => {
                     let remove = match ch.ty() {
                         Type::Update => false,
                         Type::Remove => true,
@@ -387,16 +367,11 @@ impl Group {
                     // to it, or clears it; a field record keeps it.
                     let ending = rec.expiry();
                     let ends = if remove { 0 } else { ending.unwrap_or(0) };
-                    // Whether bytes may sit in the key's records past its
-                    // applied version, as the judge sets it (DESIGN 2.5).
                     if let Some((ve, there)) = after(here, whole, remove, v) {
                         match found {
                             Ok(Id::Row(r)) => {
                                 let p = c.place_mut(r);
-                                let settled = p.end() == p.applied();
-                                let bytes = may_hold(p.bytes_applied(), p.bytes_pending(), settled, holds);
-                                p.set_end(ve, there);
-                                p.set_bytes_pending(bytes);
+                                p.move_end(ve, there, holds);
                                 // Only a row that has an end or gets one
                                 // reaches its place again (PK7).
                                 if whole && (ends != 0 || p.ends()) {
@@ -405,9 +380,7 @@ impl Group {
                                 }
                             }
                             Ok(Id::Overlay(o)) => {
-                                let bytes = may_hold(false, overlay.bytes(o), false, holds);
-                                overlay.set_end(o, ve, there);
-                                overlay.set_bytes(o, bytes);
+                                overlay.move_end(o, ve, there, holds);
                                 if whole {
                                     expiry.put_overlay(o, ends);
                                 }
@@ -439,44 +412,25 @@ impl Group {
                     } else {
                         Kind::Update(holds)
                     };
-                    (kind, v, path, value)
+                    (kind, path, value)
                 }
-                (None, Body::Outcome { outcome: Outcome::Nothing, .. }) => {
-                    (Kind::Nothing(false), before, Bytes::default(), Bytes::default())
-                }
-                // A room write that made no record answers its own version
-                // (spec/SURFACE.md 5.9, "The answers").
-                (None, Body::Outcome { outcome: Outcome::RoomNothing, .. }) => {
-                    (Kind::Nothing(true), v, Bytes::default(), Bytes::default())
-                }
-                (None, Body::Outcome { outcome: Outcome::Refusal(code), .. }) => {
-                    let current = if *code == CONFLICT { before } else { Version::ZERO };
-                    (Kind::Refusal(*code), current, Bytes::default(), Bytes::default())
-                }
-                // A take record names no place: its key is a call's path,
-                // and it changes no row. Its fold makes no running call:
-                // that call ran under the leader that took it.
-                (None, _) => {
-                    spot = Spot::None;
-                    (Kind::Call, Version::ZERO, Bytes::default(), Bytes::default())
+                None => {
+                    let kind = Kind::of(&rec.body);
+                    // A take record names no place: its key is a call's
+                    // path, and it changes no row. Its fold makes no
+                    // running call: that call ran under the leader that
+                    // took it.
+                    if kind == Kind::Call {
+                        spot = Spot::None;
+                    }
+                    (kind, Bytes::default(), Bytes::default())
                 }
             };
             if let Spot::Overlay(o) = spot {
                 overlay.hold(o);
             }
-            tail.push_folded(Row {
-                seq: rec.seq,
-                number: numbers.number,
-                floor: numbers.floor,
-                sid,
-                slot,
-                kind,
-                spot,
-                path,
-                value,
-                version: answer,
-                reply: None,
-            });
+            let row = Row::new(rec.seq, &numbers, sid, slot, kind);
+            tail.push_silent(Row { spot, path, value, version: kind.named(v, before), ..row });
             rows += 1;
         }
         tail.fold_batch(e.index, e.term, rows, head.time, mine);

@@ -26,12 +26,12 @@ What sits beside it has its own page:
 
 | Piece | Where |
 |---|---|
-| The tape's bytes: writer, strict reader, running hash | `crates/wire/src/tape.rs` |
+| The tape's bytes: writer, strict reader, running hash | `crates/wire/src/tape/` |
 | Recording and the digest: `Tape` | `crates/kernel/src/tape.rs`, called first and last in `Node::step` (`node.rs`) |
 | The tape's owner | the world (`crates/sim/src/full.rs`, `full_threads.rs`), or live each kernel thread and the tape writer (`crates/io/src/tape.rs`) |
 | The bulk bytes tapes point to | the world's journal (`crates/sim/src/full_journal.rs`), or `io`'s |
 | A trace read back and checked | `crates/sim/src/full_trace.rs`, `world/tape.ts` |
-| Replay | `crates/sim/src/replay.rs` and `replay_hub.rs`; through WASM `crates/wasm/src/replay.rs`, `calls.rs`, `sent.rs`; `world/replay.ts` |
+| Replay | `crates/sim/src/replay.rs` and `replay_hub.rs`; through WASM `crates/wasm/src/replay.rs`, `views.rs`; `world/replay.ts` |
 | Replay of one method call | `world/calls.ts` |
 | A real dir as a trace | `io::tape::Trace`, and `io`'s example `trace` |
 | The clock lint, and the check that a seed runs the same twice | `tools/clock-lint.mjs`, `world/again.ts` |
@@ -327,7 +327,7 @@ For each configuration it prints what the configuration does, its chaos in words
 
 SHAPES holds every byte: a tape file 6.2, a journal row and a segment 6.3 and 6.6, a frame 7.1, the line calls' inputs 10.1 and 10.2, the tape's kinds 10.4 and 11.10. A change to a tape's form changes SHAPES first, then `wire::tape` and its golden files.
 
-`crates/wire/src/tape.rs` cites these choices by name:
+`crates/wire/src/tape/` cites these choices by name:
 
 | Name | The choice |
 |---|---|
@@ -350,7 +350,7 @@ SHAPES holds every byte: a tape file 6.2, a journal row and a segment 6.3 and 6.
 | `input-recorder.1` | kernel `node.rs`, `step` | recorded after the step, so not at all if it panics | `crates/kernel/tests/tape.rs`; `world/replay.ts --fault --plant` |
 | `input-recorder.2` | kernel `tape.rs`, a frame and a part | a frame as two events; a part with no list | the same file, `threads.rs`, `io`'s `recorder.rs`, `tape-read` |
 | `input-recorder.3` | kernel `tape.rs`, a log read's entry; `node.rs`, a member frame | the bytes whole | the same file, `threads.rs`, `raft_door.rs` |
-| `input-recorder.5` | `io`: `kthread.rs`, the faulting thread and each other one; `hub.rs`, the wait for them all | the process stops with no tape write | `crates/io/tests/plants.rs` |
+| `input-recorder.5` | `io`: `kthread/halt.rs`, the faulting thread and each other one; `hub.rs`, the wait for them all | the process stops with no tape write | `crates/io/tests/plants.rs` |
 | `input-recorder.6` | kernel `node.rs`, a line call and the front's record; `io` `hub.rs` | the call is not recorded | `tape.rs`, `threads.rs`, `io`'s `plants.rs`, `tape-calls` |
 
 No seed catches `input-recorder.3` at the member frame: a whole frame replays as well, it is only longer. The named tests and RC1 hold it.
@@ -438,7 +438,7 @@ An ask frame is a frame that holds an `ASK`; its bytes are the value's own and m
 
 **RC2** counts reads. If a bar met with no listener is lost with one, the cost of recording reads goes to the owner ([NOTES](NOTES.md) 52). **RC3** needs no run of its own: on every seed, the line calls made are as many as the tape's call events (`tape-calls`).
 
-A missed bar is a reading, not a failure of the tool. `--write` keeps the reading in `world/pins/`: `ht3.txt` for `group`, `r6.txt` for `one`.
+A missed bar is a reading, not a failure of the tool.
 
 #### What they read
 
@@ -464,7 +464,7 @@ Both are in SHELL 5.5, with their readings, and neither has a bar of its own.
 
 - Every seed of the world gates runs 5.1's monitors, so a kernel that no longer replays turns them red, and not only a line that moved.
 - The kept fault seed is replayed, and made again, by `world/test/replay.test.ts`. If a change moves Node's inputs or effects, make the seed again (2.7) in the same commit.
-- **No gate runs `world/plant.ts` or `world/pins.ts`.** Run a check's plant (5.3) when you change the check. Run the pins, with `--write`, when you change what a tape holds.
+- **No gate runs `world/plant.ts` or `world/pins.ts`.** Run a check's plant (5.3) when you change the check. Run the pins when you change what a tape holds, and mend the table in 5.4.
 - A new input, or a new field of one, needs its kind in SHAPES, its golden file, a row in `crates/kernel/tests/tape.rs`, and its place in the strict read (5.1).
 
 ## 6. Order of work

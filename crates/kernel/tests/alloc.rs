@@ -53,6 +53,8 @@ const FILES: &[&str] = &[
     "input.rs",
     "effect.rs",
     "judge.rs",
+    "reckon.rs",
+    "end_value.rs",
     "calls.rs",
     "run_stream.rs",
     "hand.rs",
@@ -97,7 +99,7 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("window.rs", "pub(crate) fn new() -> Window {", "a new group's window, made once"),
     ("time.rs", "pub(crate) fn new(servers: u32) -> Readings {", "a Node's clock readings, made once"),
     (
-        "judge.rs",
+        "end_value.rs",
         "fn give_back(keys: &mut Keys) -> bool {",
         "an `equals` compare's blocks past 64 KiB, given back after it by `wire`'s `Keys::give_back_past` and counted (`compares_given_back`), so a round that gives back and takes again shows in the count, which `expand::a_large_equals_compare_gives_its_room_back` reads; none in steady state",
     ),
@@ -112,26 +114,26 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
 const NOT_MAKES: &[(&str, &str, usize, &str)] = &[
     ("judge.rs", "self.repeat(", 2, "the judge's own answer to a repeat, `Judge::repeat`, not a slice repeated: a write's and a bare mark's"),
     (
-        "judge.rs",
-        "core::mem::take(&mut self.warm.expand)",
+        "whole.rs",
+        "core::mem::take(&mut self.whole.key)",
         2,
-        "a merge's or a room write's buffer for its records' keys, taken from the warm buffers while each is judged and put back before the write ends, on every way out: no block is made, none given back",
+        "a merge's or a room write's buffer for its records' keys, taken while each is judged and put back before the write ends, on every way out: no block is made, none given back",
     ),
     (
-        "judge.rs",
-        "core::mem::take(&mut self.warm.steps)",
+        "whole.rs",
+        "core::mem::take(&mut self.whole.steps)",
         1,
         "a room write's given rows' steps, taken and put back as the buffer above",
     ),
     (
-        "judge.rs",
-        "core::mem::take(&mut self.warm.given)",
+        "whole.rs",
+        "core::mem::take(&mut self.whole.given)",
         1,
         "where each given row's step sits, taken and put back as the buffer above",
     ),
     (
-        "judge.rs",
-        "core::mem::take(&mut self.warm.held)",
+        "whole.rs",
+        "core::mem::take(&mut self.whole.going)",
         1,
         "the keys a room write removes, taken while each is judged and put back before its removes end",
     ),
@@ -198,9 +200,7 @@ mod room {
     /// taken while the call of the step before still runs.
     const CALL_STREAM: u64 = 5;
     const CALL_LINK: u32 = 7;
-    /// `retry` (SHAPES 11.7), which an ask behind a live call is refused
-    /// with.
-    const RETRY: u8 = 142;
+    use wire::code::RETRY;
     /// The most bytes of text a call's value holds.
     const VALUE: u64 = 64;
     /// The deriver's streams (bit 63, a name part each) and the output
@@ -632,8 +632,7 @@ mod room {
         assert!(late.is_empty(), "rooms grew after the warm-up of {WARM} rounds: {late:?}");
     }
 
-    /// `unknown` (SHAPES 11.7), which a drop answers with.
-    const UNKNOWN: u8 = 91;
+    use wire::code::UNKNOWN;
 
     /// How the older of two running calls leaves, in the two tests below.
     #[derive(Clone, Copy, Debug)]
@@ -736,7 +735,7 @@ mod room {
     }
 
     /// CP1 with whole batches through Raft (spec/SHELL.md 2.6): three
-    /// `Inside` Nodes in a ring, every frame carried at once and every
+    /// Nodes in a ring, every frame carried at once and every
     /// flush landing at once. The leader of the known keys' group takes
     /// `PER` steady writes a step from a client link, as the group's
     /// steady test draws them, each an ask of its own in one frame; the
@@ -763,10 +762,11 @@ mod room {
         use wire::answer::{Member, DONE};
         use wire::ask::{begin_ask, AskHead, AskKind, NO_PATH};
         use wire::frame::{self, end_message, ANSWER};
-        use wire::link::{put_hello, Hello, Role};
+        use wire::link::Role;
         use wire::raft::{self as rv, Kind, Raft};
         use wire::Keys;
 
+        use super::super::common::peers::hello;
         use super::{put_write, steady, Seeded, KEYS, PER, STREAMS};
 
         const IDS: [[u8; 16]; 3] = [[1; 16], [2; 16], [3; 16]];
@@ -780,12 +780,6 @@ mod room {
         /// The steps of the warm-up, and all the steps.
         const WARM: u64 = 500;
         const STEPS: u64 = WARM + 2_000;
-
-        fn hello(role: Role, member: [u8; 16]) -> Vec<u8> {
-            let mut m = Vec::new();
-            put_hello(&mut m, &Hello { project: "shop", version: 1, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
-            m[6..].to_vec()
-        }
 
         /// Three Nodes, their frames on the way, and the leader each group's
         /// `APPEND`s named last.
@@ -1121,20 +1115,22 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
 
 /// With the `tally` feature: merges and room writes in steady state make no
 /// heap call, and put back each of the four buffers they take out of the
-/// judge's warm room (DESIGN 5.5, CP1; spec/SURFACE.md 5.9). The heap scan
+/// batch's room (DESIGN 5.5, CP1; spec/SURFACE.md 5.9). The heap scan
 /// passes over those takes by text; a buffer not put back is seen here, as
 /// a buffer with no room, even when no round grows one.
 ///
 /// After a warm-up at the largest sizes, each round is a `room.set` that
-/// gives some rows and removes the others, a merge of a drawn count of keys
-/// and a `room.remove()`, each judged, sealed, appended, committed and
-/// applied. A merge of two keys or more is followed, in its batch, by a
+/// gives some rows and removes the others, a take, a merge of a drawn count
+/// of keys, a `room.remove()` and a take, each ask judged, sealed,
+/// appended, committed and applied. A merge of two keys or more is followed, in its batch, by a
 /// field write on the merged row, whose read folds the merge's sets as one
 /// run (`wire::edit::set_each`, SURFACE 5.12), and the apply folds each
 /// merge's run in one pass too (5.14): every such round is seen to fold a
-/// run. The warm room, the walk's and the apply's are held as the warm-up
-/// left them; its warm-up takes a round for each merge size, since the
-/// apply's run reads its row once.
+/// run. The judge's rooms, the walk's, the apply's and the window's with the
+/// effects' a take swaps with (rows made, made and removed, and removed,
+/// 5.15) are held as the warm-up left them; its warm-up takes a round for
+/// each merge size, since the apply's run reads its row once. It runs with
+/// nothing listening and with a listener.
 #[cfg(feature = "tally")]
 mod expand {
     use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
@@ -1160,10 +1156,12 @@ mod expand {
         keys: Keys,
         next: u64,
         index: u64,
-        /// After the warm-up, the warm room, its four buffers' rooms, the
-        /// walk's room and the apply's, which every ask must leave as they
+        /// The rooms after the warm-up, which every ask must leave as they
         /// are.
-        want: Option<(u64, [u64; 4], u64, u64)>,
+        want: Option<kernel::tally::Room>,
+        /// After the warm-up, the window's room with the effects' a take
+        /// swaps with it, which every take must leave as it is.
+        window: Option<u64>,
     }
 
     fn enc(v: &Value) -> Vec<u8> {
@@ -1179,7 +1177,8 @@ mod expand {
     }
 
     impl G {
-        fn new() -> G {
+        /// A leader, with a listener from its first take when `listen`.
+        fn new(listen: bool) -> G {
             let mut g = G {
                 g: group(&OPTS),
                 c: Chunks::new(),
@@ -1188,9 +1187,34 @@ mod expand {
                 next: 1,
                 index: 1,
                 want: None,
+                window: None,
             };
             g.g.step(&mut g.c, Input::Gained { term: 1, tail: &[] }, &mut g.fx);
+            if listen {
+                g.g.step(&mut g.c, Input::Listen(true), &mut g.fx);
+                g.take();
+            }
             g
+        }
+
+        /// The window's room and the effects' a take swaps with it.
+        fn window_room(&self) -> u64 {
+            use core::mem::size_of;
+            let cap = |n: usize| u64::try_from(n).unwrap();
+            let fx = &self.fx;
+            self.g.room().window
+                + cap(fx.notices.capacity() * size_of::<kernel::Notice>())
+                + cap(fx.before.capacity() * size_of::<kernel::Span>())
+                + cap(fx.again.capacity() * size_of::<kernel::Again>())
+                + cap(fx.arena.capacity())
+        }
+
+        /// A take: the window's room held as the warm-up left it.
+        fn take(&mut self) {
+            self.g.step(&mut self.c, Input::Take, &mut self.fx);
+            if let Some(want) = self.window {
+                assert_eq!(self.window_room(), want, "the window's room as the warm-up left it");
+            }
         }
 
         /// One ask of the write `w`, judged, sealed and applied: taken.
@@ -1220,12 +1244,13 @@ mod expand {
             self.g.step(&mut self.c, Input::Committed { index }, &mut self.fx);
             assert!(self.fx.answers.iter().all(|a| a.code == 0), "each write taken: {:?}", self.fx.answers);
             self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
-            if let Some((warm, expand, ends, apply)) = self.want {
+            if let Some(want) = &self.want {
                 let room = self.g.room();
-                assert_eq!(room.expand, expand, "ask {number}: each buffer put back, none grown");
-                assert_eq!(room.warm, warm, "ask {number}: the warm room as the warm-up left it");
-                assert_eq!(room.ends, ends, "ask {number}: the walk's room as the warm-up left it");
-                assert_eq!(room.apply, apply, "ask {number}: the apply's room as the warm-up left it");
+                assert_eq!(room.made, want.made, "ask {number}: each buffer put back, none grown");
+                assert_eq!(room.whole, want.whole, "ask {number}: the batch's room as the warm-up left it");
+                assert_eq!(room.warm, want.warm, "ask {number}: the warm room as the warm-up left it");
+                assert_eq!(room.walk, want.walk, "ask {number}: the walk's room as the warm-up left it");
+                assert_eq!(room.apply, want.apply, "ask {number}: the apply's room as the warm-up left it");
             }
         }
 
@@ -1250,10 +1275,10 @@ mod expand {
             let value = enc(&Value::Int(i32::try_from(round).unwrap()));
             let path = [Step::Text("k00"), Step::Text("b")];
             put_ask_write(&mut field, Type::Update, &rows, &path, None, Some(&value), Guard::None);
-            let runs = self.g.tally().ends_runs;
+            let runs = self.g.tally().walk_runs;
             self.asks(&[&w, &field]);
             let run = u64::from(keys > 1);
-            assert_eq!(self.g.tally().ends_runs - runs, run, "the field write's read folds the merge's sets as a run");
+            assert_eq!(self.g.tally().walk_runs - runs, run, "the field write's read folds the merge's sets as a run");
         }
 
         /// A plain set of `[part, row-00]` to an object, so a merge finds one.
@@ -1265,37 +1290,47 @@ mod expand {
         }
 
         /// One round: the room's rows given whole, then fewer, so the rest
-        /// are removed; a merge; and the room emptied.
+        /// are removed, and a take; a merge; and the room emptied, and a
+        /// take.
         fn round(&mut self, rows: u64, keys: u64, n: u64) {
             self.room(Some(ROWS), n);
             self.room(Some(rows), n);
+            self.take();
             self.object_row(n);
             self.merge(keys, n);
             self.room(None, n);
+            self.take();
         }
     }
 
     #[test]
     fn merges_and_room_writes_keep_their_buffers() {
-        let mut g = G::new();
+        for listen in [false, true] {
+            merges_and_room_writes(listen);
+        }
+    }
+
+    fn merges_and_room_writes(listen: bool) {
+        let mut g = G::new(listen);
         // The warm-up, at the largest sizes: the most keys a merge sets,
         // and the most rows given, removed by the next `room.set` and by
-        // `room.remove()`.
+        // `room.remove()`, at the smallest values and the largest.
         g.round(1, KEYS, 0);
         g.round(ROWS - 1, KEYS, 1);
+        g.round(ROWS - 1, KEYS, 99);
         // A round for each merge size, at the smallest values and the
         // largest: the apply folds a merge's run in one pass, reading its
-        // row once (spec/SURFACE.md 5.14), so the
-        // largest row short enough to sit in a place, which the field write
-        // after the run reads, comes from a merge of a few keys, not of the
-        // most.
+        // row once (spec/SURFACE.md 5.14), so the largest row short enough
+        // to sit in a place, which the field write after the run reads,
+        // comes from a merge of a few keys, not of the most.
         for keys in 1..=KEYS {
             g.round(1, keys, 0);
             g.round(1, keys, 99);
         }
         let room = g.g.room();
-        assert!(room.expand.iter().all(|&r| r > 0), "each of the four buffers has room after the warm-up: {room:?}");
-        g.want = Some((room.warm, room.expand, room.ends, room.apply));
+        assert!(room.made.iter().all(|&r| r > 0), "each of the four buffers has room after the warm-up: {room:?}");
+        g.want = Some(room);
+        g.window = Some(g.window_room());
         let mut draw = 7u64;
         for n in 2..200 {
             draw = draw.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
@@ -1329,7 +1364,7 @@ mod expand {
     /// CP1).
     #[test]
     fn a_large_equals_compare_gives_its_room_back() {
-        let mut g = G::new();
+        let mut g = G::new(false);
         let (wide, narrow) = (object(4_000, "k", 0), object(20, "k", 0));
         guarded(&mut g, "wide", &wide, None);
         guarded(&mut g, "narrow", &narrow, None);

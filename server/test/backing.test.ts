@@ -8,7 +8,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { node, value, type RowNumber, type Teller } from 'data'
-import { Backing, lifeData, type Data, type ResLine, type Told } from '../backing.ts'
+import { Backing, lifeData, type Data, type ResLine, type ToldItem } from '../backing.ts'
 import { Main, useMain } from '../main.ts'
 import { AGAIN, CALL, LEADERSHIP, NOTICES, OPENED, readItems } from '../items.ts'
 import { fero, type ServerOpened } from '../open.ts'
@@ -24,6 +24,9 @@ import { slotOfText } from '../../client/src/codec/slot.ts'
 const OUT = Symbol('remove')
 
 interface Place { readonly key: readonly Step[], readonly group: number, there: boolean, value: unknown, seq: number }
+
+/** How a take is told: kind 7 listened or lean, one notice a row; kind 7 listened a notice a change, as before 5.15; or kind 8. */
+type How = 'listened' | 'lean' | 'records' | 'again'
 
 /**
  * A row store as the kernel keeps one resource's: places numbered per group (group 1's from
@@ -121,15 +124,22 @@ class Rows {
   /**
    * One take: applies each change in order and gives its items, as the kernel gives them: per
    * group, kind 8 (`again`) with each row named once in number order and its row as the last
-   * take left it, or kind 7, listened (fields 4 and 5) or lean.
+   * take left it, or kind 7, listened (fields 4 and 5) or lean, one notice a row (spec/SURFACE.md
+   * 5.15): in the order of each row's first change, with its last change's version and type, bit
+   * 3 only if every change left the row as it was, bit 5 for a row there before and not now, and
+   * none for a row neither there before nor now; while listened, bit 2, the row now (unless bit 3
+   * or 5) and the row before on each. `records` is a listened take told a notice a change, as the
+   * kernel did before 5.15, which `data` folds the same.
    */
-  take(changes: readonly (readonly [string, unknown])[], how: 'listened' | 'lean' | 'again'): Uint8Array {
+  take(changes: readonly (readonly [string, unknown])[], how: How): Uint8Array {
     return take(...this.items(changes, how))
   }
 
   /** One take's items, as `take` gives them. */
-  items(changes: readonly (readonly [string, unknown])[], how: 'listened' | 'lean' | 'again'): [number, Uint8Array][] {
+  items(changes: readonly (readonly [string, unknown])[], how: How): [number, Uint8Array][] {
     const before = new Map<number, { there: boolean, value: unknown, seq: number }>()
+    /** Each row's notice so far, in the order of its first change: its last type, and whether every change left it as it was. */
+    const told = new Map<number, { out: boolean, same: boolean }>()
     const notices: Writer[] = [new Writer(64), new Writer(64)]
     for (const [key, v] of changes) {
       const n = this.#place([key])
@@ -143,14 +153,32 @@ class Rows {
       p.there = !out
       p.value = out ? undefined : v
       p.seq = ++this.#seq
+      const had = told.get(n)
+      told.set(n, { out, same: (had?.same ?? true) && same })
+      if (how !== 'records') continue
       const w = notices[p.group] as Writer
-      const listened = how === 'listened'
-      w.u8((out ? 2 : 0) | (listened && first ? 4 : 0) | (same ? 8 : 0) | (out ? 32 : 0))
+      w.u8((out ? 2 : 0) | (first ? 4 : 0) | (same ? 8 : 0) | (out ? 32 : 0))
       w.varint(n)
       putPosition(w, 0, p.seq)
-      if (listened && !same && !out) putValue(w, p.value)
-      if (listened && first) {
+      if (!same && !out) putValue(w, p.value)
+      if (first) {
         if (was.there) putValue(w, was.value)
+        else w.u8(0)
+      }
+    }
+    if (how === 'listened' || how === 'lean') {
+      for (const [n, { out, same }] of told) {
+        const p = this.places.get(n) as Place
+        const b = before.get(n) as { there: boolean, value: unknown, seq: number }
+        if (!b.there && !p.there) continue
+        const listened = how === 'listened'
+        const w = notices[p.group] as Writer
+        w.u8((out ? 2 : 0) | (listened ? 4 : 0) | (same ? 8 : 0) | (b.there && !p.there ? 32 : 0))
+        w.varint(n)
+        putPosition(w, 0, p.seq)
+        if (!listened) continue
+        if (!same && p.there) putValue(w, p.value)
+        if (b.there) putValue(w, b.value)
         else w.u8(0)
       }
     }
@@ -306,30 +334,38 @@ test('listen is call 7 at once: fields as one-step paths, [] and null the whole 
   k.listen(true, null)
   k.listen(false, null)
   assert.deepEqual(calls.map((c) => { const x = c as { on: boolean, fields: FieldList | null }; return [x.on, fieldText(x.fields)] }), [[true, ['a', 'b']], [true, null], [true, null], [false, null]])
-  assert.equal(k.listening(), false)
 })
 
-test('a listened take is told as one commit over both groups: bit 2 and field 5, a remove and a row left as it was', async () => {
-  await withData(({ line, m, rows }) => {
-    rows.put('p0', 1)
-    rows.put('p1', 2)
-    rows.put('p2', 3)
-    open(line, m)
-    const d = m.data('orders')
-    const { sets, obj } = mirror()
-    d.connect(obj, 'v')
-    assert.deepEqual(sets, [{ p0: 1, p1: 2, p2: 3 }])
-    const listens = line.calls.filter((c) => c.call === 'listen')
-    assert.deepEqual(listens, [{ call: 'listen', res: 1, on: true, fields: null }])
-    // p0, p1 and p2 in group 1, p3 in group 0 (by their slots): both groups' items in one take.
-    assert.deepEqual(['p0', 'p1', 'p2', 'p3'].map((k) => slotOfText(k) >= 2048 ? 1 : 0), [1, 1, 1, 0])
-    line.takes.push(rows.take([['p0', 10], ['p2', OUT], ['p1', 2], ['p3', 4], ['p0', 11]], 'listened'))
-    m.turn()
-    assert.equal(m.told, 1)
-    assert.deepEqual(sets, [{ p0: 1, p1: 2, p2: 3 }, { p0: 11, p1: 2, p3: 4 }], 'one commit')
-    assert.deepEqual(Object.keys(d[value] as object), ['p0', 'p1', 'p3'], 'text key order')
+for (const how of ['listened', 'records'] as const) {
+  test(`a listened take is told as one commit over both groups: bit 2 and field 5, a remove and a row left as it was (${how === 'listened' ? 'one notice a row, as the kernel tells it' : 'two notices of one row, which data folds the same'})`, async () => {
+    await withData(({ line, m, rows }) => {
+      rows.put('p0', 1)
+      rows.put('p1', 2)
+      rows.put('p2', 3)
+      open(line, m)
+      const d = m.data('orders')
+      const { sets, obj } = mirror()
+      d.connect(obj, 'v')
+      assert.deepEqual(sets, [{ p0: 1, p1: 2, p2: 3 }])
+      const listens = line.calls.filter((c) => c.call === 'listen')
+      assert.deepEqual(listens, [{ call: 'listen', res: 1, on: true, fields: null }])
+      // p0, p1 and p2 in group 1, p3 in group 0 (by their slots): both groups' items in one take.
+      assert.deepEqual(['p0', 'p1', 'p2', 'p3'].map((k) => slotOfText(k) >= 2048 ? 1 : 0), [1, 1, 1, 0])
+      const changes: [string, unknown][] = [['p0', 10], ['p2', OUT], ['p1', 2], ['p3', 4], ['p0', 11]]
+      const taken = rows.take(changes, how)
+      const { k, log } = withTeller({ notice: ((flags: number, num: number) => { log.push(`${flags} ${num}`) }) as never })
+      const t = told(taken)
+      k.tell(t.bytes, t.items)
+      // Group 0's p3 (0), then group 1's p0 (1,024), p2 (1,026) and p1 (1,025): p0 once or twice.
+      assert.deepEqual(log.filter((l) => l !== 'begin' && l !== 'end'), how === 'listened' ? ['4 0', '4 1024', '38 1026', '12 1025'] : ['4 0', '4 1024', '38 1026', '12 1025', '0 1024'])
+      line.takes.push(taken)
+      m.turn()
+      assert.equal(m.told, 1)
+      assert.deepEqual(sets, [{ p0: 1, p1: 2, p2: 3 }, { p0: 11, p1: 2, p3: 4 }], 'one commit')
+      assert.deepEqual(Object.keys(d[value] as object), ['p0', 'p1', 'p3'], 'text key order')
+    })
   })
-})
+}
 
 test('a row number of 2^32 - 3, the most the line carries under `group`, is read whole by the turn, the backing and data (SHELL 2.15 row 2)', async () => {
   // Under a thread a group, group 1's place 2^31 - 2 goes up the line as 2p + 1.
@@ -533,9 +569,9 @@ const withTeller = (over: Parameters<typeof fakeTeller>[0] = {}, broken: boolean
 }
 
 /** The kind 7 and kind 8 items of a take, as the backing is told them. */
-const told = (bytes: Uint8Array): { bytes: Uint8Array, items: Told[] } => ({
+const told = (bytes: Uint8Array): { bytes: Uint8Array, items: ToldItem[] } => ({
   bytes,
-  items: readItems(bytes, bytes.length).flatMap((it): Told[] => it.kind === NOTICES ? [{ kind: NOTICES, body: it.notices }] : it.kind === AGAIN ? [{ kind: AGAIN, body: it.rows }] : []),
+  items: readItems(bytes, bytes.length).flatMap((it): ToldItem[] => it.kind === NOTICES ? [{ kind: NOTICES, body: it.notices }] : it.kind === AGAIN ? [{ kind: AGAIN, body: it.rows }] : []),
 })
 
 test('a call after the notices in one take sees data told first (the flush at the first item that is not a notice)', async () => {

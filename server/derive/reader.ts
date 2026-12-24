@@ -32,7 +32,7 @@ export interface Fed {
 /** Call 3, as a life uses it. */
 export interface Feed {
   /** A sub number no other subscription of this process holds. */
-  fresh(): number
+  nextSub(): number
   /** One SUB message, whole, on local link 0, with its reader. */
   sub(message: Uint8Array, reader: Fed): void
   /** Closes a subscription the life made that the server has not ended. */
@@ -69,7 +69,7 @@ export const slotsOf = (g: number, n: number): readonly [number, number] => {
 }
 
 /** One life's SUBs and their queue. */
-export class Reader {
+export class SourceReader {
   readonly #feed: Feed
   /** Per source slot, the last sequence read; a slot with none reads 0. */
   readonly #read = new Map<number, number>()
@@ -116,7 +116,7 @@ export class Reader {
       const [first, past] = slotsOf(g, source.groups)
       const cursor: SlotAt[] = slots.filter((s) => s >= first && s < past).map((s) => ({ slot: s, at: { epoch: 0, seq: this.#read.get(s) as number } }))
       if (cursor.length === 0) cursor.push({ slot: first, at: { epoch: 0, seq: 0 } })
-      const sub = this.#feed.fresh()
+      const sub = this.#feed.nextSub()
       const w = new Writer(64 + cursor.length * 8)
       putSub(w, { sub, resource: source.id, selector: WHOLE, mode: LOG, group: g, cursor, key: null })
       let ended = false

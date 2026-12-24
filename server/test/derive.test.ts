@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
-import { FRESH_BASE, Main, useMain } from '../main.ts'
+import { SUB_BASE, Main, useMain } from '../main.ts'
 import { ANSWERS, BATCH, ENDED, NOTICES, OPENED } from '../items.ts'
 import { answer, answerItem, aroundMain, batch, ended, notices, opened, scripted, settle, take, type Script } from './stub.ts'
 import { type ReadQuery } from '../line.ts'
@@ -154,16 +154,16 @@ test('the main thread keeps each id, gives fresh sub numbers above app code\'s, 
     await handle(line, m, 'orders', 1)
     assert.deepEqual(m.idOf('orders'), Uint8Array.from({ length: 16 }, (_, k) => k + 1), 'kind 10\'s id')
     assert.equal(m.idOf('totals'), undefined)
-    assert.equal(m.fresh(), FRESH_BASE + 1)
+    assert.equal(m.nextSub(), SUB_BASE + 1)
     const id = m.idOf('orders') as Uint8Array
     let batches = 0
     let ends = 0
     m.sub(subOf(4, id), { batch: () => { batches++ }, end: () => { ends++ } })
-    assert.equal(m.fresh(), FRESH_BASE + 1, 'app code\'s own numbers stay below')
-    m.sub(subOf(FRESH_BASE + 1, id), { batch: () => {}, end: () => {} })
-    assert.equal(m.fresh(), FRESH_BASE + 2, 'one above the highest made')
+    assert.equal(m.nextSub(), SUB_BASE + 1, 'app code\'s own numbers stay below')
+    m.sub(subOf(SUB_BASE + 1, id), { batch: () => {}, end: () => {} })
+    assert.equal(m.nextSub(), SUB_BASE + 2, 'one above the highest made')
     m.sub(subOf(7, id), { batch: () => {}, end: () => {} })
-    assert.equal(m.fresh(), FRESH_BASE + 2, 'a lower number made later moves nothing')
+    assert.equal(m.nextSub(), SUB_BASE + 2, 'a lower number made later moves nothing')
     m.unsub(4)
     const last = line.calls[line.calls.length - 1] as { call: 'sub', body: Uint8Array }
     assert.equal(last.call, 'sub')
@@ -231,8 +231,8 @@ test('derive() refuses what is not a server handle, and a life with no client; i
     await run.stop()
     await two.stop()
     await settle()
-    // A notice wakes the main thread whether or not something listens, so no deriver listens
-    // (amended before R4b): a listen would make each notice carry its row's bytes.
+    // A notice wakes the main thread whether or not something listens, so no deriver listens:
+    // a listen would make each notice carry its row's bytes.
     assert.deepEqual(line.calls.filter((c) => c.call === 'listen'), [])
   })
   await withMain(async (line, m) => {
@@ -357,7 +357,7 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     const subs = line.calls.filter((c) => c.call === 'sub').map((c) => (c as { body: Uint8Array }).body)
     assert.equal(subs.length, 2, 'one SUB a source group')
     const made = subs.map((b) => readSub(b.subarray(MESSAGE_HEAD)))
-    assert.deepEqual(made.map((x) => [x.sub, x.group, x.mode]), [[FRESH_BASE + 1, 0, LOG], [FRESH_BASE + 2, 1, LOG]])
+    assert.deepEqual(made.map((x) => [x.sub, x.group, x.mode]), [[SUB_BASE + 1, 0, LOG], [SUB_BASE + 2, 1, LOG]])
     // A record of group 0's, on its SUB.
     const k = ((): string => { for (let i = 0; ; i++) if (slotOfText(`k${i}`) < 2048) return `k${i}` })()
     const b = new Writer(128)
@@ -366,7 +366,7 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     ])
     const itemOf = (bytes: Uint8Array): Uint8Array => {
       const item = new Writer(256)
-      item.varint(FRESH_BASE + 1); item.raw(ids.get('orders') as Uint8Array); item.u16(0); item.raw(bytes)
+      item.varint(SUB_BASE + 1); item.raw(ids.get('orders') as Uint8Array); item.u16(0); item.raw(bytes)
       return item.copy()
     }
     line.takes.push(take([BATCH, itemOf(b.copy())]))
@@ -383,7 +383,7 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     assert.deepEqual(printed, ['deriver'], 'fn\'s throw went to the main thread\'s printer')
     assert.match(said[0] ?? '', /ended a life: fn threw/)
     const ends = line.calls.filter((c) => c.call === 'sub' && (c as { body: Uint8Array }).body[0] === END)
-    assert.deepEqual(ends.map((c) => readEnd((c as { body: Uint8Array }).body.subarray(MESSAGE_HEAD)).sub), [FRESH_BASE + 1, FRESH_BASE + 2])
+    assert.deepEqual(ends.map((c) => readEnd((c as { body: Uint8Array }).body.subarray(MESSAGE_HEAD)).sub), [SUB_BASE + 1, SUB_BASE + 2])
     assert.ok(m.due() !== null, 'the pause asks for a step at its end')
     // The reader's own marks: each start also reads its done streams', with bit 50 of the name part
     // set.
@@ -431,8 +431,8 @@ test('the deriver holds the source and the target: an app that destroys its hand
   })
 })
 
-// R4c's review, point 3: a name's streams are kept per client, so one runner of a name at a time.
-test('derive() refuses a name that already derives on the main thread, until its runner has stopped (R4c\'s review)', async () => {
+// A name's streams are kept per client, so one runner of a name at a time.
+test('derive() refuses a name that already derives on the main thread, until its runner has stopped', async () => {
   await withMain(async (line, m) => {
     const orders = await handle(line, m, 'orders', 1)
     const totals = await handle(line, m, 'totals', 2)

@@ -15,11 +15,16 @@
 //       a line an id, a line a page, then `ok tally: <n> of 138 caught, bar 118, ...` or
 //       `FAIL tally: ...`, and the client's sites caught by a seed against its own bar (39 of 62).
 //       `--tables` runs no world plant: the named tests and the kernel's lead-plants alone.
+//   node world/tally.ts --page client [<id>...] [--out <dir>] [--jobs 2] [--resume]
+//       the client's sites alone (client DESIGN 5.4), each by seeds alone: a line a site with the
+//       check that went red, then `ok tally client: <n> of 62 sites caught by a seed, bar 39` or
+//       `FAIL tally client: ...`. With ids, those sites alone and no bar.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { ROOT, modulePath } from './wasm.ts'
-import { SITES, configsOf } from './plants.ts'
+
+type Half = 'rust' | 'ts'
 
 const range = (stem: string, ns: readonly number[]): string[] => ns.map((n) => `${stem}.${n}`)
 
@@ -48,10 +53,44 @@ const SLICE = { all: 138, bar: 118 }
 /** Ids 4.4 counts as switched though no site holds them, with the reason. */
 const NO_SITE: Readonly<Record<string, string>> = { 'world.5': 'J12: ctx.now() and ctx.id() are not built (7.2)' }
 
+/** A client site: its id, the side its off form switches, the check client DESIGN 4.2 names, and the reach count (its 5.5) it waits on, if any. */
+interface Site { readonly id: string, readonly side: Half | 'both', readonly catch: string, readonly reach?: string }
+
+const ts = (id: string, c: string, reach?: string): Site => ({ id, side: 'ts', catch: c, ...(reach === undefined ? {} : { reach }) })
+const rust = (id: string, c: string, reach?: string): Site => ({ id, side: 'rust', catch: c, ...(reach === undefined ? {} : { reach }) })
+
+/** The client's sites that have a seeded catch. */
+const SITES: readonly Site[] = [
+  ts('write-surface.2', 'CL2'), ts('subscribe.25', 'M-ryw'), ts('write-surface.13', 'CL1'), ts('error-shape.1', 'M-inside'),
+  ts('client-sessions.1', 'F-02'), ts('client-sessions.2', 'F-02'), ts('client-sessions.7', 'M-finish'),
+  ts('stream-numbers.1', 'F-02'), ts('stream-numbers.2', 'M-finish'), ts('stream-numbers.3', 'M-finish'),
+  ts('stream-numbers.6', 'M-order'), ts('stream-numbers.9', 'F-02'),
+  ts('methods.1', 'CL7'), ts('stream-numbers.14', 'F-02'), ts('route-smart.1', 'M-finish'), ts('route-smart.2', 'M-inside'),
+  ts('positions.2', 'M-mono'), ts('open.6', 'M-finish'), ts('world.1', 'world'),
+  ts('selection.1', 'M-cover'), ts('selection.4', 'CL3'), ts('selection.5', 'M-cover', 'c'), ts('selection.2', 'F-04'), ts('selection.3', 'F-04'),
+  ts('subscribe.11', 'M-rows'), ts('subscribe.13', 'CL3'), ts('subscribe.14', 'F-04'), ts('subscribe.16', 'CL3'),
+  ts('subscribe.18', 'M-finish', 'b'), ts('subscribe.20', 'M-finish', 'b'), ts('hold.1', 'CL3'),
+  ts('subscribe.15', 'F-04'), ts('commit-object.1', 'CL3'), ts('commit-object.2', 'total'), ts('fold-all.1', 'M-rows'), ts('connect.3', 'CL3'),
+  ts('get.2', 'CL6'), ts('presence-rows.1', 'M-lease'),
+  rust('subscribe.1', 'F-04', 'a'), rust('subscribe.2', 'F-04', 'a'), rust('subscribe.4', 'F-04', 'a'), rust('subscribe.5', 'F-04', 'a'),
+  rust('subscribe.7', 'M-finish', 'a'), rust('positions.1', 'CL3'), rust('subscribe.6', 'M-flow'), rust('subscribe.32', 'CL4'), rust('subscribe.31', 'CL5'),
+  { id: 'subscribe.37', side: 'both', catch: 'M-cover', reach: 'd' }, { id: 'subscribe.41', side: 'both', catch: 'M-time' },
+]
+/** Every client site with an off form, and the bar on those a seed catches (client DESIGN 5.4), fixed before the first run. */
+const CLIENT = { all: 62, bar: 39 }
+
+/** A client site's configurations: a call's ids run on `methods` alone, and the lease's renew on `lapse` first. */
+const configsOf = (id: string): readonly string[] => {
+  if (id === 'methods.1' || id === 'stream-numbers.14') return ['methods']
+  if (id === 'presence-rows.1') return ['lapse', 'base', 'churn']
+  return ['base', 'churn', 'solo']
+}
+
 /**
- * Each id's configurations for a seed: this page's from 4.2, `leader` and `part` read on those
- * that exist; the deriver's from its 4.1, its `base` read as `derive`; the recorder's on `base`.
- * Else the client's `configsOf`, for an id its `SITES` has.
+ * Each id's configurations for a seed in the whole tally: the server page's from 4.2, `leader` and
+ * `part` read on those that exist; the deriver's from its 4.1, its `base` read as `derive`; the
+ * recorder's on `base`. Else the client's `configsOf`, for an id its `SITES` has. `open.6` and
+ * `world.1` are on both lists: here they count for the server's page, on `base` alone.
  */
 const SEEDED: Readonly<Record<string, readonly string[]>> = {
   'route-forward.1': ['base'], 'route-forward.2': ['base', 'crash', 'methods'], 'route-forward.3': ['methods', 'crash'],
@@ -66,8 +105,6 @@ const SEEDED: Readonly<Record<string, readonly string[]>> = {
   'srchi-marks.10': ['crash', 'derive'], 'srchi-marks.11': ['crash'], 'srchi-marks.12': ['derive'], 'srchi-marks.14': ['crash', 'derive'],
   'input-recorder.1': ['base'], 'input-recorder.2': ['base'], 'input-recorder.3': ['base'], 'input-recorder.6': ['base'],
 }
-
-type Half = 'rust' | 'ts'
 
 /** Whether a kept output is read again (`--resume`): never by default, since the code may have moved. */
 let resume = false
@@ -98,22 +135,89 @@ const pool = async <T>(items: readonly T[], jobs: number, f: (x: T) => Promise<v
   }))
 }
 
+/** A plant: an id's halves switched off, and the configurations to try in turn. */
+interface Plant { readonly id: string, readonly off: string, readonly halves: readonly Half[], readonly configs: readonly string[] }
+const halvesOf = (side: Site['side']): readonly Half[] => (side === 'both' ? ['rust', 'ts'] : [side])
+const plantOf = (id: string, side: Site['side'], configs: readonly string[]): Plant =>
+  ({ id, off: side === 'both' ? id : `${id}:${side}`, halves: halvesOf(side), configs })
+
+/** What a plant gave: the last configuration tried, the runner's last word there, and how often its TypeScript marker was reached. */
+interface Reading { readonly config: string, readonly got: 'red' | 'green' | 'none', readonly line: string, readonly reached: string }
+
+/** One plant, `world/run.ts --plant`, seeds 1 to 20 of each configuration until one is red. */
+const plantOne = async (out: string, wasm: string, p: Plant): Promise<Reading> => {
+  let r: Reading = { config: '', got: 'none', line: '', reached: '-' }
+  for (const c of p.configs) {
+    const [config, ...extra] = c.split(' ')
+    const text = await cached(out, `plant-${p.off}-${c}`, () => exec(process.execPath, ['--experimental-strip-types', '--no-warnings', 'world/run.ts', '--plant', config as string, '--seeds', '1..20', ...extra], { FERO_WASM: wasm, RULE_OFF: p.off }))
+    const line = /^(?:ok|FAIL) plant .*$/m.exec(text)?.[0] ?? `${/^exit .*/.exec(text)?.[0]}: ${text.trim().split('\n').at(-1)}`
+    const got = line.startsWith('ok ') ? 'red' : /^FAIL plant \S+: no seed of/.test(line) ? 'green' : 'none'
+    r = { config: c, got, line, reached: /its TypeScript marker was reached (\d+) times/.exec(text)?.[1] ?? '-' }
+    // Green goes on to the next configuration. A seed red with every rule on, or a command that did not run, is no reading and stops the plant.
+    if (got !== 'green') break
+  }
+  const said = { red: `: red on ${r.config}`, green: `: green on ${p.configs.join(', ')}`, none: ` on ${r.config}: no reading: ${r.line}` }
+  process.stderr.write(`plant ${p.off}${said[r.got]}\n`)
+  return r
+}
+
+/** The check that went red: a monitor's name, or the red text's first words. */
+const checkOf = (line: string): string => /monitor: ([^:]+):/.exec(line)?.[1] ?? line.replace(/^ok plant [^:]+: red on \S+ seed \d+, /, '').slice(0, 40)
+
+/** The client's page alone: its sites, or those of `only`, each by a seed, with the check that went red beside the one the page names. */
+const clientPage = async (out: string, jobs: number, only: readonly string[]): Promise<number> => {
+  const none = only.filter((id) => !SITES.some((s) => s.id === id))
+  if (none.length > 0) {
+    process.stderr.write(`world/tally.ts: no seeded site ${none.join(', ')}\n`)
+    return 2
+  }
+  const sites = SITES.filter((s) => only.length === 0 || only.includes(s.id))
+  const wasm = modulePath()
+  const got = new Map<string, Reading>()
+  await pool(sites, jobs, async (s) => { got.set(s.id, await plantOne(out, wasm, plantOf(s.id, s.side, configsOf(s.id)))) })
+  let caught = 0
+  for (const s of sites) {
+    const r = got.get(s.id) as Reading
+    if (r.got === 'red') caught++
+    const check = r.got === 'red' ? checkOf(r.line) : '-'
+    const note = r.got !== 'red' ? `green: ${r.line}` : check === s.catch ? '' : `4.2 names ${s.catch}`
+    console.log(`plant ${s.id} (${s.side}): ${r.got === 'red' ? `${r.config}, ${check}` : 'not caught'}; marker reached ${r.reached}${s.reach === undefined ? '' : `; reach (${s.reach})`}${note === '' ? '' : `; ${note}`}`)
+  }
+  if (only.length > 0) return 0
+  const met = caught >= CLIENT.bar
+  console.log(`${met ? 'ok' : 'FAIL'} tally client: ${caught} of ${CLIENT.all} sites caught by a seed, bar ${CLIENT.bar} (${sites.length} with a seeded catch tried)`)
+  return met ? 0 : 1
+}
+
 const main = async (argv: readonly string[]): Promise<number> => {
   let out = path.join(ROOT, 'target', 'world', 'tally')
-  let jobs = 2, tables = false
-  for (let k = 0; k < argv.length; k += 2) {
-    if (argv[k] === '--tables' || argv[k] === '--resume') {
-      if (argv[k] === '--tables') tables = true
-      else resume = true
-      k--
-    } else if (argv[k] === '--out' && argv[k + 1] !== undefined) out = path.resolve(argv[k + 1] as string)
-    else if (argv[k] === '--jobs' && /^[1-9]$/.test(argv[k + 1] ?? '')) jobs = Number(argv[k + 1])
+  let jobs = 2, tables = false, client = false
+  const only: string[] = []
+  for (let k = 0; k < argv.length; k++) {
+    const a = argv[k] as string, value = argv[k + 1]
+    if (a === '--resume') resume = true
+    else if (a === '--tables' && !client) tables = true
+    else if (a === '--page' && value === 'client' && !tables) {
+      client = true
+      k++
+    } else if (a === '--out' && value !== undefined) {
+      out = path.resolve(value)
+      k++
+    } else if (a === '--jobs' && /^[1-9]$/.test(value ?? '')) {
+      jobs = Number(value)
+      k++
+    } else if (client && !a.startsWith('--')) only.push(a)
     else {
-      process.stderr.write(`world/tally.ts: no option ${argv[k] ?? ''}\n`)
+      process.stderr.write(`world/tally.ts: no option ${a}\n`)
       return 2
     }
   }
   mkdirSync(out, { recursive: true })
+  return client ? await clientPage(out, jobs, only) : await tally(out, jobs, tables)
+}
+
+/** The whole tally: every page's ids, by the named tests and, unless `tables`, by the seeds. */
+const tally = async (out: string, jobs: number, tables: boolean): Promise<number> => {
   const node = process.execPath
   const simRun = path.join(ROOT, 'target', 'release', 'sim-run')
 
@@ -139,12 +243,18 @@ const main = async (argv: readonly string[]): Promise<number> => {
   // The Rust bites: each `*_off_bites` test of the kernel's and the ids it names; then flow's list and io's.
   const rsRed = new Map<string, string>()
   const testDir = path.join(ROOT, 'crates', 'kernel', 'tests')
-  const kernelTests = readdirSync(testDir).filter((f) => f.endsWith('.rs') && readFileSync(path.join(testDir, f), 'utf8').includes('_off_bites()')).map((f) => f.slice(0, -3))
+  // A test's source: its file, then the folder of each module it names.
+  const testSource = (file: string): string => {
+    const src = readFileSync(path.join(testDir, file), 'utf8')
+    const folders = [...src.matchAll(/^mod (\w+);/gm)].map((m) => path.join(testDir, m[1] as string)).filter((d) => existsSync(d))
+    return [src, ...folders.flatMap((d) => readdirSync(d).map((f) => readFileSync(path.join(d, f), 'utf8')))].join('\n')
+  }
+  const kernelTests = readdirSync(testDir).filter((f) => f.endsWith('.rs') && testSource(f).includes('_off_bites()')).map((f) => f.slice(0, -3))
   const offBites = await cached(out, 'cargo-off-bites', () => exec('cargo', ['test', '--release', '-j', '2', '-p', 'kernel', '--features', 'switch', ...kernelTests.flatMap((t) => ['--test', t]), '--', '_off_bites']))
   for (const t of kernelTests) {
-    const src = readFileSync(path.join(testDir, `${t}.rs`), 'utf8')
+    const src = testSource(`${t}.rs`)
     for (const m of src.matchAll(/fn (\w+_off_bites)\(\)([\s\S]*?)(?=\nfn |\n#\[test\]|$)/g)) {
-      if (!new RegExp(`^test ${m[1]} \\.\\.\\. ok$`, 'm').test(offBites)) continue
+      if (!new RegExp(`^test (?:\\w+::)*${m[1]} \\.\\.\\. ok$`, 'm').test(offBites)) continue
       for (const b of (m[2] as string).matchAll(/bites(?:_saying|_each)?\(\s*"([a-z-]+\.\d+)"/g)) rsRed.set(b[1] as string, `${t}.rs ${m[1]}`)
     }
   }
@@ -166,36 +276,21 @@ const main = async (argv: readonly string[]): Promise<number> => {
   const leadCaught = new Set([...lead.matchAll(/^caught ([a-z-]+\.\d+)/gm)].map((m) => m[1] as string))
   const t4Line = /^T4: .*$/m.exec(lead)?.[0] ?? 'T4: no line'
   const wasm = modulePath()
-  interface Plant { id: string, off: string, halves: Half[], configs: readonly string[], key: string }
   const plants: Plant[] = []
   const kernelIds = new Set(pages[0]?.ids ?? [])
   for (const [id, h] of halves) {
     const site = SITES.find((s) => s.id === id)
-    if (site !== undefined && site.side === 'both' && !(id in SEEDED)) plants.push({ id, off: id, halves: ['rust', 'ts'], configs: configsOf(id), key: id })
+    if (site !== undefined && site.side === 'both' && !(id in SEEDED)) plants.push(plantOf(id, 'both', configsOf(id)))
     else for (const half of h) {
       if (half === 'rust' && kernelIds.has(id)) continue
       const configs = SEEDED[id] ?? (site !== undefined && site.side === half ? configsOf(id) : null)
-      if (configs !== null) plants.push({ id, off: `${id}:${half}`, halves: [half], configs, key: `${id}:${half}` })
+      if (configs !== null) plants.push(plantOf(id, half, configs))
     }
   }
   const seeded = new Map<string, string>()
   await pool(tables ? [] : plants, jobs, async (p) => {
-    for (const c of p.configs) {
-      const [config, ...extra] = c.split(' ')
-      const text = await cached(out, `plant-${p.key}-${c}`, () => exec(node, ['--experimental-strip-types', '--no-warnings', 'world/run.ts', '--plant', config as string, '--seeds', '1..20', ...extra], { FERO_WASM: wasm, RULE_OFF: p.off }))
-      const ok = /^ok plant .*$/m.exec(text)
-      if (ok !== null) {
-        for (const h of p.halves) seeded.set(`${p.id}:${h}`, `${c}: ${ok[0].replace(/^ok plant \S+ red on /, '').slice(0, 90)}`)
-        process.stderr.write(`plant ${p.off}: red on ${c}\n`)
-        return
-      }
-      // A seed red with every rule on, or a command that did not run, stops the plant.
-      if (!/^FAIL plant \S+: no seed of/m.test(text)) {
-        process.stderr.write(`plant ${p.off} on ${c}: no reading: ${text.split('\n').filter((l) => l !== '').at(-1) ?? ''}\n`)
-        return
-      }
-    }
-    process.stderr.write(`plant ${p.off}: green on ${p.configs.join(', ')}\n`)
+    const r = await plantOne(out, wasm, p)
+    if (r.got === 'red') for (const h of p.halves) seeded.set(`${p.id}:${h}`, `${r.config}: ${r.line.replace(/^ok plant \S+ red on /, '').slice(0, 90)}`)
   })
   for (const id of leadCaught) seeded.set(`${id}:rust`, 'lead-plants')
 
@@ -227,9 +322,11 @@ const main = async (argv: readonly string[]): Promise<number> => {
     seedAll += bySeed
     lines.push(`page ${p.page}: ${caught} of ${p.switched} caught, bar ${p.bar}: ${caught >= p.bar ? 'met' : 'NOT met'}; ${bySeed} by seeds alone${missed.length === 0 ? '' : `; not caught: ${missed.join(', ')}`}`)
   }
-  // The client page's own reading: its sites caught by a seed, bar 39 of 62.
-  const sites = SITES.filter((s) => s.side === 'both' ? seeded.has(`${s.id}:rust`) && seeded.has(`${s.id}:ts`) : seeded.has(`${s.id}:${s.side}`)).length
-  lines.push(`client sites: ${sites} of 62 caught by a seed, bar 39: ${sites >= 39 ? 'met' : 'NOT met'}`)
+  // The client page's own reading: its sites caught by a seed.
+  if (!tables) {
+    const sites = SITES.filter((s) => halvesOf(s.side).every((h) => seeded.has(`${s.id}:${h}`))).length
+    lines.push(`client sites: ${sites} of ${CLIENT.all} caught by a seed, bar ${CLIENT.bar}: ${sites >= CLIENT.bar ? 'met' : 'NOT met'}`)
+  }
   lines.push(`kernel lead-plants: ${t4Line}`)
   const met = caughtAll >= SLICE.bar && pagesMet
   lines.push(`${met ? 'ok' : 'FAIL'} tally: ${caughtAll} of ${SLICE.all} caught, bar ${SLICE.bar}; ${seedAll} by seeds alone (${all} switched ids counted)`)

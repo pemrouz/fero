@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import type { Handler } from '../../server/run.ts'
 import { readArgs } from '../options.ts'
 import { Runner } from '../runner.ts'
-import { type Tables, replayCalls, worldTables } from '../calls.ts'
+import { type Tables, heldOf, replayCalls, worldTables } from '../calls.ts'
 import type { SeedTrace } from '../tape.ts'
 import { loadModule, modulePath } from '../wasm.ts'
 
@@ -38,7 +38,7 @@ for (const threads of ['group', 'shared2'] as const) test(`a methods seed's ever
     assert.ok(calls > 10 && c.entries - before.entries > 10 && c.asks - before.asks > 10, `${calls} calls, ${c.entries} hand-ins, ${c.asks} own asks`)
     // From the trace again, with the world's tables: the same calls, all the same.
     const again = await replayCalls(r.callFeed(worldTables), trace)
-    assert.deepEqual(again, { red: null, calls, entries: c.entries - before.entries, asks: c.asks - before.asks })
+    assert.deepEqual({ red: again.red, calls: again.calls.length, ...heldOf(again.calls) }, { red: null, calls, entries: c.entries - before.entries, asks: c.asks - before.asks })
     // RP11's row: a counter at module level moves the value `stamp` writes.
     let n = 0
     const stamp = await replayCalls(r.callFeed(planted('stamp', (was) => (v, ctx) => was(((v as number) + ++n) % 1000, ctx))), trace)
@@ -56,7 +56,7 @@ for (const threads of ['group', 'shared2'] as const) test(`a methods seed's ever
     const spread = await replayCalls(r.callFeed(planted('spread', (was) => (v, ctx) => was((v as number) + 1, ctx))), trace)
     assert.match(spread.red ?? '', named('spread', 'own ask 1 copy 0: its item'))
     // A plant leaves every other call the same: each counts the seed's calls.
-    for (const p of [stamp, boom, spread]) assert.equal(p.calls, calls)
+    for (const p of [stamp, boom, spread]) assert.equal(p.calls.length, calls)
   } finally {
     r.close()
   }

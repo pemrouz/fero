@@ -27,6 +27,7 @@ pub mod world;
 pub use draw::Seeded as Draw;
 use kernel::found::{Bad, Founding, Held, Opener, Opts, Out, Seed};
 use kernel::home::{Home, Own};
+pub use rule::plants::{hold, same, Table};
 use wire::change::{put_change, Type};
 use wire::edit::Step as Key;
 use wire::num::put_varint;
@@ -55,24 +56,6 @@ pub const OPTS: Opts = Opts { again_ms: 1_000, look_ms: 100, look_most_ms: 5_000
 /// Sixteen bytes of `b`: a candidate or an id.
 pub const fn id(b: u8) -> [u8; 16] {
     [b; 16]
-}
-
-/// `Err(what)` unless `ok`.
-pub fn hold(ok: bool, what: &str) -> Result<(), String> {
-    if ok {
-        Ok(())
-    } else {
-        Err(what.to_string())
-    }
-}
-
-/// `Err` naming both unless `got` is `want`.
-pub fn same<X: core::fmt::Debug + PartialEq>(what: &str, got: X, want: X) -> Result<(), String> {
-    if got == want {
-        Ok(())
-    } else {
-        Err(format!("{what}: got {got:?}, want {want:?}"))
-    }
 }
 
 /// An opener stepped in a row: each output kept, in order.

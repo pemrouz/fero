@@ -649,8 +649,7 @@ mod tests {
     /// Not Go's test: `ready` takes the outgoing messages (CP1's cut,
     /// spec/SHELL.md 2.6), and must keep etcd's order, the messages to
     /// peers first, in Raft's order, then the local storage messages, as
-    /// `ready_without_accept` gives them (found at H4b's review: only
-    /// `raft-datadriven` caught a `Ready` that put them the other way).
+    /// `ready_without_accept` gives them.
     #[test]
     fn a_ready_s_messages_to_peers_come_before_its_local_ones() {
         let mut ms = MemoryStorage::new();

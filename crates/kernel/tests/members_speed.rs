@@ -1,4 +1,4 @@
-//! The table of machines' timed reading (spec/HEAL.md 2.1; step G4: a
+//! The table of machines' timed reading (spec/HEAL.md 2.1: a
 //! frame's sign of life and a `PING` run once a frame). A reading, never a
 //! bar: every number it prints is provisional until the quiet machine
 //! reads it.
@@ -40,6 +40,10 @@ use core::hint::black_box;
 use std::time::Instant;
 
 use kernel::members::{Fx, Machines, Opts, Who, DRAINING};
+
+#[path = "common/timing.rs"]
+mod timing;
+use timing::{places, shown, tenths, Read, WARM};
 
 const EVICT: u64 = 600_000;
 const INPUTS: u32 = 1_000_000;
@@ -92,16 +96,6 @@ fn room(_: &Machines, _: &Fx) -> u64 {
 /// A case: it runs on a warm table and gives the count of its inputs.
 type Case = fn(&mut Machines, &mut Fx, &mut u64, u32) -> u32;
 
-/// Tenths of a nanosecond an input.
-fn tenths(start: Instant, inputs: u32) -> u128 {
-    start.elapsed().as_nanos() * 10 / u128::from(inputs)
-}
-
-/// Tenths as a number with one place.
-fn shown(tenths: u128) -> String {
-    format!("{}.{}", tenths / 10, tenths % 10)
-}
-
 /// The next machine number after `n`, from 1 to `machines` and round
 /// again: a compare, no division.
 #[inline]
@@ -117,55 +111,18 @@ fn next(n: u32, machines: u32) -> u32 {
 fn run(case: Case, t: &mut Machines, fx: &mut Fx, now: &mut u64, machines: u32) -> u128 {
     let start = Instant::now();
     let inputs = case(t, fx, now, machines);
-    let took = tenths(start, inputs);
+    let took = tenths(start.elapsed().as_nanos(), inputs);
     assert!(fx.changes.is_empty() && fx.dials.is_empty() && fx.closed.is_empty(), "a case at rest tells nothing");
     took
 }
 
-/// The median of a list.
-fn median(mut v: Vec<u128>) -> u128 {
-    v.sort_unstable();
-    v[v.len() / 2]
-}
-
-/// What one case read: its median time, the yardstick's median beside it,
-/// the median of the runs' ratios in hundredths, the warm runs it took and
-/// the room the timed runs grew.
-struct Read {
-    case: u128,
-    yard: u128,
-    ratio: u128,
-    warmed: u32,
-    grew: u64,
-}
-
-/// `case` on a warm table of `machines`: runs of it and of the yardstick
-/// in turn until the case holds within 5 %, then 5 timed pairs.
+/// `case` on a warm table of `machines`, beside the yardstick.
 fn time(machines: u32, case: Case, bodies: &[[u8; 8]]) -> Read {
-    let (mut t, mut fx, mut now) = warm(machines);
-    let mut last = u128::MAX;
-    let mut warmed = 0;
-    while warmed < 30 {
-        black_box(read(bodies));
-        let took = run(case, &mut t, &mut fx, &mut now, machines);
-        warmed += 1;
-        if warmed >= 3 && took.abs_diff(last) * 20 <= last {
-            break;
-        }
-        last = took;
-    }
-    let before = room(&t, &fx);
-    let (mut cases, mut yards, mut ratios) = (Vec::new(), Vec::new(), Vec::new());
-    for _ in 0..5 {
-        let yard = read(bodies).max(1);
-        let took = run(case, &mut t, &mut fx, &mut now, machines);
-        cases.push(took);
-        yards.push(yard);
-        ratios.push(took * 100 / yard);
-    }
-    let grew = room(&t, &fx) - before;
-    black_box(&t);
-    Read { case: median(cases), yard: median(yards), ratio: median(ratios), warmed, grew }
+    let mut w = warm(machines);
+    let run = |(t, fx, now): &mut _| run(case, t, fx, now, machines);
+    let r = timing::time(&mut w, WARM, |(t, fx, _)| room(t, fx), run, |_| read(bodies));
+    black_box(&w);
+    r
 }
 
 fn frame(t: &mut Machines, fx: &mut Fx, now: &mut u64, machines: u32) -> u32 {
@@ -231,7 +188,7 @@ fn read(bodies: &[[u8; 8]]) -> u128 {
         k = if k + 1 >= bodies.len() { 0 } else { k + 1 };
         black_box(wire::link::ping(black_box(0), black_box(&bodies[k])).unwrap());
     }
-    tenths(start, INPUTS)
+    tenths(start.elapsed().as_nanos(), INPUTS)
 }
 
 #[test]
@@ -243,11 +200,10 @@ fn speed() {
         for (name, case) in cases {
             let r = time(machines, case, &bodies);
             println!(
-                "{machines:>5} machines  {name:<7} {:>6} ns an input  a PING read {:>5} ns  {}.{:02} reads  warm runs {:>2}  room grew {}",
+                "{machines:>5} machines  {name:<7} {:>6} ns an input  a PING read {:>5} ns  {} reads  warm runs {:>2}  room grew {}",
                 shown(r.case),
                 shown(r.yard),
-                r.ratio / 100,
-                r.ratio % 100,
+                places(r.ratio),
                 r.warmed,
                 r.grew
             );

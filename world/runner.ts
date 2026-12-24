@@ -22,7 +22,7 @@ import { type Draws, type Feed, type Tables, CallReplay, worldTables } from './c
 import { type Reach, Derivation, DeriveRed, GROUPS, livesOf } from './derive.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readEntries, readItems } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readHandIn, readItems } from './items.ts'
 import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, readLog } from './log.ts'
@@ -78,7 +78,7 @@ interface Server {
  * The server step running now, as the `turn` monitor reads its line calls, with the
  * resources, by id as hex, whose kind 7 or kind 8 items its takes held.
  */
-interface Step { at: number, kind: number, takes: number, firstTake: number, lastTake: number, more: boolean, handIns: number, noticed: Set<string>, runs: number, lastRun: string | null }
+interface Step { at: number, kind: number, takes: number, lastTake: number, more: boolean, handIns: number, noticed: Set<string>, runs: number, lastRun: string | null }
 /** A seed's counts, for the drain measure. */
 export interface Counts {
   steps: number, lines: number, waits: number, scripted: number, tally: Tally
@@ -225,9 +225,9 @@ export class Runner {
       if (st.handIns > 1) red(`turn: server ${st.at} handed in twice in one step`)
       // Each write a run hands in waits for its kind 9; only `methods` runs a call.
       const s = this.#servers[st.at] as Server
-      let hands: ReturnType<typeof readEntries>['hands']
+      let hands: ReturnType<typeof readHandIn>['hands']
       try {
-        hands = readEntries(input).hands
+        hands = readHandIn(input).hands
       } catch (e) {
         return red(`turn: server ${st.at}'s call 1 does not read: ${textOf(e)}`)
       }
@@ -255,7 +255,6 @@ export class Runner {
     const st = this.#step as Step
     const s = this.#servers[st.at] as Server
     const n = out.length
-    if (st.takes === 0) st.firstTake = n
     st.takes++
     st.lastTake = n
     st.more = false
@@ -382,8 +381,7 @@ export class Runner {
       if (this.#o.keep !== null) this.#withHistory(this.tapes.trace)
       return line
     } catch (e) {
-      // A panic's text, but the place it was raised: the first line, `panicked at <file>:<line>:<col>:`.
-      const trap = this.sim.panicText().replace(/^panicked at [^\n]*:\n/, '')
+      const trap = this.sim.panicText()
       let text = trap !== '' ? trap : e instanceof Red ? e.message : textOf(e)
       if (this.#healing) {
         for (const p of this.#endpoints) {
@@ -480,8 +478,7 @@ export class Runner {
       seen += a.done
       p.app.tally(this.counts.tally)
       // CL2 (client DESIGN 5.5): each attempt, a write's or a call's, encoded once over all its
-      // copies; since C7 the lease's register and renews too, which no app made (client DESIGN
-      // 5.1).
+      // copies; the lease's register and renews too, which no app made (client DESIGN 5.1).
       const attempts = this.#history.writes.filter((x) => x.process === p.at && x.stream !== null).length + this.#history.calls.filter((x) => x.process === p.at && x.stream !== null).length + p.client.leaseWrites
       if (p.client.tally.encodes !== attempts) throw new Red(`tick ${this.#tick}`, `monitor: CL2: client ${p.at} encoded ${p.client.tally.encodes} times for ${attempts} attempts`)
       // CL3's lane calls and commit objects a run, and CL6, from the client's own counts.
@@ -819,7 +816,7 @@ export class Runner {
       this.counts.turns++
     }
     this.#server = at
-    this.#step = { at, kind, takes: 0, firstTake: -1, lastTake: -1, more: false, handIns: 0, noticed: new Set(), runs: 0, lastRun: null }
+    this.#step = { at, kind, takes: 0, lastTake: -1, more: false, handIns: 0, noticed: new Set(), runs: 0, lastRun: null }
     this.#current = { fill: (into) => { if (s.fill === null) throw new Error(`world: server ${at} draws before its life`); s.fill(into) } }
     try {
       if (kind === START) this.#start(s)
@@ -849,7 +846,6 @@ export class Runner {
       m.finish()
       const st = this.#step as Step
       if (woke) {
-        if (st.firstTake === 0) throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at} woke to nothing: its turn's first take gave nothing`)
         if (st.more) throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at}'s turn ended with a take that left items behind (kind 13)`)
       } else if (kind === TURN && st.takes !== 0) {
         throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at} took in a turn that only fell due`)

@@ -31,7 +31,7 @@
 //! pass `member_cap` is closed and dialled again.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io::{ErrorKind, IoSlice, Write};
+use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
@@ -39,18 +39,12 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use kernel::hub::{tagged, Routed, Router, FRONT};
+use kernel::hub::Router;
 use mio::net::{TcpListener, TcpStream};
 use mio::{Events, Interest, Poll, Token, Waker};
 use rule::rule;
-use wire::answer::{answer, DONE};
-use wire::ask::AskKind;
-use wire::crc;
-use wire::frame;
 use wire::link::Role;
 use wire::parts::Parts;
-use wire::tape::{put_rising, Hand};
-use wire::Keys;
 
 use crate::clock;
 use crate::link::{Came, Got, Inbound, Why};
@@ -59,6 +53,15 @@ use crate::port::{Bell, Gone, PortOut, Taker, Weigh};
 use crate::sock::{self, Sock};
 use crate::timing::AskTimes;
 use crate::Refused;
+
+mod route;
+mod write;
+
+pub use route::Ctl;
+pub use write::{Outgoing, Shared};
+
+use route::{calls_rise, Routing, Told, Waiting};
+use write::{greeting, join_onto, write, Queued};
 
 /// The link threads' dials, each with its first value (SHELL 2.1, 2.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,60 +193,6 @@ pub struct Ups {
     pub kernel: Option<Bell>,
 }
 
-/// A part several frames share, which goes at byte `at` of a frame's own
-/// bytes (`wire::frame::Splice`'s place).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Shared {
-    /// Where it goes in the frame's own bytes.
-    pub at: u64,
-    /// Its bytes.
-    pub bytes: Arc<[u8]>,
-}
-
-/// A whole frame to write: its own bytes, and its shared parts in their
-/// places, in order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Outgoing {
-    /// The frame's own bytes.
-    pub bytes: Vec<u8>,
-    /// The shared parts, their places rising.
-    pub parts: Vec<Shared>,
-}
-
-impl Outgoing {
-    /// A frame of its own bytes alone.
-    #[must_use]
-    pub fn whole(bytes: Vec<u8>) -> Outgoing {
-        Outgoing { bytes, parts: Vec::new() }
-    }
-
-    /// The frame's length on the wire.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.bytes.len() + self.parts.iter().map(|p| p.bytes.len()).sum::<usize>()
-    }
-
-    /// Whether the frame has no byte.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// Each piece of the frame in order: its own bytes cut at each part's
-    /// place, the part between.
-    fn pieces<'a>(&'a self, mut each: impl FnMut(&'a [u8]) -> bool) {
-        let mut from = 0;
-        for p in &self.parts {
-            let at = usize::try_from(p.at).unwrap_or(usize::MAX).clamp(from, self.bytes.len());
-            if !each(&self.bytes[from..at]) || !each(&p.bytes) {
-                return;
-            }
-            from = at;
-        }
-        each(&self.bytes[from..]);
-    }
-}
-
 /// What the kernel side sends a link thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Out {
@@ -303,49 +252,6 @@ impl Weigh for Out {
             Out::Close { .. } | Out::Dropped { .. } => 0,
         }
     }
-}
-
-/// What the hub tells each link thread under `group` (pick 7), each
-/// answered on `back`, the hub's thread unparked after.
-#[derive(Debug)]
-pub enum Ctl {
-    /// A kernel thread made: its inboxes and returns. The answer is each
-    /// link up now, with its `HELLO`, and each member link's last `PING`
-    /// frame, for the new thread's line queue before its open.
-    Thread {
-        /// Its number.
-        thread: u64,
-        /// Its inboxes and returns.
-        ups: Ups,
-    },
-    /// A resource opened: the table's copy takes it.
-    Open {
-        /// Its number.
-        number: u64,
-        /// Its id.
-        id: [u8; 16],
-        /// Its name.
-        name: String,
-        /// Group 0's thread and group 1's.
-        threads: [u64; 2],
-    },
-    /// A resource closed: out of the table's copy.
-    Close {
-        /// Its number.
-        number: u64,
-    },
-    /// The server stops: the thread accepts, dials and reads nothing more.
-    /// Answered, with nothing, once no link of it holds a part of a frame
-    /// it cut ([`Links::quiet`]).
-    Quiet,
-}
-
-/// A [`Ctl`] with where its answer goes.
-#[derive(Debug)]
-struct Told {
-    ctl: Ctl,
-    back: Sender<Vec<Arrived>>,
-    hub: thread::Thread,
 }
 
 /// The link thread of `link` when there are `threads`.
@@ -547,7 +453,7 @@ impl Links {
         let me = opts.cluster.mine().address;
         if !opts.open && !me.ip().is_loopback() {
             return Err(Refused::config(format!(
-                "hosts: {me} is not this machine's own address; another address opens at slice 7's door"
+                "hosts: {me} is not a loopback address (127.0.0.1); a server on another address is not built yet"
             )));
         }
         // `links.6`: one port, on this server's own address alone. Off, it
@@ -771,40 +677,6 @@ enum State {
     Shut,
 }
 
-/// A frame queued on a link, and whether it is the link thread's own.
-#[derive(Debug)]
-struct Queued {
-    frame: Outgoing,
-    own: bool,
-    /// The kernel thread whose frame it is.
-    from: u64,
-    /// Under `group`, a joined frame's parts: each thread and its frame's
-    /// length, counted to its `Sent` once the joined frame is written.
-    owners: Vec<(u64, u64)>,
-}
-
-/// Under `group`, a frame held at a `SUB` whose number is live at another
-/// thread, until that thread's form 9 comes back.
-#[derive(Debug)]
-struct Waiting {
-    frame: Vec<u8>,
-    parts: Parts,
-    /// The place of the `SUB`.
-    at: usize,
-    /// The sub's number.
-    sub: u64,
-}
-
-/// A link thread's routing under `group`.
-#[derive(Debug)]
-struct Routing {
-    router: Router,
-    /// Each kernel thread's inboxes and returns, by its number.
-    threads: BTreeMap<u64, Ups>,
-    /// What the hub tells this thread.
-    told: Receiver<Told>,
-}
-
 /// One link.
 #[derive(Debug)]
 struct Conn {
@@ -953,18 +825,6 @@ impl Worker {
         Ok(self.next_wait(now_ms()))
     }
 
-    /// The stop's word answered, once every frame cut is handed out: no
-    /// link holds an item, and none has a frame that waits at a `SUB`.
-    fn give_quiet(&mut self) {
-        if self.quieted.is_none() || self.conns.values().any(|c| !c.held.is_empty() || c.waiting.is_some()) {
-            return;
-        }
-        if let Some(t) = self.quieted.take() {
-            let _ = t.back.send(Vec::new());
-            t.hub.unpark();
-        }
-    }
-
     /// Moves every frame and close the kernel sent onto its link.
     fn take_kernels(&mut self, now: u64) -> Result<(), Halt> {
         loop {
@@ -1006,43 +866,6 @@ impl Worker {
                 }
                 _ => {}
             }
-        }
-    }
-
-    /// Under `group`, what the hub told this thread, each answered.
-    fn take_told(&mut self) {
-        if self.counts.hold.load(Ordering::Acquire) {
-            return;
-        }
-        let Some(r) = self.routing.as_mut() else { return };
-        while let Ok(t) = r.told.try_recv() {
-            if matches!(t.ctl, Ctl::Quiet) {
-                self.quiet = true;
-                self.quieted = Some(t);
-                continue;
-            }
-            let mut answer = Vec::new();
-            match t.ctl {
-                Ctl::Thread { thread, ups } => {
-                    for (&link, c) in &self.conns {
-                        if c.state == State::Shut {
-                            continue;
-                        }
-                        if let Some(hello) = &c.hello {
-                            answer.push(Arrived::Up { link, hello: hello.clone() });
-                        }
-                        if let Some(p) = &c.ping {
-                            answer.push(p.clone());
-                        }
-                    }
-                    r.threads.insert(thread, ups);
-                }
-                Ctl::Open { number, id, name, threads } => r.router.open(number, id, &name, threads),
-                Ctl::Close { number } => r.router.close(number),
-                Ctl::Quiet => {}
-            }
-            let _ = t.back.send(answer);
-            t.hub.unpark();
         }
     }
 
@@ -1363,110 +1186,6 @@ impl Worker {
         Ok(())
     }
 
-    /// Kernel thread `t`'s inboxes and returns: the front's under `one`
-    /// and for a thread this one does not know.
-    fn ups_of(&self, t: u64) -> &Ups {
-        self.routing.as_ref().and_then(|r| r.threads.get(&t)).unwrap_or(&self.ups)
-    }
-
-    /// A link's down, on every kernel thread's inbox; out of the router.
-    /// Under `group`, first the rest of a frame that waits at a `SUB`,
-    /// though its hand-off is not back: nothing more goes out on the link,
-    /// so no two subs of one number can be heard on it (spec/SHELL.md
-    /// 2.15).
-    fn downs(&mut self, link: u32, c: &mut Conn) {
-        while let Some(w) = c.waiting.take() {
-            self.route(link, c, w.frame, w.parts, w.at);
-        }
-        match self.routing.as_mut() {
-            None => c.held.push_back((0, Arrived::Down { link })),
-            Some(r) => {
-                r.router.down(link);
-                for &t in r.threads.keys() {
-                    c.held.push_back((t, Arrived::Down { link }));
-                }
-            }
-        }
-    }
-
-    /// Under `group`, a frame read on `link` routed by the table's copy,
-    /// its messages from place `from` on: whole to its one thread, or in
-    /// part to each thread with its places (kind 25); a `PING` to every
-    /// thread. At a `SUB` whose number is live at another thread, that
-    /// thread is handed form 9 and the rest of the frame waits.
-    fn route(&mut self, link: u32, c: &mut Conn, frame: Vec<u8>, parts: Parts, from: usize) {
-        let Some(r) = self.routing.as_mut() else { return };
-        let mut to: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
-        let mut pings = Vec::new();
-        let mut again = None;
-        for (i, p) in parts.messages.iter().enumerate().skip(from) {
-            let place = u64::try_from(i).unwrap_or(u64::MAX);
-            let body = parts.body(&frame, p);
-            match r.router.route(link, p.verb, p.flags, body) {
-                Routed::To(t) => to.entry(if r.threads.contains_key(&t) { t } else { FRONT }).or_default().push(place),
-                Routed::Every => {
-                    for &t in r.threads.keys() {
-                        to.entry(t).or_default().push(place);
-                    }
-                    if p.verb == frame::PING {
-                        pings.push(place);
-                    }
-                }
-                Routed::Again { held, .. } => {
-                    let sub = wire::flow::sub(body).map_or(0, |s| s.sub);
-                    again = Some((i, held, sub));
-                    break;
-                }
-            }
-        }
-        let all = parts.messages.len();
-        let whole = again.is_none() && from == 0 && to.len() == 1 && to.values().all(|v| v.len() == all);
-        let keep = !pings.is_empty() && c.up == Some(Role::Member);
-        if keep {
-            // A copy only of a frame with a `PING`: one each `ping_ms` at
-            // most on a member link.
-            c.ping = Some(if pings.len() == all {
-                Arrived::Frame { link, frame: frame.clone(), parts: parts.clone() }
-            } else {
-                let mut list = Vec::new();
-                put_rising(&mut list, &pings);
-                Arrived::Part { link, list, frame: Arc::from(frame.as_slice()), parts: parts.clone() }
-            });
-        }
-        if whole {
-            if let Some(&t) = to.keys().next() {
-                c.held.push_back((t, Arrived::Frame { link, frame, parts }));
-            }
-            return;
-        }
-        let shared: Arc<[u8]> = Arc::from(frame.as_slice());
-        // Each thread takes a copy of the parts, the last the parts
-        // themselves, unless the frame waits at a `SUB` with them.
-        let mut parts = Some(parts);
-        let last = to.len();
-        for (k, (t, places)) in to.into_iter().enumerate() {
-            let copy = again.is_some() || k + 1 < last;
-            let mine = if copy { parts.clone() } else { parts.take() }.unwrap_or_default();
-            // A thread that takes every message of the frame takes it
-            // whole, as kind 1 (SHAPES 10.4, kind 25): a `PING` alone, or
-            // a `PING` beside asks all of its own group.
-            if from == 0 && again.is_none() && places.len() == all {
-                let whole = Arrived::Frame { link, frame: frame.clone(), parts: mine };
-                c.held.push_back((t, whole));
-                continue;
-            }
-            let mut list = Vec::new();
-            put_rising(&mut list, &places);
-            c.held.push_back((t, Arrived::Part { link, list, frame: Arc::clone(&shared), parts: mine }));
-        }
-        if let (Some((at, held, sub)), Some(parts)) = (again, parts) {
-            let mut b = Vec::new();
-            wire::tape::put_hand(&mut b, &Hand::Dropped { link, sub });
-            c.held.push_back((held, Arrived::Hand(b)));
-            c.waiting = Some(Waiting { frame, parts, at, sub });
-        }
-    }
-
     /// Posts a link's `Sent`, if its socket took any of the kernel's
     /// bytes since the last.
     fn post_sent(&mut self, link: u32, c: &mut Conn) -> Result<(), Halt> {
@@ -1555,88 +1274,6 @@ impl Worker {
     }
 }
 
-/// `links.3`'s second site under `group` (pick 8), once a frame, as it is
-/// read: whether each call's ask number rises, on a client link across
-/// every thread, and on a member link for each of the peer's threads.
-fn calls_rise(c: &mut Conn, parts: &Parts) -> bool {
-    let member = c.up == Some(Role::Member);
-    for p in &parts.messages {
-        if p.verb == frame::ASK && matches!(p.ask, Some((AskKind::Call, _))) {
-            let peer = if member { tagged(p.number) } else { 0 };
-            match c.last_call.iter_mut().find(|(t, _)| *t == peer) {
-                Some((_, n)) if p.number <= *n => return false,
-                Some((_, n)) => *n = p.number,
-                None => c.last_call.push((peer, p.number)),
-            }
-        }
-    }
-    true
-}
-
-/// Whether a link's own `HELLO`, always queued first, is not yet written
-/// whole: until it is, the link is not read.
-fn greeting(c: &Conn) -> bool {
-    c.queue.front().is_some_and(|q| q.own)
-}
-
-/// Writes a link's queued frames until the socket takes no more, each
-/// write one vectored write of up to 64 pieces; with `times`, each answer
-/// to an ask timed on this link is counted once its frame is taken. Gives
-/// why the link ends, if it does.
-fn write(c: &mut Conn, times: Option<&AskTimes>) -> Option<Close> {
-    while !c.queue.is_empty() {
-        let mut slices = [IoSlice::new(&[]); 64];
-        let mut k = 0;
-        let mut skip = c.done;
-        for q in &c.queue {
-            q.frame.pieces(|p| {
-                let p = if skip >= p.len() {
-                    skip -= p.len();
-                    return true;
-                } else {
-                    let p = &p[skip..];
-                    skip = 0;
-                    p
-                };
-                slices[k] = IoSlice::new(p);
-                k += 1;
-                k < slices.len()
-            });
-            if k == slices.len() {
-                break;
-            }
-        }
-        match c.stream.write_vectored(&slices[..k]) {
-            Ok(0) => return Some(Close::Ended),
-            Ok(n) => took(c, n, times),
-            Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                c.writable = false;
-                return None;
-            }
-            Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(_) => return Some(Close::Ended),
-        }
-    }
-    // Under TLS the connection may still hold records the socket has not
-    // taken; they go now, on this writable pass. A plain socket holds none.
-    match c.stream.push() {
-        Ok(false) => None,
-        Ok(true) => {
-            c.writable = false;
-            None
-        }
-        Err(_) => Some(Close::Ended),
-    }
-}
-
-/// Thread `t`'s `n` bytes more on a link's count since its last `Sent`.
-fn add_sent(sent: &mut Vec<(u64, u64)>, t: u64, n: u64) {
-    match sent.iter_mut().find(|(k, _)| *k == t) {
-        Some((_, at)) => *at += n,
-        None => sent.push((t, n)),
-    }
-}
-
 /// Thread `t` woken this pass, once.
 fn wake_once(woken: &mut Vec<u64>, t: u64) {
     if !woken.contains(&t) {
@@ -1644,197 +1281,9 @@ fn wake_once(woken: &mut Vec<u64>, t: u64) {
     }
 }
 
-/// The socket took `n` bytes from the front of the link's queue.
-fn took(c: &mut Conn, mut n: usize, times: Option<&AskTimes>) {
-    while n > 0 {
-        let Some(q) = c.queue.front() else { return };
-        let len = q.frame.len();
-        let part = n.min(len - c.done);
-        if !q.own && q.owners.is_empty() {
-            add_sent(&mut c.sent, q.from, u64::try_from(part).unwrap_or(u64::MAX));
-        }
-        c.done += part;
-        n -= part;
-        if c.done == len {
-            for &(t, n) in &q.owners {
-                add_sent(&mut c.sent, t, n);
-            }
-            if let Some(t) = times.filter(|_| !q.own && !c.asked.is_empty()) {
-                answered(&q.frame, &mut c.asked, t);
-            }
-            c.queue.pop_front();
-            c.queued -= len;
-            c.done = 0;
-        }
-    }
-}
-
-/// Under `group`, a kernel thread's frame for a client link (pick 10):
-/// joined onto the last frame queued, when that one is a kernel's and not
-/// begun and the joined body fits the frame cap; else queued apart.
-fn join_onto(c: &mut Conn, thread: u64, f: Outgoing) {
-    let head = usize::try_from(frame::HEAD).unwrap_or(12);
-    let cap = usize::try_from(frame::CAP).unwrap_or(usize::MAX);
-    let begun = c.queue.len() == 1 && c.done > 0;
-    let fits = c
-        .queue
-        .back()
-        .is_some_and(|b| !b.own && !begun && f.bytes.len() >= head && b.frame.len() + f.len() <= cap + 2 * head);
-    match c.queue.back_mut() {
-        Some(b) if fits => {
-            if b.owners.is_empty() {
-                b.owners.push((b.from, u64::try_from(b.frame.len()).unwrap_or(u64::MAX)));
-            }
-            b.owners.push((thread, u64::try_from(f.len()).unwrap_or(u64::MAX)));
-            c.queued += f.len() - head;
-            join(&mut b.frame, f);
-        }
-        _ => {
-            c.queued += f.len();
-            c.queue.push_back(Queued { frame: f, own: false, from: thread, owners: Vec::new() });
-        }
-    }
-}
-
-/// Frame `b` joined onto frame `a`: one header, of `a`'s version
-/// (`cluster-version.1`'s `io` site; off, 0), its body `a`'s then `b`'s,
-/// its checksum made from the two frames' own, so no body byte is read
-/// again. A client frame holds no batch the checksum leaves out.
-///
-/// A header's checksum covers its first eight bytes, H, and then the body.
-/// With s(x, n) for x carried past n bytes ([`crc::combine`] is s(x, n)
-/// with the next checksum put in), a frame's is s(H, n) ^ body, and s keeps
-/// sums and lengths apart, so the joined one's, s(H, la + lb) ^
-/// s(`a`'s body, lb) ^ `b`'s body, is s(H ^ Ha, la + lb) ^ s(fa ^ Hb, lb)
-/// ^ fb, `fa` and `fb` the two headers': two carries in place of four.
-fn join(a: &mut Outgoing, b: Outgoing) {
-    let head = usize::try_from(frame::HEAD).unwrap_or(12);
-    let (la, lb) = (len64(a.len() - head), len64(b.len() - head));
-    let (ha, fa) = checks(&a.bytes);
-    let (hb, fb) = checks(&b.bytes);
-    let base = len64(a.bytes.len()) - u64::from(frame::HEAD);
-    a.bytes.extend_from_slice(&b.bytes[head..]);
-    a.parts.extend(b.parts.into_iter().map(|p| Shared { at: p.at + base, bytes: p.bytes }));
-    let version = rule!("cluster-version.1", a.bytes[1], off = 0);
-    a.bytes[1] = version;
-    let len = u32::try_from(la + lb).unwrap_or(u32::MAX);
-    a.bytes[4..8].copy_from_slice(&len.to_le_bytes());
-    let h = crc::crc32(&a.bytes[..8]);
-    let crc = crc::combine(h ^ ha, crc::combine(fa ^ hb, fb, lb), la + lb);
-    a.bytes[8..12].copy_from_slice(&crc.to_le_bytes());
-}
-
-/// The checksum of a frame's first eight bytes, and its header's own.
-fn checks(f: &[u8]) -> (u32, u32) {
-    (crc::crc32(&f[..8]), u32::from_le_bytes([f[8], f[9], f[10], f[11]]))
-}
-
-fn len64(n: usize) -> u64 {
-    u64::try_from(n).unwrap_or(u64::MAX)
-}
-
-/// Counts the time of each ask a taken frame answers `done`, if it was
-/// timed on this link, and each such ask refused apart (a refusal is no
-/// write's time: the write goes again as another ask). An answer is a
-/// client's frame of whole bytes; a frame with shared parts carries none.
-fn answered(f: &Outgoing, asked: &mut BTreeMap<u64, u64>, t: &AskTimes) {
-    if !f.parts.is_empty() {
-        return;
-    }
-    let now = clock::steady_ns();
-    let Ok(read) = frame::read(&f.bytes, frame::CAP) else { return };
-    let mut keys = Keys::new();
-    for m in read.messages().filter(|m| m.verb == frame::ANSWER) {
-        let Ok(a) = answer(m.flags, m.body, &mut keys) else { continue };
-        if let Some(at) = asked.remove(&a.ask) {
-            if a.code == DONE {
-                t.add(now.saturating_sub(at));
-            } else {
-                t.refused();
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A frame of the kernel's holding one `ANSWER` to each `(ask, code)`.
-    fn answers(of: &[(u64, u8)]) -> Outgoing {
-        let mut f = Vec::new();
-        frame::begin(&mut f);
-        for &(ask, code) in of {
-            let a = wire::answer::Answer {
-                ask,
-                stage: 0,
-                code,
-                version: None,
-                skipped: false,
-                retry_after: None,
-                moved_to: None,
-                current: None,
-                reason: None,
-                result: None,
-                methods: 0,
-                check: None,
-            };
-            wire::answer::put_answer(&mut f, &a).unwrap();
-        }
-        frame::seal(&mut f, frame::VERSION, &[]).unwrap();
-        Outgoing::whole(f)
-    }
-
-    /// The asks' timing (spec/SHELL.md 5.5, "The server pins"): an ask
-    /// noted on the link and answered `done` is timed once; one refused is
-    /// counted apart and never timed; an answer to an ask not noted counts
-    /// nothing.
-    #[test]
-    fn only_an_ask_answered_done_is_timed() {
-        let t = AskTimes::default();
-        let mut asked: BTreeMap<u64, u64> = [(1, 0), (2, 0), (3, 0)].into_iter().collect();
-        // 140 is `no-leader`.
-        answered(&answers(&[(1, DONE), (2, 140), (9, DONE)]), &mut asked, &t);
-        assert_eq!(t.count(), 1, "the done answer alone is timed");
-        assert_eq!(t.refusals(), 1, "the refusal counted apart");
-        assert_eq!(asked.keys().copied().collect::<Vec<_>>(), [3], "each answered ask forgotten");
-        answered(&answers(&[(1, DONE)]), &mut asked, &t);
-        assert_eq!(t.count(), 1, "an ask is timed once");
-    }
-
-    /// Frames joined one after another are the frame made whole of all
-    /// their messages, header and checksum with it, whether a body's bytes
-    /// are its own or shared.
-    #[test]
-    fn frames_joined_are_the_frame_made_whole() {
-        let of = [(1, DONE), (2, 140), (300, DONE), (70_000, 140), (5, DONE), (6, DONE)];
-        // The bytes from the 13th to the last but two, shared.
-        let cut = |f: Outgoing| {
-            let end = f.bytes.len() - 2;
-            let bytes = [&f.bytes[..13], &f.bytes[end..]].concat();
-            Outgoing { bytes, parts: vec![Shared { at: 13, bytes: Arc::from(&f.bytes[13..end]) }] }
-        };
-        for shared in 0..8 {
-            let mut frames = [&of[..2], &of[2..3], &of[3..]].into_iter().enumerate().map(|(k, f)| {
-                let f = answers(f);
-                if shared >> k & 1 == 1 {
-                    cut(f)
-                } else {
-                    f
-                }
-            });
-            let mut a = frames.next().unwrap();
-            for b in frames {
-                join(&mut a, b);
-            }
-            let mut all = Vec::new();
-            a.pieces(|p| {
-                all.extend_from_slice(p);
-                true
-            });
-            assert_eq!(all, answers(&of).bytes, "shared {shared:b}");
-        }
-    }
 
     #[test]
     fn a_links_thread_is_its_number_less_one_mod_n() {
@@ -1845,21 +1294,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_frames_pieces_put_its_shared_parts_in_place() {
-        let shared: Arc<[u8]> = Arc::from(&b"PART"[..]);
-        let f = Outgoing {
-            bytes: b"abcdef".to_vec(),
-            parts: vec![Shared { at: 2, bytes: Arc::clone(&shared) }, Shared { at: 6, bytes: shared }],
-        };
-        let mut all = Vec::new();
-        f.pieces(|p| {
-            all.extend_from_slice(p);
-            true
-        });
-        assert_eq!(all, b"abPARTcdefPART");
-        assert_eq!(f.len(), all.len());
     }
 }

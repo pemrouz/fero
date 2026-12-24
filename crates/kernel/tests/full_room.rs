@@ -35,8 +35,8 @@ mod heals;
 
 /// The heap words `src/full.rs` names: a data write's refusal, pushed
 /// into the effects' answers, and a call's take's refusal once low.
-const ANSWER: &str = "fx.answers.push(answer(ask, DISK_FULL, None, None, false));";
-const CALL: &str = "fx.answers.push(call_answer(call, DISK_FULL));";
+const ANSWER: &str = "fx.answers.push(ask.answer(DISK_FULL));";
+const CALL: &str = "fx.answers.push(Answer::plain(call.reply, call.copy, DISK_FULL));";
 
 #[test]
 fn a_full_disk_s_code_names_no_heap_word() {
@@ -79,7 +79,7 @@ fn a_short_group_s_refusals_take_no_room() {
         let (_, now) = j.batch(&[It::Remove("a"), It::Set("b", 5)]);
         j.next = number;
         assert_eq!(fulls::codes(&now), [DISK_FULL], "round {round}: the batch is refused whole");
-        assert_eq!(j.records(), 0, "round {round}: nothing refused leaves a record");
+        assert_eq!(j.count(), 0, "round {round}: nothing refused leaves a record");
         if round == 0 {
             held = Some(room(&j));
         } else {
@@ -118,7 +118,7 @@ fn a_low_group_s_call_refusals_take_no_room() {
     for round in 0..=100u64 {
         let now = j.call_as("c", 0);
         assert_eq!(fulls::codes(&now), [DISK_FULL], "round {round}: the call's take is refused");
-        assert_eq!(j.records(), 0, "round {round}: a refused call leaves no record");
+        assert_eq!(j.count(), 0, "round {round}: a refused call leaves no record");
         if round == 0 {
             held = Some(room(&j));
         } else {

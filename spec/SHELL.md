@@ -164,7 +164,7 @@ The loop looks at the line after each step, so a call waits for one step. A step
 
 A durable mark is stepped as `Durable` with the thread's own number of its last row the flush covers. **This is the shell's one duty**: an answer goes out only after the flush that covers its rows, so `Durable` is never stepped before it.
 
-Boot starts no copy. Node is made with `restore_at_open`, so every open, a life's first among them, asks a restore, which the reader answers with the journal's rows in pieces (tape kind 6). So there is one path, and no copy votes while its resource is not open. The cost is that opens read the journal from its start.
+Boot starts no copy, so no copy votes while its resource is not open. In a life whose journal held rows at boot (`Dials::held`), every open asks a restore, which the reader answers with the journal's rows in pieces (tape kind 6). The cost is that opens read the journal from its start.
 
 A restore goes to the reader only once every row the thread has handed out is durable. While one is not, the thread sends the journal an empty buffer that asks a flush, since the rows themselves may have asked none.
 
@@ -372,7 +372,7 @@ The dials are `kernel::Dials`:
 | `ping_ms`, `ping_most_ms` | 100, 1,000 | "Pings", below |
 | `transfer` | none | a test's transfer, below |
 
-The shell sets the rest at each start: `restore_at_open` and `ping_idle` on (2.2), a session's span (`session_ms`) 10,000 ms, and a fresh point given up (`fresh_ms`) after two election timeouts.
+The shell sets the rest at each start: `held` as boot found the journal, `ping_idle` on (2.2), a session's span (`session_ms`) 10,000 ms, and a fresh point given up (`fresh_ms`) after two election timeouts.
 
 A `Tick` gives each copy one Raft tick for each whole `tick_ms` of steady time, and at most 10 at once, so a long pause counts as one election timeout. A life's first `Tick` gives none. With several kernel threads the copies take their ticks in turns (2.15).
 
@@ -486,7 +486,7 @@ Not built yet: slice 2's form ([HEAL.md](HEAL.md) 2.1, 2.5, 2.13), where the dir
 
 #### One port
 
-Members and clients dial the same port, and `HELLO`'s role says which they are (`links.1`). A server listens on its own entry of `hosts`, which must be a loopback address (`links.6`). Any other address refuses the start `config`, naming slice 7's door; only the links' own tests open it (`links::Opts::open`). A port already taken is `config` too, with the system's words.
+Members and clients dial the same port, and `HELLO`'s role says which they are (`links.1`). A server listens on its own entry of `hosts`, which must be a loopback address (`links.6`). Any other address refuses the start `config`, since it waits for slice 7's door; only the links' own tests open it (`links::Opts::open`). A port already taken is `config` too, with the system's words.
 
 #### The link threads
 
@@ -812,7 +812,7 @@ What a slice leaves out is a named refusal, never a stand-in (BUILD 3.2). The na
 | Left out, or refused | Where it is met | Name |
 |---|---|---|
 | A server off Linux, or the addon off Linux x64 | start | `no-server-here` (126) |
-| Listening past loopback, without the test setting (`links.6`) | start | `config` (120), naming slice 7's door |
+| Listening past loopback, without the test setting (`links.6`) | start | `config` (120), saying it is not built yet |
 | A start that fails on the system: no such dir, a disk or system call that fails | start | `config` (120), `the server did not start: ` and the system's words (V5-61) |
 | A full disk, with no reserve yet (`journal.13` to `.15`) | the next spare segment | `disk-full` (71); the process stops |
 | A failed write or flush (`journal.12`), or a file of another dir (SHAPES 6.2 field 6) | the journal thread, and each boot on that dir after | `dir-condemned` (129) |
@@ -1060,12 +1060,12 @@ A take puts in whole items, in order, while kind 13's 5 bytes still fit after th
 | `dir-lease.1` to `.18` | `io/src/lease.rs`; `dir.rs` for `.2` and `.14` to `.18` | the lease table; for `.7`, a long step on a kernel thread, which must keep the lease |
 | `journal.1` to `.8`, `.11`, `.12`, `.16` to `.18` | `io/src/journal.rs`, `segment.rs`, `boot.rs` | the journal and boot tables |
 | `journal.7` at its source | `kernel/src/consensus/mod.rs`: the cut row goes before the entries that replace the tail | raft-door row D26; `io`'s own marker holds only that the journal keeps Node's order |
-| `links.2` to `.7`, `cluster-version.1` | `io/src/link.rs`, `links.rs` | the links table, and the rows of a thread a group |
+| `links.2` to `.7`, `cluster-version.1` | `io/src/link.rs`, `links.rs`, `links/write.rs` | the links table, and the rows of a thread a group |
 | `links.4`, a batch's cap at the seal | `kernel/src/batch.rs` | D27 to D29 |
 | `links.7` at Node's read | `kernel/src/consensus/verbs.rs` | D9, on the golden files at 2^62 |
 | `links.8` | no switch: Node takes a frame already read into parts | the kernel's wall, D33 |
 | `link-pings.1` | `kernel/src/consensus/ping.rs` | D13, D21, D32; in `io`, a quiet cluster that must lose no member link |
-| `input-recorder.5`, `.6`, `main-wake.1`, `io`'s sites | `io/src/hub.rs`, `kthread.rs`, `wake.rs` | a planted fault, whose input must be the last on the tape; the rows of a thread a group |
+| `input-recorder.5`, `.6`, `main-wake.1`, `io`'s sites | `io/src/hub.rs`, `kthread/halt.rs`, `wake.rs` | a planted fault, whose input must be the last on the tape; the rows of a thread a group |
 | `raft-leader-transfer.2` | no switch: Node's route | D11, D22 |
 | `writer-time.1`, `.2` | no switch: `kernel/src/time.rs` | D12 |
 | `spawn.1` | no switch: `server/spawn.ts` | `server/test/spawn.test.ts` |
@@ -1090,7 +1090,7 @@ The full-stack world (`crates/sim/src/full*.rs`; [server/DESIGN](../server/DESIG
 - A flush takes one tick, which already gives a crash a window. The configuration `disk` draws each from E-01's 1,000 one-writer times and crashes three times as often.
 - **A crash loses** the flush under way and every row past the last one that landed. The next life's chain numbers start there. The lost rows' bytes stay in the dead life's segment, ended by the next segment's first chain number (`journal.4`), so a dead life's tape still finds the rows it names.
 - A restore is answered once the mark covers its last row, as by `io`'s reader; a read-back at once, from the rows written. One difference: the world checks no batch's checksum as it reads, so a batch gone bad reaches the kernel's apply.
-- **A life that began on a journal holding rows restores its copies at each open** (`Dials::restore_at_open`, on in the shell too; 2.5). A copy that started on an empty log could vote twice in one term.
+- **A life restores its copies at each open** (2.5). One that started on an empty log could vote twice in one term.
 
 #### Links
 
@@ -1131,7 +1131,7 @@ A change that moves the world's draws or bytes moves these. The commit that make
 
 #### Node's own tests
 
-The kernel's tests of Node need no world. One harness, `crates/kernel/tests/common/inside.rs`, plays the peers by hand. Raft's tick and the pings are dialled past any row's clock, so nothing comes but by a row's own messages.
+The kernel's tests of Node need no world. One harness, `crates/kernel/tests/common/peers.rs`, plays the peers by hand. Raft's tick and the pings are dialled past any row's clock, so nothing comes but by a row's own messages.
 
 ### 5.2 Real processes
 
@@ -1171,7 +1171,7 @@ Not built yet: a nightly job (6).
 - **`io`'s bite and both crates' walls run inside `cargo test`**: `io/tests/plants.rs`, `io/tests/rules.rs` and `node/tests/rules.rs`. The last counts the addon's `unsafe` blocks and declared functions and holds them to 2.8's list (V5-58), so a new block changes that list first.
 - **CP1 over Raft in Node** is the row `alloc`: a scan that lists each heap call of `src/consensus/` with its reason, and a run with whole batches through Raft whose buffers must not grow (2.6).
 - **T4's bar is 85 %** of a page's switched ids caught when off. `plants.rs` catches all of `io`'s; `node world/tally.ts` reads the kernel's, the server's, the client's, the deriver's and the recorder's.
-- **By hand, not in the table:** the sweep of 1,000 seeds, `world/tally.ts`, `world/plants.ts`, the TLA+ models and the timed pins (5.5): at a slice's end, and when a change moves what they read.
+- **By hand, not in the table:** the sweep of 1,000 seeds, the whole `world/tally.ts` (nightly runs two parts of it), the TLA+ models and the timed pins (5.5): at a slice's end, and when a change moves what they read.
 - **At a slice's end** a review counts the stand-ins left in product code, which must be none, and checks that a test meets each refusal of 2.14 by name.
 
 ### 5.5 Pins and the laptop's sheet

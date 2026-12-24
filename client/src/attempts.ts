@@ -1,6 +1,6 @@
 // The attempts under way (client DESIGN 2.4): each write, bare mark and call of this client not
 // ended, in the order made. An attempt is encoded at issue, then sent as copies, each with a
-// fresh head; its answer is read by 2.4's table, the rows of it that are a stream's in session.ts
+// fresh head; its answer is read by 2.4's table, the rows of it that are a stream's in attempt.ts
 // and the routing's in route.ts. A copy is put on its link inside the client's drain, and only on
 // a link that is up, so none waits on a link for its attempt to end before it.
 import { rule } from './rule.ts'
@@ -9,20 +9,21 @@ import { type Answer } from './codec/answer.ts'
 import { DONE, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
 import { VERSION } from './codec/frame.ts'
 import { slotOfStep } from './codec/slot.ts'
-import { versionText } from './codec/version.ts'
 import { acksOf } from './batch.ts'
 import { type Behind } from './behind.ts'
 import { CALL_MS, callTarget, pastDeadline, unknownIsFinal } from './call.ts'
-import { FeroError, NEVER_LEFT, fromWire, refused } from './error.ts'
+import { FeroError, NEVER_LEFT, refused } from './error.ts'
 import { Ack, Handle } from './handle.ts'
 import { type Key } from './key.ts'
 import { type Link, LinkFault, type Links } from './link.ts'
 import { type Holder, type Opens, type Resource, SESSIONS } from './opens.ts'
 import { Queue } from './queue.ts'
 import { NOT_NOW_MS, notNow } from './route.ts'
-import { AGAIN_MS, type Net, type Selections } from './select.ts'
-import { type Attempt, type Stream, type Streams, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './session.ts'
-import { bodyOf, carriesOp } from './write.ts'
+import { AGAIN_MS, type Net } from './net.ts'
+import { type Selections } from './select.ts'
+import { type Attempt, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './attempt.ts'
+import { type Stream, type Streams } from './stream.ts'
+import { type Tally, ackOf, bodyOf, refusalOf } from './write.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4). */
 export const WRITE_MS = 10_000
@@ -51,9 +52,8 @@ export interface Ask {
   /** A bare mark's output slot; any other ask's slot is its key's. */
   readonly slot?: number
   readonly items?: Attempt['items']
-  readonly encode: Attempt['encode']
-  /** What `encode` gave the verb already, so it is encoded once. */
-  readonly body?: AskBody | null
+  /** What it asks, encoded once by the verb (`write-surface.2`). */
+  readonly body: AskBody
   /** Called with the answer, after the handle. */
   readonly told?: Told | undefined
 }
@@ -64,14 +64,9 @@ const NONE: readonly never[] = []
 /** The key an attempt's FeroError names: a batch's names none (spec/SURFACE.md 7.3 item 15). */
 const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
 
-/** The FeroError of an answer's refusal (`error-shape.1`). */
+/** The FeroError `a` ends with at an answer's refusal. */
 const refusal = (a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error =>
-  fromWire(ans.code, {
-    outcome, resource: a.resource, key: keyOf(a), attempt: a.name,
-    ...(ans.retryAfter === null ? {} : { retryAfter: ans.retryAfter }),
-    ...(ans.current === null ? {} : { current: versionText(ans.current.epoch, ans.current.seq) }),
-    ...(ans.reason === null ? {} : { reason: ans.reason }),
-  })
+  refusalOf(ans, { outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined })
 
 /** The attempts not ended. */
 export class Attempts {
@@ -81,6 +76,7 @@ export class Attempts {
   readonly #reads: Selections
   readonly #behind: Behind
   readonly #streams: Streams
+  readonly #tally: Tally
   /** The app's writes among them: each holds its bytes in `queued` until its end. */
   readonly #queue = new Queue()
   /** On the line, how long a copy refused not now waits (2.4, "The wait after not now"). */
@@ -89,13 +85,14 @@ export class Attempts {
   /** The copies waiting out a not-now wait. */
   readonly #notNow = new Set<Attempt>()
 
-  constructor(net: Net, links: Links, opens: Opens, streams: Streams, reads: Selections, behind: Behind, lineWait: number) {
+  constructor(net: Net, links: Links, opens: Opens, streams: Streams, reads: Selections, behind: Behind, tally: Tally, lineWait: number) {
     this.#net = net
     this.#links = links
     this.#opens = opens
     this.#streams = streams
     this.#reads = reads
     this.#behind = behind
+    this.#tally = tally
     this.#lineWait = lineWait
   }
 
@@ -117,13 +114,11 @@ export class Attempts {
   }
 
   /**
-   * An ask whose checks are made goes: its one encode; the queue's limit, for an app's write (a
-   * marked one is a deriver's); its number, none on a root call; and its attempt. Gives its handle.
+   * An ask whose checks are made goes: the queue's limit, for an app's write (a marked one is a
+   * deriver's); its number, none on a root call; and its attempt. Gives its handle.
    */
   issue({ res, holder }: To, ask: Ask): Handle<unknown> | FeroError {
-    const { kind, stream, given, told, key, items } = ask
-    const body = ask.body ?? ask.encode()
-    if (body instanceof FeroError) return body
+    const { kind, stream, given, told, key, items, body } = ask
     const queued = kind === 'write' && !ask.marked && this.#counts(res) ? body.bytes.length : -1
     const full = queued < 0 ? null : this.#queue.full(res.name, items === undefined ? key.text : undefined, queued)
     if (full !== null) return full
@@ -146,7 +141,7 @@ export class Attempts {
     const handle = new Handle<unknown>(res.name)
     const call = ++stream.calls
     this.#open.push({
-      kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body, encode: ask.encode,
+      kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body,
       rows: kind === 'call' ? key.rows : NONE, path: kind === 'call' ? key.path : NONE, key: key.text, items,
       name: { stream: stream.id, call },
       resource: res.name, holder, made: now, queued, copies: 0, state: 'new', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
@@ -220,7 +215,7 @@ export class Attempts {
       rows: a.rows.slice(),
       path: a.path.slice(),
     }
-    link.ask(head, bodyOf(a), { attempt: a, copy, left: false, hint: null })
+    link.ask(head, bodyOf(a, this.#tally), { attempt: a, copy, left: false, hint: null })
     link.checked.add(res.name)
     a.state = 'out'
     a.at = now + span
@@ -307,7 +302,7 @@ export class Attempts {
     const fresh = ans.check === null || res === undefined ? [] : this.#opens.learn(res, link, ans.check)
     // A position seen: a write's version, a refusal's current version (`positions.2`).
     const seen = ans.code === DONE ? ans.version : ans.current
-    if (seen !== null && res !== undefined && a.slot !== null) this.#reads.positions(this.#net, res).see(a.slot, seen)
+    if (seen !== null && res !== undefined && a.slot !== null) this.#reads.positions(res).see(a.slot, seen)
     if (a.state === 'done' || !isLatest(copy, a)) return
     a.last = ans.code
     const routes = res?.routes ?? null
@@ -318,10 +313,8 @@ export class Attempts {
         if (a.kind === 'call') this.#end(a, true, ans.result?.value, false)
         else {
           const at = ans.version
-          const version = at === null ? undefined : versionText(at.epoch, at.seq)
-          // An op's answer carries the number it made (field 10): `ack.value`. A batch's carries a
-          // list, an entry an item: its Acks, read above; one of one item is its write's.
-          const one = new Ack(a.key, version, ans.skipped, a.name, carriesOp(a.body) ? ans.result : null)
+          // A batch's Acks were read above, from its list; one of one item is its write's.
+          const one = ackOf(a.key, ans, a.body, a.name)
           const ack = acks ?? (a.items === undefined ? one : [one])
           // Under a selection here, its handle waits until the selection has its version. Off, it
           // ends at the answer. A write's key rides in its body; its text names the row.
@@ -337,7 +330,7 @@ export class Attempts {
         for (const b of [a, ...(a.kind === 'call' ? [] : gapAgain(a, this.#open))]) this.#again(b, GAP_MS)
         return
       case RETRY: case NO_LEADER:
-        if (notNow(routes, group, ans.code, NO_LEADER, link.address)) {
+        if (notNow(routes, group, ans.code, link.address)) {
           a.clear = true
           // Its check named another leader: it goes there at once, as the copies already waiting do.
           const found = !onLine && group !== null && fresh.includes(group) && routes?.leader(group) !== null

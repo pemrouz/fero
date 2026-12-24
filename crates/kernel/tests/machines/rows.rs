@@ -7,7 +7,7 @@ use kernel::members::{Change, Refused, Roll, DRAINED, DRAINING, FULL, RETIRING};
 use super::*;
 
 /// Every row, by name.
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("a_peer_id_is_the_hash_of_the_name_then_the_disk_id", a_peer_id_is_the_hash_of_the_name_then_the_disk_id),
     ("this_server_is_the_first_row", this_server_is_the_first_row),
     ("a_hello_makes_a_row_with_its_peer_id", a_hello_makes_a_row_with_its_peer_id),

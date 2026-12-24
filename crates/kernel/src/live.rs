@@ -26,11 +26,13 @@ use rule::rule;
 use wire::batch::Checked;
 use wire::flow::{put_end, BACKPRESSURE};
 use wire::frame::{self, CAP, END, HEAD, MESSAGE_HEAD, SUB};
+use wire::line::item;
 use wire::num::{ix, ix64, len64, put_u32, put_varint};
+use wire::slot::SLOTS;
 use wire::Version;
 
 use crate::link;
-use crate::node::{LogRead, Node, NodeOut, SLOTS};
+use crate::node::{LogRead, Node, NodeOut};
 use crate::view::TableItem;
 
 /// The most places a step's walks of pictures visit, and the most bytes of
@@ -84,10 +86,6 @@ impl Saved {
         len64(&self.key).saturating_add(self.row.as_ref().map_or(0, |r| len64(&r.1))).saturating_add(COPY)
     }
 }
-
-/// SHAPES 10.3's item kinds of a local reader: its batches, and its end.
-const BATCHES: u8 = 1;
-const ENDED: u8 = 11;
 
 /// The one local link call 3 takes in slice 1 (SHAPES 10.1): items of
 /// kinds 1 and 11 name no link, so a second one's could not be told apart
@@ -166,7 +164,7 @@ impl Node {
         let r = &self.resources[&number];
         let held = [r.holds(0), r.holds(1)];
         for group in (0..2).filter(|&g| held[ix(u32::from(g))]) {
-            let opts = FlowOpts { resource: id, slots: SLOTS };
+            let opts = FlowOpts { resource: id, slots: u32::from(SLOTS) };
             self.flow.group(group_no(number, group), opts).expect("kernel: 4,096 slots are a power of two");
             self.load(number, group);
         }
@@ -634,7 +632,7 @@ impl Node {
 /// Appends a kind 1 item: the sub number, the group (18 bytes), then the
 /// batch (SHAPES 10.3).
 fn put_batch(out: &mut Vec<u8>, sub: u64, id: &[u8; 16], group: u16, batch: &[u8]) {
-    out.push(BATCHES);
+    out.push(item::BATCHES);
     let at = len64(out);
     put_u32(out, 0);
     put_varint(out, sub);
@@ -647,7 +645,7 @@ fn put_batch(out: &mut Vec<u8>, sub: u64, id: &[u8; 16], group: u16, batch: &[u8
 /// Appends a kind 11 item: the sub number, then the `END` body (SHAPES
 /// 10.3, 7.6), its places with `expired`.
 fn put_ended(out: &mut Vec<u8>, sub: u64, code: u8, earliest: Option<&[(u16, Version)]>) {
-    out.push(ENDED);
+    out.push(item::ENDED);
     let at = len64(out);
     put_u32(out, 0);
     put_varint(out, sub);

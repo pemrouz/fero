@@ -1,26 +1,23 @@
 // The recorder's counted pins on `still` (spec/RECORDER.md 5.4): RC1, bytes a record; RC2, events a
 // record; and NOTES 52's count, what recording reads costs.
 //
-//   node world/pins.ts [--seeds a..b] [--sizes 100,10240] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4] [--write]
+//   node world/pins.ts [--seeds a..b] [--sizes 100,10240] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4]
 //       runs `still` on each seed at each value size with `--listen none`, `early` and `late`, reads
 //       each seed's tapes and journals as the runner holds them after `finish`, and prints the
 //       count and the bars as the page fixed them before the first run (B1 to B4, and NOTES 52's
 //       closing rule). `--threads` is how a server's groups sit on its kernel threads (`group`
 //       unless given; spec/SHELL.md 2.15): a server's tapes are then its threads' together, and a
-//       frame in part (kind 25) counts as a frame. With `--write` the text goes to
-//       world/pins/r6.txt under `one` and to world/pins/ht3.txt under `group`, with the commit it
-//       ran on. Ends `ok pins: ...`, a line that says how many bars were met; a missed bar is a
-//       reading, not a failure of the tool. A seed that goes red ends `FAIL pins ...` (exit 1).
+//       frame in part (kind 25) counts as a frame. Ends `ok pins: ...`, a line that says how many bars
+//       were met; a missed bar is a reading, not a failure of the tool. A seed that goes red ends `FAIL pins ...` (exit 1).
 //       Counts are exact; a time is provisional, on this box.
 // Exit 0 or 1; 2 for a command it cannot run.
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { ASK, HEAD, MESSAGE_HEAD } from '../client/src/codec/frame.ts'
-import { Reader } from '../client/src/codec/num.ts'
+import { ASK } from '../client/src/codec/frame.ts'
+import { frameEvent, messagesOf } from './frames.ts'
 import { readArgs } from './options.ts'
 import { Red, Runner } from './runner.ts'
-import { CALLED, CALL_KINDS, type SeedTrace, type ServerTrace, calledOf, events, segments } from './tape.ts'
+import { CALL_KINDS, type SeedTrace, type ServerTrace, TAPE, calledOf, events, segments } from './tape.ts'
 import { readCall } from './bytes.ts'
 import { DEFAULT_THREADS, ROOT, THREADS, type Threads, loadModule, modulePath } from './wasm.ts'
 
@@ -52,53 +49,10 @@ const add = (m: Map<string, Tot>, k: string, bytes: number): void => {
   m.set(k, t)
 }
 
-/** Bit 31 of a frame event's link: the event is in its pointer form (SHAPES 10.4, kind 1). */
-const POINTED = 2 ** 31
-/** `APPEND` (SHAPES 7.4) and its bytes before its entries' count. */
-const APPEND = 0x12, APPEND_FIELDS = 66
-
-/** Whether a frame event's body (a link `u32`, then a frame) is in its pointer form. */
-export const isPointed = (body: Uint8Array): boolean => new DataView(body.buffer, body.byteOffset, body.length).getUint32(0, true) >= POINTED
-
-/**
- * Whether a frame event's body (a link `u32`, then a frame) holds an `ASK` message. In the pointer
- * form the frame comes after the list of rows, and an `APPEND` is walked by its entries, its batches
- * left out.
- */
-export const holdsAsk = (body: Uint8Array): boolean => {
-  const v = new DataView(body.buffer, body.byteOffset, body.length)
-  const pointed = isPointed(body)
-  let at = 4 + HEAD
-  if (pointed) {
-    const r = new Reader(body, 4)
-    const count = r.varint()
-    r.take(8)
-    for (let k = 1; k < count; k++) r.varint()
-    at = r.at + HEAD
-  }
-  while (at + MESSAGE_HEAD <= body.length) {
-    if (body[at] === ASK) return true
-    if (pointed && body[at] === APPEND) {
-      const r = new Reader(body, at + MESSAGE_HEAD + APPEND_FIELDS)
-      for (let k = r.varint(); k > 0; k--) r.take(9)
-      at = r.at
-      continue
-    }
-    at += MESSAGE_HEAD + v.getUint32(at + 2, true)
-  }
-  return false
-}
-
-/** A frame taken in part (SHAPES 10.4, kind 25). */
-const PART = 25
-/** Such an event's body as a frame event's: its link and its frame, with the list of the messages taken left out. */
-const unlisted = (body: Uint8Array): Uint8Array => {
-  const r = new Reader(body, 4)
-  for (let k = r.varint(); k > 0; k--) r.varint()
-  const out = new Uint8Array(4 + body.length - r.at)
-  out.set(body.subarray(0, 4))
-  out.set(body.subarray(r.at), 4)
-  return out
+/** Which of its kind's three a frame event counts as: it holds an `ASK`, else it is in its pointer form, else the rest. */
+const frameSort = (body: Uint8Array, part: boolean): 'ask' | 'pointed' | 'other' => {
+  const { frame, pointed, list } = frameEvent(body, part)
+  return messagesOf(frame, pointed, list).some((m) => m.verb === ASK) ? 'ask' : pointed ? 'pointed' : 'other'
 }
 
 /** The journal's rows: each row's head is 40 bytes and the body's length is the `u32` at its byte 4 (SHAPES 6.3). */
@@ -118,10 +72,9 @@ export const countServer = (t: ServerTrace): ServerCount => {
   for (const tp of t.tapes.flat()) {
     tape += tp.length
     for (const e of events(tp)) {
-      if (e.kind === 17) digests++
+      if (e.kind === TAPE.digest) digests++
       else inputs++
-      const frame = e.kind === 1 ? e.body : e.kind === PART ? unlisted(e.body) : null
-      add(kinds, frame === null ? String(e.kind) : `${e.kind} ${holdsAsk(frame) ? 'ask' : isPointed(frame) ? 'pointed' : 'other'}`, e.bytes.length)
+      add(kinds, e.kind === TAPE.frame || e.kind === TAPE.part ? `${e.kind} ${frameSort(e.body, e.kind === TAPE.part)}` : String(e.kind), e.bytes.length)
     }
   }
   return { tape, journal: t.journal.length, rows: rowsOf(t.journal), inputs, digests, kinds }
@@ -205,17 +158,17 @@ export const phase = (t: ServerTrace, from: number, to: number): Phase => {
   let c = 0
   for (let i = 0; i < evs.length; i++) {
     const e = evs[i] as (typeof evs)[number]
-    if (more.length === 0 ? !CALL_KINDS.has(e.kind) : e.kind !== CALLED) continue
+    if (more.length === 0 ? !CALL_KINDS.has(e.kind) : e.kind !== TAPE.called) continue
     const call = more.length === 0 ? e : calledOf(e.body)
     if (call === null) throw new Error(`pins: event ${i} holds no line call`)
     if (c >= from && c < to) {
       const d = evs[i + 1]
-      if (d === undefined || d.kind !== 17) throw new Error(`pins: call ${c} has no digest after it`)
+      if (d === undefined || d.kind !== TAPE.digest) throw new Error(`pins: call ${c} has no digest after it`)
       p.calls++
       p.events += 2
       p.bytes += e.bytes.length + d.bytes.length
       add(p.byKind, String(call.kind), e.bytes.length)
-      if (call.kind === 13) p.asked += Number(readCall(13, call.body)['room'])
+      if (call.kind === TAPE.read) p.asked += Number(readCall(TAPE.read, call.body)['room'])
     }
     c++
   }
@@ -251,10 +204,10 @@ const table = (r: Run, sets: number): string[] => {
 const phaseText = (what: string, p: Phase): string =>
   `    ${what}: ${p.calls} calls, ${p.events} events with their digests, ${p.bytes} bytes; by kind ${[...p.byKind].map(([k, t]) => `${KINDS[k] ?? k} ${t.n}`).join(', ')}; buffers asked for ${p.asked} bytes`
 
-export interface Args { from: number, to: number, sizes: number[], sets: number, rows: number, threads: Threads, write: boolean }
+export interface Args { from: number, to: number, sizes: number[], sets: number, rows: number, threads: Threads }
 
-export const readArgv = (argv: readonly string[]): Args => {
-  const a: Args = { from: 1, to: 3, sizes: [100, 10240], sets: 10_000, rows: 100, threads: DEFAULT_THREADS, write: false }
+const readArgv = (argv: readonly string[]): Args => {
+  const a: Args = { from: 1, to: 3, sizes: [100, 10240], sets: 10_000, rows: 100, threads: DEFAULT_THREADS }
   for (let k = 0; k < argv.length; k++) {
     const x = argv[k], v = argv[k + 1]
     if (x === '--seeds') {
@@ -274,15 +227,12 @@ export const readArgv = (argv: readonly string[]): Args => {
       if (!(THREADS as readonly string[]).includes(v ?? '')) throw new Error(`--threads is ${THREADS.join(' or ')}`)
       a.threads = v as Threads
       k++
-    } else if (x === '--write') a.write = true
-    else throw new Error(`no option ${x ?? ''}`)
+    } else throw new Error(`no option ${x ?? ''}`)
   }
-  // The kept readings are two: `one`'s and `group`'s.
-  if (a.write && a.threads !== 'one' && a.threads !== 'group') throw new Error(`--write keeps a reading under one or group, not ${a.threads}`)
   return a
 }
 
-/** The commit the tool ran on, and whether the tree had changes: the kept reading says which. */
+/** The commit the tool ran on, and whether the tree had changes, for the reading's head. */
 const commit = (): string => {
   const git = (...a: string[]): string => execFileSync('git', ['-C', ROOT, ...a], { encoding: 'utf8' }).trim()
   return `${git('rev-parse', 'HEAD')}${git('status', '--porcelain', '--', 'crates', 'server', 'client', 'world', 'spec') === '' ? '' : ' (with changes in the tree)'}`
@@ -293,7 +243,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
   try {
     a = readArgv(argv)
   } catch (e) {
-    process.stderr.write(`world/pins.ts: ${e instanceof Error ? e.message : String(e)}\nusage: node world/pins.ts [--seeds a..b] [--sizes small,big] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4] [--write]\n`)
+    process.stderr.write(`world/pins.ts: ${e instanceof Error ? e.message : String(e)}\nusage: node world/pins.ts [--seeds a..b] [--sizes small,big] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4]\n`)
     return 2
   }
   const module = loadModule(modulePath())
@@ -368,13 +318,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
   }
   text.push(lostAny.length === 0 ? 'NOTES 52: no bar met with no listener is lost with one, so by the page\'s rule it closes with input-recorder.6 as written.' : `NOTES 52: bars lost with a listener: ${[...new Set(lostAny)].join(', ')}; the count goes to the owner.`)
   text.push(`ok pins: ${met} of ${total} bar readings met`)
-  const out = text.join('\n') + '\n'
-  process.stdout.write(out)
-  if (a.write) {
-    const file = path.join(ROOT, 'world', 'pins', a.threads === 'one' ? 'r6.txt' : 'ht3.txt')
-    mkdirSync(path.dirname(file), { recursive: true })
-    writeFileSync(file, out)
-  }
+  process.stdout.write(text.join('\n') + '\n')
   return 0
 }
 

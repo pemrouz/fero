@@ -20,7 +20,7 @@ import { type Main } from '../main.ts'
 const live = new WeakMap<Main, Set<string>>()
 
 /** How many groups split each resource's slots: Node opens every resource as two (the server page 2.4). */
-export const RESOURCE_GROUPS = 2
+const RESOURCE_GROUPS = 2
 
 const notHandle = (what: string, name: string): FeroError =>
   refused('bad-arg', name, { detail: `a ${what} that is not a live server handle of this process`, hint: 'Give derive() two handles from fero(name, { server: true }), not destroyed.' })
@@ -60,7 +60,7 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
     groups: c.resource(GROUPS, ['line']),
     local: localOf(m, into, GROUPS),
     source: { name: from, id, groups: RESOURCE_GROUPS },
-    feed: { fresh: () => m.fresh(), sub: (message, fed) => { m.sub(message, fed) }, close: (sub) => { m.unsub(sub) } },
+    feed: { nextSub: () => m.nextSub(), sub: (message, fed) => { m.sub(message, fed) }, close: (sub) => { m.unsub(sub) } },
     fn: fn as (e: Entry) => unknown,
     name: picked.name,
     print: m.print,

@@ -11,7 +11,9 @@
 //   2. a link on a live page names a file that is not there;
 //   3. code or a live page points at a section a page does not have ("SHELL 2.15");
 //   4. more lines of code than "story" in tidy.json name the build step that brought them ("since
-//      S5a"). Git tells that; a comment says why the code is so.
+//      S5a"). Git tells that; a comment says why the code is so;
+//   5. a message of the code we ship ("ships" in tidy.json) names a stage of the build ("slice 2").
+//      Who reads it cannot know our stages: it says "not built yet".
 // What .gitignore leaves out is left out here too.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -41,6 +43,9 @@ const capOf = (caps, file) => { for (const [glob, cap] of Object.entries(caps)) 
 
 /** A line that names the build step that brought the code beside it. */
 const STORY = /\b(?:since|until|before|built at|steps?)\s+(?:HT\d|H\d[a-c]?|S\d[a-f]?|R\d|B\d+[a-c]?|D\d|A\d+|G\d+)\b/i
+
+/** A line of code whose text names a stage of the build. A line that is only a comment is no message. */
+const STAGE = /^(?!\s*(?:\/\/|\/?\*)).*["'`].*\bslice \d/
 
 /** Lines that are code: not blank, not only a comment. */
 const codeLines = (text) => {
@@ -79,6 +84,9 @@ const check = (root, files, conf) => {
   const story = files.filter((f) => /\.(rs|ts|mjs|sh|py)$/.test(f) && !conf.unread.some((g) => matches(g, f)))
     .reduce((n, f) => n + read(f).split('\n').filter((l) => STORY.test(l)).length, 0)
   if (story > conf.story) errors.push(`${story} lines of code name the build step that brought them, over the ${conf.story} left: say why the code is so, and leave when to git`)
+  for (const f of files.filter((f) => conf.ships.some((g) => matches(g, f)))) {
+    read(f).split('\n').forEach((l, i) => { if (STAGE.test(l)) errors.push(`${f}:${i + 1}: a message names a stage of the build: say what is not built yet`) })
+  }
 
   const known = new Set(files), dirs = new Set()
   for (const f of files) for (let d = path.posix.dirname(f); d !== '.'; d = path.posix.dirname(d)) dirs.add(d)
@@ -117,7 +125,7 @@ const gitFiles = (root) => execFileSync('git', ['-C', root, 'ls-files', '-co', '
 
 if (process.argv.includes('--selftest')) {
   const clean = { 'A.md': '[b](b/C.md) and [dir](b)\n', 'b/C.md': 'short\n', 'crates/kernel/DESIGN.md': '## 1. One\n### 1.2 Two\n', 'src/a.ts': '// DESIGN 1.2\nconst a = 1\n' }
-  const conf = { pages: { '**': 1 }, files: { 'src/*': 5 }, trees: { 'src/**': 3 }, story: 0, unread: [], over: {} }
+  const conf = { pages: { '**': 1 }, files: { 'src/*': 5 }, trees: { 'src/**': 3 }, story: 0, unread: [], ships: ['src/*'], over: {} }
   const plants = [
     ['a page past its cap', { 'A.md': 'x'.repeat(1025) }, {}, /A\.md: 2 KB, over/],
     ['a file past its cap', { 'src/a.ts': '//\n'.repeat(6) + 'a\n' }, {}, /src\/a\.ts: 7 lines, over/],
@@ -126,6 +134,7 @@ if (process.argv.includes('--selftest')) {
     ['a dead link', { 'A.md': '[b](b/D.md)\n' }, {}, /links to b\/D\.md/],
     ['a section that is gone, over a line end', { 'src/a.ts': '// see DESIGN\n// 1.3\nconst a = 1\n' }, {}, /a\.ts:1: points at DESIGN 1\.3/],
     ['a build step named', { 'src/a.ts': '// as it is since S5a\nconst a = 1\n' }, {}, /1 lines of code name the build step/],
+    ['a stage named in a message', { 'src/a.ts': '// slice 1 has one\nconst a = `none in slice 1a`\n' }, {}, /a\.ts:2: a message names a stage/],
     ['a section that is gone', { 'src/a.ts': '// DESIGN 1.3\nconst a = 1\n' }, {}, /points at DESIGN 1\.3/],
   ]
   const bad = []

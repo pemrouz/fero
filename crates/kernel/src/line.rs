@@ -41,7 +41,9 @@ use wire::answer::{Answer as Said, DONE};
 use wire::ask::ask as read_ask;
 use wire::frame::{flags_named, ASK};
 use wire::hand::Outcome;
+use wire::line::{health, item, HAND_IN_VERB};
 use wire::num::{ix, ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
+use wire::slot::{slot_group, SLOT_MASK};
 use wire::tape::{Event, Hand};
 use wire::version::put_position;
 use wire::{Reader, Version};
@@ -49,32 +51,11 @@ use wire::{Reader, Version};
 use crate::chunks::Chunks;
 use crate::effect::Span;
 use crate::input::Input;
-use crate::node::{made, resource_id, HandTo, Node, NodeOut, Resource, LOCAL, SPLIT};
+use crate::node::{made, resource_id, HandTo, Node, NodeOut, Resource, LOCAL};
 use crate::route::{reason, said, LAYOUT};
-
-/// SHAPES 10.3's item kinds Node makes.
-const CALL: u8 = 2;
-const LEADERSHIP: u8 = 3;
-const NOTICES: u8 = 7;
-const AGAIN: u8 = 8;
-pub(crate) const ANSWERS: u8 = 9;
-const OPENED: u8 = 10;
-
-/// SHAPES 10.5's row kinds, of slice 1's least: a group, a link, the
-/// journal.
-const HEALTH_GROUP: u8 = 1;
-const HEALTH_LINK: u8 = 2;
-const HEALTH_JOURNAL: u8 = 3;
 
 /// The one local link call 1 serves in slice 1, as call 3 does.
 const LINE_LINK: u32 = 0;
-
-/// The verb of a hand-in's entry in call 1: no link message has verb 0
-/// (server/DESIGN.md 2.9, "In Node", item 5; a draft).
-const HAND_IN: u8 = 0;
-
-/// The low 12 bits of a partition's hash: its slot of 4,096 (SHAPES 2).
-const MASK: u16 = 4095;
 
 /// The room a pass keeps for its end: the 0, and the place to go on from,
 /// below 2^33 as a `varint` of 5 bytes at most (SHAPES 10.1 call 6, form
@@ -214,8 +195,7 @@ impl Node {
     /// first that does not fit: the journal row, the durable mark; each
     /// copy's group row, by resource id and group, its role, term, the
     /// leader it knows (its place plus 1, 0 for none), its commit and
-    /// applied indexes; each member link up, by link. Only under `Inside`
-    /// is there a durable mark or a copy. The bytes filled.
+    /// applied indexes; each member link up, by link. The bytes filled.
     fn health(&mut self, buf: &mut [u8]) -> u64 {
         let mut rows = Vec::new();
         let mut row = Vec::new();
@@ -227,7 +207,7 @@ impl Node {
         };
         let d = self.drive.as_ref().expect(crate::node::IN);
         put_varint(&mut row, d.durable_mark());
-        put(HEALTH_JOURNAL, &mut row, &mut rows);
+        put(health::JOURNAL, &mut row, &mut rows);
         for ((id, group), v) in d.views() {
             row.extend_from_slice(&id);
             put_u16(&mut row, group);
@@ -236,14 +216,14 @@ impl Node {
             put_varint(&mut row, v.leader.map_or(0, |s| u64::from(s) + 1));
             put_varint(&mut row, v.commit);
             put_varint(&mut row, v.applied);
-            put(HEALTH_GROUP, &mut row, &mut rows);
+            put(health::GROUP, &mut row, &mut rows);
         }
         let mut links: Vec<u32> = self.links.member_links().collect();
         links.sort_unstable();
         for link in links {
             put_u32(&mut row, link);
             row.push(1);
-            put(HEALTH_LINK, &mut row, &mut rows);
+            put(health::LINK, &mut row, &mut rows);
         }
         // Whole rows that fit, in order: the first that does not ends it.
         let mut rd = Reader::new(&rows);
@@ -280,13 +260,13 @@ impl Node {
             let link = rd.u32().expect(bad);
             assert!(
                 link == LINE_LINK,
-                "kernel: an own ask on local link {link} is the caller's fault: slice 1 takes local link 0 alone \
+                "kernel: an own ask on local link {link} is the caller's fault: it comes on local link 0 alone \
                  (server/DESIGN.md 2.10)"
             );
             let verb = rd.u8().expect(bad);
-            assert!(verb == ASK || verb == HAND_IN, "{bad}: verb {verb:#x}");
+            assert!(verb == ASK || verb == HAND_IN_VERB, "{bad}: verb {verb:#x}");
             let flags = rd.u8().expect(bad);
-            if verb == HAND_IN {
+            if verb == HAND_IN_VERB {
                 assert!(flags == 0, "{bad}: a hand-in's flags {flags:#x}");
                 let len = rd.u32().expect(bad);
                 let bytes = rd.take(u64::from(len)).expect(bad);
@@ -413,20 +393,7 @@ impl Node {
         let number = self.next;
         self.next += 1;
         let groups = [Some(made(id, 0, &self.index_key)), Some(made(id, 1, &self.index_key))];
-        let r = Resource {
-            id,
-            name: String::from(name),
-            chunks: Chunks::new(),
-            groups,
-            opened: false,
-            other: crate::node::Other::default(),
-        };
-        self.resources.insert(number, r);
-        self.touch(number);
-        self.ids.insert(id, number);
-        self.names.insert(String::from(name), number);
-        self.flow_open(number);
-        self.sessions_opened(number, name);
+        self.add_resource(number, id, name, groups);
         // A copy of each group starts (spec/SHELL.md 2.6).
         self.drive.as_mut().expect(crate::node::IN).open(id, None);
         number
@@ -445,6 +412,14 @@ impl Node {
         let id = resource_id(&self.project, name);
         let mut groups = [None, None];
         groups[ix(u32::from(group))] = Some(made(id, group, &self.index_key));
+        self.add_resource(number, id, name, groups);
+        self.next = self.next.max(number + 1);
+        self.drive.as_mut().expect(crate::node::IN).open(id, Some(group));
+    }
+
+    /// Enters an opened resource under its number, its id and its name, with
+    /// the groups this thread holds, over a chunk list of its own.
+    fn add_resource(&mut self, number: u64, id: [u8; 16], name: &str, groups: [Option<crate::node::Held>; 2]) {
         let r = Resource {
             id,
             name: String::from(name),
@@ -457,10 +432,8 @@ impl Node {
         self.touch(number);
         self.ids.insert(id, number);
         self.names.insert(String::from(name), number);
-        self.next = self.next.max(number + 1);
         self.flow_open(number);
         self.sessions_opened(number, name);
-        self.drive.as_mut().expect(crate::node::IN).open(id, Some(group));
     }
 
     /// Call 8, a close: the resource and its groups go, with what waits on
@@ -519,8 +492,8 @@ impl Node {
             1 => {
                 for _ in 0..rd.varint().expect(bad) {
                     let key = rd.steps().expect(bad);
-                    let slot = key.slot(MASK).expect("kernel: a read's key holds its partition");
-                    let g = u16::from(u32::from(slot) >= SPLIT);
+                    let slot = key.slot(SLOT_MASK).expect("kernel: a read's key holds its partition");
+                    let g = slot_group(slot);
                     let h = r.groups[ix(u32::from(g))].as_ref().expect(
                         "kernel: a read of a key of the other group's on a thread is the caller's fault: the hub \
                          splits form 1 by slot (spec/SHELL.md 2.15)",
@@ -592,8 +565,8 @@ impl Node {
                         "kernel: a pass over a partition of {} steps is the caller's fault",
                         part.left()
                     );
-                    let slot = part.slot(MASK).expect("kernel: a partition has its step");
-                    (&part.bytes()[ix(varint_len(1))..], u64::from(u32::from(slot) >= SPLIT))
+                    let slot = part.slot(SLOT_MASK).expect("kernel: a partition has its step");
+                    (&part.bytes()[ix(varint_len(1))..], u64::from(slot_group(slot)))
                 });
                 // The groups the pass may give, the cursor's group and its
                 // place there.
@@ -699,7 +672,7 @@ impl Node {
         let mut cuts = core::mem::take(&mut self.list.cuts);
         for l in core::mem::take(&mut self.leads) {
             let Some(r) = self.resources.get(&l.resource) else { continue };
-            item(&mut items, LEADERSHIP, |b| {
+            item(&mut items, item::LEADERSHIP, |b| {
                 put_group(b, &r.id, l.group);
                 b.push(u8::from(l.gained));
                 put_varint(b, l.term);
@@ -716,7 +689,7 @@ impl Node {
             }
             for h in r.groups.iter_mut().flatten() {
                 h.g.step(&mut r.chunks, Input::Take, &mut self.fx);
-                h.made = false;
+                h.owes = false;
                 for c in &self.fx.calls {
                     let (_, msg) = self
                         .ups
@@ -732,7 +705,7 @@ impl Node {
                 // moment since the take before: each row, once, in row
                 // number order, as `data` was last told it (SHAPES 10.3).
                 if !fx.again.is_empty() {
-                    item(&mut items, AGAIN, |b| {
+                    item(&mut items, item::AGAIN, |b| {
                         put_group(b, &r.id, group);
                         for a in &fx.again {
                             cuts.push(len64(b));
@@ -751,7 +724,7 @@ impl Node {
                 if fx.notices.is_empty() {
                     continue;
                 }
-                item(&mut items, NOTICES, |b| {
+                item(&mut items, item::NOTICES, |b| {
                     put_group(b, &r.id, group);
                     let mut before = fx.before.iter();
                     for n in &fx.notices {
@@ -797,7 +770,7 @@ impl Node {
             // form 8 says this kind 10 went.
             let mut rows = r.other.half.map_or(0, |h| h.1);
             for h in r.groups.iter().flatten() {
-                h.g.read_pass(&r.chunks, &mut |_, _, _, _| rows += 1);
+                rows += h.g.count();
             }
             if two {
                 crate::handoff::hand(
@@ -806,7 +779,7 @@ impl Node {
                     &Hand::Gone { resource: number },
                 );
             }
-            item(&mut items, OPENED, |b| {
+            item(&mut items, item::OPENED, |b| {
                 put_varint(b, number);
                 b.extend_from_slice(&r.id);
                 put_varint(b, len64(&LAYOUT));
@@ -826,7 +799,7 @@ impl Node {
             if !self.resources.get(number).is_some_and(|r| r.opened) {
                 return true;
             }
-            item(&mut items, CALL, |b| {
+            item(&mut items, item::CALL, |b| {
                 put_u32(b, *link);
                 b.extend_from_slice(msg);
             });

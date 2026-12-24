@@ -68,7 +68,7 @@ pub(crate) struct Lapse {
     pub(crate) lost: Vec<u64>,
     /// On a `#sessions` thread: the entries kept unapplied since the one
     /// that lapses `coming`.
-    pub(crate) kept: Vec<Kept>,
+    pub(crate) kept: Vec<KeptEntry>,
     /// The sessions the first kept entry lapses, as its form 2 names them.
     pub(crate) coming: Vec<u64>,
     /// Whether the kept entries are being applied now, at form 3.
@@ -80,7 +80,7 @@ pub(crate) struct Lapse {
 /// while the group never applied them: its log end is built from its
 /// applied state through every entry its log holds. With none kept, the
 /// tail as Raft gave it.
-pub(crate) fn ahead<'a>(kept: &'a [Kept], tail: Vec<Entry<'a>>) -> Vec<Entry<'a>> {
+pub(crate) fn ahead<'a>(kept: &'a [KeptEntry], tail: Vec<Entry<'a>>) -> Vec<Entry<'a>> {
     if kept.is_empty() {
         return tail;
     }
@@ -97,7 +97,7 @@ pub(crate) fn ahead<'a>(kept: &'a [Kept], tail: Vec<Entry<'a>>) -> Vec<Entry<'a>
 /// An entry of `#sessions` kept unapplied while its lapse waits: its
 /// group, index, term, bytes and the mark of its strict read.
 #[derive(Debug)]
-pub(crate) struct Kept {
+pub(crate) struct KeptEntry {
     group: u16,
     index: u64,
     term: u64,
@@ -269,14 +269,14 @@ impl Node {
             self.lapse.coming = coming;
         }
         let (index, term, data) = (entry.index, entry.term, entry.data.to_vec());
-        self.lapse.kept.push(Kept { group, index, term, data, mark });
+        self.lapse.kept.push(KeptEntry { group, index, term, data, mark });
         true
     }
 
     /// The entries kept for a lapse of group `group` of the resource `id`
     /// names, taken out while a gain's or a drop's tail is folded; none on
     /// any other group, and none under `Threads::One`.
-    pub(crate) fn kept_of(&mut self, id: &[u8; 16], group: u16) -> Vec<Kept> {
+    pub(crate) fn kept_of(&mut self, id: &[u8; 16], group: u16) -> Vec<KeptEntry> {
         if self.lapse.kept.first().is_none_or(|k| k.group != group)
             || !self.ids.get(id).is_some_and(|&n| self.sessions.is(n))
         {
@@ -286,7 +286,7 @@ impl Node {
     }
 
     /// The kept entries put back, ahead of any kept meanwhile.
-    pub(crate) fn kept_back(&mut self, mut kept: Vec<Kept>) {
+    pub(crate) fn kept_back(&mut self, mut kept: Vec<KeptEntry>) {
         if kept.is_empty() {
             return;
         }
@@ -305,7 +305,7 @@ impl Node {
         let Some(id) = self.resources.get(&number).map(|r| r.id) else { return };
         let mut rest = kept.into_iter();
         let mut first = true;
-        for Kept { group, index, term, data, mark } in rest.by_ref() {
+        for KeptEntry { group, index, term, data, mark } in rest.by_ref() {
             let entry = Entry { index, term, data: &data };
             if !first && self.keep_for_lapse(number, group, entry, mark) {
                 break;

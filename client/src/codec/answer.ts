@@ -53,13 +53,13 @@ import { checkId16, readId16 } from './cursor.ts'
 import { checkStage, readStage } from './ask.ts'
 
 /** Flag bit 0: skipped (field 5). */
-export const SKIPPED = 1
+const SKIPPED = 1
 /** Flag bit 1: the resource check's answer follows (field 12). */
-export const HAS_CHECK = 2
+const HAS_CHECK = 2
 /** Flag bit 2: a result follows (field 10). */
-export const HAS_RESULT = 4
+const HAS_RESULT = 4
 /** Flag bit 3: a version follows (field 4). */
-export const HAS_VERSION = 8
+const HAS_VERSION = 8
 
 /** A leader hint that names no member. */
 export const NO_LEADER_HINT = 255

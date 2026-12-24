@@ -35,7 +35,9 @@
 //! **The mark and the saved copy** (ROWSTORE part 2; DESIGN 2.3). A read
 //! as of the last take reads a place the open window has edited through
 //! the copy saved before its first edit (`window.rs`). Words 2 and 3 say
-//! which: the mark names the window, and word 3's high half the copy. A
+//! which: the mark names the window, and word 3's high half the copy, or,
+//! for a place made in that window, with its top bit set, where the
+//! window's notice of the row is (spec/SURFACE.md 5.15). A
 //! copy holds the value's bytes as [`Place::value`] reads them, never the
 //! words, since the bytes past a row's key and value depend on its history.
 //!
@@ -43,7 +45,7 @@
 //! to another key (`row-store.7` is slice 3), so [`Place::make`] refuses a
 //! place that already has a key. The judge reads word 1 and `pe`, and for
 //! a field write `ba` and `bp`, which say when it must look for bytes on
-//! the write's path (DESIGN 2.5; `judge.rs`).
+//! the write's path (DESIGN 2.5; `end_value.rs`).
 
 use alloc::vec::Vec;
 
@@ -58,6 +60,11 @@ pub const INLINE: u32 = 88;
 
 /// The longest key a place takes: its length has 24 bits in word 4.
 pub const KEY_MAX: u32 = (1 << 24) - 1;
+
+/// A window saves fewer copies than this (`row-store.3`): word 3's high
+/// half holds a saved copy's number plus 1 below its top bit, which marks
+/// a place made in the window (spec/SURFACE.md 5.15).
+pub const COPIES: u32 = (1 << 31) - 1;
 
 /// The words a place holds.
 const WORDS: u32 = 16;
@@ -76,9 +83,12 @@ const BIG: u32 = 3;
 const META: u32 = 4;
 
 /// Word 3's halves: a long row's buffer in the low one, the saved copy in
-/// the high one.
+/// the high one; for a place made in the window its mark names, the high
+/// half's top bit set and the place of its notice in the window's notices
+/// (spec/SURFACE.md 5.15).
 const LOW: u64 = (1 << 32) - 1;
 const SAVED_SHIFT: u32 = 32;
+const MADE: u64 = 1 << 31;
 
 /// Word 4's flags: here applied, here at the log end, inline, bytes may
 /// sit in the applied value, a record judged past the applied version may
@@ -245,19 +255,44 @@ impl Place {
     #[must_use]
     pub fn saved(&self) -> Option<u32> {
         let n = self.w[ix(BIG)] >> SAVED_SHIFT;
-        (n != 0).then(|| u32::try_from(n - 1).unwrap_or(u32::MAX))
+        (n != 0 && n & MADE == 0).then(|| u32::try_from(n - 1).unwrap_or(u32::MAX))
+    }
+
+    /// For a place made in the window its mark names, the place in that
+    /// window's notices its notice was given, or would be (`window.rs`);
+    /// none for a saved place.
+    #[must_use]
+    pub fn made_notice(&self) -> Option<u32> {
+        let n = self.w[ix(BIG)] >> SAVED_SHIFT;
+        (n & MADE != 0).then(|| u32::try_from(n & !MADE).unwrap_or(u32::MAX))
     }
 
     /// Marks the place as edited in window `window`, with its saved copy's
-    /// number there, or none for a place made in it.
+    /// number there.
     ///
     /// # Panics
-    /// If the copy's number is `u32::MAX`: a window saves at most one copy
-    /// a place, and a region has fewer places.
-    pub fn set_mark(&mut self, window: u64, saved: Option<u32>) {
-        let k = saved.map_or(0, |k| k.checked_add(1).expect("row-store.3: a window saves one copy a place"));
+    /// If the copy's number is 2^31 less 1 or more: a window saves at most
+    /// one copy a place, and a region has fewer places.
+    pub fn set_mark(&mut self, window: u64, saved: u32) {
+        assert!(saved < COPIES, "row-store.3: a window saves fewer than 2^31 copies");
         self.w[ix(MARK)] = window;
-        self.w[ix(BIG)] = (self.w[ix(BIG)] & LOW) | (u64::from(k) << SAVED_SHIFT);
+        self.w[ix(BIG)] = (self.w[ix(BIG)] & LOW) | ((u64::from(saved) + 1) << SAVED_SHIFT);
+    }
+
+    /// Marks the place as made in window `window`, its notice at `notice`
+    /// in that window's notices (a place past the last for none yet).
+    pub fn set_made(&mut self, window: u64, notice: u32) {
+        self.w[ix(MARK)] = window;
+        self.set_made_notice(notice);
+    }
+
+    /// Moves the place of a made place's notice in its window's notices.
+    pub fn set_made_notice(&mut self, notice: u32) {
+        // Below the top bit, with no test: a window of 2^31 notices would
+        // hold 80 GiB of them, and the notice a place names is read only
+        // with a check of its row (`window.rs`, `fold`).
+        let n = (u64::from(notice) & (MADE - 1)) | MADE;
+        self.w[ix(BIG)] = (self.w[ix(BIG)] & LOW) | (n << SAVED_SHIFT);
     }
 
     /// Sets the version and the presence as applied.
@@ -270,6 +305,22 @@ impl Place {
     pub fn set_end(&mut self, v: Version, here: bool) {
         self.w[ix(VE)] = v.number();
         self.set_flag(PE, here);
+    }
+
+    /// Moves the log end to a record's just judged on the key: its version
+    /// and presence, and whether its value `holds` bytes. Bytes may then
+    /// sit in the records judged past the applied version (DESIGN 2.3's
+    /// `bp`, 2.5) when the applied value may hold some, when an earlier
+    /// such record may, or when this one does. `shape-rule.3` reads the
+    /// log end only where it is on.
+    #[inline]
+    pub(crate) fn move_end(&mut self, v: Version, here: bool, holds: bool) {
+        // With the log end at the applied version no earlier record is
+        // left, whatever the flag says.
+        let settled = self.end() == self.applied();
+        let bytes = self.bytes_applied() || (self.bytes_pending() && !settled) || holds;
+        self.set_end(v, here);
+        self.set_bytes_pending(bytes);
     }
 
     /// Gives this empty place to `key`, at the key's first apply, a

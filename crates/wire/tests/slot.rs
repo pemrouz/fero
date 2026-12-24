@@ -3,7 +3,7 @@
 //! (`crates/sim/tests/slot.rs`), where both can be named.
 
 use wire::num::put_varint;
-use wire::slot::{fnv1a64, slot_of, SLOTS, SLOT_MASK};
+use wire::slot::{fnv1a64, part_group, slot_group, slot_of, SLOTS, SLOT_MASK};
 
 #[test]
 fn fnv1a64_gives_its_published_values() {
@@ -42,4 +42,11 @@ fn a_slot_is_the_hash_masked_by_a_power_of_two_count() {
     }
     // Every slot is reached by 100,000 names, so none is left out.
     assert!(seen.iter().all(|&n| n > 0));
+}
+
+#[test]
+fn a_resource_s_two_groups_split_its_slots_in_half() {
+    assert_eq!([0, 2047, 2048, 4095].map(slot_group), [0, 0, 1, 1]);
+    // The page's `café` sits in slot 3,465.
+    assert_eq!(part_group("caf\u{e9}".as_bytes()), 1);
 }

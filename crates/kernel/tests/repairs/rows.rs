@@ -7,7 +7,7 @@ use kernel::repair::{Counts, Facts, Taken, NEVER};
 use super::*;
 
 /// Every row, by name.
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("a_copy_with_no_mark_votes_and_stands", a_copy_with_no_mark_votes_and_stands),
     ("boot_marks_each_bad_batch_and_asks_every_other_copy", boot_marks_each_bad_batch_and_asks_every_other_copy),
     ("boot_takes_the_filed_marks", boot_takes_the_filed_marks),
@@ -467,10 +467,9 @@ fn an_unsure_copy_clears_once_its_commit_passes_its_cut() -> Result<(), String> 
     hold(fx.write, "the unsure file not written")
 }
 
-/// The review's case: a heartbeat's commit, held to the copy's last index,
-/// lands on an entry of the leader's term at or below the cut. The batch
-/// boot cut may be a committed one of that same term, which the copy does
-/// not hold.
+/// A heartbeat's commit, held to the copy's last index, lands on an entry
+/// of the leader's term at or below the cut. The batch boot cut may be a
+/// committed one of that same term, which the copy does not hold.
 fn an_unsure_copy_stays_unsure_while_its_commit_is_not_past_its_cut() -> Result<(), String> {
     let (mut r, mut fx) = booted(&[], &[], unsure(10));
     r.appended(&caught(10, 10), &mut fx);
@@ -709,10 +708,10 @@ fn every_drawn_run_ends_repaired_but_at_the_edge() -> Result<(), String> {
     hold(reach.calm > 0, "no run ended repaired")
 }
 
-/// The review's case, run on the world's plain Raft stand-in: a heartbeat
-/// whose commit is held to the unsure copy's last index, below the row boot
-/// cut, leaves it unsure, so it does not stand without the committed batch
-/// once its leader goes down, and the calm part ends repaired.
+/// On the world's plain Raft stand-in: a heartbeat whose commit is held to
+/// the unsure copy's last index, below the row boot cut, leaves it unsure,
+/// so it does not stand without the committed batch once its leader goes
+/// down, and the calm part ends repaired.
 fn an_unsure_copy_does_not_stand_after_a_heartbeat_below_its_cut() -> Result<(), String> {
     let w = world::unsure_after_a_heartbeat_below_its_cut();
     if let Some((p, why)) = &w.broke {

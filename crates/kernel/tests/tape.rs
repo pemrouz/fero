@@ -4,8 +4,7 @@
 //! - Each input Node takes goes on the tape as `wire`'s golden file of its
 //!   event says, byte for byte; a call Node does not take yet, and a call
 //!   that names a resource a new Node has not opened, panics after its
-//!   record, and its row checks the same bytes. A Raft fact's rows (kind
-//!   18) went with the kind at H4c's step 4. A read, a listen and a close
+//!   record, and its row checks the same bytes. A read, a listen and a close
 //!   of a resource opened go on the tape as their events. A read of a
 //!   group's log goes on as kind 21, an entry by its pointer alone, and a
 //!   cut the tape could not read panics before its record.
@@ -18,30 +17,28 @@
 //!   that input, whole; among them a restore's piece that applies a batch
 //!   whose checksum is wrong (`batch-checksum.1`).
 //!
-//! Node runs `Inside`, in a cluster of three: a row that needs a copy to
+//! Node runs in a cluster of three: a row that needs a copy to
 //! lead moves it by its peers' messages, written by the harness of
-//! `tests/common/inside.rs`.
+//! `tests/common/peers.rs`.
 //!
 //! Every tape a row writes reads whole with `wire::tape::read`. Each of
 //! `input-recorder.1`, `.2`, `.3` (at its log site; its frame site is the
 //! raft-door table's) and `.6` is switched off in a copy of this test
 //! binary, which must fail (RP1 to RP4; the kernel's DESIGN 5.4, gate 10).
 
-#[allow(dead_code)]
 mod common;
 
-use common::inside::{self, Peers, Raft};
+use common::golden::{golden, hex};
+use common::peers::{self, framed, hello, hello_to, Peers, Raft};
 
 use core::panic::AssertUnwindSafe;
-use std::fs;
 use std::panic::catch_unwind;
-use std::path::Path;
 
 use kernel::{resource_id, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Row, RowBody, Tape};
 #[cfg(feature = "switch")]
 use rule::copy::{bites, bites_saying};
 use wire::answer::Member;
-use wire::link::{put_hello, Hello, Role};
+use wire::link::Role;
 use wire::tape::{self, Event, Header};
 
 /// The header of `tape-header.txt`.
@@ -67,7 +64,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     fresh_ms: 20,
     session_ms: 1_500,
     election_ms: 10,
-    consensus: inside::DIALS,
+    consensus: peers::DIALS,
     threads: kernel::Threads::One,
 };
 
@@ -79,21 +76,6 @@ const DIALS: flow::Dials = flow::Dials {
     frame_budget: flow::FRAME_BUDGET,
     past_cap: flow::PAST_CAP,
 };
-
-/// A golden file's bytes.
-fn golden(name: &str) -> Vec<u8> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wire/golden");
-    let text = fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap();
-    text.lines()
-        .skip(1)
-        .flat_map(|l| l.split('#').next().unwrap().split_whitespace().map(|t| u8::from_str_radix(t, 16).unwrap()))
-        .collect()
-}
-
-/// Hex digits to bytes.
-fn hex(s: &str) -> Vec<u8> {
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
-}
 
 /// The tape's events, read whole and strictly.
 fn events(t: &Tape) -> Vec<Vec<u8>> {
@@ -130,7 +112,7 @@ fn read<'a>(form: u8, operands: &'a [u8], buf: &'a mut [u8]) -> NodeIn<'a> {
 const BATCH: &[u8] = &[0xb0, 0xb1, 0xb2];
 
 /// Each golden file of an input Node takes, with the input it records, and
-/// whether Node panics on it on a new Node: as built at S3b, a call not
+/// whether Node panics on it on a new Node: a call not
 /// built yet, and a call naming a resource not open.
 #[test]
 fn each_input_goes_on_the_tape_as_its_golden_file() {
@@ -263,8 +245,8 @@ impl Hash {
                 self.bytes(&point.to_le_bytes());
             }
         }
-        // The rows and whether one needs a flush, the read-backs and,
-        // since H4b's review, the restores, each only when there are any.
+        // The rows and whether one needs a flush, the read-backs and
+        // the restores, each only when there are any.
         if !out.rows.is_empty() {
             self.bytes(&u64::try_from(out.rows.len()).unwrap().to_le_bytes());
             for r in &out.rows {
@@ -358,32 +340,25 @@ impl T {
     /// hash of the steps so far.
     fn step(&mut self, input: NodeIn<'_>) {
         self.node.step(input, &mut self.tape, &mut self.out);
-        self.peers.saw(&self.out);
+        self.peers.saw(&self.node, &self.out);
         self.hash.step(&self.out, &[]);
         assert_eq!(self.tape.digest(), self.hash.0, "step {}: another digest", self.tape.inputs());
     }
 }
 
-/// A `HELLO` body.
-fn hello(project: &str, role: Role, member: [u8; 16]) -> Vec<u8> {
-    let mut m = Vec::new();
-    put_hello(&mut m, &Hello { project, version: 1, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
-    m[6..].to_vec()
-}
-
-/// Seven inputs with effects of every kind Node has at S3a: a link up, a
+/// Seven inputs with effects of the first kinds Node had: a link up, a
 /// link closed for another project, one closed for a frame that does not
 /// read, a drain, a tick.
 fn seven() -> Vec<(u32, Vec<u8>, u32)> {
     // (what, bytes, link): 0 a link up, 1 a frame, 2 a drain, 3 a tick.
     vec![
-        (0, hello("shop", Role::Client, [0; 16]), 1),
-        (0, hello("other", Role::Client, [0; 16]), 2),
-        (0, hello("shop", Role::Member, [9; 16]), 3),
+        (0, hello(Role::Client, [0; 16]), 1),
+        (0, hello_to("other", 1, Role::Client, [0; 16]), 2),
+        (0, hello(Role::Member, [9; 16]), 3),
         (1, hex("f501000006000000aabbccdd030000000000"), 1),
         (2, Vec::new(), 0),
         (3, Vec::new(), 0),
-        (0, hello("shop", Role::Member, [9; 16]), 4),
+        (0, hello(Role::Member, [9; 16]), 4),
     ]
 }
 
@@ -450,10 +425,7 @@ fn a_tape_off_records_nothing_and_changes_no_effect() {
     let (mut on, mut off) = (Tape::new(&HEADER, 1), Tape::off());
     let (mut x, mut y) = (NodeOut::default(), NodeOut::default());
     let ask = golden("msg-ask-write");
-    let mut f = Vec::new();
-    wire::frame::begin(&mut f);
-    f.extend_from_slice(&ask);
-    wire::frame::seal(&mut f, 1, &[]).unwrap();
+    let f = framed(&ask);
     let mut list = seven();
     list.push((1, f, 4));
     for (what, bytes, link) in &list {
@@ -505,7 +477,7 @@ fn event(e: &Event<'_>) -> Vec<u8> {
 
 #[test]
 fn the_fault_table_ends_with_the_input_that_panicked() {
-    let up = hello("shop", Role::Client, [0; 16]);
+    let up = hello(Role::Client, [0; 16]);
     let hand = [1u8, 2, 3];
     // The planted row: a batch whose checksum's last byte is flipped, group
     // 0's first entry, committed, in the journal a life began on: the
@@ -520,7 +492,7 @@ fn the_fault_table_ends_with_the_input_that_panicked() {
         Row { chain: 2, group, body: RowBody::Hard { term: 1, vote: 1, commit: 1 } },
     ];
     let restored = NodeOpts {
-        consensus: kernel::Dials { restore_at_open: true, first_chain: 3, held: true, ..inside::DIALS },
+        consensus: kernel::Dials { first_chain: 3, held: true, ..peers::DIALS },
         threads: kernel::Threads::One,
         ..OPTS
     };
@@ -562,7 +534,7 @@ fn sealed(id: &[u8; 16]) -> Vec<u8> {
     let mut t = T::new(1 << 20);
     t.step(NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }));
     t.elect((*id, 0), 1);
-    let h = hello("shop", Role::Client, [0; 16]);
+    let h = hello(Role::Client, [0; 16]);
     t.step(NodeIn::LinkUp { link: 1, hello: &h });
     let mut ask = Vec::new();
     let head = wire::ask::AskHead {
@@ -583,7 +555,7 @@ fn sealed(id: &[u8; 16]) -> Vec<u8> {
     };
     let at = wire::ask::begin_ask(&mut ask, &head);
     // A partition of group 0: slot below 2,048.
-    let p = (b'a'..=b'z').find(|c| wire::slot::slot_of(&[*c], 4095) < 2048).unwrap();
+    let p = (b'a'..=b'z').find(|c| wire::slot::part_group(&[*c]) == 0).unwrap();
     let p = [p];
     let rows = [wire::change::Step::Text(core::str::from_utf8(&p).unwrap()), wire::change::Step::Text("r")];
     wire::ask::put_ask_write(
@@ -596,10 +568,7 @@ fn sealed(id: &[u8; 16]) -> Vec<u8> {
         wire::ask::Guard::None,
     );
     wire::frame::end_message(&mut ask, at, 0).unwrap();
-    let mut f = Vec::new();
-    wire::frame::begin(&mut f);
-    f.extend_from_slice(&ask);
-    wire::frame::seal(&mut f, 1, &[]).unwrap();
+    let f = framed(&ask);
     t.step(NodeIn::Frame { link: 1, bytes: &f });
     let batches: Vec<&Vec<u8>> = t
         .out
@@ -692,17 +661,17 @@ fn rp4_input_recorder_6_off_bites() {
     bites_saying("input-recorder.6", "each_input_goes_on_the_tape_as_its_golden_file", says);
 }
 
-/// A row of S3's review: the digest of steps that send a frame, hand out
-/// a batch and fill a take's buffer, against this file's own hash; the
-/// seven inputs above have none of the three. Under `Inside` a batch
-/// sealed takes its place in its step: it goes out as its entry row, which
-/// the digest folds, and no proposal is left at the step's end.
+/// The digest of steps that send a frame, hand out a batch and fill a
+/// take's buffer, against this file's own hash; the seven inputs above have
+/// none of the three. A batch sealed takes its place in its step: it goes
+/// out as its entry row, which the digest folds, and no proposal is left at
+/// the step's end.
 #[test]
 fn the_digest_folds_frames_rows_and_filled_bytes() {
     use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
     let mut t = T::new(1);
     let id = resource_id("shop", "orders");
-    let part = (0u32..).map(|n| format!("p{n}")).find(|p| wire::slot::slot_of(p.as_bytes(), 4095) < 2048).unwrap();
+    let part = (0u32..).map(|n| format!("p{n}")).find(|p| wire::slot::part_group(p.as_bytes()) == 0).unwrap();
     let mut msgs = Vec::new();
     for (ask, kind) in [(0u64, AskKind::Hint), (1, AskKind::Write)] {
         let write = kind == AskKind::Write;
@@ -731,11 +700,8 @@ fn the_digest_folds_frames_rows_and_filled_bytes() {
         }
         wire::frame::end_message(&mut msgs, at, 0).unwrap();
     }
-    let mut f = Vec::new();
-    wire::frame::begin(&mut f);
-    f.extend_from_slice(&msgs);
-    wire::frame::seal(&mut f, 1, &[]).unwrap();
-    let client = hello("shop", Role::Client, [0; 16]);
+    let f = framed(&msgs);
+    let client = hello(Role::Client, [0; 16]);
     t.step(NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }));
     // The gain: a peer's `TIMEOUT-NOW`, the durable mark, its `VOTED`, the
     // own entry's mark and its `APPENDED`, each step checked.
@@ -754,12 +720,11 @@ fn the_digest_folds_frames_rows_and_filled_bytes() {
     assert_eq!(t.tape.digest(), t.hash.0, "a take's bytes");
 }
 
-/// A row of S5c's review: the digest of a step that asks a fresh point's
-/// read indexes (server/DESIGN.md 2.13), against this file's own hash.
-/// Under `Inside` each goes into its copy in its step, so none is left at
-/// the step's end: the copy that leads group 0 sends its heartbeat, and
-/// group 1's follower its read index to the leader known, each a frame the
-/// digest folds.
+/// The digest of a step that asks a fresh point's read indexes
+/// (server/DESIGN.md 2.13), against this file's own hash. Each goes into
+/// its copy in its step, so none is left at the step's end: the copy that
+/// leads group 0 sends its heartbeat, and group 1's follower its read index
+/// to the leader known, each a frame the digest folds.
 #[test]
 fn the_digest_folds_a_fresh_points_read_indexes() {
     let mut t = T::new(1);
@@ -779,6 +744,6 @@ fn the_digest_folds_a_fresh_points_read_indexes() {
             read.messages().map(|m| (*link, m.verb)).collect::<Vec<_>>()
         })
         .collect();
-    let link = inside::LINK + 1;
+    let link = peers::LINK + 1;
     assert_eq!(verbs, [(link, wire::frame::APPEND), (link, wire::frame::APPEND)], "a heartbeat and a read index");
 }

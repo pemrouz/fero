@@ -33,19 +33,18 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::kthread::{Call, Loop};
+use ::io::kthread::Loop;
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::{Dials, Threads};
-use common::client::{hello, part, sealed, Frames};
-use common::server::{self, ports, Halts};
+use common::client::{head, hello, part, sealed, write_under, Frames};
+use common::server::{self, open, ports, Halts};
 use common::{Scratch, DIALS};
 use kernel::resource_id;
 use wire::answer::DONE;
-use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
-use wire::change::{Step, Type};
-use wire::frame::{self, end_message, ANSWER, CAP};
-use wire::value::{put_value, Value};
+use wire::ask::{AskHead, AskKind, Guard, NO_PATH};
+use wire::frame::{self, ANSWER, CAP};
+use wire::value::Value;
 use wire::Keys;
 
 /// A line of the reading, on the error stream.
@@ -112,27 +111,11 @@ impl Client {
     fn write(&mut self, name: &str, ask: u64, g: u16) {
         let mut m = Vec::new();
         let head = AskHead {
-            ask,
-            kind: AskKind::Write,
             resource: resource_id("shop", name),
-            check: None,
-            stream: 100 + u64::from(g),
-            number: 1,
-            floor: 1,
-            copy: 0,
-            call_id: ask,
             time_left: 60_000,
-            before: 0,
-            stage: 0,
-            path: NO_PATH,
-            count: 1,
+            ..head(ask, AskKind::Write, 100 + u64::from(g), 1, NO_PATH, 1)
         };
-        let at = begin_ask(&mut m, &head);
-        let mut v = Vec::new();
-        put_value(&mut v, &Value::Int(1));
-        let p = part(g);
-        put_ask_write(&mut m, Type::Update, &[Step::Text(&p), Step::Text("r")], &[], None, Some(&v), Guard::None);
-        end_message(&mut m, at, 0).unwrap();
+        write_under(&mut m, &head, &[&part(g), "r"], Some(&Value::Int(1)), Guard::None);
         self.sock.write_all(&sealed(&m)).unwrap();
     }
 
@@ -172,7 +155,7 @@ fn open_and_answer(s: &Server, hosts: &[String], room: &mut Room, n: u64, until:
             return Err(format!("{line} gave up at open {i}"));
         }
         let before = s.given();
-        let _ = s.call(Call::Open { name: format!("r{i}"), options: vec![8, 0] });
+        open(s, &format!("r{i}"));
         // The hub's line items for the first open and the last.
         if let (true, Some(b), Some(a)) = (i == 1 || i == n, before, s.given()) {
             items.push((i, a - b));
@@ -276,7 +259,7 @@ fn idle_cpu() {
         let mut room = Room::new(1 << 20);
         let until = Instant::now() + Duration::from_secs(120);
         for (other, i) in all.iter().flat_map(|o| (1..=n).map(move |i| (o, i))) {
-            let _ = other.call(Call::Open { name: format!("r{i}"), options: vec![8, 0] });
+            open(other, &format!("r{i}"));
         }
         open_and_answer(&s, &hosts, &mut room, n, until).unwrap();
         for other in &all {

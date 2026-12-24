@@ -2,30 +2,40 @@
 //! reads (DESIGN 2.2, 2.3, 2.4; ROWSTORE part 2; the leader-path page's
 //! E13; `row-store.3`, `row-store.4`).
 //!
-//! **The window.** Each record that moves a row's version makes one notice
-//! (`apply.rs`; SHAPES 10.6): its flags, its row's number and its version.
-//! The notices made since the last take are the open window. A take hands
-//! them on by swap: the window's buffers and the caller's emptied ones
-//! change places, so two blocks of each go back and forth, and steady takes
-//! make no heap call (CP1). Then the next window opens. Windows are
-//! numbered from 1 in 64 bits, so a number never wraps.
+//! **The window.** A row whose version a record moves since the last take
+//! has one notice in the window (`apply.rs`; SHAPES 10.6; spec/SURFACE.md
+//! 5.15): its flags, its row's number and its version, which each later
+//! record on the row folds into: the version after the row's last record,
+//! the last record's change type, bit 3 while every record left the row as
+//! it was, and bit 5 when the row was there as the last take left it and a
+//! record took it out. A row neither there as the last take left it nor
+//! after its last record has its notice let go (bit 7, which no notice
+//! hands up), and a record that makes it again takes it back. The notices
+//! come in the order of each row's first. A saved copy keeps the place of
+//! its row's notice, and a place made in the window keeps it in its words
+//! (`place.rs`), so a record that is its row's first in the window pushes
+//! its notice with no look, and any other finds it by that place, checked
+//! by the row it names, out of line. A take hands the notices on by swap:
+//! the window's buffers and the caller's emptied ones change places, so
+//! two blocks of each go back and forth, and steady takes make no heap call
+//! (CP1); only a window that let a notice go walks its notices once to drop
+//! it. Then the next window opens. Windows are numbered from 1 in 64 bits,
+//! so a number never wraps.
 //!
 //! **Listening** (`row-store.4`; SHAPES 10.1 call 7). While something
-//! listens, a notice also carries its row's bytes after the record, copied
-//! into the window's arena, unless its flags say the row is as it was (bit
-//! 3) or the record took it out (bit 5). While nothing listens a notice is
+//! listens, a take writes each notice's row's bytes as the take leaves
+//! them into the window's arena, unless its flags say the row is as it was
+//! (bit 3) or a record took it out (bit 5), so the apply copies no row. While nothing listens a notice is
 //! its flags, its row and its version, and the arena stays empty (CP5).
 //! `Listen` asks for a switch, and the switch takes effect at the next
 //! take, so every notice of one window is of one kind. A take says whether
 //! its notices carry bytes.
 //!
 //! **The row before** (SHAPES 10.6 field 5, bit 2; DESIGN 6). While
-//! something listens, a row's first notice in the window also carries the
-//! row as the last take left it: its saved copy's bytes, or no row, a span
-//! of length 0, for a place made in the window or saved while not there. A
-//! place made in the window has its first notice at the record that makes
-//! it; a found place's saved copy notes its first notice, since a place
-//! can be saved and get no notice (a field edit the fold refuses).
+//! something listens, each notice also carries the row as the last take
+//! left it, which the take writes too: its saved copy's bytes, or no row, a
+//! span of length 0, for a place made in the window or saved while not
+//! there.
 //!
 //! **Read again** (SHAPES 10.3 kind 8; the same section, picks 1 and 2).
 //! A take something listens to, whose window had nothing listening at
@@ -66,20 +76,26 @@ use wire::Version;
 use crate::big::Big;
 use crate::chunks::Chunks;
 use crate::effect::{Again, Effects, Notice, Span};
-use crate::place::Place;
+use crate::place::{Place, COPIES};
 #[cfg(feature = "tally")]
 use crate::tally::{size, Touched};
 
 /// A place as the last take left it: its applied version and presence,
-/// and where its value's bytes are in the window's saved bytes; and
-/// whether the window's first notice of it came.
+/// and where its value's bytes are in the window's saved bytes; and where
+/// the window's notice of its row is, or would go when it was saved (a
+/// place in the notices checked by the row it names).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Saved {
     pub(crate) version: Version,
     pub(crate) here: bool,
-    noticed: bool,
+    notice: u32,
     value: Span,
 }
+
+/// Flag bit 7 of a notice in the open window: its row was let go, neither
+/// there as the last take left it nor now. A take drops such a notice, so
+/// no notice hands it up (SHAPES 10.6: bits 6 and 7 are 0).
+const LET_GO: u8 = 1 << 7;
 
 /// Where a read as of the last take finds a place's row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +127,8 @@ pub(crate) struct Window {
     next: Option<bool>,
     /// Whether `Listen` turned listening off since the last take.
     off: bool,
+    /// How many of its notices are let go.
+    dropped: u32,
     /// The rows there as applied, and as the last take left them.
     rows: u64,
     rows_taken: u64,
@@ -122,6 +140,9 @@ pub(crate) struct Window {
     /// built (CP9, CP5).
     #[cfg(feature = "tally")]
     pub(crate) touched: Touched,
+    /// The notices let go at its takes, when the tally is built.
+    #[cfg(feature = "tally")]
+    pub(crate) let_go: u64,
 }
 
 impl Window {
@@ -135,12 +156,15 @@ impl Window {
             listening: false,
             next: None,
             off: false,
+            dropped: 0,
             rows: 0,
             rows_taken: 0,
             saved: Vec::new(),
             bytes: Vec::new(),
             #[cfg(feature = "tally")]
             touched: Touched::default(),
+            #[cfg(feature = "tally")]
+            let_go: 0,
         }
     }
 
@@ -152,29 +176,45 @@ impl Window {
     }
 
     /// Saves `p` as the last take left it, before the open window's first
-    /// edit of it, and marks it. A place the open window already edited, or
-    /// made, is marked already and saves nothing. Always inline: built in
-    /// several codegen units the compiler took it out of line, at a cost to
-    /// every apply (spec/SURFACE.md 5.13, 5.14).
+    /// edit of it, and marks it; gives whether it saved it now. A place the
+    /// open window already edited, or made, is marked already and saves
+    /// nothing. The copy notes where the row's notice would go next, which
+    /// a notice of the record that saved it takes (spec/SURFACE.md 5.15).
+    /// Always inline: built in several codegen units the compiler took it
+    /// out of line, at a cost to every apply (spec/SURFACE.md 5.13, 5.14).
     #[inline(always)]
-    pub(crate) fn save(&mut self, p: &mut Place, big: &Big) {
+    pub(crate) fn save(&mut self, p: &mut Place, big: &Big) -> bool {
         if p.mark() == self.number {
-            return;
+            return false;
         }
         let at = len32(&self.bytes).expect("row-store.3: a window's saved bytes are under 4 GiB");
         p.copy_value(big, &mut self.bytes);
         let value = Span { at, len: p.value_len() };
-        let k = len32(&self.saved).expect("row-store.3: a window saves fewer copies than a region has places");
-        self.saved.push(Saved { version: p.applied(), here: p.here_applied(), noticed: false, value });
-        p.set_mark(self.number, Some(k));
+        // One test bounds the copy's number, for the place's mark too
+        // (`Place::set_mark`).
+        let k = len32(&self.saved).filter(|&k| k < COPIES).expect("row-store.3: a window saves fewer than 2^31 copies");
+        let notice = self.next_notice();
+        self.saved.push(Saved { version: p.applied(), here: p.here_applied(), notice, value });
+        p.set_mark(self.number, k);
         touch!(self, saved, size::<Saved>() + u64::from(value.len));
+        true
     }
 
     /// Marks `p`, made in the open window: as of the last take it was not
-    /// there. It is there now.
+    /// there. It is there now. Its notice would go next, which the notice
+    /// of the record that made it takes.
     pub(crate) fn made(&mut self, p: &mut Place) {
-        p.set_mark(self.number, None);
+        p.set_made(self.number, self.next_notice());
         self.rows += 1;
+    }
+
+    /// The place in the notices the next notice takes: the low 32 bits of
+    /// their count, with no test, since a window of 2^31 notices would
+    /// hold 80 GiB of them. A place read back from a saved copy or a made
+    /// place is used only once the notice there names its row (`fold`).
+    #[inline(always)]
+    fn next_notice(&self) -> u32 {
+        u32::try_from(self.notices.len() & 0xFFFF_FFFF).unwrap_or(u32::MAX)
     }
 
     /// A found place's record took its row out (`here` false) or made it
@@ -193,88 +233,144 @@ impl Window {
         self.rows_taken
     }
 
-    /// Whether this notice of `p`, a place the open window saved or made,
-    /// is its first in the window; it notes that it came. A place made in
-    /// the window had its first at the record that made it.
+    /// The notice of a record that moved `p`'s version, `row` its number
+    /// and `flags` SHAPES 10.6's for the record alone (its change type, and
+    /// bits 3 and 5), folded into the row's notice in the open window
+    /// (spec/SURFACE.md 5.15). `fresh` says the open window saved or
+    /// made `p` in this record, so the row has no notice yet and its notice
+    /// goes where the copy or the mark noted: it is pushed with no look.
+    /// Any other record finds the row's notice out of line. Gives where the
+    /// row's notice is in the window's notices. Always inline, as
+    /// [`Window::save`] is.
+    #[inline(always)]
+    pub(crate) fn notice(&mut self, p: &mut Place, row: u32, flags: u8, fresh: bool) -> u32 {
+        let version = p.applied();
+        if fresh {
+            let at = self.next_notice();
+            self.notices.push(Notice { flags, row, version, bytes: None });
+            touch!(self, window, size::<Notice>());
+            return at;
+        }
+        self.fold(p, row, flags, version)
+    }
+
+    /// The notice of a later record of a run (spec/SURFACE.md 5.14), a
+    /// field set on a row there, whose run's notice [`Window::notice`] gave
+    /// as `at`: folded into it with no look but that it names the row (its
+    /// version, its change type, bit 3 while every record left the row as
+    /// it was; no such record takes the row out), else as `notice` folds
+    /// it. Gives where the row's notice is.
+    #[inline]
+    pub(crate) fn notice_at(&mut self, p: &mut Place, at: u32, row: u32, flags: u8) -> u32 {
+        let version = p.applied();
+        match self.notices.get_mut(ix(at)) {
+            Some(n) if n.row == row => {
+                touch!(self, window, size::<Notice>());
+                n.version = version;
+                n.flags = (flags & Notice::TYPE) | (n.flags & flags & Notice::SAME);
+                at
+            }
+            _ => self.fold(p, row, flags, version),
+        }
+    }
+
+    /// The notice of a record on a row that may have its notice in the open
+    /// window already: found by the place its saved copy or its mark noted,
+    /// and taken only when it names the row (a place noted when no notice
+    /// followed, as for an edit the fold refused, names another row or
+    /// none). Found, the record folds into it: its version, its change type,
+    /// bit 3 while every record left the row as it was, bit 5 when the row
+    /// was there as the last take left it and is not now, and let go when it
+    /// was not there then and is not now. Not found, a notice is pushed and
+    /// its place noted. Gives where the row's notice is.
     ///
     /// # Panics
     /// When the open window neither saved nor made `p`: the apply saves a
     /// found place before any record that can move it (`apply.rs`).
-    fn first(&mut self, p: &Place) -> bool {
+    #[cold]
+    #[inline(never)]
+    fn fold(&mut self, p: &mut Place, row: u32, flags: u8, version: Version) -> u32 {
         assert!(p.mark() == self.number, "row-store.4: a notice of a row the open window neither saved nor made");
-        let Some(k) = p.saved() else { return false };
-        let s = &mut self.saved[ix(k)];
-        let first = !s.noticed;
-        s.noticed = true;
-        first
-    }
-
-    /// The notice of a record that moved `p`'s version, `row` its number,
-    /// `flags` SHAPES 10.6's and `made` whether the record made the place.
-    /// While something listens it carries the row's bytes, unless bit 3 or
-    /// bit 5 is set, and on the row's first notice in the window bit 2 and
-    /// the row as the last take left it. Gives whether it made one. Always
-    /// inline, as [`Window::save`] is.
-    #[inline(always)]
-    pub(crate) fn notice(&mut self, p: &Place, big: &Big, row: u32, flags: u8, made: bool) -> bool {
-        let version = p.applied();
-        if !self.listening {
-            self.notices.push(Notice { flags, row, version, bytes: None });
-            touch!(self, window, size::<Notice>());
-            return true;
-        }
-        let before = self.notices.len();
-        // A notice while something listens, with the row's bytes when the
-        // record changed the row and left it there, and on the row's first
-        // notice in the window the row as the last take left it. Off, no
-        // notice is made while something listens (the leader-path page's
-        // plant M7, in the kernel's form, DESIGN 4.1).
-        rule!("row-store.4", {
-            let bytes = (flags & (Notice::SAME | Notice::GONE) == 0).then(|| {
-                let at = len32(&self.arena).expect("row-store.4: a window's bytes are under 4 GiB");
-                p.copy_value(big, &mut self.arena);
-                Span { at, len: p.value_len() }
-            });
-            let first = made || self.first(p);
-            if first {
-                let at = len32(&self.arena).expect("row-store.4: a window's bytes are under 4 GiB");
-                let len = match self.then(p) {
-                    Then::Saved(s) if s.here => {
-                        let from = ix(s.value.at);
-                        self.arena.extend_from_slice(&self.bytes[from..from + ix(s.value.len)]);
-                        s.value.len
-                    }
-                    Then::Saved(_) | Then::Not | Then::Now => 0,
-                };
-                self.before.push(Span { at, len });
+        // Whether the row was there as the last take left it, and where its
+        // notice is.
+        let (was, at) = match p.saved() {
+            Some(k) => {
+                let s = &self.saved[ix(k)];
+                (s.here, s.notice)
             }
-            let flags = if first { flags | Notice::BEFORE } else { flags };
-            self.notices.push(Notice { flags, row, version, bytes });
-            // A first notice writes its span and its bytes before too.
-            touch!(
-                self,
-                window,
-                size::<Notice>()
-                    + bytes.map_or(0, |b| u64::from(b.len))
-                    + if first { size::<Span>() + self.before.last().map_or(0, |b| u64::from(b.len)) } else { 0 }
-            );
-        });
-        self.notices.len() > before
+            None => (false, p.made_notice().unwrap_or(u32::MAX)),
+        };
+        touch!(self, window, size::<Notice>());
+        match self.notices.get_mut(ix(at)) {
+            Some(n) if n.row == row => {
+                let ty = flags & Notice::TYPE;
+                let gone = flags & Notice::GONE != 0;
+                let back = n.flags & LET_GO != 0;
+                n.version = version;
+                n.flags = if gone && !was {
+                    self.dropped += 1;
+                    ty | LET_GO
+                } else {
+                    let same = n.flags & flags & Notice::SAME;
+                    ty | same | (flags & Notice::GONE)
+                };
+                if back {
+                    self.dropped -= 1;
+                }
+                at
+            }
+            _ => {
+                let at = self.next_notice();
+                // A row a snapshot's load made in the window has no notice
+                // yet (`snap.rs`): a record that takes it out lets it go.
+                let flags = if flags & Notice::GONE != 0 && !was {
+                    self.dropped += 1;
+                    (flags & Notice::TYPE) | LET_GO
+                } else {
+                    flags
+                };
+                self.notices.push(Notice { flags, row, version, bytes: None });
+                match p.saved() {
+                    Some(k) => self.saved[ix(k)].notice = at,
+                    None => p.set_made_notice(at),
+                }
+                at
+            }
+        }
     }
 
-    /// E13: the take. Hands the open window's notices, their bytes and
-    /// their bytes before to `fx` by swap, or, at a take something listens
-    /// to whose window had nothing listening at some moment since the take
-    /// before, the rows they named to read again in their place; says
-    /// whether something listened in the window; makes the switch `Listen`
-    /// asked for; frees the window's saved copies, keeps the count of rows
-    /// there and opens the next window.
-    pub(crate) fn take(&mut self, c: &Chunks, fx: &mut Effects) {
+    /// Whether the next take hands up an item of the window's rows: a
+    /// notice not let go, or, at a take that reads again, any row the
+    /// window's records moved. A window whose rows were all made and
+    /// removed owes none, so Node wakes the main thread for none
+    /// (spec/SURFACE.md 5.15).
+    pub(crate) fn owes(&self) -> bool {
+        let again = self.next.unwrap_or(self.listening) && (self.off || !self.listening);
+        len32(&self.notices).is_none_or(|n| n > self.dropped) || (again && !self.notices.is_empty())
+    }
+
+    /// E13: the take. Hands the open window's notices to `fx` by swap, or,
+    /// at a take something listens to whose window had nothing listening
+    /// at some moment since the take before, the rows they named to read
+    /// again in their place; while something listens, first writes each
+    /// notice's bytes and bytes before (`big` holds the long rows); drops
+    /// the notices let go; says whether something listened in the window;
+    /// makes the switch `Listen` asked for; frees the window's saved
+    /// copies, keeps the count of rows there and opens the next window.
+    pub(crate) fn take(&mut self, c: &Chunks, big: &Big, fx: &mut Effects) {
         let on = self.next.unwrap_or(self.listening);
         // Off, the take gives the window's notices.
         if rule!("row-store.4", on && (self.off || !self.listening), off = false) {
             self.again(c, fx);
         } else {
+            if self.listening {
+                // Off, a take something listens to hands up no notice (the
+                // leader-path page's plant M7, in the kernel's form, DESIGN
+                // 4.1).
+                rule!("row-store.4", self.carry(c, big), off = self.notices.clear());
+            } else if self.dropped != 0 {
+                self.notices.retain(|n| n.flags & LET_GO == 0);
+            }
             core::mem::swap(&mut self.notices, &mut fx.notices);
             core::mem::swap(&mut self.arena, &mut fx.arena);
             core::mem::swap(&mut self.before, &mut fx.before);
@@ -282,6 +378,11 @@ impl Window {
         self.notices.clear();
         self.arena.clear();
         self.before.clear();
+        #[cfg(feature = "tally")]
+        {
+            self.let_go += u64::from(self.dropped);
+        }
+        self.dropped = 0;
         fx.listened = self.listening;
         if let Some(on) = self.next.take() {
             self.listening = on;
@@ -291,6 +392,49 @@ impl Window {
         self.bytes.clear();
         self.rows_taken = self.rows;
         self.number += 1;
+    }
+
+    /// While something listens, at the take: each notice not let go gets
+    /// bit 2, its row's bytes as the take leaves them unless bit 3 or 5 is
+    /// set, and the row as the last take left it, its saved copy's bytes or
+    /// no row, a span of length 0, all copied into the arena in the
+    /// notices' order (SHAPES 10.6 fields 4 and 5); the notices let go are
+    /// dropped in the same pass.
+    ///
+    /// # Panics
+    /// When a notice names a row the open window neither saved nor made,
+    /// or the take's bytes pass 4 GiB (spec/SURFACE.md 7.2 item 30).
+    fn carry(&mut self, c: &Chunks, big: &Big) {
+        let mut kept = 0;
+        for i in 0..self.notices.len() {
+            let mut n = self.notices[i];
+            if n.flags & LET_GO != 0 {
+                continue;
+            }
+            let p = c.place(n.row);
+            assert!(p.mark() == self.number, "row-store.4: a notice of a row the open window neither saved nor made");
+            if n.flags & (Notice::SAME | Notice::GONE) == 0 {
+                let at = len32(&self.arena).expect("row-store.4: a window's bytes are under 4 GiB");
+                p.copy_value(big, &mut self.arena);
+                n.bytes = Some(Span { at, len: p.value_len() });
+            }
+            let at = len32(&self.arena).expect("row-store.4: a window's bytes are under 4 GiB");
+            let len = match p.saved().map(|k| self.saved[ix(k)]) {
+                Some(s) if s.here => {
+                    let from = ix(s.value.at);
+                    self.arena.extend_from_slice(&self.bytes[from..from + ix(s.value.len)]);
+                    s.value.len
+                }
+                _ => 0,
+            };
+            self.before.push(Span { at, len });
+            n.flags |= Notice::BEFORE;
+            // Its bytes, its span and its bytes before.
+            touch!(self, window, n.bytes.map_or(0, |b| u64::from(b.len)) + size::<Span>() + u64::from(len));
+            self.notices[kept] = n;
+            kept += 1;
+        }
+        self.notices.truncate(kept);
     }
 
     /// Each row the open window's notices named, once, in row number
@@ -314,13 +458,6 @@ impl Window {
             };
             fx.again.push(Again { row: n.row, before });
         }
-    }
-
-    /// Whether something listens in the open window: then each notice
-    /// carries its row after its record, so the apply folds no run in one
-    /// pass (spec/SURFACE.md 5.14).
-    pub(crate) fn listening(&self) -> bool {
-        self.listening
     }
 
     /// E13: a listener comes or goes, from the next take. A switch off is
@@ -370,23 +507,23 @@ mod tests {
 
     use wire::Version;
 
-    use super::{Then, Window};
+    use super::{Then, Window, LET_GO};
     use crate::big::Big;
-    use crate::chunks::Chunks;
+    use crate::chunks::{Chunks, Share};
     use crate::effect::{Effects, Notice, Span};
-    use crate::place::Place;
 
     fn v(seq: u64) -> Version {
         Version::new(0, seq).unwrap()
     }
 
-    /// A place given `key`, a whole-row set of `value` at `v`.
-    fn place(big: &mut Big, key: &[u8], value: &[u8], v: Version) -> Place {
+    /// A place in `c` given to `key`, a whole-row set of `value` at `v`:
+    /// its row number.
+    fn place(c: &mut Chunks, share: &mut Share, big: &mut Big, key: &[u8], value: &[u8], v: Version) -> u32 {
         #[cfg(feature = "switch")]
         rule::switch_all_on();
-        let mut p = Place::EMPTY;
-        p.make(big, key, value, v, (v, true));
-        p
+        let row = share.give(c);
+        c.place_mut(row).make(big, key, value, v, (v, true));
+        row
     }
 
     /// CP5 (DESIGN 5.5): while nothing listens a notice is its flags, its
@@ -395,11 +532,13 @@ mod tests {
     /// 40 bytes in memory.
     #[test]
     fn while_nothing_listens_a_notice_is_its_flags_row_and_version() {
-        let mut big = Big::new();
-        let p = place(&mut big, b"key", b"a value", v(1));
+        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
+        let rows: Vec<u32> = (0..3u8).map(|k| place(&mut c, &mut share, &mut big, &[k], b"a value", v(1))).collect();
         let mut w = Window::new();
-        for (row, flags) in [(0, 1), (1, 1 | Notice::SAME), (2, 2 | Notice::GONE)] {
-            assert!(w.notice(&p, &big, row, flags, false));
+        for (&row, flags) in rows.iter().zip([1, 1 | Notice::SAME, 2 | Notice::GONE]) {
+            let p = c.place_mut(row);
+            assert!(w.save(p, &big), "saved now");
+            w.notice(p, row, flags, true);
         }
         assert!(w.arena.is_empty());
         let got: Vec<_> = w.notices.iter().map(|n| (n.flags, n.row, n.version, n.bytes)).collect();
@@ -408,78 +547,177 @@ mod tests {
         #[cfg(feature = "tally")]
         {
             let t = w.touched;
-            assert_eq!((t.window, t.saved, t.bytes), (3, 0, 3 * 40));
+            assert_eq!((t.window, t.saved, t.bytes), (3, 3, 3 * 40 + 3 * (32 + 7)));
         }
         let mut fx = Effects::new();
-        w.take(&Chunks::new(), &mut fx);
+        w.take(&c, &big, &mut fx);
         assert_eq!((fx.notices.len(), fx.arena.len(), fx.listened), (3, 0, false));
         assert!(fx.notices.iter().all(|n| n.bytes.is_none()));
         assert!(fx.before.is_empty() && fx.again.is_empty(), "no row before and nothing to read again");
     }
 
-    /// While something listens a notice carries its row's bytes, unless
-    /// the record left the row as it was or took it out, and a row's first
-    /// notice in the window carries bit 2 and the row as the last take left
-    /// it: a found place's saved copy, or no row, a span of length 0, for a
-    /// place made in the window. The arena holds exactly those bytes. The
-    /// switch waits for the next take, so every notice of one window is of
-    /// one kind.
+    /// A row's records fold into its one notice in the window
+    /// (spec/SURFACE.md 5.15): the version after its last record,
+    /// the last record's change type, bit 3 while every record left the
+    /// row as it was, bit 5 when it was there as the last take left it and
+    /// is not now; a row made in the window and taken out is let go, and a
+    /// record that makes it again takes it back, at its first place. The
+    /// notices come in the order of each row's first record.
     #[test]
-    fn while_something_listens_a_notice_carries_its_rows_bytes() {
-        let mut big = Big::new();
-        let mut short = place(&mut big, b"s", b"short", v(1));
-        let mut long = place(&mut big, b"l", &[7; 120], v(2));
-        let mut made = place(&mut big, b"m", b"new", v(3));
-        let (c, mut w, mut fx) = (Chunks::new(), Window::new(), Effects::new());
+    fn a_rows_records_fold_into_its_one_notice() {
+        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
+        let a = place(&mut c, &mut share, &mut big, b"a", b"one", v(1));
+        let b = place(&mut c, &mut share, &mut big, b"b", b"two", v(2));
+        let m = place(&mut c, &mut share, &mut big, b"m", b"new", v(3));
+        let (same, gone) = (Notice::SAME, Notice::GONE);
+        let mut w = Window::new();
+        // As the apply does: a found place saved before its first edit, a
+        // made one marked; each record moves the version, then notices.
+        let record = |w: &mut Window, c: &mut Chunks, row: u32, seq: u64, flags: u8, fresh: bool| {
+            let p = c.place_mut(row);
+            p.set_applied(v(seq), flags & gone == 0);
+            w.notice(p, row, flags, fresh);
+        };
+        assert!(w.save(c.place_mut(a), &big));
+        record(&mut w, &mut c, a, 10, 1 | same, true);
+        assert!(w.save(c.place_mut(b), &big));
+        record(&mut w, &mut c, b, 11, 0, true);
+        w.made(c.place_mut(m));
+        record(&mut w, &mut c, m, 12, 0, true);
+        assert!(!w.save(c.place_mut(a), &big), "saved once a window");
+        record(&mut w, &mut c, a, 13, 1 | same, false);
+        record(&mut w, &mut c, b, 14, 2 | gone, false);
+        record(&mut w, &mut c, m, 15, 2 | gone, false);
+        let got: Vec<_> = w.notices.iter().map(|n| (n.flags, n.row, n.version)).collect();
+        assert_eq!(got, [(1 | same, a, v(13)), (2 | gone, b, v(14)), (2 | LET_GO, m, v(15))]);
+        assert_eq!(w.dropped, 1);
+        // The made row made again comes back, at its first place; the row
+        // removed and made again is a change, no longer gone.
+        record(&mut w, &mut c, m, 16, 0, false);
+        record(&mut w, &mut c, b, 17, 0, false);
+        record(&mut w, &mut c, a, 18, 0, false);
+        let got: Vec<_> = w.notices.iter().map(|n| (n.flags, n.row, n.version)).collect();
+        assert_eq!(got, [(0, a, v(18)), (0, b, v(17)), (0, m, v(16))]);
+        assert_eq!(w.dropped, 0);
+        #[cfg(feature = "tally")]
+        assert_eq!(w.touched.window, 9, "a notice's touch a record, folded or not");
+        // Let go again, it is dropped at the take, and a lean take hands up
+        // the rest.
+        record(&mut w, &mut c, m, 19, 2 | gone, false);
+        let mut fx = Effects::new();
+        w.take(&c, &big, &mut fx);
+        let got: Vec<_> = fx.notices.iter().map(|n| (n.flags, n.row, n.version)).collect();
+        assert_eq!(got, [(0, a, v(18)), (0, b, v(17))]);
+        assert_eq!(w.dropped, 0);
+    }
+
+    /// A notice whose place its copy noted names another row, as when the
+    /// record that saved the row made no notice (an edit the fold
+    /// refused): the row's first notice is pushed then, and its place
+    /// noted for the next.
+    #[test]
+    fn a_noted_place_is_taken_only_when_it_names_the_row() {
+        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
+        let a = place(&mut c, &mut share, &mut big, b"a", b"one", v(1));
+        let b = place(&mut c, &mut share, &mut big, b"b", b"two", v(2));
+        let mut w = Window::new();
+        // `a` saved by a record that made no notice; then `b`'s notice takes
+        // the place `a` noted.
+        assert!(w.save(c.place_mut(a), &big));
+        assert!(w.save(c.place_mut(b), &big));
+        w.notice(c.place_mut(b), b, 0, false);
+        w.notice(c.place_mut(a), a, 0, false);
+        w.notice(c.place_mut(a), a, 1, false);
+        w.notice(c.place_mut(b), b, 1, false);
+        let got: Vec<_> = w.notices.iter().map(|n| (n.flags, n.row)).collect();
+        assert_eq!(got, [(1, b), (1, a)]);
+    }
+
+    /// While something listens the take writes each notice's row as the
+    /// take leaves it, unless every record left it as it was or one took
+    /// it out, and on every notice bit 2 and the row as the last take left
+    /// it: a found place's saved copy, or no row, a span of length 0, for a
+    /// place made in the window. The arena holds exactly those bytes, and a
+    /// notice let go is dropped. The switch waits for the next take, so
+    /// every notice of one window is of one kind.
+    #[test]
+    fn while_something_listens_the_take_writes_each_rows_bytes() {
+        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
+        let short = place(&mut c, &mut share, &mut big, b"s", b"short", v(1));
+        let long = place(&mut c, &mut share, &mut big, b"l", &[7; 120], v(2));
+        let made = place(&mut c, &mut share, &mut big, b"m", b"new", v(3));
+        let gone_made = place(&mut c, &mut share, &mut big, b"g", b"gone", v(4));
+        let mut w = Window::new();
+        let mut fx = Effects::new();
         w.listen(true);
-        w.take(&c, &mut fx);
+        w.take(&c, &big, &mut fx);
         assert!(!fx.listened && fx.notices.is_empty() && fx.again.is_empty(), "an empty window gives nothing");
         fx.clear();
-        // As the apply does: a found place saved before its first edit, a
-        // made one marked.
-        w.save(&mut short, &big);
-        w.save(&mut long, &big);
-        w.made(&mut made);
-        short.set_value(&mut big, b"Short");
         let (b, same, gone) = (Notice::BEFORE, Notice::SAME, Notice::GONE);
-        for (p, row, flags, made) in [
-            (&short, 0, 1, false),
-            (&long, 1, 1, false),
-            (&made, 2, 1, true),
-            (&short, 0, 1 | same, false),
-            (&long, 1, 2 | gone, false),
-        ] {
-            assert!(w.notice(p, &big, row, flags, made));
+        // As the apply does: each record's notice right after its row is
+        // saved or made, so it takes the place its copy or its mark noted.
+        assert!(w.save(c.place_mut(short), &big));
+        c.place_mut(short).set_value(&mut big, b"Short");
+        w.notice(c.place_mut(short), short, 1, true);
+        assert!(w.save(c.place_mut(long), &big));
+        w.notice(c.place_mut(long), long, 1, true);
+        w.made(c.place_mut(made));
+        w.notice(c.place_mut(made), made, 1, true);
+        w.made(c.place_mut(gone_made));
+        w.notice(c.place_mut(gone_made), gone_made, 1, true);
+        for (row, flags) in [(short, 1 | same), (long, 2 | gone), (gone_made, 2 | gone)] {
+            w.notice(c.place_mut(row), row, flags, false);
         }
-        let got: Vec<_> = w.notices.iter().map(|n| (n.flags, n.bytes)).collect();
+        assert!(w.arena.is_empty() && w.before.is_empty(), "the apply copies no row");
+        w.listen(false);
+        w.take(&c, &big, &mut fx);
+        assert!(fx.listened, "something listened in the window taken");
+        let got: Vec<_> = fx.notices.iter().map(|n| (n.flags, n.row, n.bytes)).collect();
         let span = |at, len| Span { at, len };
-        let want = [
-            (1 | b, Some(span(0, 5))),
-            (1 | b, Some(span(10, 120))),
-            (1 | b, Some(span(250, 3))),
-            (1 | same, None),
-            (2 | gone, None),
-        ];
-        assert_eq!(got, want);
-        assert_eq!(w.before, [span(5, 5), span(130, 120), span(253, 0)], "the first notice of each row alone");
-        assert_eq!(w.arena.len(), 253, "exactly each changed row's bytes and each first notice's bytes before");
+        assert_eq!(
+            got,
+            [(1 | b, short, Some(span(0, 5))), (2 | gone | b, long, None), (1 | b, made, Some(span(130, 3)))]
+        );
+        assert_eq!(fx.before, [span(5, 5), span(10, 120), span(133, 0)], "one row before a notice");
+        assert_eq!(fx.arena.len(), 133, "exactly each changed row's bytes and each row's bytes before");
+        assert_eq!((&fx.arena[..5], &fx.arena[5..10]), (&b"Short"[..], &b"short"[..]));
+        assert_eq!(&fx.arena[10..130], &[7; 120][..]);
+        assert_eq!(&fx.arena[130..], b"new");
+        assert!(fx.again.is_empty());
         #[cfg(feature = "tally")]
         assert_eq!(
             (w.touched.window, w.touched.bytes),
-            (5, 5 * 40 + (5 + 120 + 3) + 3 * 8 + (5 + 120) + 2 * 32 + (5 + 120)),
-            "five notices, their bytes, three spans and bytes before, and the two copies saved"
+            (10, 7 * 40 + (5 + 8 + 5) + (8 + 120) + (3 + 8) + 2 * 32 + (5 + 120)),
+            "seven records' notices, three notices' bytes, spans and bytes before, and the two copies saved"
         );
-        w.listen(false);
-        w.take(&c, &mut fx);
-        assert!(fx.listened, "something listened in the window taken");
-        assert_eq!((&fx.arena[..5], &fx.arena[5..10]), (&b"Short"[..], &b"short"[..]));
-        assert_eq!((&fx.arena[10..130], &fx.arena[130..250]), (&[7; 120][..], &[7; 120][..]));
-        assert_eq!(&fx.arena[250..], b"new");
-        assert_eq!((fx.before.len(), fx.again.len()), (3, 0));
         fx.clear();
-        assert!(w.notice(&long, &big, 1, 1, false));
-        assert_eq!((w.notices[0].bytes, w.arena.len()), (None, 0), "the listener left at the take");
-        assert!(w.before.is_empty() && w.notices[0].flags == 1, "no row before while nothing listens");
+        assert!(w.save(c.place_mut(long), &big));
+        w.notice(c.place_mut(long), long, 1, true);
+        w.take(&c, &big, &mut fx);
+        assert_eq!((fx.notices[0].bytes, fx.arena.len()), (None, 0), "the listener left at the take");
+        assert!(fx.before.is_empty() && fx.notices[0].flags == 1, "no row before while nothing listens");
+    }
+
+    /// A take that turns listening on names each row a record of the
+    /// window moved, once, in row number order, a row let go among them
+    /// (SHAPES 10.3 kind 8, as before one notice a row).
+    #[test]
+    fn a_take_that_reads_again_names_a_row_let_go() {
+        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
+        let a = place(&mut c, &mut share, &mut big, b"a", b"one", v(1));
+        let m = place(&mut c, &mut share, &mut big, b"m", b"new", v(2));
+        let mut w = Window::new();
+        w.made(c.place_mut(m));
+        w.notice(c.place_mut(m), m, 0, true);
+        assert!(w.save(c.place_mut(a), &big));
+        w.notice(c.place_mut(a), a, 0, true);
+        w.notice(c.place_mut(m), m, 2 | Notice::GONE, false);
+        w.listen(true);
+        let mut fx = Effects::new();
+        w.take(&c, &big, &mut fx);
+        let got: Vec<_> = fx.again.iter().map(|x| (x.row, x.before.map(|(v, _)| v))).collect();
+        assert_eq!(got, [(a, Some(v(1))), (m, None)]);
+        assert!(fx.notices.is_empty());
     }
 
     /// A place saves one copy a window, as the last take left it: its
@@ -488,32 +726,32 @@ mod tests {
     /// next window saves again.
     #[test]
     fn a_place_saves_one_copy_a_window() {
-        let mut big = Big::new();
-        let mut short = place(&mut big, b"s", b"short", v(1));
-        let mut long = place(&mut big, b"l", &[7; 120], v(2));
-        let mut made = place(&mut big, b"m", b"new", v(3));
+        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
+        let short = place(&mut c, &mut share, &mut big, b"s", b"short", v(1));
+        let long = place(&mut c, &mut share, &mut big, b"l", &[7; 120], v(2));
+        let made = place(&mut c, &mut share, &mut big, b"m", b"new", v(3));
         let mut w = Window::new();
-        assert_eq!((w.then(&short), w.then(&long)), (Then::Now, Then::Now));
-        w.save(&mut short, &big);
-        w.save(&mut long, &big);
-        w.made(&mut made);
-        short.set_value(&mut big, b"edited");
-        short.set_applied(v(4), true);
-        w.save(&mut short, &big);
+        assert_eq!((w.then(c.place(short)), w.then(c.place(long))), (Then::Now, Then::Now));
+        assert!(w.save(c.place_mut(short), &big));
+        assert!(w.save(c.place_mut(long), &big));
+        w.made(c.place_mut(made));
+        c.place_mut(short).set_value(&mut big, b"edited");
+        c.place_mut(short).set_applied(v(4), true);
+        assert!(!w.save(c.place_mut(short), &big));
         assert_eq!(w.saved.len(), 2, "the second edit in the window saves nothing");
-        let Then::Saved(s) = w.then(&short) else { panic!("a saved copy") };
+        let Then::Saved(s) = w.then(c.place(short)) else { panic!("a saved copy") };
         assert_eq!((s.version, s.here, w.bytes_of(&s)), (v(1), true, &b"short"[..]));
-        let Then::Saved(l) = w.then_by_key(&long) else { panic!("a saved copy") };
+        let Then::Saved(l) = w.then_by_key(c.place(long)) else { panic!("a saved copy") };
         assert_eq!((l.version, w.bytes_of(&l)), (v(2), &[7; 120][..]));
-        assert_eq!(w.then(&made), Then::Not);
+        assert_eq!(w.then(c.place(made)), Then::Not);
         #[cfg(feature = "tally")]
         assert_eq!((w.touched.saved, w.touched.bytes), (2, 2 * 32 + 5 + 120), "a copy is 32 bytes and its value's");
         let mut fx = Effects::new();
-        w.take(&Chunks::new(), &mut fx);
+        w.take(&c, &big, &mut fx);
         assert!(w.saved.is_empty() && w.bytes.is_empty());
-        assert_eq!((w.then(&short), w.then(&made)), (Then::Now, Then::Now));
-        w.save(&mut short, &big);
-        let Then::Saved(s) = w.then(&short) else { panic!("a saved copy") };
+        assert_eq!((w.then(c.place(short)), w.then(c.place(made))), (Then::Now, Then::Now));
+        assert!(w.save(c.place_mut(short), &big));
+        let Then::Saved(s) = w.then(c.place(short)) else { panic!("a saved copy") };
         assert_eq!((s.version, w.bytes_of(&s)), (v(4), &b"edited"[..]));
     }
 }

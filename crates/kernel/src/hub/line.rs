@@ -19,29 +19,20 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use wire::flow::{put_end, ENDED};
+use wire::code;
+use wire::flow::put_end;
+use wire::frame::MESSAGE_HEAD;
+use wire::line::{call::TAKE, health};
 use wire::num::{ix, ix64, len64, put_varint};
+use wire::slot::{slot_group, SLOT_MASK};
 use wire::tape::{called, put_hand, put_sessions, Event, Hand, MOST_TARGET};
 use wire::Reader;
 
-use super::{join, one_group, split_read, take, Calls, Gathered, List, Routed, Router, FRONT, MASK, SPLIT};
+use super::{join, one_group, split_read, take, Calls, Gathered, List, Routed, Router, FRONT};
 use crate::node::{resource_id, LOCAL};
-
-/// Call 2's number (SHAPES 10.1), the one call whose record waits for its
-/// threads.
-const TAKE: u8 = 2;
-
-/// A message's head on a link: its verb, its flags and its length (SHAPES
-/// 7.2).
-const MESSAGE_HEAD: u32 = 6;
 
 /// What goes before an entry's message in call 1's buffer: its local link.
 const ENTRY_LINK: u32 = 4;
-
-/// SHAPES 10.5's row kinds: a group, a link, the journal.
-const HEALTH_GROUP: u8 = 1;
-const HEALTH_LINK: u8 = 2;
-const HEALTH_JOURNAL: u8 = 3;
 
 /// What a thread is lent past the caller's room for its health rows: its own
 /// journal row at its longest, 12 bytes, and a group row at its longest, 61.
@@ -286,7 +277,7 @@ impl Line {
                 let point = self.point;
                 assert!(
                     point <= MOST_TARGET,
-                    "kernel: a life's fresh points pass 2^32, Raft's target bound (SHAPES 10.4; server/DESIGN.md 2.13)"
+                    "kernel: a life's fresh points pass 2^32, Raft's target bound (SHAPES 10.1, call 9; server/DESIGN.md 2.13)"
                 );
                 let ask = Ask::hand(&Hand::Fresh { resource, point });
                 door.step(threads.map(|thread| Part { thread, ask: ask.clone() }).into());
@@ -352,7 +343,7 @@ impl Line {
             Routed::Again { held, to } => {
                 let sub = Reader::new(body).varint().expect(bad);
                 let mut end = Vec::new();
-                put_end(&mut end, sub, ENDED, None, None).expect(bad);
+                put_end(&mut end, sub, code::END, None, None).expect(bad);
                 door.step(vec![Part { thread: held, ask: Ask::Sub(end) }]);
                 to
             }
@@ -374,7 +365,7 @@ impl Line {
         let got = door.step(
             threads.iter().map(|&thread| Part { thread, ask: Ask::Health { room: room + HEALTH_PAST } }).collect(),
         );
-        let mut out = vec![HEALTH_JOURNAL];
+        let mut out = vec![health::JOURNAL];
         let mut mark = Vec::new();
         put_varint(&mut mark, door.durable());
         put_varint(&mut out, len64(&mark));
@@ -392,8 +383,8 @@ impl Line {
                 let len = rd.varint().expect(bad);
                 let body = rd.take(len).expect(bad);
                 match kind {
-                    HEALTH_GROUP => groups.push((&body[..18], rd.since(from))),
-                    HEALTH_LINK if thread == FRONT => links.push(rd.since(from)),
+                    health::GROUP => groups.push((&body[..18], rd.since(from))),
+                    health::LINK if thread == FRONT => links.push(rd.since(from)),
                     _ => {}
                 }
             }
@@ -477,8 +468,8 @@ impl Line {
         let mut rd = Reader::new(operands);
         let from = rd.varint().expect(bad);
         if rd.u8().expect(bad) != 0 {
-            let slot = rd.steps().expect(bad).slot(MASK).expect("kernel: a partition has its step");
-            return door.read(threads[ix(u32::from(slot >= SPLIT))], resource, 3, operands, buf);
+            let slot = rd.steps().expect(bad).slot(SLOT_MASK).expect("kernel: a partition has its step");
+            return door.read(threads[ix(u32::from(slot_group(slot)))], resource, 3, operands, buf);
         }
         if from >> 32 > 0 {
             return door.read(threads[1], resource, 3, operands, buf);

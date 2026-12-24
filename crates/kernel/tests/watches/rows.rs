@@ -5,17 +5,18 @@
 use kernel::heal::{Pull, PullFacts, PullState};
 use kernel::members::{DRAINING, FULL, RETIRING};
 use kernel::quiet::{self, Quiet};
-use kernel::watch::{Told, Verdict, Watch, NEVER, TAKE};
+use kernel::watch::{Told, Verdict, Watch, NEVER};
+use wire::line::call::TAKE;
 use wire::raft::{self, Appended, Head, Kind, Raft};
 use wire::raft_heal;
 use wire::tape::Group;
 
 use super::world;
-use super::{hold, same, told, Row, T, WAIT};
+use super::{hold, same, told, Table, T, WAIT};
 use crate::heals::{self, healthy, peer, updated, Built, Got, A, ANSWER, B, C, D, E, NOW, OPTS, WON};
 
 /// Every row, by name.
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("a_new_watch_is_healthy_and_waits_on_nothing", a_new_watch_is_healthy_and_waits_on_nothing),
     ("a_wait_not_taken_for_w_stalls", a_wait_not_taken_for_w_stalls),
     ("a_take_within_w_keeps_it_healthy", a_take_within_w_keeps_it_healthy),

@@ -35,13 +35,12 @@ import { PIN_HINT, openConfig, unlike } from './config.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import type { Opened, OpenOptions } from '../client/src/index.ts'
 import type { Holder } from '../client/src/opens.ts'
-import { type Ack, type Handle, ended } from '../client/src/handle.ts'
+import { SERVER_KEYS, badName } from '../client/src/opening.ts'
+import { pathOf } from '../client/src/key.ts'
+import { type Ack, type Handle, asHandle, ended } from '../client/src/handle.ts'
 import { type Founding, type Main, currentMain } from './main.ts'
 import type { Handler } from './run.ts'
 import type { Data } from './backing.ts'
-
-/** The keys that make an open a server's: the client's open counts these as a server's too. */
-const SERVER_KEYS = ['listen', 'dir', 'data', 'copies', 'standbys', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape']
 
 /** The keys a server's open takes. */
 const TAKEN = new Set(['server', 'listen', 'dir', 'copies', 'standbys', 'methods'])
@@ -70,16 +69,16 @@ const isServer = (o: Readonly<Record<string, unknown>>): boolean =>
 const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: Founding): number | FeroError => {
   const voters = founding.voters
   const live = founding.hosts !== undefined
-  const slice = live ? 'slice 1 founds each group with each host a voter and no standby' : 'slice 1a founds each group with its world\'s voters and no standby'
+  const founded = `each group has ${live ? 'each host' : 'each of its world\'s servers'} as a voter, and a standby is not built yet`
   if (o['server'] !== undefined && o['server'] !== true) return refused('config', name, { detail: 'server that is not true', hint: 'Give server: true to serve, or open as a client.' })
   for (const k of Object.keys(o)) {
-    if (k === 'data') return refused('config', name, { detail: 'a data seed', hint: 'Leave data out: slice 1a takes no data seed.' })
-    if (!TAKEN.has(k)) return refused('config', name, { detail: `the option ${k}`, hint: `Leave ${k} out: a server's open in slice 1a takes server, listen, dir, copies, standbys and methods.` })
+    if (k === 'data') return refused('config', name, { detail: 'a data seed', hint: 'Leave data out: a data seed is not built yet.' })
+    if (!TAKEN.has(k)) return refused('config', name, { detail: `the option ${k}`, hint: SERVER_KEYS.includes(k) ? `Leave ${k} out: it is not built yet.` : `Leave ${k} out: a server's open takes ${[...TAKEN].join(', ')}.` })
   }
   if (o['listen'] !== undefined && typeof o['listen'] !== 'boolean') return refused('config', name, { detail: 'listen that is not true or false' })
   const copies = o['copies']
   if (copies !== undefined && copies !== 1 && copies !== 3 && copies !== 5) return refused('config', name, { detail: `copies ${String(copies)}`, hint: 'Give copies as 1, 3 or 5.' })
-  if (o['standbys'] !== undefined && o['standbys'] !== 0) return refused('config', name, { detail: `standbys ${String(o['standbys'])}`, hint: `Leave standbys out: ${slice}.` })
+  if (o['standbys'] !== undefined && o['standbys'] !== 0) return refused('config', name, { detail: `standbys ${String(o['standbys'])}`, hint: `Leave standbys out: ${founded}.` })
   // listen: false is a solo node with no socket, the only voter of its groups (`open.8`).
   // Off, it asks for three.
   const solo = o['listen'] === false ? rule('open.8', () => 1, 3) : null
@@ -88,7 +87,7 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: 
   if (asked !== voters) {
     const key = solo !== null ? 'listen' : 'copies'
     const has = live ? `this cluster has ${voters} host${voters === 1 ? '' : 's'}` : `this world has ${voters}`
-    return refused('config', name, { detail: `${key} asks for ${asked} voter${asked === 1 ? '' : 's'}, and ${has}`, hint: `Open it as ${live ? 'its hosts found it' : 'the world is founded'}: ${slice}.` })
+    return refused('config', name, { detail: `${key} asks for ${asked} voter${asked === 1 ? '' : 's'}, and ${has}`, hint: `Open it as ${live ? 'its hosts found it' : 'the world is founded'}: ${founded}.` })
   }
   return asked
 }
@@ -152,9 +151,8 @@ export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Pr
 
 /** A server's open, on this process's main thread. */
 const serve = (name: string, o: Readonly<Record<string, unknown>>): Promise<ServerOpened> => {
-  if (typeof name !== 'string' || name === '' || name.startsWith('#')) {
-    return Promise.reject(refused('bad-name', String(name), { detail: 'a name that is empty or starts with #', hint: 'Name the resource: a name that starts with # is fero\'s own.' }))
-  }
+  const bad = badName(name)
+  if (bad !== null) return Promise.reject(bad)
   const m = currentMain()
   if (m === null) return Promise.reject(new Error('fero: no server\'s main thread runs in this process'))
   m.reacts()
@@ -189,14 +187,14 @@ const handleOf = (m: Main, name: string): ServerOpened => {
   /** The handle's holder in the life's client, made at its first write. */
   let holder: Holder | null = null
   const write = (path: unknown, type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
-    if (!Array.isArray(path)) return ended(name, false, refused('bad-path', name, { detail: 'a path that is not an array', hint: 'Give the path as an array: f.set([k, \'field\'], v).' }))
+    const steps = pathOf(name, path)
+    if (steps instanceof FeroError) return ended(name, false, steps)
     if (gone) return ended(name, false, refused('destroyed', name, { detail: 'a write on a destroyed handle' }))
     const c = m.client()
     if (c === null) return ended(name, false, new Error('fero: this server life has no client for its own writes: its shell gave none'))
     // The line client routes every address to the line: the seed names no server.
     holder ??= c.hold(c.resource(name, ['line']))
-    const r = c.write(holder, path, type, value, opts)
-    return (r instanceof FeroError ? ended(name, false, r) : r) as Handle<Ack>
+    return asHandle(name, c.write(holder, steps, type, value, opts) as Handle<Ack> | FeroError)
   }
   const h: ServerOpened = {
     name,

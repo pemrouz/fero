@@ -15,7 +15,7 @@ import { Refused } from './codec/num.ts'
 import { type Change, type Step, typeCode } from './codec/change.ts'
 import { type Parts, partsOf, versionNumber, versionText } from './codec/version.ts'
 import { type Printer } from './fault.ts'
-import { type Sink, call } from './connect.ts'
+import { type LiveLink, call } from './connect.ts'
 
 /** One changed row of a commit (API 3.10's `c.diff`). */
 export interface Entry {
@@ -273,23 +273,23 @@ export const commit = (tally: FoldTally, first: boolean, diff: readonly Entry[],
  * object, shared (`commit-object.1`). A link on a field is called only when its value is not
  * the last it gave (API 3.10). Gives how many calls were made, and counts them for CL3.
  */
-export const deliver = (tally: FoldTally, sinks: Iterable<Sink>, made: () => Commit, print: Printer): number => {
+export const deliver = (tally: FoldTally, links: Iterable<LiveLink>, made: () => Commit, print: Printer): number => {
   const make = (): Commit => {
     tally.made++
     return made()
   }
   let shared: Commit | null = null
   let calls = 0
-  for (const s of sinks) {
-    if (s.first !== 'done' || s.fn === null) continue
-    const v = s.value()
-    if (s.path.length > 0) {
-      if (Object.is(v, s.last)) continue
-      s.last = v
+  for (const l of links) {
+    if (l.first !== 'done' || l.fn === null) continue
+    const v = l.value()
+    if (l.path.length > 0) {
+      if (Object.is(v, l.last)) continue
+      l.last = v
     }
     // Off, each link gets an object of its own.
     const c = rule('commit-object.1', () => true, false) ? (shared ??= make()) : make()
-    call(s, v, c, print)
+    call(l, v, c, print)
     calls++
   }
   if (calls > 0) tally.delivered++

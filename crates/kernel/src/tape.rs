@@ -277,7 +277,7 @@ impl Tape {
                 d.fold_u64(*point);
             }
         }
-        // Under `Inside`, the rows handed out and whether one needs a
+        // The rows handed out and whether one needs a
         // flush, only when there are any, as the read indexes.
         if !out.rows.is_empty() {
             d.fold_u64(len64(&out.rows));

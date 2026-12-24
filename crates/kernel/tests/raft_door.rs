@@ -1,7 +1,7 @@
-//! The raft-door table (spec/SHELL.md 5.3): Node under `Inside`, its own
+//! The raft-door table (spec/SHELL.md 5.3): Node and its own
 //! Raft copies in etcd's async storage writes.
 //!
-//! Each row is a short run of inputs to one `Inside` Node, its peers'
+//! Each row is a short run of inputs to one Node, its peers'
 //! messages written by hand, and the frames, rows and answers wanted
 //! (2.6): a storage append hands its rows out and holds its answers until
 //! the durable mark reaches the last row needing a flush, one with no rows
@@ -9,17 +9,12 @@
 //! flush; the leader counts its own vote and its own entry only once their
 //! flush has landed. Then the reads of a member's Raft verb: where it is
 //! taken, where it closes the link, and `links.7`'s bound, read through
-//! Node from the golden files at 2^62. Last, three `Inside` Nodes elect a
+//! Node from the golden files at 2^62. Last, three Nodes elect a
 //! leader and answer a client's write once a majority holds it.
-
-#[allow(dead_code)]
-mod common;
 
 extern crate alloc;
 
 use alloc::collections::{BTreeMap, VecDeque};
-use std::fs;
-use std::path::Path;
 
 use kernel::{resource_id, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape, BAD_SHAPE};
 #[cfg(feature = "switch")]
@@ -27,12 +22,17 @@ use rule::copy::bites;
 use wire::answer::{Member, DONE};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, NO_PATH};
 use wire::change::{Step, Type};
+use wire::code::{MOVED, TOO_LARGE};
 use wire::frame::{self, end_message, ANSWER};
-use wire::link::{put_hello, Hello, Role};
+use wire::link::Role;
 use wire::raft::{self as rv, AppendHead, Appended, Head, Kind, Raft, Vote, Voted};
 use wire::tape::{Group, Header};
 use wire::value::{put_value, Value};
 use wire::{Keys, Refused};
+
+mod common;
+use common::golden::{golden_names, golden_said};
+use common::peers::{framed, hello};
 
 /// This server, number 0, and its two peers, numbers 1 and 2.
 const ME: [u8; 16] = [1; 16];
@@ -83,22 +83,6 @@ fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], raft: Dials) -> NodeOpt
         consensus: raft,
         threads: kernel::Threads::One,
     }
-}
-
-/// A `HELLO` body.
-fn hello(role: Role, member: [u8; 16]) -> Vec<u8> {
-    let mut m = Vec::new();
-    put_hello(&mut m, &Hello { project: "shop", version: 1, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
-    m[6..].to_vec()
-}
-
-/// One whole frame holding `messages`.
-fn framed(messages: &[u8]) -> Vec<u8> {
-    let mut f = Vec::new();
-    frame::begin(&mut f);
-    f.extend_from_slice(messages);
-    frame::seal(&mut f, 1, &[]).unwrap();
-    f
 }
 
 /// A Raft verb Node sent, or another verb, owned for the tables.
@@ -238,11 +222,12 @@ impl T {
         t
     }
 
-    fn inside() -> T {
+    /// With the usual dials.
+    fn usual() -> T {
         T::new(dials())
     }
 
-    /// Under `Inside` with `dials`, this server elected leader of group 0
+    /// With `dials`, this server elected leader of group 0
     /// in term 1 by its peer's hand-written votes, its own entry at index 1
     /// handed out as row 2 and its flush not landed; the last tick at the
     /// steady time it gives.
@@ -394,7 +379,7 @@ fn entry(chain: u64, index: u64, term: u64) -> Row {
 /// the `VOTED` waits for the durable mark to reach it.
 #[test]
 fn d1_a_vote_s_hard_state_is_a_row_and_its_answer_waits_for_the_mark() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     assert_eq!(t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false)), []);
     assert_eq!(t.rows(), (vec![hard(1, 1, PEER_ID, 0)], true));
     // A mark below the row lets nothing go.
@@ -410,7 +395,7 @@ fn d1_a_vote_s_hard_state_is_a_row_and_its_answer_waits_for_the_mark() {
 /// the mark reaches its own.
 #[test]
 fn d2_a_storage_append_with_only_answers_waits_for_the_rows_before_it() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     assert_eq!(t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false)), []);
     let one = append(PEER_ID, ME_ID, 1, (0, 0), 0, Kind::Entries, &[1]);
     assert_eq!(t.heard(TO_PEER, &one), []);
@@ -428,7 +413,7 @@ fn d2_a_storage_append_with_only_answers_waits_for_the_rows_before_it() {
 /// no flush; the entry it commits is applied, from the storage apply.
 #[test]
 fn d3_a_commit_only_hard_state_marks_no_flush() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.heard(TO_PEER, &append(PEER_ID, ME_ID, 1, (0, 0), 0, Kind::Entries, &[1]));
     t.durable(2);
@@ -441,12 +426,11 @@ fn d3_a_commit_only_hard_state_marks_no_flush() {
     assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 1);
 }
 
-/// HT4's second fix round, item 5 (c) (spec/SHELL.md 2.15): Node counts
-/// each entry it applies, of every group it holds, a view for a server's
-/// meter, which before followed one resource's applied indexes alone.
+/// Node counts each entry it applies, of every group it holds: a view for
+/// a server's meter.
 #[test]
 fn node_entries_counts_every_group_s_entries() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     assert_eq!(t.node.entries(), 0);
     for (g, terms) in [(0u16, &[1u64, 1, 1][..]), (1, &[1, 1][..])] {
         t.heard(TO_PEER, &vote_in(g, PEER_ID, ME_ID, 1, (0, 0), false));
@@ -466,7 +450,7 @@ fn node_entries_counts_every_group_s_entries() {
 #[test]
 #[should_panic(expected = "past the last row handed out")]
 fn d4_a_mark_past_the_rows_handed_out_is_the_caller_s_fault() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(2);
 }
@@ -474,7 +458,7 @@ fn d4_a_mark_past_the_rows_handed_out_is_the_caller_s_fault() {
 #[test]
 #[should_panic(expected = "below the last")]
 fn d4_a_mark_that_falls_is_the_caller_s_fault() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
     t.durable(0);
@@ -484,7 +468,7 @@ fn d4_a_mark_that_falls_is_the_caller_s_fault() {
 /// at once, in the same step.
 #[test]
 fn d4_a_mark_that_came_first_lets_a_later_append_s_answers_go_at_once() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
     let one = append(PEER_ID, ME_ID, 1, (0, 0), 0, Kind::Entries, &[1]);
@@ -512,7 +496,7 @@ fn until_sent(t: &mut T, from: u64) -> Vec<(u32, V)> {
 /// the leader its own entry only once the mark reaches the entry's.
 #[test]
 fn d5_a_leader_counts_its_own_vote_and_entry_only_once_flushed() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.tick(0);
     let s = until_sent(&mut t, 1);
     let pre = |to| V::Vote { from: ME_ID, to, term: 1, last: (0, 0), pre: true };
@@ -549,13 +533,11 @@ fn d5_a_leader_counts_its_own_vote_and_entry_only_once_flushed() {
 
 // D6-D8: where a member's Raft verb is read.
 
-/// D6: on a client link a Raft verb closes its link, as in 1a. (Its
-/// `Outside` half, a member's verb closing its link there too, went with
-/// `Outside` at H4c's step 4.)
+/// D6: on a client link a Raft verb closes its link.
 #[test]
 fn d6_a_raft_verb_from_a_client_closes_the_link() {
     let v = vote(PEER_ID, ME_ID, 1, (0, 0), false);
-    let mut t = T::inside();
+    let mut t = T::usual();
     assert_eq!(t.up(7, Role::Client, [0; 16]), []);
     assert_eq!(t.frame(7, &v), [(7, BAD_SHAPE)]);
 }
@@ -564,9 +546,9 @@ fn d6_a_raft_verb_from_a_client_closes_the_link() {
 /// not this server, closes the link as a bad message does.
 #[test]
 fn d7_a_verb_naming_another_sender_or_receiver_closes_the_link() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     assert_eq!(t.frame(TO_PEER, &vote(OTHER_ID, ME_ID, 1, (0, 0), false)), [(TO_PEER, BAD_SHAPE)]);
-    let mut t = T::inside();
+    let mut t = T::usual();
     assert_eq!(t.frame(TO_PEER, &vote(PEER_ID, OTHER_ID, 1, (0, 0), false)), [(TO_PEER, BAD_SHAPE)]);
     assert_eq!(t.rows(), (vec![], false));
 }
@@ -575,7 +557,7 @@ fn d7_a_verb_naming_another_sender_or_receiver_closes_the_link() {
 /// dropped: a peer may open a resource first.
 #[test]
 fn d8_a_verb_for_a_group_not_here_is_dropped() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     let mut other = Vec::new();
     let h =
         Head { group: Group { resource: resource_id("shop", "carts"), group: 0 }, from: PEER_ID, to: ME_ID, term: 1 };
@@ -589,19 +571,6 @@ fn d8_a_verb_for_a_group_not_here_is_dropped() {
 }
 
 // D9: `links.7`.
-
-/// A golden file's meaning line and bytes.
-fn golden(name: &str) -> (String, Vec<u8>) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wire/golden");
-    let text = fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap();
-    let meaning = text.lines().next().unwrap().to_string();
-    let bytes = text
-        .lines()
-        .skip(1)
-        .flat_map(|l| l.split('#').next().unwrap().split_whitespace().map(|t| u8::from_str_radix(t, 16).unwrap()))
-        .collect();
-    (meaning, bytes)
-}
 
 /// The golden files' sender and receiver, by peer id.
 const GOLDEN_FROM: u64 = 0x1d4c_7aa8_0e5f_31b2;
@@ -618,16 +587,11 @@ fn d9_links_7_a_term_or_an_index_at_2_62_closes_the_link() {
         Member { peer: GOLDEN_FROM, id: PEER, address: "peer:2" },
         Member { peer: OTHER_ID, id: OTHER, address: "other:3" },
     ];
-    let mut names: Vec<String> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../wire/golden"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with("bad-raft-") && n.ends_with("-2-62.txt"))
-        .map(|n| n.trim_end_matches(".txt").to_string())
-        .collect();
-    names.sort();
+    let mut names = golden_names("bad-raft-");
+    names.retain(|n| n.ends_with("-2-62"));
     assert_eq!(names.len(), 15);
     for name in &names {
-        let (meaning, bytes) = golden(name);
+        let (meaning, bytes) = golden_said(name);
         assert!(meaning.contains("RaftTooBig"), "{name}: {meaning}");
         assert_eq!(rv::read(bytes[0], bytes[1], &bytes[6..], rv::MOST).err(), Some(Refused::RaftTooBig), "{name}");
         let mut t = T {
@@ -651,7 +615,7 @@ fn d9_links_7_off_bites() {
 
 // D10: three Nodes.
 
-/// Three `Inside` Nodes over member links, each link `n + 1` to server
+/// Three Nodes over member links, each link `n + 1` to server
 /// `n`, their frames carried at once and each flush landing at once.
 struct Three {
     nodes: Vec<T>,
@@ -754,7 +718,7 @@ impl Three {
 
 /// A partition of group 0.
 fn part0() -> String {
-    (b'a'..=b'z').map(|c| String::from(char::from(c))).find(|p| wire::slot::slot_of(p.as_bytes(), 4095) < 2048).unwrap()
+    (b'a'..=b'z').map(|c| String::from(char::from(c))).find(|p| wire::slot::part_group(p.as_bytes()) == 0).unwrap()
 }
 
 /// A client's write of 1 to `[part0, "r"]`, ask 1, number 1 of stream 5.
@@ -769,6 +733,11 @@ fn write_n(n: u64) -> Vec<u8> {
 
 /// The same write under `guard`.
 fn write_guarded(n: u64, guard: wire::ask::Guard<'_>) -> Vec<u8> {
+    write_row(n, guard, "r")
+}
+
+/// The same write on row `row` of partition 0, under `guard`.
+fn write_row(n: u64, guard: wire::ask::Guard<'_>, row: &str) -> Vec<u8> {
     let head = AskHead {
         ask: n,
         kind: AskKind::Write,
@@ -790,14 +759,14 @@ fn write_guarded(n: u64, guard: wire::ask::Guard<'_>) -> Vec<u8> {
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(1));
     let part = part0();
-    let rows = [Step::Text(&part), Step::Text("r")];
+    let rows = [Step::Text(&part), Step::Text(row)];
     put_ask_write(&mut out, Type::Update, &rows, &[], None, Some(&v), guard);
     end_message(&mut out, at, 0).unwrap();
     wire::ask::ask(out[1], &out[6..], &mut Keys::new()).expect("the write reads strictly");
     out
 }
 
-/// D10: three `Inside` Nodes elect a leader of each group by their own
+/// D10: three Nodes elect a leader of each group by their own
 /// timers, and the leader answers a client's write `done` once a majority
 /// holds it; every server applies it, at the same index.
 #[test]
@@ -844,9 +813,6 @@ fn d10_three_nodes_elect_a_leader_and_commit_a_write() {
 }
 
 // D11-D13: the transfer, writer time and pings.
-
-/// SHAPES 11.7's `moved`.
-const MOVED: u8 = 141;
 
 /// A client's write on client link `link`, as one frame: the answers it
 /// got in the same step, each its ask, its code and the server it names.
@@ -1352,7 +1318,7 @@ fn append_batch(batch: &[u8]) -> Vec<u8> {
 /// batch is taken.
 #[test]
 fn d19_batch_checksum_1_a_member_s_bad_batch_closes_the_link_before_it_is_a_row() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
     let mut good = Vec::new();
@@ -1378,14 +1344,13 @@ fn d19_batch_checksum_1_off_bites() {
     bites("batch-checksum.1", "d19_batch_checksum_1_a_member_s_bad_batch_closes_the_link_before_it_is_a_row");
 }
 
-/// D19, since the cuts before H4c's switch (spec/SHELL.md 2.6): the link's
+/// D19 (spec/SHELL.md 2.6): the link's
 /// read reads a member's batch strictly, its records too, so a batch whose
 /// checksum is right but whose records do not read closes the link
-/// `bad-shape` there, never a row; before, the apply faulted on it after
-/// its row was written.
+/// `bad-shape` there, and never becomes a row.
 #[test]
 fn d19_batch_checksum_1_a_member_s_batch_whose_records_do_not_read_closes_the_link() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
     let mut bad = Vec::new();
@@ -1405,7 +1370,7 @@ fn d19_batch_checksum_1_off_bites_the_records() {
     bites("batch-checksum.1", "d19_batch_checksum_1_a_member_s_batch_whose_records_do_not_read_closes_the_link");
 }
 
-/// D19, since the cuts before H4c's switch (spec/SHELL.md 2.6): a follower
+/// D19 (spec/SHELL.md 2.6): a follower
 /// runs each batch's checksum once. The link's strict read marks a
 /// member's batch, the mark rides with the entry through Raft, and the
 /// apply opens the batch by it: with the tally built, no follower's apply
@@ -1467,7 +1432,7 @@ fn kinds(t: &mut T) -> Vec<u8> {
 /// waits for the replay.
 #[test]
 fn d20_a_reopen_restores_its_copies_from_the_journal() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     // A vote for PEER in term 1, then entries 1 and 2, 1 committed.
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
@@ -1508,7 +1473,7 @@ fn d20_a_reopen_restores_its_copies_from_the_journal() {
 /// still taken and passed over, and a reopen asks again.
 #[test]
 fn d20_a_close_during_a_restore_drops_it() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
@@ -1526,12 +1491,11 @@ fn d20_a_close_during_a_restore_drops_it() {
     assert_eq!(s, [(TO_OTHER, V::Voted { from: ME_ID, to: OTHER_ID, term: 1, pre: false, refused: true })]);
 }
 
-/// D20: a piece with no restore waiting is the caller's fault until H6
-/// builds boot.
+/// D20: a piece with no restore waiting is the caller's fault.
 #[test]
 #[should_panic(expected = "no restore waiting")]
 fn d20_a_piece_with_no_restore_waiting_is_the_caller_s_fault() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     let rows: Vec<Row> = t.journal.values().cloned().collect();
     t.step(NodeIn::Boot { first: 1, last: 1, end: true, rows: &rows });
@@ -1580,8 +1544,7 @@ fn d21_the_pings_keep_member_links_alone_and_forget_one_that_goes_down() {
     assert_eq!(t.node.ping_links(), [TO_PEER], "forgotten at its LinkDown");
 }
 
-// The rows below came of the review of H4b: each one a one-line plant of
-// it found no test to turn red.
+// Each row below is the one test that a one-line plant turns red.
 
 /// D22 (`raft-leader-transfer.2`'s site, no switch): during a transfer a
 /// write the judge would answer at once, with no batch (a version guard
@@ -1590,7 +1553,7 @@ fn d21_the_pings_keep_member_links_alone_and_forget_one_that_goes_down() {
 /// target; without the dial the same write is refused `conflict` at once.
 #[test]
 fn d22_raft_leader_transfer_2_a_write_with_no_batch_is_refused_naming_the_target() {
-    const CONFLICT: u8 = 50;
+    use wire::code::CONFLICT;
     let guarded = write_guarded(1, wire::ask::Guard::Version(wire::Version::new(0, 9).unwrap()));
     let (mut t, _) = T::leader(Dials { transfer: Some((0, 1)), ..dials() });
     t.durable(2);
@@ -1622,11 +1585,11 @@ fn d23_under_the_cap_the_floor_is_the_slowest_voter_s_match() {
     assert_eq!(t.node.kept(1, 0), Some((2, 3)), "the floor at the other voter's match, 1");
 }
 
-/// D24 (2.6, "The drain"): under `Inside` a read state whose context names
+/// D24 (2.6, "The drain"): a read state whose context names
 /// another life is dropped, and one of this life reaches its point.
 #[test]
 fn d24_a_read_state_of_another_life_is_dropped() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     // PEER leads both groups in term 1.
     for g in 0..2 {
         let mut m = Vec::new();
@@ -1704,7 +1667,7 @@ fn d25_a_tick_gives_its_whole_raft_ticks_keeps_a_remainder_and_drops_past_ten() 
 /// the entries, then the hard state.
 #[test]
 fn d26_a_follower_s_cut_row_comes_before_the_entries_that_replace_its_tail() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &append(PEER_ID, ME_ID, 1, (0, 0), 0, Kind::Entries, &[1, 1]));
     let last = *t.journal.keys().last().unwrap();
     t.durable(last);
@@ -1727,8 +1690,6 @@ fn d26_journal_7_off_bites() {
 
 /// 400 KiB.
 const KIB_400: usize = 400 << 10;
-/// `too-large` (SHAPES 11.7).
-const TOO_LARGE: u8 = 11;
 
 /// A client's write of bytes of `len` bytes to `[part0, row]`, ask `n`,
 /// number `n` of stream 5.
@@ -1978,7 +1939,7 @@ fn d29_links_4_off_bites() {
 /// The rows a life hands out before it ends: a vote for PEER in term 1,
 /// then entries 1 and 2 with 1 committed, each flushed.
 fn a_life_before() -> Vec<Row> {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
     t.heard(TO_PEER, &append(PEER_ID, ME_ID, 1, (0, 0), 1, Kind::Entries, &[1, 1]));
@@ -1987,12 +1948,12 @@ fn a_life_before() -> Vec<Row> {
     t.journal.values().cloned().collect()
 }
 
-/// This server in a life whose first chain number follows `rows`, with
-/// `restore_at_open` as given, `NAME` opened; the restores the open asked.
-fn a_life_after(rows: &[Row], restore: bool) -> (T, Vec<Restore>) {
+/// This server in a life whose first chain number follows `rows`, `NAME`
+/// opened; the restores the open asked.
+fn a_life_after(rows: &[Row]) -> (T, Vec<Restore>) {
     common::arm();
     let first_chain = rows.last().unwrap().chain + 1;
-    let d = Dials { first_chain, held: first_chain > 1, restore_at_open: restore, ..dials() };
+    let d = Dials { first_chain, held: first_chain > 1, ..dials() };
     let mut t = T {
         node: Node::new(&opts(ME, &MEMBERS, d)),
         tape: Tape::new(&Header { epoch: 2, member: ME }, 1),
@@ -2006,8 +1967,7 @@ fn a_life_after(rows: &[Row], restore: bool) -> (T, Vec<Restore>) {
     (t, asked)
 }
 
-/// D30 (spec/SHELL.md 5.1): with `restore_at_open`, a life that began on
-/// a journal holding rows restores its copies at the open, as a reopen
+/// D30 (spec/SHELL.md 5.1): a life that began on a journal holding rows restores its copies at the open, as a reopen
 /// does: no copy before the restore's last piece, then the copy keeps its
 /// vote, its term, its entries and its commit, and `Node::copy` shows it
 /// so.
@@ -2015,7 +1975,7 @@ fn a_life_after(rows: &[Row], restore: bool) -> (T, Vec<Restore>) {
 fn d30_a_life_on_a_journal_restores_its_copies_at_the_open() {
     let rows = a_life_before();
     let last = rows.last().unwrap().chain;
-    let (mut t, asked) = a_life_after(&rows, true);
+    let (mut t, asked) = a_life_after(&rows);
     assert_eq!(asked, [Restore { resource: id(), last, group: None }]);
     assert_eq!((t.node.kept(1, 0), t.node.copy(1, 0)), (None, None), "no copy before the restore's last piece");
     t.step(NodeIn::Boot { first: 1, last, end: true, rows: &rows });
@@ -2031,19 +1991,12 @@ fn d30_a_life_on_a_journal_restores_its_copies_at_the_open() {
     assert_eq!(t.rows().0.first(), Some(&entry(last + 1, 3, 1)));
 }
 
-/// D30: without the dial, the shell's first value, the same life starts
-/// its copies empty at the open and asks no restore, as before H4c; so
-/// does a life on a new journal with the dial on.
+/// D30: a life on a new journal starts its copies empty at the open and
+/// asks no restore.
 #[test]
-fn d30_without_the_dial_or_on_a_new_journal_the_copies_start_empty() {
-    let rows = a_life_before();
-    let (t, asked) = a_life_after(&rows, false);
-    assert_eq!(asked, []);
-    assert_eq!(t.node.kept(1, 0), Some((1, 0)));
-    let want = kernel::CopyView { term: 0, leader: None, leads: false, commit: 0, applied: 0, told: (0, None) };
-    assert_eq!(t.node.copy(1, 0), Some(want));
+fn d30_on_a_new_journal_the_copies_start_empty() {
     common::arm();
-    let mut t = T::new(Dials { restore_at_open: true, ..dials() });
+    let mut t = T::new(dials());
     assert_eq!(t.node.kept(1, 0), Some((1, 0)), "first chain 1: nothing to restore");
     t.step(NodeIn::Line(LineCall::Open { name: "totals", options: &[8, 0] }));
     assert_eq!(t.out.restores, []);
@@ -2077,8 +2030,8 @@ fn events_from(tape: &Tape, at: usize) -> Vec<wire::tape::Event<'_>> {
     out
 }
 
-/// D31 (R12; `input-recorder.3`'s third site; SHAPES 10.4, kind 1): under
-/// `Inside` a member frame whose batches the step wrote as entry rows
+/// D31 (R12; `input-recorder.3`'s third site; SHAPES 10.4, kind 1): a
+/// member frame whose batches the step wrote as entry rows
 /// goes on the tape in its pointer form, naming those rows in the frame's
 /// order, and the frame put back from them is the frame heard; a frame
 /// whose batches the step did not write, as Raft already held them, stays
@@ -2087,7 +2040,7 @@ fn events_from(tape: &Tape, at: usize) -> Vec<wire::tape::Event<'_>> {
 fn d31_a_follower_s_frame_goes_on_the_tape_by_the_rows_it_wrote() {
     let (b1, b2) = two_batches();
     common::arm();
-    let mut t = T::inside();
+    let mut t = T::usual();
     let mut m = Vec::new();
     let a = AppendHead {
         head: head(PEER_ID, ME_ID, 1),
@@ -2145,7 +2098,7 @@ fn d31_input_recorder_3_off_bites() {
 /// record: the bit marks kind 1's pointer form (SHAPES 10.4).
 #[test]
 fn a_frame_on_a_link_with_bit_31_is_the_caller_s_fault_before_its_record() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     let at = t.tape.buf.len();
     let f = framed(&appended(PEER_ID, ME_ID, 1, 0));
     let r = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
@@ -2276,9 +2229,9 @@ fn far_below() -> (T, u64) {
 /// With the memory cap at 0 the floor is the applied index; the voter comes
 /// back holding index 1 alone, 30 entries below the floor, and the reader
 /// gives three entries a read, two of them below the floor, one read a
-/// tick: about 15 reads, past one election timeout of ticks. As built
-/// before the fix, the pin went at the first tick after a clear, the floor
-/// rose back over what was read, and the reads started again for ever.
+/// tick: about 15 reads, past one election timeout of ticks. A pin
+/// that went at the first tick after a clear would let the floor rise back
+/// over what was read, and the reads would start again for ever.
 #[test]
 fn d34_a_voter_that_answers_keeps_its_pin_past_an_election_timeout() {
     let (mut t, ms) = far_below();
@@ -2353,8 +2306,10 @@ fn d35_a_reopen_s_notices_past_the_take_room_are_told_in_parts() {
         t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
         t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 1));
         assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+        // Forty rows, so forty notices (one a row a take, spec/SURFACE.md
+        // 5.15).
         for n in 1..=40 {
-            assert_eq!(client_write_n(&mut t, 7, n), []);
+            assert_eq!(client_write_bytes(&mut t, 7, &write_row(n, wire::ask::Guard::None, &format!("r{n}"))), []);
             let chain = t.out.rows.last().unwrap().chain;
             t.durable(chain);
             t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, n + 1));

@@ -11,7 +11,7 @@ import path from 'node:path'
 import { readArgs } from '../options.ts'
 import { Runner } from '../runner.ts'
 import { FAULT, SEEDS, faultSeed, replayTrace, swapped, traceFolders } from '../replay.ts'
-import { type SeedTrace, type ServerTrace, events, readRun, readTrace, replayServer, runText, writeTrace } from '../tape.ts'
+import { type SeedTrace, type ServerTrace, TAPE, events, readRun, readTrace, replayServer, runText, writeTrace } from '../tape.ts'
 import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
 
 const module = loadModule(modulePath())
@@ -48,7 +48,7 @@ const green = async (t: { after: (f: () => void) => void }, threads: Threads): P
     const n = life.length - 1
     const tape = life[n] as Uint8Array
     const ev = events(tape)
-    const digest = ev.findIndex((e) => e.kind === 17)
+    const digest = ev.findIndex((e) => e.kind === TAPE.digest)
     const d = ev[digest] as { bytes: Uint8Array }
     d.bytes[d.bytes.length - 1] = (d.bytes[d.bytes.length - 1] as number) ^ 1
     assert.match(replayTrace(module, back), new RegExp(`; server 1 life 1${n === 0 ? '' : ` thread ${n}`}: differs at input 1 \\(event 0, kind ${ev[0]?.kind}\\): its effects; `))
@@ -93,14 +93,10 @@ test('the fault seed made again: one server faults at its last input with the ru
   assert.equal(c.line, readFileSync(path.join(kept, 'want.txt'), 'utf8').trimEnd(), 'the kept seed is this tree\'s')
 })
 
-// Under `Inside` (spec/SHELL.md 5.1), on `disk`: the first batch a restore on server 1 applies, of
-// a row no earlier input of its handed Node, goes bad, so the faulting replay's last input is a
-// boot piece (kind 6). Seed 2 is the first from 1 with such a restore since a client's copy refused
-// `retry` or `no-leader` waits 50 ms (client DESIGN 2.4, "The wait after not now"), which moved the
-// world's lines; before, seed 3 was, since a member link's lost message goes again (spec/SHELL.md
-// 5.1), and before that seed 4, since R12's pointers: a row a frame in its pointer form names was
-// handed to Node by that frame, and seed 2's was one.
-test('the fault seed under Inside: server 1 faults at a boot piece with the run\'s text, the rest replay the same', async () => {
+// On `disk`, the first batch a restore on server 1 applies, of a row no earlier input handed Node,
+// goes bad, so the faulting replay's last input is a boot piece (kind 6). Seed 2 is the first from 1
+// with such a restore; a row a frame in its pointer form names was handed to Node by that frame.
+test('the fault seed on disk: server 1 faults at a boot piece with the run\'s text, the rest replay the same', async () => {
   const c = await faultSeed(module, null, { config: 'disk', seed: 2, server: 1 })
   assert.equal(c.red, null, c.red ?? '')
   assert.match(c.text, /^batch-checksum\.1: /)
@@ -129,11 +125,11 @@ test('RP9\'s swap: two neighbouring inputs change places, the digests stay where
   const before = events(tape), after = events(swapped(tape, 2))
   assert.equal(after.length, before.length)
   const kinds = (ev: ReturnType<typeof events>): number[] => ev.map((e) => e.kind)
-  const inputs = before.filter((e) => e.kind !== 17), moved = after.filter((e) => e.kind !== 17)
+  const inputs = before.filter((e) => e.kind !== TAPE.digest), moved = after.filter((e) => e.kind !== TAPE.digest)
   assert.deepEqual(moved[2]?.bytes, inputs[3]?.bytes)
   assert.deepEqual(moved[3]?.bytes, inputs[2]?.bytes)
-  assert.deepEqual(after.filter((e) => e.kind === 17).map((e) => [...e.bytes]), before.filter((e) => e.kind === 17).map((e) => [...e.bytes]))
-  assert.deepEqual(kinds(after).map((k) => k === 17), kinds(before).map((k) => k === 17), 'each digest at its place')
+  assert.deepEqual(after.filter((e) => e.kind === TAPE.digest).map((e) => [...e.bytes]), before.filter((e) => e.kind === TAPE.digest).map((e) => [...e.bytes]))
+  assert.deepEqual(kinds(after).map((k) => k === TAPE.digest), kinds(before).map((k) => k === TAPE.digest), 'each digest at its place')
   assert.throws(() => swapped(tape, inputs.length - 1), /no inputs/)
 })
 
@@ -166,7 +162,7 @@ test('with --every 16 a seed replays green, a server that restarted too: a tape 
         // A tape with a digest at each 16th input holds far fewer digests than inputs.
         for (const tape of s.tapes[0] as Uint8Array[]) {
           const ev = events(tape)
-          const digests = ev.filter((e) => e.kind === 17).length
+          const digests = ev.filter((e) => e.kind === TAPE.digest).length
           assert.equal(digests, Math.floor((ev.length - digests) / 16), `seed ${seed}: a digest each 16 inputs`)
         }
       }

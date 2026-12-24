@@ -14,9 +14,8 @@
 // What it counts goes on the error stream: `lapse <config>: removed <n>, ended <n>, told lapsed
 // <n>`.
 //
-// And M-lease (client DESIGN 5.1, drawn again at C9b, its 2.20 pick 3), over `#sessions`' logs and
-// the lease writes each world client's watch saw: a session lapses only once its client could not
-// have kept it. For each lease row removed whose session a world client wrote, but the session
+// And M-lease (client DESIGN 5.1), over `#sessions`' logs and the lease writes each world client's
+// watch saw: a session lapses only once its client could not have kept it. For each lease row removed whose session a world client wrote, but the session
 // `lapse` stopped, with W the writer time of the row's last write before the remove and T the
 // remove's (world ticks): a lease write of the session was made after W and at or before both
 // W + `session.ms` and T (renewed in time, the world slow to send or commit it), or the answer
@@ -121,7 +120,7 @@ export const checkLease = (sessions: readonly GroupLog[], watches: readonly Watc
       if (t.taken?.code !== CONFLICT) continue
       c.conflicts++
       // A renew told `conflict` is the session's lapse: a new session's register at once (2.19
-      // pick 5; since C9b's review), a lease write of another stream made at the same tick.
+      // pick 5), a lease write of another stream made at the same tick.
       const at = t.taken.at
       if (![...w.leasesMade.values()].some((m) => m.stream !== t.stream && m.at === at)) {
         throw new LapseRed(`monitor: M-lease: client ${w.process}'s renew ${leaseTripKey(t.stream, t.number)} was told conflict at ${at}, and no new session's register was made then`)
@@ -155,7 +154,7 @@ export const checkLease = (sessions: readonly GroupLog[], watches: readonly Watc
       if (w === undefined || w.number === null) throw new LapseRed(`monitor: M-lease: session ${hex(s)}'s lease removed with no write of it before in #sessions group ${log.group}`)
       const W = w.time - START_MS
       const T = r.time - START_MS
-      // A renew in time: made after W and by the lease's end (since C9b's review), and by the remove.
+      // A renew in time: made after W and by the lease's end, and by the remove.
       if (ats.some((at) => at > W && at <= W + sessionMs && at <= T)) {
         c.renewed++
         continue

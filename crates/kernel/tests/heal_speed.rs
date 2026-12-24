@@ -41,11 +41,9 @@
 //! - `hint`: that group with a lead hint naming voter 2, giving the hint's
 //!   record, the clock a dial's time on each time;
 //! - `hint go`: a group whose record names voter 2, its lead hint taken
-//!   before each step, giving the transfer at once.
-//!   After each change, `Heal::dropped`, so the next step gives it again;
-//!   after the timed runs, one more step must give the case's change.
-//!   (Before G8's review fixes the clock did not move after the first
-//!   update, so `update` timed the step that waits on its ask.)
+//!   before each step, giving the transfer at once. After each change,
+//!   `Heal::dropped`, so the next step gives it again; after the timed
+//!   runs, one more step must give the case's change.
 //!
 //! The yardsticks. A tick at rest has nothing to stand beside it but the
 //! floor of a step: one index into a plain list of words. A step reads the
@@ -139,7 +137,14 @@ use kernel::heal::{Cap, Codes, Facts, Fx, Heal, Key, Opts, Out, Pull, PullFacts,
 use kernel::home::{Home, Own};
 use kernel::members::{self, Machines, Who};
 use wire::link_heal::{self, Link, Machine as Listed};
-use wire::system::{put_group, put_placement, put_record, put_settings, Gate, GroupKind, GroupRecord, Settings};
+use wire::system::{put_group, put_settings, Gate, GroupKind, GroupRecord, Settings};
+
+#[path = "common/records.rs"]
+mod records;
+use records::record;
+#[path = "common/timing.rs"]
+mod timing;
+use timing::{places, shown, tenths, time, time_alone, timed, WARM};
 
 const EVICT: u64 = 600_000;
 const AGAIN: u64 = 1_000;
@@ -165,12 +170,6 @@ fn machine(k: u32) -> Who {
 fn peer(k: u32) -> u64 {
     let w = machine(k);
     members::peer_id(&w.name, &w.disk)
-}
-
-fn record(body: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_record(&mut out, body, &[]);
-    out
 }
 
 fn group(kind: GroupKind, voters: &[u64], learners: &[u64], placement: &[u64], at: u64) -> Vec<u8> {
@@ -330,9 +329,7 @@ fn world(n: u32, shape: Shape) -> World {
         home.apply(4, &record(&body)).unwrap();
     }
     let mut own = Own::new(0);
-    let mut body = Vec::new();
-    put_placement(&mut body, placement);
-    own.apply(9, &record(&body)).unwrap();
+    own.apply(9, &records::placement(placement)).unwrap();
     let mut voters = voters.to_vec();
     voters.sort_unstable();
     let mut learners = learners;
@@ -474,7 +471,7 @@ fn run(w: &mut World, c: &Case, inputs: u32) -> u128 {
             black_box(o);
         }
     }
-    start.elapsed().as_nanos() * 10 / u128::from(inputs)
+    tenths(start.elapsed().as_nanos(), inputs)
 }
 
 fn yard(w: &World, which: Yard, inputs: u32) -> u128 {
@@ -508,16 +505,7 @@ fn yard(w: &World, which: Yard, inputs: u32) -> u128 {
             }
         }
     }
-    start.elapsed().as_nanos() * 10 / u128::from(inputs)
-}
-
-fn median(mut v: Vec<u128>) -> u128 {
-    v.sort_unstable();
-    v[v.len() / 2]
-}
-
-fn shown(tenths: u128) -> String {
-    format!("{}.{}", tenths / 10, tenths % 10)
+    tenths(start.elapsed().as_nanos(), inputs)
 }
 
 #[test]
@@ -585,27 +573,7 @@ fn speed() {
                 assert!(w.heal.at_rest(), "at rest");
             }
             let inputs: u32 = if c.yard == Yard::Walk { 4_000_000 / (n + 10) } else { 1_000_000 };
-            let mut last = u128::MAX;
-            let mut warmed = 0;
-            while warmed < 30 {
-                black_box(yard(&w, c.yard, inputs));
-                let took = run(&mut w, c, inputs);
-                warmed += 1;
-                if warmed >= 3 && took.abs_diff(last) * 20 <= last {
-                    break;
-                }
-                last = took;
-            }
-            let before = room(&w);
-            let (mut times, mut yards, mut ratios) = (Vec::new(), Vec::new(), Vec::new());
-            for _ in 0..5 {
-                let y = yard(&w, c.yard, inputs).max(1);
-                let took = run(&mut w, c, inputs);
-                times.push(took);
-                yards.push(y);
-                ratios.push(took * 100 / y);
-            }
-            let grew = room(&w) - before;
+            let r = time(&mut w, WARM, room, |w| run(w, c, inputs), |w| yard(w, c.yard, inputs));
             // The timed inputs gave the change, not a wait.
             w.feed();
             let last = w.step(c.how);
@@ -619,14 +587,14 @@ fn speed() {
                 Yard::Compared => "those, and the record's lists compared",
                 Yard::Walk => "a walk of every machine's copies",
             };
-            let ratio = median(ratios);
             println!(
-                "{rows:>5} machines {:<9} {:>7} ns, {yard} {:>7} ns, {}.{:02} times; warmed {warmed}, room grew {grew}",
+                "{rows:>5} machines {:<9} {:>7} ns, {yard} {:>7} ns, {} times; warmed {}, room grew {}",
                 c.name,
-                shown(median(times)),
-                shown(median(yards)),
-                ratio / 100,
-                ratio % 100,
+                shown(r.case),
+                shown(r.yard),
+                places(r.ratio),
+                r.warmed,
+                r.grew,
             );
         }
     }
@@ -647,44 +615,15 @@ fn wants(now: u64) -> PullFacts {
     }
 }
 
-/// One timed run of `inputs` inputs of `f`, in tenths of a ns an input.
-fn timed(inputs: u32, mut f: impl FnMut(u32)) -> u128 {
-    let start = Instant::now();
-    for k in 0..inputs {
-        f(k);
-    }
-    start.elapsed().as_nanos() * 10 / u128::from(inputs)
-}
-
-/// A case and its yardstick in turn until the case's time holds within 5
-/// %, then 5 of each: the medians and the median ratio.
-fn read(name: &str, yard_name: &str, inputs: u32, mut case: impl FnMut() -> u128, mut yard: impl FnMut() -> u128) {
-    let mut last = u128::MAX;
-    let mut warmed = 0;
-    while warmed < 30 {
-        black_box(yard());
-        let took = case();
-        warmed += 1;
-        if warmed >= 3 && took.abs_diff(last) * 20 <= last {
-            break;
-        }
-        last = took;
-    }
-    let (mut times, mut yards, mut ratios) = (Vec::new(), Vec::new(), Vec::new());
-    for _ in 0..5 {
-        let y = yard().max(1);
-        let took = case();
-        times.push(took);
-        yards.push(y);
-        ratios.push(took * 100 / y);
-    }
-    let ratio = median(ratios);
+/// A case beside its yardstick: its line.
+fn read(name: &str, yard_name: &str, inputs: u32, case: impl FnMut() -> u128, yard: impl FnMut() -> u128) {
+    let r = time_alone(WARM, case, yard);
     println!(
-        "{name:<16} {:>7} ns, {yard_name} {:>7} ns, {}.{:02} times; warmed {warmed}, {inputs} inputs",
-        shown(median(times)),
-        shown(median(yards)),
-        ratio / 100,
-        ratio % 100,
+        "{name:<16} {:>7} ns, {yard_name} {:>7} ns, {} times; warmed {}, {inputs} inputs",
+        shown(r.case),
+        shown(r.yard),
+        places(r.ratio),
+        r.warmed,
     );
 }
 

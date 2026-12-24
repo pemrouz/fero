@@ -1,9 +1,9 @@
-// The config reader's tables (spec/SURFACE.md 5.7, A1's frame, T1 to T9): the order of the
-// layers and the name rung (`config-cascade.1`), keys and values judged (`config-cascade.2`),
-// the process's keys (`config-cascade.3`), the files' form, the three entries, and the scan
-// that holds the one reader. Each test gives server/config.ts its sources (the flags, the
-// variables, the folders and a file reader), never the process's, but T8's last row, which
-// shows a world never reads the process's own.
+// The config reader's tables (spec/SURFACE.md 5.7, T1 to T9): the order of the layers and the name
+// rung (`config-cascade.1`), keys and values judged (`config-cascade.2`), the process's keys
+// (`config-cascade.3`), the files' form, the three entries, and the scan that holds the one reader.
+// Each test gives server/config.ts its sources (the flags, the variables, the folders and a file
+// reader), never the process's, but T8's last row, which shows a world never reads the process's
+// own.
 import { afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -299,7 +299,7 @@ test('T4: a bad me, server, hosts, project or dir is config naming the key and t
   assert.equal(notError(openConfig('orders', {}, false, sources({ env: { FERO_SERVER: '0' } }))).server, false)
 })
 
-test('T4: a file\'s text is no flag\'s: server must be true or false and hosts a list there (config-cascade.2; the frame\'s table)', () => {
+test('T4: a file\'s text is no flag\'s: server must be true or false and hosts a list there (config-cascade.2; 5.7 pick 7)', () => {
   const file = (o: Record<string, unknown>): Made => ({ files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt(o) } })
   for (const v of ['true', '1', 'false', '0']) {
     isConfig(openConfig('orders', {}, false, sources(file({ server: v }))), new RegExp(`server "${v}" from the project's fero\\.opt\\.ts .* at server: in a file it must be true or false`))
@@ -386,7 +386,7 @@ test('T5: the variables that are not config are neither refused nor read (5.7 pi
   assert.equal(notError(openConfig('orders', {}, false, sources({ env }))).server, undefined)
 })
 
-test('T5: the variables that are not config go by their exact names, so a resource named bare, pins or spec keeps its rung (5.7 pick 10; A1\'s review, fix 11)', () => {
+test('T5: the variables that are not config go by their exact names, so a resource named bare, pins or spec keeps its rung (5.7 pick 10)', () => {
   // FERO_BARE_SERVER and FERO_PINS_HOSTS are no switch: they are bare's and pins' rungs.
   assert.equal(notError(openConfig('bare', {}, false, sources({ env: { FERO_BARE_SERVER: 'false', FERO_SERVER: 'false' } }))).server, false)
   assert.equal(notError(openConfig('bare', {}, false, sources({ env: { FERO_BARE_SERVER: 'true' } }))).server, true)
@@ -910,7 +910,7 @@ test('T9: the scan catches each planted reader, and a stale owed one, in a scrat
     plant('server/open.ts', '\nimport { env } from \'node:process\'\n', /process named in a string/)
     plant('server/open.ts', '\nexport const planted = process[\'env\']\n', /process taken whole/)
     plant('server/line.ts', '\nexport const planted = process.env.FERO_WASM\n', /server\/line\.ts:\d+:/)
-    // The review's seven, each a read the line-by-line scan let through.
+    // Seven reads that a line-by-line scan lets through.
     plant('server/open.ts', '\nconst { env } = process\nexport const planted = env\n', /server\/open\.ts:\d+: process taken whole/)
     plant('server/open.ts', '\nexport const planted = process?.env\n', /process taken whole/)
     plant('server/open.ts', '\nexport const planted = process\n  .env\n', /server\/open\.ts:\d+: process\.env/)

@@ -27,17 +27,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { readArgs } from './options.ts'
 import { Red, Runner } from './runner.ts'
-import { type SeedTrace, type ServerTrace, events, layout, panicText, readTrace, replayServer, writeTrace, HEADER, faultText } from './tape.ts'
-import { type ConfigName, PROJECT, ROOT, Sim, type WasmModule, loadModule, modulePath } from './wasm.ts'
-import { type Draws, replayCalls, worldTables } from './calls.ts'
-import { install, worldOn } from '../client/src/world.ts'
+import { type SeedTrace, type ServerTrace, TAPE, events, layout, readTrace, replayServer, replayed, writeTrace, HEADER, faultText } from './tape.ts'
+import { type ConfigName, ROOT, Sim, type WasmModule, loadModule, modulePath } from './wasm.ts'
+import { type CallsResult, heldOf, replayAlone } from './calls.ts'
 
 /** Where the kept traces live. */
 export const SEEDS = path.join(ROOT, 'world', 'seeds')
 /** The fault seed: its configuration, its seed and the server whose disk goes bad. */
 export const FAULT = { config: 'base', seed: 1, server: 1 } as const
-/** A digest's tape kind, and a boot piece's (SHAPES 11.10): a restore's batches come in boot pieces (spec/SHELL.md 5.1). */
-const DIGEST = 17, BOOT = 6
 
 /** One trace's replay line: each server's result, in server order. */
 export const replayTrace = (module: WasmModule, trace: SeedTrace): string => {
@@ -93,8 +90,7 @@ export interface FaultAt { readonly config: ConfigName, readonly seed: number, r
 /**
  * Makes the fault seed in this tree and holds 2.5's test (see the head of this file). With `off`,
  * that rule is switched off in the run, as a plant. `at` is the fault seed's, unless a test names
- * another (under `Inside`, spec/SHELL.md 5.1, the first batch a restore on its server applies goes
- * bad).
+ * another (on `disk`, the first batch a restore on its server applies goes bad).
  */
 export const faultSeed = async (module: WasmModule, off: string | null, at: FaultAt = FAULT): Promise<FaultCheck> => {
   const env = off === null ? {} : { RULE_OFF: off }
@@ -144,12 +140,12 @@ export const faultSeed = async (module: WasmModule, off: string | null, at: Faul
   const tapes = (trace[f.s] as ServerTrace).tapes
   // The kernel thread whose step faulted: its tape alone ends in an event with no digest after it.
   const ends = (tapes[tapes.length - 1] as Uint8Array[]).map((tape) => events(tape))
-  const cut = ends.flatMap((e, t) => (e[e.length - 1]?.kind === DIGEST ? [] : [t]))
+  const cut = ends.flatMap((e, t) => (e[e.length - 1]?.kind === TAPE.digest ? [] : [t]))
   const thread = cut[0] ?? 0
   const ev = ends[thread] ?? []
   const kind = ev[ev.length - 1]?.kind ?? 0
-  if (cut.length !== 1 || kind !== BOOT) return out(`server ${f.s}'s last life has not one tape that ends in a boot piece with no digest after it`)
-  const inputs = ev.filter((e) => e.kind !== DIGEST).length
+  if (cut.length !== 1 || kind !== TAPE.boot) return out(`server ${f.s}'s last life has not one tape that ends in a boot piece with no digest after it`)
+  const inputs = ev.filter((e) => e.kind !== TAPE.digest).length
   const want = faultText({ life: tapes.length, thread, input: inputs, event: ev.length - 1, kind }, text)
   if (f.text !== want) return out(`server ${f.s}'s replay is not the fault at its last input: ${f.text} / want ${want}`)
   return out(null)
@@ -158,7 +154,7 @@ export const faultSeed = async (module: WasmModule, off: string | null, at: Faul
 /** RP9's swap: a tape with its inputs `k` and `k + 1` swapped, its digests where they were. */
 export const swapped = (tape: Uint8Array, k: number): Uint8Array => {
   const ev = events(tape)
-  const inputs = ev.filter((e) => e.kind !== DIGEST)
+  const inputs = ev.filter((e) => e.kind !== TAPE.digest)
   const a = inputs[k], b = inputs[k + 1]
   if (a === undefined || b === undefined) throw new Error(`no inputs ${k} and ${k + 1} to swap`)
   const parts = [tape.subarray(0, HEADER), ...ev.map((e) => (e === a ? b.bytes : e === b ? a.bytes : e.bytes))]
@@ -192,24 +188,15 @@ export const rp9 = async (module: WasmModule): Promise<{ tapes: number, differ: 
       if (trace === null || run === undefined) throw new Error('a green seed left no trace')
       for (const [s, t] of trace.entries()) {
         for (const [l, life, k, tape] of t.tapes.flatMap((life, l) => life.map((tape, k) => [l, life, k, tape] as const))) {
-          const n = events(tape).filter((e) => e.kind !== DIGEST).length
+          const n = events(tape).filter((e) => e.kind !== TAPE.digest).length
           if (tapes === 100 || n < 2) continue
           tapes++
           const one: ServerTrace = { tapes: [life.map((x, j) => (j === k ? swapped(tape, place(tapes, n)) : x))], journal: t.journal }
-          const cell = sim.replayCell()
-          try {
-            const said = sim.replay(run, s, l + 1, 1, layout(one))
-            if (typeof said === 'string') {
-              differ++
-              if (said.endsWith(': its effects')) effects++
-            }
-          } catch (e) {
-            if (panicText(sim) === '') throw e
-            void sim.replayAt(cell)
-            sim.fresh()
-            differ++
-            faults++
-          }
+          const r = replayed(sim, run, () => sim.replay(run, s, l + 1, 1, layout(one)))
+          if ('same' in r) continue
+          differ++
+          if (r.panic !== null) faults++
+          else if (r.differs.endsWith(': its effects')) effects++
         }
       }
     }
@@ -219,39 +206,16 @@ export const rp9 = async (module: WasmModule): Promise<{ tapes: number, differ: 
   return { tapes, differ, faults, effects, seeds: seed }
 }
 
-/**
- * The calls of each kept trace, replayed in this process: a world put in place for the calls'
- * clients, whose bytes the replay gives.
- */
+/** Replays the calls of each kept trace; gives the exit code. */
 const replayCallsOf = async (module: WasmModule, folders: readonly string[]): Promise<number> => {
-  let bytes: ((into: Uint8Array) => void) | null = null
-  if (!worldOn()) {
-    install({
-      now: () => 0,
-      fill: (into) => {
-        if (bytes === null) throw new Error('replay: seeded bytes drawn outside a call\'s client')
-        bytes(into)
-      },
-      binds: () => true,
-    })
-  }
-  const draws: Draws = (fill, make) => {
-    bytes = fill
-    try {
-      return make()
-    } finally {
-      bytes = null
-    }
-  }
-  const { Client } = await import('../client/src/client.ts')
   const sim = new Sim(module)
   let calls = 0
   for (const at of folders) {
     const trace = readTrace(at).trace
     sim.ruleOff(trace.run?.ruleOff ?? null)
-    let r
+    let r: CallsResult
     try {
-      r = await replayCalls({ sim, draws, tables: worldTables, makeClient: (o) => new Client({ ...o, project: PROJECT }) }, trace)
+      r = await replayAlone(sim, trace)
     } catch (e) {
       console.log(`FAIL calls ${at}: ${e instanceof Error ? e.message : String(e)}`)
       return 1
@@ -260,8 +224,9 @@ const replayCallsOf = async (module: WasmModule, folders: readonly string[]): Pr
       console.log(`FAIL calls ${at}: ${r.red}`)
       return 1
     }
-    console.log(`calls ${path.relative(ROOT, at).startsWith('..') ? at : path.relative(ROOT, at)}: ${r.calls} calls same (${r.entries} hand-ins, ${r.asks} own asks)`)
-    calls += r.calls
+    const held = heldOf(r.calls)
+    console.log(`calls ${path.relative(ROOT, at).startsWith('..') ? at : path.relative(ROOT, at)}: ${r.calls.length} calls same (${held.entries} hand-ins, ${held.asks} own asks)`)
+    calls += r.calls.length
   }
   if (calls === 0) {
     console.log(`FAIL calls: ${folders.length} traces, no call in them`)

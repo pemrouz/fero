@@ -12,10 +12,7 @@ import { ONE_READ, WHOLE } from '../src/codec/flow.ts'
 import { type AskItem } from '../src/codec/ask.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { versionText } from '../src/codec/version.ts'
-import { answer, keyIn, opened, rejection, Script, settle, settled, type Batch, type Got, type ServerSub } from './script.ts'
-
-/** The lens as app code holds it, untyped. */
-type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+import { answer, keyIn, opened, rejection, Script, settle, settled, type Any, type Batch, type Got, type ServerSub } from './script.ts'
 
 const K = keyIn(0)
 

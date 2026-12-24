@@ -30,7 +30,7 @@ const NULL: [u8; 1] = [0x01];
 
 /// The refusal codes SHAPES 11.7 names, typed from its table number by
 /// number, block by block: 77 of them. This list is the test's own; it
-/// takes nothing from `wire::answer`, so the two are held against each
+/// takes nothing from `wire::code`, so the two are held against each
 /// other below.
 #[rustfmt::skip]
 const NAMED: [u8; 77] = [
@@ -369,9 +369,9 @@ fn a_refusal_code_is_one_shapes_11_7_names_and_only_threw_brings_changes() {
     // The test's own table and wire's agree on every byte: 0 is done, and
     // no refusal.
     assert!(NAMED.contains(&THREW) && NAMED.contains(&RULE) && !NAMED.contains(&0));
-    assert_eq!((THREW, wire::answer::DONE), (wire::answer::THREW, 0));
+    assert_eq!((THREW, wire::code::DONE), (wire::code::THREW, 0));
     for code in 0..=u8::MAX {
-        assert_eq!(wire::answer::is_named(code), code == 0 || NAMED.contains(&code), "code {code}");
+        assert_eq!(wire::code::is_named(code), code == 0 || NAMED.contains(&code), "code {code}");
     }
     let object = [0x08, 0x01, 0x01, 0x61, 0x05, 0x02];
     for code in 0..=u8::MAX {
@@ -580,8 +580,8 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
         bad[at_kind] = kind;
         cases.push((bad, why));
     }
-    // More flags no field is drawn for: since slice 4's A3 bit 0 is a ttl,
-    // so the more-flags byte is put in by hand.
+    // More flags no field is drawn for. Bit 0 is a ttl, so the more-flags
+    // byte is put in by hand.
     for (kind, more) in [(0x80u8, 0x02u8), (0x80, 0x04), (0x80, 0x41), (0xc0, 0x02)] {
         let mut bad = ok.clone();
         bad[at_kind] |= kind;

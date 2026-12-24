@@ -81,9 +81,7 @@ fn a_seed_gives_the_same_trace_twice_and_in_a_world_used_before() {
 /// end"): the heal restarts server 0, and its new life wakes its main
 /// thread for its kind 10 item in that same tick, so at the heal's start
 /// all else the world reads is settled but that turn. The heal must still
-/// give it its turn; before, it ended at once, and `world` now fails a wake
-/// still owed at the end. (Seeds 282 and 360 until H4c's switch to
-/// `Inside`, where the heal also waits for the new life's copy to lead.)
+/// give it its turn: `world` fails a wake still owed at the end.
 #[test]
 fn a_life_the_heal_starts_gets_its_turn() {
     let cfg = FullConfig::SOLO;
@@ -111,21 +109,16 @@ fn a_life_the_heal_starts_gets_its_turn() {
 }
 
 /// Seed 1 of `base`, of `solo` and of `base` with readers keep their
-/// recorded lines, `sim-run full`'s form: `full-compare.sh` holds the WASM build to the native one,
-/// both built from the same code, so only a pin sees a change in Rust that
-/// moves the world's trace. Made again at H4c's switch to `Inside`, where
-/// each life's Node drives its own Raft over the world's disk and a turn
-/// takes until a take ends without kind 13; gains are the terms a copy was
-/// seen leading in. Made again when a member link's lost message began to
-/// go again (spec/SHELL.md 5.1), and when a relay began to end at its
-/// leader's link down (server/DESIGN.md 2.5); `solo`, with no member link,
-/// kept its line both times.
+/// recorded lines, `sim-run full`'s form: `full-compare.sh` holds the WASM
+/// build to the native one, both built from the same code, so only a pin
+/// sees a change in Rust that moves the world's trace. Gains are the terms
+/// a copy was seen leading in.
 #[test]
 fn the_first_seeds_keep_their_recorded_lines() {
     let want = [
-        (FullConfig::BASE, false, "base 1 8632 4e2716e515e8a1b6 heal 6 crashes 6 cuts 6 lost 428 gains 15"),
-        (FullConfig::SOLO, false, "solo 1 854 40aa5a5b33e0b4c0 heal 0 crashes 7 cuts 0 lost 49 gains 14"),
-        (FullConfig::BASE, true, "base 1 8869 8c21be64c14a1332 heal 6 crashes 6 cuts 6 lost 428 gains 15"),
+        (FullConfig::BASE, false, "base 1 8632 d40bce511c39d39d heal 6 crashes 6 cuts 6 lost 428 gains 15"),
+        (FullConfig::SOLO, false, "solo 1 854 35528b2b97e8c5f2 heal 0 crashes 7 cuts 0 lost 49 gains 14"),
+        (FullConfig::BASE, true, "base 1 8869 d02e9f756b721461 heal 6 crashes 6 cuts 6 lost 428 gains 15"),
     ];
     for (cfg, readers, line) in want {
         let (mut e, mut d) = world(cfg);
@@ -151,12 +144,10 @@ fn base_seeds_are_green_and_reach_the_chaos_and_the_scripted_frames() {
     assert!(m.forwards > 0 && m.answers > 0 && s.turns > 0, "{sum:?}");
     assert!(s.done > 1000 && s.refused > 0, "{sum:?}");
     assert!(s.snaps > 0 && s.deltas > 0, "{sum:?}");
-    // Under `Inside` (since H4c's switch) no Raft fact names a journal row:
     // `journal` checks the rows each frame in its pointer form names, and
     // `raft` reads each index a copy applied against the log as written,
-    // the replays of each restore among them, at the bar `Outside` had for
-    // the pointers, over 40 seeds, as H4c's switch made fewer writes done. `world` checked each `Sent`; `leader` each copy's leader known
-    // at each tick (no copy's start is a fact under `Inside`).
+    // the replays of each restore among them, over 40 seeds. `world` checked
+    // each `Sent`; `leader` each copy's leader known at each tick.
     assert!(m.pointers > 0, "{sum:?}");
     let applies = m.applies + run(FullConfig::BASE, 31, 40, false).monitor.applies;
     assert!(applies > 10_000, "{applies} applies over 40 seeds: {sum:?}");
@@ -206,7 +197,7 @@ struct Disk {
 
 /// Seeds `from..=to` of `cfg`, each green, with Node's Raft's memory cap
 /// at `cap` when one is given.
-fn run_inside(cfg: FullConfig, from: u64, to: u64, cap: Option<u64>) -> Disk {
+fn run_disk(cfg: FullConfig, from: u64, to: u64, cap: Option<u64>) -> Disk {
     let (mut e, mut d) = world(cfg);
     e.world_mut().set_memory_cap(cap);
     let mut sum = Disk::default();
@@ -226,14 +217,13 @@ fn run_inside(cfg: FullConfig, from: u64, to: u64, cap: Option<u64>) -> Disk {
     sum
 }
 
-/// H4c's first step (spec/SHELL.md 5.1): `base` and `solo` with Node's
-/// Raft, each seed green, with writes done, flushes landed, crashes that
+/// `base` and `solo` with Node's Raft (spec/SHELL.md 5.1), each seed green, with writes done, flushes landed, crashes that
 /// lose rows no flush covered, and later lives that restore their copies
 /// from the journal.
 #[test]
-fn inside_seeds_run_green() {
+fn crashes_lose_rows_and_later_lives_restore_theirs() {
     for cfg in [FullConfig::BASE, FullConfig::SOLO] {
-        let sum = run_inside(cfg, 1, 10, None);
+        let sum = run_disk(cfg, 1, 10, None);
         let name = cfg.name;
         assert!(sum.done > 0 && sum.flushes > 0, "{name}: {sum:?}");
         assert!(sum.crashes > 0 && sum.rows_lost > 0, "{name}: crashes that lose rows: {sum:?}");
@@ -241,13 +231,12 @@ fn inside_seeds_run_green() {
     }
 }
 
-/// H4c's second step: the monitors that read Raft's facts until then read
-/// Node's copies and the logs as written: `raft` each index applied,
+/// The monitors read Node's copies and the logs as written: `raft` each index applied,
 /// `leader` each copy's leader known after a tick.
 #[test]
-fn inside_monitors_read_node_s_copies() {
+fn monitors_read_node_s_copies() {
     for cfg in [FullConfig::BASE, FullConfig::SOLO] {
-        let sum = run_inside(cfg, 1, 10, None);
+        let sum = run_disk(cfg, 1, 10, None);
         assert!(sum.applies > 0 && sum.leaders > 0, "{}: {sum:?}", cfg.name);
     }
 }
@@ -278,23 +267,23 @@ fn durable_turns_red_on_an_early_mark_within_20_seeds_of_disk() {
     assert!(text.starts_with("monitor: durable: "), "seed {seed}: {text}");
 }
 
-/// Under `Inside`, the heal waits for each group to have a copy that leads
-/// and has applied every entry its log holds (spec/SHELL.md 5.1): on `solo`
-/// seeds 167 and 339 the heal ended before a restarted copy led again, and
-/// `finish` read a row one version below a write told `done`.
+/// The heal waits for each group to have a copy that leads and has applied
+/// every entry its log holds (spec/SHELL.md 5.1): on `solo` seeds 167 and
+/// 339 the heal ended before a restarted copy led again, and `finish` read
+/// a row one version below a write told `done`.
 #[test]
-fn inside_the_heal_waits_for_a_leader_that_applied_its_log() {
+fn the_heal_waits_for_a_leader_that_applied_its_log() {
     for seed in [167, 339] {
-        let _ = run_inside(FullConfig::SOLO, seed, seed, None);
+        let _ = run_disk(FullConfig::SOLO, seed, seed, None);
     }
 }
 
-/// Under `Inside` with Node's memory cap at 1 byte, a leader keeps no batch
-/// above its applied index past a voter's need, so a voter that falls
-/// behind is caught up by read-backs, which the world's disk answers from
-/// the rows written: every seed green.
+/// With Node's memory cap at 1 byte, a leader keeps no batch above its
+/// applied index past a voter's need, so a voter that falls behind is
+/// caught up by read-backs, which the world's disk answers from the rows
+/// written: every seed green.
 #[test]
-fn inside_read_backs_are_answered_from_the_rows_written() {
-    let sum = run_inside(FullConfig::BASE, 1, 10, Some(1));
+fn read_backs_are_answered_from_the_rows_written() {
+    let sum = run_disk(FullConfig::BASE, 1, 10, Some(1));
     assert!(sum.backs > 0 && sum.done > 0, "{sum:?}");
 }

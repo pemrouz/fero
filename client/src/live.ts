@@ -59,7 +59,7 @@ export class Cutter {
 }
 
 /** What the links tell the client: a link is up, a whole frame came, a link is down. */
-export interface Sink {
+export interface SocketSink {
   up(link: number): void
   deliver(link: number, frame: Uint8Array): void
   down(link: number): void
@@ -69,12 +69,12 @@ export interface Sink {
  * The client's links on a dialer: each link opened by number and address, its bytes cut into
  * frames, and its end said to the client once. A test gives its own `dial`.
  */
-export class Links {
-  readonly #sink: Sink
+export class Sockets {
+  readonly #sink: SocketSink
   readonly #dial: typeof dial
   readonly #links = new Map<number, Dialed>()
 
-  constructor(sink: Sink, dialer: typeof dial = dial) {
+  constructor(sink: SocketSink, dialer: typeof dial = dial) {
     this.#sink = sink
     this.#dial = dialer
   }
@@ -132,7 +132,6 @@ export class Links {
 
 interface Live {
   readonly client: Client
-  readonly links: Links
   stop: () => void
 }
 
@@ -151,7 +150,7 @@ export const startClient = (project: string): Client => {
     queueMicrotask(drive)
   }
   const client = new Client({ project, wake, now: mono() })
-  const links = new Links(client)
+  const sockets = new Sockets(client)
   // What lets the process go, while the client holds it.
   let release: (() => void) | null = null
   const sync = (): void => {
@@ -162,9 +161,9 @@ export const startClient = (project: string): Client => {
     queued = false
     if (live === null || live.client !== client) return
     const d = client.drain()
-    for (const x of d.dial) links.open(x.link, x.address)
-    for (const f of d.frames) links.write(f.link, f.bytes)
-    for (const x of d.close) links.close(x.link)
+    for (const x of d.dial) sockets.open(x.link, x.address)
+    for (const f of d.frames) sockets.write(f.link, f.bytes)
+    for (const x of d.close) sockets.close(x.link)
     sync()
   }
   const untick = every(TICK_MS, () => {
@@ -173,10 +172,9 @@ export const startClient = (project: string): Client => {
   })
   live = {
     client,
-    links,
     stop: () => {
       untick()
-      links.closeAll()
+      sockets.closeAll()
       if (release !== null) { release(); release = null }
     },
   }

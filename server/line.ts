@@ -125,7 +125,7 @@ export interface Addon {
  */
 const addonFile = (): string => {
   const named = addonNamed()
-  if (named !== undefined && named !== '') return named
+  if (named !== undefined) return named
   const packed = fileURLToPath(new URL('../native/linux-x64/fero.node', import.meta.url))
   if (existsSync(packed)) return packed
   return fileURLToPath(new URL('../target/release/libfero_node.so', import.meta.url))

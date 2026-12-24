@@ -11,7 +11,7 @@
 //! | 3 | outcome | `u8`: 0 the handler goes on, 1 it ended, 2 the app code refused; bit 7 beside it, taken whole |
 //! | 4 | refusal code | `u8`, only after outcome 2; a code SHAPES 11.7 names, never 0 |
 //! | 5 | reason or result | a value, only after outcome 1 (the return value) or 2 (the reason) |
-//! | 7 | checks | a `varint` count, only with bit 7, after fields 4 and 5; 0 until slice 4's A9 draws the kinds |
+//! | 7 | checks | a `varint` count, only with bit 7, after fields 4 and 5; 0 until methods that act alone draw the kinds (SURFACE 2.17) |
 //! | 6 | changes | a `varint` count, always there, 0 when no change follows, and 0 after a refusal code other than `threw`; then each change: its number in the run, a `varint` from 1, then one write as SHAPES 7.5 fields 14, 15 and 16 (an op) |
 //!
 //! The fields come in this order, each at its place, with nothing between
@@ -61,13 +61,13 @@
 //! **The refusal code is one SHAPES 11.7 names, and only `threw` comes
 //! with changes.** The read holds both ([`Refused::BadHand`]). A hand-in's
 //! code goes out in an `ANSWER`, whose reader refuses a code 11.7 does not
-//! name ([`crate::answer::is_named`]), so a hand-in's must be one it names;
+//! name ([`crate::code::is_named`]), so a hand-in's must be one it names;
 //! and never 0, which means done, so no refusal has it. After a code other
-//! than `threw` ([`crate::answer::THREW`]) no change follows: the count is
-//! there and is 0. The read goes by 11.7's draft numbers as `answer.rs`
+//! than `threw` ([`THREW`]) no change follows: the count is
+//! there and is 0. The read goes by 11.7's draft numbers as `code.rs`
 //! holds them, and if SHAPES question 19 moves one, it moves there. A
 //! reason follows every code, also one whose `ANSWER` has no reason field
-//! ([`crate::answer::has_reason`]): what becomes of it is not drawn yet.
+//! ([`crate::answer::has_reason`]): it is dropped (SHAPES 10.2).
 //!
 //! **The writers** append to a buffer the caller gives: [`put_hand_in`]
 //! writes fields 1 to 5 and the count, then each change is its number
@@ -93,8 +93,8 @@
 
 use alloc::vec::Vec;
 
-use crate::answer::{is_named, DONE, THREW};
 use crate::ask::Write;
+use crate::code::{is_named, DONE, THREW};
 use crate::num::{put_u16, put_u32, put_varint, Reader};
 use crate::value::Keys;
 use crate::Refused;

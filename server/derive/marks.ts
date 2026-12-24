@@ -51,7 +51,7 @@ export interface Local {
    * A fresh point of the target (call 9; the server page's 2.13): true once this server's copies
    * have applied what each of its groups had committed at the call, false if not reached.
    */
-  fresh(): Promise<boolean>
+  point(): Promise<boolean>
 }
 
 /** What a life's start gives the loop. */

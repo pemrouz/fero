@@ -19,24 +19,23 @@ import { type Answer, readAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
 import { readBatch } from '../client/src/codec/batch.ts'
 import { readDelta, readSnap, readSub } from '../client/src/codec/flow.ts'
-import { type Message, ANSWER, ASK, DELTA, HEAD, MESSAGE_HEAD, REPAIRED, SNAP, SUB, VOTE, readFrame } from '../client/src/codec/frame.ts'
+import { ANSWER, ASK, DELTA, HEAD, SNAP, SUB } from '../client/src/codec/frame.ts'
 import { readHello } from '../client/src/codec/link.ts'
 import { Reader } from '../client/src/codec/num.ts'
 import type { LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { readText } from '../client/src/codec/text.ts'
 import type { Parts } from '../client/src/codec/version.ts'
-import { type SeedTrace, events, layout, panicText, readTrace } from './tape.ts'
+import { frameEvent, messagesOf } from './frames.ts'
+import { type SeedTrace, TAPE, entriesOf, events, layout, lineView, readTrace, replayed } from './tape.ts'
 import { type RunInfo, type Sim, START_MS } from './wasm.ts'
 
-/** The tape's kinds the viewer reads (SHAPES 11.10). */
-const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, LINK_DOWN = 10, TAKE = 11, DIGEST = 17, HAND = 23, PART = 25
 /** The inputs between two digests of a real tape (`io::server::DIGEST_EVERY`). */
 const DIGEST_EVERY = 1024n
 /** A take's items (SHAPES 10.3): committed batches, answers. */
 const BATCHES = 1, ANSWERS = 9
 /**
- * A sent view's records (`sim::replay::replay_sent`). Under `Inside` (spec/SHELL.md 5.1) no tape
+ * A sent view's records (`sim::replay::replay_sent`). No tape
  * holds a Raft fact: the replay gives what the copies did instead, each its fact's name: a leader's
  * own entry (`Appended`), a commit index risen, an entry with a batch applied.
  */
@@ -123,64 +122,6 @@ export interface LifeIn { readonly l: number, readonly threads: readonly ThreadI
  * were replayed native.
  */
 export interface Source { readonly run: RunInfo | null, readonly history: string | undefined, readonly servers: readonly (readonly LifeIn[])[] }
-/** `APPEND` (SHAPES 7.4), its bytes before its entries' count (the common four and three more fields), and its flag of a context after them. */
-const APPEND = 0x12, APPEND_FIELDS = 66, APPEND_CONTEXT = 1 << 4
-/** A message of a frame received: whether the thread takes it, and its place in the frame. */
-export interface Taken extends Message { readonly mine: boolean, readonly place: number }
-/**
- * A frame's messages, read strictly by the client's reader; a member link's frame that holds Node's
- * own Raft verbs (under `Inside`, spec/SHELL.md 5.1), which the client's reader does not read,
- * gives its other messages, each walked by its head. A frame in its pointer form (`pointed`: R12,
- * kind 1's form) has each `APPEND`'s batches left out, so an `APPEND` is walked by its entries,
- * each a term and a type, and its context if it has one, since its length counts the batches. A
- * frame taken in part (`list`: kind 25, spec/SHELL.md 2.15) gives every message, each marked with
- * whether the thread takes it; its pointer form left out the batches of the `APPEND`s on its list
- * alone.
- */
-export const messagesOf = (frame: Uint8Array, pointed = false, list: ReadonlySet<number> | null = null): Taken[] => {
-  const v = new DataView(frame.buffer, frame.byteOffset, frame.length)
-  const out: Taken[] = []
-  let raft = pointed || list !== null
-  for (let at = HEAD, place = 0; at + MESSAGE_HEAD <= frame.length; place++) {
-    const verb = frame[at] as number, flags = frame[at + 1] as number, len = v.getUint32(at + 2, true)
-    const mine = list === null || list.has(place)
-    if (pointed && mine && verb === APPEND) {
-      const r = new Reader(frame, at + MESSAGE_HEAD + APPEND_FIELDS)
-      for (let k = r.varint(); k > 0; k--) r.take(9)
-      if ((flags & APPEND_CONTEXT) !== 0) r.take(r.varint())
-      at = r.at
-      continue
-    }
-    if (verb >= VOTE && verb <= REPAIRED) raft = true
-    else out.push({ verb, flags, body: frame.subarray(at + MESSAGE_HEAD, at + MESSAGE_HEAD + len), mine, place })
-    at += MESSAGE_HEAD + len
-  }
-  // A frame of no Raft verb, taken whole, is read strictly too: a bad one throws.
-  if (!raft) readFrame(frame)
-  return out
-}
-/**
- * A frame event's body (SHAPES 10.4): its link and its frame. Kind 1, a frame taken whole; in its
- * pointer form (the link's bit 31 set), the link with the bit clear, and the frame after the list
- * of rows, its batches left out. Kind 25 (`part`), a frame taken in part: the list of its messages'
- * places comes after the link, before the list of rows.
- */
-const frameEvent = (body: Uint8Array, part: boolean): { link: number, frame: Uint8Array, pointed: boolean, list: ReadonlySet<number> | null } => {
-  const r = new Reader(body)
-  const at = r.u32()
-  const pointed = at >= LOCAL
-  let list: Set<number> | null = null
-  if (part) {
-    list = new Set()
-    for (let k = r.varint(); k > 0; k--) list.add(r.varint())
-  }
-  if (pointed) {
-    const count = r.varint()
-    r.take(8)
-    for (let k = 1; k < count; k++) r.varint()
-  }
-  return { link: pointed ? at - LOCAL : at, frame: body.subarray(r.at), pointed, list }
-}
 export const hex = (b: Uint8Array): string => Buffer.from(b.buffer, b.byteOffset, b.length).toString('hex')
 export const hex16 = (n: bigint): string => n.toString(16).padStart(16, '0')
 /** A write's identity: its resource's id, its stream, its slot and its number (a stream is a resource's). */
@@ -403,7 +344,7 @@ export class Trace {
   /** One thread's tape: its links, arrivals, subs, own asks and hand-offs taken. */
   #life(of: LifeOf, k: number, evs: ReturnType<typeof events>, raw: Arrival[]): void {
     const { s, l } = of
-    const first = evs.find((ev) => ev.kind === TICK)
+    const first = evs.find((ev) => ev.kind === TAPE.tick)
     let t = first === undefined ? 0 : this.#tick(first.body)
     const inputs: Input[] = []
     this.#inputs.set(`${s}/${l}/${k}`, inputs)
@@ -411,23 +352,23 @@ export class Trace {
     const ticks: At[] = []
     of.ticks.set(k, ticks)
     for (const [e, ev] of evs.entries()) {
-      if (ev.kind === DIGEST) continue
-      if (ev.kind === TICK) t = this.#tick(ev.body)
-      inputs.push({ e, t, u: ev.kind === TICK || !this.real ? t : Infinity })
-      if (ev.kind === TICK) ticks.push({ s, l, k, n: inputs.length, e, t })
-      if (ev.kind !== LINK_UP && ev.kind !== LINK_DOWN && ev.kind !== FRAME && ev.kind !== PART && ev.kind !== HAND_IN && ev.kind !== HAND) continue
+      if (ev.kind === TAPE.digest) continue
+      if (ev.kind === TAPE.tick) t = this.#tick(ev.body)
+      inputs.push({ e, t, u: ev.kind === TAPE.tick || !this.real ? t : Infinity })
+      if (ev.kind === TAPE.tick) ticks.push({ s, l, k, n: inputs.length, e, t })
+      if (ev.kind !== TAPE.linkUp && ev.kind !== TAPE.linkDown && ev.kind !== TAPE.frame && ev.kind !== TAPE.part && ev.kind !== TAPE.handIn && ev.kind !== TAPE.hand) continue
       const at: At = { s, l, k, n: inputs.length, e, t }
       const r = new Reader(ev.body)
       try {
-        if (ev.kind === LINK_UP) {
+        if (ev.kind === TAPE.linkUp) {
           const link = r.u32()
           const h = readHello(ev.body.subarray(4))
           roles.set(link, h.role)
           this.roles.set(`${s}/${l}/${link}`, h.role)
           if (h.role === 'member') this.members.set(`${s}/${l}/${link}`, hex(h.member))
-        } else if (ev.kind === LINK_DOWN) of.downs.add(`${k}/${r.u32()}`)
-        else if (ev.kind === FRAME || ev.kind === PART) {
-          const { link, frame, pointed, list } = frameEvent(ev.body, ev.kind === PART)
+        } else if (ev.kind === TAPE.linkDown) of.downs.add(`${k}/${r.u32()}`)
+        else if (ev.kind === TAPE.frame || ev.kind === TAPE.part) {
+          const { link, frame, pointed, list } = frameEvent(ev.body, ev.kind === TAPE.part)
           const via = roles.get(link) === 'client' ? 'client' : 'member'
           const asks: { place: number, a: Ask, mine: boolean }[] = []
           for (const m of messagesOf(frame, pointed, list)) {
@@ -445,14 +386,8 @@ export class Trace {
             }
           }
           if (list !== null && asks.length > 0) partOf(of, k, link, frame, asks, list)
-        } else if (ev.kind === HAND_IN) {
-          while (!r.done()) {
-            const link = r.u32()
-            const verb = r.u8()
-            const flags = r.u8()
-            const body = r.take(r.u32())
-            if (verb === ASK) this.#ask(at, link + LOCAL, 'hand-in', readAsk(flags, body), raw)
-          }
+        } else if (ev.kind === TAPE.handIn) {
+          for (const x of entriesOf(ev.body)) if (x.verb === ASK) this.#ask(at, x.link + LOCAL, 'hand-in', readAsk(x.flags, x.body), raw)
         } else {
           of.took.push({ at, body: ev.body })
           // A group's open (form 10, 1) names the thread its group is on; a close (2) its resource's number.
@@ -668,17 +603,10 @@ export class Trace {
   }
 
   #lines(s: number, l: number, v: Uint8Array): void {
-    const dv = new DataView(v.buffer, v.byteOffset, v.byteLength)
-    for (let i = 0; i < v.length;) {
-      const kind = v[i] as number
-      const at = this.at(s, l, 0, dv.getUint32(i + 1, true))
-      const line = Number(dv.getBigUint64(i + 5, true))
-      i += 13
-      if (kind !== TAKE && kind !== 13) continue
-      const body = v.subarray(i, i + line)
-      i += line
-      if (kind !== TAKE) continue
-      const r = new Reader(body)
+    for (const { kind, input, bytes } of lineView(v)) {
+      if (kind !== TAPE.take || bytes === null) continue
+      const at = this.at(s, l, 0, input)
+      const r = new Reader(bytes)
       while (!r.done()) {
         const item = r.u8()
         const b = new Reader(r.take(r.u32()))
@@ -1052,18 +980,18 @@ const senders = (of: LifeOf, body: Uint8Array): readonly number[] => {
  */
 const cutEnds = (threads: readonly { readonly k: number, readonly evs: ReturnType<typeof events> }[]): Set<number> => {
   const steps = (body: Uint8Array): bigint => new DataView(body.buffer, body.byteOffset, 8).getBigUint64(0, true)
-  const cut = threads.filter((t) => t.evs.at(-1)?.kind !== DIGEST)
+  const cut = threads.filter((t) => t.evs.at(-1)?.kind !== TAPE.digest)
   if (cut.length === 0) return new Set()
-  const digests = threads.map((t) => t.evs.filter((ev) => ev.kind === DIGEST).map((ev) => steps(ev.body)))
+  const digests = threads.map((t) => t.evs.filter((ev) => ev.kind === TAPE.digest).map((ev) => steps(ev.body)))
   const every = digests.find((d) => d.length > 1)?.[0] ?? DIGEST_EVERY
-  const spaced = threads.filter((t, i) => t.evs.at(-1)?.kind === DIGEST && (digests[i]?.at(-1) as bigint) % every === 0n)
+  const spaced = threads.filter((t, i) => t.evs.at(-1)?.kind === TAPE.digest && (digests[i]?.at(-1) as bigint) % every === 0n)
   return new Set([...cut, ...spaced].map((t) => t.k))
 }
 /** A Tick's wall clock in milliseconds (SHAPES 10.4: the steady clock's nanoseconds, then this). */
 const tickMs = (body: Uint8Array): number => Number(new DataView(body.buffer, body.byteOffset + 8, 8).getBigUint64(0, true))
 /** A tape's first Tick's wall clock in milliseconds; none, Infinity. */
 const firstTick = (evs: ReturnType<typeof events>): number => {
-  const t = evs.find((ev) => ev.kind === TICK)
+  const t = evs.find((ev) => ev.kind === TAPE.tick)
   return t === undefined ? Infinity : tickMs(t.body)
 }
 const answered = (at: At, link: number, a: Answer): Answered => ({ ...at, link, ask: a.ask, code: a.code, version: a.version })
@@ -1072,17 +1000,8 @@ export const worldSource = (sim: Sim, folder: string, trace: SeedTrace): Source 
   const run = trace.run
   if (run === undefined) throw new Error(`view ${folder}: the trace has no run.txt`)
   const replay = <T>(f: () => T | string): T | string => {
-    let v: T | string
-    try {
-      v = f()
-    } catch (e) {
-      const text = panicText(sim)
-      if (text === '') throw e
-      sim.fresh()
-      sim.ruleOff(run.ruleOff)
-      return `the replay faults: ${text}`
-    }
-    return typeof v === 'string' ? `the replay ${v}` : v
+    const r = replayed(sim, run, f)
+    return 'same' in r ? r.same : r.panic === null ? `the replay ${r.differs}` : `the replay faults: ${r.panic}`
   }
   const servers = [...trace.entries()].map(([s, st]) => st.tapes.map((tapes, i): LifeIn => ({
     l: i + 1,

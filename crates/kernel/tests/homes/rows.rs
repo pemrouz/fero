@@ -13,7 +13,7 @@ use wire::Refused;
 use super::*;
 
 /// Every row, by name.
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("the_first_entry_makes_every_record", the_first_entry_makes_every_record),
     ("each_apply_tells_what_moved", each_apply_tells_what_moved),
     ("the_first_entry_is_the_first_the_table_takes", the_first_entry_is_the_first_the_table_takes),

@@ -12,7 +12,7 @@ use kernel::members::{self, DRAINING, FULL};
 use kernel::quiet::{self, Quiet};
 use kernel::stop::Kind;
 
-use super::{hold, same, space, Level, Row, THRESHOLD};
+use super::{hold, same, space, Level, Table, THRESHOLD};
 use crate::heals::{self, healthy, peer, Built, Got, A, B, C, NOW, OPTS, WON};
 
 /// The world built, its leader's heal told short or not.
@@ -231,7 +231,7 @@ fn a_short_leader_s_group_stays_awake_until_handed_away() -> Result<(), String> 
     same("the read", (space().keeps_awake(), short.keeps_awake()), (false, true))
 }
 
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("a_short_leader_hands_its_group_to_a_voter_with_room", a_short_leader_hands_its_group_to_a_voter_with_room),
     ("a_short_leader_hands_to_the_preferred_member_first", a_short_leader_hands_to_the_preferred_member_first),
     (

@@ -138,7 +138,7 @@ Numbers are `bigint`: past sequence 2^45 they pass 2^53, where a JavaScript numb
 
 #### Across lives
 
-The streams are kept per client and name part (`Streams.of`), since the client lets one stream object hold an id. A new life starts each kept stream again under its own id, so its first ask to each slot names 0 as the number before it (`stream-numbers.3`), which the judge takes at any mark.
+The streams are kept per client and name part (`OutStreams.of`), since the client lets one stream object hold an id. A new life starts each kept stream again under its own id, so its first ask to each slot names 0 as the number before it (`stream-numbers.3`), which the judge takes at any mark.
 
 ### 2.3 Joined slots, the home slot and the claim
 
@@ -230,7 +230,7 @@ A bare mark or a done mark that fails ends the life. In the log a bare mark is a
 
 The loop does not await its writes. A refusal on the row is final and counts as the record's effect. The kernel logs it on every copy with the write's number, so the mark rises past it, and a repeat gets the same answer (`srchi-marks.6`, 2.9). A refusal that left no mark would be judged again at the next life, against a row that has since changed.
 
-`ON_ROW` in `issue.ts` and `onTheRow` in the client's `session.ts` are the same five codes and must stay so. The kernel can log a sixth, `too-large`, which neither list holds: see 7.2 item 4.
+`ON_ROW` in `issue.ts` and `onTheRow` in the client's `attempt.ts` are the same five codes and must stay so. The kernel can log a sixth, `too-large`, which neither list holds: see 7.2 item 4.
 
 `fenced` and `forbidden` leave no mark. Nor does an ask the judge leaves out (its `LEFT_OUT`: an ask form not built yet). On a deriver's stream Node sends no answer for one at all (V5-51, V5-61). A fero client makes no such ask.
 

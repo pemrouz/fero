@@ -1,4 +1,4 @@
-//! The boot record (SHAPES 6.2, 11.4; `src/boot.rs`; slice 1b's H2).
+//! The boot record (SHAPES 6.2, 11.4; `src/boot.rs`).
 //!
 //! **Golden files**, in `golden/` as `boot-*.txt` and `bad-boot-*.txt`, in
 //! `tests/golden.rs`'s form: the first line is `= ` and the case's meaning

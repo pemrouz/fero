@@ -17,13 +17,13 @@
 // `op.merge(fields)` (since the merges' step, spec/SURFACE.md 5.9; `field-records.1`) sets each
 // key of `fields` as a field of the row, all or none, or the whole row when there is none. Its
 // one argument must be a plain object with a key (`bad-arg`), each key a step a field can take
-// (`invalid-key`). It is taken on a row's lens only, and not as a batch's item yet: the write
-// that takes it checks that (`mergeAtIssue`). Its answer carries no value (5.8 pick 15).
+// (`invalid-key`). It is taken on a row's lens only (`changeAtIssue`), and not as a batch's item
+// yet (batch.ts). Its answer carries no value (5.8 pick 15).
 import { rule } from './rule.ts'
 import type { Op as WireOp } from './codec/ask.ts'
 import { FeroError, refused } from './error.ts'
 import type { Change } from './codec/change.ts'
-import { INHERITED, type Key, keyAtIssue } from './key.ts'
+import { type Key, badStep, keyAtIssue } from './key.ts'
 
 /** An op's name, as API.md 6 declares them. */
 export type OpName = 'incr' | 'push' | 'merge' | 'max' | 'min' | 'now'
@@ -122,7 +122,7 @@ export const opAtIssue = (resource: string, value: unknown): OpAtIssue | FeroErr
       }
       const keys = Object.keys(fields as object)
       if (keys.length === 0) return notBuilt('op.merge of an object with no key', 'Give op.merge at least one field to set.')
-      const bad = keys.find((k) => k === '' || INHERITED.has(k))
+      const bad = keys.find(badStep)
       if (bad !== undefined) return refused('invalid-key', resource, { detail: bad === '' ? 'op.merge of an empty key' : `op.merge of the key ${bad}` })
       return { op: { kind: 'merge' }, operand: fields }
     }
@@ -142,29 +142,19 @@ export const holdsOp = (v: unknown, depth = 0): boolean => {
 }
 
 /**
- * Where a merge is taken (spec/SURFACE.md 5.9, what changed, item 1): on a row's lens, its key no
- * longer than a row's, and not as a batch's item. Null when `made` is no merge or is taken here.
- */
-export const mergeAtIssue = (resource: string, made: OpAtIssue | null, field: boolean, item: boolean): FeroError | null => {
-  if (made?.op.kind !== 'merge') return null
-  if (field) return refused('bad-arg', resource, { detail: 'op.merge on a field', hint: 'Merge into a row: set(op.merge(fields)) on the row\'s lens.' })
-  if (item) return refused('bad-arg', resource, { detail: 'op.merge as a batch item', hint: 'Write a merge on its own: in a batch it is not built yet.' })
-  return null
-}
-
-/**
  * `field-ttl` for a merge with a ttl (`field-records.2`; spec/SURFACE.md 5.13 picks 9 and 12): a
  * merge makes field records, and a lifetime is a row's. Null when `made` is no merge or there is
  * no ttl. Off, the ttl goes with the merge, for the leader to refuse.
  */
-export const ttlOnMerge = (resource: string, made: OpAtIssue | null, ttl: number | undefined, key: readonly string[]): FeroError | null =>
+const ttlOnMerge = (resource: string, made: OpAtIssue | null, ttl: number | undefined, key: readonly string[]): FeroError | null =>
   made?.op.kind === 'merge' && ttl !== undefined && rule('field-records.2', () => true, false)
     ? refused('field-ttl', resource, { key, detail: 'a ttl on op.merge', hint: 'Set the ttl with a whole-row set: a merge writes fields, and a field takes no ttl.' })
     : null
 
 /**
- * What one write changes, checked at issue: its op, when its value is one, whose operand is then
- * the change's value; its key; and a merge's place and ttl. A FeroError at the first that is wrong.
+ * What one write or a batch's item changes, checked at issue: its op, when its value is one, whose
+ * operand is then the change's value; its key; and a merge's place and ttl. A FeroError at the
+ * first that is wrong.
  */
 export const changeAtIssue = (resource: string, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, ttl: number | undefined):
 { key: Key, change: Change, op: WireOp | undefined } | FeroError => {
@@ -173,9 +163,10 @@ export const changeAtIssue = (resource: string, steps: readonly unknown[], type:
   const set = made === null ? value : made.operand
   const key = keyAtIssue(resource, steps, { type, value: set })
   if (key instanceof FeroError) return key
-  // A merge on a row's lens only (spec/SURFACE.md 5.9, what changed, item 1).
-  const merged = mergeAtIssue(resource, made, key.path.length > 0, false)
-  if (merged !== null) return merged
+  // A merge on a row's lens only (spec/SURFACE.md 5.9, merges, item 1).
+  if (made?.op.kind === 'merge' && key.path.length > 0) {
+    return refused('bad-arg', resource, { detail: 'op.merge on a field', hint: 'Merge into a row: set(op.merge(fields)) on the row\'s lens.' })
+  }
   // A merge makes field records, so its ttl is a field's (spec/SURFACE.md 5.13 picks 9 and 12).
   const tied = ttlOnMerge(resource, made, ttl, key.text)
   if (tied !== null) return tied

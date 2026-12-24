@@ -158,6 +158,21 @@ pub fn life_folder_naming(
     }
 }
 
+/// Life `epoch`'s tape files of kernel thread 0 in `folder`, in order: each
+/// one's number, its first event's, and its bytes.
+pub fn tape_files(folder: &Path, epoch: u64) -> Vec<(u64, Vec<u8>)> {
+    let mut out: Vec<(u64, Vec<u8>)> = fs::read_dir(folder)
+        .unwrap()
+        .filter_map(|e| {
+            let name = e.unwrap().file_name().into_string().unwrap();
+            let n = name.strip_prefix(&format!("tape-{epoch}-0-"))?.parse().unwrap();
+            Some((n, fs::read(folder.join(&name)).unwrap()))
+        })
+        .collect();
+    out.sort_by_key(|(n, _)| *n);
+    out
+}
+
 /// What a lost lease left: the refusal, once it came.
 pub type Lost = Arc<Mutex<Option<Refused>>>;
 

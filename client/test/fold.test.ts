@@ -11,18 +11,10 @@ import { Reader } from '../src/codec/num.ts'
 import { readCursor } from '../src/codec/cursor.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { type Change } from '../src/codec/change.ts'
-import { slotOfText } from '../src/codec/slot.ts'
 import { versionText } from '../src/codec/version.ts'
-import { type ServerSub, Script, EPOCH_MS, keyIn, opened, settle, settled } from './script.ts'
+import { EPOCH_MS, opened, Script, settle, settled, type Any, type ServerSub } from './script.ts'
+import { J, K, NONE, X, slot } from './reading.ts'
 
-/** The lens and handles as app code holds them, untyped. */
-type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
-
-const K = keyIn(0)
-const J = keyIn(0, 1)
-const X = keyIn(1)
-const slot = slotOfText
-const NONE = new Uint8Array(0)
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src')
 
 /** A script with `orders` open and its whole resource connected with `fn`, ready. */
@@ -56,7 +48,7 @@ const delta = async (s: Script, runs: { step: number, records: LogRecord[] }[]):
   await settle()
 }
 
-/** A callback that keeps what it is handed. */
+/** A callback that keeps the very values it is handed; reading.ts's keeps a copy of each. */
 const keeper = (): { fn: (v: unknown, c: Any) => void, got: { v: unknown, c: Any }[] } => {
   const got: { v: unknown, c: Any }[] = []
   return { fn: (v, c) => { got.push({ v, c }) }, got }
@@ -241,7 +233,7 @@ test('the store is written only by fold.ts (write-surface.10)', () => {
   }
 })
 
-// ---- C5's review: what its two reviews found, each test red on the code before its fix ----
+// ---- Faults once made, each held by a test ----
 
 test('a read of the store makes no data handle: one kept per key ever read would grow without end; two reads give one object (data-store.5)', async () => {
   const { runtime, store } = await import('../src/data.ts')
@@ -425,7 +417,7 @@ test('C4: a fresh picture\'s commit on a ready partition\'s link: c.version is t
   assert.equal(s.faults.length, 0)
 })
 
-test('C7: an entry\'s version is data\'s, the row\'s after the commit: a last record data refuses names none of its own (data-sink.4; spec/SURFACE.md 5.5, the diff\'s half)', async () => {
+test('C7: an entry\'s version is data\'s, the row\'s after the commit: a last record data refuses names none of its own (data-sink.4; spec/SURFACE.md 5.5, "A diff entry\'s version")', async () => {
   const { s, f } = await ready()
   const k = keeper()
   f.data[K].connect(k.fn)
@@ -448,7 +440,7 @@ test('C7: an entry\'s version is data\'s, the row\'s after the commit: a last re
   assert.equal(await f.data[K].get({ version: true }), undefined)
 })
 
-// ---- The review of the pin's move: each test red on the code before its fix ----
+// ---- An entry's version, from `data`'s diff ----
 
 test('a run whose writes on a row cancel out gives its entry and c.version the row\'s version after the run, as get({ version: true }) does (data-sink.4)', async () => {
   const { s, f } = await ready()

@@ -29,14 +29,13 @@
 //! outside in the own stream"). An ask that comes in by the door's ask
 //! inputs and names [`OWN`] is left out ([`leave_out_own`]): a write
 //! where the judge walks a step's asks (`judge.rs`), a call in `calls.rs`.
-//! It is refused at once `forbidden` (`judge::FORBIDDEN`; before, the code
-//! that never ships, `judge::LEFT_OUT`), before the stream check, so it
+//! It is refused at once `forbidden` (`judge::FORBIDDEN`), before the
+//! stream check, so it
 //! neither reads nor moves the stream's state. Else an outside ask
 //! numbered above a slot's sequence would make each later handed-in write
 //! to that slot a repeat, never logged, and one at the number of a
 //! handler's record would be told that record's answer. SHAPES 5.2 field 5
-//! says that only a handler's write goes in that stream; the link's
-//! refusal of such an ask by name is still owed (the design, 7.2).
+//! says that only a handler's write goes in that stream.
 //!
 //! **Its answer** is an answer like any other, with the call's token and
 //! copy 0, and [`Effects::hands`] names it with the change's number in
@@ -85,8 +84,9 @@ use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::group::Group;
 use crate::input::{Ask, Held};
-use crate::judge::{count, hand_most, judged, CROSS_PARTITION, FORBIDDEN, OP_MORE, TOO_LARGE, TTL_MORE};
+use crate::judge::{count, judged, CROSS_PARTITION, FORBIDDEN, TOO_LARGE};
 use crate::lead::UNKNOWN;
+use crate::reckon::{hand_most, OP_MORE, TTL_MORE};
 use crate::streams::Side;
 
 /// The id of a slot leader's own stream, in which a handler's writes to
@@ -153,7 +153,7 @@ impl Group {
         let quick = len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE + TTL_MORE);
         // A merge makes a record a key of its operand, more than its bytes
         // say, so a hand-in that holds one is reckoned change by change
-        // (spec/SURFACE.md 5.9, what changed, item 3).
+        // (spec/SURFACE.md 5.9, merges, item 3).
         let (fit, most) = match self.fit(quick) {
             Fit::Fits if !h.merges() => (Fit::Fits, quick),
             _ => {
@@ -216,15 +216,7 @@ impl Group {
         for number in numbers {
             count!(self, hands_dropped);
             fx.hand(fx.count(), number);
-            fx.answers.push(Answer {
-                reply,
-                copy: 0,
-                code: UNKNOWN,
-                version: None,
-                current: None,
-                skipped: false,
-                server: None,
-            });
+            fx.answers.push(Answer::plain(reply, 0, UNKNOWN));
             judged(fx, Verdict::Dropped, None, 0);
         }
     }
@@ -264,7 +256,7 @@ impl Group {
             // handed-in write's does; `disk-full`'s not now goes at once, as
             // at the door (spec/HEAL.md 2.11). Neither leaves a record.
             let (answers, stand) = (fx.count(), self.tail.stand());
-            let a = Answer { reply, copy: 0, code, version: None, current: None, skipped: false, server: None };
+            let a = Answer::plain(reply, 0, code);
             if code == crate::full::DISK_FULL {
                 fx.answers.push(a);
             } else {
@@ -278,7 +270,7 @@ impl Group {
             judged(fx, Verdict::Refused(code), None, 0);
             return last;
         }
-        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
+        let mask = self.opts.mask();
         let undo = self.undo_mark(first.write.change.slot(mask));
         let records = self.open.count;
         self.whole.begin(false);
@@ -330,7 +322,7 @@ impl Group {
     /// judged; read only with the rule off.
     #[cfg_attr(not(feature = "switch"), allow(unused_variables))]
     fn hand_ask<'a>(&self, reply: Reply, run: Option<u32>, w: &Write<'a>) -> Ask<'a> {
-        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
+        let mask = self.opts.mask();
         // The slot's next sequence, which the record takes if the write is
         // taken (`batch.rs` holds the rule's site).
         let next = self.seq.end(w.change.slot(mask)) + 1;
@@ -378,21 +370,12 @@ impl Group {
 }
 
 /// Leaves out an ask from outside that names the own stream, a write or a
-/// call: refused at once `forbidden` ([`FORBIDDEN`]; before,
-/// [`crate::judge::LEFT_OUT`]), with no record and no change to the log
-/// end. Nothing of the stream is read, so the judgement's mark is 0. The
+/// call: refused at once `forbidden` ([`FORBIDDEN`]), with no record and
+/// no change to the log end. Nothing of the stream is read, so the judgement's mark is 0. The
 /// world never sends one, so the path that calls this is cold.
 #[cold]
 pub(crate) fn leave_out_own(reply: Reply, copy: u64, fx: &mut Effects) {
-    fx.answers.push(Answer {
-        reply,
-        copy,
-        code: FORBIDDEN,
-        version: None,
-        current: None,
-        skipped: false,
-        server: None,
-    });
+    fx.answers.push(Answer::plain(reply, copy, FORBIDDEN));
     judged(fx, Verdict::Refused(FORBIDDEN), None, 0);
 }
 

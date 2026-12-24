@@ -71,16 +71,14 @@ use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use kernel::resource_id;
 use wire::answer::{DONE, LAPSED};
-use wire::ask::{begin_ask, put_ask_write, AskKind, Check, Guard, NO_PATH};
-use wire::change::{Step, Type};
-use wire::frame::end_message;
+use wire::ask::{AskKind, Check, Guard, NO_PATH};
 use wire::tape::{kind, put_hand, Group, Hand};
-use wire::value::{put_value, Value};
+use wire::value::Value;
 use wire::Reader;
 
-use super::client::{call, head, part, root_call, sealed, write, write_row, Client};
+use super::client::{call, head, part, root_call, sealed, write, write_row, write_under, Client};
 use super::grows::{beside, holders, one_server, opts, root_end, tape_bytes, threads_events, told, Seen};
-use super::server::{halted, leads, ports, turn_all, Halts};
+use super::server::{halted, leads, open, ports, take, turn_all, Halts};
 use super::{Row, Scratch};
 use crate::check;
 
@@ -105,13 +103,6 @@ pub const CALL_ROWS: &[(&str, Row)] = &[
     ("a_hand_in_that_waits_on_the_front_wakes_it", a_hand_in_that_waits_on_the_front_wakes_it),
     ("health_lends_sixteen_rooms_and_its_mark_moves", health_lends_sixteen_rooms_and_its_mark_moves),
 ];
-
-/// The empty options, as call 8's value.
-const NONE: [u8; 2] = [8, 0];
-
-fn open(s: &Server, name: &str) -> u64 {
-    s.call(Call::Open { name: name.into(), options: NONE.into() }).line
-}
 
 /// The number of the `k`-th open after `orders` and those beside it.
 fn nth(k: u64) -> u64 {
@@ -168,25 +159,6 @@ fn let_go(stats: &Stats) -> Result<(), String> {
     Ok(())
 }
 
-/// SHAPES 10.3's items: each kind and body.
-fn items(buf: &[u8]) -> Vec<(u8, Vec<u8>)> {
-    let mut out = Vec::new();
-    let mut at = 0;
-    while at < buf.len() {
-        let len = u32::from_le_bytes(buf[at + 1..at + 5].try_into().unwrap()) as usize;
-        out.push((buf[at], buf[at + 5..at + 5 + len].to_vec()));
-        at += 5 + len;
-    }
-    out
-}
-
-/// One take, its items.
-fn take(s: &Server, room: &mut Room) -> Vec<(u8, Vec<u8>)> {
-    let a = s.call(Call::Take(std::mem::take(room)));
-    *room = a.room.expect("a take's room");
-    items(room.filled(a.line))
-}
-
 /// Takes for `ms`, or until `what` holds of the items so far.
 fn takes(s: &Server, room: &mut Room, ms: u64, what: impl Fn(&[(u8, Vec<u8>)]) -> bool) -> Vec<(u8, Vec<u8>)> {
     let end = Instant::now() + Duration::from_millis(ms);
@@ -217,15 +189,7 @@ fn write_to(
     let mut h = head(n, AskKind::Write, stream, number, NO_PATH, 1);
     h.resource = if checked { [0; 16] } else { resource_id("shop", name) };
     h.check = checked.then_some(Check { name, version: 1, incarnation: 0 });
-    let at = begin_ask(&mut m, &h);
-    let mut v = Vec::new();
-    if let Some(x) = value {
-        put_value(&mut v, &Value::Int(x));
-    }
-    let steps: Vec<Step<'_>> = key.iter().map(|k| Step::Text(k)).collect();
-    let ty = if value.is_some() { Type::Update } else { Type::Remove };
-    put_ask_write(&mut m, ty, &steps, &[], None, value.map(|_| &v[..]), Guard::None);
-    end_message(&mut m, at, 0).unwrap();
+    write_under(&mut m, &h, key, value.map(Value::Int).as_ref(), Guard::None);
     m
 }
 
@@ -936,7 +900,7 @@ fn a_fault_in_the_hub_stops_with_every_tape_written() -> Result<(), String> {
 /// `o`'s server with `orders` open and led, and this thread's room.
 fn started(o: Opts) -> Result<(Server, Room), String> {
     let s = Server::start(o).map_err(|e| e.to_string())?;
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    open(&s, "orders");
     let mut room = Room::new(1 << 20);
     check!(turn_all(&[&s], &mut room, 10_000, || leads(&s)), "the server leads both groups");
     Ok((s, room))
@@ -1000,7 +964,7 @@ fn health_lends_sixteen_rooms_and_its_mark_moves() -> Result<(), String> {
     let halts: Halts = Arc::default();
     let (s, hosts, mut room) = one_server(&dir, &halts)?;
     for k in 2..=8 {
-        let _ = s.call(Call::Open { name: format!("r{k}"), options: vec![8, 0] });
+        open(&s, &format!("r{k}"));
     }
     let threads = s.views().len();
     // A thread a group, or no more than the most shared ones.

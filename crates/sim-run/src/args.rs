@@ -114,7 +114,7 @@ mod tests {
         // The modes that catch a seed's or a table's panic quiet the hook in
         // the runner. In a test binary the hook is shared by every test, so
         // a quiet one would hide the message of any test that fails after
-        // it. The review of step B1 saw a planted failing test lose its text.
+        // it.
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
         static SEEN: AtomicBool = AtomicBool::new(false);

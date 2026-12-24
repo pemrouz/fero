@@ -37,6 +37,7 @@ use kernel::resource_id;
 use wire::answer::{answer, DONE, WRONG_CLUSTER};
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{put_key, Step, Type};
+use wire::code::{GAP, MOVED, NO_LEADER, RETRY, UNKNOWN};
 use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, HELLO, VERSION};
 use wire::link::{put_hello, Hello, Role};
 use wire::value::{put_value, Value};
@@ -44,13 +45,6 @@ use wire::Keys;
 
 use crate::clock;
 use crate::sock::{self, ClientLink};
-
-/// SHAPES 11.7's codes a write may meet for now: it goes again.
-const UNKNOWN: u8 = 91;
-const NO_LEADER: u8 = 140;
-const MOVED: u8 = 141;
-const RETRY: u8 = 142;
-const GAP: u8 = 144;
 
 /// The wait before a refused write goes again when its answer names none.
 const AGAIN_MS: u64 = 5;
@@ -176,7 +170,7 @@ pub fn token(stream: u64, n: u64) -> String {
 pub fn part0() -> String {
     (b'a'..=b'z')
         .map(|c| String::from(char::from(c)))
-        .find(|p| wire::slot::slot_of(p.as_bytes(), 4095) < 2048)
+        .find(|p| wire::slot::part_group(p.as_bytes()) == 0)
         .unwrap_or_else(|| "a".into())
 }
 
@@ -468,7 +462,7 @@ impl Load {
             }
             let n = self.next;
             self.next += 1;
-            let slot = wire::slot::slot_of(self.part_of(n).as_bytes(), 4095);
+            let slot = wire::slot::slot_of(self.part_of(n).as_bytes(), wire::slot::SLOT_MASK);
             let before = std::mem::replace(&mut self.last[usize::from(slot)], n);
             self.pending.insert(n, Pending { copy: 0, went: false, ask: None, slot, before });
             self.by_slot.insert((slot, n));

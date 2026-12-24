@@ -25,19 +25,15 @@
 //! row that carries it is. For the control `ka-c0` it runs s01 and s02
 //! alone, and no kernel plant: the control's one switch is in use.
 
-use crate::args::{
-    config_healed, flag, heal_dial, monitor_of, option, panic_text, quiet_hook, reading, writes_only_dial,
-};
+use crate::args::{config_healed, flag, heal_dial, monitor_of, option, quiet_hook, reading, writes_only_dial};
 use crate::plants::plant_catch;
 use crate::scripts::run_scenario;
-use sim::exec::Exec;
+use crate::seeds::Seeds;
 use sim::lead::{
-    cover_value, run_lead_seed, Config, KernelPlantRow, LeadWorld, Plant, PlantRow, StreamOption, KERNEL_PLANTS,
-    KERNEL_PLANTS_CALLS, KERNEL_WORLD_PLANTS, MINIMA, PLANTS,
+    cover_value, Config, KernelPlantRow, Plant, PlantRow, StreamOption, KERNEL_PLANTS, KERNEL_PLANTS_CALLS,
+    KERNEL_WORLD_PLANTS, MINIMA, PLANTS,
 };
-use sim::lead_kernel::KernelPath;
 use sim::lead_script::SCENARIOS;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::{Command, ExitCode, Stdio};
 
 /// What catches a kernel plant's part: a monitor of its row, a kernel fault
@@ -113,22 +109,10 @@ fn seeds_part(row: &KernelPlantRow, cfg: Config, opt: StreamOption, max: u64) ->
     }
 }
 
-/// A seed's run: the minimum's counter for it, or the
-/// panic's text. A red seed leaves its world broken, so the next seed
-/// starts a new one.
-fn minimum_seed(
-    e: &mut Exec<LeadWorld<KernelPath>>,
-    new: impl Fn() -> Exec<LeadWorld<KernelPath>>,
-    id: &str,
-    seed: u64,
-) -> Result<u64, String> {
-    match catch_unwind(AssertUnwindSafe(|| run_lead_seed(e, seed))) {
-        Ok(_) => Ok(cover_value(id, &e.world().counters, &e.world().tally()).unwrap_or(0)),
-        Err(p) => {
-            *e = new();
-            Err(panic_text(p.as_ref()))
-        }
-    }
+/// A seed's run: the minimum's counter for it, or the panic's text.
+fn minimum_seed(seeds: &mut Seeds, id: &str, seed: u64) -> Result<u64, String> {
+    seeds.run(seed)?;
+    Ok(cover_value(id, &seeds.world().counters, &seeds.world().tally()).unwrap_or(0))
 }
 
 /// The floor of a minimum read on `tried` seeds: the page's number, for
@@ -147,20 +131,12 @@ fn minimum_part(row: &KernelPlantRow, id: &str, cfg: Config, opt: StreamOption, 
     let Some(m) = MINIMA.iter().find(|m| m.id == id) else {
         return format!("missed the minimum {id} is not one of the page's");
     };
-    let new = |p: Plant| {
-        move || {
-            let mut w = LeadWorld::<KernelPath>::new(cfg, opt);
-            w.set_plant(p);
-            Exec::new(w)
-        }
-    };
-    let (off, on) = (new(row.plant()), new(Plant::None));
-    let (mut planted, mut clean) = (off(), on());
+    let (mut planted, mut clean) = (Seeds::new(cfg, opt, row.plant()), Seeds::new(cfg, opt, Plant::None));
     let (mut tried, mut skipped, mut sum_off, mut sum_on) = (0, Vec::new(), 0, 0);
     let mut seed = 0;
     while tried < max {
         seed += 1;
-        match (minimum_seed(&mut planted, off, id, seed), minimum_seed(&mut clean, on, id, seed)) {
+        match (minimum_seed(&mut planted, id, seed), minimum_seed(&mut clean, id, seed)) {
             (Err(msg), Ok(_)) => {
                 let at = format!(" at seed {seed}{}", skipped_words(&skipped));
                 return panic_part(row, &msg, &at);
@@ -571,11 +547,11 @@ mod tests {
     #[test]
     fn a_plant_of_the_worlds_caught_outside_its_row_is_not_caught() {
         // A catch counts only by a monitor of the plant's own row on the
-        // page, in its seeds and in each of its scripts. A review took the
-        // check out of the seeds' half and every test passed: no test had
-        // a catch outside a row. First s13's row as the page has it. Then
-        // the same plant under a row that names another monitor than the
-        // one that catches it: its seeds alone, then its script alone.
+        // page, in its seeds and in each of its scripts. Once, a plant took
+        // the check out of the seeds' half and every test passed: no test
+        // had a catch outside a row. First s13's row as the page has it.
+        // Then the same plant under a row that names another monitor than
+        // the one that catches it: its seeds alone, then its script alone.
         let s13 = *PLANTS.iter().find(|r| r.id == "s13").unwrap();
         let heal = Config::BASE.heal_ticks;
         let (good, line) = world_plant(&s13, StreamOption::Pick, 3, heal);

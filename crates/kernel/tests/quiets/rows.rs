@@ -9,7 +9,7 @@ use super::three::{self, World, DEAF, E as TICKS_E};
 use super::*;
 
 /// Every row, by name.
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("a_leader_goes_quiet_after_two_idle_ticks", a_leader_goes_quiet_after_two_idle_ticks),
     ("something_in_flight_keeps_the_leader_awake", something_in_flight_keeps_the_leader_awake),
     ("a_log_not_all_committed_keeps_the_leader_awake", a_log_not_all_committed_keeps_the_leader_awake),

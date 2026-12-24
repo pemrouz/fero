@@ -15,39 +15,15 @@
 pub mod rows;
 pub mod world;
 
-use kernel::heal::Codes;
 use kernel::version::{Build, Pair};
-use wire::system::{put_fold, put_settings, put_settings_taken, put_version, put_version_taken, Gate, Settings};
+use wire::system::{put_fold, put_settings, Gate, Settings};
 
-pub use crate::heals::{hold, same, Row};
+pub use crate::heals::records::{settings_taken, version, version_taken};
 use crate::heals::{peer, record, Built, HASH};
+pub use rule::plants::{hold, same, Table};
 
 /// The new build's code hash, beside the allowed [`HASH`].
 pub const NEW: [u8; 16] = [0x6b; 16];
-
-/// A version record (SHAPES 8, code 3).
-#[must_use]
-pub fn version(v: u8) -> Vec<u8> {
-    let mut body = Vec::new();
-    put_version(&mut body, v);
-    record(&body)
-}
-
-/// A take-up of a resource version (code 6).
-#[must_use]
-pub fn version_taken(v: u8) -> Vec<u8> {
-    let mut body = Vec::new();
-    put_version_taken(&mut body, v);
-    record(&body)
-}
-
-/// A take-up of a settings version (code 129).
-#[must_use]
-pub fn settings_taken(v: u64) -> Vec<u8> {
-    let mut body = Vec::new();
-    put_settings_taken(&mut body, v);
-    record(&body)
-}
 
 /// A fold record (code 4).
 #[must_use]
@@ -97,12 +73,6 @@ pub fn all_say(b: &mut Built, letters: &[u8], highest: u8, folds: &[Pair]) {
         let n = if l == crate::heals::A { 0 } else { row_of(b, l) };
         b.codes.spoke(n, 1, highest, folds);
     }
-}
-
-/// A fresh table that knows no machine's words.
-#[must_use]
-pub fn no_words() -> Codes {
-    Codes::new()
 }
 
 /// The new hash and the allowed one, back to back.

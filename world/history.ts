@@ -74,8 +74,8 @@ export interface WriteOp {
   readonly row: string
   readonly slot: number
   /**
-   * The value set, or undefined for a remove (`churn`); on `churn` since C9c a row is an object,
-   * `{ n }`, and a field write's value is its field's (pick 7).
+   * The value set, or undefined for a remove (`churn`); on `churn` a row is an object, `{ n }`,
+   * and a field write's value is its field's.
    */
   readonly value: unknown
   /** Its field steps, `['n']` for a field write; none, or left out, for a whole row. */
@@ -179,8 +179,7 @@ export class History {
   readonly #lines: Line[] = []
   /**
    * The milliseconds the monitors' reads took inside the seed's loop: each callback's record and
-   * each M-ryw cursor read, the client's cursor text included. The drain line gives it apart,
-   * so the drain read before C6 stays comparable.
+   * each M-ryw cursor read, the client's cursor text included. The drain line gives it apart.
    */
   spent = 0
 

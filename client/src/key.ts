@@ -12,7 +12,7 @@ import { FeroError, refused } from './error.ts'
 
 /** `Object.prototype`'s own names, as `wire`'s INHERITED lists them: a key the fold cannot take. */
 // 'constructor' is not first: the clock lint reads a quoted 'constructor' just after [ as an index.
-export const INHERITED = new Set(['__defineGetter__', 'constructor', '__defineSetter__', 'hasOwnProperty', '__lookupGetter__',
+const INHERITED = new Set(['__defineGetter__', 'constructor', '__defineSetter__', 'hasOwnProperty', '__lookupGetter__',
   '__lookupSetter__', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'valueOf', '__proto__', 'toLocaleString'])
 
 /** fero's resource of joined slots, held at depth 2 (`record-key.1`; 2.15). */
@@ -73,6 +73,26 @@ export const rootWrite = (resource: string): FeroError =>
     hint: 'Write each row, or each room, on its own; to empty the whole resource, use fero.drop(name), which is not built yet.',
   }), refused('bad-path', resource, { detail: 'a write at the root' }))
 
+/** Whether a step or a field's name is empty or one of Object.prototype's: no key holds it. */
+export const badStep = (s: string): boolean => s === '' || INHERITED.has(s)
+
+/**
+ * Why the steps of a key are refused, or null: `made` are `steps`, as the app gave them, after
+ * `stepOf`, and `text` their text. A write's key and a room's are read by it.
+ */
+export const stepFault = (resource: string, steps: readonly unknown[], made: readonly unknown[], text: readonly string[]): FeroError | null => {
+  // A number step at or past 2^53, as the app gave it: two such numbers can be one number, so the step could
+  // name another field or row on the server than the app meant (SHAPES 5.1). A text step of the same digits is the app's own word.
+  if (steps.some((s) => typeof s === 'number' && Math.abs(s) >= 2 ** 53)) {
+    return refused('invalid-key', resource, { key: text, detail: 'a number step at or past 2^53' })
+  }
+  for (const s of made) {
+    if (typeof s !== 'string' && typeof s !== 'number') return refused('invalid-key', resource, { key: text, detail: `a step of ${typeof s}` })
+    if (typeof s === 'string' && badStep(s)) return refused('invalid-key', resource, { key: text, detail: s === '' ? 'an empty step' : `the step ${s}` })
+  }
+  return null
+}
+
 /**
  * A write's key from its steps, and the checks at issue (`write-surface.3`): the root is
  * `bad-path`; an empty step, a step that is not text after `stepOf`, or one of Object.prototype's
@@ -95,15 +115,8 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
         ? refused('bad-path', resource, { key: text, detail: 'a write of a whole room by a way other than room.set or room.remove', hint: ROOM_WAY })
         : plain), plain)
     }
-    // A number step at or past 2^53, as the app gave it: two such numbers can be one number, so the step could
-    // name another field or row on the server than the app meant (SHAPES 5.1). A text step of the same digits is the app's own word.
-    if (steps.some((s) => typeof s === 'number' && Math.abs(s) >= 2 ** 53)) {
-      return refused('invalid-key', resource, { key: text, detail: 'a number step at or past 2^53' })
-    }
-    for (const s of made) {
-      if (typeof s !== 'string' && typeof s !== 'number') return refused('invalid-key', resource, { key: text, detail: `a step of ${typeof s}` })
-      if (s === '' || (typeof s === 'string' && INHERITED.has(s))) return refused('invalid-key', resource, { key: text, detail: s === '' ? 'an empty step' : `the step ${s}` })
-    }
+    const bad = stepFault(resource, steps, made, text)
+    if (bad !== null) return bad
     if (ask.type !== 'remove' && made.length - depth + nestOf(ask.value) > DEPTH_MAX) {
       return refused('unencodable', resource, { key: text, detail: 'a field write nested past 60' })
     }
@@ -120,3 +133,7 @@ export const textKey = (resource: string, steps: readonly unknown[], ask: WriteA
   if (![...key.rows, ...key.path].every((s) => typeof s === 'string')) return refused('invalid-key', resource, { key: key.text, detail: `a number step in ${where}` })
   return key as { rows: string[], path: string[], text: string[] }
 }
+
+/** A path for the array forms: an array, else `bad-path`. */
+export const pathOf = (name: string, path: unknown): readonly unknown[] | FeroError =>
+  Array.isArray(path) ? path : refused('bad-path', name, { detail: 'a path that is not an array', hint: 'Give the path as an array: f.set([k, \'field\'], v).' })

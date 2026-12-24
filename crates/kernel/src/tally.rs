@@ -36,6 +36,9 @@ pub struct Tally {
     /// Runs of field sets the apply folded in one pass (spec/SURFACE.md
     /// 5.14), from tail rows and from bytes.
     pub apply_runs: u64,
+    /// Notices let go at takes: rows made and removed in one window
+    /// (spec/SURFACE.md 5.15).
+    pub let_go: u64,
     /// Calls taken. Stage D.
     pub calls_taken: u64,
     /// Hand-ins dropped as late. Stage D.
@@ -105,17 +108,17 @@ pub struct Tally {
     /// row once in each, whatever the lag. And the runs of field sets one
     /// step deep folded in one pass, one copy of the row each
     /// (spec/SURFACE.md 5.12).
-    pub ends_indexed: u64,
-    pub ends_dropped: u64,
-    pub ends_folded: u64,
-    pub ends_runs: u64,
+    pub walk_indexed: u64,
+    pub walk_dropped: u64,
+    pub walk_folded: u64,
+    pub walk_runs: u64,
     /// The tables records and batches touched, and the bytes they wrote
     /// outside the batch (CP9).
     pub touched: Touched,
     /// What the running calls' list cost (CP11).
     pub call_list: CallList,
     /// `equals` compares whose blocks in the group's room for keys held
-    /// more than [`crate::judge::COMPARED_KEPT`] bytes, given back after
+    /// more than `COMPARED_KEPT` (`end_value.rs`) bytes, given back after
     /// the compare (CP1; spec/SURFACE.md 5.11): a compare under that keeps
     /// its blocks warm, so in steady state there are none.
     pub compares_given_back: u64,
@@ -238,12 +241,15 @@ pub struct Room {
     pub apply: u64,
     /// The judge's warming room.
     pub warm: u64,
+    /// The room of what is judged whole (`whole.rs`): a batch's facts,
+    /// notes and answer list, and a merge's and a room write's buffers.
+    pub whole: u64,
     /// Of that, each of the four buffers a merge or a room write takes out
     /// and puts back (spec/SURFACE.md 5.9): its records' keys, a room
     /// write's given rows' steps, where each sits, and the keys of the rows
-    /// it removes. Counted in `warm` too; apart, so a check sees a buffer
-    /// not put back, which leaves no room where one was.
-    pub expand: [u64; 4],
+    /// it removes. Apart, so a check sees a buffer not put back, which
+    /// leaves no room where one was.
+    pub made: [u64; 4],
     /// The group's list of chunks.
     pub share: u64,
     /// The window: its notices, their bytes, its saved copies and their
@@ -254,7 +260,7 @@ pub struct Room {
     pub calls: u64,
     /// The walk of the log end: its index of the tail, its kept folds and
     /// its buffers (`shape.rs`; DESIGN 2.5).
-    pub ends: u64,
+    pub walk: u64,
 }
 
 impl Room {
@@ -269,10 +275,11 @@ impl Room {
             + self.tail
             + self.apply
             + self.warm
+            + self.whole
             + self.share
             + self.window
             + self.calls
-            + self.ends
+            + self.walk
     }
 }
 

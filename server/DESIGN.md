@@ -33,7 +33,7 @@ The same server code runs in two places. **In the test world** one Node process 
 |---|---|
 | `crates/kernel/src/` | `node.rs`, Node's step; `route.rs`, an ask's way; `relay.rs`, forwards; `link.rs`, links and frames; `line.rs`, the line's calls; `live.rs`, `flow`; `fresh.rs`, fresh points; `sessions.rs`, leases; `handoff.rs` and `hub.rs`, several threads; `consensus/`, Raft |
 | `crates/sim/src/` | `exec.rs`, the executive; `full*.rs`, the world, its disk, threads, stand-in clients and monitors; `replay*.rs`, replays |
-| `crates/wasm/src/` | the world as WASM: `full.rs`, `replay.rs`, `calls.rs`, `sent.rs` |
+| `crates/wasm/src/` | the world as WASM: `full.rs`, `replay.rs`, `views.rs` |
 | `server/` | `line.ts` and `calls.ts`, the line; `main.ts`, the turn; `items.ts`, a take's reader; `open.ts`, `fero()`; `run.ts` and `hand.ts`, method runs; `backing.ts`, the seam to `data`; `shell.ts`, the live main thread; `config.ts`; `index.ts`, the package's entry; `derive/` |
 | `world/` | test code, never shipped: the runner, the line over WASM, the client endpoints, the apps, the monitors |
 
@@ -396,7 +396,7 @@ If a resource is listened to now but was not for some moment since the take befo
 
 #### Telling `data`
 
-One gather's items of one resource, both groups', are told as one commit: `begin`, one `notice` a record or one `again` a row, `end`.
+One gather's items of one resource, both groups', are told as one commit: `begin`, one `notice` a row the take changed or one `again` a row, `end` (one notice a row a take, V5-72).
 
 - They are told at the first item that is not that resource's notices, or at the turn's end, so always before a handler from the same take runs. Telling at each call 2's end would split one gather into two commits, so items not yet told then are copied: the next call fills the room again.
 - Only a listened take is told. A lean one is passed over: reads already show it, and the next listened one comes as kind 8. A resource's items in one gather are all listened or all lean, else it is Node's fault.
@@ -517,7 +517,7 @@ A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, e
 - `turn`: a kind 2 comes only for a resource with methods, each kind 9 matches a write handed in, and no own ask is answered `retry` (`stream-numbers.15`, `.16`).
 - `call-replay` (`world/calls.ts`): each call, run again alone, hands down the same bytes ([RECORDER 2.8](../spec/RECORDER.md)).
 
-`server/test/run.test.ts`, `server/test/hand.test.ts` and `crates/kernel/tests/node.rs` hold this section.
+`server/test/run.test.ts`, `server/test/hand.test.ts` and `crates/kernel/tests/nodes/call.rs` hold this section.
 
 ### 2.10 Open, destroy, spawn
 
@@ -689,7 +689,7 @@ It rests on Raft's read index (`raft-readindex.1` to `.3`): one round of heartbe
 
 "Not reached" is common just after a start, before a heartbeat names the leader. The caller asks again; the deriver takes it as a failed life, never as a reason to stop.
 
-With several kernel threads the line's hub numbers the point and each group's thread ends its own half. A half reached is told only once its applied changes have been gathered by a take, since a read answers as of the last gather (SHELL 2.15).
+With several kernel threads the line's hub numbers the point and each group's thread ends its own half. A half reached is told only once its group's window owes the next take nothing, since a read answers as of the last gather (SHELL 2.15): a window whose rows were all made and removed owes none (SURFACE 5.15).
 
 ## 3. Bytes
 
@@ -801,7 +801,7 @@ Every seed runs all that apply, and a red line names its monitor. The client's, 
 | `frames` | every frame a Node sends reads strictly, a bad frame closes its link, and an ask is forwarded once at most |
 | `node-asks` | each ask Node reads gets one answer, a forwarded one by its deadline; each own ask and each write of a run gets one kind 9 |
 | `world` | another project's `HELLO` is closed, each `Sent` is the bytes handed out, `Past`s are paced, no unbound resource is opened |
-| `turn` | a turn takes only after a wake, and each wake gets its turn by the next tick; one turn a server a tick; each take is in 2.5's order; at most one hand-in; a turn that throws is red |
+| `turn` | a turn takes only after a wake, and each wake gets its turn by the next tick; one turn a server a tick; a woken turn's first take gives an item, or lets go rows made and removed since the wake (SURFACE 5.15); each take is in 2.5's order; at most one hand-in; a turn that throws is red |
 | `open` | an open resolves only after kind 10 for its number; none is refused or waiting at the end; an own write ends `done`, `destroyed` or `lapsed` |
 | `flow` | `Node::faults()` is empty; a local reader gets each batch once, in order |
 | `fresh` | at a reached point each group has applied, and the main thread can read, at least the highest commit any copy held at the call; every point ends |
@@ -817,7 +817,7 @@ Not held: a server life's own write told `lapsed` is looked for in no log (7.2).
 
 One input a row, with no world.
 
-- `crates/kernel/tests/node.rs`: N-route, N-relay, N-refuse, N-wake, N-link, N-frame, N-flow, N-fresh. Beside it, `sessions.rs` holds N-sessions, `lapse.rs` the group's half, and `threads.rs` and `hub.rs` several threads.
+- `crates/kernel/tests/node.rs`, a table a file of `nodes/`: N-route, N-relay, N-refuse, N-wake, N-link, N-frame, N-flow, N-held, N-own, N-call, N-fresh. Beside it, `sessions.rs` holds N-sessions, `lapse.rs` the group's half, and `threads.rs` and `hub.rs` several threads.
 - `server/test/`, on a scripted line (`stub.ts`, which reads a hand-in as Node does): J-turn, J-open, J-run, J-backing and J-fresh, each in the file of its name, with `own.test.ts` and `hand.test.ts`.
 
 ### 5.4 Pins

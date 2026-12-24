@@ -1,7 +1,7 @@
-//! The cases `equals`' bar is read on (spec/SURFACE.md 5.11, the speed
-//! work's frame, item 2): a copy of the makers of `wire`'s
-//! `tests/equals_common` (`flat`, `deep`, `reversed`), since a crate cannot
-//! reach another's test module. Keep the two alike.
+//! The cases `equals`' bar is read on (spec/SURFACE.md 5.11, "The bar",
+//! item 2): a copy of the makers of `wire`'s `tests/equals_common` (`flat`,
+//! `deep`, `reversed`), since a crate cannot reach another's test module.
+//! Keep the two alike.
 //!
 //! Each case is a value `a` and the same value `b` with every object's
 //! keys in reverse order, so they are out of step at every level; and

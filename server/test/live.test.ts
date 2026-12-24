@@ -8,32 +8,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import net from 'node:net'
-import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 import { fero, type ServerOpened } from '../index.ts'
-
-const repo = fileURLToPath(new URL('../../', import.meta.url))
-if (process.env['FERO_ADDON'] === undefined) {
-  const built = spawnSync('cargo', ['build', '-q', '--release', '-p', 'node'], { cwd: repo, stdio: 'inherit' })
-  if (built.status !== 0) throw new Error('live test: cargo build -p node failed')
-}
-
-const port = (): Promise<number> => new Promise((ok, no) => {
-  const s = net.createServer()
-  s.once('error', no)
-  s.listen(0, '127.0.0.1', () => {
-    const a = s.address()
-    s.close(() => { ok(typeof a === 'object' && a !== null ? a.port : 0) })
-  })
-})
-const until = async (what: string, f: () => boolean, ms = 20_000): Promise<void> => {
-  const end = Date.now() + ms
-  while (!f()) {
-    if (Date.now() > end) throw new Error(`live test: ${what}: not within ${ms} ms`)
-    await new Promise((ok) => { setTimeout(ok, 5) })
-  }
-}
+import { port, until } from './real.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-live-'))
 after(() => {

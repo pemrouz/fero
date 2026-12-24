@@ -46,9 +46,6 @@ pub const NEVER: u64 = u64::MAX;
 /// judge's tick is the same one compare as a healthy one's.
 const STALLED: u64 = u64::MAX - 1;
 
-/// SHAPES 10.1's take, the one line call that answers.
-pub const TAKE: u8 = 2;
-
 /// A verdict on the main thread, as the front gives it and each thread is
 /// told it (kind 23's form 20, `u8` 1 stalled or 0 healthy).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +84,7 @@ impl Watch {
     /// is healthy again, which it gives. Any other call moves nothing.
     #[inline]
     pub fn called(&mut self, call: u8, now: u64) -> Option<Verdict> {
-        if call != TAKE {
+        if call != wire::line::call::TAKE {
             return None;
         }
         let stalled = self.due == STALLED;

@@ -31,12 +31,10 @@ import { codeName } from '../client/src/codec/code.ts'
 import { type Path, follow } from './follow.ts'
 import { type Arrival, type At, type Write, LOCAL, Trace, ZERO, idOf, joins, pos, readReal, realLives, whereOf, worldSource } from './trace.ts'
 import { sealLost } from './view.ts'
-import { type SeedTrace, events, faultText, layout, panicText, readTrace } from './tape.ts'
+import { type SeedTrace, TAPE, events, layout, readTrace, replayed } from './tape.ts'
 import { ROOT, Sim, loadModule, modulePath } from './wasm.ts'
-import { type CallOne, type Draws, replayEachCall, worldTables } from './calls.ts'
+import { type CallOne, replayAlone } from './calls.ts'
 
-/** A digest's tape kind (SHAPES 11.10): not an input. */
-const DIGEST = 17
 /** A record's epoch: 0 in slice 1 (`row-version.1`), as the viewer sets it. */
 const EPOCH = 0
 
@@ -435,7 +433,7 @@ export const noteOf = (h: Step): string => (h.cause !== undefined && h.t !== nul
 
 /** A life's inputs, and how many kernel threads took them when it is more than one. */
 const inputsOf = (tapes: readonly Uint8Array[]): string => {
-  const n = tapes.reduce((sum, tape) => sum + events(tape).filter((ev) => ev.kind !== DIGEST).length, 0)
+  const n = tapes.reduce((sum, tape) => sum + events(tape).filter((ev) => ev.kind !== TAPE.digest).length, 0)
   return `${n} inputs${tapes.length === 1 ? '' : ` on ${tapes.length} threads`}`
 }
 
@@ -454,20 +452,9 @@ export const replayRun = (o: Opened): { lines: string[], lives: number, same: nu
     for (const [s, t] of trace.entries()) {
       for (const [i, tapes] of t.tapes.entries()) {
         lives++
-        const cell = sim.replayCell()
-        let differs: string | null
-        try {
-          const r = sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], journal: t.journal }))
-          differs = typeof r === 'string' ? r : null
-        } catch (e) {
-          const text = panicText(sim)
-          if (text === '') throw e
-          differs = faultText(sim.replayAt(cell), text)
-          sim.fresh()
-          sim.ruleOff(run.ruleOff)
-        }
-        if (differs === null) same++
-        lines.push(`server ${s} life ${i + 1}: ${differs ?? `same (${inputsOf(tapes)})`}`)
+        const r = replayed(sim, run, () => sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], journal: t.journal })))
+        if ('same' in r) same++
+        lines.push(`server ${s} life ${i + 1}: ${'same' in r ? `same (${inputsOf(tapes)})` : r.differs}`)
       }
     }
     return { lines, lives, same }
@@ -499,38 +486,10 @@ export const noCalls = (o: Opened): string | null => {
 }
 
 /** Every call of a world's `methods` trace replayed alone, each with its own result (RECORDER 2.8). */
-export const replayCallsOf = async (o: Opened): Promise<CallOne[]> => {
+export const replayCallsOf = async (o: Opened): Promise<readonly CallOne[]> => {
   const why = noCalls(o)
   if (why !== null || o.world === null) throw new Error(`debug: ${why}`)
-  const { install, uninstall, worldOn } = await import('../client/src/world.ts')
-  let bytes: ((into: Uint8Array) => void) | null = null
-  // A world of its own for the replay's clients, taken away again at the end.
-  const mine = !worldOn()
-  if (mine) {
-    install({
-      now: () => 0,
-      fill: (into) => {
-        if (bytes === null) throw new Error('debug: seeded bytes drawn outside a call\'s client')
-        bytes(into)
-      },
-      binds: () => true,
-    })
-  }
-  const draws: Draws = (fill, make) => {
-    bytes = fill
-    try {
-      return make()
-    } finally {
-      bytes = null
-    }
-  }
-  const { Client } = await import('../client/src/client.ts')
-  const { PROJECT } = await import('./wasm.ts')
-  try {
-    return await replayEachCall({ sim: o.world.sim, draws, tables: worldTables, makeClient: (opts) => new Client({ ...opts, project: PROJECT }) }, o.world.trace)
-  } finally {
-    if (mine) uninstall()
-  }
+  return (await replayAlone(o.world.sim, o.world.trace)).calls
 }
 
 /** One call's line. */

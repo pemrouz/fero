@@ -106,7 +106,7 @@ mod linux {
 
     use ::io::clock;
     use ::io::dials::Dials;
-    use ::io::disk::{Disk, RealDisk, SlowFlush};
+    use ::io::disk::{slow_flush, Disk, RealDisk};
     use ::io::kthread::{self, Call};
     use ::io::meter::Meter;
     use ::io::room::Room;
@@ -144,7 +144,7 @@ mod linux {
         let project = args.get(3).cloned().unwrap_or_else(|| "shop".into());
         let resource = args.get(4).cloned().unwrap_or_else(|| "orders".into());
         let disk: Arc<dyn Disk> = match switch("FERO_BARE_FLUSH_MS").and_then(|v| v.parse().ok()) {
-            Some(ms) => Arc::new(SlowFlush { ms }),
+            Some(ms) => Arc::new(slow_flush(ms)),
             None => Arc::new(RealDisk),
         };
         let mut fault = switch("FERO_BARE_FAULT").map(PathBuf::from);

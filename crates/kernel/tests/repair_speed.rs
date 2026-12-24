@@ -41,7 +41,7 @@
 //! the time two clock reads take, then every copy put back, untimed. A
 //! round holds at least 64 copies, so the 1-copy line reads 64 (and says
 //! so): the two clock reads stand beside 64 calls or more, never beside
-//! one, as they did before G13's review.
+//! one.
 //!
 //! The faster forms tried, each timed against the form before it in turn
 //! on this box, and kept, as each won:
@@ -62,32 +62,33 @@
 //! Ignored in the suite: run it alone with
 //! `cargo test --release -p kernel --features tally --test repair_speed -- --ignored --nocapture`.
 //!
-//! As read on the cloud box, 2026-12-22, after G13's review, two runs:
-//! `votes`, `tick`, `takes`, `appended`, `cut` and `marked` 0.6 to 2.2 ns,
-//! 0.9 to 1.5 times the floor beside them; `look` 10 to 14 ns, 0.35 to
-//! 0.48 of a `REPAIR`'s read; `asked` 4 to 6 ns, 0.14 to 0.17 of it;
-//! `repaired` 22 to 25 ns, 1.14 to 1.28 times the batch's check; `flushed`
-//! 6 to 7 ns, 9 to 12 times the floor in rounds; no room grown. The box
-//! runs at two speeds from run to run (the batch's check 19 or 28 ns), so
-//! a change is read beside the form before it, run in turn: `repaired` and
-//! `flushed` searching the marks once, not twice, read 1.15 to 1.27 times
-//! the check (one run 1.46) against 1.14 to 1.32, and `flushed` 6.0 to
-//! 7.0 ns against 6.6 at the faster speed and 9.9 to 13.2 against 9.8 to
-//! 14.5 at the slower: no gain the box can read, with one mark held, and
-//! the simpler form is kept.
+//! As read on the cloud box, two runs: `votes`, `tick`, `takes`,
+//! `appended`, `cut` and `marked` 0.6 to 2.2 ns, 0.9 to 1.5 times the floor
+//! beside them; `look` 10 to 14 ns, 0.35 to 0.48 of a `REPAIR`'s read;
+//! `asked` 4 to 6 ns, 0.14 to 0.17 of it; `repaired` 22 to 25 ns, 1.14 to
+//! 1.28 times the batch's check; `flushed` 6 to 7 ns, 9 to 12 times the
+//! floor in rounds; no room grown. The box runs at two speeds from run to
+//! run (the batch's check 19 or 28 ns), so a change is read beside the form
+//! before it, run in turn: `repaired` and `flushed` searching the marks
+//! once, not twice, read 1.15 to 1.27 times the check (one run 1.46)
+//! against 1.14 to 1.32, and `flushed` 6.0 to 7.0 ns against 6.6 at the
+//! faster speed and 9.9 to 13.2 against 9.8 to 14.5 at the slower: no gain
+//! the box can read, with one mark held, and the simpler form is kept.
 
 #![allow(clippy::print_stdout)]
 
 use core::hint::black_box;
 use core::mem::size_of;
-use std::time::Instant;
 
 use kernel::repair::{Facts, Fx, Opts, Repair, Taken};
 use wire::marks::Mark;
 use wire::raft_heal::{self, Head, Message, Verb};
 use wire::tape::Group;
 
-const INPUTS: u32 = 1_000_000;
+#[path = "common/timing.rs"]
+mod timing;
+use timing::{places, round_all, rounds, shown, time, Many, WARM};
+
 /// The fewest copies a round of `rounds` times.
 const ROUND: usize = 64;
 /// `election.ms`.
@@ -152,6 +153,19 @@ fn mark_all(c: &mut Copies) {
     c.fx.clear();
 }
 
+impl Many for Copies {
+    const INPUTS: u32 = 1_000_000;
+    fn copies(&self) -> usize {
+        self.rs.len()
+    }
+    fn clear(&mut self) {
+        self.fx.clear();
+    }
+    fn round(&mut self) {
+        self.fx.clear();
+    }
+}
+
 #[cfg(feature = "tally")]
 fn room(c: &Copies) -> u64 {
     c.rs.iter().map(Repair::room).sum::<u64>() + c.fx.room()
@@ -160,75 +174,6 @@ fn room(c: &Copies) -> u64 {
 #[cfg(not(feature = "tally"))]
 fn room(_: &Copies) -> u64 {
     0
-}
-
-/// Tenths of a nanosecond a call.
-fn tenths(nanos: u128, calls: u32) -> u128 {
-    nanos * 10 / u128::from(calls)
-}
-
-/// Tenths as a number with one place.
-fn shown(tenths: u128) -> String {
-    format!("{}.{}", tenths / 10, tenths % 10)
-}
-
-fn median(mut v: Vec<u128>) -> u128 {
-    v.sort_unstable();
-    v[v.len() / 2]
-}
-
-/// Calls `each` with every copy in turn, `INPUTS` calls in all; the
-/// effects emptied each time round. No division: one counter.
-#[inline]
-fn round_all(c: &mut Copies, mut each: impl FnMut(&mut Copies, usize)) -> u128 {
-    let n = c.rs.len();
-    let start = Instant::now();
-    let mut k = 0;
-    for _ in 0..INPUTS {
-        each(c, k);
-        k += 1;
-        if k == n {
-            k = 0;
-            c.fx.clear();
-        }
-    }
-    tenths(start.elapsed().as_nanos(), INPUTS)
-}
-
-/// The time two clock reads take with nothing between them.
-fn floor() -> u128 {
-    let start = Instant::now();
-    black_box(start.elapsed().as_nanos())
-}
-
-/// Rounds of: `ready` for every copy, untimed; `call` for every copy,
-/// timed as one batch, less the clock's own time; `after` for every copy,
-/// untimed. About `INPUTS` calls in all.
-fn rounds(
-    c: &mut Copies,
-    ready: impl Fn(&mut Copies, usize),
-    call: impl Fn(&mut Copies, usize),
-    after: impl Fn(&mut Copies, usize),
-) -> u128 {
-    let n = u32::try_from(c.rs.len()).unwrap();
-    let count = (INPUTS / n).max(1);
-    let mut nanos = 0;
-    for _ in 0..count {
-        for k in 0..c.rs.len() {
-            ready(c, k);
-        }
-        c.fx.clear();
-        let start = Instant::now();
-        for k in 0..c.rs.len() {
-            call(c, k);
-        }
-        nanos += start.elapsed().as_nanos().saturating_sub(floor());
-        for k in 0..c.rs.len() {
-            after(c, k);
-        }
-        c.fx.clear();
-    }
-    tenths(nanos, count * n)
 }
 
 fn votes_case(c: &mut Copies) -> u128 {
@@ -316,14 +261,14 @@ fn flushed_case(c: &mut Copies) -> u128 {
 }
 
 /// The floor: one word of each block.
-fn word(c: &mut Copies, _: bool) -> u128 {
+fn word(c: &mut Copies) -> u128 {
     round_all(c, |c, k| {
         black_box(black_box(&c.blocks[k])[1]);
     })
 }
 
 /// The floor in rounds, as `flushed` is timed: one word of each block.
-fn word_rounds(c: &mut Copies, _: bool) -> u128 {
+fn word_rounds(c: &mut Copies) -> u128 {
     rounds(
         c,
         |_, _| {},
@@ -335,14 +280,14 @@ fn word_rounds(c: &mut Copies, _: bool) -> u128 {
 }
 
 /// `wire`'s read of one `REPAIR`.
-fn ask_read(c: &mut Copies, _: bool) -> u128 {
+fn ask_read(c: &mut Copies) -> u128 {
     round_all(c, |c, _| {
         black_box(read(black_box(&c.ask)));
     })
 }
 
 /// `wire::batch::check` of the batch, in rounds as `repaired` is timed.
-fn check(c: &mut Copies, _: bool) -> u128 {
+fn check(c: &mut Copies) -> u128 {
     rounds(
         c,
         |_, _| {},
@@ -353,49 +298,15 @@ fn check(c: &mut Copies, _: bool) -> u128 {
     )
 }
 
+/// A case or a yardstick: it runs on the copies and gives tenths of a
+/// nanosecond a call.
 type Case = fn(&mut Copies) -> u128;
-type Yard = fn(&mut Copies, bool) -> u128;
-
-/// What one case read: its median, its yardstick's, the median ratio in
-/// hundredths, the warm runs it took and the room the timed runs grew.
-struct Read {
-    case: u128,
-    yard: u128,
-    ratio: u128,
-    warmed: u32,
-    grew: u64,
-}
-
-fn time(c: &mut Copies, case: Case, yard: Yard) -> Read {
-    let mut last = u128::MAX;
-    let mut warmed = 0;
-    while warmed < 30 {
-        black_box(yard(c, false));
-        let took = case(c);
-        warmed += 1;
-        if warmed >= 3 && took.abs_diff(last) * 20 <= last {
-            break;
-        }
-        last = took;
-    }
-    let before = room(c);
-    let (mut cases, mut yards, mut ratios) = (Vec::new(), Vec::new(), Vec::new());
-    for _ in 0..5 {
-        let y = yard(c, false).max(1);
-        let took = case(c);
-        cases.push(took);
-        yards.push(y);
-        ratios.push(took * 100 / y);
-    }
-    let grew = room(c) - before;
-    Read { case: median(cases), yard: median(yards), ratio: median(ratios), warmed, grew }
-}
 
 #[test]
 #[ignore = "a timed reading: run it alone, in release"]
 fn repair_speed() {
     // Name, case, yardstick, its name, marked first, timed in rounds.
-    let cases: [(&str, Case, Yard, &str, bool, bool); 10] = [
+    let cases: [(&str, Case, Case, &str, bool, bool); 10] = [
         ("votes", votes_case, word, "word", false, false),
         ("tick", tick_case, word, "word", false, false),
         ("takes", takes_case, word, "word", false, false),
@@ -417,13 +328,12 @@ fn repair_speed() {
             if marked {
                 mark_all(&mut c);
             }
-            let r = time(&mut c, case, yard);
+            let r = time(&mut c, WARM, room, case, yard);
             println!(
-                "{size:>5} {name:<9} {:>6} ns ({yname} {:>6} ns) x{}.{:02}  warm {:>2}  room +{}",
+                "{size:>5} {name:<9} {:>6} ns ({yname} {:>6} ns) x{}  warm {:>2}  room +{}",
                 shown(r.case),
                 shown(r.yard),
-                r.ratio / 100,
-                r.ratio % 100,
+                places(r.ratio),
                 r.warmed,
                 r.grew
             );

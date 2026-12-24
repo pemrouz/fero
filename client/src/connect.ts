@@ -18,21 +18,8 @@ import { type FeroError, refused } from './error.ts'
 /** A link's callback. */
 export type Callback = (value: unknown, c: Commit) => void
 
-/** One link's inside, as its selection and the fold see it. */
-export interface Sink {
-  readonly fn: Callback | null
-  /** Its path below its row: empty on a row or on the root. */
-  readonly path: readonly Step[]
-  /** Its first call: not due yet, queued, made, or never (the link ended). */
-  first: 'wait' | 'queued' | 'done' | 'ended'
-  /** The value its last call gave, for a link on a field. */
-  last: unknown
-  /** Its value now. */
-  value(): unknown
-}
-
 /** What a link asks of its selection. */
-export interface Holder {
+export interface LinkSource {
   readonly resource: string
   ready(): boolean
   /** The value at `path` below the selection's row, or of the whole, now. */
@@ -42,13 +29,13 @@ export interface Holder {
   /** A link's first commit: the rows the selection holds, as adds. */
   first(): Commit
   /** The link ends: the selection's count drops. */
-  drop(link: Link): void
+  drop(link: LiveLink): void
   readonly print: Printer
 }
 
 /** Calls a link's callback; a throw goes to the fault printer (`fault.1`). */
-export const call = (s: Sink, v: unknown, c: Commit, print: Printer): void => {
-  const fn = s.fn as Callback
+export const call = (l: LiveLink, v: unknown, c: Commit, print: Printer): void => {
+  const fn = l.fn as Callback
   // Off, the throw goes up into the link's step.
   if (rule('fault.1', () => true, false)) {
     try {
@@ -82,20 +69,23 @@ export const callbackOf = (resource: string, args: readonly unknown[]): Callback
   return fn
 }
 
-/** A link: the sink its selection calls, and the handle app code holds. */
-export class Link implements Sink {
+/** A link: what its selection and the fold call, and the handle app code holds. */
+export class LiveLink {
   readonly fn: Callback | null
+  /** Its path below its row: empty on a row or on the root. */
   readonly path: readonly Step[]
-  first: Sink['first'] = 'wait'
+  /** Its first call: not due yet, queued, made, or never (the link ended). */
+  first: 'wait' | 'queued' | 'done' | 'ended' = 'wait'
+  /** The value its last call gave, for a link on a field. */
   last: unknown = undefined
-  readonly #held: Holder
+  readonly #source: LinkSource
   readonly handle: Handle
   #ready: { promise: Promise<Handle>, ok: (h: Handle) => void } | null = null
   #closed: { promise: Promise<void>, ok: () => void } | null = null
   #ended = false
 
-  constructor(held: Holder, path: readonly Step[], fn: Callback | null) {
-    this.#held = held
+  constructor(source: LinkSource, path: readonly Step[], fn: Callback | null) {
+    this.#source = source
     this.path = path
     this.fn = fn
     this.handle = new Handle(this)
@@ -103,9 +93,10 @@ export class Link implements Sink {
 
   get ended(): boolean { return this.#ended }
 
-  get resource(): string { return this.#held.resource }
+  get resource(): string { return this.#source.resource }
 
-  value(): unknown { return this.#held.value(this.path) }
+  /** Its value now. */
+  value(): unknown { return this.#source.value(this.path) }
 
   /** The selection is ready: the first call is queued, and `ready` resolves. */
   due(): void {
@@ -127,7 +118,7 @@ export class Link implements Sink {
     this.first = 'done'
     const v = this.value()
     this.last = v
-    call(this, v, this.#held.first(), this.#held.print)
+    call(this, v, this.#source.first(), this.#source.print)
   }
 
   readyPromise(): Promise<Handle> {
@@ -151,7 +142,7 @@ export class Link implements Sink {
   }
 
   readValue(): unknown {
-    if (!this.#held.ready()) {
+    if (!this.#source.ready()) {
       // Off, value reads undefined before the picture is in.
       return rule('connect.2', () => { throw this.#notReady('value') }, undefined)
     }
@@ -159,12 +150,12 @@ export class Link implements Sink {
   }
 
   readCursor(): string {
-    if (!this.#held.ready()) throw this.#notReady('cursor')
-    return this.#held.cursor()
+    if (!this.#source.ready()) throw this.#notReady('cursor')
+    return this.#source.cursor()
   }
 
   #notReady(what: string): FeroError {
-    return refused('not-ready', this.#held.resource, { detail: `h.${what} before the link's first picture`, hint: 'Wait for h.ready, or read the value in the callback.' })
+    return refused('not-ready', this.#source.resource, { detail: `h.${what} before the link's first picture`, hint: 'Wait for h.ready, or read the value in the callback.' })
   }
 
   /** Ends the link, once: no call comes after it, and `closed` resolves. */
@@ -172,18 +163,18 @@ export class Link implements Sink {
     if (this.#ended) return
     this.#ended = true
     this.first = 'ended'
-    this.#held.drop(this)
+    this.#source.drop(this)
     this.#closed?.ok()
   }
 }
 
 /** The handle `connect()` gives (API 3.10). It has no `then` (`connect.5`). */
 export class Handle {
-  readonly #link: Link
+  readonly #link: LiveLink
   /** Ends the link; bound, so it can be passed on, and safe twice. */
   readonly disconnect: () => void
 
-  constructor(link: Link) {
+  constructor(link: LiveLink) {
     this.#link = link
     this.disconnect = () => { link.end() }
   }

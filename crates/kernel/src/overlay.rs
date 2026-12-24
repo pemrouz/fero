@@ -134,6 +134,15 @@ impl Overlay {
         r.here = here;
     }
 
+    /// Moves the log end of overlay id `id` as `Place::move_end` does:
+    /// nothing of an overlay key is applied, so only its records and this
+    /// one may hold bytes.
+    #[inline]
+    pub(crate) fn move_end(&mut self, id: u32, end: Version, here: bool, holds: bool) {
+        self.set_end(id, end, here);
+        self.set_bytes(id, holds || self.bytes(id));
+    }
+
     /// For an expiry (`expiry.rs`), off the write's path: the key of
     /// overlay id `id` if it is still in the overlay and there at the log
     /// end. It reads the row itself, so the write's own helpers keep the

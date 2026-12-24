@@ -226,7 +226,7 @@ test('a take that does not read, or names what this main thread never made, thro
     turn(take([8, notices(0, [])]), /kind 8: no row/)
     // Kind 9 is read: a leadership body is no answer (J-own holds the rest).
     turn(take([9, leadership(0, true, 1)]), /kind 9: .*not an ANSWER/)
-    turn(take([4, leadership(0, true, 1)]), /kind 4: a kind slice 1a never gives/)
+    turn(take([4, leadership(0, true, 1)]), /kind 4: a kind Node never gives here/)
     turn(take([OPENED, opened(9)]), /resource 9 opened, which this main thread never opened/)
     turn(take([BATCH, batch(3, 0, 1)]), /a batch for sub 3/)
     turn(take([ENDED, ended(3, RETRY)]), /an end for sub 3/)

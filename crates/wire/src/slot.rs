@@ -20,6 +20,10 @@ pub const SLOTS: u16 = 4096;
 /// The mask for [`SLOTS`]: the low 12 bits.
 pub const SLOT_MASK: u16 = SLOTS - 1;
 
+/// Where a resource's two groups split its slots: group 0 holds the slots
+/// below, group 1 the rest (server/DESIGN.md 2.4).
+pub const SPLIT: u16 = SLOTS / 2;
+
 /// FNV-1a 64's start.
 const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
 
@@ -42,4 +46,19 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
 pub fn slot_of(payload: &[u8], mask: u16) -> u16 {
     let [b0, b1, ..] = fnv1a64(payload).to_le_bytes();
     u16::from_le_bytes([b0, b1]) & mask
+}
+
+/// The group of a resource's two that holds `slot`.
+#[inline]
+#[must_use]
+pub fn slot_group(slot: u16) -> u16 {
+    u16::from(slot >= SPLIT)
+}
+
+/// The group of a resource's two that holds a partition, from its step's
+/// payload.
+#[inline]
+#[must_use]
+pub fn part_group(payload: &[u8]) -> u16 {
+    slot_group(slot_of(payload, SLOT_MASK))
 }

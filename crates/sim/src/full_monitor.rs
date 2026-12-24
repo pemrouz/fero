@@ -38,7 +38,7 @@
 //!   until its end's answer leaves on its link or comes up as its kind 9.
 //! - `raft`: the model's [`RaftMonitor`], on each index a copy applied and
 //!   each copy that leads, read after each step from Node's view of its
-//!   copies and the server's log as written ([`Monitor::inside`]).
+//!   copies and the server's log as written ([`Monitor::copies`]).
 //! - `journal`: each journal pointer a log read or a member frame's
 //!   pointer form (R12) hands Node names the rows of its batches, read on
 //!   the input Node takes. The
@@ -46,17 +46,17 @@
 //! - `after-lapse`, Node's half (`full_lapse.rs`): no batch a server
 //!   proposes holds a record of a session judged after its life applied the
 //!   session's lapse, but the session's end, and every end names a session
-//!   whose lapse the life applied. Under `Inside` it reads the same
-//!   after each step ([`Monitor::inside`]), in the order Node did them
+//!   whose lapse the life applied. It is read after each step
+//!   ([`Monitor::copies`]), in the order Node did them
 //!   (`kernel::Node::take_done`): each apply, each gain, and each batch
 //!   Node sealed.
-//! - `one-leader` (spec/SHELL.md 5.1), under `Inside`: no two servers'
-//!   copies of one group lead in one term, read from each copy's role after
-//!   every step; and no two rows of one group, index and term, on any
-//!   server, hold different batches ([`Monitor::one_leader`]).
-//! - `durable`, under `Inside`, is the world's (`full.rs`), since it reads
-//!   every server's disk: each entry a copy applied is, from then on, in
-//!   the flushed log of a majority of the servers.
+//! - `one-leader` (spec/SHELL.md 5.1): no two servers' copies of one group
+//!   lead in one term, read from each copy's role after every step; and no
+//!   two rows of one group, index and term, on any server, hold different
+//!   batches ([`Monitor::one_leader`]).
+//! - `durable` is the world's (`full.rs`), since it reads every server's
+//!   disk: each entry a copy applied is, from then on, in the flushed log
+//!   of a majority of the servers.
 //! - `flow`: `Node::faults()` stays empty. Its watch of local readers is
 //!   the world's (`full.rs`), since it reads the disks.
 //! - `new-peer` and `voters` are the world's (`full_machines.rs`), since
@@ -76,16 +76,11 @@ use alloc::vec::Vec;
 use kernel::{resource_id, Node, NodeOut, BAD_SHAPE, WRONG_PROJECT};
 use wire::answer::{answer, DONE};
 use wire::ask::AskKind;
+use wire::code::MOVED;
 use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
+use wire::line::HAND_IN_VERB;
 use wire::link::{hello, ping};
 use wire::{Keys, Refused};
-
-/// SHAPES 11.7's `moved`.
-const MOVED: u8 = 141;
-
-/// The verb of a run's hand-in in call 1 (server/DESIGN.md 2.9, "In Node",
-/// item 5).
-const HAND_IN: u8 = 0;
 
 /// Bit 31 of an open ask's link: a local link, an own ask's, as Node names
 /// it (server/DESIGN.md 2.10). The world numbers its links below it.
@@ -152,6 +147,10 @@ struct Life {
     /// The tick phase 8 gave the server a turn, until the turn's first take
     /// pays it.
     turn: Option<u32>,
+    /// A take outside a turn came since Node's wake: a driver of its own,
+    /// as the WASM build's client check, may take so, and take what the
+    /// wake was for.
+    took_early: bool,
     /// The last tick a wake of Node's was owed a turn in this life: the
     /// tick it was set, or a server tick that found it still owed.
     last_owed: Option<u32>,
@@ -162,8 +161,7 @@ struct Life {
     /// The lapses this life applied, for `after-lapse`'s Node half
     /// (`full_lapse.rs`).
     lapses: Lapses,
-    /// Under `Inside`, the last index each copy was seen to apply
-    /// (`raft`).
+    /// The last index each copy was seen to apply (`raft`).
     applied: BTreeMap<([u8; 16], u16), u64>,
 }
 
@@ -204,15 +202,14 @@ pub enum Seen<'a> {
     Other,
 }
 
-/// Under `Inside`, a server's log as written, as the monitors read it: a
-/// group's entry at an index, its term and its batch (empty for Raft's
-/// own).
+/// A server's log as written, as the monitors read it: a group's entry at
+/// an index, its term and its batch (empty for Raft's own).
 pub type LogEntry<'a> = dyn Fn(([u8; 16], u16), u64) -> Option<(u64, &'a [u8])> + 'a;
 
 /// A row as `one-leader` keys it: its group, index and term.
 type RowKey = (([u8; 16], u16), u64, u64);
 
-/// Under `Inside`, the last index a group's copy on a server really applied
+/// The last index a group's copy on a server really applied
 /// (`after-lapse`): a `#sessions` thread under `group` keeps an entry that
 /// lapses sessions unapplied until every other thread holds them.
 pub type Applied<'a> = dyn Fn(([u8; 16], u16)) -> u64 + 'a;
@@ -229,9 +226,9 @@ pub enum Role {
 pub struct Monitor {
     lives: BTreeMap<u32, Life>,
     raft: BTreeMap<([u8; 16], u16), RaftMonitor>,
-    /// Under `Inside` (`one-leader`): the server whose copy led each group
-    /// in each term, and the digest of each row of a group, index and term
-    /// any server wrote.
+    /// For `one-leader`: the server whose copy led each group in each term,
+    /// and the digest of each row of a group, index and term any server
+    /// wrote.
     led: BTreeMap<(([u8; 16], u16), u64), u32>,
     rows: BTreeMap<RowKey, u64>,
     keys: Keys,
@@ -386,10 +383,9 @@ impl Monitor {
         }
     }
 
-    /// Under `Inside`, after a server's tick with its queue empty
-    /// (`leader`): the leader known that Node's Raft drive last told Node
-    /// of a copy, `told`, is what its Raft knows, `raft` (spec/SHELL.md
-    /// 5.1).
+    /// After a server's tick with its queue empty (`leader`): the leader
+    /// known that Node's Raft drive last told Node of a copy, `told`, is
+    /// what its Raft knows, `raft` (spec/SHELL.md 5.1).
     ///
     /// # Panics
     /// `monitor: leader: ...` when it is not.
@@ -407,11 +403,11 @@ impl Monitor {
         self.counts.leaders += 1;
     }
 
-    /// Under `Inside`, after a step of `server` and the world's write of
-    /// its rows (spec/SHELL.md 5.1): each copy's view after the step,
-    /// `copies`, and the step's rows. `raft`: each index a copy applied
-    /// since the last step, read from `entry` (the server's log as written:
-    /// an index's term and batch), and each copy that leads, in its term.
+    /// After a step of `server` and the world's write of its rows
+    /// (spec/SHELL.md 5.1): each copy's view after the step, `copies`, and
+    /// the step's rows. `raft`: each index a copy applied since the last
+    /// step, read from `entry` (the server's log as written: an index's
+    /// term and batch), and each copy that leads, in its term.
     /// `after-lapse`: what the step did in Node's order, `done` (each
     /// apply, gain and seal; [`Lapses::done`]), an entry applied once
     /// `real` says its copy did.
@@ -420,7 +416,7 @@ impl Monitor {
     /// `monitor: raft: ...`, `monitor: after-lapse: ...` as the two
     /// monitors fail, and `monitor: raft: ...` for an index applied that
     /// the server's log does not hold.
-    pub fn inside<'a>(
+    pub fn copies<'a>(
         &mut self,
         server: u32,
         copies: &[(([u8; 16], u16), kernel::CopyView)],
@@ -466,10 +462,10 @@ impl Monitor {
         self.led.keys().map(|_| 1u64).sum()
     }
 
-    /// `one-leader` (spec/SHELL.md 5.1), after a step of `server` under
-    /// `Inside`: no two servers' copies of one group lead in one term, read
-    /// from each copy's role; and no two rows of one group, index and term,
-    /// on any server, hold different batches.
+    /// `one-leader` (spec/SHELL.md 5.1), after a step of `server`: no two
+    /// servers' copies of one group lead in one term, read from each copy's
+    /// role; and no two rows of one group, index and term, on any server,
+    /// hold different batches.
     ///
     /// # Panics
     /// `monitor: one-leader: ...` when either breaks.
@@ -500,6 +496,9 @@ impl Monitor {
     /// owes a turn.
     pub fn woke(&mut self, server: u32, now: u32) {
         let life = self.lives.entry(server).or_default();
+        if life.woken.is_none() {
+            life.took_early = false;
+        }
         let _ = life.woken.get_or_insert(now);
         life.last_owed = Some(now);
     }
@@ -537,11 +536,24 @@ impl Monitor {
     }
 
     /// The server's main thread takes (call 2) (`world`): the first take
-    /// after phase 8 gave a turn is that turn, running, and pays it.
-    pub fn took(&mut self, server: u32) {
+    /// after phase 8 gave a turn is that turn, running, and pays it. That
+    /// take gives an item, or lets go rows made and removed since the wake
+    /// (SURFACE 5.15), unless a take outside a turn came since the wake;
+    /// `nothing` says it did neither.
+    ///
+    /// # Panics
+    /// `monitor: turn: ...` when a turn's first take did neither.
+    pub fn took(&mut self, server: u32, nothing: bool) {
         if let Some(life) = self.lives.get_mut(&server) {
             if life.turn.take().is_some() {
                 self.counts.turns += 1;
+                assert!(
+                    !nothing || life.took_early,
+                    "monitor: turn: server {server} woke to nothing: its turn's first take gave nothing"
+                );
+                life.took_early = false;
+            } else if life.woken.is_some() {
+                life.took_early = true;
             }
         }
     }
@@ -767,7 +779,7 @@ impl Monitor {
                     let flags = r.u8().expect("a hand-in Node took reads");
                     let len = r.u32().expect("a hand-in Node took reads");
                     let body = r.take(u64::from(len)).expect("a hand-in Node took reads");
-                    if verb == HAND_IN {
+                    if verb == HAND_IN_VERB {
                         // A run's hand-in: each write is open until its
                         // kind 9 item.
                         let h = wire::hand::read(body, &mut self.keys).expect("a run's hand-in Node took reads");
@@ -885,9 +897,9 @@ impl Monitor {
                             panic!("monitor: frames: server {server} sent a PING that does not read: {e:?}")
                         });
                     }
-                    // Under `Inside`, Node's own Raft talks on member links
-                    // alone, each verb read strictly, each batch too
-                    // (spec/SHELL.md 5.1).
+                    // Node's own Raft talks on member links alone, each
+                    // verb read strictly, each batch too (spec/SHELL.md
+                    // 5.1).
                     v if wire::raft::is_raft(v) => {
                         assert!(
                             r != Some(Role::Client),
@@ -917,7 +929,7 @@ impl Monitor {
                 panic!("monitor: frames: server {server} proposed a batch that does not read: {e:?}")
             });
         }
-        // Under `Inside`, each batch Node writes into its journal.
+        // Each batch Node writes into its journal.
         for row in &out.rows {
             if let kernel::RowBody::Entry { batch, .. } = &row.body {
                 if !batch.is_empty() {
@@ -978,7 +990,7 @@ mod tests {
     fn seen(m: &mut Monitor, server: u32, g: u16, (applied, term, leads): (u64, u64, bool), data: &[u8]) {
         let v = kernel::CopyView { term, leader: None, leads, commit: applied, applied, told: (term, None) };
         let entry = |_: ([u8; 16], u16), _: u64| Some((1, data));
-        let _ = m.inside(server, &[(([7; 16], g), v)], &entry, &[], &[], &|_| u64::MAX);
+        let _ = m.copies(server, &[(([7; 16], g), v)], &entry, &[], &[], &|_| u64::MAX);
     }
 
     /// `raft`: copies of a group that apply other entries at one index fail
@@ -1085,11 +1097,11 @@ mod tests {
     #[test]
     fn world_counts_a_turn_by_its_first_take() {
         let mut m = Monitor::default();
-        m.took(0);
+        m.took(0, false);
         m.woke(0, 3);
         m.asked(0, true, 3);
-        m.took(0);
-        m.took(0);
+        m.took(0, false);
+        m.took(0, false);
         m.turn_due(0, 4);
         m.turns_ran();
         assert_eq!((m.counts.turns, m.last_owed(0, 4)), (1, Some(3)));
@@ -1099,6 +1111,23 @@ mod tests {
         m.turn_due(0, 7);
         m.turns_ran();
         assert_eq!((m.counts.turns, m.last_owed(0, 7)), (1, None));
+    }
+
+    /// `turn`: a woken turn's first take that gave nothing and let no row
+    /// go is red, unless a take outside a turn came since the wake; a take
+    /// with no turn owed may give nothing.
+    #[test]
+    #[should_panic(expected = "monitor: turn: server 0 woke to nothing: its turn's first take gave nothing")]
+    fn turn_fails_a_woken_take_that_gave_nothing() {
+        let mut m = Monitor::default();
+        m.woke(0, 1);
+        m.took(0, false);
+        m.asked(0, true, 1);
+        m.took(0, true);
+        m.took(0, true);
+        m.woke(0, 3);
+        m.asked(0, true, 3);
+        m.took(0, true);
     }
 
     /// The readers' check at `finish` reads the last tick a wake was owed
@@ -1115,7 +1144,7 @@ mod tests {
         m.lives.get_mut(&0).expect("a life").last_owed = None;
         m.turn_due(0, 3);
         assert_eq!(m.last_owed(0, 9), Some(9), "a turn given, not yet run");
-        m.took(0);
+        m.took(0, false);
         assert_eq!(m.last_owed(0, 9), Some(3), "the server tick that found it owed");
         m.turn_due(0, 4);
         assert_eq!(m.last_owed(0, 9), Some(3), "nothing owed at tick 4");
@@ -1282,7 +1311,7 @@ mod tests {
             wire::ask::put_ask_write(&mut b, wire::change::Type::Update, &row, &[], None, Some(&v), none);
         }
         let len = u32::try_from(b.len()).expect("a small hand-in").to_le_bytes();
-        [&0u32.to_le_bytes()[..], &[HAND_IN, 0], &len, &b].concat()
+        [&0u32.to_le_bytes()[..], &[HAND_IN_VERB, 0], &len, &b].concat()
     }
 
     /// `node-asks` on a run's writes: each is open from its hand-in until
@@ -1351,7 +1380,7 @@ mod tests {
         let mut end = Vec::new();
         wire::hand::put_hand_in(&mut end, &wire::hand::Head::of_no_group(9, 5), wire::hand::Outcome::Ended(&[2]), 0);
         let len = u32::try_from(end.len()).expect("a small hand-in").to_le_bytes();
-        let call1 = [own_call(3), [&0u32.to_le_bytes()[..], &[HAND_IN, 0], &len, &end].concat()].concat();
+        let call1 = [own_call(3), [&0u32.to_le_bytes()[..], &[HAND_IN_VERB, 0], &len, &end].concat()].concat();
         step(&mut m, 0, &Seen::HandIn { bytes: &call1 }, Vec::new());
         assert_eq!(m.open_asks(0), [(LOCAL, 3)]);
         m.took_answer(0, (0, 3, 0), DONE);

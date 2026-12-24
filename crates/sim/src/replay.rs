@@ -20,18 +20,16 @@
 //! the tape is the caller's, so after a native unwind or a WASM trap the
 //! caller names the input that faulted.
 //!
-//! Since R9 (spec/RECORDER.md 2.8) a replay of one life can also give its
-//! line view ([`replay_lines`]): for each line call, what Node gave the
-//! main thread, so the runner can run a method call's handler again on what
-//! the replayed kernel hands up.
+//! A replay of one life can also give its views
+//! ([`crate::replay_hub::replay_views`]). Its line view (spec/RECORDER.md
+//! 2.8) is, for each line call, what Node gave the main thread, so the
+//! runner can run a method call's handler again on what the replayed kernel
+//! hands up. A thread's sent view (2.10; [`replay_sent`]) is, for each
+//! input, the frames Node handed out and the batches it proposed, the
+//! effects a trace never stores, so the viewer can follow a write through
+//! its seal, its `ANSWER` and its `DELTA`s.
 //!
-//! Since R7 (spec/RECORDER.md 2.10) it can give its sent view instead
-//! ([`replay_sent`]): for each input, the frames Node handed out and the
-//! batches it proposed, the effects a trace never stores, so the viewer can
-//! follow a write through its seal, its `ANSWER` and its `DELTA`s.
-//!
-//! Since H4c (spec/SHELL.md 5.1), each life's Node drives its own Raft
-//! (`Inside`), its first chain number its journal segment's; a life reads
+//! Each life's Node drives its own Raft (spec/SHELL.md 5.1), its first chain number its journal segment's; a life reads
 //! the journal as that life's view (the segments of its life and those
 //! before, each ended by the next one's first chain number, a crash's
 //! loss), and the disk's answers on the tape (a durable mark, a boot piece,
@@ -39,17 +37,17 @@
 //! The sent view then also holds what the copies did: each leader's own
 //! entry, each commit index risen and each batch applied.
 //!
-//! Since H7 (spec/SHELL.md 2.9) the loop over one life's tape can also take
+//! The loop over one life's tape can also take (spec/SHELL.md 2.9)
 //! the life's Node options from its caller ([`replay_made`]): for a real
 //! dir's life, the options its `node-<E>` file holds, on the view of the
 //! journal its caller reads from the dir's segments. The world's replays
-//! build their options as before and run the same loop, so the two cannot
+//! build their own options and run the same loop, so the two cannot
 //! drift. A real life's clean stop ends its tape with one more digest
 //! (RECORDER 2.4), which the world's tapes never hold: the replay's own
 //! stop must put the same.
 //!
-//! Since HT6 (spec/SHELL.md 2.15) one replay of a real thread's tape
-//! ([`replay_made_views`]) gives both of its views, and
+//! One replay of a real thread's tape (spec/SHELL.md 2.15;
+//! [`replay_made_views`]) gives both of its views, and
 //! [`crate::replay_hub`] makes a life's line view of its threads', for a
 //! real life as for a world's.
 
@@ -59,13 +57,13 @@ use alloc::vec::Vec;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use kernel::flow::Dials;
-use kernel::{Entry, HandTo, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
+use kernel::{Entry, HandTo, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 use wire::file::MAGIC;
 use wire::tape::{self, kind, Event, Pointer};
 use wire::Reader;
 
 use crate::full::{
-    inside_dials, life_seed_of, member_id, members, Setting, ELECTION_MS, FRESH_MS, PROJECT, SESSION_MS,
+    life_seed_of, line_call, member_id, members, raft_dials, Setting, ELECTION_MS, FRESH_MS, PROJECT, SESSION_MS,
 };
 use crate::full_journal::node_row;
 use crate::full_threads::groups_of;
@@ -145,41 +143,6 @@ pub(crate) fn said(life: u32, thread: u32, what: &str) -> String {
     }
 }
 
-/// Replays one thread's tape of one life, as [`replay_server`] does, and
-/// puts its line view into `view` (of a server of several threads,
-/// [`crate::replay_hub::replay_line`] gives it): for each line call, in the tape's order,
-/// a `u8` the event's kind, a `u32` the input's number in the life (from 1,
-/// as a digest counts them), a `u64` what the call gave (`NodeOut::line`),
-/// and for a take or a read that many bytes of its buffer, what Node put
-/// there. Gives the inputs replayed when the life replays the same.
-///
-/// # Errors
-/// As [`replay_server`]'s, for this life.
-///
-/// # Panics
-/// Where Node panics: a fault. `at` then says where.
-pub fn replay_lines(
-    o: &Opts,
-    (life, thread): (u32, u32),
-    tape: &[u8],
-    journal: &[u8],
-    at: &mut At,
-    view: &mut Vec<u8>,
-) -> Result<u64, String> {
-    assert!(o.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
-    let rows = rows_of(&read_segments(journal)?, life).map_err(|e| format!("life {life}: {e}"))?;
-    view.clear();
-    replay_life(
-        o,
-        (life, thread),
-        tape,
-        (&rows.0, rows.1),
-        at,
-        Views { line: Some(Calls::View(view)), ..Views::default() },
-    )
-    .map_err(|e| said(life, thread, &e))
-}
-
 /// A sent view's record of a frame: `u8` 1, the input's `u32` number, the
 /// link `u32`, then the frame's `u32` length and its bytes.
 pub const SENT_FRAME: u8 = 1;
@@ -189,18 +152,17 @@ pub const SENT_FRAME: u8 = 1;
 /// `u32` length and its bytes.
 pub const SENT_BATCH: u8 = 2;
 
-/// A sent view's record, under `Inside`, of a leader's own entry: `u8` 3,
-/// the input's `u32` number, the resource id's 16 bytes, the group `u16`,
-/// the index `u64`.
+/// A sent view's record of a leader's own entry: `u8` 3, the input's `u32`
+/// number, the resource id's 16 bytes, the group `u16`, the index `u64`.
 pub const SENT_APPENDED: u8 = 3;
 
-/// A sent view's record, under `Inside`, of a copy's commit index risen:
-/// laid out as [`SENT_APPENDED`], the index the new commit index.
+/// A sent view's record of a copy's commit index risen: laid out as
+/// [`SENT_APPENDED`], the index the new commit index.
 pub const SENT_COMMITTED: u8 = 4;
 
-/// A sent view's record, under `Inside`, of an entry with a batch a copy
-/// applied: laid out as [`SENT_APPENDED`], then the batch's `u32` length
-/// and its bytes, as the life's view of the journal holds them.
+/// A sent view's record of an entry with a batch a copy applied: laid out
+/// as [`SENT_APPENDED`], then the batch's `u32` length and its bytes, as
+/// the life's view of the journal holds them.
 pub const SENT_APPLY: u8 = 5;
 
 /// A sent view's record, under `group`, of a hand-off Node made for another
@@ -212,16 +174,16 @@ pub const SENT_HAND: u8 = 6;
 
 /// Replays one thread's tape of one life, as [`replay_server`] does, and
 /// puts its sent view into `view`: for each input, in the tape's order,
-/// each frame Node handed out ([`SENT_FRAME`]), then each batch it
-/// proposed to a group's Raft ([`SENT_BATCH`]), then each hand-off it made
-/// ([`SENT_HAND`]). Under `Inside`, where Node proposes to its own copies
-/// within the step, a batch proposed is one a copy wrote as its leader's
-/// own entry, in a term this life's copy led, each followed by its
-/// [`SENT_APPENDED`]; then, for each copy in the order of its group, its
-/// commit index if it rose ([`SENT_COMMITTED`]) and each entry with a batch
-/// it applied ([`SENT_APPLY`]), read from Node's view of its copies after
-/// the step (spec/SHELL.md 5.1). Numbers are little-endian. Gives the
-/// inputs replayed when the life replays the same.
+/// each frame Node handed out ([`SENT_FRAME`]), then each batch it proposed
+/// to a group's Raft ([`SENT_BATCH`]), then each hand-off it made
+/// ([`SENT_HAND`]). Node proposes to its own copies within the step, so a
+/// batch proposed is one a copy wrote as its leader's own entry, in a term
+/// this life's copy led, each followed by its [`SENT_APPENDED`]; then, for
+/// each copy in the order of its group, its commit index if it rose
+/// ([`SENT_COMMITTED`]) and each entry with a batch it applied
+/// ([`SENT_APPLY`]), read from Node's view of its copies after the step
+/// (spec/SHELL.md 5.1). Numbers are little-endian. Gives the inputs
+/// replayed when the life replays the same.
 ///
 /// # Errors
 /// As [`replay_server`]'s, for this life.
@@ -259,7 +221,7 @@ pub(crate) struct Views<'v> {
 
 /// A thread's side of the line's calls.
 pub(crate) enum Calls<'v> {
-    /// Of a server's one thread: R9's line view whole ([`replay_lines`]).
+    /// Of a server's one thread: the line view whole ([`crate::replay_hub::replay_views`]).
     View(&'v mut Vec<u8>),
     /// Of one thread of several: what its steps gave the line's hub
     /// ([`crate::replay_hub`]).
@@ -288,9 +250,9 @@ pub(crate) fn read_segments(journal: &[u8]) -> Result<Segs<'_>, String> {
 }
 
 /// Life `life`'s view of the journal: the segments of its life and the
-/// lives before, in order, each ending the one before it at its first
-/// chain number (a crash's loss under `Inside`; spec/SHELL.md 5.1). Gives
-/// the view and the life's first chain number, its segment's.
+/// lives before, in order, each ending the one before it at its first chain
+/// number (a crash's loss; spec/SHELL.md 5.1). Gives the view and the
+/// life's first chain number, its segment's.
 pub(crate) fn rows_of<'j>(segs: &Segs<'j>, life: u32) -> Result<(Rows<'j>, u64), String> {
     let mut rows: Rows<'j> = Vec::new();
     let mut own = None;
@@ -351,17 +313,10 @@ pub struct Made<'a> {
 pub enum Own<'a> {
     /// Under `one`: own row n is chain n.
     Chain,
-    /// Under `group`: own row n is the n-th row of `group` from chain
-    /// `first`, the life's first, since a group's rows in a life are all
-    /// its thread's. A restore's piece holds the group's rows in its range.
-    Group {
-        /// The group the thread's Node holds.
-        group: tape::Group,
-        /// The life's first chain number.
-        first: u64,
-    },
-    /// As `Group`, for a thread that held each of `groups` in the life, or
-    /// none: the front's.
+    /// Under every other setting: own row n is the n-th row of `groups`
+    /// from chain `first`, the life's first, since a group's rows in a life
+    /// are all its thread's. A restore's piece holds the group's rows in its
+    /// range. The front's thread holds no group.
     Groups {
         /// The groups the thread's Node held in the life.
         groups: &'a [tape::Group],
@@ -370,8 +325,8 @@ pub enum Own<'a> {
     },
 }
 
-/// The map of [`Own`]: for `Own::Group` and `Own::Groups`, the chain number
-/// of each of the thread's own rows, from 1, read from the life's view.
+/// The map of [`Own`]: for `Own::Groups`, the chain number of each of the
+/// thread's own rows, from 1, read from the life's view.
 struct Map<'a> {
     own: Own<'a>,
     chains: Vec<u64>,
@@ -381,7 +336,7 @@ impl<'a> Map<'a> {
     fn new(own: Own<'a>, rows: &[&[u8]]) -> Map<'a> {
         let first = match own {
             Own::Chain => None,
-            Own::Group { first, .. } | Own::Groups { first, .. } => Some(first),
+            Own::Groups { first, .. } => Some(first),
         };
         let mut map = Map { own, chains: Vec::new() };
         if let Some(first) = first {
@@ -398,7 +353,7 @@ impl<'a> Map<'a> {
     fn chain(&self, n: u64) -> Option<u64> {
         match self.own {
             Own::Chain => Some(n),
-            Own::Group { .. } | Own::Groups { .. } => n.checked_sub(1).and_then(|k| self.chains.get(ix64(k)).copied()),
+            Own::Groups { .. } => n.checked_sub(1).and_then(|k| self.chains.get(ix64(k)).copied()),
         }
     }
 
@@ -417,7 +372,6 @@ impl<'a> Map<'a> {
     fn of(&self, g: &tape::Group) -> bool {
         match self.own {
             Own::Chain => true,
-            Own::Group { group, .. } => group == *g,
             Own::Groups { groups, .. } => groups.contains(g),
         }
     }
@@ -501,8 +455,8 @@ pub(crate) fn replay_life(
 ) -> Result<u64, String> {
     let (_, seed) = life_seed_of(o.seed, o.server, life);
     let cluster = members(o.servers);
-    // Under `Inside`, the life's first chain number is its segment's.
-    let raft = inside_dials(first, o.setting);
+    // The life's first chain number is its segment's.
+    let raft = raft_dials(first, o.setting);
     let opts = NodeOpts {
         project: PROJECT,
         member: member_id(o.server),
@@ -542,8 +496,8 @@ fn replay_with(
     // A take's or a read's buffer: it only grows, as the world's does.
     let mut room: Vec<u8> = Vec::new();
     let mut cut: Vec<(u16, u64)> = Vec::new();
-    // Under `Inside`: a boot piece's rows, a read-back's entries and
-    // their chain numbers, and what the sent view has seen of the copies.
+    // A boot piece's rows, a read-back's entries and their chain numbers,
+    // and what the sent view has seen of the copies.
     let mut boot: Vec<kernel::Row>;
     let mut back: Vec<Entry<'_>>;
     let mut chains: Vec<u64> = Vec::new();
@@ -610,18 +564,6 @@ fn replay_with(
             Event::LinkUp { link, hello } => NodeIn::LinkUp { link, hello },
             Event::LinkDown { link } => NodeIn::LinkDown { link },
             Event::Sent { link, count } => NodeIn::Sent { link, count },
-            Event::HandIn(b) => NodeIn::Line(LineCall::HandIn(b)),
-            Event::Take { room: size } => NodeIn::Line(LineCall::Take(grown(&mut room, size))),
-            Event::Listen { resource, on, fields } => NodeIn::Line(LineCall::Listen { resource, on, fields }),
-            Event::Read { resource, room: size, form, operands } => {
-                NodeIn::Line(LineCall::Read { resource, form, operands, buf: grown(&mut room, size) })
-            }
-            Event::Open { name, options } => NodeIn::Line(LineCall::Open { name, options }),
-            Event::Close { resource } => NodeIn::Line(LineCall::Close { resource }),
-            Event::Drain { room: size } => NodeIn::Line(LineCall::Drain { room: size }),
-            Event::Health { room: size } => NodeIn::Line(LineCall::Health(grown(&mut room, size))),
-            Event::Sub { link, message } => NodeIn::Line(LineCall::Sub { link, message }),
-            Event::Fresh { resource } => NodeIn::Line(LineCall::Fresh { resource }),
             // Kinds 23 to 25, a thread a group's (spec/SHELL.md 2.15).
             Event::Hand(h) => NodeIn::Hand(h),
             Event::Called { call, input, threads } => NodeIn::Called { call, input, threads },
@@ -635,8 +577,8 @@ fn replay_with(
                 let batch = named(entry, rows, n)?.first().copied().unwrap_or_default();
                 NodeIn::Log { link, sub, read: LogRead::Past { index, batch, chain: entry.first } }
             }
-            // Under `Inside`, the disk's answers (spec/SHELL.md 5.1), their
-            // rows read from the life's view.
+            // The disk's answers (spec/SHELL.md 5.1), their rows read from
+            // the life's view.
             Event::Fsync { durable } => NodeIn::Durable { chain: durable },
             Event::Boot { first, last, end } => {
                 // Under `group`, the piece holds the thread's group's rows
@@ -657,7 +599,10 @@ fn replay_with(
                 back = chains.iter().map(|&c| entry_at(rows, c, n)).collect::<Result<_, _>>()?;
                 NodeIn::Back { group, first, entries: &back, chains: &chains }
             }
-            _ => return Err(format!("input {n} (event {e}) is of kind {k}, which no tape of slice 1 holds")),
+            line => NodeIn::Line(
+                line_call(&line, &mut room)
+                    .ok_or_else(|| format!("input {n} (event {e}) is of kind {k}, which no tape of slice 1 holds"))?,
+            ),
         };
         *at = [who, n, e, u64::from(k)];
         node.step(input, &mut mine, &mut out);
@@ -754,7 +699,7 @@ fn had(events: &[u8], past: impl Fn(u64) -> bool, every: u32) -> Had {
     said
 }
 
-/// One record of a line view (see [`replay_lines`]), for an input of kind
+/// One record of a line view (see [`crate::replay_hub::replay_views`]), for an input of kind
 /// `k`, number `n`, that gave `line`: nothing for an input not a line call.
 pub(crate) fn line_record(view: &mut Vec<u8>, k: u8, n: u64, line: u64, room: &[u8]) {
     if !matches!(
@@ -808,7 +753,7 @@ fn sent_records(view: &mut Vec<u8>, n: u64, out: &NodeOut) {
     }
 }
 
-/// Under `Inside`, an entry row of a life's view as a read-back's entry.
+/// An entry row of a life's view as a read-back's entry.
 fn entry_at<'j>(rows: &[&'j [u8]], c: u64, n: u64) -> Result<Entry<'j>, String> {
     let row = Reader::new(row_at(rows, c, n)?).journal_row().map_err(|b| format!("input {n}: chain {c}: {b:?}"))?;
     let e = row.entry().ok_or_else(|| format!("input {n} names chain {c}, not an entry"))?;
@@ -818,7 +763,7 @@ fn entry_at<'j>(rows: &[&'j [u8]], c: u64, n: u64) -> Result<Entry<'j>, String> 
 /// A copy's key: its resource id and group.
 type Key = ([u8; 16], u16);
 
-/// Under `Inside`, what a sent view has seen of a life's copies.
+/// What a sent view has seen of a life's copies.
 #[derive(Debug, Default)]
 struct Copies {
     /// Each group and term a copy of the life led.
@@ -896,27 +841,18 @@ impl Copies {
     }
 }
 
-/// The first `n` bytes of a buffer that only grows: its old bytes stay, as
-/// in the world's, for Node writes each byte it fills.
-fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
-    if len64(buf) < n {
-        buf.resize(ix64(n), 0);
-    }
-    &mut buf[..ix64(n)]
-}
-
 #[cfg(test)]
 mod tests {
     extern crate std;
 
     use super::{
-        replay_lines, replay_sent, replay_server, At, Opts, SENT_APPENDED, SENT_APPLY, SENT_BATCH, SENT_COMMITTED,
-        SENT_FRAME,
+        replay_sent, replay_server, At, Opts, SENT_APPENDED, SENT_APPLY, SENT_BATCH, SENT_COMMITTED, SENT_FRAME,
     };
     use crate::exec::Exec;
     use crate::full::{FullConfig, FullWorld, Setting};
     use crate::full_client::{run_full_seed, Driver};
     use crate::num::ix64;
+    use crate::replay_hub::replay_views;
     use crate::rng::mix;
     use alloc::borrow::ToOwned;
     use alloc::string::{String, ToString};
@@ -1010,12 +946,12 @@ mod tests {
         }
     }
 
-    /// Under `Inside` (spec/SHELL.md 5.1): every tape of `base`, `solo` and
-    /// `crash` replays the same, its durable marks, boot pieces and
-    /// read-backs read from the life's view of the journal, a crash's lost
-    /// rows and all.
+    /// Every tape of `base`, `solo` and `crash` replays the same
+    /// (spec/SHELL.md 5.1), its durable marks, boot pieces and read-backs
+    /// read from the life's view of the journal, a crash's lost rows and
+    /// all.
     #[test]
-    fn inside_every_tape_replays_the_same() {
+    fn every_tape_replays_the_same() {
         let (mut boots, mut lost) = (0, 0);
         for cfg in [FullConfig::BASE, FullConfig::SOLO, FullConfig::CRASH] {
             let (mut e, mut d) = world(cfg, false);
@@ -1035,11 +971,11 @@ mod tests {
         assert!(boots > 0 && lost > 0, "{boots} boot pieces, {lost} rows lost");
     }
 
-    /// The sent view under `Inside`: each batch a copy applied was one a
-    /// leader wrote as its own entry, its `SENT_APPENDED` after it, and
-    /// copies' commits rise; the life replays the same with it as without.
+    /// The sent view: each batch a copy applied was one a leader wrote as
+    /// its own entry, its `SENT_APPENDED` after it, and copies' commits
+    /// rise; the life replays the same with it as without.
     #[test]
-    fn inside_the_sent_view_holds_the_copies_facts() {
+    fn the_sent_view_holds_the_copies_facts() {
         let cfg = FullConfig::BASE;
         let (mut e, mut d) = world(cfg, false);
         let (mut appended, mut commits, mut applies) = (0, 0, 0);
@@ -1103,9 +1039,7 @@ mod tests {
         let cfg = FullConfig::BASE;
         let (mut e, mut d) = world(cfg, false);
         let (mut calls, mut items) = (0, 0);
-        // Twelve seeds, not five as under `Outside`: under `Inside` a seed
-        // makes about a third of the line calls (spec/SHELL.md 5.1), and
-        // the bar below stays.
+        // Twelve seeds: fewer make too few line calls for the bar below.
         for seed in 1..=12 {
             run_full_seed(&mut e, &mut d, seed);
             for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
@@ -1113,7 +1047,7 @@ mod tests {
                     let mut at: At = [0; 4];
                     let mut view = Vec::new();
                     let o = opts(cfg, seed, s, false);
-                    let n = replay_lines(&o, (life, 0), t, &journal, &mut at, &mut view)
+                    let n = replay_views(&o, life, &[t], &journal, &mut at, None, &mut view)
                         .unwrap_or_else(|w| panic!("seed {seed} server {s} life {life}: {w}"));
                     let (whole, _) = replay(&o, life, core::slice::from_ref(t), &journal);
                     assert_eq!(whole, Ok(Ok(n)), "seed {seed} server {s} life {life}: the same inputs");
@@ -1158,14 +1092,13 @@ mod tests {
         assert!(calls > 1000 && items > 1000, "{calls} line calls, {items} items");
     }
 
-    /// The fault seed's `Inside` form (spec/SHELL.md 5.1): on `base` under
-    /// `Inside`, the first batch a restore on server 1 applies goes bad as
-    /// the disk reads it; the first seed from 1 where a restore there
-    /// applies one faults its apply at that boot piece, the tape's last
-    /// event, and the replay faults there with the same text; every other
-    /// server's tapes replay the same.
+    /// The fault seed (spec/SHELL.md 5.1): on `base`, the first batch a
+    /// restore on server 1 applies goes bad as the disk reads it; the first
+    /// seed from 1 where a restore there applies one faults its apply at
+    /// that boot piece, the tape's last event, and the replay faults there
+    /// with the same text; every other server's tapes replay the same.
     #[test]
-    fn inside_the_fault_seed_replays_to_its_fault() {
+    fn the_fault_seed_replays_to_its_fault() {
         let cfg = FullConfig::BASE;
         let (mut e, mut d) = world(cfg, false);
         e.world_mut().set_rot(Some(1));

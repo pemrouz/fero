@@ -28,9 +28,9 @@ import { mono } from '../../client/src/world.ts'
 import { type Change, type Step } from '../../client/src/codec/change.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { type End } from '../../client/src/codec/flow.ts'
-import { Issuer, Streams, namePart } from './issue.ts'
+import { Issuer, OutStreams, namePart } from './issue.ts'
 import { type Local, type Restart, restart } from './marks.ts'
-import { type Feed, type Rec, Reader, type Source } from './reader.ts'
+import { type Feed, type Rec, SourceReader, type Source } from './reader.ts'
 
 /** The pause between a life's end and the next life's start (a guess). */
 export const PAUSE_MS = 100
@@ -110,8 +110,8 @@ export class Loop implements Runner {
   readonly #o: StartOpts
   readonly #say: (line: string) => void
   readonly #h: bigint
-  readonly #streams: Streams
-  #reader: Reader | null = null
+  readonly #streams: OutStreams
+  #reader: SourceReader | null = null
   #stopping = false
   /** Ends the running life. */
   #over: ((o: Over) => void) | null = null
@@ -129,7 +129,7 @@ export class Loop implements Runner {
     this.#o = o
     this.#say = o.say ?? ((line) => { console.error(line) })
     this.#h = namePart(o.name)
-    this.#streams = Streams.of(o.client, this.#h)
+    this.#streams = OutStreams.of(o.client, this.#h)
     this.done = this.#run()
   }
 
@@ -256,7 +256,7 @@ export class Loop implements Runner {
       taken: () => this.#orStop(local.taken()).then((x) => {
         if (x === 'stopped') throw refused('destroyed', this.#o.target.name, { detail: 'the deriver stopped' })
       }),
-      fresh: () => local.fresh(),
+      point: () => local.point(),
     }
   }
 
@@ -305,11 +305,11 @@ export class Loop implements Runner {
       client: o.client, target: o.target, groups: o.groups, name: o.name, streams: this.#streams,
       joined: r.joined, home: r.home, end: (e) => { finish({ kind: 'fail', error: e }) }, say: this.#say,
     })
-    let reader: Reader | null = null
+    let reader: SourceReader | null = null
     try {
       // The reader's first end ends the life at once, even while fn runs.
       if (ended === null) {
-        reader = new Reader({
+        reader = new SourceReader({
           feed: o.feed, source: o.source, cursors: r.cursors, queued: (s, q) => { iss.queued(s, q) },
           stopped: (x) => {
             if (x.kind === 'end') {
@@ -390,7 +390,7 @@ export class Loop implements Runner {
     if (!at(got) && rule('derive-loop.6', () => true, false)) {
       let reached: boolean | 'stopped'
       try {
-        reached = await this.#orStop(this.#o.local.fresh())
+        reached = await this.#orStop(this.#o.local.point())
       } catch (e) {
         // A point the main thread refuses to ask (the target closed under the deriver, say) is
         // not reached either: the life fails, and the next starts from its marks.

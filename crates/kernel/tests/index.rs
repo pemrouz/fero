@@ -4,29 +4,19 @@
 
 extern crate alloc;
 
-#[path = "common/draw.rs"]
-mod draw;
 use alloc::collections::BTreeMap;
-use core::panic::AssertUnwindSafe;
-use draw::Seeded;
-use std::panic::catch_unwind;
 
 use kernel::index::{self, sip13, Id, Index, Key, ID_MAX, START, TABLES, TABLE_BITS};
 use wire::slot::fnv1a64;
+
+mod common;
+use common::draw::Seeded;
+use common::panic_text;
 
 /// A key's hash under the tests' fixed key, as the index's own groups
 /// in these tests hash.
 fn hash(bytes: &[u8]) -> u32 {
     index::hash(&Key::FIXED, bytes)
-}
-
-/// The message a closure panicked with, or none if it returned.
-fn panic_text(f: impl FnOnce()) -> Option<String> {
-    let err = catch_unwind(AssertUnwindSafe(f)).err()?;
-    if let Some(s) = err.downcast_ref::<String>() {
-        return Some(s.clone());
-    }
-    Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
 }
 
 /// A hash in table `t`, whose low bits start its probe at `slot`.

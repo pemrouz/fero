@@ -10,7 +10,7 @@ use wire::link_heal::Link;
 use super::*;
 
 /// Every row, by name.
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("announce_then_lookup_is_golden", announce_then_lookup_is_golden),
     ("lookup_of_nothing_is_none", lookup_of_nothing_is_none),
     ("machines_listing_is_golden", machines_listing_is_golden),

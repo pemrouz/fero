@@ -1,5 +1,5 @@
 // A strict reader of the bytes a line call holds, as wire reads them (crates/wire: num.rs,
-// text.rs, value.rs, change.rs, tape.rs): SHAPES 1's numbers and text, a value (SHAPES 4), a
+// text.rs, value.rs, change.rs, tape/): SHAPES 1's numbers and text, a value (SHAPES 4), a
 // list of key steps (SHAPES 5.1), and the body of each tape event a line call makes (SHAPES
 // 10.1's inputs, 10.4's events: kinds 8, 11 to 16, 19 and 22).
 //

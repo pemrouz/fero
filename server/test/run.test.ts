@@ -301,7 +301,7 @@ test('S1, and A2\'s S1: a handler\'s write takes if: { absent: true } and { pres
     const h = hands[0] as Hand
     assert.deepEqual(h.changes.map((c) => [c.write.change.type, c.write.guard]),
       [['update', { kind: 'absent' }], ['remove', { kind: 'present' }], ['update', { kind: 'absent' }], ['remove', { kind: 'present' }]])
-    assert.match(got[1] as string, /if: \{ equals: value \}: the other conditions are not built yet/, 'the hint names the four built')
+    assert.match(got[1] as string, /if: \{ equals: value \}: the other conditions are not built yet/, 'the hint names the ones built')
   })
 })
 
@@ -630,7 +630,7 @@ test('a write to the other group\'s row is an own ask in the run\'s stream, not 
   })
 })
 
-test('the rooms\' S2: a handler\'s room.set on a room of its own group is refused bad-arg at issue, naming A9, and nothing is sent for it; its row writes after it go in the hand-in; a room\'s assignment throws bad-path there (spec/SURFACE.md 5.9, item 4, as fixed at the review)', async () => {
+test('the rooms\' S2: a handler\'s room.set on a room of its own group is refused bad-arg at issue, saying it is not built yet, and nothing is sent for it; its row writes after it go in the hand-in; a room\'s assignment throws bad-path there (spec/SURFACE.md 5.9, the client\'s room forms, item 4)', async () => {
   // Only tests hold a resource at depth 2 (spec/SURFACE.md 5.9, the client's room forms, item 3).
   DEEP.add('orders')
   try {
@@ -645,9 +645,9 @@ test('the rooms\' S2: a handler\'s room.set on a room of its own group is refuse
           } catch (e) {
             thrown = e
           }
-          // The review's case: a room write, then a row write in the room. Sent as made, the room
-          // write as an own ask and the row write in the hand-in, the row could land first and the
-          // room write then remove it.
+          // A room write, then a row write in the room. Sent as made, the room write as an own ask
+          // and the row write in the hand-in, the row could land first and the room write then
+          // remove it.
           const at = ctx.at as { set(v: unknown): PromiseLike<Ack>, u9: { set(v: unknown): PromiseLike<Ack> } }
           w = at.set({ u1: 1 })
           u = at.u9.set(9)
@@ -659,7 +659,7 @@ test('the rooms\' S2: a handler\'s room.set on a room of its own group is refuse
       const e = await outcome(w!)
       assert.ok(e instanceof FeroError)
       assert.deepEqual([e.code, e.key, e.hint], ['bad-arg', [P0], ROOM_OWN])
-      assert.match(e.hint ?? '', /A9/)
+      assert.match(e.hint ?? '', /not built yet/)
       const first = step(line, m)
       assert.deepEqual(first.own, [], 'nothing of the room write is sent')
       assert.deepEqual(first.hands.map(brief), [[['ended', null], [[1, [P0, 'u9'], [], 9]]]], 'the row write after it goes in the hand-in')
@@ -990,11 +990,10 @@ test('A2\'s S1: one change of a whole hand-in refused rejects the batch with tha
   })
 })
 
-// The review of A2's batches: the kernel answers EACH change of a whole hand-in it took `unknown`
-// when it drops the batch that holds it, loses its group, or finds the hand-in late (B7 in
-// crates/kernel/tests/hand.rs), all in one of its steps, so in one turn here. Before the fix the
-// run let go of the batch's other changes at the first `unknown`, and the second was "an answer
-// ... which no run of this life holds": the life stopped.
+// The kernel answers EACH change of a whole hand-in it took `unknown` when it drops the batch that
+// holds it, loses its group, or finds the hand-in late (B7 in crates/kernel/tests/hand.rs), all in
+// one of its steps, so in one turn here. A run that let go of the batch's other changes at the
+// first `unknown` would stop the life at the second, an answer no run holds.
 
 /** Three changes of one batch, as a handler's ctx.batch makes them on P0. */
 const three = (ctx: Ctx): PromiseLike<Ack[]> =>
@@ -1003,7 +1002,7 @@ const three = (ctx: Ctx): PromiseLike<Ack[]> =>
 /** A kind 9 item `unknown` for change `number` of the call `ask` on link 9. */
 const unknownOf = (ask: number, number: number): [number, Uint8Array] => [ANSWERS, answerItem(9, answer(ask, UNKNOWN), ask, number)]
 
-test('A2\'s S1, its review: a whole hand-in\'s batch dropped before its commit, each change answered unknown in one turn, rejects unknown with no key, and the run takes every answer and then ends (writer-judging.11)', async () => {
+test('S1 (spec/SURFACE.md 5.8): a whole hand-in\'s batch dropped before its commit, each change answered unknown in one turn, rejects unknown with no key, and the run takes every answer and then ends (writer-judging.11)', async () => {
   await withMain(async (line, m) => {
     let b: PromiseLike<Ack[]> | null = null
     await open(line, m, { bulk(_v: number, ctx: Ctx) { b = three(ctx); return 'ok' } })
@@ -1021,7 +1020,7 @@ test('A2\'s S1, its review: a whole hand-in\'s batch dropped before its commit, 
   })
 })
 
-test('A2\'s S1, its review: a loss of the group, then each change of the batch it held answered unknown, in the order Node gathers them, ends the batch once (writer-judging.11)', async () => {
+test('S1 (spec/SURFACE.md 5.8): a loss of the group, then each change of the batch it held answered unknown, in the order Node gathers them, ends the batch once (writer-judging.11)', async () => {
   await withMain(async (line, m) => {
     let b: PromiseLike<Ack[]> | null = null
     await open(line, m, { bulk(_v: number, ctx: Ctx) { b = three(ctx); return new Promise(() => {}) } })
@@ -1037,7 +1036,7 @@ test('A2\'s S1, its review: a loss of the group, then each change of the batch i
   })
 })
 
-test('A2\'s S1, its review: a whole hand-in that came late, each change answered unknown at once, rejects the batch while the handler runs on, and the handler\'s end still goes down (stream-numbers.13)', async () => {
+test('S1 (spec/SURFACE.md 5.8): a whole hand-in that came late, each change answered unknown at once, rejects the batch while the handler runs on, and the handler\'s end still goes down (stream-numbers.13)', async () => {
   await withMain(async (line, m) => {
     const got: string[] = []
     await open(line, m, {
@@ -1056,7 +1055,7 @@ test('A2\'s S1, its review: a whole hand-in that came late, each change answered
   })
 })
 
-test('A2\'s S1, its review: a refused change put back whose refusal went unknown is the only change answered, first or not; the run owes no other past the step\'s end', async () => {
+test('S1 (spec/SURFACE.md 5.8): a refused change put back whose refusal went unknown is the only change answered, first or not; the run owes no other past the step\'s end', async () => {
   for (const at of [1, 2]) {
     await withMain(async (line, m) => {
       let b: PromiseLike<Ack[]> | null = null

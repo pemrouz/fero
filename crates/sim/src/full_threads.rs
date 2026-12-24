@@ -31,8 +31,10 @@ use kernel::hub::{Ask, Door, Got, Line, Part, Routed, Router, Seats};
 use kernel::{resource_id, HandTo, LineCall, NodeIn, Threads};
 use wire::ask::{ask as read_ask, AskKind, Item};
 use wire::frame::{self, PING};
+use wire::line::call::TAKE;
 use wire::link::Role;
 use wire::parts::{self, Limits, Parts};
+use wire::slot::{slot_group, SLOT_MASK};
 use wire::tape::{self, put_hand, put_rising, put_sessions, read_hand, sessions, Event, Group, Hand};
 use wire::Keys;
 
@@ -124,11 +126,6 @@ const IO: u32 = u32::MAX;
 /// The front thread's number.
 const FRONT: u32 = 0;
 
-/// Where a slot's group splits (server/DESIGN.md 2.4), and the mask a slot
-/// is read with.
-const SPLIT: u16 = 2048;
-const MASK: u16 = 4095;
-
 /// What reached a server's end of a link, in the link's order.
 #[derive(Debug)]
 pub(crate) enum Heard {
@@ -210,7 +207,7 @@ pub(crate) struct Hub {
     /// (form 9) until its number is used again (row 18).
     subs: BTreeMap<(u32, u64), Option<u32>>,
     /// The asks handed on and not yet read by a Node, each by its link and
-    /// number: the thread its slot names (row 3 of 2.15 item 7).
+    /// number: the thread its slot names (spec/SHELL.md 2.15).
     asks: BTreeMap<(u32, u64), u32>,
     /// The woken set, and whether the main thread has taken since its last
     /// wake.
@@ -281,23 +278,6 @@ pub(crate) fn hand(body: &[u8]) -> Hand<'_> {
     read_hand(body, &mut Keys::new()).expect("full: a hand-off reads")
 }
 
-/// The number SHAPES 10.1 gives the call a tape event records, none for an
-/// event that is no line call.
-pub(crate) fn call_of(e: &Event<'_>) -> Option<u8> {
-    Some(match e {
-        Event::HandIn(_) => 1,
-        Event::Take { .. } => 2,
-        Event::Sub { .. } => 3,
-        Event::Health { .. } => 4,
-        Event::Drain { .. } => 5,
-        Event::Read { .. } => 6,
-        Event::Listen { .. } => 7,
-        Event::Open { .. } | Event::Close { .. } => 8,
-        Event::Fresh { .. } => 9,
-        _ => return None,
-    })
-}
-
 /// A tape event's body: past its kind and its length.
 ///
 /// # Panics
@@ -308,9 +288,6 @@ pub(crate) fn body_of(event: &[u8]) -> &[u8] {
     let len = r.varint().expect("full: an event has its length");
     r.take(len).expect("full: an event is whole")
 }
-
-/// Call 2's number, the take.
-const TAKE: u8 = 2;
 
 /// A server's threads as the line's hub asks them, inside one call.
 struct At<'w, 'o> {
@@ -765,7 +742,7 @@ impl FullWorld {
 
     // ---- what a step is checked by ----
 
-    /// Row 7 of 2.15 item 7: as a thread is handed its group's open, it
+    /// A late thread misses nothing: as it is handed its group's open, it
     /// holds every link up, and on each member link the clock the front read
     /// last. A link with an item still waiting for either thread is passed
     /// over.
@@ -791,7 +768,7 @@ impl FullWorld {
         }
     }
 
-    /// Row 18 of 2.15 item 7: a thread handed form 9 for a sub hands out no
+    /// A sub number used again: a thread handed form 9 for a sub hands out no
     /// message of it from that step on, no `END` either.
     pub(crate) fn drops(&mut self, server: u32, thread: u32, link: u32, sub: u64) {
         let of = self.servers[ix(server)].hub.subs.get_mut(&(link, sub));
@@ -1007,7 +984,7 @@ impl FullWorld {
 }
 
 /// The thread an ask's slot names, read beside [`Router`]'s own reading
-/// (row 3 of 2.15 item 7): the front for a resource not open.
+/// (spec/SHELL.md 2.15): the front for a resource not open.
 fn seat(numbers: &BTreeMap<u64, [u8; 16]>, places: &BTreeMap<u64, [u32; 2]>, flags: u8, body: &[u8]) -> u32 {
     let mut keys = Keys::new();
     let a = read_ask(flags, body, &mut keys).expect("full: an ask routed reads");
@@ -1015,13 +992,13 @@ fn seat(numbers: &BTreeMap<u64, [u8; 16]>, places: &BTreeMap<u64, [u32; 2]>, fla
     let Some(two) = numbers.iter().find(|n| *n.1 == id).and_then(|n| places.get(n.0)) else { return FRONT };
     let slot = match a.kind {
         AskKind::Hint => None,
-        AskKind::Call => a.rows.slot(MASK),
+        AskKind::Call => a.rows.slot(SLOT_MASK),
         _ => a.parts().map(|p| match &p.item {
-            Item::Write(w) => w.change.slot(MASK),
+            Item::Write(w) => w.change.slot(SLOT_MASK),
             Item::Mark(slot) => *slot,
         }),
     };
-    two[ix(u32::from(slot.is_some_and(|s| s >= SPLIT)))]
+    two[ix(u32::from(slot.map_or(0, slot_group)))]
 }
 
 /// The clock of the last `PING` among the messages a thread takes of a
@@ -1048,8 +1025,8 @@ fn seal_alone(verb: u8, flags: u8, body: &[u8]) -> Vec<u8> {
 /// calm world driven by hand: row 4, an ask for a resource not open; 5, a
 /// call number used again; 6, two threads' forwards on one link; 8, the
 /// other group's leader and a stale form 1; 9, a lapse between its phases, a
-/// thread made then and a close; 11, a fresh point's two halves; 12, a take
-/// across threads; 17, the wake.
+/// thread made then and a close; 11, a fresh point's two halves, and one
+/// after a row made and removed; 12, a take across threads; 17, the wake.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1293,9 +1270,8 @@ mod tests {
         /// taken out.
         fn verbs(&mut self, link: u32) -> Vec<u8> {
             let of_sub = |v: &u8| [frame::SNAP, frame::DELTA, frame::END].contains(v);
-            let (mine, rest) = core::mem::take(&mut self.frames).into_iter().partition(|f| f.0 == link);
+            let (mine, rest): (Vec<_>, _) = core::mem::take(&mut self.frames).into_iter().partition(|f| f.0 == link);
             self.frames = rest;
-            let mine: Vec<(u32, Vec<u8>)> = mine;
             let read = |f: &(u32, Vec<u8>)| -> Vec<u8> {
                 let f = frame::read(&f.1, frame::CAP).expect("a server's frame reads");
                 f.messages().map(|m| m.verb).filter(of_sub).collect()
@@ -1325,8 +1301,7 @@ mod tests {
 
     /// A partition of group `g`.
     fn part(g: u16) -> String {
-        let of = |p: &String| u16::from(wire::slot::slot_of(p.as_bytes(), MASK) >= SPLIT);
-        (0u32..).map(|n| format!("p{n}")).find(|p| of(p) == g).expect("a partition of each group")
+        (0u32..).map(|n| format!("p{n}")).find(|p| of_group(p) == g).expect("a partition of each group")
     }
 
     fn sealed(messages: &[Vec<u8>]) -> Vec<u8> {
@@ -1634,7 +1609,7 @@ mod tests {
     }
 
     fn of_group(p: &str) -> u16 {
-        u16::from(wire::slot::slot_of(p.as_bytes(), MASK) >= SPLIT)
+        wire::slot::part_group(p.as_bytes())
     }
 
     /// Row 9, the two phases and a thread made between them. An attempt of
@@ -1737,14 +1712,8 @@ mod tests {
     /// The kind 12 items a server's takes gave: each point, and whether it
     /// ended first.
     fn points(s: &Small, server: u32) -> Vec<(u64, u8)> {
-        let items = s.took.iter().filter(|t| t.server == server).flat_map(|t| &t.items);
-        items
-            .filter(|i| i.0 == 12)
-            .map(|i| {
-                let mut r = wire::num::Reader::new(&i.1);
-                (r.varint().unwrap(), r.u8().unwrap())
-            })
-            .collect()
+        let items = s.took.iter().filter(|t| t.server == server).flat_map(|t| &t.items).filter(|i| i.0 == 12);
+        items.map(|i| wire::num::Reader::new(&i.1)).map(|mut r| (r.varint().unwrap(), r.u8().unwrap())).collect()
     }
 
     /// Row 11: a fresh point is reached only when both groups' halves are:
@@ -1778,6 +1747,27 @@ mod tests {
             s.run(20);
             assert_eq!(points(&s, at), [(1, 0), (2, 1), (3, 0)]);
         }
+    }
+
+    /// Row 11: a row made and removed in one entry of group 1 owes no take,
+    /// and a fresh point asked after it is reached with that thread never
+    /// gathered (SURFACE 5.15). Red with the monitor taking it for a miss.
+    #[test]
+    fn row_11_a_fresh_point_after_a_row_made_and_removed_waits_for_no_take() {
+        let mut s = Small::new(FullConfig::SOLO, 1);
+        assert!(s.until(200, |s| s.led("orders")));
+        let (link, number, thread) = (s.dial(0), s.number(0, "orders").unwrap(), s.places(0, "orders")[1]);
+        let mut gone = Vec::new();
+        let at = begin_ask(&mut gone, &head(2, AskKind::Write, "orders", 6, 1, NO_PATH));
+        put_ask_write(&mut gone, Type::Remove, &[Step::Text(&part(1))], &[], None, None, Guard::None);
+        frame::end_message(&mut gone, at, 0).expect("an ASK ends");
+        s.took.clear();
+        s.send(link, &[write(1, "orders", &[&part(1)], 5, 1), gone]);
+        s.run(30);
+        assert_eq!(s.line(0, &Event::Fresh { resource: number }).0, 1);
+        s.run(20);
+        assert_eq!((s.codes(link), points(&s, 0)), (vec![(1, DONE), (2, DONE)], vec![(1, 0)]), "reached");
+        assert!(s.took.iter().all(|t| !t.threads.contains(&u64::from(thread))), "group 1's thread not gathered");
     }
 
     /// `solo` with `orders` led and listened to, its main thread woken and
@@ -1928,7 +1918,7 @@ mod tests {
         let dials = cfg.dials(setting);
         let o = crate::replay::Opts { servers: cfg.servers, seed, server: 0, every: 1, dials, plant: None, setting };
         let (mut at, mut view) = ([0; 4], Vec::new());
-        crate::replay_hub::replay_line(&o, 1, &w.trace(0)[0], w.journal(0).bytes(), &mut at, &mut view)?;
+        crate::replay_hub::replay_views(&o, 1, &w.trace(0)[0], w.journal(0).bytes(), &mut at, None, &mut view)?;
         let mut r = wire::num::Reader::new(&view);
         let mut seen: Vec<Given> = Vec::new();
         while !r.is_done() {
@@ -2007,7 +1997,7 @@ mod tests {
         s.e.world_mut().servers[0].hub.taken = false;
         let (mut m, mut end, id) = (Vec::new(), Vec::new(), resource_id(PROJECT, "orders"));
         wire::flow::put_sub(&mut m, 1, &id, wire::flow::WHOLE, wire::flow::LOG, 1, &[], None).expect("a SUB writes");
-        wire::flow::put_end(&mut end, 1, wire::flow::ENDED, None, None).expect("an END writes");
+        wire::flow::put_end(&mut end, 1, wire::code::END, None, None).expect("an END writes");
         let _ = s.line(0, &Event::Sub { link: 0, message: &m });
         s.send(link, &[write(3, "orders", &[&part(1)], 6, 2)]);
         s.run(30);
@@ -2093,7 +2083,7 @@ mod tests {
     #[test]
     fn row_18_what_comes_behind_a_sub_that_waits_goes_after_it() {
         let mut end = Vec::new();
-        wire::flow::put_end(&mut end, 1, wire::flow::ENDED, None, None).expect("an END writes");
+        wire::flow::put_end(&mut end, 1, wire::code::END, None, None).expect("an END writes");
         let (mut s, link, other) = used_again(&[hint(9, "orders"), end]);
         s.late_hands(0, 60);
         s.run(30);

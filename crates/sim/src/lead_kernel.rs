@@ -153,6 +153,10 @@ pub struct KernelPath {
     /// loss, those past the cut at a cut. Test code's copy, never the
     /// kernel's.
     held: Vec<(u64, Vec<u8>)>,
+    /// The records the open window applied that moved a version, summed
+    /// over its applies (`Effects::made`): a take's notices are one a row
+    /// (spec/SURFACE.md 5.15), so the world counts records by these.
+    records: u64,
 }
 
 impl KernelPath {
@@ -415,6 +419,7 @@ impl Path for KernelPath {
             hand_session: 0,
             hand: Vec::new(),
             held: Vec::new(),
+            records: 0,
         }
     }
 
@@ -478,6 +483,7 @@ impl Path for KernelPath {
         self.arm();
         self.step(Input::Apply(entry(e)));
         self.held.retain(|h| h.0 == 0 || h.0 > e.index);
+        self.records += u64::from(self.fx.made);
         self.fx.made
     }
 
@@ -594,7 +600,7 @@ impl Path for KernelPath {
                 CallUp { ask: ask.clone(), group: self.group, term: c.term }
             })
             .collect();
-        Taken { notices, listened: self.fx.listened, again, calls }
+        Taken { notices, records: core::mem::take(&mut self.records), listened: self.fx.listened, again, calls }
     }
 
     fn taken(&self) -> u64 {

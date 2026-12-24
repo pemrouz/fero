@@ -85,14 +85,14 @@ fn outline_mods(joined: &Joined) -> Vec<usize> {
 /// scans never read.
 const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 
-/// The files of `src/` that may name the `kernel` and `wire` crates: the two
-/// the kernel's build adds that drive the kernel (the kernel's design, 1.1),
-/// the three of the full-stack world that do (server/DESIGN.md 2.1) and its
-/// monitor of each batch a server proposes after a lapse (`full_lapse.rs`,
-/// 2.12), the two that read the world's trace in SHAPES's bytes (the
-/// stand-in journal and `tape-read`, spec/RECORDER.md 5.1), the two that
-/// replay it (`replay.rs`, 2.7, and `replay_hub.rs`, the line of a server of
-/// several threads), the world's disk under `Inside` (`full_disk.rs`,
+/// The files of `src/` that may name the `kernel` and `wire` crates: the
+/// two the kernel's build adds that drive the kernel (the kernel's design,
+/// 1.1), the three of the full-stack world that do (server/DESIGN.md 2.1)
+/// and its monitor of each batch a server proposes after a lapse
+/// (`full_lapse.rs`, 2.12), the two that read the world's trace in SHAPES's
+/// bytes (the stand-in journal and `tape-read`, spec/RECORDER.md 5.1), the
+/// two that replay it (`replay.rs`, 2.7, and `replay_hub.rs`, the line of a
+/// server of several threads), the world's disk (`full_disk.rs`,
 /// spec/SHELL.md 5.1), the server of several kernel threads
 /// (`full_threads.rs`, spec/SHELL.md 2.15), and no other. So no other file
 /// can hand a plain-side file `wire`'s or the kernel's code, whatever the
@@ -195,8 +195,7 @@ const DEV_DEPENDENCIES: [&str; 2] =
 /// place the scan of `src/` never reads. No build script, which no scan
 /// reads either. The dependencies are exactly `raft`, `kernel` with its
 /// `switch` and `tally` features, `wire`, and `rule` with its `switch`,
-/// since the kernel's path came into the leader-path world (step B1 of the
-/// kernel's build); no crate is renamed (`package = ...`). The workspace's
+/// for the kernel's path in the leader-path world; no crate is renamed (`package = ...`). The workspace's
 /// lints.
 fn manifest_broken(manifest: &str) -> Vec<String> {
     let lines: Vec<&str> = manifest.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
@@ -798,7 +797,7 @@ fn only_the_slot_and_two_readers_tests_take_from_wire_and_none_from_kernel() {
     }
     assert!(wire_in("plain_shapes.rs", "use crate::lead::Wired;\nlet s = \"use wire;\";").is_empty());
     // The kernel's crate is seen in any test file, the slot test too; the
-    // world's path to it is not (the review of step B1 planted the first).
+    // world's path to it is not.
     for text in ["let c = kernel::Chunks::new();", "use kernel::{Group, Input};", "use {kernel as k};"] {
         assert_eq!(named_in("slot.rs", text, "kernel"), ["slot.rs:1"], "not seen: {text}");
     }

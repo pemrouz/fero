@@ -101,7 +101,7 @@ fn from_anyone() -> Vec<Vec<u8>> {
     all.push(an_ask(AskKind::Hint, 0, 0));
     put_sub(&mut m, 1, &RES, flow::WHOLE, flow::STATE, 0, &[(3, Version::new(0, 7).unwrap())], None).unwrap();
     all.push(core::mem::take(&mut m));
-    put_end(&mut m, 1, flow::ENDED, None, None).unwrap();
+    put_end(&mut m, 1, wire::code::END, None, None).unwrap();
     all.push(core::mem::take(&mut m));
     all
 }

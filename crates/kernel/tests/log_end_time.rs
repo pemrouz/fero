@@ -1,7 +1,6 @@
-//! The timed reading of A2's log-end walk (spec/SURFACE.md 5.6, "The
-//! timed reading", written before any run): what reading the value at the
-//! log end adds to an op over a plain write that reads no value, through
-//! the kernel's whole leader step.
+//! The timed reading of the log-end walk (spec/SURFACE.md 5.6, "The timed
+//! reading"): what reading the value at the log end adds to an op over a
+//! plain write that reads no value, through the kernel's whole leader step.
 //!
 //! Ignored in the suite. Run it alone, under the box's timing lock, three
 //! times one after another at one commit with nothing uncommitted:
@@ -30,11 +29,10 @@
 //! must be taken, and the counter rows hold the count. Each form keeps its
 //! own group, so nothing one does warms the other's tables.
 //!
-//! **The overlay** (5.6, the overlay's build, written after the walk's
-//! three runs): with `--features overlay`, each frame times two more
-//! forms in turn with the walk's, an op and a plain write whose group
-//! enters every write it takes at once in its row's pending value
-//! (`Group::enter_at_judging`).
+//! **The overlay** (5.6, "The overlay"): with `--features overlay`, each
+//! frame times two more forms in turn with the walk's, an op and a plain
+//! write whose group enters every write it takes at once in its row's
+//! pending value (`Group::enter_at_judging`).
 #![allow(clippy::float_arithmetic)]
 
 extern crate alloc;
@@ -50,6 +48,9 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
 mod common;
+#[path = "common/timing.rs"]
+mod timing;
+use timing::median_float;
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [9; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
@@ -273,11 +274,6 @@ fn write(row: &[&str], path: &[&str], value: &[u8], op: bool) -> Vec<u8> {
     out
 }
 
-fn median(mut v: Vec<f64>) -> f64 {
-    v.sort_by(f64::total_cmp);
-    v[v.len() / 2]
-}
-
 /// One frame: its forms in turn, round by round. Gives each form's
 /// median, in the order of [`FORMS`].
 fn frame(frame: Frame, k: u64, late: usize) -> Vec<f64> {
@@ -315,7 +311,7 @@ fn frame(frame: Frame, k: u64, late: usize) -> Vec<f64> {
             t.push(s.round(k));
         }
     }
-    times.into_iter().map(median).collect()
+    times.into_iter().map(median_float).collect()
 }
 
 /// A frame's line: the walk's op and plain, then the overlay's when built.

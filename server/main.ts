@@ -35,11 +35,11 @@
 // (server/backing.ts, the one file that loads `data`); a resource's source is made at the first
 // read of a handle's `data`. This file names only its types.
 import { line } from './line.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
-import type { Backed, Data, MakeData, Told } from './backing.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, readItems } from './items.ts'
+import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
 import { type Handler, type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'
-import { mono, randomBytes } from '../client/src/world.ts'
+import { mono } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
@@ -49,6 +49,7 @@ import { ASK, MESSAGE_HEAD, SUB, beginFrame, putMessage, readFrame, sealFrame } 
 import type { Client, ClientOptions } from '../client/src/client.ts'
 import type { Ask } from '../client/src/codec/ask.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
+import { freshStreamId } from '../client/src/stream.ts'
 
 /** A take's room: 1 MiB. An item past it makes Node panic, the caller's fault (7.2). */
 export const TAKE_ROOM = 1 << 20
@@ -114,8 +115,8 @@ interface Res {
   backed: Backed | null
 }
 
-/** Where fresh sub numbers start: app code may give its own local readers any number below. */
-export const FRESH_BASE = 2 ** 31
+/** Where `nextSub` starts: app code may give its own local readers any number below. */
+export const SUB_BASE = 2 ** 31
 
 /** What a step's start ticks: a deriver's runner. */
 export interface Ticker {
@@ -136,15 +137,6 @@ const sameId = (a: Uint8Array, b: Uint8Array): boolean => {
 
 /** A run's key: its call's link and ask number. */
 const runKey = (link: number, ask: number): string => `${link}:${ask}`
-
-/** A run stream's id: 8 of the life's seeded bytes, bit 63 clear (2.9). */
-const runStreamId = (): bigint => {
-  const b = randomBytes(8)
-  b[7] = (b[7] as number) & 0x7f
-  let id = 0n
-  for (let i = 7; i >= 0; i--) id = (id << 8n) | BigInt(b[i] as number)
-  return id
-}
 
 export class Main {
   readonly founding: Founding
@@ -169,7 +161,7 @@ export class Main {
   /** The shell's maker of backed sources, or null (2.8). */
   readonly #dataMaker: MakeData | null
   /** One resource's kind 7 and kind 8 items not yet told, in take order; copied once their call 2 has ended. */
-  #pending: { res: Res, items: Told[], copied: boolean } | null = null
+  #pending: { res: Res, items: ToldItem[], copied: boolean } | null = null
   /** The runs, by their call's link and ask, in the order they started. */
   readonly #runs = new Map<string, Run>()
   /**
@@ -249,7 +241,7 @@ export class Main {
     for (const t of this.#tickers) if (t.tick(now)) this.#reacting = true
   }
 
-  /** How many tickers tick at each step's start. */
+  /** How many tickers tick at each step's start (for the tests). */
   get ticking(): number { return this.#tickers.size }
 
   /**
@@ -406,7 +398,7 @@ export class Main {
         // An answer to an own ask: to the life's client, as a frame of its one message.
         const c = this.#client
         if (c === null) throw new Error(`fero: an answer to own ask ${it.ask}, in a life that made no own ask`)
-        if (it.link !== LINE_LINK) throw new Error(`fero: an answer on local link ${it.link}; slice 1 has local link 0 alone`)
+        if (it.link !== LINE_LINK) throw new Error(`fero: an answer on local link ${it.link}; there is local link 0 alone`)
         const f = new Writer(it.message.length + 16)
         beginFrame(f)
         f.raw(it.message)
@@ -471,7 +463,7 @@ export class Main {
    * A kind 7 or kind 8 item: held for its resource's backing until the take is told. One of a
    * resource with no backing (never read, or not opened yet, or closed) is passed over unread.
    */
-  #notices(group: Group, told: Told): void {
+  #notices(group: Group, told: ToldItem): void {
     const res = this.#withId(group.id)
     const p = this.#pending
     if (p !== null && p.res !== res) this.#tell()
@@ -492,7 +484,7 @@ export class Main {
     const b = p.res.backed
     if (b === null) return
     let bytes: Uint8Array = this.#room
-    let items: readonly Told[] = p.items
+    let items: readonly ToldItem[] = p.items
     if (p.copied) {
       const w = new Writer(p.items.reduce((n, i) => n + i.body.length, 0))
       for (const i of p.items) w.raw(i.body)
@@ -572,7 +564,7 @@ export class Main {
   #own(name: string): Own | null {
     const c = this.client()
     if (c === null) return null
-    return { client: c, resource: c.resource(name, ['line']), stream: () => c.stream(runStreamId(), false) }
+    return { client: c, resource: c.resource(name, ['line']), stream: () => c.stream(freshStreamId(), false) }
   }
 
   /** Runs app code: a throw is one line of the fault printer, never into the turn (`fault.1`). */
@@ -589,7 +581,7 @@ export class Main {
     }
   }
 
-  /** Whether this life's copy of a group leads, and in which term, as kind 3 last said. */
+  /** Whether this life's copy of a group leads, and in which term, as kind 3 last said (for the tests). */
   leads(group: Group): { leads: boolean, term: number } | undefined { return this.#leads.get(groupKey(group)) }
 
   /**
@@ -673,7 +665,7 @@ export class Main {
   }
 
   /** A sub number no subscription of this life holds: one above the highest made, from 2^31 up, so app code may number its own below. */
-  fresh(): number { return Math.max(this.#lastSub, FRESH_BASE) + 1 }
+  nextSub(): number { return Math.max(this.#lastSub, SUB_BASE) + 1 }
 
   /** Closes local reader `sub` (call 3, an `END` of code `end`, as the client's own close); anything that still names it is dropped. */
   unsub(sub: number): void {

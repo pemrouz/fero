@@ -1,8 +1,9 @@
 //! The apply's run (spec/SURFACE.md 5.14), through the door: a run of
 //! field sets one text step deep on one row in one entry, a merge's shape,
-//! is folded in one pass while nothing listens, and gives every row,
-//! version, notice, saved copy, read-again item, log-end fact and bytes
-//! flag that the fold of each record in turn gives.
+//! is folded in one pass whether or not something listens. It gives every
+//! row, version, saved copy, read-again item, log-end fact and bytes flag
+//! that the fold of each record in turn gives, and the notices that fold
+//! gives, one a row (5.15; `common::notices`).
 //!
 //! - P1: seeded differentials against a plain model that folds each record
 //!   alone with `wire`'s `set_at` and `remove_at`, as the apply did before
@@ -14,266 +15,50 @@
 //!   A run's records come from up to three writers' streams, each with a
 //!   floor that moves. What each record notes beside its row, its slot's
 //!   sequence, its stream's mark and its kept answer, is held to a twin
-//!   copy that always listens, so folds each record alone. With the tally, each copy is
-//!   seen to fold runs in one pass: the leader those of a batch a merge
-//!   was judged into, a follower those of an entry with two records in a
-//!   row on one key.
+//!   copy that folds each record alone, by the kernel's switch for tests
+//!   (`Group::fold_runs`, with the tally). With the tally, each copy is
+//!   seen to fold runs in one pass, some while something listens: the
+//!   leader those of a batch a merge was judged into, a follower those of
+//!   an entry with two records in a row on one key.
 //! - P2: named cases the draw meets seldom, and a follower that gains after
 //!   a run whose later sets wrote bytes, its judge refusing a write below
 //!   them `bad-shape`.
 
 extern crate alloc;
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 
-use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Notice, Reply, TableItem};
+use kernel::{Input, Notice, Reply, TableItem};
 use wire::ask::{put_ask_more_write, put_ask_op_write, put_ask_write, AskParts, Guard, Item};
-use wire::batch::{begin, read, seal, Head};
-use wire::change::{put_change, put_steps, Type};
-use wire::edit::{remove_at, set_at, Edit, Leaf, Step};
+use wire::change::Type;
+use wire::edit::Step;
 use wire::op::Op;
-use wire::record::{put_change_record, Body, Numbers};
-use wire::value::{by_value, put_value, Value, NAN};
+use wire::value::{Value, NAN};
 use wire::{Keys, Reader, Version};
 
 mod common;
+use common::ask::{self, enc, v, P, S};
+use common::bench::OPTS;
 use common::draw::Seeded;
-use common::group;
-
-const RES: [u8; 16] = [3; 16];
-const OPTS: GroupOpts = GroupOpts { resource: RES, group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
+use common::notices::{entry, entry_in, Copy, Kept, Model, Rec};
 
 /// The rows: `[p, name]`.
 const ROWS: [&str; 4] = ["a", "b", "c", "d"];
 
-fn enc(v: &Value) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_value(&mut out, v);
-    out
-}
-
-fn v(seq: u64) -> Version {
-    Version::new(0, seq).unwrap()
-}
-
 /// Row `k`'s key's bytes, as the index and a place hold them.
 fn key(k: usize) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_steps(&mut out, &[Step::Text("p"), Step::Text(ROWS[k])]);
-    out
-}
-
-/// One step of a field path, owned.
-#[derive(Clone, Debug)]
-enum S {
-    T(String),
-    N(u64),
-}
-
-fn steps(path: &[S]) -> Vec<Step<'_>> {
-    path.iter()
-        .map(|s| match s {
-            S::T(t) => Step::Text(t),
-            S::N(n) => Step::Number(*n),
-        })
-        .collect()
-}
-
-/// One record: an update (a whole-row set when its path is empty) or a
-/// remove (a whole row's when its path is empty), on the row of key `key`.
-#[derive(Clone, Debug)]
-struct Rec {
-    key: Vec<u8>,
-    path: Vec<S>,
-    value: Option<Vec<u8>>,
+    ask::key(P, ROWS[k])
 }
 
 fn set(k: usize, path: &[&str], value: &Value) -> Rec {
-    Rec { key: key(k), path: path.iter().map(|s| S::T(s.to_string())).collect(), value: Some(enc(value)) }
+    Rec { key: key(k), path: path.iter().map(|s| S::from(*s)).collect(), value: Some(enc(value)) }
 }
 
 fn remove(k: usize, path: &[&str]) -> Rec {
-    Rec { key: key(k), path: path.iter().map(|s| S::T(s.to_string())).collect(), value: None }
-}
-
-/// A notice as a test reads it: its flags, row, version and bytes, and with
-/// bit 2 its row's bytes before, empty for no row.
-type Noted = (u8, u32, Version, Option<Vec<u8>>, Option<Vec<u8>>);
-
-/// A row a take gives to read again: its number, and its version and bytes
-/// as the take before left it, or none.
-type Reread = (u32, Option<(Version, Vec<u8>)>);
-
-/// What a take gave.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Took {
-    notices: Vec<Noted>,
-    listened: bool,
-    again: Vec<Reread>,
-}
-
-/// A row as the model keeps it: its number, version and bytes, none once
-/// removed.
-type Kept = (u32, Version, Option<Vec<u8>>);
-
-/// The plain model: each record folded alone, as the apply did before the
-/// step, with the notices it makes, each row's bytes flag, and the rows as
-/// of the last take.
-#[derive(Default)]
-struct Model {
-    rows: BTreeMap<Vec<u8>, Kept>,
-    /// Whether bytes may sit in each row as applied, by key
-    /// (`Place::bytes_applied`, which the judge's `shape-rule.3` reads).
-    bytes: BTreeMap<Vec<u8>, bool>,
-    made: u32,
-    taken: BTreeMap<Vec<u8>, Kept>,
-    window: Vec<Noted>,
-    noticed: BTreeSet<u32>,
-    listening: bool,
-    next: Option<bool>,
-    off: bool,
-}
-
-impl Model {
-    /// Applies each record of an entry's bytes `data`, in turn.
-    fn entry(&mut self, data: &[u8]) {
-        for (rec, v, holds) in changes(data) {
-            self.apply(&rec, v, holds);
-        }
-    }
-
-    /// Applies one record at version `v`, whose value holds bytes if
-    /// `holds`, and works out its notice.
-    fn apply(&mut self, rec: &Rec, v: Version, holds: bool) {
-        let whole = rec.path.is_empty();
-        let ty = if rec.value.is_some() { Type::Update } else { Type::Remove };
-        let (row, old) = match self.rows.get(&rec.key) {
-            Some(&(row, _, ref b)) => (row, b.clone()),
-            None if whole && rec.value.is_some() => {
-                self.made += 1;
-                (self.made - 1, None)
-            }
-            None => return,
-        };
-        // A row with a place: a whole set's or a whole remove's bytes say
-        // alone whether bytes may sit in it, and a field record's add to
-        // what was, whatever its edit does, even refused or on a row gone.
-        let was = self.bytes.get(&rec.key).is_some_and(|&b| b);
-        self.bytes.insert(rec.key.clone(), if whole { holds } else { holds || was });
-        let (new, same) = match (&old, &rec.value) {
-            (old, Some(value)) if whole => {
-                // As `data` 5's lane reads a whole set: only a value held by
-                // value can be the row as it was.
-                let same =
-                    old.as_ref().is_some_and(|o| by_value(value) && o.len() == value.len() && Leaf::Value(o).is(value));
-                (Some(value.clone()), same)
-            }
-            (Some(_), None) if whole => (None, false),
-            (None, _) => return,
-            (Some(b), value) => {
-                let path = steps(&rec.path);
-                let mut out = Vec::new();
-                let edit = match value {
-                    Some(value) => set_at(b, &path[..], value, &mut out),
-                    None => remove_at(b, &path[..], &mut out),
-                };
-                match edit {
-                    // A refused edit changes nothing, not even the version.
-                    Err(_) => return,
-                    Ok(Edit::Same) => (Some(b.clone()), true),
-                    Ok(Edit::Changed) => (Some(out), false),
-                }
-            }
-        };
-        let gone = new.is_none();
-        let first = self.noticed.insert(row);
-        let before =
-            (self.listening && first).then(|| self.taken.get(&rec.key).and_then(|t| t.2.clone()).unwrap_or_default());
-        let flags = ty.code()
-            | if same { Notice::SAME } else { 0 }
-            | if gone { Notice::GONE } else { 0 }
-            | if before.is_some() { Notice::BEFORE } else { 0 };
-        let bytes = (self.listening && !same && !gone).then(|| new.clone().unwrap());
-        self.window.push((flags, row, v, bytes, before));
-        self.rows.insert(rec.key.clone(), (row, v, new));
-    }
-
-    fn listen(&mut self, on: bool) {
-        self.next = Some(on);
-        self.off |= !on;
-    }
-
-    fn take(&mut self) -> Took {
-        let listened = self.listening;
-        let window = core::mem::take(&mut self.window);
-        let t = if self.next.unwrap_or(self.listening) && (self.off || !self.listening) {
-            let named: BTreeSet<u32> = window.iter().map(|n| n.1).collect();
-            let then = |row: u32| self.taken.values().find(|t| t.0 == row).and_then(|t| t.2.clone().map(|b| (t.1, b)));
-            Took { notices: vec![], listened, again: named.into_iter().map(|row| (row, then(row))).collect() }
-        } else {
-            Took { notices: window, listened, again: vec![] }
-        };
-        if let Some(on) = self.next.take() {
-            self.listening = on;
-        }
-        self.off = false;
-        self.noticed.clear();
-        self.taken = self.rows.clone();
-        t
-    }
-
-    /// Each row there, applied: its key, version and bytes, in key order.
-    fn here(&self) -> Vec<(Vec<u8>, Version, Vec<u8>)> {
-        self.rows.iter().filter_map(|(k, (_, v, b))| b.clone().map(|b| (k.clone(), *v, b))).collect()
-    }
-
-    /// Each row's log-end facts on a follower, which are its applied ones:
-    /// its key, version and presence, in key order.
-    fn ends(&self) -> Vec<(Vec<u8>, Version, bool)> {
-        self.rows.iter().map(|(k, (_, v, b))| (k.clone(), *v, b.is_some())).collect()
-    }
-}
-
-/// One group on one copy.
-struct Copy {
-    g: Group,
-    c: Chunks,
-    fx: Effects,
+    Rec { key: key(k), path: path.iter().map(|s| S::from(*s)).collect(), value: None }
 }
 
 impl Copy {
-    fn new() -> Copy {
-        Copy { g: group(&OPTS), c: Chunks::new(), fx: Effects::new() }
-    }
-
-    /// Applies the committed entry `index` of bytes `data`: the notices made.
-    fn apply(&mut self, index: u64, data: &[u8]) -> u32 {
-        self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data }), &mut self.fx);
-        self.fx.made
-    }
-
-    fn listen(&mut self, on: bool) {
-        self.g.step(&mut self.c, Input::Listen(on), &mut self.fx);
-    }
-
-    /// A take: each notice's flags, row, version, bytes and bytes before,
-    /// whether something listened, and the rows to read again.
-    fn take(&mut self) -> Took {
-        self.g.step(&mut self.c, Input::Take, &mut self.fx);
-        let fx = &self.fx;
-        let cut =
-            |s: kernel::Span| fx.arena[usize::try_from(s.at).unwrap()..][..usize::try_from(s.len).unwrap()].to_vec();
-        let mut before = fx.before.iter();
-        let notices = fx
-            .notices
-            .iter()
-            .map(|n| (n.flags, n.row, n.version, n.bytes.map(cut), n.before().then(|| cut(*before.next().unwrap()))))
-            .collect();
-        assert!(before.next().is_none(), "one span before a notice with bit 2");
-        let again = fx.again.iter().map(|a| (a.row, a.before.map(|(v, s)| (v, cut(s))))).collect();
-        Took { notices, listened: fx.listened, again }
-    }
-
     /// Each row there, applied, in key order.
     fn here(&self) -> Vec<(Vec<u8>, Version, Vec<u8>)> {
         let mut out = Vec::new();
@@ -294,10 +79,15 @@ impl Copy {
         out
     }
 
-    /// A copy that listens from its start, so folds each record alone:
-    /// the apply folds no run while something listens.
+    /// A copy that folds each record alone, by the kernel's switch for
+    /// tests (`Group::fold_runs`, built with the tally; spec/SURFACE.md
+    /// 5.15), and listens from its start. Without the tally the
+    /// twin folds runs as the copy does, so only a build with the tally
+    /// holds the copy to the fold of each record alone here.
     fn twin() -> Copy {
-        let mut twin = Copy::new();
+        let mut twin = Copy::new(&OPTS);
+        #[cfg(feature = "tally")]
+        twin.g.fold_runs(false);
         twin.listen(true);
         twin.take();
         twin
@@ -311,64 +101,6 @@ impl Copy {
         out.sort_unstable();
         out
     }
-
-    /// Row `key`'s version and bytes as of the last take.
-    fn read(&self, key: &[u8]) -> Option<(Version, Vec<u8>)> {
-        let mut out = Vec::new();
-        self.g.read(&self.c, key, &mut out).map(|(v, b)| (v, b.to_vec()))
-    }
-}
-
-/// An entry's bytes: `recs`, the first of sequence `base`, of term 1, all
-/// in stream 1.
-fn entry(base: u64, recs: &[Rec]) -> Vec<u8> {
-    entry_in(base, recs, 0)
-}
-
-/// An entry's bytes: `recs`, the first of sequence `base`, of term 1. Its
-/// records' streams: with `spread` 0 all stream 1; else streams 1 to 3 in
-/// turn, `spread` records each, so a run's records may sit in several
-/// streams. A record's number is its sequence, and its floor a little
-/// below it, by an amount that moves from record to record.
-fn entry_in(base: u64, recs: &[Rec], spread: u64) -> Vec<u8> {
-    let mut out = Vec::new();
-    begin(&mut out);
-    for (seq, r) in (base..).zip(recs) {
-        let mut bytes = Vec::new();
-        let mut keys = Keys::new();
-        let ty = if r.value.is_some() { Type::Update } else { Type::Remove };
-        let mut rows = Reader::new(&r.key);
-        let rows: Vec<Step<'_>> = rows.steps().unwrap().collect();
-        put_change(&mut bytes, &rows, &steps(&r.path), None, r.value.as_deref());
-        let change = Reader::new(&bytes).change(ty, false, &mut keys).unwrap();
-        let stream = seq.checked_div(spread).map_or(1, |n| 1 + n % 3);
-        let numbers = Numbers { stream, number: seq, floor: seq.saturating_sub(1 + seq * 7 % 6) };
-        put_change_record(&mut out, seq, &numbers, &change);
-    }
-    let head = Head { resource: RES, group: OPTS.group, term: 1, base, time: 0 };
-    seal(&mut out, &head, u32::try_from(recs.len()).unwrap()).unwrap();
-    out
-}
-
-/// The changes of an entry's bytes, each with its version and whether its
-/// value holds bytes, as the model folds them.
-fn changes(data: &[u8]) -> Vec<(Rec, Version, bool)> {
-    let mut keys = Keys::new();
-    let batch = read(data, &mut keys).unwrap();
-    let mut out = Vec::new();
-    for rec in batch.records() {
-        let Body::Change { change, .. } = rec.body else { continue };
-        let path = change
-            .path()
-            .map(|s| match s {
-                Step::Text(t) => S::T(t.to_string()),
-                Step::Number(n) => S::N(n),
-            })
-            .collect();
-        let r = Rec { key: change.rows().bytes().to_vec(), path, value: change.value().map(<[u8]>::to_vec) };
-        out.push((r, v(rec.seq), change.holds(wire::value::BYTES)));
-    }
-    out
 }
 
 /// The model and each copy agree: what each copy holds applied and at its
@@ -486,7 +218,7 @@ fn seeded_recs(s: &mut Seeded, big: bool) -> Vec<Rec> {
             }
             5 => recs.push(set(k, &[s.pick(&NAMES)], &value(s))),
             6 => recs.push(set(k, &[s.pick(&NAMES), "y"], &value(s))),
-            7 => recs.push(Rec { key: key(k), path: vec![S::N(s.below(3))], value: Some(enc(&value(s))) }),
+            7 => recs.push(Rec { key: key(k), path: vec![S::Number(s.below(3))], value: Some(enc(&value(s))) }),
             8 => recs.push(remove(k, &[s.pick(&NAMES)])),
             9 => recs.push(remove(k, &[])),
             _ => recs.push(set(k, &[], &whole(s, big))),
@@ -518,12 +250,12 @@ fn crossed(before: &BTreeMap<Vec<u8>, Kept>, after: &BTreeMap<Vec<u8>, Kept>, at
 fn p1_runs_from_bytes_fold_as_each_record_alone() {
     let (mut runs, mut long, mut listened, mut past127, mut past16383) = (0, 0, 0, 0, 0);
     #[cfg(feature = "tally")]
-    let mut folded = 0;
+    let (mut folded, mut folded_listened) = (0, 0);
     for seed in 1..=40 {
         let mut s = Seeded(seed);
         let mut writers = Seeded(seed * 104_729);
         let big = seed % 5 == 0;
-        let mut copy = Copy::new();
+        let mut copy = Copy::new(&OPTS);
         let mut twin = Copy::twin();
         let mut m = Model::default();
         let (mut index, mut next) = (0, 1);
@@ -550,8 +282,14 @@ fn p1_runs_from_bytes_fold_as_each_record_alone() {
                     m.entry(&data);
                     past127 += crossed(&rows, &m.rows, 128);
                     past16383 += crossed(&rows, &m.rows, 16_384);
+                    #[cfg(feature = "tally")]
+                    let ran = copy.g.tally().apply_runs;
                     let made = copy.apply(index, &data);
-                    assert_eq!(usize::try_from(made).unwrap(), m.window.len() - before, "{at}: the notices made");
+                    #[cfg(feature = "tally")]
+                    if m.listening {
+                        folded_listened += copy.g.tally().apply_runs - ran;
+                    }
+                    assert_eq!(usize::try_from(made).unwrap(), m.window.len() - before, "{at}: the records folded");
                     twin.apply(index, &data);
                     assert_eq!(copy.table(), twin.table(), "{at}: the applied tables, as a twin's");
                     runs += recs.windows(2).filter(|w| w[0].key == w[1].key && w[1].path.len() == 1).count();
@@ -570,6 +308,9 @@ fn p1_runs_from_bytes_fold_as_each_record_alone() {
     // record alone.
     #[cfg(feature = "tally")]
     assert!(folded > 400, "{folded} runs folded in one pass");
+    // Some of them while something listened (spec/SURFACE.md 5.15).
+    #[cfg(feature = "tally")]
+    assert!(folded_listened > 0, "{folded_listened} runs folded in one pass while something listened");
     assert!(
         runs > 20_000 && long > 10 && listened > 200 && past127 > 20 && past16383 > 2,
         "{runs} records in runs, {long} long entries, {listened} listened, rows taken past 127 fields {past127} \
@@ -613,7 +354,7 @@ impl Lead {
         };
         let twins = [gained(Copy::twin()), Copy::twin()];
         let (keys, numbers) = (Keys::new(), [0; 3]);
-        Lead { lead: gained(Copy::new()), follow: Copy::new(), twins, keys, asked: 0, numbers, index: 1 }
+        Lead { lead: gained(Copy::new(&OPTS)), follow: Copy::new(&OPTS), twins, keys, asked: 0, numbers, index: 1 }
     }
 
     /// Gives one ask of the write `what` on row `k`, in stream 10 with
@@ -745,7 +486,7 @@ fn seeded_do(s: &mut Seeded, big: bool) -> Do {
 fn p1_runs_from_asks_fold_as_each_record_alone() {
     let (mut merges, mut entries) = (0, 0);
     #[cfg(feature = "tally")]
-    let mut folded = [0; 2];
+    let (mut folded, mut folded_listened) = ([0; 2], [0; 2]);
     for seed in 1..=30 {
         let mut s = Seeded(seed * 7919);
         let mut writers = Seeded(seed * 104_729);
@@ -781,11 +522,19 @@ fn p1_runs_from_asks_fold_as_each_record_alone() {
                         l.ask_in(k, &what, stream, writers.below(4));
                     }
                     let before = m.window.len();
-                    if let Some((data, made, followed)) = l.through() {
+                    #[cfg(feature = "tally")]
+                    let ran = [l.lead.g.tally().apply_runs, l.follow.g.tally().apply_runs];
+                    let through = l.through();
+                    #[cfg(feature = "tally")]
+                    if m.listening {
+                        folded_listened[0] += l.lead.g.tally().apply_runs - ran[0];
+                        folded_listened[1] += l.follow.g.tally().apply_runs - ran[1];
+                    }
+                    if let Some((data, made, followed)) = through {
                         m.entry(&data);
                         let want = usize::try_from(made).unwrap();
-                        assert_eq!(want, m.window.len() - before, "{at}: the leader's notices made");
-                        assert_eq!(followed, made, "{at}: the follower's notices made");
+                        assert_eq!(want, m.window.len() - before, "{at}: the leader's records folded");
+                        assert_eq!(followed, made, "{at}: the follower's records folded");
                         entries += 1;
                     }
                 }
@@ -803,6 +552,12 @@ fn p1_runs_from_asks_fold_as_each_record_alone() {
     // key: each folded runs so, as the tally counts them.
     #[cfg(feature = "tally")]
     assert!(folded[0] > 20 && folded[1] > 20, "runs folded in one pass: {folded:?}, the leader's and the follower's");
+    // Some of them while something listened (spec/SURFACE.md 5.15).
+    #[cfg(feature = "tally")]
+    assert!(
+        folded_listened[0] > 0 && folded_listened[1] > 0,
+        "runs folded in one pass while something listened: {folded_listened:?}, the leader's and the follower's"
+    );
     assert!(merges > 1_000 && entries > 500, "{merges} merges, {entries} entries");
 }
 
@@ -852,25 +607,26 @@ fn p2_a_merge_and_the_records_after_it_in_one_entry() {
         let want = m.take();
         assert_eq!(l.lead.take(), want, "{at}: the leader's take");
         assert_eq!(l.follow.take(), want, "{at}: the follower's take");
-        // Each notice's version is its own record's: sequences 3 to 15, in
-        // order, on rows 0 (a) and 1 (b).
+        // One notice a row (spec/SURFACE.md 5.15): row 0 (a) first, at its
+        // last record's version, 15, and row 1 (b) at its one record's, 7.
+        // Each record moved its own version, which the rows hold (`agree`).
         let versions: Vec<(u32, Version)> = want.notices.iter().map(|n| (n.1, n.2)).collect();
-        let rows = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
-        assert_eq!(versions, rows.iter().zip(3..).map(|(&r, q)| (r, v(q))).collect::<Vec<_>>(), "{at}");
+        assert_eq!(versions, [(0, v(15)), (1, v(7))], "{at}");
         let c = obj(&[("w", 0)]);
         assert_eq!(l.lead.here()[0].2, enc(&c), "{at}: the whole set after the runs is the row");
     }
 }
 
-/// P2, from bytes: a run every set of which leaves the row as it was, each
-/// notice with bit 3 and its version still moving; a run with an inherited
-/// name and a value 60 deep among its sets, which make no notice; a run on
+/// P2, from bytes: a run every set of which leaves the row as it was, its
+/// row's one notice with bit 3 and its version still moving, record by
+/// record (spec/SURFACE.md 5.15); a run with an inherited name and a value
+/// 60 deep among its sets, which move no version; a run on
 /// a row the entry removed before it, which changes nothing; and a run on a
 /// row that is a number, whose first set makes it an object.
 #[test]
 fn p2_runs_as_they_were_refused_on_a_removed_row_and_on_a_number() {
     let (u, same) = (Type::Update.code(), Notice::SAME);
-    let mut copy = Copy::new();
+    let mut copy = Copy::new(&OPTS);
     let mut m = Model::default();
     let mut next = 1;
     let mut index = 0;
@@ -901,8 +657,9 @@ fn p2_runs_as_they_were_refused_on_a_removed_row_and_on_a_number() {
     let t = copy.take();
     assert_eq!(t, m.take());
     let flags: Vec<(u8, Version)> = t.notices.iter().map(|n| (n.0, n.2)).collect();
-    assert_eq!(flags, [(u | same, v(4)), (u | same, v(5)), (u | same, v(6)), (u | same, v(7))]);
-    // Refused sets among a run: no notice for either, the others theirs.
+    assert_eq!(flags, [(u | same, v(7))], "four records, each moving the version");
+    // Refused sets among a run: no version moved by either, the others'
+    // folded into the row's notice, at the last version.
     let refused = [
         set(0, &["a"], &Value::Int(2)),
         set(0, &["toString"], &Value::Int(2)),
@@ -914,7 +671,7 @@ fn p2_runs_as_they_were_refused_on_a_removed_row_and_on_a_number() {
     let t = copy.take();
     assert_eq!(t, m.take());
     let flags: Vec<(u8, Version)> = t.notices.iter().map(|n| (n.0, n.2)).collect();
-    assert_eq!(flags, [(u, v(8)), (u, v(11)), (u | same, v(12))]);
+    assert_eq!(flags, [(u, v(12))]);
     // A run on row c after the entry removed it: nothing. A run on row b,
     // a number: the first set makes it an object, and the rest set it.
     let gone = [
@@ -934,9 +691,11 @@ fn p2_runs_as_they_were_refused_on_a_removed_row_and_on_a_number() {
 }
 
 /// P2, what a run's bytes flag is for: a follower applies from bytes runs
-/// whose later sets write bytes into a field, while nothing listens (so it
-/// folds them in one pass) and while something listens (so it folds each
-/// record alone). Then it gains, and its judge reads the flag for
+/// whose later sets write bytes into a field, folded in one pass while
+/// nothing listens, and, while something listens, with the tally each
+/// record alone by the kernel's switch for tests (`Group::fold_runs`;
+/// spec/SURFACE.md 5.15), without it in one pass again. Then it
+/// gains, and its judge reads the flag for
 /// `shape-rule.3`: a write below a field that holds bytes, by a name that
 /// is not an index or `length`, is refused `bad-shape` the same either
 /// way, and one below a field that holds an object is taken.
@@ -944,8 +703,10 @@ fn p2_runs_as_they_were_refused_on_a_removed_row_and_on_a_number() {
 fn p2_a_run_s_bytes_as_the_judge_reads_them() {
     let mut answers = Vec::new();
     for listen in [false, true] {
-        let mut copy = Copy::new();
+        let mut copy = Copy::new(&OPTS);
         if listen {
+            #[cfg(feature = "tally")]
+            copy.g.fold_runs(false);
             copy.listen(true);
             copy.take();
         }
@@ -991,8 +752,8 @@ fn p2_a_run_s_bytes_as_the_judge_reads_them() {
 /// folds a merge's run a record at a time, since each field record moves
 /// the row's end at the log end (`expiry.applied`), which the run's pass
 /// does not mirror; a row with none folds it in one pass. On the leader,
-/// from its tail rows, and on the follower, from bytes, each as its twin
-/// that listens, so folds each record alone.
+/// from its tail rows, and on the follower, from bytes, each as its twin,
+/// which folds each record alone.
 #[test]
 fn p2_a_row_with_an_end_folds_a_run_a_record_at_a_time() {
     let obj =

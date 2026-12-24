@@ -35,19 +35,11 @@ use wire::Keys;
 use crate::consensus::verbs;
 use crate::node::{NodeOut, LOCAL};
 
+pub use wire::code::{BAD_SHAPE, ENDED, WRONG_PROJECT};
+
 /// The protocol version Node speaks: the one version of slice 1 (SHAPES
 /// 7.1 field 2).
 pub const VERSION: u8 = frame::VERSION;
-
-/// SHAPES 11.7's `bad-shape`: a `HELLO` or a frame that does not decode.
-pub const BAD_SHAPE: u8 = 5;
-
-/// SHAPES 11.7's `ended`: a link that a newer link to the same peer
-/// replaced.
-pub const ENDED: u8 = 102;
-
-/// SHAPES 11.7's `wrong-project`: a peer of another project.
-pub const WRONG_PROJECT: u8 = 123;
 
 /// One link that is up: its peer's kind, and a member's id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +61,7 @@ pub(crate) struct Links {
     asks: Vec<u8>,
     /// Each of them: its link, its verb, its flags, and where its body
     /// starts and ends in `asks`.
-    spans: Vec<Kept>,
+    spans: Vec<KeptMessage>,
     /// The ask number of the last call each client link sent: the next one
     /// must be above it (SHAPES 7.5 field 1).
     last_call: BTreeMap<u32, u64>,
@@ -84,8 +76,8 @@ pub(crate) struct Links {
     lent: bool,
     /// The room the strict reads keep a wide object's keys in.
     keys: Keys,
-    /// Under `Inside`, this server's peer id and each member's, by its
-    /// member id: a member's Raft verbs are read then.
+    /// This server's peer id and each member's, by its member id: a
+    /// member's Raft verbs are read once it is known.
     ids: Option<(u64, BTreeMap<[u8; 16], u64>)>,
     /// The last frame's `PING`s from members: each member's id and its
     /// clock (for writer time).
@@ -103,9 +95,8 @@ pub(crate) struct Links {
 }
 
 impl Links {
-    /// Under `Inside`: this server's peer id, and each member's by its
-    /// member id, which a member's Raft verbs name (spec/SHELL.md 2.6).
-    pub(crate) fn inside(&mut self, me: u64, peers: BTreeMap<[u8; 16], u64>) {
+    /// This server's peer id, and each member's by its member id, which a member's Raft verbs name (spec/SHELL.md 2.6).
+    pub(crate) fn know(&mut self, me: u64, peers: BTreeMap<[u8; 16], u64>) {
         self.ids = Some((me, peers));
     }
 
@@ -265,7 +256,7 @@ impl Links {
             // member, for the relays; a `SUB` and an `END`, for `flow`;
             // each kept in the frame's order.
             ANSWER | SUB | END => self.keep(link, p.verb, p.flags, body),
-            // A Raft verb (SHAPES 7.4), from a member under `Inside`, read
+            // A Raft verb (SHAPES 7.4), from a member, read
             // under `links.7`'s bound and naming the link's member and this
             // server (spec/SHELL.md 2.6).
             v if verbs::is_verb(v) => l.role == Role::Member && self.take_verb(link, l.member, p.verb, p.flags, body),
@@ -325,7 +316,7 @@ impl Links {
     fn keep(&mut self, link: u32, verb: u8, flags: u8, body: &[u8]) -> bool {
         let from = len64(&self.asks);
         self.asks.extend_from_slice(body);
-        self.spans.push(Kept { link, verb, flags, from, to: len64(&self.asks) });
+        self.spans.push(KeptMessage { link, verb, flags, from, to: len64(&self.asks) });
         true
     }
 
@@ -337,12 +328,12 @@ impl Links {
     /// Lends out the last step's asks and answers, with where each sits,
     /// so the routing can read them while it changes Node; [`Links::lend_back`]
     /// gives them back.
-    pub(crate) fn lend(&mut self) -> (Vec<u8>, Vec<Kept>) {
+    pub(crate) fn lend(&mut self) -> (Vec<u8>, Vec<KeptMessage>) {
         (core::mem::take(&mut self.asks), core::mem::take(&mut self.spans))
     }
 
     /// Takes back what [`Links::lend`] lent.
-    pub(crate) fn lend_back(&mut self, asks: Vec<u8>, spans: Vec<Kept>) {
+    pub(crate) fn lend_back(&mut self, asks: Vec<u8>, spans: Vec<KeptMessage>) {
         self.asks = asks;
         self.spans = spans;
     }
@@ -377,7 +368,7 @@ impl Links {
 /// One message kept from the last step's frame: its link, its verb, its
 /// flags, and where its body starts and ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Kept {
+pub(crate) struct KeptMessage {
     pub(crate) link: u32,
     pub(crate) verb: u8,
     pub(crate) flags: u8,

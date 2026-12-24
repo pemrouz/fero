@@ -10,7 +10,7 @@
 // through the link, in a fresh Node process, must load and export that id (so a module missing
 // from dist/, or an entry that does not load, fails). A hand edit inside dist/ that still loads
 // is not caught: that needs `data`'s build to write a list of its files' hashes
-// (spec/SURFACE.md 7.2).
+// (spec/SURFACE.md 7.2 item 32).
 //
 // The checkout is DATA_DIR, or `data` next to this repo. It must be a clean git checkout of
 // pemrouz/data at PIN, below. The tool runs data's own build (`node build.mjs`, which writes the
@@ -26,7 +26,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 /** The data-5 commit fero's TypeScript is built and tested against. Moved only on purpose, in its own commit. */
-export const PIN = '149fc4781cd6e2bfb784badb5af0e8f223b8897e'
+export const PIN = '089fbe011cf47359b2f98eab167779b170423465'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const dir = path.resolve(process.env.DATA_DIR ?? path.join(root, '..', 'data'))

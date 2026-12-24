@@ -121,8 +121,8 @@ fn a_steady_table_stops_taking_room() {
 
 /// A link that leaves and comes back again and again within one beat takes
 /// no room: its slot, used again, goes on the beat's list of links heard
-/// once. (As first built, each return put it on the list again, so the
-/// list grew with every return until its beat came round.)
+/// once. (Were each return to put it on the list again, the list would
+/// grow with every return until its beat came round.)
 #[test]
 fn a_link_that_returns_in_one_beat_takes_no_room() {
     let (mut d, mut fx) = warm(8, 3);

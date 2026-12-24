@@ -401,8 +401,16 @@ pub fn body_crc(mut crc: u32, body: &[u8]) -> u32 {
     update(crc, body.get(ix64(done)..).unwrap_or(&[]))
 }
 
+/// The bytes of the whole frame `bytes` starts, by its header's length
+/// field alone; none where they end before it does.
+pub(crate) fn whole_len(bytes: &[u8]) -> Option<u64> {
+    let mut r = Reader::new(bytes);
+    r.take(4).ok()?;
+    Some(u64::from(HEAD) + u64::from(r.u32().ok()?))
+}
+
 /// One message by its length alone: its verb and its body.
-fn loose_message<'a>(r: &mut Reader<'a>) -> Result<(u8, &'a [u8]), Refused> {
+pub(crate) fn loose_message<'a>(r: &mut Reader<'a>) -> Result<(u8, &'a [u8]), Refused> {
     let mut w = *r;
     let verb = w.u8()?;
     w.u8()?;

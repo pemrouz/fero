@@ -5,9 +5,6 @@
 //! A test that reaches a rule marker calls `common::arm` first, so a stray
 //! `RULE_OFF` in the shell cannot turn it red (DESIGN 1.3).
 
-use core::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
@@ -19,18 +16,9 @@ use kernel::{Big, Chunks, KeyWords, Place};
 use rule::copy::bites_saying;
 use wire::Version;
 
-#[allow(dead_code, reason = "this file makes no group: it takes common's arm only")]
 mod common;
 use common::draw::Seeded;
-
-/// The message a closure panicked with, or none if it returned.
-fn panic_text(f: impl FnOnce()) -> Option<String> {
-    let err = catch_unwind(AssertUnwindSafe(f)).err()?;
-    if let Some(s) = err.downcast_ref::<String>() {
-        return Some(s.clone());
-    }
-    Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
-}
+use common::panic_text;
 
 // ---- long rows ----
 
@@ -229,9 +217,11 @@ fn a_key_of_88_bytes_fits_its_place_only_with_no_value() {
 }
 
 /// Word 3 holds a long row's buffer in its low half and the saved copy in
-/// its high half (DESIGN 2.3): setting either keeps the other, as the
-/// value moves apart and back. The value's bytes copy out as the place
-/// reads them, onto what the buffer holds.
+/// its high half (DESIGN 2.3), or, for a place made in the window, with
+/// the half's top bit set, where its notice is (spec/SURFACE.md 5.15):
+/// setting either keeps the other, as the value moves apart and back.
+/// The value's bytes copy out as the place reads them, onto what the
+/// buffer holds.
 #[test]
 fn the_saved_copy_and_a_long_rows_buffer_share_word_3() {
     let mut big = Big::new();
@@ -239,17 +229,20 @@ fn the_saved_copy_and_a_long_rows_buffer_share_word_3() {
     let mut p = made(&mut big, &key, &run(b'a', 100));
     let n = p.big().expect("a long row");
     assert_eq!((p.mark(), p.saved()), (0, None));
-    p.set_mark(7, Some(3));
+    p.set_mark(7, 3);
     assert_eq!((p.mark(), p.saved(), p.big()), (7, Some(3), Some(n)));
     assert_eq!(p.word(3), (4 << 32) | u64::from(n + 1));
     p.set_value(&mut big, b"short");
     assert_eq!((p.saved(), p.big()), (Some(3), None), "the buffer goes back, the copy stays");
     p.set_value(&mut big, &run(b'b', 90));
     assert_eq!((p.saved(), p.big().is_some()), (Some(3), true), "a buffer again, the copy still");
-    p.set_mark(8, None);
-    assert_eq!((p.mark(), p.saved(), p.big().is_some()), (8, None, true));
-    p.set_mark(9, Some(u32::MAX - 1));
-    assert_eq!(p.saved(), Some(u32::MAX - 1));
+    p.set_made(8, 5);
+    assert_eq!((p.mark(), p.saved(), p.made_notice(), p.big().is_some()), (8, None, Some(5), true));
+    p.set_made_notice(6);
+    assert_eq!((p.mark(), p.saved(), p.made_notice()), (8, None, Some(6)));
+    assert_eq!(p.word(3) >> 32, (1 << 31) | 6);
+    p.set_mark(9, (1 << 31) - 2);
+    assert_eq!((p.saved(), p.made_notice()), (Some((1 << 31) - 2), None));
     assert_eq!(read(&p, &big), (key.clone(), run(b'b', 90)));
     // The value copies out after what the buffer held, long or inline.
     let mut out = b"x".to_vec();
@@ -260,8 +253,8 @@ fn the_saved_copy_and_a_long_rows_buffer_share_word_3() {
     p.copy_value(&big, &mut out);
     assert_eq!(out, b"xinline");
     assert_eq!(
-        panic_text(|| p.set_mark(1, Some(u32::MAX))).as_deref(),
-        Some("row-store.3: a window saves one copy a place")
+        panic_text(|| p.set_mark(1, (1 << 31) - 1)).as_deref(),
+        Some("row-store.3: a window saves fewer than 2^31 copies")
     );
 }
 

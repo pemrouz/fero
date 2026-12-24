@@ -1,0 +1,586 @@
+//! A change is copied from its ask once (CP2, DESIGN 5.5), by `wire`'s
+//! record writer in `batch.rs`. The take's files (`TAKE_FILES`: the
+//! judge's, a call's take, the open batch and the tail) name a word that
+//! copies bytes or makes a buffer to copy them into (`COPY_WORDS`) only
+//! at the sites `COPY_SITES` lists, each
+//! with how many times and why it makes no second copy. So a change
+//! copied first into a buffer of its own, which the tally's counters
+//! cannot see, turns the scan red. It cannot see a copy made through a
+//! call it does not name.
+
+use std::fs;
+use std::path::Path;
+
+use scan::{is_ident, shipped, Line};
+
+/// The files the take runs an ask's change through (CP2): the judge and the
+/// files it is split into (`end_value.rs`, `reckon.rs`, `whole.rs`), the
+/// open batch it writes each record into, and the tail, whose row holds
+/// where the change's path and value sit in the batch, never their bytes.
+/// A call's take (`calls.rs`) is one too: a call holds no change, and its
+/// take record copies its row key once, by the same writer. So is a
+/// hand-in (`hand.rs`): it hands each change to the judge as an ask of one
+/// write, read in place, and copies none of its bytes. So is the check for
+/// a live run (`run_stream.rs`): it reads an ask's row key in place, and
+/// copies only the partition's name of a call taken. The walk of the log
+/// end (`shape.rs`) reads a key's records in the batches, folding them into
+/// buffers of its own to read, never into the batch, and the seal's
+/// expiries (`expiry.rs`) write records that hold a row key and no change:
+/// both are listed so a new site is seen. `group.rs` only hands the asks
+/// on; every other file gets from the judge a key, a hash or numbers,
+/// never the change.
+const TAKE_FILES: [&str; 11] = [
+    "batch.rs",
+    "calls.rs",
+    "end_value.rs",
+    "expiry.rs",
+    "hand.rs",
+    "judge.rs",
+    "reckon.rs",
+    "run_stream.rs",
+    "shape.rs",
+    "tail.rs",
+    "whole.rs",
+];
+
+/// Words that copy bytes, or make or fill a buffer to copy them into: a
+/// call that copies a slice, a collection built, a value pushed, a type
+/// that holds a buffer, a conversion that may build one, and the kernel's
+/// own `put` and `pack`. Every word that starts `put_`, `wire`'s writers,
+/// is one too.
+const COPY_WORDS: [&str; 37] = [
+    "to_vec",
+    "to_owned",
+    "into_owned",
+    "to_string",
+    "format",
+    "String",
+    "Box",
+    "Vec",
+    "vec",
+    "VecDeque",
+    "extend",
+    "extend_from_slice",
+    "extend_from_within",
+    "copy_from_slice",
+    "clone_from_slice",
+    "clone_from",
+    "copy_within",
+    "clone",
+    "cloned",
+    "copied",
+    "collect",
+    "concat",
+    "join",
+    "repeat",
+    "push",
+    "insert",
+    "resize",
+    "append",
+    "splice",
+    "into",
+    "try_into",
+    "From",
+    "Into",
+    "put",
+    "pack",
+    "set_at",
+    "set_each",
+];
+
+/// Each copy word the take's files name: the file, the word, how many
+/// times, and why none of them is a second copy of a change. A word named
+/// more or fewer times than this, or one not listed, turns the scan red, so
+/// a new copy is seen, and is given its reason here or taken out.
+const COPY_SITES: [(&str, &str, usize, &str); 70] = [
+    ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
+    ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
+    ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
+    ("batch.rs", "put_change_record", 2, "the one copy of a change, brought in and called"),
+    (
+        "batch.rs",
+        "put_set_record",
+        2,
+        "an op's record, brought in and called: it copies the change's key once, and the \
+         result the judge made, never the operand",
+    ),
+    (
+        "batch.rs",
+        "put_change_record_ending",
+        2,
+        "a whole-row set's record with a ttl, brought in and called: the one copy of its \
+         change, as `put_change_record`'s, and the row's end after it, a number",
+    ),
+    (
+        "batch.rs",
+        "put_set_record_ending",
+        2,
+        "a whole-row set's record with a ttl whose value the judge gave apart (an op's, a merge's or a touch's), \
+         brought in and called: as `put_set_record`'s, and the row's end after it, a number",
+    ),
+    (
+        "batch.rs",
+        "put_expiry_record",
+        2,
+        "an expiry record, brought in and called: it copies a row key once, and holds no \
+         change, only its numbers, a path of one byte and the reason",
+    ),
+    ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
+    (
+        "batch.rs",
+        "put_mark_record",
+        2,
+        "a bare mark, which copies no change and no key, only its numbers and slot, brought in and called",
+    ),
+    (
+        "batch.rs",
+        "put_u32",
+        2,
+        "the seal's checksum, brought in and written after the records: four bytes, not a change",
+    ),
+    (
+        "calls.rs",
+        "Vec",
+        7,
+        "brought in; the running calls, a token and numbers each; the buffers of the values kept for ends that \
+         wait, the list of them and a new one; the list of those free; and the names of the running calls' \
+         partitions",
+    ),
+    ("calls.rs", "vec", 1, "the path that brings `Vec` in"),
+    (
+        "calls.rs",
+        "push",
+        6,
+        "a running call, a call handed up, the `unknown` of a loss and of a drop, a buffer given back and a new \
+         buffer: tokens and numbers",
+    ),
+    (
+        "calls.rs",
+        "extend_from_slice",
+        1,
+        "the value of an end that waits, kept until its commit: a call's return value or its refusal's reason, \
+         never a change",
+    ),
+    (
+        "calls.rs",
+        "put",
+        1,
+        "the take record into the open batch, which copies the call's row key: a call holds no change",
+    ),
+    (
+        "calls.rs",
+        "copy_within",
+        1,
+        "the name of a running call's partition moved down when a call before it leaves: a row key's first step, \
+         never a change",
+    ),
+    ("expiry.rs", "vec", 1, "the path that brings `Vec` in"),
+    (
+        "expiry.rs",
+        "Vec",
+        3,
+        "brought in; the buffer a row's key is copied into for its expiry record, and the room a key kept in the \
+         big table is read into: a key, never a change",
+    ),
+    (
+        "expiry.rs",
+        "copied",
+        2,
+        "a row's two ends read out of the side table by place, and an overlay key's end out of the one by id: numbers",
+    ),
+    (
+        "expiry.rs",
+        "put",
+        3,
+        "`Expiry::put` made, which sets a row's two ends, and called once; and the expiry record into the open \
+         batch: numbers, and a record that copies a row key and no change",
+    ),
+    (
+        "expiry.rs",
+        "put_place",
+        5,
+        "`Expiry::put_place` made, `Expiry::put` on a place already found, and called four times: a row's two \
+         ends, numbers",
+    ),
+    (
+        "expiry.rs",
+        "insert",
+        3,
+        "a row's two ends into the side table by place, as they change and as a loss's or a drop's reset puts \
+         them back; and an overlay key's end into the one by id: numbers",
+    ),
+    (
+        "expiry.rs",
+        "put_overlay",
+        2,
+        "`Expiry::put_overlay` made, which sets an overlay key's end, and called once: a number",
+    ),
+    (
+        "expiry.rs",
+        "push",
+        3,
+        "an end and its row into the heap, as it is put and twice as the heap is made again: numbers",
+    ),
+    (
+        "expiry.rs",
+        "extend_from_slice",
+        2,
+        "the key of a row that goes, from its place or from the overlay, into the expiry's own buffer, which the \
+         record writer copies once into the batch: a key, not a change, copied so the batch may be borrowed",
+    ),
+    (
+        "hand.rs",
+        "push",
+        3,
+        "the `unknown` of a late hand-in's change, the refusal of an outside ask that names the slot leader's \
+         own stream, and a whole hand-in's `disk-full`: a token and a code each",
+    ),
+    (
+        "end_value.rs",
+        "extend_from_slice",
+        1,
+        "a touch's value, read at the log end, into the judge's room, which the record writer copies once into the \
+         batch: a touch holds no value, so this is no copy of an ask's change, but the row's value is copied twice \
+         (spec/SURFACE.md 5.13)",
+    ),
+    (
+        "end_value.rs",
+        "set_at",
+        2,
+        "brought in and called: the row after an op's result, made only to measure it when it might pass 64 MiB \
+         (`writer-judging.8`), into the judge's own room, never into the batch",
+    ),
+    (
+        "judge.rs",
+        "Vec",
+        6,
+        "the warming's four lists (the asks' hashes, the same sorted with their places, the finds, and in a step with \
+         a bare mark the places of the asks with a key), and the rooms of an op's result and of the row measured \
+         after it",
+    ),
+    ("judge.rs", "vec", 6, "the path that names each of those `Vec`s"),
+    ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
+    (
+        "judge.rs",
+        "push",
+        20,
+        "into those lists; the step's answers and judgements, which hold numbers; the tail rows of a record and of a \
+         session's end, which hold numbers and where the change sits in the batch; and what a batch's item changed \
+         and gave (`whole.rs`): log-end facts, stream notes and versions, numbers and at most 9 bytes each",
+    ),
+    (
+        "judge.rs",
+        "put",
+        11,
+        "records into the open batch, one an ask (a take, an op's or a given set, one with an end, a logged refusal, \
+         a session's end, a remove of nothing, a bare mark), a new key into the overlay and its entry into the key \
+         index, and a row's two ends as a write moves them",
+    ),
+    ("judge.rs", "put_overlay", 1, "an overlay key's end set as a write moves it: a number"),
+    (
+        "judge.rs",
+        "put_number",
+        2,
+        "an op's result, brought in and called: a number of at most 9 bytes made from the bits the judge worked out, \
+         into the judge's own room, which the record and the tail row copy: no change's bytes",
+    ),
+    ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
+    (
+        "judge.rs",
+        "repeat",
+        3,
+        "the judge's own `repeat`, for an ask at or below its mark, defined and called for a write and for a bare mark",
+    ),
+    ("run_stream.rs", "Vec", 2, "brought in, and the buffer of the running calls' partition names a name is put into"),
+    ("run_stream.rs", "vec", 1, "the path that brings `Vec` in"),
+    ("run_stream.rs", "push", 1, "the tag of a taken call's partition name: a byte"),
+    (
+        "run_stream.rs",
+        "extend_from_slice",
+        1,
+        "the payload of a taken call's partition name, the first step of its row key: a call holds no change, \
+         and a write's key is only compared",
+    ),
+    ("shape.rs", "vec", 1, "the path that brings `Vec` in"),
+    (
+        "shape.rs",
+        "VecDeque",
+        2,
+        "brought in, and the index's links: beside each row it holds, the row before of its key, its key's code \
+         and its batch's number, pushed at the back as a row is indexed and let go at the front as it is applied: \
+         numbers, no change's bytes",
+    ),
+    (
+        "shape.rs",
+        "Vec",
+        11,
+        "brought in; the index's open table, the read's chain, the kept folds, each one's value, the spare buffers \
+         (a list of them, each a `Vec`), the fold's second buffer, the table made again twice the size, a new \
+         spare buffer made with it, and the type a buffer's room is read from: numbers, and buffers a read folds \
+         into",
+    ),
+    (
+        "shape.rs",
+        "push",
+        5,
+        "a row onto the read's chain, a kept fold into its list, a let-go fold's buffer onto the spares, twice \
+         (the index made again, and a key let go as its rows are applied), and a new spare buffer made as the \
+         table grows: numbers and buffers, no change's bytes",
+    ),
+    (
+        "shape.rs",
+        "extend_from_slice",
+        2,
+        "a read's start value, the applied row, and a whole-row record's value met by the fold: a read of the log \
+         end at the judge (DESIGN 2.5), never into the batch, so no second copy of the take; its room is CP1's",
+    ),
+    ("shape.rs", "resize", 1, "the open table made again twice the size, with empty slots"),
+    ("shape.rs", "set_at", 2, "the read's fold of a field write, brought in and called"),
+    (
+        "shape.rs",
+        "set_each",
+        2,
+        "the read's fold of a run of field sets one step deep, a merge's, in one pass into the fold's second \
+         buffer (spec/SURFACE.md 5.12), brought in and called",
+    ),
+    (
+        "tail.rs",
+        "VecDeque",
+        9,
+        "the tail rows and batch rows, brought in, held, and read by two helpers; the results ops made whose \
+         answers wait, held and taken out by two helpers (the first entry, then a search); and the place of each \
+         list that waits, in the order put",
+    ),
+    (
+        "tail.rs",
+        "copy_from_slice",
+        3,
+        "an op's result, at most 9 bytes, kept with its answer until the commit: a number the judge made, \
+         not a change's bytes; and the key of a batch's list written into a result's room and \
+         read out of it, 8 bytes",
+    ),
+    (
+        "tail.rs",
+        "Vec",
+        4,
+        "the rests, brought in and held, and the room a drop builds them again in; and the lists of client \
+          batches' answers that wait, in one buffer",
+    ),
+    (
+        "tail.rs",
+        "put",
+        2,
+        "a client batch's answer list kept until its commit, defined and called: versions \
+         and op results the judge made, never a change",
+    ),
+    (
+        "tail.rs",
+        "extend_from_slice",
+        1,
+        "that list into the one buffer the lists that wait share, its room kept: versions and op results, never \
+         a change",
+    ),
+    ("tail.rs", "vec", 1, "the path that brings `Vec` in"),
+    (
+        "tail.rs",
+        "push",
+        5,
+        "each of the five, in the file's order: `Tail::push` itself, which takes a tail row; in `rest`, an answer \
+         sent at once when nothing is left to wait for; in `hold`, a rest kept; in `hand`, a handed-in write's own \
+         answer made a rest; and in `drop_answers`, a rest a drop keeps. Each holds numbers, spans and tokens, never \
+         a change's bytes",
+    ),
+    (
+        "tail.rs",
+        "copy_within",
+        1,
+        "the lists that wait packed to the front of their one buffer, in order, once \
+         the bytes let go pass theirs: versions and op results the judge made, never a change, and at most as \
+         many bytes moved as were let go",
+    ),
+    ("tail.rs", "copied", 2, "a batch row read out of its deque: numbers"),
+    ("whole.rs", "vec", 1, "the path that brings `Vec` in"),
+    (
+        "whole.rs",
+        "Vec",
+        13,
+        "brought in; a batch's log-end facts, stream notes and versions, kept while it is judged; its answer list, \
+         and the room of one version in it: numbers, never a change; the room of one record's key a merge or a room \
+         write makes; a room write's given rows' steps, where each sits, and the keys of the rows it removes; and the \
+         walk's and its closure's arguments that name two of those",
+    ),
+    (
+        "whole.rs",
+        "push",
+        8,
+        "a client batch's answer list: an array's tag for it and for each item, and a bytes tag; and the counts in a \
+         merge's and a room write's records' keys, and where a given row's step sits: numbers",
+    ),
+    ("whole.rs", "put_varint", 3, "brought in, and the two arrays' lengths written"),
+    ("whole.rs", "put_bytes", 2, "brought in, and an item's version written as bytes"),
+    ("whole.rs", "put_position", 2, "brought in, and an item's version made a position"),
+    (
+        "whole.rs",
+        "put_step",
+        3,
+        "brought in and called: a merge's record's path step, one key of the operand, into the room of its key, and \
+         a room write's given row's step, into its list of steps",
+    ),
+    (
+        "whole.rs",
+        "extend_from_slice",
+        7,
+        "an op's result the judge made, at most 9 bytes, into the answer list; and the key of a merge's or a room \
+         write's record, made in a room of its own (spec/SURFACE.md 5.9): a merge's row key; a set's room step and \
+         its row's step; a remove's key; and a removed key's length and bytes into the walk's list. Only the key is \
+         copied twice (7.3 item 23), never a value: a set's value is the ask's own bytes, given apart, which the \
+         record writer copies once, as it copies a plain write's change",
+    ),
+    ("whole.rs", "put", 1, "a place's ends put back with the batch: numbers"),
+    ("whole.rs", "put_overlay", 1, "an overlay key's end put back with the batch: a number"),
+    (
+        "whole.rs",
+        "pack",
+        1,
+        "a refused item's key packed into words on the stack, to find it again once its batch is put back",
+    ),
+];
+
+/// Where a file of the take names a copy word other than `COPY_SITES`
+/// says, as `file: word`, with how many times and how many it should. Read
+/// in its shipped code, with strings and comments blanked.
+fn copy_broken(name: &str, text: &str) -> Vec<String> {
+    let lines = match shipped(text) {
+        Ok(lines) => lines,
+        Err(n) => return vec![format!("{name}:{n}: a string or a comment that never closes")],
+    };
+    let mut seen: Vec<(&str, usize)> = Vec::new();
+    for Line { bare, .. } in &lines {
+        for word in bare.split(|c: char| !is_ident(c)) {
+            if COPY_WORDS.contains(&word) || word.starts_with("put_") {
+                match seen.iter_mut().find(|(w, _)| *w == word) {
+                    Some((_, n)) => *n += 1,
+                    None => seen.push((word, 1)),
+                }
+            }
+        }
+    }
+    let sites: Vec<(&str, usize)> = COPY_SITES.iter().filter(|s| s.0 == name).map(|s| (s.1, s.2)).collect();
+    let mut out = Vec::new();
+    for &(word, n) in &seen {
+        let want = sites.iter().find(|(w, _)| *w == word).map_or(0, |s| s.1);
+        if n != want {
+            out.push(format!("{name}: `{word}` {n} times, not {want}"));
+        }
+    }
+    for &(word, want) in &sites {
+        if !seen.iter().any(|(w, _)| *w == word) {
+            out.push(format!("{name}: `{word}` 0 times, not {want}"));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_take_copies_a_change_once() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut broken = Vec::new();
+    for name in TAKE_FILES {
+        broken.extend(copy_broken(name, &fs::read_to_string(src.join(name)).unwrap()));
+    }
+    assert!(
+        broken.is_empty(),
+        "the take names a copy COPY_SITES does not give a reason for (CP2):\n{}",
+        broken.join("\n")
+    );
+    for (file, word, _, why) in COPY_SITES {
+        assert!(TAKE_FILES.contains(&file) && !why.is_empty(), "{file}: `{word}` is no site of the take");
+        assert!(COPY_WORDS.contains(&word) || word.starts_with("put_"), "{file}: `{word}` is no copy word");
+    }
+}
+
+#[test]
+fn the_copy_scan_can_fail() {
+    // A change copied into a buffer of its own before the batch's write
+    // passes the tally's counters: the batch still copies it once. The scan
+    // must see each; the same text in a comment, a string or a unit test
+    // module, it must not.
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let read = |name: &str| fs::read_to_string(src.join(name)).unwrap();
+    let planted = |text: &str, from: &str, to: &str| {
+        assert!(text.contains(from), "the plant's anchor is gone: {from}");
+        text.replacen(from, to, 1)
+    };
+    let (judge, batch) = (read("judge.rs"), read("batch.rs"));
+    let take = "self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch))";
+    let write = "put_change_record(&mut self.bytes, s, &n, c);";
+    let bad = [
+        ("judge.rs", planted(&judge, "Put::Change(&ch)", "Put::Change(&Change::read(&ch.bytes().to_vec()))")),
+        (
+            "judge.rs",
+            planted(
+                &judge,
+                take,
+                &format!("self.held.clear();\n        self.held.extend_from_slice(ch.bytes());\n        {take}"),
+            ),
+        ),
+        (
+            "judge.rs",
+            planted(
+                &judge,
+                take,
+                &format!("for &b in ch.bytes() {{\n            self.held.push(b);\n        }}\n        {take}"),
+            ),
+        ),
+        ("judge.rs", planted(&judge, take, &format!("let held: Held = ch.bytes().into();\n        {take}"))),
+        ("judge.rs", planted(&judge, take, &format!("{take}\n        {take}"))),
+        ("batch.rs", planted(&batch, write, &format!("let held = c.bytes().to_owned();\n                {write}"))),
+        (
+            "batch.rs",
+            planted(&batch, write, &format!("self.bytes.extend_from_slice(c.bytes());\n                {write}")),
+        ),
+        (
+            "batch.rs",
+            planted(
+                &batch,
+                write,
+                &format!("wire::text::put_bytes(&mut self.held, c.bytes());\n                {write}"),
+            ),
+        ),
+        ("batch.rs", planted(&batch, write, &format!("{write}\n                {write}"))),
+    ];
+    for (k, (name, text)) in bad.iter().enumerate() {
+        assert!(!copy_broken(name, text).is_empty(), "plant {k} in {name} not seen");
+    }
+    let copy = "self.bytes.extend_from_slice(c.bytes());";
+    let fine = [
+        planted(&batch, write, &format!("// {copy}\n                {write}")),
+        planted(&batch, write, &format!("let why = \"{copy}\";\n                {write}")),
+        format!("{batch}\n#[cfg(test)]\nmod tests {{\n    fn f(b: &mut Vec<u8>) {{\n        b.extend_from_slice(&[1]);\n    }}\n}}\n"),
+    ];
+    for (k, text) in fine.iter().enumerate() {
+        assert!(
+            copy_broken("batch.rs", text).is_empty(),
+            "fine text {k} reported: {:?}",
+            copy_broken("batch.rs", text)
+        );
+    }
+    // A word counted where no site is listed, and a listed site gone.
+    assert_eq!(copy_broken("end.rs", "let k = key.to_vec();"), ["end.rs: `to_vec` 1 times, not 0"]);
+    assert_eq!(
+        copy_broken("batch.rs", ""),
+        [
+            "batch.rs: `Vec` 0 times, not 2",
+            "batch.rs: `vec` 0 times, not 1",
+            "batch.rs: `put` 0 times, not 1",
+            "batch.rs: `put_change_record` 0 times, not 2",
+            "batch.rs: `put_set_record` 0 times, not 2",
+            "batch.rs: `put_change_record_ending` 0 times, not 2",
+            "batch.rs: `put_set_record_ending` 0 times, not 2",
+            "batch.rs: `put_expiry_record` 0 times, not 2",
+            "batch.rs: `put_outcome_record` 0 times, not 2",
+            "batch.rs: `put_mark_record` 0 times, not 2",
+            "batch.rs: `put_u32` 0 times, not 2",
+        ]
+    );
+}

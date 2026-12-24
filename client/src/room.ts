@@ -24,7 +24,7 @@ import { type Change, type Step } from './codec/change.ts'
 import { FeroError, refused } from './error.ts'
 import { isLens } from './lens.ts'
 import { holdsOp, isOp } from './op.ts'
-import { INHERITED, type Key, stepOf, textOf } from './key.ts'
+import { type Key, badStep, stepFault, stepOf, textOf } from './key.ts'
 import { pastCap } from './size.ts'
 import { type Tally } from './write.ts'
 
@@ -70,20 +70,17 @@ export const roomAtIssue = (resource: string, steps: readonly unknown[], type: '
   const text = made.map(textOf)
   const o = optsFault(resource, opts)
   if (o !== null) return o
-  // The room's step, as `keyAtIssue` checks each step (`write-surface.3`).
-  const s = made[0]
   // Defensive: both callers (index.ts's lens host and server/run.ts's) come here only for a lens of one
   // step, so no test reaches this line; it keeps a room write's key one step if a caller changes.
   if (made.length !== 1) return refused('bad-path', resource, { key: text, detail: `a room of ${made.length} steps` })
-  if (steps.some((x) => typeof x === 'number' && Math.abs(x) >= 2 ** 53)) return refused('invalid-key', resource, { key: text, detail: 'a number step at or past 2^53' })
-  if (typeof s !== 'string' && typeof s !== 'number') return refused('invalid-key', resource, { key: text, detail: `a step of ${typeof s}` })
-  if (s === '' || (typeof s === 'string' && INHERITED.has(s))) return refused('invalid-key', resource, { key: text, detail: s === '' ? 'an empty step' : `the step ${s}` })
+  const bad = stepFault(resource, steps, made, text)
+  if (bad !== null) return bad
   if (type === 'update') {
     if (!isPlain(rows)) {
       return refused('bad-arg', resource, { key: text, detail: 'room.set of a value that is not a plain object', hint: 'Give room.set one object of the rows: room.set({ [key]: row }).' })
     }
     for (const k of Object.keys(rows)) {
-      if (k === '' || INHERITED.has(k)) return refused('invalid-key', resource, { key: [...text, k], detail: k === '' ? 'a row of an empty key' : `the row key ${k}` })
+      if (badStep(k)) return refused('invalid-key', resource, { key: [...text, k], detail: k === '' ? 'a row of an empty key' : `the row key ${k}` })
       const row = rows[k]
       if (row === undefined) return refused('unencodable', resource, { key: [...text, k], detail: 'a row that is undefined' })
       if (holdsOp(row)) return refused('bad-arg', resource, { key: [...text, k], detail: 'an op in a room\'s row', hint: 'Give each row as plain data: a room write takes no op.' })

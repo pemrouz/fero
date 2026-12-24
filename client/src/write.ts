@@ -12,10 +12,12 @@ import { rule } from './rule.ts'
 import { Refused } from './codec/num.ts'
 import { type AskBody, type AskWrite, type Guard, type Op, MORE_OP, TTL_MOST, encodeAskItem } from './codec/ask.ts'
 import { type Change, HAS_MORE } from './codec/change.ts'
-import { readVersionText } from './codec/version.ts'
-import { FeroError, refused } from './error.ts'
+import { type Answer } from './codec/answer.ts'
+import { type Parts, readVersionText, versionText } from './codec/version.ts'
+import { type AttemptName, type ErrorParts, FeroError, fromWire, refused } from './error.ts'
+import { Ack } from './handle.ts'
 import { type Key, depthOf, keyAtIssue } from './key.ts'
-import { type Attempt } from './session.ts'
+import { type Attempt } from './attempt.ts'
 import { isFn } from './lens.ts'
 import { changeAtIssue, holdsOp } from './op.ts'
 import { TTL_MORE, changeBytes, mergeMore, pastCap, pastRoom } from './size.ts'
@@ -213,7 +215,24 @@ export const encodeWrite = (resource: string, w: Item, marked: boolean, tally: T
  * Whether a write's encoded item carries an op: its kind byte's bit 7 and a more-flags byte of
  * bit 5. A room write sets bit 7 too, with bit 6 (spec/SURFACE.md 5.9): it carries none.
  */
-export const carriesOp = (body: AskBody): boolean => body.kind === 'item' && ((body.bytes[0] ?? 0) & HAS_MORE) !== 0 && body.bytes[1] === MORE_OP
+const carriesOp = (body: AskBody): boolean => body.kind === 'item' && ((body.bytes[0] ?? 0) & HAS_MORE) !== 0 && body.bytes[1] === MORE_OP
+
+/** The text of a version an answer brought, or undefined for none. */
+const versionOf = (v: Parts | null): string | undefined => (v === null ? undefined : versionText(v.epoch, v.seq))
+
+/**
+ * The `Ack` of a write's done answer: its version, and, for an op, the number it made (field 10;
+ * spec/SURFACE.md 5.6 pick 8). A client's write and a handler's both end with it.
+ */
+export const ackOf = (key: readonly string[], ans: Answer, body: AskBody, attempt: AttemptName | null): Ack =>
+  new Ack(key, versionOf(ans.version), ans.skipped, attempt, carriesOp(body) ? ans.result : null)
+
+/**
+ * The FeroError of an answer's refusal (`error-shape.1`), with the version and the reason it
+ * brought. Its retry after is the caller's to pass: a handler's error carries none.
+ */
+export const refusalOf = (ans: Answer, parts: Omit<ErrorParts, 'code'>): Error =>
+  fromWire(ans.code, { ...parts, current: versionOf(ans.current), reason: ans.reason ?? undefined })
 
 /** A deriver's bare mark (SHAPES 7.5 field 14), encoded once: its output slot alone. */
 export const encodeMark = (resource: string, slot: number, tally: Tally): AskBody | FeroError => {
@@ -227,11 +246,12 @@ export const encodeMark = (resource: string, slot: number, tally: Tally): AskBod
 }
 
 /** The body a copy carries: the bytes encoded once at issue. */
-export const bodyOf = (a: Pick<Attempt, 'body' | 'encode'>): AskBody => {
-  if (rule('write-surface.2', () => true, false)) return a.body
-  // Off, each copy encodes the write again from what app code handed in.
-  const again = a.encode()
-  return again instanceof FeroError ? a.body : again
+export const bodyOf = ({ body }: Pick<Attempt, 'body'>, tally: Tally): AskBody => {
+  if (rule('write-surface.2', () => true, false)) return body
+  // Off, each copy makes its bytes again. Nothing keeps the app's value, so it shows only in the
+  // count of encodes (CL2).
+  tally.encodes++
+  return { ...body, bytes: body.bytes.slice() }
 }
 
 /** The deriver's hook on `from`, if it carries one. */

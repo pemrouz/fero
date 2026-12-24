@@ -16,7 +16,7 @@ use crate::judge::Warm;
 use crate::lapse::Lapses;
 use crate::overlay::Overlay;
 use crate::seq::Seq;
-use crate::shape::Ends;
+use crate::shape::Walk;
 use crate::streams::Streams;
 use crate::tail::Tail;
 #[cfg(feature = "tally")]
@@ -78,7 +78,7 @@ pub struct Group {
     pub(crate) calls: Calls,
     /// The judge's index of the tail and its kept folds, for
     /// `shape-rule.2` (`shape.rs`).
-    pub(crate) ends: Ends,
+    pub(crate) walk: Walk,
     pub(crate) lapses: Lapses,
     /// The batch being judged whole, if any (`writer-judging.6`; `whole.rs`).
     pub(crate) whole: Whole,
@@ -87,6 +87,10 @@ pub struct Group {
     pub(crate) expiry: Expiry,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
+    /// For tests only, with the tally: whether the apply folds each record
+    /// alone, never a run in one pass (`Group::fold_runs`).
+    #[cfg(feature = "tally")]
+    pub(crate) alone: bool,
     /// Whether every write the judge takes is entered at once in its row's
     /// pending value: another way, kept for one timed test (feature
     /// `overlay`).
@@ -133,18 +137,20 @@ impl Group {
             tail: Tail::default(),
             warm: Warm::default(),
             calls: Calls::default(),
-            ends: Ends::default(),
+            walk: Walk::default(),
             lapses: Lapses::default(),
             whole: Whole::default(),
             expiry: Expiry::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
+            #[cfg(feature = "tally")]
+            alone: false,
             #[cfg(feature = "overlay")]
             entered: false,
         }
     }
 
-    /// For timing only (spec/SURFACE.md 5.6, the overlay's build): with
+    /// For timing only (spec/SURFACE.md 5.6, "The overlay"): with
     /// `on`, every write the judge takes is entered at once in the pending
     /// value of its row, so a check finds the value made and walks
     /// nothing; off, as the judge ships, a row's value is made at the next
@@ -152,6 +158,25 @@ impl Group {
     #[cfg(feature = "overlay")]
     pub fn enter_at_judging(&mut self, on: bool) {
         self.entered = on;
+    }
+
+    /// For tests only, with the tally (spec/SURFACE.md 5.15): with
+    /// `on` false, the apply folds each record alone, as before the run's
+    /// pass, so a twin copy can hold what each record notes to the fold of
+    /// each alone; on, as the apply ships.
+    #[cfg(feature = "tally")]
+    pub fn fold_runs(&mut self, on: bool) {
+        self.alone = !on;
+    }
+
+    /// Whether the apply folds each record alone: only a test's twin
+    /// (`Group::fold_runs`), never as the apply ships.
+    #[inline(always)]
+    pub(crate) fn alone(&self) -> bool {
+        #[cfg(feature = "tally")]
+        return self.alone;
+        #[cfg(not(feature = "tally"))]
+        false
     }
 
     /// Takes one input. `fx` is cleared first, keeping its capacity, and
@@ -216,7 +241,7 @@ impl Group {
     /// call taken since the last take and still running goes up
     /// (`calls.rs`).
     fn take(&mut self, c: &Chunks, fx: &mut Effects) {
-        self.window.take(c, fx);
+        self.window.take(c, &self.big, fx);
         self.calls.take(self.term, fx);
         self.taken = self.applied;
     }

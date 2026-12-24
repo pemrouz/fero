@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
-import { Cutter, Links, TICK_MS, connect, startClient, stopClient, type Sink } from '../src/live.ts'
+import { Cutter, Sockets, TICK_MS, connect, startClient, stopClient, type SocketSink } from '../src/live.ts'
 import { open } from '../src/index.ts'
 import { ASK, CAP, HEAD, HELLO, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
 import { Writer } from '../src/codec/num.ts'
@@ -136,7 +136,7 @@ test('under a world no socket is dialed, no timer set, no child started, no proc
 
 // The links, on a dialer that is a record of what was asked of it.
 interface Fake { address: string, ends: Ends, sent: Uint8Array[], closed: number }
-const fakes = (): { dialer: (address: string, ends: Ends) => Dialed, made: Fake[], said: string[], sink: Sink } => {
+const fakes = (): { dialer: (address: string, ends: Ends) => Dialed, made: Fake[], said: string[], sink: SocketSink } => {
   const made: Fake[] = []
   const said: string[] = []
   return {
@@ -159,29 +159,29 @@ const fakes = (): { dialer: (address: string, ends: Ends) => Dialed, made: Fake[
 
 test('links: each link is dialed by its address, its up and frames reach the client, and bytes go out on it', () => {
   const t = fakes()
-  const links = new Links(t.sink, t.dialer)
-  links.open(4, '127.0.0.1:1')
-  links.open(5, '127.0.0.1:2')
+  const sockets = new Sockets(t.sink, t.dialer)
+  sockets.open(4, '127.0.0.1:1')
+  sockets.open(5, '127.0.0.1:2')
   assert.deepEqual(t.made.map((f) => f.address), ['127.0.0.1:1', '127.0.0.1:2'])
-  assert.equal(links.size, 2)
+  assert.equal(sockets.size, 2)
   t.made[1]?.ends.up()
   t.made[1]?.ends.data(cat(frame(3, 1), frame(2, 2).subarray(0, 5)))
   t.made[1]?.ends.data(frame(2, 2).subarray(5))
   assert.deepEqual(t.said, ['up 5', `frame 5 ${HEAD + 3}`, `frame 5 ${HEAD + 2}`])
-  links.write(4, Uint8Array.of(1))
-  links.write(9, Uint8Array.of(2))
+  sockets.write(4, Uint8Array.of(1))
+  sockets.write(9, Uint8Array.of(2))
   assert.deepEqual(t.made[0]?.sent, [Uint8Array.of(1)], 'a link that is not open takes nothing')
 })
 
 test('links: close ends the socket and forgets the link; an up that comes after is not the client\'s, and the down is said once', () => {
   const t = fakes()
-  const links = new Links(t.sink, t.dialer)
-  links.open(4, 'a:1')
+  const sockets = new Sockets(t.sink, t.dialer)
+  sockets.open(4, 'a:1')
   const f = t.made[0] as Fake
-  links.close(4)
+  sockets.close(4)
   assert.equal(f.closed, 1, 'the socket was closed')
-  assert.equal(links.size, 0)
-  links.close(4)
+  assert.equal(sockets.size, 0)
+  sockets.close(4)
   assert.equal(f.closed, 1, 'a second close reaches no socket')
   f.ends.up()
   assert.deepEqual(t.said, [], 'an up from a link that is gone is not said')
@@ -192,18 +192,18 @@ test('links: close ends the socket and forgets the link; an up that comes after 
 
 test('links: a down is said once and nothing comes after it, frames of the same push included', () => {
   const t = fakes()
-  const links = new Links(t.sink, t.dialer)
-  links.open(7, 'a:1')
+  const sockets = new Sockets(t.sink, t.dialer)
+  sockets.open(7, 'a:1')
   const ends = (t.made[0] as Fake).ends
   ends.up()
   ends.down()
   ends.down()
   ends.data(frame(1, 1))
   assert.deepEqual(t.said, ['up 7', 'down 7'])
-  assert.equal(links.size, 0)
+  assert.equal(sockets.size, 0)
   // A down in the middle of a push stops the frames after it.
   const u = fakes()
-  const more = new Links({ ...u.sink, deliver: (id, f) => { u.said.push(`frame ${id} ${f.length}`); (u.made[0] as Fake).ends.down() } }, u.dialer)
+  const more = new Sockets({ ...u.sink, deliver: (id, f) => { u.said.push(`frame ${id} ${f.length}`); (u.made[0] as Fake).ends.down() } }, u.dialer)
   more.open(8, 'a:1')
   ;(u.made[0] as Fake).ends.data(cat(frame(1, 1), frame(1, 2)))
   assert.deepEqual(u.said, [`frame 8 ${HEAD + 1}`, 'down 8'], 'the second frame of the push is not given')
@@ -211,14 +211,14 @@ test('links: a down is said once and nothing comes after it, frames of the same 
 
 test('links: closeAll ends every socket; a dial that throws is a link down at once', async () => {
   const t = fakes()
-  const links = new Links(t.sink, t.dialer)
-  links.open(1, 'a:1')
-  links.open(2, 'a:2')
-  links.closeAll()
+  const sockets = new Sockets(t.sink, t.dialer)
+  sockets.open(1, 'a:1')
+  sockets.open(2, 'a:2')
+  sockets.closeAll()
   assert.deepEqual(t.made.map((f) => f.closed), [1, 1])
-  assert.equal(links.size, 0)
+  assert.equal(sockets.size, 0)
   const said: string[] = []
-  const bad = new Links({ up: () => {}, deliver: () => {}, down: (id) => { said.push(`down ${id}`) } }, () => { throw new Error('no port') })
+  const bad = new Sockets({ up: () => {}, deliver: () => {}, down: (id) => { said.push(`down ${id}`) } }, () => { throw new Error('no port') })
   bad.open(3, 'nonsense')
   assert.deepEqual(said, [], 'not at once: in a microtask')
   await Promise.resolve()

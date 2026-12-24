@@ -33,7 +33,7 @@ export interface ResLine {
 }
 
 /** One kind 7 or kind 8 item of a take, for its resource's backing: its kind, and its body past the group. */
-export interface Told { readonly kind: typeof NOTICES | typeof AGAIN, readonly body: Uint8Array }
+export interface ToldItem { readonly kind: typeof NOTICES | typeof AGAIN, readonly body: Uint8Array }
 
 /**
  * What a tell came to: nothing told (`data` does not listen, or the take is lean), told, or told
@@ -46,14 +46,12 @@ export type Telling = 'none' | 'told' | { readonly threw: unknown }
 export interface Backed {
   /** The handle app code reads: a fresh source once user code disposed the last one. */
   readonly data: Data
-  /** Whether `data` listens to the resource, as its last call to `listen` said. */
-  listening(): boolean
   /**
    * Tells one take's items of the resource. Each body is a view of `bytes`. Throws when the take
    * cannot be told: an item that does not read, a refusal of `data`'s, or a source that broke; each
    * is Node's fault or `data`'s, never the app's.
    */
-  tell(bytes: Uint8Array, items: readonly Told[]): Telling
+  tell(bytes: Uint8Array, items: readonly ToldItem[]): Telling
   /** The close: the source disposed, so its last call 7 goes while the resource is open; then every call refused. */
   close(): void
 }
@@ -303,13 +301,11 @@ export class Backing implements RowBacking {
     })
   }
 
-  listening(): boolean { return this.#on && !this.#closed }
-
   /**
    * Reads every item whole into `#ops` (pick 10): true for a listened take, false for a lean one.
    * Items not all listened or all lean are Node's fault (pick 9).
    */
-  #items(bytes: Uint8Array, items: readonly Told[]): boolean {
+  #items(bytes: Uint8Array, items: readonly ToldItem[]): boolean {
     const ops = this.#ops
     ops.length = 0
     let listened: boolean | null = null
@@ -372,7 +368,7 @@ export class Backing implements RowBacking {
     return listened === true
   }
 
-  tell(bytes: Uint8Array, items: readonly Told[]): Telling {
+  tell(bytes: Uint8Array, items: readonly ToldItem[]): Telling {
     this.#open()
     const t = this.#teller
     if (t === null) throw new Error(`fero: ${this.#name}'s backing is not bound`)
@@ -444,7 +440,6 @@ export const lifeData = (): MakeData => {
         if (b.gone()) make()
         return b.data as Data
       },
-      listening: () => b.listening(),
       tell: (bytes, items) => b.tell(bytes, items),
       close: () => { b.close() },
     }

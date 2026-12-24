@@ -1,5 +1,5 @@
 //! The full-stack world with a kernel thread a group in each server
-//! (spec/SHELL.md 2.15, slice 1b's step HT3): `base` and `solo` seeds
+//! (spec/SHELL.md 2.15): `base` and `solo` seeds
 //! green under the Rust driver, a seed the same run twice and in a world
 //! that ran the other setting before, the hand-offs the stand-in clients
 //! can reach reached, and seed 1's lines pinned.
@@ -54,12 +54,15 @@ fn each_setting_gives_its_own_trace_whatever_ran_before() {
 
 /// Seed 1's lines under `group`, as `the_first_seeds_keep_their_recorded_lines`
 /// pins `one`'s: only a pin sees a change in Rust that moves the trace.
+/// Made again when a take began to hold one notice a row (spec/SURFACE.md
+/// 5.15): each hash moved, with each seed's events and counters as they
+/// were.
 #[test]
 fn the_first_seeds_keep_their_recorded_lines_a_thread_a_group() {
     let want = [
-        (FullConfig::BASE, false, "base 1 20193 c032b828d9c5adca heal 19 crashes 8 cuts 8 lost 663 gains 20"),
-        (FullConfig::SOLO, false, "solo 1 1959 cb0f60a06d44a202 heal 27 crashes 9 cuts 0 lost 73 gains 12"),
-        (FullConfig::BASE, true, "base 1 18829 bf590aebe95a79b2 heal 16 crashes 6 cuts 11 lost 781 gains 21"),
+        (FullConfig::BASE, false, "base 1 20193 f2194775e33dc61b heal 19 crashes 8 cuts 8 lost 663 gains 20"),
+        (FullConfig::SOLO, false, "solo 1 1959 ccaf5852029464d3 heal 27 crashes 9 cuts 0 lost 73 gains 12"),
+        (FullConfig::BASE, true, "base 1 18829 171bee3c98d2f7ac heal 16 crashes 6 cuts 11 lost 781 gains 21"),
     ];
     for (cfg, readers, line) in want {
         let (mut e, mut d) = world(cfg, Setting::Group);

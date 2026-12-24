@@ -26,307 +26,36 @@
 //! - a gain on a leader, a gain with answers waiting, a loss on a copy that
 //!   leads in no term and a drop with no batch waiting for its place panic.
 
-use core::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-
 use kernel::judge::CONFLICT;
-use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
+use kernel::{EndItem, Input, TableItem};
 #[cfg(feature = "switch")]
 use rule::copy::bites;
-use wire::ask::{put_ask_write, Guard};
 use wire::batch::read;
-use wire::change::{Step, Type};
-use wire::value::{put_value, Value};
-use wire::{Keys, Reader, Version};
+use wire::code::{MOVED, NO_LEADER, UNKNOWN};
+use wire::value::Value;
+use wire::Keys;
 
 mod common;
+use common::ask::{ask, enc, nth_remove as remove, nth_set as set, obj, Ask, What, DERIVER};
+use common::bench::{done, Bench, Said};
 use common::draw::Seeded;
-use common::group;
-
-const OPTS: GroupOpts =
-    GroupOpts { resource: [5; 16], group: 3, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
-
-/// SHAPES 11.7's codes a gain, a loss and a drop give.
-const UNKNOWN: u8 = 91;
-const NO_LEADER: u8 = 140;
-const MOVED: u8 = 141;
-
-fn v(seq: u64) -> Version {
-    Version::new(0, seq).unwrap()
-}
-
-fn enc(value: &Value) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_value(&mut out, value);
-    out
-}
-
-fn obj(fields: &[(&str, Value)]) -> Value {
-    Value::Object(fields.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
-}
-
-/// One ask: its row key's steps, its field path, the value set or none for
-/// a remove, its version guard's sequence, its stream and numbers, and its
-/// copy.
-#[derive(Clone, Debug)]
-struct A {
-    rows: Vec<String>,
-    path: Vec<String>,
-    value: Option<Value>,
-    guard: Option<u64>,
-    stream: u64,
-    number: u64,
-    before: u64,
-    floor: u64,
-    copy: u64,
-    /// A deriver's bare mark to this output slot in place of the write.
-    bare: Option<u16>,
-}
-
-/// A write of `value` to the row `["p", row]` at `path`, numbered `number`
-/// in stream 1 right after `number - 1`.
-fn set(row: &str, path: &[&str], value: Value, number: u64) -> A {
-    A {
-        rows: vec!["p".to_string(), row.to_string()],
-        path: path.iter().map(|s| (*s).to_string()).collect(),
-        value: Some(value),
-        guard: None,
-        stream: 1,
-        number,
-        before: number - 1,
-        floor: 0,
-        copy: 0,
-        bare: None,
-    }
-}
-
-/// A deriver reader's stream: bit 63, a name part, source slot 7.
-const DERIVER: u64 = wire::record::MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7;
+use common::panic_text;
 
 /// A deriver's bare mark to output slot `slot`, numbered `number` in
 /// [`DERIVER`] right after `before`.
-fn bare(slot: u16, number: u64, before: u64) -> A {
-    A { bare: Some(slot), stream: DERIVER, before, ..set("x", &[], Value::Null, number) }
+fn bare(slot: u16, number: u64, before: u64) -> Ask {
+    ask("x", &[], What::Mark(slot)).stream(DERIVER).numbered(number).before(before)
 }
 
-/// A remove of the row `["p", row]` at `path`, numbered `number`.
-fn remove(row: &str, path: &[&str], number: u64) -> A {
-    A { value: None, ..set(row, path, Value::Null, number) }
-}
-
-impl A {
-    fn part(self, part: &str) -> A {
-        let row = self.rows[1].clone();
-        A { rows: vec![part.to_string(), row], ..self }
-    }
-    fn stream(self, stream: u64) -> A {
-        A { stream, ..self }
-    }
-    fn guard(self, seq: u64) -> A {
-        A { guard: Some(seq), ..self }
-    }
-    fn copy(self, copy: u64) -> A {
-        A { copy, ..self }
-    }
-    fn before(self, before: u64) -> A {
-        A { before, ..self }
-    }
-
-    /// The write's bytes (SHAPES 7.5 fields 14 and 15).
-    fn write(&self) -> Vec<u8> {
-        let rows: Vec<Step<'_>> = self.rows.iter().map(|s| Step::Text(s)).collect();
-        let path: Vec<Step<'_>> = self.path.iter().map(|s| Step::Text(s)).collect();
-        let value = self.value.as_ref().map(enc);
-        let ty = if self.value.is_some() { Type::Update } else { Type::Remove };
-        let guard = self.guard.map_or(Guard::None, |s| Guard::Version(v(s)));
-        let mut out = Vec::new();
-        put_ask_write(&mut out, ty, &rows, &path, None, value.as_deref(), guard);
-        out
-    }
-}
-
-/// An answer, as a test reads it: the ask's number, its copy, its code,
-/// the sequences of its version and current, and whether it is skipped.
-type Said = (u64, u64, u8, Option<u64>, Option<u64>, bool);
-
-fn said(a: &Answer) -> Said {
-    (a.reply.ask, a.copy, a.code, a.version.map(|v| v.seq()), a.current.map(|v| v.seq()), a.skipped)
-}
-
-fn done(number: u64, copy: u64, seq: u64) -> Said {
-    (number, copy, 0, Some(seq), None, false)
-}
-
-/// An answer refused by `code` with no version: `unknown`, `moved` or
-/// `no-leader`.
-fn refused(w: Said, code: u8) -> Said {
-    (w.0, w.1, code, None, None, false)
-}
-
-/// One group on one copy, and every entry it appended or was given.
-struct T {
-    g: Group,
-    c: Chunks,
-    fx: Effects,
-    /// The term it leads in, if any.
-    term: Option<u64>,
-    /// Each entry in the log: its index, term and bytes.
-    log: Vec<(u64, u64, Vec<u8>)>,
-    /// The batch sealed last and not yet appended, if any: the door gives
-    /// it as index 0 (DESIGN 2.5).
-    sealed: Option<Vec<u8>>,
-}
-
-impl T {
-    /// A new copy that leads in no term.
-    fn follower(o: &GroupOpts) -> T {
-        T { g: group(o), c: Chunks::new(), fx: Effects::new(), term: None, log: Vec::new(), sealed: None }
-    }
-
-    /// A new copy that leads in `term`, with nothing to fold.
-    fn new(o: &GroupOpts, term: u64) -> T {
-        let mut t = T::follower(o);
-        t.gain(term, &[]);
-        t
-    }
-
-    fn step(&mut self, i: Input<'_>) {
-        self.g.step(&mut self.c, i, &mut self.fx);
-    }
-
-    /// Gives `asks` through the door in one step.
-    fn judge(&mut self, asks: &[A]) {
-        let bytes: Vec<Vec<u8>> = asks.iter().map(A::write).collect();
-        let mut keys = Keys::new();
-        let list: Vec<kernel::Ask<'_>> = asks
-            .iter()
-            .zip(&bytes)
-            .map(|(a, b)| {
-                let item = match a.bare {
-                    Some(slot) => wire::ask::Item::Mark(slot),
-                    None => wire::ask::Item::Write(
-                        Reader::new(b).ask_write(&mut keys).expect("a test's write reads strictly"),
-                    ),
-                };
-                let parts = wire::ask::AskParts {
-                    stream: a.stream,
-                    number: a.number,
-                    floor: a.floor,
-                    copy: a.copy,
-                    before: a.before,
-                    count: 1,
-                    item,
-                };
-                kernel::Ask { reply: Reply { link: 3, tag: 4, ask: a.number, session: 1 }, parts }
-            })
-            .collect();
-        // Every batch this copy holds, through the door: the entries of
-        // its log and the batch sealed and not yet appended.
-        let mut held: Vec<(u64, &[u8])> = self.log.iter().map(|e| (e.0, &e.2[..])).collect();
-        if let Some(s) = &self.sealed {
-            held.push((0, s));
-        }
-        self.g.step_held(&mut self.c, Input::Asks(&list), &held, &mut self.fx);
-    }
-
-    /// The answers the last step gave at once.
-    fn now(&self) -> Vec<Said> {
-        self.fx.answers.iter().map(said).collect()
-    }
-
-    /// Every answer waiting.
-    fn waiting(&self) -> Vec<Said> {
-        let mut out = Vec::new();
-        self.g.waiting(&mut |a| out.push(said(&a)));
-        out
-    }
-
-    /// The open batch sealed with writer time from `clock`: its bytes, or
-    /// none when it held no record.
-    fn seal(&mut self, clock: u64) -> Vec<u8> {
-        self.step(Input::Seal { clock });
-        let data = core::mem::take(&mut self.fx.batch);
-        if !data.is_empty() {
-            self.sealed = Some(data.clone());
-        }
-        data
-    }
-
-    /// The batch just sealed appended as entry `index` of this term.
-    fn append(&mut self, index: u64, data: Vec<u8>) {
-        let term = self.term.expect("a copy that appends leads");
-        self.step(Input::Appended { index, term });
-        self.sealed = None;
-        self.log.push((index, term, data));
-    }
-
-    /// The open batch sealed with writer time `clock` and appended as the
-    /// next entry.
-    fn seal_append(&mut self, clock: u64) {
-        let data = self.seal(clock);
-        assert!(!data.is_empty(), "a test seals a batch that holds records");
-        let index = self.log.last().map_or(1, |e| e.0 + 1);
-        self.append(index, data);
-    }
-
-    /// Entries up to `index` committed: the answers that go.
-    fn commit(&mut self, index: u64) -> Vec<Said> {
-        self.step(Input::Committed { index });
-        self.now()
-    }
-
-    /// The entry at `index` of its log applied: the notices it made.
-    fn apply(&mut self, index: u64) -> u32 {
-        let (i, term, data) = self.log.iter().find(|e| e.0 == index).expect("a test applies an entry it holds").clone();
-        self.step(Input::Apply(Entry { index: i, term, data: &data }));
-        self.fx.made
-    }
-
-    /// This copy leads in `term`, with `tail` past what it applied.
-    fn gain(&mut self, term: u64, tail: &[(u64, u64, Vec<u8>)]) {
-        let tail: Vec<Entry<'_>> = tail.iter().map(|e| Entry { index: e.0, term: e.1, data: &e.2 }).collect();
-        self.g.step(&mut self.c, Input::Gained { term, tail: &tail }, &mut self.fx);
-        self.term = Some(term);
-    }
-
-    /// This copy leads no more: the answers that go.
-    fn lose(&mut self) -> Vec<Said> {
-        self.step(Input::Lost);
-        self.term = None;
-        self.now()
-    }
-
-    /// Raft dropped the batch just sealed, with `target` named by a
-    /// transfer: the answers that go. The tail is every entry of the log
-    /// past what was applied.
-    fn drop_batch(&mut self, target: Option<u32>) -> Vec<Said> {
-        let applied = self.g.applied();
-        let tail: Vec<Entry<'_>> =
-            self.log.iter().filter(|e| e.0 > applied).map(|e| Entry { index: e.0, term: e.1, data: &e.2 }).collect();
-        self.g.step(&mut self.c, Input::Dropped { target, tail: &tail }, &mut self.fx);
-        self.sealed = None;
-        self.now()
-    }
-
-    /// The entries past what this copy applied.
-    fn tail(&self) -> Vec<(u64, u64, Vec<u8>)> {
-        let applied = self.g.applied();
-        self.log.iter().filter(|e| e.0 > applied).cloned().collect()
-    }
-}
-
-/// A copy's log end, as a set: sorted, since each copy lists a stream where
-/// it first found it.
-fn end(t: &T) -> Vec<String> {
-    let mut out = Vec::new();
-    t.g.log_end(&t.c, &mut |e| out.push(format!("{e:?}")));
-    out.sort_unstable();
-    out
+/// The answer to the ask `w` answers, refused by `code` with no version:
+/// `unknown`, `moved` or `no-leader`.
+fn refused(w: &Said, code: u8) -> Said {
+    common::bench::refused(w.ask, code).copy(w.copy)
 }
 
 /// A copy's log end of rows alone, as it lists them: what a follower's
 /// apply writes too.
-fn end_rows(t: &T) -> Vec<String> {
+fn end_rows(t: &Bench) -> Vec<String> {
     let mut out = Vec::new();
     t.g.log_end(&t.c, &mut |e| {
         if matches!(e, EndItem::Row { .. }) {
@@ -338,7 +67,7 @@ fn end_rows(t: &T) -> Vec<String> {
 
 /// A copy's log end of slots, streams and time, as the applied tables'
 /// items, as a set.
-fn end_tables(t: &T) -> Vec<TableItem> {
+fn end_tables(t: &Bench) -> Vec<TableItem> {
     let mut out = Vec::new();
     t.g.log_end(&t.c, &mut |e| match e {
         EndItem::Seq { slot, seq } => out.push(TableItem::Seq { slot, seq }),
@@ -353,34 +82,10 @@ fn end_tables(t: &T) -> Vec<TableItem> {
     out
 }
 
-/// Every row there: its key, its version's sequence and its value's bytes.
-fn rows(t: &T) -> Vec<(Vec<u8>, u64, Vec<u8>)> {
-    let mut out = Vec::new();
-    t.g.rows(&t.c, &mut |k, v, b| out.push((k.to_vec(), v.seq(), b.to_vec())));
-    out
-}
-
-/// The applied tables as a set.
-fn table(t: &T) -> Vec<TableItem> {
-    let mut out = Vec::new();
-    t.g.table(&mut |i| out.push(i));
-    out.sort_unstable();
-    out
-}
-
-/// The message a closure panicked with, or none if it returned.
-fn panic_text(f: impl FnOnce()) -> Option<String> {
-    let err = catch_unwind(AssertUnwindSafe(f)).err()?;
-    if let Some(s) = err.downcast_ref::<String>() {
-        return Some(s.clone());
-    }
-    Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
-}
-
 /// One step's seeded asks, numbered on from `number`: whole sets, some
 /// past a place's 88 bytes, field writes and removes, whole removes,
 /// stale guards first sent and resent, and repeats.
-fn seeded_asks(r: &mut Seeded, number: &mut u64) -> Vec<A> {
+fn seeded_asks(r: &mut Seeded, number: &mut u64) -> Vec<Ask> {
     let mut asks = Vec::new();
     for _ in 0..1 + r.below(4) {
         if *number > 0 && r.below(8) == 0 {
@@ -404,7 +109,7 @@ fn seeded_asks(r: &mut Seeded, number: &mut u64) -> Vec<A> {
             7 => set(row, &[], Value::Int(7), n).guard(1 + r.below(3)).copy(r.below(2)),
             _ => set(row, &[field], Value::Int(8), n).guard(r.below(40)),
         };
-        asks.push(a.part(r.pick(&["p", "q"])));
+        asks.push(a.part(*r.pick(&["p", "q"])));
     }
     asks
 }
@@ -419,13 +124,13 @@ fn seeded_asks(r: &mut Seeded, number: &mut u64) -> Vec<A> {
 fn a_gain_builds_the_log_end_its_old_leader_judged_at() {
     for seed in 1..=40 {
         let mut r = Seeded(seed);
-        let mut lead = T::new(&OPTS, 3);
+        let mut lead = Bench::lead(3);
         let (mut number, mut committed, mut applied, mut clock) = (0u64, 0u64, 0u64, 0u64);
         for _ in 0..30 {
-            lead.judge(&seeded_asks(&mut r, &mut number));
+            lead.asks(&seeded_asks(&mut r, &mut number));
             clock = clock + 5 - r.below(8).min(clock + 5);
-            if r.below(2) == 0 && lead.g.open().1 > 0 {
-                lead.seal_append(clock);
+            if r.below(2) == 0 && lead.count() > 0 {
+                lead.at(clock).append();
             }
             let index = lead.log.last().map_or(0, |e| e.0);
             if r.below(2) == 0 && committed < index {
@@ -437,25 +142,24 @@ fn a_gain_builds_the_log_end_its_old_leader_judged_at() {
                 lead.apply(applied);
             }
         }
-        if lead.g.open().1 > 0 {
-            lead.seal_append(clock);
+        if lead.count() > 0 {
+            lead.at(clock).append();
         }
-        let mut f = T::follower(&OPTS);
+        let mut f = Bench::follower();
         f.commit(committed);
         f.log.clone_from(&lead.log);
         for i in 1..=applied {
             f.apply(i);
         }
-        let tail = lead.tail();
-        f.gain(4, &tail);
-        assert_eq!(end(&f), end(&lead), "seed {seed}: the log end the gain built");
+        f.gain(4);
+        assert_eq!(f.end(), lead.end(), "seed {seed}: the log end the gain built");
         for step in 0..8 {
             let asks = seeded_asks(&mut r, &mut number);
-            lead.judge(&asks);
-            f.judge(&asks);
+            lead.asks(&asks);
+            f.asks(&asks);
             assert_eq!(f.now(), lead.now(), "seed {seed}, step {step}: the answers that go at once");
         }
-        let (a, b) = (lead.seal(clock), f.seal(clock));
+        let (a, b) = (lead.at(clock).seal(), f.at(clock).seal());
         assert_eq!(a.is_empty(), b.is_empty(), "seed {seed}: both seal records, or neither");
         if !a.is_empty() {
             let (a, b) = (read(&a, &mut Keys::new()).unwrap(), read(&b, &mut Keys::new()).unwrap());
@@ -464,7 +168,7 @@ fn a_gain_builds_the_log_end_its_old_leader_judged_at() {
             assert_eq!((hb.base, hb.time, b.count()), (ha.base, ha.time, a.count()), "seed {seed}: the head");
             assert_eq!(b.records_bytes(), a.records_bytes(), "seed {seed}: the records");
         }
-        assert_eq!(end(&f), end(&lead), "seed {seed}: the log end after the same asks");
+        assert_eq!(f.end(), lead.end(), "seed {seed}: the log end after the same asks");
     }
 }
 
@@ -475,29 +179,30 @@ fn a_gain_builds_the_log_end_its_old_leader_judged_at() {
 /// from bytes leaves.
 #[test]
 fn a_gain_folds_a_bare_mark_in_the_tail() {
-    let mut lead = T::new(&OPTS, 3);
-    lead.judge(&[set("a", &[], Value::Int(1), 1), bare(1, 255, 0), set("b", &[], Value::Int(2), 2)]);
-    lead.seal_append(7);
-    let mut f = T::follower(&OPTS);
+    let mut lead = Bench::lead(3);
+    lead.asks(&[set("a", &[], Value::Int(1), 1), bare(1, 255, 0), set("b", &[], Value::Int(2), 2)]);
+    lead.at(7).append();
+    let mut f = Bench::follower();
     f.log.clone_from(&lead.log);
-    f.gain(4, &lead.tail());
-    assert_eq!(end(&f), end(&lead), "the log end the gain built");
-    f.judge(&[bare(1, 255, 0).copy(1), bare(1, 2 * 256 + 255, 255)]);
+    f.gain(4);
+    assert_eq!(f.end(), lead.end(), "the log end the gain built");
+    f.asks(&[bare(1, 255, 0).copy(1), bare(1, 2 * 256 + 255, 255)]);
     assert!(f.now().is_empty(), "the copy waits on its kept answer");
-    assert_eq!(f.waiting(), [(255, 1, 0, None, None, false), (2 * 256 + 255, 0, 0, None, None, false)]);
-    let data = f.seal(9);
+    let marked = |number| Said { version: None, ..done(number, 0) };
+    assert_eq!(f.waiting(), [marked(255).copy(1), marked(2 * 256 + 255)]);
+    let data = f.at(9).seal();
     assert_eq!(read(&data, &mut Keys::new()).unwrap().head().base, 4, "past the three records folded");
-    f.append(2, data);
+    f.place();
     assert_eq!(f.commit(2).len(), 2, "both answers go at the commit");
     f.apply(1);
     f.apply(2);
-    let mut g = T::follower(&OPTS);
+    let mut g = Bench::follower();
     g.log.clone_from(&f.log);
     g.commit(2);
     g.apply(1);
     g.apply(2);
-    assert_eq!(table(&f), table(&g), "from rows as from bytes");
-    assert!(table(&f).contains(&TableItem::Mark { slot: 1, stream: DERIVER, mark: 2 * 256 + 255 }));
+    assert_eq!(f.table(), g.table(), "from rows as from bytes");
+    assert!(f.table().contains(&TableItem::Mark { slot: 1, stream: DERIVER, mark: 2 * 256 + 255 }));
 }
 
 /// A drop after an appended batch that holds a bare mark folds it again
@@ -505,27 +210,27 @@ fn a_gain_folds_a_bare_mark_in_the_tail() {
 /// entry applies from the rows the fold gave, as a follower's from bytes.
 #[test]
 fn a_drop_folds_a_bare_mark_appended_before_it() {
-    let mut lead = T::new(&OPTS, 3);
-    lead.judge(&[bare(0, 255, 0), set("a", &[], Value::Int(1), 1)]);
-    lead.seal_append(7);
-    lead.judge(&[set("b", &[], Value::Int(2), 2)]);
-    let dropped = lead.seal(8);
+    let mut lead = Bench::lead(3);
+    lead.asks(&[bare(0, 255, 0), set("a", &[], Value::Int(1), 1)]);
+    lead.at(7).append();
+    lead.asks(&[set("b", &[], Value::Int(2), 2)]);
+    let dropped = lead.at(8).seal();
     assert!(!dropped.is_empty());
-    assert_eq!(lead.drop_batch(None), [(2, 0, NO_LEADER, None, None, false)]);
-    lead.judge(&[set("b", &[], Value::Int(2), 2).copy(1), bare(0, 2 * 256 + 255, 255)]);
-    let data = lead.seal(9);
+    assert_eq!(lead.drop_batch(None), [common::bench::refused(2, NO_LEADER)]);
+    lead.asks(&[set("b", &[], Value::Int(2), 2).copy(1), bare(0, 2 * 256 + 255, 255)]);
+    let data = lead.at(9).seal();
     assert_eq!(read(&data, &mut Keys::new()).unwrap().head().base, 3, "past the two records appended");
-    lead.append(2, data);
+    lead.place();
     lead.commit(2);
     lead.apply(1);
     lead.apply(2);
-    let mut g = T::follower(&OPTS);
+    let mut g = Bench::follower();
     g.log.clone_from(&lead.log);
     g.commit(2);
     g.apply(1);
     g.apply(2);
-    assert_eq!(table(&lead), table(&g), "from rows as from bytes");
-    assert!(table(&g).contains(&TableItem::Mark { slot: 0, stream: DERIVER, mark: 2 * 256 + 255 }));
+    assert_eq!(lead.table(), g.table(), "from rows as from bytes");
+    assert!(g.table().contains(&TableItem::Mark { slot: 0, stream: DERIVER, mark: 2 * 256 + 255 }));
 }
 
 /// The apply keeps a leader's log end where it judged past a record
@@ -537,15 +242,15 @@ fn a_drop_folds_a_bare_mark_appended_before_it() {
 /// follower's that applied all three.
 #[test]
 fn a_leaders_log_end_holds_through_an_apply_after_a_gain() {
-    let mut old = T::new(&OPTS, 1);
-    old.judge(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1)]);
-    old.seal_append(1);
-    old.judge(&[set("x", &["a"], Value::Int(2), 2)]);
-    old.seal_append(2);
-    let mut t = T::follower(&OPTS);
-    t.gain(2, &old.log);
+    let mut old = Bench::lead(1);
+    old.asks(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1)]);
+    old.at(1).append();
+    old.asks(&[set("x", &["a"], Value::Int(2), 2)]);
+    old.at(2).append();
+    let mut t = Bench::follower();
     t.log.clone_from(&old.log);
-    let x = |t: &T| -> Vec<(u64, bool, bool)> {
+    t.gain(2);
+    let x = |t: &Bench| -> Vec<(u64, bool, bool)> {
         let mut out = Vec::new();
         t.g.log_end(&t.c, &mut |e| {
             if let EndItem::Row { version, here, overlay, .. } = e {
@@ -556,27 +261,27 @@ fn a_leaders_log_end_holds_through_an_apply_after_a_gain() {
     };
     assert_eq!(x(&t), [(2, true, true)], "folded, the key is in the overlay at the log end");
     // A guard on the log end's version passes.
-    t.judge(&[set("x", &["b"], Value::Int(3), 3).guard(2)]);
-    assert_eq!(t.waiting(), [done(3, 0, 3)]);
-    t.seal_append(3);
-    assert_eq!(t.commit(3), [done(3, 0, 3)]);
+    t.asks(&[set("x", &["b"], Value::Int(3), 3).guard(2)]);
+    assert_eq!(t.waiting(), [done(3, 3)]);
+    t.at(3).append();
+    assert_eq!(t.commit(3), [done(3, 3)]);
     assert_eq!(t.apply(1), 1);
     assert_eq!(x(&t), [(3, true, false)], "the place took the overlay's log end, the judge's");
     assert_eq!(t.apply(2), 1);
     assert_eq!(x(&t), [(3, true, false)], "an apply below the log end leaves it");
     assert_eq!(t.apply(3), 1);
     assert_eq!(x(&t), [(3, true, false)]);
-    let mut f = T::follower(&OPTS);
+    let mut f = Bench::follower();
     f.log.clone_from(&t.log);
     f.commit(3);
     for i in 1..=3 {
         f.apply(i);
     }
     let want = enc(&obj(&[("a", Value::Int(2)), ("b", Value::Int(3))]));
-    let got = rows(&t);
+    let got = t.rows();
     assert_eq!((got.len(), got[0].1, &got[0].2), (1, 3, &want));
-    assert_eq!(got, rows(&f));
-    assert_eq!(table(&t), table(&f));
+    assert_eq!(got, f.rows());
+    assert_eq!(t.table(), f.table());
 }
 
 /// E9: every answer waiting goes as `unknown`, in the order judged: a
@@ -587,36 +292,36 @@ fn a_leaders_log_end_holds_through_an_apply_after_a_gain() {
 /// index, the open batch is empty, and a seal panics, since the term went.
 #[test]
 fn a_loss_answers_every_answer_waiting_unknown_in_the_order_judged() {
-    let mut t = T::new(&OPTS, 1);
-    t.judge(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1), set("y", &[], Value::Int(2), 2)]);
-    t.seal_append(1);
-    assert_eq!(t.commit(1), [done(1, 0, 1), done(2, 0, 2)]);
+    let mut t = Bench::lead(1);
+    t.asks(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1), set("y", &[], Value::Int(2), 2)]);
+    t.at(1).append();
+    assert_eq!(t.commit(1), [done(1, 1), done(2, 2)]);
     assert_eq!(t.apply(1), 2);
-    t.judge(&[set("x", &["a"], Value::Int(3), 3)]);
-    t.seal_append(2);
-    t.judge(&[set("y", &[], Value::Int(4), 1).stream(2).before(0).guard(9)]);
-    t.judge(&[set("z", &[], Value::Int(5), 4)]);
-    t.judge(&[set("x", &[], Value::Int(0), 3).copy(1).before(0)]);
+    t.asks(&[set("x", &["a"], Value::Int(3), 3)]);
+    t.at(2).append();
+    t.asks(&[set("y", &[], Value::Int(4), 1).stream(2).before(0).guard(9)]);
+    t.asks(&[set("z", &[], Value::Int(5), 4)]);
+    t.asks(&[set("x", &[], Value::Int(0), 3).copy(1).before(0)]);
     let waiting = t.waiting();
     assert_eq!(waiting.len(), 4);
-    assert_eq!(waiting[0], done(3, 0, 3));
-    assert_eq!((waiting[1].0, waiting[1].2), (1, CONFLICT));
-    assert_eq!((waiting[2], waiting[3]), (done(4, 0, 4), done(3, 1, 3)));
-    let want: Vec<Said> = waiting.iter().map(|w| refused(*w, UNKNOWN)).collect();
+    assert_eq!(waiting[0], done(3, 3));
+    assert_eq!((waiting[1].ask, waiting[1].code), (1, CONFLICT));
+    assert_eq!(waiting[2..], [done(4, 4), done(3, 3).copy(1)]);
+    let want: Vec<Said> = waiting.iter().map(|w| refused(w, UNKNOWN)).collect();
     assert_eq!(t.lose(), want);
     assert_eq!(t.waiting(), []);
-    assert_eq!(t.g.open().1, 0, "the open batch's records went");
+    assert_eq!(t.count(), 0, "the open batch's records went");
     assert_eq!(t.g.key_index().len(), 2, "the overlay's key left the key index");
-    let mut f = T::follower(&OPTS);
+    let mut f = Bench::follower();
     f.log.clone_from(&t.log);
     f.commit(1);
     f.apply(1);
     assert_eq!(end_rows(&t), end_rows(&f), "the log end of rows is the applied state");
-    assert_eq!(end_tables(&t), table(&t), "the log end of slots, streams and time is the applied tables");
+    assert_eq!(end_tables(&t), t.table(), "the log end of slots, streams and time is the applied tables");
     // The mark at the log end is the applied one again, 2.
-    t.judge(&[set("w", &[], Value::Int(6), 3)]);
-    assert_eq!(t.waiting(), [done(3, 0, 3)]);
-    let text = panic_text(|| t.g.step(&mut t.c, Input::Seal { clock: 9 }, &mut t.fx));
+    t.asks(&[set("w", &[], Value::Int(6), 3)]);
+    assert_eq!(t.waiting(), [done(3, 3)]);
+    let text = panic_text(|| t.step(Input::Seal { clock: 9 }));
     assert_eq!(
         text.as_deref(),
         Some("kernel: a seal on a copy that leads in no term; Input::Gained gives the term first")
@@ -630,28 +335,28 @@ fn a_loss_answers_every_answer_waiting_unknown_in_the_order_judged() {
 /// leader's.
 #[test]
 fn an_entry_a_new_leader_wrote_at_an_index_judged_here_applies_from_its_bytes() {
-    let mut old = T::new(&OPTS, 1);
-    old.judge(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1)]);
-    old.seal_append(1);
+    let mut old = Bench::lead(1);
+    old.asks(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1)]);
+    old.at(1).append();
     old.commit(1);
     old.apply(1);
-    old.judge(&[set("x", &["a"], Value::Int(2), 2), set("y", &[], Value::Int(3), 3)]);
-    old.seal_append(2);
+    old.asks(&[set("x", &["a"], Value::Int(2), 2), set("y", &[], Value::Int(3), 3)]);
+    old.at(2).append();
     old.lose();
-    let mut new = T::follower(&OPTS);
+    let mut new = Bench::follower();
     new.log.push(old.log[0].clone());
     new.commit(1);
     new.apply(1);
-    new.gain(2, &[]);
-    new.judge(&[set("w", &[], Value::Int(9), 1).stream(3).before(0)]);
-    new.seal_append(2);
+    new.gain(2);
+    new.asks(&[set("w", &[], Value::Int(9), 1).stream(3).before(0)]);
+    new.at(2).append();
     new.commit(2);
     new.apply(2);
     old.log[1] = new.log[1].clone();
     old.commit(2);
     assert_eq!(old.apply(2), 1);
-    assert_eq!(rows(&old), rows(&new));
-    assert_eq!(table(&old), table(&new));
+    assert_eq!(old.rows(), new.rows());
+    assert_eq!(old.table(), new.table());
 }
 
 /// `row-store.9`'s site at the loss: every tail row and batch row goes, so
@@ -662,16 +367,16 @@ fn an_entry_a_new_leader_wrote_at_an_index_judged_here_applies_from_its_bytes() 
 /// that kept the rows of the batches appended turns no event table red,
 /// since the apply's own check of the term still applies such an entry
 /// from its bytes, and this count is the one test that sees the apply pop
-/// them. The marker bites in the runner's test of step B7's markers, where
+/// them. The marker bites in the runner's test, where
 /// E9's and E10's tables go red only through it (DESIGN 4.1, gate 10).
 #[cfg(feature = "tally")]
 #[test]
 fn a_loss_leaves_no_row_for_an_apply_before_the_next_gain() {
-    let mut t = T::new(&OPTS, 1);
-    t.judge(&[set("x", &[], Value::Int(1), 1), set("y", &[], Value::Int(2), 2)]);
-    t.seal_append(1);
-    t.judge(&[set("x", &[], Value::Int(3), 3)]);
-    t.seal_append(2);
+    let mut t = Bench::lead(1);
+    t.asks(&[set("x", &[], Value::Int(1), 1), set("y", &[], Value::Int(2), 2)]);
+    t.at(1).append();
+    t.asks(&[set("x", &[], Value::Int(3), 3)]);
+    t.at(2).append();
     t.lose();
     t.commit(2);
     let before = t.g.tally();
@@ -698,24 +403,24 @@ fn a_loss_leaves_no_row_for_an_apply_before_the_next_gain() {
 /// stayed green.
 #[test]
 fn an_entry_after_a_new_leaders_empty_one_applies_from_its_bytes() {
-    let mut old = T::new(&OPTS, 1);
-    old.judge(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1)]);
-    old.seal_append(1);
+    let mut old = Bench::lead(1);
+    old.asks(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1)]);
+    old.at(1).append();
     old.commit(1);
     old.apply(1);
-    old.judge(&[set("x", &["a"], Value::Int(2), 2)]);
-    old.seal_append(2);
-    old.judge(&[set("y", &[], Value::Int(3), 3)]);
-    old.seal_append(3);
-    let mut new = T::follower(&OPTS);
+    old.asks(&[set("x", &["a"], Value::Int(2), 2)]);
+    old.at(2).append();
+    old.asks(&[set("y", &[], Value::Int(3), 3)]);
+    old.at(3).append();
+    let mut new = Bench::follower();
     old.lose();
     new.log.push(old.log[0].clone());
     new.commit(1);
     new.apply(1);
-    new.gain(2, &[]);
+    new.gain(2);
     new.log.push((2, 2, Vec::new()));
-    new.judge(&[set("w", &[], Value::Int(9), 1).stream(3).before(0)]);
-    new.seal_append(3);
+    new.asks(&[set("w", &[], Value::Int(9), 1).stream(3).before(0)]);
+    new.at(3).append();
     new.commit(3);
     new.apply(2);
     new.apply(3);
@@ -724,8 +429,8 @@ fn an_entry_after_a_new_leaders_empty_one_applies_from_its_bytes() {
     old.commit(3);
     old.apply(2);
     assert_eq!(old.apply(3), 1);
-    assert_eq!(rows(&old), rows(&new));
-    assert_eq!(table(&old), table(&new));
+    assert_eq!(old.rows(), new.rows());
+    assert_eq!(old.table(), new.table());
 }
 
 /// Off, the loss keeps the old leader's rows and the apply matches them by
@@ -741,30 +446,29 @@ fn row_store_9_switched_off_bites() {
 /// copy builds from the same applied state and tail.
 #[test]
 fn a_copy_that_lost_gains_again_as_a_new_copy_does() {
-    let mut t = T::new(&OPTS, 1);
-    t.judge(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1), set("y", &[], Value::Int(2), 2)]);
-    t.seal_append(1);
+    let mut t = Bench::lead(1);
+    t.asks(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1), set("y", &[], Value::Int(2), 2)]);
+    t.at(1).append();
     t.commit(1);
     t.apply(1);
-    t.judge(&[set("x", &["a"], Value::Int(3), 3), set("z", &[], Value::Int(4), 4)]);
-    t.seal_append(2);
-    t.judge(&[set("x", &["b"], Value::Int(5), 5)]);
-    t.seal_append(3);
-    t.judge(&[set("y", &[], Value::Int(6), 6)]);
+    t.asks(&[set("x", &["a"], Value::Int(3), 3), set("z", &[], Value::Int(4), 4)]);
+    t.at(2).append();
+    t.asks(&[set("x", &["b"], Value::Int(5), 5)]);
+    t.at(3).append();
+    t.asks(&[set("y", &[], Value::Int(6), 6)]);
     t.lose();
     t.commit(2);
-    let tail = t.tail();
-    t.gain(2, &tail);
-    let mut f = T::follower(&OPTS);
+    t.gain(2);
+    let mut f = Bench::follower();
     f.log.clone_from(&t.log);
     f.commit(2);
     f.apply(1);
-    f.gain(2, &tail);
-    assert_eq!(end(&t), end(&f));
+    f.gain(2);
+    assert_eq!(t.end(), f.end());
     // The kept answers name entries 2 and 3, and the next batch starts
     // after their records.
-    t.judge(&[set("w", &[], Value::Int(7), 6)]);
-    let data = t.seal(9);
+    t.asks(&[set("w", &[], Value::Int(7), 6)]);
+    let data = t.at(9).seal();
     let b = read(&data, &mut Keys::new()).unwrap();
     assert_eq!(b.head().base, 6);
 }
@@ -775,7 +479,7 @@ fn a_copy_that_lost_gains_again_as_a_new_copy_does() {
 /// table handed out and the slots whose sequences were read or written,
 /// each counted inside its table; and the tail rows the reset walked.
 #[cfg(feature = "tally")]
-fn reached(t: &T) -> [u64; 5] {
+fn reached(t: &Bench) -> [u64; 5] {
     let g = t.g.tally();
     [t.c.reads(), t.c.writes(), g.streams_reached, g.slots_reached, g.reset_rows]
 }
@@ -797,25 +501,25 @@ fn since(was: [u64; 5], now: [u64; 5]) -> [u64; 5] {
 #[cfg(feature = "tally")]
 #[test]
 fn pk7_a_reset_puts_back_one_place_a_tail_row_at_most() {
-    let mut t = T::new(&GroupOpts { slots: 64, held: (0, 64), ..OPTS }, 1);
+    let mut t = Bench::of(&kernel::GroupOpts { slots: 64, held: (0, 64), ..common::bench::OPTS });
+    t.gain(1);
     let keys: Vec<String> = (0..300).map(|i| format!("k{i}")).collect();
-    let asks: Vec<A> = keys.iter().zip(10u64..).map(|(k, s)| set(k, &[], Value::Int(1), 1).stream(s)).collect();
-    t.judge(&asks);
-    t.seal_append(1);
+    let asks: Vec<Ask> = keys.iter().zip(10u64..).map(|(k, s)| set(k, &[], Value::Int(1), 1).stream(s)).collect();
+    t.asks(&asks);
+    t.at(1).append();
     t.commit(1);
     t.apply(1);
-    t.judge(&[set("k1", &[], Value::Int(2), 1), set("new", &[], Value::Int(3), 2)]);
-    t.seal_append(2);
-    t.judge(&[set("k2", &[], Value::Int(4), 3), set("other", &[], Value::Int(5), 4)]);
+    t.asks(&[set("k1", &[], Value::Int(2), 1), set("new", &[], Value::Int(3), 2)]);
+    t.at(2).append();
+    t.asks(&[set("k2", &[], Value::Int(4), 3), set("other", &[], Value::Int(5), 4)]);
     let was = reached(&t);
     t.lose();
     let what = "a loss: no place read, places k1 and k2 written, and the stream and slot of each of four tail rows";
     assert_eq!(since(was, reached(&t)), [0, 2, 4, 4, 4], "{what}");
     // A drop puts back what its tail names, then folds the tail again.
-    let tail = t.tail();
-    t.gain(2, &tail);
-    t.judge(&[set("k3", &[], Value::Int(6), 3)]);
-    t.seal(9);
+    t.gain(2);
+    t.asks(&[set("k3", &[], Value::Int(6), 3)]);
+    t.at(9).seal();
     let was = reached(&t);
     t.drop_batch(None);
     let what = "a drop: the reset writes places k1 and k3, and the stream and slot of each of three tail rows; the \
@@ -835,36 +539,34 @@ fn pk7_a_reset_puts_back_one_place_a_tail_row_at_most() {
 #[test]
 fn a_drop_answers_what_rests_on_its_batch_and_builds_the_log_end_again() {
     for target in [Some(2), None] {
-        let mut t = T::new(&OPTS, 1);
-        t.judge(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1)]);
-        t.seal_append(1);
-        t.judge(&[set("y", &[], Value::Int(2), 2)]);
-        t.seal_append(2);
-        t.judge(&[set("x", &["a"], Value::Int(3), 3), set("z", &[], Value::Int(4), 4)]);
-        let dropped = t.seal(3);
+        let mut t = Bench::lead(1);
+        t.asks(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1)]);
+        t.at(1).append();
+        t.asks(&[set("y", &[], Value::Int(2), 2)]);
+        t.at(2).append();
+        t.asks(&[set("x", &["a"], Value::Int(3), 3), set("z", &[], Value::Int(4), 4)]);
+        let dropped = t.at(3).seal();
         assert!(!dropped.is_empty());
-        t.judge(&[set("x", &[], Value::Int(0), 2).copy(1).before(0)]);
-        t.judge(&[set("y", &[], Value::Int(5), 1).stream(2).before(0).guard(9)]);
-        t.judge(&[set("w", &[], Value::Int(6), 5)]);
+        t.asks(&[set("x", &[], Value::Int(0), 2).copy(1).before(0)]);
+        t.asks(&[set("y", &[], Value::Int(5), 1).stream(2).before(0).guard(9)]);
+        t.asks(&[set("w", &[], Value::Int(6), 5)]);
         let waiting = t.waiting();
         assert_eq!(waiting.len(), 7);
         let code = if target.is_some() { MOVED } else { NO_LEADER };
         let gone = t.drop_batch(target);
-        let want: Vec<Said> = [2, 3, 5, 6].iter().map(|&i| refused(waiting[i], code)).collect();
-        assert_eq!(gone, want, "target {target:?}");
-        assert!(t.fx.answers.iter().all(|a| a.server == target), "each names the transfer's target");
-        assert_eq!(t.waiting(), [waiting[0], waiting[1], waiting[4]], "the answers on entries 1 and 2 wait on");
-        assert_eq!(t.g.open().1, 0, "the record judged after the seal went with the batch");
-        assert_eq!(t.commit(1), [done(1, 0, 1)]);
-        assert_eq!(t.commit(2), [done(2, 0, 2), done(2, 1, 2)]);
-        let mut f = T::follower(&OPTS);
+        let want = [2, 3, 5, 6].map(|i: usize| Said { server: target, ..refused(&waiting[i], code) });
+        assert_eq!(gone, want, "target {target:?}, which each names");
+        assert_eq!(t.waiting(), [0, 1, 4].map(|i: usize| waiting[i].clone()), "the answers on entries 1 and 2 wait on");
+        assert_eq!(t.count(), 0, "the record judged after the seal went with the batch");
+        assert_eq!(t.commit(1), [done(1, 1)]);
+        assert_eq!(t.commit(2), [done(2, 2), done(2, 2).copy(1)]);
+        let mut f = Bench::follower();
         f.log.clone_from(&t.log);
         f.commit(2);
-        let tail = f.tail();
-        f.gain(1, &tail);
-        assert_eq!(end(&t), end(&f), "target {target:?}: the log end a gain builds");
-        t.judge(&[set("w", &[], Value::Int(6), 3)]);
-        let data = t.seal(4);
+        f.gain(1);
+        assert_eq!(t.end(), f.end(), "target {target:?}: the log end a gain builds");
+        t.asks(&[set("w", &[], Value::Int(6), 3)]);
+        let data = t.at(4).seal();
         let b = read(&data, &mut Keys::new()).unwrap();
         assert_eq!((b.head().base, b.count()), (3, 1), "the next batch starts after entries 1 and 2");
         // Entries 1 and 2 are of the term the copy leads in: it applies
@@ -872,7 +574,7 @@ fn a_drop_answers_what_rests_on_its_batch_and_builds_the_log_end_again() {
         for i in [1, 2] {
             assert_eq!(t.apply(i), f.apply(i), "target {target:?}: entry {i}'s notices");
         }
-        assert_eq!(rows(&t), rows(&f), "target {target:?}: the rows applied");
+        assert_eq!(t.rows(), f.rows(), "target {target:?}: the rows applied");
         #[cfg(feature = "tally")]
         assert_eq!(
             (t.g.tally().from_parts, f.g.tally().from_parts),
@@ -884,9 +586,9 @@ fn a_drop_answers_what_rests_on_its_batch_and_builds_the_log_end_again() {
 
 #[test]
 fn a_drop_with_no_batch_waiting_for_its_place_panics() {
-    let mut t = T::new(&OPTS, 1);
-    t.judge(&[set("x", &[], Value::Int(1), 1)]);
-    t.seal_append(1);
+    let mut t = Bench::lead(1);
+    t.asks(&[set("x", &[], Value::Int(1), 1)]);
+    t.at(1).append();
     let text = panic_text(|| {
         t.drop_batch(Some(1));
     });
@@ -898,35 +600,35 @@ fn a_drop_with_no_batch_waiting_for_its_place_panics() {
 /// state but the log: its rows, tables and log end stay.
 #[test]
 fn a_cut_changes_nothing() {
-    let mut old = T::new(&OPTS, 1);
-    old.judge(&[set("x", &[], Value::Int(1), 1), set("y", &[], Value::Int(2), 2)]);
-    old.seal_append(1);
-    old.judge(&[set("x", &[], Value::Int(3), 3)]);
-    old.seal_append(2);
-    let mut f = T::follower(&OPTS);
+    let mut old = Bench::lead(1);
+    old.asks(&[set("x", &[], Value::Int(1), 1), set("y", &[], Value::Int(2), 2)]);
+    old.at(1).append();
+    old.asks(&[set("x", &[], Value::Int(3), 3)]);
+    old.at(2).append();
+    let mut f = Bench::follower();
     f.log.clone_from(&old.log);
     f.commit(1);
     f.apply(1);
-    let was = (rows(&f), table(&f), end(&f));
+    let was = (f.rows(), f.table(), f.end());
     f.step(Input::Cut { from: 2 });
-    assert_eq!((rows(&f), table(&f), end(&f)), was);
+    assert_eq!((f.rows(), f.table(), f.end()), was);
     assert_eq!(f.now(), []);
 }
 
 #[test]
 fn a_gain_on_a_leader_a_gain_with_answers_waiting_and_a_loss_on_a_follower_panic() {
-    let mut t = T::new(&OPTS, 1);
-    let text = panic_text(|| t.g.step(&mut t.c, Input::Gained { term: 2, tail: &[] }, &mut t.fx));
+    let mut t = Bench::lead(1);
+    let text = panic_text(|| t.step(Input::Gained { term: 2, tail: &[] }));
     let want = "kernel: a gain of term 2 on a copy that leads in term Some(1); Input::Lost comes first";
     assert_eq!(text.as_deref(), Some(want));
-    let mut t = T::follower(&OPTS);
-    let text = panic_text(|| t.g.step(&mut t.c, Input::Lost, &mut t.fx));
+    let mut t = Bench::follower();
+    let text = panic_text(|| t.step(Input::Lost));
     let want = "kernel: a loss on a copy that leads in no term; Input::Gained comes first";
     assert_eq!(text.as_deref(), Some(want));
     // The judge runs on any copy; a gain must not drop what it left.
-    let mut t = T::follower(&OPTS);
-    t.judge(&[set("x", &[], Value::Int(1), 1)]);
-    let text = panic_text(|| t.g.step(&mut t.c, Input::Gained { term: 1, tail: &[] }, &mut t.fx));
+    let mut t = Bench::follower();
+    t.asks(&[set("x", &[], Value::Int(1), 1)]);
+    let text = panic_text(|| t.step(Input::Gained { term: 1, tail: &[] }));
     let want = "kernel: a gain of term 1 while answers wait on records judged before it; a copy judges in the term \
                 it leads in";
     assert_eq!(text.as_deref(), Some(want));

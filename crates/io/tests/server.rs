@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::disk::{Disk, RealDisk, SlowFlush};
+use ::io::disk::{slow_flush, Disk, RealDisk};
 use ::io::kthread::{Call, Loop};
 use ::io::load::{self, Load};
 use ::io::room::Room;
@@ -31,8 +31,8 @@ use ::io::timing::AskTimes;
 use ::io::{journal, links};
 use common::client::{answer_to, call_in, hello_msg, sealed};
 use common::fault::{FaultDisk, Op, World};
-use common::server::{self, leads, led, led_within, ports, turn_until, Halts};
-use common::{who, Scratch};
+use common::server::{self, leads, led, led_within, load_while_turning, open, ports, turn_until, Halts};
+use common::{tape_files, who, Scratch};
 use kernel::resource_id;
 use wire::answer::DONE;
 
@@ -52,20 +52,11 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
 /// What a stopped life left: its tape files' events joined, checked whole
 /// and behind headers that name the life; and its `node-<E>`.
 fn tape_of(folder: &std::path::Path, epoch: u64, member: [u8; 16]) -> (Vec<u8>, Made) {
-    let mut files: Vec<(u64, std::path::PathBuf)> = std::fs::read_dir(folder)
-        .unwrap()
-        .filter_map(|e| {
-            let p = e.unwrap().path();
-            let n = p.file_name()?.to_str()?.strip_prefix(&format!("tape-{epoch}-0-"))?.parse().ok()?;
-            Some((n, p))
-        })
-        .collect();
-    files.sort();
+    let files = tape_files(folder, epoch);
     assert!(!files.is_empty(), "no tape file in {}", folder.display());
     let mut events = Vec::new();
-    for (n, p) in &files {
-        let bytes = std::fs::read(p).unwrap();
-        let read = wire::tape::read(&bytes).unwrap();
+    for (n, bytes) in &files {
+        let read = wire::tape::read(bytes).unwrap();
         assert_eq!((read.header.epoch, read.header.member), (epoch, member), "tape-{epoch}-0-{n}'s header");
         assert_eq!(read.torn, 0, "a clean stop leaves no torn event");
         assert_eq!(*n, ::io::tape::events_in(&events), "a file named by its first event");
@@ -98,7 +89,7 @@ fn clean_tape_at(folder: &std::path::Path, epoch: u64, member: [u8; 16], first: 
     assert_eq!(kinds.last(), Some(&(wire::tape::kind::DIGEST, u64::try_from(inputs).unwrap())), "the last digest");
     assert_eq!((made.me, made.hosts.as_slice(), made.raft.first_chain), (0, hosts, first));
     assert_eq!((made.project.as_str(), made.every), (PROJECT, ::io::server::DIGEST_EVERY));
-    assert!(made.raft.restore_at_open && made.raft.ping_idle);
+    assert!(made.raft.ping_idle);
     made
 }
 
@@ -119,7 +110,7 @@ fn one_room_goes_through_takes_and_a_read() {
     let hosts = ports(1);
     let halts: Halts = Arc::default();
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-    let resource = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] }).line;
+    let resource = open(&s, NAME);
     let mut room = Room::new(64 << 10);
     let (at, len) = (room.addr(), room.len());
     let same = |r: &Room| (r.addr(), r.len()) == (at, len);
@@ -142,11 +133,8 @@ fn one_room_goes_through_takes_and_a_read() {
         room = a.room.expect("a take gives its room back");
         assert!(same(&room), "a take keeps the room");
         let b = room.filled(a.line);
-        let mut i = 0;
-        while i < b.len() {
-            i += 5 + usize::try_from(u32::from_le_bytes([b[i + 1], b[i + 2], b[i + 3], b[i + 4]])).unwrap();
-        }
-        assert_eq!(i, b.len(), "a take's items run whole from the room's first byte");
+        // Panics on an item cut short, so the items run whole from the room's first byte.
+        server::items(b);
     }
     let a = s.call(Call::Read { resource, form: 4, operands: Vec::new(), room });
     room = a.room.expect("a read gives its room back");
@@ -164,20 +152,13 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     let hosts = ports(1);
     let halts: Halts = Arc::default();
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-    let open = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(open.line > 0, "the open's number");
+    let number = open(&s, NAME);
+    assert!(number > 0, "the open's number");
     assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
 
     // `load`: 200 writes, 8 in flight.
-    let stop = Arc::new(AtomicBool::new(false));
     let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
-    let st = Arc::clone(&stop);
-    let writer = thread::spawn(move || {
-        let mut l = Load::new(o);
-        l.run(200, &st, true).map(|()| l.done().to_vec())
-    });
-    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
-    let done = writer.join().unwrap().unwrap();
+    let done = load_while_turning(&[&s], o, 200, 20_000).unwrap();
     let mut numbers: Vec<u64> = done.iter().map(|d| d.0).collect();
     numbers.sort_unstable();
     assert_eq!(numbers, (1..=200).collect::<Vec<_>>(), "each write answered once");
@@ -216,7 +197,7 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     // A second life: boot reads the dir, the open restores the copies.
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
     assert!(s.first_chain() > 1, "boot's next chain number");
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    open(&s, NAME);
     let caught = turn_until(&s, 10_000, |s| leads(s) && s.stats().applied[0].load(Ordering::Acquire) > applied);
     let st = s.stats();
     assert!(caught, "the second life applies past {applied}: {}", st.applied[0].load(Ordering::Acquire));
@@ -241,24 +222,13 @@ fn a_server_with_its_tape_off_answers_and_records_nothing() {
     o.tape_off = true;
     let s = led(o);
     let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
-    let writer = thread::spawn(move || {
-        let mut l = Load::new(o);
-        l.run(50, &AtomicBool::new(false), true).map(|()| l.done().len())
-    });
-    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
-    assert_eq!(writer.join().unwrap().unwrap(), 50, "each write answered");
+    assert_eq!(load_while_turning(&[&s], o, 50, 20_000).unwrap().len(), 50, "each write answered");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
     assert_eq!(s.tape_counts().lost.load(Ordering::Acquire), 0, "nothing let go");
     assert!(s.stop(), "a clean stop");
-    let events: usize = std::fs::read_dir(&folder)
-        .unwrap()
-        .filter_map(|e| {
-            let p = e.unwrap().path();
-            p.file_name()?.to_str()?.starts_with(&format!("tape-{epoch}-0-")).then_some(p)
-        })
-        .map(|p| wire::tape::read(&std::fs::read(p).unwrap()).unwrap().events.len())
-        .sum();
+    let files = tape_files(&folder, epoch);
+    let events: usize = files.iter().map(|(_, bytes)| wire::tape::read(bytes).unwrap().events.len()).sum();
     assert_eq!(events, 0, "no tape event with the tape off");
     let made = Made::read(&RealDisk, &folder, epoch, 0).unwrap();
     assert_eq!(made.project, PROJECT, "node-<E> is still written");
@@ -281,12 +251,7 @@ fn a_server_with_its_meter_on_counts_where_its_time_goes() {
     let r = |c: &std::sync::atomic::AtomicU64| c.load(Ordering::Relaxed);
     let (asks0, applied0) = (r(&m.asks), r(&m.applied));
     let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
-    let writer = thread::spawn(move || {
-        let mut l = Load::new(o);
-        l.run(50, &AtomicBool::new(false), true).map(|()| l.done().len())
-    });
-    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
-    assert_eq!(writer.join().unwrap().unwrap(), 50, "each write answered");
+    assert_eq!(load_while_turning(&[&s], o, 50, 20_000).unwrap().len(), 50, "each write answered");
     assert!(turn_until(&s, 5_000, |_| r(&m.applied) > applied0), "the writes' entries applied");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     let client = ::io::steps::Input::Client as usize;
@@ -321,7 +286,7 @@ fn the_meter_counts_entries_of_every_resource() {
     let mut names = ["orders", "stock"];
     names.sort_by_key(|n| resource_id(PROJECT, n));
     for n in names {
-        let _ = s.call(Call::Open { name: n.into(), options: vec![8, 0] });
+        open(&s, n);
     }
     assert!(turn_until(&s, 10_000, leads), "this server leads");
     // The elections' entries applied before the count starts.
@@ -329,12 +294,7 @@ fn the_meter_counts_entries_of_every_resource() {
     let r = |c: &std::sync::atomic::AtomicU64| c.load(Ordering::Relaxed);
     let (entries0, applied0) = (r(&m.entries), r(&m.applied));
     let o = load::Opts::new(PROJECT, &hosts, names[1], 0x5eed);
-    let writer = thread::spawn(move || {
-        let mut l = Load::new(o);
-        l.run(50, &AtomicBool::new(false), true).map(|()| l.done().len())
-    });
-    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
-    assert_eq!(writer.join().unwrap().unwrap(), 50, "each write answered");
+    assert_eq!(load_while_turning(&[&s], o, 50, 20_000).unwrap().len(), 50, "each write answered");
     let rise = || (r(&m.entries) - entries0, r(&m.applied) - applied0);
     let settled = turn_until(&s, 5_000, |_| {
         let (entries, applied) = rise();
@@ -510,7 +470,7 @@ fn a_call_waiting_when_the_kernel_thread_ends_is_told() {
         let halts: Halts = Arc::default();
         // No thread to wake: the only unpark this caller gets is a call's
         // answer, so nothing else rescues a wait that never looks again
-        // (the review's plant P9': a park of an hour).
+        // (plant: a park of an hour).
         let mut o = opts(&dir, &hosts, 0, &halts);
         o.wake = None;
         let s = led(o);
@@ -568,7 +528,7 @@ fn the_stand_in_turns_only_on_a_wake() {
     let dir = Scratch::new();
     let hosts = ports(1);
     let mut o = opts(&dir, &hosts, 0, &halts);
-    o.disk = Arc::new(SlowFlush { ms: 100 });
+    o.disk = Arc::new(slow_flush(100));
     let s = led(o);
     let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
     o.window = 256;
@@ -644,15 +604,15 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
     assert!(s.stop());
 }
 
-/// The tape's back-pressure at the loop (spec/SHELL.md 2.9; the review's
-/// plants P6 and P7). The tape writer's write is held, its queue is two
-/// buffers and the outbox's cap 16 KiB, a buffer is handed at 8 KiB:
-/// `load`'s asks fill them, the ask inbox pauses, the pause is counted
-/// under the tape (the fourth number), and while it holds no ask is taken.
-/// The writer goes on: the pause ends and the tape's outbox is empty within
-/// 2 s with no ask stepped, since only the loop's own pass tries the outbox
-/// then (2 s of ticks' events are far under 8 KiB and no buffer is handed by
-/// its age here, so no step hands a buffer and no send flushes it).
+/// The tape's back-pressure at the loop (spec/SHELL.md 2.9). The tape
+/// writer's write is held, its queue is two buffers and the outbox's cap 16
+/// KiB, a buffer is handed at 8 KiB: `load`'s asks fill them, the ask inbox
+/// pauses, the pause is counted under the tape (the fourth number), and
+/// while it holds no ask is taken. The writer goes on: the pause ends and
+/// the tape's outbox is empty within 2 s with no ask stepped, since only
+/// the loop's own pass tries the outbox then (2 s of ticks' events are far
+/// under 8 KiB and no buffer is handed by its age here, so no step hands a
+/// buffer and no send flushes it).
 #[test]
 fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
     const WRITES: u64 = 20_000;
@@ -761,11 +721,11 @@ fn stopping_with_a_held_writer(
     (stats, folder, epoch, pause, stopper, dir)
 }
 
-/// The clean stop waits for the writer (the review's plant P14): while the
-/// writer's first write is held, the kernel thread's stop is not over; once
-/// the writer is let go, it is over only after the tape's last digest is on
-/// disk. A stop that waited for the outbox alone ends at once, the writer
-/// still held, and the row is red.
+/// The clean stop waits for the writer: while the writer's first write is
+/// held, the kernel thread's stop is not over; once the writer is let go,
+/// it is over only after the tape's last digest is on disk. A stop that
+/// waited for the outbox alone ends at once, the writer still held, and the
+/// row is red.
 #[test]
 fn a_clean_stop_waits_for_the_tape_writer() {
     let (stats, folder, epoch, pause, stopper, _dir) = stopping_with_a_held_writer(20_000_000_000);
@@ -848,11 +808,11 @@ fn a_halt_that_is_no_clean_stop_counts_the_tape_it_drops() {
     assert!(common::srows::tape_events(s.folder(), s.epoch()).is_none(), "a tape was written");
 }
 
-/// `node-<E>` holds each option the Node was made from (SHELL 2.9; the
-/// review's plant P11, `fresh_ms` written as the election timeout, which a
-/// replay could not see since it reads what was written): a server whose
-/// dials are all away from their defaults, its record read back field by
-/// field. The election timeout is ten ticks and `fresh_ms` twice that.
+/// `node-<E>` holds each option the Node was made from (SHELL 2.9; plant:
+/// `fresh_ms` written as the election timeout, which a replay could not see
+/// since it reads what was written): a server whose dials are all away from
+/// their defaults, its record read back field by field. The election
+/// timeout is ten ticks and `fresh_ms` twice that.
 #[test]
 fn node_e_holds_each_option_it_was_made_from() {
     let (dr, df) = (kernel::Dials::default(), kernel::flow::Dials::default());
@@ -886,10 +846,7 @@ fn node_e_holds_each_option_it_was_made_from() {
     let made = Made::read(&RealDisk, &folder, epoch, 0).unwrap();
     assert_eq!(made.every, ::io::server::DIGEST_EVERY);
     assert_eq!((made.me, made.hosts.as_slice(), made.project.as_str()), (0, hosts.as_slice(), PROJECT));
-    assert_eq!(
-        made.raft,
-        kernel::Dials { first_chain: first, held: first > 1, restore_at_open: true, ping_idle: true, ..raft }
-    );
+    assert_eq!(made.raft, kernel::Dials { first_chain: first, held: first > 1, ping_idle: true, ..raft });
     assert_eq!(made.flow, flow);
     assert_eq!((made.election_ms, made.fresh_ms, made.session_ms), (200, 400, 10_000));
     assert_ne!(made.seed, [0; 16]);
@@ -992,12 +949,11 @@ fn a_made_record_keeps_any_project_name() {
     assert_eq!(Made::parse(&line), Ok(m));
 }
 
-/// The review's plant H (spec/SHELL.md 2.2): the loop looks at the line
-/// after each input, so a line call waits at most a step or so behind the
-/// inputs. Under `load`'s flood, one ask a frame, a call each millisecond
-/// for 2 s waits at most 64 steps, the returns of a pass among them,
-/// counted from the loop's last look that found no call; and at least 1,000
-/// asks are taken in those 2 s.
+/// SHELL.md 2.2: the loop looks at the line after each input, so a line
+/// call waits at most a step or so behind the inputs. Under `load`'s flood,
+/// one ask a frame, a call each millisecond for 2 s waits at most 64 steps,
+/// the returns of a pass among them, counted from the loop's last look that
+/// found no call; and at least 1,000 asks are taken in those 2 s.
 #[test]
 fn a_line_call_waits_one_step_behind_inputs() {
     let dir = Scratch::new();
@@ -1033,19 +989,18 @@ fn a_line_call_waits_one_step_behind_inputs() {
     assert!(s.stop());
 }
 
-/// The review's plant J: a restore held for the durable mark goes to the
-/// reader once the mark reaches its last row. Writes, then a close and an
-/// open in one life: the restore's last row, a hard state that only moves
-/// the commit, asked no flush, so the restore is held for the empty
-/// buffer's flush, whose mark is that row; the open leads again in a later
-/// term within 10 s.
+/// A restore held for the durable mark goes to the reader once the mark
+/// reaches its last row. Writes, then a close and an open in one life: the
+/// restore's last row, a hard state that only moves the commit, asked no
+/// flush, so the restore is held for the empty buffer's flush, whose mark
+/// is that row; the open leads again in a later term within 10 s.
 #[test]
 fn a_reopen_restores_at_the_mark_its_flush_gives() {
     let dir = Scratch::new();
     let hosts = ports(1);
     let halts: Halts = Arc::default();
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-    let open = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    let number = open(&s, NAME);
     assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
     let stop = Arc::new(AtomicBool::new(false));
     let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
@@ -1060,8 +1015,8 @@ fn a_reopen_restores_at_the_mark_its_flush_gives() {
     assert!(turn_until(&s, 5_000, applied_all), "both groups apply to their commit");
     let st = Arc::clone(s.stats());
     let (term, held) = (st.term[0].load(Ordering::Acquire), st.held.load(Ordering::Acquire));
-    let _ = s.call(Call::Close { resource: open.line });
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    let _ = s.call(Call::Close { resource: number });
+    open(&s, NAME);
     let again = turn_until(&s, 10_000, |s| leads(s) && s.stats().term[0].load(Ordering::Acquire) > term);
     assert!(st.held.load(Ordering::Acquire) > held, "the reopen's restore was not held: no bite here");
     assert!(again, "the reopen does not lead again in a later term");
@@ -1069,11 +1024,10 @@ fn a_reopen_restores_at_the_mark_its_flush_gives() {
     assert!(s.stop());
 }
 
-/// The review's plant P2: an idle loop gives a wake at once; only a busy
-/// one keeps the wake's gap. With a gap of 500 ms, three times: a raw
-/// client's call brings a wake, the turn hands in its end and its write,
-/// and the write's answer (kind 9) brings the next wake within 150 ms of
-/// the first.
+/// An idle loop gives a wake at once; only a busy one keeps the wake's gap.
+/// With a gap of 500 ms, three times: a raw client's call brings a wake,
+/// the turn hands in its end and its write, and the write's answer (kind 9)
+/// brings the next wake within 150 ms of the first.
 #[test]
 fn an_idle_wake_is_given_at_once() {
     let dir = Scratch::new();
@@ -1110,12 +1064,12 @@ fn an_idle_wake_is_given_at_once() {
     assert!(s.stop());
 }
 
-/// The review's plant Y: a read-back is stepped from the first index the
-/// reader read, which a read past a mebibyte moves on from the first
-/// asked. Three servers, a memory cap of 256 KiB, both leaders on server
-/// 0; server 2 stopped while `load` writes about 4 MiB; started again, it
-/// reaches the leader's commit within 30 s through read-backs (the leader
-/// asked at least one), and no server halts.
+/// A read-back is stepped from the first index the reader read, which a
+/// read past a mebibyte moves on from the first asked. Three servers, a
+/// memory cap of 256 KiB, both leaders on server 0; server 2 stopped while
+/// `load` writes about 4 MiB; started again, it reaches the leader's commit
+/// within 30 s through read-backs (the leader asked at least one), and no
+/// server halts.
 ///
 /// This row found a bug Node has since fixed (spec/SHELL.md 2.6): the
 /// leader let a read-back's pin go whenever Raft's `recent_active` was off
@@ -1137,7 +1091,7 @@ fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
     };
     let start = |me: usize| {
         let s = Server::start(member_opts(&dirs[me], &hosts, me, raft, links::Dials::default(), &halts)).unwrap();
-        let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+        open(&s, NAME);
         s
     };
     let mut servers: Vec<Server> = (0..3).map(start).collect();

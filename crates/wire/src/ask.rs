@@ -123,15 +123,16 @@ pub enum Guard<'a> {
     /// A removed row is not there, but its version is its remove's, not
     /// (0, 0) (`judged-writes.4`): `Absent` is the guard for "not there".
     Version(Version),
-    /// 2: the value at the key is these bytes. Slice 4.
+    /// 2: the value at the path is these bytes.
     Equals(&'a [u8]),
-    /// 3: the key holds nothing. Slice 4; judged on a whole row since AV.
+    /// 3: the path, a row's or a field's, holds nothing.
     Absent,
-    /// 4: the key holds something. Slice 4; judged on a whole row since AV.
+    /// 4: the path holds something.
     Present,
-    /// 5: the write is under this lock, at this token. Slice 4.
+    /// 5: the write is under this lock, at this token. Not judged yet: it
+    /// comes with the fences (spec/SURFACE.md 2.1).
     Lock(&'a str, Version),
-    /// 6: the row's time has passed. Slice 4.
+    /// 6: the row's time has passed.
     Expired,
 }
 
@@ -172,7 +173,9 @@ pub fn put_ask_write(
     value: Option<&[u8]>,
     guard: Guard<'_>,
 ) {
-    put_write(out, 0, ty, rows, path, at, value, guard);
+    put_kind(out, ty, at.is_some(), false, 0);
+    put_change(out, rows, path, at, value);
+    put_guard(out, guard);
 }
 
 /// Appends one write with an op (SHAPES 7.5 fields 14 to 16): the kind
@@ -191,12 +194,7 @@ pub fn put_ask_op_write(
     guard: Guard<'_>,
     op: Op<'_>,
 ) {
-    let mark = if marked { HAS_MARK } else { 0 };
-    out.push(Type::Update.code() | (KIND_CHANGE << 2) | HAS_MORE | mark);
-    out.push(MORE_OP);
-    put_change(out, rows, path, None, Some(operand));
-    put_guard(out, guard);
-    put_op(out, op);
+    put_ask_more_write(out, marked, Type::Update, rows, path, None, Some(operand), guard, 0, Some(op));
 }
 
 /// Appends one write with any of the more flags an ask draws (SHAPES 7.5
@@ -221,15 +219,7 @@ pub fn put_ask_more_write(
     op: Option<Op<'_>>,
 ) {
     let more = if ttl != 0 { MORE_TTL } else { 0 } | if op.is_some() { MORE_OP } else { 0 };
-    let kind = ty.code()
-        | (KIND_CHANGE << 2)
-        | if at.is_some() { HAS_AT } else { 0 }
-        | if marked { HAS_MARK } else { 0 }
-        | if more != 0 { HAS_MORE } else { 0 };
-    out.push(kind);
-    if more != 0 {
-        out.push(more);
-    }
+    put_kind(out, ty, at.is_some(), marked, more);
     put_change(out, rows, path, at, value);
     put_guard(out, guard);
     if ttl != 0 {
@@ -262,9 +252,7 @@ pub fn put_ask_room_write(
     value: Option<&[u8]>,
     guard: Guard<'_>,
 ) {
-    let at_bit = if at.is_some() { HAS_AT } else { 0 };
-    out.push(ty.code() | (KIND_CHANGE << 2) | HAS_MORE | at_bit);
-    out.push(MORE_ROOM);
+    put_kind(out, ty, at.is_some(), false, MORE_ROOM);
     put_change(out, rows, path, at, value);
     put_guard(out, guard);
 }
@@ -281,26 +269,21 @@ pub fn put_ask_marked_write(
     value: Option<&[u8]>,
     guard: Guard<'_>,
 ) {
-    put_write(out, HAS_MARK, ty, rows, path, at, value, guard);
-}
-
-/// The two writers' one body: the kind byte with `mark` (0 or bit 6), the
-/// change, then the guard.
-#[allow(clippy::too_many_arguments)]
-fn put_write(
-    out: &mut Vec<u8>,
-    mark: u8,
-    ty: Type,
-    rows: &[Step<'_>],
-    path: &[Step<'_>],
-    at: Option<Step<'_>>,
-    value: Option<&[u8]>,
-    guard: Guard<'_>,
-) {
-    let kind = ty.code() | (KIND_CHANGE << 2) | if at.is_some() { HAS_AT } else { 0 } | mark;
-    out.push(kind);
+    put_kind(out, ty, at.is_some(), true, 0);
     put_change(out, rows, path, at, value);
     put_guard(out, guard);
+}
+
+/// Appends a write's kind byte: `ty`, whether it has an `at` and whether it
+/// is `marked`; then the more-flags byte, when one of `more` is set.
+fn put_kind(out: &mut Vec<u8>, ty: Type, at: bool, marked: bool, more: u8) {
+    let at = if at { HAS_AT } else { 0 };
+    let mark = if marked { HAS_MARK } else { 0 };
+    if more == 0 {
+        out.push(ty.code() | (KIND_CHANGE << 2) | at | mark);
+    } else {
+        out.extend_from_slice(&[ty.code() | (KIND_CHANGE << 2) | at | mark | HAS_MORE, more]);
+    }
 }
 
 /// Appends a bare mark as an ask's item (SHAPES 7.5 field 14): the kind
@@ -872,16 +855,10 @@ pub fn begin_ask(out: &mut Vec<u8>, h: &AskHead<'_>) -> u64 {
 pub fn put_item(out: &mut Vec<u8>, item: &Item<'_>) {
     match item {
         Item::Write(w) => {
-            let at = if w.change.at().is_some() { HAS_AT } else { 0 };
-            let mark = if w.marked { HAS_MARK } else { 0 };
-            let flags = if w.op.is_some() { MORE_OP } else { 0 }
+            let more = if w.op.is_some() { MORE_OP } else { 0 }
                 | if w.room { MORE_ROOM } else { 0 }
                 | if w.ttl != 0 { MORE_TTL } else { 0 };
-            let more = if flags != 0 { HAS_MORE } else { 0 };
-            out.push(w.change.ty().code() | (KIND_CHANGE << 2) | at | mark | more);
-            if flags != 0 {
-                out.push(flags);
-            }
+            put_kind(out, w.change.ty(), w.change.at().is_some(), w.marked, more);
             out.extend_from_slice(w.change.bytes());
             put_guard(out, w.guard);
             // The ttl, after the guard and before the op.

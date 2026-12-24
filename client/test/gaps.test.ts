@@ -1,6 +1,6 @@
-// What C4's second review found no test for (client DESIGN 2.3): the dials against the page's
-// values, the code table against SHAPES 11.7, the outcomes, the holes, the checks at issue, the
-// links, the opens and a few small points. Each test goes red on the mistake it names.
+// Facts no other test holds (client DESIGN 2.3): the dials against the page's values, the code
+// table against SHAPES 11.7, the outcomes, the holes, the checks at issue, the links, the opens and
+// a few small points. Each test goes red on the mistake it names.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -8,7 +8,7 @@ import { Client } from '../src/client.ts'
 import { SESSIONS } from '../src/opens.ts'
 import { GAP_MS, WRITE_MS } from '../src/attempts.ts'
 import { CALL_MS } from '../src/call.ts'
-import { AGAIN_MS } from '../src/select.ts'
+import { AGAIN_MS } from '../src/net.ts'
 import { streamHex } from '../src/error.ts'
 import { HEAD_MOST, nameBytes, stepBytes } from '../src/size.ts'
 import { open } from '../src/index.ts'
@@ -18,19 +18,8 @@ import { type AskHead, beginAsk, encodeAskItem } from '../src/codec/ask.ts'
 import { putPing, readHello } from '../src/codec/link.ts'
 import { Writer } from '../src/codec/num.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
-import { answer, fails, frameOf, keyIn, layout, opened, Script, settle, settled, type Got } from './script.ts'
-
-/** The lens as app code holds it, untyped. */
-type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
-
-/** A script with an open resource, whose writes and calls it does not answer by itself. */
-const manual = async (name = 'orders'): Promise<{ s: Script, f: Awaited<ReturnType<typeof opened>> }> => {
-  const s = new Script()
-  const f = await opened(s, name)
-  s.auto.writes = false
-  s.auto.calls = false
-  return { s, f }
-}
+import { hex } from './bytes.ts'
+import { answer, fails, frameOf, keyIn, layout, manual, opened, Script, settle, settled, type Any, type Got } from './script.ts'
 
 // ---- The dials, against the values the page writes ----
 
@@ -257,13 +246,10 @@ test('each link\'s HELLO carries a fresh nonce', async () => {
   f.set([keyIn(0)], 1)
   f.set([keyIn(1)], 2)
   await settle()
-  const nonces = s.frames.flatMap((x) => readFrame(x.bytes).messages.filter((m) => m.verb === HELLO).map((m) => streamHexOf(readHello(m.body).nonce)))
+  const nonces = s.frames.flatMap((x) => readFrame(x.bytes).messages.filter((m) => m.verb === HELLO).map((m) => hex(readHello(m.body).nonce)))
   assert.ok(nonces.length >= 2)
   assert.equal(new Set(nonces).size, nonces.length)
 })
-
-/** Bytes as hex, to compare. */
-const streamHexOf = (b: Uint8Array): string => [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
 
 test('the client wakes its driver once until the drain comes, however many asks it makes', () => {
   let wakes = 0
@@ -334,7 +320,7 @@ test('a stream\'s hex is 16 digits, zeros first', () => {
   assert.equal(streamHex((1n << 64n) - 1n), 'ffffffffffffffff')
 })
 
-test('a copy\'s bytes are the bytes made at issue: a value changed after issue does not change them (write-surface.2)', async () => {
+test('a copy\'s bytes are the bytes made at issue: a value changed after issue does not change them', async () => {
   const { s, f } = await manual()
   const v: { n: number, list: number[] } = { n: 1, list: [1, 2] }
   f.set([keyIn(0)], v)
@@ -348,7 +334,7 @@ test('a copy\'s bytes are the bytes made at issue: a value changed after issue d
   assert.deepEqual((s.kind('write').at(-1)!.ask.item as Any).write.change.value, { n: 1, list: [1, 2] })
 })
 
-// ---- What the second review's planted mistakes passed ----
+// ---- Planted mistakes the tests above pass ----
 
 test('a root call goes to a server whose link is up before it dials a seed', async () => {
   const { s, f } = await manual()

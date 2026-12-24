@@ -1,12 +1,11 @@
-//! The door (DESIGN 2.4), as step B1 builds it.
+//! The door (DESIGN 2.4).
 //!
-//! - each input reaches its own function, and each step's own tests hold
-//!   it: since step B4 the apply (`tests/apply.rs`) the asks
-//!   (`tests/judge.rs`) the seal, the append and the commit
-//!   (`tests/tail.rs`) the gain, the loss, the drop and the cut
-//!   (`tests/lead.rs`) the take and listen (`tests/window.rs`) the call
-//!   (`tests/calls.rs`) and since D2 the hand-in (`tests/hand.rs`), so
-//!   none is left that panics as not built;
+//! - each input reaches its own function, held by a test file of its own:
+//!   the apply (`tests/apply.rs`), the asks (`tests/judge.rs`), the seal,
+//!   the append and the commit (`tests/tail.rs`), the gain, the loss, the
+//!   drop and the cut (`tests/lead.rs`), the take and listen
+//!   (`tests/window.rs`), the call (`tests/calls.rs`) and the hand-in
+//!   (`tests/hand.rs`);
 //! - a step clears the effects it is given before it does anything, and a
 //!   clear keeps each buffer's room;
 //! - a group's slots are a power of two from 1 to 65,536;
@@ -15,25 +14,13 @@
 //! - with the `switch` feature, a test's group has every rule on, whatever
 //!   `RULE_OFF` says in the shell or a rule switched off before it.
 
-use core::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-
 use kernel::{Answer, CallEnd, Chunks, Effects, EndItem, GroupOpts, HandAnswer, Input, Reply, Span, TableItem};
 
 mod common;
-use common::group;
+use common::{group, panic_text};
 
 fn opts(slots: u32) -> GroupOpts {
     GroupOpts { resource: [7; 16], group: 0, slots, held: (0, slots), key: kernel::index::Key::FIXED }
-}
-
-/// The message a closure panicked with, or none if it returned.
-fn panic_text(f: impl FnOnce()) -> Option<String> {
-    let err = catch_unwind(AssertUnwindSafe(f)).err()?;
-    if let Some(s) = err.downcast_ref::<String>() {
-        return Some(s.clone());
-    }
-    Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
 }
 
 fn filled() -> Effects {

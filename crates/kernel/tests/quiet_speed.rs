@@ -73,6 +73,10 @@ use kernel::quiet::{Facts, Fx, Quiet};
 use wire::raft_heal::{self, Head, Message, Quiet as Said, Verb};
 use wire::tape::Group;
 
+#[path = "common/timing.rs"]
+mod timing;
+use timing::{floor, median, places, round_all, rounds, shown, tenths, time, Many, WARM};
+
 const INPUTS: u32 = 1_000_000;
 /// `election.ms`.
 const E: u64 = 500;
@@ -124,6 +128,16 @@ fn groups(n: u32) -> Groups {
     Groups { qs, pings: (0..n).map(|_| [Some(now - 10), Some(now - 20)]).collect(), fx: Fx::new(), now, said }
 }
 
+impl Many for Groups {
+    const INPUTS: u32 = INPUTS;
+    fn copies(&self) -> usize {
+        self.qs.len()
+    }
+    fn clear(&mut self) {
+        self.fx.clear();
+    }
+}
+
 #[cfg(feature = "tally")]
 fn room(g: &Groups) -> u64 {
     g.qs.iter().map(Quiet::room).sum::<u64>() + g.fx.room()
@@ -132,78 +146,6 @@ fn room(g: &Groups) -> u64 {
 #[cfg(not(feature = "tally"))]
 fn room(_: &Groups) -> u64 {
     0
-}
-
-/// Tenths of a nanosecond a call.
-fn tenths(nanos: u128, calls: u32) -> u128 {
-    nanos * 10 / u128::from(calls)
-}
-
-/// Tenths as a number with one place.
-fn shown(tenths: u128) -> String {
-    format!("{}.{}", tenths / 10, tenths % 10)
-}
-
-/// The median of a list.
-fn median(mut v: Vec<u128>) -> u128 {
-    v.sort_unstable();
-    v[v.len() / 2]
-}
-
-/// Calls `each` with every group in turn, `INPUTS` calls in all. No
-/// division: one counter.
-#[inline]
-fn round_all(g: &mut Groups, mut each: impl FnMut(&mut Groups, usize)) -> u128 {
-    let n = g.qs.len();
-    let start = Instant::now();
-    let mut k = 0;
-    for _ in 0..INPUTS {
-        each(g, k);
-        k += 1;
-        if k == n {
-            k = 0;
-        }
-    }
-    tenths(start.elapsed().as_nanos(), INPUTS)
-}
-
-/// The time two clock reads take with nothing between them, in
-/// nanoseconds.
-fn floor() -> u128 {
-    let start = Instant::now();
-    black_box(start.elapsed().as_nanos())
-}
-
-/// Rounds of: `ready` for every group, untimed; then `call` for every
-/// group, timed as one batch, less the clock's own time; then `after` for
-/// every group, untimed. About `INPUTS` calls in all.
-fn rounds(
-    g: &mut Groups,
-    ready: impl Fn(&mut Groups, usize),
-    call: impl Fn(&mut Groups, usize),
-    after: impl Fn(&mut Groups, usize),
-) -> u128 {
-    let n = u32::try_from(g.qs.len()).unwrap();
-    let count = (INPUTS / n).max(1);
-    let mut nanos = 0;
-    for _ in 0..count {
-        for k in 0..g.qs.len() {
-            ready(g, k);
-        }
-        g.fx.clear();
-        let start = Instant::now();
-        for k in 0..g.qs.len() {
-            call(g, k);
-        }
-        let took = start.elapsed().as_nanos();
-        nanos += took.saturating_sub(floor());
-        g.fx.clear();
-        for k in 0..g.qs.len() {
-            after(g, k);
-        }
-        g.fx.clear();
-    }
-    tenths(nanos, count * n)
 }
 
 fn tick_case(g: &mut Groups) -> u128 {
@@ -309,44 +251,6 @@ fn yard(g: &mut Groups, batched: bool) -> u128 {
 
 /// A case: it runs on warm groups and gives tenths of a nanosecond a call.
 type Case = fn(&mut Groups) -> u128;
-
-/// What one case read: its median time, the yardstick's median beside it,
-/// the median of the runs' ratios in hundredths, the warm runs it took and
-/// the room the timed runs grew.
-struct Read {
-    case: u128,
-    yard: u128,
-    ratio: u128,
-    warmed: u32,
-    grew: u64,
-}
-
-/// `case` on warm groups: runs of it and of the yardstick in turn until
-/// the case holds within 5 %, then 5 timed pairs.
-fn time(g: &mut Groups, case: Case, batched: bool) -> Read {
-    let mut last = u128::MAX;
-    let mut warmed = 0;
-    while warmed < 30 {
-        black_box(yard(g, batched));
-        let took = case(g);
-        warmed += 1;
-        if warmed >= 3 && took.abs_diff(last) * 20 <= last {
-            break;
-        }
-        last = took;
-    }
-    let before = room(g);
-    let (mut cases, mut yards, mut ratios) = (Vec::new(), Vec::new(), Vec::new());
-    for _ in 0..5 {
-        let y = yard(g, batched).max(1);
-        let took = case(g);
-        cases.push(took);
-        yards.push(y);
-        ratios.push(took * 100 / y);
-    }
-    let grew = room(g) - before;
-    Read { case: median(cases), yard: median(yards), ratio: median(ratios), warmed, grew }
-}
 
 /// Five-voter leaders, each gone quiet with three others heard at
 /// distinct times, so each look runs the rank walk; with their ping times.
@@ -511,13 +415,12 @@ fn speed() {
     for n in [1, 100, 2_000] {
         let mut g = groups(n);
         let line = |g: &mut Groups, name: &str, case: Case, batched: bool| {
-            let r = time(g, case, batched);
+            let r = time(g, WARM, room, case, |g| yard(g, batched));
             println!(
-                "{n:>5} groups  {name:<8} {:>6} ns a call  a QUIET read {:>5} ns  {}.{:02} of it  warm runs {:>2}  room grew {}",
+                "{n:>5} groups  {name:<8} {:>6} ns a call  a QUIET read {:>5} ns  {} of it  warm runs {:>2}  room grew {}",
                 shown(r.case),
                 shown(r.yard),
-                r.ratio / 100,
-                r.ratio % 100,
+                places(r.ratio),
                 r.warmed,
                 r.grew
             );

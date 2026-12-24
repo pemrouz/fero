@@ -1,4 +1,4 @@
-//! The harness of the kernel's Node tests under `Inside` (spec/SHELL.md
+//! The peers of the kernel's Node tests, played by hand (spec/SHELL.md
 //! 5.1): Node drives its own Raft, and a row moves a copy only by its
 //! peers' messages, written by hand as the raft-door table writes them,
 //! and by the durable mark.
@@ -25,7 +25,7 @@ extern crate alloc;
 
 use alloc::collections::BTreeMap;
 
-use kernel::{CopyView, Dials, Node, NodeIn, NodeOut, Row, RowBody};
+use kernel::{resource_id, CopyView, Dials, Node, NodeIn, NodeOut, Row, RowBody};
 use wire::answer::Member;
 use wire::frame;
 use wire::link::{put_hello, Hello, Role};
@@ -45,7 +45,6 @@ pub const DIALS: Dials = Dials {
     first_chain: 1,
     held: false,
     transfer: None,
-    restore_at_open: false,
     ping_idle: false,
 };
 
@@ -55,6 +54,43 @@ pub const LINK: u32 = 900;
 
 /// A group by its resource id and number.
 pub type Key = ([u8; 16], u16);
+
+/// Group `g` of the resource `name` of the project "shop".
+pub fn key_of(name: &str, g: u16) -> Key {
+    (resource_id("shop", name), g)
+}
+
+/// The group of a resource a key's first step falls in.
+pub fn group_of(k: &str) -> u16 {
+    wire::slot::part_group(k.as_bytes())
+}
+
+/// A partition of group `g`.
+pub fn part(g: u16) -> String {
+    (b'a'..=b'z').map(|c| String::from(char::from(c))).find(|p| group_of(p) == g).unwrap()
+}
+
+/// A lease row's key: a session's id in 16 lower-case hex digits.
+pub fn lease(session: u64) -> String {
+    format!("{session:016x}")
+}
+
+/// The first session from `from` whose lease row falls in group `g`.
+pub fn session(g: u16, from: u64) -> u64 {
+    (from..).find(|&s| group_of(&lease(s)) == g).unwrap()
+}
+
+/// A `HELLO` body to project `shop`, version 1.
+pub fn hello(role: Role, member: [u8; 16]) -> Vec<u8> {
+    hello_to("shop", 1, role, member)
+}
+
+/// A `HELLO` body to `project`, its highest version `version`.
+pub fn hello_to(project: &str, version: u8, role: Role, member: [u8; 16]) -> Vec<u8> {
+    let mut m = Vec::new();
+    put_hello(&mut m, &Hello { project, version, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
+    m[6..].to_vec()
+}
 
 /// One whole frame of `messages`, version 1.
 pub fn framed(messages: &[u8]) -> Vec<u8> {
@@ -151,6 +187,9 @@ pub struct Peers {
     /// The context of the last heartbeat each group's copy sent with one:
     /// a leader's read index rides it, its context Raft's own.
     pub beats: BTreeMap<Key, Vec<u8>>,
+    /// The batches appended whose entry the copy has not committed yet,
+    /// each its group, index and bytes, in the order appended.
+    pub pending: Vec<(Key, u64, Vec<u8>)>,
 }
 
 impl Peers {
@@ -169,14 +208,24 @@ impl Peers {
             journal: BTreeMap::new(),
             marked: 0,
             beats: BTreeMap::new(),
+            pending: Vec::new(),
         }
     }
 
-    /// What a step handed out: its rows, its heartbeats with a context,
-    /// and the links it closed.
-    pub fn saw(&mut self, out: &NodeOut) {
+    /// What a step of `node` handed out: its rows, its heartbeats with a
+    /// context, and the links it closed. Gives the batches it committed,
+    /// each its group and bytes, in the order appended.
+    pub fn saw(&mut self, node: &Node, out: &NodeOut) -> Vec<(Key, Vec<u8>)> {
         for r in &out.rows {
             self.journal.insert(r.chain, r.clone());
+            let key = (r.group.resource, r.group.group);
+            match &r.body {
+                RowBody::Entry { index, batch, .. } if !batch.is_empty() => {
+                    self.pending.push((key, *index, batch.clone()));
+                }
+                RowBody::Cut { from } => self.pending.retain(|p| p.0 != key || p.1 < *from),
+                _ => {}
+            }
         }
         for (_, f) in &out.frames {
             let read = frame::read(f, frame::CAP).expect("the harness: a frame Node sent reads");
@@ -193,6 +242,16 @@ impl Peers {
         for (link, _) in &out.closed {
             self.links.retain(|_, l| l.0 != *link);
         }
+        let commits: Vec<(Key, u64)> = node.copies().map(|(k, v)| (k, v.commit)).collect();
+        let committed = |p: &(Key, u64, Vec<u8>)| commits.iter().any(|c| c.0 == p.0 && c.1 >= p.1);
+        let (done, left): (Vec<_>, Vec<_>) = self.pending.drain(..).partition(committed);
+        self.pending = left;
+        done.into_iter().map(|p| (p.0, p.2)).collect()
+    }
+
+    /// The batches of `key` that wait to be committed.
+    pub fn pending(&self, key: Key) -> impl Iterator<Item = &(Key, u64, Vec<u8>)> {
+        self.pending.iter().filter(move |p| p.0 == key)
     }
 
     /// The member link the harness brought up for `member`, if one is up:
@@ -284,6 +343,12 @@ pub trait Raft {
     /// Steps Node on `input`, then [`Peers::saw`] on its effects.
     fn input(&mut self, input: NodeIn<'_>);
 
+    /// A tick at `ms` on the steady clock; the wall clock is 1,700,000,000
+    /// seconds and `ms`.
+    fn tick(&mut self, ms: u64) {
+        self.input(NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
+    }
+
     /// A copy as its Raft and Node know it.
     fn view(&mut self, key: Key) -> CopyView {
         self.node().copies().find(|(k, _)| *k == key).map(|(_, v)| v).expect("the harness: a copy of the group")
@@ -313,11 +378,8 @@ pub trait Raft {
             None => {
                 let (project, member) =
                     (self.peers().project.clone(), self.peers().cluster[usize::try_from(from).unwrap()].0);
-                let mut m = Vec::new();
-                let h = Hello { project: &project, version: 1, lowest: 1, role: Role::Member, member, nonce: [5; 16] };
-                put_hello(&mut m, &h).unwrap();
                 let link = LINK + from;
-                self.input(NodeIn::LinkUp { link, hello: &m[6..] });
+                self.input(NodeIn::LinkUp { link, hello: &hello_to(&project, 1, Role::Member, member) });
                 assert_eq!(self.out().closed, [], "the harness: its member link closed a link");
                 self.peers().links.insert(from, (link, true));
                 link
@@ -339,6 +401,24 @@ pub trait Raft {
         self.by_peer(p, &voted(key, from, me, term));
         assert!(self.view(key).leads, "the harness: the copy does not lead");
         self.ack(key);
+    }
+
+    /// This copy leads group `g` of `name` in the term after its own.
+    fn gain(&mut self, name: &str, g: u16) {
+        let key = key_of(name, g);
+        let term = self.view(key).term + 1;
+        self.elect(key, term);
+    }
+
+    /// Commits and applies each batch appended for group `g` of `name`,
+    /// and any it seals meanwhile, as its leader.
+    fn commit(&mut self, name: &str, g: u16) {
+        let key = key_of(name, g);
+        while self.peers().pending(key).next().is_some() {
+            let before = self.peers().pending.len();
+            self.ack(key);
+            assert!(self.peers().pending.len() < before, "a commit of {name}'s group {g} commits nothing");
+        }
     }
 
     /// Every row handed out marked durable, then the helper's `APPENDED`

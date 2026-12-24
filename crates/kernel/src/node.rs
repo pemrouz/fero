@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::answer::Member;
 use wire::num::{ix, len64};
-use wire::slot::fnv1a64;
+use wire::slot::{fnv1a64, SLOTS, SPLIT};
 use wire::tape::{Event, Group as TapeGroup, Hand};
 
 use crate::chunks::Chunks;
@@ -126,14 +126,13 @@ pub enum NodeIn<'a> {
         /// The wall clock, in milliseconds since 1970.
         wall_ms: u64,
     },
-    /// Tape 4: the durable mark, under `Inside` (spec/SHELL.md 2.6): the
+    /// Tape 4: the durable mark (spec/SHELL.md 2.6): the
     /// last chain number of the rows Node handed out that a flush covers.
     Durable {
         /// The chain number.
         chain: u64,
     },
-    /// Tape 21, form 4: a read-back's answer, under `Inside`
-    /// (spec/SHELL.md 2.6): a group's entries from `first` on, each with
+    /// Tape 21, form 4: a read-back's answer (spec/SHELL.md 2.6): a group's entries from `first` on, each with
     /// its bytes and its row's chain number; of the first, only its term is
     /// kept.
     Back {
@@ -146,8 +145,7 @@ pub enum NodeIn<'a> {
         /// Each entry's row, by its chain number, strictly rising.
         chains: &'a [u64],
     },
-    /// Tape 6: one piece of a reopen's restore, under `Inside`
-    /// (spec/SHELL.md 2.6): every row of the journal from chain number
+    /// Tape 6: one piece of a reopen's restore (spec/SHELL.md 2.6): every row of the journal from chain number
     /// `first` to `last`, as the journal holds them; `end` on the
     /// restore's last piece.
     Boot {
@@ -302,14 +300,14 @@ pub struct NodeOut {
     pub line: u64,
     /// Whether the main thread is given a turn.
     pub wake: bool,
-    /// Under `Inside`, the rows for the journal, in chain number order
+    /// The rows for the journal, in chain number order
     /// (spec/SHELL.md 2.6).
     pub rows: Vec<Row>,
-    /// Under `Inside`, whether a row of this step needs a flush.
+    /// Whether a row of this step needs a flush.
     pub flush: bool,
-    /// Under `Inside`, the read-backs asked of the journal.
+    /// The read-backs asked of the journal.
     pub backs: Vec<Back>,
-    /// Under `Inside`, the restores asked of the journal, one a reopen of
+    /// The restores asked of the journal, one a reopen of
     /// a resource whose copies handed out a row in this life
     /// (spec/SHELL.md 2.6).
     pub restores: Vec<Restore>,
@@ -368,14 +366,6 @@ impl NodeOut {
     }
 }
 
-/// Every server group's slot count: SHAPES 2's 4,096 (server/DESIGN.md
-/// 2.4).
-pub(crate) const SLOTS: u32 = 4096;
-
-/// Where a resource's two groups split its slots: group 0 holds the slots
-/// below, group 1 the rest (server/DESIGN.md 2.4).
-pub(crate) const SPLIT: u32 = 2048;
-
 /// Bit 31 of a link's number inside Node: a local link, the line's, whose
 /// answers go up as kind 9 items, not on a socket (server/DESIGN.md 2.10).
 /// A socket's link is numbered below it.
@@ -412,8 +402,9 @@ pub(crate) struct Held {
     pub(crate) waits: bool,
     /// The last commit index Raft gave.
     pub(crate) commit: Option<u64>,
-    /// Whether an apply made a notice since the last take.
-    pub(crate) made: bool,
+    /// Whether the group's window owes the next take a notice or a
+    /// read-again item, as the last apply left it.
+    pub(crate) owes: bool,
     /// The server known to lead the group, by its number.
     pub(crate) leader: Option<u32>,
     /// Who leads next, as said since the gain, by a `Dropped`'s target or
@@ -476,7 +467,7 @@ impl Resource {
     /// Whether a change a group here applied waits for a gather, so a read
     /// (call 6) does not give it yet.
     pub(crate) fn ungathered(&self) -> bool {
-        self.groups.iter().flatten().any(|h| h.made)
+        self.groups.iter().flatten().any(|h| h.owes)
     }
 
     /// Whether this Node holds group `group`.
@@ -549,7 +540,7 @@ pub struct Node {
     /// pushes its earliest end, and each step's end, before its seals,
     /// notes touched each resource whose wake is below its writer time, so
     /// a group that takes no write still seals, and its rows expire, once
-    /// an end passes (spec/SURFACE.md 5.13, "Found on v5"). A wake whose
+    /// an end passes (spec/SURFACE.md 5.13, "A quiet group"). A wake whose
     /// end moved costs one empty seal. Past `wakes_room` pairs, the heap
     /// keeps each resource's least alone.
     pub(crate) wakes: BinaryHeap<core::cmp::Reverse<(u64, u64)>>,
@@ -660,7 +651,7 @@ impl Node {
         }
         let mut links = Links::default();
         let dials = o.consensus;
-        links.inside(cluster[ix(me)].peer, cluster.iter().map(|s| (s.id, s.peer)).collect());
+        links.know(cluster[ix(me)].peer, cluster.iter().map(|s| (s.id, s.peer)).collect());
         let drive = Some(Drive::new(
             dials,
             cluster.iter().map(|s| s.peer).collect(),
@@ -845,7 +836,7 @@ impl Node {
         }
         if let NodeIn::Log { read: LogRead::From { cut, .. }, .. } = &input {
             assert!(
-                cut.windows(2).all(|w| w[0].0 < w[1].0) && cut.iter().all(|c| u32::from(c.0) < SLOTS),
+                cut.windows(2).all(|w| w[0].0 < w[1].0) && cut.iter().all(|c| c.0 < SLOTS),
                 "kernel: a log's cut whose slots do not rise below 4,096 is the caller's fault (server/DESIGN.md 2.11)"
             );
         }
@@ -984,7 +975,7 @@ impl Node {
 
     /// Notes touched each resource whose wake is below `clock`, the step's
     /// writer time, so the step's end seals its groups and makes their
-    /// expiry records (spec/SURFACE.md 5.13, "Found on v5"). The wake goes,
+    /// expiry records (spec/SURFACE.md 5.13, "A quiet group"). The wake goes,
     /// and each group's seal owes the earliest end it leaves as its next
     /// one. A resource closed since is passed over.
     #[inline]
@@ -1058,7 +1049,7 @@ impl Node {
                         "kernel: resource {n} owes a hand-off, and the step did not note it"
                     );
                 }
-                let owes = h.made || r.ready() || h.g.fresh_calls() > 0 || h.g.window.asked();
+                let owes = h.owes || r.ready() || h.g.fresh_calls() > 0 || h.g.window.asked();
                 assert!(
                     !owes || self.owing.binary_search(n).is_ok(),
                     "kernel: resource {n} owes the main thread an item, and no step since the last take noted it"
@@ -1122,7 +1113,9 @@ impl Node {
                     None => Input::Apply(entry),
                 };
                 h.g.step(&mut r.chunks, input, fx);
-                h.made |= fx.made > 0;
+                // A window whose rows were all made and removed owes no take
+                // (spec/SURFACE.md 5.15).
+                h.owes = h.g.window.owes();
             }
             Fact::Gained { term, tail, .. } => {
                 h.g.step(&mut r.chunks, Input::Gained { term, tail }, fx);
@@ -1193,7 +1186,7 @@ impl Node {
 
     /// The time a batch sealed now is stamped with: the leader's writer
     /// time (`kernel/src/time.rs`).
-    fn writer_clock(&mut self) -> u64 {
+    pub(crate) fn writer_clock(&mut self) -> u64 {
         self.readings.median(self.wall, self.now)
     }
 
@@ -1685,14 +1678,15 @@ const WAKES_ROOM: u64 = 64;
 /// A resource's group `group`, made: 4,096 slots, its half of them held,
 /// its key index keyed by the life's key `key` ([`Key::group`]).
 pub(crate) fn made(id: [u8; 16], group: u16, key: &Key) -> Held {
-    let first = u32::from(group) * SPLIT;
-    let o = GroupOpts { resource: id, group, slots: SLOTS, held: (first, SPLIT), key: key.group(&id, group) };
+    let half = u32::from(SPLIT);
+    let held = (u32::from(group) * half, half);
+    let o = GroupOpts { resource: id, group, slots: u32::from(SLOTS), held, key: key.group(&id, group) };
     Held {
         g: Group::new(&o),
         term: None,
         waits: false,
         commit: None,
-        made: false,
+        owes: false,
         leader: None,
         target: None,
         loads: None,

@@ -8,8 +8,9 @@
 
 use wire::ask::AskParts;
 use wire::change::Steps;
+use wire::record::Numbers;
 
-use crate::effect::Reply;
+use crate::effect::{Answer, Reply};
 use crate::index::Key;
 
 /// What a group is, given once when it is made.
@@ -44,6 +45,12 @@ impl GroupOpts {
     /// past it as a fault (the deriver's design, 2.9, call 2).
     pub(crate) fn bare_slots(&self) -> u32 {
         self.slots.min(u32::from(wire::slot::SLOTS))
+    }
+
+    /// The mask that takes a partition's hash to its slot (SHAPES 2).
+    #[inline]
+    pub(crate) fn mask(&self) -> u16 {
+        u16::try_from(self.slots - 1).expect("kernel: at most 65,536 slots")
     }
 }
 
@@ -105,6 +112,21 @@ impl<T: AsRef<[u8]>> Held for alloc::collections::VecDeque<(u64, T)> {
 pub struct Ask<'a> {
     pub reply: Reply,
     pub parts: AskParts<'a>,
+}
+
+impl Ask<'_> {
+    /// The answer to it that says `code` and no more.
+    #[inline]
+    pub(crate) fn answer(&self, code: u8) -> Answer {
+        Answer::plain(self.reply, self.parts.copy, code)
+    }
+
+    /// Its stream's fields, as its record carries them.
+    #[inline]
+    pub(crate) fn numbers(&self) -> Numbers {
+        let AskParts { stream, number, floor, .. } = self.parts;
+        Numbers { stream, number, floor }
+    }
 }
 
 /// One call for the judge (DESIGN 2.4, 2.5): its reply token, the numbers

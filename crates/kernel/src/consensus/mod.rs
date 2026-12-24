@@ -61,9 +61,9 @@ pub struct Dials {
     /// under `Threads::Group` 1, the journal thread giving each row its
     /// chain number.
     pub first_chain: u64,
-    /// Whether the journal held rows at boot: under
-    /// [`Dials::restore_at_open`], a life that began on such a journal
-    /// restores each resource at its open. Every maker under
+    /// Whether the journal held rows at boot: a life that began on such a
+    /// journal restores each resource's copies from it at its open, as a
+    /// reopen in one life does (spec/SHELL.md 5.1). Every maker under
     /// `Threads::One` sets it to `first_chain > 1`.
     pub held: bool,
     /// A test's transfer: a group and a server, by its number; a copy that
@@ -71,10 +71,6 @@ pub struct Dials {
     /// group [`Dials::EVERY_GROUP`] names every group (spec/SHELL.md 5.5,
     /// "The server pins": both groups' leaders on one server).
     pub transfer: Option<(u16, u32)>,
-    /// Whether a life that began on a journal holding rows
-    /// ([`Dials::held`]) restores each resource's copies from the journal at its
-    /// open, as a reopen in one life does (spec/SHELL.md 5.1).
-    pub restore_at_open: bool,
     /// Whether Node pings every member link that is up, whether or not it
     /// holds a group (`link-pings.1`; spec/SHELL.md 2.2): on in the shell,
     /// so a member link does not fall silent before the first open; off
@@ -101,7 +97,6 @@ impl Default for Dials {
             first_chain: 1,
             held: false,
             transfer: None,
-            restore_at_open: false,
             ping_idle: false,
         }
     }
@@ -230,7 +225,7 @@ pub struct Back {
     pub last: u64,
 }
 
-/// One copy of a group under `Inside`, as its Raft and Node know it
+/// One copy of a group, as its Raft and Node know it
 /// ([`crate::Node::copy`]): a view for tests and worlds (spec/SHELL.md
 /// 5.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,8 +342,7 @@ pub(crate) enum Said {
     Read { index: u64, point: u64 },
 }
 
-/// With the tally, under `Inside`: one thing a step of Node did, in the
-/// order Node did it, for the world's `after-lapse` monitor (spec/SHELL.md
+/// With the tally: one thing a step of Node did, in the order Node did it, for the world's `after-lapse` monitor (spec/SHELL.md
 /// 5.1). Kept only once the world asks ([`crate::Node::keep_done`]).
 #[cfg(feature = "tally")]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -572,7 +566,7 @@ impl Drive {
     /// # Panics
     /// When a Raft id is 0, which Raft takes for none: the caller's fault.
     pub(crate) fn new(dials: Dials, peers: Vec<u64>, me: u32, seed: [u8; 16], grouped: bool) -> Drive {
-        assert!(peers.iter().all(|&p| p != 0), "kernel: under Inside a peer id of 0 is the caller's fault (2.6)");
+        assert!(peers.iter().all(|&p| p != 0), "kernel: a peer id of 0 is the caller's fault (2.6)");
         let mut life = [0; 8];
         life.copy_from_slice(&seed[..8]);
         Drive {
@@ -722,14 +716,12 @@ impl Drive {
     /// (term 0, none) and the commit index (0).
     /// A resource whose copies handed out a row in this life starts from
     /// the journal instead: a restore is asked, and its copies start at
-    /// its last piece (spec/SHELL.md 2.6); so does every resource, with
-    /// [`Dials::restore_at_open`], in a life that began on a journal
-    /// holding rows (5.1). Only `group` starts, under `Threads::Group`;
+    /// its last piece (spec/SHELL.md 2.6); so does every resource in a life
+    /// that began on a journal holding rows (5.1). Only `group` starts, under `Threads::Group`;
     /// both, under `Threads::One`, which names none.
     pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>) {
         let held = group.map_or([true, true], |g| [g == 0, g == 1]);
-        let journal = self.dials.restore_at_open && self.dials.held;
-        if journal || self.wrote.contains_key(&resource) {
+        if self.dials.held || self.wrote.contains_key(&resource) {
             let wrote = self.wrote.get(&resource).copied().unwrap_or(0);
             let last = if group.is_some() { wrote } else { self.next - 1 };
             let groups = [Replay::default(), Replay::default()];
@@ -1305,7 +1297,7 @@ impl Drive {
         }
         if let Some(mut m) = apply {
             for e in &m.entries {
-                assert!(e.get_type() == pb::EntryNormal, "kernel: slice 1 proposes no member change (2.6)");
+                assert!(e.get_type() == pb::EntryNormal, "kernel: no member change is proposed yet (2.6)");
                 assert_eq!(e.get_index(), c.applied + 1, "kernel: committed entries come in order");
                 c.applied = e.get_index();
                 self.given += 1;
@@ -1350,7 +1342,7 @@ impl Drive {
     fn append(&mut self, key: Key, m: pb::Message, must_sync: bool) {
         assert!(
             m.snapshot.as_ref().is_none_or(|s| s.get_metadata_index() == 0),
-            "kernel: slice 1's storage gives no snapshot, so Raft hands none to save (2.6)"
+            "kernel: the storage gives no snapshot yet, so Raft hands none to save (2.6)"
         );
         let group = Group { resource: key.0, group: key.1 };
         let before = self.next;
@@ -1412,7 +1404,7 @@ impl Drive {
     }
 }
 
-/// With the tally, under `Inside`: what Node's steps did in their order,
+/// With the tally: what Node's steps did in their order,
 /// for the world's `after-lapse` monitor (spec/SHELL.md 5.1).
 #[cfg(feature = "tally")]
 impl crate::Node {

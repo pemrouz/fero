@@ -42,7 +42,9 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use rule::rule;
+use wire::code::DONE;
 use wire::num::{ix, ix64, len64};
+use wire::record::{Body, Numbers, Outcome};
 use wire::Version;
 
 use crate::effect::{Answer, Effects, Reply};
@@ -101,6 +103,47 @@ pub(crate) enum Kind {
     /// A deriver's bare mark: no key, no place and no change, only its
     /// slot and numbers (`srchi-marks.12`).
     Mark,
+}
+
+impl Kind {
+    /// The kind of the record `body`, read from bytes, as far as its
+    /// answer goes: a change is an update, whatever it does.
+    #[inline]
+    pub(crate) fn of(body: &Body<'_>) -> Kind {
+        match *body {
+            Body::Outcome { outcome: Outcome::Nothing, .. } => Kind::Nothing(false),
+            Body::Outcome { outcome: Outcome::RoomNothing, .. } => Kind::Nothing(true),
+            Body::Outcome { outcome: Outcome::Refusal(code), .. } => Kind::Refusal(code),
+            Body::Outcome { outcome: Outcome::CallTaken, .. } => Kind::Call,
+            Body::Mark { .. } => Kind::Mark,
+            _ => Kind::Update(false),
+        }
+    }
+
+    /// What such a record tells its ask, at once or as its kept answer: a
+    /// code, a done one's version, the version a `conflict` met, and
+    /// whether it is `skipped`. `v` is the record's own version, and
+    /// `before` its key's just before it.
+    #[inline]
+    pub(crate) fn told(self, v: Version, before: Version) -> (u8, Option<Version>, Option<Version>, bool) {
+        match self {
+            Kind::Update(_) | Kind::Ending(_) | Kind::Remove => (DONE, Some(v), None, false),
+            // A room write's that made no record keeps its own version.
+            Kind::Nothing(room) => (DONE, Some(if room { v } else { before }), None, false),
+            Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(before), false),
+            // A call's answer is its run's, so a repeat of it is told
+            // `skipped`.
+            Kind::Call => (DONE, None, None, true),
+            // Done, with no version: a bare mark changes no row.
+            Kind::Mark => (DONE, None, None, false),
+        }
+    }
+
+    /// The one version such a record names in its answer, 0 for none.
+    pub(crate) fn named(self, v: Version, before: Version) -> Version {
+        let (_, version, current, _) = self.told(v, before);
+        version.or(current).unwrap_or(Version::ZERO)
+    }
 }
 
 /// The most bytes a number takes as a value in its one legal form: a tag
@@ -207,17 +250,30 @@ pub(crate) struct Row {
 }
 
 impl Row {
+    /// The row of a record of sequence `seq` with its writer's numbers `n`,
+    /// and no more: no place, no bytes, no version its answer names, and
+    /// no answer that waits on it. Each maker adds what its record has.
+    #[inline]
+    pub(crate) fn new(seq: u64, n: &Numbers, sid: u32, slot: u16, kind: Kind) -> Row {
+        Row {
+            seq,
+            number: n.number,
+            floor: n.floor,
+            sid,
+            slot,
+            kind,
+            spot: Spot::None,
+            path: Bytes::default(),
+            value: Bytes::default(),
+            version: Version::ZERO,
+            reply: None,
+        }
+    }
+
     /// The answer this record gives the ask that made it.
     fn answer(&self, reply: Reply, copy: u64) -> Answer {
-        let (code, version, current, skipped) = match self.kind {
-            Kind::Update(_) | Kind::Ending(_) | Kind::Remove | Kind::Nothing(_) => (0, Some(self.version), None, false),
-            Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(self.version), false),
-            // A take record's row holds no reply, so no ask is answered
-            // from it; a repeat of its call is told `skipped`.
-            Kind::Call => (0, None, None, true),
-            // Done, with no version: a bare mark changes no row.
-            Kind::Mark => (0, None, None, false),
-        };
+        // The row keeps the one version its answer names.
+        let (code, version, current, skipped) = self.kind.told(self.version, self.version);
         Answer { reply, copy, code, version, current, skipped, server: None }
     }
 }
@@ -369,7 +425,7 @@ impl Tail {
             Kind::Update(_) | Kind::Ending(_) | Kind::Remove | Kind::Nothing(_) | Kind::Mark => {
                 rule!("writer-judging.10", true, off = false)
             }
-            // A take record comes by `push_call`: no answer is its own.
+            // A take record comes by `push_silent`: no answer is its own.
             Kind::Call => panic!("kernel: a take record's tail row has no answer of its own to wait or go"),
         };
         if waits {
@@ -386,10 +442,12 @@ impl Tail {
         touch!(self, tail, size::<Row>());
     }
 
-    /// Takes the tail row of a record of a client's batch (`whole.rs`),
-    /// with no answer of its own: the batch's last row takes the batch's
-    /// by [`Tail::reply_last`].
-    pub(crate) fn push_quiet(&mut self, row: Row) {
+    /// Takes the tail row of a record with no answer of its own: one of a
+    /// client's batch (`whole.rs`), whose last row takes the batch's by
+    /// [`Tail::reply_last`]; a take record, whose call's answer is its
+    /// run's (`calls.rs`); an expiry's; and one folded from the log at a
+    /// gain or a drop (E8, E5).
+    pub(crate) fn push_silent(&mut self, row: Row) {
         self.rows.push_back(row);
         self.pushed += 1;
         touch!(self, tail, size::<Row>());
@@ -451,15 +509,6 @@ impl Tail {
                 forget(&mut self.lists, made);
             }
         }
-    }
-
-    /// Takes the tail row of a take record just put in the open batch
-    /// (`calls.rs`). No answer waits on it and none goes: a call's answer
-    /// is its run's.
-    pub(crate) fn push_call(&mut self, row: Row) {
-        self.rows.push_back(row);
-        self.pushed += 1;
-        touch!(self, tail, size::<Row>());
     }
 
     /// Sends an answer that rests on the log end it was judged on (DESIGN
@@ -619,7 +668,9 @@ impl Tail {
         self.batches.front().copied()
     }
 
-    /// The tail rows of the oldest batch row.
+    /// The tail rows of the oldest batch row. Inline, as the apply's walk
+    /// of them is (spec/SURFACE.md 5.15).
+    #[inline(always)]
     pub(crate) fn front_rows(&self) -> impl Iterator<Item = &Row> + Clone {
         let n = self.batches.front().map_or(0, |b| ix(b.rows));
         self.rows.iter().take(n)
@@ -740,13 +791,6 @@ impl Tail {
         self.rests.clear();
         self.lists.clear();
         self.runs = false;
-    }
-
-    /// E8, E5: the tail row of a record folded from the log at a gain or a
-    /// drop. No answer waits on it.
-    pub(crate) fn push_folded(&mut self, row: Row) {
-        self.rows.push_back(row);
-        self.pushed += 1;
     }
 
     /// E8, E5: the batch row of an entry folded from the log, at `index`

@@ -56,20 +56,21 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::change::Steps;
+use wire::code::DONE;
 use wire::num::{ix, len32, len64};
 use wire::record::{Numbers, Outcome};
-use wire::{Reader, Version};
+use wire::Reader;
 
 use crate::batch::{Fit, Put, RECORD_MOST};
 use crate::effect::{Answer, CallUp, Effects, Reply, Verdict};
 use crate::group::Group;
 use crate::hand::{leave_out_own, OWN};
 use crate::input::CallAsk;
-use crate::judge::{count, judged, version_of, Sent, TOO_LARGE};
+use crate::judge::{count, judged, retry, version_of, Seat, Sent, TOO_LARGE};
 use crate::lead::UNKNOWN;
-use crate::run_stream::{Part, RETRY};
+use crate::run_stream::Part;
 use crate::streams::{Kept, Side};
-use crate::tail::{Bytes, Kind, Row, Spot, Tail, BATCH};
+use crate::tail::{Kind, Row, Tail, BATCH};
 #[cfg(feature = "tally")]
 use crate::tally::{size, CallList};
 
@@ -86,9 +87,6 @@ macro_rules! listed {
         }
     };
 }
-
-/// Done (SHAPES 11.7: 0).
-const DONE: u8 = 0;
 
 /// How a handler ended, kept while the call's answer waits.
 #[derive(Clone, Copy, Debug)]
@@ -128,7 +126,7 @@ struct Run {
 impl Run {
     /// The call's answer by `code`.
     fn answer(&self, code: u8) -> Answer {
-        Answer { reply: self.reply, copy: self.copy, code, version: None, current: None, skipped: false, server: None }
+        Answer::plain(self.reply, self.copy, code)
     }
 
     /// The answer of a call whose run this copy can no longer end.
@@ -431,12 +429,6 @@ impl Calls {
     }
 }
 
-/// A call's answer of `code` at once, with no version: the cap's `retry`,
-/// `too-large`, and a full disk's `disk-full` once low (`full.rs`).
-pub(crate) fn call_answer(call: &CallAsk<'_>, code: u8) -> Answer {
-    Answer { reply: call.reply, copy: call.copy, code, version: None, current: None, skipped: false, server: None }
-}
-
 impl Group {
     /// E2: judges one call at the log end: the stream check, then the
     /// check for a live run of its stream to its partition, which refuses
@@ -479,8 +471,7 @@ impl Group {
                 return;
             }
             Fit::Wait => {
-                fx.answers.push(call_answer(call, RETRY));
-                judged(fx, Verdict::Retry, None, 0);
+                retry(call.reply, call.copy, 0, fx);
                 return;
             }
             Fit::Fits | Fit::Never => {}
@@ -503,7 +494,7 @@ impl Group {
             before: call.before,
             call: true,
         };
-        let Some((slot, sid, mark)) = self.stream(&call.rows, &sent, fx) else { return };
+        let Some(Seat { slot, sid, mark }) = self.stream(&call.rows, &sent, fx) else { return };
         if self.behind(|| call.rows, &sent, false, mark, fx) {
             return;
         }
@@ -512,7 +503,8 @@ impl Group {
         // either, so it is never logged: it rests on the log end as a first
         // send's does, and starts no run.
         if fit == Fit::Never {
-            self.tail.rest(call_answer(call, TOO_LARGE), self.open.count, true, fx);
+            let a = Answer::plain(call.reply, call.copy, TOO_LARGE);
+            self.tail.rest(a, self.open.count, true, fx);
             judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
             return;
         }
@@ -535,19 +527,7 @@ impl Group {
         rule!("stream-numbers.5", {
             let w = self.open.put(&mut self.seq, slot, &numbers, Put::Outcome(&call.rows, Outcome::CallTaken));
             touch!(self.tally, seqs, 8);
-            self.tail.push_call(Row {
-                seq: w.seq,
-                number: call.number,
-                floor: call.floor,
-                sid,
-                slot,
-                kind: Kind::Call,
-                spot: Spot::None,
-                path: Bytes::default(),
-                value: Bytes::default(),
-                version: Version::ZERO,
-                reply: None,
-            });
+            self.tail.push_silent(Row::new(w.seq, &numbers, sid, slot, Kind::Call));
             stamped = Some(version_of(w.seq));
             on = at;
         });

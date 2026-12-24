@@ -48,7 +48,7 @@
 //!
 //! `value_tree` is still left out by name, with its room. The scan reads
 //! text, so it has two limits: a maker in a file it does not read is not
-//! seen (`tape.rs` holds one, in a read no file here calls), and a new line
+//! seen (`tape/read.rs` holds one, in a read no file here calls), and a new line
 //! that says `default` for a good reason must be added to [`DEFAULTS`].
 
 use std::fs;

@@ -27,15 +27,14 @@
 //! The full-stack world (the server's design, 2.1), the world
 //! `world/run.ts` drives through its outside steps: the exports named
 //! `full_`, in [`full`]; the replay of a trace and the fault seed's dial,
-//! in [`replay`]; and the sent view of a replayed life, in [`sent`].
+//! in [`replay`]; and the views of a replayed life, in [`views`].
 //!
 //! `unsafe` here is only what an export needs. Each use says why it is
 //! sound.
 
-mod calls;
 mod full;
 mod replay;
-mod sent;
+mod views;
 
 use sim::exec::{Exec, Outcome};
 use sim::lead::{run_lead_seed, Config, LeadWorld, StreamOption};

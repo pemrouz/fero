@@ -65,7 +65,8 @@ use kernel::flow::Dials;
 use kernel::{resource_id, Entry, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::Member;
 use wire::frame;
-use wire::tape::{Event, Group, Header};
+use wire::line::item;
+use wire::tape::{kind_call, Event, Group, Header};
 
 pub use crate::full_threads::Setting;
 
@@ -109,11 +110,11 @@ const T_CALL: u8 = 0x63;
 const T_CLIENT_IN: u8 = 0x64;
 /// A client's dial, send or close: client, kind, link, digest.
 const T_CLIENT_OUT: u8 = 0x65;
-/// Under `Inside`, the world's disk (spec/SHELL.md 5.1): a flush starts
-/// (server, the last chain number it covers, its ticks), a flush lands
-/// (server, that chain number), a restore is answered (server, its last
-/// chain number, its pieces), a read-back is answered (server, group, its
-/// first index, its entries).
+/// The world's disk (spec/SHELL.md 5.1): a flush starts (server, the last
+/// chain number it covers, its ticks), a flush lands (server, that chain
+/// number), a restore is answered (server, its last chain number, its
+/// pieces), a read-back is answered (server, group, its first index, its
+/// entries).
 const T_FLUSH: u8 = 0x68;
 const T_LANDED: u8 = 0x69;
 const T_RESTORE: u8 = 0x6a;
@@ -133,21 +134,6 @@ pub const ELECTION_MS: u64 = 10;
 
 /// The ticks a peer takes to hear its member link's server crashed.
 const HALF_OPEN_TICKS: u32 = 20;
-
-/// A take's item kind 1: a batch for a local reader (SHAPES 10.3).
-const ITEM_BATCH: u8 = 1;
-/// A take's item kind 11: a local reader's end.
-const ITEM_ENDED: u8 = 11;
-/// SHAPES 10.3's kind 9: the answer to an own ask.
-const ITEM_ANSWERS: u8 = 9;
-/// SHAPES 10.3's kind 2, a call, and kind 10, a resource opened.
-const ITEM_CALL: u8 = 2;
-const ITEM_OPENED: u8 = 10;
-/// SHAPES 10.3's kind 12: a fresh point ended.
-const ITEM_FRESH: u8 = 12;
-/// SHAPES 10.3's kind 13, "more": the last item of a take that left items
-/// behind.
-pub(crate) const ITEM_MORE: u8 = 13;
 
 /// One configuration of this world, writes only (server/DESIGN.md 5.1).
 #[derive(Clone, Copy, Debug)]
@@ -482,9 +468,9 @@ pub(crate) enum In {
         batch: Vec<u8>,
         chain: u64,
     },
-    /// Under `Inside`: the durable mark, by the thread's own number, a
-    /// read-back's answer (each entry its index, term, batch and chain
-    /// number) and a restore's piece.
+    /// The durable mark, by the thread's own number, a read-back's answer
+    /// (each entry its index, term, batch and chain number) and a restore's
+    /// piece.
     Durable {
         own: u64,
     },
@@ -524,7 +510,7 @@ pub(crate) struct Thr {
     /// The last durable mark it was given, its own row's number.
     posted: u64,
     /// The links its Node holds up, and the clock of the last `PING` it has
-    /// read on each member link (row 7 of 2.15 item 7).
+    /// read on each member link (`link-pings.1`).
     pub(crate) links: BTreeSet<u32>,
     pub(crate) pinged: BTreeMap<u32, u64>,
 }
@@ -651,8 +637,8 @@ pub struct Counters {
     /// `flow`, over the lives that ended (the client's page 2.10, "A
     /// picture across steps").
     pub flow_waited: u64,
-    /// Under `Inside`, the disk's work (spec/SHELL.md 5.1): flushes
-    /// started, rows a crash lost, restores and read-backs answered.
+    /// The disk's work (spec/SHELL.md 5.1): flushes started, rows a crash
+    /// lost, restores and read-backs answered.
     pub flushes: u64,
     pub rows_lost: u64,
     pub restores: u64,
@@ -691,16 +677,16 @@ pub struct FullWorld {
     now: u32,
     pub(crate) servers: Vec<Srv>,
     journals: Vec<Journal>,
-    /// Under `Inside`, each server's disk: its flushes and its log views.
+    /// Each server's disk: its flushes and its log views.
     pub(crate) store: Vec<Store>,
     /// `durable`'s plant: the disk posts the durable mark as it writes the
     /// rows, before the flush lands (spec/SHELL.md 5.1).
     early_mark: bool,
-    /// Under `Inside`, a test's memory cap for Node's Raft, in place of the
-    /// shell's: a small one makes the leaders ask read-backs.
+    /// A test's memory cap for Node's Raft, in place of the shell's: a
+    /// small one makes the leaders ask read-backs.
     memory_cap: Option<u64>,
-    /// Under `Inside` (`durable`), each entry any copy applied this seed,
-    /// by group and index: its term.
+    /// For `durable`, each entry any copy applied this seed, by group and
+    /// index: its term.
     applied: BTreeMap<(([u8; 16], u16), u64), u64>,
     /// The world's cuts of logs, by resource and group.
     cuts: BTreeMap<([u8; 16], u16), LogCut>,
@@ -837,20 +823,19 @@ impl FullWorld {
         self.cfg.heal_ticks = n;
     }
 
-    /// `durable`'s plant, for the seeds to come: under `Inside`, the disk
-    /// posts the durable mark as it writes the rows, before the flush
-    /// lands.
+    /// `durable`'s plant, for the seeds to come: the disk posts the durable
+    /// mark as it writes the rows, before the flush lands.
     pub fn set_early_mark(&mut self, on: bool) {
         self.early_mark = on;
     }
 
-    /// Under `Inside`, a test's memory cap for Node's Raft, for the lives to
-    /// come: a small one makes the leaders ask read-backs.
+    /// A test's memory cap for Node's Raft, for the lives to come: a small
+    /// one makes the leaders ask read-backs.
     pub fn set_memory_cap(&mut self, cap: Option<u64>) {
         self.memory_cap = cap;
     }
 
-    /// Under `Inside`, a server's disk. A view, for tests.
+    /// A server's disk. A view, for tests.
     #[must_use]
     pub fn disk(&self, server: u32) -> &Store {
         &self.store[ix(server)]
@@ -1025,8 +1010,8 @@ impl FullWorld {
         let s = &mut self.servers[ix(server)];
         s.life += 1;
         (s.life_seed, _) = life_seed_of(self.seed, server, s.life);
-        // Under `Inside` a life starts one past the last row a flush
-        // covered: a crash lost the rest (spec/SHELL.md 5.1).
+        // A life starts one past the last row a flush covered: a crash lost
+        // the rest (spec/SHELL.md 5.1).
         let first = self.store[ix(server)].durable() + 1;
         s.first = first;
         s.lives.push(Vec::new());
@@ -1054,7 +1039,7 @@ impl FullWorld {
         let members = members(self.cfg.names());
         let member = member_id(self.machines.name(server));
         self.machines.made(server, self.cfg.names());
-        let d = inside_dials(s.first, self.setting);
+        let d = raft_dials(s.first, self.setting);
         let raft = kernel::Dials { memory_cap: self.memory_cap.unwrap_or(d.memory_cap), ..d };
         let mut node = Node::new(&NodeOpts {
             project: PROJECT,
@@ -1123,8 +1108,8 @@ impl FullWorld {
                 })
                 .collect()
         };
-        // Under `Inside`, a member frame's bytes, for the `journal`
-        // monitor's check of its pointer form after the step (R12).
+        // A member frame's bytes, for the `journal` monitor's check of its
+        // pointer form after the step (R12).
         let member_frame = match &input {
             NodeIn::Frame { link, bytes } | NodeIn::Part { link, bytes, .. }
                 if roles.get(link) == Some(&Role::Member) =>
@@ -1188,10 +1173,9 @@ impl FullWorld {
     /// of the group, index and term of the type 1 entry it stands for, and
     /// the frame put back from them is the frame Node took. Each row it
     /// names was handed to Node by an input, so the fault seed's rot never
-    /// takes it (5.1, "The fault seed under `Inside`", as narrowed at step
-    /// 2's check). The rows are the thread's own, and of a frame taken in
-    /// part it names only the rows of the messages on its list
-    /// (spec/SHELL.md 2.15).
+    /// takes it (5.1, "The fault seed"). The rows are the thread's own, and
+    /// of a frame taken in part it names only the rows of the messages on
+    /// its list (spec/SHELL.md 2.15).
     fn pointed(&mut self, server: u32, thread: u32, at: u64, frame: &[u8]) {
         let track = &self.servers[ix(server)].lives.last().expect("a server up has a life")[ix(thread)];
         let mut r = wire::num::Reader::new(&track.tape.buf[ix64(at)..]);
@@ -1289,8 +1273,8 @@ impl FullWorld {
         self.link_gone(server, nl, by);
     }
 
-    /// Under `Inside`, the monitors that read a thread's copies after its
-    /// step and the world's write of its rows (`raft`, `after-lapse`).
+    /// The monitors that read a thread's copies after its step and the
+    /// world's write of its rows (`raft`, `after-lapse`).
     fn watch_copies(&mut self, server: u32, thread: u32, o: &NodeOut) {
         let views = self.views(server, Some(thread));
         let done = self.servers[ix(server)].threads[ix(thread)].node.take_done();
@@ -1308,7 +1292,7 @@ impl FullWorld {
             let held = number.and_then(|n| s.holder(n, group)?.group(n, group));
             held.map_or(0, |(g, _)| g.applied())
         };
-        for (key, index, term) in self.monitor.inside(server, &views, &entry, &o.rows, &done, &real) {
+        for (key, index, term) in self.monitor.copies(server, &views, &entry, &o.rows, &done, &real) {
             if self.applied.insert((key, index), term).is_none() {
                 self.durable(key, index, term);
             }
@@ -1316,11 +1300,11 @@ impl FullWorld {
         self.counters.gains = self.monitor.leads_seen();
     }
 
-    /// `durable` (spec/SHELL.md 5.1), under `Inside`: an entry a copy
-    /// applied, of group `key` at `index` in `term`, is in the flushed log
-    /// of a majority of the names, each the first machine under it, which
-    /// keeps what it flushed when killed (spec/HEAL.md 5.1). Checked at
-    /// each apply, after each crash, and at the seed's end.
+    /// `durable` (spec/SHELL.md 5.1): an entry a copy applied, of group
+    /// `key` at `index` in `term`, is in the flushed log of a majority of
+    /// the names, each the first machine under it, which keeps what it
+    /// flushed when killed (spec/HEAL.md 5.1). Checked at each apply, after
+    /// each crash, and at the seed's end.
     ///
     /// # Panics
     /// `monitor: durable: ...` when it is not.
@@ -1335,8 +1319,8 @@ impl FullWorld {
         );
     }
 
-    /// Under `Inside`, the view of each copy up on `server`, on `thread`
-    /// alone when it names one, by resource number and group.
+    /// The view of each copy up on `server`, on `thread` alone when it
+    /// names one, by resource number and group.
     fn views(&self, server: u32, thread: Option<u32>) -> Vec<(([u8; 16], u16), kernel::CopyView)> {
         let s = &self.servers[ix(server)];
         let mut views = Vec::new();
@@ -1353,7 +1337,7 @@ impl FullWorld {
         views
     }
 
-    // ---- the world's disk, under `Inside` ----
+    // ---- the world's disk ----
 
     /// What a step handed the disk (spec/SHELL.md 5.1): its rows written
     /// into the life's segment, a flush asked, its read-backs answered from
@@ -1486,8 +1470,8 @@ impl FullWorld {
                 let rows = j.rows_to(upto).expect("full: a restore's rows are all in the journal");
                 rows.into_iter().filter(mine).collect()
             };
-            // The fault seed's rot under `Inside`: the first batch a
-            // restore applies goes bad as the disk reads it.
+            // The fault seed's rot: the first batch a restore applies goes
+            // bad as the disk reads it.
             if self.rot.armed(server) {
                 let rows = read(&self.journals[k]);
                 let chain = first_applied(&rows, r.resource, |c| self.rot.unread(c));
@@ -2003,32 +1987,18 @@ impl FullWorld {
         let local = if let Event::Sub { message, .. } = &e { Some(message.to_vec()) } else { None };
         let took = matches!(e, Event::Take { .. });
         let filled = took || matches!(e, Event::Read { .. } | Event::Health { .. });
-        if took {
-            self.monitor.took(server);
-        }
+        let let_go = if took { self.rows_let_go(server) } else { 0 };
         // The room grows to the largest asked and is never zeroed: Node
         // writes each byte it fills, and only those are copied out.
         let mut fill = core::mem::take(&mut self.room);
         let result = if self.setting == Setting::One {
-            let call = match e {
-                Event::HandIn(b) => LineCall::HandIn(b),
-                Event::Take { room } => LineCall::Take(grown(&mut fill, room)),
-                Event::Sub { link, message } => LineCall::Sub { link, message },
-                Event::Health { room } => LineCall::Health(grown(&mut fill, room)),
-                Event::Drain { room } => LineCall::Drain { room },
-                Event::Read { resource, room, form, operands } => {
-                    LineCall::Read { resource, form, operands, buf: grown(&mut fill, room) }
-                }
-                Event::Listen { resource, on, fields } => LineCall::Listen { resource, on, fields },
-                Event::Open { name, options } => LineCall::Open { name, options },
-                Event::Close { resource } => LineCall::Close { resource },
-                Event::Fresh { resource } => LineCall::Fresh { resource },
-                _ => return Err(Refusal::Bytes(String::from("not a line call"))),
+            let Some(call) = line_call(&e, &mut fill) else {
+                return Err(Refusal::Bytes(String::from("not a line call")));
             };
             self.node_step(server, 0, NodeIn::Line(call), room_for(len64(event)), out);
             self.servers[ix(server)].threads[0].out.line
         } else {
-            let Some(call) = threads::call_of(&e) else {
+            let Some(call) = kind_call(e.kind()) else {
                 return Err(Refusal::Bytes(String::from("not a line call")));
             };
             let size = match e {
@@ -2052,6 +2022,8 @@ impl FullWorld {
         }
         if took {
             self.taken(server, buf);
+            let nothing = buf.is_empty() && self.rows_let_go(server) == let_go;
+            self.monitor.took(server, nothing);
         }
         out.trace.u8(T_CALL);
         out.trace.varint(u64::from(server));
@@ -2123,12 +2095,10 @@ impl FullWorld {
                 continue;
             }
             // A read of the rows (call 6) answers as of the group's last
-            // gather, so each change up to `w` must have been in one.
+            // gather, so it must give the rows of an index from `w` on.
             let from = s.hub.gathered.get(&(number, g)).copied().unwrap_or(0);
-            let id = s.numbers[&number];
-            for i in from + 1..=w {
-                assert!(
-                    !self.changes(server, id, g, i),
+            if let Some(i) = self.missed(server, number, g, from, w) {
+                panic!(
                     "monitor: fresh: server {server} reached point {point} with group {g} gathered to {from}: a read \
                      misses the change of entry {i}, committed at the call"
                 );
@@ -2153,15 +2123,44 @@ impl FullWorld {
         }
     }
 
-    /// Whether entry `index` of a group's log on `server` changes a row.
-    fn changes(&self, server: u32, id: [u8; 16], group: u16, index: u64) -> bool {
-        let Some((_, batch, _)) = self.held(server, id, group, index) else { return false };
-        let mut keys = wire::value::Keys::default();
-        !batch.is_empty()
-            && wire::batch::read(batch, &mut keys)
-                .expect("full: a batch of a server's log reads")
-                .records()
-                .any(|r| matches!(r.body, wire::record::Body::Change { .. }))
+    /// The notices the server's windows let go at their takes, summed over
+    /// the groups it holds (SURFACE 5.15).
+    fn rows_let_go(&self, server: u32) -> u64 {
+        let s = &self.servers[ix(server)];
+        let held = s.numbers.keys().flat_map(|&n| (0..2u16).filter_map(move |g| s.holder(n, g)?.group(n, g)));
+        held.map(|(g, _)| g.tally().let_go).sum()
+    }
+
+    /// The first entry of a group's log on `server` after `from`, up to
+    /// `w`, that changes a row, unless a read as of the last take, at
+    /// `from`, gives the rows of some index from `w` to the last applied:
+    /// every row the entries up to it changed was not there at that take,
+    /// and their last change of it removed the whole row (SURFACE 5.15).
+    fn missed(&self, server: u32, number: u64, group: u16, from: u64, w: u64) -> Option<u64> {
+        let s = &self.servers[ix(server)];
+        let (g, chunks) = s.holder(number, group).and_then(|n| n.group(number, group))?;
+        let (id, mut keys, mut out) = (s.numbers[&number], wire::value::Keys::default(), Vec::new());
+        let (mut first, mut made) = (None, BTreeSet::new());
+        for i in from + 1..=g.applied() {
+            let batch = self.held(server, id, group, i).map_or(&[][..], |h| h.1);
+            let read = (!batch.is_empty()).then(|| wire::batch::read(batch, &mut keys));
+            for r in read.map(|b| b.expect("full: a batch of a server's log reads")).iter().flat_map(|b| b.records()) {
+                let wire::record::Body::Change { change, .. } = r.body else { continue };
+                let key = change.rows().bytes();
+                if *first.get_or_insert(i) > w || g.read(chunks, key, &mut out).is_some() {
+                    return first.filter(|&f| f <= w);
+                }
+                if change.ty() == wire::change::Type::Remove && change.path().left() == 0 {
+                    made.remove(key);
+                } else {
+                    made.insert(key.to_vec());
+                }
+            }
+            if i >= w && made.is_empty() {
+                return None;
+            }
+        }
+        first
     }
 
     /// Call 3's message: a `SUB` in log mode starts a watch, an `END` ends
@@ -2207,7 +2206,7 @@ impl FullWorld {
             let len = r.u32().expect("monitor: flow: a take's item has its length");
             let body = r.take(u64::from(len)).expect("monitor: flow: a take's item is whole");
             seen += 1;
-            if kind == ITEM_MORE {
+            if kind == item::MORE {
                 assert!(
                     len == 0 && r.is_done() && seen > 1,
                     "monitor: world: server {server}'s take holds kind 13 with {len} bytes of body, as item {seen}, \
@@ -2216,7 +2215,7 @@ impl FullWorld {
                 );
                 continue;
             }
-            if kind == ITEM_ANSWERS {
+            if kind == item::ANSWERS {
                 // `node-asks`: the answer to an own ask.
                 let mut b = wire::num::Reader::new(body);
                 let link = b.u32().expect("monitor: node-asks: a kind 9 item names its local link");
@@ -2229,7 +2228,7 @@ impl FullWorld {
                 self.monitor.took_answer(server, (link, ask, number), code);
                 continue;
             }
-            if kind == ITEM_OPENED {
+            if kind == item::OPENED {
                 let number = wire::num::Reader::new(body).varint();
                 let number = number.expect("monitor: world: a kind 10 item names its resource");
                 assert!(
@@ -2239,21 +2238,21 @@ impl FullWorld {
                 self.opened_gathered(server, number);
                 continue;
             }
-            if kind == ITEM_CALL {
+            if kind == item::CALL {
                 self.called(server, body);
                 continue;
             }
-            if kind == ITEM_FRESH {
+            if kind == item::FRESH {
                 self.fresh_ended(server, body);
                 continue;
             }
-            if kind != ITEM_BATCH && kind != ITEM_ENDED {
+            if kind != item::BATCHES && kind != item::ENDED {
                 continue;
             }
             let start = wire::num::Reader::new(body);
             let mut b = start;
             let sub = b.varint().expect("monitor: flow: a local item names its sub");
-            if kind == ITEM_ENDED {
+            if kind == item::ENDED {
                 self.readers.remove(&(server, sub));
                 self.counters.local_ends += 1;
                 continue;
@@ -2297,7 +2296,7 @@ impl FullWorld {
     }
 
     /// The `world` monitor on a take's kind 2 item: a call comes up only
-    /// once its resource's kind 10 has (row 10 of spec/SHELL.md 2.15).
+    /// once its resource's kind 10 has (spec/SHELL.md 2.15).
     fn called(&mut self, server: u32, item: &[u8]) {
         let mut b = wire::num::Reader::new(item);
         let link = b.u32().expect("monitor: world: a kind 2 item names its link");
@@ -2827,8 +2826,28 @@ pub fn members(servers: u32) -> Vec<Member<'static>> {
     (0..servers).map(|k| Member { peer: u64::from(k) + 1, id: member_id(k), address: ADDRESSES[ix(k)] }).collect()
 }
 
+/// The line call a tape event records, a buffer it fills lent from `room`;
+/// none for an event that is no line call.
+pub(crate) fn line_call<'a>(e: &Event<'a>, room: &'a mut Vec<u8>) -> Option<LineCall<'a>> {
+    Some(match *e {
+        Event::HandIn(b) => LineCall::HandIn(b),
+        Event::Take { room: size } => LineCall::Take(grown(room, size)),
+        Event::Sub { link, message } => LineCall::Sub { link, message },
+        Event::Health { room: size } => LineCall::Health(grown(room, size)),
+        Event::Drain { room: size } => LineCall::Drain { room: size },
+        Event::Read { resource, room: size, form, operands } => {
+            LineCall::Read { resource, form, operands, buf: grown(room, size) }
+        }
+        Event::Listen { resource, on, fields } => LineCall::Listen { resource, on, fields },
+        Event::Open { name, options } => LineCall::Open { name, options },
+        Event::Close { resource } => LineCall::Close { resource },
+        Event::Fresh { resource } => LineCall::Fresh { resource },
+        _ => return None,
+    })
+}
+
 /// The first `n` bytes of a buffer that only grows: its old bytes stay, for
-/// the caller writes each byte it fills.
+/// Node writes each byte it fills.
 fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
     if len64(buf) < n {
         buf.resize(ix64(n), 0);
@@ -2841,18 +2860,18 @@ pub(crate) fn room_for(len: u64) -> u64 {
     len + 128
 }
 
-/// Node's own Raft under `Inside`, as the world makes each life's: a Raft
-/// tick of 1 ms, the world's tick, the shell's other first values, its
-/// first chain number one past the last row a flush covered, and its
-/// copies restored at their open when the journal holds rows
-/// (spec/SHELL.md 5.1). Under `group` a thread's own rows count from 1 each
-/// life, `first_chain` telling only whether the journal held rows
-/// (spec/SHELL.md 2.15). A replay makes each life's so.
+/// Node's own Raft, as the world makes each life's: a Raft tick of 1 ms,
+/// the world's tick, the shell's other first values, its first chain number
+/// one past the last row a flush covered, and its copies restored at their
+/// open when the journal holds rows (spec/SHELL.md 5.1). Under `group` a
+/// thread's own rows count from 1 each life, `first_chain` telling only
+/// whether the journal held rows (spec/SHELL.md 2.15). A replay makes each
+/// life's so.
 #[must_use]
-pub fn inside_dials(first_chain: u64, setting: Setting) -> kernel::Dials {
+pub fn raft_dials(first_chain: u64, setting: Setting) -> kernel::Dials {
     let own = if setting == Setting::One { first_chain } else { 1 };
     let held = first_chain > 1;
-    kernel::Dials { tick_ms: 1, first_chain: own, held, restore_at_open: true, ..kernel::Dials::default() }
+    kernel::Dials { tick_ms: 1, first_chain: own, held, ..kernel::Dials::default() }
 }
 
 /// An input's tape kind (SHAPES 10.4), for the trace.
@@ -3098,8 +3117,7 @@ impl World for FullWorld {
                 _ => self.break_link(wl),
             }
         }
-        // Under `Inside`, the flush under way and what no flush covered are
-        // lost.
+        // The flush under way and what no flush covered are lost.
         let d = &mut self.store[ix(server)];
         self.counters.rows_lost += d.last() - d.durable();
         d.crash();
@@ -3488,8 +3506,8 @@ mod tests {
         }
         let slot = ["p0", "p1", "p2", "p3", "p4", "p5"]
             .iter()
-            .map(|p| wire::slot::slot_of(p.as_bytes(), 4095))
-            .find(|s| *s < 2048)
+            .map(|p| wire::slot::slot_of(p.as_bytes(), wire::slot::SLOT_MASK))
+            .find(|s| wire::slot::slot_group(*s) == 0)
             .expect("a partition in group 0");
         let zero = wire::Version::new(0, 0).expect("version 0");
         let mut m = Vec::new();

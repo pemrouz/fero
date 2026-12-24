@@ -55,8 +55,9 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::change::put_step;
+use wire::code;
 use wire::cursor::put_slots;
-use wire::flow::{begin_part, end_snap, put_cut_row, put_piece, put_row, SnapPart, ENDED, ONE_READ, WHOLE};
+use wire::flow::{begin_part, end_snap, put_cut_row, put_piece, put_row, SnapPart, ONE_READ, WHOLE};
 use wire::num::{ix64, len64, varint_len, Reader};
 use wire::Version;
 
@@ -167,7 +168,7 @@ impl Links {
 
     /// Node's hold of a picture that waits keeps `bytes` of copies of rows
     /// changed since its start, as Node counts them (client DESIGN 2.10,
-    /// "A picture across steps", pick 2 as amended): they count in its
+    /// "A picture across steps", pick 2): they count in its
     /// link's held bytes against the cap, apart as not on their way.
     /// Copies that would take the link past its cap cut it, as any item
     /// does (`subscribe.31`). It gives whether the subscription still waits
@@ -495,7 +496,7 @@ impl Picture<'_> {
             if let Some(g) = self.links.groups.get_mut(&self.group) {
                 g.leave((link, sub), s.part().map(|p| p.0));
             }
-            self.links.queue_end(link, sub, ENDED, None);
+            self.links.queue_end(link, sub, code::END, None);
         } else if s.state == State::Picture {
             // The runs kept since the start go after the last part; their
             // bytes are counted in the link's queue already, and are on

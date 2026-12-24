@@ -98,9 +98,9 @@ impl Refusal {
     #[must_use]
     pub fn named(&self) -> Refused {
         match self {
-            Refusal::Condemned(why) => {
-                Refused::dir_condemned(format!("boot cannot read the dir as one dir until slice 2: {why}"))
-            }
+            Refusal::Condemned(why) => Refused::dir_condemned(format!(
+                "boot cannot read the dir as one dir, and its repair is not built yet: {why}"
+            )),
             Refusal::Version(path) => {
                 Refused::dir_version(format!("boot cannot read the kind or the version of the file {path}"))
             }
@@ -113,7 +113,7 @@ impl Refusal {
                     })
                     .collect();
                 Refused::group_tainted(format!(
-                    "{why}; the log of {} cannot be trusted until slice 2 repairs it",
+                    "{why}; the log of {} cannot be trusted, and its repair is not built yet",
                     if names.is_empty() { "a group".to_string() } else { names.join(", ") }
                 ))
             }
@@ -554,8 +554,8 @@ mod tests {
         assert!(rows_past(&cut_short, 10, &[]).is_empty(), "a row cut short does not read whole");
     }
 
-    /// The review's P17 (SHELL 2.5): rows whose bodies fill a piece's cap
-    /// exactly go in one piece.
+    /// SHELL 2.5: rows whose bodies fill a piece's cap exactly go in one
+    /// piece.
     #[test]
     fn pieces_fill_to_their_cap() {
         // Bodies of 1,000 bytes: the entry's 17 and a batch of 983.

@@ -3,7 +3,7 @@
 // hand-in and own ask by own ask.
 //
 // For each server life it replays its tapes, one a kernel thread, through the WASM build's
-// `full_replay_lines`, which gives what each line call gave the main thread (a take's bytes, an
+// `full_replay_views`, which gives what each line call gave the main thread (a take's bytes, an
 // open's number), the line's hub run again over the front's records of the calls where the life
 // has more than one (spec/SHELL.md 2.15), and walks the life's steps as the main thread took
 // them: a turn's takes until one leaves nothing behind, then app code's calls, then at most one
@@ -27,7 +27,7 @@ import { ANSWERS, CALL, LEADERSHIP, MORE, OPENED, type Group, type Item, readIte
 import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'
 import type { MakeClient } from '../server/main.ts'
-import type { Stream } from '../client/src/session.ts'
+import type { Stream } from '../client/src/stream.ts'
 import { Reader, Writer } from '../client/src/codec/num.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import { DONE } from '../client/src/codec/code.ts'
@@ -35,15 +35,12 @@ import { type Answer, putAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, encodeAskCall, encodeAskItem, putAsk, readAsk, readAskWrite } from '../client/src/codec/ask.ts'
 import { ASK, beginFrame, readFrame, sealFrame } from '../client/src/codec/frame.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
+import { install, uninstall } from '../client/src/world.ts'
 import { readCall } from './bytes.ts'
-import { CALLED, type SeedTrace, type ServerTrace, calledOf, events, layout } from './tape.ts'
-import type { RunInfo, Sim, Threads } from './wasm.ts'
+import { CALL_KINDS, type SeedTrace, type ServerTrace, TAPE, calledOf, entriesOf, events, layout, lineView } from './tape.ts'
+import { type RunInfo, type Sim, type Threads, PROJECT } from './wasm.ts'
 import { OWN, methodTable } from './server-app.ts'
 
-/** The tape's kinds the walk reads (SHAPES 11.10). */
-const TICK = 3, HAND_IN = 8, TAKE = 11, OPEN = 14, DIGEST = 17
-/** The line calls' kinds: one record each in the line view. */
-const LINE_KINDS: ReadonlySet<number> = new Set([HAND_IN, TAKE, 12, 13, OPEN, 15, 19, 22])
 /** Call 1's verb for a run's hand-in. */
 const HAND = 0
 /** A run stream's id in a call's own client: the recorded one is set in its place before a compare. */
@@ -83,15 +80,11 @@ export interface Feed {
   readonly tables: Tables
 }
 
-/** What a seed's calls came to. */
-export interface CallsResult {
-  /** The first difference, named, or null when every call replays the same. */
-  readonly red: string | null
-  readonly calls: number
-  /** The recorded hand-in entries and own asks the replays were held to. */
-  readonly entries: number
-  readonly asks: number
-}
+/** One call's replay: where it ran, what it was, its first difference or null, and the recorded hand-in entries and own asks it was held to. */
+export interface CallOne { readonly server: number, readonly life: number, readonly link: number, readonly ask: number, readonly what: string, readonly differs: string | null, readonly entries: number, readonly asks: number }
+
+/** What a seed's calls came to: the first difference the walk met, named, or null when every call replays the same; and each call, life by life. */
+export interface CallsResult { readonly red: string | null, readonly calls: readonly CallOne[] }
 
 /** One macrotask: every microtask queued before it runs first, as the runner waits before `finish()`. */
 const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
@@ -99,44 +92,6 @@ const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
 const same = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, k) => x === b[k])
 const sameId = (a: Uint8Array, b: Uint8Array): boolean => same(a, b)
 const groupKey = (g: Group): string => `${Array.from(g.id, (b) => b.toString(16).padStart(2, '0')).join('')}:${g.group}`
-
-/** One record of the line view: the call's kind, its input's number, what it gave, and a take's bytes. */
-interface LineRec { kind: number, input: number, line: number, bytes: Uint8Array | null }
-
-const readView = (view: Uint8Array): LineRec[] => {
-  const out: LineRec[] = []
-  const dv = new DataView(view.buffer, view.byteOffset, view.byteLength)
-  for (let at = 0; at < view.length;) {
-    const kind = view[at] as number
-    const input = dv.getUint32(at + 1, true)
-    const line = Number(dv.getBigUint64(at + 5, true))
-    at += 13
-    let bytes: Uint8Array | null = null
-    if (kind === TAKE || kind === 13) {
-      bytes = view.subarray(at, at + line)
-      at += line
-    }
-    out.push({ kind, input, line, bytes })
-  }
-  return out
-}
-
-/** One call 1 entry: its verb, flags and body, and its message's bytes (an own ask's, as the tape holds it). */
-interface Entry { link: number, verb: number, flags: number, body: Uint8Array, message: Uint8Array }
-
-const readEntries = (buf: Uint8Array): Entry[] => {
-  const r = new Reader(buf)
-  const out: Entry[] = []
-  while (!r.done()) {
-    const link = r.u32()
-    const at = r.at
-    const verb = r.u8()
-    const flags = r.u8()
-    const body = r.take(r.u32())
-    out.push({ link, verb, flags, body, message: buf.subarray(at, r.at) })
-  }
-  return out
-}
 
 /** A hand-in's call: its link and ask number (SHAPES 10.2 field 2, after the group's 18 bytes). */
 const handCall = (body: Uint8Array): { link: number, ask: number } => {
@@ -269,28 +224,28 @@ type Phase = 'idle' | 'start' | 'turn' | 'after'
  */
 const walked = (tapes: readonly Uint8Array[], threads: Threads): { kind: number, body: Uint8Array, call: boolean }[] =>
   events(tapes[0] ?? new Uint8Array(0)).map(({ kind, body }) => {
-    if (threads === 'one') return { kind, body, call: LINE_KINDS.has(kind) }
-    if (kind !== CALLED) return { kind, body, call: false }
+    if (threads === 'one') return { kind, body, call: CALL_KINDS.has(kind) }
+    if (kind !== TAPE.called) return { kind, body, call: false }
     const c = calledOf(body)
     if (c === null) throw new Error(`a record of ${body.length} bytes that holds no line call`)
-    return { ...c, call: LINE_KINDS.has(c.kind) }
+    return { ...c, call: CALL_KINDS.has(c.kind) }
   })
 
 /**
  * Replays each call of one server life. `tapes` are the life's, `journal` the server's. Gives the
- * calls' count and the first difference, named, or null; throws when the walk itself cannot go
+ * calls and the first difference, named, or null; throws when the walk itself cannot go
  * on (a line view that is not the tape's, an entry of a call it never saw).
  */
-const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number, tapes: Uint8Array[], journal: Uint8Array, counts: { calls: number, entries: number, asks: number }, out?: CallOne[]): Promise<string | null> => {
-  const view = feed.sim.replayLines(run, server, life, layout({ tapes: [tapes], journal }))
-  if (typeof view === 'string') throw new Error(`server ${server} life ${life}: its tapes do not replay: ${view}`)
-  const recs = readView(view)
+const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number, tapes: Uint8Array[], journal: Uint8Array): Promise<CallsResult> => {
+  const views = feed.sim.replayViews(run, server, life, tapes.length, layout({ tapes: [tapes], journal }))
+  if (typeof views === 'string') throw new Error(`server ${server} life ${life}: its tapes do not replay: ${views}`)
+  const recs = [...lineView(views.lines)]
   const evs = walked(tapes, run.threads)
   // The life's client's resend span: its writes' time left (pick: field 9 holds it).
   let span: number | null = null
   for (const [e, ev] of evs.entries()) {
-    if (!ev.call || ev.kind !== HAND_IN) continue
-    for (const x of readEntries(ev.body)) {
+    if (!ev.call || ev.kind !== TAPE.handIn) continue
+    for (const x of entriesOf(ev.body)) {
       if (x.verb !== ASK) continue
       const a = readAsk(x.flags, x.body)
       if (a.kind !== 'write') continue
@@ -419,7 +374,6 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         if (byCall.has(key)) throw new Error(`call ${ask.ask} on link ${it.link} came up twice`)
         byCall.set(key, c)
         calls.push(c)
-        counts.calls++
         const place: Place = { link: it.link, ask: ask.ask, name: r.name, id, group, term, groupOf, own: () => own(c) }
         const handler = feed.tables(r.name)?.[call.method]
         if (handler === undefined) {
@@ -463,7 +417,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
 
   /** A step's end: each run's entries against the recorded ones, then each call's client ticked and drained. */
   const finish = (hand: Uint8Array | null): void => {
-    const entries = hand === null ? [] : readEntries(hand)
+    const entries = hand === null ? [] : [...entriesOf(hand)]
     const recAsks: LifeAsk[] = []
     for (const x of entries) {
       if (x.verb === ASK) {
@@ -482,7 +436,6 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       const got = c.run.entries()
       if (c.differs !== null) continue
       const want = entries.filter((x) => x.verb === HAND && handCall(x.body).link === c.link && handCall(x.body).ask === c.ask)
-      counts.entries += want.length
       c.heldEntries += want.length
       for (let k = 0; k < Math.max(got.length, want.length); k++) {
         const g = got[k], w = want[k]
@@ -524,7 +477,6 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       }
       if (c.stream === null) continue
       const want = recAsks.filter((x) => x.ask.numbers.stream === c.stream)
-      counts.asks += want.length
       c.heldAsks += want.length
       for (let k = 0; k < Math.max(got.length, want.length); k++) {
         const g = got[k], w = want[k]
@@ -550,8 +502,8 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
 
   let k = 0, input = 0
   for (const [e, ev] of evs.entries()) {
-    if (ev.kind !== DIGEST) input++
-    if (ev.kind === TICK) {
+    if (ev.kind !== TAPE.digest) input++
+    if (ev.kind === TAPE.tick) {
       lastTick = Number(new DataView(ev.body.buffer, ev.body.byteOffset + 8, 8).getBigUint64(0, true))
       continue
     }
@@ -561,8 +513,8 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     // The step before, when it handed nothing in, ends at its last call: a turn begins, or this
     // call is made at a later tick. A step's calls are all made at one tick, and a step with no
     // take, whose client was due, has a hand-in alone.
-    const turns = ev.kind === TAKE && st.phase !== 'turn'
-    if (st.phase !== 'idle' && (turns || (ev.kind !== TAKE && now !== lastTick))) {
+    const turns = ev.kind === TAPE.take && st.phase !== 'turn'
+    if (st.phase !== 'idle' && (turns || (ev.kind !== TAPE.take && now !== lastTick))) {
       at = last
       await macrotask()
       finish(null)
@@ -570,7 +522,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     }
     if (turns) await begin('turn')
     at = last = { input, event: e }
-    if (ev.kind === TAKE) {
+    if (ev.kind === TAPE.take) {
       // A take that ends without kind 13 left nothing behind (SHAPES 10.3): the turn's takes are
       // over, as at a take that gave nothing.
       let more = false
@@ -588,15 +540,15 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       continue
     }
     if (st.phase === 'idle') await begin('start')
-    if (ev.kind === HAND_IN) {
+    if (ev.kind === TAPE.handIn) {
       // App code's calls after the takes may have queued reactions: they run before `finish()`.
       await macrotask()
       finish(ev.body)
       st.phase = 'idle'
       continue
     }
-    if (ev.kind === OPEN) {
-      const c = readCall(OPEN, ev.body)
+    if (ev.kind === TAPE.open) {
+      const c = readCall(TAPE.open, ev.body)
       if (c['kind'] === 'open') {
         const name = c['name'] as string
         byNumber.set(rec.line, { name, id: null, layout: [] })
@@ -619,41 +571,58 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     finish(null)
   }
   await macrotask()
-  if (out !== undefined) for (const c of calls) out.push({ server, life, link: c.link, ask: c.ask, what: c.what, differs: c.differs, entries: c.heldEntries, asks: c.heldAsks })
-  return red
+  return { red, calls: calls.map((c) => ({ server, life, link: c.link, ask: c.ask, what: c.what, differs: c.differs, entries: c.heldEntries, asks: c.heldAsks })) }
 }
 
 /** Replays every call of every server life of a seed's trace. */
 export const replayCalls = async (feed: Feed, trace: SeedTrace): Promise<CallsResult> => {
   const run = trace.run
   if (run === undefined) throw new Error('the trace has no run.txt: a replay cannot make its Node')
-  const counts = { calls: 0, entries: 0, asks: 0 }
   let red: string | null = null
+  const calls: CallOne[] = []
   for (const [s, t] of (trace as ServerTrace[]).entries()) {
     for (const [l, tapes] of t.tapes.entries()) {
-      const r = await replayLife(feed, run, s, l + 1, tapes, t.journal, counts)
-      red ??= r
+      const r = await replayLife(feed, run, s, l + 1, tapes, t.journal)
+      red ??= r.red
+      calls.push(...r.calls)
     }
   }
-  return { red, ...counts }
+  return { red, calls }
 }
 
-/** One call's replay as the debugger shows it (spec/DEBUGGER.md 6): where it ran, what it was, its first difference or null, and what it was held to. */
-export interface CallOne { readonly server: number, readonly life: number, readonly link: number, readonly ask: number, readonly what: string, readonly differs: string | null, readonly entries: number, readonly asks: number }
+/** The recorded hand-in entries and own asks some calls were held to, together. */
+export const heldOf = (calls: readonly CallOne[]): { entries: number, asks: number } =>
+  calls.reduce((n, c) => ({ entries: n.entries + c.entries, asks: n.asks + c.asks }), { entries: 0, asks: 0 })
 
 /**
- * Every call of a seed's trace replayed as `replayCalls` replays them, each life's calls side by
- * side, with each call's own result.
+ * As `replayCalls`, with no run around it, for a kept trace: in a world of its own, which gives a call's
+ * client the replay's bytes, taken away again at the end. The client is loaded here, since a run
+ * with the Rust clients loads none.
  */
-export const replayEachCall = async (feed: Feed, trace: SeedTrace): Promise<CallOne[]> => {
-  const run = trace.run
-  if (run === undefined) throw new Error('the trace has no run.txt: a replay cannot make its Node')
-  const counts = { calls: 0, entries: 0, asks: 0 }
-  const out: CallOne[] = []
-  for (const [s, t] of (trace as ServerTrace[]).entries()) {
-    for (const [l, tapes] of t.tapes.entries()) await replayLife(feed, run, s, l + 1, tapes, t.journal, counts, out)
+export const replayAlone = async (sim: Sim, trace: SeedTrace): Promise<CallsResult> => {
+  let bytes: ((into: Uint8Array) => void) | null = null
+  install({
+    now: () => 0,
+    fill: (into) => {
+      if (bytes === null) throw new Error('replay: seeded bytes drawn outside a call\'s client')
+      bytes(into)
+    },
+    binds: () => true,
+  })
+  const draws: Draws = (fill, make) => {
+    bytes = fill
+    try {
+      return make()
+    } finally {
+      bytes = null
+    }
   }
-  return out
+  try {
+    const { Client } = await import('../client/src/client.ts')
+    return await replayCalls({ sim, draws, tables: worldTables, makeClient: (o) => new Client({ ...o, project: PROJECT }) }, trace)
+  } finally {
+    uninstall()
+  }
 }
 
 /** The call replay's counts over a run's seeds, for its line on the error stream. */
@@ -675,19 +644,18 @@ export class CallReplay {
       // A walk that cannot go on is red too: the tape and the line view do not tell one story.
       return e instanceof Error ? e.message : String(e)
     }
-    const c = this.counts
+    const c = this.counts, held = heldOf(r.calls)
     c.seeds++
-    c.calls += r.calls
-    c.entries += r.entries
-    c.asks += r.asks
+    c.calls += r.calls.length
+    c.entries += held.entries
+    c.asks += held.asks
     c.ms += performance.now() - t0
     return r.red
   }
 }
 
 /** R9's line, on the error stream beside R5's: a configuration's calls replayed a seed, and their time. */
-export const callsLine = (config: string, c: CallCounts, before: CallCounts): string => {
-  const n = c.seeds - before.seeds
-  const per = (k: keyof CallCounts): string => (n === 0 ? '0' : ((c[k] - before[k]) / n).toFixed(1))
-  return `call-replay ${config}: ${n} seeds; a seed: ${per('calls')} calls, ${per('entries')} hand-ins, ${per('asks')} own asks, ${per('ms')} ms (provisional)\n`
+export const callsLine = (config: string, c: CallCounts): string => {
+  const per = (k: keyof CallCounts): string => (c.seeds === 0 ? '0' : (c[k] / c.seeds).toFixed(1))
+  return `call-replay ${config}: ${c.seeds} seeds; a seed: ${per('calls')} calls, ${per('entries')} hand-ins, ${per('asks')} own asks, ${per('ms')} ms (provisional)\n`
 }

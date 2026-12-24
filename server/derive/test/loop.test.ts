@@ -68,7 +68,7 @@ class Source implements Feed {
   #base = [1, 1]
   time = 1_700_000_000_000
 
-  fresh(): number { return ++this.#n }
+  nextSub(): number { return ++this.#n }
   sub(message: Uint8Array, fed: Fed): void {
     this.subs.push({ sub: readSub(message.subarray(MESSAGE_HEAD)), fed, closed: false, served: 0 })
   }
@@ -342,7 +342,7 @@ test('expired: the marks are read again; at or past the earliest kept record the
   w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
   await go(w, 10)
   assert.equal(w.g.log.filter((x) => x === 'marks').length, marksRead + 1, 'read again')
-  assert.ok(!w.g.log.includes('fresh'), 'past the cut at the first read: no fresh point (R5)')
+  assert.ok(!w.g.log.includes('point'), 'past the cut at the first read: no fresh point (R5)')
   assert.equal(w.loop.counts.lives, 2, 'a new life at once, with no pause')
   assert.equal(w.loop.counts.expired, 0)
   const g0 = w.src.live().find((x) => x.sub.group === 0) as { sub: Sub }
@@ -405,8 +405,7 @@ test('stop() ends the life, or the pause, starts none and resolves; the old issu
   assert.equal(p.loop.counts.lives, 1)
 })
 
-// R3's review (6.3's amendment): each test below fails on the loop's first build, or with a
-// mistake planted in it that no test above caught.
+// Each test below fails with a mistake planted in the loop that no test above catches (6.3).
 
 /** A handle's refusal code, or `done`. */
 const codeOf = async (p: PromiseLike<unknown>): Promise<string> => {
@@ -621,15 +620,15 @@ test('stop() settles while a start waits on a take or a life on a join, and writ
 })
 
 test('a SUB that throws closes the life\'s SUBs already open before the throw goes on', async () => {
-  const { Reader } = await import('../reader.ts')
+  const { SourceReader } = await import('../reader.ts')
   const closed: number[] = []
   let n = 0
   const feed: Feed = {
-    fresh: () => ++n,
+    nextSub: () => ++n,
     sub: () => { if (n === 2) throw new Error('no room') },
     close: (sub) => { closed.push(sub) },
   }
-  assert.throws(() => new Reader({ feed, source: { name: SOURCE, id: SRC, groups: 2 }, cursors: new Map(), queued: () => undefined }), /no room/)
+  assert.throws(() => new SourceReader({ feed, source: { name: SOURCE, id: SRC, groups: 2 }, cursors: new Map(), queued: () => undefined }), /no room/)
   assert.deepEqual(closed, [1], 'the first SUB is closed, the one that threw is not')
 })
 
@@ -668,7 +667,7 @@ test('expired: a read below the cut is made again at a fresh point of the target
   })
   w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 6 } }] })
   await go(w, 10)
-  assert.equal(w.g.log.filter((x) => x === 'fresh').length, 1, 'one fresh point')
+  assert.equal(w.g.log.filter((x) => x === 'point').length, 1, 'one fresh point')
   assert.equal(w.loop.counts.expired, 0, 'no stop')
   assert.equal(w.loop.counts.jumps, 1)
   const g0 = w.src.live().find((x) => x.sub.group === 0) as { sub: Sub }
@@ -695,7 +694,7 @@ test('expired: a fresh point not reached ends the life as a failure: a pause, th
   await w.loop.stop()
 })
 
-test('expired: a fresh point the main thread refuses to ask ends the life as a failure too (R5\'s review)', async () => {
+test('expired: a fresh point the main thread refuses to ask ends the life as a failure too', async () => {
   const w = await world(() => undefined, { before: (b) => { ranTo(b.g, SA0, 2) } })
   await go(w, 6)
   w.g.points.push(() => { throw new Error('the resource is not open') })
@@ -710,13 +709,13 @@ test('expired: a fresh point the main thread refuses to ask ends the life as a f
   await w.loop.stop()
 })
 
-test('expired: stop() while a fresh point is awaited ends the loop at once, with no stop for good (R5\'s review)', async () => {
+test('expired: stop() while a fresh point is awaited ends the loop at once, with no stop for good', async () => {
   const w = await world(() => undefined, { before: (b) => { ranTo(b.g, SA0, 2) } })
   await go(w, 6)
   w.g.points.push(() => new Promise<boolean>(() => undefined))
   w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
   await go(w, 10)
-  assert.equal(w.g.log.filter((x) => x === 'fresh').length, 1, 'the point is asked')
+  assert.equal(w.g.log.filter((x) => x === 'point').length, 1, 'the point is asked')
   assert.ok(!(await settled(w.loop.done)), 'it waits for the point')
   await w.loop.stop()
   assert.ok(await settled(w.loop.done), 'stopped')

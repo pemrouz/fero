@@ -63,7 +63,7 @@ impl Cluster {
         let mut members: Vec<Member> = Vec::with_capacity(hosts.len());
         for text in hosts {
             let Ok(address) = text.parse::<SocketAddr>() else {
-                return bad(format!("{text:?} is not an IP address and a port; slice 1 looks up no names"));
+                return bad(format!("{text:?} is not an IP address and a port; a host's name is not looked up yet"));
             };
             let n = name(project, text);
             let p = peer(&n);

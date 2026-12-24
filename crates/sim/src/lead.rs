@@ -65,7 +65,9 @@ const HEARTBEAT_TICK: i64 = 1;
 const MAX_SIZE_PER_MSG: u64 = 1 << 20;
 const MAX_INFLIGHT_MSGS: i64 = 256;
 
-// Answer codes (SHAPES 11.7). 0 is done.
+// Answer codes (SHAPES 11.7). 0 is done. Written out, not taken from `wire`:
+// the plain model reads them here, and it shares no code with the kernel
+// (`tests/rules.rs`).
 pub const DONE: u8 = 0;
 /// `bad-key`, a step `__proto__` (`shape-rule.2`, V5-59).
 pub const BAD_KEY: u8 = 3;
@@ -530,6 +532,10 @@ pub type Again = (u32, Option<(Version, Vec<u8>)>);
 #[derive(Clone, Debug, Default)]
 pub struct Taken {
     pub notices: Vec<Notice>,
+    /// The records the window applied that moved a version: the kernel
+    /// tells one notice a row (spec/SURFACE.md 5.15), so they may outnumber
+    /// its notices.
+    pub records: u64,
     /// Whether these notices carry bytes: a listener was on in the window.
     pub listened: bool,
     /// The rows to read again, in place of the notices, at a take something
@@ -1458,7 +1464,9 @@ pub struct Counters {
     /// past its last take.
     pub reads: u64,
     pub reads_between: u64,
-    /// Notices a listener took, and windows with two records on one row.
+    /// The records behind the notices a listener took (a notice folds a
+    /// row's records, spec/SURFACE.md 5.15), and windows with two records
+    /// on one row: more records than rows noticed.
     pub notices_listened: u64,
     pub windows_two: u64,
     /// Calls answered ok, then a later ask of the same writer to their
@@ -3498,7 +3506,7 @@ impl<P: Path> LeadWorld<P> {
             // Rows to read again ask for the full pass, as a first take does.
             let m = match (mirror, t.listened && t.again.is_empty()) {
                 (Some(mut m), true) => {
-                    self.counters.notices_listened += len64(&t.notices);
+                    self.counters.notices_listened += t.records;
                     let mut rows = BTreeMap::new();
                     for n in &t.notices {
                         // A row's bytes before are the mirror's row.
@@ -3515,7 +3523,9 @@ impl<P: Path> LeadWorld<P> {
                             e.0 = n.version;
                         }
                     }
-                    if rows.values().any(|c| *c >= 2) {
+                    // A row made and taken out has records and, told one a
+                    // row, no notice.
+                    if t.records > u64::try_from(rows.len()).expect("a count of rows fits 64 bits") {
                         self.counters.windows_two += 1;
                     }
                     m

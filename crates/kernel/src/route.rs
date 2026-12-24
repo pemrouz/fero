@@ -44,9 +44,11 @@ use wire::answer::{put_answer, put_check_answer, Answer as Said, Group as CheckG
 use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{ask as read_ask, Ask, AskKind, Item};
 use wire::frame::{self, ANSWER, ASK, CAP, END, HEAD, SUB};
+use wire::line::item;
 use wire::link::Role;
 use wire::num::{ix, ix64, len32, len64, put_u32, put_varint};
 use wire::record::MARK_STREAM;
+use wire::slot::{slot_group, SLOTS, SLOT_MASK, SPLIT};
 use wire::value::TEXT;
 use wire::Reader;
 
@@ -54,13 +56,10 @@ use crate::effect::Reply;
 use crate::input::{Ask as Judged, CallAsk, Input};
 use crate::judge::LEFT_OUT;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
-use crate::line::{item, ANSWERS};
+use crate::line::item;
 use crate::link::{self, BAD_SHAPE, VERSION};
-use crate::node::{Held, Node, NodeOut, Resource, LOCAL, SLOTS, SPLIT};
+use crate::node::{Held, Node, NodeOut, Resource, LOCAL};
 use crate::sessions::LAPSE_LINK;
-
-/// The low 12 bits of the slot's hash: the slot of 4,096 (SHAPES 2).
-const MASK: u16 = 4095;
 
 /// Bit 0 of a reply's tag: the answer carries field 12.
 const OWED: u32 = 1;
@@ -83,7 +82,7 @@ impl Node {
                     self.remote_sub(k.link, k.verb, body);
                     continue;
                 }
-                // A member's Raft verb, under `Inside`, goes to its copy
+                // A member's Raft verb goes to its copy
                 // after the routing.
                 v if crate::consensus::verbs::is_verb(v) => continue,
                 _ => {}
@@ -103,11 +102,15 @@ impl Node {
     /// door is given the batches the group's copy holds whole in Raft's
     /// log, sealed and not yet applied, which the judge reads for the value
     /// at the log end (DESIGN 2.5, and every value check, spec/SURFACE.md
-    /// 5.6): a handle to each, no byte copied.
+    /// 5.6): a handle to each, no byte copied. First the group's W is set
+    /// to the step's writer time (`Group::clocked`), which a ttl, a touch
+    /// and an `expired` guard count from.
     pub(crate) fn step_judged(&mut self, number: u64, group: u16, input: Input<'_>, open: &str) {
         self.touch(number);
+        let clock = self.writer_clock();
         let r = self.resources.get_mut(&number).expect(open);
         let g = &mut r.groups[ix(u32::from(group))].as_mut().expect(crate::node::HELD).g;
+        g.clocked(clock);
         match self.drive.as_ref().and_then(|d| d.held((r.id, group))) {
             Some(held) => g.step_held(&mut r.chunks, input, &held, &mut self.fx),
             None => g.step(&mut r.chunks, input, &mut self.fx),
@@ -177,7 +180,7 @@ impl Node {
         // once.
         let parts = a.parts();
         let slot = match (a.kind, &parts) {
-            (AskKind::Call, _) => match a.rows.slot(MASK) {
+            (AskKind::Call, _) => match a.rows.slot(SLOT_MASK) {
                 Some(slot) => slot,
                 None => {
                     self.take_root(number, link, flags, body, a.ask, owed);
@@ -185,13 +188,13 @@ impl Node {
                 }
             },
             (_, Some(p)) => match &p.item {
-                Item::Write(w) => w.change.slot(MASK),
+                Item::Write(w) => w.change.slot(SLOT_MASK),
                 Item::Mark(slot) => *slot,
             },
             (_, None) => return,
         };
         // 4. The slot and its group.
-        let group = u16::from(u32::from(slot) >= SPLIT);
+        let group = slot_group(slot);
         let h = self.resources[&number].groups[ix(u32::from(group))].as_ref().expect(
             "kernel: an ask for the other group's slot on a thread is the hub's fault: it routes each ask by its \
              slot (spec/SHELL.md 2.15)",
@@ -389,7 +392,7 @@ impl Node {
         msg.clear();
         put_answer(&mut msg, said).expect("kernel: an answer fits a message");
         let from = len64(&self.answered);
-        item(&mut self.answered, ANSWERS, |b| {
+        item(&mut self.answered, item::ANSWERS, |b| {
             put_u32(b, link);
             put_varint(b, ask);
             put_varint(b, number);
@@ -439,7 +442,7 @@ impl Node {
         if local {
             // An own ask's number in a run is 0, which no handed-in write's
             // is.
-            item(&mut self.answered, ANSWERS, |b| {
+            item(&mut self.answered, item::ANSWERS, |b| {
                 put_u32(b, link & !LOCAL);
                 put_varint(b, a.ask);
                 put_varint(b, 0);
@@ -580,8 +583,8 @@ pub(crate) fn reason(value: &[u8]) -> &str {
     }
 }
 
-/// The layout of every resource in 1a: group 0 holds slots 0 to 2,047,
-/// group 1 slots 2,048 to 4,095 (server/DESIGN.md 2.4).
+/// The layout of every resource: group 0 holds slots 0 to 2,047, group 1
+/// slots 2,048 to 4,095 (server/DESIGN.md 2.4).
 pub(crate) const LAYOUT: [Run; 2] = [Run { first: 0, len: 2048, group: 0 }, Run { first: 2048, len: 2048, group: 1 }];
 
 // The layout splits the slots where Node's groups do.

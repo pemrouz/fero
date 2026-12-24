@@ -9,10 +9,7 @@ import { putAsk } from '../src/codec/ask.ts'
 import { putEnd } from '../src/codec/flow.ts'
 import { type Answer } from '../src/codec/answer.ts'
 import { type Handle } from '../src/handle.ts'
-import { type Got, PROJECT, Script, answerBytes, frameOf, frameRaw, keyIn, opened, settle, settled } from './script.ts'
-
-/** The lens as app code holds it, untyped. */
-type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+import { answerBytes, frameOf, frameRaw, keyIn, opened, PROJECT, Script, settle, settled, type Any, type Got } from './script.ts'
 
 /** A message's bytes, from its writer. */
 const bytesOf = (put: (w: Writer) => void): Uint8Array => {

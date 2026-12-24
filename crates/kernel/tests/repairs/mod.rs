@@ -18,7 +18,7 @@ pub mod world;
 use core::cell::Cell;
 
 use kernel::repair::{Facts, Fx, Opts, Repair, Unsure};
-
+pub use rule::plants::{hold, same, Table};
 use wire::marks::Mark;
 use wire::raft_heal::{self, Head, Message, Verb};
 use wire::tape::Group;
@@ -130,24 +130,6 @@ pub fn leads(matches: &[u64]) -> Facts<'_> {
     Facts { term: TERM, lead: ME, commit: 10, commit_term: TERM, flushed: 10, matches }
 }
 
-/// `Err` naming `what` unless `ok`.
-pub fn hold(ok: bool, what: &str) -> Result<(), String> {
-    if ok {
-        Ok(())
-    } else {
-        Err(what.to_string())
-    }
-}
-
-/// `Err` with both sides when they differ.
-pub fn same<X: core::fmt::Debug + PartialEq>(what: &str, got: X, want: X) -> Result<(), String> {
-    if got == want {
-        Ok(())
-    } else {
-        Err(format!("{what}: got {got:?}, want {want:?}"))
-    }
-}
-
 /// The marks a copy holds.
 pub fn marks(r: &Repair) -> Vec<Mark> {
     r.marks().collect()
@@ -167,6 +149,3 @@ pub fn held(r: &Repair, what: &str) -> Result<(), String> {
 pub fn asks(fx: &Fx) -> Vec<(u64, u64, u64)> {
     fx.asks.iter().map(|&(p, m)| (p, m.index, m.term)).collect()
 }
-
-/// One row: `Ok` when the code gives what the row says.
-pub type Row = fn() -> Result<(), String>;

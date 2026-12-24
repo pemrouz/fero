@@ -34,7 +34,7 @@ fn the_writes_only_scripts_pass() {
     assert_eq!(lines.len(), 11, "one line a script, and the last: {out}");
     let reads = "scenario read-between: passes: read Some(Version { epoch: 0, seq: 1 }) as of the take, after a write";
     assert!(lines.contains(&reads), "{out}");
-    assert!(lines.contains(&"scenario listen-window: passes: 5 notices taken with a listener"), "{out}");
+    assert!(lines.contains(&"scenario listen-window: passes: 5 records told to a listener"), "{out}");
     assert_eq!(lines.last(), Some(&"ok lead scripts kag-c0: 10 of 10, writes-only"));
 }
 
@@ -110,393 +110,31 @@ fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
 }
 
 #[test]
-fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
-    // Step B4's markers (the kernel's design, 5.4 gate 10): each one
-    // switched off turns the apply's three tables red, and leaves a new
-    // copy green, since a new copy applies nothing. The drop's table
-    // applies too, and the gain's reads a leader's log end through an
-    // apply; so `fold-all.1` turns 4 red, and `row-version.1` 5, with the
-    // gain's. `row-store.1` turns E4's, the gain's and the loss's red as
-    // well, since each applies a batch and reads the rows after: 6. The
-    // take's three tables apply and read the notices or the rows after,
-    // and each goes red with each of the three off: 7, 8 and 9. Step D1's
-    // five tables of calls stay green with each off: a take record writes
-    // no row. Of step D2's six tables of hand-ins, one goes red, with
-    // `row-store.1` off: it sets one row twice and reads the rows after,
-    // so that id turns 10 red. The other two ids are about field writes,
-    // and a table of hand-ins applies none. Step D3's four tables stay
-    // green with each off: none reads a row. Since `srchi-marks.6` was
-    // built, the table of a deriver's refusals reads a leader's rows after
-    // its apply too, so `row-store.1` turns it red as well. Since stage
-    // M's review the table of a deriver's bare marks applies a step of
-    // writes and a bare mark on the leader and a follower and reads the
-    // rows after, so each of the three turns it red too: 8, 9 and 12.
-    for id in ["fold-all.1", "row-version.1", "row-store.1"] {
-        let (code, out) = run(&["kernel-events", "--off", id]);
-        assert_eq!(code, Some(0), "{out}");
-        for table in ["apply-bytes (E7)", "apply-rows (E7)", "follower (E11)"] {
-            assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
-        }
-        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        for table in ["take (E13)", "listen (E13)", "reads (E13)"] {
-            assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
-        }
-        let reds = match id {
-            "fold-all.1" => 8,
-            "row-version.1" => 9,
-            _ => {
-                assert!(out.contains(&format!("table hand (E3): green, and red with {id} off: ")), "{id}: {out}");
-                12
-            }
-        };
-        assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 37 tables red\n")),
-            "{id}: {out}"
-        );
-    }
-}
-
-#[test]
-fn each_rule_step_b5_marks_bites_in_the_judges_table() {
-    // Step B5's markers (the kernel's design, 5.4 gate 10): each one
-    // switched off turns E4's table red, and leaves a new copy green.
-    let ids = [
-        "writer-judging.1",
-        "judged-writes.1",
-        "judged-writes.4",
-        "judged-writes.6",
-        "fold-all.2",
-        "slot-sequence.1",
-        "stream-numbers.4",
-        "stream-numbers.5",
-        "stream-numbers.6",
-        "stream-numbers.7",
-        "stream-numbers.8",
-        "stream-numbers.9",
-        "client-sessions.7",
-        "record-key.1",
-    ];
-    for id in ids {
-        let (code, out) = run(&["kernel-events", "--off", id]);
-        assert_eq!(code, Some(0), "{out}");
-        assert!(out.contains(&format!("table judge (E4): green, and red with {id} off: ")), "{id}: {out}");
-        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        assert!(out.contains(&format!("ok kernel-events --off {id}: it bites: ")), "{id}: {out}");
-    }
-}
-
-#[test]
-fn shape_rule_3_bites_in_the_judges_table_alone() {
-    // Step B11c's marker (V5-50; the kernel's design, 4.1 and 5.4 gate 10):
-    // switched off, a field write below bytes is taken, which turns E4's
-    // table red and no other, since no other table writes bytes.
-    let id = "shape-rule.3";
-    let (code, out) = run(&["kernel-events", "--off", id]);
-    assert_eq!(code, Some(0), "{out}");
-    assert!(out.contains(&format!("table judge (E4): green, and red with {id} off: ")), "{out}");
-    assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 37 tables red\n")), "{out}");
-}
-
-#[test]
-fn shape_rule_2_bites_in_the_judges_table_alone() {
-    // SR2b's marker (V5-59; the kernel's design, 4.1 and 5.4 gate 10):
-    // switched off, a field write below a text, null or an array by a name
-    // is taken, and so is a step `__proto__` and a remove of an array's
-    // own item, which turns E4's table red and no other, since no other
-    // table writes such a path.
-    let id = "shape-rule.2";
-    let (code, out) = run(&["kernel-events", "--off", id]);
-    assert_eq!(code, Some(0), "{out}");
-    assert!(out.contains(&format!("table judge (E4): green, and red with {id} off: ")), "{out}");
-    assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 37 tables red\n")), "{out}");
-}
-
-#[test]
-fn each_rule_step_b6_marks_bites_in_its_events_table() {
-    // Step B6's markers (the kernel's design, 5.4 gate 10), each switched
-    // off, and the table of its event that goes red: the seal's for
-    // writer time and the checksum, the commit's for the answers that wait,
-    // and the apply from tail rows' for the way the apply picks and the
-    // applied mark. A new copy stays green.
-    let ids = [
-        ("writer-time.3", "seal (E5)"),
-        ("batch-checksum.1", "seal (E5)"),
-        ("writer-judging.2", "commit (E6)"),
-        ("writer-judging.10", "commit (E6)"),
-        ("row-store.2", "apply-rows (E7)"),
-        ("row-store.9", "apply-rows (E7)"),
-        ("stream-numbers.5", "apply-rows (E7)"),
-    ];
-    for (id, table) in ids {
-        let (code, out) = run(&["kernel-events", "--off", id]);
-        assert_eq!(code, Some(0), "{out}");
-        assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
-        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        assert!(out.contains(&format!("ok kernel-events --off {id}: it bites: ")), "{id}: {out}");
-    }
-}
-
-#[test]
-fn each_rule_step_b7_marks_bites_in_its_events_table() {
-    // Step B7's markers (the kernel's design, 5.4 gate 10), each switched
-    // off, and the tables that go red: the loss's for its `unknown`
-    // answers; the drop's, the gain's and the loss's for the log end each
-    // builds again; the drop's for its rebuild. B6's `row-store.9` has a
-    // site in the loss, and the gain's, the loss's and the cut's tables
-    // each apply an entry the copy did not judge in its term. The loss's
-    // and the cut's go red only through the site in the loss, so here is
-    // where that site's marker bites (the kernel's design, 4.1). A new
-    // copy stays green. A call's tables at a drop and at a loss go red
-    // with the first three too: each reads the answers of a write that
-    // waited beside the call, or the log end built again. So do a
-    // hand-in's tables at a drop and at a loss: each reads the `unknown`
-    // of a handed-in write, or the sequences a new call takes on the log
-    // end built again. So do its tables that end in a loss or hold a drop:
-    // two read the `unknown` of a write that waited at a loss, and the
-    // drop's reads the sequence a write takes on the log end built again.
-    // Since stage M's M3 the table of a deriver's records through a change
-    // of leader reads a loss's log end too.
-    let ids: [(&str, &[&str]); 4] = [
+fn the_first_red_line_names_the_step() {
+    // Which tables an id turns red is pinned below. Here is the step at
+    // which five of them go red first.
+    let firsts: [(&str, &[(&str, &str)]); 2] = [
+        // The marker at a call's end, its id's second site: off, a call
+        // whose take record has not committed is answered in the step its
+        // handler ends.
+        ("writer-judging.10", &[("hand-end (E3)", "the call taken second, ended first, waits: ")]),
+        // Off, an ask behind a live call is taken where the page refuses it.
         (
-            "writer-judging.3",
-            &["retry-part (E2)", "call-drop (E5)", "loss (E9)", "call-loss (E9)", "hand-loss (E9)", "retry-loss (E9)"],
-        ),
-        (
-            "writer-judging.5",
+            "stream-numbers.16",
             &[
-                "drop (E5)",
-                "call-drop (E5)",
-                "hand-drop (E5)",
-                "retry-drop (E5)",
-                "gain (E8)",
-                "loss (E9)",
-                "call-loss (E9)",
-                "hand-loss (E9)",
-                "mark-new-leader (KM7)",
+                ("retry (E2)", "writer 1's next write to `p`, behind its live call: `retry` at once, "),
+                ("retry-part (E2)", "its write to `p`, behind its live call: `retry` at once, "),
+                ("retry-drop (E5)", "writer 1's write behind its call: `retry` at once, "),
+                ("retry-loss (E9)", "its write behind the call: `retry` at once, "),
             ],
         ),
-        ("writer-judging.11", &["drop (E5)", "call-drop (E5)", "hand-drop (E5)", "retry-drop (E5)"]),
-        ("row-store.9", &["apply-rows (E7)", "gain (E8)", "loss (E9)", "cut (E10)"]),
     ];
-    for (id, tables) in ids {
+    for (id, tables) in firsts {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(0), "{out}");
-        for table in tables {
-            assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
+        for (table, step) in tables {
+            assert!(out.contains(&format!("table {table}: green, and red with {id} off: {step}")), "{table}: {out}");
         }
-        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        let reds = tables.len();
-        assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 37 tables red\n")),
-            "{id}: {out}"
-        );
-    }
-}
-
-#[test]
-fn each_rule_step_b8_marks_bites_in_its_events_table() {
-    // Step B8's markers (the kernel's design, 5.4 gate 10), each switched
-    // off, and the one table that goes red: `row-store.3` off, a read
-    // shows a row as applied now, not as of the last take, and the reads'
-    // table sees it; `row-store.4` off, a window that listens makes no
-    // notice, and the listener's table sees it. A new copy stays green.
-    for (id, table) in [("row-store.3", "reads (E13)"), ("row-store.4", "listen (E13)")] {
-        let (code, out) = run(&["kernel-events", "--off", id]);
-        assert_eq!(code, Some(0), "{out}");
-        assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
-        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 37 tables red\n")), "{id}: {out}");
-    }
-}
-
-#[test]
-fn each_rule_step_d1_marks_or_moves_bites_in_a_calls_table() {
-    // Step D1 (the kernel's design, 5.2 and 5.4 gate 10). It writes one
-    // site, `stream-numbers.5`'s in a call's take: off, no take record,
-    // and the table of a call taken goes red, as do the tables that take a
-    // call before what they show. It moves the stream check, which a call
-    // now goes through as a write does, with its three markers: off, the
-    // slot comes from the whole row key and the call is refused `gap`
-    // behind a write of another row; a copy of a taken call is taken
-    // again; a call past a gap is taken. The loss's, the drop's and the
-    // tail's markers run for a call's answers too. A new copy stays green.
-    let ids: [(&str, &[&str]); 8] = [
-        ("stream-numbers.5", &["call (E2)", "call-copy (E2)", "call-drop (E5)", "call-loss (E9)"]),
-        ("record-key.1", &["call (E2)"]),
-        ("stream-numbers.7", &["call-copy (E2)"]),
-        ("stream-numbers.6", &["call-gap (E2)"]),
-        ("writer-judging.3", &["call-loss (E9)"]),
-        ("writer-judging.5", &["call-drop (E5)", "call-loss (E9)"]),
-        ("writer-judging.11", &["call-drop (E5)"]),
-        ("writer-judging.10", &["call (E2)", "call-drop (E5)", "call-loss (E9)"]),
-    ];
-    for (id, tables) in ids {
-        let (code, out) = run(&["kernel-events", "--off", id]);
-        assert_eq!(code, Some(0), "{out}");
-        for table in tables {
-            assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
-        }
-        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        assert!(out.contains(&format!("ok kernel-events --off {id}: it bites: ")), "{id}: {out}");
-    }
-    // The rule that makes a copy wait: off, a copy of a taken call is told
-    // `skipped` before the take record has committed.
-    let (_, out) = run(&["kernel-events", "--off", "stream-numbers.8"]);
-    assert!(out.contains("table call-copy (E2): green, and red with stream-numbers.8 off: "), "{out}");
-}
-
-#[test]
-fn each_rule_step_d2_marks_bites_in_a_hand_ins_table() {
-    // Step D2 (the kernel's design, 5.2 and 5.4 gate 10). It writes three
-    // new ids' sites, in a hand-in's judging, and a second site of
-    // `writer-judging.10`, at a call's end. Off, each turns the tables the
-    // design names red, and the others listed here with them: the stale
-    // version guard of a handed-in write is taken; a handed-in write goes
-    // in its call's stream under its call's number, so it is a repeat,
-    // in every table that hands a write in for a running call; a hand-in
-    // whose call does not run is judged all the same, in every table with
-    // a late hand-in on a copy that leads. A new copy stays green. Its
-    // table of the rule hands a write in too, and goes red with
-    // `stream-numbers.12` off.
-    let ids: [(&str, &[&str]); 3] = [
-        ("writer-judging.9", &["hand (E3)"]),
-        ("stream-numbers.12", &["retry (E2)", "hand (E3)", "hand-threw (E3)", "hand-drop (E5)", "hand-loss (E9)"]),
-        ("stream-numbers.13", &["hand-late (E3)", "hand-drop (E5)", "hand-loss (E9)"]),
-    ];
-    for (id, tables) in ids {
-        let (code, out) = run(&["kernel-events", "--off", id]);
-        assert_eq!(code, Some(0), "{out}");
-        for table in tables {
-            assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
-        }
-        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        let reds = tables.len();
-        assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 37 tables red\n")),
-            "{id}: {out}"
-        );
-    }
-    // `writer-judging.10` has two sites under one id. The table of the end
-    // alone shows the one at a call's end: off, a call whose take record
-    // has not committed is answered in the step its handler ends.
-    let (code, out) = run(&["kernel-events", "--off", "writer-judging.10"]);
-    assert_eq!(code, Some(0), "{out}");
-    let end =
-        "table hand-end (E3): green, and red with writer-judging.10 off: the call taken second, ended first, waits: ";
-    assert!(out.contains(end), "{out}");
-}
-
-#[test]
-fn the_rule_step_d3_marks_bites_in_its_four_tables_and_in_no_older_one() {
-    // Step D3 (the kernel's design, 5.2 and 5.4 gate 10). It writes one
-    // site, `stream-numbers.16`'s: off, an ask behind a live call is not
-    // refused `retry`, and the steps below judge it. Each of step D3's
-    // four tables goes red at its first refusal, where the ask is taken
-    // instead, and no older table goes red: 4 of 37. A new copy stays
-    // green.
-    let id = "stream-numbers.16";
-    let (code, out) = run(&["kernel-events", "--off", id]);
-    assert_eq!(code, Some(0), "{out}");
-    let first = [
-        ("retry (E2)", "writer 1's next write to `p`, behind its live call"),
-        ("retry-part (E2)", "its write to `p`, behind its live call"),
-        ("retry-drop (E5)", "writer 1's write behind its call"),
-        ("retry-loss (E9)", "its write behind the call"),
-    ];
-    for (table, refusal) in first {
-        let red = format!("table {table}: green, and red with {id} off: {refusal}: `retry` at once, ");
-        assert!(out.contains(&red), "{table}: {out}");
-    }
-    assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{out}");
-    assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 4 of 37 tables red\n")), "{out}");
-    // An older id switched off turns a table of step D3's red where the
-    // table reads what that id holds; each was read before it was pinned
-    // here. The stream check, the slot's sequence, a call's take record
-    // and an answer's wait for its commit are read by all four. The two
-    // that give a tail to a drop or to a gain read its checksum. The one
-    // with a hand-in reads its stream. The two that end in a loss with a
-    // write waiting read its `unknown`; and the drop's reads the log end
-    // built again.
-    let all = ["retry (E2)", "retry-part (E2)", "retry-drop (E5)", "retry-loss (E9)"];
-    let older: [(&str, &[&str]); 10] = [
-        ("stream-numbers.4", &all),
-        ("record-key.1", &all),
-        ("slot-sequence.1", &all),
-        ("stream-numbers.5", &all),
-        ("writer-judging.10", &all),
-        ("batch-checksum.1", &["retry-drop (E5)", "retry-loss (E9)"]),
-        ("stream-numbers.12", &["retry (E2)"]),
-        ("writer-judging.3", &["retry-part (E2)", "retry-loss (E9)"]),
-        ("writer-judging.5", &["retry-drop (E5)"]),
-        ("writer-judging.11", &["retry-drop (E5)"]),
-    ];
-    for (id, tables) in older {
-        let (code, out) = run(&["kernel-events", "--off", id]);
-        assert_eq!(code, Some(0), "{out}");
-        for table in all {
-            let red = out.contains(&format!("table {table}: green, and red with {id} off: "));
-            assert_eq!(red, tables.contains(&table), "{id}, {table}: {out}");
-        }
-    }
-    // The ids that are about applied rows, notices and reads turn none of
-    // the four red: no table of step D3's reads a row.
-    for id in ["fold-all.1", "row-version.1", "row-store.1", "row-store.3", "row-store.4"] {
-        let (_, out) = run(&["kernel-events", "--off", id]);
-        for table in all {
-            assert!(out.contains(&format!("table {table}: green, and green with {id} off\n")), "{id}, {table}: {out}");
-        }
-    }
-}
-
-#[test]
-fn each_rule_stage_m_marks_bites_in_the_deriver_s_tables() {
-    // Stage M's M2 and M3 markers, `srchi-marks.6` since the owner's answer
-    // on card 0011 (V5-49 item 5), and the sites they gave older ids (the
-    // deriver's design, 5.4 gate 10), each switched off, the deriver's
-    // tables that go red, and how many tables go red in all. The leader-path
-    // world sends no marked write and no bare mark, so `lead-plants` cannot
-    // reach these sites: the tables are their gate. `client-sessions.7`
-    // shares `srchi-marks.6`'s expression, and with it off KM3's unmarked
-    // first send is logged. Since stage M's review KM6 meets a `gap`, so
-    // `stream-numbers.6` turns it red too; and KM1 holds a deriver's marked
-    // remove of a row not there, so `judged-writes.4` turns it red, and a
-    // copy of that remove after the commit, so `stream-numbers.7` does too.
-    // A new copy stays green.
-    let ids: [(&str, &[&str], usize); 8] = [
-        ("srchi-marks.6", &["mark-refused (KM3)"], 1),
-        ("client-sessions.7", &["mark-refused (KM3)"], 7),
-        ("srchi-marks.12", &["mark-bare (KM4)", "marks-of (KM6)", "mark-new-leader (KM7)"], 3),
-        ("srchi-marks.14", &["marks-of (KM6)"], 1),
-        ("stream-numbers.6", &["mark-bare (KM4)", "marks-of (KM6)"], 6),
-        ("judged-writes.4", &["mark-write (KM1)"], 9),
-        (
-            "stream-numbers.7",
-            &[
-                "mark-write (KM1)",
-                "mark-repeat (KM2)",
-                "mark-refused (KM3)",
-                "mark-bare (KM4)",
-                "mark-new-leader (KM7)",
-            ],
-            12,
-        ),
-        (
-            "writer-judging.10",
-            &["mark-write (KM1)", "mark-refused (KM3)", "mark-bare (KM4)", "mark-new-leader (KM7)"],
-            25,
-        ),
-    ];
-    for (id, tables, reds) in ids {
-        let (code, out) = run(&["kernel-events", "--off", id]);
-        assert_eq!(code, Some(0), "{out}");
-        for table in tables {
-            assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
-        }
-        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 37 tables red\n")),
-            "{id}: {out}"
-        );
     }
 }
 
@@ -505,18 +143,14 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // Every id with a marker in the kernel's source (the kernel's design,
     // 5.4 gate 10), switched off in turn, and the exact tables that go red:
     // each named table red, and as many red in all as are named, so no
-    // other. The tests above pin the tables of each step's markers as they
-    // were built; this one pins every id's whole list, as measured on the
-    // kernel as it stands (since the second fix round of stage M's review,
-    // which found 14 ids checked only for biting at all). An id the
-    // kernel's source holds and this list does not, or the other way, is
-    // red too. A new copy stays green. Node's ids, in its own files, reach
-    // no group table: each is pinned as turning none red, and bites in a
-    // switched copy of `tests/node.rs`, `tests/tape.rs` or,
-    // `tests/sessions.rs` instead (the kernel's README, "Node, the tape
-    // and the links"). The source has a folder, `src/consensus/`, walked
-    // too; its ids are Node's, and bite in a switched copy of
-    // `tests/raft_door.rs`.
+    // other. An id the kernel's source holds and this list does not, or
+    // the other way, is red too. A new copy stays green, since it applies
+    // nothing. Node's ids, in its own files, reach no group table: each is
+    // pinned as turning none red, and bites in a switched copy of
+    // `tests/node.rs`, `tests/tape.rs` or `tests/sessions.rs` instead (the
+    // kernel's README, "Node, the tape and the links"). The source has a
+    // folder, `src/consensus/`, walked too; its ids are Node's, and bite in
+    // a switched copy of `tests/raft_door.rs`.
     let node_only: [&str; 22] = [
         "client-sessions.14",
         "cluster-version.1",
@@ -1103,10 +737,8 @@ fn a_kernel_plants_part_runs_in_a_process_that_proves_it_reached_the_marker() {
 #[test]
 fn a_kernel_plant_caught_by_a_widened_monitor_is_caught() {
     // `stream-numbers.6` off, the judge takes a write past a gap, and the
-    // `judge` monitor fires first. Its row named `streams` and `order`
-    // before step B9's run, so that run missed it; the owner's answer on T4
-    // widened the row by `judge` after the run (the kernel's design, 4.1),
-    // so it is caught.
+    // `judge` monitor fires first. Its row names `judge` beside
+    // `streams` and `order` (the kernel's design, 4.1), so it is caught.
     let (code, out) = run(&["lead-plants", "--option", "kag-c0", "--writes-only", "--only", "stream-numbers.6"]);
     assert_eq!(code, Some(0), "{out}");
     assert_eq!(
@@ -1241,7 +873,7 @@ fn the_plants_with_calls_run_a_row_and_the_worlds_plant_and_count_both() {
 fn the_control_flag_goes_with_the_control_option_and_only_with_it() {
     // `--control` says a sweep or a cover is the control's: the sweep's
     // lines and the cover's checks differ for it. The flag and the option
-    // must agree, or nothing runs. A review took the check out of
+    // must agree, or nothing runs. A plant took the check out of
     // `lead-sweep` and every test passed: no test gave one without the
     // other. Each mode, each way round.
     for mode in ["lead-sweep", "lead-cover"] {
@@ -1288,7 +920,7 @@ fn the_control_runs_the_clients_two_plants_and_no_kernel_plant() {
 #[test]
 fn a_plant_of_the_clients_or_the_worlds_that_is_not_caught_fails_the_plants_run() {
     // The run's last line counts two things: the rule ids' rows, and the
-    // client's and the world's plants. A review dropped the second from
+    // client's and the world's plants. A plant dropped the second from
     // the verdict and every test passed: no test missed one of those
     // plants. With a heal of one calm tick every seed is red without the
     // plant too, so the hunt skips its seeds and ends with nothing
@@ -1543,8 +1175,7 @@ fn the_cover_with_calls_reads_31_minima() {
 
 #[test]
 fn a_cover_fails_on_a_shard_of_another_option_and_on_an_order_break_of_an_option_under_test() {
-    // The frame's (n). A review covered the control's shards with
-    // `--option kag-c0`, and the sweep's line read `ok`.
+    // The control's shards covered with `--option kag-c0` must not read `ok`.
     let sweep = |o: &str, more: &[&str]| {
         let mut a = vec!["lead-sweep", "--option", o, "--configs", "calls", "--count", "3"];
         a.extend(more);

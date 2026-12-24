@@ -8,6 +8,8 @@ use std::error::Error;
 use std::fmt;
 use std::io::Write;
 
+use wire::code;
+
 /// What the shell refused, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused {
@@ -23,20 +25,20 @@ impl Refused {
     /// `no-server-here` (126): a server cannot run on this platform.
     #[must_use]
     pub fn no_server_here(why: String) -> Self {
-        Refused { name: "no-server-here", code: 126, why }
+        Refused { name: "no-server-here", code: code::NO_SERVER_HERE, why }
     }
 
     /// `dir-held` (122): another process holds the dir, or took it over.
     #[must_use]
     pub fn dir_held(why: String) -> Self {
-        Refused { name: "dir-held", code: 122, why }
+        Refused { name: "dir-held", code: code::DIR_HELD, why }
     }
 
     /// `disk-full` (71): the disk has no room for the next journal segment
     /// (`journal.18`, SHELL 2.3).
     #[must_use]
     pub fn disk_full(why: String) -> Self {
-        Refused { name: "disk-full", code: 71, why }
+        Refused { name: "disk-full", code: code::DISK_FULL, why }
     }
 
     /// `dir-condemned` (129): a dir marked condemned after a write or a
@@ -44,28 +46,28 @@ impl Refused {
     /// (SHAPES 6.2 field 6). Healed only in slice 2 (SHELL 2.14).
     #[must_use]
     pub fn dir_condemned(why: String) -> Self {
-        Refused { name: "dir-condemned", code: 129, why }
+        Refused { name: "dir-condemned", code: code::DIR_CONDEMNED, why }
     }
 
     /// `group-tainted` (130): a group whose journal has a row that cannot
     /// be read with rows after it (`journal.16`). Repaired only in slice 2.
     #[must_use]
     pub fn group_tainted(why: String) -> Self {
-        Refused { name: "group-tainted", code: 130, why }
+        Refused { name: "group-tainted", code: code::GROUP_TAINTED, why }
     }
 
     /// `dir-version` (131): a file whose kind or version boot cannot read
     /// (`journal.17`).
     #[must_use]
     pub fn dir_version(why: String) -> Self {
-        Refused { name: "dir-version", code: 131, why }
+        Refused { name: "dir-version", code: code::DIR_VERSION, why }
     }
 
     /// `journal-unreadable` (132): a restore or a read-back the journal
     /// reader cannot read, which would hold its copy for ever.
     #[must_use]
     pub fn journal_unreadable(why: String) -> Self {
-        Refused { name: "journal-unreadable", code: 132, why }
+        Refused { name: "journal-unreadable", code: code::JOURNAL_UNREADABLE, why }
     }
 
     /// `config` (120): the start's settings do not hold together, such as
@@ -75,7 +77,7 @@ impl Refused {
     /// with the system's words in the sentence (SHELL 1.1).
     #[must_use]
     pub fn config(why: String) -> Self {
-        Refused { name: "config", code: 120, why }
+        Refused { name: "config", code: code::CONFIG, why }
     }
 
     /// Stops the process on this refusal: its sentence on the error stream,
