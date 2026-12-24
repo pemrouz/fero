@@ -49,7 +49,7 @@ Each crate reads its own source in `tests/rules.rs`. The head of each file lists
 |---|---|
 | `crates/wire/tests/rules.rs` | no `std`, hashed container, float, `unsafe`, dependency, build-time setting or included file; `usize` and `isize` only in `src/num.rs`, the one bridge to slice positions |
 | `crates/kernel/tests/rules.rs` | the same, and no kernel file names `usize`. The deps are exactly `wire`, `rule`, `flow` and `raft`. No file names `sim`, a clock or a random source |
-| `crates/sim/tests/rules.rs` | the plain model's files (`PLAIN`) and the kernel's side (`lead_kernel.rs` and the event tables) never name each other, and the plain side never names `kernel` or `wire`. Only the files in `DRIVES_THE_KERNEL` may name those two crates |
+| `crates/sim/tests/rules.rs` | the plain model's files (`PLAIN`) and the kernel's side (`beside/kernel_copy.rs` and the event tables) never name each other, and the plain side never names `kernel` or `wire`. Only the files in `DRIVES_THE_KERNEL` may name those two crates |
 
 What the kernel's wall is for:
 - **A replay is byte for byte.** The kernel reads only its inputs: a time or a random number comes in as a number. This holds `fold-all.3`, and the part of `writer-judging.4` that is structure.
@@ -486,7 +486,7 @@ The other way is one list, with the resource's depth saying where the row's key 
 
 ### 3.4 The plain model reads SHAPES too
 
-`sim`'s `lead_plain_shapes.rs` is a second SHAPES codec, written from the tables and sharing no code with `wire` (1.2). It is a test oracle and never ships. It is built another way on purpose (trees that own their bytes, a CRC a bit at a time), so that it does not repeat a mistake of `wire`'s.
+`sim`'s `beside/shapes.rs` is a second SHAPES codec, written from the tables and sharing no code with `wire` (1.2). It is a test oracle and never ships. It is built another way on purpose (trees that own their bytes, a CRC a bit at a time), so that it does not repeat a mistake of `wire`'s.
 
 The plain model writes the whole batch, with its own term, checksum and base offset, which it gets by counting records, and a run compares it with the kernel's byte for byte.
 
@@ -783,7 +783,7 @@ What this page designs is built, but for:
 
 ### 7.1 Risks
 
-- **3. Two codecs by one hand.** The plain model's own SHAPES codec may repeat a mistake of `wire`'s. Three things hold this: golden files made by hand, which both codecs and the TypeScript client's read; a different structure on purpose (3.4); and the import walls of [crates/sim/tests/rules.rs](../sim/tests/rules.rs). Two gaps stay. A mistake in a golden file itself passes. And a scan of words cannot follow a call through a method of a type `lead.rs` defines, nor through a module it names: only a reader of types could.
+- **3. Two codecs by one hand.** The plain model's own SHAPES codec may repeat a mistake of `wire`'s. Three things hold this: golden files made by hand, which both codecs and the TypeScript client's read; a different structure on purpose (3.4); and the import walls of [crates/sim/tests/rules.rs](../sim/tests/rules.rs). Two gaps stay. A mistake in a golden file itself passes. And a scan of words cannot follow a call through a method of a type `words.rs` defines, nor through a module it names: only a reader of types could.
 - **6. The checksum runs on the group's kernel thread.** It took about 13 % of a record's time in the probe (provisional). Moving it to the journal thread would reword `batch-checksum.1`, whose text stays as it is (V5-63). The move comes back only if PERF-09 misses because of it.
 - **10. Native and WASM may split.** The WASM build is 32-bit. The walls ban `usize`, floats and target `cfg`s, but cannot see a `usize` the compiler infers. The backstop is gate 4 (5.4), which runs the same seeds on both builds: [crates/wasm/compare.sh](../wasm/compare.sh) for the runs beside the plain model and [full-compare.sh](../wasm/full-compare.sh) for the full-stack world. A split that only other seeds reach is not ruled out.
 

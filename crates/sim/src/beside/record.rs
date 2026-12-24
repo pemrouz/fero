@@ -1,11 +1,11 @@
 //! A record of the log as the plain model reads and writes it, through its
-//! own codec for SHAPES's bytes (`lead_plain_shapes.rs`), which shares no code
+//! own codec for SHAPES's bytes (`shapes.rs`), which shares no code
 //! with `wire`.
 
 use alloc::vec::Vec;
 
-use crate::lead::RESOURCE;
-use crate::lead_plain_shapes::{self, Body, Head, Numbers, Outcome, Record, Step, Type};
+use super::shapes::{self, Body, Head, Numbers, Outcome, Record, Step, Type};
+use crate::words::RESOURCE;
 
 use super::tree::{shapes_value, steps_out, tree_from, Tree};
 
@@ -49,7 +49,7 @@ fn texts(steps: Vec<Step>) -> Vec<Vec<u8>> {
 /// writes only what it has, so anything else is a failure of the run.
 pub fn read(data: &[u8]) -> (u64, Vec<Item>) {
     let (head, records) =
-        lead_plain_shapes::read_batch(data).unwrap_or_else(|why| panic!("plain: SHAPES refuses an entry: {why:?}"));
+        shapes::read_batch(data).unwrap_or_else(|why| panic!("plain: SHAPES refuses an entry: {why:?}"));
     (head.time, records.into_iter().map(item_from).collect())
 }
 
@@ -82,7 +82,7 @@ fn record_of(it: &Item) -> Record {
         What::Change { path, value } => {
             let ty = if value.is_none() { Type::Remove } else { Type::Update };
             let value = value.as_ref().map(shapes_value);
-            Body::Change(lead_plain_shapes::Change { ty, rows, path: steps_out(path), at: None, value })
+            Body::Change(shapes::Change { ty, rows, path: steps_out(path), at: None, value })
         }
         What::Refused(code) => Body::Outcome(rows, Outcome::Refusal(*code)),
         What::Nothing => Body::Outcome(rows, Outcome::Nothing),
@@ -96,7 +96,7 @@ fn record_of(it: &Item) -> Record {
 pub fn write(term: u64, base: u64, time: u64, items: &[Item]) -> Vec<u8> {
     let head = Head { resource: RESOURCE, group: GROUP, term, base, time };
     let records: Vec<Record> = items.iter().map(record_of).collect();
-    lead_plain_shapes::put_batch(&head, &records)
+    shapes::put_batch(&head, &records)
 }
 
 #[cfg(test)]

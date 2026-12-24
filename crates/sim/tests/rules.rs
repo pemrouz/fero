@@ -40,11 +40,11 @@
 //! The plain model the kernel runs beside shares no code with the kernel's
 //! path: neither side's files name the other's, and the plain side's (`PLAIN`)
 //! name neither the `wire` nor the `kernel` crate. Both sides may name
-//! `lead.rs`, whose types and constants they share, and `num.rs`. Neither of
-//! those makes a `use` public; `num.rs` names no other module, and `lead.rs`
-//! names no module of the path side and holds one function, `slot_of`, which
-//! the path side may not take. A scan of words cannot follow a call through a
-//! method of a type `lead.rs` defines, nor through a module `lead.rs` names
+//! `words.rs`, whose types and constants they share, and `num.rs`. Neither of
+//! those makes a `use` public; `num.rs` names no other module, and `words.rs`
+//! names no module of the kernel's side and holds one function, `slot_of`, which
+//! the kernel's side may not take. A scan of words cannot follow a call through a
+//! method of a type `words.rs` defines, nor through a module `words.rs` names
 //! that itself names the path: only a reader of types would see those. Of the
 //! tests, only the slot test and the test of a hand-in's two readers take from
 //! `wire`.
@@ -99,7 +99,7 @@ const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 /// can hand a plain-side file `wire`'s or the kernel's code, whatever the
 /// manifest says.
 const DRIVES_THE_KERNEL: [&str; 12] = [
-    "lead_kernel.rs",
+    "beside/kernel_copy.rs",
     "kernel_events.rs",
     "full.rs",
     "full_client.rs",
@@ -274,9 +274,9 @@ fn the_manifest_check_can_fail() {
     }
 }
 
-/// The identifiers a file takes from `crate::lead`: in `use` statements,
+/// The identifiers a file takes from `crate::words`: in `use` statements,
 /// whole (a list may span lines), and in paths written inline.
-fn taken_from_lead(lines: &[Line]) -> Vec<(usize, String)> {
+fn taken_from_words(lines: &[Line]) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut stmt = String::new();
     let mut first = 0;
@@ -291,8 +291,8 @@ fn taken_from_lead(lines: &[Line]) -> Vec<(usize, String)> {
             if !l.contains(';') {
                 continue;
             }
-            if let Some(i) = stmt.find("lead::") {
-                for w in stmt[i + 6..].split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '*')) {
+            if let Some(i) = stmt.find("words::") {
+                for w in stmt[i + 7..].split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '*')) {
                     if !w.is_empty() {
                         out.push((first, w.to_string()));
                     }
@@ -302,11 +302,11 @@ fn taken_from_lead(lines: &[Line]) -> Vec<(usize, String)> {
             continue;
         }
         let mut from = 0;
-        while let Some(i) = l[from..].find("lead::") {
-            let rest = &l[from + i + 6..];
+        while let Some(i) = l[from..].find("words::") {
+            let rest = &l[from + i + 7..];
             let w: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
             out.push((n, w));
-            from += i + 6;
+            from += i + 7;
         }
     }
     out
@@ -387,26 +387,26 @@ fn uses(joined: &Joined) -> Vec<(usize, String)> {
     out
 }
 
-/// The event tables' folder. With `kernel_events.rs` and `lead_kernel.rs`,
-/// the kernel's path, its files are the path side, as `shared_code` reads it.
+/// The event tables' folder. With `kernel_events.rs` and `beside/kernel_copy.rs`,
+/// the kernel's path, its files are the kernel's side, as `shared_code` reads it.
 const TABLES: &str = "kernel_events/";
 
 /// The plain side: the plain model's files, and last its own SHAPES codec.
 const PLAIN: [&str; 5] =
-    ["beside/plain.rs", "beside/record.rs", "beside/state.rs", "beside/tree.rs", "lead_plain_shapes.rs"];
+    ["beside/plain.rs", "beside/record.rs", "beside/state.rs", "beside/tree.rs", "beside/shapes.rs"];
 
 /// The module a file is, by the last part of its name.
 fn module(file: &str) -> &str {
     file.rsplit('/').next().and_then(|f| f.strip_suffix(".rs")).unwrap_or(file)
 }
 
-/// What makes the plain side and the path side share code, in words. Each
+/// What makes the plain side and the kernel's side share code, in words. Each
 /// side is its files, by name (see `PLAIN` and `TABLES`). A file may name no
-/// module but `lead`, `num` and its own side's; the codec none but `num`. So
+/// module but `words`, `num` and its own side's; the codec none but `num`. So
 /// nothing reaches the other side through a third file by a `use` or a module
 /// named (a call through a type's method or through a second module is past a
 /// scan of words: see the module's head). A module is never renamed on the
-/// way in. The path side may not take `slot_of` from `lead.rs`: the kernel
+/// way in. The path side may not take `slot_of` from `words.rs`: the kernel
 /// computes a slot on its own.
 fn shared_code(plain: &[(&str, &str)], paths: &[(&str, &str)]) -> Vec<String> {
     let mut broken = Vec::new();
@@ -421,8 +421,8 @@ fn shared_code(plain: &[(&str, &str)], paths: &[(&str, &str)]) -> Vec<String> {
         out
     };
     let (plain, paths) = (read(plain), read(paths));
-    let of_plain: Vec<&str> = PLAIN.iter().map(|f| module(f)).chain(["lead", "num"]).collect();
-    let mut of_path = vec!["lead", "num"];
+    let of_plain: Vec<&str> = PLAIN.iter().map(|f| module(f)).chain(["words", "num"]).collect();
+    let mut of_path = vec!["words", "num"];
     of_path.extend(paths.iter().filter(|(name, _)| name.starts_with(TABLES)).map(|(name, _)| module(name)));
     for (name, lines) in plain.iter().chain(&paths) {
         let may = match name.as_str() {
@@ -444,7 +444,7 @@ fn shared_code(plain: &[(&str, &str)], paths: &[(&str, &str)]) -> Vec<String> {
     }
     for (name, lines) in &plain {
         for line in lines {
-            let path = ["lead_kernel", "KernelPath", "kernel_events"];
+            let path = ["kernel_copy", "KernelCopy", "kernel_events"];
             if path.iter().any(|w| has_word(&line.code, w)) {
                 broken.push(format!("{name}:{}: names the path", line.n));
             }
@@ -465,9 +465,9 @@ fn shared_code(plain: &[(&str, &str)], paths: &[(&str, &str)]) -> Vec<String> {
                 broken.push(format!("{name}:{n}: names the plain model's codec"));
             }
         }
-        for (n, w) in taken_from_lead(lines) {
+        for (n, w) in taken_from_words(lines) {
             if w == "slot_of" {
-                broken.push(format!("{name}:{n}: takes `{w}` from lead.rs"));
+                broken.push(format!("{name}:{n}: takes `{w}` from words.rs"));
             }
         }
     }
@@ -495,15 +495,15 @@ fn reexports(joined: &Joined) -> Vec<usize> {
 }
 
 /// What lets a file the plain side names carry the path's code across. The
-/// plain side may name `lead.rs` and `num.rs` (see `shared_code`). Neither
+/// plain side may name `words.rs` and `num.rs` (see `shared_code`). Neither
 /// makes a `use` public, so each name the plain side takes from them is
-/// made there. `num.rs` names no other module. `lead.rs`, the shared types, names
-/// no module of the path side in its shipped code: not `lead_kernel`, nor
+/// made there. `num.rs` names no other module. `words.rs`, the shared types, names
+/// no module of the kernel's side in its shipped code: not `kernel_copy`, nor
 /// `kernel_events`. So code from the path,
 /// `wire`'s CRC say, cannot reach the codec through `num.rs`.
-fn bridges(lead: &str, num: &str) -> Vec<String> {
+fn bridges(words: &str, num: &str) -> Vec<String> {
     let mut broken = Vec::new();
-    for (name, text) in [("lead.rs", lead), ("num.rs", num)] {
+    for (name, text) in [("words.rs", words), ("num.rs", num)] {
         let lines = match shipped(text) {
             Ok(lines) => lines,
             Err(n) => {
@@ -515,12 +515,12 @@ fn bridges(lead: &str, num: &str) -> Vec<String> {
             broken.push(format!("{name}:{n}: makes a `use` public"));
         }
         for (n, m) in modules_named(&lines) {
-            if name == "num.rs" || ["lead_kernel", "kernel_events"].contains(&m.as_str()) {
+            if name == "num.rs" || ["beside", "kernel_events"].contains(&m.as_str()) {
                 broken.push(format!("{name}:{n}: names the module `{m}`"));
             }
         }
         for line in &lines {
-            if has_word(&line.bare, "KernelPath") {
+            if has_word(&line.bare, "KernelCopy") {
                 broken.push(format!("{name}:{}: names the path", line.n));
             }
         }
@@ -528,77 +528,80 @@ fn bridges(lead: &str, num: &str) -> Vec<String> {
     broken
 }
 
-/// `lead.rs` and `num.rs`, as they are.
+/// `words.rs` and `num.rs`, as they are.
 fn bridge_files() -> (String, String) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    (fs::read_to_string(src.join("lead.rs")).unwrap(), fs::read_to_string(src.join("num.rs")).unwrap())
+    (fs::read_to_string(src.join("words.rs")).unwrap(), fs::read_to_string(src.join("num.rs")).unwrap())
 }
 
 #[test]
 fn no_file_between_carries_the_path_across() {
-    let (lead, num) = bridge_files();
-    let broken = bridges(&lead, &num);
+    let (words, num) = bridge_files();
+    let broken = bridges(&words, &num);
     assert!(broken.is_empty(), "a file the plain side names can carry the path's code:\n{}", broken.join("\n"));
 }
 
 #[test]
 fn the_bridge_scan_can_fail() {
-    let (lead, num) = bridge_files();
-    assert!(bridges(&lead, &num).is_empty());
+    let (words, num) = bridge_files();
+    assert!(bridges(&words, &num).is_empty());
     let early = "impl S {\n    #[cfg(test)]\n    pub fn again(&mut self) {}\n}\n";
     // `wire`'s CRC handed to the codec through `num.rs`, under another name.
     let in_num = [
         "pub use wire::crc::crc32 as crc_of;",
-        "pub use crate::lead_kernel::digest as crc_of;",
-        "pub fn crc_of(b: &[u8]) -> u32 { crate::lead_kernel::crc(b) }",
+        "pub use crate::beside::kernel_copy::digest as crc_of;",
+        "pub fn crc_of(b: &[u8]) -> u32 { crate::beside::kernel_copy::crc(b) }",
         "pub(crate) use crate::trace::Sum;",
-        "pub(in crate)\n    use crate::lead::Key;",
+        "pub(in crate)\n    use crate::words::Key;",
         "use super::beside::KINDS;",
     ];
     for bad in in_num {
-        assert!(!bridges(&lead, &format!("{bad}\n{num}")).is_empty(), "not seen in num.rs: {bad}");
-        assert!(!bridges(&lead, &format!("{early}{bad}\n{num}")).is_empty(), "hidden in num.rs: {bad}");
-        assert!(bridges(&lead, &format!("{}{num}", test_module(bad))).is_empty(), "seen in num.rs's unit test: {bad}");
+        assert!(!bridges(&words, &format!("{bad}\n{num}")).is_empty(), "not seen in num.rs: {bad}");
+        assert!(!bridges(&words, &format!("{early}{bad}\n{num}")).is_empty(), "hidden in num.rs: {bad}");
+        assert!(bridges(&words, &format!("{}{num}", test_module(bad))).is_empty(), "seen in num.rs's unit test: {bad}");
     }
     let in_lead = [
-        "pub use crate::lead_kernel::KernelPath;",
+        "pub use crate::beside::kernel_copy::KernelCopy;",
         "pub(crate) use crate::beside::run;",
-        "fn f() { crate::lead_kernel::cut(); }",
-        "use crate::lead_kernel::KernelPath;",
+        "fn f() { crate::beside::kernel_copy::cut(); }",
+        "use crate::beside::kernel_copy::KernelCopy;",
         "fn f() { super::kernel_events::run(); }",
-        "type Shown = KernelPath;",
-        "fn f() { crate::r#lead_kernel::cut(); }",
+        "type Shown = KernelCopy;",
+        "fn f() { crate::beside::r#kernel_copy::cut(); }",
     ];
     for bad in in_lead {
-        assert!(!bridges(&format!("{bad}\n{lead}"), &num).is_empty(), "not seen in lead.rs: {bad}");
-        assert!(!bridges(&format!("{early}{bad}\n{lead}"), &num).is_empty(), "hidden in lead.rs: {bad}");
-        assert!(bridges(&format!("{}{lead}", test_module(bad)), &num).is_empty(), "seen in lead.rs's unit test: {bad}");
+        assert!(!bridges(&format!("{bad}\n{words}"), &num).is_empty(), "not seen in words.rs: {bad}");
+        assert!(!bridges(&format!("{early}{bad}\n{words}"), &num).is_empty(), "hidden in words.rs: {bad}");
+        assert!(
+            bridges(&format!("{}{words}", test_module(bad)), &num).is_empty(),
+            "seen in words.rs's unit test: {bad}"
+        );
     }
     // A plain `use`, a name with `use` in it, and words in a string or a
     // comment are fine.
     let fine = [
         "use crate::trace::Sum;",
         "pub fn reuse(used: u32) -> u32 { used }",
-        "let s = \"pub use crate::lead_kernel::x;\"; // pub use KernelPath",
+        "let s = \"pub use crate::beside::kernel_copy::x;\"; // pub use KernelCopy",
     ];
     for line in fine {
-        assert!(bridges(&format!("{line}\n{lead}"), &num).is_empty(), "reported, but fine: {line}");
+        assert!(bridges(&format!("{line}\n{words}"), &num).is_empty(), "reported, but fine: {line}");
     }
-    assert_eq!(bridges(&lead, "pub fn f() {}\npub\nuse core::cmp::max;"), ["num.rs:3: makes a `use` public"]);
+    assert_eq!(bridges(&words, "pub fn f() {}\npub\nuse core::cmp::max;"), ["num.rs:3: makes a `use` public"]);
 }
 
 /// A side's files, each its name and its text.
 type Side = Vec<(String, String)>;
 
-/// The files of the wall, as they are: the plain side, and the path side.
+/// The files of the wall, as they are: the plain side, and the kernel's side.
 fn wall_files() -> (Side, Side) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     sources(&src, "", &mut files);
     let read = |(name, path)| (name, fs::read_to_string(path).unwrap());
-    let path = |f: &str| f == "lead_kernel.rs" || f == "kernel_events.rs" || f.starts_with(TABLES);
+    let path = |f: &str| f == "beside/kernel_copy.rs" || f == "kernel_events.rs" || f.starts_with(TABLES);
     let paths: Side = files.into_iter().filter(|(f, _)| path(f)).map(read).collect();
-    assert!(paths.len() >= 9, "found only {} files of the path side", paths.len());
+    assert!(paths.len() >= 9, "found only {} files of the kernel's side", paths.len());
     (PLAIN.iter().map(|f| read(((*f).to_string(), src.join(f)))).collect(), paths)
 }
 
@@ -636,15 +639,15 @@ fn planted(files: &Side, k: usize, bad: &[&str], broken: impl Fn(&[(&str, &str)]
 fn the_shared_code_scan_can_fail() {
     // A test-only item is read, and so is every line after it; only a unit
     // test module is left out.
-    let text = "use crate::lead::{Version, slot_of};\nuse crate::lead::{\n    Key,\n    Plainly,\n};\nfn f() { crate::lead::digest_ask(); }\n#[cfg(test)]\nuse crate::lead::Early;\nfn g() { crate::lead::below(); }\n#[cfg(test)]\nmod tests {\n    use crate::lead::Hidden;\n}\n";
-    let got: Vec<String> = taken_from_lead(&shipped(text).unwrap()).into_iter().map(|(_, w)| w).collect();
+    let text = "use crate::words::{Version, slot_of};\nuse crate::words::{\n    Key,\n    Plainly,\n};\nfn f() { crate::words::digest_ask(); }\n#[cfg(test)]\nuse crate::words::Early;\nfn g() { crate::words::below(); }\n#[cfg(test)]\nmod tests {\n    use crate::words::Hidden;\n}\n";
+    let got: Vec<String> = taken_from_words(&shipped(text).unwrap()).into_iter().map(|(_, w)| w).collect();
     assert_eq!(got, ["Version", "slot_of", "Key", "Plainly", "digest_ask", "Early", "below"]);
-    let text = "impl S {\n    #[cfg(test)]\n    pub fn again(&mut self) {}\n}\nfn f() { super::lead_kernel::cut(); }\n";
-    assert_eq!(modules_named(&shipped(text).unwrap()), [(5, "lead_kernel".to_string())]);
+    let text = "impl S {\n    #[cfg(test)]\n    pub fn again(&mut self) {}\n}\nfn f() { super::kernel_copy::cut(); }\n";
+    assert_eq!(modules_named(&shipped(text).unwrap()), [(5, "kernel_copy".to_string())]);
     // Each planted line must be reported, in each file of its side.
     let (plain, paths) = wall_files();
     let in_plain = [
-        "use crate::lead as shared;",
+        "use crate::words as shared;",
         "use crate::beside::run;",
         "use crate::trace::Sum;",
         "use super::copy::Copy;",
@@ -652,26 +655,26 @@ fn the_shared_code_scan_can_fail() {
         "fn f() -> u32 { wire::crc::crc32(b\"a\") }",
         "fn f() { ::kernel::step(); }",
         "extern crate kernel;",
-        "use crate::lead_kernel::KernelPath;",
-        "fn f() { let _ = KernelPath::new_copy(0, 0, o); }",
+        "use crate::beside::kernel_copy::KernelCopy;",
+        "fn f() { let _ = KernelCopy::new_copy(0, 0, o); }",
         "fn f() { super::kernel_events::run(t, None); }",
-        "use crate::lead_plain_shapes as codec;",
-        "use crate::r#lead_kernel::KernelPath;",
-        "use crate::lead::{\n    Key,\n    Version as V,\n};",
+        "use super::shapes as codec;",
+        "use crate::beside::r#kernel_copy::KernelCopy;",
+        "use crate::words::{\n    Key,\n    Version as V,\n};",
         "use {core::cmp::max, wire as w};",
     ];
     for k in 0..PLAIN.len() {
         planted(&plain, k, &in_plain, |p| shared_code(p, &side(&paths)));
     }
-    planted(&plain, 4, &["use crate::lead::Key;", "use super::plain::Plain;"], |p| shared_code(p, &side(&paths)));
+    planted(&plain, 4, &["use crate::words::Key;", "use super::plain::Plain;"], |p| shared_code(p, &side(&paths)));
     let in_path = [
         "use crate::beside::Plain;",
         "fn f() { let _ = Plain::new(2, log); }",
         "use crate::beside::KINDS;",
-        "use crate::lead_plain_shapes::put_batch;",
-        "fn f() -> u32 { lead_plain_shapes::crc32(b\"a\") }",
-        "use crate::lead::{Key, slot_of};",
-        "fn f() -> u32 { crate::lead::slot_of(b\"a\") }",
+        "use super::shapes::put_batch;",
+        "fn f() -> u32 { shapes::crc32(b\"a\") }",
+        "use crate::words::{Key, slot_of};",
+        "fn f() -> u32 { crate::words::slot_of(b\"a\") }",
     ];
     for k in 0..paths.len() {
         planted(&paths, k, &in_path, |p| shared_code(&side(&plain), p));
@@ -705,7 +708,7 @@ const WIRE_TESTS: [&str; 2] = ["hand_readers.rs", "slot.rs"];
 
 /// The test files that name the crate `wire`, but [`WIRE_TESTS`]' two, and
 /// those that name the crate `kernel`, any of them, as `file:line`. A test
-/// reaches the kernel only through `sim`'s path to it (`sim::lead_kernel`),
+/// reaches the kernel only through `sim`'s path to it (`sim::beside::kernel_copy`),
 /// so a test that says it names no `wire` or `kernel` item is held to it.
 fn wire_in_tests() -> Vec<String> {
     let mut files = Vec::new();
@@ -773,13 +776,15 @@ fn only_the_slot_and_two_readers_tests_take_from_wire_and_none_from_kernel() {
     for text in grouped {
         assert_eq!(wire_in("plain_shapes.rs", text), ["plain_shapes.rs:1"], "not seen: {text}");
     }
-    assert!(wire_in("plain_shapes.rs", "use crate::lead::Wired;\nlet s = \"use wire;\";").is_empty());
+    assert!(wire_in("plain_shapes.rs", "use crate::words::Wired;\nlet s = \"use wire;\";").is_empty());
     // The kernel's crate is seen in any test file, the slot test too;
     // `sim`'s path to it is not.
     for text in ["let c = kernel::Chunks::new();", "use kernel::{Group, Input};", "use {kernel as k};"] {
         assert_eq!(named_in("slot.rs", text, "kernel"), ["slot.rs:1"], "not seen: {text}");
     }
-    assert!(named_in("kernel_path.rs", "use sim::lead_kernel::KernelPath;\n// kernel::Chunks", "kernel").is_empty());
+    assert!(
+        named_in("kernel_path.rs", "use sim::beside::kernel_copy::KernelCopy;\n// kernel::Chunks", "kernel").is_empty()
+    );
 }
 
 #[test]
@@ -824,20 +829,20 @@ fn the_sim_scan_can_fail() {
     let file = "#[cfg(test)]\nmod early {\n    use std::vec::Vec;\n} pub fn at(n: usize) {}";
     assert_eq!(broken_in("full_node.rs", file), ["full_node.rs:3: `std`", "full_node.rs:4: `usize`"]);
     // What the scan cannot place is scanned: a brace that never closes.
-    assert!(!broken_in("lead.rs", "#[cfg(test)]\nmod tests {\n    use std::vec::Vec;").is_empty());
+    assert!(!broken_in("words.rs", "#[cfg(test)]\nmod tests {\n    use std::vec::Vec;").is_empty());
     // `num.rs` is the one bridge for `usize`, and only for `usize`.
     assert!(broken_in("num.rs", "pub fn ix(i: u32) -> usize { usize::try_from(i).unwrap() }").is_empty());
     assert!(!broken_in("num.rs", "pub fn back(i: u32) -> isize { 0 }").is_empty());
-    assert!(broken_in("lead.rs", "fn find_usize_free(stdin_like: u32) {}").is_empty());
+    assert!(broken_in("words.rs", "fn find_usize_free(stdin_like: u32) {}").is_empty());
     // The `wire` and `kernel` crates in any file but the two that will drive
     // the kernel, and a macro taken across modules unnamed.
     let crates = [
         ("num.rs", "pub use wire::crc::crc32 as crc_of;"),
         ("full_node.rs", "fn f() { ::kernel::step(); }"),
-        ("lead.rs", "extern crate wire;"),
+        ("words.rs", "extern crate wire;"),
         ("trace.rs", "let _ = wire::slot::slot_of(b\"a\");"),
-        ("lib.rs", "#[macro_use]\npub mod lead_kernel;"),
-        ("lead_kernel.rs", "#[macro_export]\nmacro_rules! shared { () => {} }"),
+        ("lib.rs", "#[macro_use]\npub mod kernel_copy;"),
+        ("beside/kernel_copy.rs", "#[macro_export]\nmacro_rules! shared { () => {} }"),
     ];
     for (name, line) in crates {
         assert!(!broken_in(name, line).is_empty(), "not seen in {name}: {line}");
@@ -848,34 +853,34 @@ fn the_sim_scan_can_fail() {
     // over as many lines as it runs.
     let file = "use {core::cmp::max, wire as w};\npub fn crc_of(b: &[u8]) -> u32 { w::crc::crc32(b) }";
     assert_eq!(broken_in("num.rs", file), ["num.rs:1: `wire`"]);
-    assert_eq!(broken_in("lead.rs", "pub fn f() {}\nuse ::{wire as w};"), ["lead.rs:2: `wire`"]);
+    assert_eq!(broken_in("words.rs", "pub fn f() {}\nuse ::{wire as w};"), ["words.rs:2: `wire`"]);
     let file = "use {\n    core::cmp::max,\n    kernel as k,\n};";
     assert_eq!(broken_in("full_node.rs", file), ["full_node.rs:1: `kernel`"]);
-    assert!(broken_in("lead.rs", "use crate::trace::{Sum, Wired};").is_empty());
-    assert!(broken_in("lead_kernel.rs", "use wire::Reader;\nuse kernel::Group;").is_empty());
+    assert!(broken_in("words.rs", "use crate::trace::{Sum, Wired};").is_empty());
+    assert!(broken_in("beside/kernel_copy.rs", "use wire::Reader;\nuse kernel::Group;").is_empty());
     assert!(broken_in("kernel_events.rs", "mod bench;\nfn f() { let _ = kernel::Effects::default(); }").is_empty());
     assert!(broken_in("kernel_events/bench.rs", "use kernel::Group;").is_empty());
     assert!(!broken_in("kernel_events/bench.rs", "mod more;").is_empty());
-    assert!(!broken_in("lead/bench.rs", "use kernel::Group;").is_empty());
-    assert!(broken_in("lead.rs", "let kernel = 1; let s = \"wire::x\"; // kernel::y").is_empty());
+    assert!(!broken_in("words/bench.rs", "use kernel::Group;").is_empty());
+    assert!(broken_in("words.rs", "let kernel = 1; let s = \"wire::x\"; // kernel::y").is_empty());
     // No macro is written: one could build a banned attribute, a module or
     // a public `use` from its input, or reach a later module by the order
     // of the text in `lib.rs`.
     let macros = [
-        ("lead.rs", "macro_rules! here { () => {} }"),
+        ("words.rs", "macro_rules! here { () => {} }"),
         (
-            "lead_plain_shapes.rs",
+            "beside/shapes.rs",
             "macro_rules! bring {\n    ($a:ident, $m:ident) => {\n        #[$a = \"../../wire/src/slot.rs\"]\n        pub mod $m;\n    };\n}\nbring!(path, from_wire);",
         ),
-        ("lib.rs", "macro_rules! bridge {\n    ($b:expr) => {\n        crate::lead_kernel::path_secret($b)\n    };\n}\npub mod lead_plain_shapes;"),
-        ("lead.rs", "macro_rules! re { ($v:vis) => { $v use crate::trace::Sum as Shown; }; }\nre!(pub);"),
-        ("lead_kernel.rs", "macro_rules! ex { ($a:ident) => { #[$a] macro_rules! shared { () => {} } }; }\nex!(macro_export);"),
+        ("lib.rs", "macro_rules! bridge {\n    ($b:expr) => {\n        crate::beside::kernel_copy::path_secret($b)\n    };\n}\npub mod shapes;"),
+        ("words.rs", "macro_rules! re { ($v:vis) => { $v use crate::trace::Sum as Shown; }; }\nre!(pub);"),
+        ("beside/kernel_copy.rs", "macro_rules! ex { ($a:ident) => { #[$a] macro_rules! shared { () => {} } }; }\nex!(macro_export);"),
     ];
     for (name, text) in macros {
         assert!(broken_in(name, text).iter().any(|b| b.ends_with("`macro_rules`")), "not seen in {name}: {text}");
         assert!(broken_in(name, &test_module(text)).is_empty(), "seen in {name}'s unit test: {text}");
     }
-    assert!(broken_in("lead.rs", "let macro_rules_seen = 0; let s = \"macro_rules!\";").is_empty());
+    assert!(broken_in("words.rs", "let macro_rules_seen = 0; let s = \"macro_rules!\";").is_empty());
     // Code or bytes from a file the scans never read: a `#[path]` in any
     // attribute, wherever it stands and across lines, a file read while
     // building, and a module with no body outside the crate's root.
@@ -892,19 +897,19 @@ fn the_sim_scan_can_fail() {
         "mod r#helpers;",
     ];
     for line in elsewhere {
-        assert!(!broken_in("lead_plain_shapes.rs", line).is_empty(), "not seen: {line}");
-        assert!(broken_in("lead_plain_shapes.rs", &format!("// {line}")).is_empty(), "seen in a comment: {line}");
-        assert!(broken_in("lead_plain_shapes.rs", &test_module(line)).is_empty(), "seen in a unit test: {line}");
+        assert!(!broken_in("beside/shapes.rs", line).is_empty(), "not seen: {line}");
+        assert!(broken_in("beside/shapes.rs", &format!("// {line}")).is_empty(), "seen in a comment: {line}");
+        assert!(broken_in("beside/shapes.rs", &test_module(line)).is_empty(), "seen in a unit test: {line}");
         let method = format!("impl Node {{\n    #[cfg(test)]\n    pub fn again(&mut self) {{}}\n    {line}\n}}");
-        assert!(!broken_in("lead_plain_shapes.rs", &method).is_empty(), "hidden by a test-only method: {line}");
+        assert!(!broken_in("beside/shapes.rs", &method).is_empty(), "hidden by a test-only method: {line}");
     }
     let file = "#[cfg_attr(\n    test,\n    path = \"elsewhere.rs\"\n)]\nmod x {}";
-    assert_eq!(broken_in("lead_kernel.rs", file), ["lead_kernel.rs:1: `path`"]);
+    assert_eq!(broken_in("beside/kernel_copy.rs", file), ["beside/kernel_copy.rs:1: `path`"]);
     let file = "pub fn f() {}\npub mod\n    from_wire\n;";
-    assert_eq!(broken_in("lead.rs", file), ["lead.rs:2: `mod`"]);
+    assert_eq!(broken_in("words.rs", file), ["words.rs:2: `mod`"]);
     // The crate's root declares the modules; a field, a method or a string
     // named `path`, and an inline module, are fine.
-    assert!(broken_in("lib.rs", "#![no_std]\npub mod lead;\npub mod num;").is_empty());
+    assert!(broken_in("lib.rs", "#![no_std]\npub mod words;\npub mod num;").is_empty());
     assert!(!broken_in("lib.rs", "#[path = \"../../wire/src/lib.rs\"]\npub mod wire_copy;").is_empty());
     let fine = [
         "pub fn path(&self) -> &[u8] { &self.path }",
@@ -915,21 +920,21 @@ fn the_sim_scan_can_fail() {
         "let s = \"mod x; include!()\";",
     ];
     for line in fine {
-        assert!(broken_in("lead_plain.rs", line).is_empty(), "reported, but fine: {line}");
+        assert!(broken_in("beside/plain.rs", line).is_empty(), "reported, but fine: {line}");
     }
     // A line with an item after its attribute is no attribute line: the
     // `#[cfg(test)]` is that item's, and the module below it ships.
     let file = "#[cfg(test)]\n#[rustfmt::skip] fn early() {}\nmod tests {\n    use std::vec::Vec;\n}";
-    assert_eq!(broken_in("lead.rs", file), ["lead.rs:4: `std`"]);
+    assert_eq!(broken_in("words.rs", file), ["words.rs:4: `std`"]);
     // A string or a block comment runs over lines and ends where the
     // compiler ends it; a `//` inside a string starts no comment. A file
     // whose string or comment never closes is reported.
     let file = "const S: &str = \"one\n// two\"; use std::vec::Vec;";
-    assert_eq!(broken_in("lead.rs", file), ["lead.rs:2: `std`"]);
+    assert_eq!(broken_in("words.rs", file), ["words.rs:2: `std`"]);
     let file = "let s = \"//\"; use std::vec::Vec;\n/* one\n// two */ let x: f64 = 1.0;";
-    assert_eq!(broken_in("lead.rs", file), ["lead.rs:1: `std`", "lead.rs:3: `f64`"]);
+    assert_eq!(broken_in("words.rs", file), ["words.rs:1: `std`", "words.rs:3: `f64`"]);
     let file = "let q = '\"'; let x: f64 = 1.0;";
-    assert_eq!(broken_in("lead.rs", file), ["lead.rs:1: `f64`"]);
+    assert_eq!(broken_in("words.rs", file), ["words.rs:1: `f64`"]);
     let file = "pub fn f() {}\nconst S: &str = \"a;\nuse std::vec::Vec;";
-    assert_eq!(broken_in("lead.rs", file), ["lead.rs:2: a string or a comment that never closes"]);
+    assert_eq!(broken_in("words.rs", file), ["words.rs:2: a string or a comment that never closes"]);
 }

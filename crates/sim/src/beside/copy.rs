@@ -1,14 +1,14 @@
-//! One copy of the group, kept by the kernel's path and by the plain model,
+//! One copy of the group, kept by the kernel and by the plain model,
 //! and what the two must agree on after each step.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::vec::Vec;
 
-use crate::lead::{Ask, CallId, EndItem, Key, LogEntry, Notice, TableItem};
-use crate::lead_kernel::KernelPath;
+use super::kernel_copy::KernelCopy;
 use crate::num::len64;
 use crate::trace::Trace;
+use crate::words::{Ask, CallId, EndItem, Key, LogEntry, Notice, TableItem};
 
 use super::plain::{Plain, Shown, Take, Told};
 use super::Seen;
@@ -17,7 +17,7 @@ use super::Seen;
 #[derive(Debug)]
 pub struct Copy {
     pub n: u32,
-    pub k: KernelPath,
+    pub k: KernelCopy,
     pub p: Plain,
     /// The calls handed up whose handler still runs, and whether each ended.
     pub up: Vec<(CallId, bool)>,
@@ -35,7 +35,7 @@ impl Copy {
     /// A new copy, whose disk holds `log`. It has applied nothing. The
     /// kernel runs without the rule `off`, if one is named.
     pub fn new(n: u32, off: Option<&'static str>, log: Vec<LogEntry>) -> Copy {
-        let k = KernelPath::new(n, 1, off);
+        let k = KernelCopy::new(n, 1, off);
         let restarted = !log.is_empty();
         let p = Plain::new(n, log);
         Copy { n, k, p, up: Vec::new(), handed: 0, led: Vec::new(), restarted, numbers: BTreeMap::new() }

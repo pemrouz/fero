@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Debug;
 
-use crate::lead::{
+use crate::words::{
     AnswerOut, Ask, AskBody, CallId, Change, ChangeKind, EndItem, HandIn, HandOutcome, Judged, Key, LogEntry, Verdict,
     ABSENT_ROW, BAD_KEY, BAD_SHAPE, GAP, LEFT_OUT, RETRY, SPARSE_HOLE, THREW, UNKNOWN,
 };

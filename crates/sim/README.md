@@ -18,12 +18,11 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `exec.rs` | the tick's eight phases, the chaos, the `World` trait, and `Exec::step`, which stops at each step that runs outside Rust |
 | `rng.rs`, `net.rs`, `trace.rs` | the seeded generator; late messages and cut links; the trace hash |
 | `num.rs` | the one bridge between fixed-width numbers and `usize` |
+| `words.rs` | the types both sides of a run speak: an ask, a change, a value, a row, an answer |
 | **The runs beside the plain model** | |
 | `beside.rs`, `beside/` | the four kinds of run and what they count; then the draws, one copy kept by both, and the run itself |
-| `beside/plain.rs`, `state.rs`, `record.rs`, `tree.rs` | the plain model of one copy: what it judges, what a log says folded, a record, a value |
-| `lead.rs` | the types both sides of a run speak: an ask, a change, a value, a row, an answer |
-| `lead_plain_shapes.rs` | the plain model's own codec for SHAPES's bytes, a second reader that takes nothing from `wire` |
-| `lead_kernel.rs` | `KernelPath`: the kernel's group, driven through its door |
+| `beside/kernel_copy.rs` | `KernelCopy`: the kernel's group, driven through its door |
+| `beside/plain.rs`, `state.rs`, `record.rs`, `tree.rs`, `shapes.rs` | the plain model of one copy: what it judges, a log folded, a record, a value, and a codec of its own for SHAPES's bytes |
 | **The event tables** | |
 | `kernel_events.rs`, `kernel_events/` | their list, then a file for writes, takes, calls, hand-ins, `retry` and marks, and what they share |
 | **The full-stack world** | |
@@ -70,8 +69,8 @@ No test switches a rule off on a thread that other tests share: the switch is on
 
 - `no_std` with `alloc`, no `unsafe`, no float, no hashed container, and no `usize` or `isize` outside `num.rs`: the WASM build is 32-bit, the native one 64-bit. `crates/wasm/compare.sh` is the backstop.
 - It depends on `raft`, `kernel` (features `switch` and `tally`), `wire` and `rule` (`switch`) alone, and its tests on `rule` (`plants`) and `scan`. No build or target dependency, no build script.
-- Only the files in `DRIVES_THE_KERNEL` name `kernel` or `wire`: `lead_kernel.rs`, the event tables, the `full*` files and the `replay*` files. Of the tests, two name `wire` and none names `kernel`.
-- The plain model and its codec share no code with the kernel's path. Two programs that agree must have got there by different roads.
+- Only the files in `DRIVES_THE_KERNEL` name `kernel` or `wire`: `beside/kernel_copy.rs`, the event tables, the `full*` files and the `replay*` files. Of the tests, two name `wire` and none names `kernel`.
+- The plain model and its codec share no code with the kernel's side. Two programs that agree must have got there by different roads.
 - No macro is written and no file is included, since either would hide code from the scan.
 
 `node tools/kernel-switch.mjs` holds that the rule switch `sim` turns on never reaches the kernel's own build.
@@ -80,4 +79,4 @@ No test switches a rule off on a thread that other tests share: the switch is on
 
 - The full-stack world, its outside steps, monitors and plants: [server/DESIGN.md](../../server/DESIGN.md) 2.1, 4.2, 5.2. Its disk and Raft: [spec/SHELL.md](../../spec/SHELL.md) 5.1. Its threads: SHELL 2.15.
 - The tape, its strict read and the replays: [spec/RECORDER.md](../../spec/RECORDER.md) 2.7 to 2.10 and 5.1.
-- The runs beside the plain model, the event tables, the kernel's gates, and why the kernel builds no table of running calls: [crates/kernel/DESIGN.md](../kernel/DESIGN.md) 2.5, 3.4, 4 and 5. The study the leader's path came from: [models/leader-path](../../models/leader-path/README.md).
+- The runs beside the plain model, the event tables, the kernel's gates, and why the kernel builds no table of running calls: [crates/kernel/DESIGN.md](../kernel/DESIGN.md) 2.5, 3.4, 4 and 5. The study behind the kernel's shape: [models/leader-path](../../models/leader-path/README.md).

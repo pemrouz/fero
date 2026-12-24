@@ -9,7 +9,7 @@ use super::bench::{
     apply, bytes, done, end_mark, ends, gain, gain_on, records, said, seal_open, set, version, want, Bench, Said,
 };
 use super::hands::{ended, hand_in, handed, stamps, Turn};
-use crate::lead::{RETRY, UNKNOWN};
+use crate::words::{RETRY, UNKNOWN};
 use kernel::{Answer, CallAsk, Entry, Input, Reply, Verdict};
 use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::change::{put_steps, Step, Type};

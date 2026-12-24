@@ -11,8 +11,8 @@ use super::bench::{
     sealed_parts, set, table_of, version, waiting, want, want_judged, want_rows, Ask, Bench, Rec, Said,
 };
 use super::calls::{call, called, now_to, unknown, want_call, want_up, Called};
-use crate::lead::{MOVED, RESOURCE, THREW, UNKNOWN};
 use crate::num::{ix, len64};
+use crate::words::{MOVED, RESOURCE, THREW, UNKNOWN};
 use kernel::judge::{ABSENT_ROW, CONFLICT};
 use kernel::{Answer, EndItem, Entry, Input, Reply, Verdict};
 use wire::hand::{put_hand_in, put_number};

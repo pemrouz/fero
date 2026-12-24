@@ -5,9 +5,9 @@ use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::lead::{Key, Val, BAD_SHAPE, SPARSE_HOLE};
-use crate::lead_plain_shapes::{self, Step, Value};
+use super::shapes::{self, Step, Value};
 use crate::num::{ix64, len64};
+use crate::words::{Key, Val, BAD_SHAPE, SPARSE_HOLE};
 
 /// A value as a tree. Object fields keep the order they were written in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,13 +233,13 @@ pub fn steps_out(key: &[Vec<u8>]) -> Vec<Step> {
 /// (5.1 field 2), the bytes a record holds.
 pub fn key_out(key: &[Vec<u8>]) -> Vec<u8> {
     let mut k = Vec::new();
-    lead_plain_shapes::put_steps(&mut k, &steps_out(key));
+    shapes::put_steps(&mut k, &steps_out(key));
     k
 }
 
 pub fn value_out(t: &Tree) -> Vec<u8> {
     let mut v = Vec::new();
-    lead_plain_shapes::put_value(&mut v, &shapes_value(t));
+    shapes::put_value(&mut v, &shapes_value(t));
     v
 }
 

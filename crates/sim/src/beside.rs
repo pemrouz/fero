@@ -1,8 +1,8 @@
 //! The kernel held to the plain model, step by step, on seeded runs.
 //!
 //! Each seed runs two copies of one group. Each copy is kept twice: by the
-//! kernel's path, and by a plain model of its own (`plain.rs`), given the
-//! same inputs. One copy leads at a time, or none. Each step draws one thing
+//! kernel (`kernel_copy.rs`), and by a plain model of its own (`plain.rs`),
+//! given the same inputs. One copy leads at a time, or none. Each step draws one thing
 //! to do (`run.rs`, `draws.rs`):
 //! - the leader judges a few asks in one kernel step, the model one at a
 //!   time: new writes, copies, gaps, stale guards, bad shapes, removes of
@@ -48,9 +48,11 @@ use alloc::format;
 
 mod copy;
 mod draws;
+pub mod kernel_copy;
 mod plain;
 mod record;
 mod run;
+pub mod shapes;
 mod state;
 mod tree;
 

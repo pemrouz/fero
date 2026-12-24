@@ -6,7 +6,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::lead::{RESOURCE, SLOTS};
+use crate::words::{RESOURCE, SLOTS};
 use kernel::chunks::CHUNK;
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem, Verdict};
 use wire::ask::{put_ask_marked_write, put_ask_write, AskParts, Guard, Item};

@@ -11,7 +11,7 @@ use super::bench::{
     seal_through, sealed_parts, set, steps, table_of, verdicts, version, waiting, want, want_judged, want_rows,
     want_waiting, Ask, Bench, Said,
 };
-use crate::lead::SLOTS;
+use crate::words::SLOTS;
 use kernel::judge::{ABSENT_ROW, CONFLICT, GAP, LEFT_OUT};
 use kernel::{EndItem, Entry, Input, TableItem, Verdict};
 use wire::ask::{begin_ask, put_ask_marked_write, put_ask_write, AskHead, AskKind, Guard, NO_PATH};

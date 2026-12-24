@@ -1,5 +1,5 @@
-//! The kernel's path: [`KernelPath`], one copy of a group run by the kernel,
-//! beside the plain model (the kernel's design, 5.3).
+//! One copy of a group run by the kernel, [`KernelCopy`], beside the plain
+//! model's (the kernel's DESIGN 5.3).
 //!
 //! It drives one `kernel::Group` through its door, `Group::step`, and
 //! reads the group's views. Its own work is only to turn the run's types
@@ -25,7 +25,7 @@
 //! batch's checksum among them (`batch-checksum.1`), so the adapter checks
 //! none. The seal leaves the sealed batch in the effects, and the adapter
 //! takes it out by swap, leaving a buffer of the same room for the next
-//! seal (DESIGN 2.4). [`KernelPath::open`] and [`KernelPath::waiting`] show
+//! seal (DESIGN 2.4). [`KernelCopy::open`] and [`KernelCopy::waiting`] show
 //! a test the open batch and the answers waiting. A take hands on its
 //! notices with their bytes copied out of the arena, and a read hands on
 //! its bytes copied out of the buffer it lends the kernel. A call is judged
@@ -76,14 +76,14 @@ use wire::hand::{put_hand_in, put_number, Head, Outcome};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
-use crate::lead::{Answer, AnswerOut, Ask, AskBody, CallId, CallUp, Change, ChangeKind, EndItem};
-use crate::lead::{Guard, HandIn, HandOutcome, Judged, Key, LogEntry, Notice, NumberedVisit, PathTally};
-use crate::lead::{RowVisit, TableItem, Taken, Val, Verdict, Version};
-use crate::lead::{DONE, RESOURCE, SLOTS, THREW};
 use crate::num::{ix, len32, len64};
+use crate::words::{Answer, AnswerOut, Ask, AskBody, CallId, CallUp, Change, ChangeKind, EndItem};
+use crate::words::{Guard, HandIn, HandOutcome, Judged, Key, LogEntry, Notice, NumberedVisit, PathTally};
+use crate::words::{RowVisit, TableItem, Taken, Val, Verdict, Version};
+use crate::words::{DONE, RESOURCE, SLOTS, THREW};
 
 /// Bit 31 of the link in a call's token. The other bits are the adapter's
-/// count of the calls it gave the copy, the place in [`KernelPath::tos`]
+/// count of the calls it gave the copy, the place in [`KernelCopy::tos`]
 /// of the endpoint the call's answers go to first. No endpoint of the
 /// world has the bit.
 const CALL: u32 = 1 << 31;
@@ -94,7 +94,7 @@ const NO_CALL: u32 = u32::MAX;
 
 /// One copy of one group, run by the kernel.
 #[derive(Debug)]
-pub struct KernelPath {
+pub struct KernelCopy {
     chunks: Chunks,
     g: Group,
     fx: Effects,
@@ -141,7 +141,7 @@ pub struct KernelPath {
     records: u64,
 }
 
-impl KernelPath {
+impl KernelCopy {
     /// Arms the rule switch for this copy's call: its rule off, or every rule
     /// on. Copies with a rule off and copies with none may run in turn on one
     /// thread, so each call sets the switch it needs.
@@ -187,7 +187,7 @@ impl KernelPath {
         }
         assert!(
             hands.next().is_none() && ends.next().is_none(),
-            "the kernel's path: the effects name a handed-in write's answer or a call's end that is no answer of the step, or out of order"
+            "the kernel's copy: the effects name a handed-in write's answer or a call's end that is no answer of the step, or out of order"
         );
     }
 
@@ -201,8 +201,8 @@ impl KernelPath {
             answer: Answer {
                 origin: self.server,
                 session: self.hand_session,
-                link_ask: number.checked_sub(1).expect("the kernel's path: a number in a run is 1 or more"),
-                copy: u32::try_from(a.copy).expect("the kernel's path: a handed-in write's copy number fits 32 bits"),
+                link_ask: number.checked_sub(1).expect("the kernel's copy: a number in a run is 1 or more"),
+                copy: u32::try_from(a.copy).expect("the kernel's copy: a handed-in write's copy number fits 32 bits"),
                 code: a.code,
                 version: a.version.map(version_from),
                 current: a.current.map(version_from),
@@ -217,7 +217,7 @@ impl KernelPath {
     /// adapter's own, and the rest as the world's ask names it.
     fn token(&mut self, ask: &Ask) -> Reply {
         let n = len32(&self.tos);
-        assert!(n < NO_CALL & !CALL, "the kernel's path: fewer than 2^31 - 1 calls a copy");
+        assert!(n < NO_CALL & !CALL, "the kernel's copy: fewer than 2^31 - 1 calls a copy");
         self.tos.push(ask.reply);
         Reply { link: CALL | n, tag: ask.origin, ask: ask.link_ask, session: ask.session }
     }
@@ -228,7 +228,7 @@ impl KernelPath {
     }
 }
 
-impl KernelPath {
+impl KernelCopy {
     /// The judge's open batch: its records as SHAPES 5.2 writes them, one
     /// after another, and how many there are, before the seal hands them
     /// on as a batch.
@@ -257,7 +257,7 @@ impl KernelPath {
     }
 }
 
-impl KernelPath {
+impl KernelCopy {
     /// E1, E2, E4: judges `asks` at the log end, as a leader's step hands on
     /// all the asks it took: the kernel warms them together and judges each
     /// at the log end the asks before it left. One judgement an ask, in
@@ -293,7 +293,7 @@ impl KernelPath {
         door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Asks(&given), &self.held);
         self.answers(out);
         let j = self.judged();
-        assert_eq!(j.len(), asks.len(), "the kernel's path: each ask gives one judgement");
+        assert_eq!(j.len(), asks.len(), "the kernel's copy: each ask gives one judgement");
         j
     }
 
@@ -304,7 +304,7 @@ impl KernelPath {
         let mut scratch = core::mem::take(&mut self.scratch);
         scratch.clear();
         wire::change::put_steps(&mut scratch, &key_steps(ask.body.key()));
-        let rows = Reader::new(&scratch).steps().expect("the kernel's path: a call's row key reads back as SHAPES 5.1");
+        let rows = Reader::new(&scratch).steps().expect("the kernel's copy: a call's row key reads back as SHAPES 5.1");
         let reply = self.token(ask);
         let given = CallAsk {
             reply,
@@ -319,7 +319,7 @@ impl KernelPath {
         self.scratch = scratch;
         self.answers(out);
         let mut j = self.judged();
-        assert_eq!(j.len(), 1, "the kernel's path: one call gives one judgement");
+        assert_eq!(j.len(), 1, "the kernel's copy: one call gives one judgement");
         let j = j.remove(0);
         if j.verdict == Verdict::Call {
             self.calls.insert(reply, ask.clone());
@@ -332,7 +332,7 @@ impl KernelPath {
 /// A world's ask's write as SHAPES 7.5's bytes, into `out`; `value` is room
 /// for its value's bytes.
 fn write_of(ask: &Ask, out: &mut Vec<u8>, value: &mut Vec<u8>) {
-    let AskBody::Write(c) = &ask.body else { panic!("the kernel's path: a call is judged by its own input") };
+    let AskBody::Write(c) = &ask.body else { panic!("the kernel's copy: a call is judged by its own input") };
     put_write(c, out, value);
 }
 
@@ -361,7 +361,7 @@ fn put_write(c: &Change, out: &mut Vec<u8>, value: &mut Vec<u8>) {
 /// back strictly; `keys` is the room the read keeps a wide object's keys in.
 fn kernel_ask<'a>(ask: &Ask, write: &'a [u8], keys: &mut Keys) -> kernel::Ask<'a> {
     let write =
-        Reader::new(write).ask_write(keys).expect("the kernel's path: a world's write reads back as SHAPES 7.5");
+        Reader::new(write).ask_write(keys).expect("the kernel's copy: a world's write reads back as SHAPES 7.5");
     let parts = AskParts {
         stream: ask.stream,
         number: ask.number,
@@ -374,13 +374,13 @@ fn kernel_ask<'a>(ask: &Ask, write: &'a [u8], keys: &mut Keys) -> kernel::Ask<'a
     kernel::Ask { reply: reply_of(ask), parts }
 }
 
-impl KernelPath {
+impl KernelCopy {
     /// A new copy with nothing applied: a first start or a restart. Its
     /// calls run without the rule `off`, if one is named.
     #[must_use]
-    pub fn new(server: u32, group: u32, off: Option<&'static str>) -> KernelPath {
+    pub fn new(server: u32, group: u32, off: Option<&'static str>) -> KernelCopy {
         let group = u16::try_from(group).expect("a group number fits 16 bits");
-        KernelPath {
+        KernelCopy {
             chunks: Chunks::new(),
             g: Group::new(&GroupOpts {
                 resource: RESOURCE,
@@ -561,7 +561,7 @@ impl KernelPath {
         self.value = value;
         self.answers(out);
         let js = self.judged();
-        assert_eq!(js.len(), h.changes.len(), "the kernel's path: each handed-in write gives one judgement");
+        assert_eq!(js.len(), h.changes.len(), "the kernel's copy: each handed-in write gives one judgement");
         js
     }
 
@@ -576,7 +576,7 @@ impl KernelPath {
             .notices
             .iter()
             .map(|n| {
-                let b = n.before().then(|| bytes(*before.next().expect("the kernel's path: bit 2 has bytes before")));
+                let b = n.before().then(|| bytes(*before.next().expect("the kernel's copy: bit 2 has bytes before")));
                 Notice { before: b, ..notice(n, &fx.arena) }
             })
             .collect();
@@ -588,7 +588,7 @@ impl KernelPath {
             .calls
             .iter()
             .map(|c| {
-                let ask = self.calls.get(&c.reply).expect("the kernel's path: a call handed up is one this copy took");
+                let ask = self.calls.get(&c.reply).expect("the kernel's copy: a call handed up is one this copy took");
                 CallUp { ask: ask.clone(), group: self.group, term: c.term }
             })
             .collect();
@@ -725,14 +725,14 @@ fn unread(fx: &Effects, input: &str, reads: u8) {
     for (bit, what, filled) in parts {
         assert!(
             !filled || reads & bit != 0,
-            "the kernel's path: Input::{input} gave {what}, which the world never gets from it"
+            "the kernel's copy: Input::{input} gave {what}, which the world never gets from it"
         );
     }
 }
 
 /// A step of the world's, which is always text.
 fn text(s: &[u8]) -> &str {
-    core::str::from_utf8(s).expect("the kernel's path: a world's step is text")
+    core::str::from_utf8(s).expect("the kernel's copy: a world's step is text")
 }
 
 /// A world's key as SHAPES 5.1's row key: the partition, then the row if
@@ -773,11 +773,11 @@ fn val_from(bytes: &[u8]) -> Val {
             Value::Text(t) => Val::Text(t.into_bytes()),
             Value::Object(fs) => Val::Obj(fs.into_iter().map(|(k, v)| (k.into_bytes(), val(v))).collect()),
             v @ (Value::Float(_) | Value::Array(_) | Value::Bytes(_)) => {
-                panic!("the kernel's path: a call's value the world never hands in: {v:?}")
+                panic!("the kernel's copy: a call's value the world never hands in: {v:?}")
             }
         }
     }
-    val(Reader::new(bytes).value_tree().expect("the kernel's path: a call's value reads back as SHAPES 4"))
+    val(Reader::new(bytes).value_tree().expect("the kernel's copy: a call's value reads back as SHAPES 4"))
 }
 
 /// A world's guard as the kernel's version (SHAPES 3.1). The world draws
@@ -791,7 +791,7 @@ fn val_from(bytes: &[u8]) -> Val {
 fn guard_to(v: Version) -> wire::Version {
     let seq = v.seq.min(wire::version::SEQ_MAX);
     wire::Version::new(v.epoch, seq)
-        .unwrap_or_else(|e| panic!("the kernel's path: a guard's epoch {} is past SHAPES 3's split: {e:?}", v.epoch))
+        .unwrap_or_else(|e| panic!("the kernel's copy: a guard's epoch {} is past SHAPES 3's split: {e:?}", v.epoch))
 }
 
 /// The kernel's version as the world's.
@@ -817,7 +817,7 @@ fn answer_out(a: &kernel::Answer, tos: &[u32]) -> AnswerOut {
             origin: r.tag,
             session: r.session,
             link_ask: r.ask,
-            copy: u32::try_from(a.copy).expect("the kernel's path: a copy number the world sent fits 32 bits"),
+            copy: u32::try_from(a.copy).expect("the kernel's copy: a copy number the world sent fits 32 bits"),
             code: a.code,
             version: a.version.map(version_from),
             current: a.current.map(version_from),
@@ -932,7 +932,7 @@ mod tests {
     use kernel::Span;
 
     /// One ask, judged in a step of its own.
-    fn judge_one(p: &mut KernelPath, ask: &Ask, out: &mut Vec<AnswerOut>) -> Judged {
+    fn judge_one(p: &mut KernelCopy, ask: &Ask, out: &mut Vec<AnswerOut>) -> Judged {
         p.judge(core::slice::from_ref(ask), out).remove(0)
     }
 
@@ -1081,7 +1081,7 @@ mod tests {
             (Guard::None, Verdict::Taken(one)),
         ];
         for (guard, want) in cases {
-            let mut p = KernelPath::new(0, 1, None);
+            let mut p = KernelCopy::new(0, 1, None);
             let mut out = Vec::new();
             let j = judge_one(&mut p, &guarded(guard), &mut out);
             assert_eq!(j.verdict, want, "{guard:?}");
@@ -1113,7 +1113,7 @@ mod tests {
         let wide = Version { epoch: wire::version::EPOCH_MAX + 1, seq: 0 };
         let stop = std::panic::catch_unwind(|| guard_to(wide)).expect_err("no such epoch");
         let msg = stop.downcast_ref::<String>().expect("a panic's text");
-        assert_eq!(msg, "the kernel's path: a guard's epoch 65536 is past SHAPES 3's split: EpochTooBig");
+        assert_eq!(msg, "the kernel's copy: a guard's epoch 65536 is past SHAPES 3's split: EpochTooBig");
     }
 
     #[test]
@@ -1165,7 +1165,7 @@ mod tests {
             let msg = stop.downcast_ref::<String>().expect("a panic's text");
             assert_eq!(
                 *msg,
-                std::format!("the kernel's path: Input::Lost gave {what}, which the world never gets from it")
+                std::format!("the kernel's copy: Input::Lost gave {what}, which the world never gets from it")
             );
         }
         unread(&Effects::new(), "Cut", 0);
@@ -1227,7 +1227,7 @@ mod tests {
         use wire::batch::{begin, seal, Head};
         use wire::change::put_change;
         use wire::record::{put_change_record, Numbers};
-        let mut p = KernelPath::new(0, 0, None);
+        let mut p = KernelCopy::new(0, 0, None);
         assert_eq!(p.apply(&LogEntry { index: 1, term: 1, data: Vec::new() }), 0);
         let mut data = Vec::new();
         begin(&mut data);
@@ -1251,7 +1251,7 @@ mod tests {
 
     #[test]
     fn a_new_copy_shows_only_zeros_and_a_gain_folds_the_tail() {
-        let mut p = KernelPath::new(0, 1, None);
+        let mut p = KernelCopy::new(0, 1, None);
         assert_eq!((p.applied(), p.taken(), p.tally()), (0, 0, PathTally::default()));
         let mut seen = 0;
         p.rows(&mut |_, _, _| seen += 1);
@@ -1282,7 +1282,7 @@ mod tests {
         judge_one(&mut p, &guarded(Guard::None), &mut out);
         let data = p.batch(6).expect("a batch");
         p.appended(2, 1);
-        let mut q = KernelPath::new(0, 1, None);
+        let mut q = KernelCopy::new(0, 1, None);
         let tail = [LogEntry { index: 1, term: 1, data: Vec::new() }, LogEntry { index: 2, term: 1, data }];
         q.gained(2, &tail);
         let (mut want, mut got) = (Vec::new(), Vec::new());
@@ -1298,7 +1298,7 @@ mod tests {
         // DESIGN 2.4: the caller takes the batch out by swap and leaves a
         // buffer with room in its place, which the next seal opens the
         // batch after with.
-        let mut p = KernelPath::new(0, 1, None);
+        let mut p = KernelCopy::new(0, 1, None);
         p.gained(1, &[]);
         let mut out = Vec::new();
         let mut ask = guarded(Guard::None);
@@ -1335,7 +1335,7 @@ mod tests {
         // The call's take logs the take record, answers nothing, and the
         // next take hands up the world's ask, this group and the term,
         // once.
-        let mut p = KernelPath::new(0, 3, None);
+        let mut p = KernelCopy::new(0, 3, None);
         p.gained(2, &[]);
         let mut out = Vec::new();
         let first = called(1, 9);
@@ -1365,7 +1365,7 @@ mod tests {
         p.lost(&mut out);
         let codes: Vec<(u64, u32, u8)> =
             out.iter().map(|o| (o.answer.link_ask, o.answer.copy, o.answer.code)).collect();
-        let unknown = crate::lead::UNKNOWN;
+        let unknown = crate::words::UNKNOWN;
         let waited = [(9, 1, unknown), (10, 0, unknown), (12, 0, unknown), (13, 0, unknown)];
         assert_eq!(codes, [waited.as_slice(), &[(9, 0, unknown), (11, 0, unknown)]].concat());
         assert!(p.calls.is_empty());
@@ -1374,8 +1374,8 @@ mod tests {
     /// A copy of group `group` on server 7 that leads in term 1, and has
     /// taken `calls`, committed and applied their take records, and handed
     /// each up.
-    fn running(group: u32, calls: &[Ask]) -> KernelPath {
-        let mut p = KernelPath::new(7, group, None);
+    fn running(group: u32, calls: &[Ask]) -> KernelCopy {
+        let mut p = KernelCopy::new(7, group, None);
         p.gained(1, &[]);
         let mut out = Vec::new();
         for call in calls {
@@ -1455,7 +1455,7 @@ mod tests {
         assert_eq!(read.writes().map(|w| w.number).collect::<Vec<_>>(), [5, 6]);
         // Each answer waits for the stand-in on this copy's server, under
         // the model's count.
-        let writes = [to_stand_in(4, 0, Some(v(2)), None), to_stand_in(5, crate::lead::CONFLICT, None, Some(v(2)))];
+        let writes = [to_stand_in(4, 0, Some(v(2)), None), to_stand_in(5, crate::words::CONFLICT, None, Some(v(2)))];
         let mut waits = Vec::new();
         p.waiting(&mut waits);
         assert_eq!(waits, writes);
@@ -1475,7 +1475,7 @@ mod tests {
         out.clear();
         let h = HandIn { changes: vec![(6, handed("a", 3, Guard::None))], outcome: HandOutcome::Goes, ..h };
         assert_eq!(p.hand_in(&h, &mut out)[0].verdict, Verdict::Dropped);
-        assert_eq!(out, [to_stand_in(6, crate::lead::UNKNOWN, None, None)]);
+        assert_eq!(out, [to_stand_in(6, crate::words::UNKNOWN, None, None)]);
         assert_eq!(p.tally().hands_dropped, 1);
     }
 
@@ -1509,7 +1509,7 @@ mod tests {
         assert!(js.iter().all(|j| *j == Judged { verdict: Verdict::Dropped, stamped: None, mark: 0 }));
         let read = wire::hand::read(&p.hand, &mut Keys::new()).expect("the hand-in reads strictly");
         assert_eq!(read.head(), Head { resource: RESOURCE, group: 1, link: NO_CALL, ask: 0 });
-        let unknown = crate::lead::UNKNOWN;
+        let unknown = crate::words::UNKNOWN;
         assert_eq!(out, [to_stand_in(1, unknown, None, None), to_stand_in(2, unknown, None, None)]);
         assert_eq!((p.open().1, p.tally().hands_dropped), (0, 2));
     }
@@ -1553,13 +1553,13 @@ mod tests {
         // the model's name for the call is the same, so a hand-in under
         // that name must go down with the token taken last.
         let call = called(1, 9);
-        let mut p = KernelPath::new(7, 1, None);
+        let mut p = KernelCopy::new(7, 1, None);
         p.gained(1, &[]);
         let mut out = Vec::new();
         assert_eq!(judge_one(&mut p, &call, &mut out).verdict, Verdict::Call);
         p.batch(5).expect("the take record");
         p.dropped(None, &[], &mut out);
-        assert_eq!(out, [own(&call, crate::lead::UNKNOWN, None)], "the drop ends the call");
+        assert_eq!(out, [own(&call, crate::words::UNKNOWN, None)], "the drop ends the call");
         out.clear();
         assert!(p.take().calls.is_empty(), "a call the drop ended is not handed up");
         // Sent again: the same session and count, so the same name; the

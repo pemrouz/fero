@@ -5,8 +5,8 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use crate::lead::{slot_of, EndItem, TableItem, Version, CONFLICT, DONE};
 use crate::num::ix;
+use crate::words::{slot_of, EndItem, TableItem, Version, CONFLICT, DONE};
 
 use super::record::{read, Item, What};
 use super::tree::{key_out, read_at, remove_at, value_out, write_at, Tree};

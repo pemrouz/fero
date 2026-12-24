@@ -12,13 +12,13 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::lead::{
+use super::shapes::Numbers;
+use crate::num::{ix, len64};
+use crate::words::{
     slot_of, Answer, AnswerOut, Ask, AskBody, CallId, Change, ChangeKind, EndItem, Guard, HandIn, HandOutcome, Judged,
     Key, LogEntry, PathTally, RowRead, TableItem, Val, Verdict, Version, ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT,
     DONE, GAP, LEFT_OUT, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN,
 };
-use crate::lead_plain_shapes::Numbers;
-use crate::num::{ix, len64};
 
 use super::record::{write, Item, What};
 use super::state::{Moved, Row, Said, State, Steps, CALL_SAID};
@@ -628,7 +628,7 @@ impl Plain {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lead_plain_shapes::read_batch;
+    use crate::beside::shapes::read_batch;
 
     /// Writer 9's write `number`, on the row `k`. The rows "a", "c", "e", "g"
     /// and "i" share slot 0, so its numbers are one stream.

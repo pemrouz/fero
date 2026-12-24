@@ -1,10 +1,10 @@
 //! The runs' slot is SHAPES's slot. The runs beside the plain model route a
-//! partition by the low bit of FNV-1a 64 over its bytes (`lead::slot_of`,
+//! partition by the low bit of FNV-1a 64 over its bytes (`words::slot_of`,
 //! with 2 slots); SHAPES 2 gives every client FNV-1a 64 over the partition
 //! step's payload, masked by a power-of-two count, which `wire` holds. So
 //! with the mask 1 the two must agree on every partition.
 
-use sim::lead::slot_of as low_bit;
+use sim::words::slot_of as low_bit;
 use wire::slot::slot_of;
 
 /// Every partition of no, one and two bytes, and texts of 1 to 40 bytes from

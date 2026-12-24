@@ -1,4 +1,4 @@
-//! The words the kernel's path and the plain model share: asks, answers,
+//! The words the kernel's side of a run and the plain model share: asks, answers,
 //! judgements, and what a copy holds and tells, in plain types that name
 //! neither side. Each side turns them into its own bytes and back.
 

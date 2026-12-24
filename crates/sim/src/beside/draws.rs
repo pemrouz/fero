@@ -6,9 +6,9 @@ use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::lead::{slot_of, Ask, AskBody, Change, ChangeKind, EndItem, Guard, Key, Val, Version};
 use crate::num::{ix, ix64, len64};
 use crate::rng::Rng;
+use crate::words::{slot_of, Ask, AskBody, Change, ChangeKind, EndItem, Guard, Key, Val, Version};
 
 use super::plain::INHERITED;
 

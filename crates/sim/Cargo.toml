@@ -18,15 +18,15 @@ trap-width = []
 
 [dependencies]
 raft = { path = "../raft" }
-# The kernel's path drives the kernel (src/lead_kernel.rs). `switch` lets a
+# The runs' kernel copy drives the kernel (src/beside/kernel_copy.rs). `switch` lets a
 # run switch one of its rule markers off; `tally` gives the counts the
 # page's minima read. Neither may reach a build that ships: the check
 # `node tools/kernel-switch.mjs` reads the kernel's own graph.
 kernel = { path = "../kernel", features = ["switch", "tally"] }
-# SHAPES's bytes: the kernel's path writes an ask with them, and the slot
+# SHAPES's bytes: the kernel's copy writes an ask with them, and the slot
 # test checks the world's slot against them (tests/slot.rs).
 wire = { path = "../wire" }
-# The rule switch the kernel's path arms before each call.
+# The rule switch the kernel's copy arms before each call.
 rule = { path = "../rule", features = ["switch"] }
 
 [dev-dependencies]

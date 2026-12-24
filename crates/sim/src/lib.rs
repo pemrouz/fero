@@ -9,11 +9,9 @@
 //! - the executive: [`rng`], [`trace`], [`net`], [`exec`]. It knows nothing
 //!   about Raft.
 //! - the runs beside a plain model: [`beside`] (two copies of one group, a
-//!   seed's steps, and the plain model, which shares no code with the
-//!   kernel), [`lead`] (the types both sides of a run speak),
-//!   [`lead_plain_shapes`] (the model's own codec for SHAPES's bytes, which
-//!   shares none with `wire`) and [`lead_kernel`] (the kernel's group, driven
-//!   through its door).
+//!   seed's steps, the kernel's group driven through its door, and the plain
+//!   model, which shares no code with the kernel) and [`words`] (the types
+//!   both sides of a run speak).
 //! - the kernel's event tables, which drive one group alone:
 //!   [`kernel_events`].
 //! - the full-stack world (server/DESIGN.md 2.1): [`full`] (the world: each
@@ -29,7 +27,7 @@
 //!   scripted client, the stand-ins for `world/run.ts` and the TypeScript
 //!   client). Its starts, turns and clients run outside ([`exec::Outside`]).
 //!
-//! `lead_kernel`, `kernel_events`, `replay*` and the `full*` files are the
+//! `beside::kernel_copy`, `kernel_events`, `replay*` and the `full*` files are the
 //! only ones that name the `kernel` and `wire` crates.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no outside crates, no hashed
@@ -54,12 +52,10 @@ pub mod full_raft;
 pub mod full_threads;
 pub mod full_trace;
 pub mod kernel_events;
-pub mod lead;
-pub mod lead_kernel;
-pub mod lead_plain_shapes;
 pub mod net;
 pub mod num;
 pub mod replay;
 pub mod replay_hub;
 pub mod rng;
 pub mod trace;
+pub mod words;
