@@ -6,17 +6,14 @@
 // frame it cannot read is a fault of its own; the client reads the same bytes and faults first on
 // one it cannot read, so a fault here is the two reads parting.
 //
-// Since the client's C9b (its page's 2.20 pick 2) it also keeps each lease write, a write of its
-// stream's own row in `#sessions`: the tick it was made, its first copy's tick and the answer the
-// client took, for M-lease.
-//
-// Since the client's C9c (its page's 2.21 pick 4) it also keeps every other write's answers, each
-// with its tick and whether it came to the copy that was then the write's latest, for `taken`.
-//
-// Since the client's C8 (its page's 2.17 pick 4) it also keeps each call's trips for CL7: every
-// `ASK` of a call the client sends, by its stream and call id (field 19), and the first `ANSWER`
-// handed to any of them, matched by link and ask number; and whether a link that held a copy with
-// no answer went down before that first answer.
+// It also keeps three things of the client's writes:
+// - each lease write, a write of its stream's own row in `#sessions`: the tick it was made, its
+//   first copy's tick and the answer the client took, for M-lease;
+// - every other write's answers, each with its tick and whether it came to the copy that was then
+//   the write's latest, for `taken`;
+// - each call's trips, for CL7: every `ASK` of a call the client sends, by its stream and call id
+//   (field 19), and the first `ANSWER` handed to any of them, matched by link and ask number; and
+//   whether a link that held a copy with no answer went down before that first answer.
 import { ANSWER, ASK, DELTA, END, SNAP, SUB, readFrame } from '../client/src/codec/frame.ts'
 import { BACKPRESSURE, MOVED, RETRY } from '../client/src/codec/code.ts'
 import { PARTITION, type Row, type Run, WHOLE, readDelta, readEnd, readSnap, readSub } from '../client/src/codec/flow.ts'
@@ -59,7 +56,7 @@ export interface Subscription {
   fault: string | null
 }
 
-/** One call's trips as the frames show them (C8, CL7). */
+/** One call's trips as the frames show them (CL7). */
 export interface CallTrips {
   readonly stream: bigint
   /** Its call id in its stream's life (field 19). */

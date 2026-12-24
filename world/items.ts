@@ -20,7 +20,7 @@
 //   9  an answer: the link, the ask number, the number in a run (0 for
 //      an own ask, on local link 0; else a run's write, on its call's link), then one whole
 //      ANSWER message to the item's end, read strictly, whose ask number is the item's; its
-//      code is kept, for the `turn` monitor's check of S7b
+//      code is kept, for the `turn` monitor's `retry` check
 //   10 opened: the resource number, its id, its layout as slot runs (7.5's field 12 form), its
 //      row count
 //   11 a local reader's end: its sub number, then an END body (7.6)
@@ -61,7 +61,7 @@ export interface Item {
   group?: { id: string, group: number }
   /** Kind 7: whether something listened, so its notices carry bytes. */
   listened?: boolean
-  /** Kinds 7 and 8: the body's length in bytes (S6, for `text-key`'s reach line). */
+  /** Kinds 7 and 8: the body's length in bytes (for `text-key`'s reach line). */
   size?: number
   /** Kind 10: the resource id, as hex. */
   id?: string

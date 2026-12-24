@@ -2,6 +2,8 @@
 
 The model [spec/HEAL.md](../../spec/HEAL.md) 5.2 item 10 owes: a resource's version or fold version raised while one copy is down, which then comes back on old code (HEAL 2.14; [NOTES](../../spec/NOTES.md) 40, slice 2). No product code. One TLA+ spec, [Format.tla](Format.tla), one `.cfg` a bound, [run.sh](run.sh), results in `results/`.
 
+`results/` keeps a line for each run and a row for each mutant. The other files this page names there (traces, each run's JSON, the tools' last lines) are in git: `git show f266ec3c:models/heal-format/results/`.
+
 Each claim is marked: *(checked)* by TLC on every reachable state of the stated bound, *(measured)* a count or a time from a run here, *(reasoned)* argued and not run.
 
 ## The question

@@ -89,7 +89,7 @@ pub(crate) enum Fit {
 pub(crate) enum Put<'a> {
     /// A data change, copied whole from the ask.
     Change(&'a Change<'a>),
-    /// An op's record (`judged-writes.2`; spec/SURFACE.md 5.6, A2's pick
+    /// An op's record (`judged-writes.2`; spec/SURFACE.md 5.6, pick
     /// 7): an update of the change's key, its row key and field path
     /// copied from the ask, that sets the result the judge made.
     Set(&'a Change<'a>, &'a [u8]),
@@ -115,9 +115,9 @@ pub(crate) enum Put<'a> {
 pub(crate) struct Open {
     pub(crate) bytes: Vec<u8>,
     pub(crate) count: u32,
-    /// Its thread's space is short (spec/HEAL.md 2.11; `full.rs`): the
-    /// one field the write path reads for a full disk.
-    pub(crate) short: bool,
+    /// Its thread's level of free space (spec/HEAL.md 2.11; `full.rs`):
+    /// the one byte the write path reads for a full disk.
+    pub(crate) level: crate::full::Level,
     /// What it wrote, when the tally is built (CP2).
     #[cfg(feature = "tally")]
     pub(crate) wrote: Wrote,

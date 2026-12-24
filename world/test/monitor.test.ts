@@ -20,7 +20,7 @@ import { putCursor } from '../../client/src/codec/cursor.ts'
 import { Fold, LogFault, readLog, withField } from '../log.ts'
 import { type DiffEntry, History, Place, placeOfCursor } from '../history.ts'
 import { Watch, awayOf, callKey, rowBytes } from '../watch.ts'
-import { type Final, MonitorRed, type SeedView, checkSeed, insideFault, rywFault } from '../monitor.ts'
+import { type Final, MonitorRed, type SeedView, behindCalls, checkSeed, insideFault, rywFault } from '../monitor.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
 const OTHER = Uint8Array.from({ length: 16 }, (_, k) => 99 - k)
@@ -205,6 +205,19 @@ test('M-order: a stream\'s numbers in one slot fall in log order', () => {
   red(seed({ g0, history: (h) => { h.writes.length = 0 }, first: { diff: [] }, second: { diff: [] } }), 'M-order', /commits number 1 after 2/)
 })
 
+test('M-order: a slot leader\'s own stream numbers a record by its sequence', () => {
+  const g0 = [{ time: 1000, records: [change(1, 0n, 1, 'p3', 5)] }, { time: 1010, records: [change(2, 0n, 3, 'p3', 7)] }]
+  red(seed({ g0, history: (h) => { h.writes.length = 0 }, first: { diff: [] }, second: { diff: [] } }), 'M-order', /own stream in slot 1876 has number 3 at sequence 2/)
+})
+
+test('M-order: a number a stream skips is a write told refused, not one told unknown', () => {
+  // p0's second write has no record, and one with a later number of its stream has.
+  const g1 = [G1[0] as BatchIn, { time: 1020, records: [refusal(2, S2, 3, 'p0', 61)] }]
+  notRed(seed({ g1 }), 'M-order', 'a write refused with no record is a hole')
+  const unknown = (h: History): void => { const w = h.writes[3]; if (w !== undefined) w.answer = { done: false, code: 'unknown', outcome: 'unknown' } }
+  red(seed({ g1, history: unknown }), 'M-order', /row p0 told unknown has no record under its number 2, which stream fedcba98765 skips/)
+})
+
 test('M-cover, F-04, M-rows, total and M-time at each callback', () => {
   const short = placeAt({ [P3]: 1, [P0]: 1 })
   const cut = new Place()
@@ -340,7 +353,7 @@ test('the log is read strictly: another group, a gap in the offsets, bytes after
   assert.throws(() => foldOf([{ time: 1, records: [change(2, S1, 1, 'p3', 5), change(2, S1, 2, 'p3', 6)] }]), (e: unknown) => e instanceof LogFault && /sequence 2 after 2/.test(e.message))
 })
 
-test('a field write (C9c\'s pick 7): the fold sets the field as data 5 does; F-02 holds the record\'s field steps', () => {
+test('a field write: the fold sets the field as data 5 does; F-02 holds the record\'s field steps', () => {
   const field = (seq: number, number: number, value: unknown): LogRecord => ({
     seq, more: NONE, tail: NONE,
     body: { kind: 'change', numbers: { stream: S1, number, floor: 0 }, change: { type: 'update', rows: ['p3'], path: ['n'], at: null, value } },
@@ -533,7 +546,7 @@ test('a cursor\'s text is read strictly: its one base64url form, a slot at least
   assert.throws(() => placeOfCursor(text([at(5, 1)], [0])), /bytes after its slots/)
 })
 
-// C8 (client DESIGN 5.1): the calls. They go to a second resource, `totals`, whose group 0 holds
+// The calls (client DESIGN 5.1). They go to a second resource, `totals`, whose group 0 holds
 // the take records, so `orders`' monitors read the seed as before. Three calls: `stamp` on p3,
 // told done (stream S1, number 1, call id 1); `boom` on p4, told threw (number 1, call id 2); and
 // `fan` on the root, told done (number 0, call id 3). Each sends one ASK on link 2 and is
@@ -633,6 +646,21 @@ test('F-02\'s call half: a done call with no take record, a threw call with two,
   checkSeed(callSeed({ history: (h) => { const c = h.calls[0]; if (c !== undefined) c.answer = { ok: false, code: 'unknown', outcome: 'unknown' } } }))
 })
 
+test('M-order: a call told done changes its row before its writer\'s later asks do', () => {
+  // stamp(1) on p3, then its client's write of 9 there, number 2.
+  const then = (value: number, seq: number) => (h: History): void => {
+    const w = h.invokeWrite({ process: PROCESS, resource: 'totals', row: 'p3', slot: P3, value, guard: null, stream: S1, number: 2n })
+    h.answerWrite(w, { done: true, version: parts(seq), text: v(seq) })
+  }
+  const late = { time: 1000, resource: OTHER, records: [take(1, S1, 1, 'p3'), change(2, S1, 2, 'p3', 9), change(3, 0n, 3, 'p3', 1)] }
+  red(callSeed({ takes: [late, T0[1] as BatchIn], history: then(9, 2) }), 'M-order', /call stamp\(1\) on totals\.p3 told done changed its row at sequence 3, after its writer's later ask 2 did at 2/)
+  const right = { time: 1000, resource: OTHER, records: [take(1, S1, 1, 'p3'), change(2, 0n, 2, 'p3', 1), change(3, S1, 2, 'p3', 9)] }
+  assert.equal(behindCalls(callSeed({ takes: [right, T0[1] as BatchIn], history: then(9, 3) })), 1)
+  // A value two asks have tells nothing.
+  const shared = { time: 1000, resource: OTHER, records: [take(1, S1, 1, 'p3'), change(2, 0n, 2, 'p3', 1), change(3, S1, 2, 'p3', 1)] }
+  assert.equal(behindCalls(callSeed({ takes: [shared, T0[1] as BatchIn], history: then(1, 3) })), 0)
+})
+
 test('CL7: a still call with two copies is red; one answered retry first, or whose link went down, is not still', () => {
   // stamp sent twice on its link, then answered done: red.
   const twice = (w: Watch, h: History): void => { callFrames(w, h); h.at = 31; w.sent(2, frame(callAsk(4, 1, 1, 'p3'))) }
@@ -666,7 +694,7 @@ test('CL7: a still call with two copies is red; one answered retry first, or who
   assert.deepEqual(checkSeed(callSeed({ frames: (w, h) => { callFrames(w, h); w.down(2) } })), { calls: 3, still: 3, copies: 3 })
 })
 
-// C9a's `churn` (client DESIGN 5.1): a remove of a row not there is logged as a record with no
+// `churn` (client DESIGN 5.1): a remove of a row not there is logged as a record with no
 // change and told done at the row's version as it stood (`judged-writes.4`), 0 before its first
 // change. Two such removes of p4, then a read of p4 from that floor, absent.
 const S3 = 0x0abc_def0_1234n
@@ -733,7 +761,7 @@ test('CL3: a row\'s SUB inside a ready whole, a second SUB of a whole; a whole e
   checkSeed(seed({ frames: turn }))
 })
 
-// C9c's checks (client DESIGN 5.1), each red on its planted fault.
+// `taken`, CL7's route and M-move (client DESIGN 5.1), each red on its planted fault.
 const writeAsk = (n: number, copy: number, number = 1) => (w: Writer) => putAsk(w, {
   ask: n, kind: 'write', resource: ID, check: null, numbers: { stream: S1, number, floor: 0, before: 0 }, copy, callId: 1, timeLeft: 5000, stage: 0,
   rows: [], path: [], item: { kind: 'write', write: { change: { type: 'update', rows: ['p3'], path: [], at: null, value: 5 }, guard: { kind: 'none' } } }, call: null,

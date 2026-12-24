@@ -4,6 +4,7 @@
 use alloc::collections::BTreeMap;
 
 use sim::lead::{slot_of, Ask, AskBody, Call, Change, ChangeKind, EndItem, Guard, Key, Method, Val, Version, Writer};
+use sim::lead_plain::INHERITED;
 
 /// A seeded source of draws: splitmix64.
 pub struct Draw(pub u64);
@@ -50,6 +51,9 @@ pub struct How {
     pub calls: bool,
     /// The calls handed up get hand-ins.
     pub hands: bool,
+    /// How many writers send, each on a stream of its own. A group's stream
+    /// table starts with room for 8.
+    pub writers: usize,
 }
 
 /// One writer's stream as the test's client keeps it.
@@ -65,9 +69,11 @@ struct Stream {
 /// The writers, and what they know of the rows.
 pub struct Writers {
     pub how: How,
-    streams: [Stream; 3],
+    streams: Vec<Stream>,
     /// The version each key had when it was last taken.
     pub versions: BTreeMap<Key, Version>,
+    /// The change drawn last.
+    last: Option<Change>,
     link: u64,
 }
 
@@ -78,7 +84,13 @@ fn at(slot: u32) -> usize {
 
 impl Writers {
     pub fn new(how: How) -> Writers {
-        Writers { how, streams: Default::default(), versions: BTreeMap::new(), link: 0 }
+        Writers {
+            streams: (0..how.writers).map(|_| Stream::default()).collect(),
+            how,
+            versions: BTreeMap::new(),
+            last: None,
+            link: 0,
+        }
     }
 
     /// The writers number their next asks from the marks of this log end.
@@ -98,7 +110,7 @@ impl Writers {
     /// the writer raises its floor, so a copy of an old one is answered
     /// `skipped`. With calls, one new ask in five is a call.
     pub fn ask(&mut self, d: &mut Draw) -> Ask {
-        let s = d.index(3);
+        let s = d.index(self.streams.len());
         let r = d.below(100);
         let sent = &mut self.streams[s].sent;
         if r < 20 && !sent.is_empty() {
@@ -146,28 +158,47 @@ impl Writers {
         a
     }
 
-    /// A write: a key, a path or none, a set or a remove, and a guard: none,
-    /// the version the key had when it was last taken, or another.
-    pub fn change(&self, d: &mut Draw) -> Change {
+    /// A key, one of the run's.
+    pub fn key(&self, d: &mut Draw) -> Key {
         let partition = d.pick(&[b"p".as_slice(), b"q", b"r"]).to_vec();
         let row = match self.how.rows {
             None => d.pick(&[None, Some(b"a".as_slice()), Some(b"b")]).map(<[u8]>::to_vec),
             Some(rows) => Some(format!("r{}", d.below(rows)).into_bytes()),
         };
-        let key = Key { group: 1, partition, row };
+        Key { group: 1, partition, row }
+    }
+
+    /// A write: a key, a path or none, a set or a remove, and a guard: none,
+    /// the version the key had when it was last taken, or another. One in
+    /// eight is the last one again, and one in three of the others is on its
+    /// row, a field write: a copy that applies field sets that follow each
+    /// other on one row from bytes folds them in one pass (spec/SURFACE.md
+    /// 5.14), and so does the judge after a gain or a drop.
+    pub fn change(&mut self, d: &mut Draw) -> Change {
+        let (key, near) = match &self.last {
+            Some(c) if d.one_in(8) => return c.clone(),
+            Some(c) if d.one_in(3) => (c.key.clone(), true),
+            _ => (self.key(d), false),
+        };
         let known = self.versions.get(&key).copied();
         // An ask refused at its first send makes each later ask of its
-        // stream in the step a gap. On many keys most keys are new, so there
-        // a field write goes only to a key taken before, and no guard is
-        // made up, or few asks would be taken.
+        // stream in the step a gap. So a field write goes mostly to a key
+        // taken before. On many keys most are new: there it always does, by
+        // the names most rows hold, and no guard is made up, or few asks
+        // would be taken.
         let many = self.how.rows.is_some();
-        let path = match d.below(20) {
+        let path = match if near { 10 } else { d.below(20) } {
             0..=9 => Vec::new(),
-            _ if many && known.is_none() => Vec::new(),
-            10..=17 => vec![b"f".to_vec()],
-            _ => vec![b"f".to_vec(), b"g".to_vec()],
+            _ if known.is_none() && (many || !d.one_in(4)) => Vec::new(),
+            10..=17 if many => vec![b"f".to_vec()],
+            _ if many => vec![b"f".to_vec(), b"g".to_vec()],
+            10..=15 => vec![step(d)],
+            16..=18 => vec![step(d), step(d)],
+            _ => vec![step(d), step(d), step(d)],
         };
-        let kind = if d.below(10) < 7 { ChangeKind::Set(value(d)) } else { ChangeKind::Remove };
+        // Most changes are sets, or few rows would stay for a field write.
+        let (set, sets) = if path.is_empty() || near { (value(d, 2), 8) } else { (field(d, 2), 6) };
+        let kind = if d.below(10) < sets { ChangeKind::Set(set) } else { ChangeKind::Remove };
         let version = known.unwrap_or_default();
         let guard = match d.below(8) {
             0..=4 => Guard::None,
@@ -175,7 +206,9 @@ impl Writers {
             _ if many => Guard::None,
             _ => Guard::Version(Version { epoch: 0, seq: d.below(version.seq + 2) }),
         };
-        Change { key, path, kind, guard }
+        let change = Change { key, path, kind, guard };
+        self.last = Some(change.clone());
+        change
     }
 }
 
@@ -184,16 +217,61 @@ pub fn small(d: &mut Draw) -> Val {
     Val::Int(i32::try_from(d.below(5)).unwrap())
 }
 
-/// A value to write: an object with a field `f` most often, so that field
-/// writes find one.
-fn value(d: &mut Draw) -> Val {
-    match d.below(16) {
-        0 | 1 => small(d),
-        2 => Val::Text(b"t".to_vec()),
-        3 => Val::Null,
-        4 => Val::Bool(d.one_in(2)),
-        5 => Val::Bytes(vec![7, 8]),
-        6 => Val::Array(vec![small(d), small(d)]),
-        _ => Val::Obj(vec![(b"f".to_vec(), small(d))]),
+/// The names the drawn objects hold, the first the most often: two plain
+/// ones, and two that name something of an array or of bytes too.
+const NAMES: [&[u8]; 4] = [b"f", b"g", b"0", b"length"];
+
+/// A step of a field path: most often a name the objects hold, else an
+/// index, and now and then a name every JavaScript value inherits, which no
+/// path may hold.
+fn step(d: &mut Draw) -> Vec<u8> {
+    match d.below(40) {
+        0..=15 => NAMES[0],
+        16..=21 => NAMES[1],
+        22..=28 => NAMES[2],
+        29..=31 => b"1",
+        32 | 33 => b"2",
+        34..=37 => NAMES[3],
+        38 => b"__proto__",
+        _ => {
+            let names: Vec<&str> = INHERITED.split(' ').collect();
+            d.pick(&names).as_bytes()
+        }
     }
+    .to_vec()
+}
+
+/// A value to write as a whole row, objects and arrays at most `deep` deep:
+/// an object with a field `f` most often, so that field writes find one.
+fn value(d: &mut Draw, deep: u32) -> Val {
+    match d.below(24) {
+        0 => small(d),
+        1 => Val::Text(b"t".to_vec()),
+        2 => Val::Null,
+        3 => Val::Bool(d.one_in(2)),
+        4 | 5 => Val::Bytes(vec![7, 8]),
+        // Longer than the store keeps in a row's place.
+        6 => Val::Text(vec![b'l'; 100 + d.index(60)]),
+        _ if deep == 0 => small(d),
+        // Never as long as an array an append made longer.
+        7..=11 => Val::Array((0..d.below(2)).map(|_| field(d, deep - 1)).collect()),
+        _ => {
+            let mut fields = vec![(NAMES[0].to_vec(), field(d, deep - 1))];
+            for name in &NAMES[1..] {
+                if d.one_in(4) {
+                    fields.push((name.to_vec(), field(d, deep - 1)));
+                }
+            }
+            Val::Obj(fields)
+        }
+    }
+}
+
+/// A value to write in a field: now and then `undefined`, which no whole row
+/// is.
+fn field(d: &mut Draw, deep: u32) -> Val {
+    if d.one_in(16) {
+        return Val::Undef;
+    }
+    value(d, deep)
 }

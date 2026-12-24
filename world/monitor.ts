@@ -1,12 +1,6 @@
-// The client's monitors in the full-stack world (client DESIGN 5.1; 2.16 picks 6 to 9), run at
-// a seed's end over its history, its watches and each group's committed log: M-finish, F-02,
-// M-order, F-04 with M-rows, `total`, M-cover and M-time at each callback, M-rows again on each
-// link's last state, TEST-13's fast check, M-mono, and M-flow with M-time over the frames.
-// M-ryw and M-inside run inline, in the app, through `rywFault` and `insideFault` here. Since the
-// client's C8 (its page's 2.17) F-02 has its call half, M-finish holds each call to one reaction,
-// and CL7 counts each call's trips on its client's frames. Since the client's C9c (its page's
-// 2.21 picks 4 to 6), `taken` holds each write's answer to its latest copy's, CL7 a still path
-// call to the server its routes named, and M-move a subscription sent away to what it held. Each red is
+// The client's monitors in the full-stack world (client DESIGN 5.1, a row each), run at a seed's
+// end over its history, its watches and each group's committed log. M-ryw and M-inside run inline,
+// in the app, through `rywFault` and `insideFault` here. Each red is
 // `monitor: <name>: [client <e>: ]<text>`, with the tick of the line it read where it has one.
 import { SLOTS, slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
@@ -149,7 +143,7 @@ const f02 = (v: SeedView): void => {
         const id = `${r.stream}/${r.slot}/${big(r.number)}`
         const what = `${res} group ${log.group} record ${r.at}`
         // A call's take record applies its attempt as a change does, and so does a remove of
-        // nothing's record (`judged-writes.4`; C9a's `churn`).
+        // nothing's record (`judged-writes.4`; `churn`).
         if (r.kind === 'change' || isTake(r) || isNothing(r)) {
           const was = changed.get(id)
           if (was !== undefined) throw new MonitorRed('F-02', null, null, `${what} applies the attempt of record ${was.at} again (stream ${r.stream?.toString(16)}, slot ${r.slot}, number ${r.number})`)
@@ -193,7 +187,7 @@ export const isTake = (r: Rec): boolean => r.record.body.kind === 'outcome' && r
 const isNothing = (r: Rec): boolean => r.record.body.kind === 'outcome' && r.record.body.outcome.kind === 'nothing'
 
 /**
- * F-02 for a remove told `done` with no change at its version (C9a, `churn`): a remove of a row
+ * F-02 for a remove told `done` with no change at its version (`churn`): a remove of a row
  * not there is logged as a record with no change and answered with the row's version as it stood
  * (the kernel's judge, `judged-writes.4`). So its attempt has that record, the row's last change
  * before it is a remove or there is none, and the version told is that change's, or 0.
@@ -258,8 +252,8 @@ const f02Calls = (v: SeedView): void => {
 
 /**
  * CL7: a still call sends one `ASK`. Each call on a client's frames is counted, and each still one
- * with its copies; a still call with more than one copy is red. Since C9c's pick 5 a still path
- * call's copy that went elsewhere than its routes named is red too (`methods.1`).
+ * with its copies; a still call with more than one copy is red, and so is a still path call's copy
+ * that went elsewhere than its routes named (`methods.1`).
  */
 const cl7 = (v: SeedView): Trips => {
   const n: Trips = { calls: 0, still: 0, copies: 0 }
@@ -270,7 +264,7 @@ const cl7 = (v: SeedView): Trips => {
       n.still++
       n.copies += t.copies.length
       if (t.copies.length !== 1) throw new MonitorRed('CL7', w.process, (t.copies[1] as CallTrips['copies'][number]).at, `a still call (stream ${t.stream.toString(16)}, call ${t.call}, answered ${t.first?.code}) sent ${t.copies.length} copies`)
-      // C9c's pick 5: a path call's one copy goes where the client's routes named, its group's leader as the client knew it.
+      // A path call's one copy goes where the client's routes named, its group's leader as the client knew it.
       const c = t.copies[0] as CallTrips['copies'][number]
       if (t.path && c.to !== null && c.target !== null && c.to !== c.target) throw new MonitorRed('CL7', w.process, c.at, `a still path call (stream ${t.stream.toString(16)}, call ${t.call}) went to ${c.to}, where its routes named ${c.target}`)
     }
@@ -285,7 +279,7 @@ const cl7 = (v: SeedView): Trips => {
  * (`.20`) After a subscription of it that had a picture or a run, or carried a cursor, ended by
  * `END retry`, `backpressure` or `moved`, or by its link's loss, the selection's next `SUB` carries
  * a cursor: its places stay. (`.18`) After one ended by `END retry` or `backpressure` on a server,
- * or by its link's loss (2.14 pick 9), its next `SUB` goes to another, unless every member of the
+ * or by its link's loss, its next `SUB` goes to another, unless every member of the
  * group may be among the servers the client left for it, a record the client clears once it holds
  * them all. The watch keeps a bound above that record: the server of each subscription of the
  * selection that ended, and of each link the client lost while the selection had no subscription
@@ -348,21 +342,109 @@ const move = (w: Watch): void => {
   }
 }
 
-/** M-order: each stream's change records in one slot have rising numbers, in log order. */
+/**
+ * M-order: each stream's change records in one slot have rising numbers, in log order; a record
+ * of a slot leader's own stream, 0, has its slot sequence for its number (`stream-numbers.12`);
+ * and the numbers a stream skips are its writer's holes, and asks behind a call keep their order.
+ */
 const order = (v: SeedView): void => {
   for (const [res, fold] of v.folds) {
     for (const log of fold.logs) {
       const last = new Map<string, bigint>()
       for (const r of log.records) {
         if (r.kind !== 'change' || r.stream === null) continue
+        const what = `${res} group ${log.group} record ${r.at}`
         const id = `${r.stream}/${r.slot}`
         const n = big(r.number) as bigint
+        if (r.stream === 0n && n !== BigInt(r.seq)) throw new MonitorRed('M-order', null, null, `${what}: the slot leader's own stream in slot ${r.slot} has number ${n} at sequence ${r.seq}`)
         const was = last.get(id)
-        if (was !== undefined && n <= was) throw new MonitorRed('M-order', null, null, `${res} group ${log.group} record ${r.at}: stream ${r.stream.toString(16)} slot ${r.slot} commits number ${n} after ${was}`)
+        if (was !== undefined && n <= was) throw new MonitorRed('M-order', null, null, `${what}: stream ${r.stream.toString(16)} slot ${r.slot} commits number ${n} after ${was}`)
         last.set(id, n)
       }
     }
   }
+  holes(v)
+  behindCalls(v)
+}
+
+/**
+ * A number a stream skips in a slot is one its writer gave up: a write refused with no record
+ * (`stream-numbers.2`), or a call (`.14`). So a write of the history with no record, below a number
+ * of its stream that has one, was told `refused`.
+ */
+const holes = (v: SeedView): void => {
+  const top = new Map<string, bigint>()
+  const held = new Set<string>()
+  for (const [res, fold] of v.folds) {
+    for (const [slot, recs] of fold.bySlot) {
+      for (const r of recs) {
+        if (r.stream === null || r.stream === 0n) continue
+        const id = `${res}/${r.stream}/${slot}`
+        const n = big(r.number) as bigint
+        if (r.kind !== 'mark') held.add(`${id}/${n}`)
+        if (n > (top.get(id) ?? 0n)) top.set(id, n)
+      }
+    }
+  }
+  for (const w of v.history.writes) {
+    if (w.stream === null || w.number === null || w.answer === null) continue
+    const id = `${w.resource}/${w.stream}/${w.slot}`
+    if (w.number > (top.get(id) ?? 0n) || held.has(`${id}/${w.number}`)) continue
+    if (w.answer.done || w.answer.outcome !== 'refused') {
+      throw new MonitorRed('M-order', w.process, w.answered, `a write to ${w.resource} row ${w.row} told ${w.answer.done ? 'done' : w.answer.code} has no record under its number ${w.number}, which stream ${w.stream.toString(16)} skips in slot ${w.slot}`)
+    }
+  }
+}
+
+/**
+ * `O1Def` of models/call-stream, over the log (`stream-numbers.16`): once a call on a row was told
+ * `done` or `threw`, each change its run made there comes before each change of its writer's later
+ * asks to that row. The world's handlers write their call's value, there or on another row, so a
+ * value that one ask alone has tells whose a change is; an ask that shares its value is passed
+ * over. Gives how many pairs it held.
+ */
+export const behindCalls = (v: Pick<SeedView, 'folds' | 'history'>): number => {
+  interface Asked { readonly number: bigint, readonly row: string, readonly values: readonly unknown[], readonly call: CallOp | null }
+  const valuesOf = (c: CallOp): number[] => (c.method === 'twice' ? [c.arg, c.arg + 1] : [c.arg])
+  // Each resource's values with how many calls, or writes to one row, have them; and each writer's asks to a row.
+  const uses = new Map<string, number>()
+  const use = (id: string): void => { uses.set(id, (uses.get(id) ?? 0) + 1) }
+  const writers = new Map<string, { resource: string, row: string, asks: Asked[] }>()
+  const ask = (resource: string, row: string | null, stream: bigint | null, number: bigint | null, values: readonly unknown[], call: CallOp | null): void => {
+    if (row === null || stream === null || number === null) return
+    const id = `${resource}/${row}/${stream}`
+    const a = { number, row, values, call }
+    const w = writers.get(id)
+    if (w === undefined) writers.set(id, { resource, row, asks: [a] })
+    else w.asks.push(a)
+  }
+  for (const c of v.history.calls) {
+    for (const x of valuesOf(c)) use(`${c.resource}//${x}`)
+    ask(c.resource, c.row, c.stream, c.number, valuesOf(c), c)
+  }
+  if (writers.size === 0) return 0
+  for (const w of v.history.writes) {
+    use(`${w.resource}/${w.row}/${String(w.value)}`)
+    ask(w.resource, w.row, w.stream, w.number, [w.value], null)
+  }
+  let pairs = 0
+  for (const { resource, row, asks } of writers.values()) {
+    const versions = v.folds.get(resource)?.rows.get(row) ?? []
+    const alone = (x: unknown): boolean => (uses.get(`${resource}//${String(x)}`) ?? 0) + (uses.get(`${resource}/${row}/${String(x)}`) ?? 0) === 1
+    asks.sort((a, b) => (a.number < b.number ? -1 : 1))
+    const changes = asks.map((a) => (a.values.every(alone) ? versions.filter((x) => a.values.includes(x.value)) : []))
+    asks.forEach(({ call }, i) => {
+      const last = changes[i]?.at(-1)
+      if (call === null || call.answer === null || last === undefined || !(call.answer.ok || call.answer.code === 'threw')) return
+      for (let k = i + 1; k < asks.length; k++) {
+        const next = changes[k]?.[0]
+        if (next === undefined) continue
+        pairs++
+        if (next.seq < last.seq) throw new MonitorRed('M-order', call.process, call.answered, `${callText(call)} told ${call.answer.ok ? 'done' : call.answer.code} changed its row at sequence ${last.seq}, after its writer's later ask ${asks[k]?.number} did at ${next.seq}`)
+      }
+    })
+  }
+  return pairs
 }
 
 /**
@@ -543,7 +625,7 @@ const realTime = (v: SeedView): void => {
         if (a === b || a.answered === null || !(a.answered < b.invoked)) continue
         const va = (a.answer as { version: Parts, text: string }), vb = (b.answer as { version: Parts, text: string })
         // A remove of nothing is told the version the row stood at (`judged-writes.4`), so a remove
-        // after a remove may be told the same one (C9a, `churn`).
+        // after a remove may be told the same one (`churn`).
         const nothing = a.value === undefined && b.value === undefined && vb.version.epoch === va.version.epoch && vb.version.seq === va.version.seq
         if (!past(vb.version, va.version) && !nothing) {
           throw new MonitorRed('TEST-13', b.process, b.answered, `a write to ${b.resource} row ${b.row} invoked at tick ${b.invoked} is done at ${vb.text}, not past ${va.text}, told at tick ${a.answered} to client ${a.process}`)
@@ -563,7 +645,7 @@ const mono = (v: SeedView): void => {
     const all = fold.rows.get(r.row) ?? []
     const vs = all.filter((x) => floor === null || x.seq >= floor.seq)
     // The row as it stood at the floor counts too: a remove of nothing tells the version the row
-    // stood at, 0 before its first change, where it is absent (`judged-writes.4`; C9a, `churn`).
+    // stood at, 0 before its first change, where it is absent (`judged-writes.4`; `churn`).
     const at = floor === null ? undefined : all.filter((x) => x.seq <= floor.seq).at(-1)
     const fits = (floor === null ? value === undefined : same(at?.value, value)) || vs.some((x) => same(x.value, value))
     if (!fits) {

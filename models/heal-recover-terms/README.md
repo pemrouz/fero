@@ -2,6 +2,8 @@
 
 [RecoverTerms.tla](RecoverTerms.tla) checks which log the operator's recover command should restart a group from: spec/HEAL.md 2.15, 7.2 items 10 and 12, 7.3 item 2. It is the model 7.2 item 10 asks for before G14's code.
 
+`results/` keeps a line for each run and a row for each mutant. The other files this page names there (traces, each run's JSON, the tools' last lines) are in git: `git show f266ec3c:models/heal-recover-terms/results/`.
+
 ## The question
 
 HEAL 2.15 has the recover command restart a group that lost its majority "from the longest log any of them holds" (`recover.3`), after it lists the writes that may be lost (`recover.1`) and refuses while a voter it would drop still answers (`recover.2`). The recovery model (models/heal-recover, model 9) has no terms, so it could not tell a long log from a stale one. In Raft a longer log can be the staler one: an old term's tail that was never committed. The page reads the words as Raft's own order: the last entry's term, then the length. This model checks both orders, with terms, and says what is safe.

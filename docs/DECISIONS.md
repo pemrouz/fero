@@ -898,3 +898,19 @@ REJECTED: filling the fields from the bites and the sweep, which would move hund
 
 Consequences:
 - No rule's text, budget, bar or byte shape moves.
+
+## V5-77 — A full disk: calls, sessions, a full leader and the wait (2026-12-23; the owner's answers to spec/HEAL.md 2.11's open points, each the page's lean)
+
+Context: the full disk's kernel half (HEAL 2.11) refuses a data write `disk-full` while a thread's free space is short, and left four points open, each one users see: the calls a methods-only resource needs to free space, the session renews every client sends, a full leader whose followers have room, and how long a client waits before it tries again.
+
+Decision:
+1. **Calls run while the disk is short, up to a cap.** A call's take is taken while data is refused, since a resource written only through methods needs calls to remove rows and free space; their takes are held to a small room kept for them, and once it is spent a new call is refused `disk-full`. A call taken before runs on and ends. The room's size is the builder's (HEAL 2.11 picks 1 MiB a thread's share).
+2. **Session renews and new sessions go through while the disk is short**, from the same small room, so clients keep their sessions while data is refused. Below the reserve plus the snapshot room every data write is refused, renews too, as `journal.15` says.
+3. **A full leader hands its groups to a copy with room**, by the watchdog's hand-away (HEAL 2.8), so writes go on where there is space; with no such copy it leads on and refuses its data writes.
+4. **A client waits 1 s before it tries again after `disk-full`**: the answer's retry-after is 1,000 ms, where the wait after a not-now answer is otherwise 50 ms, about 20 tries a second a writer.
+
+REJECTED: for 1, refusing calls at once, which leaves a methods-only resource no way to free space by itself, and calls with no cap, which fill the disk as data does; for 2, renews refused while short, so every session ends `session.ms` after the disk fills; for 3, a full leader that leads on while its followers have room; for 4, the 50 ms every other not-now answer waits.
+
+Consequences:
+- Closes the open points of HEAL 2.11. No ledger text, budget, bar or byte shape moves: `journal.15` still refuses every data write below the reserve plus the snapshot room, and the small room lies above that line.
+- Code: the kernel's `Space` gains a second line, so a thread is short (data refused) above the threshold and low (calls' takes and `#sessions`' writes refused too) below it; each group holds its level in one byte; a call's take is refused once low; `Heal::short` hands a short leader's groups away; and Node writes `disk-full` with a retry-after of 1,000 ms. The rest of Node's and `io`'s half (HEAL 2.11) comes when Node calls `full.rs`.

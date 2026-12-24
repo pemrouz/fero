@@ -7,7 +7,7 @@ goal of the reach bound (every write lands) can no longer be reached.
 Environment: TLA_JAR (the tla2tools jar), WORK (a scratch folder, default
 ./target/work), HEAVY (an optional wrapper command), LIMIT (seconds a run
 may take, default 3600).
-Usage: mutate.py [id ...]   writes results/mutants.json and results/mutants.md
+Usage: mutate.py [id ...]   writes results/mutants.json and, with no id, results/mutants.md
        mutate.py --report   writes mutants.md again from mutants.json
 """
 import json, os, re, shutil, subprocess, sys, time
@@ -106,6 +106,9 @@ def main():
         old.update({r["id"]: r for r in rows})
         rows = [old[k] for k in sorted(old)]
     json.dump(rows, open(path, "w"), indent=1)
+    if want:
+        print("results/mutants.md is left as it is: a run of every mistake writes it")
+        return
     report(rows, out)
 
 GROUPS = [

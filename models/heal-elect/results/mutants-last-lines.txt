@@ -1,1 +1,0 @@
-ok mutants HealElect: rules 57, made 63, equivalent 1, frame-dead 0, caught 62 of 62 (100.0 %), bar 85 %; flips and swaps 5 of 5 (100.0 %)

@@ -12,12 +12,12 @@
 //! (`client-sessions.5`), an answer that never goes before the end has
 //! committed (`client-sessions.9`).
 //!
-//! **Two layers, as the streams' are** (L1's pick 3). The ended sessions
+//! **Two layers, as the streams' are.** The ended sessions
 //! this copy applied, and those at the log end only: ends the judge took
 //! and ends a gain's or a drop's fold met in the tail. The log end's layer
 //! is emptied wherever the streams' log end goes back to the applied state.
 //!
-//! **The end raises no mark** (L1's pick 5). Its record carries the
+//! **The end raises no mark.** Its record carries the
 //! attempt's numbers, but no one notes it in the stream table, so an
 //! attempt of the session below its number that was never taken meets the
 //! check, and is told `lapsed`, never `done`.
@@ -47,7 +47,7 @@ pub(crate) struct Lapses {
     end: Vec<u64>,
 }
 
-/// What the check finds of an attempt's session (L1's pick 4).
+/// What the check finds of an attempt's session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Lapse {
     /// Not fed and not ended, or a stream no lease binds: on to the gap check.
@@ -63,7 +63,7 @@ impl Lapses {
     ///
     /// # Panics
     /// On a stream with bit 63 set, a deriver reader's, or on the slot
-    /// leader's own stream, 0, neither of which a lease binds (L1's pick 2):
+    /// leader's own stream, 0, neither of which a lease binds:
     /// Node's fault.
     pub(crate) fn feed(&mut self, session: u64) {
         assert!(

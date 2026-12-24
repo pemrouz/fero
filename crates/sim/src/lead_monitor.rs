@@ -945,7 +945,7 @@ mod tests {
     }
 
     fn facts(time: u64, recs: &[RecFact]) -> EntryFacts {
-        EntryFacts { time, recs: recs.to_vec() }
+        EntryFacts { time, recs: recs.to_vec(), ..EntryFacts::default() }
     }
 
     #[test]

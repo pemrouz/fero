@@ -1,4 +1,4 @@
-// The deriver's monitors' reads (server/derive/DESIGN.md 2.4, R5's amendment): a slot's restart
+// The deriver's monitors' reads (server/derive/DESIGN.md 2.4): a slot's restart
 // point, D-done's, by pick 2's rule.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -19,7 +19,7 @@ const folds = (marks: readonly (readonly [number, bigint, bigint])[]): { source:
   return { source, target }
 }
 
-test('D-done: a done mark raises a slot\'s restart point past an output whose bare mark was lost (R5\'s amendment)', () => {
+test('D-done: a done mark raises a slot\'s restart point past an output whose bare mark was lost', () => {
   const d = new Derivation(() => 0)
   // Record 1 wrote O; record 2 wrote only home. Record 2's bare mark to O was lost with its life,
   // and its done mark landed.
@@ -42,7 +42,7 @@ test('D-done: a done mark below the lowest mark\'s record leaves the restart poi
   assert.deepEqual(p, { s: S, r: 2n, last: 2, o: O, m: 512n, d: 1n })
 })
 
-test('D-bare: a done mark must rise on its stream within a life (R5\'s pick 7, chained)', () => {
+test('D-bare: a done mark must rise on its stream within a life', () => {
   const d = new Derivation(() => 0)
   d.sent(0, hid(d.h, S), HOME, 2n * 256n + 255n, '1/1')
   d.sent(0, hid(d.h, S), HOME, 3n * 256n + 255n, '1/1')

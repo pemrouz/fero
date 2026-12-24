@@ -6,7 +6,7 @@
 // raises no epoch (client DESIGN 2.9), and its slot sequence.
 //
 // The plain fold reads the changes the world's apps make and nothing else: a whole-row `set` or
-// a remove at a key of one step, since the deriver's R4b marked or not. Any other change throws,
+// a remove at a key of one step, a deriver's marked ones too. Any other change throws,
 // so a later app cannot pass unread.
 // "The fold at a place" is each row at its last version at or below its slot's position there.
 import { readBatch } from '../client/src/codec/batch.ts'

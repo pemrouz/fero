@@ -7,13 +7,13 @@
 //! - no file takes code or bytes from a file the scans never read: no
 //!   `#[path = ...]`, alone or in a `cfg_attr`, no `include!`,
 //!   `include_str!` or `include_bytes!`, and no module declared with no body
-//!   (`mod name;`) but in `lib.rs`, the crate's root. So the scans read every
+//!   (`mod name;`) but in `lib.rs`, the crate's root, and `kernel_events.rs`,
+//!   whose tables are files of its folder. So the scans read every
 //!   file the crate builds, from `src/` down, and the plain model (the wall
 //!   below) cannot run another file's code, `wire`'s included, under its own
 //!   name;
-//! - no file names the `wire` or `kernel` crate but the two that drive the
-//!   kernel, `lead_kernel.rs` and `kernel_events.rs` (the kernel's design,
-//!   1.1): not in a path, an `extern crate` or anywhere in a `use`, a group
+//! - no file names the `wire` or `kernel` crate but those that drive the
+//!   kernel (`DRIVES_THE_KERNEL`): not in a path, an `extern crate` or anywhere in a `use`, a group
 //!   included (`use {core::cmp::max, wire as w};`), and
 //!   no macro crosses modules unnamed (`#[macro_use]`, `#[macro_export]`);
 //! - no file writes a macro (`macro_rules!`): a macro builds code from its
@@ -63,8 +63,8 @@ fn unreadable(name: &str, n: usize) -> String {
 }
 
 /// Each module a file declares with no body (`mod name;`), as its line
-/// number: its code sits in another file, which only the crate's root may
-/// name, so that the scans read every file the crate builds.
+/// number: its code sits in another file, which only the files of
+/// `DECLARES` may name, so that the scans read every file the crate builds.
 fn outline_mods(joined: &Joined) -> Vec<usize> {
     let text = joined.text.as_str();
     let mut out = Vec::new();
@@ -81,12 +81,16 @@ fn outline_mods(joined: &Joined) -> Vec<usize> {
     out
 }
 
+/// The files that declare modules with no body: the crate's root, and the
+/// event tables, whose modules are in their own folder, `kernel_events/`.
+const DECLARES: [&str; 2] = ["lib.rs", "kernel_events.rs"];
+
 /// What reads a file while building, and so brings in code or bytes the
 /// scans never read.
 const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 
-/// The files of `src/` that may name the `kernel` and `wire` crates: the
-/// two the kernel's build adds that drive the kernel (the kernel's design,
+/// The files of `src/` that may name the `kernel` and `wire` crates, a
+/// module's folder with its file: the two the kernel's build adds that drive the kernel (the kernel's design,
 /// 1.1), the three of the full-stack world that do (server/DESIGN.md 2.1)
 /// and its monitor of each batch a server proposes after a lapse
 /// (`full_lapse.rs`, 2.12), the two that read the world's trace in SHAPES's
@@ -144,7 +148,9 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
             broken.push((n, MACRO_WRITTEN));
         }
     }
-    if !DRIVES_THE_KERNEL.contains(&name) {
+    let drives =
+        |f: &&str| name == *f || name.split_once('/').is_some_and(|(folder, _)| f.strip_suffix(".rs") == Some(folder));
+    if !DRIVES_THE_KERNEL.iter().any(drives) {
         for krate in ["wire", "kernel"] {
             broken.extend(crate_named(&lines, krate).into_iter().map(|n| (n, krate)));
         }
@@ -153,7 +159,7 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
     for (n, text) in attributes(&joined) {
         broken.extend(["path"].into_iter().chain(MACRO_ACROSS).filter(|w| has_word(text, w)).map(|w| (n, w)));
     }
-    if name != "lib.rs" {
+    if !DECLARES.contains(&name) {
         broken.extend(outline_mods(&joined).into_iter().map(|n| (n, "mod")));
     }
     broken.sort_unstable();
@@ -384,17 +390,17 @@ fn uses(joined: &Joined) -> Vec<(usize, String)> {
     out
 }
 
-/// The files of the path side, as `shared_code` reads them: the two that
-/// drive the kernel (the world's path and the event tables).
-const PATH_SIDE: [&str; 2] = ["lead_kernel.rs", "kernel_events.rs"];
+/// The event tables' folder. With `kernel_events.rs` and `lead_kernel.rs`,
+/// the world's path, its files are the path side, as `shared_code` reads it.
+const TABLES: &str = "kernel_events/";
 
 /// What makes the plain side and the path side share code, in words. The
 /// plain side is the plain model (`plain`) and its own SHAPES codec
 /// (`shapes`); the path side is each file of `paths`, by name (see
-/// `PATH_SIDE`). The plain model may take from `lead.rs` only the shared
+/// `TABLES`). The plain model may take from `lead.rs` only the shared
 /// input and output types, and may name no module but `lead`, `num` and its
 /// codec; the codec names no module but `num`; a path-side file names no
-/// module but `lead` and `num`. So nothing reaches the other side through a
+/// module but `lead`, `num` and, among the event tables, one another. So nothing reaches the other side through a
 /// third file by a `use` or a module named (a call through a type's method
 /// or through a second module is past a scan of words: see the module's
 /// head). A module is never renamed on the way in. The plain side names
@@ -438,7 +444,13 @@ fn shared_code(plain: &str, shapes: &str, paths: &[(&str, &str)]) -> Vec<String>
         ("lead_plain.rs", &plain, &["lead", "num", "lead_plain_shapes"]),
         ("lead_plain_shapes.rs", &shapes, &["num"]),
     ];
-    files.extend(paths.iter().map(|(name, lines)| (*name, lines.as_slice(), &["lead", "num"][..])));
+    let mut may = vec!["lead", "num"];
+    may.extend(paths.iter().filter_map(|(name, _)| name.strip_prefix(TABLES)?.strip_suffix(".rs")));
+    files.extend(
+        paths.iter().map(|(name, lines)| {
+            (*name, lines.as_slice(), if name.starts_with(TABLES) { &may[..] } else { &may[..2] })
+        }),
+    );
     for (name, lines, may) in files {
         for (n, m) in modules_named(lines) {
             if !may.contains(&m.as_str()) {
@@ -599,15 +611,20 @@ fn the_bridge_scan_can_fail() {
 
 /// The files of the wall, as they are: the plain model, its codec, and
 /// each file of the path side.
-fn wall_files() -> (String, String, Vec<(&'static str, String)>) {
+fn wall_files() -> (String, String, Vec<(String, String)>) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let read = |f: &str| fs::read_to_string(src.join(f)).unwrap();
-    (read("lead_plain.rs"), read("lead_plain_shapes.rs"), PATH_SIDE.iter().map(|f| (*f, read(f))).collect())
+    let mut paths = Vec::new();
+    sources(&src, "", &mut paths);
+    paths.retain(|(f, _)| f == "lead_kernel.rs" || f == "kernel_events.rs" || f.starts_with(TABLES));
+    let paths: Vec<_> = paths.into_iter().map(|(f, path)| (f, fs::read_to_string(path).unwrap())).collect();
+    assert!(paths.len() >= 9, "found only {} files of the path side", paths.len());
+    (read("lead_plain.rs"), read("lead_plain_shapes.rs"), paths)
 }
 
 /// The path side's files as `shared_code` takes them.
-fn side<'a>(paths: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
-    paths.iter().map(|(name, text)| (*name, text.as_str())).collect()
+fn side(paths: &[(String, String)]) -> Vec<(&str, &str)> {
+    paths.iter().map(|(name, text)| (name.as_str(), text.as_str())).collect()
 }
 
 #[test]
@@ -875,7 +892,10 @@ fn the_sim_scan_can_fail() {
     assert_eq!(broken_in("lead_client.rs", file), ["lead_client.rs:1: `kernel`"]);
     assert!(broken_in("lead.rs", "use crate::lead_monitor::{Digest, Wired};").is_empty());
     assert!(broken_in("lead_kernel.rs", "use wire::Reader;\nuse kernel::Group;").is_empty());
-    assert!(broken_in("kernel_events.rs", "fn f() { let _ = kernel::Effects::default(); }").is_empty());
+    assert!(broken_in("kernel_events.rs", "mod bench;\nfn f() { let _ = kernel::Effects::default(); }").is_empty());
+    assert!(broken_in("kernel_events/bench.rs", "use kernel::Group;").is_empty());
+    assert!(!broken_in("kernel_events/bench.rs", "mod more;").is_empty());
+    assert!(!broken_in("lead/bench.rs", "use kernel::Group;").is_empty());
     assert!(broken_in("lead.rs", "let kernel = 1; let s = \"wire::x\"; // kernel::y").is_empty());
     // No macro is written: one could build a banned attribute, a module or
     // a public `use` from its input, or reach a later module by the order

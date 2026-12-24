@@ -1,1 +1,0 @@
-ok mutants RowMark: rules 99, made 109, equivalent 0, frame-dead 0, caught 109 of 109 (100.0 %), bar 85 %; flips and swaps 10 of 10 (100.0 %)

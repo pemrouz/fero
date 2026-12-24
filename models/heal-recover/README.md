@@ -2,6 +2,8 @@
 
 The model [spec/HEAL.md](../../spec/HEAL.md) 5.2 item 9 owes: after an operator's recovery of the home group, old home copies come back, and resource checks from other groups' members carry the incarnation (HEAL 2.15; LAYERS 8.4 fix 4 and E-51 on the `design` branch). No product code. One TLA+ spec, [Recover.tla](Recover.tla), one `.cfg` a bound, [run.sh](run.sh), results in `results/`.
 
+`results/` keeps a line for each run and a row for each mutant. The other files this page names there (traces, each run's JSON, the tools' last lines) are in git: `git show f266ec3c:models/heal-recover/results/`.
+
 Each claim is marked: *(checked)* by TLC on every reachable state of the stated bound, *(measured)* a count or a time from a run here, *(reasoned)* argued and not run.
 
 ## The question

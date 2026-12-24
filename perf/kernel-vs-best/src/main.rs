@@ -95,7 +95,7 @@ const PK1_BAR: i64 = 1_800;
 /// PK3's bar, in thousandths of best's field write; PK4's, in thousandths
 /// of best's apply of a record; PK5's, in picoseconds a record; PK6's, in
 /// thousandths of the apply with the commit at once. Each is pinned from
-/// its first green reading at step B10, the highest of three kept runs,
+/// its first green reading, the highest of three kept runs,
 /// and only tightens (DESIGN 5.6, V5-47).
 const PK3_BAR: Option<i64> = Some(2_437);
 const PK4_BAR: Option<i64> = Some(4_278);

@@ -49,7 +49,7 @@ Each crate reads its own source in `tests/rules.rs`. The head of each file lists
 |---|---|
 | `crates/wire/tests/rules.rs` | no `std`, hashed container, float, `unsafe`, dependency, build-time setting or included file; `usize` and `isize` only in `src/num.rs`, the one bridge to slice positions |
 | `crates/kernel/tests/rules.rs` | the same, and no kernel file names `usize`. The deps are exactly `wire`, `rule`, `flow` and `raft`. No file names `sim`, a clock or a random source |
-| `crates/sim/tests/rules.rs` | the plain model (`lead_plain.rs`, `lead_plain_shapes.rs`) and the path side (`lead_kernel.rs`, `kernel_events.rs`) never name each other, and the plain side never names `kernel` or `wire`. Only the files in `DRIVES_THE_KERNEL` may name those two crates |
+| `crates/sim/tests/rules.rs` | the plain model (`lead_plain.rs`, `lead_plain_shapes.rs`) and the path side (`lead_kernel.rs` and the event tables) never name each other, and the plain side never names `kernel` or `wire`. Only the files in `DRIVES_THE_KERNEL` may name those two crates |
 
 What the kernel's wall is for:
 - **A replay is byte for byte.** The kernel reads only its inputs: a time or a random number comes in as a number. This holds `fold-all.3`, and the part of `writer-judging.4` that is structure.
@@ -251,7 +251,7 @@ A left-out ask must change nothing, not even the mark. That is why the first row
 | absent, `undefined`, boolean | taken: a clean `{}` is made there | taken, changes nothing |
 | text, number, null | `bad-shape` | taken, changes nothing |
 | array | an index inside it, or equal to its length (an append), is taken and the array kept; any other step is `bad-shape` | its own index or `length` as the last step is `sparse-hole`; else taken |
-| bytes | an index or `length` reads a number, so a step below that is `bad-shape`; any other name is `shape-rule.3`'s | taken, changes nothing |
+| bytes | an index or `length` reads a number, so a step below that is `bad-shape`; any other name is `shape-rule.3`'s | an index inside them as the last step is taken, and spreads the others into an object (3.6); else taken, changes nothing |
 
 "Taken, changes nothing" still logs a remove, so the row's version moves. The rules refuse exactly what the log end refuses, so a legal write beside bytes always goes through (V5-48, V5-50, V5-59). Not built yet: `shape-rule.1`, `absent-path` for a missing parent (SURFACE 7.2 item 13).
 
@@ -536,7 +536,7 @@ A server folds a field edit into bytes, and a client folds the same record throu
 The version moves even when the value does not (`row-version.1`).
 
 **Where the laws are not enough**, the judge refuses the write before it reaches the fold (`shape-rule.2`, `.3`; 2.5, "Shape rules"). One of its refusals, `sparse-hole`, stands where `data` 5 throws.
-- Two edges are taken and copied from `data` 5. A write to an index inside an array, or at its end, keeps the array. A write below bytes at an index or `length` spreads the bytes into keys `0`, `1`, and on, with their numbers.
+- Two edges are taken and copied from `data` 5. A write to an index inside an array, or at its end, keeps the array. A write below bytes at an index or `length` spreads the bytes into keys `0`, `1`, and on, with their numbers; so does a remove of one of the numbers, for those left.
 - A step by one of the other eleven names of `Object.prototype` is left out, with the internal code (7.3 item 11). It is not copied, because `data` 5 reads a step as a JavaScript property: an inherited name reads what the prototype holds, so the two sides would split, and engines differ in it. `wire`'s edits refuse those names themselves too (`Refused::Inherited`).
 
 ### 3.7 The CRC
@@ -661,15 +661,15 @@ So 30 of 35 can run, 85.7 %: one miss puts the page's plants under 85 %. Plants 
 | Tier | What holds it |
 |---|---|
 | T0 | the lints; `tests/rules.rs` in `wire`, `kernel` and `sim` (1.2); `node tools/kernel-switch.mjs` (1.3) |
-| T1 | the crates' own tests; seeded runs beside the plain model (`crates/sim/tests/kernel_beside/`) |
+| T1 | the crates' own tests; seeded runs beside the plain model (`crates/sim/tests/kernel_beside/`), with restarts, takes and reads |
 | T2 | the leader-path world (5.3) |
-| T4 | 4.1 to 4.5 |
+| T4 | 4.1 to 4.5; `kernel_beside/switches.rs`, which holds that its runs go red for 4.2's 34 ids and no other |
 | T6 | the codec guard, `node world/guard.ts` (SHELL 5.6) |
 | T7 | the fuzz loop, `crates/wire/tests/fuzz.rs` |
 
 ### 5.2 Event tables
 
-`crates/sim/src/kernel_events.rs` holds 37 tables: 30 for the leader-path page's events E2 to E13, and the deriver's seven, KM1 to KM7 (not the plants M1 to M7). Each is a list of inputs through the door and the facts expected after each, with no Raft and no world.
+`crates/sim/src/kernel_events.rs` lists 37 tables, and its folder holds them: 30 for the leader-path page's events E2 to E13, and the deriver's seven, KM1 to KM7 (not the plants M1 to M7). Each is a list of inputs through the door and the facts expected after each, with no Raft and no world.
 
 - Write the expected facts by hand from the page, 2.5 and 2.7, never from what the kernel gives.
 - `every_kernel_rule_bites_in_its_pinned_tables_and_no_other` (`crates/sim-run/tests/kernel.rs`) pins which tables each id turns red, and which ids turn none red. A new step in a table may not change that list without a reason.
@@ -714,7 +714,7 @@ The kernel has rows of its own in gates 1 and 2 because a workspace build turns 
 - **Gate 4** shows that the kernel runs the same native and as WASM. `wasm-trap` plants a machine-sized number, and the lines must then differ, so the compare can fail. After a change to `crates/wasm/compare.sh`, run its `selftest` too.
 - **Gate 6: trace hashes do not move.** On a commit that touches `sim`, the leader-path world's lines stay the same byte for byte, unless the commit says which move and why. The block is `sim-run lead <config> 1 50 --option <O>` for each of the 8 configurations with each of `kag-c0` and `ka-c0`, and with `--option kag-c0 --writes-only`: 24 runs, stdout and stderr, against a build of the commit before.
 - **Gate 9** runs on every change to `wire` or `kernel`. The run ends `FAIL kernel-vs-best` while any pin is over its bar, so it is read line by line (5.6, "How a run is read").
-- **Gate 10: a touched rule must bite**, from the commit that adds its marker on. For each id whose marker the diff adds or moves (`rule-scan --list` on both sides), switch it off: `sim-run kernel-events --off <id>`, and `sim-run lead-plants --option kag-c0 --only <id>`, with and without `--writes-only`. Each ends `ok`, with the id's line `caught` and every part reached. The tables each id turns red are pinned by `every_kernel_rule_bites_in_its_pinned_tables_and_no_other` in `sim-run`; an id with no list is red.
+- **Gate 10: a touched rule must bite**, from the commit that adds its marker on. For each id whose marker the diff adds or moves (`rule-scan --list` on both sides), switch it off: `sim-run kernel-events --off <id>`, and `sim-run lead-plants --option kag-c0 --only <id>`, with and without `--writes-only`. Each ends `ok`, with the id's line `caught` and every part reached. The tables each id turns red are pinned by `every_kernel_rule_bites_in_its_pinned_tables_and_no_other` in `sim-run`; an id with no list is red. `cargo test --release -p sim --test kernel_beside switches::` does the same with the seeded runs beside the plain model.
   - A site that no door input reaches bites in a named kernel test, which runs a copy of its own binary with the id off.
   - The deriver's mark sites bite in `kernel-events` alone; the world has no marks. `srchi-marks.6` bites only in table KM3.
   - Some sites have one witness in a kernel test: `row-store.1` where a place is read (`tests/store.rs`), `row-store.9` at a loss (`tests/lead.rs`, with `tally`). `row-store.2` is seen by its counter alone, which the world does not count as a catch.

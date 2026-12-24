@@ -1,23 +1,25 @@
 //! Plain property checks over drawn runs (HEAL 2.11), read from what this
 //! check fed and from the page's words, never from the kernel's choice:
 //!
-//! 1. A group told short and freed at drawn times, fed writes of every
-//!    kind (plain, marked, ops, ttls, batches, room writes, bare marks, a
-//!    call's hand-ins, whole and not), with free space, the reserve and the
-//!    snapshot room going up and down: no data write is taken while short,
-//!    each is refused `disk-full`; every write that is not data is taken
-//!    as a twin group never short takes it; and the first data write after
-//!    the first post with room is taken. The twin is fed only what the
-//!    short group took, so at each step their answers, their sealed
-//!    batches byte for byte and their rows must be the same.
+//! 1. A group given the level of its thread's space at drawn times, fed
+//!    writes of every kind (plain, marked, ops, ttls, batches, room writes,
+//!    bare marks, a call's hand-ins, whole and not) and calls, with free
+//!    space, the reserve and the snapshot room going up and down: no data
+//!    write is taken while short or low, each is refused `disk-full`; no
+//!    call is taken while low; every write that is not data, and every
+//!    call while short, is taken as a twin group with room takes it; and
+//!    the first data write after the first post with room is taken. The
+//!    twin is fed only what the group took, so at each step their answers,
+//!    their sealed batches byte for byte and their rows must be the same.
 //! 2. Healing's step on drawn worlds whose machines say full and stop
-//!    saying it, as time passes past `evict.after`: never a promotion or
-//!    an add of a machine whose last ping said full; and never a transfer
-//!    to a machine whose pings have said full for longer than
-//!    `evict.after`, nor a placement that newly picks one from outside
-//!    the config. A voter it leaves out is placed again by growth as a
-//!    silent one is (HEAL 2.5, growth), and goes at four voters; the home
-//!    record's longer placement goes in as home picked it (HEAL 2.2).
+//!    saying it, as time passes past `evict.after`, this server's thread
+//!    told short and room at drawn times: never a promotion or an add of
+//!    a machine whose last ping said full; never a transfer but to a voter
+//!    whose last ping did not say full; nor a placement that newly picks
+//!    one full past `evict.after` from outside the config. A voter it
+//!    leaves out is placed again by growth as a silent one is (HEAL 2.5,
+//!    growth), and goes at four voters; the home record's longer placement
+//!    goes in as home picked it (HEAL 2.2).
 
 use alloc::collections::BTreeMap;
 
@@ -77,9 +79,15 @@ pub struct Seen {
     pub hands_refused: u64,
     pub wholes_refused: u64,
     pub batches_refused: u64,
-    /// Short held by the band: free space at the threshold or past it,
-    /// by less than the band.
-    pub banded: u64,
+    /// Data writes refused while low.
+    pub low_refused: u64,
+    /// Calls refused while low, and taken while short.
+    pub calls_refused: u64,
+    pub calls_short: u64,
+    /// A level held by the band: free space at its line or past it, by
+    /// less than the band; low's and short's.
+    pub banded_low: u64,
+    pub banded_short: u64,
     /// Short come by a batch handed `io`, with no post.
     pub by_rows: u64,
 }
@@ -95,16 +103,18 @@ struct Run {
     pending: u64,
     reserve: u64,
     room: u64,
-    /// Whether space is short, by the page's words: it comes below the
-    /// threshold and goes at the threshold plus the band.
-    is_short: bool,
+    /// The level, by the page's words: low comes below the threshold and
+    /// goes at the threshold plus the band; short comes below the threshold
+    /// plus the small room and goes at that line plus the band.
+    level: Level,
     /// Whether a post with room came since the last data write while short.
     freed: bool,
     call: Call,
-    /// The next number of stream 1 and of the marks' stream, and the next
-    /// number in the call's run.
+    /// The next number of stream 1, of the marks' stream and of the calls'
+    /// stream, and the next number in the call's run.
     next: u64,
     marks: u64,
+    calls: u64,
     run: u64,
     trail: Vec<String>,
 }
@@ -125,40 +135,41 @@ impl Run {
             pending: 0,
             reserve: RESERVE,
             room: ROOM,
-            is_short: false,
+            level: Level::Room,
             freed: false,
             call,
             next: 100,
             marks: 100,
+            calls: 100,
             run: 1,
             trail: Vec::new(),
         }
     }
 
-    /// Whether space is short, by the page's words.
-    fn is_short(&self) -> bool {
-        self.is_short
-    }
-
-    /// Short judged again: free space as posted less the bytes handed
-    /// since, below the threshold while not short, below the threshold
-    /// plus the band while short.
+    /// The level judged again: free space as posted less the bytes handed
+    /// since, against each line, its band past it while its level holds.
     fn judge(&mut self) {
         let threshold = self.reserve.saturating_add(self.room);
-        let line = if self.is_short { threshold.saturating_add(BAND) } else { threshold };
-        self.is_short = self.free.is_some_and(|f| f.saturating_sub(self.pending) < line);
+        let band = |on: bool, line: u64| if on { line.saturating_add(BAND) } else { line };
+        let low = band(self.level == Level::Low, threshold);
+        let short = band(self.level != Level::Room, threshold.saturating_add(SMALL));
+        self.level = match self.free.map(|f| f.saturating_sub(self.pending)) {
+            Some(f) if f < low => Level::Low,
+            Some(f) if f < short => Level::Short,
+            _ => Level::Room,
+        };
     }
 
     /// The space told of `changed`, read against the page: told if and
-    /// only if short changed, and the group's flag set then.
-    fn told(&mut self, was: bool, changed: bool) -> Result<(), String> {
-        let now = self.is_short();
-        same("the space's short", self.space.short(), now)?;
+    /// only if the level changed, and the group's level set then.
+    fn told(&mut self, was: Level, changed: bool) -> Result<(), String> {
+        let now = self.level;
+        same("the space's level", self.space.level(), now)?;
         same("told changed", changed, was != now)?;
         if changed {
-            self.short.short(self.space.short());
+            self.short.level(self.space.level());
         }
-        if was && !now {
+        if was != Level::Room && now == Level::Room {
             self.freed = true;
         }
         Ok(())
@@ -167,7 +178,7 @@ impl Run {
     /// A post, a new reserve or a new room: the group's flag set from the
     /// space when it says short changed.
     fn space_input(&mut self, d: &mut Draw, seen: &mut Seen) -> Result<(), String> {
-        let was = self.is_short();
+        let was = self.level;
         let threshold = self.reserve.saturating_add(self.room);
         let changed = match d.below(5) {
             0 => {
@@ -187,8 +198,12 @@ impl Run {
                     threshold + 1,
                     threshold + BAND - 1,
                     threshold + BAND,
+                    threshold + SMALL - 1,
+                    threshold + SMALL,
+                    threshold + SMALL + BAND - 1,
+                    threshold + SMALL + BAND,
                     threshold * 2,
-                ][usize::try_from(d.below(8)).unwrap()];
+                ][usize::try_from(d.below(12)).unwrap()];
                 // io wrote none, some or all of the rows handed since.
                 let written = [0, self.pending / 2, self.pending][usize::try_from(d.below(3)).unwrap()];
                 self.free = Some(f);
@@ -198,28 +213,34 @@ impl Run {
         };
         self.judge();
         let threshold = self.reserve.saturating_add(self.room);
-        if self.is_short && self.free.is_some_and(|f| f.saturating_sub(self.pending) >= threshold) {
-            seen.banded += 1;
+        let free = self.free.map(|f| f.saturating_sub(self.pending));
+        if self.level == Level::Low && free.is_some_and(|f| f >= threshold) {
+            seen.banded_low += 1;
+        }
+        if self.level == Level::Short && free.is_some_and(|f| f >= threshold + SMALL) {
+            seen.banded_short += 1;
         }
         self.trail.push(format!(
-            "space: free {:?}, pending {}, threshold {}, short {}",
+            "space: free {:?}, pending {}, threshold {}, level {:?}",
             self.free,
             self.pending,
             self.reserve + self.room,
-            self.is_short
+            self.level
         ));
         self.told(was, changed)
     }
 
     /// One data write's or one non-data write's verdict, read against the
-    /// page: refused if and only if it is data and space is short.
+    /// page: refused if and only if it is data and the level is not room.
     fn verdict(&mut self, data: bool, refused: bool, what: &str, seen: &mut Seen) -> Result<(), String> {
-        let short = self.is_short();
+        let level = self.level;
+        let short = level != Level::Room;
         if refused != (data && short) {
-            return Err(format!("{what}: refused {refused}, data {data}, short {short}"));
+            return Err(format!("{what}: refused {refused}, data {data}, level {level:?}"));
         }
         if refused {
             seen.refused += 1;
+            seen.low_refused += u64::from(level == Level::Low);
         } else if short {
             seen.kept += 1;
         }
@@ -317,17 +338,40 @@ impl Run {
         same("the twins' hand-in answers", others, b.into_iter().zip(numbers_b).collect())
     }
 
+    /// A call's take, read against the page: refused `disk-full` if and
+    /// only if the level is low; taken, the twin takes it too.
+    fn call(&mut self, seen: &mut Seen) -> Result<(), String> {
+        self.calls += 1;
+        let number = self.calls;
+        let a = self.short.call_as("c", number);
+        let refused = a.iter().any(|s| s.code == DISK_FULL);
+        self.trail.push(format!("call {number}: {a:?}"));
+        let low = self.level == Level::Low;
+        if refused != low {
+            return Err(format!("call {number}: refused {refused}, level {:?}", self.level));
+        }
+        if refused {
+            refused_only("the call's refusal", &a, number)?;
+            seen.calls_refused += 1;
+            return Ok(());
+        }
+        seen.calls_short += u64::from(self.level == Level::Short);
+        let b = self.twin.call_as("c", number);
+        same("the twins' call answers", a, b)?;
+        same("the twins' open batches", self.short.count(), self.twin.count())
+    }
+
     fn through(&mut self, seen: &mut Seen) -> Result<(), String> {
         let (a, sent_a) = self.short.through();
         let (b, sent_b) = self.twin.through();
         self.trail.push(format!("through: {} and {} bytes", a.len(), b.len()));
-        // The short group's batch is handed `io`: it counts at once.
-        let was = self.is_short();
+        // The group's batch is handed `io`: it counts at once.
+        let was = self.level;
         let bytes = u64::try_from(a.len()).unwrap();
         let changed = self.space.spent(bytes);
         self.pending += bytes;
         self.judge();
-        if self.is_short && !was {
+        if self.level != Level::Room && was == Level::Room {
             seen.by_rows += 1;
         }
         self.told(was, changed)?;
@@ -352,12 +396,13 @@ pub fn refusal(seed: u64, runs: u32, inputs: u32) -> Result<Seen, String> {
     for k in 0..runs {
         let mut r = Run::new();
         for _ in 0..inputs {
-            let step = match d.below(16) {
+            let step = match d.below(17) {
                 0..=2 => r.space_input(&mut d, &mut seen),
                 3..=8 => r.ask(&mut d, &mut seen),
                 9 => r.batch(&mut d, &mut seen),
                 10 | 11 => r.hand(&mut d, false, &mut seen),
                 12 => r.hand(&mut d, true, &mut seen),
+                13 => r.call(&mut seen),
                 _ => r.through(&mut seen),
             };
             if let Err(why) = step {
@@ -384,6 +429,8 @@ pub struct Healed {
     pub full_gone: u64,
     pub removed_full: u64,
     pub promoted: u64,
+    /// Transfers given while this server's thread was told short.
+    pub handed_short: u64,
 }
 
 /// One drawn healing run: the built world and what this check fed it.
@@ -396,6 +443,8 @@ struct Heal {
     /// The change in flight: given, and its index once proposed.
     flight: Option<(Got, Option<u64>)>,
     home_at: u64,
+    /// Whether this server's thread is told short.
+    short: bool,
     trail: Vec<String>,
 }
 
@@ -410,7 +459,7 @@ impl Heal {
                 }
             }
         }
-        Heal { b: w.build(), me: w.me, now: NOW, since, flight: None, home_at: 20, trail: Vec::new() }
+        Heal { b: w.build(), me: w.me, now: NOW, since, flight: None, home_at: 20, short: false, trail: Vec::new() }
     }
 
     fn full(&self, l: u8) -> bool {
@@ -446,7 +495,10 @@ impl Heal {
             Got::Promote(x) | Got::Learner(x) if self.full(x) => {
                 return Err(format!("{got:?}: its last ping said full"));
             }
-            Got::Transfer(x, _) if self.full_gone(x) => return Err(format!("{got:?}: full past evict.after")),
+            Got::Transfer(x, _) if self.full(x) => return Err(format!("{got:?}: its last ping said full")),
+            Got::Transfer(x, _) if !letters(&self.b.voters).contains(&x) => {
+                return Err(format!("{got:?}: not a voter"));
+            }
             Got::Place(ref p) => {
                 // The home record's longer placement goes in as it is
                 // (HEAL 2.2): home picked it, not this step.
@@ -463,6 +515,9 @@ impl Heal {
         }
         if let Got::Promote(_) = got {
             seen.promoted += 1;
+        }
+        if let Got::Transfer(..) = got {
+            seen.handed_short += u64::from(self.short);
         }
         if let Got::Remove(x) = got {
             if self.full_gone(x) {
@@ -559,7 +614,7 @@ pub fn healing(seed: u64, runs: u32, inputs: u32) -> Result<Healed, String> {
         }
         let mut h = Heal::new(&w);
         for _ in 0..inputs {
-            let r = match d.below(10) {
+            let r = match d.below(11) {
                 0..=3 => h.step(&mut d, &mut seen),
                 4 => {
                     h.now += [10, ANSWER + 1, AGAIN, EVICT / 3, EVICT + 1][usize::try_from(d.below(5)).unwrap()];
@@ -586,8 +641,14 @@ pub fn healing(seed: u64, runs: u32, inputs: u32) -> Result<Healed, String> {
                     }
                     Ok(())
                 }
-                _ => {
+                9 => {
                     h.handle();
+                    Ok(())
+                }
+                _ => {
+                    h.short = !h.short;
+                    h.b.heal.short(h.short);
+                    h.trail.push(format!("short {}", h.short));
                     Ok(())
                 }
             };
@@ -610,7 +671,11 @@ fn no_data_write_is_taken_while_short() -> Result<(), String> {
             && seen.hands_refused > 0
             && seen.wholes_refused > 0
             && seen.batches_refused > 0
-            && seen.banded > 0
+            && seen.low_refused > 0
+            && seen.calls_refused > 0
+            && seen.calls_short > 0
+            && seen.banded_low > 0
+            && seen.banded_short > 0
             && seen.by_rows > 0;
         if !reached {
             return Err(format!("seed {seed}: a case not reached: {seen:?}"));
@@ -624,7 +689,8 @@ fn no_data_write_is_taken_while_short() -> Result<(), String> {
 fn healing_never_promotes_a_full_follower() -> Result<(), String> {
     for seed in [21, 22, 23] {
         let seen = healing(seed, 300, 60)?;
-        if !(seen.full_learner > 0 && seen.full_gone > 0 && seen.removed_full > 0 && seen.promoted > 0) {
+        let reached = seen.full_learner > 0 && seen.full_gone > 0 && seen.removed_full > 0 && seen.promoted > 0;
+        if !(reached && seen.handed_short > 0) {
             return Err(format!("seed {seed}: a case not reached: {seen:?}"));
         }
     }

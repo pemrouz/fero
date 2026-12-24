@@ -2,6 +2,8 @@
 
 The model [spec/HEAL.md](../../spec/HEAL.md) 5.2 item 6 owes, which V5-58 item 4 moved to slice 2: the mark of [spec/ROWSTORE.md](../../spec/ROWSTORE.md) part 2 at the grain of single loads and stores, with the kernel, the main thread and one cut reader, and three planted mistakes (ROWSTORE part 2, "How it is checked"). No product code. One TLA+ spec, [RowMark.tla](RowMark.tla), one `.cfg` a bound, [run.sh](run.sh), results in `results/`.
 
+`results/` keeps a line for each run and a row for each mutant. The other files this page names there (traces, each run's JSON, the tools' last lines) are in git: `git show f266ec3c:models/rowstore-mark/results/`.
+
 Each claim is marked: *(checked)* by TLC on every reachable state of the stated bound, *(measured)* a count or a time from a run here, *(reasoned)* argued and not run.
 
 ## The question

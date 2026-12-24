@@ -22,6 +22,10 @@ flow = { path = "../flow", features = ["tally"] }
 # kernel's own graph never has it (tools/kernel-switch.mjs).
 rule = { path = "../rule", features = ["switch-env"] }
 
+[dev-dependencies]
+# Reads the ids the kernel's source marks (src/plants.rs).
+rule = { path = "../rule", features = ["plants"] }
+
 # A command line tool: it prints, and it reads the clock for its own timing.
 # So it takes the workspace list without the no_std and no-print lines.
 [lints.rust]

@@ -7,7 +7,7 @@
 // A call whose input cannot be written in 10.1's bytes is refused by the writer, before it is an
 // input, so the tape holds only calls its reader reads (spec/RECORDER.md 2.1). Here, on
 // top, the input written is read as the tape's reader reads its event (world/bytes.ts, held to
-// wire's golden files), before the step. At R3 the line in Rust reads it too.
+// wire's golden files), before the step. The line in Rust reads it too.
 import type { Line } from '../server/line.ts'
 import * as calls from '../server/calls.ts'
 import type { LineStep } from '../server/calls.ts'

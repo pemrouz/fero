@@ -24,7 +24,7 @@
 // client learned too late, or never, that its lease stood). And a renew the client took
 // `conflict` is followed at that tick by a new session's register. Its counts go on the error
 // stream: `lease <config>: lapsed <n>, stopped <n>, renewed late <n>, answered late <n>, renews
-// told conflict <n>`, the last the client's reach (f) (2.20 pick 5).
+// told conflict <n>`, the last the client's reach (f).
 import { CONFLICT, DONE } from '../client/src/codec/code.ts'
 import { type GroupLog, type Rec } from './log.ts'
 import { type History } from './history.ts'
