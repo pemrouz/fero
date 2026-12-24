@@ -1,18 +1,13 @@
 //! The runner's kernel modes, each in a process of its own: what it prints
 //! and how it ends. A process of its own because `kernel-events --off`
 //! switches a rule off, and the switch is one for every thread of a test
-//! run (the kernel's design, 4.5).
+//! run (the kernel's design, 4.4).
 
 use std::process::Command;
 
 /// Runs the runner with `args`: its exit code and its standard output.
 fn run(args: &[&str]) -> (Option<i32>, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_sim-run"))
-        .args(args)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .expect("the runner runs");
+    let out = Command::new(env!("CARGO_BIN_EXE_sim-run")).args(args).output().expect("the runner runs");
     (out.status.code(), String::from_utf8(out.stdout).expect("the runner prints text"))
 }
 

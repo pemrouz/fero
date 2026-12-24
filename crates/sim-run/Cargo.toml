@@ -16,11 +16,6 @@ sim = { path = "../sim" }
 # Named by no line of code: Node owns it, and this turns on its check that
 # no subscription a seal passed over had anything to send.
 flow = { path = "../flow", features = ["tally"] }
-# The rule switch with std: the file named by RULE_HIT_FILE is made when the rule
-# `--off` names is first reached. RULE_OFF switches nothing here, since every call
-# into the kernel sets the switch first. A test build only: it uses std, and the
-# kernel's own graph never has it (tools/kernel-switch.mjs).
-rule = { path = "../rule", features = ["switch-env"] }
 
 [dev-dependencies]
 # Reads the ids the kernel's source marks.

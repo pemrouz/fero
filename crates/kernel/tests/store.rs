@@ -1,9 +1,6 @@
 //! The row store's parts (DESIGN 2.2, 2.3; ROWSTORE parts 2 and 4): long
 //! rows and their free list, the place, the chunks of places, and the
 //! parts at work together against a plain model.
-//!
-//! A test that reaches a rule marker calls `common::arm` first, so a stray
-//! `RULE_OFF` in the shell cannot turn it red (DESIGN 1.3).
 
 extern crate alloc;
 

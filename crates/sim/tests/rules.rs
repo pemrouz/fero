@@ -268,7 +268,7 @@ fn the_manifest_check_can_fail() {
         planted("features = [\"switch\", \"tally\"]", "features = [\"switch\"]"),
         planted("features = [\"switch\", \"tally\"]", "features = [\"switch\", \"tally\", \"x\"]"),
         planted("rule = { path = \"../rule\", features = [\"switch\"] }", "rule = { path = \"../rule\" }"),
-        planted("features = [\"switch\"] }", "features = [\"switch-env\"] }"),
+        planted("features = [\"switch\"] }", "features = [\"plants\"] }"),
         planted("rule = { path", "rule = { default-features = false, path"),
         planted("[lints]\nworkspace = true", "[lints]\nworkspace = false"),
     ];

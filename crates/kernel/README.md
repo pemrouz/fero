@@ -113,7 +113,7 @@ Each file of healing has a set named after it. `<name>.rs` runs its rows, kept i
 
 The timed readings, `*_speed.rs` and `*_time.rs`, are ignored in the suite. Each one's head has its command.
 
-`common::group` makes a test's group with every rule on, so a stray `RULE_OFF` in the shell turns no test red, and `rules.rs` fails a test file that makes one itself. A test that reaches a marker with no group must call `common::arm` first: nothing checks that. `common/peers.rs` plays a Node's Raft peers.
+A test shows that a rule bites by running itself again in a process of its own with the rule off ([copy](../rule/src/copy.rs)). `common::group` switches the rule off there, and a test that reaches a marker with no group calls `common::arm`. `common/peers.rs` plays a Node's Raft peers.
 
 A test of one group builds its asks with `common/ask.rs` and gives them on the bench of `common/bench.rs`, which keeps the log beside the group and reads each answer into named fields. `common/notices.rs` is the plain model of a take, and `common/timing.rs` the loops of the timed readings.
 

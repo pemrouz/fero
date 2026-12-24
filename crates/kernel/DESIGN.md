@@ -31,12 +31,12 @@ Three names used throughout:
 | Crate | std | Depends on | Holds |
 |---|---|---|---|
 | `wire` | `no_std` + `alloc` | nothing | the bytes of SHAPES and the edit laws (2.1, 3.6). No state, no decision, no rule marker |
-| `rule` | `no_std` (std only under `switch-env`) | nothing | the rule marker |
+| `rule` | `no_std` (std only under `plants`, which tests use) | nothing | the rule marker |
 | `raft` | `no_std` + `alloc` | nothing | etcd's Raft, ported, and one file that is not Go's: `seeded.rs`, a seeded random source |
 | `flow` | `no_std` + `alloc` | `wire`, `rule` | the live link's server half (the client's DESIGN 2.10) |
 | `kernel` | `no_std` + `alloc` | `wire`, `rule`, `flow`, `raft` | the group machine, and Node above the groups (2.2, 2.10) |
 | `sim` | `no_std` + `alloc` | `raft`, `kernel`, `wire`, `rule` | the runs beside the plain model (5.3), the event tables (5.2) and the full-stack world |
-| `sim-run` | std | `sim`, `rule` (`switch-env`), `flow` (`tally`) | the command line: `beside`, `kernel-events`, `full` |
+| `sim-run` | std | `sim`, `flow` (`tally`) | the command line: `beside`, `kernel-events`, `full` |
 | `wasm` | std | `sim`, `flow` (`tally`) | the same as a WASM module, so the two builds can be compared (5.4) |
 
 Of these only `wasm` has `unsafe`, where an export needs it. The shell's crates, `io` and `node`, sit above the kernel (SHELL 1.1), which never names them or `sim`.
@@ -57,7 +57,6 @@ What the kernel's wall is for:
 - **Only `src/consensus/`, Node's Raft drive, may name `raft`.** The port's random source needs an atomic, so that sits in the `raft` crate's `seeded.rs`, touched by one thread. Node seeds it from `NodeOpts.seed`, the resource and the group, so a replay draws the same election timeouts.
 - **No code picked by the target.** The native build is 64-bit and the WASM one 32-bit, and both must give the same bytes. A `cfg` reads only a feature or `test`. A scan of words cannot see a `usize` the compiler infers (7.1, risk 10), so the backstop is the compare of the two builds (5.4).
 - **Two counted promises rest on the scan.** It lists each place that copies bytes on the take's path (CP2) and each way to a stream's layers (PK7). A new one turns it red until it is listed with its reason (5.5).
-- **Kernel tests make a group only through `common::group`**, which first switches every rule on. A workspace-wide test run builds `rule` with `switch-env`, so a stray `RULE_OFF` in the shell could turn a test red. A store test that reaches a marker with no group calls `common::arm` first.
 
 ### 1.3 Features, and the switch that must not leak
 
@@ -71,8 +70,7 @@ None is on by default. Off, each compiles to nothing.
 
 Cargo unifies features over one build, so a workspace-wide build turns the kernel's switch on too, and a test inside `kernel` cannot assert `!SWITCHED`. The guards are:
 - the bench, `perf/kernel-vs-best`, lives outside the workspace, and does not compile with `SWITCHED` or `TALLIED` true (CP6);
-- `node tools/kernel-switch.mjs` reads `cargo tree` for the kernel's own graph and fails if any package in it has `switch` or `switch-env` on. It reads each package's features, since the root's own default features draw no edge. It runs again with `--features switch` and must see the switch there;
-- the WASM crate is built alone (`-p wasm`), since `switch-env` would bring `std` into `rule`.
+- `node tools/kernel-switch.mjs` reads `cargo tree` for the kernel's own graph and fails if any package in it has `switch` on. It reads each package's features, since the root's own default features draw no edge. It runs again with `--features switch` and must see the switch there.
 
 ## 2. Modules and types
 
@@ -659,7 +657,7 @@ These pins are counts, so they bite the same on any machine. The counters are th
 | CP3 | A judged record makes one key-index find and one stream-table find. The slots a find reads are counted too, so a walk begun again shows. A bare mark makes one stream find and no key find. | `tests/judge.rs`, `tests/tail.rs` |
 | CP4 | A leader's apply of its own entry hashes no key and parses no record. | `tests/tail.rs`; a scan |
 | CP5 | While nothing listens, a notice is flags, place and version, 40 bytes in memory (`row-store.4`). | `window.rs` |
-| CP6 | The bench runs with `kernel::SWITCHED` and `kernel::TALLIED` false, checked as it compiles. The kernel's own graph has no package with `switch` or `switch-env` on. | the bench; `tools/kernel-switch.mjs` |
+| CP6 | The bench runs with `kernel::SWITCHED` and `kernel::TALLIED` false, checked as it compiles. The kernel's own graph has no package with `switch` on. | the bench; `tools/kernel-switch.mjs` |
 | CP7 | The kernel has no lock, atomic, `Arc`, static or use of an address, and builds without `std`. The one atomic is in `crates/raft/src/seeded.rs`, touched by the kernel thread alone. | a scan in `tests/rules.rs` |
 | CP8 | A plain write is never handed up: `Effects::calls` holds only calls (`writer-judging.9`). | `calls.rs`, the one place that fills it |
 | CP9 | A steady record touches at most 6 tables (key index, places, stream table, slot sequences, tail rows, window) and a batch 2 more (batch rows, writer time); never the overlay, long rows or rests. Outside the batch it writes its value once and a fixed part. With a take each step: 7 tables, and a 32-byte `Saved` with the row's old value. It reads 306 and 338 bytes a record; no bar on that number (7.3 item 8). | `tests/tail.rs` |
