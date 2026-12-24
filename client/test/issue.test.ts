@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { codeName } from '../src/codec/code.ts'
 import { FeroError, refused } from '../src/error.ts'
-import { FROM } from '../src/write.ts'
+import { FROM, refusalOf } from '../src/write.ts'
 import { op, open } from '../src/index.ts'
 import { Client } from '../src/client.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
@@ -140,9 +140,12 @@ test('no hint or message a user reads names a build step or a slice', async () =
     () => lens.connect({ until: 1 }), () => lens.connect(5), () => (f.data as Any).filter(1)]) tryIt(fn)
   take(await fails(lens.get({ consistency: 'any' })))
   for (const w of [f.set(['k'], 1n), f.set(['k'], 1, { while: 'session' }), f.set(['k'], 1, { if: { lock: 'x' } })]) take(await fails(w))
-  // A ttl's and a touch's refusals (spec/SURFACE.md 5.13 pick 12).
-  for (const w of [f.set(['k'], 1, { ttl: 0 }), f.set(['k', 'n'], 1, { ttl: 5 }), f.remove(['k'], { ttl: 5 }), f.touch(['k']), f.touch(['k'], { ttl: 5, lease: 5 }),
+  // A ttl's and a touch's refusals (spec/SURFACE.md 5.13 pick 12), and the leader's bad-arg of a
+  // touch with no ttl (pick 7).
+  for (const w of [f.set(['k'], 1, { ttl: 0 }), f.set(['k', 'n'], 1, { ttl: 5 }), f.remove(['k'], { ttl: 5 }), f.touch(['k'], { ttl: 5, lease: 5 }),
     f.touch(['k', 'n'], { ttl: 5 }), f.set(['k'], () => 1, { ttl: 5 })]) take(await fails(w))
+  const leader = { ask: 0, stage: 0, code: 7, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }
+  take(refusalOf(leader as Any, { outcome: 'refused', resource: 'r', key: ['k'] }))
   // set(fn)'s refusals (spec/SURFACE.md 5.10 picks 2, 4, 6 and 7).
   for (const w of [f.set([], () => 1), f.set(['k'], () => 1, { from: {} }), f.set(['k'], () => 1, { if: { absent: true } }), f.set(['k'], () => () => 1)]) take(await fails(w))
   take(await fails(f.batch([{ key: ['k'], value: () => 1 }])))
