@@ -85,6 +85,12 @@ impl Ties {
         self.table.get(&r).copied().unwrap_or_default()
     }
 
+    /// Whether a key in the overlay has a tie at the log end.
+    #[inline]
+    pub(crate) fn in_overlay(&self) -> bool {
+        !self.overlay.is_empty()
+    }
+
     /// The overlay key `id`'s tie at the log end, 0 for none: one test
     /// while no key in the overlay has one.
     #[inline]

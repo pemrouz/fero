@@ -438,11 +438,33 @@ impl More<'_> {
     }
 }
 
-/// Whether a data change may tie its row (SHAPES 5.2 field 3 bit 1): a
-/// whole-row update with no `at`, in a stream a lease may bind, not 0 (the
-/// slot leader's own) and with no bit 63 (a deriver reader's).
-fn ties(n: &Numbers, change: &Change<'_>) -> bool {
-    change.ty() == Type::Update && change.at().is_none() && change.path().left() == 0 && n.stream != 0 && !n.is_mark()
+/// Whether a record that sets more-flags bit 1 may tie its row (SHAPES 5.2
+/// field 3 bit 1): a data change that is a whole-row update with no `at`, in
+/// a stream a lease may bind, not 0 (the slot leader's own) and with no bit
+/// 63 (a deriver reader's). `bytes` are the record's, read once already, and
+/// this reads its head and its key again. Only such a record asks, so it is
+/// out of line, and nothing on a plain record's read touches the change
+/// before it is handed out: a read of it there keeps the body in memory and
+/// copies every record out (V5-70).
+///
+/// # Errors
+/// None for a data change [`Reader::record_as`] has read; as
+/// [`Reader::numbers`] and [`Reader::key`].
+#[cold]
+#[inline(never)]
+fn ties(bytes: &[u8]) -> Result<bool, Refused> {
+    let mut outer = Reader::new(bytes);
+    let len = outer.varint()?;
+    let mut r = Reader::new(outer.take(len)?);
+    let kind = r.u8()?;
+    if record_kind(kind) != KIND_CHANGE || Type::from_code(kind)? != Type::Update || kind & HAS_AT != 0 {
+        return Ok(false);
+    }
+    r.more_flags()?;
+    r.varint()?;
+    let n = r.numbers()?;
+    let (_, path) = r.key()?;
+    Ok(path.left() == 0 && n.stream != 0 && !n.is_mark())
 }
 
 /// Appends fields 1, 2 and 4 to 7: the length of a record whose fields after
@@ -658,12 +680,10 @@ impl<'a> Reader<'a> {
     /// second more-flags byte, which sets a flag past bit 6; and as
     /// [`Reader::varint`], [`Reader::text`] and [`Reader::position`] for
     /// fields 12 and 13.
-    fn more_fields(more: &[u8], body: &Body<'_>, tail: &'a [u8]) -> Result<(), Refused> {
+    fn more_fields(more: &[u8], body: &Body<'_>, tie: bool, tail: &'a [u8]) -> Result<(), Refused> {
         let may = match body {
             Body::Skipped { .. } => return Ok(()),
-            Body::Change { numbers, change } => {
-                MORE_EXPIRY | MORE_LOCK | if ties(numbers, change) { MORE_TIE } else { 0 }
-            }
+            Body::Change { .. } => MORE_EXPIRY | MORE_LOCK | if tie { MORE_TIE } else { 0 },
             Body::Outcome { outcome: Outcome::Nothing, .. } => MORE_LOCK,
             Body::Outcome { .. } | Body::Mark { .. } => 0,
         };
@@ -816,7 +836,8 @@ impl<'a> Reader<'a> {
         };
         let tail = r.rest();
         if !more.is_empty() {
-            Reader::more_fields(more, &body, tail)?;
+            let tie = more.first().is_some_and(|f| f & MORE_TIE != 0) && ties(outer.since(*self))?;
+            Reader::more_fields(more, &body, tie, tail)?;
         }
         let bytes = outer.since(*self);
         *self = outer;
