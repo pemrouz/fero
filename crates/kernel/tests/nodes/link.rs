@@ -69,7 +69,7 @@ fn n_link_a_hello_that_does_not_read_or_of_another_version_closes_its_link() {
     let cut = hello(Role::Client, [0; 16]);
     bodies.push(("cut".into(), cut[..cut.len() - 1].to_vec()));
     bodies.push(("empty".into(), Vec::new()));
-    assert_eq!(bodies.len(), 19);
+    assert_eq!(bodies.len(), 20);
     for (n, (name, body)) in bodies.iter().enumerate() {
         let link = u32::try_from(n).unwrap() + 1;
         assert_eq!(t.step(NodeIn::LinkUp { link, hello: body }), [(link, BAD_SHAPE)], "{name}");
