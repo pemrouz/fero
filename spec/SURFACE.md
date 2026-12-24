@@ -987,7 +987,6 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **34. A plain handed-in write that no batch could hold is taken while the batch before waits for its place in the log** (5.6, "A gap, not fixed yet"). Its record passes 1 MiB; it should be `too-large`, as a hand-in taken whole already is. The way: the same check in `crates/kernel/src/hand.rs`, for each write. Closes at A3's next frame, with item 16.
 - **35. The fence table has no bound** (5.16): an applied fence stays (`fence-tokens.2`), and a cap that dropped one would let an older holder through. The bound is in how the lock library names locks, and closes with it (slice 6).
 - **37. The snapshot's fences, ends and ties** (SHAPES 9, field 8). Table 2 holds the fences, by slot and then name, rising; no table holds a row's end (5.13) or its tie (5.17) yet. The cut writes the applied layer and the load fills both. Until then a copy loaded from one has none of them, so its rows never expire nor go with their session; no running server loads one yet. Closes with the healing lane's next change to `snap.rs`.
-- **38. No world draws a tie** (5.17), as none draws a lock: `undrawn` in `crates/sim-run/tests/kernel.rs` gains `"presence-rows.4"`, `"presence-rows.5"`, `"presence-rows.6"` after the two `fence-tokens` ids (`[&str; 17]`), its comment saying they bite in the kernel's `tests/tied.rs`, switched; each `--off` then reads `no table goes red, of 37`, and `kernel-events` 37 of 37 green. Until then sim-run's test of the ids is red. For a world to draw a tie, the simulator's threads (`full_threads.rs`) carry each step's `Node::registers` as form 24 to every other thread but the front and hand a thread's first open the life's set beside form 4, as `io`'s relay does.
 - **39. A server with no copy of a `#sessions` group** never knows that group's sessions, so it refuses their tied writes `retry`, and it is fed no lapse of them either. In slice 1 every server holds every group. Closes with slice 2's placement (`presence-rows.6`'s one follow a process).
 
 Closed, and still cited by number:
@@ -996,6 +995,7 @@ Closed, and still cited by number:
 - **16.** A plain field write's row is checked, and a merge's (5.16 pick 5).
 - **29.** The writer time a ttl counts from never goes back in a term (5.13).
 - **31.** A quiet group's row expires at a tick, with no write to wake it (5.13).
+- **38.** No world draws a tie: the three `presence-rows` ids are pinned `undrawn` (`crates/sim-run/tests/kernel.rs`), each biting in the kernel's `tests/tied.rs`.
 
 ### 7.3 Owner points
 
