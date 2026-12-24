@@ -672,7 +672,7 @@ With several kernel threads no thread learns of another's apply in the same step
 
 The life's client is made with `lease: true` and renews every third of `session.ms`. `Main.due()` names the next renew, and the shell steps when it passes. `Main.tickersDue()` leaves the lease out, for a wait that must end: a lease is always due. An own write may end `lapsed`; the client then takes a new session at once.
 
-A deriver's marks (streams with bit 63 set) and the slot leader's stream 0 have no lease. Which lease binds a run's stream is open (7.2).
+A deriver's marks (streams with bit 63 set) and the slot leader's stream 0 have no lease. Which lease binds a run's stream is open (7.2). So a handler's `while: 'session'` is `bad-arg` (`IN_HANDLER` in `run.ts`; SURFACE 5.17 pick 1); a tie on a mark or in stream 0 is `BadKind` in the kernel.
 
 ### 2.13 A fresh point: a group's read index
 

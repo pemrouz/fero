@@ -4,7 +4,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
-- **Built**, each with its picks and tests: a row's version on every read, and a row's `absent` and `present` guards (5.5); the leader's read at the log end, a field's guards, ops (5.6); config (5.7); batches (5.8); merges and rooms (5.9); size limits, `set(fn)`, the limit on waiting writes (5.10); `equals` (5.11); `ttl`, `touch` and expiry (5.13); one notice for each changed row in a take (5.15); locks and fences (5.16). 5.12 and 5.14 hold the speed of merges and of a client's streams.
+- **Built**, each with its picks and tests: a row's version on every read, and a row's `absent` and `present` guards (5.5); the leader's read at the log end, a field's guards, ops (5.6); config (5.7); batches (5.8); merges and rooms (5.9); size limits, `set(fn)`, the limit on waiting writes (5.10); `equals` (5.11); `ttl`, `touch` and expiry (5.13); one notice for each changed row in a take (5.15); locks and fences (5.16); rows tied to a session (5.17). 5.12 and 5.14 hold the speed of merges and of a client's streams.
 - **Not built yet**: the rest of the judge (2.1), app rules (2.2), credits (2.3), the log over a link (2.4), most read options (2.5), methods in full (2.7) and methods that act alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the second part of `data`'s work (2.15), the examples (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
@@ -39,7 +39,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3; 6 in
 
 | Part | Rules | Runs in | Section | Built |
 |---|---|---|---|---|
-| The judge in full | `field-guards.1`, `field-records.1`, `.2`, `judged-writes.2`, `.3`, `.5`, `shape-rule.1`, `writer-judging.6`, `.8`, `room-write.1`, `.2`, `writer-time.4`, `.5`, `fence-tokens.1`, `.2`, `presence-rows.4` to `.6`, `stream-rows.1`, `.2` | the kernel; `stream-rows` in TypeScript (7.2 item 10) | 2.1 | all but `shape-rule.1`, `presence-rows`, `stream-rows` |
+| The judge in full | `field-guards.1`, `field-records.1`, `.2`, `judged-writes.2`, `.3`, `.5`, `shape-rule.1`, `writer-judging.6`, `.8`, `room-write.1`, `.2`, `writer-time.4`, `.5`, `fence-tokens.1`, `.2`, `presence-rows.4` to `.6`, `stream-rows.1`, `.2` | the kernel; `stream-rows` in TypeScript (7.2 item 10) | 2.1 | all but `shape-rule.1`, `stream-rows` |
 | App rules and the hold | `app-judging.1` to `.4`, `leader-code.1`, `.2`, `fold-version.2` | the kernel's hold; the rules in the server's TypeScript | 2.2 | no |
 | Credits and pacing | `subscribe.17`, `.19`, `.33`, `.34`, `admission-credits.1` to `.4`, `write-surface.12`, `srchi-marks.13` | `flow` and the link threads; the client | 2.3 | `write-surface.12`, and with it the limit of `admission-credits.4` |
 | The log over a link | `log-reader.1` to `.8`, `positions.4` to `.7`, `position-args.2`, `changes.1`, `.2`, `commit-object.3`, `.4` | `flow` and Node; the client | 2.4 | no |
@@ -96,14 +96,13 @@ Slice 4 makes no need of the hosted stage harder:
 
 ### 2.1 The judge in full
 
-**Built, in part.** The kernel judges every built-in check in Rust, at the log end, with no JavaScript; [crates/kernel/DESIGN.md](../crates/kernel/DESIGN.md) 2.5 has the order and the tables. The checks on a value: a row's `absent` and `present` (5.5); a field's, ops, and the size of what the leader made (5.6); a batch as one entry or none (5.8); merges and room writes (5.9); `equals` (5.11, bar V5-70); `ttl`, `touch` and expiry (5.13); locks and fences (5.16). Three picks hold for all of them:
+**Built, in part.** The kernel judges every built-in check in Rust, at the log end, with no JavaScript; [crates/kernel/DESIGN.md](../crates/kernel/DESIGN.md) 2.5 has the order and the tables. The checks on a value: a row's `absent` and `present` (5.5); a field's, ops, and the size of what the leader made (5.6); a batch as one entry or none (5.8); merges and room writes (5.9); `equals` (5.11, bar V5-70); `ttl`, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17). Three picks hold for all of them:
 - *One read of the log end, by a walk* (pick 1). The judge takes the applied row and folds on it the records judged since. The other way, a pending value kept for each row, was timed and is slower. It stays behind the kernel's cargo feature `overlay`, in no build that ships, until the laptop has read both (5.6).
 - *A record holds the result, never the op* (pick 3). So a follower and a client apply plain values, and the two applies stay one law (`fold-all.1`).
 - *An expiry is a record* (pick 4). So every copy removes the row at one place in the log, and no copy reads a clock.
 
 **Not built yet:**
 - **A missing parent** (`shape-rule.1`). A field write whose parent is missing is to be refused `absent-path`, before the judge's other checks. Today a clean `{}` is made there. It waits for the simulator's plain model (7.2 item 13).
-- **Rows tied to a session** (`presence-rows.4` to `.6`): framed in 5.17.
 - **`rows: false`** (`stream-rows.1`, `.2`). Such a resource logs its records, sends them on and folds none; the kernel is told so at the open. An op, a claim or a guard on it is refused `no-rows`, and so is a `get`, a `connect` or a `past` on its lens, by the client. Which side refuses the op is open (7.2 item 10).
 - **Smaller gaps** of ops (5.6), of merges and rooms (7.2 items 17 to 19) and of `ttl` and `touch` (5.13).
 
@@ -185,7 +184,7 @@ Already so in the code: positions are made only when read (`connect.9`); links o
 
 **Not built yet:**
 - *The server's half of `methods-only`* (`write-surface.14`, `.15`; 7.2 item 22). A resource with methods takes no plain write, bare mark or claim from a client. The client refuses them from its method table, which is empty until an open's answer brings it (2.7). The server is to refuse one sent anyway.
-- *The write options* `timeout` and `while`, and `once` (slice 6): refused `bad-arg` where they are issued.
+- *The write option* `timeout`, and `once` (slice 6): refused `bad-arg` where they are issued.
 - *A merge as a batch's item* (7.2 item 17) and *a resource of depth 2 for users* (7.2 item 19), without which only tests reach rooms.
 
 ### 2.7 Methods in full
@@ -529,8 +528,8 @@ Words used here, in 5.9 and in 5.10, beside those of "Before you read":
    - Refused, only the refused change is answered. Refused whole, `too-large` or `cross-partition`, its first change is.
    - When its batch is dropped or lost, or it comes late, each change is answered `unknown`. A refusal that was still waiting on a dropped or lost batch is also told `unknown`, and is then the only answer.
    - One that does not fit waits whole for the seal. It is never split, so Node's line, which cuts a plain hand-in and sends the rest again, never sends a part of it without bit 7.
-9. **`f.batch` where it is issued** (API.md 3.6; `client/src/batch.ts`). Each item is `{ key, value }` or `{ key, remove: true }`, with `if`, and `ttl` on a row's value (5.13 pick 12). It answers `Ack[]` in the items' order, each with its item's key. An empty list answers `[]`; a list of one goes as that one write and answers one `Ack` in a list. A refusal sends nothing:
-   - `bad-arg`: a list that is not an array; an item that is not a plain object, has another key, or has both or neither of `value` and `remove`; a function as a value; a merge (5.9, merges, item 1); a `ttl` on a remove; `from` in the options, since a batch takes no mark. Not built yet, so `bad-arg` too: `once` (slice 6), `timeout`, and a row item's `while`.
+9. **`f.batch` where it is issued** (API.md 3.6; `client/src/batch.ts`). Each item is `{ key, value }` or `{ key, remove: true }`, with `if`, and `ttl` and `while` on a row's value (5.13 pick 12, 5.17). It answers `Ack[]` in the items' order, each with its item's key. An empty list answers `[]`; a list of one goes as that one write and answers one `Ack` in a list. A refusal sends nothing:
+   - `bad-arg`: a list that is not an array; an item that is not a plain object, has another key, or has both or neither of `value` and `remove`; a function as a value; a merge (5.9, merges, item 1); a `ttl` or `while` on a remove; `from` in the options, since a batch takes no mark. Not built yet, so `bad-arg` too: `once` (slice 6) and `timeout`.
    - `bad-path`: an item's key that is not an array. Any other fault of a key is refused as a write's is.
    - `cross-partition`: items in two partitions (`write-surface.6`).
    - An op is taken as an item's whole value. `batch` on a lens is `no-such-method`, and its hint names `f.batch`.
@@ -635,7 +634,7 @@ What a client checks before it sends a write, beside the key and the value: its 
    - A read after a `conflict` is made in a later microtask, once the whole frame is folded, never inside the fold.
 4. **`set(fn)` on a field** (`write-surface.8`) guards by the field, not by the row's version, so a write to a sibling field does not make it try again. It sends `if: { equals: now }` of the value it read (5.11), or `if: { absent: true }` on the field when it read `undefined`. On a missing row the leader then refuses it `absent-row`, as any field write.
 5. **The wait before a retry** (`write-surface.9`). Where a selection here holds the row, the next read waits until its fold has passed the version the `conflict` named, and then reads the store. Elsewhere it is a one-time read, whose floor is already at or past that version, since a refusal's `current` counts as seen (`positions.2`). A destroy of its handle ends a waiting `set(fn)` `destroyed`.
-6. **`set(fn)`'s options.** It takes no mark, so `from` is `bad-arg` (`srchi-marks.15`), and it makes its own guard, so `if` is `bad-arg`. On a field, `ttl` and `while` are `field-ttl`. On a row they are `bad-arg`, not built yet, and so are `once` and `timeout`.
+6. **`set(fn)`'s options.** It takes no mark, so `from` is `bad-arg` (`srchi-marks.15`), and it makes its own guard, so `if` is `bad-arg`. On a field, `ttl` and `while` are `field-ttl`. On a row they are `bad-arg` (5.13 pick 12, 5.17 pick 1); `once` and `timeout` are too, not built yet.
 7. **The forms.** An assignment of a function is a `set(fn)` with no answer: a refusal where it is issued throws, and what ends it later goes to the fault printer as one line (`fault.1`), since no one holds its handle. A batch's item whose value is a function is `bad-arg`. *Not built yet:* `set(fn)` in a handler, whose reads come with methods in full (2.7), and on a server's own line. Both are `bad-arg`.
 8. **The queue's limit** (`write-surface.12`; `client/src/queue.ts`). A client holds at most 512 app writes not yet answered, and at most 64 MiB (2^26) of their encoded bytes. Past either, a write is refused `backpressure` where it is issued, nothing sent and no number taken: a verb's handle rejects, an assignment throws. Its `retryAfter` is 50 ms, the client's own wait after a not-now refusal.
    - It counts a set, a remove, a touch, an assignment, an op, a batch or a room write as one each, and each write of a `set(fn)`. Any end frees its place, a refusal or a timeout too.
@@ -774,7 +773,7 @@ The bytes are in [SHAPES.md](SHAPES.md) 5.2, 7.5 and 10.2; the judge's and the s
 12. **What an app writes.** `set(v, { ttl })` on a row's lens and in the array form, a batch's row item's `ttl`, and a handler's `set` and batch item (`server/run.ts`). `touch({ ttl, if })` on a row's lens, or `f.touch([key], opts)`. `if: { expired: true }` on any write that takes an `if`.
     - A ttl is a `Duration`: a number of milliseconds, or a text of a number and `ms`, `s`, `m`, `h` or `d`, in small letters. It is rounded up to a whole millisecond, and must then be 1 to 2^53 − 1; else `bad-arg`, and nothing is sent.
     - The number in the text is any that `Number()` reads, since the type `${number}` lets each through: `'1e3s'`, `'.5s'`, `'+1s'`, `'0x10s'`. A decimal is read exactly from its digits, so `'2.007s'` is 2,007 ms, where a float's product gives 2,008.
-    - A ttl on a remove and on `set(fn)` is `bad-arg`. A touch on a field is `bad-path`; with a `lease`, with a deriver's `from`, or in a handler it is `bad-arg`. A row's `while`, and `once` and `timeout`, stay `bad-arg`: not built yet.
+    - A ttl on a remove and on `set(fn)` is `bad-arg`. A touch on a field is `bad-path`; with a `lease`, with a deriver's `from`, or in a handler it is `bad-arg`. A handler's `while` is `bad-arg` (5.17 pick 1); `once` and `timeout` stay `bad-arg`: not built yet.
 
 **A quiet group.** Rows go at a seal, and at a step's end Node seals only the groups the step touched, so that quiet groups cost a write nothing ([SHELL.md](SHELL.md) 2.15). So a group that takes no write needs a wake. Each Node keeps one heap of them, pairs of an end and a resource (`Node::wakes`).
 - A group owes Node its earliest end when an end goes below every other in its heap, when its heap is built, and when its last wake passed (`Expiry::owes`). Its next seal pushes that end (`Node::wake_push`).
@@ -790,7 +789,7 @@ The bytes are in [SHAPES.md](SHAPES.md) 5.2, 7.5 and 10.2; the judge's and the s
 
 **Not built yet.**
 - `touch()` with no ttl (7.3 item 26) and a handler's touch (7.2 item 28).
-- Leases and their touch, `while: 'session'`, and what makes the reasons `max`, `where` and `session` (section 6, A3 and A9). `changes()` with its `reason` (2.4).
+- Leases and their touch, and what makes the reasons `max` and `where` (section 6, A3 and A9). `changes()` with its `reason` (2.4).
 - *A thread that parks.* Once a thread whose groups are all quiet stops ticking ([HEAL.md](HEAL.md) 2.9), its earliest wake must be one of the times it wakes for, or its rows never expire. Owed at the step that builds the park (HEAL's G11).
 
 **Tests.** The test world writes no ttl yet; 5.1 plans its `ttl` monitor.
@@ -888,25 +887,25 @@ The bytes are SHAPES 5.2 (more-flags bit 2, field 13) and 7.5 (guard 5); the tab
 
 A row written `while: 'session'` is **tied** to the writer's session: it goes when the session's lease lapses in `#sessions` (V5-54), as a presence row should. The tie is the write's stream, which is the client's session (the client's page, 2.7), so a record holds it as a flag (`presence-rows.4`). A group's leader takes a tied write only from a session whose lease its server has applied (`presence-rows.5`), and once a lapse is fed to the group, its leader removes the session's rows by expiries in its own log (`presence-rows.6`).
 
-The bytes are SHAPES 5.2 (more-flags bit 1, no field) and 7.5 (field 14's bit 1); the known sessions, the ties and the order of the removes, the kernel page ([DESIGN](../crates/kernel/DESIGN.md) 2.5, "Rows tied to a session").
+The bytes are SHAPES 5.2 (more-flags bit 1, no field) and 7.5 (field 14's bit 1); the known sessions, the ties and the removes, the kernel page ([DESIGN](../crates/kernel/DESIGN.md) 2.5, "Rows tied to a session"); a register's crossing, SHELL 2.15.
 
 **The picks.** Each is the builder's (V5-40).
 
-1. **What ties.** A whole-row set, plain or an op, on a row's lens and in the array form, and a batch's row item, with `while: 'session'`. A field write keeps its row's tie as it is; `while` on one stays `field-ttl`. A later whole-row write without `while` unties the row, and one under another session ties it to that one. A ttl and a tie may stand together: whichever ends first removes the row. `while` on a remove, `set(fn)`, a touch, a merge, a room write, a marked write and a handler's write is `bad-arg` (a handler's stream has no lease yet: [server DESIGN](../server/DESIGN.md) 2.12), and so is any `while` on a client made without a lease.
-2. **When the client sends it.** Only once its lease's register is `done`; before, it waits, as a write waits for its link. After a lapse, a tied write not yet sent goes under the new session.
-3. **A session the server does not know** (`presence-rows.5`). Each kernel thread keeps the sessions whose register it has applied and whose lapse it has not. A tied write of a session neither among them nor lapsed is refused `retry` before it is judged, so it is logged nowhere; the client sends it again by itself. So `retry` is only one server's apply behind another's answer. A register crosses to every kernel thread in one phase, since a thread that does not know it yet only says `retry` (SHELL 2.15). A lapsed session's goes on to its group, and meets `lapsed` as every attempt of it does now.
+1. **What ties.** A whole-row set, plain or an op, on a row's lens and in the array form, and a batch's row item, with `while: 'session'`. A field write keeps its row's tie; `while` on one is `field-ttl`. A later whole-row write without `while` unties the row, and one under another session ties it to that one. A ttl and a tie may stand together: the first to end removes the row. `while` on a remove, `set(fn)`, a touch, a merge, a room write, a marked write, a stream its caller gives and a handler's write is `bad-arg` (its stream has no lease: [server DESIGN](../server/DESIGN.md) 2.12), and so is any `while` on a client made without a lease.
+2. **When the client sends it.** Only once its lease's register is `done`; until then it waits, and each later write of its stream and slot waits behind it. When the session moves on, a tied write not yet sent goes under the new one. One unsent after 10 s ends `timeout`.
+3. **A session the server does not know** (`presence-rows.5`). Each kernel thread keeps the sessions whose register it has applied and whose lapse it has not. A tied write of a session neither among them nor lapsed is refused `retry` before it is judged, so it is logged nowhere; the client sends it again. A register crosses to every kernel thread in one phase. A lapsed session's goes on to its group, and meets `lapsed` there.
 4. **The tie on every copy** (`presence-rows.4`). The apply notes each tied row's session as applied and at the log end, as the ends are (5.13 pick 4). A batch or hand-in put back undoes the log end's ties. A row with no tie costs no byte.
-5. **The removes** (`presence-rows.6`). When a group is fed a lapse, its leader logs an expiry of each row tied to that session at the log end, reason 4 `session` (SHAPES 11.3), in its next batch, as a ttl's (5.13 pick 3). A new leader does the same at its gain for each fed session that still has rows. A follower writes none. A row that ended first by its ttl is gone; the second finds no row.
+5. **The removes** (`presence-rows.6`). When a group is fed a lapse, its leader logs an expiry of each row tied to that session at the log end, reason 4 `session` (SHAPES 11.3), in its next batches, as a ttl's (5.13 pick 3). A new leader does the same at its gain for each fed session that still has rows. A follower writes none. A row that ended first by its ttl is gone; the second finds no row.
 
-**The tests.** `crates/kernel/tests/tied.rs`: S1 runs seeded tied, untied and field writes, ttls, put backs, registers and lapses, losses and gains, against a model of the ties and the known sessions on a leader and a follower, checking every answer, record's flag and expiry, both layers and the tables' sizes each step; S2 names each case. `wire`'s goldens hold a tied record and an ask's bit 1. The client's tests cover pick 1's forms and pick 2's wait. Each bites on a planted form and with each rule off.
+**The tests.** `crates/kernel/tests/tied.rs`: S1, seeded, against a model on a leader and a follower, at every step; S2 names each case; `tieds/known.rs` a Node's door, `tieds/time.rs` the readings. `crates/io/tests/shared.rs` a register's crossing; `wire`'s goldens hold the bytes; the client's `tie.test.ts` picks 1 and 2. Each bites on a planted form and with each rule off. No world draws a tie (7.2 item 38).
 
-**The readings**, on the fat LTO build (V5-73), against v5 before ties, lines fixed first.
+**The readings**, on the fat LTO build (V5-73), against v5 before ties, lines fixed first *(counted)*.
 
-| Reading | Line |
-|---|---|
-| A plain write, `Group::step_held` an ask; a record at 1 and 64 writers, at a million rows and at PK2's; a follower's record | within 5 of the base |
-| A tied write, an ask, with 1, 1,000 and 100,000 sessions known; a follower's tied record | recorded, with its misses |
-| A lapse fed to a group with 1, 100 and 10,000 rows tied to the session: the leader's instructions a row removed | recorded |
+| Reading | Line | Read |
+|---|---|---|
+| A plain write, `Group::step_held` an ask; a record at 1 and 64 writers, at a million rows and at PK2's; a follower's record | within 5 of the base | −14.32; +3.01, +3.01; +2.91, +2.90; −0.01 |
+| A tied write, an ask, with 1, 1,000 and 100,000 sessions known; a follower's tied record | recorded, with its misses | 15,022, 15,018, 16,381 (plain 10,932 to 11,175), LL misses 6.5, 5.8, 0.1; 8,149 (plain 5,382) |
+| A lapse fed with 1, 100 and 10,000 rows tied: the leader's instructions a row removed | recorded | 37,197, 6,002, 6,375 |
 
 ## 6. Order of work
 
@@ -919,7 +918,7 @@ Each step has a short code, which comments, tests and other pages use.
 - AV: versions on reads, and a row's `absent` and `present` (5.5).
 - A1: config (5.7).
 - A2, all but the row below: the log-end read, field guards and ops (5.6), batches (5.8), merges (5.9), `equals` (5.11), and their speed (5.12, 5.14).
-- A3, its first parts: rooms (5.9); ttl, `touch` and expiry (5.13); locks and fences (5.16).
+- A3, its first parts: rooms (5.9); ttl, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17).
 - A8, all but the row below: `too-large`, the root, `set(fn)`, the write queue's limit, and `methods-only` on a client (5.10).
 - One notice a row a take (5.15).
 - AD's first part, in `data` 5 (2.15): the commit object and versions in the diff (`data-sink.1` to `.4`), three fixes (`data-fixes.1` to `.3`) and the build id (`data-contract.1`). fero pins it in [tools/data.mjs](../tools/data.mjs).
@@ -932,7 +931,7 @@ Each step has a short code, which comments, tests and other pages use.
 | AN | the step in the same model (5.2) | its reading; ten planted mistakes caught | AM |
 | AD | `data` 5's second part (2.15): the lens handle (`data-lens.1`, `.2`), path subscriptions found by key (`data-paths.1`), sources of two levels (`data-store.6`, `.7`), bytes a row (`data-store.9`), views owned by their handle (`data-views.1`), the schedule version (`data-contract.2`) | `data`'s suite and pins; fero's pin moved | |
 | A2 | `shape-rule.1` (7.2 item 13); a merge as a batch's item (7.2 item 17); `op.max` and `op.min` on texts, `op.push` and `op.now` (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
-| A3 | rows tied to a session (`presence-rows.4` to `.6`); `rows: false` (`stream-rows.1`, `.2`); `touch()` with no `ttl` (7.3 item 26) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
+| A3 | `rows: false` (`stream-rows.1`, `.2`); `touch()` with no `ttl` (7.3 item 26); a tie in the world (7.2 item 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
 | A5 | credits and pacing (2.3) | `pace`; `credit`; PERF-11 with credits | |
 | A6 | the log over a link, positions, `changes()` with a remove's `reason`, the commit object (2.4) | `log`; `log-exact` | A5 |
@@ -987,7 +986,7 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **35. The fence table has no bound** (5.16): an applied fence stays (`fence-tokens.2`), and a cap that dropped one would let an older holder through. The bound is in how the lock library names locks, and closes with it (slice 6).
 - **36. The simulator meets locks.** `undrawn` in `crates/sim-run/tests/kernel.rs` gains `"fence-tokens.1"`, `"fence-tokens.2"` (`[&str; 14]`), biting in the kernel's `tests/fences.rs`, switched. KM5 leaves out a `lock` guard, judged now; it takes an add of a text, as the kernel's `G::LeftOut` (`tests/nodes/mod.rs`): in `crates/sim/src/kernel_events/bench.rs`, `Ask`'s `lock` becomes `text_add`, `write()`'s guard `self.guard.map_or(Guard::None, |seq| Guard::Version(version(seq)))`, and a `text_add` returns `put_ask_op_write(&mut out, self.marked, &rows, &path, &bytes(&Value::Text("a".into())), guard, Op::Add)`'s bytes; in `marks.rs`, KM5 asks `.text_add()`, "an add of a text is left out". Until then KM5 and four sim-run tests are red. Closes with the world lane's next change there.
 - **37. The snapshot's fences, ends and ties** (SHAPES 9, field 8). Table 2 holds the fences, by slot and then name, rising; no table holds a row's end (5.13) or its tie (5.17) yet. The cut writes the applied layer and the load fills both. Until then a copy loaded from one has none of them, so its rows never expire nor go with their session; no running server loads one yet. Closes with the healing lane's next change to `snap.rs`.
-- **38. No world draws a tie** (5.17), as none draws a lock: `undrawn` in `crates/sim-run/tests/kernel.rs` gains `presence-rows.4` to `.6`, biting in the kernel's `tests/tied.rs`, switched. The exact change is named at the build.
+- **38. No world draws a tie** (5.17), as none draws a lock: `undrawn` in `crates/sim-run/tests/kernel.rs` gains `"presence-rows.4"`, `"presence-rows.5"`, `"presence-rows.6"` after item 36's two (`[&str; 17]`; `15` alone), its comment saying they bite in the kernel's `tests/tied.rs`, switched. With item 36's change each reads `no table goes red, of 37`, and `kernel-events` 37 of 37 green; until then sim-run's test of the ids is red, as for item 36. For a world to draw a tie, the simulator's threads (`full_threads.rs`) carry each step's `Node::registers` as form 24 to every other thread and hand a thread's first open the life's set beside form 4, as `io`'s relay does.
 - **39. A server with no copy of a `#sessions` group** never knows that group's sessions, so it refuses their tied writes `retry`, and it is fed no lapse of them either. In slice 1 every server holds every group. Closes with slice 2's placement (`presence-rows.6`'s one follow a process).
 
 Closed, and still cited by number:
