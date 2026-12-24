@@ -51,6 +51,7 @@ use crate::full_disk::{first_applied, flush_ticks, pieces, spread, Disk as Store
 use crate::full_journal::{Journal, Rot};
 pub use crate::full_machines::{Changes, Machines};
 use crate::full_monitor::{Monitor, Role, Seen};
+use crate::full_short::Post;
 use crate::full_threads::{self as threads, Heard, Hub};
 use crate::num::{ix, ix64, len64};
 use crate::rng::mix;
@@ -334,9 +335,9 @@ impl FullConfig {
     }
 
     /// The configurations, by name, in the WASM build's order.
-    pub const ALL: [&'static str; 15] = [
+    pub const ALL: [&'static str; 16] = [
         "base", "solo", "derive", "crash", "two", "methods", "behind", "cut", "cut-one", "churn", "still", "disk",
-        "grow", "heal", "wipe",
+        "grow", "heal", "wipe", "short",
     ];
 
     /// A configuration by its name.
@@ -358,6 +359,7 @@ impl FullConfig {
             "grow" => Some(FullConfig::GROW),
             "heal" => Some(FullConfig::HEAL),
             "wipe" => Some(FullConfig::WIPE),
+            "short" => Some(FullConfig::SHORT),
             _ => None,
         }
     }
@@ -473,6 +475,8 @@ pub(crate) enum In {
     Durable {
         own: u64,
     },
+    /// Tape 26, the free space the world posts on `short` (`full_short.rs`).
+    Free(Post),
     Back {
         group: Group,
         entries: Vec<Held>,
@@ -488,7 +492,7 @@ impl In {
     pub(crate) fn returned(&self) -> bool {
         match self {
             In::Hand(body) => !matches!(threads::hand(body), wire::tape::Hand::Dropped { .. }),
-            In::Durable { .. } | In::Back { .. } | In::Boot(_) => true,
+            In::Durable { .. } | In::Free(_) | In::Back { .. } | In::Boot(_) => true,
             _ => false,
         }
     }
@@ -547,7 +551,7 @@ impl Track {
 #[derive(Debug, Default)]
 pub(crate) struct Srv {
     up: bool,
-    life: u32,
+    pub(crate) life: u32,
     life_seed: u64,
     /// Its kernel threads while it is up.
     pub(crate) threads: Vec<Thr>,
@@ -671,9 +675,9 @@ pub struct LogCut {
 /// The world.
 #[derive(Debug)]
 pub struct FullWorld {
-    cfg: FullConfig,
+    pub(crate) cfg: FullConfig,
     pub(crate) seed: u64,
-    now: u32,
+    pub(crate) now: u32,
     pub(crate) servers: Vec<Srv>,
     journals: Vec<Journal>,
     /// Each server's disk: its flushes and its log views.
@@ -1157,6 +1161,7 @@ impl FullWorld {
         let role = |l: u32| roles.get(&l).copied();
         self.monitor.step((server, thread), &seen, waiting, nout, node, &role);
         self.new_peers(server);
+        self.disk_full(server);
         if self.setting != Setting::One {
             self.stepped(server, thread, &seen, &role);
         }
@@ -1386,6 +1391,7 @@ impl FullWorld {
             assert!(upto < u64::MAX, "monitor: journal: server {server} thread {thread} asks a restore past its rows");
             self.store[k].restore(thread, upto, r);
         }
+        self.wrote(server, thread, &o.rows);
         if o.flush || self.store[k].owed() {
             self.start_flush(server, out);
         }
@@ -1659,6 +1665,7 @@ impl FullWorld {
                 (NodeIn::Log { link: *link, sub: *sub, read }, 64 + len64(batch))
             }
             In::Durable { own } => (NodeIn::Durable { chain: *own }, 64),
+            In::Free(p) => (p.input(), room_for(28)),
             In::Back { group, entries } => {
                 let es: Vec<Entry<'_>> = entries.iter().map(|e| Entry { index: e.0, term: e.1, data: &e.2 }).collect();
                 let chains: Vec<u64> = entries.iter().map(|e| e.3).collect();
@@ -3016,6 +3023,7 @@ impl World for FullWorld {
         // the `Sent`s, so the frames its answers send are counted
         // (spec/SHELL.md 5.1). With several threads it is told now in half
         // the draws, else at the next tick or in a take before it.
+        self.post_free(server);
         self.land_hands(server, out);
         if self.setting == Setting::One || self.draw(server).is_multiple_of(2) {
             self.land(server, out);

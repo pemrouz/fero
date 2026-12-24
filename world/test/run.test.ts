@@ -94,6 +94,20 @@ test('lapse seed 903: the heal waits for client 0\'s stop, held back by a lease 
   }
 })
 
+test('short seed 12: client 0\'s stop waits for a session whose register was told done', async () => {
+  // A low `#sessions` refused its first register `disk-full`; the stop must not take that session,
+  // which has no lease to lapse (spec/HEAL.md 5.1).
+  const r = new Runner(module, readArgs([], {}))
+  try {
+    await r.load()
+    await r.seed('short', 12)
+    assert.equal(r.counts.lease.stopped, 1)
+    assert.ok((r.counts.refused[71] ?? 0) > 0, 'a write refused disk-full')
+  } finally {
+    r.close()
+  }
+})
+
 test('crash seed 5: points are reached across crashes, and a read state of another life is no input', async () => {
   // Points are numbered from 1 in each life and the network carries Raft's messages across a crash,
   // so an answer to the last life's point 1 could reach this life's. Each read index's context

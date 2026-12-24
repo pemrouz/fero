@@ -17,7 +17,7 @@ import { App, Draw, PART_LINK, type Still, TakeAway } from './app.ts'
 import { type History } from './history.ts'
 import { Watch, awayOf, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
-import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, namesOf, resourceId, rests } from './wasm.ts'
+import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, churns, namesOf, resourceId, rests } from './wasm.ts'
 
 /**
  * The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 5.1), and,
@@ -126,8 +126,8 @@ export class Endpoint {
     // The reads draw from a stream of their own, so the writes keep the draws they had.
     // On `methods`, the calls draw from a third stream, so the writes and reads keep theirs.
     const calls = config === 'methods' ? new Draw(mix(mix(mix(own)))) : null
-    // On `churn`, its removes and second writes draw from a fourth, so `base`'s keep theirs.
-    const churn = config === 'churn' ? new Draw(mix(mix(mix(mix(own))))) : null
+    // On `churn` and `short`, its removes and second writes draw from a fourth, so `base`'s keep theirs.
+    const churn = churns(config) ? new Draw(mix(mix(mix(mix(own))))) : null
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn, config === 'still' ? still : null)
     this.app.onEnd = (part) => { this.watch.appEnded(part) }
     // Client 0's stop draws from a fifth stream, so the other draws stay `base`'s.

@@ -202,6 +202,8 @@ export class ServerApp {
   readonly #cut: ((name: string) => void) | null
   /** S5c's: whether the life asks fresh points; how many it asked and how many were reached, of each resource; how many are open or waiting their gap. */
   readonly #points: boolean
+  /** On `short`, whose disks run short: an own write may end `disk-full` (spec/HEAL.md 5.1). */
+  readonly #short: boolean
   readonly #asked = new Map<string, number>()
   readonly #reached = new Map<string, number>()
   #pointsOpen = 0
@@ -211,7 +213,7 @@ export class ServerApp {
   /** S6's: what the runner does with each first open's handle once it resolves, or null. */
   opened: ((name: string, h: ServerOpened) => void) | null = null
 
-  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods = false, deriving: Deriving | null = null, points = false) {
+  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods = false, deriving: Deriving | null = null, points = false, short = false) {
     this.at = at
     this.#main = main
     this.#resources = resources
@@ -226,6 +228,7 @@ export class ServerApp {
     this.#after = deriving?.after ?? PAUSE_AFTER
     this.methods = methods ? new Set(METHODS) : null
     this.#points = points && sessions
+    this.#short = short
   }
 
   /**
@@ -431,6 +434,8 @@ export class ServerApp {
       // A life's lapse is a client's (server DESIGN 2.12): its writes go on to their own answers,
       // and a write its group judged after the session's end is told `lapsed`.
       if (code === 'lapsed' && outcome === 'refused') return
+      // On `short`, `disk-full`: `unknown` when an earlier copy may have been taken (spec/HEAL.md 5.1).
+      if (this.#short && code === 'disk-full' && (outcome === 'refused' || outcome === 'unknown')) return
       if (want !== 'destroyed' || code !== 'destroyed' || outcome !== 'refused') this.fault ??= `${where} ended ${code}, outcome ${outcome}, not ${want === 'done' ? 'done' : 'destroyed, refused'}`
     })
   }

@@ -25,7 +25,8 @@
 //!   SHAPES's bytes), [`full_monitor`] (its monitors, with [`full_lapse`],
 //!   `after-lapse`'s Node half), [`full_machines`] (machines that start
 //!   late, die for good or come back wiped, and the monitors that read
-//!   them), [`full_threads`] (a server of several
+//!   them), [`full_short`] (disks that run short and free again, and
+//!   `disk-full`), [`full_threads`] (a server of several
 //!   kernel threads), [`full_trace`] (`tape-read`, the check of a seed's
 //!   tapes and journals) and [`full_client`] (the Rust driver and the
 //!   scripted client, the stand-ins for `world/run.ts` and the TypeScript
@@ -51,6 +52,7 @@ pub mod full_journal;
 pub mod full_lapse;
 pub mod full_machines;
 pub mod full_monitor;
+pub mod full_short;
 pub mod full_threads;
 pub mod full_trace;
 pub mod kernel_events;
