@@ -9,10 +9,10 @@
 //! - the executive: [`rng`], [`trace`], [`net`], [`exec`]. It knows nothing
 //!   about Raft.
 //! - the runs beside a plain model: [`beside`] (two copies of one group, a
-//!   seed's steps), [`lead`] (the types both sides of a run speak),
-//!   [`lead_plain`] (the plain model, which shares no code with the kernel),
-//!   [`lead_plain_shapes`] (its own codec for SHAPES's bytes, which shares
-//!   none with `wire`) and [`lead_kernel`] (the kernel's group, driven
+//!   seed's steps, and the plain model, which shares no code with the
+//!   kernel), [`lead`] (the types both sides of a run speak),
+//!   [`lead_plain_shapes`] (the model's own codec for SHAPES's bytes, which
+//!   shares none with `wire`) and [`lead_kernel`] (the kernel's group, driven
 //!   through its door).
 //! - the kernel's event tables, which drive one group alone:
 //!   [`kernel_events`].
@@ -56,7 +56,6 @@ pub mod full_trace;
 pub mod kernel_events;
 pub mod lead;
 pub mod lead_kernel;
-pub mod lead_plain;
 pub mod lead_plain_shapes;
 pub mod net;
 pub mod num;

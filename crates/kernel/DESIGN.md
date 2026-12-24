@@ -21,7 +21,7 @@ What sits above a group or beside it has its own page. Below, each goes by the s
 Three names used throughout:
 
 - **The page** is the study the leader's path came from, [models/leader-path/README.md](../../models/leader-path/README.md): its events E1 to E13.
-- **The plain model** is `crates/sim/src/lead_plain.rs`, a second, simple form of one group that decides the same things another way. Seeded runs hold the kernel to it step by step (5.3).
+- **The plain model** is `crates/sim/src/beside/plain.rs`, a second, simple form of one copy of a group that decides the same things another way. Seeded runs hold the kernel to it step by step (5.3).
 - **Best** is the fastest form probe P4 found, kept in `perf/kernel-vs-best/best`, which the timed pins read against (5.6).
 
 ## 1. Crate shape
@@ -49,7 +49,7 @@ Each crate reads its own source in `tests/rules.rs`. The head of each file lists
 |---|---|
 | `crates/wire/tests/rules.rs` | no `std`, hashed container, float, `unsafe`, dependency, build-time setting or included file; `usize` and `isize` only in `src/num.rs`, the one bridge to slice positions |
 | `crates/kernel/tests/rules.rs` | the same, and no kernel file names `usize`. The deps are exactly `wire`, `rule`, `flow` and `raft`. No file names `sim`, a clock or a random source |
-| `crates/sim/tests/rules.rs` | the plain model (`lead_plain.rs`, `lead_plain_shapes.rs`) and the kernel's side (`lead_kernel.rs` and the event tables) never name each other, and the plain side never names `kernel` or `wire`. Only the files in `DRIVES_THE_KERNEL` may name those two crates |
+| `crates/sim/tests/rules.rs` | the plain model's files (`PLAIN`) and the kernel's side (`lead_kernel.rs` and the event tables) never name each other, and the plain side never names `kernel` or `wire`. Only the files in `DRIVES_THE_KERNEL` may name those two crates |
 
 What the kernel's wall is for:
 - **A replay is byte for byte.** The kernel reads only its inputs: a time or a random number comes in as a number. This holds `fold-all.3`, and the part of `writer-judging.4` that is structure.

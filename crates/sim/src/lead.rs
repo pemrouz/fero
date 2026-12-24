@@ -8,8 +8,7 @@ use alloc::vec::Vec;
 pub const SLOTS: u32 = 2;
 /// The resource, as a batch's head and a hand-in name it (SHAPES 5.3 and
 /// 10.2). It is not all zero: the zero id with group 0 is group "none", a
-/// root call's (SHAPES 10.2 field 1). The plain model writes the same id on
-/// its own, and the batches' bytes are compared.
+/// root call's (SHAPES 10.2 field 1).
 pub const RESOURCE: [u8; 16] = [1; 16];
 
 // Answer codes (SHAPES 11.7). 0 is done. Written out, not taken from `wire`:

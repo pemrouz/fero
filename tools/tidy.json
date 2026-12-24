@@ -28,7 +28,6 @@
     "crates/sim/src/full.rs": 3650,
     "crates/sim/src/full_threads.rs": 2150,
     "crates/sim/src/lead_kernel.rs": 1650,
-    "crates/sim/src/lead_plain.rs": 1750,
     "crates/sim/src/lead_plain_shapes.rs": 1550,
     "crates/wire/tests/edit.rs": 1700,
     "perf/laptop/results/2026-12-20/sheet.md": 90,

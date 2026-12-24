@@ -37,20 +37,17 @@
 //! inside a string or a character names no crate. A file it cannot read (a
 //! string or a block comment that never closes) is reported.
 //!
-//! The plain model the kernel runs beside shares no code with the kernel's path:
-//! the plain model's file may take from `lead.rs` only the shared input and
-//! output types, and it and a path's file never name each other. The plain
-//! model's own SHAPES codec, `lead_plain_shapes.rs`, takes nothing from
-//! either, and neither it nor the plain model names the `wire` or `kernel`
-//! crate. The two other files the plain side may name, `lead.rs` and
-//! `num.rs`, make no `use` public; `num.rs` names no other module, and
-//! `lead.rs` names no module of the path side; so nothing of the path's
-//! reaches the plain side through them by a `use` or a module named. A
-//! scan of words cannot follow a call through a method of a type `lead.rs`
-//! defines, nor through a module `lead.rs` names that itself names the path:
-//! two such hops would pass, and only a
-//! reader of types would see them. Of the tests, only the slot test and
-//! the test of a hand-in's two readers take from `wire`.
+//! The plain model the kernel runs beside shares no code with the kernel's
+//! path: neither side's files name the other's, and the plain side's (`PLAIN`)
+//! name neither the `wire` nor the `kernel` crate. Both sides may name
+//! `lead.rs`, whose types and constants they share, and `num.rs`. Neither of
+//! those makes a `use` public; `num.rs` names no other module, and `lead.rs`
+//! names no module of the path side and holds one function, `slot_of`, which
+//! the path side may not take. A scan of words cannot follow a call through a
+//! method of a type `lead.rs` defines, nor through a module `lead.rs` names
+//! that itself names the path: only a reader of types would see those. Of the
+//! tests, only the slot test and the test of a hand-in's two readers take from
+//! `wire`.
 
 use std::fs;
 use std::path::Path;
@@ -394,60 +391,46 @@ fn uses(joined: &Joined) -> Vec<(usize, String)> {
 /// the kernel's path, its files are the path side, as `shared_code` reads it.
 const TABLES: &str = "kernel_events/";
 
-/// What makes the plain side and the path side share code, in words. The
-/// plain side is the plain model (`plain`) and its own SHAPES codec
-/// (`shapes`); the path side is each file of `paths`, by name (see
-/// `TABLES`). The plain model may take from `lead.rs` only the shared
-/// input and output types, and may name no module but `lead`, `num` and its
-/// codec; the codec names no module but `num`; a path-side file names no
-/// module but `lead`, `num` and, among the event tables, one another. So nothing reaches the other side through a
-/// third file by a `use` or a module named (a call through a type's method
-/// or through a second module is past a scan of words: see the module's
-/// head). A module is never renamed on the way in. The plain side names
-/// neither a path nor the `kernel` and `wire` crates; a path-side file
-/// names neither the plain model nor its codec.
-fn shared_code(plain: &str, shapes: &str, paths: &[(&str, &str)]) -> Vec<String> {
-    // Plain data the world hands in, and the shapes the runs compare.
-    let allowed = [
-        "Answer",
-        "AnswerOut",
-        "EndItem",
-        "Judged",
-        "TableItem",
-        "Verdict",
-        "Ask",
-        "AskBody",
-        "Change",
-        "ChangeKind",
-        "Guard",
-        "Key",
-        "Val",
-        "Version",
-        "HandIn",
-        "HandOutcome",
-        "LogEntry",
-    ];
+/// The plain side: the plain model's files, and last its own SHAPES codec.
+const PLAIN: [&str; 5] =
+    ["beside/plain.rs", "beside/record.rs", "beside/state.rs", "beside/tree.rs", "lead_plain_shapes.rs"];
+
+/// The module a file is, by the last part of its name.
+fn module(file: &str) -> &str {
+    file.rsplit('/').next().and_then(|f| f.strip_suffix(".rs")).unwrap_or(file)
+}
+
+/// What makes the plain side and the path side share code, in words. Each
+/// side is its files, by name (see `PLAIN` and `TABLES`). A file may name no
+/// module but `lead`, `num` and its own side's; the codec none but `num`. So
+/// nothing reaches the other side through a third file by a `use` or a module
+/// named (a call through a type's method or through a second module is past a
+/// scan of words: see the module's head). A module is never renamed on the
+/// way in. The path side may not take `slot_of` from `lead.rs`: the kernel
+/// computes a slot on its own.
+fn shared_code(plain: &[(&str, &str)], paths: &[(&str, &str)]) -> Vec<String> {
     let mut broken = Vec::new();
-    let mut read = |name: &str, text: &str| {
-        shipped(text).unwrap_or_else(|n| {
-            broken.push(unreadable(name, n));
-            Vec::new()
-        })
+    let mut read = |files: &[(&str, &str)]| -> Vec<(String, Vec<Line>)> {
+        let mut out = Vec::new();
+        for (name, text) in files {
+            match shipped(text) {
+                Ok(lines) => out.push(((*name).to_string(), lines)),
+                Err(n) => broken.push(unreadable(name, n)),
+            }
+        }
+        out
     };
-    let (plain, shapes) = (read("lead_plain.rs", plain), read("lead_plain_shapes.rs", shapes));
-    let paths: Vec<(&str, Vec<Line>)> = paths.iter().map(|(name, text)| (*name, read(name, text))).collect();
-    let mut files: Vec<(&str, &[Line], &[&str])> = vec![
-        ("lead_plain.rs", &plain, &["lead", "num", "lead_plain_shapes"]),
-        ("lead_plain_shapes.rs", &shapes, &["num"]),
-    ];
-    let mut may = vec!["lead", "num"];
-    may.extend(paths.iter().filter_map(|(name, _)| name.strip_prefix(TABLES)?.strip_suffix(".rs")));
-    files.extend(
-        paths.iter().map(|(name, lines)| {
-            (*name, lines.as_slice(), if name.starts_with(TABLES) { &may[..] } else { &may[..2] })
-        }),
-    );
-    for (name, lines, may) in files {
+    let (plain, paths) = (read(plain), read(paths));
+    let of_plain: Vec<&str> = PLAIN.iter().map(|f| module(f)).chain(["lead", "num"]).collect();
+    let mut of_path = vec!["lead", "num"];
+    of_path.extend(paths.iter().filter(|(name, _)| name.starts_with(TABLES)).map(|(name, _)| module(name)));
+    for (name, lines) in plain.iter().chain(&paths) {
+        let may = match name.as_str() {
+            f if f == PLAIN[4] => &of_plain[6..],
+            f if PLAIN.contains(&f) => &of_plain[..],
+            f if f.starts_with(TABLES) => &of_path[..],
+            _ => &of_path[..2],
+        };
         for (n, m) in modules_named(lines) {
             if !may.contains(&m.as_str()) {
                 broken.push(format!("{name}:{n}: names the module `{m}`"));
@@ -459,12 +442,11 @@ fn shared_code(plain: &str, shapes: &str, paths: &[(&str, &str)]) -> Vec<String>
             }
         }
     }
-    for (name, lines) in [("lead_plain.rs", &plain), ("lead_plain_shapes.rs", &shapes)] {
+    for (name, lines) in &plain {
         for line in lines {
-            let (n, l) = (line.n, line.code.as_str());
             let path = ["lead_kernel", "KernelPath", "kernel_events"];
-            if path.iter().any(|w| has_word(l, w)) {
-                broken.push(format!("{name}:{n}: names the path"));
+            if path.iter().any(|w| has_word(&line.code, w)) {
+                broken.push(format!("{name}:{}: names the path", line.n));
             }
         }
         for krate in ["wire", "kernel"] {
@@ -473,19 +455,19 @@ fn shared_code(plain: &str, shapes: &str, paths: &[(&str, &str)]) -> Vec<String>
             }
         }
     }
-    for (n, w) in taken_from_lead(&plain) {
-        if !allowed.contains(&w.as_str()) {
-            broken.push(format!("lead_plain.rs:{n}: takes `{w}` from lead.rs"));
-        }
-    }
     for (name, lines) in &paths {
         for line in lines {
             let (n, l) = (line.n, line.code.as_str());
-            if has_word(l, "lead_plain") || l.contains("Plain::") || has_word(l, "Plain") && l.contains("use ") {
+            if l.contains("Plain::") || has_word(l, "Plain") && l.contains("use ") {
                 broken.push(format!("{name}:{n}: names the plain model"));
             }
-            if has_word(l, "lead_plain_shapes") {
+            if has_word(l, module(PLAIN[4])) {
                 broken.push(format!("{name}:{n}: names the plain model's codec"));
+            }
+        }
+        for (n, w) in taken_from_lead(lines) {
+            if w == "slot_of" {
+                broken.push(format!("{name}:{n}: takes `{w}` from lead.rs"));
             }
         }
     }
@@ -605,29 +587,49 @@ fn the_bridge_scan_can_fail() {
     assert_eq!(bridges(&lead, "pub fn f() {}\npub\nuse core::cmp::max;"), ["num.rs:3: makes a `use` public"]);
 }
 
-/// The files of the wall, as they are: the plain model, its codec, and
-/// each file of the path side.
-fn wall_files() -> (String, String, Vec<(String, String)>) {
+/// A side's files, each its name and its text.
+type Side = Vec<(String, String)>;
+
+/// The files of the wall, as they are: the plain side, and the path side.
+fn wall_files() -> (Side, Side) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let read = |f: &str| fs::read_to_string(src.join(f)).unwrap();
-    let mut paths = Vec::new();
-    sources(&src, "", &mut paths);
-    paths.retain(|(f, _)| f == "lead_kernel.rs" || f == "kernel_events.rs" || f.starts_with(TABLES));
-    let paths: Vec<_> = paths.into_iter().map(|(f, path)| (f, fs::read_to_string(path).unwrap())).collect();
+    let mut files = Vec::new();
+    sources(&src, "", &mut files);
+    let read = |(name, path)| (name, fs::read_to_string(path).unwrap());
+    let path = |f: &str| f == "lead_kernel.rs" || f == "kernel_events.rs" || f.starts_with(TABLES);
+    let paths: Side = files.into_iter().filter(|(f, _)| path(f)).map(read).collect();
     assert!(paths.len() >= 9, "found only {} files of the path side", paths.len());
-    (read("lead_plain.rs"), read("lead_plain_shapes.rs"), paths)
+    (PLAIN.iter().map(|f| read(((*f).to_string(), src.join(f)))).collect(), paths)
 }
 
-/// The path side's files as `shared_code` takes them.
-fn side(paths: &[(String, String)]) -> Vec<(&str, &str)> {
-    paths.iter().map(|(name, text)| (name.as_str(), text.as_str())).collect()
+/// A side as `shared_code` takes it.
+fn side(files: &Side) -> Vec<(&str, &str)> {
+    files.iter().map(|(name, text)| (name.as_str(), text.as_str())).collect()
 }
 
 #[test]
 fn the_plain_model_shares_no_code() {
-    let (plain, shapes, paths) = wall_files();
-    let broken = shared_code(&plain, &shapes, &side(&paths));
+    let (plain, paths) = wall_files();
+    let broken = shared_code(&side(&plain), &side(&paths));
     assert!(broken.is_empty(), "the paths and the plain model share code:\n{}", broken.join("\n"));
+}
+
+/// Plants each line of `bad` in the `k`th file of `files`: on top, under a
+/// test-only item, which must not hide it, and in a unit test module, which
+/// may hold it.
+fn planted(files: &Side, k: usize, bad: &[&str], broken: impl Fn(&[(&str, &str)]) -> Vec<String>) {
+    let early = "impl S {\n    #[cfg(test)]\n    pub fn again(&mut self) {}\n}\n";
+    let (name, text) = &files[k];
+    let with = |top: &str| {
+        let (mut all, text) = (side(files), format!("{top}{text}"));
+        all[k].1 = &text;
+        broken(&all)
+    };
+    for bad in bad {
+        assert!(!with(&format!("{bad}\n")).is_empty(), "not seen in {name}: {bad}");
+        assert!(!with(&format!("{early}{bad}\n")).is_empty(), "hidden in {name} by a test-only item: {bad}");
+        assert!(with(&test_module(bad)).is_empty(), "seen in {name}'s unit test: {bad}");
+    }
 }
 
 #[test]
@@ -639,17 +641,13 @@ fn the_shared_code_scan_can_fail() {
     assert_eq!(got, ["Version", "slot_of", "Key", "Plainly", "digest_ask", "Early", "below"]);
     let text = "impl S {\n    #[cfg(test)]\n    pub fn again(&mut self) {}\n}\nfn f() { super::lead_kernel::cut(); }\n";
     assert_eq!(modules_named(&shipped(text).unwrap()), [(5, "lead_kernel".to_string())]);
-    // The real files pass; each planted line below must be reported.
-    let (plain, shapes, paths) = wall_files();
-    let path = side(&paths);
-    assert!(shared_code(&plain, &shapes, &path).is_empty());
+    // Each planted line must be reported, in each file of its side.
+    let (plain, paths) = wall_files();
     let in_plain = [
-        "use crate::lead::{Key, slot_of};",
-        "fn f() -> u32 { crate::lead::slot_of(b\"a\") }",
         "use crate::lead as shared;",
         "use crate::beside::run;",
         "use crate::trace::Sum;",
-        "fn f() -> u32 { super::lead::stream_slot(&k) }",
+        "use super::copy::Copy;",
         "use wire::Reader;",
         "fn f() -> u32 { wire::crc::crc32(b\"a\") }",
         "fn f() { ::kernel::step(); }",
@@ -662,55 +660,21 @@ fn the_shared_code_scan_can_fail() {
         "use crate::lead::{\n    Key,\n    Version as V,\n};",
         "use {core::cmp::max, wire as w};",
     ];
-    let in_shapes = [
-        "use crate::lead::Key;",
-        "use crate::lead_plain::Plain;",
-        "fn f() { super::lead_kernel::cut(); }",
-        "fn f() { crate::lead_kernel::arm(); }",
-        "use wire::value::Value;",
-        "fn f() -> u32 { wire::crc::crc32(b\"a\") }",
-        "use kernel::Group;",
-        "use crate::num as n;",
-        "use r#wire::Reader;",
-    ];
-    // A test-only item above a planted line must not hide it; a unit test
-    // module may hold it.
-    let early = "impl S {\n    #[cfg(test)]\n    pub fn again(&mut self) {}\n}\n";
-    for bad in in_plain {
-        let p = format!("{bad}\n{plain}");
-        assert!(!shared_code(&p, &shapes, &path).is_empty(), "not seen in the plain model: {bad}");
-        let p = format!("{early}{bad}\n{plain}");
-        assert!(!shared_code(&p, &shapes, &path).is_empty(), "hidden in the plain model by a test-only item: {bad}");
-        let p = format!("{}{plain}", test_module(bad));
-        assert!(shared_code(&p, &shapes, &path).is_empty(), "seen in the plain model's unit test: {bad}");
+    for k in 0..PLAIN.len() {
+        planted(&plain, k, &in_plain, |p| shared_code(p, &side(&paths)));
     }
-    for bad in in_shapes {
-        let c = format!("{bad}\n{shapes}");
-        assert!(!shared_code(&plain, &c, &path).is_empty(), "not seen in the codec: {bad}");
-        let c = format!("{early}{bad}\n{shapes}");
-        assert!(!shared_code(&plain, &c, &path).is_empty(), "hidden in the codec by a test-only item: {bad}");
-        let c = format!("{}{shapes}", test_module(bad));
-        assert!(shared_code(&plain, &c, &path).is_empty(), "seen in the codec's unit test: {bad}");
-    }
+    planted(&plain, 4, &["use crate::lead::Key;", "use super::plain::Plain;"], |p| shared_code(p, &side(&paths)));
     let in_path = [
-        "use crate::lead_plain::Plain;",
-        "fn f() { let _ = Plain::new(2); }",
+        "use crate::beside::Plain;",
+        "fn f() { let _ = Plain::new(2, log); }",
         "use crate::beside::KINDS;",
         "use crate::lead_plain_shapes::put_batch;",
         "fn f() -> u32 { lead_plain_shapes::crc32(b\"a\") }",
+        "use crate::lead::{Key, slot_of};",
+        "fn f() -> u32 { crate::lead::slot_of(b\"a\") }",
     ];
-    // Each planted line, in each file of the path side.
-    for (k, (name, text)) in path.iter().enumerate() {
-        let with = |planted: &str| -> Vec<String> {
-            let mut p = path.clone();
-            p[k] = (name, planted);
-            shared_code(&plain, &shapes, &p)
-        };
-        for bad in in_path {
-            assert!(!with(&format!("{bad}\n{text}")).is_empty(), "not seen in {name}: {bad}");
-            assert!(!with(&format!("{early}{bad}\n{text}")).is_empty(), "hidden in {name} by a test-only item: {bad}");
-            assert!(with(&format!("{}{text}", test_module(bad))).is_empty(), "seen in {name}'s unit test: {bad}");
-        }
+    for k in 0..paths.len() {
+        planted(&paths, k, &in_path, |p| shared_code(&side(&plain), p));
     }
     // A word in a string, a character or a comment names no crate; a path
     // or a `use` does. A quote inside a character opens no string, so it
@@ -729,7 +693,8 @@ fn the_shared_code_scan_can_fail() {
     assert!(named("fn f<'a>(x: &'a u8) { wire::x(); }", "wire"));
     // A file the scan cannot read is reported, not passed.
     let open = "const S: &str = \"a;\nuse wire::Reader;";
-    assert_eq!(shared_code(&plain, open, &path), ["lead_plain_shapes.rs:1: a string or a comment that never closes"]);
+    let broken = shared_code(&[(PLAIN[0], open)], &[]);
+    assert_eq!(broken, ["beside/plain.rs:1: a string or a comment that never closes"]);
 }
 
 /// The two test files that may name the crate `wire`. The slot test holds

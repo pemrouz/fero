@@ -7,9 +7,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::lead::{slot_of, Ask, AskBody, Change, ChangeKind, EndItem, Guard, Key, Val, Version};
-use crate::lead_plain::INHERITED;
 use crate::num::{ix, ix64, len64};
 use crate::rng::Rng;
+
+use super::plain::INHERITED;
 
 /// A seeded source of draws.
 #[derive(Debug)]

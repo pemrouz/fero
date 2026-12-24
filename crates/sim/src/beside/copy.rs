@@ -10,7 +10,7 @@ use crate::lead_kernel::KernelPath;
 use crate::num::len64;
 use crate::trace::Trace;
 
-use super::plain::{PlainCopy, Row, Take, Told};
+use super::plain::{Plain, Shown, Take, Told};
 use super::Seen;
 
 /// One copy, kept by both, and its server's stand-in main thread.
@@ -18,7 +18,7 @@ use super::Seen;
 pub struct Copy {
     pub n: u32,
     pub k: KernelPath,
-    pub p: PlainCopy,
+    pub p: Plain,
     /// The calls handed up whose handler still runs, and whether each ended.
     pub up: Vec<(CallId, bool)>,
     /// The writes handed in so far, which number the next.
@@ -37,7 +37,7 @@ impl Copy {
     pub fn new(n: u32, off: Option<&'static str>, log: Vec<LogEntry>) -> Copy {
         let k = KernelPath::new(n, 1, off);
         let restarted = !log.is_empty();
-        let p = PlainCopy::new(n, log);
+        let p = Plain::new(n, log);
         Copy { n, k, p, up: Vec::new(), handed: 0, led: Vec::new(), restarted, numbers: BTreeMap::new() }
     }
 
@@ -51,7 +51,7 @@ impl Copy {
     /// Hashes them into `t` in the kernel's order, before they are sorted.
     pub fn agrees(&mut self, leads: bool, at: &str, seen: &mut Seen, t: &mut Trace) {
         let at = format!("{at}, copy {}", self.n);
-        let (mut rows, mut table): (Vec<Row>, Vec<TableItem>) = Default::default();
+        let (mut rows, mut table): (Vec<Shown>, Vec<TableItem>) = Default::default();
         self.k.rows(&mut |k, v, b| rows.push((k.to_vec(), v, b.to_vec())));
         self.k.table(&mut |i| table.push(i));
         for (key, v, bytes) in &rows {
@@ -146,7 +146,7 @@ impl Copy {
     pub fn reads(&mut self, keys: &[Key], at: &str, seen: &mut Seen) {
         let at = format!("a read, {at}, copy {}", self.n);
         assert_eq!(self.k.taken(), self.p.taken.0, "the last take, {at}");
-        let (mut rows, mut numbered): (Vec<Row>, Vec<_>) = Default::default();
+        let (mut rows, mut numbered): (Vec<Shown>, Vec<_>) = Default::default();
         self.k.read_pass(&mut |n, k, v, b| {
             rows.push((k.to_vec(), v, b.to_vec()));
             numbered.push((n, k.to_vec()));

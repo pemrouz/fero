@@ -49,7 +49,10 @@ use alloc::format;
 mod copy;
 mod draws;
 mod plain;
+mod record;
 mod run;
+mod state;
+mod tree;
 
 use draws::How;
 use run::Run;

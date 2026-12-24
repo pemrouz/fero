@@ -19,9 +19,10 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `rng.rs`, `net.rs`, `trace.rs` | the seeded generator; late messages and cut links; the trace hash |
 | `num.rs` | the one bridge between fixed-width numbers and `usize` |
 | **The runs beside the plain model** | |
-| `beside.rs`, `beside/` | the four kinds of run and what they count; then the draws, the asks and bytes they send, one copy kept by both, and the run itself |
+| `beside.rs`, `beside/` | the four kinds of run and what they count; then the draws, one copy kept by both, and the run itself |
+| `beside/plain.rs`, `state.rs`, `record.rs`, `tree.rs` | the plain model of one copy: what it judges, what a log says folded, a record, a value |
 | `lead.rs` | the types both sides of a run speak: an ask, a change, a value, a row, an answer |
-| `lead_plain.rs`, `lead_plain_shapes.rs` | the plain model, and its own codec for SHAPES's bytes, a second reader that takes nothing from `wire` |
+| `lead_plain_shapes.rs` | the plain model's own codec for SHAPES's bytes, a second reader that takes nothing from `wire` |
 | `lead_kernel.rs` | `KernelPath`: the kernel's group, driven through its door |
 | **The event tables** | |
 | `kernel_events.rs`, `kernel_events/` | their list, then a file for writes, takes, calls, hand-ins, `retry` and marks, and what they share |
