@@ -14,7 +14,7 @@ use super::ask::{enc, key, link, Ask, What, P};
 use super::group;
 
 /// The group a bench holds unless its test says another: two slots, as the
-/// simulator's world has.
+/// simulator's runs of one group have.
 pub const OPTS: GroupOpts =
     GroupOpts { resource: [5; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
 

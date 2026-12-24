@@ -122,8 +122,7 @@ impl Group {
     pub(crate) fn lost(&mut self, c: &mut Chunks, fx: &mut Effects) {
         assert!(self.term.is_some(), "kernel: a loss on a copy that leads in no term; Input::Gained comes first");
         // Each answer waiting is `unknown`. Off, each goes as it would
-        // have once its record committed (the leader-path page's plant
-        // X6).
+        // have once its record committed.
         #[allow(unused_assignments)]
         let mut unknown = false;
         rule!("writer-judging.3", {
@@ -142,7 +141,7 @@ impl Group {
         self.drop_overlay();
         // Rows judged in this term never apply in another. Off, the rows
         // of the batches appended stay, and the apply matches them to an
-        // entry by its index alone (the leader-path page's plant M3).
+        // entry by its index alone.
         if rule!("row-store.9", true, off = false) {
             self.tail.clear();
         } else {
@@ -178,7 +177,7 @@ impl Group {
         self.calls.dropped(d.number, &self.tail, fx);
         // The log end is built again without the batch dropped. Off, the
         // log end it built stays: only its rows, and the open batch's,
-        // leave the tail (the leader-path page's plant D1).
+        // leave the tail.
         #[allow(unused_assignments)]
         let mut built = false;
         rule!("writer-judging.11", {
@@ -214,8 +213,7 @@ impl Group {
     fn reset_end(&mut self, c: &mut Chunks, all: bool) {
         let Group { overlay, seq, streams, time, tail, lapses, expiry, .. } = self;
         let mut rows = 0u64;
-        // Off, the log end stays as it was (the leader-path page's plant
-        // M2r).
+        // Off, the log end stays as it was.
         rule!("writer-judging.5", {
             if all {
                 streams.reset_ends();
@@ -249,8 +247,7 @@ impl Group {
 
     /// Drops the overlay: every key in it leaves, with its key index entry.
     fn drop_overlay(&mut self) {
-        // Off, the overlay's keys and their log-end facts stay (the
-        // leader-path page's plant X3).
+        // Off, the overlay's keys and their log-end facts stay.
         rule!("writer-judging.5", {
             self.overlay.clear(&mut self.index);
             // Its keys' ends go with it (`writer-time.4`).
@@ -262,8 +259,7 @@ impl Group {
     /// offset the next batch sealed starts at.
     fn fold_tail(&mut self, c: &mut Chunks, tail: &[Entry<'_>]) {
         let mut base = self.next;
-        // Off, nothing past the applied state is folded (the leader-path
-        // page's plant M2).
+        // Off, nothing past the applied state is folded.
         rule!("writer-judging.5", {
             for &e in tail {
                 base = self.fold_entry(c, e, base);
@@ -513,8 +509,6 @@ mod tests {
     /// entry's batch row its index, term, count and time.
     #[test]
     fn a_fold_gives_the_tail_rows_the_judge_gave() {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let mut lead = Group::new(&OPTS);
         let (mut c, mut fx) = (Chunks::new(), Effects::new());
         lead.step(&mut c, Input::Gained { term: 1, tail: &[] }, &mut fx);

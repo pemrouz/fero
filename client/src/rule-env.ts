@@ -1,9 +1,9 @@
 // The test side of the TypeScript marker: a runner loads it first, with
 // `node --import ./client/src/rule-env.ts ...`. No module of the client imports it.
 //
-// RULE_OFF=<id> switches the rule off in TypeScript, and the Rust side reads the same
-// variable for its own half. RULE_OFF=<id>:ts switches only the TypeScript sites and
-// RULE_OFF=<id>:rust only the Rust ones, so a rule with a site on each side can be
+// RULE_OFF=<id> switches the rule off in TypeScript. No Rust reads the variable: the
+// world's runner reads it and passes the id on to the module (`rule_off`, world/wasm.ts).
+// RULE_OFF=<id>:ts switches only the TypeScript sites and RULE_OFF=<id>:rust only the Rust ones, so a rule with a site on each side can be
 // planted one half at a time (the server page's gate 17; client DESIGN 5.4).
 //
 // When the process ends and the switched rule's TypeScript marker was reached at least

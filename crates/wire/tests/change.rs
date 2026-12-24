@@ -107,7 +107,7 @@ fn the_slot_is_the_partitions_as_shapes_2_works_it() {
     let c = Reader::new(&number).change(Type::Update, false, &mut Keys::new()).unwrap();
     assert_eq!(c.slot(SLOT_MASK), 2187);
     assert_eq!(c.rows().payload(), Some(&[0xac, 0x02][..]));
-    // The simulator's world takes the low bit of the same hash.
+    // The simulator's runs of one group take the low bit of the same hash.
     assert_eq!(c.slot(1), slot_of(&[0xac, 0x02], 1));
 }
 

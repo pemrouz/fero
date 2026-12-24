@@ -1,6 +1,5 @@
 //! The monitors of the full-stack world (server/DESIGN.md 5.2; 2.1). Each
-//! fails the seed with `monitor: <name>: ...` at the step that broke it, as
-//! the leader-path world's do.
+//! fails the seed with `monitor: <name>: ...` at the step that broke it.
 //!
 //! - `frames`: every frame a Node sends reads whole under the cap, in
 //!   version 1, each message by its verb's strict reader, each `moved` with
@@ -36,7 +35,7 @@
 //!   [`Monitor::open_asks`], not at its deadline's tick. A client's root
 //!   call (server/DESIGN.md 2.9), and an own call, is open as a write is,
 //!   until its end's answer leaves on its link or comes up as its kind 9.
-//! - `raft`: the model's [`RaftMonitor`], on each index a copy applied and
+//! - `raft`: [`RaftMonitor`], on each index a copy applied and
 //!   each copy that leads, read after each step from Node's view of its
 //!   copies and the server's log as written ([`Monitor::copies`]).
 //! - `journal`: each journal pointer a log read or a member frame's
@@ -72,7 +71,7 @@
 use crate::full::PROJECT;
 use crate::full_disk::data;
 use crate::full_lapse::Lapses;
-use crate::lead_monitor::RaftMonitor;
+use crate::full_raft::RaftMonitor;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
@@ -472,7 +471,7 @@ impl Monitor {
                 let mut d = crate::trace::Trace::new();
                 d.varint(term);
                 d.bytes(data);
-                let _ = self.raft.entry(key).or_default().applies(g, server, index, d.value());
+                self.raft.entry(key).or_default().applies(g, server, index, d.value());
                 self.counts.applies += 1;
                 applied.push((key, index, term));
             }
@@ -1053,7 +1052,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "monitor: raft: group 0, server 0 applied index 2 but only 0 are known")]
     fn raft_fails_an_apply_past_the_next_index() {
-        let _ = RaftMonitor::default().applies(0, 0, 2, 1);
+        RaftMonitor::default().applies(0, 0, 2, 1);
     }
 
     /// `raft`: two copies leading one group in one term fail the seed. In

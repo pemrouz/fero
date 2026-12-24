@@ -10,9 +10,7 @@
 //!   clear keeps each buffer's room;
 //! - a group's slots are a power of two from 1 to 65,536;
 //! - a new group's views show nothing, and with the `tally` feature its
-//!   counts are all zero;
-//! - with the `switch` feature, a test's group has every rule on, whatever
-//!   `RULE_OFF` says in the shell or a rule switched off before it.
+//!   counts are all zero.
 
 use kernel::{Answer, CallEnd, Chunks, Effects, EndItem, GroupOpts, HandAnswer, Input, Reply, Span, TableItem};
 
@@ -88,8 +86,8 @@ fn slots_are_a_power_of_two_up_to_65536() {
 
 /// A new group holds no row, no stream and no open record. Its tables and
 /// its log end show only each slot's sequence and writer time, all 0, as
-/// the model's new copy does (the leader-path page's E12), so the
-/// simulator's monitors compare the two from the start. It has counted
+/// the plain model's new copy does, so the simulator compares the two from
+/// the start. It has counted
 /// nothing; then its table and its log end each read every slot's
 /// sequence once, and are counted (PK7); and a read by key hashes its key
 /// once and finds nothing, counted too (CP3, CP4).
@@ -141,44 +139,4 @@ fn judgements_clear_with_the_rest() {
     fx.clear();
     assert!(fx.judged.is_empty());
     assert_eq!(fx.judged.capacity(), room);
-}
-
-/// Set in the copy of this test binary that
-/// `every_rule_is_on_whatever_the_shell_says` runs.
-#[cfg(feature = "switch")]
-const COPY: &str = "KERNEL_DOOR_TEST_COPY";
-
-#[cfg(feature = "switch")]
-#[test]
-fn every_rule_is_on_in_a_door_test() {
-    // A run of the whole workspace builds the kernel with `switch`, and
-    // `rule` with the runner's `switch-env`, since Cargo unifies features.
-    // Then the first marker a test reaches reads `RULE_OFF` from the shell,
-    // and a stray variable could turn a door test red.
-    //
-    // In the copy of the binary the next test runs, this test runs alone,
-    // so it may switch a rule off: first `row-store.1` is made off, read
-    // from `RULE_OFF` when `switch-env` is built in, else switched off by
-    // hand. So the copy fails, with or without `switch-env`, if `group`
-    // does not switch every rule on.
-    if std::env::var_os(COPY).is_some() {
-        if rule::on(rule::hash("row-store.1")) {
-            rule::switch_off("row-store.1");
-        }
-        assert!(!rule::on(rule::hash("row-store.1")), "row-store.1 is on before the group is made");
-    }
-    let _ = group(&opts(1));
-    for id in ["row-store.1", "writer-judging.1", "judged-writes.4", "stream-numbers.5"] {
-        assert!(rule::on(rule::hash(id)), "{id} is off in a door test");
-    }
-}
-
-/// The test above bites in a plain run only in a process of its own, with
-/// `RULE_OFF` set: this runs it so.
-#[cfg(feature = "switch")]
-#[test]
-fn every_rule_is_on_whatever_the_shell_says() {
-    let (passed, text) =
-        rule::copy::again(&["every_rule_is_on_in_a_door_test"], &[(COPY, "1"), ("RULE_OFF", "row-store.1")]);
-    assert!(passed, "the copy with RULE_OFF set:\n{text}");
 }

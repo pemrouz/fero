@@ -273,8 +273,7 @@ impl Calls {
     /// newest rests on.
     fn due(tail: &Tail, on: u64) -> bool {
         // A call's answer leaves only once every record of its run has
-        // committed. Off, at its handler's end (the leader-path page's
-        // plant s15).
+        // committed. Off, at its handler's end.
         rule!("writer-judging.10", tail.due(on), off = true)
     }
 
@@ -523,7 +522,7 @@ impl Group {
         let (mut stamped, mut on) = (None, 0);
         // The take record: the call's number is logged in the step that
         // takes it. Off, no take record: the number is kept in memory
-        // alone (the leader-path page's plant s03).
+        // alone.
         rule!("stream-numbers.5", {
             let w = self.open.put(&mut self.seq, slot, &numbers, Put::Outcome(&call.rows, Outcome::CallTaken));
             touch!(self.tally, seqs, 8);

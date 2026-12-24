@@ -3,8 +3,8 @@
 //! The tests of one binary run in one process and share its one switch. So a
 //! test that shows a rule bites runs its own binary again, with the rule off
 //! and only the tests that must go red: [`bites`]. A test calls [`arm`]
-//! before its first marker: it leaves every rule on, and in such a copy the
-//! one rule off.
+//! before its first marker: in such a copy it switches the one rule off, and
+//! else it does nothing.
 
 use std::process::Command;
 use std::sync::Once;
@@ -12,30 +12,23 @@ use std::sync::Once;
 /// The variable that names, in a copy, the rule that is off.
 pub const OFF: &str = "RULE_OFF_IN_COPY";
 
-/// Switches every rule on, once for the process, whatever `RULE_OFF` says in
-/// the shell; then, in a copy that [`bites`] runs, its rule off.
+/// In a copy that [`bites`] runs, switches its rule off, once for the process.
 pub fn arm() {
     static ARMED: Once = Once::new();
     ARMED.call_once(|| {
         #[cfg(feature = "switch")]
-        {
-            crate::switch_all_on();
-            if let Ok(id) = std::env::var(OFF) {
-                crate::switch_off(&id);
-            }
+        if let Ok(id) = std::env::var(OFF) {
+            crate::switch_off(&id);
         }
     });
 }
 
 /// Runs `tests` of this test binary again and alone, in a process with `env`
-/// set and none of the shell's rule switches: whether each passed, and what
-/// the process printed.
+/// set: whether each passed, and what the process printed.
 pub fn again(tests: &[&str], env: &[(&str, &str)]) -> (bool, String) {
     let out = Command::new(std::env::current_exe().expect("this test binary"))
         .args(["--exact", "--test-threads", "1"])
         .args(tests)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
         .envs(env.iter().copied())
         .output()
         .expect("a copy of this test binary runs");

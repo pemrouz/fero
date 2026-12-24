@@ -1,5 +1,5 @@
-//! A partition's slot (SHAPES 2): FNV-1a 64, masked. The world's own slot
-//! is checked against this one in the simulator's tests
+//! A partition's slot (SHAPES 2): FNV-1a 64, masked. The plain model's own
+//! slot is checked against this one in the simulator's tests
 //! (`crates/sim/tests/slot.rs`), where both can be named.
 
 use wire::num::put_varint;

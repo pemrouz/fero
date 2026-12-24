@@ -4,7 +4,7 @@
 // The kernel's rule markers can be switched off one at a time in a test build: the kernel's feature
 // `switch` turns on the `rule` crate's `switch`. A build that ships must never have it. This check reads
 // the kernel's own graph, `cargo tree -p kernel -e normal,features`, with each package's features
-// printed, and fails if any package in it has `switch` (or `switch-env`) on.
+// printed, and fails if any package in it has `switch` on.
 //
 // Why this is a tool and not a test inside the kernel: a test there cannot assert `!kernel::SWITCHED`.
 // Cargo unifies features over one build. A workspace-wide `cargo test` builds the kernel once for every
@@ -26,7 +26,6 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const SWITCH = new Set(['switch', 'switch-env'])
 
 // The kernel's own graph: one entry per line that names a package, with the features on for it.
 function graph(extra) {
@@ -50,8 +49,8 @@ function graph(extra) {
     process.exit(1)
   }
   const switched = [
-    ...packages.filter(p => p.features.some(f => SWITCH.has(f))).map(p => `${p.name} [${p.features.join(',')}]`),
-    ...edges.filter(e => SWITCH.has(e.feature)).map(e => `${e.name} feature "${e.feature}"`),
+    ...packages.filter(p => p.features.includes('switch')).map(p => `${p.name} [${p.features.join(',')}]`),
+    ...edges.filter(e => e.feature === 'switch').map(e => `${e.name} feature "${e.feature}"`),
   ]
   return { packages, switched: [...new Set(switched)] }
 }

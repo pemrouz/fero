@@ -364,9 +364,7 @@ impl Window {
             self.again(c, fx);
         } else {
             if self.listening {
-                // Off, a take something listens to hands up no notice (the
-                // leader-path page's plant M7, in the kernel's form, DESIGN
-                // 4.1).
+                // Off, a take something listens to hands up no notice.
                 rule!("row-store.4", self.carry(c, big), off = self.notices.clear());
             } else if self.dropped != 0 {
                 self.notices.retain(|n| n.flags & LET_GO == 0);
@@ -489,7 +487,7 @@ impl Window {
     }
 
     /// Where the read by key finds `p`'s row: as of the last take. Off, as
-    /// applied now (the leader-path page's plant M6, DESIGN 4.1).
+    /// applied now.
     pub(crate) fn then_by_key(&self, p: &Place) -> Then {
         rule!("row-store.3", self.then(p), off = Then::Now)
     }
@@ -519,8 +517,6 @@ mod tests {
     /// A place in `c` given to `key`, a whole-row set of `value` at `v`:
     /// its row number.
     fn place(c: &mut Chunks, share: &mut Share, big: &mut Big, key: &[u8], value: &[u8], v: Version) -> u32 {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let row = share.give(c);
         c.place_mut(row).make(big, key, value, v, (v, true));
         row

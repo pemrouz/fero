@@ -402,7 +402,7 @@ A sealed batch is at most 2^20 bytes, its head and checksum counted (`links.4`; 
 - **It fits what is left.** The item is judged.
 - **It does not fit, and the open batch holds records.** The door takes nothing of it and says its place (`Effects::full`). Node seals the batch and proposes it at once (`seal_full`), then steps the item again into a new batch. So one step may seal several batches of a group.
 - **It could never fit an empty batch.** It is refused `too-large` (11), a final refusal: a resend's is logged, with the row steps alone. A call's is never logged, nor is that of a write whose row steps alone could not fit, and each resend is refused again. The largest change a plain write can carry is 2^20 - 107 bytes.
-- **The batch before has no place in the log yet.** Node's own copies never get here; only the leader-path world does. An ask or a call is refused `retry`.
+- **The batch before has no place in the log yet.** Node's own copies never get here; only the simulator's runs beside the plain model do. An ask or a call is refused `retry`.
 
 A hand-in larger than any batch is judged write by write. The door stops before the first write that does not fit what is left, Node seals, and hands in the rest with the same head and outcome (`writes_from`). So a run's writes may span batches, in order, and its end comes with the last. A hand-in to be taken whole is never split: past the cap it is refused `too-large`. Merges, rooms and a ttl count more bytes a write ([SURFACE.md](SURFACE.md) 5.9, 5.13).
 

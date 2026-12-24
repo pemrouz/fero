@@ -108,8 +108,7 @@ mod tests {
     #[test]
     fn each_table_names_one_event_of_the_page() {
         let events = ["E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11", "E12", "E13"];
-        // The deriver's design's kernel rows (its 5.4), named apart from
-        // the leader-path page's planted mistakes M1 to M7.
+        // The deriver's design's kernel rows (its 5.4).
         let events = [&events[..], &["KM1", "KM2", "KM3", "KM4", "KM5", "KM6", "KM7"]].concat();
         for (k, t) in TABLES.iter().enumerate() {
             assert!(events.contains(&t.event), "table {} names {}", t.name, t.event);

@@ -43,7 +43,7 @@ The probe's world and scripts left the tree (V5-74). They are in git [at c7b5efa
 
 | Command | What it holds the builds to |
 |---|---|
-| `sh crates/wasm/compare.sh` | the leader-path world, 100 seeds of each configuration: every line the same, native and WASM |
+| `sh crates/wasm/compare.sh` | 610 seeds of the kernel beside the plain model: every line the same, native and WASM |
 | `sh crates/wasm/compare.sh trap` | the same check with a machine-sized number planted: the lines must differ |
 | `sh crates/wasm/full-compare.sh` | the full test world, run four ways: the same lines from each |
 

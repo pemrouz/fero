@@ -60,8 +60,7 @@ pub(crate) struct Store<'s> {
 }
 
 /// Whether the index entry `id` holds `key`. Off, the overlay is not
-/// looked at, so a key with no place yet looks never written (the
-/// leader-path page's plant M1o).
+/// looked at, so a key with no place yet looks never written.
 fn holds(s: Store<'_>, id: Id, key: &KeyWords<'_>) -> bool {
     match id {
         Id::Row(r) => s.chunks.place(r).key_is(s.big, key),
@@ -83,11 +82,11 @@ pub(crate) fn end_of(s: Store<'_>, hash: u32, key: &KeyWords<'_>, warm: Warmed, 
         Ok(Id::Row(r)) => {
             let p = s.chunks.place(r);
             // The version and presence at the log end. Off, the applied
-            // ones, for every read (the leader-path page's plant M1).
+            // ones, for every read.
             let version = rule!("writer-judging.1", p.end(), off = p.applied());
             let here = rule!("writer-judging.1", p.here_at_end(), off = p.here_applied());
             // A remove reads presence at the log end too. Off, the applied
-            // one (plant M1p).
+            // one.
             let here = if remove { rule!("judged-writes.4", here, off = p.here_applied()) } else { here };
             End { version, here, at: At::Row(r), differs: version != p.applied() }
         }

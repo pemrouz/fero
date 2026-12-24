@@ -9,7 +9,7 @@ use super::bench::{
     applied_mark, apply, batch, call_key, done, end_mark, gain, gain_on, judge, now, records, said, seal_open,
     seal_through, sealed_parts, set, table_of, version, waiting, want, want_judged, want_rows, Bench, Rec, Said,
 };
-use crate::lead::{MOVED, UNKNOWN};
+use crate::words::{MOVED, UNKNOWN};
 use kernel::judge::GAP;
 use kernel::{CallAsk, EndItem, Entry, Input, Reply, TableItem, Verdict};
 use wire::value::Value;

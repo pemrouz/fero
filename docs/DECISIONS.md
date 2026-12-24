@@ -914,3 +914,18 @@ REJECTED: for 1, refusing calls at once, which leaves a methods-only resource no
 Consequences:
 - Closes the open points of HEAL 2.11. No ledger text, budget, bar or byte shape moves: `journal.15` still refuses every data write below the reserve plus the snapshot room, and the small room lies above that line.
 - Code: the kernel's `Space` gains a second line, so a thread is short (data refused) above the threshold and low (calls' takes and `#sessions`' writes refused too) below it; each group holds its level in one byte; a call's take is refused once low; `Heal::short` hands a short leader's groups away; and Node writes `disk-full` with a retry-after of 1,000 ms. The rest of Node's and `io`'s half (HEAL 2.11) comes when Node calls `full.rs`.
+
+## V5-78 — The leader-path world goes (2026-12-24; the owner's answer on a decision card)
+
+Context: three simulated worlds tested one group of the kernel: the event tables with the seeded runs beside a plain model, the leader-path world, and the full-stack world. The leader-path world was a study's, from before the kernel (V5-44); the kernel later took the place of the study's own path. What it checked had since been built again below it, on the kernel's own door, and above it, on whole servers. To see what it alone still held, 100 one-line mistakes were put into the kernel one at a time, by a rule fixed before the run. The event tables and the runs beside the plain model caught 73, the kernel's own tests 18 more, and 9 change nothing a caller can see. None was caught by the leader-path world alone.
+
+Decision: **the leader-path world leaves the tree**, with its runner's modes, its record's script and the gate `lead-sweep`. V5-44, -45, -47, -51 and -52 stand: they rest on records in git, not on the world.
+
+REJECTED: keeping a small part of it, since no mistake needed any; keeping all of it, which every change to the kernel's door paid for twice.
+
+Consequences:
+- The runs beside the plain model take its place (`crates/sim/src/beside.rs`; the kernel's DESIGN 5.3). They draw what it drew of one group, and restarts, odd paths, many asks at once and a judgement before an append besides. A rule whose marker is added or moved must turn both them and the event tables red, but for the exceptions gate 10 names.
+- The native and the WASM build are compared on those runs (`crates/wasm/compare.sh`), and gate 6 reads their lines.
+- V5-52's point is held by the full-stack world, whose monitor `call-ends` wants each call's own value: a call told `skipped` has none.
+- What the study still owed goes to the plain model (models/leader-path, "Still owed").
+- No rule, budget, bar or byte shape moves.

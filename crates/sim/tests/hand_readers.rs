@@ -1,5 +1,5 @@
 //! A hand-in's two readers agree (SHAPES 10.2). `wire::hand` is the reader
-//! the kernel's door reads with. The plain codec (`lead_plain_shapes`) is
+//! the kernel's door reads with. The plain codec (`beside::shapes`) is
 //! the second reader, written from the page by another road. Over a seeded
 //! fuzz of more than a million inputs, both take the same bytes and both
 //! refuse the same bytes.
@@ -24,7 +24,7 @@
 //! from `wire`.
 
 use core::fmt::Debug;
-use sim::lead_plain_shapes::{
+use sim::beside::shapes::{
     code_name, put_hand_in, read_hand_in, AskWrite, Change, Guard, HandIn, Op, Position, Step, Turn, Type, Value,
 };
 use wire::hand;

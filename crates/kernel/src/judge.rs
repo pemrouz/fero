@@ -1074,8 +1074,7 @@ impl Group {
 
     /// A remove of a row not there at the log end, `ask`'s write `w`: a
     /// record with no change, answered done with the row's version as it
-    /// stands. Off, nothing is logged, and the answer rests on the log end
-    /// (plant G2).
+    /// stands. Off, nothing is logged, and the answer rests on the log end.
     pub(crate) fn nothing(
         &mut self,
         ask: &Ask<'_>,
@@ -1314,8 +1313,8 @@ pub(crate) fn retry(reply: Reply, copy: u64, mark: u64, fx: &mut Effects) {
     judged(fx, Verdict::Retry, None, mark);
 }
 
-/// The judgement the simulator's `judge` monitor reads, when the tally is
-/// built.
+/// The judgement the simulator's runs beside the plain model read, when the
+/// tally is built.
 #[cfg(feature = "tally")]
 pub(crate) fn judged(fx: &mut Effects, verdict: Verdict, stamped: Option<Version>, mark: u64) {
     fx.judged.push(crate::effect::Judged { verdict, stamped, mark });

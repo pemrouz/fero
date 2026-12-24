@@ -90,8 +90,7 @@ use crate::reckon::{hand_most, OP_MORE, TTL_MORE};
 use crate::streams::Side;
 
 /// The id of a slot leader's own stream, in which a handler's writes to
-/// its own group go (`stream-numbers.12`): the model's pick, which SHAPES
-/// 5.2 drafts (its field 5).
+/// its own group go (`stream-numbers.12`; SHAPES 5.2, field 5).
 pub(crate) const OWN: u64 = 0;
 
 impl Group {
@@ -125,8 +124,7 @@ impl Group {
         );
         let run = self.calls.find(head.link, head.ask);
         // A hand-in whose call does not run here in this term is dropped.
-        // Off, it is judged all the same while the copy leads (the
-        // leader-path page's plant X4).
+        // Off, it is judged all the same while the copy leads.
         let late = self.term.is_none() || rule!("stream-numbers.13", run.is_none(), off = false);
         if late {
             self.drop_hand(&head, h.writes().map(|w| w.number), fx);
@@ -327,12 +325,10 @@ impl Group {
         // taken (`batch.rs` holds the rule's site).
         let next = self.seq.end(w.change.slot(mask)) + 1;
         // The slot leader's own stream, numbered by the slot sequence, its
-        // floor that number. Off, the call's stream and number (the
-        // leader-path page's plant s04).
+        // floor that number. Off, the call's stream and number.
         let own = (OWN, next, next);
         let (stream, n, floor) = rule!("stream-numbers.12", own, off = run.map_or(own, |i| self.calls.as_call(i)));
-        // Only the guard the write carries. Off, not even that (the
-        // leader-path page's plant M5).
+        // Only the guard the write carries. Off, not even that.
         let guard = rule!("writer-judging.9", w.guard, off = wire::ask::Guard::None);
         let write = Write { change: w.change, guard, marked: w.marked, op: w.op, room: w.room, ttl: w.ttl, next: &[] };
         let parts = AskParts { stream, number: n, floor, copy: 0, before: 0, count: 1, item: Item::Write(write) };

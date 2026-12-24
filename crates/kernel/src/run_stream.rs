@@ -40,8 +40,7 @@
 //! live, and by the steps below once it is not.
 //!
 //! **Off**, the guard is false and no walk is made: the ask is judged by
-//! the steps below. For a whole run that is the control `ka-c0`; in a run
-//! of `kag-c0` it is the leader-path page's plant s19.
+//! the steps below.
 
 use alloc::vec::Vec;
 
@@ -119,8 +118,7 @@ impl Group {
     fn refuse_behind(&self, rows: &Steps<'_>, s: &Sent, mark: u64, fx: &mut Effects) -> bool {
         // A later ask of a writer to a partition, while a run of that
         // writer's call to it is live, is refused. Off, it is not: the
-        // steps below judge it (the leader-path page's plant s19; for a
-        // whole run, the control `ka-c0`).
+        // steps below judge it.
         let live =
             rule!("stream-numbers.16", Part::of(rows).is_some_and(|p| self.calls.live(s.stream, &p)), off = false);
         if !live {

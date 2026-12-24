@@ -7,14 +7,14 @@
 //   the id in its list, or `sim-run kernel-events --off <id>` bites.
 //   A seed: `RULE_OFF=<id>:<half> node world/run.ts --plant <config>`, seeds 1 to 20, ends
 //   `ok plant` on one of the id's configurations, tried in order; the kernel's by
-//   `sim-run lead-plants --option kag-c0`, in its own leader-path world.
+//   `sim-run beside hands 1 20 --off <id>`, where the kernel and its plain model must part.
 // Each run's output is kept in `<out>/`; with `--resume` a file already there is read again in
 // place of its run, so a restart loses little. The bars are the page's, fixed before the first run.
 //
 //   node world/tally.ts [--out <dir>] [--jobs 2] [--tables] [--resume]
 //       a line an id, a line a page, then `ok tally: <n> of 138 caught, bar 118, ...` or
 //       `FAIL tally: ...`, and the client's sites caught by a seed against its own bar (39 of 62).
-//       `--tables` runs no world plant: the named tests and the kernel's lead-plants alone.
+//       `--tables` runs no world plant: the named tests and the kernel's runs beside its plain model alone.
 //   node world/tally.ts --page client [<id>...] [--out <dir>] [--jobs 2] [--resume]
 //       the client's sites alone (client DESIGN 5.4), each by seeds alone: a line a site with the
 //       check that went red, then `ok tally client: <n> of 62 sites caught by a seed, bar 39` or
@@ -271,13 +271,23 @@ const tally = async (out: string, jobs: number, tables: boolean): Promise<number
     if (new RegExp(`^ok kernel-events --off ${id.replace('.', '\\.')}: it bites`, 'm').test(text)) rsRed.set(id, 'kernel-events')
   }
 
-  // Seeds: the kernel's in its leader-path world; every other half by the runner's --plant.
-  const lead = await cached(out, 'lead-plants', () => exec(simRun, ['lead-plants', '--option', 'kag-c0']))
-  const leadCaught = new Set([...lead.matchAll(/^caught ([a-z-]+\.\d+)/gm)].map((m) => m[1] as string))
-  const t4Line = /^T4: .*$/m.exec(lead)?.[0] ?? 'T4: no line'
+  // Seeds: the kernel's beside its plain model; every other half by the runner's --plant.
+  const seeded = new Map<string, string>()
   const wasm = modulePath()
   const plants: Plant[] = []
   const kernelIds = new Set(pages[0]?.ids ?? [])
+  // A red seed is a catch only if the same seeds are green with every rule on.
+  const on = await cached(out, 'beside-on', () => exec(simRun, ['beside', 'hands', '1', '20']))
+  if (!/^ok beside hands: 20 seeds$/m.test(on)) {
+    process.stdout.write(`FAIL tally: the kernel and its plain model part with every rule on\n`)
+    return 1
+  }
+  for (const id of kernelIds) {
+    if (!halves.get(id)?.has('rust')) continue
+    const text = await cached(out, `beside-${id}`, () => exec(simRun, ['beside', 'hands', '1', '20', '--off', id]))
+    const red = /^FAIL beside hands seed (\d+)/m.exec(text)
+    if (red !== null) seeded.set(`${id}:rust`, `sim-run beside, hands seed ${red[1]}`)
+  }
   for (const [id, h] of halves) {
     const site = SITES.find((s) => s.id === id)
     if (site !== undefined && site.side === 'both' && !(id in SEEDED)) plants.push(plantOf(id, 'both', configsOf(id)))
@@ -287,12 +297,10 @@ const tally = async (out: string, jobs: number, tables: boolean): Promise<number
       if (configs !== null) plants.push(plantOf(id, half, configs))
     }
   }
-  const seeded = new Map<string, string>()
   await pool(tables ? [] : plants, jobs, async (p) => {
     const r = await plantOne(out, wasm, p)
     if (r.got === 'red') for (const h of p.halves) seeded.set(`${p.id}:${h}`, `${r.config}: ${r.line.replace(/^ok plant \S+ red on /, '').slice(0, 90)}`)
   })
-  for (const id of leadCaught) seeded.set(`${id}:rust`, 'lead-plants')
 
   // The reading.
   const lines: string[] = []
@@ -327,7 +335,6 @@ const tally = async (out: string, jobs: number, tables: boolean): Promise<number
     const sites = SITES.filter((s) => halvesOf(s.side).every((h) => seeded.has(`${s.id}:${h}`))).length
     lines.push(`client sites: ${sites} of ${CLIENT.all} caught by a seed, bar ${CLIENT.bar}: ${sites >= CLIENT.bar ? 'met' : 'NOT met'}`)
   }
-  lines.push(`kernel lead-plants: ${t4Line}`)
   const met = caughtAll >= SLICE.bar && pagesMet
   lines.push(`${met ? 'ok' : 'FAIL'} tally: ${caughtAll} of ${SLICE.all} caught, bar ${SLICE.bar}; ${seedAll} by seeds alone (${all} switched ids counted)`)
   const text = [...results, ...lines].join('\n') + '\n'
