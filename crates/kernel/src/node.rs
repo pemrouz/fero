@@ -534,6 +534,9 @@ pub struct Node {
     /// take cost nothing for a resource left alone ([`Node::touch`]).
     pub(crate) touched: Vec<u64>,
     pub(crate) owing: Vec<u64>,
+    /// Whether the next step's end seals nothing, as the loop asked
+    /// ([`Node::hold`]); its touched groups stay for the step after it.
+    hold: bool,
     /// The wakes: each an end and the resource whose group holds it, the
     /// least first. A seal of a group this copy leads that owes one (an end
     /// went below its others, its heap was built, or its wake passed)
@@ -682,6 +685,7 @@ impl Node {
             list: crate::hub::List::default(),
             touched: Vec::new(),
             owing: Vec::new(),
+            hold: false,
             wakes: BinaryHeap::new(),
             wakes_room: WAKES_ROOM,
             taken: true,
@@ -769,6 +773,16 @@ impl Node {
         self.links.lend_parts(parts);
         self.step(NodeIn::Part { link, list, bytes }, tape, out);
         self.links.give_parts_back(parts);
+    }
+
+    /// The loop holds the next step's seal (spec/SHELL.md 2.2): that
+    /// step's end seals nothing, and the step after it seals what both
+    /// touched. It goes on the tape first (kind 27), so a replay seals
+    /// where the life did. The loop holds only with the next input in
+    /// hand, so a held seal never waits for one that has not come.
+    pub fn hold(&mut self, tape: &mut Tape) {
+        tape.put(&Event::Held);
+        self.hold = true;
     }
 
     /// Steps on one input: records it, runs it, folds its effects.
@@ -879,6 +893,7 @@ impl Node {
     /// Node's code for one input, then the step's end: the seal, the frames
     /// out and the wake.
     fn run(&mut self, input: &mut NodeIn<'_>, out: &mut NodeOut) {
+        let held = core::mem::take(&mut self.hold);
         self.links.clear();
         self.walked = (0, 0);
         let mut take = false;
@@ -952,7 +967,9 @@ impl Node {
         }
         let clock = self.writer_clock();
         self.woken(clock);
-        self.seal(clock, out);
+        if !held {
+            self.seal(clock, out);
+        }
         self.settle(clock, out);
         self.lost_lead(out);
         self.flush(out);
@@ -970,7 +987,9 @@ impl Node {
         self.wake(take, out);
         #[cfg(feature = "tally")]
         self.none_missed(clock);
-        self.touched.clear();
+        if !held {
+            self.touched.clear();
+        }
     }
 
     /// Notes touched each resource whose wake is below `clock`, the step's
