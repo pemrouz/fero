@@ -13,7 +13,7 @@ use wire::value::Value;
 use wire::Reader;
 
 use super::{key, records, Two};
-use crate::common::ask::{add, batch, obj, op, set, Ask, G, O};
+use crate::common::ask::{add, batch, obj, op, set, touch, Ask, G, O};
 use crate::common::bench::{hand_in, head};
 
 /// Two sessions: their streams.
@@ -140,6 +140,48 @@ fn another_sessions_write_moves_the_tie() {
     for i in 0..2 {
         assert!(t.rows(i).is_empty());
         assert_eq!(t.tied(i), [0, 0, 0, 0], "copy {i}");
+    }
+}
+
+/// A touch of a row tied to the touch's own stream keeps the tie: its
+/// record has bit 1, so every copy keeps it, and the session's lapse
+/// removes the row. That holds for a key still in the overlay too. A
+/// touch from another stream is a whole-row set with no `while`, and
+/// unties the row, so the lapse leaves it (pick 1).
+#[test]
+fn a_touch_keeps_its_own_sessions_tie_and_another_unties() {
+    let mut t = Two::new();
+    t.seal(1_000);
+    t.ask(tied("a", S));
+    let n = t.ask(touch("a", 5_000).stream(S));
+    assert_eq!(t.code(n), DONE);
+    assert_eq!(t.ties(0, "a"), Some((0, S)), "kept at the log end, in the overlay");
+    let recs = t.through(1_100);
+    assert_eq!(recs.iter().map(|r| (r.tie, r.end.is_some())).collect::<Vec<_>>(), [(true, false), (true, true)]);
+    t.ask(touch("a", 5_000).stream(S));
+    let recs = t.through(1_200);
+    assert_eq!((recs.len(), recs[0].tie, recs[0].stream), (1, true, S), "the touch's record keeps bit 1");
+    for i in 0..2 {
+        assert_eq!(t.ties(i, "a"), Some((S, S)), "copy {i}");
+    }
+    t.ask(tied("b", S));
+    t.through(1_300);
+    let n = t.ask(touch("b", 5_000).stream(T));
+    assert_eq!(t.code(n), DONE);
+    assert_eq!(t.ties(0, "b"), Some((S, 0)), "untied at the log end");
+    let recs = t.through(1_400);
+    assert!(!recs[0].tie, "another stream's touch has no bit 1");
+    for i in 0..2 {
+        assert_eq!(t.ties(i, "b").unwrap_or_default(), (0, 0), "copy {i}");
+        assert_eq!(t.tied(i), [1, 0, 1, 0], "copy {i}: a alone");
+    }
+    t.lapse(0, S);
+    t.lapse(1, S);
+    let data = t.seal(1_500).expect("a's remove");
+    assert_eq!(expiries(&data), [(key("a"), Reason::Session)], "b is untied, so it stays");
+    t.apply_all();
+    for i in 0..2 {
+        assert_eq!(t.rows(i).keys().cloned().collect::<Vec<_>>(), [key("b")], "copy {i}");
     }
 }
 

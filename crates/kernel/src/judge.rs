@@ -794,8 +794,12 @@ impl Group {
         let lock = if L { lock_of(w) } else { None };
         // A tied whole-row set's record ties its row to its stream
         // (`presence-rows.4`; 5.17 pick 1), which a stream's own check
-        // made sure is a session's (`wire`). Off, it ties nothing.
-        let tie = if L && w.tie && !remove && rule!("presence-rows.4", true, off = false) { numbers.stream } else { 0 };
+        // made sure is a session's (`wire`). So does a touch's, of a row
+        // tied at the log end to the touch's own stream, so every copy
+        // keeps the tie; from another stream a touch unties, as any
+        // whole-row set without `while`. Off, it ties nothing.
+        let ties = w.tie || (touched.is_some() && self.tie_at(c, spot_of(end.at)) == numbers.stream);
+        let tie = if L && ties && !remove && rule!("presence-rows.4", true, off = false) { numbers.stream } else { 0 };
         let w = if L && (lock.is_some() || tie != 0) {
             let set = made.is_some() || touched.is_some();
             self.put_under(slot, &numbers, &ch, given, (ending, ends), set, (tie != 0, lock, probe))

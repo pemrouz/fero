@@ -21,7 +21,8 @@
 //!
 //! **The judge** moves the log-end tie (`judge.rs`): a whole-row set or op
 //! with bit 1 ties its row to its stream, one without unties it, and so
-//! does a whole remove; a field write keeps it. A batch or a whole hand-in
+//! does a whole remove; a field write keeps it, and so does a touch from
+//! the stream the row is tied to at the log end, whose record carries bit 1. A batch or a whole hand-in
 //! put back undoes its ties, last first (`whole.rs`); a loss or a drop
 //! sets each back to its applied tie, and a gain folds the tail in
 //! (`lead.rs`).
@@ -221,6 +222,17 @@ impl Ties {
 }
 
 impl Group {
+    /// The row at `spot`'s tie at the log end, 0 for none: what a touch of
+    /// it keeps when it is the touch's own stream (5.17 pick 1).
+    #[cold]
+    pub(crate) fn tie_at(&self, c: &Chunks, spot: Spot) -> u64 {
+        match spot {
+            Spot::Row(r) => self.ties.of(c, r).1,
+            Spot::Overlay(o) => self.ties.ending(o),
+            Spot::None => 0,
+        }
+    }
+
     /// The judge's half: the row at `spot`'s tie at the log end moves to
     /// `tie`, 0 for none, and with `B` what it was is written down first,
     /// so a batch put back puts it back (`writer-judging.6`).
