@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use crate::lead::{
     slot_of, AnswerOut, Ask, AskBody, Change, EndItem, Guard, HandIn, HandOutcome, Judged, Key, LogEntry, PathTally,
-    RowRead, TableItem, Verdict, Version, ABSENT_ROW, BAD_KEY, GROUPS, LEFT_OUT,
+    RowRead, TableItem, Verdict, Version, ABSENT_ROW, BAD_KEY, LEFT_OUT,
 };
 use crate::lead_plain::{key_bytes, Moved, Plain};
 
@@ -77,13 +77,10 @@ pub struct PlainCopy {
 }
 
 impl PlainCopy {
-    /// A copy that applied nothing of the log it holds. With `retry` a
-    /// later ask of a writer behind its live call is refused.
-    pub fn new(server: u32, retry: bool, log: Vec<LogEntry>) -> PlainCopy {
-        let mut p = Plain::new(GROUPS);
-        p.retry_behind_calls(retry);
+    /// A copy that applied nothing of the log it holds.
+    pub fn new(server: u32, log: Vec<LogEntry>) -> PlainCopy {
         PlainCopy {
-            p,
+            p: Plain::new(GROUP + 1),
             server,
             term: None,
             log,
@@ -124,7 +121,7 @@ impl PlainCopy {
 
     pub fn judge(&mut self, a: &Ask, out: &mut Vec<AnswerOut>) -> Judged {
         let tail = self.judged_on();
-        let versions = a.body.key().map(|k| self.p.versions(GROUP, self.server, k, &tail, self.commit));
+        let versions = self.p.versions(GROUP, self.server, a.body.key(), &tail, self.commit);
         let (j, now) = self.p.judge(GROUP, self.server, a, &tail, self.commit);
         match (&a.body, j.verdict) {
             (_, Verdict::Repeat) => {
@@ -133,7 +130,7 @@ impl PlainCopy {
             }
             (_, Verdict::Gap) => self.counts.gaps += 1,
             (_, Verdict::Call) => self.counts.calls_taken += 1,
-            (AskBody::Write(c), v) if v != Verdict::Retry => self.count(c, v, versions.expect("a write has a key")),
+            (AskBody::Write(c), v) if v != Verdict::Retry => self.count(c, v, versions),
             _ => {}
         }
         out.extend(now);
@@ -142,7 +139,7 @@ impl PlainCopy {
 
     /// Whether the log end keeps the answer of ask `a`'s number.
     fn keeps(&mut self, a: &Ask) -> bool {
-        let at = slot_of(&a.body.key().expect("an ask judged has a key").partition);
+        let at = slot_of(&a.body.key().partition);
         self.log_end().iter().any(|i| {
             matches!(i, EndItem::Kept { slot, stream, number, .. }
                 if (*slot, *stream, *number) == (at, a.stream, a.number))
@@ -213,11 +210,11 @@ impl PlainCopy {
     }
 
     pub fn apply(&mut self, e: &LogEntry) {
-        let Some(facts) = self.p.apply(GROUP, e.index, &e.data) else { return };
+        let Some(moved) = self.p.apply(GROUP, e.index, &e.data) else { return };
         // A leader applies what it sealed itself from its judge's parts.
         self.counts.from_parts += u64::from(self.term == Some(e.term));
         self.counts.earlier_from_bytes += u64::from(self.term.is_some_and(|t| t != e.term));
-        for m in facts.moved {
+        for m in moved {
             self.records += 1;
             match self.moved.iter_mut().find(|w| w.key == m.key) {
                 Some(w) => *w = Moved { same: w.same && m.same, ..m },

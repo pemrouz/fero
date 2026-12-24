@@ -97,8 +97,7 @@ pub const fn trap_row(server: u32, thread: u32) -> u32 {
 }
 pub const MAX_CLIENTS: u32 = 2;
 
-// This world's trace tags. The executive's are below 0x20, the
-// leader-path world's from 0x20; this world's from 0x60.
+// This world's trace tags, from 0x60. The executive's are below 0x20.
 /// A Node step: server, the input's tape kind, the tape's digest after.
 const T_NODE: u8 = 0x60;
 /// A link made by a dial: its number, the dialer and the endpoint dialed.
@@ -165,8 +164,8 @@ pub struct FullConfig {
 }
 
 impl FullConfig {
-    /// `base`: three servers, two clients, `orders` and `totals`, the
-    /// leader-path world's faults, the scripted frames; each life's Node
+    /// `base`: three servers, two clients, `orders` and `totals`, crashes,
+    /// cuts and lost messages, the scripted frames; each life's Node
     /// drives its own Raft over the world's disk.
     pub const BASE: FullConfig = FullConfig {
         name: "base",

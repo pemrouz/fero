@@ -37,9 +37,8 @@
 //! **The log end** (DESIGN 2.6). The apply writes a place's log-end facts
 //! only when they are not past the record: a follower, whose log end is
 //! never past what it applies, writes both versions, the applied and the
-//! log end's, and both presences, as the model's follower does, while a
-//! leader keeps the log end it judged past the record, as the model's
-//! leader does. A leader's log end is never behind a record it applies:
+//! log end's, and both presences, while a leader keeps the log end it
+//! judged past the record. A leader's log end is never behind a record it applies:
 //! a gain folds the whole log past the applied state, and a change's
 //! version names that one record, so where the log end stands at the
 //! record the write meets the facts already there. A key that leaves the
@@ -331,7 +330,7 @@ impl Group {
             let key = row.bytes();
             // The key index is looked at before a new place is made, so a
             // key has one place. Off, a whole-row set skips it and makes a
-            // place of its own (X2's kernel form, DESIGN 4.1).
+            // place of its own.
             let looked =
                 rule!("row-store.1", true, off = !change.is_some_and(|c| c.path().left() == 0 && c.value().is_some()));
             if looked {

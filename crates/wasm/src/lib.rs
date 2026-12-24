@@ -32,7 +32,7 @@ mod full;
 mod replay;
 mod views;
 
-use sim::beside::{run, Seen, With, KINDS};
+use sim::beside::{run, Seen, KINDS};
 use std::cell::{Cell, RefCell};
 
 fn halves(v: u64) -> (u32, u32) {
@@ -79,7 +79,7 @@ pub extern "C" fn beside_seed(kind: u32, seed_lo: u32, seed_hi: u32) -> u32 {
     hook_panics();
     let i = usize::try_from(kind).expect("an index fits");
     let kind = KINDS.get(i).expect("the index of a kind");
-    BESIDE_HASH.set(run(kind, whole(seed_lo, seed_hi), With::default(), &mut Seen::default()));
+    BESIDE_HASH.set(run(kind, whole(seed_lo, seed_hi), None, &mut Seen::default()));
     kind.steps
 }
 

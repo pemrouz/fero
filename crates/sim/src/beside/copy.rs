@@ -5,13 +5,13 @@ use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::vec::Vec;
 
-use crate::lead::{Ask, CallId, EndItem, Key, LogEntry, Notice, Path, Plant, StreamOption, TableItem};
+use crate::lead::{Ask, CallId, EndItem, Key, LogEntry, Notice, TableItem};
 use crate::lead_kernel::KernelPath;
 use crate::num::len64;
 use crate::trace::Trace;
 
 use super::plain::{PlainCopy, Row, Take, Told};
-use super::{Seen, With};
+use super::Seen;
 
 /// One copy, kept by both, and its server's stand-in main thread.
 #[derive(Debug)]
@@ -32,15 +32,12 @@ pub struct Copy {
 }
 
 impl Copy {
-    /// A new copy, whose disk holds `log`. It has applied nothing.
-    pub fn new(n: u32, with: With, log: Vec<LogEntry>) -> Copy {
-        let option = if with.control { StreamOption::Control } else { StreamOption::Pick };
-        let mut k = KernelPath::new_copy(n, 1, option);
-        if let Some(id) = with.off {
-            k.set_plant(Plant::RuleOff(id));
-        }
+    /// A new copy, whose disk holds `log`. It has applied nothing. The
+    /// kernel runs without the rule `off`, if one is named.
+    pub fn new(n: u32, off: Option<&'static str>, log: Vec<LogEntry>) -> Copy {
+        let k = KernelPath::new(n, 1, off);
         let restarted = !log.is_empty();
-        let p = PlainCopy::new(n, !with.control, log);
+        let p = PlainCopy::new(n, log);
         Copy { n, k, p, up: Vec::new(), handed: 0, led: Vec::new(), restarted, numbers: BTreeMap::new() }
     }
 

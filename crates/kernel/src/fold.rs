@@ -127,7 +127,7 @@ pub(crate) fn fold<'s>(
         return Folded::Nothing;
     }
     // Off, the field edit is skipped: the row keeps its bytes, and its
-    // version moves as for a change (X7's kernel form, DESIGN 4.1).
+    // version moves as for a change.
     let done = rule!("fold-all.1", edit(place, big, buf, path, value), off = Ok(Way::Whole));
     let Ok(way) = done else { return Folded::Nothing };
     // Off, a field write leaves the row's version as it was.

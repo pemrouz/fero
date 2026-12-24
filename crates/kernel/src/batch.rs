@@ -75,9 +75,9 @@ pub(crate) enum Fit {
     Full,
     /// It does not, the open batch holds records, and the batch before
     /// waits for its place, which only a caller that steps the group's
-    /// `Appended` later gives (the leader-path world; Node's own
-    /// copies place a batch in the step that seals it): an ask or a
-    /// call is refused `retry`; a hand-in is judged past the cap.
+    /// `Appended` later gives (Node places a batch in the step that
+    /// seals it): an ask or a call is refused `retry`; a hand-in is
+    /// judged past the cap.
     Wait,
     /// It could never fit: the open batch is empty, and the item is more
     /// than any batch takes in. Refused `too-large`.
@@ -184,7 +184,7 @@ impl Open {
             begin(&mut self.bytes);
         }
         // The slot's next sequence, from the log end. Off, from the
-        // applied one (the leader-path page's plant M1s).
+        // applied one.
         let last = rule!("slot-sequence.1", seq.end(slot), off = seq.applied_all()[ix(u32::from(slot))]);
         let s = last + 1;
         seq.set_end(slot, s);

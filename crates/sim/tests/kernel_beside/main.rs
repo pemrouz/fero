@@ -8,14 +8,7 @@ extern crate alloc;
 
 mod switches;
 
-use sim::beside::{run, Kind, Seen, With};
-
-/// Set in the copy of this test binary that runs as the control.
-const CONTROL: &str = "KERNEL_BESIDE_CONTROL";
-
-fn control() -> bool {
-    std::env::var_os(CONTROL).is_some()
-}
+use sim::beside::{run, Kind, Seen};
 
 /// Each of `kinds` came.
 fn wants(seen: &Seen, kinds: &[&str]) {
@@ -29,7 +22,7 @@ fn runs(name: &str, seeds: u64) -> Seen {
     let kind = Kind::named(name).expect("a kind of run");
     let mut seen = Seen::default();
     for seed in 1..=seeds {
-        run(kind, seed, With { off: None, control: control() }, &mut seen);
+        run(kind, seed, None, &mut seen);
     }
     seen
 }
@@ -97,7 +90,7 @@ const REFUSALS: [&str; 18] = [
 ];
 
 /// What a run with calls must see too.
-const CALLS: [&str; 9] = [
+const CALLS: [&str; 13] = [
     "a call taken",
     "a call handed up",
     "a call refused gap",
@@ -107,6 +100,10 @@ const CALLS: [&str; 9] = [
     "a running call answered unknown at a drop",
     "a copy of a call answered unknown at a drop",
     "a call that stayed through a drop",
+    "a write refused retry",
+    "a call refused retry",
+    "a copy of an ask refused retry, refused again",
+    "an ask refused retry, then taken",
 ];
 
 /// What a run with hand-ins must see too.
@@ -134,24 +131,6 @@ const HANDS: [&str; 21] = [
     "an apply from tail rows",
 ];
 
-/// What a run with calls must see of `stream-numbers.16`; the control
-/// refuses no ask so.
-fn wants_retry(seen: &Seen) {
-    if control() {
-        wants(seen, &["an ask behind a live call that the control judged"]);
-        return;
-    }
-    wants(
-        seen,
-        &[
-            "a write refused retry",
-            "a call refused retry",
-            "a copy of an ask refused retry, refused again",
-            "an ask refused retry, then taken",
-        ],
-    );
-}
-
 #[test]
 fn writes() {
     let seen = runs("writes", 400);
@@ -178,7 +157,6 @@ fn calls() {
     wants(&seen, &TAKES);
     wants(&seen, &REFUSALS);
     wants(&seen, &CALLS);
-    wants_retry(&seen);
     let left = seen.count("a call taken") - seen.count("a call handed up");
     assert!(left > 0, "no call left before a take handed it up: {seen:#?}");
 }
@@ -191,16 +169,4 @@ fn hand_ins() {
     wants(&seen, &REFUSALS);
     wants(&seen, &CALLS);
     wants(&seen, &HANDS);
-    wants_retry(&seen);
-}
-
-#[test]
-fn the_runs_with_calls_agree_as_the_control_too() {
-    if control() {
-        return;
-    }
-    for name in ["calls", "hand_ins"] {
-        let (passed, text) = rule::copy::again(&[name], &[(CONTROL, "1")]);
-        assert!(passed, "{name} as the control:\n{text}");
-    }
 }

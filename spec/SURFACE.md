@@ -117,7 +117,7 @@ Slice 4 makes no need of the hosted stage harder:
 3. The write comes back down, and is judged against the version its row went up at as well as its own guard (`app-judging.3`).
 4. The hold ends when the write is back, or when its clock runs out (`app-judging.4`): a time tied to the watchdog's wait (slice 2, HEAL 2.8; 7.2 item 3).
 
-**The model comes first.** Before any hold is coded, the leader's lockstep model ([models/leader-path](../models/leader-path/README.md)) gains the hold, with the commit lagging. It must catch each of six planted mistakes:
+**The model comes first.** Before any hold is coded, the plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)) gains the hold, with the commit lagging. It must catch each of six planted mistakes:
 1. a held row's write is let through;
 2. a write is let in after its hold's clock ran out;
 3. a hold is kept across a lost leadership;
@@ -407,7 +407,7 @@ No world draws an op, a batch, a merge, a room write, a ttl, a touch, or a guard
 
 Not built yet. Each model runs before the code it is for, by a reading written before the run.
 
-- **The hold** (before app rules, 2.2). The leader's lockstep model ([models/leader-path](../models/leader-path/README.md)) gains the hold, with the commit lagging. It must catch each of the six planted mistakes that 2.2 names.
+- **The hold** (before app rules, 2.2). The plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)) gains the hold, with the commit lagging. It must catch each of the six planted mistakes that 2.2 names.
 - **The step** (before a method that acts alone, 2.17). The same model gains the step, with the commit lagging. It must catch each of ten planted mistakes:
   1. the check of a row it read is skipped;
   2. a new row in the partition is not seen;
@@ -506,7 +506,7 @@ The judge's steps and tables are in the kernel's [DESIGN](../crates/kernel/DESIG
 - **7. `op.push` and `op.now`**: `bad-arg` where they are issued, the hint saying they are not built yet.
 - **8. The world's `judge` configuration** (5.1). No world draws an op or a field's guard yet; the tests below are what holds them.
 
-**A gap, not fixed yet.** While the batch before waits for its place in the log, a plain handed-in write that no batch could hold is taken, and its record passes 1 MiB; it should be `too-large` (7.2 item 34). Node's own copies never get into that state; only a caller that places its batch in a later step does, as the simulator's leader-path world does ([SHELL](SHELL.md) 2.6, "A batch is at most 1 MiB").
+**A gap, not fixed yet.** While the batch before waits for its place in the log, a plain handed-in write that no batch could hold is taken, and its record passes 1 MiB; it should be `too-large` (7.2 item 34). Node's own copies never get into that state; only a caller that places its batch in a later step does, as the simulator's runs beside the plain model do ([SHELL](SHELL.md) 2.6, "A batch is at most 1 MiB").
 
 **The timed reading** (pick 1; 7.2 item 1). `crates/kernel/tests/log_end_time.rs` times an op beside a plain write through the leader's whole step; its head describes the frames: H and F, one row written over and over, whole and at a field, and S, 10,000 rows in turn.
 - *The rule.* The walk misses on a frame when (a) an op reads above 500 ns an ask (PERF-09's 2 million writes a second for one writer) where the plain write reads below it; or (b), on H or F, the time an op adds at 64 asks a step with the commit 4 steps late is more than twice what it adds at 1 ask with the commit at once, and at least 50 ns more. Rule (b) would show a cost that grows with what is pending. A reading is the middle of three runs.
@@ -942,7 +942,7 @@ Each step has a short code, which comments, tests and other pages use.
 
 | Step | What is left | What turns it green | Waits on |
 |---|---|---|---|
-| AM | the hold in the leader's lockstep model (5.2) | its reading; six planted mistakes caught | |
+| AM | the hold in the plain model the kernel runs beside (5.2) | its reading; six planted mistakes caught | |
 | AN | the step in the same model (5.2) | its reading; ten planted mistakes caught | AM |
 | AD | `data` 5's second part (2.15): the lens handle (`data-lens.1`, `.2`), path subscriptions found by key (`data-paths.1`), sources of two levels (`data-store.6`, `.7`), bytes a row (`data-store.9`), views owned by their handle (`data-views.1`), the schedule version (`data-contract.2`) | `data`'s suite and pins; fero's pin moved | |
 | A2 | `shape-rule.1` (7.2 item 13); a merge as a batch's item (7.2 item 17); `op.max` and `op.min` on texts, `op.push` and `op.now` (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |

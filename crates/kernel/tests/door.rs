@@ -88,8 +88,8 @@ fn slots_are_a_power_of_two_up_to_65536() {
 
 /// A new group holds no row, no stream and no open record. Its tables and
 /// its log end show only each slot's sequence and writer time, all 0, as
-/// the model's new copy does (the leader-path page's E12), so the
-/// simulator's monitors compare the two from the start. It has counted
+/// the plain model's new copy does, so the simulator compares the two from
+/// the start. It has counted
 /// nothing; then its table and its log end each read every slot's
 /// sequence once, and are counted (PK7); and a read by key hashes its key
 /// once and finds nothing, counted too (CP3, CP4).

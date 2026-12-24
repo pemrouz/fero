@@ -98,7 +98,7 @@ Only a leader judges, and a leader never cuts its own log (`raft-log.1`). A copy
 
 - **Which bytes an apply reads** (`row-store.2`, `row-store.9`). A leader applies a committed entry from its judge's parts only if it appended that entry in its current term. Every other apply reads the log's own bytes: a follower's, and a new leader's apply of earlier terms' entries, since the parts went with the old leadership. An entry the old leader judged may still commit under the new one.
 - **Places.** A place never moves. Today it belongs to one key for good: a removed row keeps its place and its key. **Not built** (`row-store.7`, slice 3): its place goes to another key once nothing judged against it waits to be applied, the main thread has taken the window that told `data` of the remove, and no cut opened before the remove is still being read. A row changes place only by a remove and an add: a slot move, a picture installed, a restart.
-- **How it is checked.** The leader-path world runs the kernel in lockstep with a plain model, with the commit lagging, leader changes inside a judged tail and cut tails, and compares every copy's rows at each applied index ([models/leader-path](../models/leader-path/README.md); kernel DESIGN 4.4).
+- **How it is checked.** Seeded runs hold the kernel to a plain model step by step, with the commit lagging, leader changes inside a judged tail, cut tails and restarts, and compare every copy's rows after each apply (kernel DESIGN 5.3).
 
 ## 7. The text key outward
 

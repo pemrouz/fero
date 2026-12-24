@@ -26,8 +26,8 @@
 //! offset of the batch's first record, counted from the copy's log, and the
 //! CRC.
 
-use crate::lead::{Answer, AnswerOut, Ask, AskBody, Change, ChangeKind, EndItem, EntryFacts, Guard, HandIn};
-use crate::lead::{HandOutcome, Judged, Key, LogEntry, RecFact, TableItem, Val, Verdict, Version};
+use crate::lead::{Answer, AnswerOut, Ask, AskBody, Change, ChangeKind, EndItem, Guard, HandIn};
+use crate::lead::{HandOutcome, Judged, Key, LogEntry, TableItem, Val, Verdict, Version};
 use crate::lead_plain_shapes::{self, Body, Head, Numbers, Outcome, Record, Step, Type, Value};
 use crate::num::{ix, ix64, len64};
 use alloc::collections::BTreeMap;
@@ -449,7 +449,7 @@ fn record_of(it: &Item) -> Record {
 /// The simulator's resource id, as a batch's head names it in SHAPES's
 /// form: not all zero, since the zero id with group 0 names no group
 /// (SHAPES 10.2 field 1). The plain model's own statement of it; the path
-/// writes its own, and the `append` monitor compares the bytes.
+/// writes its own, and a run compares the bytes.
 const RESOURCE: [u8; 16] = [1; 16];
 
 /// Writes a batch (SHAPES 5.3): the head names the group (with
@@ -575,14 +575,15 @@ impl Facts {
 /// The values of one group's rows, as trees.
 type Values = BTreeMap<Vec<Vec<u8>>, Tree>;
 
-/// Folds one committed entry into the facts and the values.
-fn fold_both(facts: &mut Facts, values: &mut Values, index: u64, data: &[u8]) -> Option<EntryFacts> {
+/// Folds one committed entry into the facts and the values. Gives each
+/// record that moved its row's version, or nothing for an entry of none.
+fn fold_both(facts: &mut Facts, values: &mut Values, index: u64, data: &[u8]) -> Option<Vec<Moved>> {
     if data.is_empty() {
         return None;
     }
     let (time, items) = read(data);
     facts.time = facts.time.max(time);
-    let (mut recs, mut moved) = (Vec::new(), Vec::new());
+    let mut moved = Vec::new();
     for it in &items {
         let here = facts.rows.get(&it.key).is_some_and(|f| f.here);
         let same = here && values.get(&it.key).is_some_and(|t| leaves(t, it));
@@ -592,16 +593,8 @@ fn fold_both(facts: &mut Facts, values: &mut Values, index: u64, data: &[u8]) ->
             let (key, version) = (key_out(&it.key), version(f.version));
             moved.push(Moved { key, version, here: f.here, remove: it.remove, same });
         }
-        recs.push(RecFact {
-            slot: slot_of_part(&it.key[0]),
-            seq: it.seq,
-            stream: it.stream,
-            number: it.number,
-            before: version(before),
-            change: it.change,
-        });
     }
-    Some(EntryFacts { time, recs, moved })
+    Some(moved)
 }
 
 /// Whether a change leaves its row, there with the value `t`, as it was,
@@ -912,10 +905,6 @@ fn fold_items(m: &mut Mine) {
 pub struct Plain {
     groups: Vec<Group>,
     mine: BTreeMap<(u32, u32), Mine>,
-    /// A later ask of a writer behind its live call to the partition is
-    /// refused `retry` (`stream-numbers.16`): under the pick, not under its
-    /// control.
-    retry: bool,
 }
 
 fn reply(ask: &Ask, s: Said) -> AnswerOut {
@@ -956,13 +945,7 @@ impl Plain {
             g.snaps.push((Facts::default(), Values::new()));
             gs.push(g);
         }
-        Plain { groups: gs, mine: BTreeMap::new(), retry: false }
-    }
-
-    /// Whether a later ask of a writer to a partition, while that writer's
-    /// call to it runs, is refused `retry` (`stream-numbers.16`).
-    pub fn retry_behind_calls(&mut self, on: bool) {
-        self.retry = on;
+        Plain { groups: gs, mine: BTreeMap::new() }
     }
 
     /// The index the fold of a group has reached.
@@ -980,7 +963,7 @@ impl Plain {
 
     /// Folds one committed entry. Each index is folded once, in order. An
     /// entry with no records gives nothing.
-    pub fn apply(&mut self, group: u32, index: u64, data: &[u8]) -> Option<EntryFacts> {
+    pub fn apply(&mut self, group: u32, index: u64, data: &[u8]) -> Option<Vec<Moved>> {
         let g = &mut self.groups[ix(group)];
         assert_eq!(index, g.applied() + 1, "plain: group {group} folds index {index} after {}", g.applied());
         g.log.push(data.to_vec());
@@ -1173,7 +1156,6 @@ impl Plain {
             }
             AskBody::Call(_) => None,
         };
-        let retry = self.retry;
         let m = self.mine.get_mut(&(server, group)).expect("prepared");
         let Mine { end, items, waits, runs, .. } = m;
         let end = end.as_ref().expect("prepared");
@@ -1187,10 +1169,7 @@ impl Plain {
             Rest::Entry(i) if i <= commit => now.push(o),
             _ => waits.push((rest, what, o)),
         };
-        let k = match &ask.body {
-            AskBody::Write(c) => &c.key,
-            AskBody::Call(c) => c.path.as_ref().expect("plain: a root call is judged by no kernel"),
-        };
+        let k = ask.body.key();
         let key = steps_of(k);
         let s = slot_of_part(&k.partition);
         let line = facts.lines.get(&(s, ask.stream));
@@ -1213,7 +1192,7 @@ impl Plain {
         // is refused `retry` and the writer sends it again
         // (`stream-numbers.16`).
         let on = (k.group, k.partition.clone());
-        if retry && runs.values().any(|r| r.ended.is_none() && r.stream == ask.stream && r.on == on) {
+        if runs.values().any(|r| r.ended.is_none() && r.stream == ask.stream && r.on == on) {
             let b = reply(ask, Said { code: RETRY, version: None, current: None, skipped: false });
             return (Judged { verdict: Verdict::Retry, stamped: None, mark }, vec![b]);
         }
@@ -1472,7 +1451,6 @@ impl Plain {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lead::Writer;
 
     fn obj(fs: &[(&str, Tree)]) -> Tree {
         Tree::Object(fs.iter().map(|(k, v)| (k.as_bytes().to_vec(), v.clone())).collect())
@@ -1525,12 +1503,9 @@ mod tests {
             group: 0,
             origin: 3,
             reply: 3,
-            relayed: false,
             session: 9,
             link_ask: number,
             copy,
-            writer: Writer::Session(9),
-            inside: None,
             stream: 9,
             number,
             before,
@@ -1639,7 +1614,7 @@ mod tests {
         // `unknown`. A write in an entry already appended waits on. "a",
         // "c", "e" and "g" share slot 0, so writer 9's numbers are one
         // stream.
-        use crate::lead::{Call, HandIn, HandOutcome, Method};
+        use crate::lead::{HandIn, HandOutcome};
         let set = |n: i32| ChangeKind::Set(Val::Int(n));
         let on = |k: &str| Key { group: 0, partition: k.as_bytes().to_vec(), row: None };
         let w = |n: u64, before: u64, copy: u32, k: &str, kind: ChangeKind, guard: Guard| {
@@ -1648,11 +1623,10 @@ mod tests {
         };
         let call = |session: u64, n: u64, k: &str| Ask {
             session,
-            writer: Writer::Session(session),
             stream: session,
             link_ask: n,
             floor: n,
-            body: AskBody::Call(Call { method: Method::Sell, path: Some(on(k)), other: None, pick: 1 }),
+            body: AskBody::Call(on(k)),
             ..ask(n, n - 1, 0, ChangeKind::Remove, Guard::None)
         };
         let stale = Guard::Version(version((0, 99)));
@@ -1709,31 +1683,21 @@ mod tests {
         // `stream-numbers.16`: while a writer's call to a
         // partition runs, its later ask to that partition is refused
         // `retry` at once and changes nothing; another writer's ask is
-        // judged. Without the option the same ask is taken.
-        use crate::lead::{Call, Method};
+        // judged.
         let set = ChangeKind::Set(Val::Int(1));
         let key = Key { group: 0, partition: b"a".to_vec(), row: None };
-        let call = Call { method: Method::Sell, path: Some(key), other: None, pick: 1 };
-        let call = Ask { body: AskBody::Call(call), ..ask(1, 0, 0, set.clone(), Guard::None) };
+        let call = Ask { body: AskBody::Call(key), ..ask(1, 0, 0, set.clone(), Guard::None) };
         let behind = ask(2, 1, 0, set.clone(), Guard::None);
-        for on in [true, false] {
-            let mut m = Plain::new(1);
-            m.retry_behind_calls(on);
-            let (j, now) = m.judge(0, 0, &call, &[], 0);
-            assert_eq!((j.verdict, now.len()), (Verdict::Call, 0), "the call is taken and runs");
-            let (j, now) = m.judge(0, 0, &behind, &[], 0);
-            if !on {
-                assert_eq!(j.verdict, Verdict::Taken(version((0, 2))), "no option: taken");
-                continue;
-            }
-            assert_eq!(j, Judged { verdict: Verdict::Retry, stamped: None, mark: 1 }, "nothing logged, the mark stays");
-            assert_eq!(now.iter().map(|o| o.answer.code).collect::<Vec<_>>(), [RETRY], "answered at once");
-            let w = Writer::Session(7);
-            let other = Ask { session: 7, writer: w, stream: 7, link_ask: 1, number: 1, before: 0, ..behind.clone() };
-            let (j, _) = m.judge(0, 0, &other, &[], 0);
-            assert_eq!(j.verdict, Verdict::Taken(version((0, 2))), "another writer's ask is judged");
-            let (j, now) = m.judge(0, 0, &Ask { copy: 1, ..behind.clone() }, &[], 0);
-            assert_eq!((j.verdict, now[0].answer.code), (Verdict::Retry, RETRY), "sent again: refused again");
-        }
+        let mut m = Plain::new(1);
+        let (j, now) = m.judge(0, 0, &call, &[], 0);
+        assert_eq!((j.verdict, now.len()), (Verdict::Call, 0), "the call is taken and runs");
+        let (j, now) = m.judge(0, 0, &behind, &[], 0);
+        assert_eq!(j, Judged { verdict: Verdict::Retry, stamped: None, mark: 1 }, "nothing logged, the mark stays");
+        assert_eq!(now.iter().map(|o| o.answer.code).collect::<Vec<_>>(), [RETRY], "answered at once");
+        let other = Ask { session: 7, stream: 7, link_ask: 1, number: 1, before: 0, ..behind.clone() };
+        let (j, _) = m.judge(0, 0, &other, &[], 0);
+        assert_eq!(j.verdict, Verdict::Taken(version((0, 2))), "another writer's ask is judged");
+        let (j, now) = m.judge(0, 0, &Ask { copy: 1, ..behind.clone() }, &[], 0);
+        assert_eq!((j.verdict, now[0].answer.code), (Verdict::Retry, RETRY), "sent again: refused again");
     }
 }

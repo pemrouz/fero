@@ -1,47 +1,13 @@
-//! Two checks that hunt nothing: `lead-path` and `kernel-events`.
-//!
-//! `kernel-events` runs the kernel's event tables (the design, 5.2) with
-//! every rule on. With `--off <id>` it runs each table with every rule on
-//! and then with that rule off, in this one process: it ends `ok` only if
-//! every table is green with every rule on and some table goes red with the
-//! rule off, so the rule is seen to bite before the world can run it (the
-//! design's gate 10). As the `rule` crate's `switch-env` gives, a file named
-//! by `RULE_HIT_FILE` is made when that rule's marker is first reached.
-//! `RULE_OFF` switches nothing in any mode: the kernel's path and the tables
-//! set the switch before each call into the kernel, so it is never read,
-//! and `lead-plants` takes it out of each part's environment.
+//! `kernel-events`: the kernel's event tables (the design, 5.2), with every
+//! rule on. With `--off <id>` it runs each table with every rule on and then
+//! with that rule off, in this one process: it ends `ok` only if every table
+//! is green with every rule on and some table goes red with the rule off, so
+//! the rule is seen to bite (the design's gate 10).
 
-use crate::args::{flag, option, panic_text, quiet_hook};
+use crate::args::{flag, panic_text, quiet_hook};
 use sim::kernel_events::{Table, TABLES};
-use sim::lead_kernel::KernelPath;
-use sim::lead_script::call_behind;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::ExitCode;
-
-/// `lead-path --option O`: the `call-behind` path's counts for one option.
-pub(crate) fn lead_path(args: &[String]) -> ExitCode {
-    let Some((oname, opt)) = option(args, "lead-path") else { return ExitCode::from(2) };
-    if args.iter().any(|a| a == "--writes-only") {
-        eprintln!("sim-run lead-path: --writes-only has no form here: the cost behind a call is read with calls");
-        return ExitCode::from(2);
-    }
-    quiet_hook();
-    match catch_unwind(AssertUnwindSafe(|| call_behind::<KernelPath>(opt))) {
-        Ok(Ok(b)) => {
-            println!("path {oname} {}", b.line());
-            println!("ok lead path");
-            ExitCode::SUCCESS
-        }
-        Ok(Err(why)) => {
-            println!("FAIL lead path {oname}: {why}");
-            ExitCode::from(1)
-        }
-        Err(p) => {
-            println!("FAIL lead path {oname}: {}", panic_text(p.as_ref()));
-            ExitCode::from(1)
-        }
-    }
-}
 
 /// One event table's run: `Ok` when it is green, else what went wrong or
 /// the text of its panic.
@@ -113,14 +79,6 @@ pub(crate) fn kernel_events(args: &[String]) -> ExitCode {
 mod tests {
     use super::*;
     use crate::testing::{args, code};
-
-    #[test]
-    fn lead_path_refuses_the_writes_only_reading() {
-        // The cost behind a call is read only with calls, so the flag
-        // is refused, not ignored.
-        let a = args(&["lead-path", "--option", "kag-c0", "--writes-only"]);
-        assert_eq!(code(lead_path(&a)), code(ExitCode::from(2)));
-    }
 
     #[test]
     fn kernel_events_bites_only_when_a_table_green_with_every_rule_on_goes_red() {

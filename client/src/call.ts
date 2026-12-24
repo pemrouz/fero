@@ -23,7 +23,7 @@ import { type Key, keyAtIssue, noKey } from './key.ts'
 import { pastCap, stepBytes } from './size.ts'
 import { type Tally } from './write.ts'
 
-/** A call's deadline, from when it was made (`error-shape.3`): client/DESIGN.md has no E15; it is models/leader-path's decision E15 */
+/** A call's deadline, from when it was made (`error-shape.3`). No later copy moves it. */
 export const CALL_MS = 10_000
 
 /** Where a call's copy goes: a path call to its slot's leader, a root call to any linked server. */

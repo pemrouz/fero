@@ -93,7 +93,7 @@ pub(super) enum Rec<'a> {
     Call(&'a str),
     /// The record a handed-in write leaves: this record in the slot
     /// leader's own stream, 0, its number its sequence and its floor that
-    /// number (the kernel's design, 2.8).
+    /// number (the kernel's design, 3.2).
     Own(&'a Rec<'a>),
 }
 

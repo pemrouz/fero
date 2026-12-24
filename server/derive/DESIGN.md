@@ -414,7 +414,7 @@ Each run prints `reach <config>: ...` on the error stream. On five rows (`crash`
 
 ### 5.4 Event tables
 
-- **The kernel's**, KM1 to KM7 in `crates/sim/src/kernel_events.rs`: a marked write, its repeat, its refusals on the row, a bare mark, what is left out, the view, and a new leader's table. `cargo test --release -p sim` and `sim-run kernel-events` run them. The leader-path world sends no marked write, so these tables and the full-stack world are the kernel half's only cover.
+- **The kernel's**, KM1 to KM7 in `crates/sim/src/kernel_events.rs`: a marked write, its repeat, its refusals on the row, a bare mark, what is left out, the view, and a new leader's table. `cargo test --release -p sim` and `sim-run kernel-events` run them. The runs beside the plain model send no marked write, so these tables and the full-stack world are the kernel half's only cover.
 - **The deriver's**, in `server/derive/test/`: `issue.test.ts` (numbers, joins, bare and done marks), `marks.test.ts` (a life's start), `loop.test.ts` (lives, ends, `expired`), on the client's scripted server and a hand-made `#groups` (`groups.ts`).
 - **The wiring**, in `server/test/derive.test.ts`, on the scripted line.
 

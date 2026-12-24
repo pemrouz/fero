@@ -6,7 +6,7 @@ use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::lead::{slot_of, Ask, AskBody, Call, Change, ChangeKind, EndItem, Guard, Key, Method, Val, Version, Writer};
+use crate::lead::{slot_of, Ask, AskBody, Change, ChangeKind, EndItem, Guard, Key, Val, Version};
 use crate::lead_plain::INHERITED;
 use crate::num::{ix, ix64, len64};
 use crate::rng::Rng;
@@ -121,11 +121,11 @@ impl Writers {
             return a.clone();
         }
         let body = if self.how.calls && d.one_in(5) {
-            AskBody::Call(Call { method: Method::Empty, path: Some(self.change(d).key), other: None, pick: 0 })
+            AskBody::Call(self.change(d).key)
         } else {
             AskBody::Write(self.change(d))
         };
-        let slot = ix(slot_of(&body.key().expect("drawn with a key").partition));
+        let slot = ix(slot_of(&body.key().partition));
         let w = &mut self.streams[ix64(s)];
         let before = w.mark[slot] + u64::from(r >= 95);
         if d.one_in(7) {
@@ -138,12 +138,9 @@ impl Writers {
             group: 1,
             origin,
             reply: origin,
-            relayed: false,
             session: stream,
             link_ask: self.link,
             copy: 0,
-            writer: Writer::Session(stream),
-            inside: None,
             stream,
             number: before + 1,
             before,

@@ -2,19 +2,19 @@
 //! (`sim::beside`).
 
 use crate::args::{flag, panic_text, quiet_hook};
-use sim::beside::{run, Kind, Seen, With, KINDS};
+use sim::beside::{run, Kind, Seen, KINDS};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::ExitCode;
 
-/// `beside <kind> <start> <count> [--off <id>] [--control]`: one line a
-/// seed, `<kind> <seed> <steps> <hash>`, then `ok beside ...`. A seed where
+/// `beside <kind> <start> <count> [--off <id>]`: one line a seed,
+/// `<kind> <seed> <steps> <hash>`, then `ok beside ...`. A seed where
 /// the two part stops the run with its `FAIL` line, which says at which step
 /// and what differs. `--off` switches one of the kernel's rules off, which a
-/// seed can then find; `--control` runs both without the refusal `retry`.
+/// seed can then find.
 pub(crate) fn beside(args: &[String]) -> ExitCode {
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
     let (Some(name), Some(start), Some(count)) = (args.get(1), num(2), num(3)) else {
-        eprintln!("usage: sim-run beside <kind> <start> <count> [--off <id>] [--control]");
+        eprintln!("usage: sim-run beside <kind> <start> <count> [--off <id>]");
         return ExitCode::from(2);
     };
     let Some(kind) = Kind::named(name) else {
@@ -22,11 +22,10 @@ pub(crate) fn beside(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     };
     let off: Option<&'static str> = flag(args, "--off").map(|id| &*String::leak(id.to_string()));
-    let with = With { off, control: args.iter().any(|a| a == "--control") };
     quiet_hook();
     for seed in start..start + count {
         // A new list each seed: what the runs must see is the tests' matter.
-        match catch_unwind(AssertUnwindSafe(|| run(kind, seed, with, &mut Seen::default()))) {
+        match catch_unwind(AssertUnwindSafe(|| run(kind, seed, off, &mut Seen::default()))) {
             Ok(hash) => println!("{name} {seed} {} {hash:016x}", kind.steps),
             Err(p) => {
                 println!("FAIL beside {name} seed {seed}: {}", panic_text(p.as_ref()));

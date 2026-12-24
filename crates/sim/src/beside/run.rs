@@ -7,8 +7,8 @@ use alloc::vec::Vec;
 use core::fmt::Debug;
 
 use crate::lead::{
-    AnswerOut, Ask, AskBody, CallId, Change, ChangeKind, EndItem, HandIn, HandOutcome, Judged, Key, LogEntry, Path,
-    Verdict, ABSENT_ROW, BAD_KEY, BAD_SHAPE, GAP, LEFT_OUT, RETRY, SPARSE_HOLE, THREW, UNKNOWN,
+    AnswerOut, Ask, AskBody, CallId, Change, ChangeKind, EndItem, HandIn, HandOutcome, Judged, Key, LogEntry, Verdict,
+    ABSENT_ROW, BAD_KEY, BAD_SHAPE, GAP, LEFT_OUT, RETRY, SPARSE_HOLE, THREW, UNKNOWN,
 };
 
 use crate::num::{ix, ix64, len64};
@@ -16,7 +16,7 @@ use crate::trace::Trace;
 
 use super::copy::Copy;
 use super::draws::{small, Draw, How, Writers};
-use super::{Seen, With};
+use super::Seen;
 
 /// A call that runs on the leader, as the run reckons it.
 #[derive(Debug)]
@@ -52,7 +52,8 @@ fn refusal(code: u8, first: bool) -> &'static str {
 pub struct Run<'a> {
     d: Draw,
     how: How,
-    with: With,
+    /// The rule the kernel runs without, if one is named.
+    off: Option<&'static str>,
     seen: &'a mut Seen,
     /// The hash of what the kernel gave.
     t: Trace,
@@ -76,11 +77,11 @@ pub struct Run<'a> {
 
 impl Run<'_> {
     /// Some copies' rows have a listener from the start.
-    pub fn new(seed: u64, how: How, with: With, seen: &mut Seen) -> Run<'_> {
+    pub fn new<'a>(seed: u64, how: How, off: Option<&'static str>, seen: &'a mut Seen) -> Run<'a> {
         // Times an odd number that is not the draw's own step, so each
         // seed's stream is its own.
         let mut d = Draw::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
-        let mut c = [Copy::new(0, with, Vec::new()), Copy::new(1, with, Vec::new())];
+        let mut c = [Copy::new(0, off, Vec::new()), Copy::new(1, off, Vec::new())];
         for c in &mut c {
             c.listen(d.one_in(2));
         }
@@ -89,7 +90,7 @@ impl Run<'_> {
             crashes: 40 * (1 + d.below(4)),
             d,
             how,
-            with,
+            off,
             seen,
             t: Trace::new(),
             w: Writers::new(how),
@@ -148,7 +149,7 @@ impl Run<'_> {
         let asks: Vec<Ask> = (0..n).map(|_| self.w.ask(&mut self.d)).collect();
         let at = format!("{}: {asks:?}", self.at);
         let (mut ko, mut po, mut each) = (Vec::new(), Vec::new(), Vec::new());
-        let kj = self.c[ix(l)].k.judge_all(&asks, &mut ko);
+        let kj = self.c[ix(l)].k.judge(&asks, &mut ko);
         let mut pj = Vec::new();
         for a in &asks {
             let from = po.len();
@@ -220,19 +221,12 @@ impl Run<'_> {
         }
         // An ask past the stream check is refused `retry` when a call of its
         // stream to its partition runs and has not ended, and never else.
-        // The control judges it by the checks below.
         let retry = j.verdict == Verdict::Retry;
         if !matches!(j.verdict, Verdict::Repeat | Verdict::Gap) {
-            let part = |a: &Ask| a.body.key().expect("an ask judged has a key").partition.clone();
+            let part = |a: &Ask| a.body.key().partition.clone();
             let mut live = self.calls.iter().filter(|r| !r.ended && r.ask.stream == a.stream);
             let behind = live.any(|r| part(&r.ask) == part(a));
-            assert_eq!(
-                retry,
-                behind && !self.with.control,
-                "retry behind a live call and only there, {}: {a:?}",
-                self.at
-            );
-            self.seen.saw("an ask behind a live call that the control judged", behind && !retry);
+            assert_eq!(retry, behind, "retry behind a live call and only there, {}: {a:?}", self.at);
         }
         match self.refused.iter().position(|r| *r == id(a)) {
             Some(_) if retry => self.seen.add("a copy of an ask refused retry, refused again", 1),
@@ -401,7 +395,7 @@ impl Run<'_> {
         } else {
             self.seen.add("a restart of a copy that follows", 1);
         }
-        self.c[ix(n)] = Copy::new(n, self.with, core::mem::take(&mut self.c[ix(n)].p.log));
+        self.c[ix(n)] = Copy::new(n, self.off, core::mem::take(&mut self.c[ix(n)].p.log));
         self.c[ix(n)].listen(self.d.one_in(2));
         let known = if self.d.one_in(2) { self.commit } else { self.d.below(self.commit + 1) };
         self.told(n, known);

@@ -192,7 +192,7 @@ fn a_key_of_88_bytes_fits_its_place_only_with_no_value() {
     // The key fills all 88 bytes, so the row is inline only while its
     // value is empty: a removed row's, or a whole-row set of no bytes. Such
     // a row must still be found by its key, or the apply would give the
-    // key a second place (plant X2's failure).
+    // key a second place.
     let mut big = Big::new();
     let key = run(b'a', 88);
     let mut p = made(&mut big, &key, b"");
@@ -411,7 +411,7 @@ fn a_new_place_takes_its_log_end_facts() {
     // row-store.1: on a leader, later records of a key may be judged
     // before its first record is applied, so the key's version and
     // presence at the log end are past the record's. The new place takes
-    // them, since the judge reads the place from then on (plant X1).
+    // them, since the judge reads the place from then on.
     common::arm();
     let mut big = Big::new();
     let mut p = Place::EMPTY;

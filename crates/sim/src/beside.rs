@@ -90,14 +90,6 @@ impl Kind {
     }
 }
 
-/// What a run changes of the kernel: a rule of it switched off, or its
-/// judge under the control `ka-c0`, which has no refusal `retry`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct With {
-    pub off: Option<&'static str>,
-    pub control: bool,
-}
-
 /// How many of each kind of thing the runs saw, summed over seeds.
 #[derive(Default, Debug)]
 pub struct Seen(BTreeMap<&'static str, u64>);
@@ -117,13 +109,14 @@ impl Seen {
     }
 }
 
-/// Runs seed `seed` of `kind` to its end, and gives its hash.
+/// Runs seed `seed` of `kind` to its end, and gives its hash. The kernel
+/// runs without the rule `off`, if one is named.
 ///
 /// # Panics
 /// When the kernel and the plain model part, naming the seed, the step and
 /// what differs.
-pub fn run(kind: &Kind, seed: u64, with: With, seen: &mut Seen) -> u64 {
-    let mut r = Run::new(seed, kind.how, with, seen);
+pub fn run(kind: &Kind, seed: u64, off: Option<&'static str>, seen: &mut Seen) -> u64 {
+    let mut r = Run::new(seed, kind.how, off, seen);
     for step in 0..kind.steps {
         r.at = format!("seed {seed}, step {step}");
         r.step();

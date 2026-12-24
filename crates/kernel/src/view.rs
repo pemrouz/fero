@@ -227,7 +227,7 @@ impl Group {
     /// stream the apply has noted, its mark and its kept answers by rising
     /// number, each with the index of the entry that holds its record;
     /// then writer time. A new group shows each slot's sequence and the
-    /// time, all 0, as the model's new copy does.
+    /// time, all 0.
     pub fn table(&self, f: &mut dyn FnMut(TableItem)) {
         for (slot, &seq) in (0u32..).zip(self.seq.applied_all()) {
             f(TableItem::Seq { slot, seq });

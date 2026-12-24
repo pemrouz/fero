@@ -23,7 +23,7 @@ flow = { path = "../flow", features = ["tally"] }
 rule = { path = "../rule", features = ["switch-env"] }
 
 [dev-dependencies]
-# Reads the ids the kernel's source marks (src/plants.rs).
+# Reads the ids the kernel's source marks.
 rule = { path = "../rule", features = ["plants"] }
 
 # A command line tool: it prints, and it reads the clock for its own timing.

@@ -37,7 +37,7 @@
 //! inside a string or a character names no crate. A file it cannot read (a
 //! string or a block comment that never closes) is reported.
 //!
-//! The leader-path world's plain model shares no code with the kernel's path:
+//! The plain model the kernel runs beside shares no code with the kernel's path:
 //! the plain model's file may take from `lead.rs` only the shared input and
 //! output types, and it and a path's file never name each other. The plain
 //! model's own SHAPES codec, `lead_plain_shapes.rs`, takes nothing from
@@ -90,8 +90,8 @@ const DECLARES: [&str; 3] = ["lib.rs", "beside.rs", "kernel_events.rs"];
 const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 
 /// The files of `src/` that may name the `kernel` and `wire` crates, a
-/// module's folder with its file: the two the kernel's build adds that drive the kernel (the kernel's design,
-/// 1.1), the three of the full-stack world that do (server/DESIGN.md 2.1)
+/// module's folder with its file: the two that drive one group (the kernel's
+/// design, 1.1), the three of the full-stack world that do (server/DESIGN.md 2.1)
 /// and its monitor of each batch a server proposes after a lapse
 /// (`full_lapse.rs`, 2.12), the two that read the world's trace in SHAPES's
 /// bytes (the stand-in journal and `tape-read`, spec/RECORDER.md 5.1), the
@@ -201,8 +201,8 @@ const DEV_DEPENDENCIES: [&str; 2] =
 /// place the scan of `src/` never reads. No build script, which no scan
 /// reads either. The dependencies are exactly `raft`, `kernel` with its
 /// `switch` and `tally` features, `wire`, and `rule` with its `switch`,
-/// for the kernel's path in the leader-path world; no crate is renamed (`package = ...`). The workspace's
-/// lints.
+/// since `sim` drives the kernel itself; no crate is renamed (`package =
+/// ...`). The workspace's lints.
 fn manifest_broken(manifest: &str) -> Vec<String> {
     let lines: Vec<&str> = manifest.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     let tables: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with('[')).collect();
@@ -391,7 +391,7 @@ fn uses(joined: &Joined) -> Vec<(usize, String)> {
 }
 
 /// The event tables' folder. With `kernel_events.rs` and `lead_kernel.rs`,
-/// the world's path, its files are the path side, as `shared_code` reads it.
+/// the kernel's path, its files are the path side, as `shared_code` reads it.
 const TABLES: &str = "kernel_events/";
 
 /// What makes the plain side and the path side share code, in words. The
@@ -407,14 +407,12 @@ const TABLES: &str = "kernel_events/";
 /// neither a path nor the `kernel` and `wire` crates; a path-side file
 /// names neither the plain model nor its codec.
 fn shared_code(plain: &str, shapes: &str, paths: &[(&str, &str)]) -> Vec<String> {
-    // Plain data the world hands in, and the shapes the monitors compare.
+    // Plain data the world hands in, and the shapes the runs compare.
     let allowed = [
         "Answer",
         "AnswerOut",
         "EndItem",
-        "EntryFacts",
         "Judged",
-        "RecFact",
         "TableItem",
         "Verdict",
         "Ask",
@@ -425,10 +423,8 @@ fn shared_code(plain: &str, shapes: &str, paths: &[(&str, &str)]) -> Vec<String>
         "Key",
         "Val",
         "Version",
-        "Writer",
         "HandIn",
         "HandOutcome",
-        "Method",
         "LogEntry",
     ];
     let mut broken = Vec::new();
@@ -519,7 +515,7 @@ fn reexports(joined: &Joined) -> Vec<usize> {
 /// What lets a file the plain side names carry the path's code across. The
 /// plain side may name `lead.rs` and `num.rs` (see `shared_code`). Neither
 /// makes a `use` public, so each name the plain side takes from them is
-/// made there. `num.rs` names no other module. `lead.rs`, the world, names
+/// made there. `num.rs` names no other module. `lead.rs`, the shared types, names
 /// no module of the path side in its shipped code: not `lead_kernel`, nor
 /// `kernel_events`. So code from the path,
 /// `wire`'s CRC say, cannot reach the codec through `num.rs`.
@@ -573,9 +569,9 @@ fn the_bridge_scan_can_fail() {
         "pub use wire::crc::crc32 as crc_of;",
         "pub use crate::lead_kernel::digest as crc_of;",
         "pub fn crc_of(b: &[u8]) -> u32 { crate::lead_kernel::crc(b) }",
-        "pub(crate) use crate::lead_monitor::Digest;",
+        "pub(crate) use crate::trace::Sum;",
         "pub(in crate)\n    use crate::lead::Key;",
-        "use super::lead_script::SCENARIOS;",
+        "use super::beside::KINDS;",
     ];
     for bad in in_num {
         assert!(!bridges(&lead, &format!("{bad}\n{num}")).is_empty(), "not seen in num.rs: {bad}");
@@ -584,7 +580,7 @@ fn the_bridge_scan_can_fail() {
     }
     let in_lead = [
         "pub use crate::lead_kernel::KernelPath;",
-        "pub(crate) use crate::lead_client::fixed_keys;",
+        "pub(crate) use crate::beside::run;",
         "fn f() { crate::lead_kernel::cut(); }",
         "use crate::lead_kernel::KernelPath;",
         "fn f() { super::kernel_events::run(); }",
@@ -599,7 +595,7 @@ fn the_bridge_scan_can_fail() {
     // A plain `use`, a name with `use` in it, and words in a string or a
     // comment are fine.
     let fine = [
-        "use crate::lead_monitor::Digest;",
+        "use crate::trace::Sum;",
         "pub fn reuse(used: u32) -> u32 { used }",
         "let s = \"pub use crate::lead_kernel::x;\"; // pub use KernelPath",
     ];
@@ -651,8 +647,8 @@ fn the_shared_code_scan_can_fail() {
         "use crate::lead::{Key, slot_of};",
         "fn f() -> u32 { crate::lead::slot_of(b\"a\") }",
         "use crate::lead as shared;",
-        "use crate::lead_client::fixed_keys;",
-        "use crate::lead_monitor::Digest;",
+        "use crate::beside::run;",
+        "use crate::trace::Sum;",
         "fn f() -> u32 { super::lead::stream_slot(&k) }",
         "use wire::Reader;",
         "fn f() -> u32 { wire::crc::crc32(b\"a\") }",
@@ -699,7 +695,7 @@ fn the_shared_code_scan_can_fail() {
     let in_path = [
         "use crate::lead_plain::Plain;",
         "fn f() { let _ = Plain::new(2); }",
-        "use crate::lead_script::SCENARIOS;",
+        "use crate::beside::KINDS;",
         "use crate::lead_plain_shapes::put_batch;",
         "fn f() -> u32 { lead_plain_shapes::crc32(b\"a\") }",
     ];
@@ -737,14 +733,14 @@ fn the_shared_code_scan_can_fail() {
 }
 
 /// The two test files that may name the crate `wire`. The slot test holds
-/// the world's slot to the one SHAPES gives. The test of a hand-in's two
+/// `sim`'s slot to the one SHAPES gives. The test of a hand-in's two
 /// readers holds `wire`'s reader and the plain codec's to each other: it
 /// reads the same bytes with both, and gives neither the other's code.
 const WIRE_TESTS: [&str; 2] = ["hand_readers.rs", "slot.rs"];
 
 /// The test files that name the crate `wire`, but [`WIRE_TESTS`]' two, and
 /// those that name the crate `kernel`, any of them, as `file:line`. A test
-/// reaches the kernel only through the world's path (`sim::lead_kernel`),
+/// reaches the kernel only through `sim`'s path to it (`sim::lead_kernel`),
 /// so a test that says it names no `wire` or `kernel` item is held to it.
 fn wire_in_tests() -> Vec<String> {
     let mut files = Vec::new();
@@ -776,10 +772,10 @@ fn named_in(name: &str, text: &str, krate: &str) -> Vec<String> {
 
 #[test]
 fn only_the_slot_and_two_readers_tests_take_from_wire_and_none_from_kernel() {
-    // The plain codec's golden test and the world test that runs the plain
-    // model in SHAPES's form read no `wire` code, so a mistake of wire's
-    // cannot pass through them. The kernel's path tests reach the kernel
-    // only through the world, so they name no `kernel` item either.
+    // The plain codec's golden test and the runs beside the plain model
+    // read no `wire` code, so a mistake of wire's cannot pass through them.
+    // They reach the kernel only through `sim`, so they name no `kernel`
+    // item either.
     let found = wire_in_tests();
     assert!(
         found.is_empty(),
@@ -813,8 +809,8 @@ fn only_the_slot_and_two_readers_tests_take_from_wire_and_none_from_kernel() {
         assert_eq!(wire_in("plain_shapes.rs", text), ["plain_shapes.rs:1"], "not seen: {text}");
     }
     assert!(wire_in("plain_shapes.rs", "use crate::lead::Wired;\nlet s = \"use wire;\";").is_empty());
-    // The kernel's crate is seen in any test file, the slot test too; the
-    // world's path to it is not.
+    // The kernel's crate is seen in any test file, the slot test too;
+    // `sim`'s path to it is not.
     for text in ["let c = kernel::Chunks::new();", "use kernel::{Group, Input};", "use {kernel as k};"] {
         assert_eq!(named_in("slot.rs", text, "kernel"), ["slot.rs:1"], "not seen: {text}");
     }
@@ -825,7 +821,7 @@ fn only_the_slot_and_two_readers_tests_take_from_wire_and_none_from_kernel() {
 fn the_sim_scan_can_fail() {
     // Each planted line must be reported; the same text as a comment or in a
     // unit test module must not be. A test-only item (a test function, or a
-    // test-only method in an impl, as lead_client.rs has), or a test module,
+    // test-only method in an impl, as full_node.rs may have), or a test module,
     // above it must not hide it.
     let bad = [
         "use std::vec::Vec;",
@@ -838,30 +834,30 @@ fn the_sim_scan_can_fail() {
         "fn back(n: isize) {}",
     ];
     for line in bad {
-        assert!(!broken_in("lead_client.rs", line).is_empty(), "not seen: {line}");
-        assert!(broken_in("lead_client.rs", &format!("// {line}")).is_empty(), "seen in a comment: {line}");
-        assert!(broken_in("lead_client.rs", &test_module(line)).is_empty(), "seen in a unit test: {line}");
+        assert!(!broken_in("full_node.rs", line).is_empty(), "not seen: {line}");
+        assert!(broken_in("full_node.rs", &format!("// {line}")).is_empty(), "seen in a comment: {line}");
+        assert!(broken_in("full_node.rs", &test_module(line)).is_empty(), "seen in a unit test: {line}");
         let early = format!("#[cfg(test)]\n#[test]\nfn early() {{}}\n{line}");
-        assert!(!broken_in("lead_client.rs", &early).is_empty(), "hidden by a test-only item above it: {line}");
-        let method = format!("impl Session {{\n    #[cfg(test)]\n    pub fn again(&mut self) {{}}\n    {line}\n}}");
-        assert!(!broken_in("lead_client.rs", &method).is_empty(), "hidden by a test-only method above it: {line}");
+        assert!(!broken_in("full_node.rs", &early).is_empty(), "hidden by a test-only item above it: {line}");
+        let method = format!("impl Node {{\n    #[cfg(test)]\n    pub fn again(&mut self) {{}}\n    {line}\n}}");
+        assert!(!broken_in("full_node.rs", &method).is_empty(), "hidden by a test-only method above it: {line}");
         let after = format!("{}{line}", test_module("use super::*;"));
-        assert!(!broken_in("lead_client.rs", &after).is_empty(), "hidden by a test module above it: {line}");
+        assert!(!broken_in("full_node.rs", &after).is_empty(), "hidden by a test module above it: {line}");
     }
     // Only the test module is left out, and the lines keep their numbers.
-    let file = "impl Session {\n    #[cfg(test)]\n    pub fn again(&mut self) {}\n    pub fn at(&self) -> usize { 0 }\n}\n#[cfg(test)]\nmod tests {\n    use std::vec::Vec;\n}\nfn back(n: isize) {}";
-    assert_eq!(broken_in("lead_client.rs", file), ["lead_client.rs:4: `usize`", "lead_client.rs:10: `isize`"]);
+    let file = "impl Node {\n    #[cfg(test)]\n    pub fn again(&mut self) {}\n    pub fn at(&self) -> usize { 0 }\n}\n#[cfg(test)]\nmod tests {\n    use std::vec::Vec;\n}\nfn back(n: isize) {}";
+    assert_eq!(broken_in("full_node.rs", file), ["full_node.rs:4: `usize`", "full_node.rs:10: `isize`"]);
     // A test module ends at the brace that closes its own, counted, not at
     // the first brace at its `mod` line's indent: one that rustfmt does not
     // lay out hides nothing below it.
     let file = "#[cfg(test)]\n#[rustfmt::skip]\nmod early {\n    #[test] fn a() {} }\npub fn at(n: usize) {\n}";
-    assert_eq!(broken_in("lead_client.rs", file), ["lead_client.rs:5: `usize`"]);
+    assert_eq!(broken_in("full_node.rs", file), ["full_node.rs:5: `usize`"]);
     let file = "#[cfg(test)]\n#[rustfmt::skip]\n#[allow(clippy::items_after_test_module)]\nmod early {\n    fn a() {}\n    }\npub fn at(n: usize) {\n}";
-    assert_eq!(broken_in("lead_client.rs", file), ["lead_client.rs:7: `usize`"]);
+    assert_eq!(broken_in("full_node.rs", file), ["full_node.rs:7: `usize`"]);
     // Code after the closing brace, on its line, ships: the whole module is
     // then scanned.
     let file = "#[cfg(test)]\nmod early {\n    use std::vec::Vec;\n} pub fn at(n: usize) {}";
-    assert_eq!(broken_in("lead_client.rs", file), ["lead_client.rs:3: `std`", "lead_client.rs:4: `usize`"]);
+    assert_eq!(broken_in("full_node.rs", file), ["full_node.rs:3: `std`", "full_node.rs:4: `usize`"]);
     // What the scan cannot place is scanned: a brace that never closes.
     assert!(!broken_in("lead.rs", "#[cfg(test)]\nmod tests {\n    use std::vec::Vec;").is_empty());
     // `num.rs` is the one bridge for `usize`, and only for `usize`.
@@ -872,9 +868,9 @@ fn the_sim_scan_can_fail() {
     // the kernel, and a macro taken across modules unnamed.
     let crates = [
         ("num.rs", "pub use wire::crc::crc32 as crc_of;"),
-        ("lead_client.rs", "fn f() { ::kernel::step(); }"),
+        ("full_node.rs", "fn f() { ::kernel::step(); }"),
         ("lead.rs", "extern crate wire;"),
-        ("lead_monitor.rs", "let _ = wire::slot::slot_of(b\"a\");"),
+        ("trace.rs", "let _ = wire::slot::slot_of(b\"a\");"),
         ("lib.rs", "#[macro_use]\npub mod lead_kernel;"),
         ("lead_kernel.rs", "#[macro_export]\nmacro_rules! shared { () => {} }"),
     ];
@@ -889,8 +885,8 @@ fn the_sim_scan_can_fail() {
     assert_eq!(broken_in("num.rs", file), ["num.rs:1: `wire`"]);
     assert_eq!(broken_in("lead.rs", "pub fn f() {}\nuse ::{wire as w};"), ["lead.rs:2: `wire`"]);
     let file = "use {\n    core::cmp::max,\n    kernel as k,\n};";
-    assert_eq!(broken_in("lead_client.rs", file), ["lead_client.rs:1: `kernel`"]);
-    assert!(broken_in("lead.rs", "use crate::lead_monitor::{Digest, Wired};").is_empty());
+    assert_eq!(broken_in("full_node.rs", file), ["full_node.rs:1: `kernel`"]);
+    assert!(broken_in("lead.rs", "use crate::trace::{Sum, Wired};").is_empty());
     assert!(broken_in("lead_kernel.rs", "use wire::Reader;\nuse kernel::Group;").is_empty());
     assert!(broken_in("kernel_events.rs", "mod bench;\nfn f() { let _ = kernel::Effects::default(); }").is_empty());
     assert!(broken_in("kernel_events/bench.rs", "use kernel::Group;").is_empty());
@@ -907,7 +903,7 @@ fn the_sim_scan_can_fail() {
             "macro_rules! bring {\n    ($a:ident, $m:ident) => {\n        #[$a = \"../../wire/src/slot.rs\"]\n        pub mod $m;\n    };\n}\nbring!(path, from_wire);",
         ),
         ("lib.rs", "macro_rules! bridge {\n    ($b:expr) => {\n        crate::lead_kernel::path_secret($b)\n    };\n}\npub mod lead_plain_shapes;"),
-        ("lead.rs", "macro_rules! re { ($v:vis) => { $v use crate::lead_monitor::Digest as Shown; }; }\nre!(pub);"),
+        ("lead.rs", "macro_rules! re { ($v:vis) => { $v use crate::trace::Sum as Shown; }; }\nre!(pub);"),
         ("lead_kernel.rs", "macro_rules! ex { ($a:ident) => { #[$a] macro_rules! shared { () => {} } }; }\nex!(macro_export);"),
     ];
     for (name, text) in macros {
@@ -934,7 +930,7 @@ fn the_sim_scan_can_fail() {
         assert!(!broken_in("lead_plain_shapes.rs", line).is_empty(), "not seen: {line}");
         assert!(broken_in("lead_plain_shapes.rs", &format!("// {line}")).is_empty(), "seen in a comment: {line}");
         assert!(broken_in("lead_plain_shapes.rs", &test_module(line)).is_empty(), "seen in a unit test: {line}");
-        let method = format!("impl Session {{\n    #[cfg(test)]\n    pub fn again(&mut self) {{}}\n    {line}\n}}");
+        let method = format!("impl Node {{\n    #[cfg(test)]\n    pub fn again(&mut self) {{}}\n    {line}\n}}");
         assert!(!broken_in("lead_plain_shapes.rs", &method).is_empty(), "hidden by a test-only method: {line}");
     }
     let file = "#[cfg_attr(\n    test,\n    path = \"elsewhere.rs\"\n)]\nmod x {}";

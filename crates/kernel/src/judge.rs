@@ -1074,8 +1074,7 @@ impl Group {
 
     /// A remove of a row not there at the log end, `ask`'s write `w`: a
     /// record with no change, answered done with the row's version as it
-    /// stands. Off, nothing is logged, and the answer rests on the log end
-    /// (plant G2).
+    /// stands. Off, nothing is logged, and the answer rests on the log end.
     pub(crate) fn nothing(
         &mut self,
         ask: &Ask<'_>,

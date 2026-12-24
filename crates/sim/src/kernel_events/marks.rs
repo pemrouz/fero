@@ -1,7 +1,5 @@
 //! The tables of the deriver's design's kernel rows (its 5.4): a deriver's
-//! marked writes and bare marks through the same door. They are named `KM1`
-//! to `KM7`, so they do not clash with the leader-path page's planted
-//! mistakes M1 to M7.
+//! marked writes and bare marks through the same door, `KM1` to `KM7`.
 
 use alloc::format;
 use alloc::string::String;
