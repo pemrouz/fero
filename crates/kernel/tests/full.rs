@@ -108,7 +108,6 @@ const PLANTS: &[(&str, &str)] = &[
 ];
 
 #[test]
-#[ignore = "two rows wait for their code: a short leader's group kept awake, and a stopping short leader with no voter left"]
 fn every_row_is_green_and_each_marker_bites() {
     let plants = Plants {
         src: concat!(env!("CARGO_MANIFEST_DIR"), "/src/full.rs"),

@@ -154,11 +154,14 @@ impl Space {
 
     /// Whether each group a copy of this thread leads is kept awake, what
     /// Node gives as quiet's busy fact (`quiet::Facts::busy`, HEAL 2.9)
-    /// for each copy it leads, beside its Raft's own (HEAL 2.11).
+    /// for each copy it leads, beside its Raft's own (HEAL 2.11): while
+    /// short or low. A quiet group's followers send no `APPENDED` and a
+    /// target must answer now, so a group to be handed away must not go
+    /// quiet. It reads [`short_hands_away`], so it turns off with it.
     #[inline]
     #[must_use]
-    pub const fn keeps_awake(&self) -> bool {
-        false
+    pub fn keeps_awake(&self) -> bool {
+        short_hands_away(self.level != Level::Room)
     }
 
     /// The free space the level is judged on: the last posted, less the rows

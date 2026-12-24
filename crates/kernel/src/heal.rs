@@ -546,9 +546,10 @@ impl Heal {
     }
 
     /// Whether this server's thread is short or low (HEAL 2.11), as Node
-    /// tells it at each change of the level: while `yes`, a step that leads
-    /// hands the group away by the watchdog's hand-away, which `handed`
-    /// does not count. Kept across a gain; a heal starts with room.
+    /// tells it at each change of the level and each heal it makes before
+    /// its first step: while `yes`, a step that leads hands the group away
+    /// by the watchdog's hand-away, which `handed` does not count. Kept
+    /// across a gain; a heal starts with room.
     pub fn short(&mut self, yes: bool) {
         self.short = full::short_hands_away(yes);
         self.rest = false;
@@ -669,8 +670,9 @@ impl Heal {
             }
         }
         // An ask or a hint kept is waited on, and so is a group a stalled
-        // or short server still leads: time or an answer moves it.
-        if self.ask.is_some() || self.hint != 0 || self.away || self.short {
+        // server still leads: time or an answer moves it. A short one waits
+        // in its hand-away, so stopping too it rests as a stop does (2.11).
+        if self.ask.is_some() || self.hint != 0 || self.away {
             wait = true;
         }
         self.rest = !wait;
