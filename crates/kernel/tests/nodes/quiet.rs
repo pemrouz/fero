@@ -11,11 +11,11 @@ use alloc::collections::VecDeque;
 
 use kernel::quiet::State;
 use kernel::{LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
-use wire::frame::{PING, QUIET};
+use wire::frame::{APPENDED, PING, QUIET};
 use wire::link::Role;
 use wire::tape::Header;
 
-use super::{framed, hello, w, MEMBERS, NAME, OPTS};
+use super::{framed, hello, items, w, MEMBERS, NAME, OPTS};
 
 /// Each server's link to server `n` is `LINK + n`.
 const LINK: u32 = 100;
@@ -49,6 +49,9 @@ struct C {
     /// The verbs each server sent on its member links since the last
     /// [`C::mark`].
     sent: [Vec<u8>; 3],
+    /// A server to which no frame that holds an `APPENDED` goes: its
+    /// appends' and heartbeats' answers are lost, its pings are not.
+    deaf: Option<usize>,
 }
 
 impl C {
@@ -62,7 +65,8 @@ impl C {
             let tape = Tape::new(&Header { epoch: 1, member: m.id }, 1);
             nodes.push((Node::new(&opts), tape, NodeOut::default()));
         }
-        let mut c = C { nodes, queue: VecDeque::new(), now: 0, cut: [false; 3], res: 0, sent: Default::default() };
+        let mut c =
+            C { nodes, queue: VecDeque::new(), now: 0, cut: [false; 3], res: 0, sent: Default::default(), deaf: None };
         c.all_tick();
         for n in 0..3 {
             c.step(n, NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
@@ -91,11 +95,13 @@ impl C {
                 continue;
             };
             let mut at = usize::try_from(wire::frame::HEAD).unwrap();
+            let mut answers = false;
             while at < f.len() {
                 self.sent[n].push(f[at]);
+                answers |= f[at] == APPENDED;
                 at += 6 + usize::try_from(u32::from_le_bytes(f[at + 2..at + 6].try_into().unwrap())).unwrap();
             }
-            if !self.cut[n] && !self.cut[to] {
+            if !self.cut[n] && !self.cut[to] && !(answers && self.deaf == Some(to)) {
                 self.queue.push_back((to, In::Frame(LINK + u32::try_from(n).unwrap(), f.clone())));
             }
         }
@@ -187,6 +193,18 @@ impl C {
     /// Server `n`'s commit index of group `g`.
     fn commit(&self, n: usize, g: u16) -> u64 {
         self.node(n).copy(self.res, g).map_or(0, |v| v.commit)
+    }
+
+    /// Server `n`'s fresh points that ended since the last take: each its
+    /// number and whether it was reached.
+    fn ended(&mut self, n: usize) -> Vec<(u64, bool)> {
+        let mut buf = vec![0; 1 << 16];
+        let (node, tape, out) = &mut self.nodes[n];
+        node.step(NodeIn::Line(LineCall::Take(&mut buf)), tape, out);
+        tape.buf.clear();
+        buf.truncate(usize::try_from(out.line).unwrap());
+        let ended = items(&buf).into_iter().filter(|i| i.0 == 12);
+        ended.map(|(_, b)| (u64::from(b[0]), b[1] == 0)).collect()
     }
 }
 
@@ -280,4 +298,23 @@ fn no_copy_goes_quiet_while_two_pings_do_not_fit_an_election() {
     assert!(c.until(500, |c| c.leader(0).is_some()), "no leader in 500 ms");
     c.run(30 * E);
     assert!((0..3).all(|n| c.node(n).quiet(c.res, 0).is_none()), "Node ran a quiet copy");
+}
+
+#[test]
+fn a_leader_that_has_a_follower_s_read_index_to_confirm_stays_awake() {
+    let mut c = settled();
+    let l = c.leader(0).unwrap();
+    // A follower of group 0 that leads neither group, so both its read
+    // indexes go to their leaders.
+    let f = (0..3).find(|&n| n != l && c.leader(1) != Some(n)).unwrap();
+    // The heartbeats' answers to the leader are lost for a while.
+    c.deaf = Some(l);
+    c.step(f, NodeIn::Line(LineCall::Fresh { resource: c.res }));
+    let point = c.nodes[f].2.line;
+    c.carry();
+    c.run(5);
+    assert!(!c.quiet(l, 0), "the leader went quiet with a follower's read index unconfirmed");
+    c.deaf = None;
+    assert!(c.until(15, |c| c.quiet(l, 0)), "the group did not go quiet once the read index was confirmed");
+    assert_eq!(c.ended(f), [(point, true)], "the follower's fresh point");
 }

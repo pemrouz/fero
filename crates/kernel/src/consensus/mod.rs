@@ -410,7 +410,8 @@ struct Copy {
     asked: BTreeMap<u64, u64>,
     /// Its quiet state (spec/HEAL.md 2.9); the turn it takes its Raft tick
     /// in, none while quiet; the due last put in the drive's heap; and the
-    /// read indexes Node asked that have no read state yet (quiet's busy).
+    /// read indexes Raft has not answered (quiet's busy): Node's asks with
+    /// no read state yet, and on a leader its followers' with no answer.
     quiet: Quiet,
     turn: Option<u32>,
     due: u64,
@@ -1194,6 +1195,11 @@ impl Drive {
     pub(crate) fn step(&mut self, key: Key, m: pb::Message) {
         self.quiet_steps(key, &m);
         let Some(c) = self.copies.get_mut(&key) else { return };
+        // A follower's read index keeps a leader busy until Raft answers it
+        // (spec/HEAL.md 2.9, "What Node does").
+        if m.get_type() == pb::MsgReadIndex && c.lt.is_some() {
+            c.reading += 1;
+        }
         let _ = c.node.step(m);
         self.drain(key);
     }
@@ -1264,6 +1270,11 @@ impl Drive {
     /// A message to a peer, as its verb; dropped when it names no server
     /// of the cluster or has no verb.
     fn send(&mut self, key: Key, m: &pb::Message) {
+        if m.get_type() == pb::MsgReadIndexResp {
+            if let Some(c) = self.copies.get_mut(&key) {
+                c.reading = c.reading.saturating_sub(1);
+            }
+        }
         let Some(to) = self.server(m.get_to()).filter(|_| self.quiet_sends(key, m)) else { return };
         let at = self.sent.len();
         if verbs::put(&mut self.sent, Group { resource: key.0, group: key.1 }, m) {
