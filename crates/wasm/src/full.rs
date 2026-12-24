@@ -3,9 +3,8 @@
 //! memory: one JavaScript writes (`full_in`) and one it reads
 //! (`full_out_ptr`, `full_out_len`).
 //!
-//! - `full_begin(config, seed_lo, seed_hi)` begins a seed: 0 `base`, 1
-//!   `solo`, 2 `derive`, 3 `crash`, 4 `two`, 5 `methods`, 6 `behind`, 7
-//!   `cut`, 8 `cut-one` (`FullConfig::ALL`'s index). One world a
+//! - `full_begin(config, seed_lo, seed_hi)` begins a seed of the
+//!   configuration of that index in `FullConfig::ALL`. One world a
 //!   configuration is kept and reset in place.
 //! - `full_step() -> kind | endpoint << 8`: the next outside step (0 `End`,
 //!   1 `Start`, 2 `Turn`, 3 `Deliver`, 4 `ClientTick`).
@@ -32,7 +31,10 @@
 //!   gains, as the native seed line prints them; 11 the most bytes any
 //!   link's queue held in `flow` this seed, over every life (CL5); 12 the
 //!   pictures that waited for their link's room this seed; 13 the steps every
-//!   Node took this seed. `full_open_asks() -> n`: the asks Node has taken
+//!   Node took this seed. `full_voters() -> len`: `voters` (2), a seed's
+//!   last check, 0 when green, else its red text in the output buffer.
+//!   `full_gone(server) -> 0 | 1`: whether a machine is killed for good
+//!   (spec/HEAL.md 5.1). `full_open_asks() -> n`: the asks Node has taken
 //!   and not yet answered.
 //! - `full_seed(config, seed_lo, seed_hi) -> events` runs one seed whole
 //!   with the Rust driver.
@@ -99,7 +101,7 @@ use crate::replay::split;
 use crate::{halves, hook_panics, whole};
 use sim::exec::{Exec, Outcome, Outside};
 use sim::full::{FullConfig, FullWorld, Refusal, Setting, START_MS};
-use sim::full_client::{finish, heal_more, heal_start, run_full_seed, settled, Driver};
+use sim::full_client::{finish, heal_more, heal_start, run_full_seed, settled, voters_end, Driver};
 use std::cell::RefCell;
 
 /// The setting a number names (`full_threads`).
@@ -506,6 +508,28 @@ pub extern "C" fn full_finish() -> u32 {
         f.outcome = o;
         u32::try_from(o.events).expect("the event count fits 32 bits")
     })
+}
+
+/// `voters` (2), after every other check of the seed: 0 when green, else
+/// the length of its red text in the output buffer.
+// SAFETY: the name `full_voters` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_voters() -> u32 {
+    with(|f| {
+        let red = voters_end(f.one().exec.world()).unwrap_or_default();
+        f.output.clear();
+        f.output.extend_from_slice(red.as_bytes());
+        len32(f.output.len())
+    })
+}
+
+/// Whether a machine is killed for good: 1, else 0.
+// SAFETY: the name `full_gone` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_gone(server: u32) -> u32 {
+    with(|f| u32::from(f.one().exec.world().machines.is_gone(server)))
 }
 
 /// Runs one seed whole with the Rust driver. Returns the number of events.

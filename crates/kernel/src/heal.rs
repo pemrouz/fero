@@ -362,6 +362,9 @@ pub struct Heal {
     away: bool,
     /// Whether a transfer was given while `away`, since it was last told.
     handed: bool,
+    /// Whether this server's thread is short or low, as Node told it (HEAL
+    /// 2.11): a step that leads hands the group away.
+    short: bool,
     /// This server's stop, as its thread was told (HEAL 2.7).
     stop: Option<stop::Kind>,
     /// Whether calls at the group still run at this copy.
@@ -407,6 +410,7 @@ impl Heal {
             rest: false,
             away: false,
             handed: false,
+            short: false,
             stop: None,
             calls: false,
             leave: None,
@@ -541,6 +545,16 @@ impl Heal {
         self.rest = false;
     }
 
+    /// Whether this server's thread is short or low (HEAL 2.11), as Node
+    /// tells it at each change of the level and each heal it makes before
+    /// its first step: while `yes`, a step that leads hands the group away
+    /// by the watchdog's hand-away, which `handed` does not count. Kept
+    /// across a gain; a heal starts with room.
+    pub fn short(&mut self, yes: bool) {
+        self.short = full::short_hands_away(yes);
+        self.rest = false;
+    }
+
     /// Whether a step gave a transfer for the watchdog since the verdict
     /// last changed (health: the groups handed away).
     #[must_use]
@@ -641,7 +655,7 @@ impl Heal {
                     return Some(out);
                 }
             }
-            if self.ask.is_some() || self.hint != 0 || self.away || self.stop.is_some() {
+            if self.ask.is_some() || self.hint != 0 || self.away || self.short || self.stop.is_some() {
                 if let Some(out) = self.transfer(f, &mut wait) {
                     return Some(out);
                 }
@@ -656,7 +670,8 @@ impl Heal {
             }
         }
         // An ask or a hint kept is waited on, and so is a group a stalled
-        // server still leads: time or an answer moves it.
+        // server still leads: time or an answer moves it. A short one waits
+        // in its hand-away, so stopping too it rests as a stop does (2.11).
         if self.ask.is_some() || self.hint != 0 || self.away {
             wait = true;
         }
@@ -1020,9 +1035,10 @@ impl Heal {
     /// given within `won` may still run. An ask that cannot be taken is
     /// dropped; one kept half of `won` is dropped too, since its asker
     /// gives its place up `won` after its grant, before it sent the ask.
-    /// While this server's main thread is stalled (HEAL 2.8), a hint or an
-    /// ask that cannot go yet does not hold the group: it is handed away,
-    /// once a kept hint's record has gone, if it can go.
+    /// While this server's main thread is stalled (HEAL 2.8) or its thread
+    /// is short (2.11), a hint or an ask that cannot go yet does not hold
+    /// the group: it is handed away, once a kept hint's record has gone, if
+    /// it can go.
     fn transfer(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
         let won = self.opts.won_ms;
         if self.ask.is_some_and(|(_, at)| f.now >= at.saturating_add(won / 2)) {
@@ -1040,10 +1056,11 @@ impl Heal {
             // item 8's update: once the home table names the machine, its
             // own hand-back brings the group to it from whoever leads, so
             // the hint outlives this leadership.
-            None if (self.stop.is_some() || self.away) && self.hint_first(f) => None,
-            // A stopping leader's hand-over (HEAL 2.7), the watchdog's pick.
+            None if (self.stop.is_some() || self.away || self.short) && self.hint_first(f) => None,
+            // A stopping leader's hand-over (HEAL 2.7), the watchdog's pick,
+            // once the group's calls at it have ended, short or not.
             None if self.stop.is_some() => self.hand_over(f, preferred, wait),
-            None if self.away => self.hand_away(f, preferred, wait),
+            None if self.away || self.short => self.hand_away(f, preferred, wait),
             None => None,
         };
         if out.is_some() && self.away {
@@ -1619,7 +1636,8 @@ pub struct PullFacts {
     pub applied: u64,
     /// The commit index this copy knows.
     pub commit: u64,
-    /// Whether this server says it is draining or retiring.
+    /// Whether this server says it is draining or retiring, or that its
+    /// disk is full (HEAL 2.11); `planner-hints.6`'s marker reads it.
     pub leaving: bool,
     /// Whether this server's main thread is stalled, as the front's
     /// verdict has reached this thread (`watch.rs`).

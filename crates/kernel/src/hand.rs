@@ -244,7 +244,7 @@ impl Group {
             Some(CROSS_PARTITION)
         } else if never {
             Some(TOO_LARGE)
-        } else if self.open.short && crate::full::whole(writes) {
+        } else if self.open.level != crate::full::Level::Room && crate::full::whole(writes) {
             // A full disk (spec/HEAL.md 2.11): refused whole, at its first
             // change, as `too-large` is.
             Some(crate::full::DISK_FULL)

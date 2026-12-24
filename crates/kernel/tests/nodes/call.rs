@@ -586,6 +586,22 @@ fn n_call_a_root_call_is_taken_at_once_and_its_end_answered_at_once() {
     t.done();
 }
 
+/// A root call whose handler refuses `disk-full` (spec/HEAL.md 2.11): its
+/// answer, written where an answer becomes a message (`route.rs`'s
+/// `said`), names a retry-after of 1,000 ms in field 6.
+#[test]
+fn n_call_a_root_call_refused_disk_full_names_a_wait_of_a_second() {
+    let mut t = T::reopened();
+    t.client(9);
+    assert_eq!(t.messages(9, &root_call(0, NAME, 5)), []);
+    let full = text("full");
+    assert_eq!(t.line1(&hand_entry(&root_end(9, 0, Outcome::Refused { code: code::DISK_FULL, reason: &full }))), 1);
+    assert_eq!(t.sent(), [A { retry: Some(1_000), ..a(9, 0, code::DISK_FULL).hints(NONE) }.sent()]);
+    t.restore();
+    assert_eq!(t.ups(), [Up::Kind(10)], "the open, and no call");
+    t.done();
+}
+
 /// A root call answered while it waits for its resource's kind 10 goes up
 /// no more: its end took it out of the calls Node holds.
 #[test]

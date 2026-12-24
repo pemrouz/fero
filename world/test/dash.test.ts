@@ -1,7 +1,7 @@
 // The dashboard (world/dash.ts; spec/RECORDER.md 2.11), on small files of seed lines written in a
 // temporary folder: the counts with a red line among green ones, the chaos in words, a red seed's
-// two commands, the same bytes twice, a page with nothing from outside, the box, and the copy of
-// `FullConfig` held to crates/sim/src/full.rs.
+// two commands, the same bytes twice, a page with nothing from outside, the box, and the copies of
+// `FullConfig` held to crates/sim: its fields, the module's world index and each configuration's names.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { HEAL, WORLDS, chaos, read } from '../dash.ts'
-import { CONFIG, CONFIGS, ROOT } from '../wasm.ts'
+import { CONFIG, CONFIGS, MODULE_WORLDS, ROOT, namesOf } from '../wasm.ts'
 
 const DASH = path.join(ROOT, 'world', 'dash.ts')
 const line = (c: string, seed: number, heal: number, lost = 40): string => `${c} ${seed} ${1000 + seed} ${'0123456789abcdef'} heal ${heal} crashes 2 cuts 1 lost ${lost} gains 9`
@@ -138,9 +138,12 @@ test('the box shows a typed seed\'s line, its words, its chaos and its commands'
   assert.equal(show('base', 'x'), 'Type a seed number.')
 })
 
-/** Reads crates/sim/src/full.rs's `FullConfig` consts as values: the subset of Rust they are written in. */
-const rustConfigs = (): { all: string[], worlds: Record<string, unknown> } => {
-  const src = readFileSync(path.join(ROOT, 'crates', 'sim', 'src', 'full.rs'), 'utf8').replace(/\/\/.*$/gm, '')
+/**
+ * Reads the `FullConfig` consts of crates/sim/src/full.rs and full_machines.rs as values: the subset of Rust they are written in;
+ * and `FullConfig::names()`'s arms, how many fewer names than servers each kind of change runs under.
+ */
+const rustConfigs = (): { all: string[], worlds: Record<string, unknown>, fewer: Record<string, number> } => {
+  const src = ['full.rs', 'full_machines.rs'].map((f) => readFileSync(path.join(ROOT, 'crates', 'sim', 'src', f), 'utf8')).join('\n').replace(/\/\/.*$/gm, '')
   const flow = readFileSync(path.join(ROOT, 'crates', 'flow', 'src', 'lib.rs'), 'utf8')
   const num = (t: string): number => t.split('<<').map((x) => Number(x.trim().replace(/_/g, ''))).reduce((a, b) => a * 2 ** b)
   const consts: Record<string, Record<string, unknown>> = {}
@@ -159,6 +162,7 @@ const rustConfigs = (): { all: string[], worlds: Record<string, unknown> } => {
       if (t.startsWith('"')) return JSON.parse(t)
       if (/^\d/.test(t)) return toks[k] === '<<' ? num(`${t} << ${(k++, next())}`) : num(t)
       if (t === 'true' || t === 'false') return t === 'true'
+      if (t.startsWith('Changes::')) return t.slice(9).toLowerCase()
       if (toks[k] === '{') return (k++, struct())
       const f = t.startsWith('kernel::flow::') ? new RegExp(`pub const ${t.slice(14)}: u64 = ([^;]+);`).exec(flow) : null
       if (f === null) throw new Error(`full.rs: what is ${t}?`)
@@ -182,15 +186,25 @@ const rustConfigs = (): { all: string[], worlds: Record<string, unknown> } => {
     worlds[c['name'] as string] = c
   }
   const all = /pub const ALL: [^=]+=\s*\[([^\]]*)\]/.exec(src)?.[1] ?? ''
-  return { all: [...all.matchAll(/"([^"]+)"/g)].map((x) => x[1] as string), worlds }
+  const fewer: Record<string, number> = {}
+  const arms = /pub const fn names\(&self\) -> u32 \{\s*match self\.changes \{([^}]*)\}/.exec(src)?.[1] ?? ''
+  for (const a of arms.matchAll(/([\w:|\s]+?)=>\s*self\.servers(?:\s*-\s*(\d+))?\s*,/g)) {
+    for (const c of (a[1] ?? '').matchAll(/Changes::(\w+)/g)) fewer[(c[1] as string).toLowerCase()] = Number(a[2] ?? 0)
+  }
+  return { all: [...all.matchAll(/"([^"]+)"/g)].map((x) => x[1] as string), worlds, fewer }
 }
 
-test('the copy of FullConfig is full.rs\'s, field for field, and the heal is runner.ts\'s', () => {
+test('the copy of FullConfig is full.rs\'s, field for field, as are the module\'s world index and the names; the heal is runner.ts\'s', () => {
   const rust = rustConfigs()
-  assert.equal(rust.all.length, 12)
+  assert.equal(rust.all.length, 15)
   assert.deepEqual(Object.keys(WORLDS), rust.all, 'the same worlds, in the same order')
+  assert.deepEqual(MODULE_WORLDS, rust.all, 'the module\'s worlds, by index, are FullConfig::ALL')
   for (const name of rust.all) assert.deepEqual(WORLDS[name], rust.worlds[name], `world ${name}`)
   for (const c of CONFIGS) assert.ok(WORLDS[CONFIG[c].world ?? c] !== undefined, `configuration ${c} has a world`)
+  for (const c of CONFIGS) {
+    const w = rust.worlds[CONFIG[c].world ?? c] as { servers: number, changes: string }
+    assert.equal(namesOf(c), w.servers - (rust.fewer[w.changes] ?? Number.NaN), `configuration ${c} runs under FullConfig::names() names`)
+  }
   const runner = readFileSync(path.join(ROOT, 'world', 'runner.ts'), 'utf8')
   const heal = (name: string): number => Number(new RegExp(`^const ${name} = ([\\d_]+)$`, 'm').exec(runner)?.[1]?.replace(/_/g, ''))
   assert.deepEqual(HEAL, { typescript: heal('HEAL_TICKS'), methods: heal('METHODS_HEAL_TICKS') })
