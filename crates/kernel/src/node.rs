@@ -135,8 +135,9 @@ pub enum NodeIn<'a> {
     /// Tape 26: the free space `io` read of the disk, posted to this
     /// thread (spec/HEAL.md 2.11): the disk's free space and the bytes of
     /// this thread's rows written since its last post, the reserve's size,
-    /// and the count of the disk's threads that hold groups.
-    Free { free: u64, written: u64, reserve: u64, threads: u32 },
+    /// the count of the disk's threads that hold groups, and the disk's
+    /// snapshot room.
+    Free { free: u64, written: u64, reserve: u64, threads: u32, room: u64 },
     /// Tape 21, form 4: a read-back's answer (spec/SHELL.md 2.6): a group's entries from `first` on, each with
     /// its bytes and its row's chain number; of the first, only its term is
     /// kept.
@@ -933,7 +934,7 @@ impl Node {
                 self.drive.as_mut().expect(IN).back((group.resource, group.group), *first, entries);
             }
             NodeIn::Durable { chain } => self.drive.as_mut().expect(IN).durable(*chain),
-            NodeIn::Free { free, written, reserve, threads } => self.posted(*free, *written, *reserve, *threads),
+            post @ NodeIn::Free { .. } => self.posted(post),
             NodeIn::Boot { first, last, end, rows } => self.drive.as_mut().expect(IN).boot(*first, *last, *end, rows),
             NodeIn::Line(call) => {
                 take = matches!(call, LineCall::Take(_));
@@ -1713,8 +1714,8 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
         NodeIn::Sent { link, count } => tape.put(&Event::Sent { link: *link, count: *count }),
         NodeIn::Tick { steady_ns, wall_ms } => tape.put(&Event::Tick { steady_ns: *steady_ns, wall_ms: *wall_ms }),
         NodeIn::Durable { chain } => tape.put(&Event::Fsync { durable: *chain }),
-        NodeIn::Free { free, written, reserve, threads } => {
-            tape.put(&Event::Free { free: *free, written: *written, reserve: *reserve, threads: *threads });
+        &NodeIn::Free { free, written, reserve, threads, room } => {
+            tape.put(&Event::Free { free, written, reserve, threads, room });
         }
         NodeIn::Boot { first, last, end, .. } => tape.put(&Event::Boot { first: *first, last: *last, end: *end }),
         NodeIn::Back { group, first, entries, chains } => {

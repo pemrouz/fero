@@ -7,7 +7,7 @@
 //! or low.
 
 use crate::full::{Level, Space};
-use crate::node::{Node, NodeOut, Resource};
+use crate::node::{Node, NodeIn, NodeOut, Resource};
 
 /// The snapshot room of a group whose rows hold no byte (E-29).
 const ROOM_BASE: u64 = 64 << 10;
@@ -32,12 +32,21 @@ pub(crate) struct Disk {
 
 impl Node {
     /// Tape 26, `io`'s post: `free` bytes on the disk, `written` of the
-    /// thread's rows since its last post, the reserve's size and the
-    /// disk's threads that hold groups.
-    pub(crate) fn posted(&mut self, free: u64, written: u64, reserve: u64, threads: u32) {
-        if self.disk.space.told(free, written, reserve, threads) {
+    /// thread's rows since its last post, the reserve's size, the disk's
+    /// threads that hold groups and the disk's snapshot room.
+    pub(crate) fn posted(&mut self, post: &NodeIn<'_>) {
+        let &NodeIn::Free { free, written, reserve, threads, room } = post else { return };
+        if self.disk.space.told(free, written, reserve, threads, room) {
             self.set_levels();
         }
+    }
+
+    /// This thread's snapshot room, its largest group's, rounded up to a
+    /// whole 64 KiB: what `io` hears with its rows (HEAL 2.11, "The
+    /// snapshot room"), so it hears of a change once each 64 KiB.
+    #[must_use]
+    pub fn snapshot_room(&self) -> u64 {
+        self.disk.space.own_room().saturating_add(ROOM_BASE - 1) / ROOM_BASE * ROOM_BASE
     }
 
     /// At a step's end: the rows it hands `io` spent, and the snapshot

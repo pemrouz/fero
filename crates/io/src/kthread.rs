@@ -260,6 +260,8 @@ struct Run {
     chain: u64,
     /// This thread's own number of the last row it handed the journal.
     handed: u64,
+    /// The snapshot room it last gave the journal (spec/HEAL.md 2.11).
+    room: u64,
     /// Restores waiting for the mark, each with the last row handed out
     /// when it was asked: every row of its group is at or before that one.
     held: VecDeque<(u64, Restore)>,
@@ -346,6 +348,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         mark,
         chain,
         handed: mark,
+        room: 0,
         held: VecDeque::new(),
         asked: Asked::default(),
         pieces: VecDeque::new(),
@@ -485,7 +488,7 @@ impl Run {
                 // A post rides with the marks, and is timed as one.
                 Said::Free(f) => self.step(
                     Input::Mark,
-                    NodeIn::Free { free: f.free, written: f.written, reserve: f.reserve, threads: f.threads },
+                    NodeIn::Free { free: f.free, written: f.written, reserve: f.reserve, threads: f.threads, room: f.room },
                 ),
                 Said::Stop(stop) => self.halt(Halt::Refused(stopped(stop))),
             }
@@ -860,7 +863,9 @@ impl Run {
         // The tape's buffer goes to its writer once it holds the dial's
         // bytes.
         let mut gone = self.k.writer.after(&mut self.k.tape.buf).is_err();
-        if !self.out.rows.is_empty() || self.out.flush {
+        let room = self.node.snapshot_room();
+        if !self.out.rows.is_empty() || self.out.flush || room != self.room {
+            self.room = room;
             let rows = std::mem::take(&mut self.out.rows);
             self.handed = rows.last().map_or(self.handed, |r| r.chain);
             if self.k.early {
@@ -868,7 +873,7 @@ impl Run {
                     self.planted = self.planted.max(last.chain);
                 }
             }
-            gone |= self.k.journal.try_send(Buffer { thread: self.k.thread, rows, flush: self.out.flush }).is_err();
+            gone |= self.k.journal.try_send(Buffer { thread: self.k.thread, rows, flush: self.out.flush, room }).is_err();
         }
         // Under `group` each frame names its thread, whose `Sent` it is,
         // and a client link's may be joined.
@@ -897,7 +902,7 @@ impl Run {
             } else {
                 // Rows that asked no flush get their mark by an empty
                 // buffer that asks one.
-                let b = Buffer { thread: self.k.thread, rows: Vec::new(), flush: true };
+                let b = Buffer { thread: self.k.thread, rows: Vec::new(), flush: true, room: self.room };
                 gone |= self.k.journal.try_send(b).is_err();
                 self.k.stats.held.fetch_add(1, Ordering::Relaxed);
                 self.held.push_back((self.handed, r));

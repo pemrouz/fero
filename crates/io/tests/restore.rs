@@ -312,7 +312,7 @@ fn rows_that_asked_no_flush_get_their_mark() {
     run.heard(TO_PEER, &append(2, 2, 0));
     let last = run.handed.last().unwrap().chain;
     assert!(run.mark < last, "the commit's hard state asked a flush");
-    run.journal.send(Buffer { thread: 0, rows: Vec::new(), flush: true }).unwrap();
+    run.journal.send(Buffer { thread: 0, rows: Vec::new(), flush: true, room: 0 }).unwrap();
     assert!(mark(&run.journal, last).is_ok());
 }
 
@@ -611,7 +611,7 @@ fn a_resource_s_two_restores_read_the_journal_once() {
         let t = k % 3;
         let part = own[t].entries([D0, GC, D1][t], 1 + k % 2, 60);
         came.extend(part.iter().map(|r| (u64::try_from(t).unwrap() + 1, r.clone())));
-        j.send(Buffer { thread: u64::try_from(t).unwrap() + 1, rows: part, flush: true }).unwrap();
+        j.send(Buffer { thread: u64::try_from(t).unwrap() + 1, rows: part, flush: true, room: 0 }).unwrap();
     }
     let lasts = [own[0].next - 1, own[1].next - 1, own[2].next - 1];
     let mut stream = 0;
@@ -802,7 +802,7 @@ impl GRun {
             let Some(last) = rows.last().map(|r| r.chain) else { return };
             let flush = self.out.flush;
             self.handed.extend(rows.iter().cloned());
-            s.journal.send(Buffer { thread: self.thread, rows, flush }).unwrap();
+            s.journal.send(Buffer { thread: self.thread, rows, flush, room: 0 }).unwrap();
             if !flush {
                 return;
             }
@@ -823,7 +823,7 @@ impl GRun {
     /// The stream's mark once this thread's own mark reaches `own`.
     fn marked(&mut self, s: &mut Shared, own: u64) -> u64 {
         if self.mark < own {
-            s.journal.send(Buffer { thread: self.thread, rows: Vec::new(), flush: true }).unwrap();
+            s.journal.send(Buffer { thread: self.thread, rows: Vec::new(), flush: true, room: 0 }).unwrap();
             s.wait(self.thread, own);
             self.mark = s.marks[&self.thread].own;
             self.node.step(NodeIn::Durable { chain: self.mark }, &mut self.tape, &mut self.out);

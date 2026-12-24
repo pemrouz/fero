@@ -124,7 +124,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-pointer-count-0", BadEvent(Bad::EmptyPointer)),
     ("tape-tick", Case::Event(Event::Tick { steady_ns: 5_000_000, wall_ms: 1_700_000_000_005 })),
     ("tape-fsync", Case::Event(Event::Fsync { durable: 4096 })),
-    ("tape-free", Case::Event(Event::Free { free: 1 << 30, written: 4096, reserve: 64 << 20, threads: 3 })),
+    ("tape-free", Case::Event(Event::Free { free: 1 << 30, written: 4096, reserve: 64 << 20, threads: 3, room: 3 << 20 })),
     ("tape-store", Case::Event(Event::Store { call: 300, code: 2 })),
     ("tape-boot", Case::Event(Event::Boot { first: 70, last: 77, end: true })),
     ("tape-boot-piece", Case::Event(Event::Boot { first: 1, last: 1, end: false })),
@@ -356,12 +356,13 @@ mod json {
                 format!("{{\"kind\":\"tick\",\"steady_ns\":{},\"wall_ms\":{}}}", num(steady_ns), num(wall_ms))
             }
             Event::Fsync { durable } => format!("{{\"kind\":\"fsync\",\"durable\":{}}}", num(durable)),
-            Event::Free { free, written, reserve, threads } => format!(
-                "{{\"kind\":\"free\",\"free\":{},\"written\":{},\"reserve\":{},\"threads\":{}}}",
+            Event::Free { free, written, reserve, threads, room } => format!(
+                "{{\"kind\":\"free\",\"free\":{},\"written\":{},\"reserve\":{},\"threads\":{},\"room\":{}}}",
                 num(free),
                 num(written),
                 num(reserve),
-                num(threads)
+                num(threads),
+                num(room)
             ),
             Event::Store { call, code } => {
                 format!("{{\"kind\":\"store\",\"call\":{},\"code\":{}}}", num(call), num(code))
@@ -720,7 +721,7 @@ fn one_of_each() -> Vec<Event<'static>> {
             rows: &[40, 0, 0, 0, 0, 0, 0, 0, 3],
             frame: PART_POINTED_FRAME,
         },
-        Event::Free { free: u64::MAX, written: 1 << 40, reserve: 64 << 20, threads: u32::MAX },
+        Event::Free { free: u64::MAX, written: 1 << 40, reserve: 64 << 20, threads: u32::MAX, room: u64::MAX },
     ]
 }
 

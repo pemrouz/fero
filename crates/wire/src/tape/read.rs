@@ -302,7 +302,9 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
         kind::POINTER => Event::Pointer(b.pointer(false)?),
         kind::TICK => Event::Tick { steady_ns: b.u64()?, wall_ms: b.u64()? },
         kind::FSYNC => Event::Fsync { durable: b.u64()? },
-        kind::FREE => Event::Free { free: b.u64()?, written: b.u64()?, reserve: b.u64()?, threads: b.u32()? },
+        kind::FREE => {
+            Event::Free { free: b.u64()?, written: b.u64()?, reserve: b.u64()?, threads: b.u32()?, room: b.u64()? }
+        }
         kind::STORE => Event::Store { call: b.varint()?, code: b.u8()? },
         kind::BOOT => {
             let (first, last, end) = (b.u64()?, b.u64()?, b.flag()?);

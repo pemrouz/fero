@@ -286,7 +286,7 @@ fn two_threads_rows_take_chain_numbers_as_they_come() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, _) = first(&mut m)?;
     let (mut t1, mut t2) = (Rows::from(1), Rows::from(1));
-    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true };
+    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true, room: 0 };
     let send = |b: Buffer| j.send(b).map_err(|_| "the journal thread is gone".to_string());
     let a0 = t1.entries(GA, 2, 100);
     send(to(1, &a0))?;
@@ -334,7 +334,7 @@ fn two_threads_marks_cover_only_what_was_flushed() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, _) = first(&mut m)?;
     let (mut t1, mut t2) = (Rows::from(1), Rows::from(1));
-    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true };
+    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true, room: 0 };
     let send = |b: Buffer| j.send(b).map_err(|_| "the journal thread is gone".to_string());
     // Rows of 3,000 bytes: the round's cap of 4 KiB takes one a round.
     let a0 = t1.entries(GA, 2, 3000);
@@ -1148,7 +1148,7 @@ fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
         let flush = k % 3 != 1;
         let last = buffer.last().map_or(0, |r| r.chain);
         rows.extend(buffer.iter().cloned());
-        if j.send(::io::journal::Buffer { thread: 0, rows: buffer, flush }).is_err() {
+        if j.send(::io::journal::Buffer { thread: 0, rows: buffer, flush, room: 0 }).is_err() {
             break;
         }
         let ok = if flush {

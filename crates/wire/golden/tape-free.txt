@@ -1,7 +1,8 @@
-= {"form":"tape-event","event":{"kind":"free","free":"1073741824","written":"4096","reserve":"67108864","threads":"3"}}
+= {"form":"tape-event","event":{"kind":"free","free":"1073741824","written":"4096","reserve":"67108864","threads":"3","room":"3145728"}}
 1a                       # SHAPES 10.4 field 1 kind: 26, free space (11.10)
-1c                       # SHAPES 10.4 field 2 length: varint, 28 bytes of body
+24                       # SHAPES 10.4 field 2 length: varint, 36 bytes of body
 00 00 00 40 00 00 00 00  # SHAPES 10.4 body: the disk's free space u64, 1 GiB
 00 10 00 00 00 00 00 00  # SHAPES 10.4 body: the bytes of the thread's rows written since its last post u64, 4,096
 00 00 00 04 00 00 00 00  # SHAPES 10.4 body: the reserve's size u64, 64 MiB
 03 00 00 00              # SHAPES 10.4 body: the disk's kernel threads that hold groups u32, 3
+00 00 30 00 00 00 00 00  # SHAPES 10.4 body: the disk's snapshot room u64, 3 MiB

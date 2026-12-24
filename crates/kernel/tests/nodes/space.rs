@@ -35,7 +35,12 @@ impl T {
     /// `io`'s post: `free` bytes on the disk, `written` of this thread's
     /// rows since the last post, the disk's `threads`.
     fn post(&mut self, free: u64, written: u64, threads: u32) {
-        self.step(NodeIn::Free { free, written, reserve: RESERVE, threads });
+        self.told(free, written, threads, 0);
+    }
+
+    /// The same, the disk's snapshot room `room`.
+    fn told(&mut self, free: u64, written: u64, threads: u32, room: u64) {
+        self.step(NodeIn::Free { free, written, reserve: RESERVE, threads, room });
     }
 
     /// The bytes of the rows the steps handed `io` since the last call:
@@ -218,6 +223,55 @@ fn n_space_the_snapshot_room_falls_when_the_largest_group_shrinks_or_closes() {
     }
 }
 
+/// A post that leaves this thread's group 512 KiB past its own short
+/// line, on a disk whose largest snapshot room is 4 MiB: the disk's room
+/// is kept, so the write is refused (`journal.15`); the same post naming
+/// no room takes it. Red where the threshold holds the thread's own room
+/// alone: a thread with small groups takes the largest cut's room.
+#[test]
+fn n_space_a_thread_s_threshold_holds_the_disk_s_largest_snapshot_room() {
+    let mut t = leader();
+    t.told(LINE + 512 * KIB, 0, 1, 4 << 20);
+    assert_eq!(codes(&t.send(1, &[w(0, 0, 1).plain()])), [refused(0)]);
+    t.told(LINE + BAND + 512 * KIB, 0, 1, 0);
+    assert_eq!(t.send(1, &[w(0, 0, 1).plain()]), []);
+    assert_eq!(codes(&t.commits(0)), [done(0)]);
+    t.done();
+}
+
+/// A Node that holds no group, as the front: its own snapshot room is 0,
+/// and its pings say full by the disk's (HEAL 2.11, "Levels"). Red where
+/// the post's room is not read: the front says room with the disk short.
+#[test]
+fn n_space_a_node_with_no_group_says_full_by_the_disk_s_snapshot_room() {
+    let mut t = T::new();
+    let free = RESERVE + SMALL + 512 * KIB;
+    t.told(free, 0, 1, 0);
+    t.member(41, OTHER);
+    assert_eq!(pings_full(&t, 41), [false]);
+    t.told(free, 0, 1, 1 << 20);
+    t.member(42, PEER);
+    assert_eq!(pings_full(&t, 42), [true]);
+    t.done();
+}
+
+/// What `io` hears of a thread's snapshot room: its largest group's,
+/// rounded up to a whole 64 KiB, so a change goes once each 64 KiB.
+#[test]
+fn n_space_io_hears_the_snapshot_room_rounded_up_to_64_kib() {
+    let mut t = T::new();
+    assert_eq!(t.node.snapshot_room(), 0, "no group");
+    assert_eq!(t.open(NAME), 1);
+    assert_eq!(t.node.snapshot_room(), 64 * KIB, "an empty group's room is whole");
+    t.gain(0, 1);
+    t.client(1);
+    t.post(AMPLE, 0, 1);
+    assert_eq!(t.send(1, &[big(0, 1, 8 << 10)]), []);
+    assert_eq!(codes(&t.commits(0)), [done(0)]);
+    assert_eq!(t.node.snapshot_room(), 128 * KIB, "8 KiB and its twentieth, rounded up");
+    t.done();
+}
+
 #[test]
 fn n_space_a_group_made_while_low_starts_low() {
     let mut t = T::new();
@@ -259,6 +313,6 @@ fn n_space_a_post_is_on_the_tape_as_kind_26() {
     t.post(5 << 20, 9, 3);
     let read = tape::read(&t.tape.buf).unwrap();
     let posts: Vec<_> = read.iter().filter(|e| matches!(e, tape::Event::Free { .. })).collect();
-    assert_eq!(posts, [tape::Event::Free { free: 5 << 20, written: 9, reserve: RESERVE, threads: 3 }]);
+    assert_eq!(posts, [tape::Event::Free { free: 5 << 20, written: 9, reserve: RESERVE, threads: 3, room: 0 }]);
     t.done();
 }

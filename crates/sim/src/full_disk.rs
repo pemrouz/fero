@@ -31,7 +31,8 @@
 //! outside every span it is 1 TiB. The world posts as `io`'s journal does
 //! (`FullWorld::post_free`): at each server tick, to each kernel thread of
 //! the life that has had no post, whose share may have drifted
-//! ([`kernel::full::drifted`]), or whose count of threads changed. A
+//! ([`kernel::full::drifted`]), or whose count of threads or disk's
+//! snapshot room (its threads' largest) changed. A
 //! thread's rows written are counted as its steps hand them, since the
 //! world writes a step's rows at once. Only `short` posts, so every other
 //! configuration's Nodes stay at room.
@@ -391,8 +392,9 @@ pub struct Span {
 /// A kernel thread's last post and its rows' bytes written since.
 #[derive(Clone, Copy, Debug, Default)]
 struct View {
-    /// The free space posted and the count of threads it named.
-    posted: Option<(u64, u32)>,
+    /// The free space posted, the count of threads and the disk's
+    /// snapshot room it named.
+    posted: Option<(u64, u32, u64)>,
     wrote: u64,
 }
 
@@ -406,18 +408,20 @@ pub struct Disks {
 }
 
 /// Tape 26, one post: the free space, the thread's rows written since its
-/// last, the reserve's size and the threads that hold groups.
+/// last, the reserve's size, the threads that hold groups and the disk's
+/// snapshot room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Post {
     free: u64,
     written: u64,
     threads: u32,
+    room: u64,
 }
 
 impl Post {
     /// The post as Node takes it.
     pub(crate) const fn input(self) -> NodeIn<'static> {
-        NodeIn::Free { free: self.free, written: self.written, reserve: RESERVE, threads: self.threads }
+        NodeIn::Free { free: self.free, written: self.written, reserve: RESERVE, threads: self.threads, room: self.room }
     }
 }
 
@@ -493,15 +497,20 @@ impl FullWorld {
         let s = &mut self.servers[ix(server)];
         let n = len32(&s.threads);
         let threads = if self.setting == Setting::One { 1 } else { n.saturating_sub(1).max(1) };
+        // The world writes a step's rows at once, so each thread's room as
+        // its last step left it is what `io` holds from its last buffer.
+        let room = s.threads.iter().map(|t| t.node.snapshot_room()).max().unwrap_or(0);
         for (thread, t) in (0..n).zip(&mut s.threads) {
             let v = self.machines.disks.views.entry((server, s.life, thread)).or_default();
-            let due = |(was, told): (u64, u32)| told != threads || kernel::full::drifted(was, free, v.wrote, threads);
+            let due = |(was, told, had): (u64, u32, u64)| {
+                told != threads || had != room || kernel::full::drifted(was, free, v.wrote, threads)
+            };
             if v.posted.is_some_and(|p| !due(p)) {
                 continue;
             }
-            v.posted = Some((free, threads));
+            v.posted = Some((free, threads, room));
             let written = core::mem::take(&mut v.wrote);
-            t.queue.push_back(In::Free(Post { free, written, threads }));
+            t.queue.push_back(In::Free(Post { free, written, threads, room }));
         }
     }
 

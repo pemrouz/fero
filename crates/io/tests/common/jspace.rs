@@ -9,6 +9,8 @@
 //!   written is posted alone within the idle read's time.
 //! - On a disk of two threads, one that writes alone is posted again as
 //!   its share drifts, so it never goes short with room.
+//! - A thread's snapshot room, given with its buffers, is posted to every
+//!   thread as the disk's, its threads' largest, again at each change.
 //! - The maker keeps a reserve at the segment's size (`journal.13`), and
 //!   opens it, marked (`.14`), only when no spare can be made; with
 //!   neither the journal stops `disk-full`, every marked row kept.
@@ -32,6 +34,7 @@ pub const SPACE_ROWS: &[(&str, super::Row)] = &[
     ("a_flushing_round_posts_free_space_before_its_marks", a_flushing_round_posts_free_space_before_its_marks),
     ("the_reserve_is_opened_when_no_spare_can_be_made", the_reserve_is_opened_when_no_spare_can_be_made),
     ("a_thread_that_writes_alone_is_posted_again", a_thread_that_writes_alone_is_posted_again),
+    ("a_thread_s_snapshot_room_is_posted_to_every_thread", a_thread_s_snapshot_room_is_posted_to_every_thread),
 ];
 
 /// The room a row plants, past every line of the tables' dials.
@@ -94,7 +97,7 @@ fn a_flushing_round_posts_free_space_before_its_marks() -> Result<(), String> {
     };
     // The segment's room and the spare's, each its size less its head.
     let room = 2 * (JD.segment - HEAD);
-    let want = Free { free: ROOM + room - bytes, written: bytes, reserve: JD.segment, threads: 1 };
+    let want = Free { free: ROOM + room - bytes, written: bytes, reserve: JD.segment, threads: 1, room: 0 };
     check!(*f == want, "the post {f:?}, not {want:?}");
     // A round on a steady disk: no post.
     let row = r.entries(GA, 1, 100);
@@ -106,7 +109,7 @@ fn a_flushing_round_posts_free_space_before_its_marks() -> Result<(), String> {
     // row written since.
     d.room(ROOM + (1 << 20));
     let got = said(&j, 0, 1);
-    let want = Free { free: ROOM + (1 << 20) + room - bytes - one, written: one, reserve: JD.segment, threads: 1 };
+    let want = Free { free: ROOM + (1 << 20) + room - bytes - one, written: one, reserve: JD.segment, threads: 1, room: 0 };
     check!(posts(&got) == [want], "after space was freed: {got:?}, not {want:?}");
     j.stop();
     Ok(())
@@ -139,7 +142,7 @@ fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
         while Instant::now() < end {
             match said.try_recv().map_err(|_| "thread 1's queue is gone")? {
                 Some(Said::Free(f)) => {
-                    space.told(f.free, f.written, f.reserve, f.threads);
+                    space.told(f.free, f.written, f.reserve, f.threads, f.room);
                     n += 1;
                 }
                 Some(Said::Stop(s)) => return Err(format!("the journal stopped: {s:?}")),
@@ -157,7 +160,7 @@ fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
     while wrote < (7 << 20) / 4 {
         let b = rows.entries(GA, 16, 4000);
         let bytes: u64 = b.iter().map(Row::bytes).sum();
-        port.try_send(Buffer { thread: 1, rows: b, flush: true }).map_err(|_| "the journal is gone")?;
+        port.try_send(Buffer { thread: 1, rows: b, flush: true, room: 0 }).map_err(|_| "the journal is gone")?;
         check!(port.flush().map_err(|_| "the journal is gone")?, "the queue is full");
         space.spent(bytes);
         wrote += bytes;
@@ -172,6 +175,48 @@ fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
     check!(space.level() == Level::Room, "thread 1 is {:?} after {posts} posts", space.level());
     // Its share falls by half its rows: a post about each 128 KiB.
     check!(posts >= 10, "thread 1 was posted again {posts} times for {wrote} bytes");
+    j.stop();
+    Ok(())
+}
+
+/// The disk's snapshot room in each post `said` gives within `wait`.
+fn rooms(said: &::io::port::PortIn<Said>, wait: Duration) -> Result<Vec<u64>, String> {
+    let (end, mut out) = (Instant::now() + wait, Vec::new());
+    while Instant::now() < end {
+        match said.try_recv().map_err(|_| "the queue is gone")? {
+            Some(Said::Free(f)) => out.push(f.room),
+            Some(Said::Stop(s)) => return Err(format!("the journal stopped: {s:?}")),
+            Some(Said::Mark(_)) => {}
+            None => thread::sleep(Duration::from_millis(1)),
+        }
+    }
+    Ok(out)
+}
+
+/// Threads 1 and 2 joined, nothing written: thread 1 gives a snapshot
+/// room of 3 MiB in a buffer with no rows, and each thread's next post
+/// names it as the disk's, thread 2's too, though thread 2's own is 0.
+/// Thread 1's room back to 0 is posted again at once. Red where the post
+/// carries no room: thread 2 would keep its own room alone and could take
+/// the room thread 1's cut needs (`journal.15`).
+fn a_thread_s_snapshot_room_is_posted_to_every_thread() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, o) = m.life()?;
+    let b = booted(&o)?;
+    let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
+    let mut j = Journal::start(o.life.files(), look, b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
+    d.room(ROOM);
+    let _front = j.port(1 << 20).ok_or("no port")?;
+    let (mut one, said1) = j.join(1, 1 << 20, Bell::new()).ok_or("no join of thread 1")?;
+    let (_two, said2) = j.join(2, 1 << 20, Bell::new()).ok_or("no join of thread 2")?;
+    let first = (rooms(&said1, Duration::from_millis(300))?, rooms(&said2, Duration::from_millis(1))?);
+    check!(first == (vec![0], vec![0]), "the first posts name {first:?}");
+    for room in [3 << 20, 0] {
+        one.try_send(Buffer { thread: 1, rows: Vec::new(), flush: false, room }).map_err(|_| "the journal is gone")?;
+        check!(one.flush().map_err(|_| "the journal is gone")?, "the queue is full");
+        let got = (rooms(&said1, Duration::from_millis(300))?, rooms(&said2, Duration::from_millis(1))?);
+        check!(got == (vec![room], vec![room]), "thread 1's room {room} gave the posts {got:?}");
+    }
     j.stop();
     Ok(())
 }

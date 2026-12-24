@@ -256,6 +256,8 @@ pub enum Event<'a> {
         reserve: u64,
         /// The disk's kernel threads that hold groups.
         threads: u32,
+        /// The disk's snapshot room, in bytes: its threads' largest.
+        room: u64,
     },
 }
 
@@ -307,7 +309,7 @@ impl Event<'_> {
             Event::Pointer(p) => pointer(p),
             Event::Tick { .. } | Event::Digest { .. } => 16,
             Event::Fsync { .. } => 8,
-            Event::Free { .. } => 28,
+            Event::Free { .. } => 36,
             Event::Boot { .. } => 17,
             Event::Store { call, .. } => v(*call) + 1,
             Event::BadBatch { .. } => GROUP + 8,
@@ -358,11 +360,12 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             put_u64(out, *b);
         }
         Event::Fsync { durable } => put_u64(out, *durable),
-        Event::Free { free, written, reserve, threads } => {
+        Event::Free { free, written, reserve, threads, room } => {
             put_u64(out, *free);
             put_u64(out, *written);
             put_u64(out, *reserve);
             put_u32(out, *threads);
+            put_u64(out, *room);
         }
         Event::Boot { first, last, end } => {
             put_u64(out, *first);

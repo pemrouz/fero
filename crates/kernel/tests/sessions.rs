@@ -639,7 +639,7 @@ fn sessions_takes_writes_while_short_and_refuses_them_once_low() {
     t.gain(SESSIONS, 0);
     t.gain(ORDERS, 0);
     let threshold = (64 << 20) + (64 << 10);
-    let post = |t: &mut T, free: u64| t.step(NodeIn::Free { free, written: 0, reserve: 64 << 20, threads: 1 });
+    let post = |t: &mut T, free: u64| t.step(NodeIn::Free { free, written: 0, reserve: 64 << 20, threads: 1, room: 0 });
     post(&mut t, threshold + (512 << 10));
     let s = session(0, 1);
     t.register(s, 0);

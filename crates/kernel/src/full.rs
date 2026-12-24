@@ -103,7 +103,10 @@ pub struct Space {
     /// The bytes of the rows handed `io` that no post holds yet.
     pending: u64,
     reserve: u64,
+    /// The thread's own snapshot room, and the disk's the last post
+    /// named: its threads' largest.
     room: u64,
+    disk: u64,
     level: Level,
 }
 
@@ -111,7 +114,7 @@ impl Space {
     /// Nothing posted: room.
     #[must_use]
     pub const fn new() -> Space {
-        Space { free: None, threads: 1, pending: 0, reserve: 0, room: 0, level: Level::Room }
+        Space { free: None, threads: 1, pending: 0, reserve: 0, room: 0, disk: 0, level: Level::Room }
     }
 
     /// The free space `io` read, in bytes, and the bytes of this thread's
@@ -125,11 +128,13 @@ impl Space {
 
     /// `io`'s post (tape 26) at once: the disk's free space, of which this
     /// thread takes its share among the disk's `threads`; the bytes of its
-    /// rows written since its last post; the reserve's size. One reckoning,
-    /// so no step between them moves the level. Gives whether it changed.
-    pub fn told(&mut self, free: u64, written: u64, reserve: u64, threads: u32) -> bool {
+    /// rows written since its last post; the reserve's size; the disk's
+    /// snapshot room. One reckoning, so no step between them moves the
+    /// level. Gives whether it changed.
+    pub fn told(&mut self, free: u64, written: u64, reserve: u64, threads: u32, room: u64) -> bool {
         self.reserve = reserve;
         self.threads = threads;
+        self.disk = room;
         self.post(free, written)
     }
 
@@ -148,11 +153,17 @@ impl Space {
         self.reckon()
     }
 
-    /// The room one snapshot takes on the disk, in bytes (Node's reckoning).
-    /// Gives whether the level changed.
+    /// The room one snapshot of this thread's takes on the disk, in bytes
+    /// (Node's reckoning). Gives whether the level changed.
     pub fn room(&mut self, bytes: u64) -> bool {
         self.room = bytes;
         self.reckon()
+    }
+
+    /// This thread's own snapshot room, as [`Space::room`] gave it.
+    #[must_use]
+    pub const fn own_room(&self) -> u64 {
+        self.room
     }
 
     /// Its level: room, short (data refused) or low (calls' takes refused
@@ -182,10 +193,13 @@ impl Space {
         self.free.map(|free| share(free, self.threshold(), self.threads).saturating_sub(self.pending))
     }
 
-    /// The reserve plus the snapshot room: free space below it is low.
+    /// The reserve plus the larger of the thread's snapshot room and the
+    /// disk's, so no thread takes the room the disk's largest cut needs
+    /// (`journal.15`): free space below it is low.
     #[must_use]
     pub const fn threshold(&self) -> u64 {
-        self.reserve.saturating_add(self.room)
+        let room = if self.room > self.disk { self.room } else { self.disk };
+        self.reserve.saturating_add(room)
     }
 
     /// The level again from what is posted and handed (`journal.15`): low

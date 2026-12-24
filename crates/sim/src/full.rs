@@ -1663,7 +1663,7 @@ impl FullWorld {
                 (NodeIn::Log { link: *link, sub: *sub, read }, 64 + len64(batch))
             }
             In::Durable { own } => (NodeIn::Durable { chain: *own }, 64),
-            In::Free(p) => (p.input(), room_for(28)),
+            In::Free(p) => (p.input(), room_for(36)),
             In::Back { group, entries } => {
                 let es: Vec<Entry<'_>> = entries.iter().map(|e| Entry { index: e.0, term: e.1, data: &e.2 }).collect();
                 let chains: Vec<u64> = entries.iter().map(|e| e.3).collect();

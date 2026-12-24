@@ -141,6 +141,9 @@ pub struct Buffer {
     /// Whether the step asked for a flush. A buffer with no rows that
     /// asks for one flushes the rows handed before it.
     pub flush: bool,
+    /// The thread's snapshot room now, in bytes: its largest group's, 0
+    /// with none (spec/HEAL.md 2.11). The disk's is its threads' largest.
+    pub room: u64,
 }
 
 impl Weigh for Buffer {
@@ -188,6 +191,8 @@ pub struct Free {
     pub reserve: u64,
     /// The count of the disk's kernel threads that hold groups.
     pub threads: u32,
+    /// The disk's snapshot room, in bytes: its threads' largest.
+    pub room: u64,
 }
 
 /// What the journal gives.
@@ -622,9 +627,11 @@ struct Writer {
     offsets: Offsets,
     /// The spares' room (`segment.rs`).
     spares: Arc<AtomicU64>,
-    /// Each thread's last post: the free space then, and the count of
-    /// threads.
-    posted: BTreeMap<u64, (u64, u32)>,
+    /// Each thread's last post: the free space then, the count of
+    /// threads and the disk's snapshot room.
+    posted: BTreeMap<u64, (u64, u32, u64)>,
+    /// Each thread's snapshot room, from its last buffer.
+    rooms: BTreeMap<u64, u64>,
     /// The threads a post goes to, kept with its room.
     targets: Vec<u64>,
     /// When the disk was last read, in steady nanoseconds.
@@ -668,6 +675,7 @@ impl Writer {
             offsets: start.offsets,
             spares: Arc::default(),
             posted: BTreeMap::new(),
+            rooms: BTreeMap::new(),
             targets: Vec::new(),
             read_at: 0,
         }
@@ -749,14 +757,16 @@ impl Writer {
 
     /// Reads the disk's free space and posts it to each thread that has
     /// none, whose share may have drifted from its share of the disk
-    /// ([`kernel::full::drifted`]), or whose count of threads changed: thread 0 on the first queue, every joined thread on
-    /// its own. The threads that hold groups are the joined ones, or thread
-    /// 0 alone under `one`.
+    /// ([`kernel::full::drifted`]), or whose count of threads or disk's
+    /// snapshot room changed: thread 0 on the first queue, every joined
+    /// thread on its own. The threads that hold groups are the joined
+    /// ones, or thread 0 alone under `one`.
     fn post(&mut self) {
         self.read_at = clock::steady_ns();
         let Some(free) = self.free() else { return };
         self.take_joins();
         let threads = u32::try_from(self.joined.len()).unwrap_or(u32::MAX).max(1);
+        let room = self.rooms.values().copied().max().unwrap_or(0);
         let mut targets = core::mem::take(&mut self.targets);
         targets.clear();
         targets.push(0);
@@ -766,15 +776,15 @@ impl Writer {
             let due = self
                 .posted
                 .get(&thread)
-                .is_none_or(|&(was, told)| told != threads || kernel::full::drifted(was, free, wrote, threads));
+                .is_none_or(|&(was, told, had)| told != threads || had != room || kernel::full::drifted(was, free, wrote, threads));
             if !due {
                 continue;
             }
-            self.posted.insert(thread, (free, threads));
+            self.posted.insert(thread, (free, threads, room));
             if let Some(o) = self.owns.get_mut(&thread) {
                 o.wrote = 0;
             }
-            let f = Free { free, written: wrote, reserve: self.dials.segment, threads };
+            let f = Free { free, written: wrote, reserve: self.dials.segment, threads, room };
             self.tell(thread, Said::Free(f));
         }
         self.targets = targets;
@@ -812,6 +822,7 @@ impl Writer {
 
     /// Queues one buffer's rows, each given the next chain number.
     fn queue_buffer(&mut self, b: Buffer) {
+        self.rooms.insert(b.thread, b.room);
         // A buffer with no rows that asks for a flush flushes what came
         // before it: the reader's wait for a mark on rows that needed none.
         if b.rows.is_empty() && b.flush {
