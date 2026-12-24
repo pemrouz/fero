@@ -31,7 +31,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 1. **The laptop's next sitting** reads PERF-09, PERF-11, PERF-08 and P4 on shared threads, each with one kernel thread beside it, the link-thread dial again, and the kernel thread's spin as a dial ([spec/SHELL.md](spec/SHELL.md) 5.5, "The laptop's next sitting"). A miss of PERF-09 goes to the owner.
 2. **Healing:** the recover command (G14), then the kernel's pieces wired into Node, the shell and the test world, one example that kills a server and heals.
-3. **Full API:** locks and fences, rows tied to a session, `rows: false` ([spec/SURFACE.md](spec/SURFACE.md) section 6), then app rules, credits, and methods that act alone (V5-69).
+3. **Full API:** rows tied to a session, `rows: false` ([spec/SURFACE.md](spec/SURFACE.md) section 6), then app rules, credits, and methods that act alone (V5-69).
 4. **Clean-up:** the pages say what is true now; the code follows, a small step at a time. [tools/tidy.json](tools/tidy.json) names the files still over their cap.
 
 ## Open bugs

@@ -134,7 +134,7 @@ A write is checked in full before it takes a number (`write-surface.3`). One tha
 - One write's records stay under the kernel's batch cut of 1 MiB, reckoned as the kernel reckons it: the change's bytes, `RECORD_MOST` 52, `OP_MORE` 8 for an op, `TTL_MORE` 11 for a ttl. A batch sums its items. A merge counts, a key, `RECORD_MOST`, the row key's bytes and `FIELD_MORE` 2.
 - One ask stays under the frame cap of 4 MiB.
 
-A row's own bound of 64 MiB is not checked here: the client does not see the row. The kernel answers `too-large` to an op whose result would pass it; a plain field write is not checked yet ([SURFACE.md](../spec/SURFACE.md) 7.2 item 16).
+A row's own bound of 64 MiB is not checked here: the client does not see the row. The kernel answers `too-large` to an op or a plain field write that would pass it ([SURFACE.md](../spec/SURFACE.md) 5.16 pick 5).
 
 **The queue** (`write-surface.12`). At 512 unanswered writes (`QUEUE_MOST`), or when a write would take their bytes past 64 MiB (`QUEUE_BYTES`), a write is refused `backpressure` with a retry-after of 50 ms. It counts a set, a remove, a touch, an op, a batch or a room write (as one) and each write of a `set(fn)`. It never counts fero's own (marked writes, bare marks, the lease's), calls, or a server's asks.
 
