@@ -529,10 +529,9 @@ fn a_kept_hint_does_not_hold_the_hand_away() -> Result<(), String> {
 /// While stalled, a kept hint's record that has never gone goes before the
 /// hand-away (HEAL 2.8): the record at one step, the transfer at the next,
 /// also when the hint names the hand-away's own target. Sent after the
-/// hand-away, as in the first form, the record was lost whenever the
-/// target won first, and the hint with it. A group the home table holds no
-/// record of has no table to name the hint in: its hint does not hold the
-/// hand-away.
+/// hand-away, the record would be lost whenever the target won first,
+/// and the hint with it. A group the home table holds no record of has
+/// no table to name the hint in: its hint does not hold the hand-away.
 fn a_kept_hints_record_goes_before_the_hand_away() -> Result<(), String> {
     for h in [C, B] {
         let mut b = built(&heals::W { lead_hint: Some(h), ..healthy() }, Verdict::Stalled);
@@ -596,8 +595,8 @@ fn a_healthy_leaders_transfer_is_not_handed_away() -> Result<(), String> {
 /// with every follower's last answer stalled until 5 s, it stays awake,
 /// hands the group to `B` once `B` answers healthy, and, that transfer
 /// dropped (Raft's in flight for `election.ms`, then given up), again
-/// after `won`. In the first form a stalled leader went quiet at once, and
-/// once its first transfer was given up, and never handed the group away.
+/// after `won`. A stalled leader that went quiet, at once or once its
+/// first transfer was given up, would never hand the group away.
 fn a_stalled_leaders_group_stays_awake_until_handed_away() -> Result<(), String> {
     const BEAT: u64 = 100;
     const ELECTION: u64 = 500;
