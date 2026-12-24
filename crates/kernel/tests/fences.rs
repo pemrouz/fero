@@ -110,7 +110,7 @@ fn records(data: &[u8]) -> Vec<Rec> {
             _ => "other".to_string(),
         };
         let lock = r.lock().map(|l| (l.name.to_string(), l.token));
-        out.push(Rec { what, end: r.expiry(), lock });
+        out.push(Rec { what, end: r.ending().map(|e| e.end), lock });
     }
     out
 }

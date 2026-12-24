@@ -93,7 +93,7 @@ fn records(data: &[u8]) -> Vec<Rec> {
                 key: change.rows().bytes().to_vec(),
                 path,
                 value: change.value().map(<[u8]>::to_vec),
-                end: rec.expiry(),
+                end: rec.ending().map(|e| e.end),
                 reason: rec.reason(),
             });
         }

@@ -13,8 +13,8 @@ use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
 use wire::num::{len64, put_u64, put_varint};
 use wire::record::{
     put_change_record, put_change_record_more, put_mark_record, put_outcome, put_outcome_record,
-    put_outcome_record_locked, put_set_record_more, record_kind, Body, Lock, More, Numbers, Outcome, Record, HAS_AT,
-    HAS_MARK, HAS_MORE, HEAD_MOST, MARK_STREAM, MORE_EXPIRY, MORE_LOCK, MORE_TIE,
+    put_outcome_record_locked, put_set_record_more, record_kind, Body, Ending, Lock, More, Numbers, Outcome, Record,
+    HAS_AT, HAS_MARK, HAS_MORE, HEAD_MOST, MARK_STREAM, MORE_EXPIRY, MORE_LOCK, MORE_TIE,
 };
 use wire::text::put_text;
 use wire::value::{put_value, Value};
@@ -288,9 +288,9 @@ fn the_tail_and_more_flags_are_stepped_over() {
     let body = change_bytes(&[Step::Text("u1")], &[], None, Some(&Value::Null));
     let lock = lock_bytes("job", Version::new(2, 7).unwrap());
     // Each more flag a data change sets, with its fields, then fields this
-    // reader does not know.
-    let end_lock: Vec<u8> = [&[0xe8, 0x07][..], &lock].concat();
-    for (more, fields) in [(0x01, &[0xe8, 0x07][..]), (0x04, &lock[..]), (0x05, &end_lock[..])] {
+    // reader does not know: the end and its length, 30, around the lock.
+    let end_lock: Vec<u8> = [&[0xe8, 0x07][..], &lock, &[0x1e]].concat();
+    for (more, fields) in [(0x01, &[0xe8, 0x07, 0x1e][..]), (0x04, &lock[..]), (0x05, &end_lock[..])] {
         let tail = [fields, &[0xaa, 0xbb]].concat();
         let bytes = lay(HAS_MORE, &[more], 1, Some(&N), &body, &tail);
         let mut r = Reader::new(&bytes);
@@ -298,7 +298,7 @@ fn the_tail_and_more_flags_are_stepped_over() {
         assert!(r.is_done());
         assert_eq!((rec.more, rec.tail), (&[more][..], &tail[..]));
         assert_eq!(again(&rec), bytes);
-        assert_eq!(rec.expiry(), (more & MORE_EXPIRY != 0).then_some(1000));
+        assert_eq!(rec.ending(), (more & MORE_EXPIRY != 0).then_some(Ending { end: 1000, length: 30 }));
         let want = (more & MORE_LOCK != 0).then(|| Lock { name: "job", token: Version::new(2, 7).unwrap() });
         assert_eq!(rec.lock(), want);
         // A record after it is read from where this one ends.
@@ -319,26 +319,28 @@ fn the_tail_and_more_flags_are_stepped_over() {
 }
 
 #[test]
-fn a_lock_is_written_as_field_13_after_field_12() {
+fn a_lock_is_written_as_field_13_after_field_12_and_before_field_15() {
     let change_b = change_bytes(&[Step::Text("u1")], &[], None, Some(&Value::Int(5)));
     let change: Change<'_> = Reader::new(&change_b).change(Type::Update, false, &mut Keys::new()).unwrap();
     let rows = steps_bytes(&[Step::Text("u1")]);
     let row = Reader::new(&rows).steps().unwrap();
     let lock = Lock { name: "caf\u{e9}", token: Version::new(3, 1 << 40).unwrap() };
     let value = enc(&Value::Int(9));
-    for end in [None, Some(0), Some(1 << 40)] {
+    let ending = |end| Ending { end, length: 30_000 };
+    for end in [None, Some(ending(0)), Some(ending(1 << 40))] {
         for with_lock in [None, Some(lock)] {
             for tie in [false, true] {
                 let more = More { end, tie, lock: with_lock };
                 assert_eq!(more.is_empty(), end.is_none() && !tie && with_lock.is_none());
+                let varint = |n| {
+                    let mut b = Vec::new();
+                    put_varint(&mut b, n);
+                    b
+                };
                 let fields = [
-                    end.map(|e| {
-                        let mut b = Vec::new();
-                        put_varint(&mut b, e);
-                        b
-                    })
-                    .unwrap_or_default(),
+                    end.map(|e| varint(e.end)).unwrap_or_default(),
                     with_lock.map(|l| lock_bytes(l.name, l.token)).unwrap_or_default(),
+                    end.map(|e| varint(e.length)).unwrap_or_default(),
                 ]
                 .concat();
                 assert_eq!(more.len(), len64(&fields));
@@ -349,7 +351,7 @@ fn a_lock_is_written_as_field_13_after_field_12() {
                 put_change_record_more(&mut out, 4, &N, &change, &more);
                 assert_eq!(out, lay(kind, flags, 4, Some(&N), &change_b, &fields));
                 let rec = Reader::new(&out).record(&mut Keys::new()).unwrap();
-                assert_eq!((rec.expiry(), rec.tied(), rec.lock()), (end, tie, with_lock));
+                assert_eq!((rec.ending(), rec.tied(), rec.lock()), (end, tie, with_lock));
                 let mut out = Vec::new();
                 put_set_record_more(&mut out, 4, &N, &change, &value, &more);
                 let set_b = [&rows[..], &[0], &value].concat();
@@ -366,7 +368,7 @@ fn a_lock_is_written_as_field_13_after_field_12() {
     nothing.extend_from_slice(&[0, 2]);
     assert_eq!(out, lay((1 << 2) | HAS_MORE, &[0x04], 4, Some(&N), &nothing, &lock_bytes(lock.name, lock.token)));
     let rec = Reader::new(&out).record(&mut Keys::new()).unwrap();
-    assert_eq!((rec.lock(), rec.expiry()), (Some(lock), None));
+    assert_eq!((rec.lock(), rec.ending()), (Some(lock), None));
     let mut plain = Vec::new();
     put_outcome_record(&mut plain, 4, &N, &row, Outcome::Nothing);
     assert_eq!(Reader::new(&plain).record(&mut Keys::new()).unwrap().lock(), None);
@@ -567,6 +569,10 @@ impl Rng {
             let name = *self.pick(&["", "a", "job", "caf\u{e9}"]);
             let token = Version::from_number(self.number() & ((1 << 53) - 1)).unwrap();
             fields.extend_from_slice(&lock_bytes(name, token));
+        }
+        // The end's length, last: 1 to 2^53 - 1 (field 15).
+        if flags & MORE_EXPIRY != 0 {
+            put_varint(&mut fields, 1 + self.number() % ((1 << 53) - 1));
         }
         (vec![flags], fields)
     }

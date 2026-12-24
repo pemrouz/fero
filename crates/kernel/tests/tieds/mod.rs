@@ -52,7 +52,7 @@ pub fn records(data: &[u8]) -> Vec<Rec> {
                 stream: numbers.stream,
                 key: change.rows().bytes().to_vec(),
                 path,
-                end: rec.expiry(),
+                end: rec.ending().map(|e| e.end),
                 reason: rec.reason(),
                 tie: rec.tied(),
             });

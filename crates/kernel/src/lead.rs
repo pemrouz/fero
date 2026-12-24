@@ -388,8 +388,8 @@ impl Group {
                     // A whole-row set's end, field 12 (`writer-time.4`): a
                     // whole-row record moves the row's end at the log end
                     // to it, or clears it; a field record keeps it.
-                    let ending = rec.expiry();
-                    let ends = if remove { 0 } else { ending.unwrap_or(0) };
+                    let ending = rec.ending();
+                    let ends = if remove { 0 } else { ending.map_or(0, |e| e.end) };
                     // And its tie, bit 1 (`presence-rows.4`), the same way.
                     let tie = if !remove && rec.tied() { numbers.stream } else { 0 };
                     if let Some((ve, there)) = after(here, whole, remove, v) {

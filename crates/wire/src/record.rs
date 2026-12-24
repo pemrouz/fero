@@ -12,7 +12,7 @@
 //! | 7 | floor | `varint` |
 //! | 8 to 10 | not used | dropped: the stream and number carry the mark |
 //! | 11 | the change | as SHAPES 5.1; for an outcome, its key with no field-path step, then the outcome; for a bare mark, its output slot as a `u16` |
-//! | 12 to 15 | the tail | the rest, up to the length: the more flags' fields, and what a newer writer adds |
+//! | 12 to 16 | the tail | the rest, up to the length: the more flags' fields, and what a newer writer adds |
 //!
 //! Fields 1, 2 and 4 are in every record (and 3 when bit 7 says so), so a
 //! reader steps over a kind it may skip and still has its slot sequence
@@ -20,10 +20,13 @@
 //!
 //! **An expiry time and an expiry** (spec/SURFACE.md 5.13 picks 3 and 4). A
 //! whole-row set the leader stamps with a row's end has more-flags bit 0
-//! ([`MORE_EXPIRY`]) and field 12 after the change, the end as a `varint`
-//! of milliseconds in writer time ([`put_set_record_ending`],
-//! [`put_change_record_ending`]). The read keeps it in the tail, and
-//! [`Record::expiry`] reads it from there. An expiry (kind 3,
+//! ([`MORE_EXPIRY`]), field 12 after the change, the end as a `varint` of
+//! milliseconds in writer time, and field 15 last, the end's length, the
+//! ttl it came from, a `varint` from 1 to [`TTL_MOST`] (V5-81;
+//! [`Ending`], [`put_set_record_ending`], [`put_change_record_ending`]).
+//! The length comes after the lock and the once name, so their places do
+//! not move (SHAPES 11.11 rule 1). The read keeps both in the tail, and
+//! [`Record::ending`] reads them from there. An expiry (kind 3,
 //! [`put_expiry_record`]) has one form: change type 2, no `at`, no mark and
 //! no more flags ([`Refused::BadKind`] else); its key with no field-path
 //! step, then its reason, 1 to 4 ([`Reason`]; [`Refused::BadOutcome`]
@@ -88,14 +91,16 @@
 //! as above, a remove of nothing only bit 2, and no other outcome nor a
 //! bare mark any),
 //! a bare mark's output slot past 4,095 ([`Refused::BadSlot`]), a bad
-//! outcome ([`Refused::BadOutcome`]), and a field that runs past the
-//! record's length ([`Refused::PastEnd`]). Fields 12 and 13 are read
-//! strictly when their bits say they follow. The bytes after the fields it
-//! knows, up to the length, are given as the tail, and stepped over
-//! (SHAPES 11.11 rule 1).
+//! outcome ([`Refused::BadOutcome`]), a field that runs past the
+//! record's length ([`Refused::PastEnd`]), and an end with no length after
+//! it, or a length of 0 or past [`TTL_MOST`] ([`Refused::BadTtl`]). Fields
+//! 12, 13 and 15 are read strictly when their bits say they follow. The
+//! bytes after the fields it knows, up to the length, are given as the
+//! tail, and stepped over (SHAPES 11.11 rule 1).
 
 use alloc::vec::Vec;
 
+use crate::ask::TTL_MOST;
 use crate::change::{Change, Steps, Type};
 use crate::num::{len64, put_u16, put_u64, put_varint, varint_len, Reader};
 use crate::slot::SLOTS;
@@ -114,7 +119,7 @@ pub const KIND_MARK: u8 = 2;
 pub const KIND_EXPIRY: u8 = 3;
 
 /// A record's more-flags bit 0 (SHAPES 5.2 field 3): field 12, the row's
-/// end, follows the change.
+/// end, follows the change, and field 15, its length, comes last.
 pub const MORE_EXPIRY: u8 = 1;
 /// A record's more-flags bit 1 (SHAPES 5.2 field 3): the row is tied to
 /// the record's stream, its writer's session (spec/SURFACE.md 5.17), with
@@ -143,9 +148,10 @@ pub const HAS_MORE: u8 = 1 << 7;
 /// The most bytes a record's fields before its body can take as this
 /// crate's writers write them: field 1's length and fields 4, 6 and 7 at
 /// a `varint`'s widest, 10 bytes each, the kind byte and the stream's 8
-/// (SHAPES 5.2). Not counted here: the more-flags byte and field 12, a
-/// row's end, which a whole-row set with a ttl carries; whoever reckons
-/// such a record adds them, 11 bytes at most (the kernel's `TTL_MORE`). A
+/// (SHAPES 5.2). Not counted here: the more-flags byte, field 12, a row's
+/// end, and field 15, its length, which a whole-row set with an end
+/// carries; whoever reckons such a record adds them, 19 bytes at most (the
+/// kernel's `TTL_MORE`). A
 /// record's bytes are this at most, then its body: a change's bytes, an
 /// outcome's row steps and at most 3 bytes more (an expiry's reason among
 /// them), or a bare mark's 2. It is loose by up to 9 bytes, since a
@@ -311,23 +317,30 @@ pub struct Record<'a> {
     /// What the record holds.
     pub body: Body<'a>,
     /// The bytes after the fields this reader knows, up to the length:
-    /// fields 12 to 15, stepped over.
+    /// fields 12 to 16, stepped over.
     pub tail: &'a [u8],
     /// The whole record's bytes, its length first.
     pub bytes: &'a [u8],
 }
 
 impl Record<'_> {
-    /// Field 12, the row's end in writer time, when more-flags bit 0 says
-    /// it follows the change: the tail's first `varint`. None when the bit
-    /// is clear, or the tail does not start with a `varint`, which no
-    /// writer here makes.
+    /// Fields 12 and 15, the row's end in writer time and its length, when
+    /// more-flags bit 0 says they follow: the tail's first `varint`, and
+    /// the one after field 13 when bit 2 is set too. None when the bit is
+    /// clear. The read took the record only once the fields read strictly.
     #[must_use]
-    pub fn expiry(&self) -> Option<u64> {
-        if self.more.first()? & MORE_EXPIRY == 0 {
+    pub fn ending(&self) -> Option<Ending> {
+        let flags = *self.more.first()?;
+        if flags & MORE_EXPIRY == 0 {
             return None;
         }
-        Reader::new(self.tail).varint().ok()
+        let mut r = Reader::new(self.tail);
+        let end = r.varint().ok()?;
+        if flags & MORE_LOCK != 0 {
+            r.text().ok()?;
+            r.position().ok()?;
+        }
+        Some(Ending { end, length: r.varint().ok()? })
     }
 
     /// Field 13, the lock the write was taken under, when more-flags bit 2
@@ -390,12 +403,43 @@ impl Lock<'_> {
     }
 }
 
-/// What a data change's more flags say (SHAPES 5.2 fields 3, 12 and 13):
-/// a row's end, a tie and a lock, any of them.
+/// A row's end and its length (SHAPES 5.2 fields 12 and 15; V5-81): the
+/// time in writer time past which the leader removes the row, and the ttl
+/// in milliseconds it came from, so `touch()` with no ttl can set the end
+/// again from it. A copy keeps both with the row; all zero is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ending {
+    /// Field 12, the end.
+    pub end: u64,
+    /// Field 15, the length: 1 to [`TTL_MOST`] on a record.
+    pub length: u64,
+}
+
+impl Ending {
+    /// No end: what a row with none holds.
+    pub const NONE: Ending = Ending { end: 0, length: 0 };
+
+    /// Whether it is [`Ending::NONE`].
+    #[inline]
+    #[must_use]
+    pub const fn is_none(&self) -> bool {
+        self.end == 0 && self.length == 0
+    }
+
+    /// Fields 12 and 15's bytes.
+    #[inline]
+    #[must_use]
+    pub const fn size(&self) -> u32 {
+        varint_len(self.end) + varint_len(self.length)
+    }
+}
+
+/// What a data change's more flags say (SHAPES 5.2 fields 3, 12, 13 and
+/// 15): a row's end and its length, a tie and a lock, any of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct More<'a> {
-    /// Field 12, the row's end in writer time.
-    pub end: Option<u64>,
+    /// Fields 12 and 15, the row's end in writer time and its length.
+    pub end: Option<Ending>,
     /// Bit 1, no field: the row is tied to the record's stream.
     pub tie: bool,
     /// Field 13, the lock the write was taken under.
@@ -414,10 +458,10 @@ impl More<'_> {
             | if self.lock.is_some() { MORE_LOCK } else { 0 }
     }
 
-    /// The bytes of fields 12 and 13 after the change.
+    /// The bytes of fields 12, 13 and 15 after the change.
     #[must_use]
     pub fn len(&self) -> u64 {
-        self.end.map_or(0, |e| u64::from(varint_len(e))) + self.lock.map_or(0, |l| l.size())
+        self.end.map_or(0, |e| u64::from(e.size())) + self.lock.map_or(0, |l| l.size())
     }
 
     /// Whether there is none, so a record of it has no more flags.
@@ -426,14 +470,18 @@ impl More<'_> {
         self.end.is_none() && !self.tie && self.lock.is_none()
     }
 
-    /// Appends fields 12 and 13, each when it is there.
+    /// Appends fields 12, 13 and 15, each when it is there: the length
+    /// last, after the lock, as SHAPES 11.11 rule 1 puts a new field.
     fn put(&self, out: &mut Vec<u8>) {
-        if let Some(end) = self.end {
-            put_varint(out, end);
+        if let Some(e) = self.end {
+            put_varint(out, e.end);
         }
         if let Some(l) = self.lock {
             put_text(out, l.name);
             put_position(out, l.token);
+        }
+        if let Some(e) = self.end {
+            put_varint(out, e.length);
         }
     }
 }
@@ -507,24 +555,25 @@ fn put_head_more(out: &mut Vec<u8>, kind: u8, flags: u8, seq: u64, n: &Numbers, 
 }
 
 /// Appends a record of a data change (kind 0) as [`put_change_record`]
-/// does, with the row's end `end` as field 12 after it: a whole-row set
-/// with a ttl, its end stamped by the leader (`writer-time.4`;
-/// spec/SURFACE.md 5.13 pick 1).
-pub fn put_change_record_ending(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, end: u64) {
-    put_change_record_more(out, seq, n, change, &More { end: Some(end), ..More::NONE });
+/// does, with the row's end and its length `e` as fields 12 and 15 after
+/// it: a whole-row set with a ttl, its end stamped by the leader
+/// (`writer-time.4`; spec/SURFACE.md 5.13 pick 1).
+pub fn put_change_record_ending(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, e: Ending) {
+    put_change_record_more(out, seq, n, change, &More { end: Some(e), ..More::NONE });
 }
 
 /// Appends a record that sets `value` at `change`'s key as
-/// [`put_set_record`] does, with the row's end `end` as field 12 after it:
-/// a whole-row op's result or a touch with a ttl.
-pub fn put_set_record_ending(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, value: &[u8], end: u64) {
-    put_set_record_more(out, seq, n, change, value, &More { end: Some(end), ..More::NONE });
+/// [`put_set_record`] does, with the row's end and its length `e` as
+/// fields 12 and 15 after it: a whole-row op's result or a touch.
+pub fn put_set_record_ending(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, value: &[u8], e: Ending) {
+    put_set_record_more(out, seq, n, change, value, &More { end: Some(e), ..More::NONE });
 }
 
 /// Appends a record of a data change (kind 0) as [`put_change_record`]
 /// does, with what `more` says after it: field 12, the row's end, bit 1, a
-/// tie (5.17), and field 13, the lock it was taken under (spec/SURFACE.md
-/// 5.16), each when it is there. With none, the record has no more flags.
+/// tie (5.17), field 13, the lock it was taken under (spec/SURFACE.md
+/// 5.16), and field 15, the end's length, each when it is there. With
+/// none, the record has no more flags.
 pub fn put_change_record_more(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, more: &More<'_>) {
     if more.is_empty() {
         return put_change_record(out, seq, n, change);
@@ -662,9 +711,10 @@ impl<'a> Reader<'a> {
     ///
     /// # Errors
     /// [`Refused::BadKind`] for a flag the record's kind never sets, or a
-    /// second more-flags byte, which sets a flag past bit 6; and as
-    /// [`Reader::varint`], [`Reader::text`] and [`Reader::position`] for
-    /// fields 12 and 13.
+    /// second more-flags byte, which sets a flag past bit 6;
+    /// [`Refused::BadTtl`] for an end with no length after it, or a length
+    /// of 0 or past [`TTL_MOST`] (field 15); and as [`Reader::varint`],
+    /// [`Reader::text`] and [`Reader::position`] for fields 12 and 13.
     fn more_fields(more: &[u8], body: &Body<'_>, tie: bool, tail: &'a [u8]) -> Result<(), Refused> {
         let may = match body {
             Body::Skipped { .. } => return Ok(()),
@@ -683,6 +733,14 @@ impl<'a> Reader<'a> {
         if flags & MORE_LOCK != 0 {
             r.text()?;
             r.position()?;
+        }
+        // The end's length, last of the fields this reader knows: an end
+        // with none is a record of format version 1's form.
+        if flags & MORE_EXPIRY != 0 {
+            let length = r.varint().map_err(|why| if why == Refused::PastEnd { Refused::BadTtl } else { why })?;
+            if length == 0 || length > TTL_MOST {
+                return Err(Refused::BadTtl);
+            }
         }
         Ok(())
     }

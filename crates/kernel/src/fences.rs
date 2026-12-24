@@ -281,7 +281,7 @@ impl Fences {
         if let Some(l) = rec.lock() {
             self.raise_applied(slot, l.name, l.token);
         }
-        rec.expiry().unwrap_or(0)
+        rec.ending().map_or(0, |e| e.end)
     }
 
     /// The tail rows before `popped` in the order judged were applied:

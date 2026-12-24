@@ -89,7 +89,7 @@ use wire::code::DONE;
 use wire::edit::{names_inherited_but_proto, names_proto};
 use wire::num::{ix, len64};
 use wire::op::{number_of, put_number, Op};
-use wire::record::{Lock, Numbers, Outcome};
+use wire::record::{Ending, Lock, Numbers, Outcome};
 use wire::value::{depth, BYTES, DEPTH_MAX, UNDEFINED};
 use wire::Version;
 
@@ -791,6 +791,8 @@ impl Group {
         // ttl (`writer-time.4`; 5.13 picks 1 and 6).
         let ending = T && !remove && !(B && given.is_some());
         let ends = if ending { self.expiry.hook.now.unwrap_or_default().saturating_add(w.ttl) } else { 0 };
+        // Its length, field 15: the ttl it came from (5.13 pick 4).
+        let record_end = Ending { end: ends, length: w.ttl };
         let lock = if L { lock_of(w) } else { None };
         // A tied whole-row set's record ties its row to its stream
         // (`presence-rows.4`; 5.17 pick 1), which a stream's own check
@@ -802,7 +804,7 @@ impl Group {
         let tie = if L && ties && !remove && rule!("presence-rows.4", true, off = false) { numbers.stream } else { 0 };
         let w = if L && (lock.is_some() || tie != 0) {
             let set = made.is_some() || touched.is_some();
-            self.put_under(slot, &numbers, &ch, given, (ending, ends), set, (tie != 0, lock, probe))
+            self.put_under(slot, &numbers, &ch, given, (ending, record_end), set, (tie != 0, lock, probe))
         } else if B && given.is_some() {
             // A merge's or a room write's set: its key, made in the judge's
             // room, and its value, the ask's own bytes (CP2).
@@ -810,9 +812,9 @@ impl Group {
             self.open.put(&mut self.seq, slot, &numbers, Put::Set(&ch, value))
         } else if ending {
             let body = if made.is_some() || touched.is_some() {
-                Put::SetEnding(&ch, &self.warm.made, ends)
+                Put::SetEnding(&ch, &self.warm.made, record_end)
             } else {
-                Put::Ending(&ch, ends)
+                Put::Ending(&ch, record_end)
             };
             self.open.put(&mut self.seq, slot, &numbers, body)
         } else {
@@ -1062,7 +1064,7 @@ impl Group {
         n: &Numbers,
         ch: &wire::change::Change<'_>,
         given: Option<Given<'_>>,
-        (ending, ends): (bool, u64),
+        (ending, ends): (bool, Ending),
         set: bool,
         (tie, lock, probe): (bool, Option<Lock<'_>>, Option<Probe>),
     ) -> Written {

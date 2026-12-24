@@ -36,8 +36,10 @@ use crate::{Reader, Refused};
 /// SHAPES 11.4: a journal segment is file kind 2.
 pub const FILE_KIND: u8 = 2;
 
-/// SHAPES 6.2 field 3: the segment's format version.
-pub const VERSION: u16 = 1;
+/// SHAPES 6.2 field 3: the segment's format version, 2 since a record that
+/// sets an end holds its length (SHAPES 5.2 field 15). A reader refuses any
+/// other, 1 among them.
+pub const VERSION: u16 = 2;
 
 /// A row's head: kind 1, reserved 3, length 4, chain 8, group 18, reserved
 /// 2, checksum 4.
@@ -187,7 +189,7 @@ impl From<file::Bad> for Bad {
     }
 }
 
-/// Appends a segment's head: the file header (file kind 2, version 1), the
+/// Appends a segment's head: the file header (file kind 2, version 2), the
 /// first chain number and the "from the reserve" byte.
 pub fn put_segment(out: &mut Vec<u8>, s: &Segment) {
     file::put_header(out, FILE_KIND, VERSION, &s.header);
