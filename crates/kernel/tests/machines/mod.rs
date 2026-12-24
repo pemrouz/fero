@@ -42,8 +42,13 @@ pub const fn who(k: u8, d: u8) -> Who {
 }
 
 /// The machines `hosts` names: this server (1) and 2 and 3.
-pub const HOSTS: [Host<'static>; 3] =
-    [Host { name: name(1), address: A1 }, Host { name: name(2), address: A2 }, Host { name: name(3), address: A3 }];
+pub const HOSTS: [Host<'static>; 3] = [host(1, A1), host(2, A2), host(3, A3)];
+
+/// A machine `hosts` names as `io` gives it: its peer id and disk id not
+/// known, so its row is made at its first `HELLO`.
+pub const fn host(k: u8, address: &'static str) -> Host<'static> {
+    Host { name: name(k), address, peer: 0, disk: None }
+}
 
 /// A peer id as SHAPES 2 draws it: FNV-1a 64 over the member name's 16
 /// bytes, then the disk id's 16 bytes.

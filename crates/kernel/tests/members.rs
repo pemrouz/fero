@@ -33,6 +33,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("link-pings.4", "a_long_cut_link_is_gone_once_and_back_once"),
     ("raft-config.15", "a_wiped_dir_is_a_new_peer"),
     ("raft-config.15", "a_hello_with_another_disk_than_the_record_is_a_new_peer"),
+    ("raft-config.15", "a_wiped_dir_under_a_numbered_hosts_name_is_a_new_peer"),
     ("links.1", "two_links_that_meet_keep_the_one_the_lower_name_dialled"),
     ("links.1", "two_links_that_meet_the_other_way_round"),
     ("links.1", "of_two_links_one_side_dialled_the_higher_number_stays"),

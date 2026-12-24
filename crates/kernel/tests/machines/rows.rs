@@ -2,7 +2,7 @@
 //! ids that turn a row red when switched off are named in
 //! `tests/members.rs`.
 
-use kernel::members::{Change, Refused, Roll, DRAINED, DRAINING, FULL, RETIRING};
+use kernel::members::{Change, Host, Machines, Opts, Refused, Roll, Who, DRAINED, DRAINING, FULL, RETIRING};
 
 use super::*;
 
@@ -60,7 +60,99 @@ pub const ROWS: Table = &[
     ("a_dial_is_asked_once_a_dials_time", a_dial_is_asked_once_a_dials_time),
     ("no_dial_with_no_address_or_to_this_server", no_dial_with_no_address_or_to_this_server),
     ("numbers_and_peer_ids_never_move", numbers_and_peer_ids_never_move),
+    ("numbered_hosts_are_the_first_rows_in_their_order", numbered_hosts_are_the_first_rows_in_their_order),
+    ("a_numbered_host_takes_its_first_hellos_disk", a_numbered_host_takes_its_first_hellos_disk),
+    ("a_wiped_dir_under_a_numbered_hosts_name_is_a_new_peer", a_wiped_dir_under_a_numbered_hosts_name_is_a_new_peer),
+    ("this_server_on_a_new_disk_is_a_row_after_the_hosts", this_server_on_a_new_disk_is_a_row_after_the_hosts),
+    ("the_hosts_peer_ids_come_once_each_has_a_row", the_hosts_peer_ids_come_once_each_has_a_row),
 ];
+
+/// `hosts` as the world gives it: each machine's peer id, its number plus
+/// one, and its disk id, sixteen bytes of ten times its name.
+const NUMBERED: [Host<'static>; 3] = [
+    Host { name: name(1), address: A1, peer: 1, disk: Some([10; 16]) },
+    Host { name: name(2), address: A2, peer: 2, disk: Some([20; 16]) },
+    Host { name: name(3), address: A3, peer: 3, disk: Some([30; 16]) },
+];
+
+/// The table of machine `me` among `hosts`, at its first tick.
+fn numbered(me: Who, hosts: &[Host<'_>]) -> (Machines, Fx) {
+    let mut t = Machines::new(&Opts { me, address: A2, hosts, evict_ms: EVICT, dial_ms: DIAL });
+    let mut fx = Fx::new();
+    t.tick(T0, &mut fx);
+    (t, fx)
+}
+
+/// HEAL 2.1, "The table's rows": the machines `hosts` numbers are the
+/// first rows, in its order, this server's among them, so a server's
+/// numbers are its places in `hosts`; nothing is told for them.
+fn numbered_hosts_are_the_first_rows_in_their_order() -> Result<(), String> {
+    let (t, mut fx) = numbered(who(2, 20), &NUMBERED);
+    same("count", t.count(), 3)?;
+    same("this server's number", t.me(), 1)?;
+    for (k, h) in (0u32..).zip(&NUMBERED) {
+        let m = t.get(k).ok_or("no row")?;
+        same("peer id", m.peer, h.peer)?;
+        same("address", m.address.as_str(), h.address)?;
+        same("found by peer id", t.server(h.peer), Some(k))?;
+    }
+    same("told", told(&mut fx), vec![])?;
+    same("a HELLO of host 3 on its disk", up(&mut t.clone(), &mut fx, 10, true, who(3, 30), T0)?, 2)
+}
+
+/// A host whose peer id is given and whose disk id is not takes its
+/// first `HELLO`'s disk id, and keeps its peer id; a later `HELLO` of its
+/// name on another disk is a new peer.
+fn a_numbered_host_takes_its_first_hellos_disk() -> Result<(), String> {
+    let hosts = NUMBERED.map(|h| Host { disk: None, ..h });
+    let (mut t, mut fx) = numbered(who(2, 20), &hosts);
+    same("this server's number", t.me(), 1)?;
+    same("number", up(&mut t, &mut fx, 10, false, who(1, 11), T0)?, 0)?;
+    let m = t.get(0).ok_or("no row 0")?;
+    same("who", (m.who, m.peer), (Some(who(1, 11)), 1))?;
+    same("told", told(&mut fx), vec![])?;
+    t.down(0, 10);
+    same("on another disk", up(&mut t, &mut fx, 11, false, who(1, 12), T0 + 1)?, 3)?;
+    same("told", told(&mut fx), vec![Change::Made(3)])
+}
+
+/// `raft-config.15` on the rows `hosts` numbers: a `HELLO` of a host's
+/// name on another disk id than the one given is a new peer, and the
+/// host's row keeps its peer id, with no link.
+fn a_wiped_dir_under_a_numbered_hosts_name_is_a_new_peer() -> Result<(), String> {
+    let (mut t, mut fx) = numbered(who(2, 20), &NUMBERED);
+    let n = up(&mut t, &mut fx, 10, true, who(3, 31), T0)?;
+    same("the new disk's number", n, 3)?;
+    same("its peer id", t.get(3).ok_or("no row 3")?.peer, peer(who(3, 31)))?;
+    same("its address, the host's", t.get(3).ok_or("no row 3")?.address.as_str(), A3)?;
+    same("the host's link", t.get(2).ok_or("no row 2")?.link, None)?;
+    same("told", told(&mut fx), vec![Change::Made(3)])
+}
+
+/// A server whose dir was wiped boots under its old name on a new disk:
+/// its own row is a new one after the hosts', its peer id its name's and
+/// disk id's, and the row of its name stays the old peer's.
+fn this_server_on_a_new_disk_is_a_row_after_the_hosts() -> Result<(), String> {
+    let (t, _) = numbered(who(2, 21), &NUMBERED);
+    same("count", t.count(), 4)?;
+    same("this server's number", t.me(), 3)?;
+    same("its peer id", t.get(3).ok_or("no row 3")?.peer, peer(who(2, 21)))?;
+    same("the old peer's row", t.get(1).ok_or("no row 1")?.peer, 2)
+}
+
+/// The hosts' peer ids, in `hosts`' order, once each host has a row: a
+/// host `io` does not number has one from its first `HELLO`.
+fn the_hosts_peer_ids_come_once_each_has_a_row() -> Result<(), String> {
+    let mut hosts = HOSTS;
+    hosts[0].peer = peer(who(1, 1));
+    let (mut t, mut fx) = numbered(who(1, 1), &hosts);
+    same("before", t.hosts().map(Iterator::count), None)?;
+    up(&mut t, &mut fx, 10, true, who(3, 30), T0)?;
+    same("with one", t.hosts().map(Iterator::count), None)?;
+    up(&mut t, &mut fx, 11, true, who(2, 20), T0)?;
+    let peers: Option<Vec<u64>> = t.hosts().map(Iterator::collect);
+    same("once each has a row", peers, Some(vec![peer(who(1, 1)), peer(who(2, 20)), peer(who(3, 30))]))
+}
 
 /// SHAPES 2's peer id: FNV-1a 64 over the name, then the disk id.
 fn a_peer_id_is_the_hash_of_the_name_then_the_disk_id() -> Result<(), String> {
