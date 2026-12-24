@@ -6,11 +6,14 @@
 //! `A` leads; a row tells its heal short as Node does, at each change of
 //! its thread's level.
 
-use kernel::members::{self, FULL};
+use kernel::full::Space;
+use kernel::heal::Heal;
+use kernel::members::{self, DRAINING, FULL};
+use kernel::quiet::{self, Quiet};
 use kernel::stop::Kind;
 
-use super::{hold, same, Row};
-use crate::heals::{self, healthy, peer, Built, Got, B, C, NOW, WON};
+use super::{hold, same, space, Level, Row, THRESHOLD};
+use crate::heals::{self, healthy, peer, Built, Got, A, B, C, NOW, OPTS, WON};
 
 /// The world built, its leader's heal told short or not.
 fn built(w: &heals::W, short: bool) -> Built {
@@ -125,6 +128,109 @@ fn a_stopping_short_leader_hands_over_once_its_calls_end() -> Result<(), String>
     same("its calls ended", b.step(NOW + 1), Got::Transfer(B, false))
 }
 
+/// A heal Node makes while its thread is short is told before its first
+/// step (HEAL 2.11, as 2.8 has it for the watchdog's verdict): a short
+/// server can win an election, or boot on a full disk. Told before its
+/// gain, its first step hands the group away.
+fn a_heal_told_short_before_its_first_step_hands_away() -> Result<(), String> {
+    let mut b = built(&healthy(), false);
+    b.heal = Heal::new(OPTS);
+    b.heal.short(true);
+    b.heal.lead(12);
+    for p in [B, C] {
+        b.heal.answer(peer(p), 12, false, NOW);
+    }
+    same("its first step", b.step(NOW), Got::Transfer(B, false))
+}
+
+/// A heal at rest told short wakes: the next tick hands the group away,
+/// though no other input came.
+fn a_heal_at_rest_told_short_hands_away_at_the_next_tick() -> Result<(), String> {
+    let mut b = built(&healthy(), false);
+    same("room", b.step(NOW), Got::Rest)?;
+    b.heal.short(true);
+    same("told short, a tick", b.tick(NOW + 1), Got::Transfer(B, false))
+}
+
+/// A change in flight holds a short leader's hand-away, as it holds every
+/// transfer (HEAL 2.6's place): the step waits, and once the change is
+/// applied the group is handed away.
+fn a_change_in_flight_holds_a_short_leader_s_hand_away() -> Result<(), String> {
+    let mut b = built(&heals::W { busy: Some(13), ..healthy() }, true);
+    same("in flight", b.step(NOW), Got::Wait)?;
+    (b.applied, b.commit) = (13, 13);
+    for p in [B, C] {
+        b.heal.answer(peer(p), 13, false, NOW + 1);
+    }
+    same("applied", b.step(NOW + 1), Got::Transfer(B, false))
+}
+
+/// A leader both stopping and short with no voter left to take its group,
+/// every other voter draining, rests as a stop alone does (HEAL 2.11 and
+/// 2.7): it hands nothing over and does not wait.
+fn a_stopping_short_leader_with_no_voter_left_rests_as_a_stop_does() -> Result<(), String> {
+    let w = healthy().says(B, DRAINING).says(C, DRAINING);
+    let step = |short: bool| {
+        let mut b = built(&w, short);
+        b.heal.stopping(Some(Kind::Drain));
+        b.heal.calls(false);
+        b.step(NOW)
+    };
+    same("stopping alone, then stopping and short", (step(false), step(true)), (Got::Rest, Got::Rest))
+}
+
+/// A short leader's group stays awake until it is handed away (HEAL 2.11,
+/// 2.9): Node gives quiet's busy fact as true on each copy it leads while
+/// its thread is short or low (`Space::keeps_awake`), so its Raft ticks,
+/// its followers answer, and its heal steps. Here each transfer is
+/// dropped (Raft's in flight for `election.ms`, then given up), and the
+/// leader hands the group away again after each `won`. With quiet's busy
+/// fact its Raft's own alone, the group went quiet once the first
+/// transfer was given up, its followers sent no more answers, so no voter
+/// answered now, and the group was never handed away.
+fn a_short_leader_s_group_stays_awake_until_handed_away() -> Result<(), String> {
+    const BEAT: u64 = 100;
+    const ELECTION: u64 = 500;
+    let mut short = space();
+    short.post(THRESHOLD, 0);
+    // Each transfer's time from `NOW`.
+    let run = |s: &Space, until: u64| -> Vec<u64> {
+        let mut b = built(&healthy(), s.level() != Level::Room);
+        let mut q = Quiet::new(peer(A), ELECTION);
+        q.voters(&[peer(B), peer(C)]);
+        let mut fx = quiet::Fx::new();
+        let (mut transfers, mut moving) = (Vec::new(), 0);
+        let mut now = NOW;
+        while now <= until {
+            if q.ticks() {
+                for p in [B, C] {
+                    b.heal.answer(peer(p), 12, false, now);
+                }
+                if let Got::Transfer(..) = b.tick(now) {
+                    transfers.push(now - NOW);
+                    moving = now + ELECTION;
+                }
+                let busy = now < moving || s.keeps_awake();
+                let f = quiet::Facts {
+                    term: 3,
+                    lead: peer(A),
+                    commit: 12,
+                    last: 12,
+                    last_term: 3,
+                    busy,
+                    matches: &[12, 12],
+                };
+                q.tick(now, &f, &[Some(now), Some(now)], &mut fx);
+            }
+            now += BEAT;
+        }
+        transfers
+    };
+    same("room: nothing handed", run(&space(), NOW + 10_000), Vec::new())?;
+    same("short, each transfer dropped: the transfers", run(&short, NOW + 2 * WON), vec![0, WON, 2 * WON])?;
+    same("the read", (space().keeps_awake(), short.keeps_awake()), (false, true))
+}
+
 pub const ROWS: &[(&str, Row)] = &[
     ("a_short_leader_hands_its_group_to_a_voter_with_room", a_short_leader_hands_its_group_to_a_voter_with_room),
     ("a_short_leader_hands_to_the_preferred_member_first", a_short_leader_hands_to_the_preferred_member_first),
@@ -142,4 +248,12 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_short_leader_s_hand_away_is_not_the_watchdog_s", a_short_leader_s_hand_away_is_not_the_watchdog_s),
     ("a_gain_keeps_a_short_leader_s_level", a_gain_keeps_a_short_leader_s_level),
     ("a_stopping_short_leader_hands_over_once_its_calls_end", a_stopping_short_leader_hands_over_once_its_calls_end),
+    ("a_heal_told_short_before_its_first_step_hands_away", a_heal_told_short_before_its_first_step_hands_away),
+    ("a_heal_at_rest_told_short_hands_away_at_the_next_tick", a_heal_at_rest_told_short_hands_away_at_the_next_tick),
+    ("a_change_in_flight_holds_a_short_leader_s_hand_away", a_change_in_flight_holds_a_short_leader_s_hand_away),
+    (
+        "a_stopping_short_leader_with_no_voter_left_rests_as_a_stop_does",
+        a_stopping_short_leader_with_no_voter_left_rests_as_a_stop_does,
+    ),
+    ("a_short_leader_s_group_stays_awake_until_handed_away", a_short_leader_s_group_stays_awake_until_handed_away),
 ];

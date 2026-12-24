@@ -610,10 +610,8 @@ fn a_call_s_end_and_its_removes_are_taken_while_low() -> Result<(), String> {
     let (now, numbers) = j.hand_ending(call, &changes, false, &Outcome::Ended(&value));
     same("the set refused", (codes(&now), numbers), (vec![DISK_FULL], vec![2]))?;
     same("the removes taken", j.records(), 2)?;
-    let (_, sent) = j.through();
-    let ends: Vec<&Said> = sent.iter().filter(|a| (a.0, a.1) == call).collect();
-    hold(!ends.is_empty(), &format!("the call is answered: {sent:?}"))?;
-    not_refused("the call's answers", &sent)
+    j.through();
+    same("the end at the commit", j.ended.clone(), vec![((call.0, call.1, 0, 0, None, None), value)])
 }
 
 /// At either level, a hand-in's data changes are refused `disk-full` to
@@ -716,12 +714,46 @@ fn a_call_s_end_is_taken_while_short() -> Result<(), String> {
     j.level(Level::Short);
     let value = enc(&Value::Int(7));
     let (now, _) = j.hand_ending(call, &[(1, It::Remove("r1"))], false, &Outcome::Ended(&value));
-    let (_, sent) = j.through();
-    let mut all = now;
-    all.extend(sent);
-    let ends: Vec<&Said> = all.iter().filter(|a| (a.0, a.1) == call).collect();
-    hold(!ends.is_empty(), "the call is answered")?;
-    not_refused("the call's answers", &all)
+    same("at once", now, Vec::new())?;
+    j.through();
+    same("the end at the commit", j.ended.clone(), vec![((call.0, call.1, 0, 0, None, None), value)])
+}
+
+/// The cap's check comes before the full disk's (HEAL 2.11): low, with the
+/// open batch full, a call's take stops the step for the seal and takes
+/// nothing; with the batch before waiting for its place it is refused
+/// `retry`, the cap's answer, not `disk-full`.
+fn a_call_at_the_cap_gets_the_cap_s_answer_while_low() -> Result<(), String> {
+    let mut j = ready();
+    j.fill();
+    j.level(Level::Low);
+    let records = j.records();
+    let ((link, number), now) = j.call("c");
+    same("the batch full: the call", (now, j.fx.full), (Vec::new(), Some(0)))?;
+    same("records", j.records(), records)?;
+    hold(!j.seal().is_empty(), "the batch sealed, waiting for its place")?;
+    j.fill();
+    j.level(Level::Low);
+    let now = j.call_as("c", number);
+    same("the batch before waiting: the call", now, vec![(link, number, 0, RETRY, None, None)])
+}
+
+/// So does a data write's, at both levels: the open batch full, it stops
+/// the step; the batch before waiting, it is refused `retry`.
+fn a_data_write_at_the_cap_gets_the_cap_s_answer_at_both_levels() -> Result<(), String> {
+    for level in [Level::Short, Level::Low] {
+        let mut j = ready();
+        j.fill();
+        j.level(level);
+        let (_, now) = j.ask(&It::Set("s", 1));
+        same(&format!("{level:?}: the batch full: the set"), (now, j.fx.full), (Vec::new(), Some(0)))?;
+        hold(!j.seal().is_empty(), "the batch sealed, waiting for its place")?;
+        j.fill();
+        j.level(level);
+        let (n, now) = j.ask(&It::Set("s", 1));
+        same(&format!("{level:?}: the batch before waiting: the set"), now, vec![(1, n, 0, RETRY, None, None)])?;
+    }
+    Ok(())
 }
 
 /// A row's ttl ends at either level: the seal's expiry record is taken.
@@ -850,6 +882,11 @@ pub const ROWS: &[(&str, Row)] = &[
     ),
     ("a_later_copy_refused_while_short_names_its_copy", a_later_copy_refused_while_short_names_its_copy),
     ("a_call_s_end_is_taken_while_short", a_call_s_end_is_taken_while_short),
+    ("a_call_at_the_cap_gets_the_cap_s_answer_while_low", a_call_at_the_cap_gets_the_cap_s_answer_while_low),
+    (
+        "a_data_write_at_the_cap_gets_the_cap_s_answer_at_both_levels",
+        a_data_write_at_the_cap_gets_the_cap_s_answer_at_both_levels,
+    ),
     ("an_expiry_is_taken_at_any_level", an_expiry_is_taken_at_any_level),
     (
         "a_resend_while_short_is_refused_then_answered_as_a_repeat",

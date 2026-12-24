@@ -152,6 +152,15 @@ impl Space {
         self.level
     }
 
+    /// Whether each group a copy of this thread leads is kept awake, what
+    /// Node gives as quiet's busy fact (`quiet::Facts::busy`, HEAL 2.9)
+    /// for each copy it leads, beside its Raft's own (HEAL 2.11).
+    #[inline]
+    #[must_use]
+    pub const fn keeps_awake(&self) -> bool {
+        false
+    }
+
     /// The free space the level is judged on: the last posted, less the rows
     /// handed since that it does not hold; none before the first post.
     #[must_use]

@@ -4630,8 +4630,9 @@ fn n_call_a_hand_in_s_faults_panic_after_their_record() {
 /// Node's name for local link 0: bit 31 set.
 const LOCAL: u32 = 1 << 31;
 
-/// SHAPES 11.7's `threw`.
+/// SHAPES 11.7's `threw`, and `disk-full` (spec/HEAL.md 2.11).
 const THREW: u8 = 56;
+const DISK_FULL: u8 = 71;
 
 /// A root call of method `m`, its argument the int 7, of resource `name`:
 /// ask `ask` on its link, in stream `stream` with number 0, with a check
@@ -4701,6 +4702,22 @@ fn n_call_a_root_call_is_taken_at_once_and_its_end_answered_at_once() {
     let threw = text("boom");
     assert_eq!(t.line1(&hand_entry(&root_end(9, 1, Outcome::Refused { code: THREW, reason: &threw }))), 1);
     assert_eq!(t.ends(), [End { link: 9, ask: 1, code: THREW, result: None, reason: Some("boom".into()) }]);
+    t.done();
+}
+
+/// A root call whose handler refuses `disk-full` (spec/HEAL.md 2.11): its
+/// answer, written where an answer becomes a message (`route.rs`'s
+/// `said`), names a retry-after of 1,000 ms in field 6.
+#[test]
+fn n_call_a_root_call_refused_disk_full_names_a_wait_of_a_second() {
+    let mut t = T::reopened();
+    t.client(9);
+    assert_eq!(t.messages(9, &root_call(0, NAME, 5)), []);
+    let full = text("full");
+    assert_eq!(t.line1(&hand_entry(&root_end(9, 0, Outcome::Refused { code: DISK_FULL, reason: &full }))), 1);
+    assert_eq!(t.sent(), [A { retry: Some(1_000), ..a(9, 0, DISK_FULL).hints(NONE) }.sent()]);
+    t.restore();
+    assert_eq!(t.ups(), [Up::Kind(10)], "the open, and no call");
     t.done();
 }
 

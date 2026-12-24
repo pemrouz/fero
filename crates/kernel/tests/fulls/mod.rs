@@ -51,6 +51,8 @@ pub const OPTS: GroupOpts =
 /// kernel's own constant, and `cross-partition`.
 pub const DISK_FULL: u8 = 71;
 pub const CROSS_PARTITION: u8 = 13;
+/// SHAPES 11.7's `retry`, the cap's answer while the batch before waits.
+pub const RETRY: u8 = 142;
 
 /// The partition every row is in, but [`It::Elsewhere`]'s, in [`Q`].
 pub const P: &str = "p";
@@ -127,6 +129,8 @@ pub enum It {
     RoomRemove(&'static str),
     /// A whole-row set of an int on the row `[Q, row]`, another partition.
     Elsewhere(&'static str, i32),
+    /// A whole-row set of a text of this many bytes, to fill a batch.
+    Big(&'static str, usize),
 }
 
 impl It {
@@ -212,6 +216,10 @@ impl It {
                 let key = [Step::Text(Q), Step::Text(r)];
                 put_ask_write(&mut out, Type::Update, &key, &[], None, Some(&int(n)), Guard::None);
             }
+            It::Big(r, n) => {
+                let v = enc(&Value::Text("x".repeat(n)));
+                put_ask_write(&mut out, Type::Update, &rows(r), &[], None, Some(&v), Guard::None);
+            }
         }
         out
     }
@@ -269,6 +277,9 @@ pub struct J {
     pub calls: u64,
     /// The writer time the next seal stamps.
     pub clock: u64,
+    /// The calls' ends the last commit answered (`Effects::ends`): each
+    /// one's answer and its value's bytes.
+    pub ended: Vec<(Said, Vec<u8>)>,
 }
 
 impl J {
@@ -285,6 +296,7 @@ impl J {
             marks: 1,
             calls: 1,
             clock: 1_000,
+            ended: Vec::new(),
         };
         j.step(Input::Gained { term: 1, tail: &[] });
         j.seal();
@@ -304,6 +316,41 @@ impl J {
     #[must_use]
     pub fn now(&self) -> Vec<Said> {
         self.fx.answers.iter().map(said).collect()
+    }
+
+    /// The calls' ends the last step answered: each one's answer and its
+    /// value's bytes.
+    #[must_use]
+    pub fn ends(&self) -> Vec<(Said, Vec<u8>)> {
+        let fx = &self.fx;
+        let value = |e: &kernel::CallEnd| {
+            let at = usize::try_from(e.value.at).unwrap();
+            fx.results[at..at + usize::try_from(e.value.len).unwrap()].to_vec()
+        };
+        fx.ends.iter().map(|e| (said(&fx.answers[usize::try_from(e.answer).unwrap()]), value(e))).collect()
+    }
+
+    /// The open batch filled with records, at room, until a bare mark,
+    /// the least an item takes (SHAPES 5.2), no longer fits what is left:
+    /// a call's take or a data write that comes next stops the step for
+    /// the seal, or with the batch before waiting for its place is
+    /// refused `retry` (`links.4`).
+    pub fn fill(&mut self) {
+        self.level(Level::Room);
+        let mut size = 64 << 10;
+        let mut k = 0usize;
+        while size > 0 {
+            const NAMES: [&str; 4] = ["f0", "f1", "f2", "f3"];
+            let it = if size > 1 { It::Big(NAMES[k % NAMES.len()], size) } else { It::Bare(0) };
+            k += 1;
+            let (_, now) = self.ask(&it);
+            if self.fx.full.is_some() || now.iter().any(|a| a.3 == RETRY) {
+                size /= 2;
+            } else {
+                assert!(now.is_empty(), "a filler is taken: {now:?}");
+            }
+            assert!(k < 10_000, "the batch fills");
+        }
     }
 
     /// Every answer waiting on a record.
@@ -462,6 +509,7 @@ impl J {
         self.step(Input::Appended { index, term: 1 });
         self.step(Input::Committed { index });
         let sent = self.now();
+        self.ended = self.ends();
         self.step(Input::Apply(Entry { index, term: 1, data: &data }));
         self.log.push((index, data));
         sent
