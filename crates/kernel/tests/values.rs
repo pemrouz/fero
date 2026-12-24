@@ -593,17 +593,14 @@ fn an_ops_result_waits_through_a_drop_of_a_later_batch() {
     assert_eq!(j.commit(1), [made(n, 1, num(2.0))]);
 }
 
-/// V10: still left out, changing nothing: `lock`, an op with a text or
-/// another operand or bound that is not a number, and an op on an insert.
+/// V10: still left out, changing nothing: an op with a text or another
+/// operand or bound that is not a number, and an op on an insert.
 #[test]
 fn v10_what_is_not_built_yet_is_left_out() {
     let mut j = Bench::lead(1);
     j.ask(set("x", &[], obj(&[("a", Value::Int(1))])));
     let end = j.end_seq("x");
     let asks = [
-        set("x", &[], Value::Int(1)).guard(G::Lock),
-        set("x", &["a"], Value::Int(1)).guard(G::Lock),
-        remove("x", &["a"]).guard(G::Lock),
         op("x", &["a"], O::Max, text("b")),
         op("x", &[], O::Min, Value::Null),
         add("x", &["a"], Value::Bytes(vec![1])),

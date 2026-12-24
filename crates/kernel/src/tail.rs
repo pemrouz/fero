@@ -48,7 +48,7 @@ use wire::record::{Body, Numbers, Outcome};
 use wire::Version;
 
 use crate::effect::{Answer, Effects, Reply};
-use crate::judge::CONFLICT;
+use crate::judge::{CONFLICT, FENCED};
 use crate::overlay::Overlay;
 use crate::streams::{Side, Streams};
 #[cfg(feature = "tally")]
@@ -242,7 +242,7 @@ pub(crate) struct Row {
     pub(crate) value: Bytes,
     /// The version the answer names: the record's for a change, the row's
     /// as it stood for a remove of nothing, the row's at the log end for a
-    /// `conflict`.
+    /// `conflict`, the fence for a `fenced`.
     pub(crate) version: Version,
     /// The token and copy of the ask whose answer waits for the commit;
     /// none once that answer has gone, or when it went at once.
@@ -272,8 +272,13 @@ impl Row {
 
     /// The answer this record gives the ask that made it.
     fn answer(&self, reply: Reply, copy: u64) -> Answer {
-        // The row keeps the one version its answer names.
-        let (code, version, current, skipped) = self.kind.told(self.version, self.version);
+        // The row keeps the one version its answer names: for a logged
+        // `fenced`, the fence the judge met, which no kept answer names
+        // (`judge.rs`, `refuse`; spec/SURFACE.md 5.16 pick 4).
+        let (code, version, mut current, skipped) = self.kind.told(self.version, self.version);
+        if code == FENCED {
+            current = Some(self.version);
+        }
         Answer { reply, copy, code, version, current, skipped, server: None }
     }
 }

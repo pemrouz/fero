@@ -241,6 +241,10 @@ impl Group {
         // A follower's log end is its applied state.
         self.next_end = self.next_end.max(self.next);
         self.tail.applied(e.index, &mut self.overlay);
+        // The raises of the tail rows applied leave; applied from those
+        // rows, each raises the applied layer as its record would
+        // (`fence-tokens.2`).
+        self.fences.applied_to(self.tail.popped(), mine);
     }
 
     /// Applies an entry from its own bytes: read strictly, or, with the
@@ -295,7 +299,9 @@ impl Group {
     /// `room.hashes`. With `RUNS`, a run of field sets is looked for and
     /// folded in one pass (spec/SURFACE.md 5.14).
     fn walk_bytes<const RUNS: bool>(&mut self, c: &mut Chunks, e: Entry<'_>, batch: &Batch<'_>, fx: &mut Effects) {
-        let Group { opts, next, share, index, big, window, room, overlay, seq, streams, lapses, expiry, .. } = self;
+        let Group {
+            opts, next, share, index, big, window, room, overlay, seq, streams, lapses, expiry, fences, ..
+        } = self;
         let mask = opts.mask();
         let mut made = 0u32;
         let mut k = 0u32;
@@ -361,7 +367,13 @@ impl Group {
                 continue;
             }
             note(streams, sid, numbers.floor, kept(&rec.body, numbers.number, v, before, e.index));
-            let Some(change) = change else { continue };
+            let Some(change) = change else {
+                // A remove of nothing under a lock raises its fence.
+                if !rec.more.is_empty() {
+                    fences.applied_from(slot, &rec);
+                }
+                continue;
+            };
             assert!(
                 change.ty() != Type::Insert,
                 "kernel: entry {} holds an insert, which this group's judge never takes (DESIGN 2.5)",
@@ -390,9 +402,10 @@ impl Group {
             // too (spec/SURFACE.md 5.14): a record whose path is not one
             // step is past at the first test; the next is looked for by its
             // key's hash first, then the run is folded in one pass, away from
-            // this loop.
+            // this loop. A record with a lock is no run's: it is applied
+            // alone, so its fence rises.
             if let (true, To::Row(r), 1) = (RUNS, to, change.path().left()) {
-                if room.hashes.get(ix(k)) == Some(&h) {
+                if room.hashes.get(ix(k)) == Some(&h) && rec.more.is_empty() {
                     let at = Here { c: &mut *c, e, row: r, slot, seq: &mut *seq, streams: &mut *streams };
                     if let Some((n, taken)) = rows.run_bytes(at, key, change, v, &mut recs, &mut room.runs) {
                         #[cfg(feature = "tally")]
@@ -405,9 +418,10 @@ impl Group {
                     }
                 }
             }
-            // A whole-row set's end, field 12 (`writer-time.4`): read only
-            // from a record with more flags.
-            let end = if rec.more.is_empty() { 0 } else { rec.expiry().unwrap_or(0) };
+            // A whole-row set's end, field 12 (`writer-time.4`), and the
+            // lock it was taken under, field 13, which raises the fence
+            // (`fence-tokens.2`): read only from a record with more flags.
+            let end = if rec.more.is_empty() { 0 } else { fences.applied_from(slot, &rec) };
             made += u32::from(rows.change(c, to, key, change.ty(), change.path(), change.value(), bytes, v, end));
         }
         *next += u64::from(batch.count());
@@ -955,7 +969,8 @@ fn one_set<'a>(mut path: Steps<'a>, value: &'a [u8]) -> Option<Set<'a>> {
 /// it is a field set one text step deep on the row of key `key`: a later
 /// record of a run.
 fn run_rec<'a>(rec: &Record<'a>, key: &[u8]) -> Option<(Set<'a>, Numbers, Change<'a>)> {
-    let Body::Change { numbers, change, .. } = rec.body else { return None };
+    // A record with a lock ends the run, to raise its fence alone.
+    let (Body::Change { numbers, change, .. }, true) = (rec.body, rec.more.is_empty()) else { return None };
     if change.ty() != Type::Update || change.rows().bytes() != key {
         return None;
     }

@@ -292,10 +292,19 @@ impl Group {
     /// into the judge's room (`warm.made`), for a whole-row set of it with
     /// a new end (spec/SURFACE.md 5.13 pick 7). Gives whether it may hold
     /// bytes, or the refusal of its record, reckoned once the value is
-    /// read: `too-large` past an empty batch's room (`writer-judging.8`),
-    /// `retry` when it does not fit what is left.
+    /// read, with `more`, the bytes a lock adds to it
+    /// ([`lock_more`](crate::reckon::lock_more)): `too-large` past an
+    /// empty batch's room (`writer-judging.8`), `retry` when it does not
+    /// fit what is left.
     #[cold]
-    pub(crate) fn touch_value(&mut self, c: &Chunks, ch: &Change<'_>, at: At, held: &dyn Held) -> Result<bool, u8> {
+    pub(crate) fn touch_value(
+        &mut self,
+        c: &Chunks,
+        ch: &Change<'_>,
+        at: At,
+        more: u64,
+        held: &dyn Held,
+    ) -> Result<bool, u8> {
         let Group { walk, big, overlay, tail, open, warm, room: apply, .. } = self;
         let mut room = [0; ix(INLINE)];
         let (value, may) = end_value(c, at, true, walk, big, overlay, tail, &open.bytes, &mut room, held);
@@ -306,7 +315,7 @@ impl Group {
         warm.made.extend_from_slice(value);
         let holds = may
             && Reader::new(&warm.made).value_tags(&mut apply.keys).map_or(true, |(_, tags)| tags & (1 << BYTES) != 0);
-        let most = RECORD_MOST + len64(key_bytes(ch)) + len64(&warm.made) + TTL_MORE;
+        let most = RECORD_MOST + len64(key_bytes(ch)) + len64(&warm.made) + TTL_MORE + more;
         if rule!("writer-judging.8", most > ROOM_MOST, off = false) {
             return Err(TOO_LARGE);
         }

@@ -9,11 +9,11 @@ use scan::{is_ident, names, shipped, Line};
 
 /// The files the leader's apply from tail rows runs through (CP4): the
 /// door that hands the entry on, the apply, the tail rows it reads, the
-/// fold, and the tables and buffers it writes, the key index and the
-/// window among them.
+/// fold, and the tables and buffers it writes, the key index, the fence
+/// table and the window among them.
 /// The judge's files hash each ask's key by design, and the apply reaches
 /// none of them.
-const APPLY_FILES: [&str; 13] = [
+const APPLY_FILES: [&str; 14] = [
     "group.rs",
     "apply.rs",
     "tail.rs",
@@ -27,11 +27,12 @@ const APPLY_FILES: [&str; 13] = [
     "seq.rs",
     "time.rs",
     "window.rs",
+    "fences.rs",
 ];
 
 /// Words that hash a key or read a record: the kernel's key hash and the
 /// SipHash-1-3 under it, the stream table's hash of a stream and a slot
-/// under the same key, `wire`'s FNV-1a, the slot's hash, `wire`'s two batch readers
+/// and the fence table's of a slot and a lock's name under the same key, `wire`'s FNV-1a, the slot's hash, `wire`'s two batch readers
 /// and the walk of a read batch's records, and its reader of records,
 /// changes and steps. A word counts where it is called (`read(`, or
 /// `read::<` with its types named), where a function is made under it
@@ -43,8 +44,8 @@ const APPLY_FILES: [&str; 13] = [
 /// the same name does not, since `open`, `read` and `slot` are also the
 /// tail's and the tables' own names. `Reader` counts wherever it stands:
 /// it is called through `Reader::new`.
-const HASH_READ_WORDS: [&str; 10] =
-    ["hash", "sip13", "stream_hash", "fnv1a64", "slot_of", "slot", "read", "open", "records", "Reader"];
+const HASH_READ_WORDS: [&str; 11] =
+    ["hash", "sip13", "stream_hash", "lock_hash", "fnv1a64", "slot_of", "slot", "read", "open", "records", "Reader"];
 
 /// Each hash or read word the apply's files name: the file, the word, how
 /// many times, and why none is a hash or a read on the leader's apply from
@@ -54,7 +55,7 @@ const HASH_READ_WORDS: [&str; 10] =
 /// hash and the apply's read see a hash or a read made through them; this
 /// scan sees one made around them, with `wire`'s own functions or the
 /// index's free hash.
-const HASH_READ_SITES: [(&str, &str, usize, &str); 12] = [
+const HASH_READ_SITES: [(&str, &str, usize, &str); 14] = [
     (
         "apply.rs",
         "read",
@@ -100,6 +101,18 @@ const HASH_READ_SITES: [(&str, &str, usize, &str); 12] = [
         "stream_hash",
         1,
         "made: the stream table's keyed start, SipHash-1-3 of a stream's id and a slot, which hashes no key; called only by `streams.rs`",
+    ),
+    (
+        "index.rs",
+        "lock_hash",
+        1,
+        "made: the fence table's keyed start, SipHash-1-3 of a slot and a lock's name, which hashes no key; called only by `fences.rs`",
+    ),
+    (
+        "fences.rs",
+        "lock_hash",
+        2,
+        "brought in, and called once inside `start`, which the fence table's probe and its growth call: the judge's test and raise, a follower's apply from bytes of a record that carries a lock, and a gain's fold; the apply from tail rows holds each raise's fence number and probes no lock",
     ),
     (
         "streams.rs",

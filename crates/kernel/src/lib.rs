@@ -55,6 +55,7 @@ pub mod effect;
 mod end;
 mod end_value;
 mod expiry;
+mod fences;
 mod fold;
 pub mod found;
 mod fresh;

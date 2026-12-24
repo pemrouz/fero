@@ -261,6 +261,9 @@ pub struct Room {
     /// The walk of the log end: its index of the tail, its kept folds and
     /// its buffers (`shape.rs`; DESIGN 2.5).
     pub walk: u64,
+    /// The fence table: its index, its fences, their names and the raises
+    /// at the log end (`fences.rs`).
+    pub fences: u64,
 }
 
 impl Room {
@@ -280,6 +283,7 @@ impl Room {
             + self.window
             + self.calls
             + self.walk
+            + self.fences
     }
 }
 

@@ -92,7 +92,7 @@ const COPY_WORDS: [&str; 37] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 70] = [
+const COPY_SITES: [(&str, &str, usize, &str); 76] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -126,6 +126,27 @@ const COPY_SITES: [(&str, &str, usize, &str); 70] = [
          change, only its numbers, a path of one byte and the reason",
     ),
     ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
+    ("batch.rs", "put_locked", 1, "`Open::put_locked` itself, which writes one record, a write's first under a lock"),
+    (
+        "batch.rs",
+        "put_change_record_more",
+        3,
+        "a write's first record under a lock, brought in and called with and without the row's end: the one copy of \
+         its change, as `put_change_record`'s, and the lock's name and token after it, no change's bytes",
+    ),
+    (
+        "batch.rs",
+        "put_set_record_more",
+        3,
+        "the same for a value the judge gave apart, brought in and called with and without the row's end: as \
+         `put_set_record`'s, and the lock after it",
+    ),
+    (
+        "batch.rs",
+        "put_outcome_record_locked",
+        2,
+        "a remove of nothing under a lock, brought in and called: as `put_outcome_record`'s, and the lock after it",
+    ),
     (
         "batch.rs",
         "put_mark_record",
@@ -283,6 +304,19 @@ const COPY_SITES: [(&str, &str, usize, &str); 70] = [
         2,
         "an op's result, brought in and called: a number of at most 9 bytes made from the bits the judge worked out, \
          into the judge's own room, which the record and the tail row copy: no change's bytes",
+    ),
+    (
+        "judge.rs",
+        "put_under",
+        2,
+        "the judge's own `put_under`, defined and called: a take's first record under a lock, through `put_locked`",
+    ),
+    (
+        "judge.rs",
+        "put_locked",
+        2,
+        "records into the open batch under a lock, one an ask: a take's first (in `put_under`) and a remove of \
+         nothing's",
     ),
     ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
     (
@@ -579,6 +613,10 @@ fn the_copy_scan_can_fail() {
             "batch.rs: `put_set_record_ending` 0 times, not 2",
             "batch.rs: `put_expiry_record` 0 times, not 2",
             "batch.rs: `put_outcome_record` 0 times, not 2",
+            "batch.rs: `put_locked` 0 times, not 1",
+            "batch.rs: `put_change_record_more` 0 times, not 3",
+            "batch.rs: `put_set_record_more` 0 times, not 3",
+            "batch.rs: `put_outcome_record_locked` 0 times, not 2",
             "batch.rs: `put_mark_record` 0 times, not 2",
             "batch.rs: `put_u32` 0 times, not 2",
         ]

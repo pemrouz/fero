@@ -163,6 +163,34 @@ fn the_stream_hash_is_siphash_1_3_of_the_stream_and_the_slot() {
     }
 }
 
+/// DESIGN 2.5, "Fences": the fence table's hash is SipHash-1-3 under the
+/// group's key of the slot's two bytes, little-endian, then the lock's
+/// name, at every length past a word's edge; it moves with the slot, the
+/// name and the key.
+#[test]
+fn the_lock_hash_is_siphash_1_3_of_the_slot_and_the_name() {
+    let keys = [Key::FIXED, Key::new([0x3c; 16])];
+    for key in keys {
+        let b = key.bytes();
+        let k = [u64::from_le_bytes(b[..8].try_into().unwrap()), u64::from_le_bytes(b[8..].try_into().unwrap())];
+        for n in 0..=30u8 {
+            let name: Vec<u8> = (0..n).map(|b| b.wrapping_mul(29) ^ 0x61).collect();
+            for slot in [0u16, 1, 4095, u16::MAX] {
+                let mut m = slot.to_le_bytes().to_vec();
+                m.extend_from_slice(&name);
+                assert_eq!(index::lock_hash(&key, slot, &name), sip(1, 3, k, &m), "{n} bytes in slot {slot}");
+                assert_ne!(index::lock_hash(&key, slot ^ 1, &name), index::lock_hash(&key, slot, &name));
+            }
+            if n > 0 {
+                let mut other = name.clone();
+                other[usize::from(n - 1)] ^= 1;
+                assert_ne!(index::lock_hash(&key, 3, &other), index::lock_hash(&key, 3, &name), "{n} bytes");
+            }
+        }
+        assert_ne!(index::lock_hash(&Key::new([1; 16]), 3, b"job"), index::lock_hash(&key, 3, b"job"));
+    }
+}
+
 #[test]
 fn a_key_reads_its_bytes_and_keeps_them_out_of_its_debug() {
     let b: [u8; 16] = core::array::from_fn(|i| u8::try_from(i * 13 + 1).unwrap());

@@ -4,9 +4,10 @@
 //! the judge makes of it.
 
 use rule::rule;
-use wire::ask::{Item, Write};
+use wire::ask::{Guard, Item, Write};
 use wire::num::len64;
 use wire::op::Op;
+use wire::record::Lock;
 use wire::value::{part, Part};
 
 use crate::batch::RECORD_MOST;
@@ -58,11 +59,23 @@ fn batch_most(w: &Write<'_>) -> u64 {
 /// `varint`, at most 10.
 pub(crate) const TTL_MORE: u64 = 11;
 
-/// [`write_most`] and, for a write with a ttl, [`TTL_MORE`]: a batch's
-/// item's and a hand-in's change's most. A single write's ttl is reckoned
-/// off the plain write's path (`Group::ttl_write`).
+/// [`write_most`] and, for a write with a ttl, [`TTL_MORE`], and with a
+/// lock, [`lock_more`]: a batch's item's and a hand-in's change's most. A
+/// single write's ttl and lock are reckoned off the plain write's path
+/// (`Group::one`).
 pub(crate) fn hand_most(w: &Write<'_>) -> u64 {
-    write_most(w) + if w.ttl != 0 { TTL_MORE } else { 0 }
+    write_most(w) + if w.ttl != 0 { TTL_MORE } else { 0 } + lock_more(w)
+}
+
+/// The bytes a write's first record holds past [`write_most`] under a lock
+/// (spec/SURFACE.md 5.16; SHAPES 5.2 field 13): its more-flags byte, and
+/// the lock's name as text and its token as a position. With a ttl too
+/// the byte is counted twice, which costs one byte of room.
+pub(crate) fn lock_more(w: &Write<'_>) -> u64 {
+    match w.guard {
+        Guard::Lock(name, token) => 1 + Lock { name, token }.size(),
+        _ => 0,
+    }
 }
 
 /// The most bytes a write's result can add over its operand: a number is

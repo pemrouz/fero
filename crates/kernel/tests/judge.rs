@@ -13,9 +13,9 @@
 //! - a whole row's `absent` and `present` (spec/SURFACE.md 5.5), judged on
 //!   the row's presence at the log end;
 //! - what is not built yet, refused at once by the internal code and
-//!   changing nothing: a count above 1, a mark, the `lock` guard, an
-//!   insert, an order step, a name every JavaScript value inherits, and a
-//!   write that would nest past 60;
+//!   changing nothing: a count above 1, a mark, an insert, an order step,
+//!   a name every JavaScript value inherits, and a write that would nest
+//!   past 60;
 //! - floats, arrays and bytes taken at any depth;
 //! - a new key's facts in the overlay until its first record applies, when
 //!   it moves to a place of its own;
@@ -576,17 +576,16 @@ fn a_bare_mark_in_a_step_that_grows_a_table_leaves_each_key_counted_once() {
     assert_eq!(j.waiting().len(), 10, "every ask taken");
 }
 
-/// K4 (spec/SURFACE.md 5.5): `lock` is left out on a whole row and on a
-/// field, until fences are built (2.1). A field's `absent` and `present`
-/// and both `equals` are judged in `tests/values.rs` (V1, V2, Q1 to Q4),
-/// both `expired` in `tests/ttl.rs` (L9).
+/// K4 (spec/SURFACE.md 5.5): an insert and an order step are left out. A
+/// field's `absent` and `present` and both `equals` are judged in
+/// `tests/values.rs` (V1, V2, Q1 to Q4), both `expired` in `tests/ttl.rs`
+/// (L9), and `lock` in `tests/fences.rs` (F2).
 #[test]
-fn lock_an_insert_and_an_order_step_are_left_out() {
-    let mut asks: Vec<Ask> = vec![set("x", &[], Value::Int(2), 2).guard(G::Lock)];
-    asks.push(set("x", &["b"], Value::Int(2), 2).guard(G::Lock));
-    asks.push(remove("x", &["b"], 2).guard(G::Lock));
-    asks.push(ask::ask("x", &[], What::Insert(Value::Int(2))).numbered(2));
-    asks.push(ask::ask("x", &["b"], What::At(Value::Int(2))).numbered(2));
+fn an_insert_and_an_order_step_are_left_out() {
+    let asks = [
+        ask::ask("x", &[], What::Insert(Value::Int(2))).numbered(2),
+        ask::ask("x", &["b"], What::At(Value::Int(2))).numbered(2),
+    ];
     left_out(&asks);
 }
 
@@ -722,14 +721,14 @@ fn a_name_every_value_inherits_is_left_out_on_any_step() {
 
 /// A left-out ask stays left out whatever its path (DESIGN 2.5): `bad-key` is
 /// read after the left-out checks that read no name of the path, so an ask
-/// left out by its count, its bit 6, its guard, an insert, an order step
-/// or its depth is left out with a path that names `__proto__` too, on a
+/// left out by its count, its bit 6, an insert, an order step or its depth
+/// is left out with a path that names `__proto__` too, on a
 /// first send and on a resend, and changes nothing, not even the mark.
 #[test]
 fn a_left_out_ask_stays_left_out_whatever_its_path() {
     let paths: [&[&'static str]; 3] = [&["__proto__"], &["toString", "__proto__"], &["b", "__proto__"]];
     for path in paths {
-        let mut asks = vec![
+        let asks = vec![
             set("x", path, Value::Int(2), 2).marked(),
             set("x", path, Value::Int(2), 2).marked().copy(1),
             remove("x", path, 2).marked(),
@@ -740,9 +739,6 @@ fn a_left_out_ask_stays_left_out_whatever_its_path() {
             ask::ask("x", path, What::At(Value::Int(2))).numbered(2),
             set("x", path, nested(DEPTH_MAX), 2),
         ];
-        // The one guard left out. `bad-key` wins over the others, which
-        // are judged.
-        asks.push(set("x", path, Value::Int(2), 2).guard(G::Lock));
         left_out(&asks);
     }
 }
