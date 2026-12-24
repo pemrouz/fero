@@ -66,7 +66,7 @@ use wire::flow::{
 };
 use wire::frame::{self, Splice};
 use wire::hand::{self, put_hand_in, put_number};
-use wire::link::{self, put_hello, put_ping, Hello, Ping, Role};
+use wire::link::{self, put_hello, put_ping, Hello, Ping};
 use wire::num::len64;
 use wire::record::{put_change_record, put_mark_record, put_outcome_record, Body, Numbers, Outcome};
 use wire::value::{put_value, Value};
@@ -473,8 +473,10 @@ fn a_frame_begun_and_sealed_around_a_part_keeps_the_buffer_s_block() {
 
 #[test]
 fn the_raft_writers_keep_the_buffer_s_block_and_the_reads_make_none() {
-    use wire::raft::{self, AppendHead, Appended, Head, Kind, Raft, Vote, Voted};
-    let head = Head { group: wire::tape::Group { resource: [7; 16], group: 1 }, from: 1, to: 2, term: 5 };
+    use wire::raft::{self, AppendHead, Appended, Data, Head, Kind, Raft, TimeoutNow, Vote, Voted};
+    use wire::rows::{Change, MemberChange};
+    let head =
+        Head { group: wire::tape::Group { resource: [7; 16], group: 1 }, incarnation: 0, from: 1, to: 2, term: 5 };
     let mut batch = 60u32.to_le_bytes().to_vec();
     batch.resize(60, 9);
     let fields = AppendHead { head, prev_term: 4, prev_index: 10, commit: 9, kind: Kind::Entries, context: None };
@@ -487,20 +489,22 @@ fn the_raft_writers_keep_the_buffer_s_block_and_the_reads_make_none() {
         kind: Kind::ReadIndex,
         refused: false,
         context: Some(&[3]),
+        unhealthy: false,
     };
     let mut buf: Vec<u8> = Vec::with_capacity(1 << 14);
     let (place, room) = (buf.as_ptr(), buf.capacity());
     for _ in 0..10 {
         raft::put_vote(&mut buf, &Vote { head, last_term: 4, last_index: 10, pre: true, transfer: false }).unwrap();
         raft::put_voted(&mut buf, &Voted { head, pre: false, refused: true }).unwrap();
-        let at = raft::begin_append(&mut buf, &fields, 2);
-        raft::put_entry(&mut buf, 5, None);
-        raft::put_entry(&mut buf, 5, Some(&batch));
+        let at = raft::begin_append(&mut buf, &fields, 3);
+        raft::put_entry(&mut buf, 5, Data::Empty);
+        raft::put_entry(&mut buf, 5, Data::Batch(&batch));
+        raft::put_entry(&mut buf, 5, Data::Member(MemberChange { change: Change::Remove, peer: 3 }));
         raft::end_append(&mut buf, at, &fields).unwrap();
         let at = raft::begin_append(&mut buf, &beat, 0);
         raft::end_append(&mut buf, at, &beat).unwrap();
         raft::put_appended(&mut buf, &ans).unwrap();
-        raft::put_timeout_now(&mut buf, &head).unwrap();
+        raft::put_timeout_now(&mut buf, &TimeoutNow { head, hand_back: true }).unwrap();
     }
     assert_eq!((buf.as_ptr(), buf.capacity()), (place, room));
     // Each read is in place: its parts are slices of the buffer.
@@ -511,7 +515,7 @@ fn the_raft_writers_keep_the_buffer_s_block_and_the_reads_make_none() {
         match raft::read(m.verb, m.flags, m.body, raft::MOST).unwrap() {
             Raft::Append(a) => {
                 for e in a.entries() {
-                    assert!(e.batch.is_none_or(|b| buf.as_ptr_range().contains(&b.as_ptr())));
+                    assert!(e.data.batch().is_none_or(|b| buf.as_ptr_range().contains(&b.as_ptr())));
                 }
             }
             Raft::Appended(a) => assert!(a.context.is_some_and(|c| buf.as_ptr_range().contains(&c.as_ptr()))),
@@ -564,8 +568,9 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
         result: Some(&v),
         methods: 0,
         check: None,
+        home: None,
     };
-    let hello = Hello { project: "shop", version: 1, lowest: 1, role: Role::Client, member: [0; 16], nonce: [5; 16] };
+    let hello = Hello::client("shop", 1, [5; 16]);
     let mut buf: Vec<u8> = Vec::with_capacity(1 << 16);
     let (place, room) = (buf.as_ptr(), buf.capacity());
     for _ in 0..10 {

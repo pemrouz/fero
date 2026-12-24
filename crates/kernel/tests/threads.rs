@@ -264,6 +264,7 @@ impl T {
         let o = NodeOpts {
             project: "shop",
             member: [1; 16],
+            disk: [1; 16],
             seed: [7; 16],
             index_key: kernel::index::Key::FIXED,
             members: &MEMBERS,
@@ -1204,6 +1205,7 @@ fn a_forward_s_ask_number_is_its_thread_s_tag() {
         result: None,
         methods: 0,
         check: None,
+        home: None,
     };
     let mut m = Vec::new();
     wire::answer::put_answer(&mut m, &said).unwrap();

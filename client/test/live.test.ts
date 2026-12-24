@@ -300,7 +300,7 @@ const notNowServer = async (code: number): Promise<{ address: string, copies: Ma
         beginFrame(out)
         for (const m of readFrame(f).messages) {
           if (m.verb === HELLO) {
-            putHello(out, { project: 'p', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16).fill(7) })
+            putHello(out, { project: 'p', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), disk: new Uint8Array(16), nonce: new Uint8Array(16).fill(7), hashes: [], folds: [] })
             continue
           }
           if (m.verb !== ASK) continue
@@ -310,7 +310,7 @@ const notNowServer = async (code: number): Promise<{ address: string, copies: Ma
             layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2048, group: 1 }],
             groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: NO_LEADER_HINT })),
           }
-          const base = { ask: a.ask, stage: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check }
+          const base = { ask: a.ask, stage: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check, home: null }
           if (a.kind !== 'write' || a.item === null || a.item.kind !== 'write') {
             putAnswer(out, { ...base, code: DONE })
             continue
@@ -378,7 +378,7 @@ const doneServer = async (port: number): Promise<{ close: () => void }> => {
         beginFrame(out)
         for (const m of readFrame(f).messages) {
           if (m.verb === HELLO) {
-            putHello(out, { project: 'p', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16).fill(7) })
+            putHello(out, { project: 'p', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), disk: new Uint8Array(16), nonce: new Uint8Array(16).fill(7), hashes: [], folds: [] })
             continue
           }
           if (m.verb !== ASK) continue
@@ -389,7 +389,7 @@ const doneServer = async (port: number): Promise<{ close: () => void }> => {
             groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: 0 })),
           }
           const write = a.kind === 'write'
-          putAnswer(out, { ask: a.ask, stage: 0, code: DONE, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check })
+          putAnswer(out, { ask: a.ask, stage: 0, code: DONE, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check, home: null })
         }
         sealFrame(out)
         s.write(out.copy())
@@ -512,7 +512,7 @@ const serverProc = async (port: number, killOnWrite: boolean, pushAfterSub = fal
     '      beginFrame(out)',
     '      for (const m of readFrame(f).messages) {',
     '        if (m.verb === HELLO) {',
-    '          putHello(out, { project: \'p\', version: 1, lowest: 1, role: \'member\', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16).fill(7) })',
+    '          putHello(out, { project: \'p\', version: 1, lowest: 1, role: \'member\', member: new Uint8Array(16).fill(9), disk: new Uint8Array(16), nonce: new Uint8Array(16).fill(7), hashes: [], folds: [] })',
     '          continue',
     '        }',
     '        if (m.verb === SUB) {',
@@ -542,7 +542,7 @@ const serverProc = async (port: number, killOnWrite: boolean, pushAfterSub = fal
     '          groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: 0 })),',
     '        }',
     '        const write = a.kind === \'write\'',
-    '        putAnswer(out, { ask: a.ask, stage: 0, code: 0, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check })',
+    '        putAnswer(out, { ask: a.ask, stage: 0, code: 0, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check, home: null })',
     '      }',
     '      sealFrame(out)',
     '      s.write(out.copy())',

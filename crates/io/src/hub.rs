@@ -329,8 +329,8 @@ impl Template {
                 downs: None,
             }),
         };
-        let cluster = self.cluster.clone();
-        let make = move || node_of(&made, &cluster);
+        let (cluster, disk) = (self.cluster.clone(), self.header.member);
+        let make = move || node_of(&made, &cluster, disk);
         let handle = thread::Builder::new().name(kernel_thread(k)).spawn(move || kthread::run(make, kit)).ok()?;
         bell.bind(handle.thread().clone());
         bell.wake();

@@ -66,6 +66,7 @@ const MEMBERS: [Member<'static>; 3] = [
 const OPTS: NodeOpts<'static> = NodeOpts {
     project: "shop",
     member: [1; 16],
+    disk: [0x0d; 16],
     seed: [7; 16],
     index_key: kernel::index::Key::FIXED,
     members: &MEMBERS,
@@ -406,6 +407,7 @@ fn answer_msg(ask: u64, code: u8, version: Option<u64>, moved_to: Option<&str>) 
         result: None,
         methods: 0,
         check: None,
+        home: None,
     };
     let mut out = Vec::new();
     wire::answer::put_answer(&mut out, &a).unwrap();

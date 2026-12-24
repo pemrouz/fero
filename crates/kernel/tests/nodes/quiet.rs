@@ -394,6 +394,7 @@ fn a_quiet_follower_asked_for_a_pre_vote_wakes_and_asks_its_leader_to_wake() {
     let v = c.node(f).copy(c.res, 0).unwrap();
     let head = Head {
         group: Group { resource: id(), group: 0 },
+        incarnation: 0,
         from: MEMBERS[o].peer,
         to: MEMBERS[f].peer,
         term: v.term + 1,

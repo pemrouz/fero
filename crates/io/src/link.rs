@@ -206,6 +206,9 @@ impl Inbound {
         }
         let mine = c.mine().name;
         let fits = match (h.role, self.came) {
+            // A member port takes no directory link (SHAPES 7.3, "A
+            // directory link's `HELLO`s").
+            (Role::Directory, _) => return Err(Why::Shape),
             // Only a member with a lower name dials this server.
             (Role::Member, Came::Taken) => c.by_name(&h.member).is_some_and(|(_, m)| m.name < mine),
             (Role::Member, Came::Dialled(want)) => h.member == want,
@@ -268,18 +271,11 @@ impl Inbound {
 }
 
 /// Writes into `out` this server's `HELLO` for `link`, one whole frame:
-/// the bytes `Node::hello` writes for the same project, member name, life's
-/// seed and link.
-pub fn hello(c: &Cluster, seed: &[u8; 16], link: u32, out: &mut Vec<u8>) {
+/// the bytes `Node::hello` writes for the same project, member name, disk
+/// id, life's seed and link.
+pub fn hello(c: &Cluster, disk: [u8; 16], seed: &[u8; 16], link: u32, out: &mut Vec<u8>) {
     frame::begin(out);
-    let h = Hello {
-        project: &c.project,
-        version: VERSION,
-        lowest: VERSION,
-        role: Role::Member,
-        member: c.mine().name,
-        nonce: nonce(seed, link),
-    };
+    let h = Hello::member(&c.project, VERSION, c.mine().name, disk, nonce(seed, link));
     // A project's name past 4 GiB is no project `hosts` names.
     let _ = put_hello(out, &h);
     let _ = frame::seal(out, VERSION, &[]);
@@ -309,13 +305,14 @@ mod tests {
 
     #[test]
     fn our_hello_is_nodes() {
-        let seed = [9; 16];
+        let (seed, disk) = ([9; 16], [0x0d; 16]);
         for me in 0..3 {
             let c = Cluster::new("shop", &HOSTS, me).unwrap();
             let members = c.for_node();
             let node = Node::new(&NodeOpts {
                 project: "shop",
                 member: c.mine().name,
+                disk,
                 seed,
                 index_key: kernel::index::Key::FIXED,
                 members: &members,
@@ -328,7 +325,7 @@ mod tests {
             });
             for link in [1, 2, 77, (1 << 31) - 1] {
                 let (mut a, mut b) = (Vec::new(), Vec::new());
-                hello(&c, &seed, link, &mut a);
+                hello(&c, disk, &seed, link, &mut a);
                 node.hello(link, &mut b);
                 assert_eq!(a, b, "server {me}, link {link}");
             }
@@ -339,7 +336,7 @@ mod tests {
     fn a_read_takes_what_it_is_given() {
         let c = Cluster::new("shop", &HOSTS, 0).unwrap();
         let mut f = Vec::new();
-        hello(&c, &[1; 16], 3, &mut f);
+        hello(&c, [0; 16], &[1; 16], 3, &mut f);
         let mut i = Inbound::new(Came::Taken);
         let mut from = &f[..5];
         assert_eq!(i.read_from(&mut from, 64).unwrap(), 5);

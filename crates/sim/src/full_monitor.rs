@@ -946,7 +946,7 @@ impl Monitor {
                             matches!(&rv, wire::raft::Raft::Append(a) if a.fields.kind == wire::raft::Kind::ReadIndex);
                         self.raft_heads.push((*link, h.from, h.to, asks));
                         if let wire::raft::Raft::Append(a) = rv {
-                            for e in a.entries().filter_map(|e| e.batch) {
+                            for e in a.entries().filter_map(|e| e.data.batch()) {
                                 let _ = wire::batch::read(e, &mut self.keys).unwrap_or_else(|e| {
                                     panic!("monitor: frames: server {server} sent a batch that does not read: {e:?}")
                                 });
@@ -1278,6 +1278,7 @@ mod tests {
             result: None,
             methods: 0,
             check: None,
+            home: None,
         };
         wire::answer::put_answer(&mut f, &a).expect("an ANSWER writes");
         frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");

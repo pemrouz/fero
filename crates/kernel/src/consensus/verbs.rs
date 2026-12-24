@@ -11,13 +11,18 @@
 //! Raft sends no `MsgSnap`; proposals are not forwarded; and a follower's
 //! `MsgTransferLeader` to its leader is dropped (only a test starts a
 //! transfer, on the leader, 2.6).
+//!
+//! Slice 2's fields on these verbs (spec/HEAL.md 6, "Owed to Node"): the
+//! incarnation is written as 0 and not judged, `APPENDED`'s bit 5 and
+//! `TIMEOUT-NOW`'s bit 0 are written clear and stepped as if clear, and an
+//! `APPEND` that carries a member change closes the link.
 
 use alloc::vec::Vec;
 
 use raft::raftpb as pb;
 use rule::rule;
 use wire::batch::Checked;
-use wire::raft::{self as verbs, AppendHead, Appended, Head, Kind, Raft as Verb, Vote, Voted};
+use wire::raft::{self as verbs, AppendHead, Appended, Data, Head, Kind, Raft as Verb, TimeoutNow, Vote, Voted};
 use wire::tape::Group;
 use wire::{Keys, Refused};
 
@@ -46,7 +51,7 @@ fn read_context(m: &pb::Message) -> Option<&[u8]> {
 /// On an entry of a type other than etcd's normal one: slice 1 proposes no
 /// member change (2.6).
 pub(crate) fn put(out: &mut Vec<u8>, group: Group, m: &pb::Message) -> bool {
-    let head = Head { group, from: m.get_from(), to: m.get_to(), term: m.get_term() };
+    let head = Head { group, incarnation: 0, from: m.get_from(), to: m.get_to(), term: m.get_term() };
     let t = m.get_type();
     let done = match t {
         pb::MsgVote | pb::MsgPreVote => verbs::put_vote(
@@ -83,7 +88,8 @@ pub(crate) fn put(out: &mut Vec<u8>, group: Group, m: &pb::Message) -> bool {
                     e.get_type() == pb::EntryNormal,
                     "kernel: no member change is proposed yet (spec/SHELL.md 2.6)"
                 );
-                verbs::put_entry(out, e.get_term(), e.data.as_deref().filter(|d| !d.is_empty()));
+                let data = e.data.as_deref().filter(|d| !d.is_empty());
+                verbs::put_entry(out, e.get_term(), data.map_or(Data::Empty, Data::Batch));
             }
             verbs::end_append(out, at, &a)
         }
@@ -103,10 +109,11 @@ pub(crate) fn put(out: &mut Vec<u8>, group: Group, m: &pb::Message) -> bool {
                     kind,
                     refused: kind == Kind::Entries && m.get_reject(),
                     context: ctx,
+                    unhealthy: false,
                 },
             )
         }
-        pb::MsgTimeoutNow => verbs::put_timeout_now(out, &head),
+        pb::MsgTimeoutNow => verbs::put_timeout_now(out, &TimeoutNow { head, hand_back: false }),
         _ => return false,
     };
     done.expect("kernel: a Raft message's body fits a message (2^32 bytes)");
@@ -150,7 +157,8 @@ pub(crate) fn mark(data: &pb::Data) -> Option<Checked> {
 }
 
 /// Whether a member's Raft verb reads under `links.7`'s bound, sent by
-/// `from` to `to`, by peer id; and, for an `APPEND` of entries, whether
+/// `from` to `to`, by peer id; and, for an `APPEND` of entries, whether it
+/// carries no member change, which Node does not step yet, and whether
 /// each entry's batch reads strictly (`batch-checksum.1`; spec/SHELL.md
 /// 2.6): its length, its checksum, its head and every record. The frame's
 /// checksum leaves batches out, so a bad one is caught here, at the link's
@@ -176,12 +184,25 @@ pub(crate) fn check(
     }
     if let Verb::Append(x) = v {
         if x.fields.kind == Kind::Entries {
-            for b in x.entries().filter_map(|e| e.batch) {
-                let read =
-                    rule!("batch-checksum.1", wire::batch::read(b, keys).map(|r| Some(r.checked())), off = Ok(None));
-                let Ok(mark) = read else { return false };
-                marks.push(mark);
+            // One walk of the entries. A verb that reads false leaves the
+            // marks as they were, so no later verb's batch takes one of its.
+            let at = marks.len();
+            let read = x.entries().all(|e| match e.data {
+                Data::Empty => true,
+                Data::Member(_) => false,
+                Data::Batch(b) => {
+                    let read = rule!(
+                        "batch-checksum.1",
+                        wire::batch::read(b, keys).map(|r| Some(r.checked())),
+                        off = Ok(None)
+                    );
+                    read.map(|mark| marks.push(mark)).is_ok()
+                }
+            });
+            if !read {
+                marks.truncate(at);
             }
+            return read;
         }
     }
     true
@@ -232,7 +253,7 @@ pub(crate) fn read(
                             r#type: None,
                             // Copied out of the frame, whose buffer the link
                             // reuses, into the entry's handle, with its mark.
-                            data: e.batch.map(|b| {
+                            data: e.data.batch().map(|b| {
                                 let mark = marks.next().copied().flatten();
                                 let bytes = b.to_vec();
                                 match mark {

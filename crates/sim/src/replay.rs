@@ -462,6 +462,7 @@ pub(crate) fn replay_life(
     let opts = NodeOpts {
         project: PROJECT,
         member: member_id(o.server),
+        disk: member_id(o.server),
         seed,
         index_key: kernel::index::Key::FIXED,
         members: &cluster,

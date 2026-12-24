@@ -21,7 +21,7 @@ const bytesOf = (put: (w: Writer) => void): Uint8Array => {
 /** A done answer to `g`, as the script would put it. */
 const done = (g: Got, seq = 1): Answer => ({
   ask: g.ask.ask, stage: 0, code: 0, version: { epoch: 0, seq }, skipped: false, retryAfter: null, where: null,
-  current: null, reason: null, result: null, methods: 0, check: null,
+  current: null, reason: null, result: null, methods: 0, check: null, home: null,
 })
 
 /** A script with an open resource and a write out on link a, not answered. */
@@ -106,7 +106,7 @@ test('a message a client is never sent closes its link: an ASK, an END, a second
       numbers: { stream: 1n, number: 0, floor: 0, before: 0 }, copy: 0, callId: 0, timeLeft: 0, stage: 0, rows: [], path: [], item: null, call: null,
     })),
     bytesOf((w) => putEnd(w, { sub: 1, code: 143, where: null, earliest: null })),
-    bytesOf((w) => putHello(w, { project: PROJECT, version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16) })),
+    bytesOf((w) => putHello(w, { project: PROJECT, version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), disk: new Uint8Array(16), nonce: new Uint8Array(16), hashes: [], folds: [] })),
   ]
   for (const m of msgs) {
     const { s, h, link } = await oneOut()
@@ -125,7 +125,7 @@ test('the server\'s HELLO must name the client\'s project and role 1, else the l
       void opened(s)
       await settle()
       const link = s.linkTo('a')
-      s.bytes(link, bytesOf((w) => putHello(w, { project: PROJECT, version: 1, lowest: 1, role: 'client', member: new Uint8Array(16), nonce: new Uint8Array(16) })))
+      s.bytes(link, bytesOf((w) => putHello(w, { project: PROJECT, version: 1, lowest: 1, role: 'client', member: new Uint8Array(16), disk: new Uint8Array(16), nonce: new Uint8Array(16), hashes: [], folds: [] })))
       s.flush()
     } else {
       void opened(s)

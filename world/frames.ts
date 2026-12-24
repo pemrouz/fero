@@ -6,8 +6,8 @@ import { Reader } from '../client/src/codec/num.ts'
 
 /** Bit 31 of a frame event's link: the event is in its pointer form. */
 const POINTED = 2 ** 31
-/** `APPEND` (SHAPES 7.4), its bytes before its entries' count (the common four and three more fields), and its flag of a context after them. */
-const APPEND = 0x12, APPEND_FIELDS = 66, APPEND_CONTEXT = 1 << 4
+/** `APPEND` (SHAPES 7.4), its flag of a context after its fields, and its entry type of a member change, whose 9 bytes follow its type. */
+const APPEND = 0x12, APPEND_CONTEXT = 1 << 4, MEMBER_CHANGE = 2
 /** `PING`'s bits a member's ping alone sets (SHAPES 7.2 field 2): bit 2 its disk full, bit 3 its stop drained. */
 const MEMBER_PING = 0b1100
 
@@ -19,7 +19,7 @@ export interface Taken extends Message { readonly mine: boolean, readonly place:
  * own Raft verbs, or a `PING` with a bit a member's ping alone sets, which the client's reader does
  * not read, gives its other messages, each walked by its head. A frame in its pointer form
  * (`pointed`: R12, kind 1's form) has each `APPEND`'s batches left out, so an `APPEND` is walked by its entries,
- * each a term and a type, and its context if it has one, since its length counts the batches. A
+ * each a term and a type and a member change's 9 bytes, and its context if it has one, since its length counts the batches. A
  * frame taken in part (`list`: kind 25, spec/SHELL.md 2.15) gives every message, each marked with
  * whether the thread takes it; its pointer form left out the batches of the `APPEND`s on its list
  * alone.
@@ -32,8 +32,15 @@ export const messagesOf = (frame: Uint8Array, pointed = false, list: ReadonlySet
     const verb = frame[at] as number, flags = frame[at + 1] as number, len = v.getUint32(at + 2, true)
     const mine = list === null || list.has(place)
     if (pointed && mine && verb === APPEND) {
-      const r = new Reader(frame, at + MESSAGE_HEAD + APPEND_FIELDS)
-      for (let k = r.varint(); k > 0; k--) r.take(9)
+      // The group, the incarnation, then from, to and term and the three u64s after them.
+      const r = new Reader(frame, at + MESSAGE_HEAD)
+      r.take(18)
+      r.varint()
+      r.take(48)
+      for (let k = r.varint(); k > 0; k--) {
+        r.take(8)
+        if (r.u8() === MEMBER_CHANGE) r.take(9)
+      }
       if ((flags & APPEND_CONTEXT) !== 0) r.take(r.varint())
       at = r.at
       continue

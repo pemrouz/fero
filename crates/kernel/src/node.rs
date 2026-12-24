@@ -57,13 +57,14 @@ pub struct NodeOpts<'a> {
     pub project: &'a str,
     /// This server's member id.
     pub member: [u8; 16],
+    /// This server's disk id, its dir's incarnation (SHAPES 6.2 field 6).
+    pub disk: [u8; 16],
     /// 16 bytes for this life's `HELLO` nonces: under a world the life's
     /// seed, in 1b bytes the shell reads from a random source once a life.
     pub seed: [u8; 16],
-    /// The life's key for its key indexes (DESIGN 7.2): each group's index
-    /// hashes by its [`Key::group`]. A server reads it from its random
-    /// source once a life, apart from `seed`, which a peer may learn; the
-    /// world and the tests give [`Key::FIXED`].
+    /// The life's key for its key indexes (DESIGN 7.2), each group's by its
+    /// [`Key::group`]: a server's random source gives it once a life, apart
+    /// from `seed`, which a peer may learn; the world and tests give [`Key::FIXED`].
     pub index_key: Key,
     /// The cluster's servers, in the order of their server numbers: a
     /// server's number is its place here, the number a `moved` and a
@@ -89,8 +90,7 @@ pub struct NodeOpts<'a> {
     pub threads: Threads,
 }
 
-/// One input to Node, through [`Node::step`]. Each is one tape event
-/// (SHAPES 10.4).
+/// One input to Node, through [`Node::step`]. Each is one tape event (SHAPES 10.4).
 #[derive(Debug, PartialEq, Eq)]
 pub enum NodeIn<'a> {
     /// Tape 9: a link up, with the peer's `HELLO` body.
@@ -494,6 +494,7 @@ pub(crate) struct Lead {
 pub struct Node {
     pub(crate) project: String,
     pub(crate) member: [u8; 16],
+    pub(crate) disk: [u8; 16],
     pub(crate) seed: [u8; 16],
     /// `NodeOpts.index_key`.
     pub(crate) index_key: Key,
@@ -671,6 +672,7 @@ impl Node {
         Node {
             project: String::from(o.project),
             member: o.member,
+            disk: o.disk,
             seed: o.seed,
             index_key: o.index_key,
             links,
@@ -1467,12 +1469,11 @@ impl Node {
         }
     }
 
-    /// Writes into `out` Node's `HELLO` for `link`: one whole frame, which
-    /// the link layer sends once, first, when the link opens, before it
-    /// hands Node the `LinkUp` (server/DESIGN.md 2.11). A view: it changes
-    /// nothing and is not on the tape.
+    /// Writes into `out` Node's `HELLO` for `link`, one whole frame, which
+    /// the link layer sends first when the link opens, before it hands Node
+    /// the `LinkUp` (server/DESIGN.md 2.11). A view, not on the tape.
     pub fn hello(&self, link: u32, out: &mut Vec<u8>) {
-        link::hello(&self.project, self.member, &self.seed, link, out);
+        link::hello(&self.project, self.member, self.disk, &self.seed, link, out);
     }
 
     /// The last step's asks, each its link, its flags and its body in its

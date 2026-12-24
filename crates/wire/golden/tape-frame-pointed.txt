@@ -1,15 +1,16 @@
-= {"form":"tape-event","event":{"kind":"pointed","link":"7","count":"2","rows":"280000000000000003","frame":"f5010000c9000000aabbccdd1200c30000000102030405060708090a0b0c0d0e0f10010002000000000000000100000000000000050000000000000005000000000000000900000000000000090000000000000002050000000000000001050000000000000001"}}
+= {"form":"tape-event","event":{"kind":"pointed","link":"7","count":"2","rows":"280000000000000003","frame":"f5010000ca000000aabbccdd1200c40000000102030405060708090a0b0c0d0e0f1001000002000000000000000100000000000000050000000000000005000000000000000900000000000000090000000000000002050000000000000001050000000000000001"}}
 01                       # SHAPES 10.4 field 1 kind: 1, frame received (11.10)
-75                       # SHAPES 10.4 field 2 length: varint, 117 bytes of body
+76                       # SHAPES 10.4 field 2 length: varint, 118 bytes of body
 07 00 00 80              # SHAPES 10.4 body: link u32, 7 with bit 31 set: the pointer form
 02                       # SHAPES 10.4 body: the list: its count varint, 2
 28 00 00 00 00 00 00 00  # SHAPES 10.4 body: the list: the first chain number u64, 40
 03                       # SHAPES 10.4 body: the list: the next as a varint step up, 3: chain 43
 f5 01 00 00              # SHAPES 10.4 body: the frame, SHAPES 7.1 fields 1 to 3: magic, protocol version 1, reserved
-c9 00 00 00              # SHAPES 10.4 body: the frame, SHAPES 7.1 field 4 body length: u32, 201, as the whole frame says it
+ca 00 00 00              # SHAPES 10.4 body: the frame, SHAPES 7.1 field 4 body length: u32, 202, as the whole frame says it
 aa bb cc dd              # SHAPES 10.4 body: the frame, SHAPES 7.1 field 5 checksum: not read by the tape
-12 00 c3 00 00 00        # SHAPES 10.4 body: the frame, SHAPES 7.2: verb 0x12 APPEND, flags 0, length u32 195, as the whole message says it
+12 00 c4 00 00 00        # SHAPES 10.4 body: the frame, SHAPES 7.2: verb 0x12 APPEND, flags 0, length u32 196, as the whole message says it
 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 01 00  # SHAPES 10.4 body: the frame, SHAPES 7.4 APPEND field 1 group: resource id 1 to 16, group 1
+00                                                     # SHAPES 10.4 body: the frame, SHAPES 7.4 APPEND field 5 incarnation varint, 0
 02 00 00 00 00 00 00 00  # SHAPES 10.4 body: the frame, SHAPES 7.4 field 2 from u64, 2
 01 00 00 00 00 00 00 00  # SHAPES 10.4 body: the frame, SHAPES 7.4 field 3 to u64, 1
 05 00 00 00 00 00 00 00  # SHAPES 10.4 body: the frame, SHAPES 7.4 field 4 term u64, 5

@@ -15,7 +15,7 @@ use kernel::resource_id;
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, VERSION};
-use wire::link::{put_hello, Hello, Role};
+use wire::link::{put_hello, Hello};
 use wire::value::{put_value, Value};
 use wire::version::Version;
 use wire::Keys;
@@ -32,14 +32,7 @@ pub fn sealed(messages: &[u8]) -> Vec<u8> {
 /// A client's `HELLO` message.
 pub fn hello_msg() -> Vec<u8> {
     let mut m = Vec::new();
-    let h = Hello {
-        project: "shop",
-        version: VERSION,
-        lowest: VERSION,
-        role: Role::Client,
-        member: [0; 16],
-        nonce: [6; 16],
-    };
+    let h = Hello::client("shop", VERSION, [6; 16]);
     put_hello(&mut m, &h).unwrap();
     m
 }

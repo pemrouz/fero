@@ -68,12 +68,15 @@ pub enum Event<'a> {
         /// Whether it is the boot's last piece.
         end: bool,
     },
-    /// Kind 7: a bad batch found.
+    /// Kind 7: a bad batch found, named as its row's head names it, as
+    /// `REPAIR` names it (spec/HEAL.md 2.12).
     BadBatch {
         /// Its group.
         group: Group,
-        /// Its offset.
-        offset: u64,
+        /// The batch's index.
+        index: u64,
+        /// The batch's term.
+        term: u64,
     },
     /// Kind 8: call 1's buffer as handed in, whole (TE1).
     HandIn(&'a [u8]),
@@ -316,7 +319,7 @@ impl Event<'_> {
             Event::Free { .. } => 36,
             Event::Boot { .. } => 17,
             Event::Store { call, .. } => v(*call) + 1,
-            Event::BadBatch { .. } => GROUP + 8,
+            Event::BadBatch { .. } => GROUP + 16,
             Event::HandIn(b) => len64(b),
             Event::Open { name, options } => {
                 let n = len64(name.as_bytes());
@@ -381,9 +384,10 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             put_varint(out, *call);
             out.push(*code);
         }
-        Event::BadBatch { group, offset } => {
+        Event::BadBatch { group, index, term } => {
             put_group(out, group);
-            put_u64(out, *offset);
+            put_u64(out, *index);
+            put_u64(out, *term);
         }
         Event::HandIn(b) => out.extend_from_slice(b),
         Event::Open { name, options } => {

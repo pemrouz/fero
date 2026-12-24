@@ -102,7 +102,7 @@ fn maker(files: Files, size: u64, stop: Arc<AtomicBool>) -> thread::JoinHandle<u
 #[ignore = "a timed reading: run it alone, under the box's timing lock"]
 fn a_small_flush_beside_a_segment_being_made() {
     let dir = Scratch::new();
-    let opts = dir::Opts { project: "shop".into(), peer: 7, dials: lease::Dials::SHELL };
+    let opts = dir::Opts { project: "shop".into(), name: [7; 16], dials: lease::Dials::SHELL };
     let (on, _) = common::hook();
     let o = dir::open(Arc::new(RealDisk), dir.path(), &opts, on).unwrap();
     let b = boot::boot(&o.retired, o.life.member(), Dials::SHELL.piece).unwrap();
@@ -163,7 +163,7 @@ fn a_look_at_the_lock_beside_the_lease_thread() {
         let beside_fast = k % 2 == 1;
         let dir = Scratch::new();
         let dials = if beside_fast { fast } else { lease::Dials::SHELL };
-        let opts = dir::Opts { project: "shop".into(), peer: 7, dials };
+        let opts = dir::Opts { project: "shop".into(), name: [7; 16], dials };
         let (on, lost) = common::hook();
         let o = dir::open(Arc::new(RealDisk), dir.path(), &opts, on).unwrap();
         let look = o.life.look().unwrap();

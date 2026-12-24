@@ -21,12 +21,8 @@ use super::lists::{chains, rising, Rising};
 use super::read::Bad;
 use crate::frame::{loose_message, whole_len, APPEND, HEAD};
 use crate::num::{ix, ix64, len64};
+use crate::raft::{past_entry_head, past_fields};
 use crate::Reader;
-
-/// An `APPEND`'s bytes before its entries' count (SHAPES 7.4): the group
-/// 18, from, to and term 8 each, then the previous term, the previous
-/// index and the commit, 8 each.
-const APPEND_FIELDS: u64 = 66;
 
 /// A frame event in its pointer form, after its link: the count, at least
 /// 1, the list as a read-back's (each step up at least 1), then the frame
@@ -77,10 +73,9 @@ pub(super) fn pointed_messages(frame: &[u8], list: &[u8]) -> Option<u64> {
         let flags = r.u8().ok()?;
         let len = u64::from(r.u32().ok()?);
         if named.names(place) && verb == APPEND {
-            r.take(APPEND_FIELDS).ok()?;
+            past_fields(&mut r).ok()?;
             for _ in 0..r.varint().ok()? {
-                r.take(8).ok()?;
-                r.u8().ok()?;
+                past_entry_head(&mut r).ok()?;
             }
             if flags & crate::raft::CONTEXT != 0 {
                 let c = r.varint().ok()?;
@@ -173,7 +168,8 @@ fn leave_out_named(frame: &[u8], named: Named<'_>, out: &mut Vec<u8>) -> u64 {
 
 /// Puts the frame of an [`Event::Pointed`] back together into `out`: its
 /// bytes, each type 1 entry of an `APPEND` followed by the batch `batch`
-/// gives for the next row of `rows` (the event's list). It walks the
+/// gives for the next row of `rows` (the event's list); a member change's
+/// bytes are there. It walks the
 /// messages by their lengths, an `APPEND`'s by its entries, since its
 /// batches are not there.
 ///
@@ -234,13 +230,12 @@ fn put_back_named<'b>(
         // The message's bytes so far, as the whole frame holds them.
         let from = len64(out);
         let start = r;
-        r.take(APPEND_FIELDS).map_err(bad)?;
+        past_fields(&mut r).map_err(bad)?;
         let n = r.varint().map_err(bad)?;
         out.extend_from_slice(r.since(start));
         for _ in 0..n {
             let e = r;
-            r.take(8).map_err(bad)?;
-            let kind = r.u8().map_err(bad)?;
+            let kind = past_entry_head(&mut r).map_err(bad)?;
             out.extend_from_slice(r.since(e));
             if kind == 1 {
                 let b = list.next().and_then(&mut batch).ok_or(Bad::NotOneFrame)?;

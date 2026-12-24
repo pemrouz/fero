@@ -1229,14 +1229,7 @@ mod tests {
             self.e.act(|w, out| w.client_dial(me, link, ADDRESSES[ix(server)].as_bytes(), out));
             self.run(3);
             let mut m = Vec::new();
-            let hello = wire::link::Hello {
-                project: PROJECT,
-                version: 1,
-                lowest: 1,
-                role: Role::Client,
-                member: [0; 16],
-                nonce: [5; 16],
-            };
+            let hello = wire::link::Hello::client(PROJECT, 1, [5; 16]);
             wire::link::put_hello(&mut m, &hello).expect("a HELLO writes");
             self.send(link, &[m]);
             self.run(3);

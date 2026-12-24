@@ -189,7 +189,8 @@ pub enum Refused {
     /// A frame whose first byte is not `0xF5` (SHAPES 7.1 field 1).
     BadMagic,
     /// A field the shape says is zero that is not: a frame's reserved
-    /// field (7.1 field 3), a client's member id (7.3 `HELLO` field 5), a
+    /// field (7.1 field 3), a client's or a directory's own member id or
+    /// disk id (7.3 `HELLO` fields 5 and 7), a
     /// hint's fields 3, 6, 7, 10 and 19, a write's or a hint's path, a root
     /// call's fields 6, 7 and 10, an ask's or an answer's stage of 1 or 2,
     /// not built yet (7.5, 11.6), a resource check answer's method count,
@@ -229,8 +230,10 @@ pub enum Refused {
     /// 13): 1 for a write, 0 for a call and a hint, in slice 1; a write's or
     /// a call's call id of 0 (field 19, a count of attempts from 1); a
     /// `SUB`'s partition key of more than one step (7.6 field 7); a
-    /// picture's part of no row that is not its last; or a `DELTA` of no
-    /// run, or with a run of no record.
+    /// picture's part of no row that is not its last; a `DELTA` of no
+    /// run, or with a run of no record; or a `HELLO`'s code hash from a
+    /// client or a directory's own, or its fold version from any but a
+    /// member (7.3 fields 8 and 9).
     BadCount,
     /// A resource check answer's layout not in its one legal form (SHAPES
     /// 7.5 field 12), the whole map: a run of no slot, a gap, an overlap, a
@@ -274,9 +277,9 @@ pub enum Refused {
     /// Slice 2's: a list the shape says rises strictly that does not, or
     /// a peer named in two lists that share no peer: a snapshot's voters
     /// or learners, or a peer among both (SHAPES 7.4 `SNAPSHOT`, 9 field
-    /// 5); a `HINT`'s groups (7.3); a group record's voters, learners or
-    /// placement, the members record's members, a recover's kept copies or
-    /// a placement record's peers (8).
+    /// 5); a `HINT`'s groups and a `HELLO`'s fold versions (7.3); a group
+    /// record's voters, learners or placement, the members record's
+    /// members, a recover's kept copies or a placement record's peers (8).
     BadList,
     /// Slice 2's: a group record whose fields do not fit its kind (SHAPES
     /// 8, "The group record's kinds"): a founding with no voter, an empty

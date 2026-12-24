@@ -1,6 +1,7 @@
-= {"form":"tape-event","event":{"kind":"bad-batch","group":{"resource":"00000000000000000000000000000000","group":"1"},"offset":"12"}}
+= {"form":"tape-event","event":{"kind":"bad-batch","group":{"resource":"00000000000000000000000000000000","group":"1"},"index":"12","term":"3"}}
 07                       # SHAPES 10.4 field 1 kind: 7, bad batch found (11.10)
-1a                       # SHAPES 10.4 field 2 length: varint, 26 bytes of body
+22                       # SHAPES 10.4 field 2 length: varint, 34 bytes of body
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.4 body: group, SHAPES 2: the resource id, 16 bytes, zero as in the simulator
 01 00                    # SHAPES 10.4 body: group, SHAPES 2: the group number u16, 1
-0c 00 00 00 00 00 00 00  # SHAPES 10.4 body: offset u64, 12
+0c 00 00 00 00 00 00 00  # SHAPES 10.4 body: the bad batch's index u64 from its row's head, 12
+03 00 00 00 00 00 00 00  # SHAPES 10.4 body: the bad batch's term u64 from its row's head, 3
