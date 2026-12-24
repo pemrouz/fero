@@ -142,7 +142,6 @@ export const readHello = (body: Uint8Array): Hello => {
   if (bare && hashes.length !== 0) throw new Refused('BadCount', 'a code hash from a client or a directory')
   const n = r.varintOrBig()
   if (role !== 'member' && n !== 0) throw new Refused('BadCount', 'a fold version not from a member')
-  if (n > r.left()) throw new Refused('PastEnd')
   const folds: Fold[] = []
   for (let k = 0; k < n; k++) {
     const f = { schedule: r.varintBig(), fold: r.varintBig() }

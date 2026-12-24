@@ -73,6 +73,7 @@ const CASES: &[&str] = &[
     "bad-msg-hello-directory-folds",
     "bad-msg-hello-folds-fall",
     "bad-msg-hello-folds-twice",
+    "bad-msg-hello-folds-count-past",
     "bad-msg-hello-hashes-short",
     "bad-msg-hello-flags",
     "bad-msg-hello-trailing",
