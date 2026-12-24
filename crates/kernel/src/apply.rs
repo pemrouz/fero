@@ -257,6 +257,12 @@ impl Group {
     /// number, on an insert, which no judge takes yet, or on a bare mark to
     /// a slot past the group's count or `wire`'s 4,096, which no judge of
     /// this group takes. Each is a kernel fault, and the panic names it.
+    ///
+    /// Never inline: inside [`Group::apply`] its walk made the leader's
+    /// apply from tail rows count about 9 instructions a record more, by
+    /// callgrind on the fat LTO build, and one call an entry costs nothing
+    /// a record.
+    #[inline(never)]
     fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, mark: Option<Checked>, fx: &mut Effects) {
         let Group { opts, next, index, room, time, .. } = self;
         let batch = match mark {
