@@ -648,7 +648,6 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Pointer(p),
         Event::Tick { steady_ns: u64::MAX, wall_ms: 1 },
         Event::Fsync { durable: 1 << 33 },
-        Event::Free { free: u64::MAX, written: 1 << 40, reserve: 64 << 20, threads: u32::MAX },
         Event::Store { call: u64::MAX, code: 255 },
         Event::Boot { first: 0, last: u64::MAX, end: true },
         Event::BadBatch { group: g, offset: u64::MAX },
@@ -721,6 +720,7 @@ fn one_of_each() -> Vec<Event<'static>> {
             rows: &[40, 0, 0, 0, 0, 0, 0, 0, 3],
             frame: PART_POINTED_FRAME,
         },
+        Event::Free { free: u64::MAX, written: 1 << 40, reserve: 64 << 20, threads: u32::MAX },
     ]
 }
 

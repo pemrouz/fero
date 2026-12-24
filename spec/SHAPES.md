@@ -1048,7 +1048,7 @@ Modes: 1 `state`, 2 `log`.
 
 ### 11.10 Tape event kinds
 
-1 frame received, 2 journal pointer, 3 tick, 4 fsync done, 5 store call done, 6 boot replay, 7 bad batch found, 8 writes handed in, 9 link up, 10 link down, 11 a take, 12 a listen, 13 a read of rows, 14 an open or close of a resource, 15 a drain of the tape, 16 a read of health, 17 the effects digest (not an input), 18 a Raft fact (retired: a tape that holds one is refused, and the number is not used again), 19 a local subscription, 20 bytes sent on a link, 21 a log read, 22 a fresh point, 23 a hand-off, 24 a line call recorded, 25 a frame received in part. *Slice 2's draft:* 26 free space (HEAL 2.11).
+1 frame received, 2 journal pointer, 3 tick, 4 fsync done, 5 store call done, 6 boot replay, 7 bad batch found, 8 writes handed in, 9 link up, 10 link down, 11 a take, 12 a listen, 13 a read of rows, 14 an open or close of a resource, 15 a drain of the tape, 16 a read of health, 17 the effects digest (not an input), 18 a Raft fact (retired: a tape that holds one is refused, and the number is not used again), 19 a local subscription, 20 bytes sent on a link, 21 a log read, 22 a fresh point, 23 a hand-off, 24 a line call recorded, 25 a frame received in part, 26 free space (slice 2's draft, HEAL 2.11).
 
 Slice 2's kinds take 26 on, each at the step that first makes its input (10.4); kind 23's forms 13 and 14 are slice 4's, and slice 2's front-thread counts take forms from 15.
 

@@ -108,7 +108,7 @@ pub mod kind {
     /// Free space posted to the thread (spec/HEAL.md 2.11).
     pub const FREE: u8 = 26;
     /// The highest kind; every kind from 1 to it is drawn but [`RETIRED`].
-    pub const LAST: u8 = 25;
+    pub const LAST: u8 = 26;
 }
 
 /// Appends the header of a tape file: SHAPES 6.2, file kind 3, version 1.
