@@ -264,6 +264,14 @@ impl KernelPath {
         (bytes.to_vec(), count)
     }
 
+    /// How many rows were there at the last take (SHAPES 10.1 call 6, form
+    /// 4).
+    #[must_use]
+    pub fn count(&self) -> u64 {
+        self.arm();
+        self.g.count()
+    }
+
     /// Each answer waiting for a commit, in the order judged, as the world
     /// will send it once what it waits on commits.
     pub fn waiting(&self, out: &mut Vec<AnswerOut>) {
@@ -907,7 +915,8 @@ fn notice(n: &kernel::Notice, arena: &[u8]) -> Notice {
         let at = ix(s.at);
         arena[at..at + ix(s.len)].to_vec()
     });
-    Notice { row: n.row, version: version_from(n.version), remove: n.removed(), same: n.same(), bytes, before: None }
+    let (version, remove) = (version_from(n.version), n.flags & kernel::Notice::TYPE == Type::Remove.code());
+    Notice { row: n.row, version, remove, gone: n.removed(), same: n.same(), bytes, before: None }
 }
 
 /// What the group counted, as the world's tally.
@@ -1041,16 +1050,17 @@ mod tests {
         let arena = b"xxhello";
         let n = kernel::Notice { flags: 0, row: 4, version: v, bytes: Some(Span { at: 2, len: 5 }) };
         let w = notice(&n, arena);
-        assert_eq!((w.row, w.remove, w.same, w.bytes.as_deref()), (4, false, false, Some(&b"hello"[..])));
+        assert_eq!((w.row, w.remove, w.gone, w.same), (4, false, false, false));
+        assert_eq!(w.bytes.as_deref(), Some(&b"hello"[..]));
         // A field remove that found nothing: the row is still there.
         let remove = Type::Remove.code();
         let n = kernel::Notice { flags: remove | kernel::Notice::SAME, row: 1, version: v, bytes: None };
         let w = notice(&n, arena);
-        assert_eq!((w.remove, w.same, w.bytes), (false, true, None), "a field remove reads as a removed row");
+        assert_eq!((w.remove, w.gone, w.same, w.bytes), (true, false, true, None), "a field remove leaves the row");
         // A whole remove: the row is gone.
         let n = kernel::Notice { flags: remove | kernel::Notice::GONE, row: 1, version: v, bytes: None };
         let w = notice(&n, arena);
-        assert_eq!((w.remove, w.same, w.bytes), (true, false, None));
+        assert_eq!((w.remove, w.gone, w.same, w.bytes), (true, true, false, None));
     }
 
     /// The world's write of a whole row, with `guard`.

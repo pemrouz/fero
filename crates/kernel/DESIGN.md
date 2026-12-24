@@ -251,7 +251,7 @@ A left-out ask must change nothing, not even the mark. That is why the first row
 | absent, `undefined`, boolean | taken: a clean `{}` is made there | taken, changes nothing |
 | text, number, null | `bad-shape` | taken, changes nothing |
 | array | an index inside it, or equal to its length (an append), is taken and the array kept; any other step is `bad-shape` | its own index or `length` as the last step is `sparse-hole`; else taken |
-| bytes | an index or `length` reads a number, so a step below that is `bad-shape`; any other name is `shape-rule.3`'s | taken, changes nothing |
+| bytes | an index or `length` reads a number, so a step below that is `bad-shape`; any other name is `shape-rule.3`'s | an index inside them as the last step is taken, and spreads the others into an object (3.6); else taken, changes nothing |
 
 "Taken, changes nothing" still logs a remove, so the row's version moves. The rules refuse exactly what the log end refuses, so a legal write beside bytes always goes through (V5-48, V5-50, V5-59). Not built yet: `shape-rule.1`, `absent-path` for a missing parent (SURFACE 7.2 item 13).
 
@@ -536,7 +536,7 @@ A server folds a field edit into bytes, and a client folds the same record throu
 The version moves even when the value does not (`row-version.1`).
 
 **Where the laws are not enough**, the judge refuses the write before it reaches the fold (`shape-rule.2`, `.3`; 2.5, "Shape rules"). One of its refusals, `sparse-hole`, stands where `data` 5 throws.
-- Two edges are taken and copied from `data` 5. A write to an index inside an array, or at its end, keeps the array. A write below bytes at an index or `length` spreads the bytes into keys `0`, `1`, and on, with their numbers.
+- Two edges are taken and copied from `data` 5. A write to an index inside an array, or at its end, keeps the array. A write below bytes at an index or `length` spreads the bytes into keys `0`, `1`, and on, with their numbers; so does a remove of one of the numbers, for those left.
 - A step by one of the other eleven names of `Object.prototype` is left out, with the internal code (7.3 item 11). It is not copied, because `data` 5 reads a step as a JavaScript property: an inherited name reads what the prototype holds, so the two sides would split, and engines differ in it. `wire`'s edits refuse those names themselves too (`Refused::Inherited`).
 
 ### 3.7 The CRC

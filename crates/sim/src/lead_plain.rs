@@ -31,6 +31,7 @@ use crate::lead::{HandOutcome, Judged, Key, LogEntry, RecFact, TableItem, Val, V
 use crate::lead_plain_shapes::{self, Body, Head, Numbers, Outcome, Record, Step, Type, Value};
 use crate::num::{ix, ix64, len64};
 use alloc::collections::BTreeMap;
+use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -47,6 +48,13 @@ const NO_LEADER: u8 = 140;
 const MOVED: u8 = 141;
 const RETRY: u8 = 142;
 const GAP: u8 = 144;
+/// The kernel's own code for what it leaves out (its design, 2.5).
+const LEFT_OUT: u8 = 255;
+
+/// The names a JavaScript value inherits from `Object.prototype`, but
+/// `__proto__`: a path that holds one is left out (the kernel's design, 3.6).
+pub const INHERITED: &str = "constructor hasOwnProperty isPrototypeOf propertyIsEnumerable toLocaleString toString \
+     valueOf __defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__";
 
 /// What the stream table keeps for a call's number: a copy of a taken call
 /// that comes again is told `skipped`.
@@ -83,9 +91,9 @@ enum Tree {
     Int(i64),
     Text(Vec<u8>),
     Object(Vec<(Vec<u8>, Tree)>),
-    /// A `Uint8Array`, in the `bytes` configuration only.
+    /// A `Uint8Array`.
     Bytes(Vec<u8>),
-    /// An array, in the `shapes` configuration only (V5-59).
+    /// An array (V5-59).
     Array(Vec<Tree>),
 }
 
@@ -110,31 +118,23 @@ impl Tree {
         !matches!(self, Tree::Object(_) | Tree::Bytes(_) | Tree::Array(_)) && self == other
     }
 
-    /// Whether a field write at `path` steps below bytes by a name, which
-    /// `wire`'s edits refuse (`shape-rule.3`): a step whose parent holds
-    /// bytes. The world sends no index or `length` below bytes, whose
-    /// spread into keys this model does not hold, so it stops on one.
+    /// Whether a field write at `path` steps below bytes by a name that is
+    /// not an index or `length`, which `wire`'s edits refuse (`shape-rule.3`).
     fn below_bytes(&self, path: &[Vec<u8>]) -> bool {
-        let mut cur = self;
-        for step in path {
-            match cur {
-                Tree::Bytes(_) => {
-                    let index = step == b"length" || (!step.is_empty() && step.iter().all(u8::is_ascii_digit));
-                    assert!(!index, "plain: the world writes no index or length below bytes");
-                    return true;
-                }
-                Tree::Object(fs) => match fs.iter().find(|(k, _)| k == step) {
-                    Some((_, v)) => cur = v,
-                    None => return false,
-                },
-                Tree::Array(items) => match item_index(step).and_then(|i| items.get(ix64(i))) {
-                    Some(v) => cur = v,
-                    None => return false,
-                },
-                _ => return false,
-            }
+        let Some((step, rest)) = path.split_first() else { return false };
+        match self {
+            Tree::Bytes(_) => step != b"length" && item_index(step).is_none(),
+            _ => self.child(step).is_some_and(|t| t.below_bytes(rest)),
         }
-        false
+    }
+
+    /// What an object or an array holds at `step`.
+    fn child(&self, step: &[u8]) -> Option<&Tree> {
+        match self {
+            Tree::Object(fs) => fs.iter().find(|(k, _)| k == step).map(|(_, v)| v),
+            Tree::Array(items) => items.get(ix64(item_index(step)?)),
+            _ => None,
+        }
     }
 
     /// What `shape-rule.2` refuses of a field write at `path`, or with
@@ -144,14 +144,16 @@ impl Tree {
     /// array takes an index inside it (its item read next) and, for a
     /// write, one at its length (an append, nothing below); any other step
     /// refuses a write, `bad-shape`, and a remove's last step that is an
-    /// item of it or its `length` is `sparse-hole`. Absent, `undefined`, a
-    /// boolean or bytes end the walk: no refusal of this rule.
+    /// item of it or its `length` is `sparse-hole`. One of some bytes, or
+    /// their `length`, is a number, so a write below it is `bad-shape`.
+    /// Absent, `undefined` or a boolean ends the walk: no refusal of this
+    /// rule.
     fn shape(&self, path: &[Vec<u8>], remove: bool) -> Option<u8> {
         let mut cur = self;
         for (n, step) in path.iter().enumerate() {
             let last = n + 1 == path.len();
             cur = match cur {
-                Tree::Object(fs) => &fs.iter().find(|(k, _)| k == step)?.1,
+                Tree::Object(_) => cur.child(step)?,
                 Tree::Null | Tree::Int(_) | Tree::Text(_) => return (!remove).then_some(BAD_SHAPE),
                 Tree::Array(items) => match item_index(step) {
                     Some(i) if i < len64(items) && remove && last => return Some(SPARSE_HOLE),
@@ -160,7 +162,11 @@ impl Tree {
                     _ if remove => return (last && step == b"length").then_some(SPARSE_HOLE),
                     _ => return Some(BAD_SHAPE),
                 },
-                Tree::Undefined | Tree::False | Tree::True | Tree::Bytes(_) => return None,
+                Tree::Bytes(b) => {
+                    let number = step == b"length" || item_index(step).is_some_and(|i| i < len64(b));
+                    return (number && !last && !remove).then_some(BAD_SHAPE);
+                }
+                Tree::Undefined | Tree::False | Tree::True => return None,
             };
         }
         None
@@ -182,36 +188,39 @@ fn tree_of(v: &Val) -> Tree {
     }
 }
 
-/// The value at a path, or `undefined` when a step is missing or goes
-/// through something that is neither an object nor an array that holds
-/// the item (`data` 5's `leafAt`).
-fn read_at<'a>(t: &'a Tree, path: &[Vec<u8>]) -> Option<&'a Tree> {
-    let mut cur = t;
-    for step in path {
-        cur = match cur {
-            Tree::Object(fs) => &fs.iter().find(|(k, _)| k == step)?.1,
-            Tree::Array(items) => items.get(ix64(item_index(step)?))?,
-            _ => return None,
-        };
+/// The value at a path, or none when a step is missing or goes through
+/// something that holds nothing by its name (`data` 5's `leafAt`). Bytes
+/// hold a number at each index and at `length`.
+fn read_at(t: &Tree, path: &[Vec<u8>]) -> Option<Tree> {
+    let Some((step, rest)) = path.split_first() else { return Some(t.clone()) };
+    if let Tree::Bytes(b) = t {
+        let all = (step == b"length").then_some(len64(b));
+        let n = all.or_else(|| b.get(ix64(item_index(step)?)).map(|n| u64::from(*n)))?;
+        return read_at(&Tree::Int(i64::try_from(n).ok()?), rest);
     }
-    Some(cur)
+    read_at(t.child(step)?, rest)
+}
+
+/// Bytes as the object an edit below them leaves: their numbers, under `0`,
+/// `1` and on.
+fn spread(b: &[u8]) -> Tree {
+    Tree::Object((0u64..).zip(b).map(|(i, n)| (i.to_string().into_bytes(), Tree::Int(i64::from(*n)))).collect())
 }
 
 /// `data` 5's field write: no change when the leaf is already the same
 /// value; else an index inside an array sets its item and one at its
-/// length appends, the array kept (V5-59); every other parent that is not
-/// an object becomes `{}`, and a new field goes last.
+/// length appends, the array kept (V5-59); bytes spread into an object;
+/// every other parent that is not an object becomes `{}`, and a new field
+/// goes last.
 fn write_at(t: &mut Tree, path: &[Vec<u8>], value: Tree) {
-    let old = read_at(t, path).unwrap_or(&Tree::Undefined);
-    if old.same(&value) {
-        return;
+    if !read_at(t, path).unwrap_or(Tree::Undefined).same(&value) {
+        put_at(t, path, value);
     }
-    put_at(t, path, value);
 }
 
 /// Puts `value` at `path` below `cur`, a step at a time: an array keeps
-/// an index inside it or at its length, any other parent that is not an
-/// object becomes `{}`.
+/// an index inside it or at its length, bytes spread, and any other parent
+/// that is not an object becomes `{}`.
 fn put_at(cur: &mut Tree, path: &[Vec<u8>], value: Tree) {
     let Some((step, rest)) = path.split_first() else {
         *cur = value;
@@ -228,8 +237,10 @@ fn put_at(cur: &mut Tree, path: &[Vec<u8>], value: Tree) {
         put_at(&mut items[ix64(i)], rest, value);
         return;
     }
-    if !matches!(cur, Tree::Object(_)) {
-        *cur = Tree::Object(Vec::new());
+    match cur {
+        Tree::Object(_) => {}
+        Tree::Bytes(b) => *cur = spread(b),
+        _ => *cur = Tree::Object(Vec::new()),
     }
     let Tree::Object(fs) = cur else { unreachable!("made an object above") };
     let at = match fs.iter().position(|(k, _)| k == step) {
@@ -245,7 +256,8 @@ fn put_at(cur: &mut Tree, path: &[Vec<u8>], value: Tree) {
 /// `data` 5's field remove: nothing when a parent is missing or neither
 /// an object nor an array that holds the item, when the field is
 /// missing, or when it holds `undefined`. An array a remove goes through
-/// is kept; its own item, which the judge refuses, is never removed.
+/// is kept; its own item, which the judge refuses, is never removed. One
+/// of some bytes removed spreads the others.
 fn remove_at(t: &mut Tree, path: &[Vec<u8>]) {
     let Some((last, parents)) = path.split_last() else { return };
     let mut cur = t;
@@ -261,6 +273,11 @@ fn remove_at(t: &mut Tree, path: &[Vec<u8>]) {
             }
             _ => return,
         };
+    }
+    if let Tree::Bytes(b) = cur {
+        if item_index(last).is_some_and(|i| i < len64(b)) {
+            *cur = spread(b);
+        }
     }
     let Tree::Object(fs) = cur else { return };
     if let Some(i) = fs.iter().position(|(k, _)| k == last) {
@@ -292,6 +309,12 @@ fn steps_of(k: &Key) -> Vec<Vec<u8>> {
 /// A key's steps as SHAPES's text steps.
 fn steps_out(key: &[Vec<u8>]) -> Vec<Step> {
     key.iter().map(|s| Step::Text(s.clone())).collect()
+}
+
+/// A key's bytes, as [`Plain`] shows them.
+#[must_use]
+pub fn key_bytes(k: &Key) -> Vec<u8> {
+    key_out(&steps_of(k))
 }
 
 /// A key's bytes as this model shows a row's key: SHAPES's row-key list
@@ -349,7 +372,7 @@ fn texts(steps: Vec<Step>) -> Vec<Vec<u8>> {
 }
 
 /// One record, as this model reads and writes it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Item {
     /// A data change, or a number with no change.
     change: bool,
@@ -379,19 +402,8 @@ fn read(data: &[u8]) -> (u64, Vec<Item>) {
 fn item_from(r: Record) -> Item {
     assert!(r.more.is_empty() && !r.mark && r.tail.is_empty(), "plain: a record field not in the model");
     let n = r.numbers.expect("plain: a record kind not in the model");
-    let mut it = Item {
-        change: true,
-        remove: false,
-        seq: r.seq,
-        stream: n.stream,
-        number: n.number,
-        floor: n.floor,
-        key: Vec::new(),
-        path: Vec::new(),
-        value: None,
-        outcome: 0,
-        code: 0,
-    };
+    let mut it =
+        Item { change: true, seq: r.seq, stream: n.stream, number: n.number, floor: n.floor, ..Item::default() };
     match r.body {
         Body::Change(c) => {
             assert!(c.ty != Type::Insert && c.at.is_none(), "plain: an insert is not in the model");
@@ -472,6 +484,20 @@ struct Said {
 struct Line {
     mark: u64,
     said: BTreeMap<u64, (Said, u64)>,
+}
+
+/// A committed record that moved its row's version: what a take tells of
+/// the row is folded from these.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub key: Vec<u8>,
+    /// The row's version after the record, and whether the row is there.
+    pub version: Version,
+    pub here: bool,
+    /// The record was a remove, of the row or of a field.
+    pub remove: bool,
+    /// The record left the row's value as it was.
+    pub same: bool,
 }
 
 /// What the judge reads, at one point of the log.
@@ -556,11 +582,16 @@ fn fold_both(facts: &mut Facts, values: &mut Values, index: u64, data: &[u8]) ->
     }
     let (time, items) = read(data);
     facts.time = facts.time.max(time);
-    let mut recs = Vec::new();
+    let (mut recs, mut moved) = (Vec::new(), Vec::new());
     for it in &items {
         let here = facts.rows.get(&it.key).is_some_and(|f| f.here);
+        let same = here && values.get(&it.key).is_some_and(|t| leaves(t, it));
         fold_value(values, here, it);
         let before = facts.fold(it, index);
+        if let Some(f) = facts.rows.get(&it.key).filter(|f| f.version != before) {
+            let (key, version) = (key_out(&it.key), version(f.version));
+            moved.push(Moved { key, version, here: f.here, remove: it.remove, same });
+        }
         recs.push(RecFact {
             slot: slot_of_part(&it.key[0]),
             seq: it.seq,
@@ -570,7 +601,22 @@ fn fold_both(facts: &mut Facts, values: &mut Values, index: u64, data: &[u8]) ->
             change: it.change,
         });
     }
-    Some(EntryFacts { time, recs })
+    Some(EntryFacts { time, recs, moved })
+}
+
+/// Whether a change leaves its row, there with the value `t`, as it was,
+/// by `Object.is` (SHAPES 10.6): a set of the value there already, or a
+/// remove of a field that is not.
+fn leaves(t: &Tree, it: &Item) -> bool {
+    match &it.value {
+        Some(v) => read_at(t, &it.path).unwrap_or(Tree::Undefined).same(v),
+        None if it.path.is_empty() => false,
+        None => {
+            let mut after = t.clone();
+            remove_at(&mut after, &it.path);
+            after == *t
+        }
+    }
 }
 
 /// Folds one record into the values. `here`: the row was there before.
@@ -799,6 +845,10 @@ fn plan(fact: Fact, c: &Change, shape: Option<u8>) -> Plan {
     if c.path.iter().any(|s| s.as_slice() == b"__proto__") {
         return Plan::Refuse(BAD_KEY, None);
     }
+    // Any other name `Object.prototype` holds, from the path alone too.
+    if c.path.iter().any(|s| INHERITED.split(' ').any(|name| name.as_bytes() == s)) {
+        return Plan::Refuse(LEFT_OUT, None);
+    }
     // On a row there, read at the log end: a field write below bytes by a
     // name, `bad-shape` (`shape-rule.3`, V5-50); then `shape-rule.2`'s
     // kinds, `bad-shape` or `sparse-hole` (V5-59). Before `absent-row`.
@@ -819,41 +869,32 @@ fn plan(fact: Fact, c: &Change, shape: Option<u8>) -> Plan {
     Plan::Change
 }
 
+/// The verdict of a plan on a key with these facts, and what the write is
+/// told. `seq`: the sequence its record would take.
+fn verdict_of(p: Plan, fact: Fact, seq: u64) -> (Verdict, Said) {
+    let done = |v| Said { code: OK, version: Some(v), current: None, skipped: false };
+    match p {
+        Plan::Refuse(code, current) => {
+            let verdict =
+                if code == CONFLICT { Verdict::Conflict(version(fact.version)) } else { Verdict::Refused(code) };
+            (verdict, Said { code, version: None, current, skipped: false })
+        }
+        Plan::Nothing => (Verdict::Nothing(version(fact.version)), done(fact.version)),
+        Plan::Change => (Verdict::Taken(version((0, seq))), done((0, seq))),
+    }
+}
+
 /// The record a write puts in the log, by its plan.
 fn item_of(c: &Change, key: Vec<Vec<u8>>, p: Plan, seq: u64, (stream, number, floor): (u64, u64, u64)) -> Item {
-    let mut it = Item {
-        change: true,
-        remove: matches!(c.kind, ChangeKind::Remove),
-        seq,
-        stream,
-        number,
-        floor,
-        key,
-        path: Vec::new(),
-        value: None,
-        outcome: 0,
-        code: 0,
-    };
+    let it = Item { seq, stream, number, floor, key, ..Item::default() };
     match p {
-        Plan::Refuse(code, _) => {
-            it.change = false;
-            it.remove = false;
-            it.outcome = 1;
-            it.code = code;
-        }
-        Plan::Nothing => {
-            it.change = false;
-            it.remove = false;
-            it.outcome = 2;
-        }
+        Plan::Refuse(code, _) => Item { outcome: 1, code, ..it },
+        Plan::Nothing => Item { outcome: 2, ..it },
         Plan::Change => {
-            it.path.clone_from(&c.path);
-            if let ChangeKind::Set(v) = &c.kind {
-                it.value = Some(tree_of(v));
-            }
+            let value = if let ChangeKind::Set(v) = &c.kind { Some(tree_of(v)) } else { None };
+            Item { change: true, remove: value.is_none(), path: c.path.clone(), value, ..it }
         }
     }
-    it
 }
 
 /// Folds the step's records not yet folded into a copy's kept log end.
@@ -1183,20 +1224,8 @@ impl Plain {
             AskBody::Call(_) => {
                 // A call: its number goes in a record with no change, and it
                 // runs; its answer waits for the run.
-                let it = Item {
-                    change: false,
-                    remove: false,
-                    seq,
-                    stream: ask.stream,
-                    number: ask.number,
-                    floor: ask.floor,
-                    key,
-                    path: Vec::new(),
-                    value: None,
-                    outcome: 3,
-                    code: 0,
-                };
-                items.push(it);
+                let (stream, number, floor) = num;
+                items.push(Item { seq, stream, number, floor, key, outcome: 3, ..Item::default() });
                 let run =
                     Run { reply: reply(ask, CALL_SAID), rests: vec![Rest::Batch], ended: None, stream: ask.stream, on };
                 runs.insert((ask.session, ask.link_ask), run);
@@ -1205,27 +1234,16 @@ impl Plain {
         };
         let fact = facts.rows.get(&key).copied().unwrap_or(Fact { version: (0, 0), here: false });
         let p = plan(fact, c, shape);
-        let (verdict, said) = match p {
-            Plan::Refuse(code, current) => {
-                let verdict =
-                    if code == CONFLICT { Verdict::Conflict(version(fact.version)) } else { Verdict::Refused(code) };
-                let said = Said { code, version: None, current, skipped: false };
-                if ask.copy == 0 {
-                    // A first send's refusal stays out of the log.
-                    owe(rest, reply(ask, said));
-                    return (Judged { verdict, stamped: None, mark }, now);
-                }
-                (verdict, said)
-            }
-            Plan::Nothing => (
-                Verdict::Nothing(version(fact.version)),
-                Said { code: OK, version: Some(fact.version), current: None, skipped: false },
-            ),
-            Plan::Change => (
-                Verdict::Taken(version((0, seq))),
-                Said { code: OK, version: Some((0, seq)), current: None, skipped: false },
-            ),
-        };
+        let (verdict, said) = verdict_of(p, fact, seq);
+        // What is left out is told so at once and never logged. A first
+        // send's refusal stays out of the log.
+        if said.code == LEFT_OUT {
+            return (Judged { verdict, stamped: None, mark }, vec![reply(ask, said)]);
+        }
+        if matches!(p, Plan::Refuse(..)) && ask.copy == 0 {
+            owe(rest, reply(ask, said));
+            return (Judged { verdict, stamped: None, mark }, now);
+        }
         owe(Rest::Batch, reply(ask, said));
         items.push(item_of(c, key, p, seq, num));
         (Judged { verdict, stamped: Some(version((0, seq))), mark: ask.number }, now)
@@ -1285,32 +1303,19 @@ impl Plain {
             let seq = facts.seqs[ix(s)] + 1;
             let shape = shape_at(&mut groups[ix(group)], k, tail, &m.items, c);
             let p = plan(fact, c, shape);
-            let (verdict, said) = match p {
-                Plan::Refuse(code, current) => {
-                    let verdict = if code == CONFLICT {
-                        Verdict::Conflict(version(fact.version))
-                    } else {
-                        Verdict::Refused(code)
-                    };
-                    // A hand-in is never sent again: its refusal stays out of
-                    // the log.
-                    let o = to_hand(*link, Said { code, version: None, current, skipped: false });
-                    match rest {
-                        Rest::Entry(i) if i <= commit => now.push(o),
-                        _ => m.waits.push((rest, For::Call, o)),
-                    }
-                    js.push(Judged { verdict, stamped: None, mark: own });
-                    continue;
+            let (verdict, said) = verdict_of(p, fact, seq);
+            // A hand-in is never sent again: its refusal stays out of the
+            // log.
+            if matches!(p, Plan::Refuse(..)) {
+                let o = to_hand(*link, said);
+                match rest {
+                    _ if said.code == LEFT_OUT => now.push(o),
+                    Rest::Entry(i) if i <= commit => now.push(o),
+                    _ => m.waits.push((rest, For::Call, o)),
                 }
-                Plan::Nothing => (
-                    Verdict::Nothing(version(fact.version)),
-                    Said { code: OK, version: Some(fact.version), current: None, skipped: false },
-                ),
-                Plan::Change => (
-                    Verdict::Taken(version((0, seq))),
-                    Said { code: OK, version: Some((0, seq)), current: None, skipped: false },
-                ),
-            };
+                js.push(Judged { verdict, stamped: None, mark: own });
+                continue;
+            }
             m.waits.push((Rest::Batch, For::Call, to_hand(*link, said)));
             m.items.push(item_of(c, key, p, seq, (0, seq, seq)));
             fold_items(m);
