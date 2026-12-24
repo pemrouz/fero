@@ -29,7 +29,7 @@ const drained = (c: Client): { asks: { link: number, ask: Ask }[], verbs: number
 /** An answer to `ask`: done with a check for a hint, else of code `code`. */
 const answer = (ask: Ask, code = 0): Answer => ({
   ask: ask.ask, stage: 0, code, version: null, skipped: false, retryAfter: null, where: null,
-  current: null, reason: null, result: null, methods: 0,
+  current: null, reason: null, result: null, methods: 0, home: null,
   check: ask.check !== null && code === 0 ? layout() : null,
 })
 

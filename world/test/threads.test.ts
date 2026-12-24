@@ -229,7 +229,7 @@ test('an ask that makes several records is one write: a batch, a merge, a room w
     let at = 7
     const did = batches.map((bodies, i) => ({ resource, group: 0, index: 3 + i, bytes: written((w) => putBatch(w, { resource, group: 0, term: 2, base: at, time: 0 }, bodies.map((body) => ({ seq: at++, more: new Uint8Array(0), body, tail: new Uint8Array(0) })))) }))
     const all = (kind: number): Did[] => did.map((d) => ({ kind, ...d }))
-    const answer = frame((w) => putAnswer(w, { ask: 1, stage: 0, code: 0, version: { epoch: 0, seq }, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }))
+    const answer = frame((w) => putAnswer(w, { ask: 1, stage: 0, code: 0, version: { epoch: 0, seq }, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null, home: null }))
     return life([FRONT, [
       ...start(1), up(LINK), { ...whole(LINK, frame(ask(1, 'orders', 0, asked))), did: all(SEALED) },
       { ...tick(40), did: all(APPENDED) }, { ...tick(50), did: [...all(COMMITTED), ...all(APPLIED)], frames: [{ link: LINK, bytes: answer }] }, ...ticks(60, 80),
@@ -288,7 +288,7 @@ test('a picture holds a write by its place, whether or not its row is still ther
     const all = (kind: number): Did[] => batches.map((rs, i) => ({ kind, resource, group: 0, index: 3 + i, bytes: written((w) => putBatch(w, { resource, group: 0, term: 2, base: (rs[0] as LogRecord).seq, time: 0 }, rs)) }))
     const item = (x: Did1): AskItem => ({ kind: 'write', write: { change: change(x), guard: { kind: 'none' } } })
     const asks = did.map((x, i) => ask(i + 1, 'orders', 0, { item: item(x), ...(x.and === undefined ? {} : { more: [item(x.and)] }) }))
-    const answers = batches.map((rs, i) => (w: Writer): void => putAnswer(w, { ask: i + 1, stage: 0, code: 0, version: { epoch: 0, seq: (rs.at(-1) as LogRecord).seq }, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }))
+    const answers = batches.map((rs, i) => (w: Writer): void => putAnswer(w, { ask: i + 1, stage: 0, code: 0, version: { epoch: 0, seq: (rs.at(-1) as LogRecord).seq }, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null, home: null }))
     const sub = (of: string | null): Step => whole(OTHER, frame((w) => putSub(w, { sub: 1, resource, selector: of === null ? WHOLE : PARTITION, mode: STATE, group: 0, cursor: [], key: of === null ? null : [of] })))
     const sent = ({ again: _a, delta, at, has, ...more }: Part) => frame((w) => {
       const place = (x: number) => [{ slot, at: { epoch: 0, seq: x } }]

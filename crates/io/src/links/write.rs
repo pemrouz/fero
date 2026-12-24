@@ -280,6 +280,7 @@ mod tests {
                 result: None,
                 methods: 0,
                 check: None,
+                home: None,
             };
             wire::answer::put_answer(&mut f, &a).unwrap();
         }

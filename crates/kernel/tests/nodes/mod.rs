@@ -406,6 +406,7 @@ fn answer_msg(ask: u64, code: u8, version: Option<u64>, moved_to: Option<&str>) 
         result: None,
         methods: 0,
         check: None,
+        home: None,
     };
     let mut out = Vec::new();
     wire::answer::put_answer(&mut out, &a).unwrap();

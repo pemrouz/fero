@@ -568,6 +568,7 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
         result: Some(&v),
         methods: 0,
         check: None,
+        home: None,
     };
     let hello = Hello::client("shop", 1, [5; 16]);
     let mut buf: Vec<u8> = Vec::with_capacity(1 << 16);

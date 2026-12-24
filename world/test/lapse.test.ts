@@ -111,7 +111,7 @@ const askFrame = (n: number): Uint8Array => frameOf((w) => putAsk(w, {
   rows: [], path: [], item: { kind: 'write', write: { change: { type: 'update', rows: [ROW], path: [], at: null, value: 0 }, guard: { kind: 'none' } } }, call: null,
 }))
 const answerFrame = (n: number, code: number): Uint8Array => frameOf((w) => putAnswer(w, {
-  ask: n, stage: 0, code, version: null, skipped: false, retryAfter: code === 140 ? 10 : null, where: null, current: null, reason: null, result: null, methods: 0, check: null,
+  ask: n, stage: 0, code, version: null, skipped: false, retryAfter: code === 140 ? 10 : null, where: null, current: null, reason: null, result: null, methods: 0, check: null, home: null,
 }))
 
 test('M-lease: the watch takes the first answer to the latest copy that ends a write', () => {

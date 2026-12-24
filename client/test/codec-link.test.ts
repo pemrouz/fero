@@ -7,7 +7,7 @@ import { endMessage, readMessage } from '../src/codec/frame.ts'
 import { type Hello, type Ping, putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
 import { type Ask, type AskBody, type AskHead, type AskNumbers, beginAsk, encodeAskCall, encodeAskItem, putAsk, putAskBody, readAsk } from '../src/codec/ask.ts'
 import { isNamed } from '../src/codec/code.ts'
-import { type Answer, type CheckAnswer, type Group, hasCurrent, hasReason, hasRetry, hasWhere, putAnswer, readAnswer } from '../src/codec/answer.ts'
+import { type Answer, type CheckAnswer, type Group, hasCurrent, hasHome, hasReason, hasRetry, hasWhere, putAnswer, readAnswer } from '../src/codec/answer.ts'
 import { again, hex, bytes, putRefuses, refuses, write } from './bytes.ts'
 
 /** A message's body, read by `read` after its head: for bytes made by hand. */
@@ -325,7 +325,7 @@ test('ASK: the read refuses by wire\'s names, in wire\'s order', () => {
 })
 
 test('ANSWER: each code\'s fields round trip, and only with their code', () => {
-  const base: Answer = { ask: 3, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }
+  const base: Answer = { ask: 3, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null, home: null }
   const layout = [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2048, group: 1 }]
   const check: CheckAnswer = {
     resource: R, version: 1, incarnation: 2 ** 53 - 1, layout,
@@ -353,7 +353,9 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     { ...base, check },
     { ...base, code: 50, current: { epoch: 0, seq: 80 }, check },
     { ...base, version: { epoch: 0, seq: 77 }, check },
-    { ...base, code: 124 },
+    { ...base, code: 124, home: 2 },
+    { ...base, code: 124, home: 0 },
+    { ...base, code: 124, home: 2 ** 53 - 1 },
     // An op's done answer: its version and the number it made.
     { ...base, version: { epoch: 0, seq: 77 }, result: { value: 4 } },
   ]
@@ -365,6 +367,9 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     [{ ...base, skipped: true, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'skipped with a version'],
     [{ ...base, skipped: true, result: { value: 1 }, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'skipped with a result and a version'],
     [{ ...base, code: 124, check }, 'BadFlags', 'a check\'s answer with wrong-cluster'],
+    [{ ...base, code: 124 }, 'Unencodable', 'wrong-cluster with no home incarnation'],
+    [{ ...base, home: 2 }, 'Unencodable', 'a home incarnation with done'],
+    [{ ...base, code: 124, home: 2 ** 53 }, 'UnsafeNumber', 'a home incarnation past 2^53'],
     [{ ...base, stage: 3 }, 'BadCode', 'stage 3'],
     [{ ...base, stage: 1 }, 'NotZero', 'stage 1, named but not built'],
     [{ ...base, stage: 2 }, 'NotZero', 'stage 2, named but not built'],
@@ -441,21 +446,23 @@ const ELEVEN_SEVEN: Record<number, string> = {
   140: 'no-leader', 141: 'moved', 142: 'retry', 143: 'end', 144: 'gap', 145: 'stale-attempt', 146: 'empty',
 }
 
-// SHAPES 7.5's ANSWER fields 6 to 9, and the codes each rides with, by name: retry after with
-// no-leader, moved, retry and the "not now" block (70 to 89); where with moved; current with
-// conflict and fenced; reason with rule, invalid, schema and threw.
+// SHAPES 7.5's ANSWER fields 6 to 9 and 13, and the codes each rides with, by name: retry after
+// with no-leader, moved, retry and the "not now" block (70 to 89); where with moved; current
+// with conflict and fenced; reason with rule, invalid, schema and threw; home incarnation with
+// wrong-cluster.
 const notNow = (code: number): boolean => code >= 70 && code <= 89
-const RIDES: Record<'retryAfter' | 'where' | 'current' | 'reason', (code: number) => boolean> = {
+const RIDES: Record<'retryAfter' | 'where' | 'current' | 'reason' | 'home', (code: number) => boolean> = {
   retryAfter: (code) => notNow(code) || ['no-leader', 'moved', 'retry'].includes(ELEVEN_SEVEN[code] ?? ''),
   where: (code) => ELEVEN_SEVEN[code] === 'moved',
   current: (code) => ['conflict', 'fenced'].includes(ELEVEN_SEVEN[code] ?? ''),
   reason: (code) => ['rule', 'invalid', 'schema', 'threw'].includes(ELEVEN_SEVEN[code] ?? ''),
+  home: (code) => ELEVEN_SEVEN[code] === 'wrong-cluster',
 }
 
 test('ANSWER: each code SHAPES 11.7 names reads with the fields 7.5 gives it, and no other code reads', () => {
   assert.equal(Object.keys(ELEVEN_SEVEN).length, 77)
-  const base: Answer = { ask: 3, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }
-  const given = { retryAfter: 250, where: '10.0.0.2:7000', current: { epoch: 0, seq: 5 }, reason: 'no' }
+  const base: Answer = { ask: 3, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null, home: null }
+  const given = { retryAfter: 250, where: '10.0.0.2:7000', current: { epoch: 0, seq: 5 }, reason: 'no', home: 2 }
   const fields = Object.keys(RIDES) as (keyof typeof RIDES)[]
   let named = 0
   for (let code = 0; code <= 255; code++) {
@@ -471,7 +478,7 @@ test('ANSWER: each code SHAPES 11.7 names reads with the fields 7.5 gives it, an
     }
     named++
     const carried = fields.filter((f) => RIDES[f](code))
-    for (const f of fields) assert.equal(({ retryAfter: hasRetry, where: hasWhere, current: hasCurrent, reason: hasReason })[f](code), carried.includes(f), `code ${code}: ${f}`)
+    for (const f of fields) assert.equal(({ retryAfter: hasRetry, where: hasWhere, current: hasCurrent, reason: hasReason, home: hasHome })[f](code), carried.includes(f), `code ${code}: ${f}`)
     if (carried.length === 0) assert.equal(readAnswer(0, bare).code, code)
     else refuses(() => readAnswer(0, bare), 'PastEnd', `code ${code}`)
     const a: Answer = { ...base, code }
@@ -500,7 +507,7 @@ test('the link writers refuse a text that is not a string, and a list that is no
     [{ ...call, path: 7 as unknown as string[] }, 'a field path that is a number'],
     [ask({ item: { kind: 'write', write: { change: { type: 'update', rows: 'u1' as unknown as string[], path: [], at: null, value: 1 }, guard: { kind: 'none' } } } }), 'a change\'s key that is a string'],
   ] as [Ask, string][]) putRefuses(putAsk, a, 'Unencodable', what)
-  const base: Answer = { ask: 3, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }
+  const base: Answer = { ask: 3, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null, home: null }
   const group: Group = { number: 0, incarnation: 0, leader: 0, members: [{ peer: 1n, id: id(1), address: 'a' }] }
   const layout = [{ first: 0, len: 4096, group: 0 }]
   const checkAnswer: CheckAnswer = { resource: R, version: 1, incarnation: 0, layout, groups: [group] }
@@ -565,6 +572,10 @@ test('ANSWER: the read refuses by wire\'s names, in wire\'s order', () => {
   const wide = (tail: string): Uint8Array => write((w) => { w.raw(bytes('03' + '00' + '8c')); w.varintBig(2n ** 53n); w.raw(bytes('00' + tail)) })
   refuses(() => readAnswer(0, wide('')), 'UnsafeNumber')
   refuses(() => readAnswer(0, wide('00')), 'Trailing')
+  // A home incarnation past 2^53 (field 13), the same.
+  const home = (tail: string): Uint8Array => body('03' + '00' + '7c' + '00' + '8080808080808010' + tail)
+  refuses(() => readAnswer(0, home('')), 'UnsafeNumber')
+  refuses(() => readAnswer(0, home('00')), 'Trailing')
   // Each other field kept as a JavaScript number, the same: the ask number, the method table
   // version, the check's incarnation and a group's.
   const W53 = '8080808080808010'

@@ -152,6 +152,7 @@ fn corpus() -> Vec<Vec<u8>> {
         result: None,
         methods: 0,
         check: None,
+        home: None,
     };
     put_answer(&mut m, &done).unwrap();
     all.push(core::mem::take(&mut m));
@@ -543,6 +544,7 @@ fn an_answer_takes_each_code_eleven_seven_names_and_no_other() {
             result: None,
             methods: 0,
             check: None,
+            home: None,
         };
         put_answer(&mut m, &a).unwrap();
         let got = again(&m);
@@ -588,6 +590,7 @@ fn a_key_twice_is_refused_in_each_message_that_holds_a_value() {
             result: Some(value),
             methods: 0,
             check: None,
+            home: None,
         };
         put_answer(&mut m, &a).unwrap();
         m

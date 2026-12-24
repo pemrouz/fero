@@ -160,6 +160,7 @@ fn from_a_member() -> Vec<Vec<u8>> {
         result: None,
         methods: 0,
         check: None,
+        home: None,
     };
     put_answer(&mut answer, &done).unwrap();
     vec![answer, a_vote(5), an_append(&a_batch(5, 10))]

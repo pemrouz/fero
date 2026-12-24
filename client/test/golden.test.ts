@@ -186,11 +186,13 @@ const answerOf = (m: J): Answer => ({
   ask: Number(m.ask), stage: Number(m.stage), code: Number(m.code), version: nullOr(m.version, partsOf), skipped: m.skipped,
   retryAfter: nullOr(m.retry_after, Number), where: m.where, current: nullOr(m.current, partsOf), reason: m.reason,
   result: nullOr(m.result, (v: J) => ({ value: valueOf(v) })), methods: Number(m.methods), check: nullOr(m.check, checkAnswerOf),
+  home: nullOr(m.home, Number),
 })
 const answerJson = (a: Answer): J => ({
   ask: String(a.ask), stage: String(a.stage), code: String(a.code), version: nullOr(a.version, partsJson), skipped: a.skipped,
   retry_after: nullOr(a.retryAfter, String), where: a.where, current: nullOr(a.current, partsJson), reason: a.reason,
   result: nullOr(a.result, (r) => valueJson(r.value)), methods: String(a.methods), check: nullOr(a.check, checkAnswerJson),
+  home: nullOr(a.home, String),
 })
 
 const subOf = (m: J): Sub => ({

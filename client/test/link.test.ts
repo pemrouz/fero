@@ -21,7 +21,7 @@ const bytesOf = (put: (w: Writer) => void): Uint8Array => {
 /** A done answer to `g`, as the script would put it. */
 const done = (g: Got, seq = 1): Answer => ({
   ask: g.ask.ask, stage: 0, code: 0, version: { epoch: 0, seq }, skipped: false, retryAfter: null, where: null,
-  current: null, reason: null, result: null, methods: 0, check: null,
+  current: null, reason: null, result: null, methods: 0, check: null, home: null,
 })
 
 /** A script with an open resource and a write out on link a, not answered. */

@@ -556,7 +556,7 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
         frame::ANSWER => {
             let a = answer::answer(m.flags, m.body, &mut keys)?;
             format!(
-                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"methods\":{},\"check\":{}}}",
+                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"methods\":{},\"check\":{},\"home\":{}}}",
                 num(a.ask),
                 num(a.stage),
                 num(a.code),
@@ -569,6 +569,7 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 opt(a.result, value_of),
                 num(a.methods),
                 opt(a.check, |c| check_answer(&c)),
+                opt(a.home, num),
             )
         }
         frame::SUB => {

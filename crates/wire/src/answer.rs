@@ -14,6 +14,7 @@
 //! | 10 | result | a value | flag bit 2 |
 //! | 11 | method table version | `varint`; 0 until slice 4 | always |
 //! | 12 | resource check answer | see below | flag bit 1 |
+//! | 13 | home incarnation | `varint` | code `wrong-cluster` |
 //!
 //! The bytes say which fields follow, so a reader needs no memory of the
 //! ask. **One legal form**: bits 0, 2 and 3 only with code 0; bit 0 with
@@ -22,9 +23,9 @@
 //! `wrong-cluster` (124), since a failed check is answered with it clear.
 //! Flags that do not fit are refused ([`Refused::BadFlags`]). The code is
 //! 0 or one of the 77 11.7 names ([`crate::code::is_named`]), else
-//! [`Refused::BadCode`]: the code says which of fields 6 to 9 follow, so
-//! it is must-understand (SHAPES 7.5 field 3, 11.11), and a new code comes
-//! with a new protocol version.
+//! [`Refused::BadCode`]: the code says which of fields 6 to 9 and 13
+//! follow, so it is must-understand (SHAPES 7.5 field 3, 11.11), and a new
+//! code comes with a new protocol version.
 //!
 //! **Field 12**, in order: the resource id (`id16`); the protocol version
 //! (`u8`); the home group's incarnation (`varint`); the method table, a
@@ -430,12 +431,16 @@ pub struct Answer<'a> {
     pub methods: u64,
     /// Field 12, flag bit 1.
     pub check: Option<CheckAnswer<'a>>,
+    /// Field 13, with `wrong-cluster`: the answering server's home group's
+    /// incarnation for the checked name, 0 when it holds no copy
+    /// (spec/HEAL.md 2.15).
+    pub home: Option<u64>,
 }
 
 /// Appends an `ANSWER` message. The flags come from the fields given;
-/// fields 6 to 9 are written when the code calls for them, as 0 or empty
-/// when not given, and not written when it does not. A check's answer is
-/// copied as it was read ([`CheckAnswer::bytes`]).
+/// fields 6 to 9 and 13 are written when the code calls for them, as 0
+/// or empty when not given, and not written when it does not. A check's
+/// answer is copied as it was read ([`CheckAnswer::bytes`]).
 ///
 /// # Errors
 /// As [`end_message`]: a body past a `u32`'s count of bytes.
@@ -469,6 +474,9 @@ pub fn put_answer(out: &mut Vec<u8>, a: &Answer<'_>) -> Result<(), Refused> {
     put_varint(out, a.methods);
     if let Some(c) = a.check {
         out.extend_from_slice(c.bytes);
+    }
+    if a.code == WRONG_CLUSTER {
+        put_varint(out, a.home.unwrap_or(0));
     }
     end_message(out, at, 0)
 }
@@ -514,6 +522,7 @@ pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'
     let result = if flags & HAS_RESULT != 0 { Some(r.value(keys)?) } else { None };
     let methods = r.varint()?;
     let check = if flags & HAS_CHECK != 0 { Some(r.check_answer()?) } else { None };
+    let home = if code == WRONG_CLUSTER { Some(r.varint()?) } else { None };
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
@@ -530,5 +539,6 @@ pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'
         result,
         methods,
         check,
+        home,
     })
 }

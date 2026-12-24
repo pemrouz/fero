@@ -541,7 +541,7 @@ export class Script {
       ask: g.ask.ask, stage: 0, code, version: null, skipped: false,
       retryAfter: hasRetry(code) ? 0 : null, where: hasWhere(code) ? 'c' : null,
       current: hasCurrent(code) ? { epoch: 0, seq: 1 } : null, reason: hasReason(code) ? 'a reason' : null,
-      result: null, methods: 0, check,
+      result: null, methods: 0, check, home: code === 124 ? 0 : null,
       ...r,
     }
     const end = this.#ends.get(g.link) as End
