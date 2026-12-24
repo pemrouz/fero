@@ -61,9 +61,9 @@ pub enum Bad {
     Reserved,
     /// A header whose checksum is not the CRC of its fields 1 to 6.
     HeaderCrc,
-    /// An event kind this reader does not know: 0, past [`kind::LAST`], or
+    /// An event kind this reader does not know: 0, past [`kind::LAST`],
     /// [`kind::RETIRED`], which SHAPES 11.10 keeps only so no later kind
-    /// takes it.
+    /// takes it, or [`kind::UNDRAWN`].
     Kind,
     /// An event's body with bytes after its fields.
     Trailing,
@@ -159,7 +159,7 @@ impl<'a> Reader<'a> {
     pub fn tape_event_in(&mut self, keys: &mut Keys) -> Result<Event<'a>, Bad> {
         let mut r = *self;
         let k = r.u8()?;
-        if k == 0 || k > kind::LAST || k == kind::RETIRED {
+        if k == 0 || k > kind::LAST || k == kind::RETIRED || k == kind::UNDRAWN {
             return Err(Bad::Kind);
         }
         let len = r.varint()?;
@@ -422,6 +422,7 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
             }
             Event::Part { link, list, frame: b.take(b.left())? }
         }
+        kind::HELD => Event::Held,
         _ => return Err(Bad::Kind),
     })
 }

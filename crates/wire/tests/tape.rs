@@ -278,6 +278,9 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-part-past", BadEvent(Bad::Part)),
     ("bad-tape-part-falls", BadEvent(Bad::Part)),
     ("bad-tape-part-frame-short", BadEvent(Bad::NotOneFrame)),
+    // Kind 27 (SHAPES 10.4): no body.
+    ("tape-held", Case::Event(Event::Held)),
+    ("bad-tape-held-trailing", BadEvent(Bad::Trailing)),
     (
         "tape-part-pointed",
         Case::Event(Event::PartPointed {
@@ -435,6 +438,7 @@ mod json {
                 hex(rows),
                 hex(frame)
             ),
+            Event::Held => "{\"kind\":\"held\"}".to_owned(),
         }
     }
 
@@ -712,6 +716,7 @@ fn one_of_each() -> Vec<Event<'static>> {
             rows: &[40, 0, 0, 0, 0, 0, 0, 0, 3],
             frame: PART_POINTED_FRAME,
         },
+        Event::Held,
     ]
 }
 
@@ -719,9 +724,10 @@ fn one_of_each() -> Vec<Event<'static>> {
 /// sequence of 0 and the largest a `varint` holds.
 const CUT_EDGES: &[u8] = &[2, 0, 0, 0, 0xff, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
 
-/// The kinds this crate reads: 1 to the last, but the retired one.
+/// The kinds this crate reads: 1 to the last, but the retired one and the
+/// one not drawn yet.
 fn kinds_read() -> Vec<u8> {
-    (1..=kind::LAST).filter(|&k| k != kind::RETIRED).collect()
+    (1..=kind::LAST).filter(|&k| k != kind::RETIRED && k != kind::UNDRAWN).collect()
 }
 
 #[test]
@@ -801,8 +807,8 @@ fn a_wrong_byte_is_refused_where_it_is_not_cut() {
     let (bytes, starts) = whole_tape();
     for (i, &s) in starts.iter().enumerate() {
         // An unknown kind, in the middle and at the end; the retired kind
-        // is one.
-        for k in [kind::LAST + 1, kind::RETIRED] {
+        // and the one not drawn yet are two.
+        for k in [kind::LAST + 1, kind::RETIRED, kind::UNDRAWN] {
             let mut b = bytes.clone();
             b[ix64(s)] = k;
             assert_eq!(tape::read(&b), Err(Refusal { at: s, why: Bad::Kind }), "event {i}, kind {k}");
@@ -868,7 +874,8 @@ fn the_kinds_read_are_those_of_shapes_11_10() {
         .split(", ")
         .map(|item| item.split(' ').next().unwrap().parse().unwrap_or_else(|_| panic!("`{item}`")))
         .collect();
-    assert_eq!(numbers, (1..=kind::LAST).collect::<Vec<_>>(), "SHAPES 11.10 gives other kinds than this crate knows");
+    let drawn: Vec<u8> = (1..=kind::LAST).filter(|&k| k != kind::UNDRAWN).collect();
+    assert_eq!(numbers, drawn, "SHAPES 11.10 gives other kinds than this crate knows");
     // The retired kind keeps its place in the list, and the page says it is
     // retired; it is refused (`bad-tape-kind-18`).
     let note = format!("{} a Raft fact (", kind::RETIRED);
