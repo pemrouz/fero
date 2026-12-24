@@ -535,7 +535,7 @@ In the bytes, since slice 2's draft: fields 1, 5, 2, 3, 4. The peer ids in field
 
 Then, by verb:
 
-| Verb | Slice | Fields after the common four | State |
+| Verb | Slice | Fields after the common five | State |
 |---|---|---|---|
 | `VOTE` | 1 | last log term `u64`; last log index `u64`. Flag bit 0: this is a pre-vote. Flag bit 1: sent for a leader transfer | S (pre-vote is a `VOTE` with a flag), P (bytes) |
 | `VOTED` | 1 | Flag bit 0: answers a pre-vote. Flag bit 1: refused | S (etcd), P (bytes) |
