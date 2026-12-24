@@ -1,6 +1,6 @@
 //! Growth's, healing's and the hand-back's step takes no heap room at
 //! rest, and a warm heal makes no heap call for a change like the last
-//! (spec/HEAL.md 2.5 and 2.6; steps G5's later part, G8's and G9's speed).
+//! (spec/HEAL.md 2.5 and 2.6).
 //! The step runs at each tick of every group a process leads and at each
 //! machine fact, so at rest it must be a few reads with no heap call; a
 //! change writes its placement into the caller's room, which a warm heal

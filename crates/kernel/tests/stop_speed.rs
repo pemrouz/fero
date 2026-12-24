@@ -64,9 +64,9 @@
 //! thread's drain report 3.8 to 4.1 ns a group with its leader up (about
 //! 16 µs at 4,096 groups), a leave's 2.4 to 2.7 (about 11 µs at 4,096); a
 //! stopping leader's step that hands its group over 40 to 42 ns a group
-//! at 1, 100 and 4,096 groups on one table set (the first reading built a
-//! table set a group, and at 4,096 read 148 to 270 ns, the cache's
-//! misses, not the step); and a leader's yes 78 to 84 ns, the leaver's
+//! at 1, 100 and 4,096 groups on one table set (with a table set a
+//! group, 4,096 groups read 148 to 270 ns, the cache's misses, not the
+//! step); and a leader's yes 78 to 84 ns, the leaver's
 //! peer id found once (a reading that worked it out from the names in
 //! the timed loop read 200 to 210 ns, the harness's cost, not the step's).
 //! A group's `Heal` is 312 bytes: `leave.ms` comes with each leave's ask,

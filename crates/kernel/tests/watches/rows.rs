@@ -324,9 +324,9 @@ fn told_says_whether_the_verdict_changed() -> Result<(), String> {
     same("changes", got, [false, true, false, true, false])
 }
 
-/// `watchdog.2` at G9's sites, given the verdict as told: a stalled thread
-/// drops a `TIMEOUT-NOW` and its preferred copy does not ask for the
-/// leadership back; a healthy one takes it and starts to settle.
+/// `watchdog.2` at HEAL 2.6's sites, given the verdict as told: a stalled
+/// thread drops a `TIMEOUT-NOW` and its preferred copy does not ask for
+/// the leadership back; a healthy one takes it and starts to settle.
 fn a_stalled_thread_takes_no_transfer_and_asks_no_hand_back() -> Result<(), String> {
     let p = Pull::new(SETTLE, WON);
     same(

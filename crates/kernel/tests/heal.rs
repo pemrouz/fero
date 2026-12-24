@@ -19,7 +19,7 @@ use rule::plants::Plants;
 
 /// Each id with a marker in `heal/`, and a row its off form must turn
 /// red by a failed check, not a panic; an id listed twice must turn both
-/// red. HEAL 4's tests, the kernel's half: G8's pick table
+/// red. HEAL 4's tests, the kernel's half: HEAL 6's pick table
 /// (`healing-self.19`: a pick among machines with one copy and five takes
 /// the one with one), and for each other id the row where its absence
 /// makes the change `voters`, `one-change` or `promote-now` would catch in
@@ -110,7 +110,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("planner-hints.5", "a_place_hint_is_written"),
     ("planner-hints.5", "the_step_follows_the_pages_model"),
     ("meta-directory.1", "growth_walks_from_one_voter_to_three"),
-    // The hand-back and the lead hints (HEAL 2.6, G9): for each id a row
+    // The hand-back and the lead hints (HEAL 2.6): for each id a row
     // at each of its sites (the leader's step, the preferred member's ask,
     // the taker's check, the front's count), and the drawn rows red by a
     // property: the leader's model and safety properties, and one member's
