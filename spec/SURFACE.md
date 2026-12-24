@@ -383,11 +383,11 @@ Slice 4 holds **160 rules, its cap** ([card 0023](cards/0023-methods-act-alone.m
 1.1 has each rule's part and section. The code that holds a rule carries its id. Before the slice closes, each of its rules is switched off in turn, where it can be, and at least 85 % of them must turn a test red.
 ## 5. What is built, and its tests
 
-5.1 to 5.4 say how the whole slice is tested; most of that is not built yet. 5.5 to 5.15 hold one built part each: how it works, the picks that keep it so, and its tests. A **pick** is a choice with its reason. Code and tests cite a pick by its number.
+5.1 to 5.4 say how the whole slice is tested; most of that is not built yet. 5.5 to 5.16 hold one built part each: how it works, the picks that keep it so, and its tests. A **pick** is a choice with its reason. Code and tests cite a pick by its number.
 
 ### 5.1 The world
 
-No world draws an op, a batch, a merge, a room write, a ttl, a touch, or a guard but `version`. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.15).
+No world draws an op, a batch, a merge, a room write, a ttl, a touch, or a guard but `version`. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.16).
 
 **Not built yet: new configurations.** Each gets its monitors and its planted mistakes before its step's code. Each must be green on seeds 1 to 200 twice, with the same lines.
 
@@ -917,7 +917,7 @@ A **notice** tells the main thread that a row changed since the last **take**, t
 
 ### 5.16 Locks and fences
 
-A **lock** is a named row a writer holds for a while; its **token** is the version of the write that took it, so a later holder's is larger. The group's leader keeps a **fence**, the highest token it has seen for each lock in each slot, and refuses `fenced` a write under a token below it (`fence-tokens.1`), so a holder that lost its lock unknowing cannot write over the next one's work. Each write taken under a lock raises the fence, which stays after the lock row is gone (`fence-tokens.2`). The lock library, `lock(name)`, is later (`lock-rows`); until then a token is any version a writer hands in. No rule, budget, bar or word a user reads moves.
+A **lock** is a named row a writer holds for a while; its **token** is the version of the write that took it, so a later holder's is larger. The group's leader keeps a **fence**, the highest token it has seen for each lock in each slot, and refuses `fenced` a write under a token below it (`fence-tokens.1`), so a holder that lost its lock unknowing cannot write over the next one's work. Each write taken under a lock raises the fence, which stays after the lock row is gone (`fence-tokens.2`). The lock library, `lock(name)`, is later (`lock-rows`); until then a token is any version a writer hands in.
 
 The bytes are SHAPES 5.2 (more-flags bit 2, field 13) and 7.5 (guard 5); the table and the judge's order, the kernel page ([DESIGN](../crates/kernel/DESIGN.md) 2.5, "Fences").
 
@@ -929,9 +929,9 @@ The bytes are SHAPES 5.2 (more-flags bit 2, field 13) and 7.5 (guard 5); the tab
 4. **The client's form.** `if: { lock: l }`, `l` being `{ name, token }`: a string, and one version's text read as `if: { version }` reads one (`bad-position` else); any other form `bad-arg`. On any lens, with an op, as a batch's item and on a touch; `set(fn)` takes no `if`, and a room write no guard. `fenced` comes back with `current`, the fence; a repeat of a logged one, without. A handler's writes take the same form through the same reader (`guardOf`).
 5. **7.2 item 16.** A plain field write, or a merge, whose row's size and value could pass 64 MiB is reckoned as an op's result is, `too-large` past it: one compare of sizes already read. A merge's is its row after every key.
 
-**The tests.** `crates/kernel/tests/fences.rs`: F1, a seeded run against a model of the table, over slots, names, tokens that rise and go back, marked and plain writers, every write of pick 2, wholes put back, losses, drops and gains, on a leader and a follower, checking every answer, every record's lock and both layers after each step; F2, each case by name. `wire`'s goldens gain a record and a remove of nothing with a lock. Each red on the code before or a planted form, and with each rule off.
+**The tests.** `crates/kernel/tests/fences.rs`: F1 runs seeded writes of pick 2, marked or not, with put backs, losses, drops and gains, against a model of the table on a leader and a follower, checking every answer, record's lock, layer and the table's size each step; F2 names each case. `wire`'s goldens hold a record and a remove of nothing with a lock. Each bites on a planted form and with each rule off.
 
-**The readings**, by callgrind on the fat LTO build (V5-73), against v5 before the step; lines fixed before any reading.
+**The readings**, on the fat LTO build (V5-73), against v5 before locks, lines fixed first.
 
 | Reading | Line |
 |---|---|
@@ -940,7 +940,7 @@ The bytes are SHAPES 5.2 (more-flags bit 2, field 13) and 7.5 (guard 5); the tab
 | A write under a lock, an ask, with 1, 1,000 and 100,000 names in the table | recorded, with its misses |
 | A follower's record that carries a lock; a field write refused past the bound | recorded |
 
-**Read:** a plain write 9,612.02 (base 9,645.28); a record 6,433.40, 6,433.25 (6,445.51, 6,445.32), and 6,284.74, 6,256.05 at PK2's rows (6,301.23, 6,272.54); a follower's 5,732.23 (5,785.14). A lock adds 1,245 to 1,424 a write and 912 to 1,155 a follower's record, misses alike; a refused field write costs 6.2 million (`fence_counts`, a test build).
+**Read:** a plain write 9,611.56 (base 9,645.28); a record 6,442.98, 6,442.83 (6,445.51, 6,445.32), and 6,293.86, 6,265.17 at PK2's rows (6,301.23, 6,272.54); a follower's 5,732.24 (5,785.14). Under a lock, at a million rows less the client (cachegrind, 2 MiB last level), at 1, 1,000 and 100,000 names (4,096, 382,062, 400,629 fences): a write 5,931, 5,979 and 6,055, misses 3.68, 5.39 and 5.42 (4,959 and 3.76 under a version); a follower's record 6,648, 6,751 and 6,872, misses 6.04, 7.03 and 7.05 (5,732 and 5.03). A refused field write: 6.2 million (`fence_counts`, a test build).
 
 ## 6. Order of work
 
@@ -1018,9 +1018,9 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **30. A take past 4 GiB stops the kernel thread.** While something listens, a take holds each changed row twice in one buffer with `u32` offsets, and its item's length is a `u32` too (SHAPES 10.3). So about 32 rows near 64 MiB, changed in one take, reach it. The window's saved copies have the same bound at about 64 such rows, listening or not. The thread panics, so no wrong answer goes out. Closes with `row-store.8` in slice 2 ([HEAL](HEAL.md) 2.16). A read-again item of more than 64 such rows would meet the same `u32`, and a wider item is a byte shape, the owner's.
 - **32. A hand edit in `data`'s built files is not caught.** `tools/data.mjs --check` compares build ids, so an edit inside `dist/` that still loads passes. It needs `data`'s build to write a list of its files' hashes.
 - **34. A plain handed-in write that no batch could hold is taken while the batch before waits for its place in the log** (5.6, "A gap, not fixed yet"). Its record passes 1 MiB; it should be `too-large`, as a hand-in taken whole already is. The way: the same check in `crates/kernel/src/hand.rs`, for each write. Closes at A3's next frame, with item 16.
-- **35. The fence table has no bound** (5.16): an entry a lock name a slot was written under, never taken out (`fence-tokens.2`). A cap that dropped one would let an older holder through, so the bound is in how the lock library names locks. Closes with it (slice 6).
-- **36. The simulator meets locks.** `undrawn` in `crates/sim-run/tests/kernel.rs` gains `"fence-tokens.1"`, `"fence-tokens.2"` (`[&str; 14]`), biting in a switched copy of the kernel's `tests/fences.rs`. KM5 leaves out a `lock` guard, judged now; it takes an add of a text, as the kernel's `G::LeftOut` (`tests/nodes/mod.rs`): in `crates/sim/src/kernel_events/bench.rs`, `Ask`'s `lock` becomes `text_add`, `write()`'s guard `self.guard.map_or(Guard::None, |seq| Guard::Version(version(seq)))`, and a `text_add` returns `put_ask_op_write(&mut out, self.marked, &rows, &path, &bytes(&Value::Text("a".into())), guard, Op::Add)`'s bytes; in `marks.rs`, KM5 asks `.text_add()`, "an add of a text is left out". Until then KM5 and four sim-run tests are red. Closes with the world lane's next change there.
-- **37. The snapshot's fence table** (SHAPES 9, field 8, table 2): the cut writes the applied layer, by slot and then name, rising, and the load fills both layers. Until then a copy loaded from one starts with no fences; no running server loads one yet. Closes with the healing lane's next change to `snap.rs`.
+- **35. The fence table has no bound** (5.16): an applied fence stays (`fence-tokens.2`), and a cap that dropped one would let an older holder through. The bound is in how the lock library names locks, and closes with it (slice 6).
+- **36. The simulator meets locks.** `undrawn` in `crates/sim-run/tests/kernel.rs` gains `"fence-tokens.1"`, `"fence-tokens.2"` (`[&str; 14]`), biting in the kernel's `tests/fences.rs`, switched. KM5 leaves out a `lock` guard, judged now; it takes an add of a text, as the kernel's `G::LeftOut` (`tests/nodes/mod.rs`): in `crates/sim/src/kernel_events/bench.rs`, `Ask`'s `lock` becomes `text_add`, `write()`'s guard `self.guard.map_or(Guard::None, |seq| Guard::Version(version(seq)))`, and a `text_add` returns `put_ask_op_write(&mut out, self.marked, &rows, &path, &bytes(&Value::Text("a".into())), guard, Op::Add)`'s bytes; in `marks.rs`, KM5 asks `.text_add()`, "an add of a text is left out". Until then KM5 and four sim-run tests are red. Closes with the world lane's next change there.
+- **37. The snapshot's fence table** (SHAPES 9, field 8, table 2): the cut writes the applied layer, by slot and then name, rising, and the load fills both layers. Until then a copy loaded from one has no fences; no running server loads one yet. Closes with the healing lane's next change to `snap.rs`.
 
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).
@@ -1066,7 +1066,7 @@ Each is asked before the step it names. Where something is built, it stays as bu
 - **24. From when a ttl counts** (5.13 pick 1). Built: from the writer time of the step that judges the write, but while the batch before waits for its place in the log, from the last step before that wait. A row may so go up to a batch's wait before its ttl has passed since the write reached the leader. API.md says "never before". The other way: stamp the end at the seal. Before A16.
 - **25. A touch of a row too large for one record** (5.13 pick 7) is refused `too-large`, since a touch logs the row's value whole. The other way: a record kind that resets an end with no value, a new byte shape. Before A16.
 - **26. `touch()` with no `ttl`** (5.13 pick 7) is `bad-arg`. API.md has it reset the row's ttl, but a record holds only the end, not the duration. The ways: the duration in a record field (a byte shape, so a card); the end less the batch's time, off by up to a step each touch; or the `ttl` of the resource's rows rule. Before A3's next frame.
-- **29. A repeat of a logged `fenced` carries no current** (5.16 pick 4), as in items 12 and 16: its kept answer holds no position. The way: the refusal's outcome carries field 13, so every copy keeps the fence as the kept answer's current, a byte form. Or the promise read as "on the first answer". Before A16.
+- **29. A repeat of a logged `fenced` carries no current** (5.16 pick 4), as in items 12 and 16. The way: the refusal's outcome carries field 13, so every copy keeps the fence as its kept answer's current (a byte form); or the promise read as "on the first answer". Before A16.
 
 Answered, and cited by number: 1, steps beside slice 2 (V5-66); 9, what `equals` may cost (V5-70); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72).
 
