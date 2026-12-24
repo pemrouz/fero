@@ -642,6 +642,11 @@ test('a frame in its pointer form is walked past an APPEND\'s context too, and o
   const frame = Uint8Array.from([...head, ...kept, ...beat, ...ask])
   assert.deepEqual(messagesOf(frame, true, new Set([1, 2])), want)
   assert.deepEqual(messagesOf(frame, true, new Set([1])), [{ ...want[0], mine: false }])
+  // An incarnation of 300 takes two bytes, and a member change's kind and peer id follow its type;
+  // its batch of 500 bytes left out.
+  const wide = [...fields.slice(0, 18), 0xac, 0x02, ...fields.slice(19), 2, ...new Array<number>(8).fill(9), 2, 3,
+    ...new Array<number>(8).fill(9), ...new Array<number>(8).fill(9), 1]
+  assert.deepEqual(messagesOf(Uint8Array.from([...head, ...message(APPEND, 0, wide.length + 500, wide), ...ask]), true), [{ ...want[0], place: 1 }])
 })
 
 test('a member\'s PING that says its disk is full or its stop drained is read, and a bit no PING names is still refused', () => {

@@ -1002,7 +1002,8 @@ fn a_read_back_s_rows_are_written_and_walked_as_chain_numbers() {
 
 /// A frame of an `APPEND` of a batch, Raft's own entry, a member change
 /// and a batch, an `APPENDED`, then an `APPEND` of one batch: whole, read
-/// strictly.
+/// strictly. Its incarnation, 300, takes two bytes, so a walk that steps
+/// over one byte for it loses its place.
 fn member_frame() -> (Vec<u8>, Vec<Vec<u8>>) {
     use wire::raft::{self, AppendHead, Appended, Data, Head, Kind};
     use wire::rows::{Change, MemberChange};
@@ -1012,7 +1013,7 @@ fn member_frame() -> (Vec<u8>, Vec<Vec<u8>>) {
         b
     };
     let batches = vec![batch(60, 1), batch(300, 2), batch(55, 3)];
-    let head = Head { group: Group { resource: MEMBER, group: 1 }, incarnation: 0, from: 2, to: 1, term: 5 };
+    let head = Head { group: Group { resource: MEMBER, group: 1 }, incarnation: 300, from: 2, to: 1, term: 5 };
     let fields = AppendHead { head, prev_term: 5, prev_index: 9, commit: 9, kind: Kind::Entries, context: None };
     let mut f = Vec::new();
     wire::frame::begin(&mut f);

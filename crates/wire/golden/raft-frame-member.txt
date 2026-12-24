@@ -1,15 +1,15 @@
-= {"form":"raft-frame","version":"1","messages":[{"verb":"18","flags":"0","body":"8ef0e4e12b4121a641f2e4e12b4221a6010000b2315f0ea87a4c1d056fd4c2170b3e9a06000000000000000500000000000000460000000000000045000000000000000305000000000000000203887766554433221105000000000000000154000000000000000000000000000000000000000100020000000000000005000000000000000068e5cf8b01000000010000001c00050900000000000000030201010275310101046e616d6507026162826819b0060000000000000002008877665544332211"}]}
+= {"form":"raft-frame","version":"1","messages":[{"verb":"18","flags":"0","body":"8ef0e4e12b4121a641f2e4e12b4221a60100ac02b2315f0ea87a4c1d056fd4c2170b3e9a06000000000000000500000000000000460000000000000045000000000000000305000000000000000203887766554433221105000000000000000154000000000000000000000000000000000000000100020000000000000005000000000000000068e5cf8b01000000010000001c00050900000000000000030201010275310101046e616d6507026162826819b0060000000000000002008877665544332211"}]}
 f5                                               # SHAPES 7.1 field 1 magic: 0xf5, a fero v5 frame
 01                                               # SHAPES 7.1 field 2 protocol version: 1
 00 00                                            # SHAPES 7.1 field 3 reserved: u16, 0
-cb 00 00 00                                      # SHAPES 7.1 field 4 body length: u32, 203
-2d 41 d5 21                                      # SHAPES 7.1 field 5 header checksum: crc over fields 1 to 4 and the messages, the batch after the member change left out, 0x21d5412d
+cc 00 00 00                                      # SHAPES 7.1 field 4 body length: u32, 204
+08 9d 90 b9                                      # SHAPES 7.1 field 5 header checksum: crc over fields 1 to 4 and the messages, the batch after the member change left out, 0xb9909d08
 12                                               # SHAPES 7.2 field 1 verb: 0x12, APPEND (11.1)
 00                                               # SHAPES 7.2 field 2 flags: none
-c5 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 197 bytes of body
+c6 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 198 bytes of body
 8e f0 e4 e1 2b 41 21 a6 41 f2 e4 e1 2b 42 21 a6  # SHAPES 7.4 APPEND field 1 group: the resource id, 16 bytes
 01 00                                            # SHAPES 7.4 APPEND field 1 group: the group number, u16, 1
-00                                               # SHAPES 7.4 APPEND field 5 incarnation: varint, 0, after field 1
+ac 02                                            # SHAPES 7.4 APPEND field 5 incarnation: varint, 300, two bytes, after field 1
 b2 31 5f 0e a8 7a 4c 1d                          # SHAPES 7.4 APPEND field 2 from: u64, peer id 0x1d4c7aa80e5f31b2
 05 6f d4 c2 17 0b 3e 9a                          # SHAPES 7.4 APPEND field 3 to: u64, peer id 0x9a3e0b17c2d46f05
 06 00 00 00 00 00 00 00                          # SHAPES 7.4 APPEND field 4 term: u64, 6
