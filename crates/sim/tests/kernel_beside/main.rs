@@ -37,6 +37,7 @@
 //! (`stream-numbers.16`), which hand-ins are late, what a take hands up.
 //!
 //! Each test names the kinds it must see, and fails if one never came.
+//! `switches.rs` holds which rules of the kernel the runs hold.
 //! It names no `wire` or `kernel` item: it reaches the kernel through its
 //! path in the simulator.
 
@@ -46,11 +47,13 @@ mod copy;
 mod draws;
 mod plain;
 mod run;
+mod switches;
 
 use alloc::collections::BTreeMap;
 
 use draws::How;
 use run::Run;
+use switches::rule_off;
 
 /// Set in the copy of this test binary that runs as the control.
 const CONTROL: &str = "KERNEL_BESIDE_CONTROL";

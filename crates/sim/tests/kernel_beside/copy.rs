@@ -3,11 +3,11 @@
 
 use alloc::collections::BTreeMap;
 
-use sim::lead::{Ask, CallId, EndItem, Key, LogEntry, Notice, Path, StreamOption, TableItem};
+use sim::lead::{Ask, CallId, EndItem, Key, LogEntry, Notice, Path, Plant, StreamOption, TableItem};
 use sim::lead_kernel::KernelPath;
 
 use crate::plain::{PlainCopy, Row, Take, Told};
-use crate::{control, Seen};
+use crate::{control, rule_off, Seen};
 
 /// One copy, kept by both, and its server's stand-in main thread.
 pub struct Copy {
@@ -31,7 +31,10 @@ impl Copy {
     pub fn new(n: usize, log: Vec<LogEntry>) -> Copy {
         let server = u32::try_from(n).unwrap();
         let option = if control() { StreamOption::Control } else { StreamOption::Pick };
-        let k = KernelPath::new_copy(server, 1, option);
+        let mut k = KernelPath::new_copy(server, 1, option);
+        if let Some(id) = rule_off() {
+            k.set_plant(Plant::RuleOff(id));
+        }
         let restarted = !log.is_empty();
         let p = PlainCopy::new(server, !control(), log);
         Copy { n, k, p, up: Vec::new(), handed: 0, led: Vec::new(), restarted, numbers: BTreeMap::new() }
