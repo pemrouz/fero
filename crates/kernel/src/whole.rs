@@ -723,14 +723,12 @@ impl Group {
                     self.overlay.unput(id);
                 }
                 Fact::Ending { spot: Spot::Row(row), end } => {
-                    let (a, _) = self.expiry.of(c, row);
-                    self.expiry.put(c, row, (a, end));
+                    self.expiry.put_end(c, row, end);
                 }
                 Fact::Ending { spot: Spot::Overlay(id), end } => self.expiry.put_overlay(id, end),
                 Fact::Ending { spot: Spot::None, .. } | Fact::Tie { spot: Spot::None, .. } => {}
                 Fact::Tie { spot: Spot::Row(row), tie } => {
-                    let (a, _) = self.ties.of(c, row);
-                    self.ties.put(c, row, (a, tie));
+                    self.ties.put_end(c, row, tie);
                 }
                 Fact::Tie { spot: Spot::Overlay(id), tie } => self.ties.put_overlay(id, tie),
             }

@@ -569,7 +569,7 @@ impl Group {
                 return;
             }
             // No W before the term's first seal (5.13 pick 1): `retry`.
-            if T && self.expiry.now.is_none() {
+            if T && self.expiry.hook.now.is_none() {
                 self.retry::<B>(ask, mark, fx);
                 return;
             }
@@ -790,7 +790,7 @@ impl Group {
         // With a ttl, a whole-row set's record holds the row's end, W +
         // ttl (`writer-time.4`; 5.13 picks 1 and 6).
         let ending = T && !remove && !(B && given.is_some());
-        let ends = if ending { self.expiry.now.unwrap_or_default().saturating_add(w.ttl) } else { 0 };
+        let ends = if ending { self.expiry.hook.now.unwrap_or_default().saturating_add(w.ttl) } else { 0 };
         let lock = if L { lock_of(w) } else { None };
         // A tied whole-row set's record ties its row to its stream
         // (`presence-rows.4`; 5.17 pick 1), which a stream's own check
@@ -951,7 +951,7 @@ impl Group {
             // with an end before the term's first seal is `retry`.
             Guard::Expired => {
                 let ends = if end.here { self.end_at(c, end.at) } else { 0 };
-                let now = self.expiry.now;
+                let now = self.expiry.hook.now;
                 if ends != 0 && now.is_none() {
                     return None;
                 }
@@ -1002,11 +1002,10 @@ impl Group {
     fn end_moved<const B: bool>(&mut self, c: &mut Chunks, spot: Spot, ends: u64, tie: u64) {
         match spot {
             Spot::Row(r) => {
-                let (a, was) = self.expiry.of(c, r);
+                let was = self.expiry.put_end(c, r, ends);
                 if B {
                     self.whole.facts.push(Fact::Ending { spot, end: was });
                 }
-                self.expiry.put(c, r, (a, ends));
             }
             Spot::Overlay(o) => {
                 if B {

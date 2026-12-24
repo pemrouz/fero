@@ -87,6 +87,7 @@ mod run_stream;
 mod seq;
 mod sessions;
 mod shape;
+mod side;
 pub mod snap;
 mod space;
 pub mod stop;

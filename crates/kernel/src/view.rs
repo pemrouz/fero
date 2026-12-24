@@ -461,7 +461,7 @@ impl Group {
     #[must_use]
     pub fn expiry(&self) -> (Option<u64>, u64, u64, u64) {
         let (pairs, entries, live) = self.expiry.held();
-        (self.expiry.now, pairs, entries, live)
+        (self.expiry.hook.now, pairs, entries, live)
     }
 
     /// The notices made since the last take, in the order made, when the

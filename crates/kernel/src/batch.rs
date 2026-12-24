@@ -383,7 +383,8 @@ impl Group {
         // last time at the log end. Off, the clock as given.
         let time = rule!("writer-time.3", clock.max(self.time.end), off = clock);
         if self.term.is_some() && !self.tail.unplaced() {
-            self.expiry.now = Some(self.expiry.now.map_or(time, |w| w.max(time)));
+            let w = &mut self.expiry.hook.now;
+            *w = Some(w.map_or(time, |w| w.max(time)));
         }
         time
     }

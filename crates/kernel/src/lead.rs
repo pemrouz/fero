@@ -112,7 +112,7 @@ impl Group {
         // The table of ends ordered by time, from the ends the applied rows
         // and the tail's fold leave at the log end; W comes with the term's
         // first seal (`writer-time.4`; spec/SURFACE.md 5.13 picks 1 and 5).
-        self.expiry.now = None;
+        self.expiry.hook.now = None;
         self.expiry.build();
         // Each fed session's rows tied at the log end go (`presence-rows.6`).
         self.queue_ties();
@@ -401,12 +401,10 @@ impl Group {
                                 // reaches its place again (PK7).
                                 let tied = p.tied();
                                 if whole && (ends != 0 || p.ends()) {
-                                    let (a, _) = expiry.of(c, r);
-                                    expiry.put(c, r, (a, ends));
+                                    expiry.put_end(c, r, ends);
                                 }
                                 if whole && (tie != 0 || tied) {
-                                    let (a, _) = ties.of(c, r);
-                                    ties.put(c, r, (a, tie));
+                                    ties.put_end(c, r, tie);
                                 }
                             }
                             Ok(Id::Overlay(o)) => {
