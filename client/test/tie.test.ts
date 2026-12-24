@@ -3,7 +3,8 @@
 // array form, and a batch's row item, with more-flags bit 1 and the session's stream. T2: every
 // other place is refused at issue and nothing is sent. T3: a tied write waits for its session's
 // register to be `done`, and so does what its stream sends behind it in its slot. T4: a tied write
-// that never left goes under the new session at a lapse, or when a register gets no `done`.
+// that never left goes under the new session at a lapse, or when a register gets no `done`, with
+// each attempt behind it, in the order made, each with the new session's next call id.
 // T5: a client that ties nothing asks for no drain more than before ties.
 // `presence-rows.5`'s client half turns T3 red when switched off.
 import { test } from 'node:test'
@@ -184,7 +185,17 @@ test('T3: a tied write that waits for its register past 10 s ends timeout, refus
   assert.equal(s.client.open.filter((a) => a.state === 'lease').length, 0)
 })
 
-test('T4: at a lapse, a tied write that never left goes under the new session, with its numbers, and waits for its register; a write that left goes on under the old one (5.17 pick 2; client-sessions.5)', async () => {
+/** Each call id of stream `id` names one attempt (SHAPES 7.5 field 19): no copy of one attempt shares it with another. */
+const oneAttemptACall = (s: Script, id: bigint): void => {
+  const byCall = new Map<number, string>()
+  for (const g of s.got.filter((g) => g.ask.kind === 'write' && g.ask.numbers.stream === id)) {
+    const who = `${isLease(s, g)}-${g.ask.numbers.number}`
+    assert.equal(byCall.get(g.ask.callId) ?? who, who, `call id ${g.ask.callId} names two attempts`)
+    byCall.set(g.ask.callId, who)
+  }
+}
+
+test('T4: at a lapse, a tied write that never left goes under the new session, with its numbers, and waits for its register, and so does each write made behind it in its slot, in the order made; a write made before it, or one that left, goes on under the old one (5.17 pick 2; client-sessions.5)', async () => {
   const { s, f } = await leased()
   s.auto.writes = false
   const old = s.client.session
@@ -196,46 +207,61 @@ test('T4: at a lapse, a tied write that never left goes under the new session, w
   assert.equal(gone.ask.numbers.stream, old.id)
   s.tick(1_000)
   const renew = leaseAsks(s).at(-1) as Got
-  // In the turn of the lapse, before any drain: a tied write and a plain one, made, not sent.
+  // In the turn of the lapse, before any drain: a plain write, then a tied one and a plain one
+  // behind it, made, not sent.
+  const early = f.set([k, 'b'], 3)
   const tied = f.set([k], 1, { while: 'session' })
-  const plain = f.set([k, 'a'], 2)
+  const behind = f.set([k, 'a'], 2)
   s.reply(renew, { code: 50, current: { epoch: 0, seq: 9 } })
   s.flush()
   assert.notEqual(s.client.session, old, 'the lapse made a new session')
   s.pump()
   await settle()
   const fresh = s.client.session
-  // The plain write goes under the old session, its number before passing over the moved one's.
+  // The write made before the tied one goes under the old session, after the one that left.
   const after = writes(s).filter((g) => g.ask.callId !== gone.ask.callId || g.ask.numbers.stream !== old.id)
-  const p = after.find((g) => writeOf(g).change.path.length === 1) as Got
-  assert.ok(p !== undefined, 'the plain write went')
-  assert.equal(p.ask.numbers.stream, old.id)
-  assert.equal(p.ask.numbers.before, gone.ask.numbers.number, 'the moved write\'s old number is a hole')
-  assert.equal(after.some((g) => writeOf(g).tie === true && g.ask.numbers.stream !== fresh.id), false, 'a tied write went under the old session')
-  assert.equal(after.filter((g) => writeOf(g).tie === true).length, 0, 'the moved write waits for the new register')
+  assert.equal(after.length, 1, 'the tied write and the write behind it wait for the new register')
+  const e = after[0] as Got
+  assert.deepEqual([e.ask.numbers.stream, e.ask.numbers.number, e.ask.numbers.before], [old.id, 2, gone.ask.numbers.number])
   const reg = leaseAsks(s).at(-1) as Got
   assert.equal(reg.ask.numbers.stream, fresh.id)
   await answer(s, reg, { code: 0, version: { epoch: 0, seq: 10 } })
   s.pump()
   await settle()
-  const moved = writes(s).filter((g) => writeOf(g).tie === true && g.ask.numbers.stream === fresh.id)
-  assert.equal(moved.length, 1)
-  const m = moved[0] as Got
+  const moved = writes(s).filter((g) => g.ask.numbers.stream === fresh.id)
+  assert.equal(moved.length, 2, 'the tied write and the write behind it went under the new session')
+  const [m, b] = moved as [Got, Got]
+  assert.deepEqual([writeOf(m).tie === true, writeOf(b).tie === true], [true, false], 'the tied write goes first, as made')
   assert.deepEqual([m.ask.numbers.number, m.ask.numbers.before, m.ask.copy], [1, 0, 0], 'the new session\'s first number, as a first copy')
+  assert.deepEqual([b.ask.numbers.number, b.ask.numbers.before, b.ask.copy], [2, 1, 0], 'the write behind it is numbered after it')
+  // Each moved write takes the new session's next call ids, past the register's.
+  assert.deepEqual([m.ask.callId, b.ask.callId], [reg.ask.callId + 1, reg.ask.callId + 2])
   await answer(s, m, { code: 0, version: { epoch: 0, seq: 11 } })
   const ack = (await tied) as { attempt: string }
   assert.equal(ack.attempt, `${streamHex(fresh.id)}-${m.ask.callId}`, 'its Ack names it under the new session')
+  await answer(s, b, { code: 0, version: { epoch: 0, seq: 12 } })
+  assert.equal(await settled(behind), true)
   // The write that left goes on under its own session, to its own answer.
   s.tick(2_100)
   const again = writes(s).filter((g) => g.ask.callId === gone.ask.callId && g.ask.numbers.stream === old.id)
   assert.ok(again.length >= 2, 'the write that left went again under the old session')
   await answer(s, again.at(-1) as Got, { code: 60 })
   assert.equal((await fails(sent)).code, 'lapsed')
-  await answer(s, writes(s).findLast((g) => g.ask.callId === p.ask.callId && g.ask.numbers.stream === old.id) as Got, { code: 0, version: { epoch: 0, seq: 12 } })
-  assert.equal(await settled(plain), true)
+  await answer(s, writes(s).findLast((g) => g.ask.callId === e.ask.callId && g.ask.numbers.stream === old.id) as Got, { code: 0, version: { epoch: 0, seq: 13 } })
+  assert.equal(await settled(early), true)
+  // A later write and the renews take call ids past the moved ones, and none is taken twice.
+  const later = f.set([k, 'c'], 4)
+  s.pump()
+  await settle()
+  const l = writes(s).findLast((g) => g.ask.numbers.stream === fresh.id) as Got
+  assert.deepEqual([l.ask.numbers.number, l.ask.numbers.before], [3, 2])
+  assert.ok(l.ask.callId > b.ask.callId, 'a later write takes a call id past the moved ones')
+  oneAttemptACall(s, fresh.id)
+  await answer(s, l, { code: 0, version: { epoch: 0, seq: 14 } })
+  assert.equal(await settled(later), true)
 })
 
-test('T4: a register that gets no done takes a new session a span later, and the tied writes that waited go under it', async () => {
+test('T4: a register that gets no done takes a new session a span later, and the tied writes that waited, with each write behind them in their slot, go under it in the order made', async () => {
   const { s, f } = await leased(true)
   const [reg] = leaseAsks(s) as [Got]
   const old = s.client.session
@@ -247,18 +273,21 @@ test('T4: a register that gets no done takes a new session a span later, and the
   s.tick(1_000)
   const fresh = s.client.session
   assert.notEqual(fresh, old)
-  // The write behind went under the old session at once: nothing ties it to a register.
-  const b = writes(s).find((g) => writeOf(g).change.path.length === 1) as Got
-  assert.ok(b !== undefined)
-  assert.deepEqual([b.ask.numbers.stream, b.ask.numbers.before], [old.id, 0], 'its number before passes over the moved one\'s')
-  assert.equal(writes(s).some((g) => writeOf(g).tie === true), false, 'the tied write waits for the new register')
+  // Nothing went under the old session: the write behind the tied one moved with it, so it can
+  // never land before it.
+  assert.equal(writes(s).length, 0, 'both wait for the new register')
   const reg2 = leaseAsks(s).at(-1) as Got
   assert.equal(reg2.ask.numbers.stream, fresh.id)
   await answer(s, reg2, { code: 0, version: { epoch: 0, seq: 4 } })
   s.pump()
   await settle()
-  const t = writes(s).find((g) => writeOf(g).tie === true) as Got
-  assert.deepEqual([t.ask.numbers.stream, t.ask.numbers.number], [fresh.id, 1])
+  const [t, b] = writes(s) as [Got, Got]
+  assert.deepEqual([t.ask.numbers.stream, t.ask.numbers.number, t.ask.numbers.before, writeOf(t).tie === true], [fresh.id, 1, 0, true])
+  assert.deepEqual([b.ask.numbers.stream, b.ask.numbers.number, b.ask.numbers.before, writeOf(b).tie === true], [fresh.id, 2, 1, false], 'the write behind goes after it, as made')
+  // Each takes a call id of the new session's, in the order made, apart from its register's.
+  assert.ok(t.ask.callId < b.ask.callId)
+  assert.ok(![t.ask.callId, b.ask.callId].includes(reg2.ask.callId), 'a moved write shares its register\'s call id')
+  oneAttemptACall(s, fresh.id)
   await answer(s, t, { code: 0, version: { epoch: 0, seq: 5 } })
   await answer(s, b, { code: 0, version: { epoch: 0, seq: 6 } })
   for (const h of [tied, behind]) assert.equal(await settled(h), true)

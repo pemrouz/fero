@@ -22,7 +22,8 @@ export type AttemptState = 'new' | 'lease' | 'wait' | 'out' | 'again' | 'done'
  * One attempt (client DESIGN, Words): one write, bare mark or call, encoded once at issue and
  * sent as copies. The fields its routing and links need are its own. Its stream, number, call id,
  * life and name are fixed at issue, but for a tied write with no copy sent when its session moved
- * on: it goes under the new session instead (spec/SURFACE.md 5.17 pick 2; `Attempts.moved`).
+ * on, and each attempt behind it in its slot: it goes under the new session instead
+ * (spec/SURFACE.md 5.17 pick 2; `Attempts.moved`).
  */
 export interface Attempt {
   readonly kind: AttemptKind

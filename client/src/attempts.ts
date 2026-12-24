@@ -206,14 +206,23 @@ export class Attempts {
    * The session moved on from `old` to `fresh` (2.7: a lapse, or a register that got no `done`).
    * Each tied write of `old` with no copy put on a link yet goes under `fresh` instead, with its
    * next number and call id, and waits for its register: under `old` it would only meet `lapsed`,
-   * or wait for a register that never comes. Its number in `old` is a hole, since no server has
-   * it; a write that waited behind it goes as it is. A tied write with a copy out goes on under
-   * `old`, to its own answer (`client-sessions.5`): a copy is put and leaves in one drain, and a
-   * session moves on only between drains.
+   * or wait for a register that never comes. So does every attempt of `old` with no copy out made
+   * after it in its resource and slot, in the order made, since each waits behind it (spec/SURFACE.md
+   * 5.17 pick 2): under `old` it would land before the tied write, as a remove the tied set then
+   * undoes. Each moved number in `old` is a hole, since no server has it; an attempt made before
+   * the first moved one goes as it is. An attempt with a copy out goes on under `old`, to its own
+   * answer (`client-sessions.5`): a copy is put and leaves in one drain, and a session moves on
+   * only between drains.
    */
   moved(old: Stream, fresh: Stream): void {
+    // Per resource, the slots where a tied write moved: from it on, each attempt there moves.
+    const from = new Map<string, Set<number>>()
     for (const a of this.#open) {
-      if (a.state === 'done' || a.stream !== old || a.copies > 0 || !tiedBody(a.body) || a.slot === null) continue
+      if (a.state === 'done' || a.stream !== old || a.copies > 0 || a.slot === null) continue
+      let slots = from.get(a.resource)
+      if (!tiedBody(a.body) && slots?.has(a.slot) !== true) continue
+      if (slots === undefined) from.set(a.resource, slots = new Set())
+      slots.add(a.slot)
       if (a.life === old.life) old.settle(a.resource, a.slot, a.number, true)
       if (a.state !== 'lease') this.#held++
       a.stream = fresh
