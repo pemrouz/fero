@@ -1214,24 +1214,24 @@ fn a_forward_s_ask_number_is_its_thread_s_tag() {
 
 // Who pings (`link-pings.1`).
 
-/// Under `Threads::Group` each thread's first frame on a member link is a
-/// `PING`, and after it the front alone pings the link, every `ping_ms`,
-/// whatever else went on it; no other thread does, its group held or not.
-/// Red on a build where every thread pings as `Threads::One`'s Node does:
-/// its front, which holds no group, never pings, and its group's thread
-/// does.
+/// Under `Threads::Group` the front alone pings a member link: at its up,
+/// and after that every `ping_ms`, whatever else went on it; no other
+/// thread does, its group held or not, so no `PING` says a level but the
+/// front's (spec/HEAL.md 2.11). Red on a build where every thread pings at
+/// a link's up, or as `Threads::One`'s Node does: its front, which holds no
+/// group, never pings, and its group's thread does.
 #[test]
-fn after_each_thread_s_first_ping_the_front_alone_pings_every_ping_ms() {
+fn the_front_alone_pings_a_member_link_at_its_up_and_every_ping_ms() {
     const PEER_LINK: u32 = 7;
     let dials = kernel::Dials { ping_ms: 100, ping_most_ms: 1_000, ..peers::DIALS };
     for idle in [false, true] {
         let dials = kernel::Dials { ping_idle: idle, ..dials };
         let (mut front, mut b) = (T::with(0, dials), T::with(2, dials));
         b.open(ORDERS_NO, 1, ORDERS);
-        for t in [&mut front, &mut b] {
-            t.step(NodeIn::LinkUp { link: PEER_LINK, hello: &hello(Role::Member, PEER) });
-            assert_eq!(t.verbs(PEER_LINK), [frame::PING], "each thread's first frame on the link");
-        }
+        front.step(NodeIn::LinkUp { link: PEER_LINK, hello: &hello(Role::Member, PEER) });
+        assert_eq!(front.verbs(PEER_LINK), [frame::PING], "the front's first frame on the link");
+        b.step(NodeIn::LinkUp { link: PEER_LINK, hello: &hello(Role::Member, PEER) });
+        assert!(!b.verbs(PEER_LINK).contains(&frame::PING), "group 1's thread at the link's up, ping_idle {idle}");
         for ms in 2..=301 {
             // The front answers an ask that names no open resource now and
             // then, so the link is never quiet for `ping_ms`.

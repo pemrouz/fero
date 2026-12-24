@@ -1414,13 +1414,13 @@ impl Node {
         }
     }
 
-    /// A member's link that came up gets a `PING` at once,
-    /// its first frame after `HELLO`, as at a tick (`link-pings.1`;
-    /// spec/SHELL.md 2.6).
+    /// A member's link that came up gets a `PING` at once, its first frame after `HELLO`, as at a
+    /// tick (`link-pings.1`; spec/SHELL.md 2.6): under `Threads::Group` from the front alone (2.15).
     fn ping_up(&mut self, link: u32, out: &mut NodeOut) {
+        let front = self.thread.is_none_or(|t| t == crate::hub::FRONT);
         let d = self.drive.as_mut().expect(IN);
         let member = self.cluster.iter().any(|s| s.id != self.member && self.links.member(&s.id) == Some(link));
-        if member && d.pings.up(link, self.now) {
+        if front && member && d.pings.up(link, self.now) {
             let mut msg = Vec::new();
             self.ping(&mut msg);
             self.send(link, &msg, out);
