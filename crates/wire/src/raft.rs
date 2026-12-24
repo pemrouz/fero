@@ -579,7 +579,7 @@ const fn whole(r: &Reader<'_>) -> Result<(), Refused> {
     }
 }
 
-/// An `APPEND`'s fields after the common four. Always inlined, so
+/// An `APPEND`'s fields after the common five. Always inlined, so
 /// [`read_within`] makes the form where it gives it back, with no copy.
 #[inline(always)]
 fn append<'a>(r: &mut Reader<'a>, head: Head, flags: u8, most: u64, batch: u64) -> Result<Raft<'a>, Refused> {
@@ -617,7 +617,7 @@ fn append<'a>(r: &mut Reader<'a>, head: Head, flags: u8, most: u64, batch: u64) 
     Ok(Raft::Append(Append { fields, count, entries }))
 }
 
-/// An `APPENDED`'s fields after the common four. Always inlined, as
+/// An `APPENDED`'s fields after the common five. Always inlined, as
 /// [`append`] is.
 #[inline(always)]
 fn appended<'a>(r: &mut Reader<'a>, head: Head, flags: u8, most: u64) -> Result<Raft<'a>, Refused> {

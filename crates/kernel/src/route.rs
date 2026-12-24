@@ -592,8 +592,8 @@ const _: () = assert!(SPLIT == 2048 && SLOTS == 4096);
 
 /// An answer of `code` to ask `ask`, every other field empty: stage 0,
 /// method table version 0, and on `wrong-cluster` home incarnation 0
-/// (SHAPES 7.5 `ANSWER`), as every name's is while step 1 takes only
-/// checks of incarnation 0.
+/// (SHAPES 7.5 `ANSWER`), as every name's is while the resource check in
+/// `ask` passes only incarnation 0.
 pub(crate) fn said<'a>(ask: u64, code: u8) -> Said<'a> {
     Said {
         ask,

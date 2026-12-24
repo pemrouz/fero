@@ -135,8 +135,11 @@ pub const CREDIT: u8 = 0x34;
 /// `DELTA` and `END` name none.
 ///
 /// # Errors
-/// [`Refused::VerbNotYet`] for a verb SHAPES 11.1 lists that is not read
-/// here, and [`Refused::BadVerb`] for one it does not list.
+/// [`Refused::VerbNotYet`] for a verb of SHAPES 11.1's table that is not
+/// read here and is not slice 2's draft. [`Refused::BadVerb`] for any
+/// other code, slice 2's draft verbs among them (`ANNOUNCE` to `HINT`,
+/// `TRANSFER` and `LEAVE`, HEAL 3.2 and 3.3), which [`crate::link_heal`]
+/// and [`crate::raft_heal`] read but the frame's walk does not take yet.
 pub const fn flags_named(verb: u8) -> Result<u8, Refused> {
     match verb {
         HELLO | SUB | DELTA | END => Ok(0),
