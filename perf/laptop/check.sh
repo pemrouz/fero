@@ -291,7 +291,7 @@ done < "$fake/plan"
 python3 -I "$ROOT/perf/dials/judge.py" judge ready "$fake/dials" > "$fake/dials/ready.txt"
 python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
 for want in '## The dials, in turn (after part 2)' '  65536 (the code'"'"'s): 20011 20012 20013; median 20012' \
-  'ready=16384 does not pass' 'verdict: ready moves from 65536 to 1048576'; do
+  "ready=16384 does not pass: on no row does each run beat each of the code's" 'verdict: ready moves from 65536 to 1048576'; do
   grep -qF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's dials lack: $want"; exit 1; }
 done
 sed -i 's/^server 2: stopped true blocks 0 /server 2: stopped true blocks 1 /' "$fake/dials/ready-1048576-perf09-2.txt"
@@ -328,6 +328,10 @@ for want in 'spin=none passes: each run beats each of the code'"'"'s on p4-real,
   '  spin 50 wake 500 (the code'"'"'s): 1000005 1000006 1000007; median 1000006; writes a batch 15.56 15.56 15.56 (recorded)'; do
   grep -qxF -- "$want" "$fake/dials/spin.txt" || { cat "$fake/dials/spin.txt"; echo "FAIL laptop-check: the spin's judge lacks: $want"; exit 1; }
 done
+# A value that beats the code on one row but is worse on another says which.
+for r in 1 2 3; do sed -i 's/ [0-9]* a core-second against / 999990 a core-second against /' "$fake/dials/spin-long-perf11-$r.txt"; done
+python3 -I "$ROOT/perf/dials/judge.py" judge spin "$fake/dials" | grep -qxF "spin=long does not pass: each run beats each of the code's on p4-real, but its median is worse than the code's worst on perf11" ||
+  { echo "FAIL laptop-check: the spin's judge did not say why long does not pass"; exit 1; }
 # The sitting's section: each series' turns and the dials' judges, as they were written.
 mkdir -p "$fake/shared/perf11" "$fake/shared/dials"
 echo "turns shared against base: middle 1 against the base's worst 2 a core-second, higher is better: worse" > "$fake/shared/perf11/turns.txt"

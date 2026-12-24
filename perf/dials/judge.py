@@ -217,8 +217,13 @@ def judge(dial, folder):
             passed.append(v)
         elif wins:
             out.append('%s=%s does not pass: its median p50 is above the code\'s highest on %s' % (dial, v, ' and '.join(guard)))
+        elif not any(beats(v, p) for p in rows):
+            out.append('%s=%s does not pass: on no row does each run beat each of the code\'s' % (dial, v))
         else:
-            out.append('%s=%s does not pass' % (dial, v))
+            worse = [p for p in rows if not no_worse(v, p)]
+            out.append('%s=%s does not pass: each run beats each of the code\'s on %s, but its median is worse '
+                       'than the code\'s worst on %s' % (dial, v, ' and '.join(p for p in rows if beats(v, p)),
+                                                         ' and '.join(worse)))
     if not passed:
         out.append('verdict: %s stays %s' % (dial, code))
         return out, None
