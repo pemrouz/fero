@@ -1,0 +1,14 @@
+= {"form":"hello","refused":"BadCount"}
+01                                               # SHAPES 7.2 field 1 verb: 0x01, HELLO (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none named; zero
+46 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 70 bytes of body
+00                                               # SHAPES 7.3 HELLO field 1 project: text, length 0, the directory's own
+01                                               # SHAPES 7.3 HELLO field 2 protocol version: u8, 1
+01                                               # SHAPES 7.3 HELLO field 3 lowest version: u8, 1
+03                                               # SHAPES 7.3 HELLO field 4 role: u8, 3 (a directory link)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 7.3 HELLO field 5 member id: id16, zero
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 7.3 HELLO field 7 disk id: id16, zero
+05 05 05 05 05 05 05 05 05 05 05 05 05 05 05 05  # SHAPES 7.3 HELLO field 6 nonce: 16 bytes
+01                                               # SHAPES 7.3 HELLO field 8 code hashes: varint count 1
+a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1  # SHAPES 7.3 HELLO field 8: one code hash, 16 bytes
+00                                               # SHAPES 7.3 HELLO field 9 fold versions: varint count 0
