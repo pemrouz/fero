@@ -577,9 +577,9 @@ fn segment_is_named_only_at_full_size() -> Result<(), String> {
     Ok(())
 }
 
-/// A clean stop leaves no spare: the maker removes the one it holds and
-/// flushes the folder, so a power cut right after the stop brings none
-/// back, and the next life reads every row.
+/// A clean stop leaves no spare and no reserve: the maker removes the ones
+/// it holds and flushes the folder, so a power cut right after the stop
+/// brings none back, and the next life reads every row.
 fn a_clean_stop_leaves_no_spare() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
@@ -591,7 +591,7 @@ fn a_clean_stop_leaves_no_spare() -> Result<(), String> {
         .unwrap()
         .flatten()
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| n.starts_with("spare-"))
+        .filter(|n| n.starts_with("spare-") || n.starts_with("reserve-"))
         .collect();
     check!(left.is_empty(), "a clean stop left {left:?}");
     let (_d2, o2) = m.life()?;

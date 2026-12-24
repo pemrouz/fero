@@ -1,21 +1,34 @@
-//! The segment maker (spec/SHELL.md 2.3): `journal.11` and `.18`.
+//! The segment maker (spec/SHELL.md 2.3): `journal.11`, `.13`, `.14` and
+//! `.18`.
 //!
-//! A thread of its own keeps one spare segment. It makes `spare-<E>-<n>`
-//! through this life's epoch check (`dir-lease.14`), writes SHAPES 6.2's
-//! header, reserves the whole segment by `fallocate` (`.18`), flushes the
-//! file with its size, then the folder (`.11`). Asked to name it N, it
-//! writes the segment head's fields 2 and 3 (N, and 0 for "from the
-//! reserve"), flushes the file, renames it `journal-<E>-<N>`, flushes the
-//! folder, hands the journal thread the open file, and makes the next
-//! spare. So a name `journal-*` always names a file at full size with its
-//! whole head on disk. A full disk shows here alone: the spare's reserve
-//! fails "no space", and the next ask is answered [`Made::Full`]. At a
-//! clean stop the maker removes the spare it holds and flushes the folder,
-//! so no unused segment is left in a folder that retires (SHELL 2.5); a
-//! life that dies leaves it, and boot passes over it.
+//! A thread of its own keeps one spare segment and the reserve. It makes
+//! `spare-<E>-<n>` through this life's epoch check (`dir-lease.14`), writes
+//! SHAPES 6.2's header, reserves the whole segment by `fallocate` (`.18`),
+//! flushes the file with its size, then the folder (`.11`). Asked to name
+//! it N, it writes the segment head's fields 2 and 3 (N, and 0 for "from
+//! the reserve"), flushes the file, renames it `journal-<E>-<N>`, flushes
+//! the folder, hands the journal thread the open file, and makes what is
+//! missing: the reserve, then the next spare. So a name `journal-*` always
+//! names a file at full size with its whole head on disk.
+//!
+//! The reserve (`.13`; spec/HEAL.md 2.11) is made as a spare is, as
+//! `reserve-<E>`, after the first spare. Asked for a segment when its
+//! spare could not be made for want of space, the maker tries once more,
+//! since space may have been freed; only when that fails too does it name
+//! the reserve, field 3 set to 1 (`.14`). With neither, the ask is answered
+//! [`Made::Full`]. A make that fails for want of space removes its file
+//! and waits for the next ask. At a clean stop the maker removes the spare
+//! and the reserve it holds and flushes the folder, so no unused segment
+//! is left in a folder that retires (SHELL 2.5); a life that dies leaves
+//! them, and boot passes over them.
+//!
+//! The room of each spare made, its size less its head, is counted in
+//! [`Maker::spare_room`] from when its blocks are taken until the journal
+//! opens it, so the journal's read of free space ([`crate::journal`])
+//! does not fall when a spare is made.
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle, Thread};
@@ -34,8 +47,9 @@ pub const HEAD: u64 = HEADER as u64 + 9;
 /// What the maker hands the journal thread for an ask.
 #[derive(Debug)]
 pub enum Made {
-    /// The segment, named, its file open to write.
-    Named(Handle),
+    /// The segment, named, its file open to write, and whether it was the
+    /// reserve.
+    Named(Handle, bool),
     /// The disk had no room for it.
     Full(io::Error),
     /// It could not be made or named.
@@ -47,6 +61,7 @@ pub enum Made {
 pub struct Maker {
     thread: Option<JoinHandle<()>>,
     stop: Arc<AtomicBool>,
+    room: Arc<AtomicU64>,
 }
 
 impl Maker {
@@ -64,11 +79,19 @@ impl Maker {
         journal: Arc<OnceLock<Thread>>,
     ) -> io::Result<Maker> {
         let stop = Arc::new(AtomicBool::new(false));
-        let st = Arc::clone(&stop);
+        let room = Arc::new(AtomicU64::new(0));
+        let (st, r) = (Arc::clone(&stop), Arc::clone(&room));
         let thread = thread::Builder::new().name("fero-segments".into()).spawn(move || {
-            Making { files, size, spare: 0 }.run(&ask, &made, &journal, &st);
+            Making { files, size, spare: 0, room: r }.run(&ask, &made, &journal, &st);
         })?;
-        Ok(Maker { thread: Some(thread), stop })
+        Ok(Maker { thread: Some(thread), stop, room })
+    }
+
+    /// The room of the spares made and not yet opened, in bytes: the
+    /// journal takes a spare's off as it opens it.
+    #[must_use]
+    pub fn spare_room(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.room)
     }
 
     /// The maker's thread, to unpark after an ask.
@@ -98,100 +121,170 @@ impl Drop for Maker {
     }
 }
 
-/// The maker's state: this life's folder, the segments' size and the last
-/// spare's number.
+/// The maker's state: this life's folder, the segments' size, the last
+/// spare's number, and the spares' room.
 struct Making {
     files: Files,
     size: u64,
     spare: u64,
+    room: Arc<AtomicU64>,
+}
+
+/// A segment made and not yet named: its open file and its name.
+type Spare = io::Result<(Handle, String)>;
+
+/// Whether `e` is the system's "no space".
+fn full(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::StorageFull
 }
 
 impl Making {
     fn run(&mut self, ask: &Receiver<u64>, made: &Sender<Made>, journal: &OnceLock<Thread>, stop: &AtomicBool) {
-        let mut spare: Option<io::Result<(Handle, String)>> = None;
+        let (mut spare, mut reserve): (Option<Spare>, Option<Spare>) = (None, None);
         loop {
             if stop.load(Ordering::Acquire) {
-                return self.leave(spare);
+                return self.leave([spare, reserve]);
+            }
+            // What is missing, the reserve before the spare; the first
+            // spare first, since the journal waits for it at boot.
+            if reserve.is_none() && self.spare > 0 {
+                reserve = rule!("journal.13", Some(self.reserve()), off = None);
             }
             if spare.is_none() {
-                spare = Some(self.make());
+                spare = Some(self.spare());
             }
             match ask.try_recv() {
                 Ok(n) => {
+                    // Space may have been freed since the spare could not
+                    // be made.
+                    if matches!(&spare, Some(Err(e)) if full(e)) {
+                        spare = Some(self.spare());
+                    }
                     let answer = match spare.take() {
-                        Some(Ok((h, name))) => match self.name(&h, &name, n) {
-                            Ok(()) => Made::Named(h),
-                            Err(e) => Made::Failed(e),
+                        Some(Ok((h, name))) => self.named(h, &name, n, false),
+                        Some(Err(e)) if full(&e) => match reserve.take() {
+                            Some(Ok((h, name))) => self.named(h, &name, n, rule!("journal.14", true, off = false)),
+                            _ => Made::Full(e),
                         },
-                        Some(Err(e)) if e.kind() == io::ErrorKind::StorageFull => Made::Full(e),
                         Some(Err(e)) => Made::Failed(e),
                         None => Made::Failed(io::Error::other("no spare")),
                     };
+                    // A reserve that could not be made is tried again after
+                    // the next ask.
+                    if matches!(reserve, Some(Err(_))) {
+                        reserve = None;
+                    }
                     if made.send(answer).is_err() {
-                        return self.leave(spare);
+                        return self.leave([spare, reserve]);
                     }
                     if let Some(t) = journal.get() {
                         t.unpark();
                     }
                 }
                 Err(TryRecvError::Empty) => thread::park(),
-                Err(TryRecvError::Disconnected) => return self.leave(spare),
+                Err(TryRecvError::Disconnected) => return self.leave([spare, reserve]),
             }
         }
     }
 
-    /// At a stop, removes the spare held, then flushes the folder (`.11`).
-    /// A spare that cannot be removed is left: boot passes over it.
-    fn leave(&self, spare: Option<io::Result<(Handle, String)>>) {
-        if let Some(Ok((h, name))) = spare {
+    /// At a stop, removes the spare and the reserve held, then flushes the
+    /// folder (`.11`). One that cannot be removed is left: boot passes
+    /// over it.
+    fn leave(&self, held: [Option<Spare>; 2]) {
+        let mut removed = false;
+        for (h, name) in held.into_iter().flatten().flatten() {
             drop(h);
-            if self.files.remove(&name).is_ok() {
-                // The stop has no caller to tell; a removal the power cut
-                // undoes leaves the spare, as above.
-                let _ = self.sync_folder();
-            }
+            removed |= self.files.remove(&name).is_ok();
+        }
+        if removed {
+            // The stop has no caller to tell; a removal the power cut
+            // undoes leaves the file, as above.
+            let _ = self.sync_folder();
         }
     }
 
-    /// Makes the next spare: its header, its whole size reserved (`.18`),
-    /// flushed with its size, then its folder (`.11`).
-    fn make(&mut self) -> io::Result<(Handle, String)> {
+    /// Makes the next spare, its room counted from when its blocks are
+    /// taken.
+    fn spare(&mut self) -> Spare {
         self.spare += 1;
         let name = format!("spare-{}-{}", self.files.epoch(), self.spare);
-        let h = self.files.create(&name)?;
+        Ok((self.make(&name, true)?, name))
+    }
+
+    /// Makes the reserve (`.13`), whose room is never counted.
+    fn reserve(&self) -> Spare {
+        let name = format!("reserve-{}", self.files.epoch());
+        Ok((self.make(&name, false)?, name))
+    }
+
+    /// Makes a segment named `name`: its header, its whole size reserved
+    /// (`.18`), its room counted if `counted`, flushed with its size, then
+    /// its folder (`.11`). One that fails is removed, its room no longer
+    /// counted, so a failed make for want of space leaves no file.
+    fn make(&self, name: &str, counted: bool) -> io::Result<Handle> {
+        let h = self.files.create(name)?;
+        let mut taken = false;
+        let made = self.whole(&h, &mut taken, counted);
+        match made {
+            Ok(()) => Ok(h),
+            Err(e) => {
+                if taken {
+                    self.room.fetch_sub(self.size - HEAD, Ordering::AcqRel);
+                }
+                drop(h);
+                let _ = self.files.remove(name);
+                Err(e)
+            }
+        }
+    }
+
+    /// A made segment's bytes and flushes; `taken` set once its room is
+    /// counted, so a failure after that takes it off again.
+    fn whole(&self, h: &Handle, taken: &mut bool, counted: bool) -> io::Result<()> {
         let d = self.files.disk();
         let mut head = Vec::new();
         let header = Header { epoch: self.files.epoch(), member: self.files.member() };
         put_header(&mut head, journal::FILE_KIND, journal::VERSION, &header);
-        d.write_all_at(&h, 0, &head)?;
+        d.write_all_at(h, 0, &head)?;
         rule!("journal.18", {
-            d.reserve(&h, self.size)?;
+            d.reserve(h, self.size)?;
         });
-        d.sync_all(&h)?;
-        self.sync_folder()?;
-        Ok((h, name))
+        if counted {
+            self.room.fetch_add(self.size - HEAD, Ordering::AcqRel);
+            *taken = true;
+        }
+        d.sync_all(h)?;
+        self.sync_folder()
     }
 
-    /// Names a spare `journal-<E>-<n>`: the head's fields 2 and 3, flushed,
-    /// then the rename, flushed (`.11`), at a site of its own: the next
-    /// spare's make flushes the folder a moment later, but a power cut in
-    /// between would lose the name (SHELL 2.5).
-    fn name(&self, h: &Handle, spare: &str, n: u64) -> io::Result<()> {
+    /// The answer for a segment `from` named `n`.
+    fn named(&self, h: Handle, from: &str, n: u64, reserve: bool) -> Made {
+        match self.name(&h, from, n, reserve) {
+            Ok(()) => Made::Named(h, reserve),
+            Err(e) => Made::Failed(e),
+        }
+    }
+
+    /// Names a spare, or the reserve, `journal-<E>-<n>`: the head's fields
+    /// 2 and 3, flushed, then the rename, flushed (`.11`), at a site of its
+    /// own: the next spare's make flushes the folder a moment later, but a
+    /// power cut in between would lose the name (SHELL 2.5).
+    fn name(&self, h: &Handle, from: &str, n: u64, reserve: bool) -> io::Result<()> {
         let d = self.files.disk();
         let header = Header { epoch: self.files.epoch(), member: self.files.member() };
         let mut head = Vec::new();
-        put_segment(&mut head, &Segment { header, first: n, reserve: false });
+        put_segment(&mut head, &Segment { header, first: n, reserve });
         let rest = head.get(usize::try_from(HEADER).unwrap_or(36)..).unwrap_or_default();
         d.write_all_at(h, u64::from(HEADER), rest)?;
         d.sync_data(h)?;
-        self.files.rename(spare, &format!("journal-{}-{n}", self.files.epoch()))?;
+        self.files.rename(from, &format!("journal-{}-{n}", self.files.epoch()))?;
         rule!("journal.11", {
             self.files.sync()?;
         });
         Ok(())
     }
 
-    /// Flushes the folder after a spare is made (`.11`).
+    /// Flushes the folder after a segment is made (`.11`).
     fn sync_folder(&self) -> io::Result<()> {
         rule!("journal.11", {
             self.files.sync()?;

@@ -964,7 +964,8 @@ impl Writer {
         };
         self.asked = false;
         match made {
-            Made::Named(handle) => {
+            // The reserve is a segment as any other here (`journal.14`).
+            Made::Named(handle, _) => {
                 self.seg = Some(Open { handle, end: segment::HEAD });
                 Ok(())
             }

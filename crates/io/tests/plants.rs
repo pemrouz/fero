@@ -65,6 +65,8 @@ const PLANTS: &[(&str, &str)] = &[
     ("journal.11", "a_clean_stop_leaves_no_spare"),
     ("journal.12", "failed_flush_condemns_and_posts_no_mark"),
     ("journal.12", "failed_flush_condemns_across_a_power_cut"),
+    ("journal.13", "the_reserve_is_opened_when_no_spare_can_be_made"),
+    ("journal.14", "the_reserve_is_opened_when_no_spare_can_be_made"),
     ("journal.16", "a_bad_row_taints_every_group_after_it"),
     ("journal.16", "a_bad_row_with_rows_after_it_taints"),
     ("journal.16", "a_zeroed_hole_with_rows_after_it_taints"),
