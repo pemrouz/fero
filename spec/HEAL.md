@@ -1097,7 +1097,7 @@ The models need TLC (`TLA_JAR`, the TLA+ tools' jar).
 ### 5.3 Pins
 
 Every frame below is written before its first run, on this page at its step, and judged on the laptop; cloud numbers are provisional (V5-41, V5-47). Every earlier pin runs again at the slice's end.
-- **PERF-12**: 2,000 idle groups in one process send nothing of their own and use at most 1 % of a core; idle frames at most one ping a member pair a `ping.ms`. Read by `io`'s `idle_cpu` (`tests/opens.rs`): three servers in one process under `shared`, 1,000 resources each, the process's CPU over 10 s once its opens settle, divided by three, and each member link's frames in that span.
+- **PERF-12**: 2,000 idle groups in one process send nothing of their own and use at most 1 % of a core; idle frames at most one ping a member pair a `ping.ms`. Read by `idle_cpu` (`crates/node/tests/idle.rs`), built as the kernel ships, with neither `tally` nor `switch`: three servers in one process under `shared`, 1,000 resources each, the process's CPU over 10 s once its opens settle, divided by three, and the first server's kernel threads' ticks and parks in that span. The idle frames are not read yet (6).
 - **OPS-02**: a health test per failure (2.17).
 - **OPS-05**: a roll across two kernel builds, as a test of the mechanism.
 - **F-12**: the recover command (2.15).
@@ -1148,7 +1148,7 @@ The twelve gates of the project's instructions run as before, on every change. S
 - Founding (2.3): a born copy made with no config, and no `VOTE` answered for a copy its config does not name; the seed kept beside the candidate (V5-75), with `io`.
 - Healing and the hand-back (2.5, 2.6): `Words` fed from each `HELLO` and each listing; a `HINT` routed to the thread of each group it names; a placement and its update as own asks of the home group; a dial through `Machines::reach` and `io`; row 0's retiring flag at a leave; kind 23's forms 15 to 18 (SHAPES 10.4).
 - The watchdog (2.8): `Told::keeps_awake` into quiet's busy fact; a `Watch` a kernel thread for a stuck thread (V5-75), its pick first.
-- Quiet groups (2.9): the front's look under `group`; the health counts.
+- Quiet groups (2.9): the front's look under `group`; the health counts; PERF-12's read of the idle frames, each member link's in the span (5.3).
 - Snapshots (2.10): the install row in `consensus/` (`RowBody::Install`); the old region's places given back at an install; tables 6 and 7 in `sessions.rs`.
 - Repair (2.12): the pick's two finds, another way down for a marked leader whose transfer cannot end, and a leader's progress and a heartbeat's commit put right when a follower lost entries it acked.
 - Stops and versions (2.7, 2.14): kind 23's forms 22 and 23 (SHAPES 10.4); each append to a leaver's copy stepped through `Going::takes`, its entries past the copy's log end dropped while it holds; a leader's heal stepped at each answer while a leave's ask waits.
