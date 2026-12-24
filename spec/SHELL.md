@@ -133,15 +133,15 @@ loop {
   2. every outbox tried, and the ask inbox's pause judged
   3. the returns: marks and stops, the reader's answers, a restore's pieces, Sent; the line after each
   4. the line
-  5. inputs, the member inbox and the ask inbox in turn (asks only while not paused), the line
-     after each; at most `inputs` (4,096) before 6
+  5. inputs, the member inbox and the ask inbox in turn (asks only while not paused), one taken
+     ahead, the line after each; at most `inputs` (4,096) before 6
   6. one Tick, once `tick_ns` (5 ms) has passed, or at once while a picture's walk has more to do
   7. the wake, if Node gave one
   8. if the pass did nothing: a spin, then the park
 }
 ```
 
-Each input is one step of Node, and Node seals the open batch at its end. **One input, one seal**: a seal over several inputs would make a line call wait for more than one step. It is the next cut if PERF-09 needs one, and changes no byte.
+Each input is one step of Node, and Node seals the open batches at its end, unless the loop holds the seal: when it has the next input in hand, it tells Node so first (tape kind 27), at most `hold` (16) steps in a row, and that step seals nothing; the next seals what both touched. So a seal never waits for an input that has not come.
 
 #### The spin
 
