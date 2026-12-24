@@ -1,0 +1,281 @@
+//! Quiet groups in Node (spec/HEAL.md 2.9, "What Node does"): three Nodes
+//! linked to each other, each frame carried at once, each row flushed at
+//! once, a tick each millisecond. A Raft tick is 1 ms, so `election.ms` is
+//! 10, and a `PING` goes every 2 ms: Node runs quiet copies. Idle groups go
+//! quiet on every server and send nothing but pings, take no Raft tick, and
+//! wake for a write, a lost leader and a link back; a cut-off leader steps
+//! down within its bound; and with `PING`s too far apart for an election
+//! no copy goes quiet.
+
+use std::collections::VecDeque;
+
+use kernel::quiet::State;
+use kernel::{LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use wire::frame::{PING, QUIET};
+use wire::link::Role;
+use wire::tape::Header;
+
+use super::{framed, hello, w, MEMBERS, NAME, OPTS};
+
+/// Each server's link to server `n` is `LINK + n`.
+const LINK: u32 = 100;
+
+/// A client's link, on the server a row writes to.
+const CLIENT: u32 = 500;
+
+/// `election.ms`, ten Raft ticks of 1 ms.
+const E: u64 = 10;
+
+/// The dials of a cluster whose members ping every `ping_ms`.
+fn dials(ping_ms: u64) -> kernel::Dials {
+    kernel::Dials { tick_ms: 1, ping_ms, ping_most_ms: ping_ms, ping_idle: true, ..crate::common::peers::DIALS }
+}
+
+/// An input carried between Nodes, owned.
+enum In {
+    Frame(u32, Vec<u8>),
+    Durable(u64),
+}
+
+/// Three Nodes and what is on its way to each.
+struct C {
+    nodes: Vec<(Node, Tape, NodeOut)>,
+    queue: VecDeque<(usize, In)>,
+    now: u64,
+    /// Whether a server is cut off: its frames go nowhere and none reach it.
+    cut: [bool; 3],
+    /// The resource number `NAME` has on each server.
+    res: u64,
+    /// The verbs each server sent on its member links since the last
+    /// [`C::mark`].
+    sent: [Vec<u8>; 3],
+}
+
+impl C {
+    /// Three servers, linked, `NAME` open on each, ping every `ping_ms`.
+    fn new(ping_ms: u64) -> C {
+        crate::common::arm();
+        let mut nodes = Vec::new();
+        for (m, seed) in MEMBERS.iter().zip(1u8..) {
+            // A seed each, so their election timeouts differ.
+            let opts = NodeOpts { member: m.id, seed: [seed; 16], consensus: dials(ping_ms), ..OPTS };
+            let tape = Tape::new(&Header { epoch: 1, member: m.id }, 1);
+            nodes.push((Node::new(&opts), tape, NodeOut::default()));
+        }
+        let mut c = C { nodes, queue: VecDeque::new(), now: 0, cut: [false; 3], res: 0, sent: Default::default() };
+        c.all_tick();
+        for n in 0..3 {
+            c.step(n, NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+            c.res = c.nodes[n].2.line;
+        }
+        for n in 0..3 {
+            for (k, m) in MEMBERS.iter().enumerate() {
+                if k != n {
+                    let h = hello(Role::Member, m.id);
+                    c.step(n, NodeIn::LinkUp { link: LINK + u32::try_from(k).unwrap(), hello: &h });
+                }
+            }
+        }
+        c.carry();
+        c
+    }
+
+    /// One input to server `n`, its frames put on their way and its rows
+    /// flushed.
+    fn step(&mut self, n: usize, input: NodeIn<'_>) {
+        let (node, tape, out) = &mut self.nodes[n];
+        node.step(input, tape, out);
+        tape.buf.clear();
+        for (link, f) in &out.frames {
+            let Some(to) = link.checked_sub(LINK).and_then(|k| usize::try_from(k).ok()).filter(|&k| k < 3) else {
+                continue;
+            };
+            let mut at = usize::try_from(wire::frame::HEAD).unwrap();
+            while at < f.len() {
+                self.sent[n].push(f[at]);
+                at += 6 + usize::try_from(u32::from_le_bytes(f[at + 2..at + 6].try_into().unwrap())).unwrap();
+            }
+            if !self.cut[n] && !self.cut[to] {
+                self.queue.push_back((to, In::Frame(LINK + u32::try_from(n).unwrap(), f.clone())));
+            }
+        }
+        if let Some(chain) = out.rows.iter().map(|r| r.chain).max() {
+            self.queue.push_back((n, In::Durable(chain)));
+        }
+    }
+
+    /// Every input on its way, and the ones they make.
+    fn carry(&mut self) {
+        let mut most = 100_000;
+        while let Some((n, i)) = self.queue.pop_front() {
+            match i {
+                In::Frame(link, bytes) => self.step(n, NodeIn::Frame { link, bytes: &bytes }),
+                In::Durable(chain) => self.step(n, NodeIn::Durable { chain }),
+            }
+            most -= 1;
+            assert!(most > 0, "the cluster never went still");
+        }
+    }
+
+    fn all_tick(&mut self) {
+        for n in 0..3 {
+            let ms = self.now;
+            self.step(n, NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
+        }
+    }
+
+    /// A tick each millisecond up to `ms` past now, each carried.
+    fn run(&mut self, ms: u64) {
+        for _ in 0..ms {
+            self.now += 1;
+            self.all_tick();
+            self.carry();
+        }
+    }
+
+    /// Runs until `done` holds, at most `ms`; whether it held.
+    fn until(&mut self, ms: u64, done: impl Fn(&C) -> bool) -> bool {
+        for _ in 0..ms {
+            if done(self) {
+                return true;
+            }
+            self.run(1);
+        }
+        done(self)
+    }
+
+    fn node(&self, n: usize) -> &Node {
+        &self.nodes[n].0
+    }
+
+    /// The server whose copy of group `g` leads, if one does and is not cut off.
+    fn leader(&self, g: u16) -> Option<usize> {
+        (0..3).find(|&n| !self.cut[n] && self.node(n).copy(self.res, g).is_some_and(|v| v.leads))
+    }
+
+    /// Whether server `n`'s copy of group `g` is quiet.
+    fn quiet(&self, n: usize, g: u16) -> bool {
+        matches!(self.node(n).quiet(self.res, g), Some(State::Quiet { .. }))
+    }
+
+    /// Whether every copy of both groups is quiet.
+    fn all_quiet(&self) -> bool {
+        (0..3).all(|n| (0..2).all(|g| self.quiet(n, g)))
+    }
+
+    /// Forgets the verbs sent so far.
+    fn mark(&mut self) {
+        self.sent = Default::default();
+    }
+
+    /// The verbs server `n` sent since the mark that are neither `PING` nor `QUIET`.
+    fn raft_sent(&self, n: usize) -> usize {
+        self.sent[n].iter().filter(|&&v| v != PING && v != QUIET).count()
+    }
+
+    /// A write to group `g` on a client link to server `n`, ask `ask`.
+    fn write(&mut self, n: usize, g: u16, ask: u64) {
+        if ask == 1 {
+            let h = hello(Role::Client, [0; 16]);
+            self.step(n, NodeIn::LinkUp { link: CLIENT, hello: &h });
+        }
+        let f = framed(&w(ask, g, ask).bytes(), 1);
+        self.step(n, NodeIn::Frame { link: CLIENT, bytes: &f });
+        self.carry();
+    }
+
+    /// Server `n`'s commit index of group `g`.
+    fn commit(&self, n: usize, g: u16) -> u64 {
+        self.node(n).copy(self.res, g).map_or(0, |v| v.commit)
+    }
+}
+
+/// A cluster whose groups each have a leader and have gone quiet.
+fn settled() -> C {
+    let mut c = C::new(2);
+    assert!(c.until(500, |c| c.leader(0).is_some() && c.leader(1).is_some()), "no leader in 500 ms");
+    assert!(c.until(200, C::all_quiet), "the groups did not all go quiet within 200 ms of a leader");
+    c
+}
+
+#[test]
+fn idle_groups_go_quiet_on_every_server_and_send_nothing_but_pings() {
+    let mut c = settled();
+    c.mark();
+    c.run(20 * E);
+    assert!(c.all_quiet(), "a group woke with nothing to do");
+    for n in 0..3 {
+        assert_eq!(c.raft_sent(n), 0, "server {n} sent Raft verbs while its groups were quiet: {:?}", c.sent[n]);
+        assert!(c.sent[n].contains(&PING), "server {n} sent no ping");
+    }
+}
+
+#[test]
+fn a_quiet_copy_takes_no_raft_tick() {
+    let mut c = settled();
+    let ticks: Vec<_> = (0..3).map(|n| c.node(n).raft_ticks(c.res, 0)).collect();
+    c.run(20 * E);
+    let after: Vec<_> = (0..3).map(|n| c.node(n).raft_ticks(c.res, 0)).collect();
+    assert_eq!(ticks, after, "a quiet copy took Raft ticks");
+}
+
+#[test]
+fn a_write_wakes_a_quiet_group_which_commits_it_and_goes_quiet_again() {
+    let mut c = settled();
+    let l = c.leader(0).unwrap();
+    let before = c.commit(l, 0);
+    c.write(l, 0, 1);
+    assert!(!c.quiet(l, 0), "a write left its leader quiet");
+    assert!(c.until(10 * E, |c| (0..3).all(|n| c.commit(n, 0) > before)), "the write did not commit everywhere");
+    assert!(c.until(20 * E, C::all_quiet), "the group did not go quiet again");
+    assert_eq!(c.leader(0), Some(l), "the leader moved");
+}
+
+#[test]
+fn quiet_followers_whose_leader_is_cut_off_elect_another_and_it_steps_down() {
+    let mut c = settled();
+    let l = c.leader(0).unwrap();
+    c.cut[l] = true;
+    let cut = c.now;
+    // The cut-off leader steps down within 3E - 1 Raft ticks, here with a
+    // tick's slack each way (HEAL 2.9, fix 3).
+    let leads = |c: &C| c.node(l).copy(c.res, 0).is_some_and(|v| v.leads);
+    assert!(c.until(3 * E + 10, |c| !leads(c)), "the cut-off leader still led at {} ms", c.now - cut);
+    assert!(c.until(10 * E, |c| c.leader(0).is_some_and(|n| n != l)), "the others elected no leader");
+}
+
+#[test]
+fn a_thread_whose_copies_are_all_quiet_parks_until_its_next_due() {
+    let mut c = settled();
+    for n in 0..3 {
+        let at = c.node(n).idle_until().expect("a thread of quiet copies parks");
+        assert!(at > c.now && at <= c.now + E + 2, "server {n} parks until {at}, at {}", c.now);
+    }
+    let l = c.leader(0).unwrap();
+    c.write(l, 0, 1);
+    assert_eq!(c.node(l).idle_until(), None, "a thread with an awake copy parked");
+}
+
+#[test]
+fn a_link_back_sends_each_copy_s_log_end_on_it() {
+    let mut c = settled();
+    let l = c.leader(0).unwrap();
+    let f = (l + 1) % 3;
+    c.step(l, NodeIn::LinkDown { link: LINK + u32::try_from(f).unwrap() });
+    c.mark();
+    let h = hello(Role::Member, MEMBERS[f].id);
+    c.step(l, NodeIn::LinkUp { link: LINK + u32::try_from(f).unwrap(), hello: &h });
+    let quiets = c.sent[l].iter().filter(|&&v| v == QUIET).count();
+    assert_eq!(quiets, 2, "a link back sent {:?}", c.sent[l]);
+    c.carry();
+    c.run(10 * E);
+    assert!(c.all_quiet(), "a link back to a follower at the leader's end woke a group");
+}
+
+#[test]
+fn no_copy_goes_quiet_while_two_pings_do_not_fit_an_election() {
+    let mut c = C::new(E / 2 + 1);
+    assert!(c.until(500, |c| c.leader(0).is_some()), "no leader in 500 ms");
+    c.run(30 * E);
+    assert!((0..3).all(|n| c.node(n).quiet(c.res, 0).is_none()), "Node ran a quiet copy");
+}

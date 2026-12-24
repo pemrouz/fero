@@ -14,6 +14,7 @@ use wire::link::{put_hello, put_ping, Hello, Ping, Role};
 use wire::num::put_u32;
 use wire::parts::{read, Body, Limits, Parts};
 use wire::raft::{self, AppendHead, Head as RaftHead, Kind, Vote};
+use wire::raft_heal::{self, Head as HealHead, Quiet, Verb};
 use wire::record::{put_change_record, Numbers};
 use wire::tape::Group as RaftGroup;
 use wire::value::{put_value, Value};
@@ -144,7 +145,7 @@ fn a_vote(term: u64) -> Vec<u8> {
     m
 }
 
-/// What only a member may send: an answer, a vote and an append.
+/// What only a member may send: an answer, a vote, an append and a `QUIET`.
 fn from_a_member() -> Vec<Vec<u8>> {
     let mut answer = Vec::new();
     let done = Answer {
@@ -162,7 +163,15 @@ fn from_a_member() -> Vec<Vec<u8>> {
         check: None,
     };
     put_answer(&mut answer, &done).unwrap();
-    vec![answer, a_vote(5), an_append(&a_batch(5, 10))]
+    vec![answer, a_vote(5), an_append(&a_batch(5, 10)), a_quiet(5)]
+}
+
+/// A `QUIET` "quiet at 300" in `term` (spec/HEAL.md 2.9).
+fn a_quiet(term: u64) -> Vec<u8> {
+    let head = HealHead { group: RaftGroup { resource: RES, group: 1 }, incarnation: 0, from: 1, to: 2, term };
+    let mut m = Vec::new();
+    raft_heal::put(&mut m, &raft_heal::Message { head, verb: Verb::Quiet(Quiet::At(300)) }).unwrap();
+    m
 }
 
 fn read_as(f: &[u8], role: Role, limits: &Limits) -> Result<Parts, Refused> {

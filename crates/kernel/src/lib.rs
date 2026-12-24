@@ -66,6 +66,7 @@ mod handoff;
 pub mod heal;
 pub mod home;
 pub mod hub;
+mod hush;
 pub mod index;
 pub mod input;
 pub mod judge;

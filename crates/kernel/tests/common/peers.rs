@@ -33,14 +33,15 @@ use wire::raft::{self as rv, AppendHead, Appended, Head, Kind, Vote, Voted};
 use wire::tape::Group;
 
 /// The harness's Raft dials: the shell's first values (2.6), but a Raft
-/// tick and a member's `PING` past any row's clock.
+/// tick and a member's `PING` past any row's clock, the `PING`s too far
+/// apart for Node to run quiet copies (spec/HEAL.md 2.9, "What Node does").
 pub const DIALS: Dials = Dials {
     tick_ms: 1 << 40,
     committed_per_ready: 64 << 10,
     inflight_bytes: 8 << 20,
     uncommitted: 16 << 20,
     memory_cap: 64 << 20,
-    ping_ms: 1 << 40,
+    ping_ms: 1 << 43,
     ping_most_ms: 1 << 40,
     first_chain: 1,
     held: false,
