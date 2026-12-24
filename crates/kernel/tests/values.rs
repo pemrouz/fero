@@ -486,6 +486,13 @@ fn v8_a_plain_field_write_keeps_its_row_within_64_mib() {
     let n = j.ask(set("big", &["last"], Value::Bytes(vec![7; last + 1])));
     assert_eq!(j.answer(n), refused(n, TOO_LARGE));
     assert_eq!(j.count(), 0, "a first send's refusal leaves no record");
+    // Its guard is judged before its size: one that fails is `conflict`,
+    // one that passes leaves it `too-large` (steps 7 and 9).
+    let at = j.end_seq("big");
+    let n = j.ask(set("big", &["last"], Value::Bytes(vec![7; last + 1])).guard(at + 1));
+    assert_eq!(j.answer(n), conflict(n, at), "a failed guard first");
+    let n = j.ask(set("big", &["last"], Value::Bytes(vec![7; last + 1])).guard(at));
+    assert_eq!(j.answer(n), refused(n, TOO_LARGE), "a guard that passes");
     let seq = j.end_seq("big") + 1;
     let n = j.ask(set("big", &["last"], Value::Bytes(vec![7; last])));
     assert_eq!(j.answer(n), done(n, seq));

@@ -96,7 +96,7 @@ use wire::Version;
 use crate::batch::{Fit, Put, Written, RECORD_MOST, ROOM_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
-use crate::end::{after, end_of, At, Store, Warmed};
+use crate::end::{after, end_of, At, End, Store, Warmed};
 use crate::end_value::{work, EndRead, Found, Want, ROW_NEAR};
 use crate::group::Group;
 use crate::index::Id;
@@ -632,7 +632,18 @@ impl Group {
             let field_guard = !whole && matches!(w.guard, Guard::Absent | Guard::Present | Guard::Equals(_));
             let equals = if let Guard::Equals(operand) = w.guard { Some(operand) } else { None };
             let want = Want { shape, field: field_guard, op: w.op.is_some(), equals };
-            self.read_end(c, end.at, ch.path(), remove, want, held)
+            let read = self.read_end(c, end.at, ch.path(), remove, want, held);
+            // A plain field write's row after it at most 64 MiB, else
+            // `too-large`, a final refusal (`writer-judging.8`;
+            // spec/SURFACE.md 5.16 pick 5): the row is made and measured
+            // only past one compare of the sizes of the row read and the
+            // change. Here, where only a write that reads its row comes, so
+            // a whole-row write's path holds none of it.
+            if !whole && w.op.is_none() && read.row + len64(ch.bytes()) > ROW_NEAR {
+                self.plain_past(c, w, &end, read, held)
+            } else {
+                read
+            }
         } else {
             EndRead::NOTHING
         };
@@ -651,49 +662,14 @@ impl Group {
             return;
         }
         // The guard, tested at the log end: whether it fails.
-        let failed = match w.guard {
-            Guard::Version(g) => {
-                if g == Version::ZERO && end.version == Version::ZERO {
-                    count!(self, never_written);
-                }
-                g != end.version
+        if let Guard::Version(g) = w.guard {
+            if g == Version::ZERO && end.version == Version::ZERO {
+                count!(self, never_written);
             }
-            // A row's `absent` and `present` (spec/SURFACE.md 5.5),
-            // tested on the row's presence at the log end, not on its
-            // version: a removed row is not there, though its version is
-            // not (0, 0).
-            Guard::Absent | Guard::Present => {
-                let want = matches!(w.guard, Guard::Present);
-                // A field's (`field-guards.1`; spec/SURFACE.md 5.6, A2's
-                // pick 2): the field at the log end, there when JavaScript
-                // reads anything but `undefined` at its path, and on a row
-                // not there no field is. Off, the row's presence, as a
-                // whole row's guard reads it.
-                let there =
-                    if whole { end.here } else { rule!("field-guards.1", end.here && read.there, off = end.here) };
-                there != want
-            }
-            // `expired` (spec/SURFACE.md 5.13 pick 10), on the row's end at
-            // the log end, on a field write too: it passes on a row not
-            // there, and on one whose end is below W, whose expiry waits;
-            // a row with no end, or an end not passed, is `conflict`. A row
-            // with an end before the term's first seal is `retry`.
-            Guard::Expired => {
-                let ends = if end.here { self.end_at(c, end.at) } else { 0 };
-                let now = self.expiry.now;
-                if ends != 0 && now.is_none() {
-                    self.retry::<B>(ask, mark, fx);
-                    return;
-                }
-                end.here && !now.is_some_and(|now| ends != 0 && ends < now)
-            }
-            // `equals` (spec/SURFACE.md 5.11, the guard's picks 1 to 3):
-            // the operand against what JavaScript reads at the log end, the
-            // row's value or the field's, compared deeply with an object's
-            // keys in any order (`wire::value::equals_in`); a row not there
-            // reads `undefined`.
-            Guard::Equals(operand) => !(if end.here { read.equal } else { operand == [UNDEFINED] }),
-            _ => false,
+        }
+        let Some(failed) = self.fails(c, w, &end, &read, whole) else {
+            self.retry::<B>(ask, mark, fx);
+            return;
         };
         // Off, every guard passes.
         if rule!("judged-writes.1", failed, off = false) {
@@ -790,18 +766,8 @@ impl Group {
                     }
                 }
             }
-            // A plain write. A field write's row after it at most 64 MiB,
-            // else `too-large`, a final refusal (`writer-judging.8`;
-            // spec/SURFACE.md 5.16 pick 5): the row is made and measured
-            // only past one compare of the sizes of the row read and the
-            // change.
-            _ => {
-                if read.row + len64(ch.bytes()) > ROW_NEAR && self.too_big(c, &ch, true, end.at, read.row, held) {
-                    self.refuse(ask, w, seat, spot_of(end.at), TOO_LARGE, end.version, fx);
-                    return;
-                }
-                None
-            }
+            // A plain write, whose row's size the read judged.
+            _ => None,
         };
         // With a ttl, a whole-row set's record holds the row's end, W +
         // ttl (`writer-time.4`; 5.13 picks 1 and 6).
@@ -932,6 +898,69 @@ impl Group {
         } else {
             retry(ask.reply, ask.parts.copy, mark, fx);
         }
+    }
+
+    /// Whether `w`'s guard fails at the log end `end`, where `read` read
+    /// the row's value or the field's (step 7). None for an `expired` guard
+    /// on a row with an end before the term's first seal, which is `retry`.
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
+    fn fails(&self, c: &Chunks, w: &Write<'_>, end: &End, read: &EndRead, whole: bool) -> Option<bool> {
+        Some(match w.guard {
+            Guard::Version(g) => g != end.version,
+            // A row's `absent` and `present` (spec/SURFACE.md 5.5),
+            // tested on the row's presence at the log end, not on its
+            // version: a removed row is not there, though its version is
+            // not (0, 0).
+            Guard::Absent | Guard::Present => {
+                let want = matches!(w.guard, Guard::Present);
+                // A field's (`field-guards.1`; spec/SURFACE.md 5.6, A2's
+                // pick 2): the field at the log end, there when JavaScript
+                // reads anything but `undefined` at its path, and on a row
+                // not there no field is. Off, the row's presence, as a
+                // whole row's guard reads it.
+                let there =
+                    if whole { end.here } else { rule!("field-guards.1", end.here && read.there, off = end.here) };
+                there != want
+            }
+            // `expired` (spec/SURFACE.md 5.13 pick 10), on the row's end at
+            // the log end, on a field write too: it passes on a row not
+            // there, and on one whose end is below W, whose expiry waits;
+            // a row with no end, or an end not passed, is `conflict`. A row
+            // with an end before the term's first seal is `retry`.
+            Guard::Expired => {
+                let ends = if end.here { self.end_at(c, end.at) } else { 0 };
+                let now = self.expiry.now;
+                if ends != 0 && now.is_none() {
+                    return None;
+                }
+                end.here && !now.is_some_and(|now| ends != 0 && ends < now)
+            }
+            // `equals` (spec/SURFACE.md 5.11, the guard's picks 1 to 3):
+            // the operand against what JavaScript reads at the log end, the
+            // row's value or the field's, compared deeply with an object's
+            // keys in any order (`wire::value::equals_in`); a row not there
+            // reads `undefined`.
+            Guard::Equals(operand) => !(if end.here { read.equal } else { operand == [UNDEFINED] }),
+            _ => false,
+        })
+    }
+
+    /// The read of a plain field write `w` whose row and change could pass
+    /// 64 MiB together ([`ROW_NEAR`]), which the judge judges as it reads
+    /// the row (`writer-judging.8`; spec/SURFACE.md 5.16 pick 5): refused
+    /// `too-large` when the row after it passes 64 MiB. A refusal of the
+    /// read comes first, and a guard that fails or waits does too, so the
+    /// write is still `conflict` or `retry` (steps 6 and 7 before 9).
+    #[cold]
+    fn plain_past(&mut self, c: &Chunks, w: &Write<'_>, end: &End, read: EndRead, held: &dyn Held) -> EndRead {
+        if read.refusal.is_some() || self.fails(c, w, end, &read, false) != Some(false) {
+            return read;
+        }
+        if self.too_big(c, &w.change, true, end.at, read.row, held) {
+            return EndRead { refusal: Some(TOO_LARGE), ..read };
+        }
+        read
     }
 
     /// The end at the log end of the key found at `at`, 0 for none
