@@ -240,7 +240,7 @@ Then:
 
 A left-out ask must change nothing, not even the mark. That is why the first row of step 6 comes before `bad-key`: a resend refused `bad-key` is logged.
 
-**Left out** means the internal code 255 (`LEFT_OUT`): refused at once after step 4, no record. Node sends it as `bad-shape` on a session's first send, and else sends no answer (V5-61). It covers an insert or a change with `at`; the `lock` guard; a count that does not match the writes given; a mark flag (bit 6) that does not match the stream's bit 63, or a mark in a batch; an op whose operand or bound is not a number; a touch with no ttl; a merge on a field, with no key, or inside a batch or a whole hand-in; a room write whose value is not an object; a write that would nest past 60; and the eleven names.
+**Left out** means the internal code 255 (`LEFT_OUT`): refused at once after step 4, no record. Node sends it as `bad-shape` on a session's first send, and else sends no answer (V5-61). It covers an insert or a change with `at`; a count that does not match the writes given; a mark flag (bit 6) that does not match the stream's bit 63, or a mark in a batch; an op whose operand or bound is not a number; a touch with no ttl; a merge on a field, with no key, or inside a batch or a whole hand-in; a room write whose value is not an object; a write that would nest past 60; and the eleven names.
 
 #### Shape rules
 
@@ -287,7 +287,7 @@ Two ways not to go back to:
 The record sets the op's **result** as a plain value, so no copy of the group works an op again (`judged-writes.2`). The result is worked out on JavaScript's doubles (`wire::op`).
 - A missing field, `undefined`, or a row not there starts from the op's identity (`judged-writes.3`). A field op on a row not there was `absent-row` already.
 - A bound crossed, or a value there that is not a number, is `conflict` (the second is the owner's to confirm: SURFACE 7.3 item 11). A step below a text, or at an array's `length`, is refused `bad-shape` before the op reads anything.
-- `writer-judging.8`: a record past 1 MiB, or a row past 64 MiB after the op, is `too-large`. The row is made and measured only when a cheap bound could pass 64 MiB. Not built yet: the same check on a plain field write (SURFACE 7.2 item 16).
+- `writer-judging.8`: a record past 1 MiB, or a row past 64 MiB after the op or after a plain field write, is `too-large`. The row is made and measured only when a cheap bound could pass 64 MiB; for a plain field write it is one compare of the row read and the change with `ROW_NEAR`, made as the row is read, so a whole-row write pays nothing, and past it the guard is judged first, so a failed one is still `conflict` (SURFACE 5.16 pick 5).
 - The result, at most 9 bytes, waits in the tail and goes out with the answer at the commit. An op's ask is reckoned at `OP_MORE`, 8 bytes, more than its change.
 
 #### Rows with an end
@@ -304,7 +304,9 @@ A **fence** is the highest lock token the group has seen for one lock name in on
 - **Two layers**, as the stream table's: the judge reads and raises the log end; the apply raises the applied layer at each record that carries a lock. A loss or a drop sets each entry a dropped tail row raised back to its applied value; a gain folds the tail into the log end from the applied layer. An entry is never taken out (`fence-tokens.2`).
 - **The index** is its own open addressing table, keyed by SipHash-1-3 of the slot and the name under the group's key, as the stream table's is. The names sit in one arena.
 - **The test** (`fence-tokens.1`) is step 6's row after `too-large`: from the ask and the table, before any read of the row, since a fence is about the writer.
-- **The raise** (`fence-tokens.2`) comes as the write's first record is put: the fence at the log end rises to the token, and that record carries the lock, more-flags bit 2 and field 13. A remove of nothing's outcome carries it too. A refusal raises nothing and carries none. A batch or a whole hand-in put back undoes its raises with its records; each item sees the raises of the items before it.
+- **The raise** (`fence-tokens.2`) comes as the write's first record is put: the fence at the log end rises to the token, and that record carries the lock, more-flags bit 2 and field 13. A remove of nothing's outcome carries it too, and of a merge's field sets only the first. A refusal raises nothing and carries none. Each raise is kept with its tail row's place, so a batch or a whole hand-in put back undoes its raises, last first, and the leader's apply from tail rows raises the applied layer with no probe. Each item sees the raises of the items before it. A record with a lock is applied alone, never in a run.
+- **The answer.** `fenced` names the fence as `current`, in a batch the fence after the put back. A logged one's kept answer names none, since a refusal's record carries no lock: a repeat is told `fenced` alone.
+- **The bytes** of a lock (`lock_more`) are reckoned at the cap for a single write, a batch's item, a hand-in's change and a touch.
 - **A marked write** refused `fenced` is never logged, a resend's included, so its mark does not rise (V5-20 item 16).
 
 #### Batches
