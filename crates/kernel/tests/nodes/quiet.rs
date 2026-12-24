@@ -13,9 +13,10 @@ use kernel::quiet::State;
 use kernel::{LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::frame::{APPENDED, PING, QUIET};
 use wire::link::Role;
-use wire::tape::Header;
+use wire::raft::{put_vote, Head, Vote};
+use wire::tape::{self, Group, Header};
 
-use super::{framed, hello, items, w, MEMBERS, NAME, OPTS};
+use super::{framed, hello, id, items, w, MEMBERS, NAME, OPTS};
 
 /// Each server's link to server `n` is `LINK + n`.
 const LINK: u32 = 100;
@@ -49,9 +50,13 @@ struct C {
     /// The verbs each server sent on its member links since the last
     /// [`C::mark`].
     sent: [Vec<u8>; 3],
-    /// A server to which no frame that holds an `APPENDED` goes: its
-    /// appends' and heartbeats' answers are lost, its pings are not.
+    /// A server to which no `APPENDED` of group 0 goes: that group's
+    /// answers to its appends and heartbeats are lost, the rest of their
+    /// frames are not.
     deaf: Option<usize>,
+    /// Whether each frame comes as a part that lists all its messages
+    /// (tape 25).
+    parts: bool,
 }
 
 impl C {
@@ -65,8 +70,16 @@ impl C {
             let tape = Tape::new(&Header { epoch: 1, member: m.id }, 1);
             nodes.push((Node::new(&opts), tape, NodeOut::default()));
         }
-        let mut c =
-            C { nodes, queue: VecDeque::new(), now: 0, cut: [false; 3], res: 0, sent: Default::default(), deaf: None };
+        let mut c = C {
+            nodes,
+            queue: VecDeque::new(),
+            now: 0,
+            cut: [false; 3],
+            res: 0,
+            sent: Default::default(),
+            deaf: None,
+            parts: false,
+        };
         c.all_tick();
         for n in 0..3 {
             c.step(n, NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
@@ -94,15 +107,19 @@ impl C {
             let Some(to) = link.checked_sub(LINK).and_then(|k| usize::try_from(k).ok()).filter(|&k| k < 3) else {
                 continue;
             };
-            let mut at = usize::try_from(wire::frame::HEAD).unwrap();
-            let mut answers = false;
-            while at < f.len() {
-                self.sent[n].push(f[at]);
-                answers |= f[at] == APPENDED;
-                at += 6 + usize::try_from(u32::from_le_bytes(f[at + 2..at + 6].try_into().unwrap())).unwrap();
-            }
-            if !self.cut[n] && !self.cut[to] && !(answers && self.deaf == Some(to)) {
-                self.queue.push_back((to, In::Frame(LINK + u32::try_from(n).unwrap(), f.clone())));
+            self.sent[n].extend(messages(f).map(|m| m[0]));
+            let f = if self.deaf == Some(to) {
+                let lost = |m: &[u8]| m[0] == APPENDED && m[22..24] == [0, 0];
+                let kept: Vec<u8> = messages(f).filter(|m| !lost(m)).flatten().copied().collect();
+                if kept.is_empty() {
+                    continue;
+                }
+                framed(&kept, 1)
+            } else {
+                f.clone()
+            };
+            if !self.cut[n] && !self.cut[to] {
+                self.queue.push_back((to, In::Frame(LINK + u32::try_from(n).unwrap(), f)));
             }
         }
         if let Some(chain) = out.rows.iter().map(|r| r.chain).max() {
@@ -115,6 +132,11 @@ impl C {
         let mut most = 100_000;
         while let Some((n, i)) = self.queue.pop_front() {
             match i {
+                In::Frame(link, bytes) if self.parts => {
+                    let mut list = Vec::new();
+                    tape::put_rising(&mut list, &(0..).take(messages(&bytes).count()).collect::<Vec<u64>>());
+                    self.step(n, NodeIn::Part { link, list: &list, bytes: &bytes });
+                }
                 In::Frame(link, bytes) => self.step(n, NodeIn::Frame { link, bytes: &bytes }),
                 In::Durable(chain) => self.step(n, NodeIn::Durable { chain }),
             }
@@ -206,6 +228,16 @@ impl C {
         let ended = items(&buf).into_iter().filter(|i| i.0 == 12);
         ended.map(|(_, b)| (u64::from(b[0]), b[1] == 0)).collect()
     }
+}
+
+/// The messages of frame `f`, in order, each whole.
+fn messages(f: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut at = usize::try_from(wire::frame::HEAD).unwrap();
+    core::iter::from_fn(move || {
+        let len = 6 + usize::try_from(u32::from_le_bytes(f.get(at + 2..at + 6)?.try_into().unwrap())).unwrap();
+        at += len;
+        f.get(at - len..at)
+    })
 }
 
 /// A cluster whose groups each have a leader and have gone quiet.
@@ -307,14 +339,112 @@ fn a_leader_that_has_a_follower_s_read_index_to_confirm_stays_awake() {
     // A follower of group 0 that leads neither group, so both its read
     // indexes go to their leaders.
     let f = (0..3).find(|&n| n != l && c.leader(1) != Some(n)).unwrap();
-    // The heartbeats' answers to the leader are lost for a while.
+    read_with_answers_lost(&mut c, l, f);
+}
+
+#[test]
+fn a_leader_that_has_its_own_read_index_to_confirm_stays_awake() {
+    let mut c = settled();
+    let l = c.leader(0).unwrap();
+    read_with_answers_lost(&mut c, l, l);
+}
+
+/// A fresh point asked on server `n` while the answers to the heartbeats
+/// of `l`, group 0's leader, are lost for a while: the leader stays awake
+/// until they come, and then the group goes quiet and the point is reached.
+fn read_with_answers_lost(c: &mut C, l: usize, n: usize) {
     c.deaf = Some(l);
-    c.step(f, NodeIn::Line(LineCall::Fresh { resource: c.res }));
-    let point = c.nodes[f].2.line;
+    c.step(n, NodeIn::Line(LineCall::Fresh { resource: c.res }));
+    let point = c.nodes[n].2.line;
     c.carry();
     c.run(5);
-    assert!(!c.quiet(l, 0), "the leader went quiet with a follower's read index unconfirmed");
+    assert!(!c.quiet(l, 0), "the leader went quiet with a read index of server {n} unconfirmed");
     c.deaf = None;
     assert!(c.until(15, |c| c.quiet(l, 0)), "the group did not go quiet once the read index was confirmed");
-    assert_eq!(c.ended(f), [(point, true)], "the follower's fresh point");
+    assert_eq!(c.ended(n), [(point, true)], "server {n}'s fresh point");
+}
+
+#[test]
+fn a_quiet_leader_whose_raft_sends_wakes() {
+    let mut c = settled();
+    let l = c.leader(0).unwrap();
+    let f = (0..3).find(|&n| n != l && c.leader(1) != Some(n)).unwrap();
+    // The follower's read index reaches the quiet leader, whose Raft sends
+    // heartbeats to confirm it (fix 5).
+    c.step(f, NodeIn::Line(LineCall::Fresh { resource: c.res }));
+    c.carry();
+    assert!(!c.quiet(l, 0), "a quiet leader sent heartbeats and stayed quiet");
+}
+
+#[test]
+fn a_quiet_follower_wakes_at_its_leader_s_append() {
+    let mut c = settled();
+    let l = c.leader(0).unwrap();
+    c.write(l, 0, 1);
+    for n in (0..3).filter(|&n| n != l) {
+        assert!(!c.quiet(n, 0), "server {n}'s copy took its leader's append and stayed quiet");
+    }
+}
+
+#[test]
+fn a_quiet_follower_asked_for_a_pre_vote_wakes_and_asks_its_leader_to_wake() {
+    let mut c = settled();
+    let l = c.leader(0).unwrap();
+    let (f, o) = ((l + 1) % 3, (l + 2) % 3);
+    let v = c.node(f).copy(c.res, 0).unwrap();
+    let head = Head {
+        group: Group { resource: id(), group: 0 },
+        from: MEMBERS[o].peer,
+        to: MEMBERS[f].peer,
+        term: v.term + 1,
+    };
+    let mut m = Vec::new();
+    put_vote(&mut m, &Vote { head, last_term: v.term, last_index: v.commit, pre: true, transfer: false }).unwrap();
+    c.mark();
+    c.step(f, NodeIn::Frame { link: LINK + u32::try_from(o).unwrap(), bytes: &framed(&m, 1) });
+    assert!(!c.quiet(f, 0), "a quiet follower asked for a pre-vote stayed quiet");
+    assert!(c.sent[f].contains(&QUIET), "it did not ask its leader to wake: {:?}", c.sent[f]);
+}
+
+#[test]
+fn a_thread_of_quiet_copies_parks_no_later_than_its_next_ping() {
+    let mut c = settled();
+    c.run(1);
+    for n in 0..3 {
+        let at = c.node(n).idle_until().expect("a thread of quiet copies parks");
+        assert!(at <= c.now + 2, "server {n} parks until {at}, at {}, past its next ping", c.now);
+    }
+}
+
+#[test]
+fn a_thread_with_no_member_link_parks_until_its_copies_next_look() {
+    let mut c = settled();
+    c.cut[0] = true;
+    for k in 1..3 {
+        c.step(0, NodeIn::LinkDown { link: LINK + k });
+    }
+    c.run(1);
+    let at = c.node(0).idle_until().expect("a thread of quiet copies parks");
+    assert!(at <= c.now + E, "it parks until {at}, at {}, past its copies' looks", c.now);
+}
+
+#[test]
+fn a_thread_with_a_copy_in_its_turn_takes_each_tick() {
+    let mut c = settled();
+    let l = c.leader(0).unwrap();
+    c.write(l, 0, 1);
+    // A tick alone takes the floors the frames stirred; the copy is still
+    // in its turn.
+    c.now += 1;
+    let ms = c.now;
+    c.step(l, NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
+    assert_eq!(c.node(l).idle_until(), None, "a thread with an awake copy parked");
+}
+
+#[test]
+fn groups_whose_frames_come_in_parts_go_quiet() {
+    let mut c = C::new(2);
+    c.parts = true;
+    assert!(c.until(500, |c| c.leader(0).is_some() && c.leader(1).is_some()), "no leader in 500 ms");
+    assert!(c.until(200, C::all_quiet), "the groups did not all go quiet within 200 ms of a leader");
 }
