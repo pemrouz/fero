@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { offHits } from '../../client/src/rule.ts'
@@ -94,7 +94,7 @@ test('lapse seed 903: the heal waits for client 0\'s stop, held back by a lease 
   }
 })
 
-test('short seed 12: client 0\'s stop waits for a session whose register was told done', async () => {
+test('short seed 12: client 0\'s stop does not take a session whose register was refused disk-full', async () => {
   // A low `#sessions` refused its first register `disk-full`; the stop must not take that session,
   // which has no lease to lapse (spec/HEAL.md 5.1).
   const r = new Runner(module, readArgs([], {}))
@@ -103,6 +103,20 @@ test('short seed 12: client 0\'s stop waits for a session whose register was tol
     await r.seed('short', 12)
     assert.equal(r.counts.lease.stopped, 1)
     assert.ok((r.counts.refused[71] ?? 0) > 0, 'a write refused disk-full')
+  } finally {
+    r.close()
+  }
+})
+
+test('base seed 4: a stop on a session whose register ended unknown begins as before, its line the kept one', async () => {
+  // Its register's last copy was answered `unknown` at tick 72, so it may have committed: the stop
+  // takes the session at tick 194, as it did before `short` came (spec/HEAL.md 5.1).
+  const r = new Runner(module, readArgs([], {}))
+  try {
+    await r.load()
+    const kept = readFileSync(path.join(ROOT, 'world', 'sweep', 'base.txt'), 'utf8').split('\n')[3]
+    assert.equal(await r.seed('base', 4), kept)
+    assert.equal(r.counts.lease.stopped, 1)
   } finally {
     r.close()
   }
