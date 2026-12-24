@@ -12,6 +12,11 @@ use crate::node::{Node, NodeIn, NodeOut, Resource};
 /// The snapshot room of a group whose rows hold no byte (E-29).
 const ROOM_BASE: u64 = 64 << 10;
 
+/// The step of the snapshot room `io` hears, and the fall of the largest
+/// group's rows that finds the largest again at once (HEAL 2.11, "The
+/// snapshot room").
+const STEP: u64 = 64 << 10;
+
 /// The snapshot room of a group whose keys and values hold `bytes` (HEAL
 /// 2.11): 21/20 of them, plus 64 KiB.
 #[must_use]
@@ -23,20 +28,35 @@ pub const fn snapshot_room(bytes: u64) -> u64 {
 #[derive(Debug, Default)]
 pub(crate) struct Gauge {
     space: Space,
-    /// The largest group's rows' bytes and its resource's number, and
-    /// whether it must be found again by a walk of every group: its
-    /// resource shrank or closed.
+    /// A bound on the largest group's rows' bytes, never below them, and
+    /// the resource that set it.
     most: Option<(u64, u64)>,
+    /// Whether the largest must be found again by a walk of every group:
+    /// its resource fell by a step or closed, or a post came while the
+    /// bound may be above it.
     again: bool,
+    /// Whether the bound may be above the largest: its resource fell by
+    /// less than a step.
+    stale: bool,
 }
 
 impl Node {
     /// Tape 26, `io`'s post: `free` bytes on the disk, `written` of the
     /// thread's rows since its last post, the reserve's size, the disk's
-    /// threads that hold groups and the disk's snapshot room.
+    /// threads that hold groups and the disk's snapshot room. A bound that
+    /// may be above the largest group is walked first, so the post's
+    /// level is reckoned on the room the walk finds.
     pub(crate) fn posted(&mut self, post: &NodeIn<'_>) {
         let &NodeIn::Free { free, written, reserve, threads, room } = post else { return };
-        if self.gauge.space.told(free, written, reserve, threads, room) {
+        let was = self.gauge.space.level();
+        if self.gauge.stale {
+            self.gauge.again = true;
+            if let Some(own) = self.room_again() {
+                self.gauge.space.room(own);
+            }
+        }
+        self.gauge.space.told(free, written, reserve, threads, room);
+        if self.gauge.space.level() != was {
             self.set_levels();
         }
     }
@@ -46,7 +66,7 @@ impl Node {
     /// snapshot room"), so it hears of a change once each 64 KiB.
     #[must_use]
     pub fn snapshot_room(&self) -> u64 {
-        self.gauge.space.own_room().saturating_add(ROOM_BASE - 1) / ROOM_BASE * ROOM_BASE
+        self.gauge.space.own_room().saturating_add(STEP - 1) / STEP * STEP
     }
 
     /// At a step's end: the rows it hands `io` spent, and the snapshot
@@ -68,20 +88,26 @@ impl Node {
     }
 
     /// The snapshot room, when the groups the step touched may have moved
-    /// it: the largest group's, or 0 with no group.
+    /// it: the bound's, or 0 with no group. Every group is walked only
+    /// when `again` is set.
     fn room_again(&mut self) -> Option<u64> {
         let rows = |r: &Resource| r.groups.iter().flatten().map(|h| h.g.big.rows()).max();
         let (before, mut most) = (self.gauge.most, self.gauge.most);
+        let g = &mut self.gauge;
         for n in &self.touched {
             let Some(bytes) = self.resources.get(n).and_then(rows) else { continue };
             match most {
-                Some((b, m)) if m == *n && bytes < b => self.gauge.again = true,
+                Some((b, m)) if m == *n && bytes < b => {
+                    g.again |= b - bytes >= STEP;
+                    g.stale = true;
+                }
                 Some((b, m)) if m != *n && bytes <= b => {}
-                _ => most = Some((bytes, *n)),
+                _ => (most, g.stale) = (Some((bytes, *n)), false),
             }
         }
-        if core::mem::take(&mut self.gauge.again) {
+        if core::mem::take(&mut g.again) {
             most = self.resources.iter().filter_map(|(n, r)| rows(r).map(|b| (b, *n))).max();
+            g.stale = false;
         }
         self.gauge.most = most;
         (most != before).then(|| most.map_or(0, |m| snapshot_room(m.0)))

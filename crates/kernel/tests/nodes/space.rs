@@ -10,7 +10,8 @@
 //!   above it split evenly among the disk's threads.
 //! - Each row a step hands `io` counts against the share until a post
 //!   holds it, and the rows' bytes the largest group holds set the
-//!   snapshot room, which falls when that group shrinks or closes.
+//!   snapshot room, which falls when that group shrinks or closes: at
+//!   once by 64 KiB or more, at the next post by less.
 //! - A group made while low starts low.
 //! - Its pings say full while short, and stop once it has room.
 //! - The post is on the tape, kind 26.
@@ -219,6 +220,36 @@ fn n_space_the_snapshot_room_falls_when_the_largest_group_shrinks_or_closes() {
         let wrote = t.wrote();
         t.post(LINE + 4 * KIB, wrote, 1);
         assert_eq!(t.send(1, &[next]), [], "closed: {close}");
+        t.done();
+    }
+}
+
+/// The largest group's row removed while short, on a post 4 KiB short of
+/// room again with that row: a fall of 8 KiB, under the 64 KiB step,
+/// keeps the bound, so the next write is refused until a post finds the
+/// largest again; a fall of 240 KiB finds it at once. Red where every
+/// fall walks every group: the 8 KiB fall takes the write with no post.
+#[test]
+fn n_space_a_fall_under_64_kib_keeps_the_bound_until_a_post() {
+    for (value, kept) in [(8 << 10, true), (240 << 10, false)] {
+        let mut t = leader();
+        t.post(AMPLE, 0, 1);
+        assert_eq!(t.send(1, &[big(0, 1, value)]), []);
+        assert_eq!(codes(&t.commits(0)), [done(0)]);
+        let wrote = t.wrote();
+        t.post(0, wrote, 1);
+        let free = LINE + BAND + 4 * KIB;
+        t.post(free, 0, 1);
+        assert_eq!(codes(&t.send(1, &[w(1, 0, 2).plain()])), [refused(1)]);
+        assert_eq!(t.send(1, &[W { remove: true, ..w(2, 0, 2).plain() }]), []);
+        assert_eq!(codes(&t.commits(0)), [done(2)]);
+        let next = w(3, 0, 3).plain();
+        if kept {
+            assert_eq!(codes(&t.send(1, &[next.clone()])), [refused(3)], "the bound stays");
+            let wrote = t.wrote();
+            t.post(free, wrote, 1);
+        }
+        assert_eq!(t.send(1, &[next]), [], "a fall of {value} bytes");
         t.done();
     }
 }
