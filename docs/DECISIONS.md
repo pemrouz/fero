@@ -955,7 +955,7 @@ Consequences:
 - G1 stands as built; nothing in it changes.
 - No other bar, budget or byte shape moves.
 
-## V5-82 — The directory's port, its projects and a cap on each link (2026-12-24; the owner's answers to spec/HEAL.md 7.3 items 7, 19 and 20, each the page's lean)
+## V5-83 — The directory's port, its projects and a cap on each link (2026-12-24; the owner's answers to spec/HEAL.md 7.3 items 7, 19 and 20, each the page's lean)
 
 Context: the soft directory (HEAL 2.13) runs on one server a machine and tells the processes on that machine where each project's servers are. Three points were the owner's before its host is built. `links.1` said a process listens on one port, but the directory is found at a fixed `rendezvous` address. `links.2` refuses a peer of another project, and a directory serves every project on its machine. And the directory took any number of entries from a link, of any size, from any process on the machine.
 
