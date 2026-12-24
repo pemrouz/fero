@@ -74,9 +74,9 @@ fn corpus() -> Vec<Vec<u8>> {
     all.push(core::mem::take(&mut m));
     put_hello(&mut m, &Hello { role: Role::Member, member: [9; 16], ..hello }).unwrap();
     all.push(core::mem::take(&mut m));
-    put_ping(&mut m, Ping { clock: 1_700_000_000_000, draining: false, retiring: false }).unwrap();
+    put_ping(&mut m, Ping::at(1_700_000_000_000)).unwrap();
     all.push(core::mem::take(&mut m));
-    put_ping(&mut m, Ping { clock: 1, draining: true, retiring: true }).unwrap();
+    put_ping(&mut m, Ping { draining: true, retiring: true, ..Ping::at(1) }).unwrap();
     all.push(core::mem::take(&mut m));
 
     // A write with a version guard, the resource check riding it.
@@ -269,6 +269,9 @@ fn corpus() -> Vec<Vec<u8>> {
     put_end(&mut m, 1, flow::EXPIRED, None, Some(&[(3, v(0, 2))])).unwrap();
     all.push(core::mem::take(&mut m));
     all.extend(raft_corpus());
+    // A disk short and a stop drained (SHAPES 7.3 field 2, bits 2 and 3).
+    put_ping(&mut m, Ping { full: true, drained: true, ..Ping::at(2) }).unwrap();
+    all.push(core::mem::take(&mut m));
     all
 }
 
@@ -719,7 +722,7 @@ fn each_refusal_is_named() {
     }
     for (verb, flags) in [
         (HELLO, 1),
-        (PING, 4),
+        (PING, 0x10),
         (ASK, 2),
         (ANSWER, 0x10),
         (SUB, 1),

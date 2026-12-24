@@ -84,7 +84,8 @@ fn kinds(events: &[u8]) -> Vec<(u8, u64)> {
 fn clean_tape_at(folder: &std::path::Path, epoch: u64, member: [u8; 16], first: u64, hosts: &[String]) -> Made {
     let (events, made) = tape_of(folder, epoch, member);
     let kinds = kinds(&events);
-    let inputs = kinds.iter().filter(|(k, _)| *k != wire::tape::kind::DIGEST).count();
+    // A seal held is no input (kind 27, spec/SHELL.md 2.2).
+    let inputs = kinds.iter().filter(|(k, _)| *k != wire::tape::kind::DIGEST && *k != wire::tape::kind::HELD).count();
     assert!(inputs > 0, "the tape holds no input");
     assert_eq!(kinds.last(), Some(&(wire::tape::kind::DIGEST, u64::try_from(inputs).unwrap())), "the last digest");
     assert_eq!((made.me, made.hosts.as_slice(), made.raft.first_chain), (0, hosts, first));
@@ -567,7 +568,9 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
     let d = FaultDisk::new(who(41), &world);
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.disk = Arc::clone(&d) as Arc<dyn Disk>;
-    o.run = Loop { outbox: 64 << 10, ..Loop::SHELL };
+    // One seal a frame, so the frames' rows fill the journal's queue, as a
+    // held seal's fewer and larger rows do not (spec/SHELL.md 2.2).
+    o.run = Loop { outbox: 64 << 10, hold: 0, ..Loop::SHELL };
     let s = led(o);
     let st = Arc::clone(s.stats());
     // The journal's next flush: its segment's handle was opened as a spare.
@@ -1268,13 +1271,14 @@ fn a_real_process_on_a_held_dir_exits_1_with_dir_held_in_its_sentence() {
     assert!(first.stop(), "the first life did not stop cleanly");
 }
 
-/// 2.14's `disk-full` at the process: the journal thread's stop reaches the
-/// kernel thread, which halts the process with the refusal (name and code),
-/// not a hang and not a stop with no name. A tiny segment and a disk with
-/// room for no spare: the loaded server fills its one segment and the
-/// spare cannot be made. The tape is off, so the room is the journal's.
+/// spec/HEAL.md 2.11 at the process: a disk that runs short refuses data
+/// writes `disk-full`, each with a wait of a second, and the server goes
+/// on; once space is freed it takes them again by itself. A tiny segment,
+/// and from the planted point a disk with room for no new spare: the free
+/// space is the segment's room and the spare's, which the writes use up.
+/// The tape is off, so the room is the journal's.
 #[test]
-fn a_full_disk_halts_the_server_disk_full() {
+fn a_short_disk_refuses_writes_disk_full_until_space_is_freed() {
     let dir = Scratch::new();
     let hosts = ports(1);
     let halts: Halts = Arc::default();
@@ -1286,29 +1290,42 @@ fn a_full_disk_halts_the_server_disk_full() {
     let tiny = journal::Dials { segment: 4 << 20, margin: (1 << 20) + 4096, cap: 1 << 20, ..journal::Dials::SHELL };
     o.journal = tiny;
     let s = led(o);
-    // From here no file may grow by more than a little: the spare cannot be made.
     d.room(64 << 10);
     let mut l = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
-    l.window = 256;
+    l.window = 64;
+    l.bytes = 1000;
+    let load = Load::new(l);
+    let shown = load.shown();
     let stop = Arc::new(AtomicBool::new(false));
     let sp = Arc::clone(&stop);
-    let writer = thread::spawn(move || Load::new(l).run(200_000, &sp, true).is_ok());
-    // The stand-in's turns go on until the halt; a turn on a server whose
-    // kernel thread has ended panics, which the halt makes the end of this loop.
-    let end = Instant::now() + Duration::from_secs(60);
+    // More bytes than the disk holds: 12 MiB of values.
+    let writer = thread::spawn(move || {
+        let mut load = load;
+        load.run(12_000, &sp, true)
+    });
     let mut room = Room::new(64 << 10);
-    while halts.lock().unwrap().is_empty() && Instant::now() < end {
-        if s.wait_wake(Duration::from_millis(5)) {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.turn(&mut room)));
+    let mut turn = |until: &dyn Fn() -> bool, secs: u64| {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while !until() && halts.lock().unwrap().is_empty() && Instant::now() < end {
+            if s.wait_wake(Duration::from_millis(5)) {
+                s.turn(&mut room);
+            }
         }
-    }
-    let halted = !halts.lock().unwrap().is_empty();
+    };
+    // Short: writes refused `disk-full`, and the answered count stands.
+    turn(&|| shown.disk_full.load(Ordering::Relaxed) >= 3, 60);
+    let refused = shown.disk_full.load(Ordering::Relaxed);
+    assert!(refused >= 3, "{refused} writes refused disk-full; halts: {:?}", halts.lock().unwrap());
+    let at = shown.answered.load(Ordering::Relaxed);
+    assert!(at < 12_000, "every write was taken on a short disk");
+    // Space freed: every write is taken, with no other step.
+    d.room(1 << 30);
+    turn(&|| writer.is_finished(), 60);
     stop.store(true, Ordering::Release);
-    // The writer waits for answers a halted server never gives: it is left to end with the test.
-    drop(writer);
-    let seen = halts.lock().unwrap().clone();
-    assert!(halted, "the server never halted: the disk's room was not the limit");
-    assert!(seen.iter().any(|h| h.contains("disk-full") && h.contains("71")), "halts: {seen:?}");
+    assert!(halts.lock().unwrap().is_empty(), "halts: {:?}", halts.lock().unwrap());
+    assert!(writer.is_finished(), "the writes were not all taken once space was freed");
+    assert_eq!(writer.join().unwrap(), Ok(()));
+    assert_eq!(shown.answered.load(Ordering::Relaxed), 12_000);
     drop(s);
 }
 

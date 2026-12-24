@@ -21,6 +21,8 @@
 //! Its test switches, read from the environment: `FERO_BARE_EARLY=1`, the
 //! plant of the shell's one duty (`Durable` as the rows go out);
 //! `FERO_BARE_FLUSH_MS=<ms>`, a disk whose every flush takes that long;
+//! `FERO_BARE_FREE=<bytes>`, a disk whose free count is that, fixed, so
+//! another process's writes post no thread (spec/HEAL.md 2.11);
 //! `FERO_BARE_LEASE_MS=<ms>`, a lease that long, touched each twentieth of
 //! it (a restart after a kill waits out the rest of the dead holder's
 //! lease, `dir-lease.6`: up to 10 s with the shell's dials);
@@ -106,7 +108,7 @@ mod linux {
 
     use ::io::clock;
     use ::io::dials::Dials;
-    use ::io::disk::{slow_flush, Disk, RealDisk};
+    use ::io::disk::{slow_flush, still, Disk, Hooked, RealDisk};
     use ::io::kthread::{self, Call};
     use ::io::meter::Meter;
     use ::io::room::Room;
@@ -143,9 +145,11 @@ mod linux {
         let Ok(me) = args[2].parse::<usize>() else { usage() };
         let project = args.get(3).cloned().unwrap_or_else(|| "shop".into());
         let resource = args.get(4).cloned().unwrap_or_else(|| "orders".into());
-        let disk: Arc<dyn Disk> = match switch("FERO_BARE_FLUSH_MS").and_then(|v| v.parse().ok()) {
-            Some(ms) => Arc::new(slow_flush(ms)),
-            None => Arc::new(RealDisk),
+        let free = switch("FERO_BARE_FREE").and_then(|v| v.parse().ok());
+        let disk: Arc<dyn Disk> = match (switch("FERO_BARE_FLUSH_MS").and_then(|v| v.parse().ok()), free) {
+            (Some(ms), free) => Arc::new(Hooked { free, ..slow_flush(ms) }),
+            (None, Some(bytes)) => Arc::new(still(bytes)),
+            (None, None) => Arc::new(RealDisk),
         };
         let mut fault = switch("FERO_BARE_FAULT").map(PathBuf::from);
         let mut fault_hub = switch("FERO_BARE_FAULT_HUB").map(PathBuf::from);

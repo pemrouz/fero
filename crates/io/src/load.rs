@@ -37,7 +37,7 @@ use kernel::resource_id;
 use wire::answer::{answer, DONE, WRONG_CLUSTER};
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{put_key, Step, Type};
-use wire::code::{GAP, MOVED, NO_LEADER, RETRY, UNKNOWN};
+use wire::code::{DISK_FULL, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN};
 use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, HELLO, VERSION};
 use wire::link::{put_hello, Hello, Role};
 use wire::value::{put_value, Value};
@@ -198,6 +198,12 @@ pub struct Shown {
     pub links: AtomicU64,
     /// Copies sent again.
     pub again: AtomicU64,
+    /// Copies refused `disk-full` (spec/HEAL.md 2.11), each sent again
+    /// once its wait is over.
+    pub disk_full: AtomicU64,
+    /// The same, by the group of a resource's two that holds the write's
+    /// slot (`wire::slot::slot_group`).
+    pub disk_full_by_group: [AtomicU64; 2],
     /// Whether the fill is over (at once without one).
     pub filled: AtomicBool,
     /// The most writes in flight after any send since it was last taken
@@ -598,6 +604,13 @@ impl Load {
                 not_open || matches!(code, UNKNOWN | NO_LEADER | RETRY | GAP | MOVED) || (70..=89).contains(&code);
             if !again {
                 return Err(format!("load: write {n} refused with code {code}"));
+            }
+            if code == DISK_FULL {
+                self.shown.disk_full.fetch_add(1, Ordering::Relaxed);
+                if let Some(p) = self.pending.get(&n) {
+                    let g = usize::from(wire::slot::slot_group(p.slot));
+                    self.shown.disk_full_by_group[g].fetch_add(1, Ordering::Relaxed);
+                }
             }
             if let Some(p) = self.pending.get_mut(&n) {
                 p.ask = None;

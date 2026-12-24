@@ -153,7 +153,9 @@ fn the_walk_names_each_verb_s_flags() {
     for verb in 0..=255u8 {
         let named = match verb {
             HELLO | SUB | DELTA | END | TIMEOUT_NOW => Ok(0),
-            PING | VOTE | VOTED => Ok(0b11),
+            // Draining, retiring, a disk short and drained (SHAPES 7.3).
+            PING => Ok(0b1111),
+            VOTE | VOTED => Ok(0b11),
             SNAP => Ok(0b1111),
             ASK => Ok(1),
             ANSWER => Ok(0b1111),

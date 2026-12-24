@@ -62,20 +62,24 @@
 //!   they read which machine is at each link's other end, which started
 //!   and which were killed for good; `frames` hands `new-peer` each Raft
 //!   message's head as it reads the verb ([`Monitor::raft_heads`]).
+//! - `disk-full` (spec/HEAL.md 5.1): (1) here, an `ANSWER` `disk-full` on a
+//!   client link answers a write with a change that is not a remove; `frames`
+//!   counts the refusals for (2) and (3), which read the disks (`full_disk.rs`).
 //!
 //! `finish` is the world's own, at the end of a seed (`full.rs`).
 
 use crate::full::PROJECT;
+use crate::full_disk::data;
 use crate::full_lapse::Lapses;
 use crate::full_raft::RaftMonitor;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use kernel::{resource_id, Node, NodeOut, BAD_SHAPE, WRONG_PROJECT};
+use kernel::{resource_id, LineCall, LogRead, Node, NodeIn, NodeOut, BAD_SHAPE, WRONG_PROJECT};
 use wire::answer::{answer, DONE};
 use wire::ask::AskKind;
-use wire::code::MOVED;
+use wire::code::{DISK_FULL, MOVED};
 use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::line::HAND_IN_VERB;
 use wire::link::{hello, ping};
@@ -98,6 +102,8 @@ struct Open {
     /// 2.15).
     thread: u32,
     key: HopKey,
+    /// A write with a change that is not a remove (`disk-full` (1)).
+    data: bool,
 }
 
 /// What the monitors keep of one kernel thread of a life (spec/SHELL.md
@@ -201,6 +207,25 @@ pub enum Seen<'a> {
     Other,
 }
 
+impl<'a> Seen<'a> {
+    /// What the monitors read of input `i`.
+    #[must_use]
+    pub fn of(i: &NodeIn<'a>) -> Seen<'a> {
+        match i {
+            NodeIn::LinkUp { link, hello } => Seen::LinkUp { link: *link, hello },
+            NodeIn::LinkDown { link } => Seen::LinkDown { link: *link },
+            NodeIn::Frame { link, bytes } => Seen::Frame { link: *link, bytes, list: None },
+            NodeIn::Part { link, list, bytes } => Seen::Frame { link: *link, bytes, list: Some(list) },
+            NodeIn::Tick { steady_ns, .. } => Seen::Tick { ms: steady_ns / 1_000_000 },
+            NodeIn::Sent { link, count } => Seen::Sent { link: *link, count: *count },
+            NodeIn::Log { read: LogRead::Past { batch, .. }, .. } => Seen::Log { past: Some(crate::num::len64(batch)) },
+            NodeIn::Log { .. } => Seen::Log { past: None },
+            NodeIn::Line(LineCall::HandIn(bytes)) => Seen::HandIn { bytes },
+            _ => Seen::Other,
+        }
+    }
+}
+
 /// A server's log as written, as the monitors read it: a group's entry at
 /// an index, its term and its batch (empty for Raft's own).
 pub type LogEntry<'a> = dyn Fn(([u8; 16], u16), u64) -> Option<(u64, &'a [u8])> + 'a;
@@ -247,6 +272,9 @@ pub struct Monitor {
     /// link, field 2 (the sender's peer id), field 3 (the receiver's), and
     /// whether it is a read index's ask.
     pub(crate) raft_heads: Vec<(u32, u64, u64, bool)>,
+    /// The refusals `disk-full` the step's server judged, for `disk-full`
+    /// (2): on a client link for an ask it did not forward, or a member's.
+    pub(crate) disk_full: u32,
 }
 
 /// What the monitors saw, for the tests' coverage.
@@ -353,6 +381,7 @@ impl Monitor {
         self.counts = Counts::default();
         self.refused.clear();
         self.raft_heads.clear();
+        self.disk_full = 0;
     }
 
     /// The world counts the bytes a server's kernel thread handed out on
@@ -744,7 +773,8 @@ impl Monitor {
                                 if a.kind == AskKind::Write {
                                     fresh.insert(key_of(&a));
                                 }
-                                let o = Open { time_left: a.time_left, forwarded: None, thread, key: key_of(&a) };
+                                let (key, data) = (key_of(&a), data(&a));
+                                let o = Open { time_left: a.time_left, forwarded: None, thread, key, data };
                                 assert!(
                                     life.open.insert((l, a.ask), o).is_none(),
                                     "monitor: node-asks: server {server} link {l} read ask {} twice",
@@ -802,7 +832,8 @@ impl Monitor {
                     // An own call, a handler's nested call, is open until
                     // its kind 9 as an own write is.
                     if matches!(a.kind, AskKind::Write | AskKind::Hint | AskKind::Call) {
-                        let o = Open { time_left: a.time_left, forwarded: None, thread, key: key_of(&a) };
+                        let (key, data) = (key_of(&a), data(&a));
+                        let o = Open { time_left: a.time_left, forwarded: None, thread, key, data };
                         assert!(
                             life.open.insert((LOCAL | link, a.ask), o).is_none(),
                             "monitor: node-asks: server {server} local link {link} read own ask {} twice",
@@ -841,12 +872,23 @@ impl Monitor {
                         );
                         if r == Some(Role::Client) {
                             codes.push(a.code);
+                            let o = life.open.remove(&(*link, a.ask));
                             assert!(
-                                life.open.remove(&(*link, a.ask)).is_some(),
+                                o.is_some(),
                                 "monitor: node-asks: server {server} answered ask {} on link {link}, which is not open",
                                 a.ask
                             );
                             self.counts.answers += 1;
+                            if let Some(o) = o.filter(|_| a.code == DISK_FULL) {
+                                assert!(
+                                    o.data,
+                                    "monitor: disk-full: server {server} link {link}: ask {} refused disk-full is not a write with a change but a remove",
+                                    a.ask
+                                );
+                                self.disk_full += u32::from(o.forwarded.is_none());
+                            }
+                        } else if r == Some(Role::Member) && a.code == DISK_FULL {
+                            self.disk_full += 1;
                         }
                     }
                     ASK => {
@@ -1157,7 +1199,7 @@ mod tests {
     )]
     fn node_asks_fails_a_forwarded_ask_open_at_its_deadline() {
         let mut m = Monitor::default();
-        let o = Open { time_left: 40, forwarded: Some(Some(100)), thread: 0, key: (0, 0, 0, 0) };
+        let o = Open { time_left: 40, forwarded: Some(Some(100)), thread: 0, key: (0, 0, 0, 0), data: true };
         m.lives.entry(0).or_default().open.insert((5, 7), o);
         step(&mut m, 0, &Seen::Tick { ms: 139 }, Vec::new());
         step(&mut m, 0, &Seen::Tick { ms: 140 }, Vec::new());
@@ -1216,15 +1258,21 @@ mod tests {
     #[test]
     #[should_panic(expected = "monitor: node-asks: server 0 answered ask 7 on link 5, which is not open")]
     fn node_asks_fails_an_answer_to_an_ask_not_open() {
+        let mut m = Monitor::default();
+        step(&mut m, 0, &Seen::Other, vec![(5, answered(7, 142, None))]);
+    }
+
+    /// A frame of one `ANSWER` to ask `ask` with `code`.
+    fn answered(ask: u64, code: u8, retry_after: Option<u64>) -> Vec<u8> {
         let mut f = Vec::new();
         frame::begin(&mut f);
         let a = wire::answer::Answer {
-            ask: 7,
+            ask,
             stage: 0,
-            code: 142,
+            code,
             version: None,
             skipped: false,
-            retry_after: None,
+            retry_after,
             moved_to: None,
             current: None,
             reason: None,
@@ -1234,8 +1282,7 @@ mod tests {
         };
         wire::answer::put_answer(&mut f, &a).expect("an ANSWER writes");
         frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
-        let mut m = Monitor::default();
-        step(&mut m, 0, &Seen::Other, vec![(5, f)]);
+        f
     }
 
     /// An own ask's entry in a hand-in: local link 0, then a write's whole
@@ -1416,5 +1463,37 @@ mod tests {
             Some(Role::Member)
         });
         assert_eq!(m.lives[&0].forwarded.len(), 1);
+    }
+
+    /// A forged run of one step of server 0: client ask 1 open on link 5,
+    /// data as `data` says and forwarded or not, then a step that answers
+    /// it `disk-full` on a link of `role`. Gives the refusals counted as
+    /// the server's own.
+    fn refused(data: bool, forwarded: bool, role: Role) -> u32 {
+        let w = FullWorld::new(FullConfig::SOLO);
+        let mut m = Monitor::default();
+        let o = Open { time_left: 40, forwarded: forwarded.then_some(None), thread: 0, key: (1 << 40, 1, 0, 1), data };
+        m.lives.entry(0).or_default().open.insert((5, 1), o);
+        let out = NodeOut { frames: vec![(5, answered(1, DISK_FULL, Some(1_000)))], ..NodeOut::default() };
+        m.step((0, 0), &Seen::Other, false, &out, w.node(0, 0).expect("a server up"), &|_| Some(role));
+        m.disk_full
+    }
+
+    /// `disk-full` (1): a remove refused `disk-full` fails the seed.
+    #[test]
+    #[should_panic(
+        expected = "monitor: disk-full: server 0 link 5: ask 1 refused disk-full is not a write with a change but a remove"
+    )]
+    fn disk_full_fails_a_remove_refused_disk_full() {
+        let _ = refused(false, false, Role::Client);
+    }
+
+    /// The same run put right: a write that is data. Its refusal counts
+    /// for (2) as the server's own unless it forwarded the ask; one on a
+    /// member link always does.
+    #[test]
+    fn disk_full_takes_a_write_that_is_data_and_counts_the_server_s_own_refusals() {
+        assert_eq!((refused(true, false, Role::Client), refused(true, true, Role::Client)), (1, 0));
+        assert_eq!(refused(false, false, Role::Member), 1);
     }
 }

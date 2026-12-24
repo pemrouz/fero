@@ -102,8 +102,9 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // and `field-records.1` and the two `room-write` ids in one of
     // `tests/expand.rs`; A3's ttl step's four (`writer-time.4`, `.5`,
     // `judged-writes.5` and `field-records.2`), as no world draws a ttl
-    // or a touch, in one of `tests/ttl.rs`.
-    let undrawn: [&str; 12] = [
+    // or a touch, in one of `tests/ttl.rs`; the two `fence-tokens` ids,
+    // as no world draws a lock, in one of `tests/fences.rs`.
+    let undrawn: [&str; 14] = [
         "field-guards.1",
         "judged-writes.2",
         "judged-writes.3",
@@ -116,6 +117,8 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "writer-time.5",
         "judged-writes.5",
         "field-records.2",
+        "fence-tokens.1",
+        "fence-tokens.2",
     ];
     // The seal at 1 MiB, the batch's half of `links.4` (spec/SHELL.md
     // 2.6): no world of the simulator fills a batch near 1 MiB, so it is

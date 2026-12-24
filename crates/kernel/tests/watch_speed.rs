@@ -34,26 +34,23 @@
 //! prints the median of 5 of each and the median of the 5 ratios. Before
 //! the 5, the cases and the yardstick run in turn until each case's time
 //! holds within 5 % from one run to the next, at least 10 runs and at most
-//! 60. The judge's two forms are read in pairs: warmed together, then in
-//! each of the 5 rounds both run, each after its own yardstick, the kept
-//! form first in rounds 1, 3 and 5 and the first form first in 2 and 4,
-//! so neither always runs second on a warm cache. The inputs go through
-//! `black_box`, so none is worked out ahead, and each case is its own
-//! inlined loop, never a call through a function pointer.
+//! 60. The inputs go through `black_box`, so none is worked out ahead, and
+//! each case is its own inlined loop, never a call through a function
+//! pointer.
 //!
 //! The faster form tried for the judge, and kept: the verdict held in `due`
 //! (`u64::MAX - 1` while stalled, a time no tick reaches) and the last take
-//! `u64::MAX` before the first, in place of a `bool` and an `Option`
-//! (`Plain` below, the first form): 32 bytes in place of 48, each with its
-//! count of changes, and a take that reads one field and writes two. Read
-//! in pairs, the order changed every round, the take took 1.1 to 1.2 ns,
+//! `u64::MAX` before the first, in place of a `bool` and an `Option` (the
+//! plain form, not kept): 32 bytes in place of 48, each with its count of
+//! changes, and a take that reads one field and writes two. Read beside
+//! each other, the order changed every round, the take took 1.1 to 1.2 ns,
 //! 2.75 to 3.0 times a list's index, against 1.4 to 1.5, 3.5 to 3.75 times;
 //! the tick 0.5 against 0.5 to 0.6; another call and the wait the same (0.5
 //! to 0.7 ns); but the round 1.2 to 1.4 ns against 1.1 to 1.2. The round's
 //! loss is the kept form's guard at the clock's far end in `Watch::woke` (a
-//! wait's end held below the stalled mark), which the first form does not
+//! wait's end held below the stalled mark), which the plain form does not
 //! need: with the guard taken out, tried and not kept, the round is the
-//! same as the first form's; with the guard as a wrapping add and a compare
+//! same as the plain form's; with the guard as a wrapping add and a compare
 //! it still loses. The take is the line call every turn of a busy main
 //! thread makes, and the tick comes every 5 ms, so the kept form stays.
 //!
@@ -68,19 +65,18 @@
 //! step, run since it is never at rest), and about 48 with no target:
 //! from the stall until the group's target wins, about an `election.ms`
 //! when a follower can take it, and for as long as none can at worst.
-//! (The first reading timed the step at rest, about 40 ns, as the rest
-//! case: but at rest Node calls `Heal::tick`, which gives nothing at
-//! once.)
+//! (The rest case times `Heal::tick`, which Node calls at rest and which
+//! gives nothing at once; the whole step at rest reads about 40 ns.)
 //!
 //! The walk for a target with none to find reads each seat's own fields
 //! first, its answer's time, its match and its stalled flag, and the config
-//! and the machine's row only for a seat that passes them; it searched the
-//! seats twice more for each seat before. Read with the old walk in turn,
-//! the tick with no target took 48 to 52 ns, 119 to 130 times a list's
-//! index, against 60 to 61 ns, 150 to 154 times; the hand-away and the tick
-//! that waits the same within the swing. Tried and not kept: a target's two
-//! checks the other way round (its answer before its row), the same within
-//! the swing on every case.
+//! and the machine's row only for a seat that passes them, in place of a
+//! walk that searched the seats twice more for each seat. Read beside that
+//! walk in turn, the tick with no target took 48 to 52 ns, 119 to 130 times
+//! a list's index, against 60 to 61 ns, 150 to 154 times; the hand-away and
+//! the tick that waits the same within the swing. Tried and not kept: a
+//! target's two checks the other way round (its answer before its row), the
+//! same within the swing on every case.
 //!
 //! Ignored in the suite: run it alone with
 //! `cargo test --release -p kernel --test watch_speed -- --ignored --nocapture`.
@@ -95,117 +91,27 @@ use core::hint::black_box;
 
 use heals::{healthy, peer, Built, B, C, NOW, W};
 use kernel::heal::{Facts, Heal, Opts, Out};
-use kernel::watch::{Told, Verdict, Watch, NEVER};
+use kernel::watch::{Told, Verdict, Watch};
 use wire::line::call::TAKE;
 
 #[path = "common/timing.rs"]
 mod timing;
-use timing::{places, shown, time_alone, timed, Read, Warm};
+use timing::{places, shown, time_alone, timed, Warm};
 
 /// W, in milliseconds.
 const WAIT: u64 = 2_000;
 
 /// The hand-away's heal: its `won` 2 ms, its answers' time and its
 /// machines' reach long, so each step may give the transfer again.
-const OPTS: Opts =
-    Opts { evict_ms: u64::MAX / 4, answer_ms: u64::MAX / 4, again_ms: 1_000, settle_ms: 30_000, won_ms: 2 };
-
-/// The first form, read beside the kept one: the verdict in a `bool` and
-/// the last take in an `Option`, with the kept form's count of changes.
-#[derive(Clone, Copy)]
-struct Plain {
-    wait_ms: u64,
-    due: u64,
-    took: Option<u64>,
-    stalled: bool,
-    flips: u64,
-}
-
-impl Plain {
-    fn new(wait_ms: u64) -> Plain {
-        Plain { wait_ms, due: NEVER, took: None, stalled: false, flips: 0 }
-    }
-
-    #[inline]
-    fn called(&mut self, call: u8, now: u64) -> Option<Verdict> {
-        if call != TAKE {
-            return None;
-        }
-        self.took = Some(now);
-        self.due = NEVER;
-        if self.stalled {
-            self.stalled = false;
-            self.flips += 1;
-            return Some(Verdict::Healthy);
-        }
-        None
-    }
-
-    #[inline]
-    fn woke(&mut self, now: u64) {
-        if self.due == NEVER && !self.stalled {
-            self.due = now.saturating_add(self.wait_ms);
-        }
-    }
-
-    #[inline]
-    fn tick(&mut self, now: u64) -> Option<Verdict> {
-        if now < self.due {
-            return None;
-        }
-        self.due = NEVER;
-        self.stalled = true;
-        self.flips += 1;
-        Some(Verdict::Stalled)
-    }
-}
-
-/// The calls the timed cases make, so one case times either form.
-trait Judge {
-    fn called(&mut self, call: u8, now: u64) -> Option<Verdict>;
-    fn woke(&mut self, now: u64);
-    fn tick(&mut self, now: u64) -> Option<Verdict>;
-}
-
-impl Judge for Watch {
-    #[inline]
-    fn called(&mut self, call: u8, now: u64) -> Option<Verdict> {
-        Watch::called(self, call, now)
-    }
-
-    #[inline]
-    fn woke(&mut self, now: u64) {
-        Watch::woke(self, now);
-    }
-
-    #[inline]
-    fn tick(&mut self, now: u64) -> Option<Verdict> {
-        Watch::tick(self, now)
-    }
-}
-
-impl Judge for Plain {
-    #[inline]
-    fn called(&mut self, call: u8, now: u64) -> Option<Verdict> {
-        Plain::called(self, call, now)
-    }
-
-    #[inline]
-    fn woke(&mut self, now: u64) {
-        Plain::woke(self, now);
-    }
-
-    #[inline]
-    fn tick(&mut self, now: u64) -> Option<Verdict> {
-        Plain::tick(self, now)
-    }
-}
+const OPTS: Opts = Opts { evict_ms: u64::MAX / 4, answer_ms: u64::MAX / 4, again_ms: 1_000, won_ms: 2 };
 
 /// The fewest warming runs, and the most.
 const WARM: Warm = (10, 60);
 
-/// One line: a case's median time, its yardstick's, and the median ratio.
-fn line(name: &str, inputs: u32, r: &Read) {
+/// A case beside its yardstick: a line of its median time, its
+/// yardstick's, and the median ratio.
+fn read(name: &str, inputs: u32, case: impl FnMut() -> u128, yard: impl FnMut() -> u128) {
+    let r = time_alone(WARM, case, yard);
     println!(
         "{name:<20} {:>6} ns, a list's index {:>6} ns, {} times; warmed {}, {inputs} inputs",
         shown(r.case),
@@ -213,18 +119,6 @@ fn line(name: &str, inputs: u32, r: &Read) {
         places(r.ratio),
         r.warmed,
     );
-}
-
-/// A case beside its yardstick: its line.
-fn read(name: &str, inputs: u32, case: impl FnMut() -> u128, yard: impl FnMut() -> u128) {
-    line(name, inputs, &time_alone(WARM, case, yard));
-}
-
-/// The kept form and the first, in turn: a line each.
-fn pair(name: &str, inputs: u32, kept: impl FnMut() -> u128, first: impl FnMut() -> u128, yard: impl FnMut() -> u128) {
-    let [k, f] = timing::pair(WARM, kept, first, yard);
-    line(&format!("{name}, kept"), inputs, &k);
-    line(&format!("{name}, first"), inputs, &f);
 }
 
 /// A heal's tick on a built world at `now`, its facts built as Node
@@ -238,7 +132,7 @@ fn tick(b: &mut Built, now: u64) -> Option<Out> {
         applied: b.applied,
         commit: b.commit,
         machines: &b.machines,
-        codes: &b.codes,
+        words: &b.words,
         home: &b.home,
         own: &b.own,
     };
@@ -262,7 +156,7 @@ fn built(w: &W, v: Verdict) -> Built {
 }
 
 /// A take's record, the clock moved on a ms each time.
-fn take(j: &mut impl Judge, at: &mut u64, inputs: u32) -> u128 {
+fn take(j: &mut Watch, at: &mut u64, inputs: u32) -> u128 {
     timed(inputs, |_| {
         *at += 1;
         if let Some(v) = black_box(&mut *j).called(black_box(TAKE), black_box(*at)) {
@@ -272,7 +166,7 @@ fn take(j: &mut impl Judge, at: &mut u64, inputs: u32) -> u128 {
 }
 
 /// Another call's record (calls 1 and 4 in turn), which moves nothing.
-fn other(j: &mut impl Judge, at: u64, inputs: u32) -> u128 {
+fn other(j: &mut Watch, at: u64, inputs: u32) -> u128 {
     timed(inputs, |k| {
         let call = black_box(u8::try_from(k & 1).unwrap() * 3 + 1);
         if let Some(v) = black_box(&mut *j).called(call, black_box(at)) {
@@ -282,14 +176,14 @@ fn other(j: &mut impl Judge, at: u64, inputs: u32) -> u128 {
 }
 
 /// A wait while the judge already waits.
-fn wait(j: &mut impl Judge, inputs: u32) -> u128 {
+fn wait(j: &mut Watch, inputs: u32) -> u128 {
     timed(inputs, |k| {
         black_box(&mut *j).woke(black_box(NOW + u64::from(k & 1_023)));
     })
 }
 
 /// A healthy judge's tick, its wait not run out.
-fn look(j: &mut impl Judge, inputs: u32) -> u128 {
+fn look(j: &mut Watch, inputs: u32) -> u128 {
     timed(inputs, |k| {
         if let Some(v) = black_box(&mut *j).tick(black_box(NOW + u64::from(k & 1_023))) {
             black_box(v);
@@ -298,7 +192,7 @@ fn look(j: &mut impl Judge, inputs: u32) -> u128 {
 }
 
 /// A wait, a tick and a take.
-fn round(j: &mut impl Judge, at: &mut u64, inputs: u32) -> u128 {
+fn round(j: &mut Watch, at: &mut u64, inputs: u32) -> u128 {
     timed(inputs, |_| {
         *at += 1;
         let now = black_box(*at);
@@ -322,7 +216,7 @@ fn check(told: &Told, inputs: u32, read: impl Fn(&Told) -> bool) -> u128 {
 #[test]
 #[ignore = "a timed reading: run alone, see the file's head"]
 fn speed() {
-    println!("sizes: Watch {} bytes, Plain {}, Told {}", size_of::<Watch>(), size_of::<Plain>(), size_of::<Told>());
+    println!("sizes: Watch {} bytes, Told {}", size_of::<Watch>(), size_of::<Told>());
     let words: Vec<u64> = (0..4_096).collect();
     let mask = 1_023;
     let word = |inputs: u32| {
@@ -334,31 +228,18 @@ fn speed() {
         }
     };
     let inputs = 4_000_000;
-    println!("the judge, the kept form and the first in turn:");
-    let (mut kw, mut fw) = (Watch::new(WAIT), Plain::new(WAIT));
-    let (mut ka, mut fa) = (NOW, NOW);
-    pair("take", inputs, || take(&mut kw, &mut ka, inputs), || take(&mut fw, &mut fa, inputs), word(inputs));
-    pair("other call", inputs, || other(&mut kw, ka, inputs), || other(&mut fw, fa, inputs), word(inputs));
-    let (mut kw, mut fw) = (Watch::new(WAIT), Plain::new(WAIT));
-    kw.woke(NOW);
-    fw.woke(NOW);
-    pair("wait", inputs, || wait(&mut kw, inputs), || wait(&mut fw, inputs), word(inputs));
-    pair("tick", inputs, || look(&mut kw, inputs), || look(&mut fw, inputs), word(inputs));
-    assert!(!kw.stalled() && !fw.stalled, "healthy throughout");
-    let (mut kw, mut fw) = (Watch::new(WAIT), Plain::new(WAIT));
-    let (mut ka, mut fa) = (NOW, NOW);
-    pair("round", inputs, || round(&mut kw, &mut ka, inputs), || round(&mut fw, &mut fa, inputs), word(inputs));
-    assert!(!kw.stalled() && !fw.stalled, "healthy throughout");
-    // The forms give the same verdicts.
-    let (mut w, mut l) = (Watch::new(WAIT), Plain::new(WAIT));
-    for (k, now) in [NOW, NOW + 1, NOW + WAIT, NOW + WAIT + 1, NOW + 2 * WAIT].into_iter().enumerate() {
-        w.woke(now);
-        l.woke(now);
-        assert_eq!(w.tick(now + WAIT), l.tick(now + WAIT), "{k}: the tick");
-        if k % 2 == 1 {
-            assert_eq!(w.called(TAKE, now + WAIT), l.called(TAKE, now + WAIT), "{k}: the take");
-        }
-    }
+    println!("the judge:");
+    let (mut w, mut at) = (Watch::new(WAIT), NOW);
+    read("take", inputs, || take(&mut w, &mut at, inputs), word(inputs));
+    read("other call", inputs, || other(&mut w, at, inputs), word(inputs));
+    let mut w = Watch::new(WAIT);
+    w.woke(NOW);
+    read("wait", inputs, || wait(&mut w, inputs), word(inputs));
+    read("tick", inputs, || look(&mut w, inputs), word(inputs));
+    assert!(!w.stalled(), "healthy throughout");
+    let (mut w, mut at) = (Watch::new(WAIT), NOW);
+    read("round", inputs, || round(&mut w, &mut at, inputs), word(inputs));
+    assert!(!w.stalled(), "healthy throughout");
 
     println!("a thread's check, one read a loop:");
     let mut told = Told::new();

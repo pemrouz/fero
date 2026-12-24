@@ -47,7 +47,7 @@
 //! every batch up to its group's applied index.
 
 use crate::exec::{Change, Chaos, Out, World};
-use crate::full_disk::{first_applied, flush_ticks, pieces, spread, Disk as Store, Held, Piece, PIECE};
+use crate::full_disk::{first_applied, flush_ticks, pieces, spread, Disk as Store, Held, Piece, Post, PIECE};
 use crate::full_journal::{Journal, Rot};
 pub use crate::full_machines::{Changes, Machines};
 use crate::full_monitor::{Monitor, Role, Seen};
@@ -333,9 +333,9 @@ impl FullConfig {
     }
 
     /// The configurations, by name, in the WASM build's order.
-    pub const ALL: [&'static str; 15] = [
+    pub const ALL: [&'static str; 16] = [
         "base", "solo", "derive", "crash", "two", "methods", "behind", "cut", "cut-one", "churn", "still", "disk",
-        "grow", "heal", "wipe",
+        "grow", "heal", "wipe", "short",
     ];
 
     /// A configuration by its name.
@@ -357,6 +357,7 @@ impl FullConfig {
             "grow" => Some(FullConfig::GROW),
             "heal" => Some(FullConfig::HEAL),
             "wipe" => Some(FullConfig::WIPE),
+            "short" => Some(FullConfig::SHORT),
             _ => None,
         }
     }
@@ -472,6 +473,8 @@ pub(crate) enum In {
     Durable {
         own: u64,
     },
+    /// Tape 26, the free space the world posts on `short` (`full_disk.rs`).
+    Free(Post),
     Back {
         group: Group,
         entries: Vec<Held>,
@@ -487,7 +490,7 @@ impl In {
     pub(crate) fn returned(&self) -> bool {
         match self {
             In::Hand(body) => !matches!(threads::hand(body), wire::tape::Hand::Dropped { .. }),
-            In::Durable { .. } | In::Back { .. } | In::Boot(_) => true,
+            In::Durable { .. } | In::Free(_) | In::Back { .. } | In::Boot(_) => true,
             _ => false,
         }
     }
@@ -546,7 +549,7 @@ impl Track {
 #[derive(Debug, Default)]
 pub(crate) struct Srv {
     up: bool,
-    life: u32,
+    pub(crate) life: u32,
     life_seed: u64,
     /// Its kernel threads while it is up.
     pub(crate) threads: Vec<Thr>,
@@ -670,9 +673,9 @@ pub struct LogCut {
 /// The world.
 #[derive(Debug)]
 pub struct FullWorld {
-    cfg: FullConfig,
+    pub(crate) cfg: FullConfig,
     pub(crate) seed: u64,
-    now: u32,
+    pub(crate) now: u32,
     pub(crate) servers: Vec<Srv>,
     journals: Vec<Journal>,
     /// Each server's disk: its flushes and its log views.
@@ -1088,7 +1091,7 @@ impl FullWorld {
         self.machines.voters_started();
         self.told(server, thread, &input);
         let kind = kind_of(&input);
-        let seen = seen(&input);
+        let seen = Seen::of(&input);
         if let NodeIn::Hand(h) = &input {
             self.counters.hands[ix(u32::from(h.form()))] += 1;
             match h {
@@ -1156,6 +1159,7 @@ impl FullWorld {
         let role = |l: u32| roles.get(&l).copied();
         self.monitor.step((server, thread), &seen, waiting, nout, node, &role);
         self.new_peers(server);
+        self.disk_full(server);
         if self.setting != Setting::One {
             self.stepped(server, thread, &seen, &role);
         }
@@ -1385,6 +1389,7 @@ impl FullWorld {
             assert!(upto < u64::MAX, "monitor: journal: server {server} thread {thread} asks a restore past its rows");
             self.store[k].restore(thread, upto, r);
         }
+        self.wrote(server, thread, &o.rows);
         if o.flush || self.store[k].owed() {
             self.start_flush(server, out);
         }
@@ -1658,6 +1663,7 @@ impl FullWorld {
                 (NodeIn::Log { link: *link, sub: *sub, read }, 64 + len64(batch))
             }
             In::Durable { own } => (NodeIn::Durable { chain: *own }, 64),
+            In::Free(p) => (p.input(), room_for(36)),
             In::Back { group, entries } => {
                 let es: Vec<Entry<'_>> = entries.iter().map(|e| Entry { index: e.0, term: e.1, data: &e.2 }).collect();
                 let chains: Vec<u64> = entries.iter().map(|e| e.3).collect();
@@ -2877,10 +2883,10 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
         NodeIn::LinkUp { .. } => 9,
         NodeIn::LinkDown { .. } => 10,
         NodeIn::Durable { .. } => 4,
+        NodeIn::Free { .. } => 26,
         NodeIn::Boot { .. } => 6,
-        NodeIn::Back { .. } => 21,
+        NodeIn::Back { .. } | NodeIn::Log { .. } => 21,
         NodeIn::Sent { .. } => 20,
-        NodeIn::Log { .. } => 21,
         NodeIn::Line(c) => match c {
             LineCall::HandIn(_) => 8,
             LineCall::Take(_) => 11,
@@ -2900,22 +2906,6 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
 
 /// A group's rows: each key, its version and its bytes.
 type Rows = BTreeMap<Vec<u8>, (wire::Version, Vec<u8>)>;
-
-/// What the monitors read of an input, copied out before the step.
-fn seen<'a>(i: &NodeIn<'a>) -> Seen<'a> {
-    match i {
-        NodeIn::LinkUp { link, hello } => Seen::LinkUp { link: *link, hello },
-        NodeIn::LinkDown { link } => Seen::LinkDown { link: *link },
-        NodeIn::Frame { link, bytes } => Seen::Frame { link: *link, bytes, list: None },
-        NodeIn::Part { link, list, bytes } => Seen::Frame { link: *link, bytes, list: Some(list) },
-        NodeIn::Tick { steady_ns, .. } => Seen::Tick { ms: steady_ns / 1_000_000 },
-        NodeIn::Sent { link, count } => Seen::Sent { link: *link, count: *count },
-        NodeIn::Log { read: LogRead::Past { batch, .. }, .. } => Seen::Log { past: Some(len64(batch)) },
-        NodeIn::Log { .. } => Seen::Log { past: None },
-        NodeIn::Line(LineCall::HandIn(bytes)) => Seen::HandIn { bytes },
-        _ => Seen::Other,
-    }
-}
 
 fn trace_client_in(out: &mut Out<'_, Msg>, client: u32, kind: u8, link: u32) {
     out.trace.u8(T_CLIENT_IN);
@@ -3035,6 +3025,7 @@ impl World for FullWorld {
         if self.setting == Setting::One || self.draw(server).is_multiple_of(2) {
             self.land(server, out);
         }
+        self.post_free(server);
         self.pump(server, out);
         // Each thread its `Sent`s and its `Tick`, the threads in an order
         // drawn (spec/SHELL.md 2.15).
@@ -3344,7 +3335,7 @@ mod tests {
             nonce: [5; 16],
         };
         wire::link::put_hello(&mut f, &h).expect("a HELLO writes");
-        let ping = wire::link::Ping { clock: START_MS, draining: false, retiring: false };
+        let ping = wire::link::Ping::at(START_MS);
         wire::link::put_ping(&mut f, ping).expect("a PING writes");
         frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
         e.act(|w, out| w.client_send(c, 500, &f, out));

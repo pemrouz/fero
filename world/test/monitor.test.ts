@@ -210,12 +210,15 @@ test('M-order: a slot leader\'s own stream numbers a record by its sequence', ()
   red(seed({ g0, history: (h) => { h.writes.length = 0 }, first: { diff: [] }, second: { diff: [] } }), 'M-order', /own stream in slot 1876 has number 3 at sequence 2/)
 })
 
-test('M-order: a number a stream skips is a write told refused, not one told unknown', () => {
+test('M-order: a number a stream skips is a write told refused, or not now on a later copy, not one told unknown', () => {
   // p0's second write has no record, and one with a later number of its stream has.
   const g1 = [G1[0] as BatchIn, { time: 1020, records: [refusal(2, S2, 3, 'p0', 61)] }]
   notRed(seed({ g1 }), 'M-order', 'a write refused with no record is a hole')
-  const unknown = (h: History): void => { const w = h.writes[3]; if (w !== undefined) w.answer = { done: false, code: 'unknown', outcome: 'unknown' } }
-  red(seed({ g1, history: unknown }), 'M-order', /row p0 told unknown has no record under its number 2, which stream fedcba98765 skips/)
+  const told = (code: string) => (h: History): void => { const w = h.writes[3]; if (w !== undefined) w.answer = { done: false, code, outcome: 'unknown' } }
+  // A later copy refused `disk-full` (not now) ends `unknown`, and the leader logged nothing (2.4's holes).
+  notRed(seed({ g1, history: told('disk-full') }), 'M-order', 'a not-now code on a later copy is a hole')
+  red(seed({ g1, history: told('unknown') }), 'M-order', /row p0 told unknown has no record under its number 2, which stream fedcba98765 skips/)
+  red(seed({ g1, history: told('timeout') }), 'M-order', /row p0 told timeout has no record under its number 2/)
 })
 
 test('M-cover, F-04, M-rows, total and M-time at each callback', () => {

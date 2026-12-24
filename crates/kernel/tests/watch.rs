@@ -7,7 +7,7 @@
 //! markers and `sim-run kernel-events --off` turns no table red for
 //! them: these rows are their bites.
 //!
-//! `watchdog.2` is marked in `heal.rs` too (`Pull`'s sites), so its off
+//! `watchdog.2` is marked in `heal/` too (`Pull`'s sites), so its off
 //! form turns those off with `Told::stands`.
 
 extern crate alloc;

@@ -32,10 +32,9 @@
 //! - [`Machines::reach`]: a group's leader needs a link to a machine, so a
 //!   dial is asked, once a dial's time (HEAL 2.5, "Who dials").
 //!
-//! Node does not call it yet: step HT owns Node's files until it ends, so
-//! the wiring waits for it (HEAL 6), with what `wire`'s second half owes:
-//! `HELLO`'s disk id (SHAPES 7.3 field 7), read there and taken here as a
-//! plain input, and `PING`'s bits 2 and 3 ([`FULL`], [`DRAINED`]).
+//! Node does not call it yet: the wiring waits for HT's end (HEAL 6), with
+//! `HELLO`'s disk id (SHAPES 7.3 field 7), which `wire` does not read yet
+//! and which is taken here as a plain input.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -51,13 +50,11 @@ use wire::system::Members;
 pub const DRAINING: u8 = wire::link::DRAINING;
 /// `PING`'s flag bit 1: the sender is retiring.
 pub const RETIRING: u8 = wire::link::RETIRING;
-/// `PING`'s flag bit 2: the sender's disk is too full to take entries
-/// (HEAL 2.11). Drawn in SHAPES 7.3; `wire`'s reader of a `PING` reads it
-/// with its second half.
-pub const FULL: u8 = 1 << 2;
+/// `PING`'s flag bit 2: the sender's disk is short (HEAL 2.11).
+pub const FULL: u8 = wire::link::FULL;
 /// `PING`'s flag bit 3: the sender is stopping and has no call left
-/// (HEAL 2.7). As [`FULL`].
-pub const DRAINED: u8 = 1 << 3;
+/// (HEAL 2.7).
+pub const DRAINED: u8 = wire::link::DRAINED;
 /// The four flags a `PING` says of its sender.
 pub const SAYS: u8 = DRAINING | RETIRING | FULL | DRAINED;
 
@@ -269,7 +266,7 @@ pub struct Opts<'a> {
 pub struct Machines {
     rows: Vec<Machine>,
     /// Each row's number, by its peer id.
-    by_peer: BTreeMap<u64, u32>,
+    numbers: BTreeMap<u64, u32>,
     /// The address of each machine `hosts` names, by its name.
     hosts: BTreeMap<[u8; 16], String>,
     /// `evict.after` and a dial's time, in milliseconds.
@@ -315,7 +312,7 @@ impl Machines {
         };
         let mut t = Machines {
             rows: Vec::from([me]),
-            by_peer: BTreeMap::from([(peer, 0)]),
+            numbers: BTreeMap::from([(peer, 0)]),
             hosts: BTreeMap::new(),
             evict: o.evict_ms,
             dial: o.dial_ms,
@@ -352,7 +349,7 @@ impl Machines {
         if self.rows[0].who.is_some_and(|me| me.name == who.name) {
             return Err(Refused::Me);
         }
-        let n = match self.by_peer.get(&peer) {
+        let n = match self.numbers.get(&peer) {
             Some(&n) => {
                 self.fill(n, who)?;
                 n
@@ -553,7 +550,7 @@ impl Machines {
                 refused += 1;
                 continue;
             }
-            let n = match self.by_peer.get(&m.peer) {
+            let n = match self.numbers.get(&m.peer) {
                 Some(&n) => {
                     if self.fill(n, who).is_err() {
                         refused += 1;
@@ -575,7 +572,7 @@ impl Machines {
     /// passed over.
     pub fn listing(&mut self, machines: &List<'_>, now: u64, fx: &mut Fx) {
         for l in machines.machines().filter(|l| l.peer != 0) {
-            let n = match self.by_peer.get(&l.peer) {
+            let n = match self.numbers.get(&l.peer) {
                 Some(0) => continue,
                 Some(&n) => {
                     self.address(n, l.address);
@@ -598,7 +595,15 @@ impl Machines {
     /// The number of the machine of peer id `peer`, if one is known.
     #[must_use]
     pub fn server(&self, peer: u64) -> Option<u32> {
-        self.by_peer.get(&peer).copied()
+        self.numbers.get(&peer).copied()
+    }
+
+    /// The number and the row of the machine of peer id `peer`, if one is
+    /// known.
+    #[must_use]
+    pub fn by_peer(&self, peer: u64) -> Option<(u32, &Machine)> {
+        let n = self.server(peer)?;
+        self.get(n).map(|m| (n, m))
     }
 
     /// How many machines the table holds, this server's own row among
@@ -632,7 +637,7 @@ impl Machines {
         cap(&self.rows)
             + addresses
             + hosts
-            + entries(self.by_peer.len()) * size::<(u64, u32)>()
+            + entries(self.numbers.len()) * size::<(u64, u32)>()
             + entries(self.hosts.len()) * size::<([u8; 16], String)>()
     }
 
@@ -655,7 +660,7 @@ impl Machines {
             copies: 0,
             room: 0,
         });
-        self.by_peer.insert(peer, n);
+        self.numbers.insert(peer, n);
         self.soonest = self.soonest.min(now.saturating_add(self.evict));
         fx.changes.push(Change::Made(n));
         n

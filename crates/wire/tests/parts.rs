@@ -94,7 +94,7 @@ fn frame_of(messages: &[Vec<u8>], version: u8) -> Vec<u8> {
 fn from_anyone() -> Vec<Vec<u8>> {
     let mut all = Vec::new();
     let mut m = Vec::new();
-    put_ping(&mut m, Ping { clock: 1_700_000_000_000, draining: false, retiring: false }).unwrap();
+    put_ping(&mut m, Ping::at(1_700_000_000_000)).unwrap();
     all.push(core::mem::take(&mut m));
     all.push(an_ask(AskKind::Write, 9, 1));
     all.push(an_ask(AskKind::Call, 0, 0));

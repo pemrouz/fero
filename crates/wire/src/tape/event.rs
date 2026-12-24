@@ -246,6 +246,22 @@ pub enum Event<'a> {
         /// The frame with each named batch left out.
         frame: &'a [u8],
     },
+    /// Kind 26: free space posted to the thread (spec/HEAL.md 2.11).
+    Free {
+        /// The disk's free space, in bytes.
+        free: u64,
+        /// The bytes of this thread's rows written since its last post.
+        written: u64,
+        /// The reserve's size, in bytes.
+        reserve: u64,
+        /// The disk's kernel threads that hold groups.
+        threads: u32,
+        /// The disk's snapshot room, in bytes: its threads' largest.
+        room: u64,
+    },
+    /// Kind 27: a seal held, with no body. It stands just before the input
+    /// it holds, whose step seals nothing at its end (spec/SHELL.md 2.2).
+    Held,
 }
 
 impl Event<'_> {
@@ -277,6 +293,8 @@ impl Event<'_> {
             Event::Hand(_) => kind::HAND,
             Event::Called { .. } => kind::CALL,
             Event::Part { .. } | Event::PartPointed { .. } => kind::PART,
+            Event::Free { .. } => kind::FREE,
+            Event::Held => kind::HELD,
         }
     }
 
@@ -295,6 +313,7 @@ impl Event<'_> {
             Event::Pointer(p) => pointer(p),
             Event::Tick { .. } | Event::Digest { .. } => 16,
             Event::Fsync { .. } => 8,
+            Event::Free { .. } => 36,
             Event::Boot { .. } => 17,
             Event::Store { call, .. } => v(*call) + 1,
             Event::BadBatch { .. } => GROUP + 8,
@@ -319,6 +338,7 @@ impl Event<'_> {
             Event::PartPointed { list, count, rows, frame, .. } => {
                 4 + len64(list) + v(*count) + len64(rows) + len64(frame)
             }
+            Event::Held => 0,
         }
     }
 }
@@ -345,6 +365,13 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             put_u64(out, *b);
         }
         Event::Fsync { durable } => put_u64(out, *durable),
+        Event::Free { free, written, reserve, threads, room } => {
+            put_u64(out, *free);
+            put_u64(out, *written);
+            put_u64(out, *reserve);
+            put_u32(out, *threads);
+            put_u64(out, *room);
+        }
         Event::Boot { first, last, end } => {
             put_u64(out, *first);
             put_u64(out, *last);
@@ -427,6 +454,7 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             out.extend_from_slice(rows);
             out.extend_from_slice(frame);
         }
+        Event::Held => {}
     }
 }
 

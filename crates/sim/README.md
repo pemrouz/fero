@@ -28,7 +28,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | **The full-stack world** | |
 | `full.rs` | the world: servers, lives, links, Node's inputs, the configurations |
 | `full_threads.rs` | a server of several kernel threads: which thread a group runs on, the routing of frames, the hand-offs, the wake |
-| `full_disk.rs`, `full_journal.rs` | the disk under Node's Raft, with late flushes and what a crash loses; the journal in SHAPES's bytes, and the fault seed's bad row |
+| `full_disk.rs`, `full_journal.rs` | the disk under Node's Raft, with late flushes and what a crash loses, and on `short` (spec/HEAL.md 5.1) its spans run short, the free space posted to each kernel thread as `io` posts it, and the `disk-full` monitor; the journal in SHAPES's bytes, and the fault seed's bad row |
 | `full_client.rs` | the Rust driver and its scripted clients, the stand-ins for `world/run.ts` and the TypeScript client, and the seed line's hash |
 | `full_monitor.rs`, `full_raft.rs`, `full_lapse.rs` | the monitors; Raft's own among them; the one for writes of a session after its lapse |
 | `full_machines.rs` | machines as a set that changes (spec/HEAL.md 5.1): the late starts, kills and wiped dirs a seed plans, the name each machine runs under, `grow`, `heal` and `wipe`, and the `voters` and `new-peer` monitors |
@@ -57,6 +57,7 @@ Unit tests sit beside the code they test: the order of the executive's steps, th
 |---|---|
 | `full_world.rs`, `full_threads.rs` | `base` and `solo` seeds green on one thread and on a thread a group, a seed the same twice, the chaos and the hand-offs reached, seed 1's lines |
 | `full_plants.rs` | each rule `base` can plant, switched off in turn, is caught by the monitor its row names |
+| `full_short.rs` | `short`'s seeds 1 to 20 green under both settings, with writes refused `disk-full` among them |
 | `kernel_beside/` | seeded steps given to the kernel and to a plain model of each copy: judgements, answers, rows, log ends and batches alike, through gains, losses, drops, cuts and restarts, and between a seal and its append; what a take tells, and each row as a read then shows it. `switches.rs` holds which of the kernel's rules, switched off, turn the runs red |
 | `plain_shapes.rs`, `hand_readers.rs`, `slot.rs` | the plain codec against `wire`'s golden files; it and `wire` take and refuse the same hand-ins; `sim`'s slot is SHAPES's |
 | `rules.rs` | the walls below |

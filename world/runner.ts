@@ -34,7 +34,7 @@ import { ServerApp } from './server-app.ts'
 import { type SeedTrace, Recorder } from './tape.ts'
 import {
   type ConfigName, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, HAND_FORMS, PROJECT, START, START_MS, Sim,
-  TURN, namesOf, resourceId, rests,
+  TURN, churns, namesOf, resourceId, rests,
 } from './wasm.ts'
 import { type ClientReach, clientReach } from './watch.ts'
 
@@ -436,8 +436,8 @@ export class Runner {
     if (this.#o.clients === 'typescript') {
       if (E === null) throw new Error('world: the endpoints are not loaded')
       for (let c = 0; c < cfg.clients; c++) this.#endpoints.push(new E(this.sim, config, c, seed, this.#now, (p) => { this.#current = p }, this.#history, this.#o.still))
-      // On `churn`, row `p3` taken away while client 0's hold of it is away (client DESIGN 5.4).
-      if (config === 'churn') E.takeAway(this.#endpoints)
+      // On `churn` and `short`, row `p3` taken away while client 0's hold of it is away (client DESIGN 5.4).
+      if (churns(config)) E.takeAway(this.#endpoints)
     }
     await this.#run()
     // A machine killed for good keeps no app: the heal waits on none of it, and the end checks none (spec/HEAL.md 5.1).
@@ -881,7 +881,7 @@ export class Runner {
     const main = new Main({ founding: { voters: namesOf(this.#config) }, print: () => { this.counts.faults++ }, ...say, ...client, ...data })
     s.main = main
     const deriving = d === null ? null : { d, derives: cfg.derivers.includes(s.at), pause: cfg.pause ?? null, cut: (name: string) => { this.#cut(name) }, ...(cfg.after === undefined ? {} : { after: cfg.after }) }
-    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving, cfg.points === true)
+    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving, cfg.points === true, this.#config === 'short')
     this.#apps.push(s.app)
     const outputs = this.#outputs
     if (outputs !== null) s.app.opened = (name, h) => { outputs.open(s.at, s.life, name, h.data) }

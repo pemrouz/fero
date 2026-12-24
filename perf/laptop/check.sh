@@ -298,13 +298,14 @@ sed -i 's/^server 2: stopped true blocks 0 /server 2: stopped true blocks 1 /' "
 python3 -I "$ROOT/perf/dials/judge.py" judge ready "$fake/dials" | grep -qxF 'verdict: ready stays 65536: a void run voids the reading, and no run is made again' ||
   { echo "FAIL laptop-check: the dials' judge took a run with a block"; exit 1; }
 # The spin: P4 and PERF-08 lower is better, with the p50 guarded. `none` beats the code on P4 and is
-# no worse elsewhere; `long` beats it too, but its P4 p50 is above the code's highest.
+# no worse elsewhere; `long` beats it too, but its P4 p50 is above the code's highest. A server that
+# also says its hold says it at the line's end.
 python3 -I "$ROOT/perf/dials/judge.py" plan spin > "$fake/plan"
 while read -r r v p _; do
   case $v in code) sw="50 wake 500" q=0.4$r h=0.15 ;; none) sw="0 wake 0" q=0.3$r h=0.15 ;; *) sw="500 wake 500" q=0.2$r h=0.45 ;; esac
   {
     for i in 0 1 2; do
-      echo "server $i: dials threads 2 ready 65536 spin $sw"
+      echo "server $i: dials threads 2 ready 65536 spin $sw hold 16"
       [ "$p" = p4-real ] || echo "server $i: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0"
     done
     case $p in
@@ -332,18 +333,15 @@ done
 for r in 1 2 3; do sed -i 's/ [0-9]* a core-second against / 999990 a core-second against /' "$fake/dials/spin-long-perf11-$r.txt"; done
 python3 -I "$ROOT/perf/dials/judge.py" judge spin "$fake/dials" | grep -qxF "spin=long does not pass: each run beats each of the code's on p4-real, but its median is worse than the code's worst on perf11" ||
   { echo "FAIL laptop-check: the spin's judge did not say why long does not pass"; exit 1; }
-# The sitting's section: each series' turns and the dials' judges, as they were written.
-mkdir -p "$fake/shared/perf11" "$fake/shared/dials"
-echo "turns shared against base: middle 1 against the base's worst 2 a core-second, higher is better: worse" > "$fake/shared/perf11/turns.txt"
-cp "$fake/dials/spin.txt" "$fake/shared/dials/spin.txt"
+# The sitting's section: each series' turns as they were written, a series not run said so.
+mkdir -p "$fake/cut/perf11"
+echo "turns shared against base: middle 1 against the base's worst 2 a core-second, higher is better: worse" > "$fake/cut/perf11/turns.txt"
 python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
-for want in '## Shared kernel threads against the base (after part 2)' '### PERF-11' \
+for want in '## The cut round against the commit before it (after part 2)' '### PERF-11' \
   "turns shared against base: middle 1 against the base's worst 2 a core-second, higher is better: worse" \
-  "### The kernel thread's spin and the wake's window, as a dial" 'verdict: spin moves from spin 50 wake 500 to none (spin 0 wake 0)'; do
+  '### PERF-09 metered: the work split, the journal and the tape' '(not run)'; do
   grep -qxF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sitting's section lacks: $want"; exit 1; }
 done
-grep -qF 'PERF-11, the measured server on half the processors alone' "$fake/sheet.md" &&
-  { echo "FAIL laptop-check: the sheet named a series on half the processors that did not run"; exit 1; }
 # data_pin runs inside steps that keep their folder in `d`; it must not set it.
 sed -n '/^data_pin() {/,/^}/p' "$LAP/run.sh" | grep -qE '^[[:space:]]*d=' &&
   { echo "FAIL laptop-check: data_pin sets d, a step's folder"; exit 1; }
@@ -376,7 +374,7 @@ def line(at, v):
     return 'meter at=%d %s' % (at, ' '.join(kv))
 after = {'step_ns.client': 4e9, 'effect_ns.client': 1e9, 'step_ns.mark': 2e9, 'step_ns.member': 1e9, 'spin_ns': 1e8,
          'parks': 100, 'frames': 30000, 'asks': 1920000, 'entries': 60000, 'entry_bytes': 240000000, 'applied': 60000,
-         'applying': 15000, 'rounds': 20000, 'flushes': 10000, 'flush_ns': 2e9, 'write_ns': 1e9}
+         'applying': 15000, 'rounds': 20000, 'flushes': 10000, 'flush_ns': 2e9, 'write_ns': 1e9, 'jbytes': 3e8, 'tape': 5e7}
 open(f + '/out1', 'w').write('up\n' + line(10**9, {}) + '\n' + line(11 * 10**9, after) + '\nstopped true\n')
 open(f + '/out0', 'w').write('up\n' + line(10**9, {}) + '\nstopped true\n')
 snap = lambda at, cpu, k, r, w, l: {'at': at, 'cpu': cpu, 'cpus': 4, 'procs': {
@@ -392,6 +390,7 @@ for want in 'meter server 1: window 10.00 s; the kernel thread busy 80.0 % (step
   'meter server 1: by input, client frames 50.0 %, marks 20.0 %, member frames 10.0 %, the rest 0.0 %' \
   'meter server 1: 192000 asks a second in 3000 client frames; 6000 entries applied a second, 32.0 asks and 4000 bytes an entry; 4.0 entries an applying step' \
   'meter server 1: the journal 2000 rounds and 1000 flushes a second, 200 us a flush, its writes and flushes 30.0 % of the window' \
+  'meter server 1: the journal wrote 30.00 MB a second, 29.3 KiB a flush' 'meter server 1: the tape took 5.00 MB a second' \
   "meter server 1: 4.00 us of the kernel thread's busy time a write answered (2000000 answered)" \
   'meter server 1: 4.20 us on a processor less the spin a write answered' \
   'threads: window 10.00 s; the box 40.0 % busy, 4 processors' \
@@ -424,4 +423,4 @@ sh "$ROOT/perf/pins/selftest.sh" | tail -1 | grep -qx 'ok pins selftest' || { ec
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done
-echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways, the dials, PERF-09's look, the sitting on shared threads and perf/pins's readers"
+echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways, the dials, PERF-09's look, the cut round's sitting and perf/pins's readers"

@@ -370,7 +370,7 @@ const order = (v: SeedView): void => {
 /**
  * A number a stream skips in a slot is one its writer gave up: a write refused with no record
  * (`stream-numbers.2`), or a call (`.14`). So a write of the history with no record, below a number
- * of its stream that has one, was told `refused`.
+ * of its stream that has one, was told an answer that leaves a hole.
  */
 const holes = (v: SeedView): void => {
   const top = new Map<string, bigint>()
@@ -390,10 +390,22 @@ const holes = (v: SeedView): void => {
     if (w.stream === null || w.number === null || w.answer === null) continue
     const id = `${w.resource}/${w.stream}/${w.slot}`
     if (w.number > (top.get(id) ?? 0n) || held.has(`${id}/${w.number}`)) continue
-    if (w.answer.done || w.answer.outcome !== 'refused') {
+    if (!leavesHole(w.answer)) {
       throw new MonitorRed('M-order', w.process, w.answered, `a write to ${w.resource} row ${w.row} told ${w.answer.done ? 'done' : w.answer.code} has no record under its number ${w.number}, which stream ${w.stream.toString(16)} skips in slot ${w.slot}`)
     }
   }
+}
+
+/**
+ * Whether an answer leaves its write's number a hole, by the client's list (client/DESIGN.md 2.4,
+ * "Holes"): a refusal with no record, outcome `refused`; and, outcome `unknown` where an earlier
+ * copy may have been taken, a not-now code (70 to 89) or `wrong-cluster` on any copy, which the
+ * leader gives before it reads the stream's table, and `destroyed`.
+ */
+const leavesHole = (a: NonNullable<WriteOp['answer']>): boolean => {
+  if (a.done) return false
+  const n = codeNumber(a.code)
+  return a.outcome === 'refused' || (n >= 70 && n < 90) || a.code === 'wrong-cluster' || a.code === 'destroyed'
 }
 
 /**

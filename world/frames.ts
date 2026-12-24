@@ -1,22 +1,24 @@
 // A frame as a tape holds it, read (SHAPES 10.4, kinds 1 and 25): what the viewer finds asks,
 // answers and pictures in, and what the pins sort by (trace.ts, pins.ts).
 
-import { type Message, HEAD, MESSAGE_HEAD, REPAIRED, VOTE, readFrame } from '../client/src/codec/frame.ts'
+import { type Message, HEAD, MESSAGE_HEAD, PING, REPAIRED, VOTE, readFrame } from '../client/src/codec/frame.ts'
 import { Reader } from '../client/src/codec/num.ts'
 
 /** Bit 31 of a frame event's link: the event is in its pointer form. */
 const POINTED = 2 ** 31
 /** `APPEND` (SHAPES 7.4), its bytes before its entries' count (the common four and three more fields), and its flag of a context after them. */
 const APPEND = 0x12, APPEND_FIELDS = 66, APPEND_CONTEXT = 1 << 4
+/** `PING`'s bits a member's ping alone sets (SHAPES 7.2 field 2): bit 2 its disk full, bit 3 its stop drained. */
+const MEMBER_PING = 0b1100
 
 /** A message of a frame received: whether the thread takes it, and its place in the frame. */
 export interface Taken extends Message { readonly mine: boolean, readonly place: number }
 
 /**
  * A frame's messages, read strictly by the client's reader; a member link's frame that holds Node's
- * own Raft verbs, which the client's reader does not read,
- * gives its other messages, each walked by its head. A frame in its pointer form (`pointed`: R12,
- * kind 1's form) has each `APPEND`'s batches left out, so an `APPEND` is walked by its entries,
+ * own Raft verbs, or a `PING` with a bit a member's ping alone sets, which the client's reader does
+ * not read, gives its other messages, each walked by its head. A frame in its pointer form
+ * (`pointed`: R12, kind 1's form) has each `APPEND`'s batches left out, so an `APPEND` is walked by its entries,
  * each a term and a type, and its context if it has one, since its length counts the batches. A
  * frame taken in part (`list`: kind 25, spec/SHELL.md 2.15) gives every message, each marked with
  * whether the thread takes it; its pointer form left out the batches of the `APPEND`s on its list
@@ -37,7 +39,10 @@ export const messagesOf = (frame: Uint8Array, pointed = false, list: ReadonlySet
       continue
     }
     if (verb >= VOTE && verb <= REPAIRED) raft = true
-    else out.push({ verb, flags, body: frame.subarray(at + MESSAGE_HEAD, at + MESSAGE_HEAD + len), mine, place })
+    else {
+      if (verb === PING && (flags & MEMBER_PING) !== 0) raft = true
+      out.push({ verb, flags, body: frame.subarray(at + MESSAGE_HEAD, at + MESSAGE_HEAD + len), mine, place })
+    }
     at += MESSAGE_HEAD + len
   }
   // A frame of no Raft verb, taken whole, is read strictly too: a bad one throws.

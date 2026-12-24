@@ -88,6 +88,7 @@ mod seq;
 mod sessions;
 mod shape;
 pub mod snap;
+mod space;
 pub mod stop;
 mod streams;
 mod tail;

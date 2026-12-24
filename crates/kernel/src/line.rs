@@ -434,6 +434,7 @@ impl Node {
         self.names.insert(String::from(name), number);
         self.flow_open(number);
         self.sessions_opened(number, name);
+        self.set_level(number);
     }
 
     /// Call 8, a close: the resource and its groups go, with what waits on
@@ -455,6 +456,7 @@ impl Node {
         self.flow_close(number);
         self.lapse_closed(number);
         self.sessions_closed(number);
+        self.space_closed(number);
         self.drive.as_mut().expect(crate::node::IN).close(r.id);
     }
 

@@ -16,7 +16,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | **The dir and the journal** | |
 | `lease.rs` | the dir's lock, its takeover, and the lease thread |
 | `dir.rs` | the open of a dir, this life's own files, the retired folders |
-| `journal.rs`, `segment.rs` | the journal thread, and the thread that makes each segment ahead |
+| `journal.rs`, `segment.rs` | the journal thread, which posts each kernel thread the disk's free space; the thread that makes each segment and the reserve ahead |
 | `boot.rs` | boot's read of the retired folders |
 | `reader.rs` | the reader thread: a group's restore, and Raft's read-backs |
 | `tape.rs` | the tape writer thread; `Made`, what a Node was made with; `Trace`, a dir read back |

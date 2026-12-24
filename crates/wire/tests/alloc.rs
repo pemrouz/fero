@@ -570,7 +570,7 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
     let (place, room) = (buf.as_ptr(), buf.capacity());
     for _ in 0..10 {
         put_hello(&mut buf, &hello).unwrap();
-        put_ping(&mut buf, Ping { clock: 1, draining: true, retiring: false }).unwrap();
+        put_ping(&mut buf, Ping { draining: true, ..Ping::at(1) }).unwrap();
         let m = begin_ask(&mut buf, &head);
         put_ask_write(&mut buf, Type::Update, &[Step::Text("u1")], &[], None, Some(&v), Guard::Equals(&v));
         frame::end_message(&mut buf, m, 0).unwrap();

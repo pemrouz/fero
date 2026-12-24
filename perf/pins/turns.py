@@ -8,9 +8,11 @@ of its own kind (`base` for a plain form, `base+meter` for a metered one, `base+
 measured server had half the processors alone), when it ran: the form's middle not worse than the
 worst of the base's runs (PERF-08's p99, P4's p99 with the wake, the kernel step's p99 and the
 time inside takes, lower is better; PERF-09's writes a second and PERF-11's deliveries a
-core-second, higher is better). A void run in either form leaves that comparison not judged. For
-P4's batch line, each form's runs of a case pooled, as one runner pools its three, against its bar
-of 0.3 ms. With `one+meter` and `group+meter` or `shared+meter`, (a) to (c) by `look.py split`.
+core-second, higher is better), and whether each of the form's runs beats each of the base's
+(the dials' rule's one row, 5.5's "The dials"). On PERF-08 and P4's plain case, also the form's
+middle p50 against the highest of the base's (a cut round's guard, 5.5's "What is owed"). A void
+run in either form leaves that comparison not judged. For P4's batch line, each form's runs of a
+case pooled, as one runner pools its three, against its bar of 0.3 ms. With `one+meter` and `group+meter` or `shared+meter`, (a) to (c) by `look.py split`.
 """
 import os
 import re
@@ -32,6 +34,11 @@ READ = {
     'addon:p4-real': (r'^p4-real (\w+) run \d+: with the wake counted p50 [\d.]+ p99 ([\d.]+) max', 'ms, p99 with the wake', True),
     'addon:kernel-step': (r'^kernel-step (\w+) run \d+: kernel step \(server 1, its life\) \d+ steps, p50 [\d.]+ p99 ([\d.]+) max', 'ms, the kernel step\'s p99', True),
     'addon:line': (r'^line (\w+) run \d+: takes \d+, [\d.]+ ms inside them, ([\d.]+) % of the windows', '% of the windows inside takes', True),
+}
+# The p50 a cut round guards: (pattern, its unit), each pattern reading a case and its value.
+P50 = {
+    'perf08': (r'^perf08: \d+ writes timed at server 1; ()p50 (\d+) us', 'us'),
+    'addon:p4-real': (r'^p4-real (plain) run \d+: with the wake counted p50 ([\d.]+) p99', 'ms with the wake'),
 }
 # Recorded beside a run's reading.
 BESIDE = {
@@ -106,6 +113,7 @@ def main(argv):
     got = {}
     void = {}
     pools = {}
+    p50s = {}
     for form in forms:
         f, kind = parts(form)
         name = f + kind.replace('+', '-')
@@ -130,6 +138,9 @@ def main(argv):
                     v = float(m.group(m.re.groups))
                     values.append((case, v))
                     got.setdefault((form, case), []).append(v)
+            if pin in P50:
+                for m in re.finditer(P50[pin][0], text, re.M):
+                    p50s.setdefault((form, m.group(1)), []).append(float(m.group(2)))
             beside = re.findall(BESIDE[pin], text, re.M) if pin in BESIDE else []
             for case, b in BUCKETS.findall(text):
                 c = pools.setdefault((form, case), [{}, 0])
@@ -167,6 +178,13 @@ def main(argv):
                 ok = m <= worst if lower else m >= worst
                 print('%s: middle %s against the base\'s worst %s %s, %s is better: %s' % (
                     label, num(m), num(worst), unit, 'lower' if lower else 'higher', 'not worse' if ok else 'worse'))
+                # The dials' rule's one row (5.5, "The dials"), which a cut round's row is held to.
+                beats = max(vs) < min(bs) if lower else min(vs) > max(bs)
+                print('%s: each run beats each of the base\'s: %s' % (label, 'yes' if beats else 'no'))
+                ps, bp = p50s.get((form, case)), p50s.get((base, case))
+                if ps and bp:
+                    print('%s, p50: middle %s against the base\'s highest %s %s: %s' % (
+                        label, num(middle(ps)), num(max(bp)), P50[pin][1], 'no higher' if middle(ps) <= max(bp) else 'higher'))
     for (form, case), (counts, runs) in sorted(pools.items()):
         p99 = pooled_p99(counts)
         label = 'turns %s %s: the wake counted, pooled over %d runs' % (form, case, runs)

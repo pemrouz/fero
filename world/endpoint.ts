@@ -8,6 +8,7 @@
 // sent or handed, and each link's loss, also go to the client's watch (`watch.ts`; client DESIGN
 // 5.1), a frame handed before the client reads it.
 import { Client } from '../client/src/client.ts'
+import { DONE } from '../client/src/codec/code.ts'
 import { SESSIONS } from '../client/src/opens.ts'
 import { leaseKey } from '../client/src/lease.ts'
 import { useClient } from '../client/src/index.ts'
@@ -16,7 +17,7 @@ import { App, Draw, PART_LINK, type Still, TakeAway } from './app.ts'
 import { type History } from './history.ts'
 import { Watch, awayOf, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
-import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, namesOf, resourceId, rests } from './wasm.ts'
+import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, churns, namesOf, resourceId, rests } from './wasm.ts'
 
 /**
  * The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 5.1), and,
@@ -41,7 +42,10 @@ export class WorldClient extends Client {
  * chaos, at which a write of its app is open and no ask of its lease is: a register or renew in
  * flight would commit in the stop and move the lease's end past it. A client 0 whose opens resolve
  * only in the heal has made no write by then, so it writes on in the heal until its stop begins.
- * (Both found at S5b2's first run.)
+ * And only on a session one of whose lease writes was told
+ * `done`: a register refused (`short`'s low `#sessions` refuses one `disk-full`; spec/HEAL.md 5.1)
+ * or told `unknown` may have made no lease, which no lapse could then remove. The client renews or
+ * takes a new session soon after, so the stop begins on one.
  */
 export const STOP_MS = SESSION_MS + 10 + 200
 
@@ -123,8 +127,8 @@ export class Endpoint {
     // The reads draw from a stream of their own, so the writes keep the draws they had.
     // On `methods`, the calls draw from a third stream, so the writes and reads keep theirs.
     const calls = config === 'methods' ? new Draw(mix(mix(mix(own)))) : null
-    // On `churn`, its removes and second writes draw from a fourth, so `base`'s keep theirs.
-    const churn = config === 'churn' ? new Draw(mix(mix(mix(mix(own))))) : null
+    // On `churn` and `short`, its removes and second writes draw from a fourth, so `base`'s keep theirs.
+    const churn = churns(config) ? new Draw(mix(mix(mix(mix(own))))) : null
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn, config === 'still' ? still : null)
     this.app.onEnd = (part) => { this.watch.appEnded(part) }
     // Client 0's stop draws from a fifth stream, so the other draws stay `base`'s.
@@ -179,12 +183,19 @@ export class Endpoint {
     if (this.stop === null) {
       if (this.#stopAt === null || tick < this.#stopAt) return false
       // A register or renew in flight would commit while it is stopped and move its lease's end
-      // past the stop's, so the stop waits for its answer (S5b2, found at the first run).
+      // past the stop's, so the stop waits for its answer.
       const open = this.client.open.some((a) => a.kind === 'write' && a.resource !== SESSIONS)
-      if (!open || this.client.open.some((a) => a.resource === SESSIONS)) return false
+      if (!open || this.client.open.some((a) => a.resource === SESSIONS) || !this.#leased()) return false
       this.stop = { from: tick, to: tick + STOP_MS, session: this.client.session.id }
     }
     return tick < this.stop.to
+  }
+
+  /** Whether a lease write of the client's session was told `done`: then its lease stood. */
+  #leased(): boolean {
+    const session = this.client.session.id
+    for (const t of this.watch.leases.values()) if (t.stream === session && t.taken?.code === DONE) return true
+    return false
   }
 
   /** The events the world filed for this client, each to the client or the scripted links. */

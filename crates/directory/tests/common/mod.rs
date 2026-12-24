@@ -66,8 +66,7 @@ pub fn msg(m: &Link<'_>) -> Vec<u8> {
 /// A `PING`, by `wire`'s writer.
 pub fn ping_msg() -> Vec<u8> {
     let mut out = Vec::new();
-    wire::link::put_ping(&mut out, wire::link::Ping { clock: 1_700_000_000_000, draining: false, retiring: false })
-        .unwrap();
+    wire::link::put_ping(&mut out, wire::link::Ping::at(1_700_000_000_000)).unwrap();
     out
 }
 

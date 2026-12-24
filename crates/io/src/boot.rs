@@ -27,7 +27,7 @@ use wire::tape::Group;
 use wire::Reader;
 
 use crate::dir::{chain_of, Retired, RetiredFile};
-use crate::journal::{row_len, Offsets, Start};
+use crate::journal::{Offsets, Start};
 use crate::segment::HEAD;
 use crate::Refused;
 
@@ -502,7 +502,7 @@ pub fn pieces(rows: Vec<Row>, cap: u64) -> Vec<Piece> {
     let mut out: Vec<Piece> = Vec::new();
     let mut bytes = 0u64;
     for row in rows {
-        let len = row_len(&row) - u64::from(ROW_HEAD);
+        let len = row.bytes() - u64::from(ROW_HEAD);
         match out.last_mut() {
             Some(p) if bytes + len <= cap => {
                 p.last = row.chain;

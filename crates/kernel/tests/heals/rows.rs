@@ -56,6 +56,10 @@ pub const ROWS: Table = &[
     ("a_pick_of_equal_loads_takes_the_lower_peer", a_pick_of_equal_loads_takes_the_lower_peer),
     ("a_pick_passes_over_a_retiring_machine", a_pick_passes_over_a_retiring_machine),
     ("a_pick_passes_over_a_machine_with_no_allowed_hash", a_pick_passes_over_a_machine_with_no_allowed_hash),
+    (
+        "a_pick_passes_over_a_machine_that_says_another_hash_since",
+        a_pick_passes_over_a_machine_that_says_another_hash_since,
+    ),
     ("a_pick_passes_over_a_machine_not_reached", a_pick_passes_over_a_machine_not_reached),
     ("a_pick_passes_over_a_full_machine", a_pick_passes_over_a_full_machine),
     ("a_spare_known_only_by_the_directory_is_dialled", a_spare_known_only_by_the_directory_is_dialled),
@@ -67,7 +71,7 @@ pub const ROWS: Table = &[
     ("a_placed_machine_not_reached_is_dialled_before_its_add", a_placed_machine_not_reached_is_dialled_before_its_add),
     ("the_dial_before_an_add_waits_its_time", the_dial_before_an_add_waits_its_time),
     ("a_learner_behind_the_commit_waits", a_learner_behind_the_commit_waits),
-    ("a_learner_that_answered_long_ago_waits", a_learner_that_answered_long_ago_waits),
+    ("a_learner_answers_now_for_two_heartbeat_intervals", a_learner_answers_now_for_two_heartbeat_intervals),
     ("a_full_learner_does_not_answer_now", a_full_learner_does_not_answer_now),
     ("a_refused_append_raises_no_match", a_refused_append_raises_no_match),
     ("a_retiring_learners_place_goes_to_a_pick", a_retiring_learners_place_goes_to_a_pick),
@@ -495,6 +499,19 @@ fn a_pick_passes_over_a_machine_with_no_allowed_hash() -> Result<(), String> {
     expect(&w, Got::Place(vec![A, B, E]))
 }
 
+/// What a machine says of its code replaces what it said before (HEAL
+/// 2.5, "How a pick ranks machines"): `D`, the quietest spare, said the
+/// allowed hash in its listing, then says another in its `HELLO`, so the
+/// next pick passes it over.
+fn a_pick_passes_over_a_machine_that_says_another_hash_since() -> Result<(), String> {
+    let w = healthy().st(C, St::Gone).with(D, UP).load(E, 3, 0);
+    same("D says the allowed hash", step(&w), Got::Place(vec![A, B, D]))?;
+    let mut b = w.build();
+    let n = b.machines.server(peer(D)).ok_or("D has a row")?;
+    b.words.said(n, &OTHER);
+    same("D says another since", b.step(NOW), Got::Place(vec![A, B, E]))
+}
+
 fn a_pick_passes_over_a_machine_not_reached() -> Result<(), String> {
     expect(&healthy().st(C, St::Gone).st(D, St::Listed).load(E, 3, 0), Got::Place(vec![A, B, E]))
 }
@@ -585,8 +602,12 @@ fn a_learner_behind_the_commit_waits() -> Result<(), String> {
     expect(&learning().answer(D, 12, Some(0)), Got::Wait)
 }
 
-fn a_learner_that_answered_long_ago_waits() -> Result<(), String> {
-    expect(&learning().answer(D, 13, Some(ANSWER + 1)), Got::Wait)
+/// HEAL 2.4, "Answering now": a learner caught up whose last answer is
+/// two heartbeat intervals old answers now and is promoted; one a
+/// millisecond older waits.
+fn a_learner_answers_now_for_two_heartbeat_intervals() -> Result<(), String> {
+    same("at two intervals", step(&learning().answer(D, 13, Some(ANSWER))), Got::Promote(D))?;
+    same("a millisecond past", step(&learning().answer(D, 13, Some(ANSWER + 1))), Got::Wait)
 }
 
 fn a_full_learner_does_not_answer_now() -> Result<(), String> {

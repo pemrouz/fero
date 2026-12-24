@@ -21,13 +21,44 @@
 //! **Answers.** A restore is answered as `io`'s reader answers one, in kind
 //! 6's pieces ([`pieces`]), once the durable mark covers its last; a
 //! read-back at once, from the rows written ([`Disk::back`]).
+//!
+//! **Free space** ([`Disks`]; `short`, spec/HEAL.md 5.1 and 2.11). Each
+//! machine's disk has 0 to 2 spans, drawn at each reset from a stream of
+//! their own ([`Disks::plan`]), so no other configuration draws or hashes
+//! otherwise: each from a tick in 20 to 379 and lasting 20 to 219 ticks,
+//! its free space at first 0 or, half the time, the reserve plus 0 to
+//! 4 MiB, less the rows its server writes in it, as on a real disk;
+//! outside every span it is 1 TiB. The world posts as `io`'s journal does
+//! (`FullWorld::post_free`): at each server tick, to each kernel thread of
+//! the life that has had no post, whose share may have drifted
+//! ([`kernel::full::drifted`]), or whose count of threads or disk's
+//! snapshot room (its threads' largest) changed. A
+//! thread's rows written are counted as its steps hand them, since the
+//! world writes a step's rows at once. Only `short` posts, so every other
+//! configuration's Nodes stay at room.
+//!
+//! **`disk-full`** (`journal.15`): (1) an `ANSWER` `disk-full` on a client
+//! link answers a write with a change that is not a remove (`data`), read
+//! by the `frames` monitor beside the ask's other checks
+//! (`full_monitor.rs`); (2) it goes only from a server whose disk was in a
+//! span within the last [`AFTER`] ms of world time, so (3) once a disk has
+//! been out of its spans that long its server refuses no write `disk-full`
+//! (`FullWorld::disk_full`). A server that judged the write sends the
+//! refusal: on the client link, or on a member link for an ask forwarded
+//! to it. Every configuration reads (2), and those with no span may refuse
+//! none.
 
+use crate::full::{FullConfig, FullWorld, In};
 use crate::full_journal::Journal;
-use crate::num::{ix64, len64};
-use crate::rng::mix;
+use crate::full_machines::Changes;
+use crate::full_threads::Setting;
+use crate::num::{ix, ix64, len32, len64};
+use crate::rng::{mix, Rng};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use kernel::{Back, Restore, Row, RowBody};
+use kernel::{Back, NodeIn, Restore, Row, RowBody};
+use wire::ask::{Ask, AskKind, Item, Write};
+use wire::change::Type;
 use wire::journal::{CUT_LEN, ENTRY_HEAD, TERM_VOTE_LEN};
 
 /// The most bytes of row bodies in one kind 6 piece, and of batches in one
@@ -334,6 +365,191 @@ pub fn flush_ticks(e01: bool, seed: u64, server: u32, count: u64) -> u32 {
     us10.div_ceil(10_000)
 }
 
+/// Where the spans' draws come from: `mix(seed ^ SPANS)`.
+const SPANS: u64 = 0x7368_6f72_745f_6469;
+
+/// The reserve's size each post gives: the journal's segment, 64 MiB
+/// (spec/HEAL.md 2.11, "The reserve's size").
+pub const RESERVE: u64 = 64 << 20;
+
+/// A disk's free space outside every span: 1 TiB.
+pub const ROOMY: u64 = 1 << 40;
+
+/// How long after a span its server may still refuse a write `disk-full`,
+/// in ms: room for a post to reach its thread and a refusal to come back
+/// to the front.
+pub const AFTER: u32 = 100;
+
+/// A span of a disk run short: from tick `from` up to, not with, `to`, its
+/// free space `free` bytes at first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub from: u32,
+    pub to: u32,
+    pub free: u64,
+}
+
+/// A kernel thread's last post and its rows' bytes written since.
+#[derive(Clone, Copy, Debug, Default)]
+struct View {
+    /// The free space posted, the count of threads and the disk's
+    /// snapshot room it named.
+    posted: Option<(u64, u32, u64)>,
+    wrote: u64,
+}
+
+/// A seed's disks: each machine's spans, the bytes its server wrote in
+/// each, and each kernel thread's view by its server, life and thread.
+#[derive(Debug, Default)]
+pub struct Disks {
+    spans: Vec<Vec<Span>>,
+    used: BTreeMap<(u32, u32), u64>,
+    views: BTreeMap<(u32, u32, u32), View>,
+}
+
+/// Tape 26, one post: the free space, the thread's rows written since its
+/// last, the reserve's size, the threads that hold groups and the disk's
+/// snapshot room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Post {
+    free: u64,
+    written: u64,
+    threads: u32,
+    room: u64,
+}
+
+impl Post {
+    /// The post as Node takes it.
+    pub(crate) const fn input(self) -> NodeIn<'static> {
+        NodeIn::Free {
+            free: self.free,
+            written: self.written,
+            reserve: RESERVE,
+            threads: self.threads,
+            room: self.room,
+        }
+    }
+}
+
+impl Disks {
+    /// The spans of `seed` for `cfg`'s machines: none but on `short`.
+    #[must_use]
+    pub fn plan(cfg: &FullConfig, seed: u64) -> Disks {
+        let mut d = Disks::default();
+        if cfg.changes != Changes::Short {
+            return d;
+        }
+        let mut rng = Rng::new(mix(seed ^ SPANS));
+        for _ in 0..cfg.servers {
+            let mut spans = Vec::new();
+            for _ in 0..rng.below(3) {
+                let from = 20 + rng.below(360);
+                let to = from + 20 + rng.below(200);
+                let free = if rng.chance(500) { RESERVE + u64::from(rng.below(4 << 20)) } else { 0 };
+                spans.push(Span { from, to, free });
+            }
+            d.spans.push(spans);
+        }
+        d
+    }
+
+    /// Machine `server`'s spans.
+    #[must_use]
+    pub fn spans(&self, server: u32) -> &[Span] {
+        self.spans.get(ix(server)).map_or(&[], Vec::as_slice)
+    }
+
+    /// The free space of machine `server`'s disk at tick `now`: its first
+    /// span's there, less the rows written in it, else [`ROOMY`].
+    #[must_use]
+    pub fn free(&self, server: u32, now: u32) -> u64 {
+        self.span(server, now)
+            .map_or(ROOMY, |(k, s)| s.free.saturating_sub(self.used.get(&(server, k)).map_or(0, |u| *u)))
+    }
+
+    /// Machine `server`'s first span at tick `now`, by its place.
+    fn span(&self, server: u32, now: u32) -> Option<(u32, &Span)> {
+        (0..).zip(self.spans(server)).find(|(_, s)| s.from <= now && now < s.to)
+    }
+
+    /// Whether machine `server`'s disk was in a span within the last
+    /// [`AFTER`] ms at tick `now`.
+    #[must_use]
+    pub fn lately(&self, server: u32, now: u32) -> bool {
+        self.spans(server).iter().any(|s| s.from <= now && now < s.to + AFTER)
+    }
+}
+
+/// Whether ask `a` is a write with a change that is not a remove: data,
+/// which a short disk refuses (`journal.15`), read apart from the kernel's
+/// door for `disk-full` (1).
+pub(crate) fn data(a: &Ask<'_>) -> bool {
+    let set = |w: &Write<'_>| w.change.ty() != Type::Remove;
+    match a.item {
+        Some(Item::Write(w)) if a.kind == AskKind::Write => set(&w) || w.more().any(|m| m.is_ok_and(|m| set(&m))),
+        _ => false,
+    }
+}
+
+impl FullWorld {
+    /// At a server's tick, after the marks it lands: each kernel thread of the
+    /// life its post, when one is due. Under `one` the life's thread holds
+    /// the groups; under `group` and `shared` each thread but the front.
+    pub(crate) fn post_free(&mut self, server: u32) {
+        if self.cfg.changes != Changes::Short {
+            return;
+        }
+        let free = self.machines.disks.free(server, self.now);
+        let s = &mut self.servers[ix(server)];
+        let n = len32(&s.threads);
+        let threads = if self.setting == Setting::One { 1 } else { n.saturating_sub(1).max(1) };
+        // The world writes a step's rows at once, so each thread's room as
+        // its last step left it is what `io` holds from its last buffer.
+        let room = s.threads.iter().map(|t| t.node.snapshot_room()).max().unwrap_or(0);
+        for (thread, t) in (0..n).zip(&mut s.threads) {
+            let v = self.machines.disks.views.entry((server, s.life, thread)).or_default();
+            let due = |(was, told, had): (u64, u32, u64)| {
+                told != threads || had != room || kernel::full::drifted(was, free, v.wrote, threads)
+            };
+            if v.posted.is_some_and(|p| !due(p)) {
+                continue;
+            }
+            v.posted = Some((free, threads, room));
+            let written = core::mem::take(&mut v.wrote);
+            t.queue.push_back(In::Free(Post { free, written, threads, room }));
+        }
+    }
+
+    /// The rows a step of `thread` handed the disk, written at once: their
+    /// bytes count against the thread's view until its next post, and
+    /// against the span the disk is in.
+    pub(crate) fn wrote(&mut self, server: u32, thread: u32, rows: &[Row]) {
+        if self.cfg.changes != Changes::Short || rows.is_empty() {
+            return;
+        }
+        let bytes = rows.iter().map(Row::bytes).sum::<u64>();
+        let life = self.servers[ix(server)].life;
+        let d = &mut self.machines.disks;
+        d.views.entry((server, life, thread)).or_default().wrote += bytes;
+        if let Some((k, _)) = d.span(server, self.now) {
+            *d.used.entry((server, k)).or_default() += bytes;
+        }
+    }
+
+    /// `disk-full` (2) and (3), after a step of `server` that sent a
+    /// refusal `disk-full` it judged.
+    pub(crate) fn disk_full(&mut self, server: u32) {
+        if core::mem::take(&mut self.monitor.disk_full) == 0 {
+            return;
+        }
+        assert!(
+            self.machines.disks.lately(server, self.now),
+            "monitor: disk-full: server {server} refused a write disk-full at tick {}, its disk out of every span for {AFTER} ms or more",
+            self.now
+        );
+    }
+}
+
 /// E-01's one-writer flush times (`fdatasync` alone, 4 KiB appends, ext4):
 /// its 1,000 quantiles, q = (i + 0.5) / 1000, in tenths of a microsecond,
 /// from `fdatasync-1w-cdf.txt` of experiment E-01 (docs/v5-space, on the
@@ -398,6 +614,7 @@ pub const E01_US10: [u32; 1000] = [
 mod tests {
     use super::*;
     use alloc::vec;
+    use wire::frame;
     use wire::tape::Group;
 
     const G: Group = Group { resource: [3; 16], group: 1 };
@@ -517,5 +734,117 @@ mod tests {
         assert_eq!(flush_ticks(true, 1, 0, 5), flush_ticks(true, 1, 0, 5), "a draw is the seed's");
         assert_eq!(E01_US10.iter().filter(|&&v| v > 10_000).count(), 2);
         assert!(E01_US10.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    /// Whether an `ASK` whose writes are a set or a remove, by `sets`, is
+    /// data, as `disk-full` (1) reads it.
+    fn data_of(sets: &[bool]) -> bool {
+        let head = wire::ask::AskHead {
+            ask: 1,
+            kind: AskKind::Write,
+            resource: [7; 16],
+            check: None,
+            stream: 1 << 40,
+            number: 1,
+            floor: 1,
+            copy: 0,
+            call_id: 1,
+            time_left: 40,
+            before: 0,
+            stage: 0,
+            path: wire::ask::NO_PATH,
+            count: len64(sets),
+        };
+        let mut m = Vec::new();
+        let at = wire::ask::begin_ask(&mut m, &head);
+        let mut v = Vec::new();
+        wire::value::put_value(&mut v, &wire::value::Value::Int(1));
+        for (part, &set) in ["p0", "p1", "p2"].iter().zip(sets) {
+            let row = [wire::change::Step::Text(part)];
+            let (ty, value) = if set { (Type::Update, Some(&v[..])) } else { (Type::Remove, None) };
+            wire::ask::put_ask_write(&mut m, ty, &row, &[], None, value, wire::ask::Guard::None);
+        }
+        frame::end_message(&mut m, at, 0).expect("an ASK ends");
+        let body = &m[ix(frame::MESSAGE_HEAD)..];
+        data(&wire::ask::ask(m[1], body, &mut wire::Keys::default()).expect("the ask reads"))
+    }
+
+    #[test]
+    fn a_write_is_data_when_any_change_is_not_a_remove() {
+        assert!(data_of(&[true]) && data_of(&[false, true]) && data_of(&[true, false, false]));
+        assert!(!data_of(&[false]) && !data_of(&[false, false]));
+    }
+
+    #[test]
+    fn each_span_is_drawn_in_its_windows_and_only_short_has_any() {
+        let mut free = [0u32; 3];
+        for seed in 1..=200 {
+            let d = Disks::plan(&FullConfig::SHORT, seed);
+            for server in 0..3 {
+                let spans = d.spans(server);
+                assert!(spans.len() <= 2, "seed {seed}: {spans:?}");
+                for s in spans {
+                    assert!((20..380).contains(&s.from) && (s.from + 20..s.from + 220).contains(&s.to), "{s:?}");
+                    assert!(s.free == 0 || (RESERVE..RESERVE + (4 << 20)).contains(&s.free), "{s:?}");
+                    free[usize::from(s.free > 0)] += 1;
+                    assert_eq!(
+                        d.free(server, s.from),
+                        d.spans(server).iter().find(|t| t.from <= s.from && s.from < t.to).map_or(0, |t| t.free)
+                    );
+                }
+                assert!(spans.iter().all(|s| s.to > 0) && d.free(server, 0) == ROOMY && d.free(server, 1_000) == ROOMY);
+            }
+            for name in FullConfig::ALL.iter().filter(|&&n| n != "short") {
+                let cfg = FullConfig::named(name).expect("a configuration");
+                assert!((0..cfg.servers).all(|k| Disks::plan(&cfg, seed).spans(k).is_empty()), "{name} has spans");
+            }
+        }
+        // Both forms of a span are drawn.
+        assert!(free[0] > 0 && free[1] > 0, "{free:?}");
+    }
+
+    /// A forged run of `cfg`: server 0, whose disk has one span from tick
+    /// 50 to 80 on `short`, sends a refusal `disk-full` it judged at tick
+    /// `now`.
+    fn judged(cfg: FullConfig, now: u32) {
+        let mut w = FullWorld::new(cfg);
+        if cfg.changes == Changes::Short {
+            w.machines.disks.spans = alloc::vec![alloc::vec![Span { from: 50, to: 80, free: 0 }]; 3];
+        }
+        (w.now, w.monitor.disk_full) = (now, 1);
+        w.disk_full(0);
+        assert_eq!(w.monitor.disk_full, 0, "each step's count is read once");
+    }
+
+    /// `disk-full` (2) and (3): a refusal 100 ms past its disk's span fails
+    /// the seed.
+    #[test]
+    #[should_panic(
+        expected = "monitor: disk-full: server 0 refused a write disk-full at tick 180, its disk out of every span"
+    )]
+    fn disk_full_fails_a_refusal_100_ms_past_its_disk_s_span() {
+        judged(FullConfig::SHORT, 180);
+    }
+
+    /// The same run put right: the refusal in the span, or less than 100
+    /// ms past it.
+    #[test]
+    fn disk_full_takes_a_refusal_in_its_disk_s_span_or_just_past_it() {
+        judged(FullConfig::SHORT, 50);
+        judged(FullConfig::SHORT, 179);
+    }
+
+    /// A configuration with no span refuses no write `disk-full`.
+    #[test]
+    #[should_panic(expected = "monitor: disk-full: server 0 refused a write disk-full at tick 60")]
+    fn disk_full_fails_any_refusal_where_no_disk_runs_short() {
+        judged(FullConfig::CHURN, 60);
+    }
+
+    #[test]
+    fn a_disk_is_lately_short_until_100_ms_past_its_span() {
+        let d = Disks { spans: alloc::vec![alloc::vec![Span { from: 50, to: 80, free: 0 }]], ..Disks::default() };
+        assert!(!d.lately(0, 49) && d.lately(0, 50) && d.lately(0, 179) && !d.lately(0, 180));
+        assert!(d.free(0, 79) == 0 && d.free(0, 80) == ROOMY && !d.lately(1, 60));
     }
 }

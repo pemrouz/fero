@@ -10,6 +10,7 @@ mod link;
 mod own;
 mod relay;
 mod route;
+mod space;
 mod subs;
 mod wake;
 
@@ -108,6 +109,9 @@ struct T {
     out: NodeOut,
     peers: Peers,
     watched: Option<(u32, Vec<Vec<u8>>)>,
+    /// The bytes of the rows the steps handed `io` since a row last took
+    /// them (`nodes/space.rs`).
+    handed: u64,
 }
 
 impl Raft for T {
@@ -135,7 +139,7 @@ impl T {
         common::arm();
         let tape = Tape::new(&Header { epoch: 1, member: opts.member }, 1);
         let peers = Peers::new(opts.project, opts.members, opts.member, opts.seed);
-        T { node: Node::new(opts), tape, out: NodeOut::default(), peers, watched: None }
+        T { node: Node::new(opts), tape, out: NodeOut::default(), peers, watched: None, handed: 0 }
     }
 
     /// Steps on one input and gives the links it closed.
@@ -144,6 +148,7 @@ impl T {
             self.peers.down(link);
         }
         self.node.step(i, &mut self.tape, &mut self.out);
+        self.handed += self.out.rows.iter().map(Row::bytes).sum::<u64>();
         self.peers.saw(&self.node, &self.out);
         if let Some((link, kept)) = &mut self.watched {
             kept.extend(self.out.frames.iter().filter(|(l, _)| l == link).map(|(_, f)| f.clone()));

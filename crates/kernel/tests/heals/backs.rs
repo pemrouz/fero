@@ -274,7 +274,7 @@ fn a_hand_back_never_reaches_its_asker_after_it_gave_its_place_up() -> Result<()
     let grant = NOW - d;
     let mut given = 0;
     for later in [0, 10, WON / 2 - 1, WON / 2, WON - 2 * d, WON - d, WON - 1] {
-        let mut p = Pull::new(OPTS);
+        let mut p = Pull::new(SETTLE, WON);
         p.step(&wants(grant - SETTLE));
         same("the ask", p.step(&wants(grant)), Some(PullOut::Ask { writes: 0 }))?;
         same("the grant", p.granted(&wants(grant)), PullOut::Transfer { to: peer(A) })?;
@@ -565,7 +565,7 @@ fn pull_step(p: &mut Pull, f: &PullFacts, out: Option<PullOut>, state: PullState
 
 /// A copy that asked at [`NOW`] and waits.
 fn waiting() -> Result<Pull, String> {
-    let mut p = Pull::new(OPTS);
+    let mut p = Pull::new(SETTLE, WON);
     pull_step(&mut p, &wants(NOW - SETTLE), None, PullState::Settling { since: NOW - SETTLE })?;
     pull_step(&mut p, &wants(NOW), Some(PullOut::Ask { writes: 0 }), PullState::Waiting)?;
     Ok(p)
@@ -580,7 +580,7 @@ fn holding() -> Result<Pull, String> {
 }
 
 fn the_preferred_member_asks_after_settle_ms() -> Result<(), String> {
-    let mut p = Pull::new(OPTS);
+    let mut p = Pull::new(SETTLE, WON);
     same("a new copy", p.state(), PullState::Idle)?;
     pull_step(&mut p, &wants(NOW), None, PullState::Settling { since: NOW })?;
     pull_step(&mut p, &wants(NOW + SETTLE - 1), None, PullState::Settling { since: NOW })?;
@@ -588,7 +588,7 @@ fn the_preferred_member_asks_after_settle_ms() -> Result<(), String> {
 }
 
 fn a_step_that_does_not_want_settles_again_from_the_start() -> Result<(), String> {
-    let mut p = Pull::new(OPTS);
+    let mut p = Pull::new(SETTLE, WON);
     pull_step(&mut p, &wants(NOW), None, PullState::Settling { since: NOW })?;
     pull_step(&mut p, &PullFacts { leader: 0, ..wants(NOW + 10) }, None, PullState::Idle)?;
     pull_step(&mut p, &wants(NOW + 20), None, PullState::Settling { since: NOW + 20 })?;
@@ -599,7 +599,7 @@ fn a_step_that_does_not_want_settles_again_from_the_start() -> Result<(), String
 /// A copy with facts `f` never asks: stepped through twice `settle.ms`,
 /// it stays idle.
 fn never_asks(f: impl Fn(u64) -> PullFacts) -> Result<(), String> {
-    let mut p = Pull::new(OPTS);
+    let mut p = Pull::new(SETTLE, WON);
     for later in [0, 1, SETTLE, SETTLE + 1, 2 * SETTLE] {
         pull_step(&mut p, &f(NOW + later), None, PullState::Idle)?;
     }
@@ -633,7 +633,7 @@ fn a_leader_or_a_copy_with_no_leader_never_asks() -> Result<(), String> {
 }
 
 fn the_ask_carries_the_recent_writes() -> Result<(), String> {
-    let mut p = Pull::new(OPTS);
+    let mut p = Pull::new(SETTLE, WON);
     pull_step(&mut p, &wants(NOW), None, PullState::Settling { since: NOW })?;
     p.wrote(40, NOW + SETTLE - 1_500);
     let writes = p.writes(NOW + SETTLE);
@@ -653,7 +653,7 @@ fn a_grant_no_longer_wanted_is_returned_at_once() -> Result<(), String> {
 }
 
 fn a_grant_to_a_copy_that_does_not_wait_is_returned() -> Result<(), String> {
-    let mut p = Pull::new(OPTS);
+    let mut p = Pull::new(SETTLE, WON);
     same("a grant to an idle copy", p.granted(&wants(NOW)), PullOut::Return)?;
     same("its state", p.state(), PullState::Idle)?;
     pull_step(&mut p, &wants(NOW), None, PullState::Settling { since: NOW })?;
@@ -667,7 +667,7 @@ fn a_grant_to_a_copy_that_does_not_wait_is_returned() -> Result<(), String> {
 /// A grant that comes late, to a copy idle, settling or holding, leaves
 /// its due as it was: an idle copy is never stepped for it.
 fn a_late_grant_leaves_the_copys_due_as_it_was() -> Result<(), String> {
-    let mut p = Pull::new(OPTS);
+    let mut p = Pull::new(SETTLE, WON);
     same("a grant to an idle copy", p.granted(&wants(NOW)), PullOut::Return)?;
     same("its due", p.due(), u64::MAX)?;
     pull_step(&mut p, &wants(NOW), None, PullState::Settling { since: NOW })?;
@@ -718,7 +718,7 @@ fn after_a_return_the_copy_settles_again_before_it_asks() -> Result<(), String> 
 }
 
 fn due_is_a_settles_end_or_a_give_ups_time() -> Result<(), String> {
-    let mut p = Pull::new(OPTS);
+    let mut p = Pull::new(SETTLE, WON);
     same("idle", p.due(), u64::MAX)?;
     pull_step(&mut p, &wants(NOW), None, PullState::Settling { since: NOW })?;
     same("settling", p.due(), NOW + SETTLE)?;
@@ -736,9 +736,9 @@ fn takes(p: &Pull) -> [bool; 8] {
 }
 
 fn a_hand_backs_timeout_now_needs_a_place() -> Result<(), String> {
-    let mut settling = Pull::new(OPTS);
+    let mut settling = Pull::new(SETTLE, WON);
     settling.step(&wants(NOW));
-    for (what, p) in [("idle", Pull::new(OPTS)), ("settling", settling), ("waiting", waiting()?)] {
+    for (what, p) in [("idle", Pull::new(SETTLE, WON)), ("settling", settling), ("waiting", waiting()?)] {
         let t = takes(&p);
         same(&format!("{what}: a hand-over's, a hand-back's"), (t[0], t[1]), (true, false))?;
     }
@@ -747,7 +747,7 @@ fn a_hand_backs_timeout_now_needs_a_place() -> Result<(), String> {
 }
 
 fn a_leaving_copy_drops_every_timeout_now() -> Result<(), String> {
-    for (what, p) in [("idle", Pull::new(OPTS)), ("holding", holding()?)] {
+    for (what, p) in [("idle", Pull::new(SETTLE, WON)), ("holding", holding()?)] {
         let t = takes(&p);
         same(&format!("{what}, leaving: a hand-over's, a hand-back's"), (t[2], t[3]), (false, false))?;
     }
@@ -755,7 +755,7 @@ fn a_leaving_copy_drops_every_timeout_now() -> Result<(), String> {
 }
 
 fn a_stalled_copy_drops_every_timeout_now() -> Result<(), String> {
-    for (what, p) in [("idle", Pull::new(OPTS)), ("holding", holding()?)] {
+    for (what, p) in [("idle", Pull::new(SETTLE, WON)), ("holding", holding()?)] {
         let t = takes(&p);
         same(&format!("{what}, stalled: a hand-over's, a hand-back's"), (t[4], t[5]), (false, false))?;
         same(&format!("{what}, leaving and stalled"), (t[6], t[7]), (false, false))?;
@@ -765,7 +765,7 @@ fn a_stalled_copy_drops_every_timeout_now() -> Result<(), String> {
 
 fn recent_writes_halve_each_1024_ms() -> Result<(), String> {
     let t = 4 * 1_024;
-    let mut p = Pull::new(OPTS);
+    let mut p = Pull::new(SETTLE, WON);
     p.wrote(64, t);
     p.wrote(16, t + 10);
     same("at once", p.writes(t + 1_023), 80)?;
@@ -790,7 +790,7 @@ fn close_says_what_goes_back_to_the_front() -> Result<(), String> {
     same("waiting", p.close(), Some(PullOut::Withdraw))?;
     same("its state", p.state(), PullState::Idle)?;
     same("its due", p.due(), u64::MAX)?;
-    let mut p = Pull::new(OPTS);
+    let mut p = Pull::new(SETTLE, WON);
     pull_step(&mut p, &wants(NOW), None, PullState::Settling { since: NOW })?;
     same("settling", p.close(), None)
 }

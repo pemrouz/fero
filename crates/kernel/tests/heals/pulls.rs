@@ -40,7 +40,7 @@ use alloc::collections::BTreeMap;
 
 use kernel::heal::{Cap, Key, Pull, PullFacts, PullOut, PullState};
 
-use super::{Draw, NOW, OPTS, SETTLE, WON};
+use super::{Draw, NOW, SETTLE, WON};
 
 /// The cap of the whole hand-back of ten groups, and the peer ids: this
 /// member, the groups' leader and a third machine.
@@ -544,7 +544,7 @@ impl World {
                         // at times it settles at once too, and asks again
                         // while its old grant is still on its way.
                         c.open = true;
-                        c.pull = Pull::new(OPTS);
+                        c.pull = Pull::new(SETTLE, WON);
                         c.wanted = None;
                         self.trail.push(format!("{} opened", c.key.group));
                         self.step(i)?;
@@ -555,7 +555,7 @@ impl World {
                     }
                 } else {
                     c.open = true;
-                    c.pull = Pull::new(OPTS);
+                    c.pull = Pull::new(SETTLE, WON);
                     c.wanted = None;
                     self.trail.push(format!("{} opened", c.key.group));
                     self.step(i)?;
@@ -569,7 +569,7 @@ impl World {
                 self.grants.clear();
                 self.waiting.clear();
                 for c in &mut self.copies {
-                    c.pull = Pull::new(OPTS);
+                    c.pull = Pull::new(SETTLE, WON);
                     c.wanted = None;
                     c.open = true;
                     if c.leader == ME {
@@ -591,7 +591,7 @@ fn copies(d: &mut Draw, groups: u64) -> Vec<Copy> {
     (0..groups)
         .map(|g| Copy {
             key: Key { resource: 7 + g % 2, group: u16::try_from(g / 2).unwrap() },
-            pull: Pull::new(OPTS),
+            pull: Pull::new(SETTLE, WON),
             open: true,
             voter: !d.one_in(8),
             preferred: !d.one_in(4),
@@ -668,7 +668,7 @@ pub fn ten_groups() -> Result<(), String> {
     w.copies = (0..10u16)
         .map(|g| Copy {
             key: Key { resource: 7, group: g },
-            pull: Pull::new(OPTS),
+            pull: Pull::new(SETTLE, WON),
             open: true,
             voter: true,
             preferred: true,

@@ -92,6 +92,9 @@ pub struct Loop {
     /// since, its spin running to the window's end, so the calls the wake
     /// brings find it awake: 500 µs, a guess H11 sets; 0 for none.
     pub after_wake_ns: u64,
+    /// The most inputs in a row whose seal the loop holds while it has the
+    /// next in hand: 16, a guess; 0 for none.
+    pub hold: u32,
 }
 
 impl Loop {
@@ -103,6 +106,7 @@ impl Loop {
         outbox: 8 << 20,
         wake_gap_ns: 200_000,
         after_wake_ns: 500_000,
+        hold: 16,
     };
 }
 
@@ -260,6 +264,8 @@ struct Run {
     chain: u64,
     /// This thread's own number of the last row it handed the journal.
     handed: u64,
+    /// The snapshot room it last gave the journal (spec/HEAL.md 2.11).
+    room: u64,
     /// Restores waiting for the mark, each with the last row handed out
     /// when it was asked: every row of its group is at or before that one.
     held: VecDeque<(u64, Restore)>,
@@ -291,6 +297,11 @@ struct Run {
     woke_at: u64,
     /// Whether the member inbox goes first in the next turn.
     member_first: bool,
+    /// The input taken ahead, and whether from the member inbox: always
+    /// the next stepped.
+    ahead: Option<(bool, Arrived)>,
+    /// The inputs in a row whose seal the loop held, since one it did not.
+    in_row: u32,
     /// The last chain number planted durable (`early`).
     planted: u64,
     /// A park that ran out while items came whose wakes had not come: the
@@ -346,6 +357,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         mark,
         chain,
         handed: mark,
+        room: 0,
         held: VecDeque::new(),
         asked: Asked::default(),
         pieces: VecDeque::new(),
@@ -359,6 +371,8 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         owed: false,
         woke_at: 0,
         member_first: true,
+        ahead: None,
+        in_row: 0,
         planted: mark,
         late: None,
         done: false,
@@ -482,6 +496,17 @@ impl Run {
                         self.durable(own);
                     }
                 }
+                // A post rides with the marks, and is timed as one.
+                Said::Free(f) => self.step(
+                    Input::Mark,
+                    NodeIn::Free {
+                        free: f.free,
+                        written: f.written,
+                        reserve: f.reserve,
+                        threads: f.threads,
+                        room: f.room,
+                    },
+                ),
                 Said::Stop(stop) => self.halt(Halt::Refused(stopped(stop))),
             }
             self.line();
@@ -691,10 +716,39 @@ impl Run {
         from.unpark();
     }
 
-    /// Step 3: one input, the member inbox and the ask inbox in turn, the
-    /// ask inbox only when it is not paused or at the last pass. Whether
-    /// one was stepped.
+    /// Step 5: one input, the one taken ahead or the next of the inboxes,
+    /// with the next taken ahead. When one is, the loop holds the step's
+    /// seal, at most `hold` in a row: the input taken ahead is always the
+    /// next stepped, so the step after a held one seals (spec/SHELL.md
+    /// 2.2). Whether one was stepped.
     fn input(&mut self) -> bool {
+        let Some((member, a)) = self.ahead.take().or_else(|| self.next_in()) else {
+            return false;
+        };
+        // Under `group` what the hub queued before the item's route (a
+        // reopen's form 10 among it) is stepped before the item, though it
+        // came after this pass's line read (spec/SHELL.md 2.15).
+        if self.k.group.is_some() {
+            self.line();
+            if self.done {
+                return true;
+            }
+        }
+        self.ahead = self.next_in();
+        if self.ahead.is_some() && self.in_row < self.k.dials.hold && !self.faulted {
+            self.in_row += 1;
+            self.node.hold(&mut self.k.tape);
+        } else {
+            self.in_row = 0;
+        }
+        self.arrived(if member { Input::Member } else { Input::Client }, a);
+        true
+    }
+
+    /// The next item of the member inbox and the ask inbox in turn, the ask
+    /// inbox only when it is not paused or at the last pass, and whether it
+    /// is a member's.
+    fn next_in(&mut self) -> Option<(bool, Arrived)> {
         let order = if self.member_first { [true, false] } else { [false, true] };
         self.member_first = !self.member_first;
         for member in order {
@@ -706,21 +760,10 @@ impl Run {
                 if !member {
                     self.k.stats.asks.fetch_add(1, Ordering::Relaxed);
                 }
-                // Under `group` what the hub queued before the item's
-                // route (a reopen's form 10 among it) is stepped before
-                // the item, though it came after this pass's line read
-                // (spec/SHELL.md 2.15).
-                if self.k.group.is_some() {
-                    self.line();
-                    if self.done {
-                        return true;
-                    }
-                }
-                self.arrived(if member { Input::Member } else { Input::Client }, a);
-                return true;
+                return Some((member, a));
             }
         }
-        false
+        None
     }
 
     fn arrived(&mut self, input: Input, a: Arrived) {
@@ -855,7 +898,9 @@ impl Run {
         // The tape's buffer goes to its writer once it holds the dial's
         // bytes.
         let mut gone = self.k.writer.after(&mut self.k.tape.buf).is_err();
-        if !self.out.rows.is_empty() || self.out.flush {
+        let room = self.node.snapshot_room();
+        if !self.out.rows.is_empty() || self.out.flush || room != self.room {
+            self.room = room;
             let rows = std::mem::take(&mut self.out.rows);
             self.handed = rows.last().map_or(self.handed, |r| r.chain);
             if self.k.early {
@@ -863,7 +908,8 @@ impl Run {
                     self.planted = self.planted.max(last.chain);
                 }
             }
-            gone |= self.k.journal.try_send(Buffer { thread: self.k.thread, rows, flush: self.out.flush }).is_err();
+            gone |=
+                self.k.journal.try_send(Buffer { thread: self.k.thread, rows, flush: self.out.flush, room }).is_err();
         }
         // Under `group` each frame names its thread, whose `Sent` it is,
         // and a client link's may be joined.
@@ -892,7 +938,7 @@ impl Run {
             } else {
                 // Rows that asked no flush get their mark by an empty
                 // buffer that asks one.
-                let b = Buffer { thread: self.k.thread, rows: Vec::new(), flush: true };
+                let b = Buffer { thread: self.k.thread, rows: Vec::new(), flush: true, room: self.room };
                 gone |= self.k.journal.try_send(b).is_err();
                 self.k.stats.held.fetch_add(1, Ordering::Relaxed);
                 self.held.push_back((self.handed, r));

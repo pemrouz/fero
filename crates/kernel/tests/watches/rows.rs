@@ -13,7 +13,7 @@ use wire::tape::Group;
 
 use super::world;
 use super::{hold, same, told, Table, T, WAIT};
-use crate::heals::{self, healthy, peer, updated, Built, Got, A, ANSWER, B, C, D, E, NOW, OPTS, WON};
+use crate::heals::{self, healthy, peer, updated, Built, Got, A, ANSWER, B, C, D, E, NOW, SETTLE, WON};
 
 /// Every row, by name.
 pub const ROWS: Table = &[
@@ -324,18 +324,18 @@ fn told_says_whether_the_verdict_changed() -> Result<(), String> {
     same("changes", got, [false, true, false, true, false])
 }
 
-/// `watchdog.2` at G9's sites, given the verdict as told: a stalled thread
-/// drops a `TIMEOUT-NOW` and its preferred copy does not ask for the
-/// leadership back; a healthy one takes it and starts to settle.
+/// `watchdog.2` at HEAL 2.6's sites, given the verdict as told: a stalled
+/// thread drops a `TIMEOUT-NOW` and its preferred copy does not ask for
+/// the leadership back; a healthy one takes it and starts to settle.
 fn a_stalled_thread_takes_no_transfer_and_asks_no_hand_back() -> Result<(), String> {
-    let p = Pull::new(OPTS);
+    let p = Pull::new(SETTLE, WON);
     same(
         "a TIMEOUT-NOW",
         (p.takes(false, false, Told::new().stalled()), p.takes(false, false, told(Verdict::Stalled).stalled())),
         (true, false),
     )?;
     let state = |t: &Told| {
-        let mut p = Pull::new(OPTS);
+        let mut p = Pull::new(SETTLE, WON);
         let f = PullFacts {
             now: NOW,
             me: peer(B),
@@ -529,10 +529,9 @@ fn a_kept_hint_does_not_hold_the_hand_away() -> Result<(), String> {
 /// While stalled, a kept hint's record that has never gone goes before the
 /// hand-away (HEAL 2.8): the record at one step, the transfer at the next,
 /// also when the hint names the hand-away's own target. Sent after the
-/// hand-away, as in the first form, the record was lost whenever the
-/// target won first, and the hint with it. A group the home table holds no
-/// record of has no table to name the hint in: its hint does not hold the
-/// hand-away.
+/// hand-away, the record would be lost whenever the target won first,
+/// and the hint with it. A group the home table holds no record of has
+/// no table to name the hint in: its hint does not hold the hand-away.
 fn a_kept_hints_record_goes_before_the_hand_away() -> Result<(), String> {
     for h in [C, B] {
         let mut b = built(&heals::W { lead_hint: Some(h), ..healthy() }, Verdict::Stalled);
@@ -596,8 +595,8 @@ fn a_healthy_leaders_transfer_is_not_handed_away() -> Result<(), String> {
 /// with every follower's last answer stalled until 5 s, it stays awake,
 /// hands the group to `B` once `B` answers healthy, and, that transfer
 /// dropped (Raft's in flight for `election.ms`, then given up), again
-/// after `won`. In the first form a stalled leader went quiet at once, and
-/// once its first transfer was given up, and never handed the group away.
+/// after `won`. A stalled leader that went quiet, at once or once its
+/// first transfer was given up, would never hand the group away.
 fn a_stalled_leaders_group_stays_awake_until_handed_away() -> Result<(), String> {
     const BEAT: u64 = 100;
     const ELECTION: u64 = 500;

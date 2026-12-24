@@ -98,7 +98,7 @@ fn script(seed: u64) -> Vec<(Buffer, u64)> {
             continue;
         }
         let flush = d.below(4) != 0;
-        out.push((Buffer { thread: 0, rows, flush }, d.below(400)));
+        out.push((Buffer { thread: 0, rows, flush, room: 0 }, d.below(400)));
     }
     out
 }
@@ -122,6 +122,7 @@ fn child() {
             match s {
                 Said::Mark(m) => writeln!(out, "mark {}", chain_of(&m)).unwrap(),
                 Said::Stop(s) => panic!("the journal stopped: {s:?}"),
+                Said::Free(_) => {}
             }
             out.flush().unwrap();
         }
@@ -133,7 +134,7 @@ fn child() {
         said(&j, &mut out);
         thread::sleep(Duration::from_micros(pause));
     }
-    j.send(Buffer { thread: 0, rows: Vec::new(), flush: true }).unwrap();
+    j.send(Buffer { thread: 0, rows: Vec::new(), flush: true, room: 0 }).unwrap();
     for m in mark(&j, last).unwrap() {
         writeln!(out, "mark {m}").unwrap();
     }
@@ -217,7 +218,7 @@ fn a_killed_life_loses_no_marked_row_and_the_next_follows_on() {
         let b = boot::boot(&o.retired, o.life.member(), D.piece).unwrap();
         let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start, D).unwrap();
         let second = Rows::from(next).entries(GC, 20, 500);
-        j.send(Buffer { thread: 0, rows: second.clone(), flush: true }).unwrap();
+        j.send(Buffer { thread: 0, rows: second.clone(), flush: true, room: 0 }).unwrap();
         mark(&j, next + 19).unwrap();
         drop(j);
         assert!(o.life.release().unwrap());

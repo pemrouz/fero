@@ -1,9 +1,9 @@
 //! Growth, healing and the hand-back (spec/HEAL.md 2.4 to 2.6): every
-//! row green, then each marker of `heal.rs` switched off in turn
+//! row green, then each marker of `src/heal/` switched off in turn
 //! (`rule::plants`). The rows are in `heals/rows.rs` and, the
 //! hand-back's, `heals/backs.rs`.
 //!
-//! Node does not call `heal.rs` yet (HEAL 6), so no world reaches its
+//! Node does not call `heal/` yet (HEAL 6), so no world reaches its
 //! markers and `sim-run kernel-events --off` turns no table red for
 //! them: these rows are their bites.
 //!
@@ -17,9 +17,9 @@ mod heals;
 
 use rule::plants::Plants;
 
-/// Each id with a marker in `heal.rs`, and a row its off form must turn
+/// Each id with a marker in `heal/`, and a row its off form must turn
 /// red by a failed check, not a panic; an id listed twice must turn both
-/// red. HEAL 4's tests, the kernel's half: G8's pick table
+/// red. HEAL 4's tests, the kernel's half: HEAL 6's pick table
 /// (`healing-self.19`: a pick among machines with one copy and five takes
 /// the one with one), and for each other id the row where its absence
 /// makes the change `voters`, `one-change` or `promote-now` would catch in
@@ -71,7 +71,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("healing-self.11", "the_step_follows_the_pages_model"),
     ("healing-self.12", "a_surplus_removal_waits_for_the_others"),
     ("healing-self.12", "the_step_follows_the_pages_model"),
-    ("healing-self.14", "a_learner_that_answered_long_ago_waits"),
+    ("healing-self.14", "a_learner_answers_now_for_two_heartbeat_intervals"),
     ("healing-self.14", "a_full_learner_does_not_answer_now"),
     ("healing-self.14", "the_step_follows_the_pages_model"),
     ("healing-self.14", "the_pages_safety_properties_hold_on_drawn_runs"),
@@ -110,7 +110,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("planner-hints.5", "a_place_hint_is_written"),
     ("planner-hints.5", "the_step_follows_the_pages_model"),
     ("meta-directory.1", "growth_walks_from_one_voter_to_three"),
-    // The hand-back and the lead hints (HEAL 2.6, G9): for each id a row
+    // The hand-back and the lead hints (HEAL 2.6): for each id a row
     // at each of its sites (the leader's step, the preferred member's ask,
     // the taker's check, the front's count), and the drawn rows red by a
     // property: the leader's model and safety properties, and one member's
@@ -166,7 +166,7 @@ const PLANTS: &[(&str, &str)] = &[
 #[test]
 fn every_row_is_green_and_each_marker_bites() {
     let plants = Plants {
-        src: concat!(env!("CARGO_MANIFEST_DIR"), "/src/heal.rs"),
+        src: concat!(env!("CARGO_MANIFEST_DIR"), "/src/heal"),
         plants: PLANTS,
         tables: &[heals::rows::ROWS, heals::backs::ROWS],
         ..Plants::NONE

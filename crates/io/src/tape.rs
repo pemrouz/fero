@@ -442,7 +442,7 @@ impl TapeEnd {
 
     /// At a tick at `now`: `buf` handed when it holds an input that is no
     /// tick and `age_ns` has passed since the last hand (spec/SHELL.md
-    /// 2.15). A hand by size is seen here, at the next look, so no step
+    /// 2.9). A hand by size is seen here, at the next look, so no step
     /// reads a clock for it.
     ///
     /// # Errors

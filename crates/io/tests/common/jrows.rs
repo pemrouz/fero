@@ -80,7 +80,7 @@ pub const BOOT_ROWS: &[(&str, super::Row)] = &[
 
 /// The first life of a machine: its process, the dir open, its journal
 /// from boot, and its rows from boot's next chain number.
-fn first(m: &mut Machine) -> Result<(Arc<FaultDisk>, Opened, Journal, Rows), String> {
+pub fn first(m: &mut Machine) -> Result<(Arc<FaultDisk>, Opened, Journal, Rows), String> {
     let (d, o) = m.life()?;
     let b = booted(&o)?;
     let j = journal(&o, b.start.clone())?;
@@ -192,7 +192,7 @@ fn rows_switch_segments_and_read_back() -> Result<(), String> {
     reads_as(&o2, &all)?;
     let b = booted(&o2)?;
     for p in &b.pieces {
-        let bytes: u64 = p.rows.iter().map(|r| ::io::journal::row_len(r) - 40).sum();
+        let bytes: u64 = p.rows.iter().map(|r| r.bytes() - 40).sum();
         check!(bytes <= JD.piece || p.rows.len() == 1, "a piece of {bytes} bytes");
         check!(p.first == p.rows[0].chain && p.last == p.rows.last().unwrap().chain, "a piece's ends");
     }
@@ -266,6 +266,7 @@ fn own_marks(j: &Journal, want: &[(u64, u64)]) -> Result<Vec<::io::journal::Mark
         match j.said() {
             Some(::io::journal::Said::Mark(m)) => marks.push(m),
             Some(::io::journal::Said::Stop(s)) => return Err(format!("the journal stopped ({marks:?}): {s:?}")),
+            Some(::io::journal::Said::Free(_)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -285,7 +286,7 @@ fn two_threads_rows_take_chain_numbers_as_they_come() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, _) = first(&mut m)?;
     let (mut t1, mut t2) = (Rows::from(1), Rows::from(1));
-    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true };
+    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true, room: 0 };
     let send = |b: Buffer| j.send(b).map_err(|_| "the journal thread is gone".to_string());
     let a0 = t1.entries(GA, 2, 100);
     send(to(1, &a0))?;
@@ -333,7 +334,7 @@ fn two_threads_marks_cover_only_what_was_flushed() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, _) = first(&mut m)?;
     let (mut t1, mut t2) = (Rows::from(1), Rows::from(1));
-    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true };
+    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true, room: 0 };
     let send = |b: Buffer| j.send(b).map_err(|_| "the journal thread is gone".to_string());
     // Rows of 3,000 bytes: the round's cap of 4 KiB takes one a round.
     let a0 = t1.entries(GA, 2, 3000);
@@ -356,6 +357,7 @@ fn two_threads_marks_cover_only_what_was_flushed() -> Result<(), String> {
         match j.said() {
             Some(Said::Mark(mk)) => marks.push(mk),
             Some(Said::Stop(_)) => break,
+            Some(Said::Free(_)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -416,7 +418,8 @@ fn an_empty_buffer_asking_a_flush_flushes_what_came_before() -> Result<(), Strin
     send(&j, rows, false)?;
     wait_row(&m.path("e1/journal-1-1"), last)?;
     thread::sleep(Duration::from_millis(50));
-    check!(j.said().is_none(), "a mark came for rows that asked no flush");
+    let mut said = std::iter::from_fn(|| j.said());
+    check!(!said.any(|s| matches!(s, ::io::journal::Said::Mark(_))), "a mark came for rows that asked no flush");
     send(&j, Vec::new(), true)?;
     mark(&j, last)?;
     Ok(())
@@ -575,9 +578,9 @@ fn segment_is_named_only_at_full_size() -> Result<(), String> {
     Ok(())
 }
 
-/// A clean stop leaves no spare: the maker removes the one it holds and
-/// flushes the folder, so a power cut right after the stop brings none
-/// back, and the next life reads every row.
+/// A clean stop leaves no spare and no reserve: the maker removes the ones
+/// it holds and flushes the folder, so a power cut right after the stop
+/// brings none back, and the next life reads every row.
 fn a_clean_stop_leaves_no_spare() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
@@ -589,7 +592,7 @@ fn a_clean_stop_leaves_no_spare() -> Result<(), String> {
         .unwrap()
         .flatten()
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| n.starts_with("spare-"))
+        .filter(|n| n.starts_with("spare-") || n.starts_with("reserve-"))
         .collect();
     check!(left.is_empty(), "a clean stop left {left:?}");
     let (_d2, o2) = m.life()?;
@@ -1094,6 +1097,7 @@ fn landed(j: &Journal, d: &FaultDisk, folder: &std::path::Path, chain: u64, mark
             match j.said() {
                 Some(::io::journal::Said::Mark(m)) => marks.push(chain_of(&m)),
                 Some(::io::journal::Said::Stop(_)) => return false,
+                Some(::io::journal::Said::Free(_)) => {}
                 None => break,
             }
         }
@@ -1144,7 +1148,7 @@ fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
         let flush = k % 3 != 1;
         let last = buffer.last().map_or(0, |r| r.chain);
         rows.extend(buffer.iter().cloned());
-        if j.send(::io::journal::Buffer { thread: 0, rows: buffer, flush }).is_err() {
+        if j.send(::io::journal::Buffer { thread: 0, rows: buffer, flush, room: 0 }).is_err() {
             break;
         }
         let ok = if flush {

@@ -92,7 +92,7 @@ fn message(link: LinkNo, m: &Link<'_>) -> Step {
 
 fn ping(link: LinkNo) -> Step {
     let mut out = Vec::new();
-    wire::link::put_ping(&mut out, wire::link::Ping { clock: 1, draining: false, retiring: false }).unwrap();
+    wire::link::put_ping(&mut out, wire::link::Ping::at(1)).unwrap();
     Step::Message(link, out[0], out[1], out[6..].to_vec())
 }
 

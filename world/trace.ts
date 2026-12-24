@@ -27,7 +27,7 @@ import { slotOfStep } from '../client/src/codec/slot.ts'
 import { readText } from '../client/src/codec/text.ts'
 import type { Parts } from '../client/src/codec/version.ts'
 import { frameEvent, messagesOf } from './frames.ts'
-import { type SeedTrace, TAPE, entriesOf, events, layout, lineView, readTrace, replayed } from './tape.ts'
+import { type SeedTrace, TAPE, entriesOf, events, isInput, layout, lineView, readTrace, replayed } from './tape.ts'
 import { type RunInfo, type Sim, START_MS } from './wasm.ts'
 
 /** The inputs between two digests of a real tape (`io::server::DIGEST_EVERY`). */
@@ -352,7 +352,7 @@ export class Trace {
     const ticks: At[] = []
     of.ticks.set(k, ticks)
     for (const [e, ev] of evs.entries()) {
-      if (ev.kind === TAPE.digest) continue
+      if (!isInput(ev.kind)) continue
       if (ev.kind === TAPE.tick) t = this.#tick(ev.body)
       inputs.push({ e, t, u: ev.kind === TAPE.tick || !this.real ? t : Infinity })
       if (ev.kind === TAPE.tick) ticks.push({ s, l, k, n: inputs.length, e, t })

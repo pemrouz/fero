@@ -885,7 +885,7 @@ fn batch_time(t: &T) -> u64 {
 /// A `PING` carrying `clock`.
 fn ping(clock: u64) -> Vec<u8> {
     let mut m = Vec::new();
-    wire::link::put_ping(&mut m, wire::link::Ping { clock, draining: false, retiring: false }).unwrap();
+    wire::link::put_ping(&mut m, wire::link::Ping::at(clock)).unwrap();
     m
 }
 

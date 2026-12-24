@@ -40,7 +40,7 @@ pub mod rows;
 use alloc::collections::BTreeMap;
 pub use draw::Seeded as Draw;
 
-use kernel::heal::{Codes, Facts, Fx, Heal, Opts, Out};
+use kernel::heal::{Facts, Fx, Heal, Opts, Out, Words};
 use kernel::home::{Home, Own};
 use kernel::members::{self, Machines, Who, DRAINING, FULL, RETIRING};
 pub use records::{placement, record};
@@ -60,9 +60,12 @@ pub const NOW: u64 = T0 + EVICT + 100_000;
 /// `settle.ms`, and `won`: `election.ms` plus the most of its jitter.
 pub const SETTLE: u64 = 30_000;
 pub const WON: u64 = 2_500;
+/// `leave.ms`: from a leave's first ask, how long its leader waits before
+/// it removes a dead voter for it (`clean-stop.5`).
+pub const LEAVE: u64 = 20_000;
 
 /// The step's times.
-pub const OPTS: Opts = Opts { evict_ms: EVICT, answer_ms: ANSWER, again_ms: AGAIN, settle_ms: SETTLE, won_ms: WON };
+pub const OPTS: Opts = Opts { evict_ms: EVICT, answer_ms: ANSWER, again_ms: AGAIN, won_ms: WON };
 
 /// The resource's allowed code hash, and one it does not allow.
 pub const HASH: [u8; 16] = [0x5a; 16];
@@ -412,15 +415,15 @@ impl W {
             }
         }
         t.tick(NOW, &mut mfx);
-        let mut codes = Codes::new();
-        codes.said(0, &HASH);
+        let mut words = Words::new();
+        words.said(0, &HASH);
         for &l in &others {
             if let Some(n) = t.server(peer(l)) {
                 let hash: &[u8] = if self.m(l).code { &HASH } else { &OTHER };
                 match self.m(l) {
-                    m if !m.named() => codes.said(n, hash),
-                    M { st: St::Gone, .. } => codes.listed(n, hash, T0),
-                    _ => codes.listed(n, hash, NOW - 1_000),
+                    m if !m.named() => words.said(n, hash),
+                    M { st: St::Gone, .. } => words.listed(n, hash, T0),
+                    _ => words.listed(n, hash, NOW - 1_000),
                 }
             }
         }
@@ -454,7 +457,7 @@ impl W {
         }
         Built {
             machines: t,
-            codes,
+            words,
             home,
             own,
             heal,
@@ -572,7 +575,7 @@ pub fn hint(g: u16, l: u8) -> Vec<u8> {
 /// The kernel's tables of a world, and its heal.
 pub struct Built {
     pub machines: Machines,
-    pub codes: Codes,
+    pub words: Words,
     pub home: Home,
     pub own: Own,
     pub heal: Heal,
@@ -615,7 +618,7 @@ impl Built {
             applied: self.applied,
             commit: self.commit,
             machines: &self.machines,
-            codes: &self.codes,
+            words: &self.words,
             home: &self.home,
             own: &self.own,
         }
@@ -632,7 +635,7 @@ impl Built {
             applied: self.applied,
             commit: self.commit,
             machines: &self.machines,
-            codes: &self.codes,
+            words: &self.words,
             home: &self.home,
             own: &self.own,
         };
@@ -653,7 +656,7 @@ impl Built {
             applied: self.applied,
             commit: self.commit,
             machines: &self.machines,
-            codes: &self.codes,
+            words: &self.words,
             home: &self.home,
             own: &self.own,
         };

@@ -133,15 +133,15 @@ loop {
   2. every outbox tried, and the ask inbox's pause judged
   3. the returns: marks and stops, the reader's answers, a restore's pieces, Sent; the line after each
   4. the line
-  5. inputs, the member inbox and the ask inbox in turn (asks only while not paused), the line
-     after each; at most `inputs` (4,096) before 6
+  5. inputs, the member inbox and the ask inbox in turn (asks only while not paused), one taken
+     ahead, the line after each; at most `inputs` (4,096) before 6
   6. one Tick, once `tick_ns` (5 ms) has passed, or at once while a picture's walk has more to do
   7. the wake, if Node gave one
   8. if the pass did nothing: a spin, then the park
 }
 ```
 
-Each input is one step of Node, and Node seals the open batch at its end. **One input, one seal**: a seal over several inputs would make a line call wait for more than one step. It is the next cut if PERF-09 needs one, and changes no byte.
+Each input is one step of Node, and Node seals the open batches at its end, unless the loop holds the seal: with the next input in hand, it tells Node so first (tape kind 27), at most `hold` (16) steps in a row, and that step seals nothing; the next seals what both touched. So a seal never waits for an input that has not come, and each of the journal's 1,024 buffers (2.1) may carry `hold` + 1 inputs' writes.
 
 #### The spin
 
@@ -217,13 +217,13 @@ Rows that come during a flush go into the next round: that is group commit. A ro
 
 A segment is 64 MiB (`segment`), reserved at full size before it is named (`journal.18`) with `fallocate`: the blocks reserved and the size set, nothing written. Writing zeros instead makes every small flush beside it wait and writes every byte twice. A segment made beside a small flush adds about 50 µs to it (provisional).
 
-The segment maker keeps one spare ahead: `spare-<epoch>-<n>`, with its header, reserved, flushed, and its folder flushed (`journal.11`). When a round leaves less than `margin` (5 MiB) in the segment, the journal thread asks for the next one, named by the next chain number, and then makes its own flush. The maker fills in the spare's head, flushes it, renames it `journal-<epoch>-<chain>`, flushes the folder and makes the next spare, all beside the journal's own flush. If the maker is late the journal thread waits.
+The segment maker keeps one spare ahead: `spare-<epoch>-<n>`, with its header, reserved, flushed, and its folder flushed (`journal.11`). When a round leaves less than `margin` (5 MiB) in the segment, the journal thread asks for the next one, named by the next chain number, and then makes its own flush. The maker fills in the spare's head, flushes it, renames it `journal-<epoch>-<chain>`, flushes the folder and makes the next spare, beside the journal's own flush; if it is late the journal thread waits. It keeps the reserve too, for when no spare can be made (`journal.13`, `.14`; HEAL 2.11).
 
-Before its first write into a new segment the journal thread flushes what is left to flush in the old one. A row never crosses two segments: a round starts only with a margin left, and a margin holds the round's cap and the largest row (an entry with a batch of 1 MiB). `Dials::check` refuses dials that break this. A clean stop removes the spare.
+Before its first write into a new segment the journal thread flushes what is left in the old one. A row never crosses two segments: a round starts only with a margin left, and a margin holds the round's cap and the largest row (an entry with a batch of 1 MiB). `Dials::check` refuses dials that break this. A clean stop removes the spare and the reserve.
 
 #### When the disk fails
 
-- **Full.** It shows only when a spare is made, so it tears no row. The process stops `disk-full` (71) when it needs that segment. Not built yet: the reserve (`journal.13` to `.15`, slice 2).
+- **Full.** It shows only when a spare is made, so it tears no row; the journal opens the reserve; with neither, the process stops `disk-full` (71). Data writes are refused `disk-full` first, while space is short (`journal.15`; HEAL 2.11).
 - **A failed write or flush** condemns the dir (`journal.12`), and so does a segment that cannot be made or named for another reason. The journal posts no mark and takes no more rows, writes `condemned-<epoch>` if it can, and the process stops `dir-condemned` (129). A flush is never tried again: Linux may drop the bytes and then report success. Boot refuses a dir with such a file in any retired folder, until slice 2's healing can bring its copies back as new ones.
 
 #### The reader
@@ -459,7 +459,7 @@ A `PING` carries its sender's wall clock. Node keeps each member's last reading 
 `link-pings.1`. A member link's first frame after `HELLO` is a `PING`, so the leader has a reading before the first write. After that:
 
 - Where one Node does it all (`one`), a member gets a `PING` when nothing went to it for `ping_ms`, and at least one every `ping_most_ms` whatever else went. The second is needed: a follower answers each heartbeat, so by the first alone it would never ping its leader, and the leader would carry one old reading forward for ever.
-- With several kernel threads, each thread's first frame on a member link is a `PING`, and then the front alone pings, every `ping_ms`, since no thread sees the others' frames.
+- With several kernel threads the front alone pings, at a member link's up and every `ping_ms`, as no thread sees another's; a group's frame may go first.
 
 The link threads close a member link silent for 10 times `ping_ms` (2.7).
 
@@ -814,7 +814,7 @@ What a slice leaves out is a named refusal, never a stand-in (BUILD 3.2). The na
 | A server off Linux, or the addon off Linux x64 | start | `no-server-here` (126) |
 | Listening past loopback, without the test setting (`links.6`) | start | `config` (120), saying it is not built yet |
 | A start that fails on the system: no such dir, a disk or system call that fails | start | `config` (120), `the server did not start: ` and the system's words (V5-61) |
-| A full disk, with no reserve yet (`journal.13` to `.15`) | the next spare segment | `disk-full` (71); the process stops |
+| A full disk, the reserve too (`journal.13`, `.14`) | the next segment | `disk-full` (71); the process stops |
 | A failed write or flush (`journal.12`), or a file of another dir (SHAPES 6.2 field 6) | the journal thread, and each boot on that dir after | `dir-condemned` (129) |
 | A bad row with whole rows after it (`journal.16`) | boot | `group-tainted` (130) |
 | A file whose kind or version boot cannot read (`journal.17`) | boot | `dir-version` (131) |
@@ -825,7 +825,7 @@ A thread of the process that is gone is a fault, not a refusal: its sentence and
 
 No caller can meet the rest: member changes, snapshots, learners, and a transfer outside a test setting.
 
-Not built yet: slice 2 replaces the full disk's stop by the reserve and a `disk-full` that clears. It heals around a server stopped `dir-condemned` or `group-tainted`, as around a dead machine ([HEAL.md](HEAL.md) 2.5, 2.11). The stops themselves stay, unless the owner has a tainted copy heal in place of its stop (HEAL 7.3 item 10).
+Not built yet: slice 2 heals around a server stopped `dir-condemned` or `group-tainted` as around a dead machine ([HEAL.md](HEAL.md) 2.5, 2.11). The stops stay, unless the owner has a tainted copy heal in place of its stop (HEAL 7.3 item 10).
 
 ### 2.15 The kernel threads a server's groups share
 
@@ -899,19 +899,17 @@ Each link thread has its own copy of the routing table (`kernel::hub::Router`), 
 
 #### A session's lapse
 
-A lapse commits in one group of `#sessions` and ends the session in every group of every other resource (`client-sessions.5`, `.9`). It takes two phases, kept by the **relay** (`lapse.rs`), one lock that is never held over a wait.
+A lapse commits in one group of `#sessions` and ends the session in every group of every other resource (`client-sessions.5`, `.9`). It takes two phases, kept by the **relay** (`lapse.rs`), one lock that is never held over a wait. A register takes one (form 24; SURFACE 5.17).
 
 1. The `#sessions` thread that would apply the leases' removal keeps that entry, and every later one of the group, unapplied. It sends form 2 to every other kernel thread, `#sessions`' other thread and the front among them.
-2. Each of them holds back, unjudged, every attempt of those sessions that reaches its judge, and answers form 3. An attempt on `#sessions` itself is never held.
-3. At the last answer the waiting thread gets form 3, applies what it kept, and form 7 goes to the others. They judge the held attempts again, now after the lapse, and a leader writes the session's end.
+2. Each holds back, unjudged, every attempt of those sessions that reaches its judge, and answers form 3. An attempt on `#sessions` itself is never held.
+3. At the last answer the waiting thread gets form 3, applies what it kept, and form 7 goes to the others. They judge the held attempts again, after the lapse, and a leader writes the session's end.
 
-One phase is not enough: another thread could write the session's end before this server's own copy of `#sessions` had applied the lapse.
+One phase is not enough: another thread could end the session before this server's `#sessions` had applied the lapse.
 
 - **A held attempt whose group loses its lead** goes on as any ask of a copy that does not lead. One whose resource closes goes with no answer.
 - **`#sessions` closed between the phases.** Its thread drops what it kept, and the relay sends form 7 with 0, so nobody holds for ever. A form 3 already queued applies first. If that thread was itself told of the lapse, it gets the 0 too.
-- **A thread with no open group that gets one in between** gets form 4. The hub reads the relay's lists and queues the form in one hold of the lock, so no lapse falls between.
-
-**A register** (`presence-rows.5`) takes one phase, since a thread that does not know it yet only says `retry`: once a `#sessions` thread applies a lease row's first set, the relay hands form 24 to every other thread and keeps the life's known set, which an open hands a new thread beside form 4, in the same hold.
+- **A thread with no open group that gets one in between** gets form 4. The hub reads the relay's lists and queues the form in one hold, so no lapse falls between.
 
 #### The line's hub
 
@@ -1262,9 +1260,9 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 
 #### What is owed
 
-- **PERF-09 on shared threads** misses, so it is the owner's again (V5-68; 7.3 item 21).
+- **PERF-09 on shared threads first** (V5-79): one cut round at the work the split adds, the journal looked at beside it, then one laptop sitting (`run.sh cut`). Fixed before any run: the round aims at (b) and (c) of 2.15's split at its tip, by `turns.sh` `one+meter` against `shared+meter` on PERF-09. Each cut is kept by the rule above against the commit before it: PERF-09 is its row, PERF-08, PERF-11 and P4 are rows it reaches, and on PERF-08 and P4's plain case its middle p50 is no higher than the base's highest. Its dials are set here before the sitting; the cloud box's counts only pick what to build. The first cut is one seal over several inputs (2.2). The journal look sets the tape's and the journal's bytes beside the disk's two speeds.
 - **The other misses, in order** (V5-63): PERF-11, then P4's batch line, a cut round each; PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
-- **PERF-11's next cut:** one copy of a round's shared parts. Today Node copies them into every link's frame. It would put them once in a buffer of `NodeOut`, whose spans each frame names, and `io` would make that buffer one `Arc<[u8]>`, so the kernel holds none (CP7). Moving `flow` to the link threads is no cut, since PERF-11 counts every thread. On shared threads each of a follower's threads sends at its own pace, so links carry more and smaller frames, which costs more: a follower there spends about 45 % more processor time than with one kernel thread for the same deliveries. Holding a link's next frame while the last is on its way was tried and gathered nothing.
+- **PERF-11's next cut:** one copy of a round's shared parts. Today Node copies them into every link's frame. It would put them once in a buffer of `NodeOut`, whose spans each frame names, and `io` would make that buffer one `Arc<[u8]>`, so the kernel holds none (CP7). Moving `flow` to the link threads is no cut, since PERF-11 counts every thread. On shared threads a follower's threads each send at their own pace, so links carry more, smaller frames: about 45 % more processor time than one kernel thread for the same deliveries. Holding a link's next frame while the last is on its way was tried and gathered nothing.
 - **P4's batch line** on shared threads, where the plain case misses (0.739 ms) though one kernel thread holds it (0.197): the spin's dial moved nothing, so next a gather made ahead of the take. Takes fill 57 % of the main thread's windows there, against 34 % with one kernel thread.
 
 ### 5.6 The codec guard
@@ -1299,7 +1297,7 @@ A row is split from the batch where 4 or 5 first fails until both hold again. It
 What this page designs is built, but for:
 
 - **The last check of the shared kernel threads** (2.15): the 1,000-seed sweep under `one` and `group` against the kept lines, and `kernel-vs-best` on the wire and the kernel as they stand.
-- **The cut rounds owed**, as 5.5's "What is owed" says. Each miss closes with its cut round and a laptop reading that holds. PERF-09's miss on shared threads is the owner's (7.3 item 21).
+- **The cut rounds owed**, as 5.5's "What is owed" says. Each miss closes with its cut round and a laptop reading that holds. PERF-09's round comes first (V5-79).
 - **RT2**, the 24-hour run (5.5). It also reads what a long life holds of lapses ([server/DESIGN.md](../server/DESIGN.md) 7.2).
 - **A nightly job** (BUILD 4.2): ASan and TSan over `io` and `node` (5.2), and a look for known faults in the versions [crates.json](crates.json) lists (V5-58).
 - **P7**, the floors on three separate disks, before the first release (V5-47). It sets how PERF-08's 0.5 ms splits between Rust and the main thread ([NOTES](NOTES.md) 48).
@@ -1340,6 +1338,6 @@ Two things stand in for a later slice's, by the owner's leave (V5-61):
 
 ### 7.3 Owner points
 
-Two are open. 2.15 holds one: what the viewer's check takes when a killed leader's tape holds no seal of its term. Items 1 to 20 are answered (V5-47, V5-58 to V5-63, V5-67, V5-71). Item 21 is PERF-09's miss on shared threads, 313,302 against 500,000: one cut round at the split's extra work and the journal, or the miss accepted for slice 1 ([card 0024](cards/0024-shared-speed.md)).
+One is open, and 2.15 holds it: what the viewer's check takes when a killed leader's tape holds no seal of its term. Items 1 to 21 are answered (V5-47, V5-58 to V5-63, V5-67, V5-71, V5-79).
 
 Three open owner points of [HEAL.md](HEAL.md) 7.3 change what this page says: item 10, a tainted copy that heals in place of the `group-tainted` stop (2.5, 2.14); item 11, an open that comes too early (2.12); item 12, a restart after a crash that waits out the lease (2.4).

@@ -44,15 +44,16 @@ Each file's head says how it works.
 | `consensus/` | Node's Raft: the drive (`mod.rs`), its log, its verbs, the pings |
 | `hub.rs`, `hub/` | the line over several kernel threads, and which thread a group runs on (`seats.rs`) |
 | `handoff.rs` | what one kernel thread hands another |
+| `space.rs` | a thread's free space as `io` posts it, its share of the disk and the snapshot room; each group's level set from it |
 
-**Groups that heal** ([spec/HEAL.md](../../spec/HEAL.md)). Each is pure state with its own tests. Not built yet: Node calls none of them.
+**Groups that heal** ([spec/HEAL.md](../../spec/HEAL.md)). Each is pure state with its own tests. Node feeds `full.rs` (`space.rs`, above); it calls none of the others yet.
 
 | File | Holds | HEAL |
 |---|---|---|
 | `members.rs` | the table of machines: who is known, who is gone | 2.1 |
 | `home.rs` | the home table, and a group's own records | 2.2 |
 | `found.rs` | founding a resource, and whether a leader's frame may make a copy | 2.3, 2.5 |
-| `heal.rs` | growth, healing, the hand-back and lead hints | 2.4 to 2.6 |
+| `heal/` | growth, healing, the hand-back and lead hints: the leader's step (`mod.rs`), each machine's word (`words.rs`), the preferred member's ask (`pull.rs`), the front's count of places (`cap.rs`) | 2.4 to 2.6 |
 | `stop.rs` | a clean stop, a drain and a leave | 2.7 |
 | `watch.rs` | the watchdog: is the main thread stalled | 2.8 |
 | `quiet.rs` | when a copy goes quiet, and when it wakes | 2.9 |
@@ -109,7 +110,7 @@ An id that is switched off must turn a named row red. The switch is one for the 
 | `alloc.rs` | no heap call a record in steady state (CP1) |
 | `rules.rs` | the walls, below, a file each in `walls/` |
 
-Each file of healing has a set named after it. `<name>.rs` runs its rows, kept in a folder beside it (`machines/` for `members.rs`, else the plural), then switches each of its ids off in turn ([rule](../rule/src/plants.rs)); `PLANTS_SHOW=<id>` prints every row one id turns red. `<name>_room.rs` holds its hot path to no heap call. `<name>_speed.rs` is a timed reading. `version.rs` shares the last two with `stop.rs`.
+Each file or folder of healing has a set named after it. `<name>.rs` runs its rows, kept in a folder beside it (`machines/` for `members.rs`, else the plural), then switches each of its ids off in turn ([rule](../rule/src/plants.rs)); `PLANTS_SHOW=<id>` prints every row one id turns red. `<name>_room.rs` holds its hot path to no heap call. `<name>_speed.rs` is a timed reading. `version.rs` shares the last two with `stop.rs`.
 
 The timed readings, `*_speed.rs` and `*_time.rs`, are ignored in the suite. Each one's head has its command.
 

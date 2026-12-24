@@ -53,12 +53,13 @@ fn run(j: &Journal, next: &mut u64, index: &mut u64) -> Vec<u64> {
         let body = RowBody::Entry { index: *index, term: 1, batch: batch(GA, *index * 3 - 2, 3, 100, 7) };
         let rows = vec![Row { chain, group: GA, body }];
         let t = Instant::now();
-        j.send(Buffer { thread: 0, rows, flush: true }).unwrap();
+        j.send(Buffer { thread: 0, rows, flush: true, room: 0 }).unwrap();
         loop {
             match j.said() {
                 Some(Said::Mark(m)) if chain_of(&m) >= chain => break,
                 Some(Said::Mark(_)) => {}
                 Some(Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
+                Some(Said::Free(_)) => {}
                 None => thread::yield_now(),
             }
         }
@@ -203,7 +204,7 @@ fn a_look_at_the_lock_beside_the_lease_thread() {
 fn run_one(j: &Journal, next: &mut u64, index: &mut u64) -> u64 {
     let chain = *next;
     let body = RowBody::Entry { index: *index, term: 1, batch: batch(GA, *index * 3 - 2, 3, 100, 7) };
-    j.send(Buffer { thread: 0, rows: vec![Row { chain, group: GA, body }], flush: true }).unwrap();
+    j.send(Buffer { thread: 0, rows: vec![Row { chain, group: GA, body }], flush: true, room: 0 }).unwrap();
     let m = common::jr::mark(j, chain).unwrap();
     *next += 1;
     *index += 1;

@@ -13,11 +13,11 @@ import { fileURLToPath } from 'node:url'
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 /** The configurations. `lapse` and `text-key` have no world of their own: each runs `base`'s (`rustIndex`). */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe'] as const
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe', 'short'] as const
 export type ConfigName = typeof CONFIGS[number]
 
 /** The module's worlds, by their index: crates/sim's `FullConfig::ALL` (test/dash.test.ts holds the two equal). */
-export const MODULE_WORLDS: readonly ConfigName[] = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'grow', 'heal', 'wipe']
+export const MODULE_WORLDS: readonly ConfigName[] = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'grow', 'heal', 'wipe', 'short']
 
 /** One seed in this many rests (server/DESIGN.md 2.5). */
 const REST_EVERY = 4n
@@ -79,7 +79,13 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   grow: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
   heal: { servers: 4, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
   wipe: { servers: 4, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [], names: 3 },
+  // spec/HEAL.md 5.1: `churn`'s world with no scripted frames, whose machines' disks run short and
+  // free again (crates/sim/src/full_disk.rs); its apps churn as `churn`'s do (`churns`).
+  short: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
 }
+
+/** Whether a configuration's apps churn: remove rows, write a row again before its last write is answered, and set one field. */
+export const churns = (config: ConfigName): boolean => config === 'churn' || config === 'short'
 
 /** How many members a configuration's machines run under: each Node's voters. */
 export const namesOf = (config: ConfigName): number => CONFIG[config].names ?? CONFIG[config].servers
@@ -87,8 +93,11 @@ export const namesOf = (config: ConfigName): number => CONFIG[config].names ?? C
 /** The configurations later steps make green (spec/HEAL.md 5.1): out of a bare run and the sweep until then. */
 export const OWED: readonly ConfigName[] = ['grow', 'heal', 'wipe']
 
-/** The configurations a bare run and the sweep take: all but `still`, whose seed is 10,000 sets (RECORDER 5.4), and those `OWED`. */
-export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => c !== 'still' && !OWED.includes(c))
+/**
+ * The configurations a bare run and the sweep take: all but `still`, whose seed is 10,000 sets
+ * (RECORDER 5.4), `short`, until its 1,000 seeds are kept (spec/HEAL.md 5.1), and those `OWED`.
+ */
+export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => c !== 'still' && c !== 'short' && !OWED.includes(c))
 
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */
 export const rustIndex = (config: ConfigName): number => MODULE_WORLDS.indexOf(CONFIG[config].world ?? config)

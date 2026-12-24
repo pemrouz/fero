@@ -32,6 +32,7 @@
 
 use crate::exec::Change;
 use crate::full::{FullConfig, FullWorld, Link, ADDRESSES};
+use crate::full_disk::Disks;
 use crate::num::ix;
 use crate::rng::{mix, Rng};
 use alloc::format;
@@ -54,6 +55,9 @@ pub enum Changes {
     /// starts under the killed machine's name a crash's length later, as
     /// the chaos draws one: the dir wiped, the same name and address.
     Wipe,
+    /// `short`: each machine runs from tick 0 under its own name, and its
+    /// disk runs short and frees again ([`crate::full_disk::Disks`]).
+    Short,
 }
 
 /// Where the plan's draws come from: `mix(seed ^ PLAN)`.
@@ -74,22 +78,28 @@ impl FullConfig {
     pub const WIPE: FullConfig =
         FullConfig { name: "wipe", servers: 4, scripted: false, changes: Changes::Wipe, ..FullConfig::BASE };
 
+    /// `short` (spec/HEAL.md 5.1): `churn`'s world with no scripted frames,
+    /// on machines whose disks run short and free again.
+    pub const SHORT: FullConfig =
+        FullConfig { name: "short", scripted: false, changes: Changes::Short, ..FullConfig::CHURN };
+
     /// How many names its machines run under: the members of each Node.
     #[must_use]
     pub const fn names(&self) -> u32 {
         match self.changes {
             Changes::Wipe => self.servers - 1,
-            Changes::None | Changes::Grow | Changes::Heal => self.servers,
+            Changes::None | Changes::Grow | Changes::Heal | Changes::Short => self.servers,
         }
     }
 }
 
-/// A seed's machines: the name each runs under, the changes planned, and
-/// which have started and which are killed for good.
+/// A seed's machines: the name each runs under, the changes planned,
+/// which have started and which are killed for good, and their disks.
 #[derive(Debug, Default)]
 pub struct Machines {
     names: Vec<u32>,
     pub(crate) changes: Vec<Change>,
+    pub disks: Disks,
     started: Vec<bool>,
     gone: Vec<bool>,
     /// `voters` (1): each Node made and not yet stepped: its machine and
@@ -113,9 +123,10 @@ impl Machines {
         self.made.clear();
         self.peers.clear();
         self.asked.clear();
+        self.disks = Disks::plan(cfg, seed);
         let mut rng = Rng::new(mix(seed ^ PLAN));
         match cfg.changes {
-            Changes::None => {}
+            Changes::None | Changes::Short => {}
             Changes::Grow => {
                 self.changes.push(Change::Start { server: 1, at: 20 + rng.below(100) });
                 self.changes.push(Change::Start { server: 2, at: 140 + rng.below(100) });

@@ -116,7 +116,7 @@ fn client_hello() -> Vec<u8> {
 /// A `PING` message.
 fn ping(clock: u64) -> Vec<u8> {
     let mut m = Vec::new();
-    put_ping(&mut m, Ping { clock, draining: false, retiring: false }).unwrap();
+    put_ping(&mut m, Ping::at(clock)).unwrap();
     m
 }
 

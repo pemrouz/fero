@@ -38,7 +38,7 @@ use alloc::vec::Vec;
 use wire::answer::answer;
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{put_steps, Step, Type};
-use wire::code::{CONFLICT, DONE, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN};
+use wire::code::{CONFLICT, DISK_FULL, DONE, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN};
 use wire::frame::{self, end_message, ANSWER, DELTA, END, SNAP};
 use wire::line::item;
 use wire::link::{put_hello, Hello, Role};
@@ -394,9 +394,10 @@ impl Scripted {
                         self.known.insert(row, (v, prev));
                     }
                 }
-                // A first send's refusal is left out of the log: its number
-                // is a hole, and the next write names the one before it.
-                if code != DONE && w.copies == 1 {
+                // A first send's refusal is left out of the log, and so is
+                // `disk-full` on any copy: its number is a hole, and the next
+                // write names the one before it (client/DESIGN.md 2.4).
+                if code != DONE && (w.copies == 1 || code == DISK_FULL) {
                     let (slot, number) = ((w.resource, w.slot), w.number);
                     self.numbers.entry(slot).or_default().1.insert(number);
                 }

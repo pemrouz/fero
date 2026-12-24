@@ -71,6 +71,8 @@ const U32_MAX = 0xffffffff
 export const flagsNamed = (verb: number): number => {
   switch (verb) {
     case HELLO: case SUB: case DELTA: case END: return 0
+    // Bits 2 (disk full) and 3 (drained) are a member's alone (SHAPES 7.3 PING field 2): Node pings
+    // member links only (spec/SHELL.md 2.6, `link-pings.1`), so no client link carries them.
     case PING: return 0b11
     case SNAP: return 0b1111
     case ASK: return 0b1

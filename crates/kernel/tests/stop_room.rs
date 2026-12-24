@@ -10,12 +10,12 @@
 //!   `Copy`, so they hold no heap block at all;
 //! - the code in `src/stop.rs` and `src/version.rs`, but where a `Stop` or
 //!   a `Build` is made once, names no word that makes or gives back a heap
-//!   block (`tests/heal_room.rs` reads what they add to `src/heal.rs`);
+//!   block (`tests/heal_room.rs` reads what they add to `src/heal/`);
 //! - with the `tally` feature, warm heals, each leading a world a stop or
 //!   a leave moves, a gain, its answers, the stop or the ask and a step
-//!   round after round, and a table of codes told each machine's words at
-//!   each of its links again, hold the same room (`Heal::room`,
-//!   `Fx::room`, `Codes::room`) through 100 rounds.
+//!   round after round, and a table of each machine's word told it again
+//!   at each of its links, hold the same room (`Heal::room`,
+//!   `Fx::room`, `Words::room`) through 100 rounds.
 
 extern crate alloc;
 
@@ -29,7 +29,6 @@ fn copy<T: Copy>() {}
 #[test]
 fn the_stop_and_the_versions_name_no_heap_word() {
     copy::<kernel::stop::Kind>();
-    copy::<kernel::stop::Dials>();
     copy::<kernel::stop::Report>();
     copy::<kernel::stop::Exit>();
     copy::<kernel::stop::Refusal>();
@@ -47,20 +46,19 @@ fn the_stop_and_the_versions_name_no_heap_word() {
 /// With the tally: warm heals, each leading a world a stop or a leave
 /// moves, given a gain, their followers' answers and the stop or the ask
 /// before each step, round after round, time moving past `won` each round
-/// so each hand-over may go again; and a table of codes told each
-/// machine's words again at each round, as at each new link's `HELLO`;
+/// so each hand-over may go again; and a table of each machine's word told
+/// it again at each round, as at each new link's `HELLO`;
 /// hold the same room.
 #[cfg(feature = "tally")]
 #[test]
 fn a_warm_heal_takes_no_room_through_a_stop() {
-    use heals::{healthy, peer, updated, Built, Got, St, A, B, C, NOW, UP, W, WON};
+    use heals::{healthy, peer, updated, Built, Got, St, A, B, C, LEAVE, NOW, UP, W, WON};
     use kernel::members::RETIRING;
-    use kernel::stop::{Dials, Kind};
+    use kernel::stop::Kind;
 
     /// A world, its stop, its kept ask and its age, and its step's change.
     type Case = (W, Option<Kind>, Option<(u8, u64)>, Got);
 
-    const LEAVE: u64 = 20_000;
     let one_and_a_learner = W {
         voters: vec![A],
         learners: vec![B],
@@ -100,7 +98,7 @@ fn a_warm_heal_takes_no_room_through_a_stop() {
                 b.heal.calls(false);
             }
             if let Some((l, age)) = ask {
-                b.heal.leave(peer(*l), now - age, &Dials { leave_ms: LEAVE });
+                b.heal.leave(peer(*l), now - age, LEAVE);
             }
             let got = b.step(now);
             assert_eq!(&got, want, "round {k}: {w:?}");
@@ -111,12 +109,12 @@ fn a_warm_heal_takes_no_room_through_a_stop() {
             b.heal.dropped();
             // Each machine's words again, as at a new link's `HELLO`.
             for n in 1..b.machines.count() {
-                b.codes.down(n);
-                b.codes.spoke(n, 1, 2, &[(1, 1), (1, 2)]);
+                b.words.down(n);
+                b.words.spoke(n, 1, 2, &[(1, 1), (1, 2)]);
             }
         }
     };
-    let room = |built: &[Built]| built.iter().map(|b| b.heal.room() + b.fx.room() + b.codes.room()).sum::<u64>();
+    let room = |built: &[Built]| built.iter().map(|b| b.heal.room() + b.fx.room() + b.words.room()).sum::<u64>();
     round(0, &mut built);
     round(1, &mut built);
     let warm = room(&built);

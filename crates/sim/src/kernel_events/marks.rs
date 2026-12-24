@@ -397,9 +397,9 @@ fn read_ask(stream: u64, mark: bool) -> Result<(), wire::Refused> {
     wire::ask::ask(flags, body, &mut Keys::new()).map(|_| ())
 }
 
-/// KM5: what slice 1 leaves out leaves no mark: a marked write with a
-/// `lock` guard is left out and the same number with a version guard is
-/// then taken; an ask of two items is left out. Bit 6 without bit 63, or
+/// KM5: what slice 1 leaves out leaves no mark: a marked add whose operand
+/// is a text is left out and the same number with a version guard is then
+/// taken; an ask of two items is left out. Bit 6 without bit 63, or
 /// bit 63 without bit 6, is refused `BadMark` by the whole ask's read, and
 /// left out at the judge, which may be given parts no such read checked.
 pub(super) fn mark_left_out(b: &mut Bench) -> Result<(), String> {
@@ -407,8 +407,8 @@ pub(super) fn mark_left_out(b: &mut Bench) -> Result<(), String> {
     apply(b, 1, 1, &[]);
     let n = 3 * 256;
     let left = |n: u64| [(n, 0, LEFT_OUT, None, None, false)];
-    judge(b, &[marked("x", Value::Int(1), n, 0).lock()]);
-    want_judged(b, &[Verdict::Refused(LEFT_OUT)], &left(n), "a `lock` guard is left out")?;
+    judge(b, &[marked("x", Value::Int(1), n, 0).text_add()]);
+    want_judged(b, &[Verdict::Refused(LEFT_OUT)], &left(n), "an add of a text is left out")?;
     want(mark_in(b, p_slot(), deriver(7), false).is_none(), "and raises no mark")?;
     judge(b, &[marked("x", Value::Int(1), n, 0).guard(0)]);
     want_judged(b, &[Verdict::Taken(version(1))], &[], "the same number with a version guard is taken")?;

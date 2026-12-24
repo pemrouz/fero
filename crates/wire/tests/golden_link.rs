@@ -67,7 +67,7 @@ const CASES: &[&str] = &[
     "msg-ping-draining-retiring",
     "msg-ping-draining",
     "msg-ping-retiring",
-    "bad-msg-ping-flag-2",
+    "bad-msg-ping-flag-4",
     "bad-msg-ping-trailing",
     "msg-ask-write",
     "msg-ask-marked-write",

@@ -39,9 +39,14 @@
 //! takes the dir.
 //!
 //! `the_journal_s_stop_halts_every_kernel_thread`: a server of one under
-//! `group`, on a disk with room for no spare, as `server.rs`'s full-disk
-//! row: the journal's stop halts the process once, `disk-full` (71), and
-//! every kernel thread ends.
+//! `group` whose journal's next flush fails: the journal's stop halts the
+//! process once, `dir-condemned` (129), and every kernel thread ends.
+//!
+//! `a_short_disk_refuses_writes_on_every_group_thread_until_freed`: the
+//! same server on a disk with room for no new spare, as `server.rs`'s
+//! short-disk row (spec/HEAL.md 2.11): each group thread refuses writes
+//! `disk-full`, counted by the group of each refused write, and no thread
+//! halts; once space is freed every write is taken.
 
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,6 +76,10 @@ pub const SERVER_ROWS: &[(&str, Row)] = &[
     ("a_quiet_cluster_loses_no_member_link", a_quiet_cluster_loses_no_member_link),
     ("a_long_step_on_a_group_thread_keeps_the_lease", a_long_step_on_a_group_thread_keeps_the_lease),
     ("the_journal_s_stop_halts_every_kernel_thread", the_journal_s_stop_halts_every_kernel_thread),
+    (
+        "a_short_disk_refuses_writes_on_every_group_thread_until_freed",
+        a_short_disk_refuses_writes_on_every_group_thread_until_freed,
+    ),
 ];
 
 /// The writes the first life makes: about half a second of `Boot` step on
@@ -257,36 +266,47 @@ fn a_long_step_on_a_group_thread_keeps_the_lease() -> Result<(), String> {
     Ok(())
 }
 
-fn the_journal_s_stop_halts_every_kernel_thread() -> Result<(), String> {
-    let dir = Scratch::new();
-    let hosts = ports(1);
-    let halts: Halts = Arc::default();
-    let world = World::new();
-    let d = FaultDisk::new(who(41), &world);
-    let disk: Arc<dyn Disk> = Arc::clone(&d) as Arc<dyn Disk>;
+/// A server of one under `group` on `d`, with `orders` open and both its
+/// groups led here, on a tiny segment and with the tape off, so the
+/// disk's room is the journal's.
+fn group_server(d: &Arc<FaultDisk>, dir: &Scratch, hosts: &[String], halts: &Halts) -> Result<Server, String> {
+    let disk: Arc<dyn Disk> = Arc::clone(d) as Arc<dyn Disk>;
     let tiny = journal::Dials { segment: 4 << 20, margin: (1 << 20) + 4096, cap: 1 << 20, ..journal::Dials::SHELL };
-    // The tape off: the room is the journal's.
     let o = Opts {
         threads: Threads::Group,
         journal: tiny,
         tape_off: true,
-        ..opts(&dir, &hosts, disk, journal::Dials::SHELL.piece, &halts)
+        ..opts(dir, hosts, disk, journal::Dials::SHELL.piece, halts)
     };
     let s = Server::start(o).map_err(|e| e.to_string())?;
     open(&s, "orders");
-    let mut room = Room::new(64 << 10);
     check!(turn_until(&s, 10_000, leads), "this server leads both groups");
     check!(s.views().len() == 3, "{} kernel threads, not 3", s.views().len());
-    // From here no file may grow by more than a little: the spare cannot
-    // be made. The writes are of both groups.
-    d.room(64 << 10);
-    let mut l = load::Opts::new("shop", &hosts, "orders", 0x5eed);
+    Ok(s)
+}
+
+/// A load of `writes` writes over both groups of `orders`.
+fn spread(hosts: &[String], writes: u64, bytes: usize) -> (Load, u64) {
+    let mut l = load::Opts::new("shop", hosts, "orders", 0x5eed);
     l.window = 256;
     l.rows = 64;
     l.spread = true;
+    l.bytes = bytes;
+    (Load::new(l), writes)
+}
+
+fn the_journal_s_stop_halts_every_kernel_thread() -> Result<(), String> {
+    let dir = Scratch::new();
+    let hosts = ports(1);
+    let halts: Halts = Arc::default();
+    let d = FaultDisk::new(who(41), &World::new());
+    let s = group_server(&d, &dir, &hosts, &halts)?;
+    let mut room = Room::new(64 << 10);
+    d.fail_flush("spare-*");
+    let (mut load, writes) = spread(&hosts, 200_000, 0);
     let stop = Arc::new(AtomicBool::new(false));
     let sp = Arc::clone(&stop);
-    let writer = thread::spawn(move || Load::new(l).run(200_000, &sp, true).is_ok());
+    let writer = thread::spawn(move || load.run(writes, &sp, true).is_ok());
     // A turn on a server whose kernel threads have ended panics.
     let end = Instant::now() + Duration::from_secs(60);
     while halts.lock().unwrap_or_else(PoisonError::into_inner).is_empty() && Instant::now() < end {
@@ -305,10 +325,60 @@ fn the_journal_s_stop_halts_every_kernel_thread() -> Result<(), String> {
     let ended = s.ended();
     let seen = halts.lock().unwrap_or_else(PoisonError::into_inner).clone();
     drop(s);
-    check!(!seen.is_empty(), "the server never halted: the disk's room was not the limit");
+    check!(!seen.is_empty(), "the server never halted: the failed flush was not the limit");
     check!(seen.len() == 1, "one halt for the process, not {}: {seen:?}", seen.len());
-    check!(seen[0].contains("disk-full") && seen[0].contains("71"), "halts: {seen:?}");
+    check!(seen[0].contains("dir-condemned") && seen[0].contains("129"), "halts: {seen:?}");
     check!(ended, "a kernel thread went on after the journal's stop");
+    Ok(())
+}
+
+fn a_short_disk_refuses_writes_on_every_group_thread_until_freed() -> Result<(), String> {
+    let dir = Scratch::new();
+    let hosts = ports(1);
+    let halts: Halts = Arc::default();
+    let d = FaultDisk::new(who(41), &World::new());
+    let s = group_server(&d, &dir, &hosts, &halts)?;
+    let mut room = Room::new(64 << 10);
+    // From here no file may grow by more than a little: no new spare. The
+    // writes, of both groups, hold more bytes than the disk.
+    d.room(64 << 10);
+    let (load, writes) = spread(&hosts, 12_000, 1000);
+    let shown = load.shown();
+    let stop = Arc::new(AtomicBool::new(false));
+    let sp = Arc::clone(&stop);
+    let writer = thread::spawn(move || {
+        let mut load = load;
+        load.run(writes, &sp, true)
+    });
+    let halted = || !halts.lock().unwrap_or_else(PoisonError::into_inner).is_empty();
+    // Each group on a thread of its own: each thread refuses.
+    let each = || shown.disk_full_by_group.iter().map(|n| n.load(Ordering::Relaxed)).collect::<Vec<_>>();
+    let end = Instant::now() + Duration::from_secs(60);
+    while (shown.disk_full.load(Ordering::Relaxed) < 3 || each().contains(&0)) && !halted() && Instant::now() < end {
+        if s.wait_wake(Duration::from_millis(5)) {
+            s.turn(&mut room);
+        }
+    }
+    let (refused, by) = (shown.disk_full.load(Ordering::Relaxed), each());
+    check!(
+        refused >= 3 && !by.contains(&0) && !halted(),
+        "{refused} writes refused disk-full, by group {by:?}; halts: {:?}",
+        halts.lock()
+    );
+    d.room(1 << 30);
+    let end = Instant::now() + Duration::from_secs(60);
+    while !writer.is_finished() && !halted() && Instant::now() < end {
+        if s.wait_wake(Duration::from_millis(5)) {
+            s.turn(&mut room);
+        }
+    }
+    stop.store(true, Ordering::Release);
+    check!(!halted(), "halts: {:?}", halts.lock());
+    check!(writer.is_finished(), "the writes were not all taken once space was freed");
+    let ran = writer.join().map_err(|_| "the writer panicked".to_string())?;
+    check!(ran.is_ok(), "the writer: {ran:?}");
+    check!(shown.answered.load(Ordering::Relaxed) == writes, "{} answered", shown.answered.load(Ordering::Relaxed));
+    drop(s);
     Ok(())
 }
 

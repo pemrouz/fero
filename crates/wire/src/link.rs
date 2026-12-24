@@ -76,12 +76,29 @@ pub struct Ping {
     pub draining: bool,
     /// Field 2, flag bit 1.
     pub retiring: bool,
+    /// Field 2, flag bit 2: its disk is short (spec/HEAL.md 2.11).
+    pub full: bool,
+    /// Field 2, flag bit 3: a stopping server with no call left
+    /// (spec/HEAL.md 2.7).
+    pub drained: bool,
+}
+
+impl Ping {
+    /// A `PING` of `clock` that says nothing of its sender.
+    #[must_use]
+    pub const fn at(clock: u64) -> Ping {
+        Ping { clock, draining: false, retiring: false, full: false, drained: false }
+    }
 }
 
 /// `PING`'s flag bit 0: the sender is draining.
 pub const DRAINING: u8 = 1;
 /// `PING`'s flag bit 1: the sender is retiring.
 pub const RETIRING: u8 = 1 << 1;
+/// `PING`'s flag bit 2: the sender's disk is short.
+pub const FULL: u8 = 1 << 2;
+/// `PING`'s flag bit 3: the sender is stopping and has no call left.
+pub const DRAINED: u8 = 1 << 3;
 
 /// Appends a `HELLO` message. It writes what it is given; the read is the
 /// check.
@@ -104,7 +121,8 @@ pub fn put_hello(out: &mut Vec<u8>, h: &Hello<'_>) -> Result<(), Refused> {
 /// # Errors
 /// None in practice: its body is 8 bytes. As [`end_message`].
 pub fn put_ping(out: &mut Vec<u8>, p: Ping) -> Result<(), Refused> {
-    let flags = if p.draining { DRAINING } else { 0 } | if p.retiring { RETIRING } else { 0 };
+    let bit = |on: bool, b: u8| if on { b } else { 0 };
+    let flags = bit(p.draining, DRAINING) | bit(p.retiring, RETIRING) | bit(p.full, FULL) | bit(p.drained, DRAINED);
     let at = begin_message(out, PING, flags);
     put_u64(out, p.clock);
     end_message(out, at, 0)
@@ -147,5 +165,11 @@ pub fn ping(flags: u8, body: &[u8]) -> Result<Ping, Refused> {
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(Ping { clock, draining: flags & DRAINING != 0, retiring: flags & RETIRING != 0 })
+    Ok(Ping {
+        clock,
+        draining: flags & DRAINING != 0,
+        retiring: flags & RETIRING != 0,
+        full: flags & FULL != 0,
+        drained: flags & DRAINED != 0,
+    })
 }

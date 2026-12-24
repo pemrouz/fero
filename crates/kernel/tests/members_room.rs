@@ -28,7 +28,7 @@ fn a_frame_and_a_ping_name_no_heap_word() {
     Source::of(env!("CARGO_MANIFEST_DIR"), "members.rs").none_but(
         &[
             ("pub address: String,", "a machine's address, held in its row"),
-            ("by_peer: BTreeMap<", "the rows by peer, which only a new machine grows"),
+            ("numbers: BTreeMap<", "each row's number by its peer id, which only a new machine grows"),
             ("hosts: BTreeMap<", "the hosts file, read once"),
             ("-> Machines {", "made once"),
             ("pub fn up(", "a link that comes up"),

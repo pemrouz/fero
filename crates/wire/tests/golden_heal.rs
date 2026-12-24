@@ -29,6 +29,7 @@ use wire::file::Header;
 use wire::groupseg;
 use wire::ids::{self, ResourceId, State, StoreId};
 use wire::journal::Row;
+use wire::link::{self, put_ping};
 use wire::link_heal::{self, HintKind, Link, Machine};
 use wire::marks::{self, BadMarks};
 use wire::raft::{self, Raft};
@@ -41,6 +42,8 @@ use wire::{Reader, Refused};
 
 /// Every `heal-` and `bad-heal-` file, by name.
 const CASES: &[&str] = &[
+    "heal-ping-full",
+    "heal-ping-drained",
     "heal-row-install-kept",
     "heal-row-install-whole",
     "heal-row-member-learner",
@@ -533,6 +536,31 @@ fn machine(m: &Machine<'_>) -> String {
     )
 }
 
+/// A `PING` with slice 2's flag bits, bit 2 disk full and bit 3 drained
+/// (SHAPES 7.3 `PING` field 2): only a member pings, and only a member, so
+/// no client reads these.
+fn ping(verb: u8, flags: u8, body: &[u8]) -> Result<(String, Vec<u8>), Refused> {
+    if verb != wire::frame::PING {
+        return Err(Refused::BadVerb);
+    }
+    // The frame's walk refuses a bit the verb does not name (`links.3`).
+    if flags & !wire::frame::flags_named(verb)? != 0 {
+        return Err(Refused::BadFlags);
+    }
+    let p = link::ping(flags, body)?;
+    let mut out = Vec::new();
+    put_ping(&mut out, p)?;
+    let line = format!(
+        "{{\"form\":\"raft\",\"shape\":\"ping\",\"clock\":{},\"draining\":{},\"retiring\":{},\"full\":{},\"drained\":{}}}",
+        num(p.clock),
+        p.draining,
+        p.retiring,
+        p.full,
+        p.drained
+    );
+    Ok((line, out))
+}
+
 /// One of slice 2's link messages: its meaning line and its bytes again,
 /// a list written from its items.
 fn link(verb: u8, flags: u8, body: &[u8]) -> Result<(String, Vec<u8>), Refused> {
@@ -959,13 +987,14 @@ fn read(shape: &str, bytes: &[u8]) -> Result<Result<(String, Vec<u8>), String>, 
             }
             got
         }
-        "raft" | "said" | "link" | "ask-system" => {
+        "raft" | "said" | "link" | "ask-system" | "ping" => {
             let mut w = r;
             let got = message(&mut w)
                 .and_then(|(v, f, b)| match shape {
                     "raft" => heal_raft(v, f, b),
                     "said" => said(v, f, b),
                     "ask-system" => ask_system(v, f, b),
+                    "ping" => ping(v, f, b),
                     _ => link(v, f, b),
                 })
                 .map_err(|e| format!("{e:?}"));
@@ -1001,7 +1030,7 @@ fn form_for(shape: &str) -> &'static str {
     match shape {
         "row" | "system" => "journal-row",
         "snapshot" | "groupseg" | "resource-id" | "store-id" | "bad-marks" | "unsure" => "journal",
-        "raft" | "said" | "link" | "ask-system" => "raft",
+        "raft" | "said" | "link" | "ask-system" | "ping" => "raft",
         _ => "",
     }
 }
@@ -1051,7 +1080,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 85 && bad == 200, "{good} good and {bad} bad files");
+    assert!(good == 87 && bad == 200, "{good} good and {bad} bad files");
 }
 
 #[test]
