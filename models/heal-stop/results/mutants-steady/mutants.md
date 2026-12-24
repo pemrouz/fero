@@ -1,6 +1,6 @@
 # Mutants of Steady
 
-Made by `models/tools/mutants.py` (decision V5-62; REQUIREMENTS DEV-03, counted by DEV-10 (c) and (d)). `mutants.json` beside this file holds every run, with its TLC line.
+Made by `models/tools/mutants.py` (decision V5-62; REQUIREMENTS DEV-03, counted by DEV-10 (c) and (d)). Every run, with its TLC line, was in `mutants.json` beside this file, kept in git at fef77d86.
 
 - Model: `Steady.tla`
 - Bounds, in the order run: `s-learner` (2575 states), `s-solo` (4161 states), `s-solo0` (220 states), `s-spare0` (1639 states), `s-m-dead` (7630 states)
