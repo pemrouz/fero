@@ -124,7 +124,10 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-pointer-count-0", BadEvent(Bad::EmptyPointer)),
     ("tape-tick", Case::Event(Event::Tick { steady_ns: 5_000_000, wall_ms: 1_700_000_000_005 })),
     ("tape-fsync", Case::Event(Event::Fsync { durable: 4096 })),
-    ("tape-free", Case::Event(Event::Free { free: 1 << 30, written: 4096, reserve: 64 << 20, threads: 3, room: 3 << 20 })),
+    (
+        "tape-free",
+        Case::Event(Event::Free { free: 1 << 30, written: 4096, reserve: 64 << 20, threads: 3, room: 3 << 20 }),
+    ),
     ("tape-store", Case::Event(Event::Store { call: 300, code: 2 })),
     ("tape-boot", Case::Event(Event::Boot { first: 70, last: 77, end: true })),
     ("tape-boot-piece", Case::Event(Event::Boot { first: 1, last: 1, end: false })),

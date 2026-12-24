@@ -773,10 +773,9 @@ impl Writer {
         targets.extend(self.joined.keys().copied());
         for &thread in &targets {
             let wrote = self.owns.get(&thread).map_or(0, |o| o.wrote);
-            let due = self
-                .posted
-                .get(&thread)
-                .is_none_or(|&(was, told, had)| told != threads || had != room || kernel::full::drifted(was, free, wrote, threads));
+            let due = self.posted.get(&thread).is_none_or(|&(was, told, had)| {
+                told != threads || had != room || kernel::full::drifted(was, free, wrote, threads)
+            });
             if !due {
                 continue;
             }

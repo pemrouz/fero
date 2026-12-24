@@ -109,7 +109,8 @@ fn a_flushing_round_posts_free_space_before_its_marks() -> Result<(), String> {
     // row written since.
     d.room(ROOM + (1 << 20));
     let got = said(&j, 0, 1);
-    let want = Free { free: ROOM + (1 << 20) + room - bytes - one, written: one, reserve: JD.segment, threads: 1, room: 0 };
+    let want =
+        Free { free: ROOM + (1 << 20) + room - bytes - one, written: one, reserve: JD.segment, threads: 1, room: 0 };
     check!(posts(&got) == [want], "after space was freed: {got:?}, not {want:?}");
     j.stop();
     Ok(())

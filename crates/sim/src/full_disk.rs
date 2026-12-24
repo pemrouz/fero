@@ -421,7 +421,13 @@ pub(crate) struct Post {
 impl Post {
     /// The post as Node takes it.
     pub(crate) const fn input(self) -> NodeIn<'static> {
-        NodeIn::Free { free: self.free, written: self.written, reserve: RESERVE, threads: self.threads, room: self.room }
+        NodeIn::Free {
+            free: self.free,
+            written: self.written,
+            reserve: RESERVE,
+            threads: self.threads,
+            room: self.room,
+        }
     }
 }
 

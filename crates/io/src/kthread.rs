@@ -488,7 +488,13 @@ impl Run {
                 // A post rides with the marks, and is timed as one.
                 Said::Free(f) => self.step(
                     Input::Mark,
-                    NodeIn::Free { free: f.free, written: f.written, reserve: f.reserve, threads: f.threads, room: f.room },
+                    NodeIn::Free {
+                        free: f.free,
+                        written: f.written,
+                        reserve: f.reserve,
+                        threads: f.threads,
+                        room: f.room,
+                    },
                 ),
                 Said::Stop(stop) => self.halt(Halt::Refused(stopped(stop))),
             }
@@ -873,7 +879,8 @@ impl Run {
                     self.planted = self.planted.max(last.chain);
                 }
             }
-            gone |= self.k.journal.try_send(Buffer { thread: self.k.thread, rows, flush: self.out.flush, room }).is_err();
+            gone |=
+                self.k.journal.try_send(Buffer { thread: self.k.thread, rows, flush: self.out.flush, room }).is_err();
         }
         // Under `group` each frame names its thread, whose `Sent` it is,
         // and a client link's may be joined.
