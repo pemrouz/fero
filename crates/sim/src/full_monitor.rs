@@ -73,7 +73,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use kernel::{resource_id, Node, NodeOut, BAD_SHAPE, WRONG_PROJECT};
+use kernel::{resource_id, LineCall, LogRead, Node, NodeIn, NodeOut, BAD_SHAPE, WRONG_PROJECT};
 use wire::answer::{answer, DONE};
 use wire::ask::AskKind;
 use wire::code::MOVED;
@@ -200,6 +200,25 @@ pub enum Seen<'a> {
         bytes: &'a [u8],
     },
     Other,
+}
+
+impl<'a> Seen<'a> {
+    /// What the monitors read of input `i`.
+    #[must_use]
+    pub fn of(i: &NodeIn<'a>) -> Seen<'a> {
+        match i {
+            NodeIn::LinkUp { link, hello } => Seen::LinkUp { link: *link, hello },
+            NodeIn::LinkDown { link } => Seen::LinkDown { link: *link },
+            NodeIn::Frame { link, bytes } => Seen::Frame { link: *link, bytes, list: None },
+            NodeIn::Part { link, list, bytes } => Seen::Frame { link: *link, bytes, list: Some(list) },
+            NodeIn::Tick { steady_ns, .. } => Seen::Tick { ms: steady_ns / 1_000_000 },
+            NodeIn::Sent { link, count } => Seen::Sent { link: *link, count: *count },
+            NodeIn::Log { read: LogRead::Past { batch, .. }, .. } => Seen::Log { past: Some(crate::num::len64(batch)) },
+            NodeIn::Log { .. } => Seen::Log { past: None },
+            NodeIn::Line(LineCall::HandIn(bytes)) => Seen::HandIn { bytes },
+            _ => Seen::Other,
+        }
+    }
 }
 
 /// A server's log as written, as the monitors read it: a group's entry at

@@ -1089,7 +1089,7 @@ impl FullWorld {
         self.machines.voters_started();
         self.told(server, thread, &input);
         let kind = kind_of(&input);
-        let seen = seen(&input);
+        let seen = Seen::of(&input);
         if let NodeIn::Hand(h) = &input {
             self.counters.hands[ix(u32::from(h.form()))] += 1;
             match h {
@@ -2901,22 +2901,6 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
 
 /// A group's rows: each key, its version and its bytes.
 type Rows = BTreeMap<Vec<u8>, (wire::Version, Vec<u8>)>;
-
-/// What the monitors read of an input, copied out before the step.
-fn seen<'a>(i: &NodeIn<'a>) -> Seen<'a> {
-    match i {
-        NodeIn::LinkUp { link, hello } => Seen::LinkUp { link: *link, hello },
-        NodeIn::LinkDown { link } => Seen::LinkDown { link: *link },
-        NodeIn::Frame { link, bytes } => Seen::Frame { link: *link, bytes, list: None },
-        NodeIn::Part { link, list, bytes } => Seen::Frame { link: *link, bytes, list: Some(list) },
-        NodeIn::Tick { steady_ns, .. } => Seen::Tick { ms: steady_ns / 1_000_000 },
-        NodeIn::Sent { link, count } => Seen::Sent { link: *link, count: *count },
-        NodeIn::Log { read: LogRead::Past { batch, .. }, .. } => Seen::Log { past: Some(len64(batch)) },
-        NodeIn::Log { .. } => Seen::Log { past: None },
-        NodeIn::Line(LineCall::HandIn(bytes)) => Seen::HandIn { bytes },
-        _ => Seen::Other,
-    }
-}
 
 fn trace_client_in(out: &mut Out<'_, Msg>, client: u32, kind: u8, link: u32) {
     out.trace.u8(T_CLIENT_IN);
