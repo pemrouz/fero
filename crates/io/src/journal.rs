@@ -33,7 +33,7 @@
 //! write into the new one it flushes the old one, if a row there is not
 //! flushed yet, and posts the mark. A wait for the maker is counted.
 //!
-//! **Free space** (spec/HEAL.md 2.11). After each flush, before its marks,
+//! **Free space** (spec/HEAL.md 2.11). After each flush and its marks,
 //! the thread reads the disk's free space ([`crate::disk::Disk::free`]),
 //! adds the room unwritten in the segment unless it came from the reserve
 //! and the spares' room (`segment.rs`), and posts it to each kernel thread
@@ -1008,10 +1008,10 @@ impl Writer {
                 marks.push(Mark { thread, own, chain: mark });
             }
         }
-        self.post();
         for m in marks {
             self.tell(m.thread, Said::Mark(m));
         }
+        self.post();
         Ok(())
     }
 

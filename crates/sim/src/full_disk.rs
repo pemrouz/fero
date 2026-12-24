@@ -492,7 +492,7 @@ pub(crate) fn data(a: &Ask<'_>) -> bool {
 }
 
 impl FullWorld {
-    /// At a server's tick, before its marks land: each kernel thread of the
+    /// At a server's tick, after the marks it lands: each kernel thread of the
     /// life its post, when one is due. Under `one` the life's thread holds
     /// the groups; under `group` and `shared` each thread but the front.
     pub(crate) fn post_free(&mut self, server: u32) {

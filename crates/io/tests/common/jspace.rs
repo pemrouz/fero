@@ -2,7 +2,7 @@
 //! `io`'s half, as built"): the free space it posts each thread, and the
 //! reserve its segment maker keeps.
 //!
-//! - A round that flushes posts the free space ahead of its marks: the
+//! - A round that flushes posts the free space after its marks: the
 //!   room planted, the unwritten room of the segment, the spare's room;
 //!   the rows written since; the reserve's size; one thread.
 //! - A round on a steady disk posts nothing; space freed while nothing is
@@ -31,7 +31,7 @@ use crate::check;
 
 /// The table.
 pub const SPACE_ROWS: &[(&str, super::Row)] = &[
-    ("a_flushing_round_posts_free_space_before_its_marks", a_flushing_round_posts_free_space_before_its_marks),
+    ("a_flushing_round_posts_free_space_after_its_marks", a_flushing_round_posts_free_space_after_its_marks),
     ("the_reserve_is_opened_when_no_spare_can_be_made", the_reserve_is_opened_when_no_spare_can_be_made),
     ("a_thread_that_writes_alone_is_posted_again", a_thread_that_writes_alone_is_posted_again),
     ("a_thread_s_snapshot_room_is_posted_to_every_thread", a_thread_s_snapshot_room_is_posted_to_every_thread),
@@ -79,7 +79,7 @@ fn posts(said: &[Said]) -> Vec<Free> {
     said.iter().filter_map(|s| if let Said::Free(f) = s { Some(*f) } else { None }).collect()
 }
 
-fn a_flushing_round_posts_free_space_before_its_marks() -> Result<(), String> {
+fn a_flushing_round_posts_free_space_after_its_marks() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
     // The spare and the reserve made: from here no file grows.
@@ -90,15 +90,13 @@ fn a_flushing_round_posts_free_space_before_its_marks() -> Result<(), String> {
     let last = rows[2].chain;
     send(&j, rows, true)?;
     let got = said(&j, last, 0);
-    let at = got.iter().position(|s| matches!(s, Said::Mark(m) if m.chain >= last));
-    check!(at.is_some(), "no mark: {got:?}");
-    let Some(Said::Free(f)) = at.and_then(|k| k.checked_sub(1)).map(|k| &got[k]) else {
-        return Err(format!("no post right before the round's mark: {got:?}"));
-    };
+    check!(matches!(got.last(), Some(Said::Mark(m)) if m.chain >= last), "no mark: {got:?}");
     // The segment's room and the spare's, each its size less its head.
     let room = 2 * (JD.segment - HEAD);
     let want = Free { free: ROOM + room - bytes, written: bytes, reserve: JD.segment, threads: 1, room: 0 };
-    check!(*f == want, "the post {f:?}, not {want:?}");
+    check!(!posts(&got).contains(&want), "the round's post ahead of its mark: {got:?}");
+    let next = said(&j, 0, 1);
+    check!(posts(&next) == [want], "no post right after the round's mark: {next:?}, not {want:?}");
     // A round on a steady disk: no post.
     let row = r.entries(GA, 1, 100);
     let (one, last) = (row[0].bytes(), row[0].chain);

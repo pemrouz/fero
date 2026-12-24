@@ -3021,11 +3021,11 @@ impl World for FullWorld {
         // the `Sent`s, so the frames its answers send are counted
         // (spec/SHELL.md 5.1). With several threads it is told now in half
         // the draws, else at the next tick or in a take before it.
-        self.post_free(server);
         self.land_hands(server, out);
         if self.setting == Setting::One || self.draw(server).is_multiple_of(2) {
             self.land(server, out);
         }
+        self.post_free(server);
         self.pump(server, out);
         // Each thread its `Sent`s and its `Tick`, the threads in an order
         // drawn (spec/SHELL.md 2.15).
