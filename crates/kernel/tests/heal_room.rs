@@ -28,39 +28,54 @@ mod heals;
 
 #[test]
 fn a_step_names_no_heap_word() {
-    let at = |file| Source::of(env!("CARGO_MANIFEST_DIR"), file);
-    let heal = at("heal/mod.rs");
-    heal.none_but(
-        &[
-            ("-> Heal {", "made once a gain"),
-            ("pub fn answer(", "a new seat, once a voter, a refused answer's too: below"),
-            ("pub fn gone_hint(", "a planner's hint, in a list of at most `HINTS`"),
-            ("pub fn place_hint(", "the same, in a list that keeps its room"),
-            ("fn change(", "a change's placement, written into `Fx`, which the room check below watches"),
-        ],
-        &[],
-    );
+    let root = env!("CARGO_MANIFEST_DIR");
+    let list = "a front's list, which the room check below watches";
+    // Each file's items that may name a heap word, and why. Every `.rs`
+    // file of `src/heal/` is read: one this list does not name may name
+    // none.
+    let left_out: &[(&str, &[(&str, &str)])] = &[
+        (
+            "heal/mod.rs",
+            &[
+                ("-> Heal {", "made once a gain"),
+                ("pub fn answer(", "a new seat, once a voter, a refused answer's too: below"),
+                ("pub fn gone_hint(", "a planner's hint, in a list of at most `HINTS`"),
+                ("pub fn place_hint(", "the same, in a list that keeps its room"),
+                ("fn change(", "a change's placement, written into `Fx`, which the room check below watches"),
+            ],
+        ),
+        (
+            "heal/words.rs",
+            &[
+                ("fn row(", "a new machine's row, once: `said`, `listed` and `spoke` make it here"),
+                (
+                    "pub fn said(",
+                    "a machine's code hashes, once a `HELLO` or a listing, into a row that keeps its room",
+                ),
+                ("pub fn listed(", "a new machine's listing time, once: a listing names it"),
+                (
+                    "pub fn spoke(",
+                    "a machine's versions, once a `HELLO`, into a row that keeps its room (`tests/stop_room.rs`)",
+                ),
+            ],
+        ),
+        ("heal/cap.rs", &[("-> Cap {", "made once"), ("pub fn ask(", list), ("pub fn grant(", list)]),
+    ];
+    let mut files = Vec::new();
+    scan::sources(&std::path::Path::new(root).join("src/heal"), "heal/", &mut files);
+    for (file, _) in left_out {
+        assert!(files.iter().any(|(f, _)| f == file), "{file} is in src/heal/");
+    }
+    for (file, _) in &files {
+        let items = left_out.iter().find(|(f, _)| f == file).map_or(&[][..], |(_, items)| *items);
+        Source::of(root, file).none_but(items, &[]);
+    }
     // `answer` pushes only a seat it has not made: once an answer, the seat
     // found first.
-    let answer = heal.item("pub fn answer(");
+    let answer = Source::of(root, "heal/mod.rs").item("pub fn answer(");
     let found = answer.find("iter_mut().find(").expect("an answer finds the seat");
     let pushed = answer.find("push(").expect("an answer makes a seat");
     assert!(found < pushed, "an answer finds the seat before it makes one");
-    at("heal/words.rs").none_but(
-        &[
-            ("fn row(", "a new machine's row, once: `said`, `listed` and `spoke` make it here"),
-            ("pub fn said(", "a machine's code hashes, once a `HELLO` or a listing, into a row that keeps its room"),
-            ("pub fn listed(", "a new machine's listing time, once: a listing names it"),
-            (
-                "pub fn spoke(",
-                "a machine's versions, once a `HELLO`, into a row that keeps its room (`tests/stop_room.rs`)",
-            ),
-        ],
-        &[],
-    );
-    at("heal/pull.rs").none_but(&[], &[]);
-    let list = "a front's list, which the room check below watches";
-    at("heal/cap.rs").none_but(&[("-> Cap {", "made once"), ("pub fn ask(", list), ("pub fn grant(", list)], &[]);
 }
 
 /// With the tally: one warm heal, stepped through rounds of every change
