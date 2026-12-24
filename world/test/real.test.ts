@@ -26,11 +26,8 @@ const RELEASE = path.join(ROOT, 'target', 'release')
  */
 const SETTINGS = ['one', 'group', 'shared2'] as const satisfies readonly Threads[]
 type Setting = typeof SETTINGS[number]
-/** Each server holds seals too, so the trace reads a tape that holds them (spec/SHELL.md 2.2). */
-const told = (threads: Setting): Record<string, string> => ({
-  FERO_BARE_DIALS: 'hold=16',
-  ...(threads === 'shared2' ? { FERO_BARE_THREADS: 'shared', FERO_BARE_CORES: '2', FERO_BARE_MORE: '#sessions,totals' } : { FERO_BARE_THREADS: threads }),
-})
+const told = (threads: Setting): Record<string, string> =>
+  threads === 'shared2' ? { FERO_BARE_THREADS: 'shared', FERO_BARE_CORES: '2', FERO_BARE_MORE: '#sessions,totals' } : { FERO_BARE_THREADS: threads }
 /** The writers' seconds and pace, taken before any run. */
 const SECONDS = 3, RATE = 200
 

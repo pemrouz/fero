@@ -1,6 +1,6 @@
 # Question 26. Keep the held seal, which lifts PERF-09 but slows P4?
 
-**Open from 2026-12-24.** One question, yours under V5-40 (a looser reading of a rule fixed before its run). V5-79 asked for one cut round at the work shared kernel threads add, a cut kept only by the dials' rule against the commit before it (spec/SHELL.md 5.5, "What is owed"), and said that if PERF-09 still misses, the cause and the change it needs come back to you. The numbers are of commit `99975852` against `8a28a223` ([perf/laptop/results/2026-12-24](../../perf/laptop/results/2026-12-24/README.md)).
+**Answered 2026-12-24 (see the end); open from 2026-12-24.** One question, yours under V5-40 (a looser reading of a rule fixed before its run). V5-79 asked for one cut round at the work shared kernel threads add, a cut kept only by the dials' rule against the commit before it (spec/SHELL.md 5.5, "What is owed"), and said that if PERF-09 still misses, the cause and the change it needs come back to you. The numbers are of commit `99975852` against `8a28a223` ([perf/laptop/results/2026-12-24](../../perf/laptop/results/2026-12-24/README.md)).
 
 **The round's one cut lifts PERF-09 by 28 %, but P4's plain case reads worse, so the rule does not keep it.** Keep it anyway? And what comes next for PERF-09?
 
@@ -44,3 +44,7 @@ The case for it: the rule stands as fixed, and no row is worse. The case against
 `hold` at 2, 4 and 8, each held to this round's own rule against `hold` at 0 (no cut), three rounds each, on PERF-09, PERF-08, PERF-11 and P4's plain case. Of the values that pass, the one with the highest PERF-09 is kept; if none passes, C. That is about 3 hours on the laptop.
 
 The case for it: a smaller hold may keep much of PERF-09's gain without the P4 miss, and the rule fixed before the run decides. The case against: another sitting and a step, and a smaller hold may lose most of the gain and still slow P4.
+
+## Answer
+
+2026-12-24: A, recorded as V5-82 (docs/DECISIONS.md). The cut is kept by the owner's choice after the run, against the verdict of the rule fixed before it.

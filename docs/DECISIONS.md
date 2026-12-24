@@ -967,3 +967,16 @@ Consequences:
 - A byte shape moves: SHAPES 5.2 gains the field, the format's version rises and the golden byte files are made again. About 4 bytes more on each record with a ttl and about 16 bytes of memory for each row with an end; rows with no ttl pay nothing.
 - It is built after rows tied to a session (spec/SURFACE.md section 6, A3), framed on SURFACE first. When the byte change lands is agreed with whoever merges v5.
 - No rule, budget or bar moves.
+
+## V5-82 — The held seal is kept, though P4's plain case reads worse (2026-12-24; the owner's answer to card 0026, after the run)
+
+Context: V5-79 asked for one cut round at the work shared kernel threads add, each cut kept only by the dials' rule against the commit before it (spec/SHELL.md 5.5). The round's one cut holds a step's seal while the next input is in hand, at most `hold` (16) steps in a row (2.2). The laptop's fifth sitting ([perf/laptop/results/2026-12-24](../perf/laptop/results/2026-12-24/README.md)) read PERF-09 at 409,354 writes a second against 319,589, every run of the cut beating every run of the base. PERF-08 and PERF-11 did not move. P4's plain case read worse at its p99, 0.9595 ms against the base's worst 0.8225, so the rule did not keep the cut. Card 0026 weighed four ways.
+
+Decision: **keep the cut, with `hold` at 16, and go on to the owed rounds** (A): PERF-11's, then P4's batch line, which takes up the plain case's miss. This is a looser reading than the rule fixed before the run, chosen by the owner after it.
+
+REJECTED: B, a round at the journal before the owed rounds; C, dropping the cut; D, one more sitting to try smaller holds.
+
+Consequences:
+- PERF-09 still misses, at 82 % of its bar. The journal is the leader's nearest limit now: its writes and flushes take 92 to 94 % of the window. It waits for a round of its own after the owed rounds.
+- P4's plain case starts its round from 0.96 ms, not 0.74.
+- No bar, budget or byte shape moves.
