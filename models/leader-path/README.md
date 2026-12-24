@@ -15,7 +15,7 @@ The kernel builds `kag-c0`. In the last whole record, with the kernel in that wo
 | What | Where |
 |---|---|
 | the judge, the streams, calls, gains, losses, drops, restarts, the apply and the take, against a plain model | [crates/sim/src/beside.rs](../../crates/sim/src/beside.rs); the kernel's [DESIGN](../../crates/kernel/DESIGN.md) 5.3 |
-| each event below, by hand, and each rule switched off | the [event tables](../../crates/sim/src/kernel_events.rs); DESIGN 5.2 |
+| each event below but E1, by hand, and each rule switched off | the [event tables](../../crates/sim/src/kernel_events.rs); DESIGN 5.2 |
 | relays, clients, handlers and a writer's order behind a call, over real Raft with the product's own code | the full-stack world, [server DESIGN](../../server/DESIGN.md) 5 |
 
 ## Words

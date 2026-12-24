@@ -31,8 +31,8 @@ pub struct Bench {
 }
 
 impl Bench {
-    /// A new group of the world's shape: the world's resource id, group 0,
-    /// the world's two slots.
+    /// A new group of the tables' shape: their resource id, group 0, and two
+    /// slots.
     #[must_use]
     pub fn new() -> Bench {
         let o =
@@ -414,7 +414,7 @@ pub(super) fn end_mark(b: &Bench) -> Option<u64> {
     found
 }
 
-/// The slot of partition `p` in the world's two slots.
+/// The slot of partition `p` in the tables' two slots.
 pub(super) fn p_slot() -> u32 {
     u32::from(slot_of(b"p", 1))
 }

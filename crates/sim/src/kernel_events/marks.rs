@@ -40,7 +40,7 @@ fn bare(slot: u16, number: u64, before: u64) -> Ask<'static> {
     Ask { stream: deriver(7), bare: Some(slot), before, ..set("x", &[], Value::Null, number) }
 }
 
-/// The other of the world's two slots from partition `p`'s: a bare mark's
+/// The other of the tables' two slots from partition `p`'s: a bare mark's
 /// output slot that no row here takes, so its sequence counts bare marks.
 fn q_slot() -> u16 {
     u16::try_from(p_slot() ^ 1).unwrap_or_default()

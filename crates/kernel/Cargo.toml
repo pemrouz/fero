@@ -15,7 +15,7 @@ doctest = false
 # Only the simulator turns it on. A build that ships must never have it; the
 # check `node tools/kernel-switch.mjs` says why a test here cannot hold that.
 switch = ["rule/switch"]
-# The counters the simulator's minima and the tests of a buffer's room read.
+# The counters the simulator's runs and the tests of a buffer's room read.
 # Off, they compile to nothing. A test run of the whole workspace has them,
 # since the simulator does; the kernel's tests alone want
 # `--features switch,tally`.

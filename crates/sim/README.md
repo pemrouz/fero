@@ -61,7 +61,7 @@ Unit tests sit beside the code they test: the order of the executive's steps, th
 | `plain_shapes.rs`, `hand_readers.rs`, `slot.rs` | the plain codec against `wire`'s golden files; it and `wire` take and refuse the same hand-ins; `sim`'s slot is SHAPES's |
 | `rules.rs` | the walls below |
 
-No test switches a rule off on a thread that other tests share: the switch is one for the whole process. `full_plants.rs` is alone in its binary, and `kernel_beside` runs its control and each rule switched off in copies of its own binary.
+No test switches a rule off on a thread that other tests share: the switch is one for the whole process. `full_plants.rs` is alone in its binary, and `kernel_beside` runs each rule switched off in a copy of its own binary.
 
 ## Walls
 

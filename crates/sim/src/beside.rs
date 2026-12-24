@@ -41,7 +41,7 @@
 //! (`crates/wasm/compare.sh`), and a machine-sized number in the kernel's
 //! state shows.
 //!
-//! `tests/kernel_beside.rs` runs the kinds and says what each must see.
+//! `tests/kernel_beside/` runs the kinds and says what each must see.
 
 use alloc::collections::BTreeMap;
 use alloc::format;

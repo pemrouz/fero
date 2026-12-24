@@ -501,7 +501,7 @@ The judge's steps and tables are in the kernel's [DESIGN](../crates/kernel/DESIG
 
 **Held back, not built yet.** The numbers are the ones other places cite. Items 1, 3, 4 and 5 are built: `equals` (5.11), batches (5.8) and merges (5.9), `touch` and the refusal of a field's ttl (5.13).
 
-- **2. The shape rule's first half** (`shape-rule.1`): a field write whose parent is missing is to be refused `absent-path`. Today the kernel takes it and makes a clean `{}` there. The simulator's worlds draw such writes, so its plain model must learn the rule in the same change, and the worlds' kept lines move once (7.2 item 13).
+- **2. The shape rule's first half** (`shape-rule.1`): a field write whose parent is missing is to be refused `absent-path`. Today the kernel takes it and makes a clean `{}` there. The simulator's runs beside the plain model draw such writes, so the model must learn the rule in the same change, and the runs' lines move once (7.2 item 13).
 - **6. `op.max` and `op.min` on texts**, which API.md takes. The result may be the row's own text, which the ask's bytes do not bound, so the batch's cap cannot be reckoned before the row is read. Left out by the judge, `bad-arg` where it is issued. To be weighed again once a step reckons the cap after the read, as `touch` now does (5.13 pick 7).
 - **7. `op.push` and `op.now`**: `bad-arg` where they are issued, the hint saying they are not built yet.
 - **8. The world's `judge` configuration** (5.1). No world draws an op or a field's guard yet; the tests below are what holds them.

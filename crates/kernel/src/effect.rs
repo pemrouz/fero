@@ -197,7 +197,7 @@ pub enum Verdict {
     Dropped,
 }
 
-/// A judgement, for the simulator's `judge` monitor: the verdict, the
+/// A judgement, for the simulator's runs beside the plain model: the verdict, the
 /// position stamped on the record put in the open batch (none if none was),
 /// and the stream's mark after it, 0 for a slot moved, which finds no
 /// stream. Only with the `tally` feature.

@@ -29,7 +29,7 @@ Flags of `full`:
 
 ## Reading a run
 
-A run ends with an `ok ...` line and exit 0, or with `FAIL ...` or `FAILED ...` and exit 1. A command it refuses exits 2 with a word on the error stream. Judge a run by its last line and its exit code together. A red seed prints `FAIL ... seed <s>` and what differs, or the first monitor's text; the same mode with `<s> 1` and the same flags runs it again.
+A run ends with an `ok ...` line and exit 0, or with `FAIL ...` and exit 1. A command it refuses exits 2 with a word on the error stream. Judge a run by its last line and its exit code together. A red seed prints `FAIL ... seed <s>` and what differs, or the first monitor's text; the same mode with `<s> 1` and the same flags runs it again.
 
 A rule is switched off only by a flag: `RULE_OFF` does nothing here.
 
@@ -49,7 +49,7 @@ The lines of `beside` and `full` are also what [wasm](../wasm/README.md)'s compa
 
 `cargo test --release -p sim-run`
 
-- Unit tests at the end of each file: what each mode refuses, and what counts as a catch, a miss and "not reached".
+- Unit tests at the end of each file: what each mode refuses, and when a rule switched off counts as biting.
 - `tests/kernel.rs`: each run in a process of its own, since the rule switch is one for a whole process. It pins the event tables each kernel rule turns red, so a new marker with no list there is red.
 
 ## Walls

@@ -615,7 +615,7 @@ The switch is one atomic for the whole process, and the tests of one binary run 
 - **Four kinds of run**: `writes`; `calls`, which adds calls; `hands`, which adds hand-ins too; and `many`, writes with up to 64 asks a step on 1,200 keys.
 - **What the runs must see.** `crates/sim/tests/kernel_beside/` pins a list of cases for each kind, such as a repeat told from a call still running or a guard read on a row not yet applied, and is red when one is not met.
 - **They can fail.** The same tests run each id of 4.1 switched off: the runs must go red for those and for no other id the kernel marks.
-- **No copy of a call that a leader took may be judged a repeat** (V5-52). That needs a real client, so the full-stack world holds it: a call told `skipped` has no value, and `call-ends` wants each call's own (the server's DESIGN 5.2).
+- **No client sends a call again once a leader took it** (V5-52). That needs a real client, so the full-stack world holds it: a call told `skipped` has no value, and `call-ends` wants each call's own (the server's DESIGN 5.2).
 - **By hand**: `sim-run beside <kind> <first seed> <count> [--off <id>]`. A seed's line ends with a hash of all it did, so a refactor can be held to the build before.
 
 ### 5.4 Gates on every change

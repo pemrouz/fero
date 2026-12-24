@@ -66,7 +66,7 @@ The rows above `O1Def` are the **safety set**: a break of any drops a form.
 
 ## The candidates
 
-A form's name is its kernel side and its client side. `C0` sends each ask at once. `C1` holds a later ask in the client until the writer's earlier call to that partition is answered. Every form passed the safety set with rechain. Cost: the extra copies and commits of two writes behind a call (models/leader-path, `call-behind`).
+A form's name is its kernel side and its client side. `C0` sends each ask at once. `C1` holds a later ask in the client until the writer's earlier call to that partition is answered. Every form passed the safety set with rechain. Cost: the extra copies and commits of two writes behind a call ([models/leader-path](../leader-path/README.md), "What it found that still binds").
 
 | Form | The call's number counts | A later ask of its writer meanwhile | Own rules | Cost | Why it lost |
 |---|---|---|---|---|---|
@@ -76,7 +76,7 @@ A form's name is its kernel side and its client side. `C0` sends each ask at onc
 | `kah-c0` | when taken | held in Rust | 3 | | The order of `kag-c0`, plus asks held in memory and a rule to drop them at a lost leadership |
 | `kbh-c0` | at the end | held in Rust | 4 | | `kbg-c0` and holding |
 | `kbg-c1`, `kbh-c1` | at the end | waits in the client | 3 and 5 | | The kernel side already keeps the order |
-| `ka-c0` | when taken | nothing | 0 | 0 | Breaks `O1Def` on 10 of 13 worlds: the write behind the call lands before the call's own writes. `sim-run` keeps it as the control |
+| `ka-c0` | when taken | nothing | 0 | 0 | Breaks `O1Def` on 10 of 13 worlds: the write behind the call lands before the call's own writes. |
 
 All four forms that count the number at the end (`kb...`) also run a call twice if it is ever sent again with its number.
 
