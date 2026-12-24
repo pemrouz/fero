@@ -330,7 +330,7 @@ impl Group {
         let (stream, n, floor) = rule!("stream-numbers.12", own, off = run.map_or(own, |i| self.calls.as_call(i)));
         // Only the guard the write carries. Off, not even that.
         let guard = rule!("writer-judging.9", w.guard, off = wire::ask::Guard::None);
-        let write = Write { change: w.change, guard, marked: w.marked, op: w.op, room: w.room, ttl: w.ttl, next: &[] };
+        let write = Write { change: w.change, guard, marked: w.marked, op: w.op, room: w.room, ttl: w.ttl, tie: w.tie, next: &[] };
         let parts = AskParts { stream, number: n, floor, copy: 0, before: 0, count: 1, item: Item::Write(write) };
         Ask { reply, parts }
     }

@@ -4,7 +4,8 @@
 //! back, a value as a tree.
 
 use wire::ask::{
-    put_ask_mark, put_ask_marked_write, put_ask_more_write, put_ask_room_write, put_ask_write, Guard, Item, Write,
+    put_ask_mark, put_ask_marked_write, put_ask_more_write, put_ask_room_write, put_ask_tied_write, put_ask_write,
+    Guard, Item, Write,
 };
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
@@ -288,17 +289,19 @@ pub enum HOBack {
 }
 
 /// What a write's more flags say (SHAPES 7.5 fields 14, 16 and 20): its ttl
-/// in milliseconds, 0 for none, its op, and whether it is a room write. A
-/// bound of an op is a value's bytes, as [`Guard::Equals`]'s is.
+/// in milliseconds, 0 for none, whether it ties its row to its session,
+/// its op, and whether it is a room write. A bound of an op is a value's
+/// bytes, as [`Guard::Equals`]'s is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct X<'a> {
     pub ttl: u64,
+    pub tie: bool,
     pub op: Option<Op<'a>>,
     pub room: bool,
 }
 
 /// A write with no more flags.
-pub const PLAIN: X<'static> = X { ttl: 0, op: None, room: false };
+pub const PLAIN: X<'static> = X { ttl: 0, tie: false, op: None, room: false };
 /// A room write.
 pub const ROOM: X<'static> = X { room: true, ..PLAIN };
 
@@ -309,7 +312,7 @@ pub const fn with_ttl(ms: u64) -> X<'static> {
 
 /// A write with an op, and a ttl unless it is 0.
 pub const fn with_op(op: Op<'_>, ttl: u64) -> X<'_> {
-    X { ttl, op: Some(op), room: false }
+    X { ttl, tie: false, op: Some(op), room: false }
 }
 
 /// Writes one write of an ask, by the writer of `wire`'s that is made for
@@ -321,6 +324,10 @@ pub fn put_one(out: &mut Vec<u8>, c: &C<'_>, guard: Guard<'_>, marked: bool, x: 
         b
     });
     let value = value.as_deref();
+    if x.tie {
+        assert!(!x.room, "no golden write ties a room write");
+        return put_ask_tied_write(out, marked, c.ty, c.rows, c.path, c.at, value, guard, x.ttl, x.op);
+    }
     match (x.room, x.ttl != 0 || x.op.is_some(), marked) {
         (true, false, false) => put_ask_room_write(out, c.ty, c.rows, c.path, c.at, value, guard),
         (true, ..) => unreachable!("a room write has no mark, no ttl and no op"),
@@ -648,9 +655,9 @@ pub fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> 
             Meaning::BatchBack(b.head(), records)
         }
         Form::AskWrite => {
-            let Write { change, guard, marked, op, room, ttl, next } = r.ask_write(&mut Keys::new())?;
+            let Write { change, guard, marked, op, room, ttl, tie, next } = r.ask_write(&mut Keys::new())?;
             assert!(next.is_empty(), "one write read alone has writes after it");
-            Meaning::AskWriteBack(CBack::of(&change), guard, marked, X { ttl, op, room })
+            Meaning::AskWriteBack(CBack::of(&change), guard, marked, X { ttl, tie, op, room })
         }
         Form::AskMark => match r.ask_item(&mut Keys::new())? {
             Item::Mark(slot) => Meaning::AskMark(slot),
@@ -670,8 +677,8 @@ pub fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> 
                 .writes()
                 .map(|HandWrite { number, write }| {
                     assert!(!write.marked, "the walk gave a marked write, and a hand-in holds no mark");
-                    let Write { op, room, ttl, .. } = write;
-                    (number, CBack::of(&write.change), write.guard, X { ttl, op, room })
+                    let Write { op, room, ttl, tie, .. } = write;
+                    (number, CBack::of(&write.change), write.guard, X { ttl, tie, op, room })
                 })
                 .collect();
             assert_eq!(len64(&changes), h.count(), "the walk gave fewer changes than the count");

@@ -35,11 +35,21 @@
 //! bit 0 ([`MORE_TTL`]) says field 20, the write's ttl in milliseconds,
 //! follows the guard, before an op: on an update, never with `at` (else
 //! [`Refused::BadTtl`]), from 1 to 2^53 − 1 (else [`Refused::BadTtl`]).
-//! The legal more-flags bytes are 0x01, 0x20, 0x21 and 0x40. A field write
+//! The legal more-flags bytes are 0x01, 0x20, 0x21 and 0x40, and with the
+//! tie below 0x02, 0x03, 0x22 and 0x23. A field write
 //! may carry a ttl: the leader refuses it `field-ttl`. Op kind 6 is
 //! `touch` ([`Op::Touch`]): its change an update of a whole row, no `at`,
 //! its value `undefined`, in an ask of one write and in no hand-in (each
 //! else [`Refused::BadOp`]).
+//!
+//! **A tie** (spec/SURFACE.md 5.17; `presence-rows.4`). More-flags bit 1
+//! ([`MORE_TIE`]) says the write ties its row to the ask's stream, its
+//! session, with no field, alone or with a ttl, an op or both: on an
+//! update with no `at` (else [`Refused::BadKind`], or the ttl's or the
+//! op's refusal when one is there too), never marked ([`Refused::BadKind`]),
+//! and in an ask whose stream is not 0 and has no bit 63 (each else
+//! [`Refused::BadKind`]: no lease binds those streams). A field write may
+//! carry one, and the leader refuses it `field-ttl`, as it does a ttl.
 //!
 //! **A room write** (spec/SURFACE.md 5.9): a more-flags byte of exactly
 //! bit 6 ([`MORE_ROOM`]), the ask's alone, as bit 5 is. `room.set(rows)`
@@ -74,6 +84,7 @@ use crate::change::{put_change, Change, Step, Type};
 use crate::num::Reader;
 use crate::num::{put_u16, put_varint};
 pub use crate::op::MORE_OP;
+pub use crate::record::MORE_TIE;
 
 /// More-flags bit 6 (SHAPES 7.5 field 14; spec/SURFACE.md 5.9): the write
 /// is a room's, `room.set(rows)` or `room.remove()`, its row key the
@@ -219,7 +230,46 @@ pub fn put_ask_more_write(
     ttl: u64,
     op: Option<Op<'_>>,
 ) {
-    let more = if ttl != 0 { MORE_TTL } else { 0 } | if op.is_some() { MORE_OP } else { 0 };
+    put_more_write(out, marked, ty, rows, path, at, value, guard, (0, ttl), op);
+}
+
+/// Appends one write that ties its row to its session (spec/SURFACE.md
+/// 5.17; SHAPES 7.5 field 14): as [`put_ask_more_write`], with more-flags
+/// bit 1 ([`MORE_TIE`]) too.
+///
+/// It writes what it is given, legal or not; the strict read is the check.
+#[allow(clippy::too_many_arguments)]
+pub fn put_ask_tied_write(
+    out: &mut Vec<u8>,
+    marked: bool,
+    ty: Type,
+    rows: &[Step<'_>],
+    path: &[Step<'_>],
+    at: Option<Step<'_>>,
+    value: Option<&[u8]>,
+    guard: Guard<'_>,
+    ttl: u64,
+    op: Option<Op<'_>>,
+) {
+    put_more_write(out, marked, ty, rows, path, at, value, guard, (MORE_TIE, ttl), op);
+}
+
+/// [`put_ask_more_write`]'s bytes, with the more-flags bits `tie` besides
+/// the ttl's and the op's.
+#[allow(clippy::too_many_arguments)]
+fn put_more_write(
+    out: &mut Vec<u8>,
+    marked: bool,
+    ty: Type,
+    rows: &[Step<'_>],
+    path: &[Step<'_>],
+    at: Option<Step<'_>>,
+    value: Option<&[u8]>,
+    guard: Guard<'_>,
+    (tie, ttl): (u8, u64),
+    op: Option<Op<'_>>,
+) {
+    let more = tie | if ttl != 0 { MORE_TTL } else { 0 } | if op.is_some() { MORE_OP } else { 0 };
     put_kind(out, ty, at.is_some(), marked, more);
     put_change(out, rows, path, at, value);
     put_guard(out, guard);
@@ -329,6 +379,10 @@ pub struct Write<'a> {
     /// Field 20, with more-flags bit 0 ([`MORE_TTL`]): the row's ttl in
     /// milliseconds, 1 to [`TTL_MOST`]; 0 for none.
     pub ttl: u64,
+    /// More-flags bit 1 ([`MORE_TIE`]): the write ties its row to the ask's
+    /// stream, its session (spec/SURFACE.md 5.17). Only on an update with
+    /// no `at`, never marked, never a room write.
+    pub tie: bool,
     /// The bytes of the writes after this one in a batch, an ask of count
     /// 2 or more (field 13; spec/SURFACE.md 5.8 pick 1), each read
     /// strictly with the ask; empty for any other write. [`Write::more`]
@@ -461,8 +515,9 @@ impl<'a> Reader<'a> {
     /// ([`Keys`]).
     ///
     /// # Errors
-    /// [`Refused::BadKind`] for a kind byte whose record kind is not 0, and
-    /// for a more-flags byte other than 0x01, 0x20, 0x21 or 0x40;
+    /// [`Refused::BadKind`] for a kind byte whose record kind is not 0, for
+    /// a more-flags byte other than 0x01, 0x02, 0x03, 0x20 to 0x23 or 0x40,
+    /// and for a tie not on an update with no `at`, or on a marked write;
     /// [`Refused::BadTtl`] for a ttl of 0 or past [`TTL_MOST`], or on a
     /// change that is not an update with no `at`;
     /// [`Refused::BadOp`] for an op on a change that is not an update with
@@ -497,7 +552,8 @@ impl<'a> Reader<'a> {
             (false, ttl, op)
         };
         *self = r;
-        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, room, ttl, next: &[] })
+        let tie = more & MORE_TIE != 0;
+        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, room, ttl, tie, next: &[] })
     }
 
     /// A write's field 20 and field 16, as its more-flags byte `more`
@@ -519,7 +575,8 @@ impl<'a> Reader<'a> {
     ) -> Result<(u64, Option<Op<'a>>), Refused> {
         let ttl = if more & MORE_TTL != 0 { self.ttl()? } else { 0 };
         let op = if more & MORE_OP != 0 { Some(self.op(keys)?) } else { None };
-        if matches!(op, Some(Op::Touch)) && !touch_form(path, value) {
+        // A touch has one form, and a tie is not in it (5.17 pick 1).
+        if matches!(op, Some(Op::Touch)) && (more & MORE_TIE != 0 || !touch_form(path, value)) {
             return Err(Refused::BadOp);
         }
         Ok((ttl, op))
@@ -543,7 +600,8 @@ impl<'a> Reader<'a> {
     /// The rest of a write's head after its kind byte `kind` of type `ty`:
     /// the more-flags byte when bit 7 is set. Gives that byte, or 0 when
     /// there is none: [`MORE_OP`], an op follows; [`MORE_ROOM`], a room
-    /// write; [`MORE_TTL`], a ttl follows, with [`MORE_OP`] or alone.
+    /// write; [`MORE_TTL`], a ttl follows, with [`MORE_OP`] or alone; and
+    /// any of those but the room's with [`MORE_TIE`].
     fn write_head(&mut self, kind: u8, ty: Type) -> Result<u8, Refused> {
         if record_kind(kind) != KIND_CHANGE {
             return Err(Refused::BadKind);
@@ -559,7 +617,7 @@ impl<'a> Reader<'a> {
                 Ok(MORE_OP)
             }
             MORE_ROOM => room_head(kind, ty),
-            more => ttl_head(kind, ty, more),
+            more => more_head(kind, ty, more),
         }
     }
 
@@ -630,7 +688,8 @@ impl<'a> Reader<'a> {
         let ttl = if more & MORE_TTL != 0 { r.ttl()? } else { 0 };
         let op = if more & MORE_OP != 0 { Some(r.op_by_structure()?) } else { None };
         *self = r;
-        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, room: more == MORE_ROOM, ttl, next: &[] })
+        let (room, tie) = (more == MORE_ROOM, more & MORE_TIE != 0);
+        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, room, ttl, tie, next: &[] })
     }
 }
 
@@ -651,20 +710,46 @@ fn room_head(kind: u8, ty: Type) -> Result<u8, Refused> {
 }
 
 /// A more-flags byte `more` past the op's and the room's alone, of a
-/// write's kind byte `kind` of type `ty` (spec/SURFACE.md 5.13 pick 8): a
-/// ttl, alone or with an op, on an update with no `at`
-/// ([`Refused::BadTtl`] else); any other byte [`Refused::BadKind`]. Off
-/// the plain write's read, as [`room_head`] is.
+/// write's kind byte `kind` of type `ty`: a ttl, alone or with an op
+/// (spec/SURFACE.md 5.13 pick 8), or a tie, alone or with either or both
+/// (5.17). Each on an update with no `at`: a ttl else [`Refused::BadTtl`],
+/// an op with a tie [`Refused::BadOp`], as an op alone; a tie alone else,
+/// or on a marked write, [`Refused::BadKind`]. Any other byte
+/// [`Refused::BadKind`]. Off the plain write's read, as [`room_head`] is.
 #[cold]
 #[inline(never)]
-fn ttl_head(kind: u8, ty: Type, more: u8) -> Result<u8, Refused> {
-    if more != MORE_TTL && more != MORE_TTL | MORE_OP {
+fn more_head(kind: u8, ty: Type, more: u8) -> Result<u8, Refused> {
+    let tie = more & MORE_TIE != 0;
+    let rest = more & !MORE_TIE;
+    let legal = rest == MORE_TTL || rest == MORE_TTL | MORE_OP || (tie && (rest == 0 || rest == MORE_OP));
+    if !legal {
         return Err(Refused::BadKind);
     }
-    if ty != Type::Update || kind & HAS_AT != 0 {
+    let update = ty == Type::Update && kind & HAS_AT == 0;
+    if rest & MORE_TTL != 0 && !update {
         return Err(Refused::BadTtl);
     }
+    if rest == MORE_OP && !update {
+        return Err(Refused::BadOp);
+    }
+    if tie && (!update || kind & HAS_MARK != 0) {
+        return Err(Refused::BadKind);
+    }
     Ok(more)
+}
+
+/// A tied write's stream (spec/SURFACE.md 5.17): one a lease may bind,
+/// not 0, the slot leader's own, and with no bit 63, a deriver reader's.
+///
+/// # Errors
+/// [`Refused::BadKind`] for either.
+#[cold]
+#[inline(never)]
+const fn tie_stream(stream: u64) -> Result<(), Refused> {
+    if stream == 0 || stream & MARK_STREAM != 0 {
+        return Err(Refused::BadKind);
+    }
+    Ok(())
 }
 
 /// Whether a touch's change has its one form (spec/SURFACE.md 5.13 pick
@@ -693,8 +778,14 @@ fn room_form(rows: u64, path: u64, ty: Type, first: Option<u8>, no_guard: bool) 
 
 /// The writes of a batch after its first, `item`, read strictly from `r`:
 /// `count` less one, each a write with bit 6 clear, their bytes kept in
-/// the first's [`Write::next`] (SHAPES 7.5 field 13 above 1).
-fn batch<'a>(r: &mut Reader<'a>, item: &mut Item<'a>, count: u64, keys: &mut Keys) -> Result<(), Refused> {
+/// the first's [`Write::next`] (SHAPES 7.5 field 13 above 1). A tied one
+/// needs a `stream` a lease may bind ([`tie_stream`]).
+fn batch<'a>(
+    r: &mut Reader<'a>,
+    item: &mut Item<'a>,
+    (count, stream): (u64, u64),
+    keys: &mut Keys,
+) -> Result<(), Refused> {
     let Item::Write(first) = item else { return Err(Refused::BadCount) };
     if first.marked {
         return Err(Refused::BadMark);
@@ -727,6 +818,9 @@ fn batch<'a>(r: &mut Reader<'a>, item: &mut Item<'a>, count: u64, keys: &mut Key
         }
         if w.op == Some(Op::Touch) {
             return Err(Refused::BadOp);
+        }
+        if w.tie {
+            tie_stream(stream)?;
         }
     }
     first.next = r.since(from);
@@ -858,6 +952,7 @@ pub fn put_item(out: &mut Vec<u8>, item: &Item<'_>) {
         Item::Write(w) => {
             let more = if w.op.is_some() { MORE_OP } else { 0 }
                 | if w.room { MORE_ROOM } else { 0 }
+                | if w.tie { MORE_TIE } else { 0 }
                 | if w.ttl != 0 { MORE_TTL } else { 0 };
             put_kind(out, w.change.ty(), w.change.at().is_some(), w.marked, more);
             out.extend_from_slice(w.change.bytes());
@@ -974,6 +1069,8 @@ pub const STAGE_MAX: u8 = 2;
 /// fewer writes than its count;
 /// [`Refused::NotZero`] for a field above that must be 0;
 /// [`Refused::EmptyKey`] for a path with field steps and no row key;
+/// [`Refused::BadKind`] for a tied write in stream 0 or of a stream with
+/// bit 63 (spec/SURFACE.md 5.17), before its mark is checked;
 /// [`Refused::BadMark`] as [`check_mark`], and for a marked write in a
 /// batch (`srchi-marks.15`: a batch takes no mark); [`Refused::Trailing`] for bytes
 /// after the last field; and as the readers of each field.
@@ -1023,9 +1120,12 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
                 return Err(Refused::NotZero);
             }
             let mut item = r.ask_item(keys)?;
+            if matches!(item, Item::Write(Write { tie: true, .. })) {
+                tie_stream(stream)?;
+            }
             check_mark(stream, item.marked())?;
             if count > 1 {
-                batch(&mut r, &mut item, count, keys)?;
+                batch(&mut r, &mut item, (count, stream), keys)?;
             }
             (Some(item), None)
         }

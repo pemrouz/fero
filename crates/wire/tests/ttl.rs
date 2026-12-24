@@ -194,8 +194,9 @@ fn t2_each_form_out_of_its_one_form_is_refused_by_name() {
         assert_eq!(refused(&b), Refused::BadTtl, "{ty:?} {at:?}");
     }
     // More flags no field is drawn for, a room write with a ttl among
-    // them, and every byte but the four legal ones.
-    let legal = [0x01u8, 0x20, 0x21, 0x40];
+    // them, and every byte but the four legal ones and the tie's four
+    // (`tests/tie.rs`).
+    let legal = [0x01u8, 0x20, 0x21, 0x40, 0x02, 0x03, 0x22, 0x23];
     for more in 1..=255u8 {
         if legal.contains(&more) || more & 0x80 != 0 {
             continue;

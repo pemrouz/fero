@@ -38,6 +38,13 @@
 //! ([`put_outcome_record_locked`]). [`Record::lock`] reads it from the
 //! tail.
 //!
+//! **A tie** (spec/SURFACE.md 5.17; `presence-rows.4`). A whole-row set
+//! written `while: 'session'` has more-flags bit 1 ([`MORE_TIE`]), with no
+//! field: the record's stream names the session ([`More::tie`],
+//! [`Record::tied`]). The read refuses it on any other record
+//! ([`Refused::BadKind`]): a remove, an insert, `at`, a field path, stream
+//! 0, or a stream with bit 63.
+//!
 //! **The kinds** (SHAPES 11.3). 0 a data change; 1 an outcome with no
 //! change, which is its key, then 1 a resent attempt's refusal and its code
 //! (a session's end in a group among them, its first `lapsed`), 2 a remove
@@ -70,15 +77,16 @@
 //! stream, so a record of a deriver's stream has it and no other does. A
 //! bare mark is always a mark: given a stream without bit 63,
 //! [`put_mark_record`] writes what it is given, and the read refuses it.
-//! The more flags they write are a row's end and a lock.
+//! The more flags they write are a row's end, a tie and a lock.
 //!
 //! **The read** is strict and in place: each part is a slice of the bytes
 //! read. Beyond what every read refuses, it refuses by name the bits of a
 //! kind byte that do not fit together ([`Refused::BadKind`]), a bit 6 that
 //! does not match the stream ([`Refused::BadMark`]), a last more flags byte
 //! of 0 ([`Refused::EmptyFlags`]), a more flag a record of its kind never
-//! sets ([`Refused::BadKind`]: a data change sets only bits 0 and 2, a
-//! remove of nothing only bit 2, and no other outcome nor a bare mark any),
+//! sets ([`Refused::BadKind`]: a data change sets only bits 0 to 2, bit 1
+//! as above, a remove of nothing only bit 2, and no other outcome nor a
+//! bare mark any),
 //! a bare mark's output slot past 4,095 ([`Refused::BadSlot`]), a bad
 //! outcome ([`Refused::BadOutcome`]), and a field that runs past the
 //! record's length ([`Refused::PastEnd`]). Fields 12 and 13 are read
@@ -108,6 +116,12 @@ pub const KIND_EXPIRY: u8 = 3;
 /// A record's more-flags bit 0 (SHAPES 5.2 field 3): field 12, the row's
 /// end, follows the change.
 pub const MORE_EXPIRY: u8 = 1;
+/// A record's more-flags bit 1 (SHAPES 5.2 field 3): the row is tied to
+/// the record's stream, its writer's session (spec/SURFACE.md 5.17), with
+/// no field. Only on a whole-row update with no `at`, in a stream that is
+/// not 0 and has no bit 63, since no lease binds those. An ask's bit 1
+/// says the same (SHAPES 7.5 field 14).
+pub const MORE_TIE: u8 = 1 << 1;
 /// A record's more-flags bit 2 (SHAPES 5.2 field 3): field 13, the lock
 /// the write was taken under, follows the change, after field 12 when bit
 /// 0 is set too.
@@ -333,6 +347,13 @@ impl Record<'_> {
         Some(Lock { name: r.text().ok()?, token: r.position().ok()? })
     }
 
+    /// Whether the record ties its row to its stream: more-flags bit 1
+    /// ([`MORE_TIE`]), which the read took only on a whole-row update.
+    #[must_use]
+    pub fn tied(&self) -> bool {
+        self.more.first().is_some_and(|f| f & MORE_TIE != 0)
+    }
+
     /// An expiry's reason (kind 3), the byte before the tail; none for any
     /// other kind.
     #[must_use]
@@ -370,20 +391,27 @@ impl Lock<'_> {
 }
 
 /// What a data change's more flags say (SHAPES 5.2 fields 3, 12 and 13):
-/// a row's end, a lock, each or both.
+/// a row's end, a tie and a lock, any of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct More<'a> {
     /// Field 12, the row's end in writer time.
     pub end: Option<u64>,
+    /// Bit 1, no field: the row is tied to the record's stream.
+    pub tie: bool,
     /// Field 13, the lock the write was taken under.
     pub lock: Option<Lock<'a>>,
 }
 
 impl More<'_> {
-    /// The more-flags byte: 0 when there is neither.
+    /// None of them: a record with no more flags.
+    pub const NONE: More<'static> = More { end: None, tie: false, lock: None };
+
+    /// The more-flags byte: 0 when there is none.
     #[must_use]
     pub fn flags(&self) -> u8 {
-        (if self.end.is_some() { MORE_EXPIRY } else { 0 }) | if self.lock.is_some() { MORE_LOCK } else { 0 }
+        (if self.end.is_some() { MORE_EXPIRY } else { 0 })
+            | (if self.tie { MORE_TIE } else { 0 })
+            | if self.lock.is_some() { MORE_LOCK } else { 0 }
     }
 
     /// The bytes of fields 12 and 13 after the change.
@@ -392,10 +420,10 @@ impl More<'_> {
         self.end.map_or(0, |e| u64::from(varint_len(e))) + self.lock.map_or(0, |l| l.size())
     }
 
-    /// Whether there is neither, so a record of it has no more flags.
+    /// Whether there is none, so a record of it has no more flags.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.end.is_none() && self.lock.is_none()
+        self.end.is_none() && !self.tie && self.lock.is_none()
     }
 
     /// Appends fields 12 and 13, each when it is there.
@@ -408,6 +436,13 @@ impl More<'_> {
             put_position(out, l.token);
         }
     }
+}
+
+/// Whether a data change may tie its row (SHAPES 5.2 field 3 bit 1): a
+/// whole-row update with no `at`, in a stream a lease may bind, not 0 (the
+/// slot leader's own) and with no bit 63 (a deriver reader's).
+fn ties(n: &Numbers, change: &Change<'_>) -> bool {
+    change.ty() == Type::Update && change.at().is_none() && change.path().left() == 0 && n.stream != 0 && !n.is_mark()
 }
 
 /// Appends fields 1, 2 and 4 to 7: the length of a record whose fields after
@@ -469,20 +504,20 @@ fn put_head_more(out: &mut Vec<u8>, kind: u8, flags: u8, seq: u64, n: &Numbers, 
 /// with a ttl, its end stamped by the leader (`writer-time.4`;
 /// spec/SURFACE.md 5.13 pick 1).
 pub fn put_change_record_ending(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, end: u64) {
-    put_change_record_more(out, seq, n, change, &More { end: Some(end), lock: None });
+    put_change_record_more(out, seq, n, change, &More { end: Some(end), ..More::NONE });
 }
 
 /// Appends a record that sets `value` at `change`'s key as
 /// [`put_set_record`] does, with the row's end `end` as field 12 after it:
 /// a whole-row op's result or a touch with a ttl.
 pub fn put_set_record_ending(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, value: &[u8], end: u64) {
-    put_set_record_more(out, seq, n, change, value, &More { end: Some(end), lock: None });
+    put_set_record_more(out, seq, n, change, value, &More { end: Some(end), ..More::NONE });
 }
 
 /// Appends a record of a data change (kind 0) as [`put_change_record`]
-/// does, with what `more` says after it: field 12, the row's end, and field
-/// 13, the lock it was taken under (spec/SURFACE.md 5.16), each when it is
-/// there. With neither, the record has no more flags.
+/// does, with what `more` says after it: field 12, the row's end, bit 1, a
+/// tie (5.17), and field 13, the lock it was taken under (spec/SURFACE.md
+/// 5.16), each when it is there. With none, the record has no more flags.
 pub fn put_change_record_more(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, more: &More<'_>) {
     if more.is_empty() {
         return put_change_record(out, seq, n, change);
@@ -498,7 +533,7 @@ pub fn put_change_record_more(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: 
 /// Appends a record that sets `value` at `change`'s key as
 /// [`put_set_record`] does, with what `more` says after it, as
 /// [`put_change_record_more`] puts it: an op's result, a touch or a
-/// merge's row, with an end or a lock.
+/// merge's row, with an end, a tie or a lock.
 pub fn put_set_record_more(
     out: &mut Vec<u8>,
     seq: u64,
@@ -572,7 +607,7 @@ pub fn put_outcome_record(out: &mut Vec<u8>, seq: u64, n: &Numbers, row: &Steps<
 /// [`put_outcome_record`] does, with more-flags bit 2 and field 13 after
 /// the outcome (spec/SURFACE.md 5.16 pick 2).
 pub fn put_outcome_record_locked(out: &mut Vec<u8>, seq: u64, n: &Numbers, row: &Steps<'_>, lock: Lock<'_>) {
-    let more = More { end: None, lock: Some(lock) };
+    let more = More { lock: Some(lock), ..More::NONE };
     let rest = len64(row.bytes()) + 1 + Outcome::Nothing.len() + more.len();
     put_head_more(out, KIND_OUTCOME << 2, MORE_LOCK, seq, n, rest);
     put_outcome(out, row, Outcome::Nothing);
@@ -613,7 +648,8 @@ impl<'a> Reader<'a> {
 
     /// Checks a record's more flags against what it holds, and reads the
     /// fields they say follow, strictly, from the tail (SHAPES 5.2: a data
-    /// change sets only bits 0 and 2, each or both, a remove of nothing
+    /// change sets only bits 0 to 2, bit 1 only on a whole-row update with
+    /// no `at` in a stream not 0 and with no bit 63, a remove of nothing
     /// only bit 2, no other outcome nor a bare mark any). Kinds 5 and 6 are
     /// skipped whole.
     ///
@@ -625,7 +661,9 @@ impl<'a> Reader<'a> {
     fn more_fields(more: &[u8], body: &Body<'_>, tail: &'a [u8]) -> Result<(), Refused> {
         let may = match body {
             Body::Skipped { .. } => return Ok(()),
-            Body::Change { .. } => MORE_EXPIRY | MORE_LOCK,
+            Body::Change { numbers, change } => {
+                MORE_EXPIRY | MORE_LOCK | if ties(numbers, change) { MORE_TIE } else { 0 }
+            }
             Body::Outcome { outcome: Outcome::Nothing, .. } => MORE_LOCK,
             Body::Outcome { .. } | Body::Mark { .. } => 0,
         };

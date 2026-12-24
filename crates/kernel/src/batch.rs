@@ -237,7 +237,7 @@ impl Open {
         lock: Lock<'_>,
     ) -> Written {
         let (s, n, from) = self.next(seq, slot, n);
-        let at = |end| More { end, lock: Some(lock) };
+        let at = |end| More { end, tie: false, lock: Some(lock) };
         let (change, path, value) = match body {
             Put::Change(c) => {
                 put_change_record_more(&mut self.bytes, s, &n, c, &at(None));

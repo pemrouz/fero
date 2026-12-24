@@ -7,7 +7,7 @@
 01                 # SHAPES 10.2 field 6 count: 1 change
 01                 # SHAPES 10.2 field 6 the change's number in the run: 1
 80                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: bit 7 more flags follow
-02                 # SHAPES 5.2 field 3 more flags: bit 1, a session tie, whose field a write has not drawn yet; refused
+02                 # SHAPES 5.2 field 3 more flags: bit 1, a session tie, in the slot leader's own stream, which no lease binds; refused
 01 01 02 75 31 00  # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key "u1", field path of 0 steps
 01                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: the value, null
 00                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none

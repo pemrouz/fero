@@ -10,11 +10,11 @@ mod draw;
 
 use draw::Rng;
 use wire::ask::{
-    check_mark, put_ask_mark, put_ask_marked_write, put_ask_write, put_guard, AskParts, Guard, Item, Write,
+    check_mark, put_ask_mark, put_ask_marked_write, put_ask_write, put_guard, AskParts, Guard, Item, Write, MORE_TIE,
 };
 use wire::change::{put_change, Step, Type};
 use wire::num::put_u16;
-use wire::record::{put_change_record, Body, Numbers, HAS_AT, HAS_MARK, MARK_STREAM};
+use wire::record::{put_change_record, Body, Numbers, HAS_AT, HAS_MARK, HAS_MORE, MARK_STREAM};
 use wire::{Keys, Reader, Refused, Version};
 
 /// One write's bytes, laid out field by field: the kind byte, with bit 6
@@ -33,6 +33,11 @@ fn again(w: &Write<'_>) -> Vec<u8> {
     let path: Vec<Step<'_>> = c.path().collect();
     let mark_bit = if w.marked { HAS_MARK } else { 0 };
     let mut out = vec![c.ty().code() | if c.at().is_some() { HAS_AT } else { 0 } | mark_bit];
+    // A tie has no field: its byte alone (`tests/tie.rs`).
+    if w.tie {
+        out[0] |= HAS_MORE;
+        out.push(MORE_TIE);
+    }
     put_change(&mut out, &rows, &path, c.at(), c.value());
     put_guard(&mut out, w.guard);
     out
@@ -226,11 +231,11 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
         bad[0] = kind;
         cases.push((bad, why));
     }
-    // More flags no field is drawn for, and a ttl on an insert or a remove
-    // (`tests/ttl.rs` holds the rest). The byte after the kind byte is the
-    // more-flags byte.
+    // More flags no field is drawn for, a tie on a remove, and a ttl on
+    // an insert or a remove (`tests/ttl.rs` and `tests/tie.rs` hold the
+    // rest). The byte after the kind byte is the more-flags byte.
     for (kind, more, why) in [
-        (0x80, 0x02, Refused::BadKind),
+        (0x82, 0x02, Refused::BadKind),
         (0x80, 0x04, Refused::BadKind),
         (0x80, 0x41, Refused::BadKind),
         (0x81, 0x01, Refused::BadTtl),

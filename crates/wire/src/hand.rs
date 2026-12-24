@@ -51,6 +51,10 @@
 //! (spec/SURFACE.md 5.13 pick 7). The read refuses one
 //! ([`Refused::BadOp`]).
 //!
+//! **No tie.** A change is in the slot leader's own stream, stream 0, which
+//! no lease binds, so a change with more-flags bit 1 is refused
+//! ([`Refused::BadKind`]; spec/SURFACE.md 5.17).
+//!
 //! **Group "none"** is all 18 bytes of field 1 zero ([`Head::no_group`]).
 //! A root call has no group and hands down only its end, so a hand-in of
 //! group "none" has one legal form: outcome 1 or 2, and a count of 0. The
@@ -357,7 +361,7 @@ impl<'a> Reader<'a> {
     /// above the number before it, and for group "none" with outcome 0 or
     /// with a change;
     /// [`Refused::BadMark`] for a marked write, once the write has read;
-    /// [`Refused::BadOp`] for a touch;
+    /// [`Refused::BadOp`] for a touch; [`Refused::BadKind`] for a tie;
     /// [`Refused::PastEnd`] for bytes that end inside a field or before the
     /// count of changes does; and as [`Reader::varint`], [`Reader::value`]
     /// and [`Reader::ask_write`] for its parts, a bare mark among them
@@ -430,6 +434,10 @@ impl<'a> Reader<'a> {
             // (spec/SURFACE.md 5.13 pick 7).
             if w.op == Some(crate::op::Op::Touch) {
                 return Err(Refused::BadOp);
+            }
+            // Nor a tie: stream 0 has no lease (spec/SURFACE.md 5.17).
+            if w.tie {
+                return Err(Refused::BadKind);
             }
             merges |= w.op == Some(crate::op::Op::Merge);
         }

@@ -43,7 +43,7 @@
 
 use alloc::vec::Vec;
 
-use crate::ask::{HAS_CHECK, MORE_OP, MORE_ROOM, MORE_TTL};
+use crate::ask::{HAS_CHECK, MORE_OP, MORE_ROOM, MORE_TIE, MORE_TTL};
 use crate::change::{Type, STEP_NUMBER, STEP_TEXT};
 use crate::num::{put_int, put_varint, Reader};
 use crate::record::{record_kind, HAS_AT, HAS_MORE, KIND_CHANGE, KIND_MARK};
@@ -205,12 +205,15 @@ impl Again<'_, '_> {
         // the strict read takes it; or a room write, written as it was
         // read, its form left for the strict read (spec/SURFACE.md 5.9);
         // or a ttl, alone or with an op, on an update with no `at` (5.13
-        // pick 8), its value's bounds left for the strict read.
+        // pick 8), its value's bounds left for the strict read; and any of
+        // those but the room's with a tie, which has no field, its form
+        // left for the strict read (5.17).
         let more = if kind & HAS_MORE != 0 { self.byte()? } else { 0 };
-        let op = more & MORE_OP != 0 && more != MORE_ROOM;
-        let ttl = more & MORE_TTL != 0;
-        match more {
-            0 if kind & HAS_MORE == 0 => {}
+        let rest = if more & MORE_ROOM == 0 { more & !MORE_TIE } else { more };
+        let op = rest & MORE_OP != 0 && rest != MORE_ROOM;
+        let ttl = rest & MORE_TTL != 0;
+        match rest {
+            0 if kind & HAS_MORE == 0 || more == MORE_TIE => {}
             MORE_OP => {
                 if ty != Type::Update || kind & HAS_AT != 0 {
                     return Err(Refused::BadOp);

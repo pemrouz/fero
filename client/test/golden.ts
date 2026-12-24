@@ -93,11 +93,13 @@ const opOf = (j: J): Op => j[0] === 'bounded' ? { kind: 'bounded', min: boundOf(
 
 /**
  * An ask's write, or a hand-in's, as wire's golden_link.rs prints one: its `op` (field 16), its
- * `ttl` (field 20) and a room write's `room` (spec/SURFACE.md 5.9) are there only when it has them.
+ * `ttl` (field 20), its `tie` (more-flags bit 1, spec/SURFACE.md 5.17) and a room write's `room`
+ * (5.9) are there only when it has them.
  */
 export const writeOf = (j: J): AskWrite => {
   const w: AskWrite = { change: changeOf(j.change), guard: guardOf(j.guard), marked: j.mark }
   if (j.ttl !== undefined) w.ttl = Number(j.ttl)
+  if (j.tie === true) w.tie = true
   if (j.op !== undefined) w.op = opOf(j.op)
   if (j.room === true) w.room = true
   return w

@@ -20,7 +20,7 @@
 00                                               # SHAPES 7.5 ASK field 12 path: the field path's list, 0 steps
 01                                               # SHAPES 7.5 ASK field 13 count: 1
 80                                               # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: bit 7, more flags
-02                                               # SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 1, a session tie, whose field an ask has not drawn yet; refused
+08                                               # SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 3, a once name, which no write carries; refused
 01 01 02 75 31                                   # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "u1"
 01 01 04 6e 61 6d 65                             # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 1 step, "name"
 07 02 61 62                                      # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, text "ab"

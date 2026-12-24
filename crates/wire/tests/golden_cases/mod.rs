@@ -461,6 +461,30 @@ pub const CASES: &[(&str, Case)] = &[
             tail: &[0xe8, 0x07, 0x03, 0x6a, 0x6f, 0x62, 0x01, 0x05],
         })),
     ),
+    // A tied row (spec/SURFACE.md 5.17): bit 1, no field, alone and with
+    // an end.
+    (
+        "record-tie",
+        Good(Meaning::Record(R {
+            seq: 9,
+            more: &[0x02],
+            numbers: Some(Numbers { stream: 9, number: 7, floor: 7 }),
+            mark: false,
+            body: RB::Change(U1_NULL),
+            tail: &[],
+        })),
+    ),
+    (
+        "record-tie-end",
+        Good(Meaning::Record(R {
+            seq: 9,
+            more: &[0x03],
+            numbers: Some(Numbers { stream: 9, number: 7, floor: 7 }),
+            mark: false,
+            body: RB::Change(U1_NULL),
+            tail: &[0xe8, 0x07],
+        })),
+    ),
     (
         "record-nothing-lock",
         Good(Meaning::Record(R {
@@ -683,7 +707,11 @@ pub const CASES: &[(&str, Case)] = &[
     ("bad-ask-more-0", Bad(Form::AskWrite, Refused::BadKind)),
     ("bad-ask-more-room-ttl", Bad(Form::AskWrite, Refused::BadKind)),
     ("bad-ask-more-room-op", Bad(Form::AskWrite, Refused::BadKind)),
-    ("bad-ask-more-tie-ttl", Bad(Form::AskWrite, Refused::BadKind)),
+    ("bad-ask-more-tie-room", Bad(Form::AskWrite, Refused::BadKind)),
+    // A tie (spec/SURFACE.md 5.17): never on a remove, nor on a marked
+    // write, whose stream no lease binds.
+    ("bad-ask-tie-remove", Bad(Form::AskWrite, Refused::BadKind)),
+    ("bad-ask-tie-mark", Bad(Form::AskWrite, Refused::BadKind)),
     ("bad-ask-op-0", Bad(Form::AskWrite, Refused::BadOp)),
     ("bad-ask-op-7", Bad(Form::AskWrite, Refused::BadOp)),
     ("bad-ask-op-bounds-0", Bad(Form::AskWrite, Refused::BadOp)),
