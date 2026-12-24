@@ -242,7 +242,7 @@ test('the command: --keep\'s folders, --digests\' lines, and a red seed\'s trace
   assert.match(r.err, /^tape solo: 2 seeds read; a seed: line calls [\d.]+, call events [\d.]+, /m)
   assert.deepEqual(readdirSync(dir).sort(), ['solo-1', 'solo-2'])
   assert.equal(readFileSync(path.join(dir, 'solo-1', 'seed.txt'), 'utf8'), `${r.out.split('\n')[0]}\n`)
-  // R7: a kept trace holds the seed's history, the lines `--history` writes (RECORDER 2.10).
+  // A kept trace holds the seed's history, the lines `--history` writes (RECORDER 2.10).
   const history = readFileSync(path.join(dir, 'solo-1', 'history.jsonl'), 'utf8')
   assert.ok(history.split('\n').length > 10, 'the history has its lines')
   assert.equal(history, readFileSync(path.join(histories, 'solo-1.jsonl'), 'utf8'))

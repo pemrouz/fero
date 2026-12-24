@@ -53,7 +53,7 @@ test('kinds 3, 7 and 10 read whole, each item named', () => {
 })
 
 /**
- * A listened kind 7 item (S6), one notice a row (spec/SURFACE.md 5.15): row 3 set from no row
+ * A listened kind 7 item, one notice a row (spec/SURFACE.md 5.15): row 3 set from no row
  * (bit 2, field 4, field 5 the byte 0), row 4 left as it was (bits 2 and 3: field 5 alone), row
  * 5 removed whole (bits 2 and 5: field 5, a value).
  */
@@ -63,10 +63,10 @@ const listened = body((w) => {
   w.u8(4 | 8); w.varint(4); putPosition(w, 0, 7); putValue(w, 'b')
   w.u8(2 | 4 | 32); w.varint(5); putPosition(w, 0, 8); putValue(w, null)
 })
-/** A kind 8 item (S6): row 2 as last told, row 9 told no row. */
+/** A kind 8 item: row 2 as last told, row 9 told no row. */
 const again = body((w) => { w.raw(ID); w.u16(1); w.varint(2); w.u8(1); putPosition(w, 0, 4); putValue(w, 3); w.varint(9); w.u8(0) })
 
-test('a listened kind 7 item and a kind 8 item read whole (S6)', () => {
+test('a listened kind 7 item and a kind 8 item read whole', () => {
   const t = take([NOTICES, listened], [AGAIN, again])
   const items = readItems(t, t.length)
   assert.deepEqual(items.map((i) => [i.kind, i.group?.group, i.listened, i.size]), [[NOTICES, 0, true, listened.length], [AGAIN, 1, undefined, again.length]])
@@ -101,15 +101,15 @@ const answered = (link: number, ask: number, said = ask, run = 0): Uint8Array =>
   putAnswer(w, { ask: said, stage: 0, code: 0, version: { epoch: 0, seq: 3 }, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null })
 })
 
-test('kind 9 reads whole, named by its ask number (S5a) and its number in a run (S7a)', () => {
+test('kind 9 reads whole, named by its ask number and its number in a run', () => {
   const t = take([NOTICES, notices], [ANSWERS, answered(0, 7)], [ANSWERS, answered(0, 300)], [ANSWERS, answered(9, 4, 4, 2)])
   const items = readItems(t, t.length)
   assert.deepEqual(items.map((i) => [i.kind, i.number, i.link, i.run]), [[NOTICES, undefined, undefined, undefined], [ANSWERS, 7, 0, 0], [ANSWERS, 300, 0, 0], [ANSWERS, 4, 9, 2]])
-  // Its code is kept, for the turn monitor's retry check (S7b).
+  // Its code is kept, for the turn monitor's retry check.
   assert.deepEqual(items.map((i) => i.code), [undefined, 0, 0, 0])
 })
 
-test('kind 12 reads whole: a point from 1, then 0 reached or 1 not, and no byte after (S5c)', () => {
+test('kind 12 reads whole: a point from 1, then 0 reached or 1 not, and no byte after', () => {
   const t = take([FRESH, Uint8Array.of(0xac, 0x02, 0)], [FRESH, Uint8Array.of(1, 1)])
   assert.deepEqual(readItems(t, t.length).map((i) => [i.kind, i.number, i.reached]), [[FRESH, 300, true], [FRESH, 1, false]])
   for (const [b, why] of [[[0, 0], /point 0/], [[3, 2], /a state of 2/], [[3, 0, 0], /bytes after the state/], [[3], /./]] as const) {
@@ -142,7 +142,7 @@ const called = (link: number, ask: number, method: string, rows: string[]): Uint
   endMessage(w, at)
 })
 
-test('kind 2 reads whole: the link, then a path call\'s or (S7b) a root call\'s whole ASK (S7a)', () => {
+test('kind 2 reads whole: the link, then a path call\'s or a root call\'s whole ASK', () => {
   const t = take([OPENED, opened], [CALL, called(9, 3, 'stamp', ['p1'])], [CALL, called(9, 4, 'fan', [])], [CALL, called(0x8000_0000, 1, 'relay', ['p1'])])
   assert.deepEqual(readItems(t, t.length).map((i) => [i.kind, i.link, i.number, i.method]), [
     [OPENED, undefined, 2, undefined], [CALL, 9, 3, 'stamp'], [CALL, 9, 4, 'fan'], [CALL, 0x8000_0000, 1, 'relay'],
@@ -157,7 +157,7 @@ test('kind 2 reads whole: the link, then a path call\'s or (S7b) a root call\'s 
   refused(verb, /verb 33, not an ASK/)
 })
 
-test('call 1\'s entries: own asks and runs\' hand-ins, each read strictly (S7a)', () => {
+test('call 1\'s entries: own asks and runs\' hand-ins, each read strictly', () => {
   const hand = (numbers: number[], tail: number[] = []): Uint8Array => {
     const w = new Writer(64)
     putHandIn(w, { resource: ID, group: 1, link: 9, ask: 3 }, { kind: 'ended', value: body((v) => putValue(v, 'ok')) }, numbers.length)

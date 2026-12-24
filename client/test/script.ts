@@ -1,5 +1,5 @@
 // The scripted server (client DESIGN 5.3): test code that drives one Client as its driver would,
-// and plays the servers it links to. It reads the client's frames with C3's codec and writes
+// and plays the servers it links to. It reads the client's frames with the client's own codec and writes
 // HELLO and ANSWER with it. Product code never imports it (wall 1).
 //
 // Three members, a, b and c, peer ids 1, 2 and 3, hold two groups: group 0 holds slots 0 to
@@ -115,8 +115,8 @@ export interface ScriptOptions {
   project?: string
   serverProject?: string
   /**
-   * Whether the client holds its lease (client DESIGN 2.7): off unless asked, so the rows before
-   * C7 see the asks they saw; C7's rows ask for it.
+   * Whether the client holds its lease (client DESIGN 2.7): off unless asked, so a row that is
+   * not about the lease sees only its own asks.
    */
   lease?: boolean
   /** The client's `session.ms`, given by a subclass of the step object, as no option names it (V5-61). */

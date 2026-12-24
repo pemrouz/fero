@@ -393,10 +393,10 @@ impl Group {
     }
 
     /// The first attempt past its repeats of a fed session the log end has
-    /// not ended: it ends the session in the group's log (L1's pick 4). Its
+    /// not ended: it ends the session in the group's log. Its
     /// record is the refusal outcome with code 60 and the attempt's
     /// numbers, logged on a first send too. It raises no mark and keeps no
-    /// answer (L1's pick 5). Its answer, `lapsed`, waits for the record's
+    /// answer. Its answer, `lapsed`, waits for the record's
     /// commit, as a logged refusal's does; a call's waits as an answer to
     /// a copy of a call.
     fn end_session(&mut self, rows: &Steps<'_>, s: &Sent, slot: u16, sid: u32, mark: u64, fx: &mut Effects) {
@@ -580,7 +580,7 @@ impl Group {
             return;
         }
         // The value at the log end, read once for every rule that needs it
-        // (2.5; spec/SURFACE.md 5.6, A2's pick 1): for a field write or
+        // (2.5; spec/SURFACE.md 5.6, pick 1): for a field write or
         // remove, `shape-rule.3` first, a write whose path steps below
         // bytes by a name that is not an index or `length`, refused
         // `bad-shape` (V5-50); then `shape-rule.2`'s kinds on the path. The
@@ -679,7 +679,7 @@ impl Group {
             self.nothing(ask, w, seat, spot_of(end.at), end.version, fx);
             return;
         }
-        // An op (`judged-writes.2`; spec/SURFACE.md 5.6, A2's picks 3 to 9):
+        // An op (`judged-writes.2`; spec/SURFACE.md 5.6, picks 3 to 9):
         // its result, worked out on what the path holds at the log end,
         // is what the record sets. A bound crossed, or what is there not a
         // number, is refused `conflict`, a final refusal. Off, the operand

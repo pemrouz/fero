@@ -43,13 +43,13 @@ import { type ClientReach, clientReach } from './watch.ts'
  * point's end after the answers; a kind 8 item in its group's notices' place.
  */
 const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [AGAIN]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [CALL]: 6, [MORE]: 7 }
-/** The heal's calm ticks with the TypeScript clients: the resend span's top and S4a's 300. */
+/** The heal's calm ticks with the TypeScript clients: the resend span's top and 300 more. */
 const HEAL_TICKS = 4300
 /** A resting seed's calm ticks at least: a world client's `session.ms`, 1,500, and 300. */
 const REST_TICKS = 1_800
 /**
  * The heal's calm ticks on `methods` (2.9): a call may wait out its 10 s deadline, so a call's
- * deadline and S4a's 300.
+ * deadline and 300 more.
  */
 const METHODS_HEAL_TICKS = 10_300
 /** A resource's name by its id, among those a configuration opens and `#sessions`, or null. */
@@ -71,7 +71,7 @@ interface Server {
   hands: Set<string>
   /** The tick of the life's last turn. */
   lastTurn: number
-  /** The life's `#groups` joins sent and not yet answered (count f of R4c's pick 8). */
+  /** The life's `#groups` joins sent and not yet answered. */
   joinsOut: number
 }
 /**
@@ -84,7 +84,7 @@ export interface Counts {
   steps: number, lines: number, waits: number, scripted: number, tally: Tally
   /** The main threads': turns, takes, hand-ins, and lines their fault printers wrote; own writes told `done`. */
   turns: number, takes: number, handIns: number, faults: number, ownDone: number
-  /** Turns that only fell due, a ticker's (R4b's pick 5, and S5c's points): they take nothing. */
+  /** Turns that only fell due, a ticker's (the deriver's and the fresh points'): they take nothing. */
   dueTurns: number
   /** The runs' entries handed in, the kind 9 items for their writes, the calls ended, and the runs' writes told `done`. */
   runEntries: number, runAnswers: number, calls: number, runDone: number
@@ -105,7 +105,7 @@ export interface Counts {
   stopped: number
   /** On `text-key`: the `outputs` monitor's captures and states compared across servers, and the takes told to `data`. */
   outputs: { captures: number, compared: number, told: number }
-  /** HT3's (its pick 13): the answers that carried each refusal code, by the code's number, and the hand-offs a Node stepped, by form. */
+  /** The answers that carried each refusal code, by the code's number, and the hand-offs a Node stepped, by form. */
   refused: number[], hands: number[]
 }
 /** A red seed: the tick it reached and the first red check's text. */
@@ -128,11 +128,11 @@ export class Runner {
   #endpointClass: typeof Endpoint | null = null
   /** A server life's client maker, with the TypeScript clients; and every server app of the seed. */
   #makeClient: MakeClient | null = null
-  /** S6's: with the TypeScript clients, what makes each life's maker of `data` sources, and the `outputs` monitor, on `text-key`. */
+  /** With the TypeScript clients, what makes each life's maker of `data` sources, and the `outputs` monitor, on `text-key`. */
   #lifeData: (() => MakeData) | null = null
   #outputMonitor: Outputs | null = null
   #outputs: Outputs | null = null
-  /** R6's: `listen.ts`'s view maker, loaded with the TypeScript clients; server 0's `data` of the life's `orders` for a late listener; and the marks of its two views. */
+  /** `listen.ts`'s view maker, loaded with the TypeScript clients; server 0's `data` of the life's `orders` for a late listener; and the marks of its two views. */
   #listen: ((data: Data, which: 1 | 2) => number) | null = null
   #pinData: Data | null = null
   /** The line calls server 0 had made before the late first view, after it and after the second (null until each). */
@@ -162,7 +162,7 @@ export class Runner {
   #derivation: Derivation | null = null
   /** The client's reach counts on the last seed's frames, or null with the Rust clients. */
   clientReach: ClientReach | null = null
-  /** R4c's: lives that crashed with a join out, this seed; the last green seed's reach counts. */
+  /** Lives that crashed with a join out, this seed; the last green seed's reach counts. */
   #crashedJoins = 0
   reach: Reach | null = null
   /** CL5's count: the most bytes any link's queue in `flow` held on the last seed. */
@@ -176,7 +176,7 @@ export class Runner {
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
   readonly tapes: Recorder
-  /** R9's `call-replay` monitor: each method call of a `methods` seed replayed alone (calls.ts). */
+  /** The `call-replay` monitor: each method call of a `methods` seed replayed alone (calls.ts). */
   readonly calls = new CallReplay()
 
   constructor(module: WasmModule, o: Options) {
@@ -244,7 +244,7 @@ export class Runner {
       const name = readText(new Reader(input, 1))
       if (!this.#binds(name)) red(`world: server ${st.at} opened ${name}, a name the world does not bind`)
     } else if (kind === KIND.sub && this.#config === 'text-key' && !this.#o.readers) {
-      // S6's pick 19 (d), `hold.1`'s half: no life of `text-key` makes a local reader, so a call 3
+      // No life of `text-key` makes a local reader, so a call 3
       // is a `connect()` on `data` that subscribed.
       red(`outputs: server ${st.at} made a call 3 on text-key, where no life makes a local reader`)
     }
@@ -354,7 +354,7 @@ export class Runner {
     // A server life's client renews its lease as the world's clients do.
     this.#makeClient = (o) => new endpoint.WorldClient({ ...o, project: PROJECT })
     this.#sessionMs = endpoint.SESSION_MS
-    // S6's pick 2: the backing, which loads `data`, only with the TypeScript clients.
+    // The backing, which loads `data`, only with the TypeScript clients.
     this.#lifeData = (await import('../server/backing.ts')).lifeData
     this.#outputMonitor = new (await import('./outputs.ts')).Outputs()
     this.#listen = (await import('./listen.ts')).listen
@@ -510,13 +510,13 @@ export class Runner {
       } finally {
         this.counts.monitors += this.#history.spent + performance.now() - t0
       }
-      // C9a's pick 5: Porcupine over the seed's writes, each row a register with versions.
+      // Porcupine over the seed's writes, each row a register with versions.
       const t1 = performance.now()
       const bad = porcupine(this.#history.writes, otherRows(this.#folds(config), this.#history.writes))
       this.counts.porcupine += performance.now() - t1
       if (bad !== null) throw new Red('at its end', `monitor: porcupine: ${bad}`)
     }
-    // R9: each method call replayed alone, last of the monitors (spec/RECORDER.md 2.8).
+    // Each method call replayed alone, last of the monitors (spec/RECORDER.md 2.8).
     const trace = this.tapes.trace
     if (config === 'methods' && this.#makeClient !== null && trace !== null) {
       const red = await this.calls.seed(this.callFeed(worldTables), trace)
@@ -524,7 +524,7 @@ export class Runner {
     }
     const c = (k: number): number => this.sim.count(k)
     for (let k = 0; k < 4; k++) this.counts.fresh[k] = (this.counts.fresh[k] ?? 0) + c(7 + k)
-    // HT3's pick 13: the seed's refusals by code and its hand-offs by form.
+    // The seed's refusals by code and its hand-offs by form.
     for (let k = 1; k < 256; k++) this.counts.refused[k] = (this.counts.refused[k] ?? 0) + this.sim.refused(k)
     for (let k = 1; k <= HAND_FORMS; k++) this.counts.hands[k] = (this.counts.hands[k] ?? 0) + this.sim.hand(k)
     // CL5 (client DESIGN 5.5; 2.21): no link's queue in `flow` held more than its cap, on any life
@@ -537,7 +537,7 @@ export class Runner {
   }
 
   /**
-   * What R9's replay of a seed's calls needs (calls.ts): the life's client maker, and the world's
+   * What the replay of a seed's calls needs (calls.ts): the life's client maker, and the world's
    * bytes drawn from the fill a call's client is made with. A test gives its own tables.
    */
   callFeed(tables: Tables): Feed {
@@ -571,7 +571,7 @@ export class Runner {
     }
     try {
       const trips = checkSeed({ folds, history: this.#history, watches: this.#endpoints.map((p) => p.watch), nameOf: nameOf(config), notReady, finals })
-      // S5b's pick 13: `after-lapse` and `lapse-writer`, over `#sessions`' logs and every other group's.
+      // `after-lapse` and `lapse-writer`, over `#sessions`' logs and every other group's.
       const sessions = [0, 1].map((g) => readLog('#sessions', resourceId(PROJECT, '#sessions'), g, this.sim.log('#sessions', g)))
       const stop = this.#endpoints[0]?.stop ?? null
       if ((config === 'lapse' || this.#rests) && stop === null) throw new Red(`tick ${this.#tick}`, 'monitor: lapse-writer: client 0 never stopped')
@@ -579,7 +579,7 @@ export class Runner {
       this.counts.lapse.removed += lapse.removed
       this.counts.lapse.ended += lapse.ended
       this.counts.lapse.told += lapse.told
-      // C9b's pick 3: M-lease, over the same logs and each world client's lease writes.
+      // M-lease, over the same logs and each world client's lease writes.
       const lease = checkLease(sessions, this.#endpoints.map((p) => p.watch), stop?.session ?? null, this.#sessionMs)
       for (const k of Object.keys(lease) as (keyof LeaseCounts)[]) this.counts.lease[k] += lease[k]
       for (const p of this.#endpoints) this.counts.stopped += p.stopped
@@ -587,12 +587,12 @@ export class Runner {
       this.counts.still += trips.still
       this.counts.stillCopies += trips.copies
       this.clientReach = clientReach(this.#endpoints.map((p) => p.watch))
-      // S6's pick 19 (c): each server's last capture of each resource holds its fold's rows.
+      // Each server's last capture of each resource holds its fold's rows.
       if (this.#outputs !== null) {
         const red = this.#outputs.end(folds, this.#servers.map((s) => s.life))
         if (red !== null) throw new Red(`tick ${this.#tick}`, red)
       }
-      // R4b's pick 7: the D-monitors; R4c's pick 8, the reach counts.
+      // The D-monitors; the reach counts.
       const d = this.#derivation
       if (d !== null) {
         const totals = folds.get('totals') as Fold
@@ -621,7 +621,7 @@ export class Runner {
     // On `lapse` and a resting seed, not while client 0 is stopped: what the world filed for it waits for its stop's end.
     if (this.#endpoints.some((p) => p.stop !== null && this.#tick < p.stop.to)) return false
     // Nor while its stop is owed: a lease ask out past the world's calm holds the stop back (the
-    // 1,000-seed reading, C9b: `lapse` seed 903, a register with no answer for 2 s).
+    // 1,000-seed reading: `lapse` seed 903, a register with no answer for 2 s).
     if (this.#endpoints.some((p) => p.stopOwed)) return false
     // `run-writes`: once the world has settled and no Node holds an ask open, a handler's write of
     // a live life not yet ended never will: a run hands each down at its step's end.
@@ -651,7 +651,7 @@ export class Runner {
     return [0, 1].map((g) => this.sim.log(GROUPS, g))
   }
 
-  /** R4b's pick 6: what the deriver has still to do, in words, or null once each slot's restart point holds its last change record. */
+  /** What the deriver has still to do, in words, or null once each slot's restart point holds its last change record. */
   #derivedBehind(): string | null {
     const d = this.#derivation as Derivation
     const folds = this.#folds(this.#config)
@@ -748,7 +748,7 @@ export class Runner {
     }
   }
 
-  /** R4c's picks 5 and 6: D-lost and D-stop after each outside step. */
+  /** D-lost and D-stop after each outside step. */
   #derived(): void {
     const d = this.#derivation
     if (d === null) return
@@ -761,7 +761,7 @@ export class Runner {
   }
 
   /**
-   * A server life's client, seen by the world (R4c's pick 7 and count f): each bare mark as it
+   * A server life's client, seen by the world: each bare mark as it
    * goes, and each `#groups` join until it is answered.
    */
   #spied(c: Client, s: Server, d: Derivation): Client {
@@ -787,7 +787,7 @@ export class Runner {
     return c
   }
 
-  /** R4c's pick 4: the world cuts a resource's log, and the deriver record takes its floors. */
+  /** The world cuts a resource's log, and the deriver record takes its floors. */
   #cut(name: string): void {
     this.#derivation?.cut(this.sim.cut(name))
   }
@@ -817,7 +817,7 @@ export class Runner {
       if (kind === START) this.#start(s)
       const m = s.main as Main
       useMain(m)
-      // R4b's pick 5: a turn that only fell due ticks the main thread and takes nothing.
+      // A turn that only fell due ticks the main thread and takes nothing.
       const woke = kind === TURN && this.sim.woke(at)
       if (kind === TURN && !woke) this.counts.dueTurns++
       m.begin()
@@ -880,7 +880,7 @@ export class Runner {
     this.#apps.push(s.app)
     const outputs = this.#outputs
     if (outputs !== null) s.app.opened = (name, h) => { outputs.open(s.at, s.life, name, h.data) }
-    // R6's: on `still`, `--listen early` builds a listening view when the life opens `orders`; `late`, server 0's, keeps the handle's `data` for `#late`.
+    // On `still`, `--listen early` builds a listening view when the life opens `orders`; `late`, server 0's, keeps the handle's `data` for `#late`.
     if (this.#config === 'still' && this.#listen !== null) {
       const listen = this.#listen
       if (this.#o.still.listen === 'early') s.app.opened = (_name, h) => { listen(h.data, 1) }
@@ -910,7 +910,7 @@ export class Runner {
   }
 
   /**
-   * S6's pick 19: the `outputs` monitor's captures at the step's end, inside it, of each resource
+   * The `outputs` monitor's captures at the step's end, inside it, of each resource
    * the life opened in the step and each whose kind 7 or kind 8 items its takes held.
    */
   #captured(s: Server): void {

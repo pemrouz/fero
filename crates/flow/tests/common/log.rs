@@ -125,7 +125,7 @@ pub fn log_feed_with_nothing_past_joins_past_the_cursor() -> Result<(), String> 
     says(&log_from(&mut l, 1, 3, &[(a, 1)]), &["batch 3"])
 }
 
-/// F2's picks 3 and 5: once a fed batch has gone up, every batch goes up
+/// Once a fed batch has gone up, every batch goes up
 /// whole, so a reader joins the ring at `to` even where the ring's first
 /// entry holds no record past its cursor; one with a cursor ahead in one
 /// slot and behind in another shows it.
@@ -272,7 +272,7 @@ pub fn log_feed_empty_entry_goes_nowhere() -> Result<(), String> {
     says(&past(&mut l, 1, &[], 4), &["batch 2"])
 }
 
-/// F2's pick 6: Node feeds `Applied` for every committed index, in order,
+/// Node feeds `Applied` for every committed index, in order,
 /// so one past the next is a fault of Node's, which flow cannot serve
 /// across: the ring would have a hole no reader can be told of. Every
 /// reader of the group ends `retry`, whichever way it reads: one live at
@@ -311,7 +311,7 @@ pub fn applied_past_the_next_index_is_a_fault() -> Result<(), String> {
     says(&apply_at(&mut l, &u1(4, T), 5), &[])
 }
 
-/// F2's pick 6: a `LogFrom` flow cannot read, its slots and sequences of
+/// A `LogFrom` flow cannot read, its slots and sequences of
 /// two lengths or a sequence no version can name, ends the reader `retry`
 /// with a fault, and the group is served on.
 pub fn log_from_that_does_not_read_retries() -> Result<(), String> {

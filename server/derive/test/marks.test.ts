@@ -23,7 +23,7 @@ const start = (s: Script, g: Groups, name = NAME, h = H): Promise<Restart> =>
 
 /** A source slot's stream's mark at an output slot. */
 const at = (s: number, o: number, q: number, w: number): MarkAt => ({ slot: o, stream: sid(H, s), mark: BigInt(q) * 256n + BigInt(w) })
-/** A done mark of source slot `s` naming record `q` (R5), at home unless `o` says, `w` 255 unless it says. */
+/** A done mark of source slot `s` naming record `q`, at home unless `o` says, `w` 255 unless it says. */
 const done = (s: number, q: number, o = HOME, w = 255): MarkAt => ({ slot: o, stream: hid(H, s), mark: BigInt(q) * 256n + BigInt(w) })
 
 /** Why `p` rejected; it must have. */
@@ -379,7 +379,7 @@ test('the home slot is the slot of the name\'s text; the rows\' keys', () => {
   assert.equal(claimRow(0xabcn), 'claim:abc')
 })
 
-// ---- R5's done marks (the page's 6.5) ----
+// ---- The done marks (the page's 6.5) ----
 
 test('doneOf: each source slot\'s done mark at home names its record, the highest of two; another stream, slot or w is a fault', () => {
   assert.deepEqual([...doneOf(H, [done(1, 4), done(1, 9), done(2, 3)], HOME)].sort(), [[1, 9n], [2, 3n]])
@@ -389,7 +389,7 @@ test('doneOf: each source slot\'s done mark at home names its record, the highes
   assert.deepEqual([...doneOf(H, [done(1, 4)], null)], [], 'no home slot: none read')
 })
 
-test('restart: each cursor is the higher of the lowest mark\'s and the done mark\'s, a slot with a done mark alone too (derive-loop.7; R5)', async () => {
+test('restart: each cursor is the higher of the lowest mark\'s and the done mark\'s, a slot with a done mark alone too (derive-loop.7)', async () => {
   const { s, g } = await server()
   // Slot 1: record 7's write taken at 100, its done mark at 9. Slot 2: fn wrote home in record 4,
   // its done mark at 2, below. Slot 3: a done mark alone.

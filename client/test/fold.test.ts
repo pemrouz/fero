@@ -63,7 +63,7 @@ test('a run\'s change records go to lane() in one call with their versions, one 
   await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: { n: 1, m: 1 } }), rec(2, { rows: [K], path: ['n'], value: 2 }), rec(1, { rows: [J], value: 'j' })] }])
   assert.equal(s.client.folds.lanes - lanes, 1, 'one lane() call a run')
   assert.equal(s.client.folds.commits - commits, 1, 'one commit object a run')
-  assert.equal(s.client.folds.runs - runs, 1, 'CL3 counts the run once (C9c)')
+  assert.equal(s.client.folds.runs - runs, 1, 'CL3 counts the run once')
   assert.deepEqual(h.value[K], { n: 2, m: 1 }, 'the field write folded')
   assert.equal(h.value[J], 'j')
   const c = k.got.at(-1)!.c
@@ -113,7 +113,7 @@ test('one commit object per selection per commit, shared by every link on it; a 
   await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: 1 }), rec(1, { rows: [J], value: 2 })] }])
   assert.equal(a.got.at(-1)!.c, b.got.at(-1)!.c, 'one object')
   assert.equal(s.client.folds.commits - commits, 2, 'the whole\'s and the partition\'s')
-  assert.deepEqual([s.client.folds.delivered - delivered, s.client.folds.made - made], [2, 2], 'CL3: one object for each selection handed the run (C9c)')
+  assert.deepEqual([s.client.folds.delivered - delivered, s.client.folds.made - made], [2, 2], 'CL3: one object for each selection handed the run')
   const pc = p.got.at(-1)!.c
   assert.deepEqual(pc.diff.map((e: Any) => e.key), [K])
   assert.equal(pc.version, versionText(0, 1))

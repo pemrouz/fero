@@ -204,7 +204,7 @@ fn a_feed_of_a_deriver_readers_stream_panics() {
 }
 
 /// The slot leader's own stream, in which a handler's writes go, has no
-/// lease either (L1's pick 2).
+/// lease either.
 #[test]
 #[should_panic(expected = "the slot leader's own, which has no lease")]
 fn a_feed_of_the_slot_leaders_own_stream_panics() {

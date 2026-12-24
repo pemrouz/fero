@@ -33,7 +33,7 @@ use crate::tail::{Spot, Tail};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Found {
     /// Nothing: the row is not there, or the field is missing, its parent
-    /// is, or it holds `undefined` (spec/SURFACE.md 5.6, A2's pick 5).
+    /// is, or it holds `undefined` (spec/SURFACE.md 5.6, pick 5).
     Missing,
     /// A number, as its bits.
     Number(u64),
@@ -58,7 +58,7 @@ pub(crate) struct Want<'o> {
 }
 
 /// One read of a key's value at the log end, for every rule that needs
-/// it (spec/SURFACE.md 5.6, A2's pick 1).
+/// it (spec/SURFACE.md 5.6, pick 1).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EndRead {
     /// What `shape-rule.3` or `shape-rule.2` refuses a field write or
@@ -133,7 +133,7 @@ fn end_value<'a>(
 impl Group {
     /// The value at the log end of a key there, found at `at`, read once
     /// for what `want` asks of a write or (with `remove`) a remove at
-    /// `path` (spec/SURFACE.md 5.6, A2's pick 1). For a field: what
+    /// `path` (spec/SURFACE.md 5.6, pick 1). For a field: what
     /// `shape-rule.3` and `shape-rule.2` refuse (DESIGN 2.5): `bad-shape`
     /// for a write that steps below bytes by a name that is not an index
     /// or `length`, which `wire`'s edits refuse (`Inherited`) and `data` 5

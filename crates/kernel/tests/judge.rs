@@ -893,9 +893,8 @@ fn a_write_below_bytes_with_a_stale_guard_is_refused_bad_shape_not_conflict() {
 }
 
 /// The owner's answer V5-48: a legal field write beside bytes judged and
-/// not yet applied goes through, where step B11's judge left it out, and
-/// so does one below where bytes were, once a record judged past them
-/// replaced them (DESIGN 2.5).
+/// not yet applied goes through, and so does one below where bytes were,
+/// once a record judged past them replaced them (DESIGN 2.5).
 #[test]
 fn a_write_beside_bytes_not_yet_applied_is_taken() {
     let mut j = Bench::lead(1);

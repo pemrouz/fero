@@ -86,7 +86,7 @@ export type Keep = (resource: string, row: string, v: Parts) => boolean
 const after = (a: Parts, b: Parts): boolean => a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq)
 
 /**
- * The finish's rule for a seed's writes (`churn`, C9a's pick 2, amended after its first run): a
+ * The finish's rule for a seed's writes (`churn`): a
  * write to a row is taken when no remove sent to that row may have applied after it, so a row a
  * remove told `unknown` (or never answered) went to is left out, and else only writes above the
  * highest remove told `done`. A refused remove changes no row (F-02). F-02 and M-rows hold the
@@ -188,7 +188,7 @@ export class App {
   #link: Link | null = null
   /**
    * Client 1's link on one partition of `orders`, row `p3` (`base`), once made: `flow`'s
-   * partition subscription (selector 2) against the client, for M-flow (C6; 7.2 item 16).
+   * partition subscription (selector 2) against the client, for M-flow (7.2 item 16).
    */
   #part: Link | null = null
   /** The highest version of each row the client has seen: a `done`'s, a `conflict`'s current, a callback entry's. */
@@ -239,7 +239,7 @@ export class App {
     this.#history = history
   }
 
-  /** Set by the runner: in the heal, no write of the seed is told done yet, so the app writes on (2.1, S4b's heal note). */
+  /** Set by the runner: in the heal, no write of the seed is told done yet, so the app writes on (2.1). */
   writeInHeal = false
 
   /** Whether one of its writes was told `done`. */
@@ -502,7 +502,7 @@ export class App {
     const over = name !== 'orders' ? null : this.#index === 0 && !this.#wholeGone ? this.#link : key === PART_LINK ? this.#part : null
     // A link app code holds only once its first call has run: before its picture, `h.cursor` is
     // `not-ready` (`connect.2`), and another selection may already hold the row (a `get`'s read;
-    // the 1,000-seed reading, C9b: `base` seed 296).
+    // the 1,000-seed reading: `base` seed 296).
     const called = over === this.#link ? this.#connect === 'called' : this.#partConnect === 'called'
     let link: { what: string, at: Parts | undefined } | null = null
     if (held !== null && over !== null && called) {
@@ -548,7 +548,7 @@ export class App {
   #twin: Link | null = null
 
   /**
-   * On `churn`, client 0's links on `orders` (C9a's pick 4, retuned after its first runs): once its
+   * On `churn`, client 0's links on `orders` (`orders`): once its
    * whole has called, a link on row `p3` inside it, which sends no SUB of its own (`selection.4`);
    * then, drawn, a second whole link, which sends none either and is disconnected at once
    * (`hold.1`); then, drawn, its first whole disconnected, so that row's link subscribes from the
@@ -648,7 +648,7 @@ export class App {
 
   /**
    * Every open resolved, every write ended, no read waits and client 0's whole link is ready:
-   * none to wait for. The link's readiness is C6's (M-finish reads it after the heal): a link
+   * none to wait for. M-finish reads the link's readiness after the heal: a link
    * lost late in a seed sends its SUB again, and its picture may still be on its way.
    */
   settled(): boolean {

@@ -342,7 +342,7 @@ test('expired: the marks are read again; at or past the earliest kept record the
   w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
   await go(w, 10)
   assert.equal(w.g.log.filter((x) => x === 'marks').length, marksRead + 1, 'read again')
-  assert.ok(!w.g.log.includes('point'), 'past the cut at the first read: no fresh point (R5)')
+  assert.ok(!w.g.log.includes('point'), 'past the cut at the first read: no fresh point')
   assert.equal(w.loop.counts.lives, 2, 'a new life at once, with no pause')
   assert.equal(w.loop.counts.expired, 0)
   const g0 = w.src.live().find((x) => x.sub.group === 0) as { sub: Sub }
@@ -632,7 +632,7 @@ test('a SUB that throws closes the life\'s SUBs already open before the throw go
   assert.deepEqual(closed, [1], 'the first SUB is closed, the one that threw is not')
 })
 
-// R4c's amendment: each runner made its own streams, so a deriver stopped and started again
+// Once each runner made its own streams, so a deriver stopped and started again
 // under its name on the same client found its streams' ids held by the first runner's, and every
 // life of the second ended there.
 test('a deriver stopped, then started again under its name on the same client, takes its streams again', async () => {
@@ -653,9 +653,9 @@ test('a deriver stopped, then started again under its name on the same client, t
   assert.ok(await settled(again.stop()))
 })
 
-// ---- R5: the done stream and the fresh read before a stop (the page's 6.5) ----
+// ---- The done stream and the fresh read before a stop (the page's 6.5) ----
 
-test('expired: a read below the cut is made again at a fresh point of the target; a done mark there past the cut, it jumps (derive-loop.6, .7; R5)', async () => {
+test('expired: a read below the cut is made again at a fresh point of the target; a done mark there past the cut, it jumps (derive-loop.6, .7)', async () => {
   const runs: string[] = []
   const w = await world((e) => { runs.push(e.version) }, { before: (b) => { ranTo(b.g, SA0, 2) } })
   await go(w, 6)
@@ -678,7 +678,7 @@ test('expired: a read below the cut is made again at a fresh point of the target
   await w.loop.stop()
 })
 
-test('expired: a fresh point not reached ends the life as a failure: a pause, then a life from the marks, not a stop (R5)', async () => {
+test('expired: a fresh point not reached ends the life as a failure: a pause, then a life from the marks, not a stop', async () => {
   const w = await world(() => undefined, { before: (b) => { ranTo(b.g, SA0, 2) } })
   await go(w, 6)
   w.g.points.push(false)
@@ -723,7 +723,7 @@ test('expired: stop() while a fresh point is awaited ends the loop at once, with
   assert.equal(w.g.log.filter((x) => x === 'marks').length, 2, 'no read after the stop')
 })
 
-test('a life\'s done marks go on its done stream once each write is answered, and the next life starts past them (R5)', async () => {
+test('a life\'s done marks go on its done stream once each write is answered, and the next life starts past them', async () => {
   const runs: string[] = []
   const w = await world((e, x) => {
     runs.push(e.version)

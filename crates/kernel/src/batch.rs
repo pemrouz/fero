@@ -89,7 +89,7 @@ pub(crate) enum Fit {
 pub(crate) enum Put<'a> {
     /// A data change, copied whole from the ask.
     Change(&'a Change<'a>),
-    /// An op's record (`judged-writes.2`; spec/SURFACE.md 5.6, A2's pick
+    /// An op's record (`judged-writes.2`; spec/SURFACE.md 5.6, pick
     /// 7): an update of the change's key, its row key and field path
     /// copied from the ask, that sets the result the judge made.
     Set(&'a Change<'a>, &'a [u8]),
