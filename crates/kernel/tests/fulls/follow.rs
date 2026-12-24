@@ -9,7 +9,7 @@ use kernel::members::{self, Change, Machines, FULL, RETIRING};
 
 use super::*;
 use crate::heals::{
-    founding, healthy, model, peer, step, updated, who, Built, Got, St, A, AGAIN, B, C, D, EVICT, NOW, T0, W,
+    founding, healthy, model, peer, step, updated, who, Built, Got, St, A, AGAIN, B, C, D, EVICT, LEAVE, NOW, T0, W,
 };
 
 /// One voter, `A`, placed with `B` and `C`, which are not in the config.
@@ -93,6 +93,27 @@ fn a_full_learner_caught_up_is_not_promoted() -> Result<(), String> {
 fn a_full_voter_caught_up_holds_back_a_surplus_removal() -> Result<(), String> {
     same("not full", step(&four()), Got::Remove(D))?;
     same("B full", step(&four().says(B, FULL)), Got::Wait)
+}
+
+/// A full voter does not answer now for a leave either (HEAL 2.7): of
+/// three voters, `B` leaving and `C` full, the voters left that answer
+/// are `A` alone, no majority, so `B` has no yes; past `leave.ms`, `C` is
+/// removed as a voter that does not answer is.
+fn a_full_voter_does_not_answer_for_a_leave() -> Result<(), String> {
+    let asked = |w: &W, age: u64| {
+        let mut b = w.build();
+        b.heal.leave(peer(B), NOW - age, LEAVE);
+        b
+    };
+    let w = healthy().says(B, RETIRING);
+    let mut b = asked(&w, 0);
+    b.step(NOW);
+    same("not full: the yes", b.heal.yes(), Some((peer(B), 12)))?;
+    let w = w.says(C, FULL);
+    let mut b = asked(&w, 0);
+    same("C full: the step", b.step(NOW), Got::Wait)?;
+    same("C full: the yes", b.heal.yes(), None)?;
+    same("C full, past leave.ms", asked(&w, LEAVE).step(NOW), Got::Remove(C))
 }
 
 /// A learner that says full and retiring together is not promoted either.
@@ -280,6 +301,7 @@ fn a_full_leader_is_never_gone_and_still_heals() -> Result<(), String> {
 pub const ROWS: Table = &[
     ("a_full_learner_caught_up_is_not_promoted", a_full_learner_caught_up_is_not_promoted),
     ("a_full_voter_caught_up_holds_back_a_surplus_removal", a_full_voter_caught_up_holds_back_a_surplus_removal),
+    ("a_full_voter_does_not_answer_for_a_leave", a_full_voter_does_not_answer_for_a_leave),
     ("a_learner_full_and_retiring_is_not_promoted", a_learner_full_and_retiring_is_not_promoted),
     ("the_table_keeps_when_a_machine_first_said_full", the_table_keeps_when_a_machine_first_said_full),
     ("a_row_says_full_and_is_gone_past_evict_after", a_row_says_full_and_is_gone_past_evict_after),

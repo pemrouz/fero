@@ -64,10 +64,10 @@ use rule::plants::Plants;
 /// their band, a data write of each kind refused at both levels and taken
 /// once freed, a call's take refused once low, `#sessions` set low alone,
 /// a hand-in's change and a whole hand-in refused, a full learner not
-/// promoted and a full voter not counted as holding the commit, a machine
-/// full past `evict.after` gone to healing, told once by the table, and a
-/// short leader handing its group to a voter with room, its group kept
-/// awake until then.
+/// promoted and a full voter not counted as holding the commit nor as
+/// answering for a leave, a machine full past `evict.after` gone to
+/// healing, told once by the table, and a short leader handing its group
+/// to a voter with room, its group kept awake until then.
 const PLANTS: &[(&str, &str)] = &[
     ("journal.15", "space_below_the_threshold_is_low"),
     ("journal.15", "space_exactly_at_the_threshold_is_short_not_low"),
@@ -89,6 +89,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("journal.15", "a_whole_hand_in_with_a_set_is_refused_whole"),
     ("journal.15", "a_full_learner_caught_up_is_not_promoted"),
     ("journal.15", "a_full_voter_caught_up_holds_back_a_surplus_removal"),
+    ("journal.15", "a_full_voter_does_not_answer_for_a_leave"),
     ("journal.15", "a_full_voter_past_evict_after_is_gone"),
     ("journal.15", "a_full_learner_past_evict_after_is_dropped"),
     ("journal.15", "the_table_tells_full_past_evict_after_once"),
