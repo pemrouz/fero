@@ -1,0 +1,238 @@
+Error: Temporal property LeaveEnds was violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = FALSE
+/\ cut = {}
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"run", "run", "run">>
+/\ ncut = 0
+/\ fault = FALSE
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {}
+/\ gok = <<0>>
+/\ saw = <<{}, {}, {}>>
+/\ ncrash = 0
+/\ held = <<FALSE>>
+/\ begun = FALSE
+
+State 2: <Next line 595, col 18 to line 595, col 41 of module Steady>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = FALSE
+/\ cut = {}
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 0
+/\ fault = FALSE
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {}
+/\ gok = <<0>>
+/\ saw = <<{}, {}, {}>>
+/\ ncrash = 0
+/\ held = <<FALSE>>
+/\ begun = TRUE
+
+State 3: <Next line 595, col 18 to line 595, col 41 of module Steady>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = FALSE
+/\ cut = {{2, 3}}
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 1
+/\ fault = TRUE
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {}
+/\ gok = <<0>>
+/\ saw = <<{}, {}, {}>>
+/\ ncrash = 0
+/\ held = <<FALSE>>
+/\ begun = TRUE
+
+State 4: <Next line 595, col 18 to line 595, col 41 of module Steady>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = FALSE
+/\ cut = {{2, 3}}
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 1
+/\ fault = TRUE
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {}
+/\ gok = <<0>>
+/\ saw = <<{}, {}, {1}>>
+/\ ncrash = 0
+/\ held = <<FALSE>>
+/\ begun = TRUE
+
+State 5: <Next line 595, col 18 to line 595, col 41 of module Steady>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = FALSE
+/\ cut = {{2, 3}}
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 1
+/\ fault = TRUE
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {[g |-> 1, t |-> "ask", i |-> 0, s |-> 1, d |-> 2]}
+/\ gok = <<0>>
+/\ saw = <<{}, {}, {1}>>
+/\ ncrash = 0
+/\ held = <<FALSE>>
+/\ begun = TRUE
+
+State 6: <Next line 595, col 18 to line 595, col 41 of module Steady>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = FALSE
+/\ cut = {{2, 3}}
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 1
+/\ fault = TRUE
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {[g |-> 1, t |-> "ask", i |-> 0, s |-> 1, d |-> 2]}
+/\ gok = <<0>>
+/\ saw = <<{}, {1}, {1}>>
+/\ ncrash = 0
+/\ held = <<FALSE>>
+/\ begun = TRUE
+
+State 7: <Next line 595, col 18 to line 595, col 41 of module Steady>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = TRUE
+/\ cut = {{2, 3}}
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 1
+/\ fault = TRUE
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {[g |-> 1, t |-> "ask", i |-> 0, s |-> 1, d |-> 2]}
+/\ gok = <<0>>
+/\ saw = <<{}, {1}, {1}>>
+/\ ncrash = 0
+/\ held = <<FALSE>>
+/\ begun = TRUE
+
+State 8: <Next line 595, col 18 to line 595, col 41 of module Steady>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = TRUE
+/\ cut = {{2, 3}}
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"],
+      [v |-> {1, 2}, l |-> {}, t |-> "c"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 1
+/\ fault = TRUE
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {[g |-> 1, t |-> "ask", i |-> 0, s |-> 1, d |-> 2]}
+/\ gok = <<0>>
+/\ saw = <<{}, {1}, {1}>>
+/\ ncrash = 0
+/\ held = <<FALSE>>
+/\ begun = TRUE
+
+State 9: <Norm line 439, col 3 to line 446, col 81 of module Steady>
+/\ has = <<<<2, 3, 2>>>>
+/\ lms = TRUE
+/\ cut = {{2, 3}}
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"],
+      [v |-> {1, 2}, l |-> {}, t |-> "c"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 1
+/\ fault = TRUE
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {[g |-> 1, t |-> "ask", i |-> 0, s |-> 1, d |-> 2]}
+/\ gok = <<0>>
+/\ saw = <<{}, {1}, {1}>>
+/\ ncrash = 0
+/\ held = <<FALSE>>
+/\ begun = TRUE
+
+State 10: <Next line 595, col 18 to line 595, col 41 of module Steady>
+/\ has = <<<<2, 3, 2>>>>
+/\ lms = TRUE
+/\ cut = {}
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"],
+      [v |-> {1, 2}, l |-> {}, t |-> "c"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 1
+/\ fault = TRUE
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {[g |-> 1, t |-> "ask", i |-> 0, s |-> 1, d |-> 2]}
+/\ gok = <<0>>
+/\ saw = <<{}, {1}, {1}>>
+/\ ncrash = 0
+/\ held = <<FALSE>>
+/\ begun = TRUE
+
+State 11: <Next line 595, col 18 to line 595, col 41 of module Steady>
+/\ has = <<<<2, 3, 3>>>>
+/\ lms = TRUE
+/\ cut = {}
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"],
+      [v |-> {1, 2}, l |-> {}, t |-> "c"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 1
+/\ fault = TRUE
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {[g |-> 1, t |-> "ask", i |-> 0, s |-> 1, d |-> 2]}
+/\ gok = <<0>>
+/\ saw = <<{}, {1}, {1}>>
+/\ ncrash = 0
+/\ held = <<FALSE>>
+/\ begun = TRUE
+
+State 12: <Next line 595, col 18 to line 595, col 41 of module Steady>
+/\ has = <<<<2, 3, 3>>>>
+/\ lms = TRUE
+/\ cut = {}
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"],
+      [v |-> {1, 2}, l |-> {}, t |-> "c"] >> >>
+/\ ph = <<"stop", "down", "run">>
+/\ ncut = 1
+/\ fault = TRUE
+/\ ldr = <<0>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {}
+/\ gok = <<0>>
+/\ saw = <<{}, {1}, {1}>>
+/\ ncrash = 1
+/\ held = <<FALSE>>
+/\ begun = TRUE
+
+State 13: Stuttering
