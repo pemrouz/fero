@@ -93,7 +93,7 @@ pub struct Loop {
     /// brings find it awake: 500 µs, a guess H11 sets; 0 for none.
     pub after_wake_ns: u64,
     /// The most inputs in a row whose seal the loop holds while it has the
-    /// next in hand: 16, a guess; 0 for none.
+    /// next in hand: 16, the value the laptop read (V5-82); 0 for none.
     pub hold: u32,
 }
 
