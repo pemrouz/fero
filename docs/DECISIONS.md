@@ -929,3 +929,16 @@ Consequences:
 - V5-52's point is held by the full-stack world, whose monitor `call-ends` wants each call's own value: a call told `skipped` has none.
 - What the study still owed goes to the plain model (models/leader-path, "Still owed").
 - No rule, budget, bar or byte shape moves.
+
+## V5-79 — PERF-09 on shared kernel threads: one cut round at the split first (2026-12-24; the owner's answer to card 0024)
+
+Context: V5-68 sent PERF-09's laptop reading after the kernel threads back to the owner if it missed. The laptop's fourth sitting ([perf/laptop/results/2026-12-23](../perf/laptop/results/2026-12-23/README.md)) read 313,302 writes a second on shared kernel threads, against 500,000 and against 267,001 for the build before them. The work did not split as spec/SHELL.md 2.15 planned: the leader's two group threads together did 1.47 times one thread's work a write, where the plan allowed 1.3, and the busiest 74 % of it, where the plan allowed 60 %. Each took frame parts of about 13 asks where one thread takes whole frames of about 64, and member frames took twice their share. The group threads had work for 83 to 90 % of the window, and the journal's writes and flushes 81 to 87 %. [Card 0024](../spec/cards/0024-shared-speed.md) asked what next.
+
+Decision: **one cut round at the work shared kernel threads add** (A). It aims at the plan's own bounds, the busiest thread at most 60 % of one thread's work a write and the sum at most 1.3 times. The journal is looked at beside it: why its flushes slowed, and its share of the window. Each cut is kept only by the kept rule (spec/SHELL.md 5.5). Then PERF-09 is read again on the laptop. If it still misses, the cause and the change it needs go to the owner.
+
+REJECTED: B, accepting the miss for slice 1 and going on to PERF-11's and P4's rounds, which leaves the split's extra work until a round happens to cut it.
+
+Consequences:
+- Slice 1 stays open on PERF-09. No later slice's code waits on it (V5-68).
+- The round's frame is written on spec/SHELL.md 5.5 before its first run. PERF-11's and P4's rounds come after it.
+- No bar, budget or byte shape moves.

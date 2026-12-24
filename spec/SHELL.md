@@ -1260,7 +1260,7 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 
 #### What is owed
 
-- **PERF-09 on shared threads** misses, so it is the owner's again (V5-68; 7.3 item 21).
+- **PERF-09 on shared threads first** (V5-79): one cut round at the work the split adds, the journal looked at beside it, then PERF-09 read again on the laptop.
 - **The other misses, in order** (V5-63): PERF-11, then P4's batch line, a cut round each; PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
 - **PERF-11's next cut:** one copy of a round's shared parts. Today Node copies them into every link's frame. It would put them once in a buffer of `NodeOut`, whose spans each frame names, and `io` would make that buffer one `Arc<[u8]>`, so the kernel holds none (CP7). Moving `flow` to the link threads is no cut, since PERF-11 counts every thread. On shared threads each of a follower's threads sends at its own pace, so links carry more and smaller frames, which costs more: a follower there spends about 45 % more processor time than with one kernel thread for the same deliveries. Holding a link's next frame while the last is on its way was tried and gathered nothing.
 - **P4's batch line** on shared threads, where the plain case misses (0.739 ms) though one kernel thread holds it (0.197): the spin's dial moved nothing, so next a gather made ahead of the take. Takes fill 57 % of the main thread's windows there, against 34 % with one kernel thread.
@@ -1297,7 +1297,7 @@ A row is split from the batch where 4 or 5 first fails until both hold again. It
 What this page designs is built, but for:
 
 - **The last check of the shared kernel threads** (2.15): the 1,000-seed sweep under `one` and `group` against the kept lines, and `kernel-vs-best` on the wire and the kernel as they stand.
-- **The cut rounds owed**, as 5.5's "What is owed" says. Each miss closes with its cut round and a laptop reading that holds. PERF-09's miss on shared threads is the owner's (7.3 item 21).
+- **The cut rounds owed**, as 5.5's "What is owed" says. Each miss closes with its cut round and a laptop reading that holds. PERF-09's round comes first (V5-79).
 - **RT2**, the 24-hour run (5.5). It also reads what a long life holds of lapses ([server/DESIGN.md](../server/DESIGN.md) 7.2).
 - **A nightly job** (BUILD 4.2): ASan and TSan over `io` and `node` (5.2), and a look for known faults in the versions [crates.json](crates.json) lists (V5-58).
 - **P7**, the floors on three separate disks, before the first release (V5-47). It sets how PERF-08's 0.5 ms splits between Rust and the main thread ([NOTES](NOTES.md) 48).
@@ -1338,6 +1338,6 @@ Two things stand in for a later slice's, by the owner's leave (V5-61):
 
 ### 7.3 Owner points
 
-Two are open. 2.15 holds one: what the viewer's check takes when a killed leader's tape holds no seal of its term. Items 1 to 20 are answered (V5-47, V5-58 to V5-63, V5-67, V5-71). Item 21 is PERF-09's miss on shared threads, 313,302 against 500,000: one cut round at the split's extra work and the journal, or the miss accepted for slice 1 ([card 0024](cards/0024-shared-speed.md)).
+One is open, and 2.15 holds it: what the viewer's check takes when a killed leader's tape holds no seal of its term. Items 1 to 21 are answered (V5-47, V5-58 to V5-63, V5-67, V5-71, V5-79).
 
 Three open owner points of [HEAL.md](HEAL.md) 7.3 change what this page says: item 10, a tainted copy that heals in place of the `group-tainted` stop (2.5, 2.14); item 11, an open that comes too early (2.12); item 12, a restart after a crash that waits out the lease (2.4).
