@@ -612,8 +612,6 @@ Words used here, in 5.9 and in 5.10, beside those of "Before you read":
 - `server/test/run.test.ts`: S1 pick 11. `hand.test.ts` holds the hand-in's form.
 - A merge's M1 is in 5.9.
 
-No world draws a batch, a merge or a room write yet; the `judge` configuration will (5.1). So `crates/sim-run/tests/kernel.rs` lists `writer-judging.6`, `field-records.1`, `room-write.1` and `.2` as turning no table of the simulator red (`undrawn`). They bite in the kernel's own tests.
-
 ### 5.9 Merges and rooms
 
 A **merge**, `op.merge(fields)`, sets the named fields of a row and leaves the others (`field-records.1`). A **room** is all the rows under one first step, in a resource whose row keys have two steps. `room.set(rows)` replaces a room whole and `room.remove()` empties it (`room-write.1`, `.2`).
@@ -1020,14 +1018,13 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **30. A take past 4 GiB stops the kernel thread.** While something listens, a take holds each changed row twice in one buffer with `u32` offsets, and its item's length is a `u32` too (SHAPES 10.3). So about 32 rows near 64 MiB, changed in one take, reach it. The window's saved copies have the same bound at about 64 such rows, listening or not. The thread panics, so no wrong answer goes out. Closes with `row-store.8` in slice 2 ([HEAL](HEAL.md) 2.16). A read-again item of more than 64 such rows would meet the same `u32`, and a wider item is a byte shape, the owner's.
 - **32. A hand edit in `data`'s built files is not caught.** `tools/data.mjs --check` compares build ids, so an edit inside `dist/` that still loads passes. It needs `data`'s build to write a list of its files' hashes.
 - **34. A plain handed-in write that no batch could hold is taken while the batch before waits for its place in the log** (5.6, "A gap, not fixed yet"). Its record passes 1 MiB; it should be `too-large`, as a hand-in taken whole already is. The way: the same check in `crates/kernel/src/hand.rs`, for each write. Closes at A3's next frame, with item 16.
-
 - **35. The fence table has no bound** (5.16): an entry a lock name a slot was written under, never taken out (`fence-tokens.2`). A cap that dropped one would let an older holder through, so the bound is in how the lock library names locks. Closes with it (slice 6).
-- **36. `undrawn` gains `fence-tokens.1` and `.2`** in `crates/sim-run/tests/kernel.rs`, each turning no table red and biting in a switched copy of `crates/kernel/tests/fences.rs`. Until then that test is red. Closes with the world lane's next change to that file.
+- **36. The simulator meets locks.** `undrawn` in `crates/sim-run/tests/kernel.rs` gains `"fence-tokens.1"`, `"fence-tokens.2"` (`[&str; 14]`), biting in a switched copy of the kernel's `tests/fences.rs`. KM5 leaves out a `lock` guard, judged now; it takes an add of a text, as the kernel's `G::LeftOut` (`tests/nodes/mod.rs`): in `crates/sim/src/kernel_events/bench.rs`, `Ask`'s `lock` becomes `text_add`, `write()`'s guard `self.guard.map_or(Guard::None, |seq| Guard::Version(version(seq)))`, and a `text_add` returns `put_ask_op_write(&mut out, self.marked, &rows, &path, &bytes(&Value::Text("a".into())), guard, Op::Add)`'s bytes; in `marks.rs`, KM5 asks `.text_add()`, "an add of a text is left out". Until then KM5 and four sim-run tests are red. Closes with the world lane's next change there.
 - **37. The snapshot's fence table** (SHAPES 9, field 8, table 2): the cut writes the applied layer, by slot and then name, rising, and the load fills both layers. Until then a copy loaded from one starts with no fences; no running server loads one yet. Closes with the healing lane's next change to `snap.rs`.
 
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).
-- **14.** Twelve rules turn no table of the simulator red, since no world draws what they judge. `crates/sim-run/tests/kernel.rs` pins them so (`undrawn`), and each bites in the kernel's own tests.
+- **14.** The rules no world draws are pinned `undrawn` (`crates/sim-run/tests/kernel.rs`), each biting in the kernel's own tests.
 - **16.** A plain field write's row is checked, and a merge's (5.16 pick 5).
 - **29.** The writer time a ttl counts from never goes back in a term (5.13).
 - **31.** A quiet group's row expires at a tick, with no write to wake it (5.13).
