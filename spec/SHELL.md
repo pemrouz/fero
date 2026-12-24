@@ -119,7 +119,7 @@ A link thread moves what it is handed into each link's own write buffer at once,
 
 A kernel thread waits in one place, a park until its next tick. A sender counts its send on the thread's `Bell` and then unparks it. The thread parks only when it has taken every item counted, and a park after an unpark returns at once, so no wake is lost. A link thread unparks once, at its pass's end, so the first send of a pass may wait for that pass (at most 1 MiB read a link).
 
-The pin "no lock, no wait" (5.5) wants 0 **blocks**. A block is a park that ran to its timeout while an item came whose wake was still not there 10 ms later. A pause of the ask inbox is not a block, since the thread goes on stepping.
+The pin "no lock, no wait" (5.5) wants 0 **blocks**. A block is an item counted while the thread parks whose wake comes 10 ms or more after its count. A pause of the ask inbox is no block: the thread goes on stepping.
 
 #### The wake
 
