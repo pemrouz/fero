@@ -2878,10 +2878,10 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
         NodeIn::LinkUp { .. } => 9,
         NodeIn::LinkDown { .. } => 10,
         NodeIn::Durable { .. } => 4,
+        NodeIn::Free { .. } => 26,
         NodeIn::Boot { .. } => 6,
-        NodeIn::Back { .. } => 21,
+        NodeIn::Back { .. } | NodeIn::Log { .. } => 21,
         NodeIn::Sent { .. } => 20,
-        NodeIn::Log { .. } => 21,
         NodeIn::Line(c) => match c {
             LineCall::HandIn(_) => 8,
             LineCall::Take(_) => 11,

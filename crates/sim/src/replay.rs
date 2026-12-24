@@ -580,6 +580,7 @@ fn replay_with(
             // The disk's answers (spec/SHELL.md 5.1), their rows read from
             // the life's view.
             Event::Fsync { durable } => NodeIn::Durable { chain: durable },
+            Event::Free { free, written, reserve, threads } => NodeIn::Free { free, written, reserve, threads },
             Event::Boot { first, last, end } => {
                 // Under `group`, the piece holds the thread's group's rows
                 // in its range alone.

@@ -628,3 +628,27 @@ fn a_close_of_sessions_keeps_the_writer_s_numbers() {
     assert_eq!(t.proposed(SESSIONS, 0), [lapse(7, s, 2)], "the writer's next number in the slot");
     t.done();
 }
+
+/// A short thread (spec/HEAL.md 2.11): `#sessions` takes a register and
+/// `orders` refuses a data write `disk-full`; once low, `#sessions`
+/// refuses one too. The post names a reserve of 64 MiB; the threshold
+/// adds an empty group's snapshot room, 64 KiB.
+#[test]
+fn sessions_takes_writes_while_short_and_refuses_them_once_low() {
+    let mut t = T::new(7);
+    t.gain(SESSIONS, 0);
+    t.gain(ORDERS, 0);
+    let threshold = (64 << 20) + (64 << 10);
+    let post = |t: &mut T, free: u64| t.step(NodeIn::Free { free, written: 0, reserve: 64 << 20, threads: 1 });
+    post(&mut t, threshold + (512 << 10));
+    let s = session(0, 1);
+    t.register(s, 0);
+    let p = part(0);
+    let data = t.send(&set(ORDERS, &[&p, "r"], s, 1));
+    assert_eq!(t.said(), [(data, wire::code::DISK_FULL)]);
+    post(&mut t, 0);
+    let k = lease(s);
+    let renew = t.send(&set(SESSIONS, &[&k], s, 2));
+    assert_eq!(t.said(), [(renew, wire::code::DISK_FULL)]);
+    t.done();
+}
