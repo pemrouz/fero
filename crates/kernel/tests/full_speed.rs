@@ -39,13 +39,15 @@ extern crate alloc;
 use core::hint::black_box;
 use std::time::Instant;
 
-use kernel::{Ask, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
-use wire::ask::{put_ask_write, AskParts, Guard, Item};
+use kernel::{Chunks, Effects, Group, GroupOpts, Input};
+use wire::ask::{put_ask_write, Guard};
 use wire::change::{Step, Type};
-use wire::value::{put_value, Value};
-use wire::{Keys, Reader};
+use wire::value::Value;
+use wire::Keys;
 
 mod common;
+use common::ask::{enc, obj, text};
+use common::writer::{done, seal, settle, Writer};
 #[path = "common/timing.rs"]
 mod timing;
 use timing::{median, places, shown, tenths};
@@ -63,12 +65,6 @@ const ROWS: u64 = 4096;
 const WARM: usize = 3;
 const TIMED: usize = 9;
 
-fn enc(v: &Value) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_value(&mut out, v);
-    out
-}
-
 /// A whole-row set of `value` on `["p", row]`, or its remove.
 fn write(row: &str, value: Option<&[u8]>) -> Vec<u8> {
     let rows = [Step::Text("p"), Step::Text(row)];
@@ -78,13 +74,12 @@ fn write(row: &str, value: Option<&[u8]>) -> Vec<u8> {
     out
 }
 
-/// One group that leads, and its client's numbers.
+/// One group that leads, and its client.
 struct Side {
     g: Group,
     c: Chunks,
     fx: Effects,
-    next: u64,
-    floor: u64,
+    w: Writer,
     index: u64,
     row: u64,
     value: Vec<u8>,
@@ -92,16 +87,14 @@ struct Side {
 
 impl Side {
     fn new() -> Side {
-        let user = Value::Object(vec![("name".into(), Value::Text("user".into())), ("n".into(), Value::Int(7))]);
         let mut s = Side {
             g: common::group(&OPTS),
             c: Chunks::new(),
             fx: Effects::new(),
-            next: 1,
-            floor: 1,
+            w: Writer::new(),
             index: 0,
             row: 0,
-            value: enc(&user),
+            value: enc(&obj(&[("name", text("user")), ("n", Value::Int(7))])),
         };
         s.g.step(&mut s.c, Input::Gained { term: 1, tail: &[] }, &mut s.fx);
         for _ in 0..ROWS / K {
@@ -133,60 +126,32 @@ impl Side {
             .collect()
     }
 
-    /// The asks of `bytes`, each read by `wire`, numbered in turn.
-    fn asks<'a>(&mut self, bytes: &'a [Vec<u8>], keys: &mut Keys) -> Vec<Ask<'a>> {
-        bytes
-            .iter()
-            .map(|b| {
-                let w = Reader::new(b).ask_write(keys).expect("a reading's write reads strictly");
-                let number = self.next;
-                self.next += 1;
-                let parts = AskParts {
-                    stream: 1,
-                    number,
-                    floor: self.floor,
-                    copy: 0,
-                    before: number - 1,
-                    count: 1,
-                    item: Item::Write(w),
-                };
-                Ask { reply: Reply { link: 1, tag: 0, ask: number, session: 1 }, parts }
-            })
-            .collect()
-    }
-
     /// The rest of a leader step after its asks: sealed, appended,
     /// committed, applied and taken. Gives the asks taken, those the asks'
     /// step answered at once among them.
     fn after(&mut self) -> u64 {
-        let at_once = u64::try_from(self.fx.answers.iter().filter(|a| a.code == 0).count()).unwrap();
-        self.g.step(&mut self.c, Input::Seal { clock: 1 }, &mut self.fx);
-        let data = core::mem::take(&mut self.fx.batch);
-        let taken = u64::try_from(self.fx.answers.iter().filter(|a| a.code == 0).count()).unwrap();
+        let at_once = done(&self.fx);
+        let data = seal(&mut self.g, &mut self.c, 1, &mut self.fx);
+        let taken = at_once + done(&self.fx);
         if data.is_empty() {
-            return at_once + taken;
+            return taken;
         }
         self.index += 1;
-        let index = self.index;
-        self.g.step(&mut self.c, Input::Appended { index, term: 1 }, &mut self.fx);
-        self.g.step(&mut self.c, Input::Committed { index }, &mut self.fx);
-        let committed = u64::try_from(self.fx.answers.iter().filter(|a| a.code == 0).count()).unwrap();
-        self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
-        self.g.step(&mut self.c, Input::Take, &mut self.fx);
-        at_once + taken + committed
+        self.g.step(&mut self.c, Input::Appended { index: self.index, term: 1 }, &mut self.fx);
+        taken + settle(&mut self.g, &mut self.c, self.index, &data, &mut self.fx)
     }
 
     /// The whole leader step on `bytes`, every ask taken: ns.
     fn whole(&mut self, bytes: &[Vec<u8>]) -> u128 {
         let t = Instant::now();
         let mut keys = Keys::new();
-        let asks = self.asks(bytes, &mut keys);
+        let asks = self.w.asks(bytes, &mut keys);
         self.g.step(&mut self.c, Input::Asks(black_box(&asks)), &mut self.fx);
         assert!(self.fx.full.is_none(), "a step's asks fit one batch");
         let taken = self.after();
         let took = t.elapsed().as_nanos();
         assert_eq!(taken, u64::try_from(bytes.len()).unwrap(), "every ask taken");
-        self.floor += taken;
+        self.w.answered(taken);
         took
     }
 
@@ -194,7 +159,7 @@ impl Side {
     /// ask is answered `code`, or taken when `code` is 0.
     fn judge(&mut self, bytes: &[Vec<u8>], code: u8) -> u128 {
         let mut keys = Keys::new();
-        let asks = self.asks(bytes, &mut keys);
+        let asks = self.w.asks(bytes, &mut keys);
         let t = Instant::now();
         self.g.step(&mut self.c, Input::Asks(black_box(&asks)), &mut self.fx);
         let took = t.elapsed().as_nanos();
@@ -205,11 +170,9 @@ impl Side {
         let taken = self.after();
         if code == 0 {
             assert_eq!(taken, u64::try_from(bytes.len()).unwrap(), "every ask taken");
-            self.floor += taken;
+            self.w.answered(taken);
         } else {
-            // A refused ask leaves its stream's mark where it was: the next
-            // asks go on from the same floor, numbered anew.
-            self.next = self.floor;
+            self.w.refused();
         }
         took
     }

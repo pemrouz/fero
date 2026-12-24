@@ -52,13 +52,15 @@ extern crate alloc;
 
 use std::time::Instant;
 
-use kernel::{Ask, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
-use wire::ask::{put_ask_more_write, put_ask_touch, AskParts, Guard, Item};
+use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input};
+use wire::ask::{put_ask_more_write, put_ask_touch, Guard};
 use wire::change::{Step, Type};
-use wire::value::{put_value, Value};
-use wire::{Keys, Reader};
+use wire::value::Value;
+use wire::Keys;
 
 mod common;
+use common::ask::enc;
+use common::writer::{seal, settle, Writer};
 #[path = "common/timing.rs"]
 mod timing;
 use timing::median_float;
@@ -103,10 +105,7 @@ impl Form {
 /// A row of 8 small fields.
 fn row_value() -> Vec<u8> {
     let fields = ["a", "b", "c", "d", "e", "f", "g", "h"];
-    let v = Value::Object(fields.iter().zip(1i32..).map(|(k, n)| (k.to_string(), Value::Int(n))).collect());
-    let mut out = Vec::new();
-    put_value(&mut out, &v);
-    out
+    enc(&Value::Object(fields.iter().zip(1i32..).map(|(k, n)| (k.to_string(), Value::Int(n))).collect()))
 }
 
 /// A whole-row set of `value` on `["p", row]`, with `ttl` when not 0.
@@ -136,8 +135,7 @@ struct Side {
     g: Group,
     c: Chunks,
     fx: Effects,
-    next: u64,
-    floor: u64,
+    w: Writer,
     index: u64,
     row: u64,
     /// The time each seal is stamped with.
@@ -161,8 +159,7 @@ impl Side {
             g: common::group(&OPTS),
             c: Chunks::new(),
             fx: Effects::new(),
-            next: 1,
-            floor: 1,
+            w: Writer::new(),
             index: 0,
             row: 0,
             clock: CLOCK,
@@ -211,49 +208,27 @@ impl Side {
     /// appended, committed, applied and taken; every ask taken.
     fn step(&mut self, bytes: &[Vec<u8>]) {
         let mut keys = Keys::new();
-        let asks: Vec<Ask<'_>> = bytes
-            .iter()
-            .map(|b| {
-                let w = Reader::new(b).ask_write(&mut keys).expect("a bench's write reads strictly");
-                let number = self.next;
-                self.next += 1;
-                let parts = AskParts {
-                    stream: 1,
-                    number,
-                    floor: self.floor,
-                    copy: 0,
-                    before: number - 1,
-                    count: 1,
-                    item: Item::Write(w),
-                };
-                Ask { reply: Reply { link: 1, tag: 0, ask: number, session: 1 }, parts }
-            })
-            .collect();
+        let asks = self.w.asks(bytes, &mut keys);
         self.g.step(&mut self.c, Input::Asks(&asks), &mut self.fx);
         assert!(self.fx.full.is_none(), "a step's asks fit one batch");
         let data = self.seal();
         self.place(&data);
         let taken = self.answered;
         assert_eq!(taken, u64::try_from(bytes.len()).unwrap(), "every ask taken");
-        self.floor += taken;
+        self.w.answered(taken);
     }
 
     /// A seal at the clock: its batch, empty when it held no record.
     fn seal(&mut self) -> Vec<u8> {
-        self.g.step(&mut self.c, Input::Seal { clock: self.clock }, &mut self.fx);
-        core::mem::take(&mut self.fx.batch)
+        seal(&mut self.g, &mut self.c, self.clock, &mut self.fx)
     }
 
     /// The batch `data` appended, committed, applied and taken; its bytes
     /// kept when the bytes reading keeps them.
     fn place(&mut self, data: &[u8]) {
         self.index += 1;
-        let index = self.index;
-        self.g.step(&mut self.c, Input::Appended { index, term: 1 }, &mut self.fx);
-        self.g.step(&mut self.c, Input::Committed { index }, &mut self.fx);
-        self.answered = u64::try_from(self.fx.answers.iter().filter(|a| a.code == 0).count()).unwrap();
-        self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data }), &mut self.fx);
-        self.g.step(&mut self.c, Input::Take, &mut self.fx);
+        self.g.step(&mut self.c, Input::Appended { index: self.index, term: 1 }, &mut self.fx);
+        self.answered = settle(&mut self.g, &mut self.c, self.index, data, &mut self.fx);
         if let Some(kept) = &mut self.kept {
             kept.push(data.to_vec());
         }

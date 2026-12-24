@@ -27,6 +27,7 @@ pub mod fold;
 pub mod golden;
 pub mod notices;
 pub mod peers;
+pub mod writer;
 
 /// A new group, once every rule is on.
 pub fn group(o: &GroupOpts) -> Group {
