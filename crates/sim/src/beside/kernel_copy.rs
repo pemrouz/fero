@@ -5,17 +5,17 @@
 //! reads the group's views. Its own work is only to turn the run's types
 //! into the kernel's and back:
 //! - an ask's write into SHAPES 7.5's bytes, read back strictly with
-//!   `wire`, and its reply token from the world's names for where the
+//!   `wire`, and its reply token from the run's names for where the
 //!   answer goes;
 //! - a call's ask into the parts the kernel's judge reads of it, its row
 //!   key written as SHAPES 5.1's list and read back strictly, and a call a
 //!   take hands up, which names only its reply token, back into the
-//!   world's ask;
+//!   run's ask;
 //! - a hand-in into SHAPES 10.2's bytes, written with `wire`'s writers,
 //!   and the answers the kernel names as a handed-in write's or a call's
-//!   at its end back into the world's;
+//!   at its end back into the run's;
 //! - the kernel's answers, judgements, notices and view items into the
-//!   world's;
+//!   run's;
 //! - the log's entries into the kernel's views over their bytes.
 //!
 //! The apply from bytes reads and checks each entry's bytes itself, the
@@ -24,24 +24,19 @@
 //! arena, and a read hands on its bytes copied out of the buffer it lends
 //! the kernel. A call is judged by the kernel's own input for it, and a take
 //! hands on the calls the kernel hands up: the adapter keeps the ask of each
-//! call the kernel took, by its reply token, until a loss.
+//! call the kernel took, until a loss.
 //!
 //! A mistake in the adapter shows as the kernel and the plain model parting,
 //! so its own tests hold only what no run would show: which parts of the
 //! effects each input may fill, and a guard past SHAPES's bits.
 //!
 //! A hand-in goes down so:
-//! - **A call's token.** The kernel finds a hand-in's call by the link
-//!   and the ask number of the token the call was taken with (SHAPES 10.2
-//!   field 2), and in a server no two asks share both. The world's
-//!   endpoint and count are not that: two asks one server relays may
-//!   share both. So a call's token holds a link of the adapter's own,
-//!   [`CALL`] and its count of the calls it gave this copy, under which
-//!   it keeps the endpoint the answer goes to first.
-//! - **Which call.** The model names a call by its session and its ask's
-//!   count alone, so the adapter keeps, under that name, the token of the
-//!   call the kernel took last. A hand-in for a name it never took goes
-//!   down with a token no call has, [`NO_CALL`], and the kernel drops it.
+//! - **Which call.** The kernel finds a hand-in's call by the link and the
+//!   ask number of the token the call was taken with (SHAPES 10.2 field 2).
+//!   The model names a call by its session and its ask's number, so the
+//!   adapter keeps the ask of each call the kernel took under that name. A
+//!   hand-in for a call it never took goes down with a link no endpoint
+//!   has, [`NO_LINK`], and the kernel drops it.
 //! - **The numbers.** The model counts a server's handed-in writes from
 //!   0, and a number in a run is 1 or more: the count and one. A server's
 //!   hand-ins come one at a time, in order, so the numbers of one run
@@ -56,7 +51,7 @@
 //!   is read back with `wire` for a call that is done, and a refusal's
 //!   reason is left.
 //!
-//! The resource id is the world's ([`RESOURCE`]), not all zero: the zero
+//! The resource id is the run's ([`RESOURCE`]), not all zero: the zero
 //! id with group 0 is group "none", which the kernel takes no hand-in
 //! for.
 //!
@@ -73,21 +68,15 @@ use wire::hand::{put_hand_in, put_number, Head, Outcome};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
-use crate::num::{ix, len32, len64};
+use crate::num::{ix, len64};
 use crate::words::{Answer, AnswerOut, Ask, AskBody, CallId, CallUp, Change, ChangeKind, EndItem};
 use crate::words::{Guard, HandIn, HandOutcome, Judged, Key, LogEntry, Notice, NumberedVisit, PathTally};
 use crate::words::{RowVisit, TableItem, Taken, Val, Verdict, Version};
 use crate::words::{DONE, RESOURCE, SLOTS, THREW};
 
-/// Bit 31 of the link in a call's token. The other bits are the adapter's
-/// count of the calls it gave the copy, the place in [`KernelCopy::tos`]
-/// of the endpoint the call's answers go to first. No endpoint of the
-/// world has the bit.
-const CALL: u32 = 1 << 31;
-
-/// The link of the token no call has: a hand-in for a call this copy
-/// never took goes down with it, and the kernel finds no call.
-const NO_CALL: u32 = u32::MAX;
+/// The link a hand-in names for a call this copy never took: no endpoint
+/// has it, so the kernel finds no call.
+const NO_LINK: u32 = u32::MAX;
 
 /// One copy of one group, run by the kernel.
 #[derive(Debug)]
@@ -101,23 +90,16 @@ pub struct KernelCopy {
     value: Vec<u8>,
     /// The room a strict read keeps a wide object's keys in.
     keys: Keys,
-    /// The world's number of this group, which a call handed up names.
+    /// The run's number of this group, which a call handed up names.
     group: u32,
-    /// The ask of each call the kernel took in the term this copy leads
-    /// in, by its reply token: a call the kernel hands up names only that
-    /// token, and the world wants the ask. A loss empties it; until then
-    /// the kernel's own set says which calls run.
-    calls: BTreeMap<Reply, Ask>,
-    /// The world's number of this copy's server: the stand-in there gets
+    /// The ask of each call the kernel took in the term this copy leads in,
+    /// under the model's name for it: a call the kernel hands up names only
+    /// its reply token, and the run wants the ask. A loss empties it; until
+    /// then the kernel's own set says which calls run.
+    calls: BTreeMap<CallId, Ask>,
+    /// The run's number of this copy's server: the stand-in there gets
     /// the answer to each write it handed in.
     server: u32,
-    /// Where each call's answers go first: the endpoint its ask named, at
-    /// the count its token's link holds ([`CALL`]).
-    tos: Vec<u32>,
-    /// The token of the call the kernel took last under each of the
-    /// model's names for a call. One of a term that ended names no call: the
-    /// kernel drops its hand-in.
-    runs: BTreeMap<CallId, Reply>,
     /// The stand-in's session on this copy's server, which the answer to
     /// a handed-in write names: each hand-in carries it.
     hand_session: u64,
@@ -133,7 +115,7 @@ pub struct KernelCopy {
     held: Vec<(u64, Vec<u8>)>,
     /// The records the open window applied that moved a version, summed
     /// over its applies (`Effects::made`): a take's notices are one a row
-    /// (spec/SURFACE.md 5.15), so the world counts records by these.
+    /// (spec/SURFACE.md 5.15), so a run counts records by these.
     records: u64,
 }
 
@@ -149,7 +131,7 @@ impl KernelCopy {
         self.held.extend(tail.iter().map(|e| (e.index, e.data.clone())));
     }
 
-    /// The step's answers, each as the world sends it. An answer the
+    /// The step's answers, each as the run compares it. An answer the
     /// effects name as a handed-in write's goes to the stand-in; one they
     /// name as a call's at its end takes its return value.
     fn answers(&self, out: &mut Vec<AnswerOut>) {
@@ -160,10 +142,10 @@ impl KernelCopy {
                 out.push(self.hand_out(a, h.number));
                 continue;
             }
-            let mut o = answer_out(a, &self.tos);
+            let mut o = answer_out(a);
             if let Some(e) = ends.next_if(|e| e.answer == i) {
                 // A return value comes with done. A refusal's reason is
-                // not the world's to read: the model's throw has none.
+                // not the run's to read: the model's throw has none.
                 if a.code == DONE {
                     let at = ix(e.value.at);
                     o.answer.result = Some(val_from(&fx.results[at..at + ix(e.value.len)]));
@@ -178,7 +160,7 @@ impl KernelCopy {
     }
 
     /// The kernel's answer to a handed-in write numbered `number` in its
-    /// run, as the world sends it: to the stand-in on this copy's server,
+    /// run, as the run compares it: to the stand-in on this copy's server,
     /// in the stand-in's session, under the model's count, which is one
     /// below the number.
     fn hand_out(&self, a: &kernel::Answer, number: u64) -> AnswerOut {
@@ -197,15 +179,6 @@ impl KernelCopy {
                 result: None,
             },
         }
-    }
-
-    /// The token of a call's ask, new for each call given: a link of the
-    /// adapter's own, and the rest as the world's ask names it.
-    fn token(&mut self, ask: &Ask) -> Reply {
-        let n = len32(&self.tos);
-        assert!(n < NO_CALL & !CALL, "the kernel's copy: fewer than 2^31 - 1 calls a copy");
-        self.tos.push(ask.reply);
-        Reply { link: CALL | n, tag: ask.origin, ask: ask.link_ask, session: ask.session }
     }
 
     /// The step's judgements, as a run compares them.
@@ -279,9 +252,8 @@ impl KernelCopy {
         scratch.clear();
         wire::change::put_steps(&mut scratch, &key_steps(ask.body.key()));
         let rows = Reader::new(&scratch).steps().expect("the kernel's copy: a call's row key reads back as SHAPES 5.1");
-        let reply = self.token(ask);
         let given = CallAsk {
-            reply,
+            reply: reply_of(ask),
             stream: ask.stream,
             number: ask.number,
             floor: ask.floor,
@@ -296,21 +268,20 @@ impl KernelCopy {
         assert_eq!(j.len(), 1, "the kernel's copy: one call gives one judgement");
         let j = j.remove(0);
         if j.verdict == Verdict::Call {
-            self.calls.insert(reply, ask.clone());
-            self.runs.insert((ask.session, ask.link_ask), reply);
+            self.calls.insert((ask.session, ask.link_ask), ask.clone());
         }
         j
     }
 }
 
-/// A world's ask's write as SHAPES 7.5's bytes, into `out`; `value` is room
+/// A run's ask's write as SHAPES 7.5's bytes, into `out`; `value` is room
 /// for its value's bytes.
 fn write_of(ask: &Ask, out: &mut Vec<u8>, value: &mut Vec<u8>) {
     let AskBody::Write(c) = &ask.body else { panic!("the kernel's copy: a call is judged by its own input") };
     put_write(c, out, value);
 }
 
-/// A world's change as one write of SHAPES 7.5, fields 14 and 15, into
+/// A run's change as one write of SHAPES 7.5, fields 14 and 15, into
 /// `out`: an ask's write, and a hand-in's. `value` is room for its value's
 /// bytes.
 fn put_write(c: &Change, out: &mut Vec<u8>, value: &mut Vec<u8>) {
@@ -331,11 +302,10 @@ fn put_write(c: &Change, out: &mut Vec<u8>, value: &mut Vec<u8>) {
     put_ask_write(out, ty, &rows, &path, None, value, guard);
 }
 
-/// The kernel's ask for a world's ask whose write's bytes are `write`, read
+/// The kernel's ask for a run's ask whose write's bytes are `write`, read
 /// back strictly; `keys` is the room the read keeps a wide object's keys in.
 fn kernel_ask<'a>(ask: &Ask, write: &'a [u8], keys: &mut Keys) -> kernel::Ask<'a> {
-    let write =
-        Reader::new(write).ask_write(keys).expect("the kernel's copy: a world's write reads back as SHAPES 7.5");
+    let write = Reader::new(write).ask_write(keys).expect("the kernel's copy: a run's write reads back as SHAPES 7.5");
     let parts = AskParts {
         stream: ask.stream,
         number: ask.number,
@@ -369,8 +339,6 @@ impl KernelCopy {
             group: u32::from(group),
             calls: BTreeMap::new(),
             server,
-            tos: Vec::new(),
-            runs: BTreeMap::new(),
             hand_session: 0,
             hand: Vec::new(),
             held: Vec::new(),
@@ -476,9 +444,7 @@ impl KernelCopy {
     /// a write, in order. Answers that may go at once go in `out`.
     pub fn hand_in(&mut self, h: &HandIn, out: &mut Vec<AnswerOut>) -> Vec<Judged> {
         self.hand_session = h.session;
-        // The call the kernel took last under the model's name for it, or
-        // a token no call has.
-        let (link, ask) = self.runs.get(&h.call).map_or((NO_CALL, 0), |r| (r.link, r.ask));
+        let (link, ask) = self.calls.get(&h.call).map_or((NO_LINK, 0), |a| (a.reply, a.link_ask));
         let group = u16::try_from(h.group).expect("a group number fits 16 bits");
         let head = Head { resource: RESOURCE, group, link, ask };
         let mut value = core::mem::take(&mut self.value);
@@ -528,14 +494,17 @@ impl KernelCopy {
             })
             .collect();
         let again = fx.again.iter().map(|a| (a.row, a.before.map(|(v, s)| (version_from(v), bytes(s))))).collect();
-        // Each call handed up, as the world's: the ask the kernel took,
-        // found again by its reply token, this group and the term.
+        // Each call handed up, as the run's: the ask the kernel took, this
+        // group and the term.
         let calls = self
             .fx
             .calls
             .iter()
             .map(|c| {
-                let ask = self.calls.get(&c.reply).expect("the kernel's copy: a call handed up is one this copy took");
+                let ask = self
+                    .calls
+                    .get(&(c.reply.session, c.reply.ask))
+                    .expect("the kernel's copy: a call handed up is one this copy took");
                 CallUp { ask: ask.clone(), group: self.group, term: c.term }
             })
             .collect();
@@ -660,24 +629,24 @@ fn unread(fx: &Effects, input: &str, reads: u8) {
         (HANDS, "handed-in writes' answers", !fx.hands.is_empty()),
         (ENDS, "calls' ends", !fx.ends.is_empty()),
         (ENDS, "calls' values", !fx.results.is_empty()),
-        // No world writes near 1 MiB, so no path call reads a batch the
+        // No run writes near 1 MiB, so no path call reads a batch the
         // door said is full (`links.4`; spec/SHELL.md 2.6).
         (0, "a batch to seal at 1 MiB", fx.full.is_some()),
     ];
     for (bit, what, filled) in parts {
         assert!(
             !filled || reads & bit != 0,
-            "the kernel's copy: Input::{input} gave {what}, which the world never gets from it"
+            "the kernel's copy: Input::{input} gave {what}, which no run reads from it"
         );
     }
 }
 
-/// A step of the world's, which is always text.
+/// A step of the run's, which is always text.
 fn text(s: &[u8]) -> &str {
-    core::str::from_utf8(s).expect("the kernel's copy: a world's step is text")
+    core::str::from_utf8(s).expect("the kernel's copy: a run's step is text")
 }
 
-/// A world's key as SHAPES 5.1's row key: the partition, then the row if
+/// A run's key as SHAPES 5.1's row key: the partition, then the row if
 /// the key has one, each a text step.
 fn key_steps(k: &Key) -> Vec<Step<'_>> {
     let mut s = Vec::with_capacity(2);
@@ -688,7 +657,7 @@ fn key_steps(k: &Key) -> Vec<Step<'_>> {
     s
 }
 
-/// A world's value as SHAPES 4's.
+/// A run's value as SHAPES 4's.
 fn value_of(v: &Val) -> Value {
     let text = |b: &[u8]| String::from(text(b));
     match v {
@@ -704,7 +673,7 @@ fn value_of(v: &Val) -> Value {
 }
 
 /// A call's return value, SHAPES 4's bytes as the kernel kept them, as the
-/// world's value.
+/// run's value.
 fn val_from(bytes: &[u8]) -> Val {
     fn val(v: Value) -> Val {
         match v {
@@ -722,13 +691,13 @@ fn val_from(bytes: &[u8]) -> Val {
     val(Reader::new(bytes).value_tree().expect("the kernel's copy: a call's value reads back as SHAPES 4"))
 }
 
-/// A world's guard as the kernel's version (SHAPES 3.1). The world draws
+/// A run's guard as the kernel's version (SHAPES 3.1). A run draws
 /// a stale guard one below the version its client knows; for a key the
 /// client never knew, (0, 0), that wraps to a sequence of 2^64 - 1, past
 /// the 47 bits SHAPES 3 holds. Such a guard matches no version. Nor does
 /// the largest sequence a version holds, since a seed writes far fewer than
 /// 2^47 records to a slot: so a sequence past it goes as that one. Slice
-/// 1's epoch is 0, so an epoch past SHAPES's split is no world's, and stops
+/// 1's epoch is 0, so an epoch past SHAPES's split is no run's, and stops
 /// the run by name.
 fn guard_to(v: Version) -> wire::Version {
     let seq = v.seq.min(wire::version::SEQ_MAX);
@@ -736,7 +705,7 @@ fn guard_to(v: Version) -> wire::Version {
         .unwrap_or_else(|e| panic!("the kernel's copy: a guard's epoch {} is past SHAPES 3's split: {e:?}", v.epoch))
 }
 
-/// The kernel's version as the world's.
+/// The kernel's version as the run's.
 fn version_from(v: wire::Version) -> Version {
     Version { epoch: v.epoch(), seq: v.seq() }
 }
@@ -747,19 +716,17 @@ fn reply_of(a: &Ask) -> Reply {
     Reply { link: a.reply, tag: a.origin, ask: a.link_ask, session: a.session }
 }
 
-/// The kernel's answer as the world sends it, to the endpoint its reply
-/// token names: the token's link, or for a call's token ([`CALL`]) the
-/// endpoint `tos` holds at its count.
-fn answer_out(a: &kernel::Answer, tos: &[u32]) -> AnswerOut {
+/// The kernel's answer as the run compares it, to the endpoint its reply
+/// token names.
+fn answer_out(a: &kernel::Answer) -> AnswerOut {
     let r = a.reply;
-    let to = if r.link & CALL == 0 { r.link } else { tos[ix(r.link & !CALL)] };
     AnswerOut {
-        to,
+        to: r.link,
         answer: Answer {
             origin: r.tag,
             session: r.session,
             link_ask: r.ask,
-            copy: u32::try_from(a.copy).expect("the kernel's copy: a copy number the world sent fits 32 bits"),
+            copy: u32::try_from(a.copy).expect("the kernel's copy: a copy number the run sent fits 32 bits"),
             code: a.code,
             version: a.version.map(version_from),
             current: a.current.map(version_from),
@@ -828,7 +795,7 @@ fn end_item(e: kernel::EndItem<'_>) -> EndItem {
     }
 }
 
-/// The kernel's notice as the world's: its bytes copied out of the arena.
+/// The kernel's notice as the run's: its bytes copied out of the arena.
 fn notice(n: &kernel::Notice, arena: &[u8]) -> Notice {
     let bytes = n.bytes.map(|s| {
         let at = ix(s.at);
@@ -838,7 +805,7 @@ fn notice(n: &kernel::Notice, arena: &[u8]) -> Notice {
     Notice { row: n.row, version, remove, gone: n.removed(), same: n.same(), bytes, before: None }
 }
 
-/// What the group counted, as the world's tally.
+/// What the group counted, as the run's tally.
 fn tally_of(t: &kernel::Tally) -> PathTally {
     PathTally {
         repeats: t.repeats,
@@ -877,13 +844,13 @@ mod tests {
         let sent = guard_to(past);
         assert_eq!((sent.epoch(), sent.seq()), (0, wire::version::SEQ_MAX));
         // Every version a version can hold sits at or below it, and a seed
-        // stamps none near it, so it matches none, as the world's did.
+        // stamps none near it, so it matches none, as the run's did.
         assert!(sent > wire::Version::new(0, 1 << 40).expect("a version"));
         // A guard SHAPES holds goes as it is.
         for v in [Version::default(), Version { epoch: 0, seq: 9 }, Version { epoch: 3, seq: wire::version::SEQ_MAX }] {
             assert_eq!(version_from(guard_to(v)), v);
         }
-        // An epoch past the split is no world's: slice 1's epoch is 0.
+        // An epoch past the split is no run's: slice 1's epoch is 0.
         extern crate std;
         let wide = Version { epoch: wire::version::EPOCH_MAX + 1, seq: 0 };
         let stop = std::panic::catch_unwind(|| guard_to(wide)).expect_err("no such epoch");
@@ -938,10 +905,7 @@ mod tests {
             unread(&fx, "Lost", all);
             let stop = std::panic::catch_unwind(|| unread(&fx, "Lost", all & !bit)).expect_err(what);
             let msg = stop.downcast_ref::<String>().expect("a panic's text");
-            assert_eq!(
-                *msg,
-                std::format!("the kernel's copy: Input::Lost gave {what}, which the world never gets from it")
-            );
+            assert_eq!(*msg, std::format!("the kernel's copy: Input::Lost gave {what}, which no run reads from it"));
         }
         unread(&Effects::new(), "Cut", 0);
         let none = [0u8];
