@@ -657,31 +657,45 @@ pub(crate) fn batches(body: &[u8], mut on: impl FnMut(u64, u64)) {
     let _ = loose(body, &mut on);
 }
 
-/// The loose walk of [`batches`]: past the group, the incarnation, the
-/// three `u64`s after it and the three after them, the count, then each
-/// entry: past a member change's 9 bytes, nothing more for any other type
-/// but a batch.
+/// The loose walk of [`batches`]: past the fields and each entry's head,
+/// then past each batch by its length.
 fn loose(body: &[u8], on: &mut impl FnMut(u64, u64)) -> Result<(), Refused> {
     let mut r = Reader::new(body);
-    r.take(18)?;
-    r.varint()?;
-    r.take(48)?;
-    let count = r.varint()?;
-    for _ in 0..count {
-        r.take(8)?;
-        match r.u8()? {
-            1 => {
-                let len = { r }.u32()?;
-                if len < 4 {
-                    return Err(Refused::BadLength);
-                }
-                let start = len64(body) - r.left();
-                r.take(u64::from(len))?;
-                on(start, len64(body) - r.left());
+    past_fields(&mut r)?;
+    for _ in 0..r.varint()? {
+        if past_entry_head(&mut r)? == 1 {
+            let len = { r }.u32()?;
+            if len < 4 {
+                return Err(Refused::BadLength);
             }
-            MEMBER => r.take(9).map(drop)?,
-            _ => {}
+            let start = len64(body) - r.left();
+            r.take(u64::from(len))?;
+            on(start, len64(body) - r.left());
         }
     }
     Ok(())
+}
+
+/// Past an `APPEND`'s fields before its entries' count (SHAPES 7.4),
+/// reading none of them: the group's 18 bytes, the incarnation, from, to
+/// and term 8 each, then the previous term, the previous index and the
+/// commit, 8 each. The loose walk's, here and in the tape's pointer form.
+#[inline]
+pub(crate) fn past_fields(r: &mut Reader<'_>) -> Result<(), Refused> {
+    r.take(18)?;
+    r.varint()?;
+    r.take(48).map(drop)
+}
+
+/// Past one entry's term and type, and a member change's 9 bytes (SHAPES
+/// 7.4), as [`past_fields`] walks; gives its type. A batch, type 1, is the
+/// caller's to step past or put in.
+#[inline]
+pub(crate) fn past_entry_head(r: &mut Reader<'_>) -> Result<u8, Refused> {
+    r.take(8)?;
+    let ty = r.u8()?;
+    if ty == MEMBER {
+        r.take(9)?;
+    }
+    Ok(ty)
 }
