@@ -568,7 +568,9 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
     let d = FaultDisk::new(who(41), &world);
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.disk = Arc::clone(&d) as Arc<dyn Disk>;
-    o.run = Loop { outbox: 64 << 10, ..Loop::SHELL };
+    // One seal a frame, so the frames' rows fill the journal's queue, as a
+    // held seal's fewer and larger rows do not (spec/SHELL.md 2.2).
+    o.run = Loop { outbox: 64 << 10, hold: 0, ..Loop::SHELL };
     let s = led(o);
     let st = Arc::clone(s.stats());
     // The journal's next flush: its segment's handle was opened as a spare.
