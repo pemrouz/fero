@@ -42,7 +42,7 @@ export class WorldClient extends Client {
  * chaos, at which a write of its app is open and no ask of its lease is: a register or renew in
  * flight would commit in the stop and move the lease's end past it. A client 0 whose opens resolve
  * only in the heal has made no write by then, so it writes on in the heal until its stop begins.
- * (Both found at S5b2's first run.) And only on a session one of whose lease writes was told
+ * And only on a session one of whose lease writes was told
  * `done`: a register refused (`short`'s low `#sessions` refuses one `disk-full`; spec/HEAL.md 5.1)
  * or told `unknown` may have made no lease, which no lapse could then remove. The client renews or
  * takes a new session soon after, so the stop begins on one.
@@ -183,7 +183,7 @@ export class Endpoint {
     if (this.stop === null) {
       if (this.#stopAt === null || tick < this.#stopAt) return false
       // A register or renew in flight would commit while it is stopped and move its lease's end
-      // past the stop's, so the stop waits for its answer (S5b2, found at the first run).
+      // past the stop's, so the stop waits for its answer.
       const open = this.client.open.some((a) => a.kind === 'write' && a.resource !== SESSIONS)
       if (!open || this.client.open.some((a) => a.resource === SESSIONS) || !this.#leased()) return false
       this.stop = { from: tick, to: tick + STOP_MS, session: this.client.session.id }

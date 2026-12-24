@@ -616,7 +616,7 @@ pub struct Node {
     /// the sessions lapsed.
     pub(crate) sessions: Sessions,
     /// The thread's free space (spec/HEAL.md 2.11; `space.rs`).
-    pub(crate) disk: crate::space::Disk,
+    pub(crate) gauge: crate::space::Gauge,
     /// Under `Threads::Group`, this thread's number; none under `One`.
     pub(crate) thread: Option<u64>,
     /// The hand-offs made since the step began, for `NodeOut::hands`.
@@ -718,7 +718,7 @@ impl Node {
             drive,
             readings: Readings::new(count),
             sessions: Sessions::new(&o.seed, o.session_ms, o.election_ms),
-            disk: crate::space::Disk::default(),
+            gauge: crate::space::Gauge::default(),
             thread: match o.threads {
                 Threads::One => None,
                 Threads::Group { thread } => Some(thread),

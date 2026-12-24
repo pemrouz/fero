@@ -404,7 +404,7 @@ export class ServerApp {
       const handle = h.set([row], k)
       this.#track(row, 'done', handle, SOURCE)
       // A refusal is the open monitor's red, by #track; `lapsed`, a life's lapse, is not, and its
-      // row never lands, so the pause goes on (S5b2: `behind` seed 8 waited for ever).
+      // row never lands, so the pause goes on (`behind` seed 8 waited for ever without it).
       handle.then(next, (e: unknown) => { if (e instanceof FeroError && e.code === 'lapsed') next() })
     }
     next()

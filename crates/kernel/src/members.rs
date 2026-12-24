@@ -32,10 +32,9 @@
 //! - [`Machines::reach`]: a group's leader needs a link to a machine, so a
 //!   dial is asked, once a dial's time (HEAL 2.5, "Who dials").
 //!
-//! Node does not call it yet: step HT owns Node's files until it ends, so
-//! the wiring waits for it (HEAL 6), with what `wire`'s second half owes:
-//! `HELLO`'s disk id (SHAPES 7.3 field 7), read there and taken here as a
-//! plain input, and `PING`'s bits 2 and 3 ([`FULL`], [`DRAINED`]).
+//! Node does not call it yet: the wiring waits for HT's end (HEAL 6), with
+//! `HELLO`'s disk id (SHAPES 7.3 field 7), which `wire` does not read yet
+//! and which is taken here as a plain input.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -51,13 +50,11 @@ use wire::system::Members;
 pub const DRAINING: u8 = wire::link::DRAINING;
 /// `PING`'s flag bit 1: the sender is retiring.
 pub const RETIRING: u8 = wire::link::RETIRING;
-/// `PING`'s flag bit 2: the sender's disk is too full to take entries
-/// (HEAL 2.11). Drawn in SHAPES 7.3; `wire`'s reader of a `PING` reads it
-/// with its second half.
-pub const FULL: u8 = 1 << 2;
+/// `PING`'s flag bit 2: the sender's disk is short (HEAL 2.11).
+pub const FULL: u8 = wire::link::FULL;
 /// `PING`'s flag bit 3: the sender is stopping and has no call left
-/// (HEAL 2.7). As [`FULL`].
-pub const DRAINED: u8 = 1 << 3;
+/// (HEAL 2.7).
+pub const DRAINED: u8 = wire::link::DRAINED;
 /// The four flags a `PING` says of its sender.
 pub const SAYS: u8 = DRAINING | RETIRING | FULL | DRAINED;
 
