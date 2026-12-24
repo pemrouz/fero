@@ -17,7 +17,7 @@
 //!   entry on two chains, its announcer's link's and its name's (or its
 //!   project's machines'), so a link's end, a withdrawal and a lookup each
 //!   walk only what they touch; the rules (`soft-directory.4`, `.11`,
-//!   `.12`) and the silence of a link, by a wheel of beats;
+//!   `.12`), a link's cap and the silence of a link, by a wheel of beats;
 //! - `index`: the hash indexes, keyed by the caller's seed.
 //!
 //! Rules this crate keeps, as flow does: no `std`, no `unsafe`, no I/O; it
@@ -124,6 +124,10 @@ impl Effects {
 /// (`soft-directory.4`).
 pub const SILENT_BEATS: u64 = 20;
 
+/// The entries one link may hold (`soft-directory.4`, V5-83): an
+/// announcement that would add one more is passed over and counted.
+pub const MAX_ENTRIES: u32 = 4096;
+
 /// A listing is gathered on the stack, in a list of 8 or of 64 (whichever
 /// holds it, so the common short listing clears 8 places and not 64), or
 /// past 64 in a list of its own.
@@ -138,6 +142,8 @@ pub struct Counts {
     pub names: u64,
     pub resources: u64,
     pub machines: u64,
+    /// Announcements passed over for their link's [`MAX_ENTRIES`].
+    pub passed: u64,
     pub beat: u64,
 }
 

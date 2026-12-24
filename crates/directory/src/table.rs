@@ -32,7 +32,7 @@ use wire::link_heal::Machine;
 use wire::num::{ix, ix64, len32};
 
 use crate::index::{Index, Keys, NONE};
-use crate::{is, Counts, Effect, Effects, LinkNo, Named, View, Why, SILENT_BEATS};
+use crate::{is, Counts, Effect, Effects, LinkNo, Named, View, Why, MAX_ENTRIES, SILENT_BEATS};
 
 /// The wheel's lists, more than [`SILENT_BEATS`].
 const WHEEL: u64 = 32;
@@ -194,6 +194,8 @@ pub(crate) struct Table {
     wheel: [Vec<u32>; 32],
     resources: u64,
     machines: u64,
+    /// Announcements passed over for their link's cap.
+    passed: u64,
 }
 
 impl Table {
@@ -216,6 +218,7 @@ impl Table {
             wheel: Default::default(),
             resources: 0,
             machines: 0,
+            passed: 0,
         }
     }
 
@@ -370,6 +373,15 @@ impl Table {
 
     // ---- announcements and withdrawals
 
+    /// Whether link `l` holds its cap, [`MAX_ENTRIES`], so an announcement
+    /// that would add to its entries is passed over and counted, and the
+    /// link stays (`soft-directory.4`, V5-83).
+    fn full(&mut self, l: u32) -> bool {
+        let full = rule!("soft-directory.4", self.links[ix(l)].owned.len >= MAX_ENTRIES, off = false);
+        self.passed += u64::from(full);
+        full
+    }
+
     /// `ANNOUNCE` kind 1 on link `l`.
     pub(crate) fn announce(&mut self, l: u32, name: &str, id: [u8; 16], address: &str) {
         let p = self.links[ix(l)].project;
@@ -379,8 +391,16 @@ impl Table {
             e = self.entries[ix(e)].next;
         }
         if is(e) {
-            self.entries[ix(e)].id = id;
-            self.claim(e, l);
+            if self.entries[ix(e)].owner == l || !self.full(l) {
+                self.entries[ix(e)].id = id;
+                self.claim(e, l);
+            }
+            return;
+        }
+        if self.full(l) {
+            if !is(self.names[ix(n)].entries.head) {
+                self.free_name(n);
+            }
             return;
         }
         let e = slot(&mut self.entries, &mut self.free_entries);
@@ -406,6 +426,10 @@ impl Table {
         let hash = self.keys.pair(u64::from(p), m.peer);
         let entries = &self.entries;
         let found = self.machine_ix.find(hash, |e| entries[ix(e)].project == p && entries[ix(e)].peer == m.peer);
+        let held = found.is_some_and(|e| self.entries[ix(e)].owner == l);
+        if !held && !is(self.links[ix(l)].machine) && self.full(l) {
+            return;
+        }
         let e = match found {
             Some(e) => {
                 put_machine(&mut self.entries[ix(e)], m);
@@ -508,16 +532,21 @@ impl Table {
             self.names[ix(n)].entries = chain;
             self.resources -= 1;
             if !is(chain.head) {
-                let name = &mut self.names[ix(n)];
-                name.live = false;
-                let hash = name.hash;
-                self.name_ix.remove(hash, n);
-                self.free_names.push(n);
-                self.unuse(p);
+                self.free_name(n);
             }
         }
         self.entries[ix(e)].live = false;
         self.free_entries.push(e);
+    }
+
+    /// Name `n`, with no entry left, goes.
+    fn free_name(&mut self, n: u32) {
+        let name = &mut self.names[ix(n)];
+        name.live = false;
+        let (hash, p) = (name.hash, name.project);
+        self.name_ix.remove(hash, n);
+        self.free_names.push(n);
+        self.unuse(p);
     }
 
     // ---- chains
@@ -626,6 +655,7 @@ impl Table {
             names: self.name_ix.len(),
             resources: self.resources,
             machines: self.machines,
+            passed: self.passed,
             beat: self.beat,
         }
     }
