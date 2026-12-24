@@ -12,6 +12,7 @@
 //! stepped inside another copy's; a copy's turn moves there too, after the
 //! turns' walk.
 
+use alloc::boxed::Box;
 use alloc::collections::{BinaryHeap, VecDeque};
 use alloc::vec::Vec;
 use core::cmp::Reverse;
@@ -77,11 +78,12 @@ pub(crate) enum In<'a> {
 
 impl Hush {
     /// For server `me` of a cluster whose Raft ids are `peers`, under
-    /// `dials`.
-    pub(crate) fn new(dials: &super::Dials, peers: &[u64], me: u32) -> Hush {
+    /// `dials`; boxed, so the drive, moved out of Node and back at each
+    /// settle, stays as small as it was.
+    pub(crate) fn new(dials: &super::Dials, peers: &[u64], me: u32) -> Box<Hush> {
         let election = dials.tick_ms.saturating_mul(ELECTION_TICK);
         let (numbers, others): (Vec<u32>, Vec<u64>) = (0u32..).zip(peers).filter(|&(n, _)| n != me).unzip();
-        Hush {
+        Box::new(Hush {
             on: dials.ping_ms.saturating_mul(2) <= election,
             election,
             now: 0,
@@ -97,7 +99,7 @@ impl Hush {
             beat: None,
             sends: Vec::new(),
             sent: Vec::new(),
-        }
+        })
     }
 
     /// A copy's `Quiet`, awake, its voters the other servers.
@@ -210,6 +212,15 @@ impl Drive {
         }
     }
 
+    /// After `due` Raft ticks of `key`'s copy in its turn, each its tick.
+    pub(crate) fn quiet_ticks(&mut self, key: Key, due: u64) {
+        if self.hush.on {
+            for _ in 0..due {
+                self.feed(key, In::Tick);
+            }
+        }
+    }
+
     /// A message Raft hands out for a peer: whether it goes. While `key`
     /// is quiet, the answer to its made-up heartbeat is dropped, an
     /// append's answer goes as it is (an append at its term or above woke
@@ -277,6 +288,9 @@ impl Drive {
     /// at its term), and then each copy that went quiet leaves its turn and
     /// each that woke takes one.
     pub(crate) fn made(&mut self) {
+        if self.hush.made.is_empty() && self.hush.moved.is_empty() {
+            return;
+        }
         while let Some((key, mut m, beat)) = self.hush.made.pop_front() {
             let Some(c) = self.copies.get_mut(&key) else { continue };
             if !beat {

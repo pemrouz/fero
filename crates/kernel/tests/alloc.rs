@@ -1067,6 +1067,8 @@ const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("verbs.rs", "vec!", 2, false, "a read index's one entry, asked or given"),
     ("ping.rs", "BTreeMap", 2, false, "the member links' times, grown at a new link"),
     ("hush.rs", "vec!", 1, false, "each server's ping time, made once"),
+    ("hush.rs", "Box", 3, false, "the quiet copies' shared part, boxed once at the drive's making so the drive moves no more bytes at each settle"),
+    ("mod.rs", "Box", 1, false, "the drive's boxed quiet part: no heap call past its making"),
     ("hush.rs", "Vec::new", 5, false, "the quiet copies' lists, made once, each kept with its room"),
     ("hush.rs", "VecDeque::new", 1, false, "the made-up messages' queue, made once; it grows to the most made in one step"),
     ("hush.rs", "Default::default", 2, false, "a made-up message's absent fields: no heap block"),

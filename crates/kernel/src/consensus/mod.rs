@@ -505,7 +505,7 @@ pub(crate) struct Drive {
     /// What went on each member link, for the pings.
     pub(crate) pings: ping::Pings,
     /// Quiet copies' shared part (spec/HEAL.md 2.9).
-    pub(crate) hush: Hush,
+    pub(crate) hush: alloc::boxed::Box<Hush>,
     /// The read-backs asked since Node last took them.
     pub(crate) backs: Vec<Back>,
     /// Each resource whose copies handed out a row in this life, with how
@@ -965,9 +965,7 @@ impl Drive {
                     }
                 }
                 self.drain(key);
-                for _ in 0..due {
-                    self.feed(key, In::Tick);
-                }
+                self.quiet_ticks(key, due);
             }
             self.turns[ix64(t)] = keys;
         }

@@ -71,6 +71,9 @@ impl Node {
     /// Each `QUIET` the copies gave in the step, on its member's link,
     /// after the step's Raft messages.
     pub(crate) fn quiet_out(&mut self, d: &mut Drive, out: &mut NodeOut) {
+        if d.hush.sends.is_empty() {
+            return;
+        }
         let mut at = 0;
         for &(to, len) in &d.hush.sends {
             let msg = &d.hush.sent[at..at + wire::num::ix(len)];
