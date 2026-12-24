@@ -431,13 +431,18 @@ impl<'a> Iterator for Asks<'a> {
 }
 
 /// Writes into `out` Node's `HELLO` for `link`, one whole frame: its
-/// project, version 1, lowest 1, role member, its member id and disk id,
-/// the link's nonce (`links.2`'s server half), and no code hash or fold
-/// version, until Node holds a build's (spec/HEAL.md 2.14). The link layer
-/// sends it once, first.
+/// project, version 1, lowest 1, role member (a caller's role 3 on a link
+/// to a directory, SHAPES 7.3), its member id and disk id, the link's nonce
+/// (`links.2`'s server half), and no code hash or fold version, until Node
+/// holds a build's (spec/HEAL.md 2.14). The link layer sends it once, first.
 pub(crate) fn hello(project: &str, member: [u8; 16], disk: [u8; 16], seed: &[u8; 16], link: u32, out: &mut Vec<u8>) {
     frame::begin(out);
-    let h = Hello::member(project, VERSION, member, disk, nonce(seed, link));
+    let n = nonce(seed, link);
+    let h = if link & DIRECTORY == 0 {
+        Hello::member(project, VERSION, member, disk, n)
+    } else {
+        Hello::caller(project, VERSION, member, disk, n)
+    };
     put_hello(out, &h).expect("kernel: a project's name past 4 GiB does not fit a HELLO");
     seal(out, &[]);
 }

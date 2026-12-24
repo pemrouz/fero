@@ -6,7 +6,8 @@
 //!   another version, closes it `bad-shape`; a member's newer link closes
 //!   its older one `ended`; clients each keep their own; a link down takes
 //!   no more frames; a link up twice panics. Node's own `HELLO` is one
-//!   frame of version 1, with a nonce of its own for each link.
+//!   frame of version 1, with a nonce of its own for each link, and a
+//!   caller's on a link to a directory.
 //! - N-frame: every link message of `wire`'s golden files, put in a frame,
 //!   on a client link and on a member link, and every frame file whole,
 //!   each closes the link `bad-shape` or keeps it up as 2.11 says; an `ASK`
@@ -177,6 +178,24 @@ fn n_link_node_s_hello_is_one_frame_of_version_1() {
     assert_eq!(t.step(NodeIn::LinkUp { link: 1, hello: m[0].body }), []);
     assert!(t.was_up(1));
     t.done();
+}
+
+/// On a link it dialled to a directory (its number holds `DIRECTORY`),
+/// Node's `HELLO` is a caller's (SHAPES 7.3): role 3, the rest as on a
+/// member link.
+#[test]
+fn n_link_node_s_hello_to_a_directory_is_a_caller_s() {
+    common::arm();
+    let node = Node::new(&OPTS);
+    let (mut f, mut g) = (Vec::new(), Vec::new());
+    node.hello(5, &mut f);
+    node.hello(5 | kernel::DIRECTORY, &mut g);
+    let read = |b: &[u8]| frame::read(b, frame::CAP).unwrap().messages().next().unwrap().body.to_vec();
+    let (member, caller) = (read(&f), read(&g));
+    let (m, c) = (wire::link::hello(&member).unwrap(), wire::link::hello(&caller).unwrap());
+    assert_eq!((m.role, c.role), (Role::Member, Role::Directory));
+    assert_eq!(c, wire::link::Hello { role: Role::Directory, nonce: c.nonce, ..m });
+    assert_eq!(c.nonce, nonce([7; 16], 5 | kernel::DIRECTORY));
 }
 
 /// Whether a link stayed up, and the asks it kept, each its flags and its

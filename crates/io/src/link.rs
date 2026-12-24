@@ -275,7 +275,13 @@ impl Inbound {
 /// id, life's seed and link.
 pub fn hello(c: &Cluster, disk: [u8; 16], seed: &[u8; 16], link: u32, out: &mut Vec<u8>) {
     frame::begin(out);
-    let h = Hello::member(&c.project, VERSION, c.mine().name, disk, nonce(seed, link));
+    let (name, n) = (c.mine().name, nonce(seed, link));
+    // On a link to a directory, its caller's `HELLO` (SHAPES 7.3).
+    let h = if link & kernel::DIRECTORY == 0 {
+        Hello::member(&c.project, VERSION, name, disk, n)
+    } else {
+        Hello::caller(&c.project, VERSION, name, disk, n)
+    };
     // A project's name past 4 GiB is no project `hosts` names.
     let _ = put_hello(out, &h);
     let _ = frame::seal(out, VERSION, &[]);
@@ -323,7 +329,7 @@ mod tests {
                 consensus: kernel::Dials::default(),
                 threads: kernel::Threads::One,
             });
-            for link in [1, 2, 77, (1 << 31) - 1] {
+            for link in [1, 2, 77, 5 | kernel::DIRECTORY, (1 << 31) - 1] {
                 let (mut a, mut b) = (Vec::new(), Vec::new());
                 hello(&c, disk, &seed, link, &mut a);
                 node.hello(link, &mut b);
