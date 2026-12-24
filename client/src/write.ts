@@ -291,18 +291,19 @@ export const ackOf = (key: readonly string[], ans: Answer, body: AskBody, attemp
   new Ack(key, versionOf(ans.version), ans.skipped, attempt, carriesOp(body) ? ans.result : null)
 
 /**
- * What the leader's `bad-arg` names: it gives it only to a touch with no ttl on a row with no end
- * at the log end, which has no length to keep (spec/SURFACE.md 5.13 pick 7).
+ * What the leader's `bad-arg` of a touch with no ttl names: a row with no end at the log end, which
+ * has no length to keep (spec/SURFACE.md 5.13 pick 7). A handler's `bad-arg`, or a call's, names
+ * nothing the wire carries.
  */
 const LEADER_BAD_ARG = { detail: 'touch() with no ttl on a row with no end', hint: 'Give the ttl: touch({ ttl: \'30s\' }), or set the row with one first.' }
 
 /**
  * The FeroError of an answer's refusal (`error-shape.1`), with the version and the reason it
- * brought, and for the leader's `bad-arg` what it names. Its retry after is the caller's to pass:
- * a handler's error carries none.
+ * brought, and for the leader's `bad-arg` of a touch with no ttl (`kept`) what it names. Its retry
+ * after is the caller's to pass: a handler's error carries none.
  */
-export const refusalOf = (ans: Answer, parts: Omit<ErrorParts, 'code'>): Error =>
-  fromWire(ans.code, { ...(ans.code === BAD_ARG ? LEADER_BAD_ARG : {}), ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? undefined })
+export const refusalOf = (ans: Answer, parts: Omit<ErrorParts, 'code'>, kept = false): Error =>
+  fromWire(ans.code, { ...(kept && ans.code === BAD_ARG ? LEADER_BAD_ARG : {}), ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? undefined })
 
 /**
  * Whether a position is (0, 0). A `fenced`'s current of (0, 0) names none (SHAPES 7.5 field 8):

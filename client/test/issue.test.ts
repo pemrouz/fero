@@ -145,7 +145,7 @@ test('no hint or message a user reads names a build step or a slice', async () =
   for (const w of [f.set(['k'], 1, { ttl: 0 }), f.set(['k', 'n'], 1, { ttl: 5 }), f.remove(['k'], { ttl: 5 }), f.touch(['k'], { ttl: 5, lease: 5 }),
     f.touch(['k', 'n'], { ttl: 5 }), f.set(['k'], () => 1, { ttl: 5 })]) take(await fails(w))
   const leader = { ask: 0, stage: 0, code: 7, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }
-  take(refusalOf(leader as Any, { outcome: 'refused', resource: 'r', key: ['k'] }))
+  take(refusalOf(leader as Any, { outcome: 'refused', resource: 'r', key: ['k'] }, true))
   // set(fn)'s refusals (spec/SURFACE.md 5.10 picks 2, 4, 6 and 7).
   for (const w of [f.set([], () => 1), f.set(['k'], () => 1, { from: {} }), f.set(['k'], () => 1, { if: { absent: true } }), f.set(['k'], () => () => 1)]) take(await fails(w))
   take(await fails(f.batch([{ key: ['k'], value: () => 1 }])))

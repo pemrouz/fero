@@ -96,6 +96,15 @@ test('C2: touch() with no ttl sends a touch with none, op kind 6 and no field 20
     assert.match(e.message, /: touch\(\) with no ttl on a row with no end$/)
     assert.match(e.hint, /Give the ttl/)
   }
+  // Another write's bad-arg names nothing the wire carries.
+  for (const write of [() => data[k].set(1), () => data[k].touch({ ttl: 5 })]) {
+    const h = write()
+    await settle()
+    await answer(s, s.last(), { code: codeNumber('bad-arg') })
+    const e = await fails(h)
+    assert.equal(e.code, 'bad-arg')
+    assert.doesNotMatch(e.message, /touch\(\) with no ttl/)
+  }
   // Taken, it is answered as a touch with a ttl is.
   const h = data[k].touch()
   await settle()

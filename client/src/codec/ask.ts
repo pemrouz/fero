@@ -400,6 +400,12 @@ export const checkMark = (stream: bigint, item: AskItem): void => markAgrees(str
 /** Whether an item is a tied write (more-flags bit 1). */
 const isTied = (item: AskItem): boolean => item.kind === 'write' && item.write.tie === true
 
+/**
+ * Whether an item is a touch with no ttl, which keeps the row's length: the leader's `bad-arg` names
+ * it (spec/SURFACE.md 5.13 pick 7).
+ */
+const keepsLength = (item: AskItem): boolean => item.kind === 'write' && item.write.op?.kind === 'touch' && item.write.ttl === undefined
+
 /** BadKind unless a tied write's stream is one a lease may bind: not 0, and with no bit 63 (spec/SURFACE.md 5.17). */
 const tieStream = (stream: bigint): void => {
   if (stream === 0n || isMarkStream(stream)) throw new Refused('BadKind', 'a tie in stream 0 or of a stream with bit 63')
@@ -512,7 +518,7 @@ export type AskHead = Omit<Ask, 'item' | 'more' | 'call'>
  * beginAsk checks again only what a head must agree with: that an item has its kind byte, and
  * that `marked` is that byte's bit 6, the bit it checks against the stream.
  */
-export type AskBody = { kind: 'item', marked: boolean, bytes: Uint8Array, count?: number, tied?: boolean } | { kind: 'call', bytes: Uint8Array }
+export type AskBody = { kind: 'item', marked: boolean, bytes: Uint8Array, count?: number, tied?: boolean, kept?: boolean } | { kind: 'call', bytes: Uint8Array }
 
 /** ASK's flag bit 0: the resource check (field 4) follows field 3. */
 const HAS_CHECK = 1
@@ -647,7 +653,7 @@ const checkInBatch = (x: AskWrite): void => {
 export const encodeAskItem = (item: AskItem): AskBody => {
   const w = new Writer(64)
   putAskItem(w, item)
-  return Object.freeze({ kind: 'item', marked: isMarked(item), bytes: w.copy(), ...(isTied(item) ? { tied: true } : {}) })
+  return Object.freeze({ kind: 'item', marked: isMarked(item), bytes: w.copy(), ...(isTied(item) ? { tied: true } : {}), ...(keepsLength(item) ? { kept: true } : {}) })
 }
 
 /**
