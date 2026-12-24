@@ -1,9 +1,10 @@
 = {"form":"raft","refused":"BadCount"}
 12                                               # SHAPES 7.2 field 1 verb: 0x12, APPEND (11.1)
 01                                               # SHAPES 7.2 field 2 flags: bit 0, a heartbeat
-4c 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 76 bytes of body
+4d 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 77 bytes of body
 8e f0 e4 e1 2b 41 21 a6 41 f2 e4 e1 2b 42 21 a6  # SHAPES 7.4 APPEND field 1 group: the resource id, 16 bytes
 01 00                                            # SHAPES 7.4 APPEND field 1 group: the group number, u16, 1
+00                                               # SHAPES 7.4 APPEND field 5 incarnation: varint, 0, after field 1
 b2 31 5f 0e a8 7a 4c 1d                          # SHAPES 7.4 APPEND field 2 from: u64, peer id 0x1d4c7aa80e5f31b2
 05 6f d4 c2 17 0b 3e 9a                          # SHAPES 7.4 APPEND field 3 to: u64, peer id 0x9a3e0b17c2d46f05
 06 00 00 00 00 00 00 00                          # SHAPES 7.4 APPEND field 4 term: u64, 6

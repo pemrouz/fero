@@ -1,14 +1,15 @@
-= {"form":"raft-frame","version":"1","messages":[{"verb":"16","flags":"1","body":"8ef0e4e12b4121a641f2e4e12b4221a60100b2315f0ea87a4c1d056fd4c2170b3e9a050000000000000004000000000000002c01000000000000"},{"verb":"17","flags":"1","body":"8ef0e4e12b4121a641f2e4e12b4221a60100b2315f0ea87a4c1d056fd4c2170b3e9a0500000000000000"},{"verb":"21","flags":"0","body":"8ef0e4e12b4121a641f2e4e12b4221a60100b2315f0ea87a4c1d056fd4c2170b3e9a0600000000000000"}]}
+= {"form":"raft-frame","version":"1","messages":[{"verb":"16","flags":"1","body":"8ef0e4e12b4121a641f2e4e12b4221a6010000b2315f0ea87a4c1d056fd4c2170b3e9a050000000000000004000000000000002c01000000000000"},{"verb":"17","flags":"1","body":"8ef0e4e12b4121a641f2e4e12b4221a6010000b2315f0ea87a4c1d056fd4c2170b3e9a0500000000000000"},{"verb":"21","flags":"0","body":"8ef0e4e12b4121a641f2e4e12b4221a6010000b2315f0ea87a4c1d056fd4c2170b3e9a0600000000000000"}]}
 f5                                               # SHAPES 7.1 field 1 magic: 0xf5, a fero v5 frame
 01                                               # SHAPES 7.1 field 2 protocol version: 1
 00 00                                            # SHAPES 7.1 field 3 reserved: u16, 0
-a0 00 00 00                                      # SHAPES 7.1 field 4 body length: u32, 160
-59 63 74 6c                                      # SHAPES 7.1 field 5 header checksum: crc over fields 1 to 4 and the messages, the batches left out, 0x6c746359
+a3 00 00 00                                      # SHAPES 7.1 field 4 body length: u32, 163
+9c 43 e2 19                                      # SHAPES 7.1 field 5 header checksum: crc over fields 1 to 4 and the messages, the batches left out, 0x19e2439c
 10                                               # SHAPES 7.2 field 1 verb: 0x10, VOTE (11.1)
 01                                               # SHAPES 7.2 field 2 flags: bit 0, a pre-vote
-3a 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 58 bytes of body
+3b 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 59 bytes of body
 8e f0 e4 e1 2b 41 21 a6 41 f2 e4 e1 2b 42 21 a6  # SHAPES 7.4 VOTE field 1 group: the resource id, 16 bytes
 01 00                                            # SHAPES 7.4 VOTE field 1 group: the group number, u16, 1
+00                                               # SHAPES 7.4 VOTE field 5 incarnation: varint, 0, after field 1
 b2 31 5f 0e a8 7a 4c 1d                          # SHAPES 7.4 VOTE field 2 from: u64, peer id 0x1d4c7aa80e5f31b2
 05 6f d4 c2 17 0b 3e 9a                          # SHAPES 7.4 VOTE field 3 to: u64, peer id 0x9a3e0b17c2d46f05
 05 00 00 00 00 00 00 00                          # SHAPES 7.4 VOTE field 4 term: u64, 5
@@ -16,17 +17,19 @@ b2 31 5f 0e a8 7a 4c 1d                          # SHAPES 7.4 VOTE field 2 from:
 2c 01 00 00 00 00 00 00                          # SHAPES 7.4 VOTE last log index: u64, 300
 11                                               # SHAPES 7.2 field 1 verb: 0x11, VOTED (11.1)
 01                                               # SHAPES 7.2 field 2 flags: bit 0, answers a pre-vote
-2a 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 42 bytes of body
+2b 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 43 bytes of body
 8e f0 e4 e1 2b 41 21 a6 41 f2 e4 e1 2b 42 21 a6  # SHAPES 7.4 VOTED field 1 group: the resource id, 16 bytes
 01 00                                            # SHAPES 7.4 VOTED field 1 group: the group number, u16, 1
+00                                               # SHAPES 7.4 VOTED field 5 incarnation: varint, 0, after field 1
 b2 31 5f 0e a8 7a 4c 1d                          # SHAPES 7.4 VOTED field 2 from: u64, peer id 0x1d4c7aa80e5f31b2
 05 6f d4 c2 17 0b 3e 9a                          # SHAPES 7.4 VOTED field 3 to: u64, peer id 0x9a3e0b17c2d46f05
 05 00 00 00 00 00 00 00                          # SHAPES 7.4 VOTED field 4 term: u64, 5
 15                                               # SHAPES 7.2 field 1 verb: 0x15, TIMEOUT-NOW (11.1)
 00                                               # SHAPES 7.2 field 2 flags: none
-2a 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 42 bytes of body
+2b 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 43 bytes of body
 8e f0 e4 e1 2b 41 21 a6 41 f2 e4 e1 2b 42 21 a6  # SHAPES 7.4 TIMEOUT-NOW field 1 group: the resource id, 16 bytes
 01 00                                            # SHAPES 7.4 TIMEOUT-NOW field 1 group: the group number, u16, 1
+00                                               # SHAPES 7.4 TIMEOUT-NOW field 5 incarnation: varint, 0, after field 1
 b2 31 5f 0e a8 7a 4c 1d                          # SHAPES 7.4 TIMEOUT-NOW field 2 from: u64, peer id 0x1d4c7aa80e5f31b2
 05 6f d4 c2 17 0b 3e 9a                          # SHAPES 7.4 TIMEOUT-NOW field 3 to: u64, peer id 0x9a3e0b17c2d46f05
 06 00 00 00 00 00 00 00                          # SHAPES 7.4 TIMEOUT-NOW field 4 term: u64, 6
