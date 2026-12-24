@@ -95,7 +95,7 @@ use crate::batch::{Fit, Put, Written, RECORD_MOST, ROOM_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::end::{after, end_of, At, Store, Warmed};
-use crate::end_value::{work, EndRead, Found, Want};
+use crate::end_value::{work, EndRead, Found, Want, ROW_NEAR};
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::{Ask, Held};
@@ -748,9 +748,8 @@ impl Group {
                         put_number(&mut self.warm.made, bits);
                         // `writer-judging.8`: the record the result makes at
                         // most 1 MiB, and the row after it at most 64 MiB;
-                        // else `too-large`, a final refusal. Off, nothing
-                        // is checked.
-                        if rule!("writer-judging.8", self.too_big(c, &ch, end.at, read.row, held), off = false) {
+                        // else `too-large`, a final refusal.
+                        if self.too_big(c, &ch, false, end.at, read.row, held) {
                             self.refuse(ask, w, seat, spot_of(end.at), TOO_LARGE, end.version, fx);
                             return;
                         }
@@ -763,7 +762,18 @@ impl Group {
                     }
                 }
             }
-            _ => None,
+            // A plain write. A field write's row after it at most 64 MiB,
+            // else `too-large`, a final refusal (`writer-judging.8`;
+            // spec/SURFACE.md 5.16 pick 5): the row is made and measured
+            // only past one compare of the sizes of the row read and the
+            // change.
+            _ => {
+                if read.row + len64(ch.bytes()) > ROW_NEAR && self.too_big(c, &ch, true, end.at, read.row, held) {
+                    self.refuse(ask, w, seat, spot_of(end.at), TOO_LARGE, end.version, fx);
+                    return;
+                }
+                None
+            }
         };
         // With a ttl, a whole-row set's record holds the row's end, W +
         // ttl (`writer-time.4`; 5.13 picks 1 and 6).

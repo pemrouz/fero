@@ -214,20 +214,44 @@ impl Group {
     /// Whether an op's result, in `self.warm.made`, would make a record
     /// past 1 MiB, or for the field write `ch` a row past 64 MiB, the
     /// units V5-59 read (`writer-judging.8`; spec/SURFACE.md 5.6, A2's
-    /// pick 9). The row's value at the log end was `row` bytes long. A
-    /// field's result grows the row by at most its path's names, a few
-    /// bytes a step and the result; only when that could pass 64 MiB is
-    /// the row after it made, to measure. The record's half is reached only
-    /// by a hand-in's op that could never fit any batch, judged while the
+    /// pick 9); with `plain`, whether `ch` itself, a plain field write,
+    /// would make its row past 64 MiB (5.16 pick 5), its record reckoned
+    /// at the door. The row's value at the log end was `row` bytes long. A
+    /// field's value grows the row by at most its path's names, a few
+    /// bytes a step and the value; only when that could pass 64 MiB is the
+    /// row after it made, to measure. The record's half is reached only by
+    /// a hand-in's op that could never fit any batch, judged while the
     /// batch before waits (spec/SHELL.md 2.6): everywhere else the cap has
     /// reckoned the op's change and 8 bytes more ([`OP_MORE`]), which
-    /// holds the record (`tests/cap.rs`).
-    pub(crate) fn too_big(&mut self, c: &Chunks, ch: &Change<'_>, at: At, row: u64, held: &dyn Held) -> bool {
+    /// holds the record (`tests/cap.rs`). Off, nothing is checked.
+    pub(crate) fn too_big(
+        &mut self,
+        c: &Chunks,
+        ch: &Change<'_>,
+        plain: bool,
+        at: At,
+        row: u64,
+        held: &dyn Held,
+    ) -> bool {
+        rule!("writer-judging.8", self.past_caps(c, ch, plain, at, row, held), off = false)
+    }
+
+    /// [`Group::too_big`]'s reckoning.
+    fn past_caps(&mut self, c: &Chunks, ch: &Change<'_>, plain: bool, at: At, row: u64, held: &dyn Held) -> bool {
+        let path = ch.path();
+        if plain {
+            // A remove only shrinks its row, and a whole-row set's row is
+            // its record's value.
+            let (Some(value), true) = (ch.value(), path.left() != 0) else { return false };
+            if row + len64(path.bytes()) + path.left() * STEP_MORE + len64(value) <= ROW_CAP {
+                return false;
+            }
+            return self.row_after(c, path, Some(value), at, held) > ROW_CAP;
+        }
         let made = len64(&self.warm.made);
         if RECORD_MOST + len64(key_bytes(ch)) + made > CAP {
             return true;
         }
-        let path = ch.path();
         if path.left() == 0 {
             return made > ROW_CAP;
         }
@@ -236,22 +260,31 @@ impl Group {
         if row + len64(path.bytes()) + path.left() * STEP_MORE + made <= ROW_CAP {
             return false;
         }
-        self.row_after(c, path, at, held) > ROW_CAP
+        self.row_after(c, path, None, at, held) > ROW_CAP
     }
 
-    /// The length of the row at `at` after the op's result in
-    /// `self.warm.made` is set at `path`, as the apply's fold makes it.
+    /// The length of the row at `at` after `value` is set at `path`, as the
+    /// apply's fold makes it; with none, the op's result in
+    /// `self.warm.made`.
     #[cold]
-    fn row_after<'s>(&mut self, c: &Chunks, path: impl FieldPath<'s>, at: At, held: &dyn Held) -> u64 {
+    fn row_after<'s>(
+        &mut self,
+        c: &Chunks,
+        path: impl FieldPath<'s>,
+        value: Option<&[u8]>,
+        at: At,
+        held: &dyn Held,
+    ) -> u64 {
         let Group { walk, big, overlay, tail, open, warm, .. } = self;
         let mut room = [0; ix(INLINE)];
-        let (value, _) = end_value(c, at, true, walk, big, overlay, tail, &open.bytes, &mut room, held);
-        let Some(value) = value else { return len64(&warm.made) };
+        let set = value.unwrap_or(&warm.made);
+        let (row, _) = end_value(c, at, true, walk, big, overlay, tail, &open.bytes, &mut room, held);
+        let Some(row) = row else { return len64(set) };
         warm.edit.clear();
-        match set_at(value, path, &warm.made, &mut warm.edit) {
+        match set_at(row, path, set, &mut warm.edit) {
             Ok(Edit::Changed) => len64(&warm.edit),
             // The same value, or one the fold refuses: the row as it is.
-            Ok(Edit::Same) | Err(_) => len64(value),
+            Ok(Edit::Same) | Err(_) => len64(row),
         }
     }
 
@@ -312,6 +345,16 @@ const COMPARED_KEPT: u64 = 64 << 10;
 /// its name's length (a varint, at most 5), the object's tag, and its
 /// count's varint growing (at most 5).
 const STEP_MORE: u64 = 16;
+
+/// The most a plain field write's row at the log end and its change may
+/// hold together and keep the row after it within 64 MiB, whatever the
+/// change: its path steps at most `DEPTH_MAX`, 60, deep, each step
+/// [`STEP_MORE`] past its name, and the change holds the path's names and
+/// the value. So the judge's one compare of the two sizes, already read,
+/// passes every such write but one near the bound (spec/SURFACE.md 5.16
+/// pick 5).
+pub(crate) const ROW_NEAR: u64 = ROW_CAP - 60 * STEP_MORE;
+const _: () = assert!(wire::value::DEPTH_MAX == 60, "ROW_NEAR counts 60 steps");
 
 /// After an `equals` compare in `keys`, the group's room for keys: what the
 /// compare kept there past [`COMPARED_KEPT`] goes back, and whether it did,

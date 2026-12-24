@@ -9,8 +9,9 @@
 //!   at the commit carrying the result, what is missing, the bounds, what
 //!   is not a number, and one row written by ops many times wherever its
 //!   records sit;
-//! - V8: sizes (`writer-judging.8`): a field op that would take a row past
-//!   64 MiB, and an op whose ask could never fit with 8 bytes more;
+//! - V8: sizes (`writer-judging.8`): a field op or a plain field write
+//!   that would take a row past 64 MiB (5.16 pick 5), and an op whose ask
+//!   could never fit with 8 bytes more;
 //! - V9: a repeat of an op carries its version and no result (the hand-in
 //!   half is in `tests/hand.rs`);
 //! - V10: what stays left out;
@@ -462,6 +463,48 @@ fn v8_a_field_op_keeps_its_row_within_64_mib() {
     assert_eq!(j.count(), 0, "a first send's refusal leaves no record");
 }
 
+/// V8, a plain field write (spec/SURFACE.md 5.16 pick 5): a field set
+/// that would take its row past 64 MiB is `too-large`, a final refusal,
+/// and one that brings it to 64 MiB is taken; a field set over a field
+/// is reckoned with the field it replaces, so one of the same length is
+/// taken at 64 MiB and one a byte longer is not.
+#[test]
+fn v8_a_plain_field_write_keeps_its_row_within_64_mib() {
+    const ROW_CAP: usize = 64 << 20;
+    let mut j = Bench::lead(1);
+    j.ask(set("big", &[], obj(&[("n", Value::Int(1))])));
+    j.through();
+    let each = 1_000_000;
+    for k in 0..67 {
+        j.ask(set("big", &[&format!("f{k:02}")], Value::Bytes(vec![7; each])));
+        j.through();
+    }
+    let now = j.value("big").unwrap().len();
+    // The last field: its name's length and 4 bytes, the bytes' tag, and
+    // a 3-byte length; one byte more passes 64 MiB.
+    let last = ROW_CAP - now - 1 - 4 - 1 - 3;
+    let n = j.ask(set("big", &["last"], Value::Bytes(vec![7; last + 1])));
+    assert_eq!(j.answer(n), refused(n, TOO_LARGE));
+    assert_eq!(j.count(), 0, "a first send's refusal leaves no record");
+    let seq = j.end_seq("big") + 1;
+    let n = j.ask(set("big", &["last"], Value::Bytes(vec![7; last])));
+    assert_eq!(j.answer(n), done(n, seq));
+    j.through();
+    assert_eq!(j.value("big").unwrap().len(), ROW_CAP);
+    // Over a field of its own length: still 64 MiB, taken.
+    let n = j.ask(set("big", &["f00"], Value::Bytes(vec![8; each])));
+    assert_eq!(j.answer(n), done(n, seq + 1));
+    j.through();
+    assert_eq!(j.value("big").unwrap().len(), ROW_CAP);
+    let n = j.ask(set("big", &["f00"], Value::Bytes(vec![8; each + 1])));
+    assert_eq!(j.answer(n), refused(n, TOO_LARGE));
+    // A remove, and a field set that makes the row smaller, are taken.
+    let n = j.ask(set("big", &["f01"], Value::Int(1)));
+    assert_eq!(j.answer(n), done(n, seq + 2));
+    let n = j.ask(remove("big", &["f02"]));
+    assert_eq!(j.answer(n), done(n, seq + 3));
+}
+
 /// V8, the record: an op whose ask could never fit a batch with 8 bytes
 /// more is `too-large`, where the same ask as a plain set is taken.
 #[test]
@@ -632,7 +675,11 @@ fn v11_judged_writes_3_switched_off_bites() {
 fn v11_writer_judging_8_switched_off_bites() {
     bites_each(
         "writer-judging.8",
-        &["v8_a_field_op_keeps_its_row_within_64_mib", "v8_an_op_that_could_never_fit_with_8_bytes_more_is_too_large"],
+        &[
+            "v8_a_field_op_keeps_its_row_within_64_mib",
+            "v8_a_plain_field_write_keeps_its_row_within_64_mib",
+            "v8_an_op_that_could_never_fit_with_8_bytes_more_is_too_large",
+        ],
     );
 }
 
