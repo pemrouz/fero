@@ -1,11 +1,14 @@
 //! One copy of the group as the plain model keeps it: the model, the log
 //! the copy holds, its counts, and what a take tells and a read then shows.
 
-use sim::lead::{
+use alloc::vec;
+use alloc::vec::Vec;
+
+use crate::lead::{
     slot_of, AnswerOut, Ask, AskBody, Change, EndItem, Guard, HandIn, HandOutcome, Judged, Key, LogEntry, PathTally,
     RowRead, TableItem, Verdict, Version, ABSENT_ROW, BAD_KEY, GROUPS, LEFT_OUT,
 };
-use sim::lead_plain::{key_bytes, Moved, Plain};
+use crate::lead_plain::{key_bytes, Moved, Plain};
 
 /// The one group the runs use.
 const GROUP: u32 = 1;
@@ -46,6 +49,7 @@ fn find(rows: &[Row], key: &[u8]) -> Option<RowRead> {
 
 /// The kernel's twin for one copy. Each copy has a model of its own, so the
 /// model's applied state is that copy's.
+#[derive(Debug)]
 pub struct PlainCopy {
     p: Plain,
     server: u32,

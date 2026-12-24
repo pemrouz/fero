@@ -19,15 +19,14 @@ use std::{env, thread};
 
 use rule::copy::{again, OFF};
 use rule::plants::marked;
+use sim::beside::{run, Kind, Seen, With};
 use sim::lead::KERNEL_PLANTS_CALLS;
-
-use crate::{run, CALLS_AND_HANDS};
 
 /// How many copies run at once.
 const AT_ONCE: usize = 4;
 
 /// The rule this copy of the test binary runs without, if any.
-pub fn rule_off() -> Option<&'static str> {
+fn rule_off() -> Option<&'static str> {
     static ID: OnceLock<Option<String>> = OnceLock::new();
     ID.get_or_init(|| env::var(OFF).ok()).as_deref()
 }
@@ -37,8 +36,10 @@ const COPY: &str = "switches::the_runs_of_a_copy";
 
 #[test]
 fn the_runs_of_a_copy() {
-    if rule_off().is_some() {
-        run(16, 160, CALLS_AND_HANDS);
+    let Some(id) = rule_off() else { return };
+    let kind = Kind::named("hands").expect("a kind of run");
+    for seed in 1..=16 {
+        run(kind, seed, With { off: Some(id), control: false }, &mut Seen::default());
     }
 }
 

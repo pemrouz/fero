@@ -43,6 +43,7 @@
 
 extern crate alloc;
 
+pub mod beside;
 pub mod exec;
 pub mod full;
 pub mod full_client;

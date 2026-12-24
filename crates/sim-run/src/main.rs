@@ -26,6 +26,9 @@
 //! sim-run full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>] [--threads <T>]
 //!                                        the full-stack world: one line per seed,
 //!                                        then its `ok` line
+//! sim-run beside <kind> <start> <count> [--off <id>] [--control]
+//!                                        the kernel beside the plain model: one
+//!                                        line per seed, then its `ok` line
 //! sim-run kernel-events [--off <id>]     the kernel's event tables, one line each,
 //!                                        then `ok kernel-events ...` or `FAIL ...`
 //! ```
@@ -53,6 +56,7 @@
 //! nothing changes.
 
 mod args;
+mod beside;
 mod checks;
 mod cover;
 mod full;
@@ -69,7 +73,7 @@ use std::process::ExitCode;
 pub(crate) fn usage() -> ExitCode {
     eprintln!(
         "usage: sim-run <mode> ..., a mode being lead, lead-plants, lead-scripts, lead-path, lead-sweep,\n\
-         lead-cover, kernel-events or full; the head of crates/sim-run/src/main.rs has each one's\n\
+         lead-cover, beside, kernel-events or full; the head of crates/sim-run/src/main.rs has each one's\n\
          arguments"
     );
     ExitCode::from(2)
@@ -85,6 +89,7 @@ fn main() -> ExitCode {
         Some("lead-path") => checks::lead_path(&args),
         Some("lead-sweep") => sweep::lead_sweep(&args),
         Some("lead-cover") => cover::lead_cover(&args),
+        Some("beside") => beside::beside(&args),
         Some("kernel-events") => checks::kernel_events(&args),
         Some("full") => full::full(&args),
         _ => usage(),

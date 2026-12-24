@@ -83,7 +83,7 @@ fn outline_mods(joined: &Joined) -> Vec<usize> {
 
 /// The files that declare modules with no body: the crate's root, and the
 /// event tables, whose modules are in their own folder, `kernel_events/`.
-const DECLARES: [&str; 2] = ["lib.rs", "kernel_events.rs"];
+const DECLARES: [&str; 3] = ["lib.rs", "beside.rs", "kernel_events.rs"];
 
 /// What reads a file while building, and so brings in code or bytes the
 /// scans never read.

@@ -7,7 +7,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | Part | What runs | Reach for it when you change |
 |---|---|---|
 | The event tables | one `kernel::Group` alone, no Raft and no world: inputs in, the facts wanted after each, written by hand | one rule of a group, and to see its marker bite, in milliseconds |
-| The runs beside a plain model (`tests/kernel_beside/`) | two copies of one group, no Raft and no world. A seed draws each step, and a **plain model** of each copy, which decides the same things another way, must agree after it | anything inside one group, first: it takes seconds, and draws restarts, odd paths, several asks in a step and a judgement before an append |
+| The runs beside a plain model (`beside.rs`) | two copies of one group, no Raft and no world. A seed draws each step, and a **plain model** of each copy, which decides the same things another way, must agree after it | anything inside one group, first: it takes seconds, and draws restarts, odd paths, several asks in a step and a judgement before an append |
 | The leader-path world | three servers, two groups, three clients. Each copy runs the kernel's group. The same plain model runs beside them, and monitors compare the two at each judgement, append, gain, answer and apply | the judge, the streams, calls, gains, losses, drops, the apply, the take |
 | The full-stack world | each server's real `kernel::Node`, with its groups, its Raft and `flow`, on one kernel thread or several; the network carries Node's own frames; app code and clients run outside the world | anything above one group: links, routing, relays, hand-offs, restores, the line, the tape and its replay |
 
@@ -24,6 +24,8 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `lead_plain.rs`, `lead_plain_shapes.rs` | the plain model, and its own codec for SHAPES's bytes, a second reader that takes nothing from `wire` |
 | `lead_monitor.rs` | the monitors |
 | `lead_client.rs`, `lead_script.rs` | the clients and each server's own session; the scripted scenarios and the stand-in main thread |
+| **The runs beside the plain model** | |
+| `beside.rs`, `beside/` | the four kinds of run and what they count; then the draws, the asks and bytes they send, one copy kept by both, and the run itself |
 | **The kernel's side** | |
 | `lead_kernel.rs` | `KernelPath`: the kernel's group as the world's path, driven through its door |
 | `kernel_events.rs`, `kernel_events/` | the event tables: their list, then a file for writes, takes, calls, hand-ins, `retry` and marks, and what they share |
@@ -42,6 +44,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
     cargo test --release -p sim
     cargo run -q --release -p sim-run -- full base 1 10        # the full-stack world, Rust clients
     cargo run -q --release -p sim-run -- lead base 1 10 --option kag-c0
+    cargo run -q --release -p sim-run -- beside hands 1 100    # the runs beside the plain model
     cargo run -q --release -p sim-run -- kernel-events         # the event tables
     node world/run.ts --config base --seeds 1..10              # the full-stack world, the product's TypeScript
 

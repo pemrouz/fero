@@ -2,24 +2,26 @@
 //! and guards in them.
 
 use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::vec;
+use alloc::vec::Vec;
 
-use sim::lead::{slot_of, Ask, AskBody, Call, Change, ChangeKind, EndItem, Guard, Key, Method, Val, Version, Writer};
-use sim::lead_plain::INHERITED;
+use crate::lead::{slot_of, Ask, AskBody, Call, Change, ChangeKind, EndItem, Guard, Key, Method, Val, Version, Writer};
+use crate::lead_plain::INHERITED;
+use crate::num::{ix, ix64, len64};
+use crate::rng::Rng;
 
-/// A seeded source of draws: splitmix64.
-pub struct Draw(pub u64);
+/// A seeded source of draws.
+#[derive(Debug)]
+pub struct Draw(Rng);
 
 impl Draw {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
+    pub fn new(seed: u64) -> Draw {
+        Draw(Rng::new(seed))
     }
 
     pub fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
+        self.0.next_u64() % n
     }
 
     /// Yes, one time in `n`.
@@ -27,12 +29,13 @@ impl Draw {
         self.below(n) == 0
     }
 
-    pub fn pick<'a, T>(&mut self, of: &'a [T]) -> &'a T {
-        &of[self.index(of.len())]
+    /// One of the group's two copies.
+    pub fn either(&mut self) -> u32 {
+        u32::from(self.below(2) == 1)
     }
 
-    pub fn index(&mut self, len: usize) -> usize {
-        usize::try_from(self.below(u64::try_from(len).unwrap())).unwrap()
+    pub fn pick<'a, T>(&mut self, of: &'a [T]) -> &'a T {
+        &of[ix64(self.below(len64(of)))]
     }
 }
 
@@ -53,11 +56,11 @@ pub struct How {
     pub hands: bool,
     /// How many writers send, each on a stream of its own. A group's stream
     /// table starts with room for 8.
-    pub writers: usize,
+    pub writers: u32,
 }
 
 /// One writer's stream as the test's client keeps it.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Stream {
     /// Its high mark in each slot.
     mark: [u64; 2],
@@ -67,6 +70,7 @@ struct Stream {
 }
 
 /// The writers, and what they know of the rows.
+#[derive(Debug)]
 pub struct Writers {
     pub how: How,
     streams: Vec<Stream>,
@@ -75,11 +79,6 @@ pub struct Writers {
     /// The change drawn last.
     last: Option<Change>,
     link: u64,
-}
-
-/// A slot as an index.
-fn at(slot: u32) -> usize {
-    usize::try_from(slot).unwrap()
 }
 
 impl Writers {
@@ -100,7 +99,7 @@ impl Writers {
         }
         for i in end {
             if let EndItem::Mark { slot, stream: stream @ 1.., mark } = i {
-                self.streams[usize::try_from(stream - 1).unwrap()].mark[at(*slot)] = *mark;
+                self.streams[ix64(stream - 1)].mark[ix(*slot)] = *mark;
             }
         }
     }
@@ -110,29 +109,30 @@ impl Writers {
     /// the writer raises its floor, so a copy of an old one is answered
     /// `skipped`. With calls, one new ask in five is a call.
     pub fn ask(&mut self, d: &mut Draw) -> Ask {
-        let s = d.index(self.streams.len());
+        let s = d.below(len64(&self.streams));
         let r = d.below(100);
-        let sent = &mut self.streams[s].sent;
+        let sent = &mut self.streams[ix64(s)].sent;
         if r < 20 && !sent.is_empty() {
             // Half the copies are of the last ask, so that a copy often
             // meets a record not yet appended or committed.
-            let i = if d.one_in(2) { sent.len() - 1 } else { d.index(sent.len()) };
-            sent[i].copy += 1;
-            return sent[i].clone();
+            let i = if d.one_in(2) { len64(sent) - 1 } else { d.below(len64(sent)) };
+            let a = &mut sent[ix64(i)];
+            a.copy += 1;
+            return a.clone();
         }
         let body = if self.how.calls && d.one_in(5) {
             AskBody::Call(Call { method: Method::Empty, path: Some(self.change(d).key), other: None, pick: 0 })
         } else {
             AskBody::Write(self.change(d))
         };
-        let slot = at(slot_of(&body.key().expect("drawn with a key").partition));
-        let w = &mut self.streams[s];
+        let slot = ix(slot_of(&body.key().expect("drawn with a key").partition));
+        let w = &mut self.streams[ix64(s)];
         let before = w.mark[slot] + u64::from(r >= 95);
         if d.one_in(7) {
             w.floor[slot] = w.floor[slot].max(d.below(w.mark[slot] + 1));
         }
         self.link += 1;
-        let origin = u32::try_from(s + 1).unwrap();
+        let origin = u32::try_from(s + 1).expect("few writers");
         let stream = u64::from(origin);
         let a = Ask {
             group: 1,
@@ -214,7 +214,7 @@ impl Writers {
 
 /// A small number.
 pub fn small(d: &mut Draw) -> Val {
-    Val::Int(i32::try_from(d.below(5)).unwrap())
+    Val::Int(i32::try_from(d.below(5)).expect("below 5"))
 }
 
 /// The names the drawn objects hold, the first the most often: two plain
@@ -251,7 +251,7 @@ fn value(d: &mut Draw, deep: u32) -> Val {
         3 => Val::Bool(d.one_in(2)),
         4 | 5 => Val::Bytes(vec![7, 8]),
         // Longer than the store keeps in a row's place.
-        6 => Val::Text(vec![b'l'; 100 + d.index(60)]),
+        6 => Val::Text(vec![b'l'; ix64(100 + d.below(60))]),
         _ if deep == 0 => small(d),
         // Never as long as an array an append made longer.
         7..=11 => Val::Array((0..d.below(2)).map(|_| field(d, deep - 1)).collect()),

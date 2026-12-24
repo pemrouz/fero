@@ -2,16 +2,21 @@
 //! and what the two must agree on after each step.
 
 use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::vec::Vec;
 
-use sim::lead::{Ask, CallId, EndItem, Key, LogEntry, Notice, Path, Plant, StreamOption, TableItem};
-use sim::lead_kernel::KernelPath;
+use crate::lead::{Ask, CallId, EndItem, Key, LogEntry, Notice, Path, Plant, StreamOption, TableItem};
+use crate::lead_kernel::KernelPath;
+use crate::num::len64;
+use crate::trace::Trace;
 
-use crate::plain::{PlainCopy, Row, Take, Told};
-use crate::{control, rule_off, Seen};
+use super::plain::{PlainCopy, Row, Take, Told};
+use super::{Seen, With};
 
 /// One copy, kept by both, and its server's stand-in main thread.
+#[derive(Debug)]
 pub struct Copy {
-    pub n: usize,
+    pub n: u32,
     pub k: KernelPath,
     pub p: PlainCopy,
     /// The calls handed up whose handler still runs, and whether each ended.
@@ -28,30 +33,36 @@ pub struct Copy {
 
 impl Copy {
     /// A new copy, whose disk holds `log`. It has applied nothing.
-    pub fn new(n: usize, log: Vec<LogEntry>) -> Copy {
-        let server = u32::try_from(n).unwrap();
-        let option = if control() { StreamOption::Control } else { StreamOption::Pick };
-        let mut k = KernelPath::new_copy(server, 1, option);
-        if let Some(id) = rule_off() {
+    pub fn new(n: u32, with: With, log: Vec<LogEntry>) -> Copy {
+        let option = if with.control { StreamOption::Control } else { StreamOption::Pick };
+        let mut k = KernelPath::new_copy(n, 1, option);
+        if let Some(id) = with.off {
             k.set_plant(Plant::RuleOff(id));
         }
         let restarted = !log.is_empty();
-        let p = PlainCopy::new(server, !control(), log);
+        let p = PlainCopy::new(n, !with.control, log);
         Copy { n, k, p, up: Vec::new(), handed: 0, led: Vec::new(), restarted, numbers: BTreeMap::new() }
     }
 
     /// The session its stand-in hands writes in under, which no writer has.
     pub fn hand_session(&self) -> u64 {
-        900 + u64::try_from(self.n).unwrap()
+        900 + u64::from(self.n)
     }
 
     /// Both agree on what the copy applied and counted; and on the log end,
     /// which the kernel keeps only on a copy that `leads`.
-    pub fn agrees(&mut self, leads: bool, at: &str, seen: &mut Seen) {
+    /// Hashes them into `t` in the kernel's order, before they are sorted.
+    pub fn agrees(&mut self, leads: bool, at: &str, seen: &mut Seen, t: &mut Trace) {
         let at = format!("{at}, copy {}", self.n);
         let (mut rows, mut table): (Vec<Row>, Vec<TableItem>) = Default::default();
         self.k.rows(&mut |k, v, b| rows.push((k.to_vec(), v, b.to_vec())));
         self.k.table(&mut |i| table.push(i));
+        for (key, v, bytes) in &rows {
+            t.bytes(key);
+            t.varint(v.seq);
+            t.bytes(bytes);
+        }
+        t.bytes(format!("{table:?}").as_bytes());
         rows.sort();
         table.sort();
         assert_eq!(self.k.applied(), self.p.applied(), "the applied index, {at}");
@@ -70,6 +81,7 @@ impl Copy {
         }
         let mut end = Vec::new();
         self.k.log_end(&mut |i| end.push(i));
+        t.bytes(format!("{end:?}").as_bytes());
         end.sort();
         assert_eq!(end, self.p.log_end(), "the log end, {at}");
         let keys = end.iter().filter(|i| matches!(i, EndItem::Row { .. })).count();
@@ -86,9 +98,10 @@ impl Copy {
 
     /// Both take: the same of the rows. Gives each call handed up, and the
     /// term it names.
-    pub fn take(&mut self, at: &str, seen: &mut Seen) -> Vec<(Ask, u64)> {
+    pub fn take(&mut self, at: &str, seen: &mut Seen, hash: &mut Trace) -> Vec<(Ask, u64)> {
         let at = format!("a take, {at}, copy {}", self.n);
         let (t, want) = (self.k.take(), self.p.take());
+        hash.bytes(format!("{t:?}").as_bytes());
         let in_order = t.again.windows(2).all(|w| w[0].0 < w[1].0);
         assert!(in_order, "the rows to read again come by row number, {at}");
         let mut got = Take { records: t.records, listened: t.listened, ..Take::default() };
@@ -117,7 +130,7 @@ impl Copy {
             seen.saw("a notice with the row's bytes", n.bytes.is_some());
             seen.saw("a notice with no bytes, as nothing listened", n.before.is_none());
         }
-        let rows = u64::try_from(got.notices.len() + got.again.len()).unwrap();
+        let rows = len64(&got.notices) + len64(&got.again);
         seen.saw("a take of two records on one row", got.records > rows);
         t.calls.into_iter().map(|up| (up.ask, up.term)).collect()
     }
@@ -143,7 +156,7 @@ impl Copy {
         });
         rows.sort();
         assert_eq!(rows, self.p.taken.1, "the whole table, {at}");
-        assert_eq!(self.k.count(), u64::try_from(rows.len()).unwrap(), "the count of rows, {at}");
+        assert_eq!(self.k.count(), len64(&rows), "the count of rows, {at}");
         for (n, key) in numbered {
             assert_eq!(self.key_of(n, &at), key, "the key of row {n}, {at}");
         }
