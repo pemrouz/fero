@@ -482,6 +482,11 @@ impl Run {
                         self.durable(own);
                     }
                 }
+                // A post rides with the marks, and is timed as one.
+                Said::Free(f) => self.step(
+                    Input::Mark,
+                    NodeIn::Free { free: f.free, written: f.written, reserve: f.reserve, threads: f.threads },
+                ),
                 Said::Stop(stop) => self.halt(Halt::Refused(stopped(stop))),
             }
             self.line();

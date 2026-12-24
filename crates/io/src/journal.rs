@@ -161,12 +161,31 @@ pub struct Mark {
     pub chain: u64,
 }
 
+/// The free space the journal read of the disk, as one thread takes it
+/// (spec/HEAL.md 2.11; tape kind 26).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Free {
+    /// The disk's free space, in bytes: what the system gives a user, the
+    /// room unwritten in the segment being written unless it came from
+    /// the reserve, and the spare's room.
+    pub free: u64,
+    /// The bytes of the thread's rows written since its last post.
+    pub written: u64,
+    /// The reserve's size, in bytes.
+    pub reserve: u64,
+    /// The count of the disk's kernel threads that hold groups.
+    pub threads: u32,
+}
+
 /// What the journal gives.
 #[derive(Clone, Debug)]
 pub enum Said {
     /// A thread's durable mark, for each thread with rows a flush newly
     /// covers.
     Mark(Mark),
+    /// A thread's free space, ahead of the marks of the round it was read
+    /// at.
+    Free(Free),
     /// The journal stopped and takes no more rows.
     Stop(Stop),
 }

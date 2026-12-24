@@ -962,6 +962,18 @@ impl Disk for FaultDisk {
         let call = self.enter(Op::FileIdOf, path)?;
         self.leave(call, self.real.file_id_of(path))
     }
+
+    /// The room planted, or the real disk's: a read of counters, not a
+    /// call a fault or a cut is planted at, so it is not logged or counted.
+    fn free(&self, h: &Handle) -> io::Result<u64> {
+        if self.down() {
+            return Err(crashed());
+        }
+        match *lock(&self.room) {
+            Some(left) => Ok(left),
+            None => self.real.free(h),
+        }
+    }
 }
 
 impl Drop for FaultDisk {

@@ -80,7 +80,7 @@ pub const BOOT_ROWS: &[(&str, super::Row)] = &[
 
 /// The first life of a machine: its process, the dir open, its journal
 /// from boot, and its rows from boot's next chain number.
-fn first(m: &mut Machine) -> Result<(Arc<FaultDisk>, Opened, Journal, Rows), String> {
+pub fn first(m: &mut Machine) -> Result<(Arc<FaultDisk>, Opened, Journal, Rows), String> {
     let (d, o) = m.life()?;
     let b = booted(&o)?;
     let j = journal(&o, b.start.clone())?;
@@ -266,6 +266,7 @@ fn own_marks(j: &Journal, want: &[(u64, u64)]) -> Result<Vec<::io::journal::Mark
         match j.said() {
             Some(::io::journal::Said::Mark(m)) => marks.push(m),
             Some(::io::journal::Said::Stop(s)) => return Err(format!("the journal stopped ({marks:?}): {s:?}")),
+            Some(::io::journal::Said::Free(_)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -356,6 +357,7 @@ fn two_threads_marks_cover_only_what_was_flushed() -> Result<(), String> {
         match j.said() {
             Some(Said::Mark(mk)) => marks.push(mk),
             Some(Said::Stop(_)) => break,
+            Some(Said::Free(_)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -1094,6 +1096,7 @@ fn landed(j: &Journal, d: &FaultDisk, folder: &std::path::Path, chain: u64, mark
             match j.said() {
                 Some(::io::journal::Said::Mark(m)) => marks.push(chain_of(&m)),
                 Some(::io::journal::Said::Stop(_)) => return false,
+                Some(::io::journal::Said::Free(_)) => {}
                 None => break,
             }
         }

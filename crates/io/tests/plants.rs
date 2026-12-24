@@ -105,6 +105,7 @@ fn every_row_is_green_and_each_marker_bites() {
             common::rows::ROWS,
             common::jrows::JOURNAL_ROWS,
             common::jrows::BOOT_ROWS,
+            common::jspace::SPACE_ROWS,
             common::lrows::LINK_ROWS,
             common::lrows::SOCKET_ROWS,
             common::srows::SERVER_ROWS,

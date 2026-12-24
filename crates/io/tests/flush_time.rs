@@ -59,6 +59,7 @@ fn run(j: &Journal, next: &mut u64, index: &mut u64) -> Vec<u64> {
                 Some(Said::Mark(m)) if chain_of(&m) >= chain => break,
                 Some(Said::Mark(_)) => {}
                 Some(Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
+                Some(Said::Free(_)) => {}
                 None => thread::yield_now(),
             }
         }

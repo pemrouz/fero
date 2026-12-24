@@ -191,6 +191,13 @@ pub trait Disk: Send + Sync + fmt::Debug {
     /// # Errors
     /// The system's error (`NotFound` when there is no such name).
     fn file_id_of(&self, path: &Path) -> io::Result<FileId>;
+    /// The bytes an ordinary user may still take on the file system that
+    /// holds the file (`statvfs`'s `f_bavail` times `f_frsize`; spec/HEAL.md
+    /// 2.11): a read of its counters, which changes nothing.
+    ///
+    /// # Errors
+    /// The system's error.
+    fn free(&self, h: &Handle) -> io::Result<u64>;
 }
 
 /// The disk itself: each call is the system's own.
@@ -331,6 +338,11 @@ impl Disk for RealDisk {
     fn file_id_of(&self, path: &Path) -> io::Result<FileId> {
         Ok(FileId::of(&fs::symlink_metadata(path)?))
     }
+
+    fn free(&self, h: &Handle) -> io::Result<u64> {
+        let s = nix::sys::statvfs::fstatvfs(h.file.as_fd()).map_err(io::Error::from)?;
+        Ok(u64::from(s.blocks_available()).saturating_mul(u64::from(s.fragment_size())))
+    }
 }
 
 /// Each call [`Disk`] has, by name, for a disk that treats some its own way.
@@ -362,6 +374,7 @@ pub enum Op {
     Hold,
     FileId,
     FileIdOf,
+    Free,
 }
 
 /// The real disk, with a hook run before each call: it is given the call
@@ -495,6 +508,10 @@ impl<F: Fn(Op, &Path) -> io::Result<()> + Send + Sync> Disk for Hooked<F> {
     fn file_id_of(&self, path: &Path) -> io::Result<FileId> {
         (self.0)(Op::FileIdOf, path)?;
         RealDisk.file_id_of(path)
+    }
+    fn free(&self, h: &Handle) -> io::Result<u64> {
+        (self.0)(Op::Free, h.path())?;
+        RealDisk.free(h)
     }
 }
 

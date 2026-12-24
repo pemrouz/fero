@@ -138,6 +138,7 @@ pub fn until(j: &Journal, chain: u64) -> (Vec<u64>, Option<Stop>) {
                 }
             }
             Some(Said::Stop(s)) => return (marks, Some(s)),
+            Some(Said::Free(_)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }

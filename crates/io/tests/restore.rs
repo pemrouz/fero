@@ -620,6 +620,7 @@ fn a_resource_s_two_restores_read_the_journal_once() {
         match j.said() {
             Some(Said::Mark(mk)) => stream = stream.max(mk.chain),
             Some(Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
+            Some(Said::Free(_)) => {}
             None => std::thread::sleep(std::time::Duration::from_millis(1)),
         }
     }
@@ -729,6 +730,7 @@ impl Shared {
                     self.marks.insert(m.thread, m);
                 }
                 Some(::io::journal::Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
+                Some(::io::journal::Said::Free(_)) => {}
                 None => std::thread::sleep(std::time::Duration::from_millis(1)),
             }
         }
