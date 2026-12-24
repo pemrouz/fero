@@ -14,6 +14,8 @@
 //!   and a resource opened later.
 //! - A replay rebuilds the table and feeds again.
 //! - A row that is no lease is passed over, and its remove feeds nothing.
+//! - While its thread is short `#sessions` takes writes, opened before or
+//!   while short, and refuses them once low (spec/HEAL.md 2.11).
 //!
 //! Each of the five ids is switched off in a copy of this binary, and the
 //! row it guards turns red.
@@ -626,6 +628,29 @@ fn a_close_of_sessions_keeps_the_writer_s_numbers() {
     assert_eq!(t.said(), [(ask, DONE)]);
     t.tick(3_001 + SESSION_MS);
     assert_eq!(t.proposed(SESSIONS, 0), [lapse(7, s, 2)], "the writer's next number in the slot");
+    t.done();
+}
+
+/// `#sessions` opened while its thread is short (spec/HEAL.md 2.11,
+/// "Levels"): its groups are set at the level Node gives `#sessions`, so a
+/// register is taken, and `orders` refuses a data write. Red where a group
+/// made later is set at the plain level: the register is refused
+/// `disk-full`.
+#[test]
+fn sessions_opened_while_short_takes_a_register() {
+    let mut t = T::new(7);
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    let threshold = (64 << 20) + (64 << 10);
+    t.step(NodeIn::Free { free: threshold + (512 << 10), written: 0, reserve: 64 << 20, threads: 1, room: 0 });
+    assert_eq!(t.open(SESSIONS), 3);
+    assert_eq!(t.out.restores.len(), 0, "nothing of it to restore");
+    t.gain(SESSIONS, 0);
+    t.gain(ORDERS, 0);
+    let s = session(0, 1);
+    t.register(s, 0);
+    let p = part(0);
+    let data = t.send(&set(ORDERS, &[&p, "r"], s, 1));
+    assert_eq!(t.said(), [(data, wire::code::DISK_FULL)]);
     t.done();
 }
 

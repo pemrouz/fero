@@ -13,7 +13,8 @@
 //!   snapshot room, which falls when that group shrinks or closes: at
 //!   once by 64 KiB or more, at the next post by less.
 //! - A group made while low starts low.
-//! - Its pings say full while short, and stop once it has room.
+//! - Its pings say full while short or low, and stop once it has room;
+//!   a follower's appended rows count as a leader's do.
 //! - The post is on the tape, kind 26.
 
 use super::*;
@@ -326,15 +327,46 @@ fn pings_full(t: &T, link: u32) -> Vec<bool> {
     out
 }
 
+/// A post a byte under the short line leaves the thread short, not low:
+/// its ping says full, as it does once low; a post with room says room.
+/// Red where pings say full only while low: the short post's says room.
 #[test]
 fn n_space_its_pings_say_full_while_short() {
     let mut t = T::cluster();
-    t.post(0, 0, 1);
+    t.post(LINE - 1, 0, 1);
     t.member(41, OTHER);
-    assert_eq!(pings_full(&t, 41), [true]);
-    t.post(AMPLE, 0, 1);
+    assert_eq!(pings_full(&t, 41), [true], "short");
+    t.post(0, 0, 1);
     t.member(42, PEER);
-    assert_eq!(pings_full(&t, 42), [false]);
+    assert_eq!(pings_full(&t, 42), [true], "low");
+    t.step(NodeIn::LinkDown { link: 41 });
+    t.post(AMPLE, 0, 1);
+    t.member(43, OTHER);
+    assert_eq!(pings_full(&t, 43), [false], "room");
+    t.done();
+}
+
+/// A follower's rows, the entries its leader appends, count against its
+/// share as a leader's do: a 12 KiB batch appended on a post 10 KiB past
+/// the short line takes the thread short, so its pings say full. Red
+/// where a member frame's rows are not spent: it says room.
+#[test]
+fn n_space_a_follower_s_appended_rows_count_against_its_share() {
+    let mut lead = leader();
+    lead.post(AMPLE, 0, 1);
+    assert_eq!(lead.send(1, &[big(0, 1, 12 << 10)]), []);
+    let batch = lead.proposed().remove(0).1;
+    let mut t = T::cluster();
+    t.peer_leads(0);
+    let wrote = t.wrote();
+    t.post(LINE + 10 * KIB, wrote, 1);
+    t.member(41, OTHER);
+    assert_eq!(pings_full(&t, 41), [false], "room before the append");
+    t.feed(T::key(0), 1, &[&[], &batch], false);
+    assert!(t.handed > 12 * KIB, "{}", t.handed);
+    t.step(NodeIn::LinkDown { link: 41 });
+    t.member(42, OTHER);
+    assert_eq!(pings_full(&t, 42), [true], "short once the batch is handed");
     t.done();
 }
 
