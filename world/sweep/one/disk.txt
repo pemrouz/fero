@@ -29,7 +29,7 @@ disk 28 45278 be7566ba24d9a032 heal 1800 crashes 23 cuts 6 lost 350 gains 40
 disk 29 9188 ed026abb79c67669 heal 191 crashes 20 cuts 9 lost 329 gains 25
 disk 30 9457 bf7d6d7e07e55c87 heal 188 crashes 23 cuts 11 lost 321 gains 38
 disk 31 9444 966c85744e0973ce heal 179 crashes 24 cuts 6 lost 308 gains 35
-disk 32 38204 c44dd7716fa2393d heal 1803 crashes 20 cuts 14 lost 319 gains 44
+disk 32 50678 eaaf849d1f47aac6 heal 1998 crashes 21 cuts 12 lost 286 gains 43
 disk 33 10466 1577cd5c2fcf4362 heal 205 crashes 23 cuts 7 lost 365 gains 40
 disk 34 9581 14fb60e936ebd116 heal 205 crashes 18 cuts 3 lost 322 gains 37
 disk 35 7843 496cea8d31947aaa heal 188 crashes 22 cuts 5 lost 253 gains 23
@@ -53,7 +53,7 @@ disk 52 45104 e13cca6e650582f4 heal 1800 crashes 21 cuts 11 lost 363 gains 35
 disk 53 9721 289f03c19a3b43b8 heal 169 crashes 15 cuts 12 lost 348 gains 32
 disk 54 8082 461b6dcfece9bf0c heal 142 crashes 20 cuts 10 lost 258 gains 35
 disk 55 11517 9a798a5f3f1b3ec5 heal 192 crashes 15 cuts 6 lost 365 gains 34
-disk 56 27072 08f81cfc92523a78 heal 1800 crashes 20 cuts 6 lost 296 gains 41
+disk 56 34655 4256714411a62b8f heal 2254 crashes 20 cuts 6 lost 296 gains 41
 disk 57 9843 646e8454acf31a23 heal 203 crashes 16 cuts 12 lost 349 gains 39
 disk 58 6827 910ad78374f29172 heal 99 crashes 23 cuts 7 lost 274 gains 34
 disk 59 7997 ae627dd9af10bc1e heal 113 crashes 25 cuts 9 lost 253 gains 38
@@ -173,7 +173,7 @@ disk 172 26721 f80899b605d15f30 heal 1800 crashes 22 cuts 9 lost 301 gains 33
 disk 173 9764 407dae4da1d75ec7 heal 204 crashes 23 cuts 12 lost 302 gains 42
 disk 174 7977 598da76748e6bacf heal 141 crashes 20 cuts 7 lost 302 gains 30
 disk 175 7113 812d9674dd2f07d3 heal 107 crashes 25 cuts 5 lost 268 gains 38
-disk 176 45546 cfb364453d68415d heal 1801 crashes 20 cuts 7 lost 361 gains 44
+disk 176 59643 be6a1993fbca34d3 heal 2298 crashes 20 cuts 7 lost 361 gains 44
 disk 177 9661 66f8ed8ea13de8d4 heal 191 crashes 23 cuts 8 lost 335 gains 42
 disk 178 7553 116f209b1584388f heal 143 crashes 20 cuts 12 lost 306 gains 36
 disk 179 7302 6fd48c536366206a heal 143 crashes 19 cuts 4 lost 223 gains 25
@@ -189,7 +189,7 @@ disk 188 37877 c91ea3302a23d525 heal 1800 crashes 16 cuts 9 lost 350 gains 34
 disk 189 10878 b95f179bb7339bf8 heal 193 crashes 23 cuts 6 lost 317 gains 27
 disk 190 10507 b8f9c8bd1766d18b heal 178 crashes 13 cuts 5 lost 373 gains 34
 disk 191 9991 5777a876a36c21b0 heal 195 crashes 23 cuts 8 lost 293 gains 40
-disk 192 26461 e1067f78fabce675 heal 1800 crashes 16 cuts 14 lost 327 gains 46
+disk 192 34727 e933b79fa36b2f70 heal 2276 crashes 16 cuts 14 lost 327 gains 46
 disk 193 9147 755fcf4698a6f889 heal 165 crashes 22 cuts 13 lost 330 gains 34
 disk 194 9983 2de18d95c73cead5 heal 198 crashes 23 cuts 4 lost 382 gains 43
 disk 195 10796 805114ae265702cd heal 199 crashes 27 cuts 8 lost 336 gains 38
@@ -201,7 +201,7 @@ disk 200 26944 1dbe28b60783ed2f heal 1890 crashes 29 cuts 11 lost 256 gains 30
 disk 201 9697 7a8b8e9440247bcc heal 189 crashes 20 cuts 8 lost 292 gains 38
 disk 202 9059 8099fea8a4c19add heal 186 crashes 21 cuts 10 lost 267 gains 34
 disk 203 8025 2bd8a1e353a10888 heal 201 crashes 25 cuts 9 lost 302 gains 36
-disk 204 37993 8d76aaf933aec45f heal 1800 crashes 13 cuts 11 lost 379 gains 39
+disk 204 47608 65ba7de3418ea0ab heal 2216 crashes 13 cuts 11 lost 379 gains 39
 disk 205 9275 6a9bdbbcbc66174f heal 179 crashes 24 cuts 11 lost 287 gains 43
 disk 206 9551 f149f879e0106da7 heal 183 crashes 14 cuts 8 lost 426 gains 30
 disk 207 9832 b7f08fb65e1f9b78 heal 193 crashes 17 cuts 7 lost 326 gains 47
@@ -277,7 +277,7 @@ disk 276 26851 17aa8273f2a2531d heal 1800 crashes 23 cuts 10 lost 307 gains 42
 disk 277 10080 d12619e8a8da338e heal 193 crashes 22 cuts 9 lost 281 gains 31
 disk 278 9887 1d97e0fdab68a6de heal 182 crashes 21 cuts 9 lost 341 gains 34
 disk 279 10186 0c7b622f92af2ae3 heal 185 crashes 21 cuts 4 lost 326 gains 35
-disk 280 27459 c339a06336c791ac heal 1800 crashes 15 cuts 5 lost 353 gains 31
+disk 280 46847 c5d27b13b186cb87 heal 2158 crashes 13 cuts 6 lost 363 gains 31
 disk 281 10105 b8c38472a77009f8 heal 181 crashes 22 cuts 9 lost 306 gains 39
 disk 282 9581 e2b33469e28e81f6 heal 170 crashes 20 cuts 17 lost 323 gains 37
 disk 283 8646 5159258340dde7e3 heal 186 crashes 21 cuts 5 lost 301 gains 41
@@ -305,7 +305,7 @@ disk 304 27889 52df81f3319bcff7 heal 1859 crashes 21 cuts 3 lost 291 gains 41
 disk 305 9090 7d4865c5bfd9fd40 heal 195 crashes 21 cuts 2 lost 335 gains 42
 disk 306 10049 87b8fd868e8b0bd1 heal 186 crashes 19 cuts 12 lost 379 gains 32
 disk 307 8461 f214627cb2b10852 heal 205 crashes 19 cuts 9 lost 317 gains 31
-disk 308 26525 7609de866b5e3fe7 heal 1800 crashes 20 cuts 7 lost 286 gains 32
+disk 308 34101 37fa5987ae42cb44 heal 2258 crashes 20 cuts 7 lost 286 gains 32
 disk 309 10750 17f8660e82e2fea5 heal 200 crashes 14 cuts 9 lost 360 gains 30
 disk 310 9167 5cf0581ba9314fb8 heal 200 crashes 23 cuts 12 lost 282 gains 29
 disk 311 9531 bbdd055bea74feaf heal 172 crashes 15 cuts 12 lost 394 gains 34
@@ -329,7 +329,7 @@ disk 328 26764 f89d39ea5e93ec5f heal 1800 crashes 16 cuts 10 lost 323 gains 37
 disk 329 9831 faf08a83f541300e heal 140 crashes 23 cuts 7 lost 348 gains 37
 disk 330 7767 1a4df203271d453b heal 88 crashes 22 cuts 8 lost 276 gains 36
 disk 331 11253 ddbb3a8d6f2cb138 heal 201 crashes 24 cuts 10 lost 336 gains 39
-disk 332 37524 560d3f7a1d6122ea heal 1800 crashes 22 cuts 9 lost 350 gains 37
+disk 332 47629 f7f9bc0603d811fa heal 2216 crashes 22 cuts 9 lost 350 gains 37
 disk 333 10359 af56e105caf84106 heal 200 crashes 20 cuts 8 lost 310 gains 42
 disk 334 9289 5aae13427112bdfb heal 179 crashes 21 cuts 7 lost 308 gains 31
 disk 335 10022 c361c607a44f4d8d heal 188 crashes 26 cuts 9 lost 277 gains 35
@@ -361,11 +361,11 @@ disk 360 39466 8c2d8b2f4f7bfa9c heal 1887 crashes 21 cuts 9 lost 307 gains 23
 disk 361 7325 44521e6f2af0e71a heal 107 crashes 23 cuts 4 lost 307 gains 44
 disk 362 9213 ea20380c6e360a44 heal 179 crashes 21 cuts 14 lost 330 gains 29
 disk 363 10214 8186e2d99335cf90 heal 194 crashes 16 cuts 7 lost 359 gains 29
-disk 364 39822 089b29eea1fda938 heal 1898 crashes 23 cuts 9 lost 353 gains 37
+disk 364 51650 684e4fa99dff6e5b heal 2402 crashes 23 cuts 9 lost 353 gains 37
 disk 365 7849 c749834c56b947aa heal 115 crashes 16 cuts 5 lost 350 gains 38
 disk 366 9802 6a71ac6360394e61 heal 193 crashes 19 cuts 6 lost 328 gains 23
 disk 367 11567 edbc56edb1d17500 heal 220 crashes 22 cuts 8 lost 336 gains 42
-disk 368 37178 c1a085db7f068ee3 heal 1800 crashes 21 cuts 9 lost 279 gains 28
+disk 368 51470 b8cd5908628548ae heal 2021 crashes 21 cuts 6 lost 316 gains 38
 disk 369 8257 a9f51dad45180df8 heal 179 crashes 19 cuts 9 lost 339 gains 36
 disk 370 9394 c9da5280cbb7c193 heal 193 crashes 22 cuts 6 lost 382 gains 39
 disk 371 8955 259a6a5b7927ce63 heal 170 crashes 27 cuts 4 lost 305 gains 40
@@ -385,7 +385,7 @@ disk 384 26618 40bbbdcd27857ca3 heal 1800 crashes 24 cuts 5 lost 277 gains 41
 disk 385 10642 81911e1c8f1b2569 heal 177 crashes 20 cuts 8 lost 358 gains 35
 disk 386 8814 118fb5f08aa42376 heal 190 crashes 16 cuts 8 lost 318 gains 24
 disk 387 8889 563f1baf752a463d heal 194 crashes 26 cuts 7 lost 261 gains 29
-disk 388 37679 c1d1a49eb8d164a0 heal 1800 crashes 24 cuts 7 lost 323 gains 38
+disk 388 49056 bc776fdb3e59a350 heal 2270 crashes 24 cuts 7 lost 323 gains 38
 disk 389 9984 edfd4f92134ced57 heal 191 crashes 19 cuts 7 lost 307 gains 27
 disk 390 7643 65b7c7a8ebb9e008 heal 135 crashes 25 cuts 9 lost 302 gains 43
 disk 391 10624 ba92fdf76a2a65f3 heal 194 crashes 18 cuts 12 lost 305 gains 34
@@ -401,11 +401,11 @@ disk 400 38259 bc7068190cb7e696 heal 1800 crashes 13 cuts 14 lost 338 gains 32
 disk 401 8966 afe8efc310fc2ae8 heal 192 crashes 21 cuts 11 lost 298 gains 37
 disk 402 8922 64ef23d50bfab138 heal 124 crashes 16 cuts 9 lost 364 gains 42
 disk 403 6952 db90bfc3f064fd21 heal 82 crashes 23 cuts 18 lost 240 gains 33
-disk 404 47237 38d15752d6940e15 heal 1906 crashes 30 cuts 9 lost 264 gains 32
+disk 404 60845 ba35921d219e2ad1 heal 2408 crashes 30 cuts 9 lost 264 gains 32
 disk 405 9512 30afa57abd2ada53 heal 171 crashes 16 cuts 9 lost 318 gains 33
 disk 406 10430 a68aad09aa09bab5 heal 191 crashes 14 cuts 12 lost 309 gains 35
 disk 407 9254 8051e12749e38186 heal 164 crashes 17 cuts 2 lost 333 gains 27
-disk 408 38156 bc5d1d6b4da8a6f0 heal 1827 crashes 29 cuts 7 lost 294 gains 39
+disk 408 50181 d480d9e2d8df1c62 heal 2324 crashes 29 cuts 7 lost 294 gains 39
 disk 409 8684 2b2623245a5adcf4 heal 161 crashes 28 cuts 8 lost 280 gains 37
 disk 410 11918 d376164261bdd900 heal 199 crashes 17 cuts 4 lost 368 gains 33
 disk 411 8654 9a0aad27b64c634f heal 202 crashes 25 cuts 8 lost 306 gains 39
@@ -413,7 +413,7 @@ disk 412 37056 4f2a9dde2b124ab3 heal 1800 crashes 28 cuts 14 lost 292 gains 42
 disk 413 9384 2fb70f2de064e891 heal 197 crashes 15 cuts 7 lost 368 gains 30
 disk 414 9777 33d8210d95e807b5 heal 199 crashes 19 cuts 12 lost 333 gains 40
 disk 415 9267 790025f14d1e9559 heal 196 crashes 18 cuts 7 lost 368 gains 35
-disk 416 37538 1253c9a8658871d2 heal 1800 crashes 22 cuts 9 lost 298 gains 34
+disk 416 48452 bbd2030012467fb7 heal 2264 crashes 22 cuts 9 lost 298 gains 34
 disk 417 10014 28ff46515ce9005e heal 197 crashes 22 cuts 9 lost 374 gains 46
 disk 418 8984 bb70231563d44a5b heal 150 crashes 20 cuts 6 lost 327 gains 30
 disk 419 8849 1f43b46f2d54d792 heal 192 crashes 25 cuts 4 lost 348 gains 43
@@ -421,7 +421,7 @@ disk 420 44629 ce93ef536fb20253 heal 1800 crashes 19 cuts 5 lost 368 gains 39
 disk 421 10008 782c75d56e14e46d heal 181 crashes 19 cuts 8 lost 311 gains 38
 disk 422 9447 77f04501c41dd4ca heal 160 crashes 23 cuts 7 lost 321 gains 31
 disk 423 10243 2d5a219d334d0b46 heal 176 crashes 26 cuts 9 lost 314 gains 33
-disk 424 26453 186af82d9ad88c0f heal 1800 crashes 23 cuts 12 lost 311 gains 37
+disk 424 47016 dc3a99c4d749d190 heal 2207 crashes 24 cuts 12 lost 318 gains 41
 disk 425 10150 c277c20d1fb475cf heal 206 crashes 24 cuts 7 lost 278 gains 38
 disk 426 8880 4838aca9917cd800 heal 165 crashes 25 cuts 6 lost 269 gains 44
 disk 427 10093 a549c059d882eaf1 heal 182 crashes 18 cuts 10 lost 375 gains 41
@@ -453,7 +453,7 @@ disk 452 37191 a82c8782ddc4fea7 heal 1800 crashes 24 cuts 10 lost 311 gains 35
 disk 453 10230 f4cfa5bde65a82da heal 173 crashes 24 cuts 9 lost 287 gains 35
 disk 454 9817 402004b062ca0a9b heal 203 crashes 23 cuts 4 lost 292 gains 33
 disk 455 11099 1066b36b4a48b6d2 heal 196 crashes 22 cuts 7 lost 353 gains 49
-disk 456 44477 c4bc378972a464ff heal 1800 crashes 25 cuts 10 lost 302 gains 35
+disk 456 57381 4b899a1d5cd72689 heal 2252 crashes 25 cuts 10 lost 302 gains 35
 disk 457 11049 5ea9119737ce8df3 heal 200 crashes 18 cuts 5 lost 331 gains 43
 disk 458 9613 3c70d2e04e5ab82b heal 202 crashes 27 cuts 13 lost 354 gains 35
 disk 459 9236 f1e947e57ddc2764 heal 177 crashes 26 cuts 4 lost 291 gains 34
@@ -465,7 +465,7 @@ disk 464 37321 c2626f4d2c950644 heal 1800 crashes 21 cuts 12 lost 340 gains 45
 disk 465 8158 b3c22807fec6c103 heal 140 crashes 28 cuts 6 lost 276 gains 38
 disk 466 9240 c117a1f241ab11f9 heal 134 crashes 28 cuts 10 lost 315 gains 35
 disk 467 9768 5f83ee6b0859886e heal 187 crashes 24 cuts 6 lost 307 gains 26
-disk 468 44157 f4aeafdf0c9625ea heal 1800 crashes 20 cuts 14 lost 251 gains 32
+disk 468 56444 235f6dd48677c112 heal 2219 crashes 20 cuts 14 lost 251 gains 32
 disk 469 8502 3cbbe3433051fd06 heal 164 crashes 29 cuts 9 lost 283 gains 30
 disk 470 8613 2e19eed1a5850ffa heal 156 crashes 19 cuts 9 lost 277 gains 28
 disk 471 11094 83bc8c47d3517010 heal 173 crashes 23 cuts 4 lost 354 gains 36
@@ -521,7 +521,7 @@ disk 520 47330 c19bd933144e44a4 heal 1905 crashes 20 cuts 11 lost 276 gains 29
 disk 521 9716 e7d6583006fb8825 heal 199 crashes 26 cuts 9 lost 330 gains 43
 disk 522 9674 890eff141a34b58c heal 200 crashes 24 cuts 9 lost 303 gains 41
 disk 523 8957 93d992ad57177850 heal 167 crashes 25 cuts 11 lost 292 gains 36
-disk 524 37856 09007832472a5da8 heal 1850 crashes 24 cuts 8 lost 315 gains 38
+disk 524 49474 513c72870c9678bd heal 2347 crashes 24 cuts 8 lost 315 gains 38
 disk 525 10110 bb78fd2ff6426bb6 heal 194 crashes 17 cuts 10 lost 346 gains 28
 disk 526 9983 d1081340c3897bc1 heal 179 crashes 19 cuts 11 lost 363 gains 31
 disk 527 8823 b7710b251afcfb14 heal 167 crashes 15 cuts 7 lost 283 gains 27
@@ -625,7 +625,7 @@ disk 624 27165 466993d103b9c92a heal 1800 crashes 17 cuts 11 lost 391 gains 31
 disk 625 8592 e98e9d0633523f73 heal 171 crashes 19 cuts 7 lost 304 gains 33
 disk 626 7594 f878d41ed7f4da6b heal 132 crashes 20 cuts 5 lost 252 gains 22
 disk 627 9495 9b997736a0f2d766 heal 169 crashes 19 cuts 7 lost 346 gains 20
-disk 628 45398 a7023b292b6b1059 heal 1800 crashes 16 cuts 6 lost 331 gains 38
+disk 628 56441 b973c6420e1074c4 heal 2202 crashes 16 cuts 6 lost 331 gains 38
 disk 629 10134 0a0b1f633226644f heal 203 crashes 26 cuts 7 lost 346 gains 33
 disk 630 10044 c7d93e2e044e9e1b heal 186 crashes 22 cuts 4 lost 315 gains 38
 disk 631 10104 5aa3a62ceef09023 heal 163 crashes 18 cuts 16 lost 329 gains 38
@@ -677,7 +677,7 @@ disk 676 26204 cb8fee198522577a heal 1800 crashes 24 cuts 9 lost 269 gains 34
 disk 677 9556 289055b96a69b8bf heal 159 crashes 15 cuts 6 lost 331 gains 35
 disk 678 8014 124da99d2dff3650 heal 127 crashes 20 cuts 6 lost 307 gains 25
 disk 679 8465 4d59df60e1d87522 heal 120 crashes 21 cuts 9 lost 273 gains 37
-disk 680 45499 e9ae038261be1098 heal 1800 crashes 18 cuts 7 lost 335 gains 37
+disk 680 58486 acb67aae8ba4af95 heal 2259 crashes 18 cuts 7 lost 335 gains 37
 disk 681 10096 334cfcb7f3156252 heal 203 crashes 19 cuts 9 lost 378 gains 46
 disk 682 10054 94198bb0acb76fd6 heal 196 crashes 16 cuts 8 lost 315 gains 28
 disk 683 10676 36b432547d424e0b heal 190 crashes 20 cuts 8 lost 407 gains 38
@@ -697,7 +697,7 @@ disk 696 44927 4dc2a3b62862ecac heal 1800 crashes 14 cuts 18 lost 335 gains 32
 disk 697 7167 9b0121e4de8a8214 heal 91 crashes 25 cuts 8 lost 244 gains 35
 disk 698 9736 48727263377bf072 heal 189 crashes 21 cuts 6 lost 380 gains 29
 disk 699 10288 47da47e3eb950ed8 heal 198 crashes 21 cuts 7 lost 337 gains 36
-disk 700 38254 51e0002a0e0d5a89 heal 1841 crashes 20 cuts 11 lost 328 gains 40
+disk 700 50139 36bec8902a93ce5d heal 2339 crashes 20 cuts 11 lost 328 gains 40
 disk 701 11152 1ea272e6bb9e033d heal 169 crashes 18 cuts 7 lost 366 gains 36
 disk 702 8634 ef0cfa3d06d35eb6 heal 154 crashes 25 cuts 7 lost 257 gains 35
 disk 703 8038 1ec6a4ceda62b12c heal 171 crashes 23 cuts 9 lost 292 gains 34
@@ -729,7 +729,7 @@ disk 728 37652 996cec23aaed9800 heal 1800 crashes 23 cuts 5 lost 288 gains 43
 disk 729 9585 0d56ac8be4697374 heal 201 crashes 19 cuts 12 lost 358 gains 43
 disk 730 10095 146c36ae3fbdc361 heal 161 crashes 19 cuts 12 lost 295 gains 34
 disk 731 8519 3cdc00616c438dc5 heal 83 crashes 17 cuts 3 lost 335 gains 34
-disk 732 45432 a125bec3ef4e7b26 heal 1800 crashes 19 cuts 11 lost 348 gains 48
+disk 732 58000 7a74ad269c0bc9b6 heal 2266 crashes 19 cuts 11 lost 348 gains 48
 disk 733 9844 ba507ae9bf724f96 heal 161 crashes 23 cuts 5 lost 362 gains 32
 disk 734 9084 0d97d7231b646c24 heal 183 crashes 20 cuts 7 lost 369 gains 39
 disk 735 8885 b20ba28f8a576412 heal 188 crashes 22 cuts 9 lost 300 gains 38
@@ -781,7 +781,7 @@ disk 780 37587 0670d357a48be51f heal 1800 crashes 21 cuts 12 lost 331 gains 41
 disk 781 8190 a58bc041a67e6ba5 heal 156 crashes 21 cuts 8 lost 320 gains 39
 disk 782 8598 b20f8ae0b643d942 heal 125 crashes 25 cuts 5 lost 316 gains 41
 disk 783 10611 883d20af62c65660 heal 202 crashes 16 cuts 8 lost 366 gains 34
-disk 784 37697 44bfffc6d176e465 heal 1800 crashes 29 cuts 6 lost 351 gains 42
+disk 784 48287 f7436474e50b4679 heal 2255 crashes 29 cuts 6 lost 351 gains 42
 disk 785 10686 4a5a05b684bf0e89 heal 186 crashes 19 cuts 2 lost 359 gains 33
 disk 786 8819 7977dbc835d6b8b0 heal 184 crashes 22 cuts 5 lost 285 gains 43
 disk 787 9758 d079075d2428a507 heal 191 crashes 23 cuts 9 lost 353 gains 41
@@ -849,7 +849,7 @@ disk 848 26225 0a0d73374119931f heal 1800 crashes 19 cuts 10 lost 301 gains 39
 disk 849 8606 3e0fedc0918555f8 heal 132 crashes 18 cuts 11 lost 319 gains 43
 disk 850 9257 e8886bc2bee40f11 heal 195 crashes 19 cuts 5 lost 364 gains 40
 disk 851 7852 578afa5e3118c52a heal 190 crashes 26 cuts 6 lost 288 gains 30
-disk 852 45079 d31082bd7aef7e38 heal 1800 crashes 18 cuts 8 lost 346 gains 34
+disk 852 57869 22660e7a29e9ea51 heal 2270 crashes 18 cuts 8 lost 346 gains 34
 disk 853 8731 d0afa5a940e3744a heal 97 crashes 21 cuts 2 lost 293 gains 35
 disk 854 9509 6b537e1aa70a57f6 heal 199 crashes 25 cuts 11 lost 308 gains 37
 disk 855 7256 f65800d086b0846e heal 123 crashes 29 cuts 11 lost 290 gains 34
@@ -869,7 +869,7 @@ disk 868 38031 6e1af6cc36e23e2a heal 1800 crashes 20 cuts 5 lost 362 gains 37
 disk 869 9058 3204d7a6c6a18925 heal 166 crashes 23 cuts 5 lost 248 gains 34
 disk 870 11275 485c6917c51ff0ce heal 200 crashes 17 cuts 10 lost 389 gains 33
 disk 871 9256 dfbb5a8c0a3f1e23 heal 173 crashes 17 cuts 9 lost 340 gains 29
-disk 872 26454 f464e6aa5fe516fb heal 1800 crashes 20 cuts 10 lost 327 gains 38
+disk 872 41110 784ab087951b9beb heal 1952 crashes 21 cuts 7 lost 358 gains 37
 disk 873 10110 f3622c527ef7f628 heal 196 crashes 23 cuts 14 lost 333 gains 39
 disk 874 8870 31734f78a3fd18f2 heal 202 crashes 19 cuts 12 lost 381 gains 46
 disk 875 9555 4001bb39391aac66 heal 177 crashes 20 cuts 12 lost 338 gains 36
@@ -889,11 +889,11 @@ disk 888 39611 abb7da88d5b0c968 heal 1911 crashes 30 cuts 5 lost 291 gains 36
 disk 889 8762 7cbf8246f3300011 heal 134 crashes 22 cuts 7 lost 306 gains 35
 disk 890 9041 d8479fcb17bd0ab7 heal 172 crashes 15 cuts 8 lost 379 gains 40
 disk 891 8728 d853beab796f3061 heal 93 crashes 16 cuts 9 lost 333 gains 29
-disk 892 37878 f0af86dcde31c7b6 heal 1800 crashes 20 cuts 6 lost 287 gains 41
+disk 892 29857 d5d22489bbaf9891 heal 1938 crashes 23 cuts 5 lost 289 gains 44
 disk 893 11348 83a5d2a1f1980587 heal 200 crashes 16 cuts 2 lost 372 gains 38
 disk 894 8796 bfb39986033681f7 heal 197 crashes 24 cuts 14 lost 274 gains 32
 disk 895 10577 629b75ae969d49c2 heal 197 crashes 17 cuts 4 lost 378 gains 44
-disk 896 37922 b638db9a80cf7533 heal 1800 crashes 17 cuts 7 lost 361 gains 40
+disk 896 42761 69b95b233c6d0939 heal 2006 crashes 17 cuts 8 lost 334 gains 36
 disk 897 8042 cc858b6a45712683 heal 184 crashes 21 cuts 11 lost 297 gains 38
 disk 898 9455 ed9a66dca0260c44 heal 183 crashes 22 cuts 9 lost 344 gains 35
 disk 899 7977 ef4538331fbb81bf heal 177 crashes 22 cuts 10 lost 332 gains 34
@@ -925,7 +925,7 @@ disk 924 37487 6580923917cb3868 heal 1800 crashes 15 cuts 13 lost 333 gains 32
 disk 925 7192 574ad4c1ddd29c33 heal 139 crashes 20 cuts 7 lost 283 gains 35
 disk 926 9561 681cc6b4ad746a1a heal 165 crashes 23 cuts 7 lost 290 gains 41
 disk 927 9868 80610aafa0bf439f heal 151 crashes 13 cuts 6 lost 374 gains 28
-disk 928 38008 990816f399a656c4 heal 1800 crashes 17 cuts 11 lost 325 gains 35
+disk 928 48862 512593210aa1e4ed heal 2267 crashes 17 cuts 11 lost 325 gains 35
 disk 929 7353 863bb90f386b18a7 heal 160 crashes 22 cuts 7 lost 289 gains 33
 disk 930 9865 4271f63c816ef202 heal 195 crashes 26 cuts 7 lost 284 gains 41
 disk 931 9875 95077ed103f9b44c heal 201 crashes 17 cuts 8 lost 321 gains 32
@@ -941,7 +941,7 @@ disk 940 26665 d1458e0021c67b93 heal 1800 crashes 23 cuts 7 lost 265 gains 34
 disk 941 10828 b3f1836e7831cc51 heal 199 crashes 22 cuts 6 lost 357 gains 43
 disk 942 10333 440c2d79d79c5b17 heal 191 crashes 21 cuts 5 lost 303 gains 37
 disk 943 9874 0095bd1dad3fc678 heal 199 crashes 21 cuts 2 lost 354 gains 40
-disk 944 44812 2169dd0e848f2f3b heal 1800 crashes 22 cuts 7 lost 324 gains 50
+disk 944 45570 160071d65a8d8279 heal 2128 crashes 23 cuts 7 lost 327 gains 44
 disk 945 9374 f6bcfa2c8564c9c9 heal 97 crashes 16 cuts 5 lost 305 gains 23
 disk 946 8077 0d01e7be78560c70 heal 139 crashes 22 cuts 7 lost 329 gains 39
 disk 947 9072 429572c733843eed heal 138 crashes 17 cuts 9 lost 305 gains 28
@@ -961,7 +961,7 @@ disk 960 26942 447c5c638dc9d17d heal 1800 crashes 20 cuts 10 lost 316 gains 37
 disk 961 9337 e0a25e5769cea8e0 heal 176 crashes 19 cuts 7 lost 313 gains 42
 disk 962 9399 030c1eb78912d2cb heal 200 crashes 25 cuts 10 lost 262 gains 34
 disk 963 9601 c482ea829d98ab19 heal 187 crashes 22 cuts 5 lost 293 gains 31
-disk 964 26502 210b5c24b2680ee4 heal 1800 crashes 17 cuts 9 lost 327 gains 43
+disk 964 52822 ddbb5d66a8e9d728 heal 2109 crashes 20 cuts 9 lost 327 gains 41
 disk 965 9114 56518d1b5777d60c heal 152 crashes 20 cuts 8 lost 325 gains 36
 disk 966 8351 a5120cb297ec1485 heal 195 crashes 17 cuts 11 lost 311 gains 33
 disk 967 9963 436d707f76e15252 heal 196 crashes 19 cuts 9 lost 319 gains 32
@@ -989,7 +989,7 @@ disk 988 38473 63a48b0151339f8b heal 1800 crashes 18 cuts 6 lost 343 gains 33
 disk 989 9197 8da80c0988d533b6 heal 155 crashes 19 cuts 9 lost 343 gains 44
 disk 990 9877 e51fc64235a27de8 heal 203 crashes 17 cuts 9 lost 326 gains 34
 disk 991 8238 f54867a22ee2a7d0 heal 170 crashes 21 cuts 5 lost 347 gains 30
-disk 992 37384 499c81d2ea400ad2 heal 1800 crashes 19 cuts 12 lost 288 gains 43
+disk 992 42454 41a0b67ff8dc4d95 heal 2011 crashes 20 cuts 6 lost 267 gains 39
 disk 993 9385 ca0fb6fec4a04541 heal 184 crashes 23 cuts 10 lost 335 gains 40
 disk 994 7690 2247cfc006102ae3 heal 93 crashes 22 cuts 9 lost 299 gains 43
 disk 995 9448 df6137cc65cad586 heal 166 crashes 21 cuts 9 lost 372 gains 39

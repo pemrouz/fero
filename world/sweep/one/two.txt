@@ -205,7 +205,7 @@ two 204 40759 86e8956d92a45681 heal 1800 crashes 9 cuts 4 lost 406 gains 35
 two 205 11899 d73279282dd554d2 heal 174 crashes 12 cuts 6 lost 510 gains 41
 two 206 12229 7e748dd96017acb1 heal 175 crashes 8 cuts 8 lost 417 gains 42
 two 207 13293 04476e994bcf876f heal 160 crashes 7 cuts 9 lost 407 gains 47
-two 208 40510 e6d57be6a122c28f heal 1800 crashes 0 cuts 8 lost 450 gains 35
+two 208 48346 19f836796a506676 heal 1964 crashes 3 cuts 5 lost 500 gains 27
 two 209 11429 4e1eb22a071654a8 heal 148 crashes 10 cuts 7 lost 350 gains 33
 two 210 13733 f9062d4c796dd44c heal 172 crashes 4 cuts 6 lost 434 gains 31
 two 211 11714 eb881d52fe766d82 heal 158 crashes 9 cuts 5 lost 385 gains 40
@@ -237,7 +237,7 @@ two 236 39144 064c2d833b263789 heal 1800 crashes 7 cuts 9 lost 391 gains 28
 two 237 9286 07a1c47db1df2cf1 heal 127 crashes 7 cuts 12 lost 395 gains 44
 two 238 11767 db189424a5a80aa1 heal 204 crashes 8 cuts 11 lost 434 gains 52
 two 239 12469 6f8c13ccc479aa85 heal 143 crashes 5 cuts 7 lost 436 gains 34
-two 240 39870 e467111023259357 heal 1800 crashes 9 cuts 9 lost 401 gains 52
+two 240 53984 498615ed3922f3dd heal 2257 crashes 9 cuts 9 lost 401 gains 52
 two 241 12924 8b0d87a104123edb heal 185 crashes 13 cuts 8 lost 390 gains 60
 two 242 12191 359a70beb5fce617 heal 153 crashes 10 cuts 2 lost 368 gains 44
 two 243 12545 9b673894f66a3292 heal 181 crashes 5 cuts 15 lost 495 gains 37
@@ -305,7 +305,7 @@ two 304 39331 efad41af6ed47ddf heal 1800 crashes 11 cuts 5 lost 344 gains 28
 two 305 11749 02f3dc3f598ea7dc heal 183 crashes 10 cuts 6 lost 339 gains 26
 two 306 10683 2ad99f34bbfcfed5 heal 178 crashes 8 cuts 7 lost 412 gains 26
 two 307 10435 d927516e7b77f93b heal 132 crashes 5 cuts 9 lost 371 gains 33
-two 308 40240 86cd23abaf396b4a heal 1800 crashes 5 cuts 12 lost 486 gains 47
+two 308 45111 bd2a26efe36fe203 heal 1965 crashes 3 cuts 11 lost 441 gains 36
 two 309 11118 9da7646e86158080 heal 122 crashes 10 cuts 11 lost 420 gains 46
 two 310 12924 944287b1044c33f5 heal 211 crashes 6 cuts 12 lost 461 gains 42
 two 311 11270 0c00f6cf1e3accc2 heal 169 crashes 9 cuts 8 lost 367 gains 25
@@ -333,7 +333,7 @@ two 332 41583 4d38c9617792f82e heal 1800 crashes 3 cuts 6 lost 474 gains 31
 two 333 12330 3ccacf718465b38b heal 162 crashes 7 cuts 9 lost 439 gains 45
 two 334 12932 fe2b417a10fc7aa2 heal 193 crashes 7 cuts 9 lost 423 gains 34
 two 335 11320 5b36e6d20f666c31 heal 157 crashes 7 cuts 4 lost 322 gains 36
-two 336 28124 9a84b84d1a953a3e heal 1800 crashes 6 cuts 10 lost 406 gains 33
+two 336 45388 c762dc4ad4e7e18e heal 2006 crashes 10 cuts 10 lost 415 gains 33
 two 337 11104 907bf6ef5640df81 heal 112 crashes 6 cuts 5 lost 373 gains 26
 two 338 9474 aa598385545cb57b heal 150 crashes 9 cuts 6 lost 334 gains 25
 two 339 12801 6f5a7f772f488e1e heal 191 crashes 6 cuts 8 lost 452 gains 31
@@ -521,7 +521,7 @@ two 520 40209 35be1032c74617cd heal 1800 crashes 10 cuts 6 lost 343 gains 36
 two 521 11307 1f2594b9d9471ea3 heal 203 crashes 4 cuts 9 lost 477 gains 41
 two 522 11908 8c8c6a79f9fb37fd heal 143 crashes 8 cuts 4 lost 407 gains 39
 two 523 11883 91712219f68e150f heal 23 crashes 2 cuts 6 lost 491 gains 21
-two 524 42225 e48fb61dcffc26ad heal 1851 crashes 6 cuts 8 lost 418 gains 37
+two 524 55784 79271b698feec84d heal 2348 crashes 6 cuts 8 lost 418 gains 37
 two 525 11572 2bac40910e9fc486 heal 120 crashes 5 cuts 6 lost 404 gains 37
 two 526 12948 388516419f3b0408 heal 147 crashes 6 cuts 4 lost 451 gains 28
 two 527 10965 203f66b46ae9c975 heal 111 crashes 8 cuts 9 lost 447 gains 28
@@ -617,7 +617,7 @@ two 616 39727 da21f70d539d2cc8 heal 1800 crashes 8 cuts 10 lost 408 gains 41
 two 617 11991 d8966302e294fecc heal 186 crashes 10 cuts 7 lost 335 gains 39
 two 618 12344 3856136728b64d0f heal 166 crashes 6 cuts 6 lost 505 gains 43
 two 619 11441 d9cc74da597f73a9 heal 176 crashes 9 cuts 9 lost 365 gains 34
-two 620 48147 5bd7d8fc0043da1d heal 1800 crashes 4 cuts 9 lost 435 gains 31
+two 620 51062 ad4f264f80be08c1 heal 2102 crashes 2 cuts 7 lost 455 gains 25
 two 621 12511 77fa52d63e96edbd heal 135 crashes 6 cuts 4 lost 440 gains 32
 two 622 11573 def8c18a2fd499b1 heal 148 crashes 4 cuts 5 lost 443 gains 34
 two 623 12632 34a2a5e740b52740 heal 182 crashes 5 cuts 11 lost 432 gains 35
@@ -653,7 +653,7 @@ two 652 39914 c31730995b39ee39 heal 1800 crashes 11 cuts 11 lost 373 gains 46
 two 653 11388 f10e39693f39b6ab heal 148 crashes 11 cuts 7 lost 385 gains 43
 two 654 9628 5493549282af24a8 heal 30 crashes 4 cuts 6 lost 372 gains 27
 two 655 9955 53fd5ac628ab9e08 heal 178 crashes 6 cuts 12 lost 384 gains 45
-two 656 41246 3e05d0a3d01afafb heal 1845 crashes 7 cuts 11 lost 414 gains 28
+two 656 54758 99f6e8578ab097d9 heal 2351 crashes 7 cuts 11 lost 414 gains 28
 two 657 10492 a2f4fe76cbcc8c9e heal 108 crashes 10 cuts 4 lost 351 gains 30
 two 658 11367 46ebe548b1229268 heal 149 crashes 11 cuts 9 lost 391 gains 44
 two 659 12588 c5988735c6e00056 heal 146 crashes 7 cuts 9 lost 509 gains 35
@@ -773,7 +773,7 @@ two 772 40039 87de72fa926f3ae7 heal 1800 crashes 10 cuts 7 lost 425 gains 47
 two 773 12162 cab26df00c2ec812 heal 143 crashes 7 cuts 6 lost 411 gains 23
 two 774 11451 4fb29e5b465842b3 heal 201 crashes 5 cuts 9 lost 360 gains 26
 two 775 12388 aaf3a7faa19cac80 heal 194 crashes 5 cuts 11 lost 411 gains 34
-two 776 47248 62b07a50f2f948f4 heal 1800 crashes 8 cuts 13 lost 431 gains 44
+two 776 62017 64c2641029d57024 heal 2259 crashes 8 cuts 13 lost 431 gains 44
 two 777 14873 ba95840b5fff63c3 heal 195 crashes 6 cuts 6 lost 513 gains 30
 two 778 14103 b4283ed8705e09c4 heal 201 crashes 7 cuts 5 lost 437 gains 34
 two 779 10147 1a3befdd3a68c95d heal 116 crashes 10 cuts 8 lost 422 gains 44
@@ -861,7 +861,7 @@ two 860 39119 d1884e1766b672fd heal 1800 crashes 12 cuts 7 lost 375 gains 39
 two 861 11054 5a69ebb38926c197 heal 200 crashes 13 cuts 8 lost 367 gains 44
 two 862 13170 1cf2f63ee186812c heal 144 crashes 8 cuts 5 lost 413 gains 33
 two 863 13225 7bab1f14cd43eead heal 177 crashes 3 cuts 11 lost 468 gains 32
-two 864 40126 0a4e7a238d9b42aa heal 1800 crashes 8 cuts 7 lost 436 gains 43
+two 864 52879 0fa79f2b69157fcf heal 2261 crashes 8 cuts 7 lost 436 gains 43
 two 865 10493 6b169bcf8c4528fc heal 193 crashes 11 cuts 8 lost 379 gains 35
 two 866 10649 0e0957beab459915 heal 149 crashes 8 cuts 12 lost 443 gains 40
 two 867 11758 ebabe440a8adddea heal 189 crashes 12 cuts 7 lost 360 gains 44
@@ -921,7 +921,7 @@ two 920 40247 81b71a0f7b44e967 heal 1800 crashes 3 cuts 9 lost 351 gains 28
 two 921 12445 c9d12e4eaaa329ca heal 201 crashes 6 cuts 10 lost 440 gains 40
 two 922 11535 e43dbb4486415f88 heal 209 crashes 12 cuts 11 lost 380 gains 55
 two 923 11277 b53b45ba72fc5c6a heal 152 crashes 6 cuts 5 lost 415 gains 30
-two 924 40341 9fbce571a255c57e heal 1800 crashes 5 cuts 7 lost 441 gains 38
+two 924 55285 0c6229bd7ea241d1 heal 2052 crashes 7 cuts 10 lost 495 gains 48
 two 925 12864 6ffe0d586deafcfa heal 204 crashes 11 cuts 1 lost 383 gains 47
 two 926 12887 81a4d667cbff91b3 heal 172 crashes 7 cuts 12 lost 458 gains 34
 two 927 12619 3bc84faa7f5bdc25 heal 155 crashes 7 cuts 9 lost 484 gains 35
@@ -937,7 +937,7 @@ two 936 28020 23b843f56560a5fb heal 1800 crashes 3 cuts 6 lost 221 gains 10
 two 937 11387 57fd392d93c2afdf heal 151 crashes 10 cuts 5 lost 379 gains 39
 two 938 11444 4d5940425f568fbf heal 189 crashes 9 cuts 9 lost 384 gains 46
 two 939 9162 feb8c3ccadcd2f81 heal 99 crashes 8 cuts 3 lost 321 gains 30
-two 940 27491 2edca82525caa0dc heal 1800 crashes 8 cuts 11 lost 311 gains 35
+two 940 33073 b9c9f1916e85b561 heal 2014 crashes 9 cuts 6 lost 340 gains 24
 two 941 10154 e229565f2892746d heal 95 crashes 5 cuts 8 lost 401 gains 44
 two 942 12511 4d8e24c23a9fd062 heal 209 crashes 7 cuts 9 lost 415 gains 47
 two 943 11176 f77f126dbb6a20ad heal 167 crashes 9 cuts 3 lost 334 gains 37

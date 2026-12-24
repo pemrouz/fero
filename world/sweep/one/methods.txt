@@ -41,7 +41,7 @@ methods 40 27974 39164f5d58897ae6 heal 1800 crashes 6 cuts 8 lost 311 gains 22
 methods 41 10471 9ab6cc91bbf600fb heal 115 crashes 8 cuts 5 lost 398 gains 21
 methods 42 13541 a0ffda8c5fe6e287 heal 204 crashes 5 cuts 6 lost 455 gains 24
 methods 43 10692 32130d8033b8d5e9 heal 151 crashes 6 cuts 5 lost 390 gains 32
-methods 44 39950 7a30ef8a4d1f3a90 heal 1800 crashes 6 cuts 4 lost 345 gains 24
+methods 44 43870 f7d9e1ca742b2375 heal 2010 crashes 9 cuts 8 lost 373 gains 41
 methods 45 13899 1e2e5c5acca06997 heal 201 crashes 8 cuts 3 lost 335 gains 17
 methods 46 11098 5dacfea7cc9c9830 heal 197 crashes 12 cuts 5 lost 305 gains 28
 methods 47 11259 04095a6e456035ff heal 198 crashes 10 cuts 13 lost 381 gains 43
@@ -49,7 +49,7 @@ methods 48 39629 e4867efb6e822c5b heal 1800 crashes 9 cuts 4 lost 339 gains 29
 methods 49 10786 94b2a8ac64af33ce heal 153 crashes 6 cuts 7 lost 367 gains 33
 methods 50 11223 d7ef24e911cfb239 heal 187 crashes 5 cuts 18 lost 405 gains 34
 methods 51 8769 a7c728418e370392 heal 123 crashes 7 cuts 12 lost 400 gains 36
-methods 52 27385 9c9499238c5a82b1 heal 1800 crashes 11 cuts 8 lost 347 gains 44
+methods 52 29820 2338c5d3728b11eb heal 1945 crashes 10 cuts 5 lost 312 gains 40
 methods 53 8974 3af48fc644d317de heal 150 crashes 12 cuts 9 lost 309 gains 31
 methods 54 8173 ac3f4c1b596b9a42 heal 156 crashes 12 cuts 9 lost 305 gains 29
 methods 55 11208 2849e2366aeb983e heal 196 crashes 6 cuts 5 lost 354 gains 26
@@ -93,7 +93,7 @@ methods 92 28335 50ddd9f92517747d heal 1800 crashes 4 cuts 11 lost 441 gains 28
 methods 93 11572 6c4beaab6a382af7 heal 197 crashes 11 cuts 10 lost 388 gains 30
 methods 94 10285 ae2dc4e017d684bf heal 151 crashes 10 cuts 11 lost 417 gains 34
 methods 95 12048 ebf3ecb7ca74dcdf heal 186 crashes 3 cuts 12 lost 449 gains 29
-methods 96 40575 7043c596d02374b2 heal 1800 crashes 10 cuts 4 lost 439 gains 30
+methods 96 51342 b8277227ddb75b9b heal 2256 crashes 10 cuts 4 lost 439 gains 30
 methods 97 10134 c40e72947af557cf heal 189 crashes 9 cuts 9 lost 347 gains 25
 methods 98 10623 9e4a19b56774d052 heal 190 crashes 9 cuts 4 lost 359 gains 32
 methods 99 14189 0c9462785b4bcf48 heal 202 crashes 4 cuts 6 lost 484 gains 13
@@ -169,7 +169,7 @@ methods 168 38933 196e7cb6fb7bb6b4 heal 1800 crashes 10 cuts 10 lost 404 gains 2
 methods 169 11901 abd5bb0dc076a256 heal 189 crashes 5 cuts 6 lost 408 gains 27
 methods 170 10033 03760066625bb210 heal 72 crashes 11 cuts 5 lost 455 gains 29
 methods 171 8908 ca2e36faa2b41c21 heal 132 crashes 14 cuts 15 lost 364 gains 36
-methods 172 38566 7bf95065c08a474c heal 1800 crashes 10 cuts 11 lost 337 gains 31
+methods 172 41531 86bd6d94e700a498 heal 1947 crashes 3 cuts 12 lost 391 gains 34
 methods 173 11197 bc5b3318f39b677a heal 189 crashes 10 cuts 7 lost 395 gains 35
 methods 174 12091 a4354eafe902557e heal 186 crashes 11 cuts 6 lost 370 gains 37
 methods 175 9678 f70ac03d6d977c97 heal 169 crashes 10 cuts 5 lost 272 gains 35
@@ -225,7 +225,7 @@ methods 224 47403 7ab4c5cd14f6d181 heal 1800 crashes 7 cuts 9 lost 348 gains 26
 methods 225 8034 4f3ef88f899067a2 heal 115 crashes 8 cuts 12 lost 292 gains 18
 methods 226 12645 7eeb10be2a3175d6 heal 192 crashes 7 cuts 3 lost 363 gains 18
 methods 227 10314 9cba0e808248d816 heal 201 crashes 9 cuts 6 lost 380 gains 37
-methods 228 38538 32992172a73ddbeb heal 1800 crashes 12 cuts 13 lost 338 gains 30
+methods 228 47687 a9e071bd587462cc heal 2158 crashes 11 cuts 14 lost 354 gains 30
 methods 229 11189 a8442f862a3ad339 heal 205 crashes 10 cuts 9 lost 402 gains 38
 methods 230 12234 009c72139cbc3072 heal 161 crashes 9 cuts 4 lost 378 gains 38
 methods 231 11556 30d3cebfa9dde69f heal 112 crashes 7 cuts 7 lost 490 gains 28
@@ -237,7 +237,7 @@ methods 236 25820 eec1a26b48c2a75f heal 1800 crashes 7 cuts 11 lost 245 gains 33
 methods 237 11057 bca4e107f78acce9 heal 200 crashes 8 cuts 9 lost 406 gains 29
 methods 238 9764 9e3113f2979990c8 heal 172 crashes 10 cuts 10 lost 309 gains 37
 methods 239 12459 ca04250a55b00424 heal 195 crashes 4 cuts 5 lost 448 gains 18
-methods 240 38850 2f98e67101ff2a2a heal 1800 crashes 4 cuts 8 lost 360 gains 33
+methods 240 47641 8072e7fc07bc92ab heal 2148 crashes 4 cuts 7 lost 354 gains 33
 methods 241 12921 9737ded945371815 heal 188 crashes 8 cuts 9 lost 402 gains 40
 methods 242 11538 fe1071f730822653 heal 184 crashes 8 cuts 8 lost 412 gains 33
 methods 243 11071 a53079c5c123571f heal 181 crashes 10 cuts 12 lost 445 gains 32
@@ -249,11 +249,11 @@ methods 248 39612 7f003a3b0b3a6f3d heal 1800 crashes 7 cuts 10 lost 397 gains 26
 methods 249 10689 b1546d5116108a58 heal 147 crashes 6 cuts 11 lost 366 gains 29
 methods 250 11961 10fd4d9f08fe4d5d heal 203 crashes 8 cuts 7 lost 353 gains 27
 methods 251 9195 af53c26e39005caa heal 144 crashes 11 cuts 6 lost 328 gains 29
-methods 252 40170 8973639b15f882a0 heal 1800 crashes 8 cuts 9 lost 502 gains 30
+methods 252 48863 532b370b52053f0f heal 2148 crashes 6 cuts 9 lost 481 gains 22
 methods 253 14132 e2efd0bee7cc926f heal 177 crashes 3 cuts 6 lost 402 gains 20
 methods 254 11781 8c6513a9221b7006 heal 175 crashes 10 cuts 6 lost 380 gains 27
 methods 255 12236 d7e6284d18a7589b heal 160 crashes 10 cuts 3 lost 406 gains 34
-methods 256 39397 1e3dbb000c8d197e heal 1821 crashes 9 cuts 9 lost 456 gains 46
+methods 256 51374 f106fd15770806d3 heal 2325 crashes 9 cuts 9 lost 456 gains 46
 methods 257 11187 4f14c054b0ffa779 heal 203 crashes 9 cuts 9 lost 313 gains 35
 methods 258 10493 0623a511ec8fb568 heal 150 crashes 11 cuts 7 lost 380 gains 27
 methods 259 10928 ba1a7bb67ff57839 heal 152 crashes 5 cuts 11 lost 369 gains 26
@@ -325,7 +325,7 @@ methods 324 47726 dcca57027954413e heal 1800 crashes 7 cuts 7 lost 442 gains 24
 methods 325 11268 96a21ad14aa12dd4 heal 164 crashes 9 cuts 10 lost 426 gains 34
 methods 326 10346 07bb83cb9b5a0b63 heal 197 crashes 4 cuts 8 lost 306 gains 20
 methods 327 12932 3513fdb7dee4d882 heal 204 crashes 7 cuts 4 lost 414 gains 33
-methods 328 27785 3da38d388be23c76 heal 1800 crashes 13 cuts 12 lost 400 gains 34
+methods 328 36038 af40b9fedfabb6aa heal 2282 crashes 13 cuts 12 lost 400 gains 34
 methods 329 11340 64135b125a188e39 heal 203 crashes 5 cuts 10 lost 400 gains 26
 methods 330 10813 544cdaf8f336805b heal 139 crashes 9 cuts 4 lost 313 gains 24
 methods 331 10176 6fcfbde6a5b7af77 heal 204 crashes 10 cuts 9 lost 271 gains 29
@@ -369,11 +369,11 @@ methods 368 46583 f79bd82d62c52795 heal 1800 crashes 10 cuts 6 lost 411 gains 38
 methods 369 10722 3d05f2fe26c60d63 heal 153 crashes 9 cuts 9 lost 381 gains 36
 methods 370 9610 cf555940ff3a3b65 heal 165 crashes 9 cuts 10 lost 287 gains 28
 methods 371 10323 d420a8ce458ed4a3 heal 96 crashes 6 cuts 10 lost 419 gains 30
-methods 372 38798 0b4edf3de6c6b9a2 heal 1800 crashes 11 cuts 8 lost 376 gains 33
+methods 372 47734 2b0e1385a995d643 heal 2162 crashes 10 cuts 9 lost 386 gains 35
 methods 373 9695 c486afabc6c0f117 heal 114 crashes 13 cuts 6 lost 428 gains 34
 methods 374 11860 0238e67d07a190d5 heal 203 crashes 11 cuts 8 lost 428 gains 35
 methods 375 12394 8e189e633a00e6d0 heal 172 crashes 9 cuts 4 lost 407 gains 29
-methods 376 40037 ee3c05f765a01aa9 heal 1840 crashes 12 cuts 7 lost 395 gains 34
+methods 376 51704 f37cf7a7d0b73e46 heal 2342 crashes 12 cuts 7 lost 395 gains 34
 methods 377 10053 b1a47113ecc54e20 heal 64 crashes 5 cuts 9 lost 405 gains 26
 methods 378 12401 2cb01d630b651de7 heal 196 crashes 6 cuts 7 lost 370 gains 24
 methods 379 11701 c0ba22eff8b9891d heal 197 crashes 4 cuts 6 lost 340 gains 19
@@ -413,7 +413,7 @@ methods 412 38312 123cdd0c69a2ea93 heal 1800 crashes 8 cuts 8 lost 345 gains 32
 methods 413 10515 5a4701d99eb9233e heal 159 crashes 5 cuts 11 lost 371 gains 26
 methods 414 9658 d3b81c40aab9c1c4 heal 171 crashes 11 cuts 4 lost 366 gains 32
 methods 415 10291 c5339f1c43e00854 heal 182 crashes 10 cuts 7 lost 419 gains 38
-methods 416 46517 ec93d182c6e15874 heal 1800 crashes 7 cuts 8 lost 369 gains 23
+methods 416 53027 6f74f802e1e3ae32 heal 2003 crashes 8 cuts 6 lost 440 gains 29
 methods 417 9969 d7b10a21efec3b94 heal 125 crashes 8 cuts 6 lost 353 gains 26
 methods 418 9733 17e2958d36af5877 heal 123 crashes 6 cuts 11 lost 313 gains 29
 methods 419 10145 a7250701ea945daa heal 144 crashes 6 cuts 11 lost 416 gains 24
@@ -441,7 +441,7 @@ methods 440 27042 f88944621fb5b8be heal 1800 crashes 7 cuts 10 lost 351 gains 28
 methods 441 11629 fc69bfec7d7c98ff heal 145 crashes 6 cuts 5 lost 355 gains 26
 methods 442 13875 53cb66f9cef9ed61 heal 237 crashes 6 cuts 6 lost 408 gains 21
 methods 443 12926 f8bd08f9c9c2d6ad heal 203 crashes 9 cuts 6 lost 454 gains 31
-methods 444 38525 28877f3359d1fd4f heal 1800 crashes 4 cuts 12 lost 385 gains 32
+methods 444 43913 f7db084e1ad8d274 heal 2002 crashes 5 cuts 14 lost 458 gains 33
 methods 445 9251 063ff99c21e1ac78 heal 162 crashes 12 cuts 6 lost 330 gains 36
 methods 446 9533 27df0f44e96941d5 heal 118 crashes 6 cuts 11 lost 374 gains 30
 methods 447 12456 41f2493bf53724ac heal 208 crashes 3 cuts 9 lost 436 gains 29
@@ -453,7 +453,7 @@ methods 452 27673 5858fab0d5135910 heal 1800 crashes 8 cuts 10 lost 384 gains 24
 methods 453 10231 af7951650c2e1ab7 heal 185 crashes 12 cuts 9 lost 355 gains 27
 methods 454 12509 92f9ebee9670f0bd heal 202 crashes 5 cuts 10 lost 431 gains 30
 methods 455 11022 1f15fbc4639e1357 heal 161 crashes 10 cuts 6 lost 387 gains 23
-methods 456 26723 b41bf5b761dca08f heal 1800 crashes 11 cuts 9 lost 303 gains 28
+methods 456 32370 984236e9ca70a32f heal 2022 crashes 9 cuts 8 lost 374 gains 26
 methods 457 11244 4bc61438ea0fa8e0 heal 192 crashes 7 cuts 10 lost 300 gains 31
 methods 458 10569 ac8e34977c03c7fc heal 175 crashes 14 cuts 8 lost 335 gains 27
 methods 459 10936 9d696bb0b8a6e728 heal 197 crashes 7 cuts 9 lost 378 gains 31
@@ -545,7 +545,7 @@ methods 544 47305 5d4e7ac21a6b1468 heal 1800 crashes 6 cuts 6 lost 434 gains 28
 methods 545 12101 27a4afa8705b1078 heal 143 crashes 6 cuts 6 lost 438 gains 28
 methods 546 11319 26a931e6b0020676 heal 198 crashes 7 cuts 7 lost 299 gains 17
 methods 547 11358 ca1b415f841c75ac heal 189 crashes 7 cuts 10 lost 285 gains 29
-methods 548 38155 cd9a9de71fb4b804 heal 1800 crashes 11 cuts 8 lost 328 gains 23
+methods 548 43525 fb3f7c8ed068870f heal 2020 crashes 9 cuts 10 lost 361 gains 25
 methods 549 9326 45217a8fca9fa30b heal 147 crashes 9 cuts 11 lost 349 gains 34
 methods 550 11501 5281253f1c530fb8 heal 195 crashes 11 cuts 9 lost 454 gains 31
 methods 551 11643 4372d40ad2bedcf7 heal 186 crashes 4 cuts 8 lost 418 gains 21
@@ -565,7 +565,7 @@ methods 564 39121 427776e72b5b12dc heal 1800 crashes 9 cuts 6 lost 321 gains 31
 methods 565 11809 adeece15b1a70c80 heal 182 crashes 6 cuts 8 lost 395 gains 21
 methods 566 11346 3cad58542a9377da heal 194 crashes 9 cuts 8 lost 422 gains 40
 methods 567 9936 541637dfb265b356 heal 164 crashes 11 cuts 6 lost 304 gains 36
-methods 568 39189 b38e144dba2bcf9b heal 1800 crashes 10 cuts 9 lost 407 gains 30
+methods 568 34882 bd1c8217515e786b heal 2142 crashes 8 cuts 9 lost 406 gains 25
 methods 569 12242 4c84680e661aaf75 heal 158 crashes 1 cuts 6 lost 378 gains 13
 methods 570 8983 91d7c7ce5371a8f2 heal 153 crashes 5 cuts 10 lost 287 gains 22
 methods 571 11169 06f44cf33a1803cb heal 149 crashes 8 cuts 6 lost 390 gains 20
@@ -701,7 +701,7 @@ methods 700 38153 38c3e973f01c043c heal 1800 crashes 11 cuts 9 lost 335 gains 27
 methods 701 12111 8f225a397be692db heal 176 crashes 6 cuts 9 lost 455 gains 34
 methods 702 9908 73281d9fe6f45125 heal 197 crashes 9 cuts 13 lost 354 gains 22
 methods 703 10967 6b0898a99baca89a heal 185 crashes 11 cuts 9 lost 332 gains 25
-methods 704 28432 011500c8bb5a434b heal 1800 crashes 9 cuts 7 lost 390 gains 24
+methods 704 43427 2263a519a51684f4 heal 1949 crashes 9 cuts 7 lost 401 gains 27
 methods 705 11016 51f8c790e1a8a599 heal 188 crashes 9 cuts 8 lost 389 gains 31
 methods 706 13298 ab56526b321f3013 heal 198 crashes 5 cuts 5 lost 434 gains 15
 methods 707 11369 f177a426cbecd216 heal 180 crashes 6 cuts 6 lost 347 gains 27
@@ -725,11 +725,11 @@ methods 724 38201 85744c2cd1042111 heal 1800 crashes 11 cuts 8 lost 294 gains 36
 methods 725 9599 41c97413278d214b heal 196 crashes 6 cuts 12 lost 322 gains 29
 methods 726 9716 c68b35eb8007efc0 heal 179 crashes 5 cuts 5 lost 285 gains 13
 methods 727 10611 9148c3440c3a1c21 heal 129 crashes 7 cuts 6 lost 361 gains 30
-methods 728 40330 b2ccde6e20f26285 heal 1800 crashes 7 cuts 6 lost 346 gains 21
+methods 728 43677 764d744c84e28c0b heal 1951 crashes 6 cuts 8 lost 365 gains 25
 methods 729 10409 23f6933dedae0706 heal 159 crashes 6 cuts 10 lost 403 gains 32
 methods 730 8129 e4b215cfea0e62df heal 84 crashes 12 cuts 7 lost 346 gains 22
 methods 731 12407 2f87d82df23eb2e5 heal 196 crashes 6 cuts 10 lost 396 gains 23
-methods 732 27455 a8801385fe57a071 heal 1800 crashes 10 cuts 6 lost 327 gains 15
+methods 732 46907 7e1e774525c8d7b4 heal 2153 crashes 9 cuts 6 lost 322 gains 21
 methods 733 10246 f67c8e3004a6a1f0 heal 148 crashes 8 cuts 6 lost 381 gains 35
 methods 734 11837 d4ec4640d8e002d6 heal 153 crashes 5 cuts 6 lost 410 gains 22
 methods 735 10606 3fb137b30d78fcbc heal 185 crashes 7 cuts 11 lost 309 gains 29
@@ -737,11 +737,11 @@ methods 736 46270 8cb88e460b2fb4a6 heal 1800 crashes 3 cuts 11 lost 396 gains 21
 methods 737 10002 5d7efd2522395318 heal 175 crashes 4 cuts 12 lost 355 gains 25
 methods 738 10890 0efc9f1ff32788d8 heal 205 crashes 10 cuts 14 lost 365 gains 33
 methods 739 10326 6bc2cc731f21679a heal 117 crashes 4 cuts 7 lost 364 gains 19
-methods 740 39180 8ff5e4f704f82cc1 heal 1800 crashes 7 cuts 7 lost 396 gains 30
+methods 740 49103 e661e6a84fd5ec10 heal 2209 crashes 7 cuts 7 lost 392 gains 30
 methods 741 10386 02b35de5a9ca3ec5 heal 132 crashes 6 cuts 7 lost 387 gains 25
 methods 742 10968 ca311308646be8bf heal 136 crashes 10 cuts 3 lost 396 gains 37
 methods 743 8869 7c29e2ca4c8fbe20 heal 91 crashes 14 cuts 10 lost 368 gains 28
-methods 744 38337 2b4fc643227b064f heal 1800 crashes 10 cuts 7 lost 294 gains 25
+methods 744 48451 9b760ddd607ddfdf heal 2217 crashes 10 cuts 7 lost 294 gains 25
 methods 745 10158 1df56d914e61707a heal 198 crashes 9 cuts 6 lost 376 gains 39
 methods 746 11503 57622296871db59c heal 204 crashes 10 cuts 7 lost 354 gains 24
 methods 747 8894 4b9d857cf21fdf7d heal 64 crashes 4 cuts 6 lost 307 gains 16
@@ -857,7 +857,7 @@ methods 856 39141 06ac256198d60720 heal 1800 crashes 8 cuts 7 lost 380 gains 28
 methods 857 9541 286dc75bdb3c5607 heal 128 crashes 5 cuts 12 lost 366 gains 21
 methods 858 10709 b68f49a5a2feb781 heal 90 crashes 9 cuts 10 lost 495 gains 18
 methods 859 11981 7624367f45263554 heal 186 crashes 6 cuts 7 lost 374 gains 29
-methods 860 38737 6329161879117340 heal 1800 crashes 3 cuts 10 lost 407 gains 29
+methods 860 30573 0d6bcf09d5a30266 heal 1944 crashes 5 cuts 10 lost 397 gains 32
 methods 861 10967 8c1c9111b7ccaf18 heal 168 crashes 9 cuts 9 lost 384 gains 29
 methods 862 13359 d129c40a2187f61f heal 191 crashes 10 cuts 7 lost 446 gains 29
 methods 863 9865 dd14025234ee11ad heal 195 crashes 7 cuts 11 lost 308 gains 28
@@ -885,7 +885,7 @@ methods 884 37515 8d9e1518cdad0b69 heal 1800 crashes 10 cuts 9 lost 298 gains 24
 methods 885 10466 c45926b5457eb690 heal 181 crashes 8 cuts 12 lost 415 gains 26
 methods 886 7534 21744c6cc27f099b heal 122 crashes 8 cuts 14 lost 253 gains 19
 methods 887 10950 0bd3ff42a3289ab5 heal 184 crashes 4 cuts 10 lost 333 gains 17
-methods 888 27736 1cfce08840509a48 heal 1800 crashes 12 cuts 12 lost 389 gains 34
+methods 888 35432 3dacc6de9611dfaf heal 2254 crashes 12 cuts 12 lost 389 gains 34
 methods 889 11293 a9ad5ed91155b98c heal 196 crashes 8 cuts 4 lost 288 gains 28
 methods 890 9005 aaee52303caad2c8 heal 123 crashes 11 cuts 7 lost 313 gains 28
 methods 891 10783 9b59678b87aa3554 heal 180 crashes 8 cuts 6 lost 388 gains 25
@@ -957,7 +957,7 @@ methods 956 39821 a300542a194246df heal 1800 crashes 3 cuts 8 lost 394 gains 31
 methods 957 11112 17962aa359e07d87 heal 197 crashes 7 cuts 15 lost 360 gains 33
 methods 958 11450 fef0ba6b756a7764 heal 157 crashes 4 cuts 7 lost 375 gains 24
 methods 959 11769 447187649bcd9a3e heal 206 crashes 8 cuts 11 lost 384 gains 36
-methods 960 39149 76bfb05b47ea4a84 heal 1800 crashes 8 cuts 6 lost 313 gains 30
+methods 960 49690 c4aa79f94f9a1ee4 heal 1952 crashes 11 cuts 7 lost 348 gains 39
 methods 961 11689 67a9a1b876642708 heal 148 crashes 8 cuts 4 lost 405 gains 21
 methods 962 12391 4b399ff4a1a9dce2 heal 197 crashes 11 cuts 9 lost 366 gains 25
 methods 963 11403 a35962ac369cbcff heal 202 crashes 10 cuts 5 lost 349 gains 27
@@ -977,7 +977,7 @@ methods 976 38793 db32df772ffd642a heal 1800 crashes 13 cuts 5 lost 358 gains 36
 methods 977 11753 4f2a6df597f5e8d0 heal 165 crashes 6 cuts 11 lost 405 gains 30
 methods 978 10569 1c18625700934b32 heal 161 crashes 11 cuts 7 lost 373 gains 37
 methods 979 13272 10a73d3f44967e9e heal 165 crashes 5 cuts 5 lost 451 gains 23
-methods 980 38197 a65f35a632911c71 heal 1800 crashes 7 cuts 8 lost 391 gains 30
+methods 980 45429 769c9c51d76bddfc heal 2053 crashes 8 cuts 10 lost 420 gains 36
 methods 981 10652 7d3fcd33c4a531e6 heal 188 crashes 7 cuts 6 lost 392 gains 21
 methods 982 10250 8b3f1fd701807baf heal 79 crashes 9 cuts 6 lost 407 gains 27
 methods 983 11300 ee725be196f5d96a heal 165 crashes 6 cuts 9 lost 341 gains 23
@@ -997,5 +997,5 @@ methods 996 41483 854ffeee1ac8d4d0 heal 1800 crashes 2 cuts 2 lost 372 gains 10
 methods 997 10571 f0adb41a56d75dcf heal 148 crashes 8 cuts 9 lost 356 gains 28
 methods 998 12683 a38aa30b22294e2b heal 170 crashes 7 cuts 5 lost 418 gains 21
 methods 999 10797 9c8a33461d396e10 heal 154 crashes 6 cuts 7 lost 437 gains 32
-methods 1000 40688 69f03a4eb92e56a3 heal 1848 crashes 10 cuts 10 lost 368 gains 26
+methods 1000 52450 525a78d651d0e567 heal 2348 crashes 10 cuts 10 lost 368 gains 26
 ok world: methods seeds 1..1000, 1000 green, typescript clients, 10 shards
