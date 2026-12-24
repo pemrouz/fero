@@ -245,3 +245,23 @@ test('L1: a write or a batch refused fenced rejects with a FeroError whose curre
   const be = await fails(b)
   assert.deepEqual([be.code, be.outcome, be.current], ['fenced', 'refused', versionText(3, 4)])
 })
+
+test('L1: a repeat of a logged fenced, whose answer carries current (0, 0), rejects with no current (SHAPES 7.5 field 8)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  const lock = { name: 'job', token: versionText(0, 2) }
+  for (const write of [() => f.set([keyIn(0)], 1, { if: { lock } }), () => f.batch([{ key: [keyIn(0)], value: 1, if: { lock } }, { key: [keyIn(0), 'a'], value: 2 }])]) {
+    const h = write()
+    await settle()
+    const g = s.last()
+    assert.ok(g.ask.ask < 128, 'an ask number of one byte')
+    // An ANSWER as the server writes a repeat's: code 51, and field 8 written (0, 0), as no
+    // current is (crates/wire/src/answer.rs).
+    s.bytes(g.link, Uint8Array.of(0x21, 0x00, 0x06, 0x00, 0x00, 0x00, g.ask.ask, 0x00, 0x33, 0x00, 0x00, 0x00))
+    g.answered = true
+    s.flush()
+    const e = await fails(h)
+    assert.deepEqual([e.code, e.outcome, e.current], ['fenced', 'refused', undefined])
+  }
+})

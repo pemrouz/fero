@@ -13,6 +13,7 @@ import { Refused } from './codec/num.ts'
 import { type AskBody, type AskWrite, type Guard, type Op, MORE_OP, TTL_MOST, encodeAskItem } from './codec/ask.ts'
 import { type Change, HAS_MORE } from './codec/change.ts'
 import { type Answer } from './codec/answer.ts'
+import { FENCED } from './codec/code.ts'
 import { type Parts, readVersionText, versionText } from './codec/version.ts'
 import { type AttemptName, type ErrorParts, FeroError, fromWire, refused } from './error.ts'
 import { Ack } from './handle.ts'
@@ -256,7 +257,13 @@ export const ackOf = (key: readonly string[], ans: Answer, body: AskBody, attemp
  * brought. Its retry after is the caller's to pass: a handler's error carries none.
  */
 export const refusalOf = (ans: Answer, parts: Omit<ErrorParts, 'code'>): Error =>
-  fromWire(ans.code, { ...parts, current: versionOf(ans.current), reason: ans.reason ?? undefined })
+  fromWire(ans.code, { ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? undefined })
+
+/**
+ * Whether a position is (0, 0). A `fenced`'s current of (0, 0) names none (SHAPES 7.5 field 8):
+ * a live fence is past a token and never (0, 0), and a repeat of a logged `fenced` carries none.
+ */
+const isZero = (v: Parts | null): boolean => v !== null && v.epoch === 0 && v.seq === 0
 
 /** A deriver's bare mark (SHAPES 7.5 field 14), encoded once: its output slot alone. */
 export const encodeMark = (resource: string, slot: number, tally: Tally): AskBody | FeroError => {

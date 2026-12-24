@@ -602,7 +602,7 @@ A deriver's bump and the admin asks take their fields in their own slices (O). S
 | 5 | skipped | flag bit 0 | A write at or below its stream's high mark whose answer is no longer kept: handled before, not applied | S (`stream-numbers.8`), P (encoding) |
 | 6 | retry after | `varint` milliseconds; with `no-leader`, `moved`, `retry` and the "not now" codes (70 to 89), and only with them | When to try again; 0 for at once | S (field), P (encoding) |
 | 7 | where | `text`, an address; with `moved`, and only with it | The server to ask instead | S (field), P (encoding) |
-| 8 | current | a position; with `conflict` and `fenced`, and only with them | The version or token the leader holds | S (field), P (encoding) |
+| 8 | current | a position; with `conflict` and `fenced`, and only with them | The version or token the leader holds; on a `fenced`, (0, 0) names none, as on a repeat of a logged one | S (field), P (encoding) |
 | 9 | reason | `text`; with `rule`, `invalid`, `schema`, `threw`, and only with them | The author's own words | S (field), P (encoding) |
 | 10 | result | a value; with flag bit 2, on a done answer to a call or to an op (7.5 field 16), or to a batch (7.5 field 13 above 1) | What the method returned, or the value the op made. For a batch, an array with one entry a write, in its order, each an array of the write's version as bytes, as field 4 writes a version, and, for an op, its result; field 4 is then the last write's version. A repeat, answered from its kept answer, carries field 4 alone (spec/SURFACE.md 5.8 pick 2) | S (field), question 2 |
 | 11 | method table version | `varint`, in every answer; 0 until `methods.6` (slice 4) | A newer number tells the client to fetch the table again | S (a reading of LAYERS 7), O question 26 |
