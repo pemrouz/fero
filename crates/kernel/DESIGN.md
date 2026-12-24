@@ -661,9 +661,9 @@ So 30 of 35 can run, 85.7 %: one miss puts the page's plants under 85 %. Plants 
 | Tier | What holds it |
 |---|---|
 | T0 | the lints; `tests/rules.rs` in `wire`, `kernel` and `sim` (1.2); `node tools/kernel-switch.mjs` (1.3) |
-| T1 | the crates' own tests; seeded runs beside the plain model (`crates/sim/tests/kernel_beside/`) |
+| T1 | the crates' own tests; seeded runs beside the plain model (`crates/sim/tests/kernel_beside/`), with restarts, takes and reads |
 | T2 | the leader-path world (5.3) |
-| T4 | 4.1 to 4.5 |
+| T4 | 4.1 to 4.5; `kernel_beside/switches.rs`, which holds that its runs go red for 4.2's 34 ids and no other |
 | T6 | the codec guard, `node world/guard.ts` (SHELL 5.6) |
 | T7 | the fuzz loop, `crates/wire/tests/fuzz.rs` |
 
@@ -714,7 +714,7 @@ The kernel has rows of its own in gates 1 and 2 because a workspace build turns 
 - **Gate 4** shows that the kernel runs the same native and as WASM. `wasm-trap` plants a machine-sized number, and the lines must then differ, so the compare can fail. After a change to `crates/wasm/compare.sh`, run its `selftest` too.
 - **Gate 6: trace hashes do not move.** On a commit that touches `sim`, the leader-path world's lines stay the same byte for byte, unless the commit says which move and why. The block is `sim-run lead <config> 1 50 --option <O>` for each of the 8 configurations with each of `kag-c0` and `ka-c0`, and with `--option kag-c0 --writes-only`: 24 runs, stdout and stderr, against a build of the commit before.
 - **Gate 9** runs on every change to `wire` or `kernel`. The run ends `FAIL kernel-vs-best` while any pin is over its bar, so it is read line by line (5.6, "How a run is read").
-- **Gate 10: a touched rule must bite**, from the commit that adds its marker on. For each id whose marker the diff adds or moves (`rule-scan --list` on both sides), switch it off: `sim-run kernel-events --off <id>`, and `sim-run lead-plants --option kag-c0 --only <id>`, with and without `--writes-only`. Each ends `ok`, with the id's line `caught` and every part reached. The tables each id turns red are pinned by `every_kernel_rule_bites_in_its_pinned_tables_and_no_other` in `sim-run`; an id with no list is red.
+- **Gate 10: a touched rule must bite**, from the commit that adds its marker on. For each id whose marker the diff adds or moves (`rule-scan --list` on both sides), switch it off: `sim-run kernel-events --off <id>`, and `sim-run lead-plants --option kag-c0 --only <id>`, with and without `--writes-only`. Each ends `ok`, with the id's line `caught` and every part reached. The tables each id turns red are pinned by `every_kernel_rule_bites_in_its_pinned_tables_and_no_other` in `sim-run`; an id with no list is red. `cargo test --release -p sim --test kernel_beside switches::` does the same with the seeded runs beside the plain model.
   - A site that no door input reaches bites in a named kernel test, which runs a copy of its own binary with the id off.
   - The deriver's mark sites bite in `kernel-events` alone; the world has no marks. `srchi-marks.6` bites only in table KM3.
   - Some sites have one witness in a kernel test: `row-store.1` where a place is read (`tests/store.rs`), `row-store.9` at a loss (`tests/lead.rs`, with `tally`). `row-store.2` is seen by its counter alone, which the world does not count as a catch.

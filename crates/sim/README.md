@@ -2,12 +2,13 @@
 
 The simulator: a library that runs fero's groups and servers with no real disk, network, clock or thread, on a schedule a seed fixes. The same seed gives the same run, byte for byte, in the native build and in the WASM one. It is test code and never ships. It holds no rule of the product: its model names a rule in a comment (`@rule <id>`), never with the marker. It has no binary. [sim-run](../sim-run/README.md) drives it natively, [wasm](../wasm/README.md) builds it for Node, where [world/](../../world/README.md) runs the TypeScript layers as steps of a seed, and `io`'s tests and its example `trace` replay real tapes through its loop.
 
-An **executive** owns the seed's draws, the clock in ticks, the fake network, the crashes and the trace. A **world** is what each simulated server runs; it plugs in through `exec::World`. Three things test the kernel, each at its own height:
+An **executive** owns the seed's draws, the clock in ticks, the fake network, the crashes and the trace. A **world** is what each simulated server runs; it plugs in through `exec::World`. Four things test the kernel, each at its own height:
 
 | Part | What runs | Reach for it when you change |
 |---|---|---|
 | The event tables | one `kernel::Group` alone, no Raft and no world: inputs in, the facts wanted after each, written by hand | one rule of a group, and to see its marker bite, in milliseconds |
-| The leader-path world | three servers, two groups, three clients. Each copy runs the kernel's group. One **plain model** beside them decides the same things another way, and monitors compare the two at each judgement, append, gain, answer and apply | the judge, the streams, calls, gains, losses, drops, the apply, the take |
+| The runs beside a plain model (`tests/kernel_beside/`) | two copies of one group, no Raft and no world. A seed draws each step, and a **plain model** of each copy, which decides the same things another way, must agree after it | anything inside one group, first: it takes seconds, and draws restarts, odd paths, several asks in a step and a judgement before an append |
+| The leader-path world | three servers, two groups, three clients. Each copy runs the kernel's group. The same plain model runs beside them, and monitors compare the two at each judgement, append, gain, answer and apply | the judge, the streams, calls, gains, losses, drops, the apply, the take |
 | The full-stack world | each server's real `kernel::Node`, with its groups, its Raft and `flow`, on one kernel thread or several; the network carries Node's own frames; app code and clients run outside the world | anything above one group: links, routing, relays, hand-offs, restores, the line, the tape and its replay |
 
 ## Files
@@ -57,13 +58,13 @@ Unit tests sit beside the code they test: the order of the executive's steps, th
 |---|---|
 | `full_world.rs`, `full_threads.rs` | `base` and `solo` seeds green on one thread and on a thread a group, a seed the same twice, the chaos and the hand-offs reached, seed 1's lines |
 | `full_plants.rs` | each rule `base` can plant, switched off in turn, is caught by the monitor its row names |
-| `kernel_beside/` | seeded steps given to the kernel and to a plain model of each copy: judgements, answers, rows, log ends and batches alike, through gains, losses, drops and cuts, and between a seal and its append, where the world never judges |
+| `kernel_beside/` | seeded steps given to the kernel and to a plain model of each copy: judgements, answers, rows, log ends and batches alike, through gains, losses, drops, cuts and restarts, and between a seal and its append, where the world never judges; what a take tells, and each row as a read then shows it. `switches.rs` holds which of the kernel's rules, switched off, turn the runs red |
 | `kernel_streams.rs` | in a log with calls and no deriver, no stream has bit 63 set, a deriver's mark |
 | `plain_shapes.rs`, `hand_readers.rs`, `slot.rs` | the plain codec against `wire`'s golden files; it and `wire` take and refuse the same hand-ins; the world's slot is SHAPES's |
 | `writes_only_page.rs`, `kernel_plants_page.rs` | the lists in `lead.rs` are the ones the pages write out: they read [models/leader-path](../../models/leader-path/README.md), the kernel's DESIGN 4.1 and 4.2, and `spec/ledger.json`, so an edit to those tables can turn them red |
 | `rules.rs` | the walls below |
 
-No test switches a rule off on a thread that other tests share: the switch is one for the whole process. `full_plants.rs` is alone in its binary, and the control of `kernel_beside` runs in a copy of its own.
+No test switches a rule off on a thread that other tests share: the switch is one for the whole process. `full_plants.rs` is alone in its binary, and `kernel_beside` runs its control and each rule switched off in copies of its own binary.
 
 ## Walls
 
