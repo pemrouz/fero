@@ -35,6 +35,7 @@ use wire::{journal, Reader};
 use crate::clock;
 use crate::disk::{Disk, Handle};
 use crate::lease::{self, Dials, Error, Lease, Look, Me, OnLost};
+use crate::Refused;
 
 /// What an open needs from its caller.
 #[derive(Clone, Debug)]
@@ -202,6 +203,12 @@ fn after_the_lock(
         Some(m) => m,
         None => member_of(d, dir)?,
     };
+    let peer = kernel::members::peer_id(&opts.name, &member);
+    if peer == 0 {
+        // SHAPES 2: Raft takes a peer id of 0 for none (one chance in 2^64).
+        let why = format!("dir {}: its disk id and this member name make a peer id of 0", dir.display());
+        return Err(Refused::config(why).into());
+    }
     // The bound: the renamed folder's segments, their sizes at the rename
     // laid end to end.
     let end = found
@@ -215,7 +222,6 @@ fn after_the_lock(
     d.create_dir(&folder)?;
     let mut bytes = Vec::new();
     let header = Header { epoch, member };
-    let peer = kernel::members::peer_id(&opts.name, &member);
     boot::put_boot(&mut bytes, &Boot { header, project: &opts.project, retired: renamed, end, peer });
     let h = d.create_new(&folder.join(format!("boot-{epoch}")))?;
     d.write_all_at(&h, 0, &bytes)?;

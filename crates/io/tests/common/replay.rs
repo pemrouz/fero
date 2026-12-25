@@ -91,7 +91,6 @@ pub fn with_made<T>(life: &Traced, f: impl FnOnce(&Made<'_>, u32) -> T) -> Resul
     let m = &life.made;
     let hosts: Vec<&str> = m.hosts.iter().map(String::as_str).collect();
     let cluster = Cluster::new(&m.project, &hosts, m.me).map_err(|r| format!("its names: {r}"))?;
-    let members = cluster.for_node();
     let groups = groups_of(&m.project, &life.tape);
     let shares = matches!(m.threads, Threads::Shared(_)) && m.thread > 0;
     if shares != (m.group == "opened") {
@@ -121,6 +120,7 @@ pub fn with_made<T>(life: &Traced, f: impl FnOnce(&Made<'_>, u32) -> T) -> Resul
     };
     // The disk id the life ran with: its tape's header names it.
     let disk = wire::Reader::new(&life.tape).tape_header().map_or([0; 16], |h| h.member);
+    let members = cluster.for_node(&disk);
     let made = Made { opts: m.opts(cluster.mine().name, disk, &members), every: m.every, plant: None, own };
     let n = u32::try_from(life.epoch).map_err(|_| String::from("an epoch past u32"))?;
     Ok(f(&made, n))

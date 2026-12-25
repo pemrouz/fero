@@ -476,13 +476,13 @@ A server's links, to members and to clients, live on the link threads. `links.rs
 #### Names, peer ids and who dials
 
 - `hosts` is the member list, the same addresses in the same order on every server. Each entry is an IP address and a port; no name is looked up.
-- A **member name** is `kernel::resource_id(project, address)`, over the address as `hosts` writes it. Every member works out every other's, so a `HELLO` (field 5) is checked with no exchange. It is not the dir's member id, the random disk incarnation (2.4), which slice 1 does not check against a peer.
-- A **peer id**, the member's Raft id, is the name's first eight bytes, low byte first.
+- A **member name** is `kernel::resource_id(project, address)`, over the address as `hosts` writes it. Every member works out every other's, so a `HELLO` (field 5) is checked with no exchange. It is not the dir's member id, the random disk incarnation (2.4).
+- A **peer id**, the member's Raft id, is made from the name and the dir's disk id (SHAPES 2), so a wiped dir comes back as a new peer (`raft-config.15`). A server knows its own; another's comes with its first `HELLO` (HEAL 2.1).
 - Of two members, the one with the lower name dials, so two servers never dial each other at once.
 
-The start refuses `config` (120), naming `hosts`, for an entry that does not read, a place past the list, two entries with one name or one peer id, and a peer id of 0.
+The start refuses `config` (120), naming `hosts`, for an entry that does not read, a place past the list, or two entries with one name; a dir's open refuses a peer id of 0 (2.4).
 
-Not built yet: slice 2's form ([HEAL.md](HEAL.md) 2.1, 2.5, 2.13), where the dir's disk id is part of the peer id, so a wiped dir comes back as a new peer (`raft-config.15`, `disk-incarnation.2`), and a server links to the machines it learns of.
+Not built yet: slice 2's form ([HEAL.md](HEAL.md) 2.1, 2.5, 2.13), where a server links to the machines it learns of.
 
 #### One port
 

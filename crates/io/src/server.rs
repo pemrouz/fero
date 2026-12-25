@@ -172,7 +172,7 @@ pub const SHARED_PIECE: u64 = 64 << 10;
 /// fix 1).
 #[must_use]
 pub fn node_of(made: &Made, cluster: &Cluster, disk: [u8; 16]) -> Node {
-    let members = cluster.for_node();
+    let members = cluster.for_node(&disk);
     Node::new(&made.opts(cluster.mine().name, disk, &members))
 }
 

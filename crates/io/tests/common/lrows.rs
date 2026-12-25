@@ -858,7 +858,7 @@ fn the_newer_member_link_wins_with_a_real_node() -> Result<(), String> {
     let mut side = Side::start(&hosts, hi, QUIET, 64)?;
     let refs: Vec<&str> = hosts.iter().map(String::as_str).collect();
     let cluster = Cluster::new(PROJECT, &refs, hi).unwrap();
-    let members = cluster.for_node();
+    let members = cluster.for_node(&DISK);
     let mut node = Node::new(&NodeOpts {
         project: PROJECT,
         member: cluster.mine().name,
