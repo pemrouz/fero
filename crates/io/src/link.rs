@@ -320,7 +320,7 @@ mod tests {
         let (seed, disk) = ([9; 16], [0x0d; 16]);
         for me in 0..3 {
             let c = Cluster::new("shop", &HOSTS, me).unwrap();
-            let members = c.for_node(&disk);
+            let members = c.for_node(&disk, &[]);
             let node = Node::new(&NodeOpts {
                 project: "shop",
                 member: c.mine().name,

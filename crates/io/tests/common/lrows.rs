@@ -922,7 +922,7 @@ fn of_two_member_links_the_higher_number_stays_with_a_real_node() -> Result<(), 
 fn real_node(hosts: &[String], me: usize) -> (Node, Tape, NodeOut) {
     let refs: Vec<&str> = hosts.iter().map(String::as_str).collect();
     let cluster = Cluster::new(PROJECT, &refs, me).unwrap();
-    let members = cluster.for_node(&DISK);
+    let members = cluster.for_node(&DISK, &[]);
     let node = Node::new(&NodeOpts {
         project: PROJECT,
         member: cluster.mine().name,

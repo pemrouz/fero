@@ -52,8 +52,8 @@ pub fn disk_id(machine: u32) -> [u8; 16] {
 /// The disk ids the members of `members(servers)` were founded on, in
 /// their order (`NodeOpts::disks`): member k's is machine k's.
 #[must_use]
-pub fn disks(servers: u32) -> Vec<[u8; 16]> {
-    (0..servers).map(disk_id).collect()
+pub fn disks(servers: u32) -> Vec<Option<[u8; 16]>> {
+    (0..servers).map(|k| Some(disk_id(k))).collect()
 }
 
 /// The changes a configuration's seeds make to its machines (spec/HEAL.md

@@ -51,6 +51,7 @@ use wire::tape::Hand;
 
 use crate::boot::Piece;
 use crate::clock;
+use crate::hosts::Kept;
 use crate::hub::Records;
 use crate::journal::{Buffer, Mark, Said};
 use crate::lapse::Relay;
@@ -223,6 +224,9 @@ pub struct Kit {
     pub meter: Option<Arc<Meter>>,
     /// Under `group`, what the thread holds beside; none under `one`.
     pub group: Option<Grouped>,
+    /// The hosts' disk ids the dir keeps, each kept before Node takes the
+    /// `HELLO` that names it (spec/HEAL.md 2.1).
+    pub kept: Arc<Kept>,
 }
 
 impl std::fmt::Debug for Kit {
@@ -783,7 +787,13 @@ impl Run {
 
     fn arrived(&mut self, input: Input, a: Arrived) {
         match a {
-            Arrived::Up { link, hello } => self.step(input, NodeIn::LinkUp { link, hello: &hello }),
+            Arrived::Up { link, hello } => {
+                if let Err(r) = if input == Input::Member { self.k.kept.hello(&hello) } else { Ok(()) } {
+                    self.halt(Halt::Refused(r));
+                    return;
+                }
+                self.step(input, NodeIn::LinkUp { link, hello: &hello });
+            }
             Arrived::Down { link } => {
                 self.step(input, NodeIn::LinkDown { link });
                 // The front's down, told to the hub after its step.

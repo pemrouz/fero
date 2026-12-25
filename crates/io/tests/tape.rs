@@ -268,6 +268,7 @@ fn made() -> Made {
         every: 1024,
         me: 0,
         hosts: vec!["127.0.0.1:1".into()],
+        disks: vec![None],
         seed: [7; 16],
         key: [8; 16],
         raft: kernel::Dials::default(),

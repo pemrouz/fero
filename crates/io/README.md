@@ -21,7 +21,8 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `reader.rs` | the reader thread: a group's restore, and Raft's read-backs |
 | `tape.rs` | the tape writer thread; `Made`, what a Node was made with; `Trace`, a dir read back |
 | **The links** | |
-| `names.rs` | the members off `hosts`, this server's peer id, and which of two dials |
+| `names.rs` | the members off `hosts`, their peer ids, and which of two dials |
+| `hosts.rs` | each other host's disk id, kept in the dir from its first `HELLO` and read back at boot ([HEAL](../../spec/HEAL.md) 2.1) |
 | `link.rs` | one link's bytes, with no socket: frames cut and read, the `HELLO` checked |
 | `links.rs`, `links/` | the link threads: the port, the dials, the reads; a link's writes, the routing to kernel threads |
 | `dirhost.rs` | the directory host: the box's soft directory at its `rendezvous` address, on a thread of its own, and the take-over when its host stops ([HEAL](../../spec/HEAL.md) 2.13) |

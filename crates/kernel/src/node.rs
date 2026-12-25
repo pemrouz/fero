@@ -74,10 +74,11 @@ pub struct NodeOpts<'a> {
     /// the number a `moved` and a `Dropped` target name. Their peer ids are
     /// every copy's voters until a members record names them (G5).
     pub members: &'a [Member<'a>],
-    /// The disk id each of `members` runs on, in its order, when the caller
-    /// knows them all (the world, which makes every dir); empty when not,
-    /// so each machine's first `HELLO` gives its own.
-    pub disks: &'a [[u8; 16]],
+    /// The disk id each of `members` runs on, in its order, where the
+    /// caller knows it: the world makes every dir, and `io` keeps each
+    /// one a `HELLO` gave (HEAL 2.1). A member with none, or past the
+    /// list, gives its own in its first `HELLO`.
+    pub disks: &'a [Option<[u8; 16]>],
     /// `flow`'s dials (server/DESIGN.md 2.11): the world gives
     /// `flow::Dials::default()`; a test gives smaller caps.
     pub dials: flow::Dials,

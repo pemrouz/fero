@@ -1080,15 +1080,9 @@ impl Writer {
         }
     }
 
-    /// Condemns the dir (`.12`): `condemned-<E>` made, flushed and its
-    /// folder flushed, if it can be. Gives the stop.
+    /// Condemns the dir (`.12`). Gives the stop.
     fn condemn(&self, why: &str) -> Stop {
-        let name = format!("condemned-{}", self.files.epoch());
-        if let Ok(h) = self.files.create(&name) {
-            let _ = self.files.disk().sync_all(&h);
-            let _ = self.files.sync();
-        }
-        Stop::Condemned(format!("{why}; the dir {} is condemned", self.files.folder().display()))
+        Stop::Condemned(self.files.condemn(why))
     }
 }
 

@@ -20,11 +20,11 @@ pub(crate) const EVICT_MS: u64 = 600_000;
 pub(crate) const DIAL_MS: u64 = 1_000;
 
 /// The table of a Node made with `o`: the hosts `o.members` names, each
-/// with its disk id from `o.disks` when the caller gives them all.
+/// with its disk id from `o.disks` where the caller gives one.
 pub(crate) fn table(o: &NodeOpts<'_>) -> Machines {
     let hosts: Vec<Host<'_>> = (0..)
         .zip(o.members)
-        .map(|(k, m)| Host { name: m.id, address: m.address, peer: m.peer, disk: o.disks.get(k).copied() })
+        .map(|(k, m)| Host { name: m.id, address: m.address, peer: m.peer, disk: o.disks.get(k).copied().flatten() })
         .collect();
     let address = o.members.iter().find(|m| m.id == o.member).map_or("", |m| m.address);
     let me = Who { name: o.member, disk: o.disk };

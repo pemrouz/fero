@@ -36,6 +36,7 @@ use crate::boot::{self, Error as BootError};
 use crate::clock;
 use crate::dir::{self, Life};
 use crate::disk::{Disk, RealDisk};
+use crate::hosts::Kept;
 use crate::hub::{Env, Halter, Hub, Kt, Template, Ticks, View};
 use crate::journal::{self, Journal};
 use crate::kthread::{self, Answer, Call, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, Wake};
@@ -179,7 +180,7 @@ pub const SHARED_PIECE: u64 = 64 << 10;
 /// fix 1).
 #[must_use]
 pub fn node_of(made: &Made, cluster: &Cluster, disk: [u8; 16]) -> Node {
-    let members = cluster.for_node(&disk);
+    let members = cluster.for_node(&disk, &made.disks);
     Node::new(&made.opts(cluster.mine().name, disk, &members))
 }
 
@@ -293,6 +294,7 @@ impl Server {
             Err(BootError::Refused(r)) => return Err(r.named()),
             Err(BootError::Disk(e)) => return Err(e.into()),
         };
+        let kept = Arc::new(Kept::open(&retired, &cluster, life.files())?);
         let first_chain = booted.start.next;
         let bell = Bell::new();
         let mut journal = Journal::start(life.files(), life.look()?, booted.start.clone(), o.journal)?;
@@ -339,6 +341,7 @@ impl Server {
             every: DIGEST_EVERY,
             me: o.me,
             hosts: o.hosts.clone(),
+            disks: kept.disks(),
             seed,
             key,
             raft,
@@ -438,6 +441,7 @@ impl Server {
             steps: steps.clone(),
             meter: o.meter.clone(),
             group,
+            kept: Arc::clone(&kept),
         };
         let kthread = thread::Builder::new().name(kernel_thread(0)).spawn(move || kthread::run(make, kit))?;
         bell.bind(kthread.thread().clone());
@@ -448,6 +452,7 @@ impl Server {
                 let template = Template {
                     made: template_made,
                     cluster: template_cluster,
+                    kept,
                     files: life.files(),
                     header: Header { epoch: life.epoch(), member: life.member() },
                     tape_off: o.tape_off,

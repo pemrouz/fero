@@ -503,6 +503,18 @@ impl Files {
         self.disk.remove_file(&self.folder.join(name))
     }
 
+    /// Condemns the dir after a failed write or flush (`journal.12`, SHELL
+    /// 2.14): `condemned-<E>` made, flushed and the folder flushed, if it
+    /// can be. Gives the stop's sentence, `why` first.
+    #[must_use]
+    pub fn condemn(&self, why: &str) -> String {
+        if let Ok(h) = self.create(&format!("condemned-{}", self.epoch)) {
+            let _ = self.disk.sync_all(&h);
+            let _ = self.sync();
+        }
+        format!("{why}; the dir {} is condemned", self.folder.display())
+    }
+
     /// Flushes the folder's names.
     ///
     /// # Errors

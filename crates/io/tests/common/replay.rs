@@ -120,7 +120,7 @@ pub fn with_made<T>(life: &Traced, f: impl FnOnce(&Made<'_>, u32) -> T) -> Resul
     };
     // The disk id the life ran with: its tape's header names it.
     let disk = wire::Reader::new(&life.tape).tape_header().map_or([0; 16], |h| h.member);
-    let members = cluster.for_node(&disk);
+    let members = cluster.for_node(&disk, &m.disks);
     let made = Made { opts: m.opts(cluster.mine().name, disk, &members), every: m.every, plant: None, own };
     let n = u32::try_from(life.epoch).map_err(|_| String::from("an epoch past u32"))?;
     Ok(f(&made, n))

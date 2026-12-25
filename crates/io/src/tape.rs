@@ -563,6 +563,9 @@ pub struct Made {
     pub me: usize,
     /// The cluster's addresses, in order.
     pub hosts: Vec<String>,
+    /// `NodeOpts.disks`: each host's disk id the dir keeps, in `hosts`'
+    /// order (`hosts::Kept`); none for this server's and one not kept.
+    pub disks: Vec<Option<[u8; 16]>>,
     /// `NodeOpts.seed`.
     pub seed: [u8; 16],
     /// `NodeOpts.index_key`'s bytes: the life's key for its key indexes
@@ -665,6 +668,7 @@ impl core::fmt::Debug for Made {
             .field("every", &self.every)
             .field("me", &self.me)
             .field("hosts", &self.hosts)
+            .field("disks", &self.disks)
             .field("seed", &Hidden("Seed"))
             .field("key", &Hidden("Key"))
             .field("raft", &self.raft)
@@ -681,7 +685,7 @@ impl core::fmt::Debug for Made {
 }
 
 /// The record's first words (SHAPES 6.1); a reader refuses any other.
-const MADE_HEAD: &str = "fero-node 3";
+const MADE_HEAD: &str = "fero-node 4";
 
 impl Made {
     /// The record's name in the folder of life `epoch`, for kernel thread
@@ -699,14 +703,16 @@ impl Made {
         let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
         let transfer = r.transfer.map_or_else(|| "none".to_string(), |(g, s)| format!("{g}:{s}"));
         let cores = self.threads.most().map_or_else(String::new, |t| format!(" cores={t}"));
+        let disks: Vec<String> = self.disks.iter().map(|d| d.as_ref().map_or_else(|| "-".into(), |d| hex(d))).collect();
         format!(
-            "{MADE_HEAD} every={} me={} hosts={} seed={} key={} held={} thread={} group={} threads={}{cores} first={} \
+            "{MADE_HEAD} every={} me={} hosts={} disks={} seed={} key={} held={} thread={} group={} threads={}{cores} first={} \
              tick-ms={} committed={} inflight={} uncommitted={} memory={} ping-ms={} ping-most-ms={} \
              restore-at-open=1 ping-idle={} transfer={} ring={} queue={} part={} frame={} past={} fresh-ms={} \
              session-ms={} election-ms={} project={}\n",
             self.every,
             self.me,
             self.hosts.join(","),
+            disks.join(","),
             hex(&self.seed),
             hex(&self.key),
             u8::from(r.held),
@@ -744,7 +750,7 @@ impl Made {
             .strip_suffix('\n')
             .and_then(|t| t.strip_prefix(MADE_HEAD))
             .and_then(|t| t.strip_prefix(' '))
-            .ok_or("node settings: not one line that begins `fero-node 3`")?;
+            .ok_or("node settings: not one line that begins `fero-node 4`")?;
         let mut fields = body.split(' ');
         let mut next = |key: &str| -> Result<&str, String> {
             let f = fields.next().ok_or(format!("node settings: no `{key}`"))?;
@@ -769,6 +775,17 @@ impl Made {
         let every = num("every", next("every")?)?;
         let me = num("me", next("me")?)?;
         let hosts: Vec<String> = next("hosts")?.split(',').map(String::from).collect();
+        let disk = |v: &str| -> Result<Option<[u8; 16]>, String> {
+            if v == "-" {
+                return Ok(None);
+            }
+            let d = unhex("disks", v)?;
+            d.try_into().map(Some).map_err(|_| format!("node settings: a disk id `{v}` not of 16 bytes"))
+        };
+        let disks = next("disks")?.split(',').map(disk).collect::<Result<Vec<_>, String>>()?;
+        if disks.len() != hosts.len() {
+            return Err(format!("node settings: {} disk ids for {} hosts", disks.len(), hosts.len()));
+        }
         let seed = unhex("seed", next("seed")?)?;
         let seed: [u8; 16] = seed.try_into().map_err(|_| "node settings: a seed not of 16 bytes".to_string())?;
         let key = unhex("key", next("key")?)?;
@@ -826,6 +843,7 @@ impl Made {
             every: u32::try_from(every).map_err(|_| format!("node settings: `every={every}`"))?,
             me: usize::try_from(me).map_err(|_| format!("node settings: `me={me}`"))?,
             hosts,
+            disks,
             seed,
             key,
             raft,
@@ -877,7 +895,7 @@ impl Made {
             seed: self.seed,
             index_key: kernel::index::Key::new(self.key),
             members,
-            disks: &[],
+            disks: &self.disks,
             dials: self.flow,
             fresh_ms: self.fresh_ms,
             session_ms: self.session_ms,
@@ -1148,6 +1166,7 @@ mod tests {
             every: 1024,
             me: 1,
             hosts: vec!["127.0.0.1:7001".into(), "127.0.0.1:7002".into()],
+            disks: vec![Some([0x0e; 16]), None],
             seed: [0xab; 16],
             key: [0xcd; 16],
             raft: kernel::Dials { first_chain: 77, held: true, transfer: Some((1, 2)), ..kernel::Dials::default() },
@@ -1172,8 +1191,9 @@ mod tests {
         let key = "cdcd".repeat(8);
         let group = "0f".repeat(16);
         let head = format!(
-            "fero-node 3 every=1024 me=1 hosts=127.0.0.1:7001,127.0.0.1:7002 seed={seed} key={key} held=1 thread=2 \
-             group={group}:1 threads=group first=77 "
+            "fero-node 4 every=1024 me=1 hosts=127.0.0.1:7001,127.0.0.1:7002 disks={},- seed={seed} key={key} held=1 \
+             thread=2 group={group}:1 threads=group first=77 ",
+            "0e".repeat(16)
         );
         assert!(none.line().starts_with(&head), "{}", none.line());
         assert!(none.line().ends_with(&format!("project={}\n", "612073686f70203d20c3bc")));
@@ -1200,7 +1220,10 @@ mod tests {
         let line = made().line();
         for bad in [
             line.trim_end().to_string(),
-            line.replace("fero-node 3", "fero-node 2"),
+            line.replace("fero-node 4", "fero-node 3"),
+            line.replace(",- ", " "),
+            line.replace(",- ", ",0e "),
+            line.replace(",- ", ",-,- "),
             line.replace("held=1", "held=2"),
             line.replace("threads=group", "threads=two"),
             line.replace(" thread=2", ""),
