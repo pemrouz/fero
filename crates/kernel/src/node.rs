@@ -524,8 +524,11 @@ pub struct Node {
     /// Their numbers by id, and by name.
     pub(crate) ids: BTreeMap<[u8; 16], u64>,
     pub(crate) names: BTreeMap<String, u64>,
-    /// `NodeOpts.held`, sorted, each once.
+    /// `NodeOpts.held`, sorted, each once, less the ids closed since.
     pub(crate) held: Vec<[u8; 16]>,
+    /// At the front, with ids held, each resource open by the line's
+    /// records: its number, as the hub gave it, and its id.
+    pub(crate) opened: Vec<(u64, [u8; 16])>,
     /// The next resource number: from 1, never used twice in a life.
     pub(crate) next: u64,
     /// One step's effects, reused.
@@ -690,6 +693,7 @@ impl Node {
                 held.dedup();
                 held
             },
+            opened: Vec::new(),
             next: 1,
             fx: Effects::new(),
             relays: Relays::default(),
@@ -978,10 +982,13 @@ impl Node {
                 take = matches!(h, Hand::Gather);
                 self.hand_off(h, out);
             }
-            NodeIn::Called { .. } => assert!(
-                self.thread == Some(0),
-                "kernel: a line call's record (tape kind 24) is the front thread's alone (spec/SHELL.md 2.15)"
-            ),
+            NodeIn::Called { call, input, .. } => {
+                assert!(
+                    self.thread == Some(0),
+                    "kernel: a line call's record (tape kind 24) is the front thread's alone (spec/SHELL.md 2.15)"
+                );
+                self.called(*call, input);
+            }
             NodeIn::Part { link, list, bytes } => {
                 self.links.frame_part(*link, bytes, list, out);
                 self.heard_on(*link);

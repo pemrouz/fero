@@ -49,11 +49,13 @@ use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{ask as read_ask, Ask, AskKind, Item};
 use wire::code::RETRY;
 use wire::frame::{self, ANSWER, ASK, CAP, END, HEAD, SUB};
+use wire::line::call::OPEN;
 use wire::line::item;
 use wire::link::Role;
 use wire::num::{ix, ix64, len32, len64, put_u32, put_varint};
 use wire::record::MARK_STREAM;
 use wire::slot::{slot_group, SLOTS, SLOT_MASK, SPLIT};
+use wire::tape::{called, Event};
 use wire::value::TEXT;
 use wire::Reader;
 
@@ -438,6 +440,42 @@ impl Node {
         // A name open here has this id too, so its check failed by field 3 and fails here.
         let id = resource_id(&self.project, c.name);
         (a.resource == [0; 16] || a.resource == id) && self.held.binary_search(&id).is_ok()
+    }
+
+    /// A name closed in this life is held no longer (spec/HEAL.md 2.13's
+    /// pick).
+    pub(crate) fn unhold(&mut self, id: &[u8; 16]) {
+        if let Ok(i) = self.held.binary_search(id) {
+            self.held.remove(i);
+        }
+    }
+
+    /// The front's record of line call `call` (tape kind 24), with ids
+    /// held: as the hub does, an open of a name not open takes the next
+    /// number, and a close drops its name's id from those held
+    /// (spec/HEAL.md 2.13's pick). The id goes at the close alone, so a
+    /// check the links route here while an open is on its way is early.
+    pub(crate) fn called(&mut self, call: u8, input: &[u8]) {
+        if call != OPEN || self.held.is_empty() {
+            return;
+        }
+        let bad = "kernel: a call 8 whose input does not read is the caller's fault (server/DESIGN.md 2.5)";
+        match called(call, input).expect(bad) {
+            Event::Open { name, .. } => {
+                let id = resource_id(&self.project, name);
+                if !self.opened.iter().any(|o| o.1 == id) {
+                    self.opened.push((self.next, id));
+                    self.next += 1;
+                }
+            }
+            Event::Close { resource } => {
+                if let Some(i) = self.opened.iter().position(|o| o.0 == resource) {
+                    let (_, id) = self.opened.swap_remove(i);
+                    self.unhold(&id);
+                }
+            }
+            _ => panic!("{bad}"),
+        }
     }
 
     /// An answer of `code` alone to ask `ask` on `link`, with field 12 for

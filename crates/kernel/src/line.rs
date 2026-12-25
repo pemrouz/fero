@@ -455,6 +455,7 @@ impl Node {
         }
         self.ids.remove(&r.id);
         self.names.remove(&r.name);
+        self.unhold(&r.id);
         self.relays.closed(number);
         self.leads.retain(|l| l.resource != number);
         self.ups.retain(|_, (n, _)| *n != number);
