@@ -442,6 +442,24 @@ A run counts only where PERF-11's own checks hold: the writer at 95 % of its rat
 
 **What it decides.** Each candidate's gain is read off the model before it is built: a frame of k batches saves (k − 1)/k of the part a frame; a `DELTA`'s plan made once for the links that share it saves that plan on all but one; a kernel thread that does not spin when it leads no group saves the spin. A candidate whose bound is under 5 % of server 2's time is not built. What users would see, such as a wait before a delivery, goes to the owner.
 
+**What the look found** (2026-12-25, 33 runs, provisional). At 64 links and 20,000 writes a second, server 2 used 1.12 to 1.20 cores for 1,280,000 deliveries a second, 1.07M to 1.15M a core-second, at 27 to 32 writes a batch and about 650 batches a second over both groups:
+
+- **Its kernel threads, 0.62 cores, of which 0.26 is spin.** About 0.14 is the wake's window ([SHELL](../spec/SHELL.md) 2.2), which each apply opens, since it owes the main thread a wake; about 0.10 is the spin before a park. Their work, 0.36, is about 0.55 ms a batch at 64 links. Against links and batch size it fits about 0.1 ms once a batch, 2 to 3 µs a link and frame, and 0.1 to 0.2 µs a link and write.
+- **Its link threads, 0.41 cores**: about 7 µs a frame, one socket write each, and about 0.13 cores whatever the frames.
+- The journal 0.07, the rest 0.03.
+- The runs at 40,000 writes a second do not count: the writer reached 28,000 to 31,000.
+- **Links cost less than they seem.** At 16 links server 2 used about the same, 1.07 to 1.21 cores, since spin filled the time the frames left: 0.45 of it. **Smaller batches cost more**: at 5,000 writes a second, 4.6 writes a batch, 1.38 to 1.42 cores.
+- **Server 2 with no spin** (`PINS_DIALS_MEASURED=spin=0,wake=0`) read 1.37M to 1.43M, each run above each of the code's three beside it (1.07M to 1.13M), at the same batches. With only the window off it read 1.24M to 1.31M; with only the spin before a park off, 1.17M to 1.28M.
+
+**What each part could gain**, at 64 links:
+
+1. **No spin on a kernel thread that leads no group**: up to 24 % of server 2, in two steps, each kept only by the rule (SHELL 5.5). First the wake's window: it keeps a thread awake for the calls its wake brings, and under several threads the take is already made ahead, so on a thread that leads no group only a read would find it parked (1.24M to 1.31M above). Then the spin before a park, which keeps such a thread's Raft answers quick, so PERF-08 and P4 must be no worse. No user sees either.
+2. **A `DELTA` made once for the links that share it** (same group, same slots, same place), its plan and its records' bytes: the work a link and write is at most about 0.2 cores here, 18 %, an upper bound, since the apply's own work a write is in the fit too. The earlier profile put the copy at a few percent (SHELL 5.5), so instructions are counted first, and it is built only if the count reaches the bound, then kept by the rule.
+3. **Several batches in a frame.** The part a frame costs, the link threads' write and the kernel's work a link, is about 0.40 cores, 36 %. A frame of k batches saves (k − 1)/k of it. At PERF-11's pace a follower applies 1.1 batches a step, so with no wait a frame carries no more; each group's thread frames its own batches, so the two groups' frames cannot join either. Only a wait helps: each link gets about 310 batches a second from each group, so a wait of T ms gives about 1 + 0.31 T batches a frame, 17 % at 3 ms and 27 % at 10 ms. A wait before a delivery is what users see, so it goes to the owner ([card 0028](../spec/cards/0028-delivery-wait.md)).
+4. **Fewer `Sent`s**: about 38,000 a second, 3 % of server 2, under the bound. Not built.
+
+Together, 1 and 2 could take the cloud's reading from about 1.1M to between 1.4M and 1.9M a core-second. 3,000,000 needs most of the part a frame costs gone as well, so it needs the wait, or a cheaper write than one socket call a frame.
+
 ### 2.11 What is left out, each by name
 
 An option or a form that is not built is refused at issue by name, never dropped in silence. Nothing is sent, and the hint says that it is not built yet, naming no slice and no build step: those are this repo's words, not a user's.

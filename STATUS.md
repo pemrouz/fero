@@ -29,7 +29,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 ## Next
 
-1. **Slice 1's speed:** a design round on follower delivery, PERF-11's shape, written before any code (V5-85): what a frame could carry, what each delivery costs, what each part could gain. Then the journal, PERF-09's next limit ([spec/SHELL.md](spec/SHELL.md) 5.5, "What is owed").
+1. **Slice 1's speed:** PERF-11's two cuts from delivery's design round ([client/DESIGN.md](client/DESIGN.md) 2.10, "What a delivery costs"): no spin on a kernel thread that leads no group, then one `DELTA` for the links that share it. Then the journal, PERF-09's next limit ([spec/SHELL.md](spec/SHELL.md) 5.5, "What is owed").
 2. **Healing:** the recover command (G14), then the kernel's pieces wired into Node, the shell and the test world, one example that kills a server and heals.
 3. **Full API:** app rules ([spec/SURFACE.md](spec/SURFACE.md) section 6), then credits, and methods that act alone (V5-69).
 4. **Clean-up:** the pages say what is true now; the code follows, a small step at a time. [tools/tidy.json](tools/tidy.json) names the files still over their cap.
@@ -45,5 +45,6 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 Each is written out, with a lean, in section 7.3 of its page, and is asked when its step is near.
 
+- **Speed** ([card 0028](spec/cards/0028-delivery-wait.md)): may a follower wait a few milliseconds, to send several batches in one frame.
 - **Full API** ([spec/SURFACE.md](spec/SURFACE.md) 7.3): the words users read in hints and refusals, a room write's answer, which web pages may open a link, a live `ctx.now()`.
 - **Healing** ([spec/HEAL.md](spec/HEAL.md) 7.3): the hint call, defaults users see, a power cut of a whole box.
