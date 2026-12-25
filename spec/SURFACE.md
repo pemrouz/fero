@@ -914,7 +914,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 **The picks**, the builder's (V5-40):
 1. **The open** checks `rows` in a server's call alone, and call 8's options carry `{ rows: false }` ([server DESIGN](../server/DESIGN.md) 2.10, checks 7 and 8).
 2. **Node tells the kernel at the open**, from call 8's options and form 10's; every copy of its groups then keeps none. `GroupOpts` stays.
-3. **The judge takes only a whole-row set** with no guard, op, ttl or tie, a batch's item, a marked write and a bare mark too. Else it is `no-rows`, final, first after what is left out ([kernel DESIGN](../crates/kernel/DESIGN.md) 2.5, "A resource that keeps no rows"). That is more than the rule's op, claim and condition: each reads or keeps a row's state (a remove, if its row is there), and a refusal can be lifted later, where a taken write cannot be refused. Off, the group keeps rows.
+3. **The judge takes only a whole-row set** with no guard, op, ttl or tie, a batch's item, a marked write and a bare mark too. Else it is `no-rows`, final, first after what is left out ([kernel DESIGN](../crates/kernel/DESIGN.md) 2.5, "A resource that keeps no rows"). Each other write reads or keeps a row's state (a remove, if its row is there), and a refusal can be lifted later, where a taken write cannot be refused. Off, the group keeps rows.
 4. **Nothing is kept a key**: no index probe, place, notice, end or tie. It holds 0 rows, in a snapshot too, for calls 6 and 7.
 5. **The server's handle** (`stream-rows.2`): its `data` throws `no-rows`. Another process's client cannot tell a stream yet (7.2 item 40). A leader's `no-rows` reaches the app with what it refused.
 
@@ -1013,25 +1013,25 @@ Closed, and still cited by number:
 
 ### 7.3 Owner points
 
-Each is asked before the step it names. Where something is built, it stays as built until the owner answers.
+Each is asked before the step it names, A16 if it names none. Where something is built, it stays as built until the owner answers.
 
 - **2. `fero.drop`'s words** (2.13). A handle of a dropped resource ends with `destroyed` and `ended`, codes that exist, and a hint that names the drop (V5-64). A handle's own `destroy()` gives the same codes, so an app tells the two apart only by the hint. The other way is a code of its own, such as `dropped`. Before A14.
-- **3. The words of the room's size rule**: "one batch", 1 MiB, refused `room-too-large`. Built so (5.9). Before A16.
+- **3. The words of the room's size rule**: "one batch", 1 MiB, refused `room-too-large`. Built so (5.9).
 - **4. What a test world does with a handler that reads the clock** (2.10). The lean: stand-ins for the whole process that count and name such reads, which also give a user's own test code the world's clock. The other ways: refuse the read, or no stand-ins and the debugger's repeat check alone. Before A11.
 - **5. The words of the clock's line and of "not repeatable"** in the debugger (2.10, 2.14). Before A15.
 - **6. A time budget a handler**, beyond the caller's `timeout` (2.7): a key users would set. Before A9, and only if A9's runs show that a handler outliving its callers matters.
 - **7. The browser client's size**, once measured. It has no bar yet. Before A17.
 - **8. A live `ctx.now()`** (section 0, pick 8). The lean: the last tick's time before the take. It may lag the wall clock by a tick and stays the same within a take. The other way is the wall clock at the call, which no replay can give again. Before A9.
 - **10. Which web pages may open a WebSocket link** (2.11): only pages served from this machine until the door, and the key that names others. Before A12.
-- **11. An op on a value that is not a number** (5.6 pick 6). Built: `conflict` with the row's version, since an op asks that what is there be a number. The other ways are `bad-shape` or a new code. Before A16.
-- **12. A repeat of an op carries no result** (5.6 pick 8). After a retry that met a repeat `a.value` is missing, where API.md's P-11 promises the count. The ways: a kept answer grows from 32 bytes to 40 to hold it (PK1 read again); the leader reads the record back from the log; or the promise is read as "on the first answer". Before A16.
-- **13. How a `fero.opt.ts` file is read** (5.7 pick 4). Built: as data, never run, which is the lean, since a file in a home folder that runs code in every fero process is a door nothing else opens. The other ways: run it as a module, or a file of another name (`fero.opt.json`). Also open: whether `fero.opt.js` is read, and whether a text such as `'true'` for a key that is not a text is read as a flag's, or refused, as built. Every file read today reads the same under each other answer. Before A16.
-- **14. `me`, a key API.md 9 does not list** (5.7): this server's place in `hosts`. Built: a flag, the call or `FERO_ME`, never a file, since one file shared by a machine's servers would give each the same place. API.md's table gains its row, or the key gets another name or form, such as `listen` as this server's address. Before A16.
-- **15. How a refused batch names its item** (5.8 picks 9 and 12). A handler's batch names it by the error's `key`. A client's has the code and `current` and no `key`, since its answer carries no place. The ways: the item's place in `ANSWER`, then the item's key as `key`, or an `index` on the error. Before A16.
-- **16. A repeat of a batch carries no item's version** (5.8 pick 2), so after a retry that met a repeat each `Ack` has no `version`. The ways: a kept answer that names where the batch's records are, or the promise read as "on the first answer", as in item 12. Before A16.
-- **17. What a merge's answer carries** (5.8 pick 15). Built: no `value`. The other ways: the whole row after it, with a size rule of its own, or the merged keys alone. Before A16.
-- **18. The hints of a batch's refusals**, on a client and in a handler (5.8). The builder wrote them. Before A16.
-- **19. The hints of ops, sizes, `set(fn)`, the write queue, `ttl` and `touch`** (5.6, 5.10, 5.13), the builder's words too. Before A16. They are:
+- **11. An op on a value that is not a number** (5.6 pick 6). Built: `conflict` with the row's version, since an op asks that what is there be a number. The other ways are `bad-shape` or a new code.
+- **12. A repeat of an op carries no result** (5.6 pick 8). After a retry that met a repeat `a.value` is missing, where API.md's P-11 promises the count. The ways: a kept answer grows from 32 bytes to 40 to hold it (PK1 read again); the leader reads the record back from the log; or the promise is read as "on the first answer".
+- **13. How a `fero.opt.ts` file is read** (5.7 pick 4). Built: as data, never run, which is the lean, since a file in a home folder that runs code in every fero process is a door nothing else opens. The other ways: run it as a module, or a file of another name (`fero.opt.json`). Also open: whether `fero.opt.js` is read, and whether a text such as `'true'` for a key that is not a text is read as a flag's, or refused, as built. Every file read today reads the same under each other answer.
+- **14. `me`, a key API.md 9 does not list** (5.7): this server's place in `hosts`. Built: a flag, the call or `FERO_ME`, never a file, since one file shared by a machine's servers would give each the same place. API.md's table gains its row, or the key gets another name or form, such as `listen` as this server's address.
+- **15. How a refused batch names its item** (5.8 picks 9 and 12). A handler's batch names it by the error's `key`. A client's has the code and `current` and no `key`, since its answer carries no place. The ways: the item's place in `ANSWER`, then the item's key as `key`, or an `index` on the error.
+- **16. A repeat of a batch carries no item's version** (5.8 pick 2), so after a retry that met a repeat each `Ack` has no `version`. The ways: a kept answer that names where the batch's records are, or the promise read as "on the first answer", as in item 12.
+- **17. What a merge's answer carries** (5.8 pick 15). Built: no `value`. The other ways: the whole row after it, with a size rule of its own, or the merged keys alone.
+- **18. The hints of a batch's refusals**, on a client and in a handler (5.8). The builder wrote them.
+- **19. The hints of ops, sizes, `set(fn)`, the write queue, `ttl` and `touch`** (5.6, 5.10, 5.13), the builder's words too. They are:
   - `op.incr`, `op.max` and `op.min` given what they do not take, and each op not built (5.6 pick 12);
   - a bad `ttl`, a ttl on a field or on a remove, and a refused `touch` (5.13);
   - `too-large` past 1 MiB, on a write and on a batch;
@@ -1041,14 +1041,14 @@ Each is asked before the step it names. Where something is built, it stays as bu
   - an `if` that is not built, which names the five that are;
   - the 50 ms in `retryAfter` of `backpressure`;
   - the fault printer's two places, "an assignment's set(fn)" and "set(fn)'s async fn".
-- **20. What a room write's answer carries** (5.9). Built: its last record's version, no `value`, the key `[room]`. The other ways: each row's version, or the room's rows after it with a size rule of their own. Before A16.
-- **21. The words of rooms and merges** (5.9), the builder's too: the hints of a room written another way, of `room-too-large`, of the `bad-arg`s of the room forms and of `op.merge`, and of a handler's room write on its own group (`ROOM_OWN`). And one limit: a row in `room.set` nests at most 59 deep where a row alone nests 60, since the room's object counts as a level. Lifting it moves a fixed limit. Before A16.
+- **20. What a room write's answer carries** (5.9). Built: its last record's version, no `value`, the key `[room]`. The other ways: each row's version, or the room's rows after it with a size rule of their own.
+- **21. The words of rooms and merges** (5.9), the builder's too: the hints of a room written another way, of `room-too-large`, of the `bad-arg`s of the room forms and of `op.merge`, and of a handler's room write on its own group (`ROOM_OWN`). And one limit: a row in `room.set` nests at most 59 deep where a row alone nests 60, since the room's object counts as a level. Lifting it moves a fixed limit.
 - **22. Where a user resource's depth comes from** (7.2 item 19). API.md 3.10 gives `depth: 2` on the open, and a browser learns it from the resource's log, which slice 2's settings record holds. A client learns a stream so too (7.2 item 40). Which step builds it is the owner's. Before A7, whose reads at depth 2 need it.
 - **23. The keys of a merge's and a room write's records are copied twice**, where CP2 says a change is copied from its ask once (kernel DESIGN 5.5). Their values are copied once, as a plain write's change and an op's are. The other way: a record writer that takes a key's parts apart, which changes the judge's one path for a record. Before a bar times either write.
-- **24. From when a ttl counts** (5.13 pick 1). Built: from the writer time of the step that judges the write, but while the batch before waits for its place in the log, from the last step before that wait. A row may so go up to a batch's wait before its ttl has passed since the write reached the leader. API.md says "never before". The other way: stamp the end at the seal. Before A16.
-- **25. A touch of a row too large for one record** (5.13 pick 7) is refused `too-large`, since a touch logs the row's value whole. The other way: a record kind that resets an end with no value, a new byte shape. Before A16.
+- **24. From when a ttl counts** (5.13 pick 1). Built: from the writer time of the step that judges the write, but while the batch before waits for its place in the log, from the last step before that wait. A row may so go up to a batch's wait before its ttl has passed since the write reached the leader. API.md says "never before". The other way: stamp the end at the seal.
+- **25. A touch of a row too large for one record** (5.13 pick 7) is refused `too-large`, since a touch logs the row's value whole. The other way: a record kind that resets an end with no value, a new byte shape.
 - **26. `touch()` with no `ttl`** (5.13 pick 7). Answered (V5-81, [card 0025](cards/0025-touch-length.md)): a record that sets an end keeps its length, and `touch()` resets the end to W plus it. Built: 5.13 picks 4 and 6 to 8.
-- **29. A repeat of a logged `fenced` carries no current** (5.16 pick 4), as in items 12 and 16. The way: the refusal's outcome carries field 13, so every copy keeps the fence as its kept answer's current (a byte form); or the promise read as "on the first answer". Before A16.
+- **29. A repeat of a logged `fenced` carries no current** (5.16 pick 4), as in items 12 and 16. The way: the refusal's outcome carries field 13, so every copy keeps the fence as its kept answer's current (a byte form); or the promise read as "on the first answer".
 
 Answered, and cited by number: 1, steps beside slice 2 (V5-66); 9, what `equals` may cost (V5-70); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72).
 
@@ -1061,6 +1061,7 @@ Still to make, each with its step:
 - **[client/DESIGN.md](../client/DESIGN.md) 2.11**: each line of its list of what is left out goes as its step lands.
 - **`tools/walls.mjs` (wall 7), `tools/clock-lint.mjs` and [client/DESIGN.md](../client/DESIGN.md) 1** forbid `FinalizationRegistry`, which `link-ends.6`'s line in development needs. Either one file may name it, or the rule changes, which is a card (A7).
 - **`tools/walls.mjs`** and CLAUDE.md's layout: the `debug/` folder (A15).
+- **API.md 6**: `LogLens.set` takes `PlainOpts`, whose `ttl` and `while` a stream refuses (5.18 pick 3). Narrowing the type is the owner's.
 
 ## Sources
 
