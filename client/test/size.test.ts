@@ -9,7 +9,8 @@ import { CAP } from '../src/codec/frame.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type Change, putSteps } from '../src/codec/change.ts'
 import { Writer, varintLen } from '../src/codec/num.ts'
-import { fails, itemBytes, keyIn, lastWrite, opened, Script, settle, settled, type Any } from './script.ts'
+import { slotOfText } from '../src/codec/slot.ts'
+import { fails, groupOfSlot, itemBytes, keyIn, lastWrite, opened, Script, settle, settled, type Any } from './script.ts'
 
 // ---- The frame ----
 
@@ -208,6 +209,27 @@ test('C1: a batch\'s row item with a ttl counts its 19 bytes in the batch\'s bou
   await f.batch([{ key: [k], value: a }, { key: [k, 'b'], value: 'x'.repeat(b + 1) }])
   await f.batch([{ key: [k], value: a, ttl: 5 }, { key: [k, 'b'], value: 'x'.repeat(b) }])
   assert.equal(s.kind('write').length, 2, 'at the bound it goes')
+})
+
+test('C1: a touch counts a ttl\'s 19 bytes with a ttl and with none, since its record holds an end and a length either way: one byte past the bound is too-large, nothing sent; at it the touch goes (write-surface.4; spec/SURFACE.md 5.13 picks 7 and 8)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const touchOf = (k: string): Change => ({ type: 'update', rows: [k], path: [], at: null, value: undefined })
+  const n = sized((m) => touchOf('x'.repeat(m)), ROOM_MOST - RECORD_MOST - TTL_MORE)
+  // A row key of `m` bytes in group 0, as keyIn finds one.
+  const keyOf = (m: number): string => {
+    for (let i = 0; ; i++) {
+      const k = `${i}`.padStart(m, 'x')
+      if (groupOfSlot(slotOfText(k)) === 0) return k
+    }
+  }
+  for (const opts of [undefined, { ttl: 5 }]) {
+    assert.equal((await fails(f.touch([keyOf(n + 1)], opts))).code, 'too-large', `ttl ${opts?.ttl}`)
+  }
+  assert.equal(s.kind('write').length, 0, 'nothing sent')
+  await f.touch([keyOf(n)])
+  await f.touch([keyOf(n)], { ttl: 5 })
+  assert.equal(s.kind('write').length, 2, 'at the bound each goes')
 })
 
 // ---- With a tie (spec/SURFACE.md 5.17) ----
