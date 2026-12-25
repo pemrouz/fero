@@ -320,7 +320,7 @@ dials() {
 # before`, the checks a timed run makes. P4's batch line, its row, and the rows it reaches, the base
 # against shared threads at the tip. Its runs and marks are named by the base (cut-<base>/), so an
 # earlier round's do not hold it back.
-BASE_AT=7303b69d
+BASE_AT=de6849f6
 sitting() {
   round=cut-$BASE_AT
   sd=$OUT/$round
