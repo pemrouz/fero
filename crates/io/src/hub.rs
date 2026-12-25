@@ -6,11 +6,12 @@
 //! pure line the test world runs, over a door of this file's (`At`): a
 //! part of a call goes on its thread's line queue, and each answer comes
 //! back on the hub's one queue, waited for by a spin and then parks, never
-//! in a channel. A gather, a read, health and a local `SUB` or `END` are
-//! waited for, every part queued first; a hand-in, a listen, an open, a
-//! close and a fresh point are queued and no more, since their answers are
-//! known here. A thread takes its queue in order, so a later gather or read
-//! still comes behind them. The caller's buffer is filled here, on the
+//! in a channel. A read, health and a local `SUB` or `END` are waited for,
+//! every part queued first; a hand-in, a listen, an open, a close, a fresh
+//! point and form 25 are queued and no more, since their answers are known
+//! here. A thread takes its queue in order, so a later read still comes
+//! behind them. A take's gathers wait for no thread: each is the take the
+//! thread made ahead, from its queue (spec/ROWSTORE.md part 2). The caller's buffer is filled here, on the
 //! calling thread; a read's and health's parts fill rooms the hub keeps.
 //!
 //! **The front's record** of each call (kind 24, `input-recorder.6`'s `io`
@@ -294,6 +295,7 @@ impl Template {
         let stats = Arc::new(Stats::default());
         let meter = self.metered.then(|| Arc::new(Meter::default()));
         let woken = Arc::new(AtomicBool::new(false));
+        let (ahead_tx, ahead) = mpsc::channel();
         let steps = self.time_steps.then(|| Arc::new(StepTimes::default()));
         let kit = Kit {
             tape,
@@ -322,6 +324,7 @@ impl Template {
             steps: steps.clone(),
             meter: meter.clone(),
             group: Some(Grouped {
+                ahead: PortBack::new(ahead_tx, None),
                 hook: Arc::clone(&self.hook),
                 woken: Arc::clone(&woken),
                 halting: Arc::clone(&self.halting),
@@ -341,13 +344,16 @@ impl Template {
         bell.wake();
         self.halter.add(bell);
         self.ticks.add(Arc::clone(&stats));
-        Some(Kt { lane, woken, stats, meter, steps, group, handle: Some(handle) })
+        Some(Kt { ahead, lane, woken, stats, meter, steps, group, handle: Some(handle) })
     }
 }
 
 /// A kernel thread as the hub keeps it.
 #[derive(Debug)]
 pub struct Kt {
+    /// Its takes made ahead, each until a take takes it (spec/ROWSTORE.md
+    /// part 2).
+    pub ahead: Receiver<kthread::Ahead>,
     /// Its line queue.
     pub lane: Lane<Lined>,
     /// Its mark in the woken set.
@@ -769,6 +775,13 @@ impl Door for At<'_> {
     }
 
     fn step(&mut self, mut parts: Vec<Part>) -> Vec<Got> {
+        // A take's gathers: each woken thread's take made ahead, off its
+        // queue with no wait, since a thread gives it before it marks itself
+        // woken (spec/ROWSTORE.md part 2).
+        if parts.iter().any(|p| matches!(&p.ask, Ask::Hand(b) if *b == self.k.gather)) {
+            let made = |p: Part| self.k.made(p.thread).expect("io: only a thread that made its take ahead is woken");
+            return parts.into_iter().map(made).collect();
+        }
         // One part, as most reads are: nothing to keep apart.
         if parts.len() == 1 {
             let owed = parts.pop().is_some_and(|p| self.k.ask(p.thread, p.ask));
@@ -904,6 +917,12 @@ impl Kernels {
         let _ = lane.give(item);
     }
 
+    /// Thread `t`'s take made ahead, off its queue, if it made one.
+    fn made(&self, t: u64) -> Option<Got> {
+        let (items, cuts) = self.threads[ix(t)].ahead.try_recv().ok()?;
+        Some(Got { items, cuts, ..Got::default() })
+    }
+
     /// The records left put on the front's queue, which it is woken for.
     fn records_first(&self) {
         self.left.flush(|records| {
@@ -915,10 +934,6 @@ impl Kernels {
     /// owed.
     fn ask(&mut self, t: u64, ask: Ask) -> bool {
         let (call, owed) = match ask {
-            Ask::Hand(body) if body == self.gather => {
-                self.give(t, Lined::Gather(thread::current()));
-                return true;
-            }
             Ask::Hand(body) => {
                 self.give(t, Lined::Hand(body));
                 return false;
@@ -968,7 +983,7 @@ impl Kernels {
     /// room home.
     fn next(&mut self) -> (u64, Got, bool) {
         let a = self.wait();
-        let mut got = Got { line: a.line, items: a.buf, cuts: a.cuts, ..Got::default() };
+        let mut got = Got { line: a.line, items: a.buf, ..Got::default() };
         let Some(room) = a.room else { return (a.thread, got, false) };
         // Form 5's marks that do not fit fill none and say what they need.
         if a.line <= room.asked() as u64 {

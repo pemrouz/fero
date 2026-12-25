@@ -29,7 +29,7 @@ So the log end is kept beside the rows:
 
 **One writer, one reader.** A region has one owner, the kernel thread that owns its group. Today that thread is also the only one that reads it: each read and each take of the main thread is a kernel input, served between two steps (SHELL 2.8). So no memory of the store is shared across threads, and there is no lock.
 
-**Reads as of the last take** (`row-store.3`). The main thread's reads must agree with what its listeners were last told. Each place has a mark: the newest window in which the kernel edited it. Before the kernel first edits a place in the open window, it copies the place's applied facts and bytes aside, then sets the mark. Later edits in the same window copy nothing. A read whose place has the open window's mark reads the copy. The judge's write of a log-end version is no such edit. A take frees the copies.
+**Reads as of the last take** (`row-store.3`). The main thread's reads must agree with what its listeners were last told. Each place has a mark: the newest window in which the kernel edited it. Before the kernel first edits a place in the open window, it copies the place's applied facts and bytes aside, then sets the mark. Later edits in the same window copy nothing. A read whose place has the open window's mark reads the copy. The judge's write of a log-end version is no such edit. A take closes the window, and its copies are freed once the main thread has its items, below.
 
 **A full pass**, such as `data`'s `each` or a listener's first state, is many calls, each filling the caller's buffer and going on from a place, with no take between them. So it is as of one take, and holds nothing.
 
@@ -37,12 +37,21 @@ So the log end is kept beside the rows:
 
 **Long rows.** A row that does not fit its place has a buffer of its own, edited in place.
 
+### A take made ahead
+
+With several kernel threads, each thread makes its take when it passes on the main thread's wake, and the hub hands it on with no wait for the thread ([SHELL](SHELL.md) 2.15). The main thread may read in between, so the closed window waits until the hub tells the thread that its take is taken (a hand-off, kind 23 form 25):
+
+- **Two windows.** A thread takes again only after form 25, so at most one closed window waits, and a place has at most two saved copies: the closed window's and the open one's.
+- **A read** whose place has the closed window's mark reads that window's copy, or no row for a place made there. One with the open window's mark reads the open window's copy, unless the closed window edited or made the place too: then it reads as the closed window would. The open window's first edit of such a place notes the closed window's copy, so no read walks.
+- **Form 25** frees the closed window's copies, and the count of rows moves on to its take.
+- **Under `one`** the take is the main thread's own call, so its window's copies go in the same step.
+
 ### Another thread that reads the store: not built
 
 This is the plan for the first thread other than the kernel's that reads the store. Its marks and orders are modelled in [models/rowstore-mark](../models/rowstore-mark/README.md) *(checked)*. All shared memory is atomic words, so there is no lock and no `unsafe` in the kernel.
 
-- **Two windows.** The kernel closes the open window when it wakes the main thread, and wakes only once the main thread has taken since the last wake (`main-wake.1`). So at most one closed window waits, and a place has at most two saved copies.
-- **A read** looks at the mark. If it names a window not yet taken, it follows the saved copies back to the oldest one made since the last take. Otherwise it copies the place and looks at the mark again: if it changed, the kernel began an edit during the copy, so the read takes the saved copy. No read waits for the kernel, and the kernel waits for no read.
+- **Two windows**, as a take made ahead keeps them (above).
+- **A read** looks at the mark. If it names a window not yet taken, it reads as a take made ahead does. Otherwise it copies the place and looks at the mark again: if it changed, the kernel began an edit during the copy, so the read takes the saved copy. No read waits for the kernel, and the kernel waits for no read.
 - **The memory orders** are a sequence lock's. The kernel writes the copy and its link, stores the mark with `Release`, then makes a `Release` fence before the bytes of the edit. A reader loads the mark with `Acquire`, copies the bytes as relaxed loads, makes an `Acquire` fence, then loads the mark again. A cut's bit goes the same way. The model is sequentially consistent, so a check of these orders is owed with that thread.
 - **Long rows** are never edited where a reader may be reading: the first edit in a window writes a new buffer, and the old one becomes the saved copy. A buffer that was current when an open cut began is freed only once its window has been seen taken and that cut has closed.
 - **The index** grows by a table built beside the old one and swapped in; the old one is freed after the next take.

@@ -1,8 +1,8 @@
 # Question 27. Keep the take made ahead, which brings P4 within its bar but lowers PERF-11?
 
-**Open from 2026-12-25.** Two questions, yours under V5-40: a looser reading of a rule fixed before its run, and a change of shape for a speed bar. V5-63 owed a round at PERF-11 and one at P4, each cut kept only by the rule against the commit before it (spec/SHELL.md 5.5, "What is owed"). The numbers are of commit `c9070e9c` against `de6849f6` ([perf/laptop/results/2026-12-25](../../perf/laptop/results/2026-12-25/README.md)).
+**Answered 2026-12-25 (see the end); open from 2026-12-25.** Two questions, yours under V5-40: a looser reading of a rule fixed before its run, and a change of shape for a speed bar. V5-63 owed a round at PERF-11 and one at P4, each cut kept only by the rule against the commit before it (spec/SHELL.md 5.5, "What is owed"). The numbers are of commit `c9070e9c` against `de6849f6` ([perf/laptop/results/2026-12-25](../../perf/laptop/results/2026-12-25/README.md)).
 
-When it is due, and what waits: now. Until you answer, the cut's code is out of the tree, as the rule says. The journal's round, PERF-09's next limit, waits for this card. Silence is never a yes.
+When it was due, and what waited: at once. Until the answer, the cut's code was out of the tree, as the rule says, and the journal's round, PERF-09's next limit, waited.
 
 ## Question 1: the take made ahead
 
@@ -32,4 +32,4 @@ PERF-11's look found that the shape is the cause, by the look's rule 4. Every li
 
 ## Answer
 
-Open.
+2026-12-25: 1 A and 2 A, recorded as V5-85 (docs/DECISIONS.md). The cut is kept by the owner's choice after the run, against the verdict of the rule fixed before it.
