@@ -474,12 +474,15 @@ impl More<'_> {
     /// last, after the lock, as SHAPES 11.11 rule 1 puts a new field.
     fn put(&self, out: &mut Vec<u8>) {
         match (self.end, self.lock) {
-            // The two numbers in one copy: a ttl's record pays one.
+            // The two numbers in one copy of a fixed size, cut back to
+            // theirs: a ttl's record pays one, and no call to copy it.
             (Some(e), None) => {
                 let mut buf = [0u8; 20];
                 let n = varint_into(&mut buf, e.end);
                 let m = varint_into(&mut buf[n..], e.length);
-                out.extend_from_slice(&buf[..n + m]);
+                let len = out.len() + n + m;
+                out.extend_from_slice(&buf);
+                out.truncate(len);
             }
             (end, lock) => {
                 if let Some(e) = end {
