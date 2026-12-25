@@ -234,7 +234,7 @@ pub struct Recover {
     /// learners.
     peers: Vec<u64>,
     /// How many of `peers` are voters.
-    voters: usize,
+    voters: u64,
     slots: Vec<Slot>,
     runs: Vec<Run>,
     agrees: Vec<u64>,
@@ -269,7 +269,7 @@ impl Recover {
             list,
             asked: now,
             peers,
-            voters: voters.len(),
+            voters: len64(voters),
             slots,
             runs: Vec::new(),
             agrees: Vec::new(),
@@ -351,7 +351,7 @@ impl Recover {
         }
         self.said = true;
         fx.clear();
-        for (k, s) in self.slots[..self.voters].iter().enumerate() {
+        for (k, s) in self.slots[..ix64(self.voters)].iter().enumerate() {
             let at = heard.get(k).copied().unwrap_or(now);
             // HEAL 2.15: a voter heard within `election.ms` still answers.
             if !s.answered && rule!("recover.2", at != NEVER && now.saturating_sub(at) < self.wait_ms, off = false) {
@@ -359,7 +359,7 @@ impl Recover {
             }
         }
         // Learners alone make no config.
-        if !self.slots[..self.voters].iter().any(|s| s.answered) {
+        if !self.slots[..ix64(self.voters)].iter().any(|s| s.answered) {
             return Outcome::Empty;
         }
         let Some((p, past)) = self.pick() else {
@@ -380,7 +380,7 @@ impl Recover {
         }
         let pick = self.slots[ix64(p)];
         for (k, (s, &v)) in self.slots.iter().zip(&self.peers).enumerate() {
-            if s.answered && k < self.voters {
+            if s.answered && k < ix64(self.voters) {
                 fx.config.push(v);
             } else if s.answered {
                 fx.learners.push(v);
