@@ -80,6 +80,7 @@ pub const ROWS: Table = &[
         a_server_with_no_home_copy_names_its_tables_incarnation,
     ),
     ("a_link_down_is_named_no_more", a_link_down_is_named_no_more),
+    ("the_draws_reach_rafts_figure_8", world::the_draws_reach_rafts_figure_8),
     (
         "no_drawn_recovery_loses_an_entry_an_answering_copy_knows_is_committed",
         world::no_drawn_recovery_loses_an_entry_an_answering_copy_knows_is_committed,

@@ -186,9 +186,26 @@ impl Past {
         (out, fx)
     }
 
+    /// Whether Raft's own order over the answering copies picks a log that
+    /// lacks an entry one of them knows is committed: Raft's Figure 8.
+    fn figure_8(&self) -> bool {
+        let key = |k: usize| (self.copies[k].last_term(), self.copies[k].last(), core::cmp::Reverse(k));
+        let Some(raft) = self.alive.iter().copied().max_by_key(|&k| key(k)) else {
+            return false;
+        };
+        let pick = &self.copies[raft];
+        self.alive.iter().any(|&k| (1..=self.copies[k].commit).any(|i| pick.at(i) != self.copies[k].at(i)))
+    }
+
     fn copy_of(&self, p: u64) -> &Copy {
         &self.copies[usize::try_from(p / 11 - 1).unwrap()]
     }
+}
+
+/// The sets of copies that answer a drawn past, a bit a copy: after the
+/// last round every set, else each of one or two copies.
+fn sets(drawn: &Past, end: bool) -> impl Iterator<Item = u32> {
+    (1..1u32 << drawn.copies.len()).filter(move |s| end || s.count_ones() <= 2)
 }
 
 /// Runs `check` over every draw's past and each set of copies that may
@@ -198,7 +215,7 @@ fn each(check: impl Fn(&Past, &Fx) -> Result<(), String>) -> Result<(), String> 
         let states = Past::draw(seed);
         for (round, drawn) in states.iter().enumerate() {
             let end = round + 1 == states.len();
-            for set in (1..1u32 << drawn.copies.len()).filter(|s| end || s.count_ones() <= 2) {
+            for set in sets(drawn, end) {
                 let past = drawn.of(set);
                 let (out, fx) = past.recover();
                 // Learners alone make no config.
@@ -213,6 +230,25 @@ fn each(check: impl Fn(&Past, &Fx) -> Result<(), String>) -> Result<(), String> 
         }
     }
     Ok(())
+}
+
+/// The draws reach Raft's Figure 8 (HEAL 2.15, "Which log"): in some drawn
+/// past Raft's own order over the answering copies would lose an entry
+/// one of them knows is committed, the case the known order is for.
+///
+/// About one draw in a hundred does (16 of these 1,500). Lossier sends
+/// reach it no more often, and five voters in more of the draws would
+/// draw fewer groups of three and four.
+pub fn the_draws_reach_rafts_figure_8() -> Result<(), String> {
+    for seed in 1..=DRAWS {
+        let states = Past::draw(seed);
+        for (round, drawn) in states.iter().enumerate() {
+            if sets(drawn, round + 1 == states.len()).any(|set| drawn.of(set).figure_8()) {
+                return Ok(());
+            }
+        }
+    }
+    Err(format!("no draw of {DRAWS} reaches it"))
 }
 
 /// The picked log holds every entry an answering copy knows is committed.
