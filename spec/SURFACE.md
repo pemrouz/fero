@@ -920,7 +920,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 **The tests.** `crates/kernel/tests/rowless.rs`: **R1** pick 3's writes on a leader, alone and in a batch, with answers, records and resends; **R2** a leader and a follower after 10,000 keys, a gain's and a drop's fold, an install; **R3** Node's opens. `server/test/stream.test.ts`: **S1** picks 1 and 5; `live.test.ts` a real leader's `no-rows` to a client's and the handle's field write, op, guard and remove. Each bites planted and with its rule off. No world draws a stream: `stream-rows.1` is pinned `undrawn` (7.2 item 14).
 
-**The lines**, set first and counted as 5.13's: a plain write within 5 instructions of v5 before (V5-70 item 3); a set on a stream, an ask and a follower's record, at most a plain set's. Met *(counted)*: a plain write −0.98 to +0.75 against v5 before; a stream's ask 50 % to 54 % of a plain set's, a follower's record 60 % to 61 %, a leader's 76 %, at 1 and 64 writers, a million rows and PK2's.
+**The lines**, set first and counted as 5.13's: a plain write within 5 instructions of v5 before (bc1df62d; V5-70 item 3); a set on a stream, an ask and a follower's record, at most a plain set's. Met *(counted)*: a plain write −0.98 to +0.75; a stream's ask 50 % to 54 % of a plain set's, a follower's record 60 % to 61 %, a leader's 76 %, at 1 and 64 writers, a million rows and PK2's.
 
 ## 6. Order of work
 

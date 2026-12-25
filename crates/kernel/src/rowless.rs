@@ -91,7 +91,7 @@ impl Group {
         fx: &mut Effects,
     ) {
         if ask.parts.count != 1 {
-            self.batch(c, ask, w, own, never, held, fx);
+            self.batch::<true>(c, ask, w, own, never, held, fx);
             return;
         }
         let Some(seat) = self.admit(ask, w, own, fx) else { return };
