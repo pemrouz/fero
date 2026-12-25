@@ -656,13 +656,7 @@ impl Node {
         let mut links = Links::default();
         let dials = o.consensus;
         links.know(machines.get(me).expect(IN).peer);
-        let drive = Some(Drive::new(
-            dials,
-            machines.rows().map(|(_, m)| m.peer).collect(),
-            me,
-            o.seed,
-            matches!(o.threads, Threads::Group { .. }),
-        ));
+        let drive = Some(Drive::new(dials, &machines, o.seed, matches!(o.threads, Threads::Group { .. })));
         let mut node = Node {
             project: String::from(o.project),
             member: o.member,

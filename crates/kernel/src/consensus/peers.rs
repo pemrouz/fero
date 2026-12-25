@@ -17,7 +17,7 @@ impl Drive {
 
     /// A server's number by its Raft id; none for 0 or an id not listed.
     pub(super) fn server(&self, id: u64) -> Option<u32> {
-        number(&self.peers, id)
+        number(&self.numbers, &self.peers, id)
     }
 
     /// Server `n`'s Raft id, `n` the next number or one known already.
@@ -42,9 +42,9 @@ impl Drive {
     pub(crate) fn voters(&mut self, voters: impl Iterator<Item = u64>) {
         assert!(self.voters.is_empty(), "kernel: a drive's voters are given once (HEAL 2.1)");
         self.voters.extend(voters);
-        let Drive { peers, voters, hush, me, copies, stirred, .. } = self;
+        let Drive { peers, numbers, voters, hush, me, copies, stirred, .. } = self;
         let id = peers[ix(*me)];
-        let server = |p: u64| number(peers, p).expect("kernel: a voter's Raft id is a server's (HEAL 2.1)");
+        let server = |p: u64| number(numbers, peers, p).expect("kernel: a voter's Raft id is a server's (HEAL 2.1)");
         hush.voters(voters.iter().filter(|&&p| p != id).map(|&p| (server(p), p)));
         // Each copy's progress moves, which its floor reads: it is stirred.
         for (&key, c) in copies.iter_mut() {
@@ -80,7 +80,8 @@ impl Drive {
     }
 }
 
-/// The number of the server whose Raft id is `id` in `peers`; none for 0.
-fn number(peers: &[u64], id: u64) -> Option<u32> {
-    (0u32..).zip(peers).find(|&(_, &p)| p == id && id != 0).map(|(n, _)| n)
+/// The number of the server whose Raft id is `id`, by the table's map,
+/// if it is one of `peers`, the rows the drive holds.
+pub(super) fn number(numbers: &crate::members::Numbers, peers: &[u64], id: u64) -> Option<u32> {
+    numbers.get(id).filter(|&n| ix(n) < peers.len())
 }

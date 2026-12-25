@@ -20,7 +20,7 @@
 //!
 //! Its inputs:
 //! - [`Machines::up`]: a member link up, with its peer's member name and
-//!   disk id from its `HELLO`, and whether this side dialled it;
+//!   disk id from its `HELLO`;
 //! - [`Machines::down`]: that link down;
 //! - [`Machines::frame`], [`Machines::ping`]: a frame from a peer, and a
 //!   `PING` in it with what the peer says of itself (draining, retiring,
@@ -40,8 +40,10 @@
 //! (G8) wait for their callers.
 
 use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use rule::rule;
 use wire::link_heal::List;
@@ -277,6 +279,41 @@ pub struct Opts<'a> {
     pub dial_ms: u64,
 }
 
+/// Each row's number by its peer id: the one map from a peer id to a
+/// server number, the table's, which Node's drive reads through a share
+/// of it ([`Numbers::share`]). A clone is a map of its own, as a clone of
+/// the table is a table of its own.
+#[derive(Debug, Default)]
+pub(crate) struct Numbers(Rc<RefCell<BTreeMap<u64, u32>>>);
+
+impl Clone for Numbers {
+    fn clone(&self) -> Numbers {
+        Numbers(Rc::new(RefCell::new(self.0.borrow().clone())))
+    }
+}
+
+impl Numbers {
+    /// A share of this map: it holds each row the table makes, at once.
+    pub(crate) fn share(&self) -> Numbers {
+        Numbers(Rc::clone(&self.0))
+    }
+
+    /// The number of the row of peer id `peer`, if one is known.
+    pub(crate) fn get(&self, peer: u64) -> Option<u32> {
+        self.0.borrow().get(&peer).copied()
+    }
+
+    fn insert(&self, peer: u64, n: u32) {
+        self.0.borrow_mut().insert(peer, n);
+    }
+
+    /// How many rows it numbers.
+    #[cfg(feature = "tally")]
+    fn len(&self) -> u64 {
+        u64::try_from(self.0.borrow().len()).unwrap_or(u64::MAX)
+    }
+}
+
 /// The table of machines: the rows `hosts` numbers, then this server's
 /// own if it is not among them, then each machine in the order it was
 /// first known.
@@ -286,7 +323,7 @@ pub struct Machines {
     /// This server's own row.
     me: u32,
     /// Each row's number, by its peer id.
-    numbers: BTreeMap<u64, u32>,
+    numbers: Numbers,
     /// The machines `hosts` names, in its order.
     hosts: Vec<Hosted>,
     /// `evict.after` and a dial's time, in milliseconds.
@@ -318,7 +355,7 @@ impl Machines {
         let mut t = Machines {
             rows: Vec::new(),
             me: 0,
-            numbers: BTreeMap::new(),
+            numbers: Numbers::default(),
             hosts: Vec::new(),
             evict: o.evict_ms,
             dial: o.dial_ms,
@@ -382,7 +419,7 @@ impl Machines {
         // A row `hosts` numbered whose disk id is not known yet takes
         // this one's; one whose disk id is this one's is its row.
         let hosted = host.and_then(|k| self.hosts[k].row).filter(|&n| self.rows[ix(n)].who.is_none_or(|w| w == who));
-        let n = match self.numbers.get(&peer).copied().or(hosted) {
+        let n = match self.numbers.get(peer).or(hosted) {
             Some(n) => {
                 self.fill(n, who)?;
                 n
@@ -578,8 +615,8 @@ impl Machines {
                 refused += 1;
                 continue;
             }
-            let n = match self.numbers.get(&m.peer) {
-                Some(&n) => {
+            let n = match self.numbers.get(m.peer) {
+                Some(n) => {
                     if self.fill(n, who).is_err() {
                         refused += 1;
                         continue;
@@ -600,9 +637,9 @@ impl Machines {
     /// passed over.
     pub fn listing(&mut self, machines: &List<'_>, now: u64, fx: &mut Fx) {
         for l in machines.machines().filter(|l| l.peer != 0) {
-            let n = match self.numbers.get(&l.peer) {
-                Some(&n) if n == self.me => continue,
-                Some(&n) => {
+            let n = match self.numbers.get(l.peer) {
+                Some(n) if n == self.me => continue,
+                Some(n) => {
                     self.address(n, l.address);
                     n
                 }
@@ -623,7 +660,13 @@ impl Machines {
     /// The number of the machine of peer id `peer`, if one is known.
     #[must_use]
     pub fn server(&self, peer: u64) -> Option<u32> {
-        self.numbers.get(&peer).copied()
+        self.numbers.get(peer)
+    }
+
+    /// A share of the map from each row's peer id to its number, for
+    /// Node's drive.
+    pub(crate) fn numbers(&self) -> Numbers {
+        self.numbers.share()
     }
 
     /// The number and the row of the machine of peer id `peer`, if one is
@@ -696,8 +739,7 @@ impl Machines {
         use crate::tally::{cap, size};
         let addresses: u64 = self.rows.iter().map(|m| u64::try_from(m.address.capacity()).unwrap_or(u64::MAX)).sum();
         let hosts: u64 = self.hosts.iter().map(|h| u64::try_from(h.address.capacity()).unwrap_or(u64::MAX)).sum();
-        let entries = |len| u64::try_from(len).unwrap_or(u64::MAX);
-        cap(&self.rows) + addresses + hosts + entries(self.numbers.len()) * size::<(u64, u32)>() + cap(&self.hosts)
+        cap(&self.rows) + addresses + hosts + self.numbers.len() * size::<(u64, u32)>() + cap(&self.hosts)
     }
 
     /// A new row, its silence counted from `now`, told as made.

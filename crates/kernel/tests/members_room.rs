@@ -28,7 +28,9 @@ fn a_frame_and_a_ping_name_no_heap_word() {
     Source::of(env!("CARGO_MANIFEST_DIR"), "members.rs").none_but(
         &[
             ("address: String,", "a machine's address, held in its row and in `hosts`"),
-            ("numbers: BTreeMap<", "each row's number by its peer id, which only a new machine grows"),
+            ("struct Numbers(", "each row's number by its peer id, shared with Node's drive"),
+            ("fn clone(&self) -> Numbers", "a clone of the table, a map of its own"),
+            ("fn insert(", "each row's number by its peer id, which only a new machine grows"),
             ("-> Machines {", "made once"),
             ("pub fn up(", "a link that comes up"),
             ("pub fn members(&mut self", "a new record of the machines"),

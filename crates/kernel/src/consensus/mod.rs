@@ -34,6 +34,7 @@ use wire::tape::Group;
 use self::hush::{Hush, In};
 use self::log::Log;
 use crate::input::Entry;
+use crate::members::{Machines, Numbers};
 use crate::quiet::{Quiet, NEVER};
 
 /// The dials of Node's own Raft (spec/SHELL.md 2.6).
@@ -447,8 +448,9 @@ pub(crate) type Key = ([u8; 16], u16);
 pub(crate) struct Drive {
     dials: Dials,
     /// Each server's Raft id, by its number: a row of Node's table of
-    /// machines each (spec/HEAL.md 2.1).
+    /// machines each (spec/HEAL.md 2.1); its number by the table's map.
     peers: Vec<u64>,
+    numbers: Numbers,
     /// Each copy's voters, by Raft id: the hosts' peer ids, once each is
     /// known; empty before, when a copy starts with none (HEAL 2.1).
     voters: Vec<u64>,
@@ -595,12 +597,13 @@ impl Copy {
 }
 
 impl Drive {
-    /// A drive for this server, number `me` of a cluster whose servers'
-    /// Raft ids are `peers`, in a life with `seed`, with no voters yet.
+    /// A drive for this server, each row of the table of machines `t` a
+    /// server, in a life with `seed`, with no voters yet.
     ///
     /// # Panics
     /// When a Raft id is 0, which Raft takes for none: the caller's fault.
-    pub(crate) fn new(dials: Dials, peers: Vec<u64>, me: u32, seed: [u8; 16], grouped: bool) -> Drive {
+    pub(crate) fn new(dials: Dials, t: &Machines, seed: [u8; 16], grouped: bool) -> Drive {
+        let peers: Vec<u64> = t.rows().map(|(_, m)| m.peer).collect();
         assert!(peers.iter().all(|&p| p != 0), "kernel: a peer id of 0 is the caller's fault (2.6)");
         let mut life = [0; 8];
         life.copy_from_slice(&seed[..8]);
@@ -608,8 +611,9 @@ impl Drive {
         Drive {
             dials,
             peers,
+            numbers: t.numbers(),
             voters: Vec::new(),
-            me,
+            me: t.me(),
             life,
             seed,
             copies: BTreeMap::new(),
@@ -1050,7 +1054,7 @@ impl Drive {
                 if !active || next.saturating_sub(1) >= floor || c.asked.contains_key(&id) {
                     continue;
                 }
-                let Some(voter) = (0u32..).zip(&self.peers).find(|(_, &p)| p == id).map(|(n, _)| n) else {
+                let Some(voter) = peers::number(&self.numbers, &self.peers, id) else {
                     continue;
                 };
                 let first = next.saturating_sub(1).max(1);
