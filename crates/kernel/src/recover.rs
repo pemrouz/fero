@@ -655,6 +655,15 @@ pub enum Check {
     },
 }
 
+/// The home incarnation a server says on a check and pushes, from its home
+/// copy's fence and its home table's record of the home group. Not built
+/// yet: 0 with no home copy, as SHAPES 7.5 field 13 said.
+#[must_use]
+pub fn home_incarnation(copy: Option<&Fence>, table: u64) -> u64 {
+    let _ = table;
+    copy.map_or(0, Fence::incarnation)
+}
+
 /// A check that names `asked` at a server whose home incarnation is `home`.
 #[must_use]
 pub fn check(asked: u64, home: u64) -> Check {
@@ -687,14 +696,14 @@ impl Push {
         Push { links: Vec::new() }
     }
 
-    /// `link` is up at home incarnation `home`: whether its first ask
-    /// carries the check whatever the resource's asks.
-    pub fn up(&mut self, link: u32, home: u64) -> bool {
+    /// `link` is up at home incarnation `home`. Not built yet: it names no
+    /// link, and the link waits for a resource's first ask.
+    pub fn up(&mut self, link: u32, home: u64, out: &mut Vec<u32>) {
         match self.links.binary_search_by_key(&link, |l| l.0) {
             Ok(at) => self.links[at].1 = 0,
             Err(at) => self.links.insert(at, (link, 0)),
         }
-        rule!("meta-directory.7", home > 0, off = false)
+        let _ = (home, out);
     }
 
     /// `link`'s check passed at `incarnation`.

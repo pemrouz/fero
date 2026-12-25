@@ -95,15 +95,16 @@ fn warm_buffers_take_no_room_as_they_go() {
     let mut push = Push::new();
     let mut out = Vec::new();
     let links = |push: &mut Push, out: &mut Vec<u32>, home: u64| {
+        out.clear();
         for link in [7, 3, 5] {
-            push.up(link, home);
+            push.up(link, home, out);
             push.passed(link, home);
         }
         out.clear();
         push.rose(home + 1, out);
         assert_eq!(out, &[3, 5, 7], "every link checked again");
         push.down(5);
-        push.up(5, home + 1);
+        push.up(5, home + 1, out);
         for link in [3, 5, 7] {
             push.down(link);
         }

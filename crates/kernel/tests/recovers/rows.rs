@@ -2,7 +2,7 @@
 //! that turn a row red when switched off, and the rows that caught each
 //! model finding and each planted mistake, are named in `tests/recover.rs`.
 
-use kernel::recover::{check, Check, Counts, Fence, Frame, Lost, Push, Recover, Taken};
+use kernel::recover::{check, home_incarnation, Check, Counts, Fence, Frame, Lost, Push, Recover, Taken};
 
 use super::world;
 use super::*;
@@ -65,9 +65,10 @@ pub const ROWS: Table = &[
         "a_link_is_checked_again_once_the_home_incarnation_rises",
         a_link_is_checked_again_once_the_home_incarnation_rises,
     ),
+    ("a_new_link_is_sent_the_check_at_once", a_new_link_is_sent_the_check_at_once),
     (
-        "a_new_link_carries_the_check_once_the_home_incarnation_is_above_0",
-        a_new_link_carries_the_check_once_the_home_incarnation_is_above_0,
+        "a_server_with_no_home_copy_names_its_tables_incarnation",
+        a_server_with_no_home_copy_names_its_tables_incarnation,
     ),
     ("a_link_down_is_named_no_more", a_link_down_is_named_no_more),
     (
@@ -479,11 +480,11 @@ fn a_check_from_a_newer_incarnation_restarts_the_home_copy() -> Result<(), Strin
 /// to carry a hint with the check.
 fn a_link_is_checked_again_once_the_home_incarnation_rises() -> Result<(), String> {
     let mut p = Push::new();
-    p.up(7, 0);
-    p.up(4, 0);
-    p.up(9, 0);
-    p.passed(4, 1);
     let mut out = Vec::new();
+    p.up(7, 0, &mut out);
+    p.up(4, 0, &mut out);
+    p.up(9, 0, &mut out);
+    p.passed(4, 1);
     p.rose(1, &mut out);
     same("at 1", out.clone(), vec![7, 9])?;
     out.clear();
@@ -495,21 +496,46 @@ fn a_link_is_checked_again_once_the_home_incarnation_rises() -> Result<(), Strin
     same("once 7 is checked at 2", out, vec![4, 9])
 }
 
-/// A new link's first ask carries the check whatever the resource's asks,
-/// once there has been a recovery to tell of.
-fn a_new_link_carries_the_check_once_the_home_incarnation_is_above_0() -> Result<(), String> {
+/// The model's `PushNow` on a new link: once there has been a recovery to
+/// tell of, a link that comes up is named at once, to be sent a hint with
+/// the check whatever traffic it carries, so an old copy on a link no
+/// resource asks on is told too. At 0 there is nothing to tell.
+fn a_new_link_is_sent_the_check_at_once() -> Result<(), String> {
     let mut p = Push::new();
-    same("at 0", p.up(1, 0), false)?;
-    same("at 2", p.up(2, 2), true)
+    let mut out = Vec::new();
+    p.up(1, 0, &mut out);
+    same("at 0", out.clone(), vec![])?;
+    p.up(2, 2, &mut out);
+    same("at 2", out.clone(), vec![2])?;
+    p.passed(2, 2);
+    out.clear();
+    p.rose(2, &mut out);
+    same("checked, it is not named again at 2", out, vec![1])
+}
+
+/// The model's `Hinc`: a server with a home copy says and pushes its copy's
+/// incarnation; one with none, its home table's. With 0 there, a check it
+/// makes would be a first contact and pass at every old copy, and the
+/// recovery model's bound where the recovered copy goes down would leave
+/// the window open (models/heal-recover, `down`).
+fn a_server_with_no_home_copy_names_its_tables_incarnation() -> Result<(), String> {
+    let copy = Fence::new(4);
+    same("with a home copy", home_incarnation(Some(&copy), 3), 4)?;
+    same("with none", home_incarnation(None, 3), 3)?;
+    same("its check of an old copy's link", check(2, home_incarnation(None, 3)), Check::Older { home: 3 })?;
+    let mut p = Push::new();
+    let mut out = Vec::new();
+    p.up(7, home_incarnation(None, 3), &mut out);
+    same("its new link", out, vec![7])
 }
 
 fn a_link_down_is_named_no_more() -> Result<(), String> {
     let mut p = Push::new();
-    p.up(1, 0);
-    p.up(2, 0);
+    let mut out = Vec::new();
+    p.up(1, 0, &mut out);
+    p.up(2, 0, &mut out);
     p.down(1);
     p.down(5);
-    let mut out = Vec::new();
     p.rose(1, &mut out);
     same("at 1", out, vec![2])
 }

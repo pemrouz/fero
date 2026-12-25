@@ -69,7 +69,8 @@ const PLANTS: &[(&str, &str)] = &[
     ("meta-directory.3", "a_check_from_a_newer_incarnation_restarts_the_home_copy"),
     ("meta-directory.7", "a_wrong_cluster_answer_names_the_servers_home_incarnation"),
     ("meta-directory.7", "a_link_is_checked_again_once_the_home_incarnation_rises"),
-    ("meta-directory.7", "a_new_link_carries_the_check_once_the_home_incarnation_is_above_0"),
+    ("meta-directory.7", "a_new_link_is_sent_the_check_at_once"),
+    ("meta-directory.7", "a_server_with_no_home_copy_names_its_tables_incarnation"),
 ];
 
 #[test]
