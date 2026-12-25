@@ -744,15 +744,18 @@ fn long_burst() {
 }
 
 /// `count <side> <writers> <steps> [rows] [names]`: one side of PK1's frame
-/// alone, or its client alone, for cachegrind; at `rows` rows, PK2's 10,000
-/// among them, when given; with `names`, each write under one of that many
-/// locks. None when the bench runs as a whole.
+/// alone, or its client alone, for cachegrind, a stream's sides among them
+/// (`step/count.rs`); at `rows` rows, PK2's 10,000 among them, when given;
+/// with `names`, each write under one of that many locks. None when the
+/// bench runs as a whole.
 fn count_mode() -> Option<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) != Some("count") {
         return None;
     }
-    let usage = "usage: kernel-vs-best count <kernel|kernel-client|best|best-client|follower|follower-leader> <writers> <steps> [rows] [names]";
+    let usage = "usage: kernel-vs-best count \
+                 <kernel|kernel-client|best|best-client|follower|follower-leader|stream|stream-follower|stream-follower-leader> \
+                 <writers> <steps> [rows] [names]";
     let (Some(side), Some(w), Some(s)) = (args.get(1), args.get(2), args.get(3)) else {
         println!("{usage}");
         return Some(ExitCode::FAILURE);
