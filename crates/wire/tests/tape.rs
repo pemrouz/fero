@@ -394,7 +394,12 @@ mod json {
                 num(room)
             ),
             Event::Store { resource, form, id } => {
-                format!("{{\"kind\":\"store\",\"resource\":{},\"form\":{},\"id\":{}}}", num(resource), num(form), hex(id))
+                format!(
+                    "{{\"kind\":\"store\",\"resource\":{},\"form\":{},\"id\":{}}}",
+                    num(resource),
+                    num(form),
+                    hex(id)
+                )
             }
             Event::Boot { first, last, end } => {
                 format!("{{\"kind\":\"boot\",\"first\":{},\"last\":{},\"end\":{end}}}", num(first), num(last))
@@ -738,8 +743,22 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Hand(Hand::Applied { resource: 1 << 20, sessions: SESSIONS_TWO, applied: true }),
         Event::Hand(Hand::Gone { resource: 1 }),
         Event::Hand(Hand::Dropped { link: u32::MAX, sub: u64::MAX }),
-        Event::Hand(Hand::Open { resource: 1 << 30, group: 0, id: [0; 16], founds: true, name: "o", options: &[0x08, 0x00] }),
-        Event::Hand(Hand::Open { resource: 1, group: 1, id: [7; 16], founds: false, name: "orders", options: &[0x08, 0x00] }),
+        Event::Hand(Hand::Open {
+            resource: 1 << 30,
+            group: 0,
+            id: [0; 16],
+            founds: true,
+            name: "o",
+            options: &[0x08, 0x00],
+        }),
+        Event::Hand(Hand::Open {
+            resource: 1,
+            group: 1,
+            id: [7; 16],
+            founds: false,
+            name: "orders",
+            options: &[0x08, 0x00],
+        }),
         Event::Hand(Hand::Close { resource: u64::MAX }),
         Event::Hand(Hand::Fresh { resource: 2, point: 1 << 33 }),
         Event::Hand(Hand::Gather),
