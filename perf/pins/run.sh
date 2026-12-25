@@ -437,6 +437,14 @@ if [ -n "$short" ]; then
   from11=2
   to11=6
 fi
+# PINS_LINKS and PINS_RATE, if set, replace perf11's links and writes a
+# second, for delivery's look (spec/SHELL.md 5.5, PERF-11's round): a
+# reading at another size is recorded, never judged.
+if [ -n "${PINS_LINKS:-}${PINS_RATE:-}" ]; then
+  links11=${PINS_LINKS:-$links11}
+  rate11=${PINS_RATE:-$rate11}
+  judged="recorded: $links11 links, $rate11 writes a second"
+fi
 
 # PERF-08's frame, once: fresh servers, the fill, 5 s of warm-up, then
 # $secs8 s timed; its lines named $1.
