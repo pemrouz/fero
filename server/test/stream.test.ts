@@ -1,8 +1,9 @@
 // J-stream (spec/SURFACE.md 5.18, S1; server/DESIGN.md 2.10, checks 7 and 8): a server's open
 // with `rows: false`, a stream, on a scripted line. `rows` is false or true, as if left out, and
 // a stream takes no `methods`: anything else is `config` before any call. Call 8's options are
-// `{ rows: false }` for a stream, else the empty object. A second open of the name with another
-// `rows` is `config` naming both. A stream's handle throws `no-rows` on `data` (`stream-rows.2`).
+// `{ rows: false }` for a stream, else the empty object. A second open of the name in a life with
+// another `rows` is `config` naming both, after a close too. A stream's handle throws `no-rows` on
+// `data` (`stream-rows.2`).
 // That the kernel reads the options, and its leader refuses a write a stream does not take, is
 // live.test.ts's, on a real server.
 import { test } from 'node:test'
@@ -81,6 +82,21 @@ test('S1: a second open of the name with another rows is config naming both, whi
     assert.equal((await outcome(fero('ticks', { rows: false })) as ServerOpened).name, 'ticks', 'the same rows joins the first')
     assert.equal((await outcome(fero('orders', { server: true, rows: true })) as ServerOpened).name, 'orders', 'rows: true is as if left out')
     assert.deepEqual(line.calls, [], 'no second call 8')
+  })
+})
+
+test('S1: a close keeps the first open\'s rows for the life: a reopen with another rows is config naming both, one with the same opens it again', async () => {
+  await aroundMain({}, async (line, m) => {
+    const ticks = fero('ticks', { server: true, rows: false })
+    line.takes.push(take([OPENED, opened(1)]))
+    m.turn()
+    await (await outcome(ticks) as ServerOpened).destroy()
+    assert.deepEqual(line.calls.filter((x) => x.call === 'close'), [{ call: 'close', res: 1 }], 'the last handle closes it')
+    line.calls.length = 0
+    await config(fero('ticks', { server: true }), 'rows: true, where its first open in this life gave rows: false')
+    assert.deepEqual(line.calls, [], 'a refused open makes no call')
+    void fero('ticks', { server: true, rows: false })
+    assert.deepEqual(line.calls, [{ call: 'open', name: 'ticks', opts: ROWS_FALSE }], 'the same rows opens it again')
   })
 })
 

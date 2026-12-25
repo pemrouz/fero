@@ -21,8 +21,8 @@
 //
 // `rows` (spec/SURFACE.md 5.18): `false` makes a stream, a resource that keeps no rows, and
 // takes no `methods`; `true` is as if left out; anything else is `config`. A later open of the
-// name with another `rows` is `config`, naming both. A stream's handle throws `no-rows` on
-// `data` (`stream-rows.2`).
+// name in this life with another `rows`, after a close too, is `config`, naming both. A
+// stream's handle throws `no-rows` on `data` (`stream-rows.2`).
 //
 // This is one of the three places that ask whether a world is on (the server page's wall 4),
 // by `binds`, the binding check, which only it and world.ts name. A server's open no longer

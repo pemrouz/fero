@@ -115,8 +115,6 @@ interface Res {
   layout: readonly SlotRun[]
   /** Its method table, given once a life by an open (2.9). */
   methods: Readonly<Record<string, Handler>> | null
-  /** Whether it keeps rows: false for a stream, as its first open in this life gave it (2.10, check 8). */
-  readonly rows: boolean
   /** Whether `Main.system` opened it, with no handle and so no backing. */
   readonly system: boolean
   /** Its backed source, made at the first read of a handle's `data` (2.8). */
@@ -154,6 +152,8 @@ export class Main {
   readonly #byName = new Map<string, Res>()
   /** The resources this life closed, by name: a kind 2 gathered before a close can come after it. */
   readonly #closedNames = new Set<string>()
+  /** Whether each name opened in this life keeps rows, false for a stream, as its first open gave it: kept past a close, as `#closedNames` keeps names (2.10, check 8). */
+  readonly #rows = new Map<string, boolean>()
   readonly #closedIds: Uint8Array[] = []
   readonly #byNumber = new Map<number, Res>()
   readonly #readers = new Map<number, { reader: LocalReader, resource: Uint8Array, group: number }>()
@@ -593,9 +593,9 @@ export class Main {
   leads(group: Group): { leads: boolean, term: number } | undefined { return this.#leads.get(groupKey(group)) }
 
   /**
-   * Opens `name` as a server's resource: call 8 the first time in this life, a stream's with
-   * `rows` false, else the open already made, whatever `rows` says. Gives a promise that
-   * settles once kind 10 names its number.
+   * Opens `name` as a server's resource: call 8 while it is not open, a stream's with `rows`
+   * false, else the open already made, whatever `rows` says (open.ts checks it against
+   * `keepsRows` first). Gives a promise that settles once kind 10 names its number.
    */
   open(name: string, rows = true): Promise<void> {
     this.#reacting = true
@@ -612,14 +612,15 @@ export class Main {
     if (this.#byNumber.has(number)) throw new Error(`fero: Node gave ${name} the number of an open resource, ${number}`)
     let done: () => void = () => {}
     const opened = new Promise<void>((ok) => { done = ok })
-    const r: Res = { name, number, opened, done, ready: false, handles: 0, id: null, layout: [], methods: null, rows, system, backed: null }
+    const r: Res = { name, number, opened, done, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null }
+    if (!this.#rows.has(name)) this.#rows.set(name, rows)
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
     return r
   }
 
-  /** Whether `name`, open in this life, keeps rows: false for a stream; undefined while it is not open. */
-  keepsRows(name: string): boolean | undefined { return this.#byName.get(name)?.rows }
+  /** Whether `name` keeps rows, as its first open in this life gave it, closed since or not: false for a stream; undefined before that open. */
+  keepsRows(name: string): boolean | undefined { return this.#rows.get(name) }
 
   /** Whether `name` holds a method table in this life. */
   holdsMethods(name: string): boolean { return this.#byName.get(name)?.methods != null }
