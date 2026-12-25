@@ -449,6 +449,9 @@ export class Runner {
       this.sim.heal()
       await this.#run()
     }
+    // `directory`'s (3), read at the calm, before the end's other checks (spec/HEAL.md 5.1).
+    const table = this.sim.directory()
+    if (table !== null) throw new Red(`tick ${this.#tick}`, table)
     // Every answer read before the acked writes go to `finish`.
     await macrotask()
     // Every server life's opens resolved, and its unbound open refused.

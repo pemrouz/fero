@@ -1004,18 +1004,25 @@ pub fn settled(exec: &Exec<FullWorld>, d: &Driver) -> bool {
 /// The heal's `n`th calm tick, from 1. Then a driver steps to `End`.
 ///
 /// # Panics
-/// Past the configuration's calm ticks: `node-asks` if an ask is still
-/// open, else `finish`.
+/// Past the configuration's calm ticks: `directory`'s (3) if the world is
+/// calm and it fails, else `node-asks` if an ask is still open, else
+/// `finish`.
 pub fn heal_more(exec: &mut Exec<FullWorld>, d: &Driver, n: u32) {
     let cfg = *exec.world().config();
     if n > cfg.heal_ticks {
+        // `directory`'s (3) is read once the world is calm, before any
+        // other end check (spec/HEAL.md 5.1).
+        let world = exec.world().unsettled();
+        if let Some(red) = exec.world().directory_end().filter(|_| world.is_none()) {
+            panic!("{red}");
+        }
         let open = exec.world().open_asks();
         assert!(
             open.is_empty(),
             "monitor: node-asks: asks with no answer after {} calm ticks: {open:?}",
             cfg.heal_ticks
         );
-        let why = exec.world().unsettled().or_else(|| d.unsettled()).unwrap_or_default();
+        let why = world.or_else(|| d.unsettled()).unwrap_or_default();
         panic!("monitor: finish: not settled after {} calm ticks: {why}", cfg.heal_ticks);
     }
     exec.world_mut().counters.heal = u64::from(n);

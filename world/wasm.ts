@@ -197,6 +197,7 @@ interface Exports {
   full_open_asks(): number
   full_finish(): number
   full_voters(): number
+  full_directory(): number
   full_gone(server: number): number
   full_extra(server: number): number
   full_wake_owed(server: number): number
@@ -354,6 +355,8 @@ export class Sim {
   finish(): number { return this.x.full_finish() >>> 0 }
   /** `voters` (2), a seed's last check (spec/HEAL.md 5.1): its red text, or null. */
   voters(): string | null { return this.x.full_voters() === 0 ? null : new TextDecoder().decode(this.output()) }
+  /** `directory`'s (3), read at the calm: null when green, else its red. */
+  directory(): string | null { return this.x.full_directory() === 0 ? null : new TextDecoder().decode(this.output()) }
   /** Whether a machine is killed for good. */
   gone(server: number): boolean { return this.x.full_gone(server) === 1 }
   /** In a directory world, the tick at which this life of a server closes `extra`; null elsewhere. */

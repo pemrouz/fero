@@ -33,6 +33,8 @@
 //!   pictures that waited for their link's room this seed; 13 the steps every
 //!   Node took this seed. `full_voters() -> len`: `voters` (2), a seed's
 //!   last check, 0 when green, else its red text in the output buffer.
+//!   `full_directory() -> len`: `directory`'s (3), read at the calm, the
+//!   same way.
 //!   `full_gone(server) -> 0 | 1`: whether a machine is killed for good
 //!   (spec/HEAL.md 5.1). `full_extra(server) -> tick`: in a directory
 //!   world, when this life closes `extra`, else 0. `full_wake_owed(server)
@@ -519,6 +521,21 @@ pub extern "C" fn full_finish() -> u32 {
 pub extern "C" fn full_voters() -> u32 {
     with(|f| {
         let red = voters_end(f.one().exec.world()).unwrap_or_default();
+        f.output.clear();
+        f.output.extend_from_slice(red.as_bytes());
+        len32(f.output.len())
+    })
+}
+
+/// `directory`'s (3), read once the seed is calm, before the end's other
+/// checks (spec/HEAL.md 5.1): 0 when green, else the length of its red
+/// text in the output buffer.
+// SAFETY: the name `full_directory` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_directory() -> u32 {
+    with(|f| {
+        let red = f.one().exec.world().directory_end().unwrap_or_default();
         f.output.clear();
         f.output.extend_from_slice(red.as_bytes());
         len32(f.output.len())
