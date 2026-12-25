@@ -48,6 +48,8 @@ export interface ServerOpts {
   readonly hosts?: readonly string[]
   readonly me?: number
   readonly dir?: string
+  /** The box's directory, `ip:port` (5.7). */
+  readonly rendezvous?: string
 }
 
 /** The process's own sources. */
@@ -110,6 +112,7 @@ const ROWS: Readonly<Record<string, Row>> = Object.assign(Object.create(null) as
   me: { layers: 'fce', rung: false, why: 'a file read by every server of a machine would give each the same place' },
   dir: { layers: 'fcep', rung: false, why: 'this process runs with one dir, whatever it opens' },
   server: { layers: 'fcep', rung: true, why: '' },
+  rendezvous: { layers: 'fcep', rung: false, why: 'this process links to one directory, whatever it opens' },
   listen: { layers: 'c', rung: false, why: 'in this build it is the open\'s mark of a server with no socket' },
   copies: { layers: 'c', rung: false, why: 'the other layers come with the founding that reads them' },
   standbys: { layers: 'c', rung: false, why: 'the other layers come with the founding that reads them' },
@@ -442,6 +445,8 @@ const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
     case 'project':
     case 'dir':
       return typeof v === 'string' && v !== '' ? { ok: v } : { why: 'it must be text, not empty' }
+    case 'rendezvous':
+      return typeof v === 'string' && /^(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+\]):\d{1,5}$/.test(v) ? { ok: v } : { why: 'it must be one address, ip:port' }
     case 'hosts': {
       if (typeof v === 'string' && f.from === 'file') return { why: 'in a file it must be a list of addresses, as text only in a flag or a variable' }
       const split = (x: unknown): unknown[] => (typeof x === 'string' ? x.split(',').map((y) => y.trim()).filter((y) => y !== '') : [x])
@@ -475,6 +480,7 @@ const HOW: Readonly<Record<string, string>> = {
   hosts: 'the cluster\'s addresses, host:port each, as a list (in a flag or a variable, split by commas)',
   me: 'this server\'s place in hosts, from 0',
   server: 'true or false',
+  rendezvous: 'the box\'s directory address, ip:port',
 }
 
 /** A key no layer gave: where it may come from. */
@@ -510,9 +516,9 @@ const layers = (s: Sources | null, rung: string | null, resource: string): Read 
 export const serverSettings = (opts: unknown, sources?: Sources): Settings | FeroError => {
   if (opts !== undefined && !isPlain(opts)) return config('', 'options that are not an object', 'Give fero.server an object: { project, hosts, me, dir }.')
   const call = (opts ?? {}) as Readonly<Record<string, unknown>>
-  // The call of fero.server takes its four keys alone.
-  const extra = rule('config-cascade.2', () => Object.keys(call).find((k) => call[k] !== undefined && !['project', 'hosts', 'me', 'dir'].includes(k)), undefined)
-  if (extra !== undefined) return config('', `the option ${extra} on fero.server`, 'Give fero.server project, hosts, me and dir alone.')
+  // The call of fero.server takes its four keys and `rendezvous` alone.
+  const extra = rule('config-cascade.2', () => Object.keys(call).find((k) => call[k] !== undefined && !['project', 'hosts', 'me', 'dir', 'rendezvous'].includes(k)), undefined)
+  if (extra !== undefined) return config('', `the option ${extra} on fero.server`, 'Give fero.server project, hosts, me, dir and rendezvous alone.')
   const read = layers(sources ?? sourcesFor(false), null, '')
   if (read instanceof FeroError) return read
   const got: Record<string, unknown> = {}
@@ -531,7 +537,12 @@ export const serverSettings = (opts: unknown, sources?: Sources): Settings | Fer
     const bad = rule('config-cascade.2', () => config('', `me ${me} from ${from['me']}: it must be a place among the ${hosts.length} of hosts`, 'Give me as this server\'s place in hosts, from 0.'), null)
     if (bad !== null) return bad
   }
-  return { project: got['project'] as string, hosts, me, dir: got['dir'] as string }
+  const base = { project: got['project'] as string, hosts, me, dir: got['dir'] as string }
+  // With no `rendezvous`, no directory (5.7's pick).
+  const r = take(read, call, 'rendezvous', null)
+  if (r === undefined) return base
+  const rendezvous = checked('rendezvous', r, '')
+  return rendezvous instanceof FeroError ? rendezvous : { ...base, rendezvous: rendezvous as string }
 }
 
 /** `fero.connect(project)`'s project, read and checked. */
