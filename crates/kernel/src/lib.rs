@@ -75,6 +75,7 @@ mod lead;
 pub mod line;
 mod link;
 mod live;
+mod machines;
 pub mod members;
 pub mod node;
 mod overlay;

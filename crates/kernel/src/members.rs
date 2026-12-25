@@ -309,7 +309,8 @@ pub struct Machines {
 impl Machines {
     /// A table that holds the rows `hosts` numbers, in its order, and this
     /// server's own: the row of its name whose disk id is not known or is
-    /// its own, else one after them, its peer id its name's and disk id's.
+    /// its own, else one after them, its peer id its name's and disk id's,
+    /// in its name's place in `hosts` when that has no row.
     ///
     /// # Panics
     /// When this server's name and disk id make a peer id of 0, which its
@@ -346,7 +347,12 @@ impl Machines {
             None => {
                 let peer = peer_id(&o.me.name, &o.me.disk);
                 assert!(peer != 0, "kernel: a peer id of 0 is refused at the open (SHAPES 2)");
-                t.row(peer, Some(o.me), String::from(o.address), 0)
+                let n = t.row(peer, Some(o.me), String::from(o.address), 0);
+                // A host of this name given no peer id is this row.
+                if let Some(h) = t.hosts.iter_mut().find(|h| h.name == o.me.name && h.row.is_none()) {
+                    h.row = Some(n);
+                }
+                n
             }
         };
         t
@@ -654,6 +660,18 @@ impl Machines {
             .iter()
             .all(|h| h.row.is_some())
             .then(|| self.hosts.iter().filter_map(|h| h.row).map(|n| rows[ix(n)].peer))
+    }
+
+    /// The rows of the machines `hosts` names that have one, in its order.
+    pub fn hosts_rows(&self) -> impl Iterator<Item = u32> + '_ {
+        self.hosts.iter().filter_map(|h| h.row)
+    }
+
+    /// The place in `hosts` of the machine row `n` holds; none for a row
+    /// `hosts` does not name, such as a wiped dir's new peer.
+    #[must_use]
+    pub fn place(&self, n: u32) -> Option<u32> {
+        (0u32..).zip(&self.hosts).find(|(_, h)| h.row == Some(n)).map(|(k, _)| k)
     }
 
     /// How many machines the table holds, this server's own row among

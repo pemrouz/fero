@@ -877,6 +877,7 @@ impl Made {
             seed: self.seed,
             index_key: kernel::index::Key::new(self.key),
             members,
+            disks: &[],
             dials: self.flow,
             fresh_ms: self.fresh_ms,
             session_ms: self.session_ms,

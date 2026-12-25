@@ -17,6 +17,7 @@
 
 pub(crate) mod hush;
 pub(crate) mod log;
+mod peers;
 pub(crate) mod ping;
 pub(crate) mod verbs;
 
@@ -69,8 +70,9 @@ pub struct Dials {
     /// reopen in one life does (spec/SHELL.md 5.1). Every maker under
     /// `Threads::One` sets it to `first_chain > 1`.
     pub held: bool,
-    /// A test's transfer: a group and a server, by its number; a copy that
-    /// gains that group of any resource transfers it there at once. The
+    /// A test's transfer: a group and a server, by its place in `hosts`; a
+    /// copy that gains that group of any resource transfers it there at
+    /// once, once that host is a voter (spec/HEAL.md 2.1). The
     /// group [`Dials::EVERY_GROUP`] names every group (spec/SHELL.md 5.5,
     /// "The server pins": both groups' leaders on one server).
     pub transfer: Option<(u16, u32)>,
@@ -444,8 +446,12 @@ pub(crate) type Key = ([u8; 16], u16);
 #[derive(Debug)]
 pub(crate) struct Drive {
     dials: Dials,
-    /// Each server's Raft id, by its number.
+    /// Each server's Raft id, by its number: a row of Node's table of
+    /// machines each (spec/HEAL.md 2.1).
     peers: Vec<u64>,
+    /// Each copy's voters, by Raft id: the hosts' peer ids, once each is
+    /// known; empty before, and no copy starts then (HEAL 2.1).
+    voters: Vec<u64>,
     /// This server's number.
     me: u32,
     /// The life's tag, the first 8 bytes of its seed, which each read
@@ -590,7 +596,7 @@ impl Copy {
 
 impl Drive {
     /// A drive for this server, number `me` of a cluster whose servers'
-    /// Raft ids are `peers`, in a life with `seed`.
+    /// Raft ids are `peers`, in a life with `seed`, with no voters yet.
     ///
     /// # Panics
     /// When a Raft id is 0, which Raft takes for none: the caller's fault.
@@ -598,10 +604,11 @@ impl Drive {
         assert!(peers.iter().all(|&p| p != 0), "kernel: a peer id of 0 is the caller's fault (2.6)");
         let mut life = [0; 8];
         life.copy_from_slice(&seed[..8]);
-        let hush = Hush::new(&dials, &peers, me);
+        let hush = Hush::new(&dials);
         Drive {
             dials,
             peers,
+            voters: Vec::new(),
             me,
             life,
             seed,
@@ -727,16 +734,6 @@ impl Drive {
         self.server(c.node.basic_status().lead_transferee)
     }
 
-    /// This server's Raft id.
-    fn id(&self) -> u64 {
-        self.peers[ix(self.me)]
-    }
-
-    /// A server's number by its Raft id; none for 0 or an id not listed.
-    fn server(&self, id: u64) -> Option<u32> {
-        (0u32..).zip(&self.peers).find(|(_, &p)| p == id && id != 0).map(|(n, _)| n)
-    }
-
     /// Whether a copy of `key` is here.
     pub(crate) fn holds(&self, key: Key) -> bool {
         self.copies.contains_key(&key)
@@ -751,6 +748,7 @@ impl Drive {
     /// that began on a journal holding rows (5.1). Only `group` starts, under `Threads::Group`;
     /// both, under `Threads::One`, which names none.
     pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>) {
+        assert!(self.has_voters(), "kernel: a copy starts once its voters are known (spec/HEAL.md 2.1)");
         let held = group.map_or([true, true], |g| [g == 0, g == 1]);
         if self.dials.held || self.wrote.contains_key(&resource) {
             let wrote = self.wrote.get(&resource).copied().unwrap_or(0);
@@ -762,7 +760,7 @@ impl Drive {
         }
         for group in (0..2u16).filter(|&g| held[ix(u32::from(g))]) {
             let key = (resource, group);
-            self.start(key, Log::new(&self.peers), 0);
+            self.start(key, Log::new(&self.voters), 0);
             self.said.push((key, Said::Leader { term: 0, leader: None }));
             self.said.push((key, Said::Committed { index: 0 }));
         }
@@ -893,7 +891,7 @@ impl Drive {
                 .map(|e| pb::Entry { term: Some(e.term), index: Some(e.index), r#type: None, data: e.data.clone() })
                 .collect();
             let hard = pb::HardState { term: Some(g.term), vote: Some(g.vote), commit: Some(g.commit) };
-            let log = Log::restored(&self.peers, (g.applied, g.applied_term), hard, &tail);
+            let log = Log::restored(&self.voters, (g.applied, g.applied_term), hard, &tail);
             self.start(key, log, g.applied);
             self.said.push((key, Said::Leader { term: g.term, leader: None }));
             self.said.push((key, Said::Committed { index: g.commit }));
@@ -1383,10 +1381,11 @@ impl Drive {
     /// A test's transfer: a copy that gains the dial's group hands it on.
     fn transfer(&mut self, key: Key) {
         let Some((group, to)) = self.dials.transfer else { return };
-        if (key.1 != group && group != Dials::EVERY_GROUP) || to == self.me {
+        // The voters come in `hosts`' order, so its place names the peer.
+        let Some(&id) = self.voters.get(ix(to)) else { return };
+        if (key.1 != group && group != Dials::EVERY_GROUP) || id == self.id() {
             return;
         }
-        let Some(&id) = self.peers.get(ix(to)) else { return };
         if let Some(c) = self.copies.get_mut(&key) {
             c.node.transfer_leader(id);
         }

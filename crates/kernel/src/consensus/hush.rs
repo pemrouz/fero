@@ -78,19 +78,18 @@ pub(crate) enum In<'a> {
 }
 
 impl Hush {
-    /// For server `me` of a cluster whose Raft ids are `peers`, under
-    /// `dials`; boxed, so the drive, moved out of Node and back at each
-    /// settle, stays as small as it was.
-    pub(crate) fn new(dials: &super::Dials, peers: &[u64], me: u32) -> Box<Hush> {
+    /// Under `dials`, its voters given later ([`Hush::voters`]); boxed, so
+    /// the drive, moved out of Node and back at each settle, stays as small
+    /// as it was.
+    pub(crate) fn new(dials: &super::Dials) -> Box<Hush> {
         let election = dials.tick_ms.saturating_mul(ELECTION_TICK);
-        let (numbers, others): (Vec<u32>, Vec<u64>) = (0u32..).zip(peers).filter(|&(n, _)| n != me).unzip();
         Box::new(Hush {
             on: dials.ping_ms.saturating_mul(2) <= election,
             election,
             now: 0,
-            heard: alloc::vec![None; peers.len()],
-            others,
-            numbers,
+            heard: Vec::new(),
+            others: Vec::new(),
+            numbers: Vec::new(),
             pings: Vec::new(),
             matches: Vec::new(),
             fx: Fx::new(),
@@ -113,11 +112,21 @@ impl Hush {
         q
     }
 
+    /// The other voters, each its server number and its Raft id.
+    pub(crate) fn voters(&mut self, others: impl Iterator<Item = (u32, u64)>) {
+        (self.numbers, self.others) = others.unzip();
+        let most = self.numbers.iter().map(|&n| ix(n) + 1).max().unwrap_or(0);
+        if most > self.heard.len() {
+            self.heard.resize(most, None);
+        }
+    }
+
     /// The thread took a frame on server `n`'s member link at `now`.
     pub(crate) fn heard(&mut self, n: u32, now: u64) {
-        if let Some(at) = self.heard.get_mut(ix(n)) {
-            *at = Some(now);
+        if ix(n) >= self.heard.len() {
+            self.heard.resize(ix(n) + 1, None);
         }
+        self.heard[ix(n)] = Some(now);
     }
 }
 

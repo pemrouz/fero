@@ -2,9 +2,9 @@
 //! marker of `members.rs` switched off in turn (`rule::plants`). The
 //! rows are in `machines/rows.rs`.
 //!
-//! Node does not call `members.rs` yet (HEAL 6), so no world reaches
-//! its markers and `sim-run kernel-events --off` turns no table red for
-//! them: these rows are their bites.
+//! Node keeps a table of `members.rs` (`machines.rs`), but no world
+//! reaches most of its markers, so these rows are their bites.
+//! `tests/nodes/machines.rs` has Node's rows.
 
 extern crate alloc;
 

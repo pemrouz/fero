@@ -466,6 +466,7 @@ pub(crate) fn replay_life(
         seed,
         index_key: kernel::index::Key::FIXED,
         members: &cluster,
+        disks: &[],
         dials: o.dials,
         fresh_ms: FRESH_MS,
         session_ms: SESSION_MS,

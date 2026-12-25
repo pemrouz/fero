@@ -41,7 +41,7 @@ impl Node {
         }
         let mut at = due.min(self.now.saturating_add(PARK_MOST_MS));
         if let Some((ping_ms, most_ms)) = self.ping_dials() {
-            for link in self.cluster.iter().filter(|s| s.id != self.member).filter_map(|s| self.links.member(&s.id)) {
+            for (_, link) in self.member_links() {
                 at = at.min(d.pings.next(link, self.now, ping_ms, most_ms));
             }
         }
@@ -56,16 +56,12 @@ impl Node {
     }
 
     /// A frame came on `link`: on a member's, that member's ping time is
-    /// now.
+    /// now, and it is a sign of life to the table of machines.
     pub(crate) fn heard_on(&mut self, link: u32) {
-        let Some(n) = self.links.member_of(link).and_then(|m| self.number_of(&m)) else { return };
+        let Some(n) = self.links.server_of(link) else { return };
         let now = self.now;
         self.drive.as_mut().expect(IN).hush.heard(n, now);
-    }
-
-    /// A server's number by its member id.
-    pub(crate) fn number_of(&self, member: &[u8; 16]) -> Option<u32> {
-        (0u32..).zip(&self.cluster).find(|(_, s)| s.id == *member).map(|(n, _)| n)
+        self.machine_frame(n);
     }
 
     /// Each `QUIET` the copies gave in the step, on its member's link.
@@ -77,7 +73,7 @@ impl Node {
         for &(to, len) in &d.hush.sends {
             let msg = &d.hush.sent[at..at + wire::num::ix(len)];
             at += wire::num::ix(len);
-            if let Some(link) = self.links.member(&self.cluster[wire::num::ix(to)].id) {
+            if let Some(link) = self.link_of(to) {
                 self.send(link, msg, out);
             }
         }
@@ -104,13 +100,12 @@ impl Node {
     /// wall clock and its disk's level ([`Node::ping`]).
     pub(crate) fn pings(&mut self, out: &mut NodeOut) {
         let Some((ping_ms, most_ms)) = self.ping_dials() else { return };
+        let me = self.machines.me();
         let d = self.drive.as_mut().expect(IN);
         let mut due = Vec::new();
-        for s in self.cluster.iter().filter(|s| s.id != self.member) {
-            if let Some(link) = self.links.member(&s.id) {
-                if d.pings.due(link, self.now, ping_ms, most_ms) {
-                    due.push(link);
-                }
+        for link in self.machines.rows().filter(|&(n, _)| n != me).filter_map(|(_, m)| m.link) {
+            if d.pings.due(link, self.now, ping_ms, most_ms) {
+                due.push(link);
             }
         }
         let mut msg = Vec::new();
@@ -126,9 +121,8 @@ impl Node {
     /// sends the member its log end (`quiet-groups.7`, spec/HEAL.md 2.9).
     pub(crate) fn member_up(&mut self, link: u32, out: &mut NodeOut) {
         let front = self.thread.is_none_or(|t| t == crate::hub::FRONT);
-        // The link a member's frames go on, of a server not this one.
-        let member = self.links.member_of(link).filter(|m| *m != self.member && self.links.member(m) == Some(link));
-        let Some(n) = member.and_then(|m| self.number_of(&m)) else { return };
+        // The link a member's frames go on: the one its row keeps.
+        let Some(n) = self.links.server_of(link).filter(|&n| self.link_of(n) == Some(link)) else { return };
         let d = self.drive.as_mut().expect(IN);
         d.quiet_back(n);
         if front && d.pings.up(link, self.now) {

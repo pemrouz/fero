@@ -866,6 +866,7 @@ fn the_newer_member_link_wins_with_a_real_node() -> Result<(), String> {
         seed: SEED,
         index_key: kernel::index::Key::FIXED,
         members: &members,
+        disks: &[],
         dials: kernel::flow::Dials::default(),
         fresh_ms: 20,
         session_ms: 1_500,

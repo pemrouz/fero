@@ -1054,6 +1054,7 @@ impl FullWorld {
             seed,
             index_key: kernel::index::Key::FIXED,
             members: &members,
+            disks: &[],
             dials: self.dials,
             fresh_ms: FRESH_MS,
             session_ms: SESSION_MS,

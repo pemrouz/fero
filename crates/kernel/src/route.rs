@@ -212,7 +212,7 @@ impl Node {
             // refused `moved`, naming the target, never dropped or held.
             let to = self.drive.as_ref().expect(crate::node::IN).transferee((self.resources[&number].id, group));
             if let (Some(t), Some(_)) = (to, &parts) {
-                let address = self.cluster[ix(t)].address.clone();
+                let address = alloc::string::String::from(self.address_of(t));
                 let said = Said { code: MOVED, moved_to: Some(&address), ..said(a.ask, MOVED) };
                 self.answer_with(link, &said, owed.then_some(number), out);
                 return;
@@ -248,7 +248,7 @@ impl Node {
         // A copy whose forwarded message would pass the frame's cap is not
         // forwarded, and goes to step 7.
         if link & LOCAL != 0 || self.links.role(link) == Some(Role::Client) {
-            if let Some(to) = leader.and_then(|l| self.links.member(&self.cluster[ix(l)].id)) {
+            if let Some(to) = leader.and_then(|l| self.link_of(l)) {
                 if self.forward(to, link, flags, body, a, owed, number, group, out) {
                     return;
                 }
@@ -260,7 +260,7 @@ impl Node {
             return;
         }
         let (code, address) = match leader {
-            Some(l) => (MOVED, Some(self.cluster[ix(l)].address.clone())),
+            Some(l) => (MOVED, Some(alloc::string::String::from(self.address_of(l)))),
             None => (NO_LEADER, None),
         };
         let said = Said { code, moved_to: address.as_deref(), ..said(a.ask, code) };
@@ -366,7 +366,7 @@ impl Node {
                 (MOVED, None) => (NO_LEADER, None),
                 (c, _) => (c, None),
             };
-            let address = server.map(|n| self.cluster[ix(n)].address.clone());
+            let address = server.map(|n| alloc::string::String::from(self.address_of(n)));
             // A call's end: its return value with done, its reason, a text,
             // with a refusal (2.9, "In Node", item 7).
             let value =
@@ -522,10 +522,8 @@ impl Node {
         let members: Vec<Member<'_>> = self
             .by_peer
             .iter()
-            .map(|&n| {
-                let s = &self.cluster[ix(n)];
-                Member { peer: s.peer, id: s.id, address: &s.address }
-            })
+            .filter_map(|&n| self.machines.get(n))
+            .map(|m| Member { peer: m.peer, id: m.who.map_or([0; 16], |w| w.name), address: &m.address })
             .collect();
         // The hint names this server only while this copy leads: a relayed
         // `moved` can name it before its `Gained` comes.

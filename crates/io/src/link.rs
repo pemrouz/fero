@@ -316,6 +316,7 @@ mod tests {
                 seed,
                 index_key: kernel::index::Key::FIXED,
                 members: &members,
+                disks: &[],
                 dials: kernel::flow::Dials::default(),
                 fresh_ms: 20,
                 session_ms: 1_500,

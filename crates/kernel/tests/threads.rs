@@ -268,6 +268,7 @@ impl T {
             seed: [7; 16],
             index_key: kernel::index::Key::FIXED,
             members: &MEMBERS,
+            disks: &[],
             dials: flow::Dials::default(),
             fresh_ms: 20,
             session_ms: SESSION_MS,

@@ -61,6 +61,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     seed: [7; 16],
     index_key: kernel::index::Key::FIXED,
     members: &MEMBERS,
+    disks: &[],
     dials: DIALS,
     fresh_ms: 20,
     session_ms: 1_500,

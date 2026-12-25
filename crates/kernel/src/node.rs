@@ -66,11 +66,18 @@ pub struct NodeOpts<'a> {
     /// [`Key::group`]: a server's random source gives it once a life, apart
     /// from `seed`, which a peer may learn; the world and tests give [`Key::FIXED`].
     pub index_key: Key,
-    /// The cluster's servers, in the order of their server numbers: a
-    /// server's number is its place here, the number a `moved` and a
-    /// `Dropped` target name. This server's member id is among them. In 1a
-    /// every server holds every group (server/DESIGN.md 2.4).
+    /// The machines `hosts` names, this server's member id among them, in
+    /// order: each its member id, its address, and its peer id, 0 when the
+    /// caller does not know it, so its first `HELLO` makes it (spec/HEAL.md
+    /// 2.1, "The table's rows"). Those with a peer id are the first rows
+    /// of the table of machines, so a server's number is its place here,
+    /// the number a `moved` and a `Dropped` target name. Their peer ids are
+    /// every copy's voters until a members record names them (G5).
     pub members: &'a [Member<'a>],
+    /// The disk id each of `members` runs on, in its order, when the caller
+    /// knows them all (the world, which makes every dir); empty when not,
+    /// so each machine's first `HELLO` gives its own.
+    pub disks: &'a [[u8; 16]],
     /// `flow`'s dials (server/DESIGN.md 2.11): the world gives
     /// `flow::Dials::default()`; a test gives smaller caps.
     pub dials: flow::Dials,
@@ -384,17 +391,6 @@ pub(crate) const IN: &str = "kernel: Node's drive is out only inside a step's en
 /// hub hands a thread only its own group's work (spec/SHELL.md 2.15).
 pub(crate) const HELD: &str = "kernel: a group this Node holds";
 
-/// One server of the cluster, as Node keeps it.
-#[derive(Debug)]
-pub(crate) struct Server {
-    /// Its peer id.
-    pub(crate) peer: u64,
-    /// Its member id.
-    pub(crate) id: [u8; 16],
-    /// Its address.
-    pub(crate) address: String,
-}
-
 /// One group of an open resource, and what Node keeps beside it.
 #[derive(Debug)]
 pub(crate) struct Held {
@@ -499,11 +495,17 @@ pub struct Node {
     /// `NodeOpts.index_key`.
     pub(crate) index_key: Key,
     pub(crate) links: Links,
-    /// The cluster, in server number order.
-    pub(crate) cluster: Vec<Server>,
-    /// The cluster's server numbers in rising peer id: the order of a
-    /// group's members in a resource check's answer (SHAPES 7.5 field 12).
+    /// The table of machines (spec/HEAL.md 2.1; `machines.rs`), and what
+    /// its inputs gave in the step.
+    pub(crate) machines: crate::members::Machines,
+    pub(crate) mfx: crate::members::Fx,
+    /// The voters' server numbers in rising peer id: the order of a
+    /// group's members in a resource check's answer (SHAPES 7.5 field 12);
+    /// empty until the voters are known.
     pub(crate) by_peer: Vec<u32>,
+    /// The copies' opens that came before their voters were known, in
+    /// order: each resource id, and its group under `Threads::Group`.
+    pub(crate) waiting: Vec<([u8; 16], Option<u16>)>,
     /// This server's number.
     pub(crate) me: u32,
     /// The last tick's steady clock, in milliseconds; 0 before the first.
@@ -641,43 +643,40 @@ impl Node {
     /// member id or a peer id twice.
     #[must_use]
     pub fn new(o: &NodeOpts<'_>) -> Node {
-        let cluster: Vec<Server> =
-            o.members.iter().map(|m| Server { peer: m.peer, id: m.id, address: String::from(m.address) }).collect();
-        let count = u32::try_from(cluster.len()).expect("kernel: a cluster of fewer than 2^32 servers");
-        let me = (0..count)
-            .find(|&n| cluster[ix(n)].id == o.member)
-            .expect("kernel: NodeOpts.members holds this server's member id (server/DESIGN.md 2.5)");
-        let mut by_peer: Vec<u32> = (0..count).collect();
-        by_peer.sort_by_key(|&n| cluster[ix(n)].peer);
-        for (k, pair) in by_peer.windows(2).enumerate() {
-            let (a, b) = (&cluster[ix(pair[0])], &cluster[ix(pair[1])]);
-            assert!(a.peer != b.peer, "kernel: two servers of the cluster share peer id {} ({k})", a.peer);
+        assert!(
+            o.members.iter().any(|m| m.id == o.member),
+            "kernel: NodeOpts.members holds this server's member id (server/DESIGN.md 2.5)"
+        );
+        for (k, s) in o.members.iter().enumerate() {
+            for t in o.members.iter().skip(k + 1) {
+                assert!(t.id != s.id, "kernel: two servers of the cluster share a member id");
+                assert!(s.peer == 0 || t.peer != s.peer, "kernel: two servers of the cluster share peer id {}", s.peer);
+            }
         }
-        for (k, s) in cluster.iter().enumerate() {
-            assert!(
-                cluster.iter().skip(k + 1).all(|t| t.id != s.id),
-                "kernel: two servers of the cluster share a member id"
-            );
-        }
+        let count = u32::try_from(o.members.len()).expect("kernel: a cluster of fewer than 2^32 servers");
+        let machines = crate::machines::table(o);
+        let me = machines.me();
         let mut links = Links::default();
         let dials = o.consensus;
-        links.know(cluster[ix(me)].peer, cluster.iter().map(|s| (s.id, s.peer)).collect());
+        links.know(machines.get(me).expect(IN).peer);
         let drive = Some(Drive::new(
             dials,
-            cluster.iter().map(|s| s.peer).collect(),
+            machines.rows().map(|(_, m)| m.peer).collect(),
             me,
             o.seed,
             matches!(o.threads, Threads::Group { .. }),
         ));
-        Node {
+        let mut node = Node {
             project: String::from(o.project),
             member: o.member,
             disk: o.disk,
             seed: o.seed,
             index_key: o.index_key,
             links,
-            cluster,
-            by_peer,
+            machines,
+            mfx: crate::members::Fx::new(),
+            by_peer: Vec::new(),
+            waiting: Vec::new(),
             me,
             now: 0,
             ticked: false,
@@ -731,7 +730,9 @@ impl Node {
             halves: BTreeMap::new(),
             reached: Vec::new(),
             lapse: crate::handoff::Lapse::default(),
-        }
+        };
+        node.machines_known();
+        node
     }
 
     /// Steps on a frame from `link` with the parts the link thread read it
@@ -908,7 +909,8 @@ impl Node {
         let mut take = false;
         match input {
             NodeIn::LinkUp { link, hello } => {
-                self.links.up(*link, hello, &self.project, out);
+                self.links.up(*link, hello, &self.project, (&mut self.machines, self.now, &mut self.mfx), out);
+                self.machines_known();
                 self.member_up(*link, out);
             }
             NodeIn::LinkDown { link } => {
@@ -944,6 +946,7 @@ impl Node {
                 self.fresh_deadlines();
                 self.lapse_writer(out);
                 self.drive.as_mut().expect(IN).tick(self.now);
+                self.machines.tick(self.now, &mut self.mfx);
                 self.pings(out);
             }
             NodeIn::Back { group, first, entries, .. } => {
@@ -974,6 +977,7 @@ impl Node {
                 self.clocks_in();
             }
         }
+        self.machines_out(out);
         if self.links.fell() {
             self.leader_gone(out);
         }
@@ -1346,7 +1350,7 @@ impl Node {
         for &(to, len) in &d.sends {
             let msg = &d.sent[at..at + ix(len)];
             at += ix(len);
-            if let Some(link) = self.links.member(&self.cluster[ix(to)].id) {
+            if let Some(link) = self.link_of(to) {
                 self.send(link, msg, out);
             }
         }
@@ -1408,10 +1412,9 @@ impl Node {
     /// The clocks the last frame's `PING`s read, each kept with the
     /// steady time it came (`writer-time.1`).
     fn clocks_in(&mut self) {
-        for &(member, clock) in self.links.pings() {
-            if let Some(n) = self.number_of(&member) {
-                self.readings.came(n, clock, self.now);
-            }
+        for &(n, clock, flags) in self.links.pings() {
+            self.readings.came(n, clock, self.now);
+            self.machines.ping(n, flags, self.now, &mut self.mfx);
         }
     }
 

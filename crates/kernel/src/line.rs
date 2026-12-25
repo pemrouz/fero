@@ -194,8 +194,9 @@ impl Node {
     /// rows, each its kind, its length and its body, in order, until the
     /// first that does not fit: the journal row, the durable mark; each
     /// copy's group row, by resource id and group, its role, term, the
-    /// leader it knows (its place plus 1, 0 for none), its commit and
-    /// applied indexes; each member link up, by link. The bytes filled.
+    /// leader it knows (its place in `hosts` plus 1, 0 for none), its commit and
+    /// applied indexes; each member link up, by link; each machine of the
+    /// table but this server, by number (`machines.rs`). The bytes filled.
     fn health(&mut self, buf: &mut [u8]) -> u64 {
         let mut rows = Vec::new();
         let mut row = Vec::new();
@@ -213,18 +214,19 @@ impl Node {
             put_u16(&mut row, group);
             row.push(if v.leads { 1 } else { 2 });
             put_varint(&mut row, v.term);
-            put_varint(&mut row, v.leader.map_or(0, |s| u64::from(s) + 1));
+            put_varint(&mut row, v.leader.and_then(|s| self.machines.place(s)).map_or(0, |k| u64::from(k) + 1));
             put_varint(&mut row, v.commit);
             put_varint(&mut row, v.applied);
             put(health::GROUP, &mut row, &mut rows);
         }
-        let mut links: Vec<u32> = self.links.member_links().collect();
+        let mut links: Vec<u32> = self.member_links().map(|(_, l)| l).collect();
         links.sort_unstable();
         for link in links {
             put_u32(&mut row, link);
             row.push(1);
             put(health::LINK, &mut row, &mut rows);
         }
+        self.machine_rows(&mut row, |row| put(health::MACHINE, row, &mut rows));
         // Whole rows that fit, in order: the first that does not ends it.
         let mut rd = Reader::new(&rows);
         let mut end = 0;
@@ -395,7 +397,7 @@ impl Node {
         let groups = [Some(made(id, 0, &self.index_key)), Some(made(id, 1, &self.index_key))];
         self.add_resource(number, id, name, groups);
         // A copy of each group starts (spec/SHELL.md 2.6).
-        self.drive.as_mut().expect(crate::node::IN).open(id, None);
+        self.open_copies(id, None);
         number
     }
 
@@ -414,7 +416,7 @@ impl Node {
         groups[ix(u32::from(group))] = Some(made(id, group, &self.index_key));
         self.add_resource(number, id, name, groups);
         self.next = self.next.max(number + 1);
-        self.drive.as_mut().expect(crate::node::IN).open(id, Some(group));
+        self.open_copies(id, Some(group));
     }
 
     /// Enters an opened resource under its number, its id and its name, with

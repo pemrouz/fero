@@ -102,8 +102,8 @@ One `Group` is one group on one copy. `Chunks`, the resource's list of places, i
 | `batch.rs` | the open batch, the record writer, the seal and its cap (2.4) |
 | `tail.rs`, `apply.rs`, `fold.rs` | what a leader holds until its entries apply; a committed entry, from its tail rows or its bytes; one change into its place, by `wire`'s edits (2.6) |
 | `lead.rs`, `expiry.rs`, `window.rs` | leadership and the log's end (2.7); a row's end (SURFACE 5.13); the take and the reads as of it (2.4) |
-| `node.rs`, `line.rs`, `link.rs`, `route.rs`, `relay.rs`, `sessions.rs`, `live.rs`, `fresh.rs`, `tape.rs`, `hub.rs`, `hub/`, `handoff.rs`, `consensus/` | Node above the groups (2.10) |
-| `members.rs`, `home.rs`, `found.rs`, `heal/`, `stop.rs`, `quiet.rs`, `watch.rs`, `snap.rs`, `repair.rs`, `version.rs` | slice 2's kernel halves, each a pure state with its own tests (HEAL 2). Node runs `quiet.rs` beside each copy (`consensus/hush.rs`); it calls none of the others yet |
+| `node.rs`, `line.rs`, `link.rs`, `route.rs`, `relay.rs`, `sessions.rs`, `live.rs`, `fresh.rs`, `tape.rs`, `hub.rs`, `hub/`, `handoff.rs`, `machines.rs`, `consensus/` | Node above the groups (2.10) |
+| `members.rs`, `home.rs`, `found.rs`, `heal/`, `stop.rs`, `quiet.rs`, `watch.rs`, `snap.rs`, `repair.rs`, `version.rs` | slice 2's kernel halves, each a pure state with its own tests (HEAL 2). Node runs `quiet.rs` beside each copy (`consensus/hush.rs`) and keeps a table of `members.rs` (`machines.rs`); it calls none of the others yet |
 
 **The dials** and their first values: `CHUNK` 1,024 places; the index's 64 tables of 8 slots at the start, each doubling alone once past half full; `HOME` 1 kept answer in the stream's own record.
 

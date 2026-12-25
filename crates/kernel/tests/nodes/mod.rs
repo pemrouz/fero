@@ -7,6 +7,7 @@ mod call;
 mod fresh;
 mod held;
 mod link;
+mod machines;
 mod own;
 mod quiet;
 mod relay;
@@ -70,6 +71,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     seed: [7; 16],
     index_key: kernel::index::Key::FIXED,
     members: &MEMBERS,
+    disks: &[],
     dials: DIALS,
     fresh_ms: FRESH_MS,
     session_ms: SESSION_MS,
@@ -159,13 +161,14 @@ impl T {
     }
 
     /// A link comes up, and the links that closed: a member's link takes
-    /// the place of the harness's own for that member, whose close the
-    /// row does not see.
+    /// the place of the harness's own for that member, which goes down
+    /// first, unseen by the row.
     fn up(&mut self, link: u32, role: Role, member: [u8; 16]) -> Vec<(u32, u8)> {
         let h = hello(role, member);
-        let old = if role == Role::Member { self.peers.harness_link(member) } else { None };
-        let mut closed = self.step(NodeIn::LinkUp { link, hello: &h });
-        closed.retain(|c| Some(c.0) != old);
+        if let Some(old) = self.peers.harness_link(member).filter(|_| role == Role::Member) {
+            self.step(NodeIn::LinkDown { link: old });
+        }
+        let closed = self.step(NodeIn::LinkUp { link, hello: &h });
         if role == Role::Member && !closed.iter().any(|c| c.0 == link) {
             self.peers.linked(member, link);
         }

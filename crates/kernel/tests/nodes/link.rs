@@ -172,11 +172,14 @@ fn n_link_node_s_hello_is_one_frame_of_version_1() {
     assert_ne!(nonce_of(&g), h.nonce);
     Node::new(&OPTS).hello(5, &mut g);
     assert_eq!(g, f);
-    // A peer's Node takes it.
-    let mut t = T::new();
+    // A peer's Node takes it; its own refuses it, as it names this
+    // server's own member name (spec/HEAL.md 2.1, "The table's rows").
+    let mut t = T::made(&NodeOpts { member: PEER, ..OPTS });
     assert_eq!(t.step(NodeIn::LinkUp { link: 1, hello: m[0].body }), []);
     assert!(t.was_up(1));
     t.done();
+    let mut own = T::new();
+    assert_eq!(own.step(NodeIn::LinkUp { link: 1, hello: m[0].body }), [(1, WRONG_CLUSTER)]);
 }
 
 /// Whether a link stayed up, and the asks it kept, each its flags and its

@@ -27,16 +27,13 @@ fn a_frame_and_a_ping_name_no_heap_word() {
     let effects = "into the effects' lists, which the caller empties and which keep their room";
     Source::of(env!("CARGO_MANIFEST_DIR"), "members.rs").none_but(
         &[
-            ("pub address: String,", "a machine's address, held in its row"),
+            ("address: String,", "a machine's address, held in its row and in `hosts`"),
             ("numbers: BTreeMap<", "each row's number by its peer id, which only a new machine grows"),
-            ("hosts: BTreeMap<", "the hosts file, read once"),
             ("-> Machines {", "made once"),
             ("pub fn up(", "a link that comes up"),
             ("pub fn members(&mut self", "a new record of the machines"),
             ("pub fn listing(", "a directory's listing"),
-            ("fn make(", "a new machine"),
             ("fn address(", "a machine's new address"),
-            ("pub fn room(", "the room held, for the tally"),
         ],
         &[("fx.changes.push(", effects), ("fx.dials.push(", effects)],
     );

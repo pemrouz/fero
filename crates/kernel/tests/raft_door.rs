@@ -77,6 +77,7 @@ fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], raft: Dials) -> NodeOpt
         seed: [7; 16],
         index_key: kernel::index::Key::FIXED,
         members,
+        disks: &[],
         dials: flow::Dials::default(),
         fresh_ms: 20,
         session_ms: 1_500,
@@ -2441,13 +2442,13 @@ fn health_rows(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
     rows
 }
 
-/// Call 4 (SHAPES 10.5, slice 1's least; spec/SHELL.md 2.8): the journal
-/// row, each copy's group row by resource id and group, then each member
-/// link up by link, whole rows only, and on the tape as kind 16 with its
-/// buffer's size.
+/// Call 4 (SHAPES 10.5; spec/SHELL.md 2.8): the journal row, each copy's
+/// group row by resource id and group, each member link up by link, then
+/// each other machine (HEAL 2.1), whole rows only, and on the tape as kind
+/// 16 with its buffer's size.
 #[test]
 fn d36_call_4_reads_health_in_whole_rows() {
-    let (mut t, _) = T::leader(dials());
+    let (mut t, ms) = T::leader(dials());
     let mut buf = vec![0xee; 256];
     let from = t.tape.buf.len();
     t.step(NodeIn::Line(LineCall::Health(&mut buf)));
@@ -2457,22 +2458,21 @@ fn d36_call_4_reads_health_in_whole_rows() {
         let mut b = id().to_vec();
         b.extend_from_slice(&g.to_le_bytes());
         b.push(role);
-        for v in [term, leader, commit, applied] {
-            wire::num::put_varint(&mut b, v);
-        }
+        [term, leader, commit, applied].iter().for_each(|&v| wire::num::put_varint(&mut b, v));
         (1, b)
     };
     let copies = t.node.copies().map(|((_, g), v)| (g, v.commit, v.applied)).collect::<Vec<_>>();
     assert_eq!(copies.len(), 2);
-    let (c0, a0) = (copies[0].1, copies[0].2);
-    let (c1, a1) = (copies[1].1, copies[1].2);
-    // This server is the members' first, so its place plus 1 is 1.
+    // This server is the members' first, so its place plus 1 is 1. A machine
+    // row: peer id, link, ms since heard (OTHER's at its up, under 40), gone, flags.
     let want = vec![
         (3, vec![1]),
-        group(0, 1, 1, 1, c0, a0),
-        group(1, 2, 0, 0, c1, a1),
+        group(0, 1, 1, 1, copies[0].1, copies[0].2),
+        group(1, 2, 0, 0, copies[1].1, copies[1].2),
         (2, [TO_PEER.to_le_bytes().as_slice(), &[1]].concat()),
         (2, [TO_OTHER.to_le_bytes().as_slice(), &[1]].concat()),
+        (5, [PEER_ID.to_le_bytes().as_slice(), &TO_PEER.to_le_bytes(), &[0, 0, 0]].concat()),
+        (5, [OTHER_ID.to_le_bytes().as_slice(), &TO_OTHER.to_le_bytes(), &[u8::try_from(ms).unwrap(), 0, 0]].concat()),
     ];
     assert_eq!(rows, want);
     assert!(buf[n..].iter().all(|&b| b == 0xee), "nothing past the rows is written");

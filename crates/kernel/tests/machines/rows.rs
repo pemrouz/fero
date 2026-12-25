@@ -65,6 +65,7 @@ pub const ROWS: Table = &[
     ("a_wiped_dir_under_a_numbered_hosts_name_is_a_new_peer", a_wiped_dir_under_a_numbered_hosts_name_is_a_new_peer),
     ("this_server_on_a_new_disk_is_a_row_after_the_hosts", this_server_on_a_new_disk_is_a_row_after_the_hosts),
     ("the_hosts_peer_ids_come_once_each_has_a_row", the_hosts_peer_ids_come_once_each_has_a_row),
+    ("a_row_keeps_its_place_in_hosts_whatever_its_number", a_row_keeps_its_place_in_hosts_whatever_its_number),
 ];
 
 /// `hosts` as the world gives it: each machine's peer id, its number plus
@@ -826,4 +827,17 @@ fn numbers_and_peer_ids_never_move() -> Result<(), String> {
         fx.clear();
     }
     hold(seen.len() > 10, "the run made rows")
+}
+
+/// A host whose row its first `HELLO` makes keeps its place in `hosts`
+/// for health (SHAPES 10.5), whatever order the `HELLO`s came in; a wiped
+/// dir's new peer has no place.
+fn a_row_keeps_its_place_in_hosts_whatever_its_number() -> Result<(), String> {
+    let (mut t, mut fx) = table();
+    same("host 3 first", up(&mut t, &mut fx, 10, true, who(3, 30), T0)?, 1)?;
+    same("then host 2", up(&mut t, &mut fx, 11, true, who(2, 20), T0)?, 2)?;
+    t.down(1, 10);
+    same("host 3 wiped", up(&mut t, &mut fx, 12, true, who(3, 31), T0 + 1)?, 3)?;
+    let places: Vec<Option<u32>> = (0..4).map(|n| t.place(n)).collect();
+    same("places", places, vec![Some(0), Some(2), Some(1), None])
 }
