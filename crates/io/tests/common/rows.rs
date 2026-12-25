@@ -22,6 +22,8 @@ use crate::check;
 pub const ROWS: &[(&str, Row)] = &[
     ("empty_dir_takes_epoch_1_and_draws_a_member", empty_dir_takes_epoch_1_and_draws_a_member),
     ("a_dir_of_another_project_is_refused_naming_both", a_dir_of_another_project_is_refused_naming_both),
+    ("a_dir_of_another_project_is_left_as_it_was", a_dir_of_another_project_is_left_as_it_was),
+    ("a_first_open_writes_the_project", a_first_open_writes_the_project),
     ("bad_dials_are_refused_before_the_disk", bad_dials_are_refused_before_the_disk),
     ("record_goes_whole_by_a_side_file", record_goes_whole_by_a_side_file),
     ("crash_while_writing_leaves_no_lock", crash_while_writing_leaves_no_lock),
@@ -920,6 +922,78 @@ fn a_dir_of_another_project_is_refused_naming_both() -> Result<(), String> {
         Ok(_) => return Err(String::from("the dir of another project was opened")),
     }
     check!(!dir.join("e4").exists(), "the open made its own folder");
+    Ok(())
+}
+
+/// Every file under `dir` with its bytes, by its path there, sorted.
+fn files_of(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                todo.push(p);
+            } else {
+                let name = p.strip_prefix(dir).unwrap().to_string_lossy().into_owned();
+                out.push((name, fs::read(&p).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// `dir-lease.19` (SHELL 2.4): a dir whose `project` names another
+/// project is refused, naming both, before its lock: nothing in it is
+/// taken, renamed or written, so every file of it, the other project's
+/// live folder and lock among them, is as it was, byte for byte.
+fn a_dir_of_another_project_is_left_as_it_was() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let f = dir.join("e3");
+    fs::create_dir_all(&f).unwrap();
+    let mut b = Vec::new();
+    put_boot(&mut b, &Boot { header: Header { epoch: 3, member: M3 }, project: "farm", retired: 0, end: 0, peer: 7 });
+    fs::write(f.join("boot-3"), b).unwrap();
+    fs::write(f.join("journal-3-1"), vec![0xab; 100]).unwrap();
+    fs::write(dir.join("project"), "6661726d\n").unwrap();
+    plant(&dir, "lock", &lock_line(&who(4100), 3), OLD);
+    let before = files_of(dir.path());
+    let a = process(&w, who(ME));
+    match open(&a, &dir) {
+        Err(Error::Refused(r)) => {
+            check!(r.name == "config" && r.why.contains("\"farm\"") && r.why.contains("\"shop\""), "refused {r:?}");
+        }
+        Err(e) => return Err(format!("refused, but not by name: {e}")),
+        Ok(_) => return Err(String::from("the dir of another project was opened")),
+    }
+    let after = files_of(dir.path());
+    let names = |v: &[(String, Vec<u8>)]| v.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    check!(after == before, "the dir changed: {:?} became {:?}", names(&before), names(&after));
+    Ok(())
+}
+
+/// `dir-lease.19`: a dir's first open writes `project`, the project's name
+/// in hex on one line, and flushes it and the dir before the boot record.
+fn a_first_open_writes_the_project() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    let text = fs::read_to_string(dir.join("project")).map_err(|e| format!("no project file: {e}"))?;
+    check!(text == "73686f70\n", "project holds {text:?}");
+    let log = a.log();
+    let project = dir.join("project");
+    let flushed = log.iter().position(|c| c.op == Op::SyncAll && c.path == project);
+    let named =
+        flushed.and_then(|f| log[f..].iter().position(|c| c.op == Op::SyncDir && c.path == dir.path()).map(|k| f + k));
+    let boot = o.life.folder().join(format!("boot-{}", o.life.epoch()));
+    let wrote = log.iter().position(|c| c.op == Op::WriteAllAt && c.path == boot);
+    check!(
+        flushed.is_some() && named.is_some() && wrote > named,
+        "project flushed at {flushed:?}, the dir at {named:?}, the boot record written at {wrote:?}"
+    );
     Ok(())
 }
 

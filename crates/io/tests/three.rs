@@ -18,6 +18,12 @@
 //! (`Durable` as the rows go out) a write answered while its rows waited
 //! for the next round is on no server.
 //!
+//! `two_servers_restarted_with_the_third_down_elect` (HEAL 2.1, the
+//! table's rows): three servers that heard each other are killed, and two
+//! of them boot again with the third down: they elect a leader of group 0,
+//! since each kept the others' disk ids, and their node records give them
+//! back.
+//!
 //! `bare_s_threads_switch_picks_where_the_groups_run_and_meters_each`:
 //! `FERO_BARE_THREADS` (spec/SHELL.md 2.15), its node records and its
 //! meter lines under `group` and under `one`.
@@ -314,6 +320,33 @@ fn a_start_on_a_taken_port_is_tried_again_on_fresh_ports() {
     assert!(!hosts.contains(&taken));
     assert!(procs.iter().all(Proc::up));
     drop(held);
+}
+
+#[test]
+fn two_servers_restarted_with_the_third_down_elect() {
+    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let (hosts, mut procs) = cluster_up(&paths(&dirs), |_| LEASE.to_vec());
+    assert!(until(|| procs.iter().any(|p| p.leads0().is_some())), "a leader of group 0");
+    assert!(until(|| procs.iter().all(|p| p.at()[1] > 0)), "each copy of group 0 hears its leader");
+    thread::sleep(Duration::from_secs(1));
+    for p in &mut procs {
+        p.kill();
+    }
+    let two: Vec<Proc> = (0..2).map(|i| Proc::start(dirs[i].path(), &hosts, i, LEASE)).collect();
+    assert!(until(|| two.iter().all(Proc::up)), "the two are up");
+    assert!(until(|| two.iter().any(|p| p.leads0().is_some())), "the two elect no leader of group 0");
+    for (i, d) in dirs.iter().take(2).enumerate() {
+        let nodes = files_under(d.path(), "node-2-0");
+        let text = std::fs::read_to_string(&nodes.first().expect("a node record").1).unwrap();
+        let disks = text.split(' ').find_map(|f| f.strip_prefix("disks=")).expect("disks=");
+        let each: Vec<&str> = disks.split(',').collect();
+        assert_eq!(each.len(), 3, "server {i}: {disks}");
+        for (k, x) in each.iter().enumerate() {
+            let kept = x.len() == 32 && x.bytes().all(|b| b.is_ascii_hexdigit());
+            assert!(if k == i { *x == "-" } else { kept }, "server {i}: host {k} is {x}");
+        }
+    }
+    drop(two);
 }
 
 /// Every file under `dir` whose name starts with `head`, by name.

@@ -2,6 +2,8 @@
 //! table of machines, numbered by its place there, and each copy's voters
 //! the hosts' peer ids, none until each is known (spec/HEAL.md 2.1).
 
+use alloc::vec::Vec;
+
 use raft::raftpb as pb;
 use wire::num::{ix, len32};
 
@@ -64,6 +66,14 @@ impl Drive {
     /// Whether the copies' voters are known.
     pub(crate) fn has_voters(&self) -> bool {
         !self.voters.is_empty()
+    }
+
+    /// The voters a copy's log holds in its stored config, by Raft id: what
+    /// a snapshot made from its storage would name.
+    pub(crate) fn stored_voters(&self, key: super::Key) -> Option<Vec<u64>> {
+        use raft::Storage;
+        let c = self.copies.get(&key)?;
+        Some(c.log.initial_state().map_or_else(|_| Vec::new(), |(_, cs)| cs.voters))
     }
 }
 

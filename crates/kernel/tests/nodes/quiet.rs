@@ -16,7 +16,7 @@ use wire::link::Role;
 use wire::raft::{put_vote, Head, Vote};
 use wire::tape::{self, Group, Header};
 
-use super::{framed, hello, id, items, w, MEMBERS, NAME, OPTS};
+use super::{framed, hello, id, items, w, Member, MEMBERS, NAME, OPTS};
 
 /// Each server's link to server `n` is `LINK + n`.
 const LINK: u32 = 100;
@@ -62,11 +62,29 @@ struct C {
 impl C {
     /// Three servers, linked, `NAME` open on each, ping every `ping_ms`.
     fn new(ping_ms: u64) -> C {
+        C::made(ping_ms, false)
+    }
+
+    /// As [`C::new`]; with `late`, each Node is given its own peer id
+    /// alone, as `io` gives a dir that has heard no host, so its copies
+    /// take their voters at the other two hosts' `HELLO`s (spec/HEAL.md
+    /// 2.1, "The table's rows").
+    fn made(ping_ms: u64, late: bool) -> C {
         crate::common::arm();
         let mut nodes = Vec::new();
         for (m, seed) in MEMBERS.iter().zip(1u8..) {
+            // A `HELLO` here names disk id 0, so a peer id is its name's and 0's.
+            let peer = |h: &Member<'static>| match (late, h.id == m.id) {
+                (false, _) => h.peer,
+                (true, true) => kernel::members::peer_id(&h.id, &[0; 16]),
+                (true, false) => 0,
+            };
+            let members: Vec<Member<'static>> =
+                MEMBERS.iter().map(|h| Member { peer: peer(h), id: h.id, address: h.address }).collect();
+            let disk = if late { [0; 16] } else { OPTS.disk };
             // A seed each, so their election timeouts differ.
-            let opts = NodeOpts { member: m.id, seed: [seed; 16], consensus: dials(ping_ms), ..OPTS };
+            let opts =
+                NodeOpts { member: m.id, seed: [seed; 16], consensus: dials(ping_ms), members: &members, disk, ..OPTS };
             let tape = Tape::new(&Header { epoch: 1, member: m.id }, 1);
             nodes.push((Node::new(&opts), tape, NodeOut::default()));
         }
@@ -246,6 +264,23 @@ fn settled() -> C {
     assert!(c.until(500, |c| c.leader(0).is_some() && c.leader(1).is_some()), "no leader in 500 ms");
     assert!(c.until(200, C::all_quiet), "the groups did not all go quiet within 200 ms of a leader");
     c
+}
+
+/// HEAL 2.1 and 2.9: copies that take their voters late, at the other
+/// two hosts' `HELLO`s, elect and go quiet as the others do. Each counts
+/// the two other voters alone, not itself, so a leader that hears one of
+/// them, a majority with itself, still goes quiet.
+#[test]
+fn late_voters_elect_and_go_quiet_with_one_other_voter_heard() {
+    let mut c = C::made(2, true);
+    assert!(c.until(500, |c| c.leader(0).is_some() && c.leader(1).is_some()), "no leader in 500 ms");
+    assert!(c.until(200, C::all_quiet), "the groups did not all go quiet within 200 ms of a leader");
+    let leaders = [c.leader(0), c.leader(1)];
+    let cut = (0..3).find(|&n| !leaders.contains(&Some(n))).expect("a server that leads no group");
+    c.cut[cut] = true;
+    c.write(leaders[0].unwrap(), 0, 1);
+    let quiet = |c: &C| (0..2).all(|g| c.leader(g).is_some_and(|l| c.quiet(l, g)));
+    assert!(c.until(20 * E, quiet), "a leader that hears one other voter did not go quiet");
 }
 
 #[test]

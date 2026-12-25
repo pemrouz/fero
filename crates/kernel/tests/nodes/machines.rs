@@ -4,7 +4,9 @@
 //! gone to health, and back once it speaks, any frame a sign of life
 //! (`link-pings.2` to `.4`); a host the caller gives no peer id is a voter
 //! once its first `HELLO` names it, and a copy follows and votes before;
-//! a check's answer names the hosts heard.
+//! a check's answer names the hosts heard; health names a leader by its
+//! place in `hosts` and shows what a `PING` says; a name `hosts` does not
+//! name is refused; and late voters reach the log's stored config.
 
 use wire::link::{put_hello, Hello};
 use wire::Reader;
@@ -22,24 +24,51 @@ fn hello_on(member: [u8; 16], disk: [u8; 16]) -> Vec<u8> {
     m[6..].to_vec()
 }
 
-/// Health's machine rows (SHAPES 10.5): each its peer id, its link, the
-/// milliseconds since it was heard, and gone.
-fn machines(t: &mut T) -> Vec<(u64, u32, u64, bool)> {
+/// Health's rows (SHAPES 10.5) of kind `kind`, each its bytes.
+fn health(t: &mut T, kind: u8) -> Vec<Vec<u8>> {
     let mut buf = vec![0; 4096];
     t.step(NodeIn::Line(LineCall::Health(&mut buf)));
     let mut r = Reader::new(&buf[..usize::try_from(t.out.line).unwrap()]);
     let mut out = Vec::new();
     while !r.is_done() {
-        let kind = r.u8().unwrap();
+        let k = r.u8().unwrap();
         let len = r.varint().unwrap();
-        let mut b = Reader::new(r.take(len).unwrap());
-        if kind == 5 {
-            let row = (b.u64().unwrap(), b.u32().unwrap(), b.varint().unwrap(), b.u8().unwrap() == 1);
-            b.u8().unwrap();
-            out.push(row);
+        let row = r.take(len).unwrap();
+        if k == kind {
+            out.push(row.to_vec());
         }
     }
     out
+}
+
+/// Health's machine rows: each its peer id, its link, the milliseconds
+/// since it was heard, gone, and the flags its last `PING` gave.
+fn machine_rows(t: &mut T) -> Vec<(u64, u32, u64, bool, u8)> {
+    let rows = health(t, wire::line::health::MACHINE);
+    rows.iter()
+        .map(|row| {
+            let mut b = Reader::new(row);
+            (b.u64().unwrap(), b.u32().unwrap(), b.varint().unwrap(), b.u8().unwrap() == 1, b.u8().unwrap())
+        })
+        .collect()
+}
+
+/// Health's machine rows, but the flags.
+fn machines(t: &mut T) -> Vec<(u64, u32, u64, bool)> {
+    machine_rows(t).into_iter().map(|(p, l, s, g, _)| (p, l, s, g)).collect()
+}
+
+/// The leader each of health's group rows names: its place in `hosts`
+/// plus 1, 0 for none.
+fn leaders(t: &mut T) -> Vec<u64> {
+    let rows = health(t, wire::line::health::GROUP);
+    rows.iter()
+        .map(|row| {
+            let mut b = Reader::new(&row[19..]);
+            b.varint().unwrap();
+            b.varint().unwrap()
+        })
+        .collect()
 }
 
 /// Whether a frame Node sent on `link` carries an `APPEND`.
@@ -190,6 +219,84 @@ fn n_machines_a_check_before_each_host_is_known_names_the_hosts_heard() {
         want.sort();
         assert_eq!(t.send(1, core::slice::from_ref(&hint)), [a(1, 4, DONE).hints(NONE).sent()]);
         assert_eq!(check_members(&t, 1), want, "after {address}'s HELLO");
+    }
+    t.done();
+}
+
+/// Hosts as `io` gives them to a dir that heard none: this server's peer
+/// id alone, and this server second in `hosts`, so `PEER`'s number (1,
+/// its row's) is not its place (0).
+const SECOND: [Member<'static>; 3] = [
+    Member { peer: 0, id: PEER, address: "peer:2" },
+    Member { peer: 30, id: [1; 16], address: "me:1" },
+    Member { peer: 0, id: OTHER, address: "other:3" },
+];
+
+/// SHAPES 10.5: health names a group's leader by its place in `hosts`
+/// plus 1, not by its server number plus 1, where the two differ.
+#[test]
+fn n_machines_health_names_a_leader_by_its_place_in_hosts() {
+    let mut t = T::made(&NodeOpts { members: &SECOND, ..OPTS });
+    assert_eq!(t.open(NAME), 1);
+    assert_eq!(t.step(NodeIn::LinkUp { link: 5, hello: &hello_on(PEER, [2; 16]) }), []);
+    let peer = kernel::members::peer_id(&PEER, &[2; 16]);
+    let beat = peers::append(T::key(0), (peer, 30, 1), (0, 0), 0, Kind::Heartbeat, None, &[]);
+    assert_eq!(t.frame(5, &framed(&beat, 1)), []);
+    assert_eq!(t.node.copy(1, 0).unwrap().leader, Some(1), "PEER is number 1");
+    assert_eq!(leaders(&mut t), [1, 0], "group 0's leader is PEER, at place 0 in hosts");
+    t.done();
+}
+
+/// `meta-members.1` (HEAL 2.1, "Pings say who is leaving"): a `PING` that
+/// says draining shows in health's machine row, and one that does not
+/// clears it.
+#[test]
+fn n_machines_a_draining_ping_shows_in_health() {
+    let mut t = T::new();
+    t.tick(1);
+    t.member(5, PEER);
+    for (draining, says) in [(true, kernel::members::DRAINING), (false, 0)] {
+        let mut ping = Vec::new();
+        let p = wire::link::Ping { clock: 7, draining, retiring: false, full: false, drained: false };
+        wire::link::put_ping(&mut ping, p).unwrap();
+        assert_eq!(t.frame(5, &framed(&ping, 1)), []);
+        assert_eq!(machine_rows(&mut t)[0].4, says, "draining {draining}");
+    }
+}
+
+/// HEAL 2.1, "The table's rows": a member's `HELLO` from a name `hosts`
+/// does not name is refused `wrong-cluster`, as `io` refuses it, and
+/// makes no row.
+#[test]
+fn n_machines_a_hello_from_a_name_hosts_does_not_name_is_refused() {
+    let mut t = T::new();
+    assert_eq!(t.step(NodeIn::LinkUp { link: 7, hello: &hello_on([4; 16], [1; 16]) }), [(7, WRONG_CLUSTER)]);
+    assert_eq!(machines(&mut t).len(), 2, "a row was made for it");
+}
+
+/// HEAL 2.1, "The table's rows": a copy that opened before each host had
+/// a row takes its voters late, and its log's stored config holds them
+/// too, so a snapshot made from its storage names them.
+#[test]
+fn n_machines_late_voters_reach_the_log_s_stored_config() {
+    let hosts = [
+        Member { peer: 30, id: [1; 16], address: "me:1" },
+        Member { peer: 0, id: PEER, address: "peer:2" },
+        Member { peer: 0, id: OTHER, address: "other:3" },
+    ];
+    let mut t = T::made(&NodeOpts { members: &hosts, ..OPTS });
+    assert_eq!(t.open(NAME), 1);
+    assert_eq!(t.node.stored_voters(1, 0), Some(Vec::new()), "no voters before each host has a row");
+    let mut want = vec![30];
+    for (link, name, disk) in [(5, PEER, [2; 16]), (6, OTHER, [3; 16])] {
+        assert_eq!(t.step(NodeIn::LinkUp { link, hello: &hello_on(name, disk) }), []);
+        want.push(kernel::members::peer_id(&name, &disk));
+    }
+    want.sort_unstable();
+    for g in 0..2 {
+        let mut held = t.node.stored_voters(1, g).unwrap();
+        held.sort_unstable();
+        assert_eq!(held, want, "group {g}");
     }
     t.done();
 }

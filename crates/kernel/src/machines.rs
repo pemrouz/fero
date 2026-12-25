@@ -105,6 +105,15 @@ impl Node {
         (peer != 0).then(|| self.machines.server(peer)).flatten()
     }
 
+    /// The voters the stored config of a group's copy holds, by Raft id,
+    /// the group's resource by its number: what a snapshot made from its
+    /// log's storage would name. A view, for tests.
+    #[must_use]
+    pub fn stored_voters(&self, resource: u64, group: u16) -> Option<Vec<u64>> {
+        let id = self.resources.get(&resource)?.id;
+        self.drive.as_ref().expect(IN).stored_voters((id, group))
+    }
+
     /// Each member link that is up, and its server's number, by number.
     pub(crate) fn member_links(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         let me = self.machines.me();
