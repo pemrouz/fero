@@ -55,7 +55,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use kernel::hub::{Ask, Calls, Door, Got, Line, Part, Router, Seats, FRONT};
-use kernel::{resource_id, Tape};
+use kernel::{name_hash, Tape};
 use rule::rule;
 use wire::line::call::TAKE;
 use wire::tape::{called, put_hand, put_rising, Event, Hand, Header};
@@ -854,7 +854,7 @@ impl Door for At<'_> {
     }
 
     fn place(&mut self, number: u64, name: &str) -> [u64; 2] {
-        let id = resource_id(&self.k.project, name);
+        let id = name_hash(&self.k.project, name);
         let threads = self.k.place(self.env, number, id, name);
         let first = *self.k.first.get_or_insert(id) == id;
         // Its two threads alone: a hand-off names its own step's resource.

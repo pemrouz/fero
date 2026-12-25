@@ -16,7 +16,7 @@ extern crate alloc;
 
 use alloc::collections::{BTreeMap, VecDeque};
 
-use kernel::{resource_id, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape, BAD_SHAPE};
+use kernel::{name_hash, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape, BAD_SHAPE};
 #[cfg(feature = "switch")]
 use rule::copy::bites;
 use wire::answer::{Member, DONE};
@@ -57,7 +57,7 @@ const TO_OTHER: u32 = 3;
 const NAME: &str = "orders";
 
 fn id() -> [u8; 16] {
-    resource_id("shop", NAME)
+    name_hash("shop", NAME)
 }
 
 fn g0() -> Group {
@@ -564,7 +564,7 @@ fn d8_a_verb_for_a_group_not_here_is_dropped() {
     let mut t = T::usual();
     let mut other = Vec::new();
     let h = Head {
-        group: Group { resource: resource_id("shop", "carts"), group: 0 },
+        group: Group { resource: name_hash("shop", "carts"), group: 0 },
         incarnation: 0,
         from: PEER_ID,
         to: ME_ID,

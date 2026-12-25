@@ -29,7 +29,8 @@ use wire::tape::{called, put_hand, put_sessions, Event, Hand, MOST_TARGET};
 use wire::Reader;
 
 use super::{join, one_group, split_read, take, Calls, Gathered, List, Routed, Router, FRONT};
-use crate::node::{resource_id, LOCAL};
+use crate::found::name_hash;
+use crate::node::LOCAL;
 
 /// What goes before an entry's message in call 1's buffer: its local link.
 const ENTRY_LINK: u32 = 4;
@@ -521,7 +522,7 @@ impl Line {
         self.resource += 1;
         let number = self.resource;
         let threads = door.place(number, name);
-        let id = resource_id(&self.project, name);
+        let id = name_hash(&self.project, name);
         let (lapsed, waiting) = door.lapses();
         let known = door.known();
         let (mut l, mut w, mut k) = (Vec::new(), Vec::new(), Vec::new());

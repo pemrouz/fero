@@ -307,5 +307,5 @@ pub fn tokens<'a>(stream: u64, batches: impl Iterator<Item = &'a [u8]>) -> BTree
 }
 
 pub fn group0() -> Key {
-    (kernel::resource_id(PROJECT, NAME), 0)
+    (kernel::name_hash(PROJECT, NAME), 0)
 }

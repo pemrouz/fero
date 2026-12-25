@@ -29,7 +29,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use kernel::hub::{Ask, Door, Got, Line, Part, Routed, Router, Seats};
-use kernel::{resource_id, HandTo, LineCall, NodeIn, Threads};
+use kernel::{name_hash, HandTo, LineCall, NodeIn, Threads};
 use wire::answer::Member;
 use wire::ask::{ask as read_ask, AskKind, Item};
 use wire::frame::{self, PING};
@@ -113,7 +113,7 @@ pub fn groups_of(project: &str, tape: &[u8]) -> Vec<Group> {
     let Some(r) = tape::read(tape).ok() else { return groups };
     for e in r.iter() {
         if let Event::Hand(Hand::Open { group, name, .. }) = e {
-            let g = Group { resource: resource_id(project, name), group };
+            let g = Group { resource: name_hash(project, name), group };
             if !groups.contains(&g) {
                 groups.push(g);
             }
@@ -509,7 +509,7 @@ impl FullWorld {
         while len32(&self.servers[ix(server)].threads) <= at[0].max(at[1]) {
             self.late(server, out);
         }
-        let id = resource_id(PROJECT, name);
+        let id = name_hash(PROJECT, name);
         self.settle_in(server, number, id, at);
         let threads = at.map(u64::from);
         let hub = &mut self.servers[ix(server)].hub;
@@ -1004,7 +1004,7 @@ impl FullWorld {
 fn seat(numbers: &BTreeMap<u64, [u8; 16]>, places: &BTreeMap<u64, [u32; 2]>, flags: u8, body: &[u8]) -> u32 {
     let mut keys = Keys::new();
     let a = read_ask(flags, body, &mut keys).expect("full: an ask routed reads");
-    let id = a.check.map_or(a.resource, |c| resource_id(PROJECT, c.name));
+    let id = a.check.map_or(a.resource, |c| name_hash(PROJECT, c.name));
     let Some(two) = numbers.iter().find(|n| *n.1 == id).and_then(|n| places.get(n.0)) else { return FRONT };
     let slot = match a.kind {
         AskKind::Hint => None,
@@ -1214,7 +1214,7 @@ mod tests {
 
         /// The newest open of `name`.
         fn number(&self, server: u32, name: &str) -> Option<u64> {
-            let id = resource_id(PROJECT, name);
+            let id = name_hash(PROJECT, name);
             let numbers = &self.w().servers[ix(server)].numbers;
             numbers.iter().filter(|n| *n.1 == id).map(|n| *n.0).max()
         }
@@ -1573,7 +1573,7 @@ mod tests {
         let two = s.places(at, "orders");
         s.e.act(|w, out| {
             for group in 0..2u16 {
-                let of = Group { resource: resource_id(PROJECT, "orders"), group };
+                let of = Group { resource: name_hash(PROJECT, "orders"), group };
                 let mut body = Vec::new();
                 put_hand(
                     &mut body,
@@ -2012,7 +2012,7 @@ mod tests {
         while s.take(0, ROOM) || !s.w().servers[0].hub.woken.is_empty() {}
         s.run(5);
         s.e.world_mut().servers[0].hub.taken = false;
-        let (mut m, mut end, id) = (Vec::new(), Vec::new(), resource_id(PROJECT, "orders"));
+        let (mut m, mut end, id) = (Vec::new(), Vec::new(), name_hash(PROJECT, "orders"));
         wire::flow::put_sub(&mut m, 1, &id, wire::flow::WHOLE, wire::flow::LOG, 1, &[], None).expect("a SUB writes");
         wire::flow::put_end(&mut end, 1, wire::code::END, None, None).expect("an END writes");
         let _ = s.line(0, &Event::Sub { link: 0, message: &m });
@@ -2064,7 +2064,7 @@ mod tests {
 
     /// Sub 1 of `orders`' group `g`, whole, in state mode.
     fn sub(g: u16) -> Vec<u8> {
-        let (mut m, id) = (Vec::new(), resource_id(PROJECT, "orders"));
+        let (mut m, id) = (Vec::new(), name_hash(PROJECT, "orders"));
         wire::flow::put_sub(&mut m, 1, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).expect("a SUB writes");
         m
     }

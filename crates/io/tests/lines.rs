@@ -364,7 +364,7 @@ fn cut(mut trace: Trace, seen: &[Vec<u8>]) {
 /// An own ask on local link 0: a write of row `r` of partition `p` of `name`.
 fn own_ask(out: &mut Vec<u8>, ask: u64, name: &str, p: &str) {
     out.extend_from_slice(&[0; 4]);
-    let head = AskHead { resource: kernel::resource_id("shop", name), ..head(ask, AskKind::Write, 0, 1, NO_PATH, 1) };
+    let head = AskHead { resource: kernel::name_hash("shop", name), ..head(ask, AskKind::Write, 0, 1, NO_PATH, 1) };
     write_under(out, &head, &[p, "r"], Some(&Value::Int(1)), Guard::None);
 }
 

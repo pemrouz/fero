@@ -61,7 +61,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use kernel::flow::Dials;
-use kernel::{resource_id, Entry, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{name_hash, Entry, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::Member;
 use wire::frame;
 use wire::line::item;
@@ -1583,7 +1583,7 @@ impl FullWorld {
                 if let In::Past { batch, .. } = &i {
                     t.past_run += len64(batch);
                     let mut keys = wire::value::Keys::default();
-                    let orders = resource_id(PROJECT, "orders");
+                    let orders = name_hash(PROJECT, "orders");
                     if wire::batch::read(batch, &mut keys).is_ok_and(|b| b.head().resource == orders) {
                         self.counters.pasts += 1;
                     }
@@ -2308,7 +2308,7 @@ impl FullWorld {
         let (flags, body) = message_in(&mut b);
         let mut keys = wire::Keys::new();
         let a = wire::ask::ask(flags, body, &mut keys).expect("monitor: world: a kind 2 item holds a whole ASK");
-        let id = a.check.map_or(a.resource, |c| resource_id(PROJECT, c.name));
+        let id = a.check.map_or(a.resource, |c| name_hash(PROJECT, c.name));
         let s = &self.servers[ix(server)];
         let number = s.numbers.iter().find(|n| *n.1 == id).map(|n| *n.0);
         assert!(
@@ -2344,7 +2344,7 @@ impl FullWorld {
     /// `one` thread 0 holds both groups; under `group` the open placed them
     /// ([`FullWorld::place`]).
     fn start_copies(&mut self, server: u32, number: u64, name: &str) {
-        let id = resource_id(PROJECT, name);
+        let id = name_hash(PROJECT, name);
         if self.setting == Setting::One {
             self.settle_in(server, number, id, [0, 0]);
         }
@@ -2605,7 +2605,7 @@ impl FullWorld {
             );
         }
         for (name, key, version) in acked {
-            let id = resource_id(PROJECT, name);
+            let id = name_hash(PROJECT, name);
             let held = rows.iter().filter(|((r, _), _)| *r == id).find_map(|(_, m)| m.get(key));
             let got = held.map(|h| h.0);
             assert!(
@@ -2623,7 +2623,7 @@ impl FullWorld {
     /// # Panics
     /// `monitor: flow: ...` when it holds none of a group.
     pub fn holds_readers(&self, server: u32, name: &str) {
-        let id = resource_id(PROJECT, name);
+        let id = name_hash(PROJECT, name);
         for group in 0..2u16 {
             let held = self.readers.iter().any(|(&(k, _), w)| k == server && w.id == id && w.group == group);
             assert!(
@@ -2652,7 +2652,7 @@ impl FullWorld {
     /// there, or an entry at or below the applied index its disk lacks.
     pub fn log(&self, name: &str, group: u16, out: &mut Vec<u8>) -> Result<(), String> {
         out.clear();
-        let id = resource_id(PROJECT, name);
+        let id = name_hash(PROJECT, name);
         let k = (0..self.cfg.servers).find(|&k| !self.machines.is_gone(k)).unwrap_or(0);
         let s = &self.servers[ix(k)];
         if !s.up {
@@ -2687,7 +2687,7 @@ impl FullWorld {
     /// What is missing, in words: no copy of the resource up, or an entry
     /// at or below the cut its disk lacks or that does not read.
     pub fn cut_log(&mut self, name: &str) -> Result<Vec<LogCut>, String> {
-        let id = resource_id(PROJECT, name);
+        let id = name_hash(PROJECT, name);
         let mut low: BTreeMap<u16, (u64, u32)> = BTreeMap::new();
         for server in 0..self.cfg.servers {
             for ((r, g), applied, _) in self.copies_of(server) {
@@ -2747,7 +2747,7 @@ impl FullWorld {
     /// below the commit index its disk lacks.
     pub fn committed(&self, name: &str, group: u16, from: u64, out: &mut Vec<u8>) -> Result<u64, String> {
         out.clear();
-        let id = resource_id(PROJECT, name);
+        let id = name_hash(PROJECT, name);
         let mut best: Option<(u64, u32)> = None;
         for server in 0..self.cfg.servers {
             if let Some(commit) = self.hard_commit(server, id, group) {
@@ -2769,7 +2769,7 @@ impl FullWorld {
     /// Whether a copy of a `totals` group on `server` leads with a marked
     /// record on its disk past its commit index.
     fn marked_tail(&self, server: u32) -> bool {
-        let id = resource_id(PROJECT, "totals");
+        let id = name_hash(PROJECT, "totals");
         let mut keys = wire::value::Keys::default();
         for ((r, g), _, leads) in self.copies_of(server) {
             let Some(log) = self.store[ix(server)].written.get(&(r, g)).filter(|_| r == id && leads) else {
@@ -3385,7 +3385,7 @@ mod tests {
                 o => d.on(&mut e, o),
             }
         }
-        let id = resource_id(PROJECT, "nowhere");
+        let id = name_hash(PROJECT, "nowhere");
         let zero = wire::Version::new(0, 0).expect("version 0");
         let mut m = Vec::new();
         wire::flow::put_sub(&mut m, 9, &id, wire::flow::WHOLE, wire::flow::LOG, 0, &[(0, zero)], None)
@@ -3463,7 +3463,7 @@ mod tests {
         let mut d = Driver::new(cfg);
         e.begin(1, cfg.chaos);
         d.reset(1);
-        let id = resource_id(PROJECT, "orders");
+        let id = name_hash(PROJECT, "orders");
         // The batches applied on server 0: the feed reads up to its
         // copy's applied index.
         let batches = |w: &FullWorld| {
@@ -3589,7 +3589,7 @@ mod tests {
         d.reset(3);
         d.run_to_end(&mut e);
         heal(&mut e, &mut d);
-        let id = resource_id(PROJECT, "orders");
+        let id = name_hash(PROJECT, "orders");
         let cuts = e.world_mut().cut_log("orders").expect("a cut of orders");
         assert_eq!(cuts.iter().map(|c| c.group).collect::<Vec<_>>(), [0, 1], "a cut of each group");
         for c in &cuts {

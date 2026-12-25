@@ -27,7 +27,7 @@ mod common;
 use alloc::collections::{BTreeMap, BTreeSet};
 
 use common::peers::{self, framed, group_of, hello, key_of, lease, part, session, Key, Peers, Raft};
-use kernel::{resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{name_hash, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
 #[cfg(feature = "switch")]
 use rule::copy::bites;
 use wire::answer::{Member, DONE, LAPSED};
@@ -246,7 +246,7 @@ impl T {
         let head = AskHead {
             ask,
             kind: AskKind::Write,
-            resource: resource_id("shop", w.name),
+            resource: name_hash("shop", w.name),
             check: None,
             stream: w.stream,
             number: w.number,

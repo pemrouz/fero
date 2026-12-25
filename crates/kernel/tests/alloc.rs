@@ -763,7 +763,7 @@ mod room {
     mod through_raft {
         use alloc::collections::VecDeque;
 
-        use kernel::{resource_id, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+        use kernel::{name_hash, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
         use wire::answer::{Member, DONE};
         use wire::ask::{begin_ask, AskHead, AskKind, NO_PATH};
         use wire::frame::{self, end_message, ANSWER};
@@ -912,7 +912,7 @@ mod room {
         #[allow(clippy::print_stdout)]
         fn whole_batches_through_raft_grow_no_buffer_after_their_warm_up() {
             let mut ring = Ring::new();
-            let id = resource_id("shop", NAME);
+            let id = name_hash("shop", NAME);
             // The known keys' partition, and so its group.
             let slot = wire::slot::slot_of(b"part", 4095);
             let group = usize::from(slot >= 2048);

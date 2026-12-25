@@ -46,7 +46,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use directory::{Directory, Effect, Effects, Input, Named, Takeover};
-use kernel::{resource_id, DIRECTORY};
+use kernel::{name_hash, DIRECTORY};
 use wire::answer::{put_answer, Answer};
 use wire::code::WRONG_CLUSTER;
 use wire::frame;
@@ -253,7 +253,7 @@ impl FullWorld {
         let mut f = Vec::new();
         frame::begin(&mut f);
         for &name in self.cfg.resources {
-            let entry = Link::AnnounceResource { name, id: resource_id(STALE, name), address: STALE };
+            let entry = Link::AnnounceResource { name, id: name_hash(STALE, name), address: STALE };
             link_heal::put(&mut f, &entry).expect("a stale entry writes");
         }
         frame::seal(&mut f, frame::VERSION, &[]).expect("the stale entries seal");
@@ -639,7 +639,7 @@ impl FullWorld {
         // A listing's name is right when it is the name its id is made of.
         let named = |id: &[u8; 16]| {
             let mut names = self.cfg.resources.iter().copied().chain([EXTRA, "#sessions", "#groups"]);
-            names.find(|n| resource_id(PROJECT, n) == *id).map_or_else(|| format!("{id:02x?}"), String::from)
+            names.find(|n| name_hash(PROJECT, n) == *id).map_or_else(|| format!("{id:02x?}"), String::from)
         };
         let mut want: Vec<([u8; 16], &str, u32)> = Vec::new();
         for k in (0..self.cfg.servers).filter(|&k| !self.machines.is_gone(k)) {
@@ -654,7 +654,7 @@ impl FullWorld {
         let mut got: Vec<([u8; 16], String, String)> = Vec::new();
         for v in h.dir.entries() {
             match v.named {
-                Named::Resource { name, id, address } if v.project == PROJECT && resource_id(PROJECT, name) == id => {
+                Named::Resource { name, id, address } if v.project == PROJECT && name_hash(PROJECT, name) == id => {
                     got.push((id, String::from(address), String::from(name)));
                 }
                 _ => return Some(format!("{RED} the host's table holds {v:?}, which no server announced")),
@@ -708,7 +708,7 @@ mod tests {
         let found = links.iter().find_map(|(&hl, c)| if let Caller::Server(k, _) = *c { Some((hl, k)) } else { None });
         let (hl, k) = found.expect("a server's link");
         let address = ADDRESSES[ix(w.machines.name(k))];
-        let ghost = Link::AnnounceResource { name: "ghost", id: resource_id(PROJECT, "ghost"), address };
+        let ghost = Link::AnnounceResource { name: "ghost", id: name_hash(PROJECT, "ghost"), address };
         forge(w, hl, &ghost);
         let red = w.directory_end().unwrap_or_default();
         assert!(red.ends_with(&format!("lists ghost at {address}, which no live machine holds")), "{red}");
@@ -717,7 +717,7 @@ mod tests {
         forge(w, hl, &Link::WithdrawResource("orders"));
         let red = w.directory_end().unwrap_or_default();
         assert!(red.ends_with(&format!("lacks orders at {address}, which server {k} holds")), "{red}");
-        let orders = Link::AnnounceResource { name: "orders", id: resource_id(PROJECT, "orders"), address };
+        let orders = Link::AnnounceResource { name: "orders", id: name_hash(PROJECT, "orders"), address };
         forge(w, hl, &orders);
         assert_eq!(w.directory_end(), None);
         let host = w.dirs.host.take();

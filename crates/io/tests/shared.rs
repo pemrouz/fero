@@ -23,7 +23,7 @@ use ::io::load::{self, Load};
 use ::io::room::Room;
 use ::io::server::{hand_call, Opts, Server, SHARED_PIECE};
 use ::io::tape::{Threads, Trace};
-use kernel::resource_id;
+use kernel::name_hash;
 use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{AskHead, AskKind, Guard, NO_PATH};
 use wire::code::CONFLICT;
@@ -68,8 +68,7 @@ fn close(s: &Server, number: u64) {
 /// there when `new`.
 fn write(resource: &str, ask: u64, (stream, number): (u64, u64), (g, row): (u16, &str), new: bool) -> Vec<u8> {
     let mut m = Vec::new();
-    let h =
-        AskHead { resource: resource_id("shop", resource), ..head(ask, AskKind::Write, stream, number, NO_PATH, 1) };
+    let h = AskHead { resource: name_hash("shop", resource), ..head(ask, AskKind::Write, stream, number, NO_PATH, 1) };
     let guard = if new { Guard::Version(Version::ZERO) } else { Guard::None };
     write_under(&mut m, &h, &[&part(g), row], Some(&int(ask)), guard);
     sealed(&m)
@@ -159,7 +158,7 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
     assert_eq!(seats, [Some([1, 2]), Some([2, 1]), Some([1, 2])]);
     assert_eq!(open(&s, "b"), 2, "a name open already keeps its number");
     let named = |names: &[(&str, u16)]| -> String {
-        let hex = |n: &str| resource_id("shop", n).iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let hex = |n: &str| name_hash("shop", n).iter().map(|b| format!("{b:02x}")).collect::<String>();
         names.iter().map(|(n, g)| format!("{}:{g}", hex(n))).collect::<Vec<_>>().join(",")
     };
     let views = |s: &Server| s.views().into_iter().map(|v| v.group).collect::<Vec<_>>();
@@ -185,7 +184,7 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
     let applied = |s: &Server| s.stats().applied[0].load(Ordering::Acquire);
     let _ = turn_all(&[&s], &mut room, 50, || false);
     let before = applied(&s);
-    assert!(before > 0 && resource_id("shop", "c") < resource_id("shop", "a"));
+    assert!(before > 0 && name_hash("shop", "c") < name_hash("shop", "a"));
     for n in 2..8 {
         assert_eq!(say(&s, &mut room, "c", 14, n, 0, false), DONE);
     }
@@ -251,7 +250,7 @@ fn a_root_call_ends_after_another_resource_of_its_thread_closed() {
     let mut c = Client::new(&hosts[0]);
     let mut m = Vec::new();
     // Numbered 0, as a call with no row is.
-    let h = AskHead { resource: resource_id("shop", "c"), ..head(1, AskKind::Call, 7, 0, NO_PATH, 0) };
+    let h = AskHead { resource: name_hash("shop", "c"), ..head(1, AskKind::Call, 7, 0, NO_PATH, 0) };
     call_under(&mut m, &h);
     c.send(&sealed(&m));
     // Taken by hand, so the close comes between the call and its end.
@@ -357,7 +356,7 @@ fn listened(s: &Server, room: &mut Room, hosts: &[String], (name, number): (&str
     let _ = s.call(Call::Listen { resource: number, on: true, fields: vec![0] });
     let mut c = Client::new(&hosts[0]);
     let mut ask = 0;
-    let id = resource_id("shop", name);
+    let id = name_hash("shop", name);
     for g in [0u16, 1] {
         let before = |i: &(u8, Vec<u8>)| {
             i.0 == item::NOTICES && i.1[..16] == id && i.1[16..18] == g.to_le_bytes() && i.1[18] & 4 != 0
@@ -648,7 +647,7 @@ fn three_servers_of_different_widths_serve_one_cluster_through_kills() {
     let logs: Vec<_> = (0..3).map(|i| logs(&boot_dir(dirs[i].path(), &hosts, i))).collect();
     assert_eq!(logs[0].len(), 6, "three resources of two groups");
     for (name, stream, done) in done {
-        let id = resource_id(PROJECT, name);
+        let id = name_hash(PROJECT, name);
         let mut held = std::collections::BTreeMap::new();
         for g in [0u16, 1] {
             let key = (id, g);
@@ -740,7 +739,7 @@ fn bare_shares_as_many_threads_as_it_is_told() {
 /// `ask`, write 1 of `stream`, tied to its session (spec/SURFACE.md 5.17).
 fn tied(resource: &str, ask: u64, stream: u64, g: u16) -> Vec<u8> {
     let mut m = Vec::new();
-    let h = AskHead { resource: resource_id("shop", resource), ..head(ask, AskKind::Write, stream, 1, NO_PATH, 1) };
+    let h = AskHead { resource: name_hash("shop", resource), ..head(ask, AskKind::Write, stream, 1, NO_PATH, 1) };
     let at = wire::ask::begin_ask(&mut m, &h);
     let mut v = Vec::new();
     wire::value::put_value(&mut v, &int(ask));
@@ -808,8 +807,7 @@ fn a_register_reaches_every_thread_and_a_later_threads_open() {
     // Its register, then the tied write, sent again while `retry`.
     let register = |n: u64| {
         let mut m = Vec::new();
-        let h =
-            AskHead { resource: resource_id("shop", "#sessions"), ..head(n, AskKind::Write, session, 1, NO_PATH, 1) };
+        let h = AskHead { resource: name_hash("shop", "#sessions"), ..head(n, AskKind::Write, session, 1, NO_PATH, 1) };
         write_under(&mut m, &h, &[&key], Some(&int(n)), Guard::None);
         sealed(&m)
     };

@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use kernel::resource_id;
+use kernel::name_hash;
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, VERSION};
@@ -52,7 +52,7 @@ pub fn head<'a>(ask: u64, kind: AskKind, stream: u64, number: u64, path: &'a [u8
     AskHead {
         ask,
         kind,
-        resource: resource_id("shop", "orders"),
+        resource: name_hash("shop", "orders"),
         check: None,
         stream,
         number,

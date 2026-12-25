@@ -13,7 +13,7 @@ mod common;
 
 use common::peers::{self, hello_to};
 use kernel::{
-    flow, resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, Threads, BAD_SHAPE, DIRECTORY, WRONG_PROJECT,
+    flow, name_hash, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, Threads, BAD_SHAPE, DIRECTORY, WRONG_PROJECT,
 };
 use rule::plants::{hold, same, Plants, Table};
 use wire::answer::Member;
@@ -148,10 +148,7 @@ impl T {
                 }
                 told.push(match link_heal::read(verb, flags, &body).map_err(|e| format!("{e:?}"))? {
                     Link::AnnounceResource { name, id, address } => {
-                        format!(
-                            "announce {name} {} {address}",
-                            if id == resource_id("shop", name) { "id" } else { "?" }
-                        )
+                        format!("announce {name} {} {address}", if id == name_hash("shop", name) { "id" } else { "?" })
                     }
                     Link::WithdrawResource(name) => format!("withdraw {name}"),
                     other => format!("{other:?}"),

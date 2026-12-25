@@ -70,7 +70,7 @@ use std::time::{Duration, Instant};
 use ::io::kthread::{Call, Stats};
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
-use kernel::resource_id;
+use kernel::name_hash;
 use wire::answer::{DONE, LAPSED};
 use wire::ask::{AskKind, Check, Guard, NO_PATH};
 use wire::tape::{kind, put_hand, Group, Hand};
@@ -188,7 +188,7 @@ fn write_to(
 ) -> Vec<u8> {
     let mut m = Vec::new();
     let mut h = head(n, AskKind::Write, stream, number, NO_PATH, 1);
-    h.resource = if checked { [0; 16] } else { resource_id("shop", name) };
+    h.resource = if checked { [0; 16] } else { name_hash("shop", name) };
     h.check = checked.then_some(Check { name, version: 1, incarnation: 0 });
     write_under(&mut m, &h, key, value.map(Value::Int).as_ref(), Guard::None);
     m
@@ -286,7 +286,7 @@ fn a_closed_open_s_word_does_nothing_after_the_reopen() -> Result<(), String> {
     // A word that names a leader no one has, of the open `resource`.
     let word = |resource: u64, at: [usize; 2]| {
         for g in 0..2u16 {
-            let group = Group { resource: resource_id("shop", "orders"), group: g };
+            let group = Group { resource: name_hash("shop", "orders"), group: g };
             let mut body = Vec::new();
             put_hand(&mut body, &Hand::Leader { resource, group, term: 1 << 40, leader: 9 });
             s.hand(at[1 - usize::from(g)] as u64, body);

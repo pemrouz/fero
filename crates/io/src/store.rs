@@ -16,7 +16,7 @@
 //!   that holds each name's file, and carried into this life's folder by a
 //!   hard link.
 //!
-//! The name hash is SHAPES 6.1's: [`kernel::resource_id`]'s two FNV-1a 64
+//! The name hash is SHAPES 6.1's: [`kernel::name_hash`]'s two FNV-1a 64
 //! hashes over the project and the name, as 32 lowercase hex digits.
 
 use std::io;
@@ -60,7 +60,7 @@ impl From<io::Error> for Bad {
 /// A name's hash, as file names carry it.
 #[must_use]
 pub fn name_hash(project: &str, name: &str) -> String {
-    kernel::resource_id(project, name).iter().map(|b| format!("{b:02x}")).collect()
+    kernel::name_hash(project, name).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The store thread's state: this life's folder, the lock's look, the

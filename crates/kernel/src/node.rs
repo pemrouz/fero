@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::answer::Member;
 use wire::num::{ix, len64};
-use wire::slot::{fnv1a64, fnv1a64_on, SLOTS, SPLIT};
+use wire::slot::{SLOTS, SPLIT};
 use wire::tape::{Event, Group as TapeGroup, Hand};
 
 use crate::chunks::Chunks;
@@ -1671,21 +1671,6 @@ impl Node {
     }
 }
 
-/// The id of a resource of `name` in `project` (server/DESIGN.md 2.5, call
-/// 8): FNV-1a 64 over the project's UTF-8, the byte 0, the name's UTF-8 and
-/// the byte 0, then over the same bytes with that last byte 1, each hash
-/// low byte first. So the same project and name give the same id on every
-/// server and in every life.
-#[must_use]
-pub fn resource_id(project: &str, name: &str) -> [u8; 16] {
-    let head = fnv1a64_on(fnv1a64_on(fnv1a64(project.as_bytes()), &[0]), name.as_bytes());
-    let mut id = [0; 16];
-    for (half, i) in id.chunks_exact_mut(8).zip([0u8, 1]) {
-        half.copy_from_slice(&fnv1a64_on(head, &[i]).to_le_bytes());
-    }
-    id
-}
-
 /// Puts `number` in a rising list that holds each number once.
 pub(crate) fn note(list: &mut Vec<u64>, number: u64) {
     if let Err(at) = list.binary_search(&number) {
@@ -1771,27 +1756,5 @@ fn one_frame(bytes: &[u8]) -> bool {
             u64::from(u32::from_le_bytes([a, b, c, d])) + u64::from(wire::frame::HEAD) == len64(bytes)
         }
         _ => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::resource_id;
-
-    #[test]
-    fn a_resource_id_is_the_same_for_the_same_project_and_name() {
-        assert_eq!(resource_id("shop", "orders"), resource_id("shop", "orders"));
-        assert_ne!(resource_id("shop", "orders"), resource_id("shop", "order"));
-        assert_ne!(resource_id("shop", "orders"), resource_id("shopo", "rders"));
-        assert_ne!(resource_id("shop", "orders")[..8], resource_id("shop", "orders")[8..]);
-    }
-
-    /// One id's value, worked out apart from this code: FNV-1a 64 of
-    /// `shop`, 0, `orders`, 0 is 0xa621_412b_e1e4_f08e, and with the last
-    /// byte 1 it is 0xa621_422b_e1e4_f241; each goes low byte first.
-    #[test]
-    fn a_resource_id_has_the_value_the_page_gives() {
-        let want = [0x8e, 0xf0, 0xe4, 0xe1, 0x2b, 0x41, 0x21, 0xa6, 0x41, 0xf2, 0xe4, 0xe1, 0x2b, 0x42, 0x21, 0xa6];
-        assert_eq!(resource_id("shop", "orders"), want);
     }
 }

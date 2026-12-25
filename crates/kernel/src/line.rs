@@ -51,8 +51,9 @@ use wire::{Reader, Version};
 
 use crate::chunks::Chunks;
 use crate::effect::Span;
+use crate::found::name_hash;
 use crate::input::Input;
-use crate::node::{made, resource_id, HandTo, Held, Node, NodeOut, Resource, LOCAL};
+use crate::node::{made, HandTo, Held, Node, NodeOut, Resource, LOCAL};
 use crate::route::{reason, said, LAYOUT};
 
 /// The one local link call 1 serves in slice 1, as call 3 does.
@@ -392,7 +393,7 @@ impl Node {
         if let Some(&number) = self.names.get(name) {
             return number;
         }
-        let id = resource_id(&self.project, name);
+        let id = name_hash(&self.project, name);
         assert!(!self.ids.contains_key(&id), "kernel: two names of one project hash to one resource id");
         let number = self.next;
         self.next += 1;

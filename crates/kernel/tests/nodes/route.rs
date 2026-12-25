@@ -48,7 +48,7 @@ fn n_route_a_hint_gets_done_and_field_12() {
 fn n_route_a_check_that_fails_gets_wrong_cluster_alone() {
     let mut t = T::cluster();
     t.client(1);
-    let other = resource_id("shop", "other");
+    let other = name_hash("shop", "other");
     let bad = [
         W { check: Some(("other", 1, 0)), ..w(0, 0, 1) },
         W { check: Some((NAME, 2, 0)), ..w(1, 0, 1) },
@@ -71,7 +71,7 @@ fn n_route_a_check_that_fails_gets_wrong_cluster_alone() {
 fn n_route_a_check_of_a_name_the_journal_held_but_not_open_gets_retry() {
     // spec/HEAL.md 2.13, "An open that comes too early": the journal held
     // rows of "later" and of `NAME`, and this life has opened neither.
-    let held = [resource_id("shop", "later"), id()];
+    let held = [name_hash("shop", "later"), id()];
     let mut t = T::made(&NodeOpts { held: &held, ..OPTS });
     t.client(1);
     let early = A { retry: Some(kernel::EARLY_MS), ..a(1, 0, RETRY) };
@@ -85,7 +85,7 @@ fn n_route_a_check_of_a_name_the_journal_held_but_not_open_gets_retry() {
     assert_eq!(t.send(1, &asks), want);
     // A name the journal did not hold, another id in field 3, a version
     // not spoken or another incarnation: `wrong-cluster`, as before.
-    let other = resource_id("shop", "other");
+    let other = name_hash("shop", "other");
     let bad = [
         W { check: Some(("other", 1, 0)), ..w(3, 0, 1) },
         W { resource: other, check: Some(("later", 1, 0)), ..w(4, 0, 1) },

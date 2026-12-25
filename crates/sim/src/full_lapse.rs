@@ -180,7 +180,7 @@ fn session_of(steps: Steps<'_>) -> Option<u64> {
 mod tests {
     use super::*;
     use alloc::vec::Vec;
-    use kernel::resource_id;
+    use kernel::name_hash;
     use wire::batch::{begin, seal, Head};
     use wire::change::{put_change, put_steps};
     use wire::record::{put_change_record, put_outcome_record, Numbers};
@@ -199,11 +199,11 @@ mod tests {
     }
 
     fn sessions() -> [u8; 16] {
-        resource_id("shop", "#sessions")
+        name_hash("shop", "#sessions")
     }
 
     fn orders() -> [u8; 16] {
-        resource_id("shop", "orders")
+        name_hash("shop", "orders")
     }
 
     fn batch(resource: [u8; 16], recs: &[R]) -> Vec<u8> {

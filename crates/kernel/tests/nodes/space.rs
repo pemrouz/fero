@@ -211,8 +211,8 @@ fn n_space_the_snapshot_room_falls_when_the_largest_group_shrinks_or_closes() {
         let next = if close {
             t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
             assert_eq!(t.open("totals"), 2);
-            t.elect((resource_id("shop", "totals"), 0), 1);
-            W { resource: resource_id("shop", "totals"), ..w(2, 0, 1).plain() }
+            t.elect((name_hash("shop", "totals"), 0), 1);
+            W { resource: name_hash("shop", "totals"), ..w(2, 0, 1).plain() }
         } else {
             assert_eq!(t.send(1, &[w(1, 0, 2).plain()]), []);
             assert_eq!(codes(&t.commits(0)), [done(1)]);

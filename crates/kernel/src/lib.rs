@@ -121,13 +121,14 @@ pub use effect::{Again, Answer, CallEnd, CallUp, Effects, HandAnswer, Notice, Re
 /// The live link's server half, which Node owns (server/DESIGN.md 2.11):
 /// its dials, causes and views, for Node's callers.
 pub use flow;
+pub use found::name_hash;
 pub use group::Group;
 pub use index::Index;
 pub use input::{Ask, CallAsk, Entry, GroupOpts, Held, Input, NoneHeld};
 pub use line::LineCall;
 pub use link::{Asks, BAD_SHAPE, DIRECTORY, ENDED, VERSION, WRONG_PROJECT};
 pub use live::{Feed, FlowFault};
-pub use node::{resource_id, HandTo, LogRead, Node, NodeIn, NodeOpts, NodeOut, Threads};
+pub use node::{HandTo, LogRead, Node, NodeIn, NodeOpts, NodeOut, Threads};
 pub use place::{KeyWords, Place};
 pub use route::EARLY_MS;
 #[cfg(feature = "tally")]

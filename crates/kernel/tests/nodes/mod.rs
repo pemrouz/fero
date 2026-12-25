@@ -29,7 +29,7 @@ use std::panic::catch_unwind;
 
 use flow::{Cause, Dials, GroupNo, LinkId};
 use kernel::{
-    resource_id, Feed, FlowFault, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Notice, Row, RowBody, Tape,
+    name_hash, Feed, FlowFault, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Notice, Row, RowBody, Tape,
     BAD_SHAPE, ENDED, WRONG_PROJECT,
 };
 #[cfg(feature = "switch")]
@@ -210,7 +210,7 @@ const NAME: &str = "orders";
 
 /// Its id.
 fn id() -> [u8; 16] {
-    resource_id("shop", NAME)
+    name_hash("shop", NAME)
 }
 
 const LEFT_OUT_AS: u8 = 5;

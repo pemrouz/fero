@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use kernel::resource_id;
+use kernel::name_hash;
 use wire::flow::{delta, end, put_sub, snap, STATE, WHOLE};
 use wire::frame::{self, begin, seal, CAP, DELTA, END, HELLO, PING, SNAP, VERSION};
 use wire::link::{put_hello, Hello};
@@ -83,7 +83,7 @@ pub fn first_frame(project: &str, id: &[u8; 16], nonce: [u8; 16]) -> Vec<u8> {
 /// # Errors
 /// A link that could not be made or written, by its place.
 pub fn start(o: &Opts) -> Result<(Arc<Watched>, Vec<JoinHandle<()>>), String> {
-    let id = resource_id(&o.project, &o.resource);
+    let id = name_hash(&o.project, &o.resource);
     let addr: SocketAddr = o.host.parse().map_err(|_| format!("load: watch: no address {}", o.host))?;
     let w = Arc::new(Watched::default());
     let mut threads = Vec::with_capacity(o.links);
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn the_first_frame_is_a_hello_then_two_whole_state_subs() {
-        let id = resource_id("shop", "orders");
+        let id = name_hash("shop", "orders");
         let f = first_frame("shop", &id, [3; 16]);
         let read = frame::read(&f, CAP).unwrap();
         let m: Vec<_> = read.messages().collect();

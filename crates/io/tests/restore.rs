@@ -18,7 +18,7 @@ use ::io::dir::{Life, Opened};
 use ::io::journal::{Buffer, Dials as JDials, Journal};
 use ::io::reader::JournalReader;
 use common::jr::{booted, journal, mark, rows_of, send, Machine, Rows, GA, GB, GC};
-use kernel::{resource_id, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, Tape};
+use kernel::{name_hash, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, Tape};
 use wire::answer::Member;
 use wire::frame;
 use wire::link::{put_hello, Hello};
@@ -47,7 +47,7 @@ const TO_OTHER: u32 = 3;
 const NAME: &str = "orders";
 
 fn id() -> [u8; 16] {
-    resource_id("shop", NAME)
+    name_hash("shop", NAME)
 }
 
 fn head(from: u64, to: u64, term: u64) -> Head {
@@ -786,7 +786,10 @@ impl GRun {
             handed: Vec::new(),
             restores: Vec::new(),
         };
-        r.step(s, NodeIn::Hand(Hand::Open { resource: 1, group: g, id: id(), founds: false, name: NAME, options: &[8, 0] }));
+        r.step(
+            s,
+            NodeIn::Hand(Hand::Open { resource: 1, group: g, id: id(), founds: false, name: NAME, options: &[8, 0] }),
+        );
         let asks: Vec<_> = std::mem::take(&mut r.restores).into_iter().map(|a| (a, mark)).collect();
         for pieces in reader.restores(&asks) {
             r.boot(s, g, &pieces.unwrap());

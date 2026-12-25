@@ -11,7 +11,7 @@
 use alloc::collections::BTreeMap;
 
 use crate::common::peers::{self, framed, hello, key_of, lease, session, Key, Peers, Raft};
-use kernel::{resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{name_hash, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::{Member, DONE, LAPSED};
 use wire::ask::{begin_ask, put_ask_tied_write, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
@@ -134,7 +134,7 @@ impl N {
             let head = AskHead {
                 ask,
                 kind: AskKind::Write,
-                resource: resource_id("shop", name),
+                resource: name_hash("shop", name),
                 check: None,
                 stream,
                 number,
@@ -171,7 +171,7 @@ impl N {
         let head = AskHead {
             ask,
             kind: AskKind::Write,
-            resource: resource_id("shop", name),
+            resource: name_hash("shop", name),
             check: None,
             stream,
             number,

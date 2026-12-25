@@ -33,7 +33,7 @@ use common::client::{answer_to, call_in, hello_msg, sealed};
 use common::fault::{FaultDisk, Op, World};
 use common::server::{self, leads, led, led_within, load_while_turning, open, ports, turn_until, Halts};
 use common::{tape_files, who, Scratch};
-use kernel::resource_id;
+use kernel::name_hash;
 use wire::answer::DONE;
 
 const PROJECT: &str = "shop";
@@ -221,7 +221,7 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     // Its front is made with the ids the journal held, so a check of the
     // name before its open is answered `retry` (spec/HEAL.md 2.13).
     let made2 = Made::read(&RealDisk, s.folder(), s.epoch(), 0).unwrap();
-    assert!(made2.names.contains(&resource_id(PROJECT, NAME)), "{:?}", made2.names);
+    assert!(made2.names.contains(&name_hash(PROJECT, NAME)), "{:?}", made2.names);
     assert_eq!(early_check(&s, &hosts[0]), Some(wire::code::RETRY), "a check before the open");
     open(&s, NAME);
     let caught = turn_until(&s, 10_000, |s| leads(s) && s.stats().applied[0].load(Ordering::Acquire) > applied);
@@ -310,7 +310,7 @@ fn the_meter_counts_entries_of_every_resource() {
     o.meter = Some(Arc::clone(&m));
     let s = Server::start(o).unwrap();
     let mut names = ["orders", "stock"];
-    names.sort_by_key(|n| resource_id(PROJECT, n));
+    names.sort_by_key(|n| name_hash(PROJECT, n));
     for n in names {
         open(&s, n);
     }
@@ -940,7 +940,7 @@ fn a_servers_node_hashes_each_group_by_a_key_from_the_life_key_in_node_e() {
     node.step(NodeIn::Line(LineCall::Open { name: "k", options: &[8, 0] }), &mut tape, &mut out);
     let r = out.line;
     assert_ne!(r, 0, "the resource opened");
-    let id = resource_id(PROJECT, "k");
+    let id = name_hash(PROJECT, "k");
     for g in 0..2 {
         let (group, _) = node.group(r, g).unwrap();
         assert_eq!(group.opts().key, life.group(&id, g), "group {g}");

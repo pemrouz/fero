@@ -60,12 +60,13 @@ use wire::value::TEXT;
 use wire::Reader;
 
 use crate::effect::Reply;
+use crate::found::name_hash;
 use crate::input::{Ask as Judged, CallAsk, Input};
 use crate::judge::LEFT_OUT;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
 use crate::line::item;
 use crate::link::{self, BAD_SHAPE, VERSION};
-use crate::node::{resource_id, Held, Node, NodeOut, Resource, LOCAL};
+use crate::node::{Held, Node, NodeOut, Resource, LOCAL};
 use crate::sessions::LAPSE_LINK;
 
 /// Bit 0 of a reply's tag: the answer carries field 12.
@@ -438,7 +439,7 @@ impl Node {
             return false;
         }
         // A name open here has this id too, so its check failed by field 3 and fails here.
-        let id = resource_id(&self.project, c.name);
+        let id = name_hash(&self.project, c.name);
         (a.resource == [0; 16] || a.resource == id) && self.held.binary_search(&id).is_ok()
     }
 
@@ -462,7 +463,7 @@ impl Node {
         let bad = "kernel: a call 8 whose input does not read is the caller's fault (server/DESIGN.md 2.5)";
         match called(call, input).expect(bad) {
             Event::Open { name, .. } => {
-                let id = resource_id(&self.project, name);
+                let id = name_hash(&self.project, name);
                 if !self.opened.iter().any(|o| o.1 == id) {
                     self.opened.push((self.next, id));
                     self.next += 1;

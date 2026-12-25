@@ -76,7 +76,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use kernel::{resource_id, LineCall, LogRead, Node, NodeIn, NodeOut, BAD_SHAPE, WRONG_PROJECT};
+use kernel::{name_hash, LineCall, LogRead, Node, NodeIn, NodeOut, BAD_SHAPE, WRONG_PROJECT};
 use wire::answer::{answer, DONE};
 use wire::ask::AskKind;
 use wire::code::{DISK_FULL, MOVED};
@@ -376,7 +376,7 @@ impl Monitor {
         self.led.clear();
         self.rows.clear();
         self.past_cap = past_cap;
-        self.sessions = resource_id(PROJECT, "#sessions");
+        self.sessions = name_hash(PROJECT, "#sessions");
         self.counts = Counts::default();
         self.refused.clear();
         self.raft_heads.clear();

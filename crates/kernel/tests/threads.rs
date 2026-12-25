@@ -50,7 +50,7 @@ use std::panic::catch_unwind;
 
 use common::peers::{self, framed, group_of, hello, key_of, lease, part, session, Key, Peers, Raft};
 use kernel::hub::{self, merge, tag, Calls, Gathered, List};
-use kernel::{resource_id, HandTo, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
+use kernel::{name_hash, HandTo, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 #[cfg(feature = "switch")]
 use rule::copy::bites;
 use wire::answer::{Member, DONE, LAPSED};
@@ -101,7 +101,7 @@ const FRESH: u8 = 12;
 const MORE: u8 = 13;
 
 fn id(name: &str) -> [u8; 16] {
-    resource_id("shop", name)
+    name_hash("shop", name)
 }
 
 /// A write to `name`'s row `rows`, ask `ask`, number `number` in `stream`:

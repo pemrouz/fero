@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use kernel::resource_id;
+use kernel::name_hash;
 use wire::answer::{answer, DONE};
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{put_key, Step, Type};
@@ -246,7 +246,7 @@ impl Load {
     /// A client; no link is made until [`Load::run`].
     #[must_use]
     pub fn new(o: Opts) -> Load {
-        let id = resource_id(&o.project, &o.resource);
+        let id = name_hash(&o.project, &o.resource);
         let at = o.first % o.hosts.len().max(1);
         Load {
             o,

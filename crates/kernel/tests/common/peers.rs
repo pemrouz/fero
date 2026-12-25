@@ -25,7 +25,7 @@ extern crate alloc;
 
 use alloc::collections::BTreeMap;
 
-use kernel::{resource_id, CopyView, Dials, Node, NodeIn, NodeOut, Row, RowBody};
+use kernel::{name_hash, CopyView, Dials, Node, NodeIn, NodeOut, Row, RowBody};
 use wire::answer::Member;
 use wire::frame;
 use wire::link::{put_hello, Hello, Role};
@@ -58,7 +58,7 @@ pub type Key = ([u8; 16], u16);
 
 /// Group `g` of the resource `name` of the project "shop".
 pub fn key_of(name: &str, g: u16) -> Key {
-    (resource_id("shop", name), g)
+    (name_hash("shop", name), g)
 }
 
 /// The group of a resource a key's first step falls in.

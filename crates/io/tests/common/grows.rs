@@ -142,7 +142,7 @@ use ::io::load::{self, Load};
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::{Threads, Trace};
-use kernel::resource_id;
+use kernel::name_hash;
 use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{AskKind, Guard, NO_PATH};
 use wire::frame::{self, CAP};
@@ -762,7 +762,7 @@ fn a_sub_number_used_again_across_groups_drops_the_old_sub() -> Result<(), Strin
     let halts: Halts = Arc::default();
     let (s, hosts, mut room) = one_server(&dir, &halts)?;
     let mut c = Client::new(&hosts[0]);
-    let id = resource_id("shop", "orders");
+    let id = name_hash("shop", "orders");
     let sub = |g: u16| {
         let mut m = Vec::new();
         wire::flow::put_sub(&mut m, 5, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).unwrap();
@@ -882,7 +882,7 @@ fn a_sub_number_used_again_in_one_frame_drops_the_old_sub() -> Result<(), String
     let halts: Halts = Arc::default();
     let (s, hosts, mut room) = one_server(&dir, &halts)?;
     let mut c = Client::new(&hosts[0]);
-    let id = resource_id("shop", "orders");
+    let id = name_hash("shop", "orders");
     // A row in each group, so each group's picture names its group.
     let mut m = Vec::new();
     write(&mut m, 1, 1, 0);
@@ -938,7 +938,7 @@ fn an_end_then_a_sub_of_its_number_waits_for_the_old_thread() -> Result<(), Stri
     let halts: Halts = Arc::default();
     let (s, hosts, mut room) = one_server(&dir, &halts)?;
     let mut c = Client::new(&hosts[0]);
-    let id = resource_id("shop", "orders");
+    let id = name_hash("shop", "orders");
     let mut m = Vec::new();
     write(&mut m, 1, 1, 0);
     write(&mut m, 2, 1, 1);
@@ -993,7 +993,7 @@ fn each_thread_hears_what_its_own_link_sent() -> Result<(), String> {
     open_orders(&s);
     check!(turn_all(&[&s], &mut room, 20_000, || leads(&s)), "both groups led");
     let mut c = Client::new(&hosts[0]);
-    let id = resource_id("shop", "orders");
+    let id = name_hash("shop", "orders");
     let mut m = Vec::new();
     for g in [0u16, 1] {
         wire::flow::put_sub(&mut m, 5 + u64::from(g), &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).unwrap();
@@ -1389,7 +1389,7 @@ fn a_clean_stop_hands_out_a_frame_that_waits_at_a_sub() -> Result<(), String> {
 
 /// A `SUB` of `orders`, sub `sub`, of group `g`'s state.
 fn put_sub(m: &mut Vec<u8>, sub: u64, g: u16) {
-    let id = resource_id("shop", "orders");
+    let id = name_hash("shop", "orders");
     wire::flow::put_sub(m, sub, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).unwrap();
 }
 

@@ -18,7 +18,7 @@
 
 #![allow(clippy::print_stdout)]
 
-use kernel::{resource_id, Dials, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{name_hash, Dials, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::Member;
 use wire::ask::{begin_ask, AskHead, AskKind, Check, NO_PATH};
 use wire::frame::{self, end_message};
@@ -95,7 +95,7 @@ impl World {
 #[test]
 #[ignore = "a timed reading: run it alone"]
 fn early_speed() {
-    let held = [resource_id(PROJECT, "later")];
+    let held = [name_hash(PROJECT, "later")];
     let o = NodeOpts {
         project: PROJECT,
         member: ME,

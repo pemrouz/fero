@@ -686,7 +686,7 @@ fn n_call_ask_numbers_rise_per_link_not_across_links() {
 #[test]
 fn n_call_a_close_keeps_another_resource_s_queued_kind_9_and_an_own_ask_s_in_order() {
     const OTHER: &str = "totals";
-    let other = resource_id("shop", OTHER);
+    let other = name_hash("shop", OTHER);
     let mut t = T::cluster();
     assert_eq!(t.open(OTHER), 2);
     for r in [id(), other] {
