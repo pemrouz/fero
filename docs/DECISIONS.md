@@ -996,3 +996,18 @@ Consequences:
 - `links.1`'s and `soft-directory.4`'s texts in spec/ledger.json say so; no record is added, and slice 2's last free place in its budget stays free.
 - G7's host is built on these three; HEAL 7.3 loses items 7, 19 and 20.
 - No bar or byte shape moves.
+
+## V5-84 — An open that comes too early waits (2026-12-25; the owner's answer to spec/HEAL.md 7.3 item 11, the page's lean)
+
+Context: a server's links are up before its app has opened its resources, and a resource check that names one it has not opened yet is answered `wrong-cluster`, which ends a slice-1 client's open for good (client/DESIGN.md 2.2). Through the directory this is not met, since a server announces only the resources it holds (`soft-directory.1`). Through `hosts` it is: a client started beside its servers can lose its open, and so can one that meets a server in a roll.
+
+Decision:
+1. **A server whose dir holds an id for the name, but whose app has not opened it yet, answers `retry`** (142), which a client acts on by itself. `wrong-cluster` stays for a name its dir does not hold.
+2. **A client treats a `wrong-cluster` from a `hosts` address as `soft-directory.8` treats any other**: it drops that address and tries the next.
+
+REJECTED: a server that takes no client link until its app's first opens are done, which makes every client wait for the app's start, though a server cannot know every name its app will open; slice 1's answer, `wrong-cluster` at once, which makes a client start only after its servers have opened, and lets a roll end an open.
+
+Consequences:
+- An open waits while a server that holds the name has not opened it yet. The costs: through the directory a name typed wrong waits for ever, and through `hosts` a name no dir holds yet, a new resource's first open among them, is still refused.
+- It is built with the client's finding (HEAL 2.13, G7), and SHELL 7.2's item on it closes then. HEAL 7.3 loses item 11.
+- No bar or byte shape moves: `retry` and its retry-after field (SHAPES 7.5, `ANSWER` field 6) are there already.
