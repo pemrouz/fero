@@ -62,12 +62,12 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // the other way, is red too. A new copy stays green, since it applies
     // nothing. Node's ids, in its own files, reach no group table: each is
     // pinned as turning none red, and bites in a switched copy of
-    // `tests/node.rs`, `tests/tape.rs`, `tests/sessions.rs` or
-    // `tests/announce.rs` instead (the kernel's README, "Node, the tape and
+    // `tests/node.rs`, `tests/tape.rs`, `tests/sessions.rs`,
+    // `tests/members.rs` or `tests/announce.rs` instead (the kernel's README, "Node, the tape and
     // the links"; no world runs a directory yet). The source has a
     // folder, `src/consensus/`, walked too; its ids are Node's, and bite in
     // a switched copy of `tests/raft_door.rs`.
-    let node_only: [&str; 25] = [
+    let node_only: [&str; 29] = [
         "client-sessions.14",
         "cluster-version.1",
         "input-recorder.1",
@@ -75,6 +75,9 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "input-recorder.3",
         "input-recorder.6",
         "link-pings.1",
+        "link-pings.2",
+        "link-pings.3",
+        "link-pings.4",
         "links.1",
         "links.2",
         "links.3",
@@ -83,6 +86,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "main-wake.1",
         "presence-rows.2",
         "presence-rows.3",
+        "raft-config.15",
         "route-forward.1",
         "route-forward.2",
         "route-forward.3",
@@ -145,7 +149,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // copy of its own plants test instead (`tests/members.rs`,
     // `tests/snap.rs`, `tests/home.rs`, `tests/heal.rs`,
     // `tests/quiet.rs`, `tests/found.rs`, `tests/full.rs`).
-    let healing: [&str; 97] = [
+    let healing: [&str; 93] = [
         "clean-stop.1",
         "clean-stop.2",
         "clean-stop.3",
@@ -200,9 +204,6 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "journal.15",
         "judging-state.1",
         "learners.3",
-        "link-pings.2",
-        "link-pings.3",
-        "link-pings.4",
         "meta-catalog.1",
         "meta-catalog.2",
         "meta-catalog.3",
@@ -231,7 +232,6 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "quiet-groups.5",
         "quiet-groups.6",
         "quiet-groups.7",
-        "raft-config.15",
         "raft-prevote-checkquorum.7",
         "raft-snapshot.1",
         "raft-snapshot.4",
