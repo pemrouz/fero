@@ -563,7 +563,7 @@ const ENDS: u8 = 1 << 6;
 /// the batch, `dropped` and `lost` the answers and which are handed-in
 /// writes', `committed` those and which are calls' ends, `apply` the count
 /// of notices made, `take` what a take gives, and `appended`, `gained`,
-/// `cut` and `listen` nothing. Every call reads its mask here, so a test
+/// `cut`, `Taken` and `listen` nothing. Every call reads its mask here, so a test
 /// pins them all.
 const fn reads(i: &Input<'_>) -> u8 {
     match i {
@@ -573,11 +573,14 @@ const fn reads(i: &Input<'_>) -> u8 {
         Input::Dropped { .. } | Input::Lost => ANSWERS | HANDS,
         Input::Committed { .. } => ANSWERS | HANDS | ENDS,
         Input::Apply(_) | Input::Opened(..) => MADE,
-        Input::Take => TAKE,
+        Input::Take | Input::Ahead => TAKE,
         // No run beside the plain model feeds a lapse; one fills nothing.
-        Input::Appended { .. } | Input::Gained { .. } | Input::Cut { .. } | Input::Listen(_) | Input::Lapsed { .. } => {
-            0
-        }
+        Input::Appended { .. }
+        | Input::Gained { .. }
+        | Input::Cut { .. }
+        | Input::Taken
+        | Input::Listen(_)
+        | Input::Lapsed { .. } => 0,
     }
 }
 
@@ -605,6 +608,8 @@ fn input_name(i: &Input<'_>) -> &'static str {
         Input::Lost => "Lost",
         Input::Cut { .. } => "Cut",
         Input::Take => "Take",
+        Input::Ahead => "Ahead",
+        Input::Taken => "Taken",
         Input::Listen(_) => "Listen",
         Input::Lapsed { .. } => "Lapsed",
     }
@@ -924,6 +929,8 @@ mod tests {
             (Input::Lost, "Lost"),
             (Input::Cut { from: 0 }, "Cut"),
             (Input::Take, "Take"),
+            (Input::Ahead, "Ahead"),
+            (Input::Taken, "Taken"),
             (Input::Listen(true), "Listen"),
         ];
         for (i, name) in names {
@@ -952,6 +959,8 @@ mod tests {
             ("lost", Input::Lost, ANSWERS | HANDS),
             ("cut", Input::Cut { from: 0 }, 0),
             ("take", Input::Take, TAKE),
+            ("take", Input::Ahead, TAKE),
+            ("take", Input::Taken, 0),
             ("listen", Input::Listen(true), 0),
         ];
         for (call, input, bits) in &calls {

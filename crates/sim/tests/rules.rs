@@ -100,10 +100,11 @@ const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 /// (`full_directory.rs`, spec/HEAL.md 5.1), and no other. So no other file
 /// can hand a plain-side file `wire`'s or the kernel's code, whatever the
 /// manifest says.
-const DRIVES_THE_KERNEL: [&str; 13] = [
+const DRIVES_THE_KERNEL: [&str; 14] = [
     "beside/kernel_copy.rs",
     "kernel_events.rs",
     "full.rs",
+    "full_ahead.rs",
     "full_client.rs",
     "full_monitor.rs",
     "full_lapse.rs",

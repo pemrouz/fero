@@ -46,6 +46,8 @@ export const isInput = (kind: number): boolean => kind !== TAPE.digest && kind !
 export const CALL_KINDS: ReadonlySet<number> = new Set(Object.values(KIND).filter((k) => k !== KIND.health))
 /** The form of a hand-off that gathers a thread for a take. */
 const GATHER = 12
+/** Form 25 of kind 23: a take made ahead is taken. */
+const TAKEN = 25
 /** A line call's tape kind, by its call number (SHAPES 10.1), as the front's record names it. */
 const CALL_OF: Readonly<Record<number, number>> = { 1: KIND.handIn, 2: KIND.take, 3: KIND.sub, 4: KIND.health, 5: KIND.drainTape, 6: KIND.read, 7: KIND.listen, 8: KIND.open, 9: KIND.fresh }
 /** The trap table's row: four u64 a kernel thread (RECORDER 2.5). */
@@ -439,20 +441,28 @@ export const tapeCalls = (server: number, tapes: readonly (readonly Uint8Array[]
     const made = calls[k] ?? []
     const red = (what: string): string => `monitor: tape-calls: server ${server} life ${k + 1}: ${what}`
     if (threads === 'one' && life.length !== 1) return red(`${life.length} tapes under one`)
-    // Each thread's gathers, less the takes that name it.
+    // Each thread's gathers, less the takes that name it; and whether its
+    // last gather waits for its form 25, a take made ahead that no take
+    // may have taken (spec/ROWSTORE.md part 2).
     const gathers = life.map(() => 0)
+    const ahead = life.map(() => false)
+    const hand = (t: number, ev: { kind: number, body: Uint8Array }): void => {
+      if (ev.kind !== TAPE.hand || (ev.body[0] !== GATHER && ev.body[0] !== TAKEN)) return
+      if (ev.body[0] === GATHER) gathers[t] = (gathers[t] as number) + 1
+      ahead[t] = ev.body[0] === GATHER
+    }
     for (const [t, tape] of life.entries()) {
       if (t === 0) continue
       for (const [e, ev] of events(tape).entries()) {
         c.events++
-        if (ev.kind === TAPE.hand && ev.body[0] === GATHER) (gathers[t] as number)++
+        hand(t, ev)
         if (ev.kind === TAPE.called) return red(`thread ${t}: event ${e}, a line call's record, which is the front's alone`)
       }
     }
     let n = 0
     for (const [e, ev] of events(life[0] ?? new Uint8Array(0)).entries()) {
       c.events++
-      if (threads !== 'one' && ev.kind === TAPE.hand && ev.body[0] === GATHER) (gathers[0] as number)++
+      if (threads !== 'one') hand(0, ev)
       if (threads === 'one' ? !CALL_KINDS.has(ev.kind) : ev.kind !== TAPE.called) continue
       c.callEvents++
       const record = threads === 'one' ? { call: ev, threads: [] } : recordOf(ev.body)
@@ -473,6 +483,7 @@ export const tapeCalls = (server: number, tapes: readonly (readonly Uint8Array[]
     if (missing !== undefined) return red(`${made.length} calls made and ${n} on the tape: call ${n}, of kind ${missing.kind}, is not there`)
     c.calls += made.length
     for (const [t, more] of gathers.entries()) {
+      if (more === 1 && ahead[t] === true) continue
       if (more !== 0) return red(`thread ${t}: ${Math.abs(more)} ${more > 0 ? 'gathers no take names' : 'takes name a gather it has not'}`)
     }
   }
