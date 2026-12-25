@@ -462,9 +462,8 @@ pub(crate) struct Drive {
     /// The seed the copies' random sources are made from.
     seed: [u8; 16],
     copies: BTreeMap<Key, Copy>,
-    /// How many copies lead, each one whose `lt` is set: the shell keeps
-    /// a wake's window only on a thread whose copies lead (spec/SHELL.md
-    /// 2.2, "The spin").
+    /// How many copies lead, each one whose `lt` is set (spec/SHELL.md
+    /// 2.2, "The spin": the shell spins only where some copy leads).
     led: u32,
     /// The steady time of the last Raft tick; none before the first `Tick`.
     ticked: Option<u64>,
@@ -1478,27 +1477,6 @@ impl Drive {
         for r in m.responses {
             self.held.push_back(Held { mark, key, m: r });
         }
-    }
-}
-
-/// With the tally: what Node's steps did in their order,
-/// for the world's `after-lapse` monitor (spec/SHELL.md 5.1).
-#[cfg(feature = "tally")]
-impl crate::Node {
-    /// From now on, this life keeps what each step does, in order, for
-    /// [`crate::Node::take_done`]. Without it nothing is kept, so a
-    /// server's room is as it was.
-    pub fn keep_done(&mut self) {
-        if let Some(d) = self.drive.as_mut() {
-            d.done.get_or_insert_with(Vec::new);
-        }
-    }
-
-    /// What the steps did since the last take, in the order Node did it:
-    /// each batch sealed, each entry applied and each gain taken. Empty
-    /// unless [`crate::Node::keep_done`] was asked.
-    pub fn take_done(&mut self) -> Vec<Done> {
-        self.drive.as_mut().and_then(|d| d.done.as_mut()).map(core::mem::take).unwrap_or_default()
     }
 }
 
