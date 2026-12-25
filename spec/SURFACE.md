@@ -1040,17 +1040,17 @@ Each is asked before the step it names, A16 if it names none. Where something is
   - `methods-only`, which lists the methods;
   - an `if` that is not built, which names the five that are;
   - the 50 ms in `retryAfter` of `backpressure`;
-  - the fault printer's two places, "an assignment's set(fn)" and "set(fn)'s async fn".
+  - the fault printer's two places, "an assignment's set(fn)" and "set(fn)'s async fn";
+  - a stream's `no-rows`, a leader's and `data`'s, each a detail and a hint, and `config`'s three details of `rows` (5.18).
 - **20. What a room write's answer carries** (5.9). Built: its last record's version, no `value`, the key `[room]`. The other ways: each row's version, or the room's rows after it with a size rule of their own.
 - **21. The words of rooms and merges** (5.9), the builder's too: the hints of a room written another way, of `room-too-large`, of the `bad-arg`s of the room forms and of `op.merge`, and of a handler's room write on its own group (`ROOM_OWN`). And one limit: a row in `room.set` nests at most 59 deep where a row alone nests 60, since the room's object counts as a level. Lifting it moves a fixed limit.
 - **22. Where a user resource's depth comes from** (7.2 item 19). API.md 3.10 gives `depth: 2` on the open, and a browser learns it from the resource's log, which slice 2's settings record holds. A client learns a stream so too (7.2 item 40). Which step builds it is the owner's. Before A7, whose reads at depth 2 need it.
 - **23. The keys of a merge's and a room write's records are copied twice**, where CP2 says a change is copied from its ask once (kernel DESIGN 5.5). Their values are copied once, as a plain write's change and an op's are. The other way: a record writer that takes a key's parts apart, which changes the judge's one path for a record. Before a bar times either write.
 - **24. From when a ttl counts** (5.13 pick 1). Built: from the writer time of the step that judges the write, but while the batch before waits for its place in the log, from the last step before that wait. A row may so go up to a batch's wait before its ttl has passed since the write reached the leader. API.md says "never before". The other way: stamp the end at the seal.
 - **25. A touch of a row too large for one record** (5.13 pick 7) is refused `too-large`, since a touch logs the row's value whole. The other way: a record kind that resets an end with no value, a new byte shape.
-- **26. `touch()` with no `ttl`** (5.13 pick 7). Answered (V5-81, [card 0025](cards/0025-touch-length.md)): a record that sets an end keeps its length, and `touch()` resets the end to W plus it. Built: 5.13 picks 4 and 6 to 8.
 - **29. A repeat of a logged `fenced` carries no current** (5.16 pick 4), as in items 12 and 16. The way: the refusal's outcome carries field 13, so every copy keeps the fence as its kept answer's current (a byte form); or the promise read as "on the first answer".
 
-Answered, and cited by number: 1, steps beside slice 2 (V5-66); 9, what `equals` may cost (V5-70); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72).
+Answered, and cited by number: 1, steps beside slice 2 (V5-66); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72).
 
 ### 7.4 Edits to other pages
 
