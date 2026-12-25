@@ -94,8 +94,12 @@ pub struct Opts {
     pub rendezvous: SocketAddr,
     /// The table's beat: Node's `ping.ms`.
     pub beat_ms: u64,
-    /// The seed of the take-over's waits and of the table's hashes.
-    pub seed: u64,
+    /// The life's seed, which the nonce of each `HELLO` the host sends is
+    /// made from, as a member link's is: a caller may learn it.
+    pub seed: [u8; 16],
+    /// The life's key, which no peer learns: the table's hashes take its
+    /// first half, the take-over's waits its second.
+    pub key: [u8; 16],
     /// The link threads' dials, whose limits a link to the host keeps too:
     /// `read` bytes at most a read.
     pub dials: Dials,
@@ -124,7 +128,7 @@ pub fn start(o: Opts, watch: Arc<Watch>, stop: Arc<AtomicBool>) -> std::io::Resu
 
 fn run(o: Opts, watch: &Watch, stop: &AtomicBool, mut poll: Poll) {
     let mut events = Events::with_capacity(256);
-    let mut takeover = Takeover::new(o.seed);
+    let mut takeover = Takeover::new(half(&o.key, 1));
     let beat = o.beat_ms.max(1);
     let (mut fails, mut ups) = (0, 0);
     let mut next_try = Some(now_ms());
@@ -148,7 +152,7 @@ fn run(o: Opts, watch: &Watch, stop: &AtomicBool, mut poll: Poll) {
             next_try = None;
             if let Ok(mut l) = TcpListener::bind(o.rendezvous) {
                 if poll.registry().register(&mut l, LISTENER, Interest::READABLE).is_ok() {
-                    host = Some(Host::new(l, o.seed, o.dials));
+                    host = Some(Host::new(l, &o));
                     watch.hosting.store(true, Ordering::Relaxed);
                 }
             }
@@ -201,22 +205,33 @@ struct Host {
     fx: Effects,
     conns: BTreeMap<u32, Conn>,
     next: u32,
-    seed: u64,
+    seed: [u8; 16],
     dials: Dials,
 }
 
 impl Host {
-    fn new(listener: TcpListener, seed: u64, dials: Dials) -> Host {
-        let (dir, fx, conns) = (Directory::new(seed), Effects::new(), BTreeMap::new());
-        Host { listener, dir, fx, conns, next: 1, seed, dials }
+    fn new(listener: TcpListener, o: &Opts) -> Host {
+        let (dir, fx, conns) = (Directory::new(half(&o.key, 0)), Effects::new(), BTreeMap::new());
+        Host { listener, dir, fx, conns, next: 1, seed: o.seed, dials: o.dials }
+    }
+
+    /// The next link number: from 1 up, below [`HOSTED`], and none a live
+    /// link holds.
+    fn number(&mut self) -> u32 {
+        loop {
+            let n = self.next;
+            self.next = if n + 1 >= HOSTED { 1 } else { n + 1 };
+            if !self.conns.contains_key(&n) {
+                return n;
+            }
+        }
     }
 
     fn accept(&mut self, poll: &Poll) {
         loop {
             match self.listener.accept() {
                 Ok((mut stream, _)) => {
-                    let link = self.next;
-                    self.next = self.next.wrapping_add(1).max(1);
+                    let link = self.number();
                     let token = Token(usize::try_from(link).unwrap_or(usize::MAX - 1) + 1);
                     if poll.registry().register(&mut stream, token, Interest::READABLE | Interest::WRITABLE).is_ok() {
                         let _ = stream.set_nodelay(true);
@@ -286,7 +301,8 @@ impl Host {
             let Some(h) = caller else { return self.end(link) };
             let mut own = Vec::new();
             frame::begin(&mut own);
-            let _ = put_hello(&mut own, &Hello::directory(VERSION, nonce(self.seed, link)));
+            let nonce = crate::link::nonce(&self.seed, HOSTED | link);
+            let _ = put_hello(&mut own, &Hello::directory(VERSION, nonce));
             let _ = frame::seal(&mut own, VERSION, &[]);
             if let Some(c) = self.conns.get_mut(&link) {
                 c.up = true;
@@ -359,10 +375,14 @@ impl Host {
     }
 }
 
-/// The nonce of the directory's `HELLO` on `link`.
-fn nonce(seed: u64, link: u32) -> [u8; 16] {
-    let mut n = [0; 16];
-    n[..8].copy_from_slice(&seed.to_le_bytes());
-    n[8..12].copy_from_slice(&link.to_le_bytes());
-    n
+/// The bit a host's link number carries in its `HELLO`'s nonce, bit 31,
+/// which no link thread's number does: so no nonce of the host's is one
+/// of the link threads', made from the same seed.
+const HOSTED: u32 = 1 << 31;
+
+/// Half `i` of `key`, as a number.
+fn half(key: &[u8; 16], i: usize) -> u64 {
+    let mut h = [0; 8];
+    h.copy_from_slice(&key[i * 8..i * 8 + 8]);
+    u64::from_le_bytes(h)
 }

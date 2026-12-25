@@ -484,8 +484,7 @@ impl Server {
         // 2.13, "The take-over").
         let dirhost = match (o.rendezvous, &watch) {
             (Some(rendezvous), Some(w)) if rendezvous.ip().is_loopback() => {
-                let seed = u64::from_le_bytes(seed[..8].try_into().unwrap_or([0; 8]));
-                let d = crate::dirhost::Opts { rendezvous, beat_ms: o.raft.ping_ms, seed, dials: o.links };
+                let d = crate::dirhost::Opts { rendezvous, beat_ms: o.raft.ping_ms, seed, key, dials: o.links };
                 Some(crate::dirhost::start(d, Arc::clone(w), Arc::clone(&stop))?)
             }
             _ => None,
