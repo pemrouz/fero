@@ -233,7 +233,9 @@ start() {
     mkfifo "$work/in$i"
     set -- "$sbin"
     if [ -n "$alone" ] && [ $i = $measured ]; then set -- taskset -c "$alone" "$sbin"; fi
-    FERO_BARE_METER=$meter FERO_BARE_DIALS=$dials FERO_BARE_TLS=$tlsdir FERO_BARE_TAPE=$tape FERO_BARE_LEAD=1 FERO_BARE_ASKS=1 "$@" "$work/s$i" "$hosts" $i <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
+    d=$dials
+    [ $i = $measured ] && [ -n "${PINS_DIALS_MEASURED:-}" ] && d=$PINS_DIALS_MEASURED
+    FERO_BARE_METER=$meter FERO_BARE_DIALS=$d FERO_BARE_TLS=$tlsdir FERO_BARE_TAPE=$tape FERO_BARE_LEAD=1 FERO_BARE_ASKS=1 "$@" "$work/s$i" "$hosts" $i <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
     eval "bare$i=\$!"
     pids="$pids $!"
   done
@@ -438,9 +440,10 @@ if [ -n "$short" ]; then
   to11=6
 fi
 # PINS_LINKS and PINS_RATE, if set, replace perf11's links and writes a
-# second, for delivery's look (spec/SHELL.md 5.5, PERF-11's round): a
-# reading at another size is recorded, never judged.
-if [ -n "${PINS_LINKS:-}${PINS_RATE:-}" ]; then
+# second, and PINS_DIALS_MEASURED the measured server's dials alone, for
+# delivery's look (spec/SHELL.md 5.5, PERF-11's round): such a reading is
+# recorded, never judged.
+if [ -n "${PINS_LINKS:-}${PINS_RATE:-}${PINS_DIALS_MEASURED:-}" ]; then
   links11=${PINS_LINKS:-$links11}
   rate11=${PINS_RATE:-$rate11}
   judged="recorded: $links11 links, $rate11 writes a second"
