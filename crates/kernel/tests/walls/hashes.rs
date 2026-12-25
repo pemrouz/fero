@@ -90,7 +90,7 @@ const HASH_READ_SITES: [(&str, &str, usize, &str); 16] = [
         "rowless.rs",
         "records",
         1,
-        "the apply from bytes of a group that keeps no rows walks its read batch's records once, for its tables; the apply from tail rows walks the rows",
+        "the apply from bytes of a group that keeps no rows walks its read batch's records once, for its tables",
     ),
     (
         "apply/run.rs",

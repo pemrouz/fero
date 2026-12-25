@@ -204,11 +204,7 @@ impl Group {
                 off = false
             )
         });
-        if mine && !self.keeps_rows {
-            // A group that keeps no rows folds no record: one test a batch
-            // (`stream-rows.1`; `rowless.rs`), here and from bytes.
-            self.rowless_rows(e);
-        } else if mine {
+        if mine {
             // Runs are looked for only in a batch a merge was judged into
             // (spec/SURFACE.md 5.14), so every other batch walks a loop with
             // no look for one; whether or not something listens, since a
@@ -562,7 +558,8 @@ impl Group {
                 Spot::Overlay(o) => To::Overlay(o),
                 // A change on a key with no place and no overlay entry: a
                 // field write the judge took on a row not there, with
-                // `judged-writes.6` off. It changes nothing, as from bytes.
+                // `judged-writes.6` off, or any set of a group that keeps
+                // no rows (`rowless.rs`). It changes nothing, as from bytes.
                 Spot::None => continue,
             };
             // Made at the call, so a plain record's apply carries no more than a test.
@@ -881,7 +878,7 @@ fn end_after(e: Entry<'_>, value: TailBytes, locks: bool) -> Ending {
 
 /// The answer kept for a tail row's record, as [`kept`] gives it for the
 /// same record read from bytes.
-pub(crate) fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> Kept {
+fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> Kept {
     let (code, version, current, skipped) = kind.told(v, before);
     Kept::new(number, code, skipped, version, current, index)
 }

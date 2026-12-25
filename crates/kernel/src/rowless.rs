@@ -5,23 +5,28 @@
 //!
 //! - **The flag**, set by Node at the open ([`Group::keep_rows`]), before
 //!   the group takes any input. Off, every group keeps rows.
-//! - **The judge.** Each of its writes comes here, off the plain write's
-//!   path: `judge.rs` sends it to its cold path by one `or` a write, and
-//!   the warming warms none (`warm.rs`). Past the stream's check, what any
-//!   group leaves out by the form is left out; then anything but a
-//!   whole-row set with no guard, op, ttl or tie is `no-rows`, a final
-//!   refusal; then the take. A batch is judged whole as any batch, its
-//!   items here (`whole.rs`). Nothing reads or keeps a key: no probe of the
-//!   key index, no place's log-end facts, no overlay row, no end, no tie.
-//! - **The apply** folds no record: one test a batch, on the leader's
-//!   apply from its tail rows and on the apply from bytes (`apply.rs`).
-//!   The slots' sequences, the stream table, the writer time and the
-//!   ended sessions are applied as any group's, so a follower's tables and
-//!   a leader's agree. The fold of the log's tail at a gain and
-//!   after a drop reads no key either (`lead.rs`).
+//! - **The judge.** A step of such a group runs its own copy of the
+//!   judge's loop, picked by one test a step (`judge.rs`), so a plain
+//!   step's loop holds no test; it warms nothing, and each write comes
+//!   here. Past the stream's check, what any group leaves out by the form
+//!   is left out; then anything but a whole-row set with no guard, op, ttl
+//!   or tie is `no-rows`, a final refusal; then the take. A batch is judged
+//!   whole as any batch, its items here (`whole.rs`). Nothing reads or
+//!   keeps a key: no probe of the key index, no place's log-end facts, no
+//!   overlay row, no end, no tie.
+//! - **The apply** folds no record. From bytes, one test a batch
+//!   (`apply.rs`) sends the batch here. A leader's apply from its tail rows
+//!   is any group's: no row the judge kept here has a place or an overlay
+//!   row, so its walk folds none. The slots' sequences, the stream table,
+//!   the writer time and the ended sessions are applied as any group's, so
+//!   a follower's tables and a leader's agree. The fold of the log's tail
+//!   at a gain and after a drop reads no key either (`lead.rs`).
+//!
+//! What is called from here and from the plain path is called out of line
+//! here, or always inlined there: a second call moved the plain path's
+//! inlining, and a plain write's count with it.
 
 use rule::rule;
-use wire::answer::LAPSED;
 use wire::ask::{check_mark, Guard, Write};
 use wire::batch::Batch;
 use wire::change::Type;
@@ -31,7 +36,7 @@ use wire::record::Body;
 use wire::value::{part, Part, BYTES};
 use wire::Version;
 
-use crate::apply::{kept, kept_of, note, parts, slot_of_row, version};
+use crate::apply::{kept, note, parts, slot_of_row, version};
 use crate::batch::Put;
 use crate::chunks::Chunks;
 use crate::effect::{Effects, Verdict};
@@ -53,14 +58,27 @@ impl Group {
         self.keeps_rows = rule!("stream-rows.1", keep, off = true);
     }
 
+    /// A step's `asks` in a group that keeps no rows: [`Group::asks`]'s
+    /// loop with no warming, each write judged by [`Group::rowless`].
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn rowless_asks(
+        &mut self,
+        c: &mut Chunks,
+        asks: &[Ask<'_>],
+        own: bool,
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) {
+        self.judge_asks::<true>(c, asks, own, held, fx);
+    }
+
     /// An ask whose item is the write `w`, in a group that keeps no rows,
     /// past the door's cap: a batch, judged whole with its items here; a
     /// room write, left out as [`Group::room_write`] leaves one out, else
     /// `no-rows`; any other, past its stream's check, by
-    /// [`Group::publish`]. `never`: no batch takes it in. Gives whether
-    /// the step stops here: never, since nothing taken here holds more
-    /// than the door reckoned.
-    #[cold]
+    /// [`Group::publish`]. `never`: no batch takes it in. Nothing taken
+    /// here holds more than the door reckoned, so the step never stops here.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn rowless(
         &mut self,
@@ -71,12 +89,12 @@ impl Group {
         never: bool,
         held: &dyn Held,
         fx: &mut Effects,
-    ) -> bool {
+    ) {
         if ask.parts.count != 1 {
             self.batch(c, ask, w, own, never, held, fx);
-            return false;
+            return;
         }
-        let Some(seat) = self.admit(ask, w, own, fx) else { return false };
+        let Some(seat) = self.admit(ask, w, own, fx) else { return };
         if w.room {
             let object = matches!(w.change.value().map(part), None | Some(Ok(Part::Object(_))));
             if own || check_mark(ask.parts.stream, w.marked).is_err() || !object {
@@ -84,10 +102,9 @@ impl Group {
             } else {
                 self.refuse(ask, w, seat, Spot::None, NO_ROWS, Version::ZERO, fx);
             }
-            return false;
+            return;
         }
         self.publish::<false>(ask, w, seat, never, fx);
-        false
     }
 
     /// Judges `w`, an ask's one write or with `B` an item of a batch, in a
@@ -139,29 +156,6 @@ impl Group {
         }
     }
 
-    /// The leader's apply of entry `e` from its tail rows, in a group that
-    /// keeps no rows: each row's slot sequence, a session's end, and its
-    /// record's note in its stream with the answer kept, as
-    /// [`Group::apply`]'s walk of the rows makes them; no change is folded.
-    pub(crate) fn rowless_rows(&mut self, e: Entry<'_>) {
-        let Group { next, seq, streams, time, tail, lapses, .. } = self;
-        let Some(b) = tail.front() else { return };
-        time.apply(b.time);
-        touch!(self.tally, time, 8);
-        for r in tail.front_rows() {
-            seq.apply(r.slot, r.seq);
-            touch!(self.tally, seqs, 8);
-            touch!(self.tally, streams, 8 + size::<Kept>());
-            if matches!(r.kind, Kind::Refusal(LAPSED)) {
-                lapses.ended_applied(streams.stream_of(r.sid));
-                continue;
-            }
-            let k = kept_of(r.kind, r.number, version(e.index, r.seq), Version::ZERO, e.index);
-            note(streams, r.sid, r.floor, k);
-        }
-        *next += u64::from(b.rows);
-    }
-
     /// The apply from bytes of `batch`, entry `e`'s, read and its head
     /// checked, in a group that keeps no rows: each record's slot
     /// sequence, a session's end and its note in its stream, as the walk
@@ -171,6 +165,8 @@ impl Group {
     /// # Panics
     /// On a bare mark to a slot past the group's count or `wire`'s 4,096,
     /// which no judge of this group takes.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn rowless_bytes(&mut self, e: Entry<'_>, batch: &Batch<'_>) {
         let Group { opts, next, seq, streams, lapses, .. } = self;
         let mask = opts.mask();

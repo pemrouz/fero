@@ -5,8 +5,7 @@
 //! found, then both cache lines of the places found touched, each pass over
 //! all the asks before the next, so their cache misses overlap. The find
 //! each warming makes is the ask's one probe of the key index: the judge
-//! goes on from where it stopped (`end.rs`, CP3). A group that keeps no rows
-//! reads no key, so it warms none (`stream-rows.1`; `rowless.rs`).
+//! goes on from where it stopped (`end.rs`, CP3).
 
 use wire::num::ix;
 
@@ -63,9 +62,6 @@ impl Warm {
 impl Group {
     /// The passes of the warming, over a step's `asks`.
     pub(crate) fn warm(&mut self, c: &Chunks, asks: &[Ask<'_>]) {
-        if !self.keeps_rows {
-            return;
-        }
         let Group { index, warm, .. } = self;
         warm.hashes.clear();
         warm.found.clear();

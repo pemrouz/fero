@@ -179,9 +179,30 @@ impl Group {
     /// stream; an ask from outside that names it is left out before the
     /// stream check (`hand.rs`; DESIGN 2.5).
     pub(crate) fn asks(&mut self, c: &mut Chunks, asks: &[Ask<'_>], own: bool, held: &dyn Held, fx: &mut Effects) {
-        self.warm(c, asks);
+        if self.keeps_rows {
+            self.judge_asks::<false>(c, asks, own, held, fx);
+        } else {
+            self.rowless_asks(c, asks, own, held, fx);
+        }
+    }
+
+    /// [`Group::asks`]'s loop; with `ROWLESS`, a group's that keeps no
+    /// rows, which warms nothing and judges each write in `rowless.rs`.
+    /// One test a step picks it, so a plain step's loop holds no test.
+    #[inline(always)]
+    pub(crate) fn judge_asks<const ROWLESS: bool>(
+        &mut self,
+        c: &mut Chunks,
+        asks: &[Ask<'_>],
+        own: bool,
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) {
+        if !ROWLESS {
+            self.warm(c, asks);
+        }
         // The warming's lists hold the asks with a key; `k` counts them.
-        let (mut k, rowless) = (0u32, !self.keeps_rows);
+        let mut k = 0u32;
         for (i, ask) in (0u32..).zip(asks) {
             // The cap (`links.4`'s batch half; spec/SHELL.md 2.6), before
             // anything of the ask is judged: one that does not fit what is
@@ -216,8 +237,11 @@ impl Group {
                     } else if self.open.level != crate::full::Level::Room && crate::full::refused(ask, w, fx) {
                         // A full disk (spec/HEAL.md 2.11): a data write is
                         // refused at once, before its stream is read.
+                    } else if ROWLESS {
+                        // Each write of a group that keeps no rows.
+                        self.rowless(c, ask, w, own, fit == Fit::Never, held, fx);
                     } else if ask.parts.count != 1
-                        || (w.room | (w.ttl != 0) | w.tie | matches!(w.guard, Guard::Lock(..)) | rowless)
+                        || (w.room | (w.ttl != 0) | w.tie | matches!(w.guard, Guard::Lock(..)))
                     {
                         // A batch, or a room write (spec/SURFACE.md 5.9),
                         // whose records the walk of its room tells: one
@@ -227,8 +251,7 @@ impl Group {
                         // row's end too (5.13 pick 8), a touch with none
                         // among them (`TTL_KEPT`, pick 7), a tied one
                         // (5.17), or one under a lock, whose first record
-                        // holds the lock (5.16). And each write of a group
-                        // that keeps no rows (`rowless.rs`).
+                        // holds the lock (5.16).
                         if self.cold(c, ask, w, k, own, fit == Fit::Never, held, fx) {
                             fx.full = Some(i);
                             return;
@@ -962,12 +985,11 @@ impl Group {
         self.tie_moved::<B>(c, spot, tie);
     }
 
-    /// A batch, a room write, a write with a ttl or a lock, or any write of
-    /// a group that keeps no rows ([`Group::rowless`]), off the plain
-    /// write's path: gives whether the step stops here, a room write that
-    /// fills the open batch while it holds records ([`Group::room_write`]),
-    /// or a write with a ttl or a lock that does not fit what is left of it
-    /// ([`Group::one`]).
+    /// A batch, a room write, or a write with a ttl or a lock, off the
+    /// plain write's path: gives whether the step stops here, a room write
+    /// that fills the open batch while it holds records
+    /// ([`Group::room_write`]), or a write with a ttl or a lock that does
+    /// not fit what is left of it ([`Group::one`]).
     #[cold]
     #[allow(clippy::too_many_arguments)]
     fn cold(
@@ -981,9 +1003,6 @@ impl Group {
         held: &dyn Held,
         fx: &mut Effects,
     ) -> bool {
-        if !self.keeps_rows {
-            return self.rowless(c, ask, w, own, never, held, fx);
-        }
         if w.room {
             return self.room_write(c, ask, w, own, never, held, fx);
         }
@@ -1236,6 +1255,10 @@ impl Group {
     /// by a write's take rule on its stream and taken as a record of its
     /// own, kind 2, with its slot and no key, so its mark commits with it.
     /// Its answer is done with no version.
+    ///
+    /// Always inline: the loop of a group that keeps no rows calls it too
+    /// (`rowless.rs`), which left the plain step's call out of line.
+    #[inline(always)]
     fn bare(&mut self, ask: &Ask<'_>, slot: u16, fx: &mut Effects) {
         let p = &ask.parts;
         let sent = Sent::of(ask);
