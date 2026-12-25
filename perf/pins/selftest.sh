@@ -81,6 +81,9 @@ want m.txt 'meter server 1 thread 0 (group none): 0.20 us on a processor less th
 want m.txt "meter server 1: the 3 kernel threads' work summed 3.10 us a write answered; the busiest 1.50 us"
 want m.txt 'meter server 1: the tape took 3.00 MB a second'
 want m.txt 'meter server 1: 4.20 us on a processor less the spin a write answered'
+# PERF-11's look counts deliveries in place of writes answered.
+python3 -I "$look" meter "$fake/one-meter-2/out1" 1 2000000:delivery "$fake/one-meter-2/threads-3" "$fake/one-meter-2/threads-13" >"$fake/d.txt"
+want d.txt 'meter server 1: 4.20 us on a processor less the spin a delivery'
 python3 -I "$look" split "$fake"/one-meter-? -- "$fake"/group-meter-? >"$fake/s.txt"
 want s.txt "split server 1: one's kernel thread 4.20 us a write (middle of 4.00, 4.20, 4.40)"
 want s.txt 'split server 1: (a) holds: group ab12:0 answers 52.0 % (middle of 52.0, 52.0, 52.0); group ab12:1 answers 48.0 % (middle of 48.0, 48.0, 48.0), within 35 to 65 %'

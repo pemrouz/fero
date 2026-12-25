@@ -1236,7 +1236,7 @@ The readings on shared threads, beside the build before them and one kernel thre
 
 #### PERF-09's look
 
-This finds where a server's time goes when a pin misses. `PINS_METER=1` on `perf09` or `perf09-writer` turns on `bare`'s meter (`io::meter`) and reads every thread from `/proc` at seconds 3 and 13. `PINS_KEEP=<dir>` keeps the files, and `perf/pins/look.py` reads them.
+This finds where a server's time goes when a pin misses. `PINS_METER=1` on `perf09`, `perf09-writer` or `perf11` turns on `bare`'s meter (`io::meter`) and reads every thread from `/proc` at seconds 3 and 13. `PINS_KEEP=<dir>` keeps the files, and `perf/pins/look.py` reads them.
 1. *A thread is the cause* when it had work for at least 90 % of the window: for a kernel thread its steps and their effects by the meter, for any other its time on a processor plus its time waiting for one.
 2. *If none is,* look at the waits in turn: the journal's writes and flushes (90 %), a follower's busiest thread by rule 1, then the box (95 % busy, with the thread waiting over 10 %).
 3. *Work a write* is a kernel thread's time on a processor less its spin, over the writes answered. A piece with 5 % or more of the work is a candidate for a cut.
