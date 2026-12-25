@@ -222,6 +222,7 @@ Past step 5 only writes go on. Step 6 reads the ask's form and the row's shape, 
 | Step 6 | Answer |
 |---|---|
 | what the judge leaves out for anything but a name of its path | left out |
+| on a resource that keeps no rows, anything but a whole-row set with no guard, op, ttl or tie (A resource that keeps no rows, below) | `no-rows` (`stream-rows.1`) |
 | `__proto__` at any step of the path | `bad-key` (`shape-rule.2`) |
 | a ttl on a field write, on an op on a field, or on a merge | `field-ttl` (`field-records.2`) |
 | a ttl before the term's first seal | `retry` |
@@ -381,13 +382,21 @@ A **tied** row goes when its session lapses (SURFACE 5.17). The tie is the strea
 - **The removes** (`presence-rows.6`). A fed lapse queues the session on the leader's copy. At the next seal, after the ends', the leader logs an expiry of each row tied to it at the log end, reason 4, while each fits the batch; the rest wait for the next seal. A gain queues each fed session with rows tied at the log end. A group that takes no write still seals, with no wake: the step that feeds the lapse notes the group, as each fact does (a gain, a drop, the `Appended` of a batch a seal filled first), and Node seals the groups a step notes at its end. A follower queues nothing.
 - **A marked write, a write in stream 0 or of a stream with bit 63** with bit 1 is `BadKind` where it is read, since no lease binds those streams.
 
+#### A resource that keeps no rows
+
+A resource opened with `rows: false`, which API.md calls a stream (SURFACE 5.18), logs its records and sends them on, and folds none into a store (`stream-rows.1`). Its groups keep no rows.
+- **Told at the open.** Node reads `rows` in call 8's options and in form 10's, and nothing else there, and tells each group it holds of the resource by a call on the group; `GroupOpts` stays as it is. Such a copy keeps no rows whether it leads or not.
+- **The judge.** Past step 5, one test of the group's flag. Such a group's write is judged by its writer's stream numbers and its form alone. It takes a whole-row set with no guard, op, ttl or tie, and a bare mark; anything else is `no-rows`, final, a remove too, since step 8 reads whether its row is there. It probes no key index, warms none, and keeps no log-end facts of a key: no place's, no overlay row, no end, no tie. Its answer's version is its record's.
+- **The apply** folds no record of such a group's batch, on a leader or a follower: one test a batch, not a record, so a plain group's apply pays one branch a batch. The stream table, the slot sequences and the writer time are applied as any group's. No place, notice, end or tie is made, the row count stays 0 and a snapshot holds no rows.
+- **Off** (`stream-rows.1`), the group keeps rows as any group does.
+
 #### Refusals, and what a resend is told
 
 | Kind | Which | Record | When it goes |
 |---|---|---|---|
 | sent again by the client | `moved`, `gap`, `retry` | none | at once |
 | the caller's or left out | `forbidden`, `LEFT_OUT` | none | at once |
-| final | `conflict`, `absent-row`, `bad-shape`, `bad-key`, `sparse-hole`, `too-large`, `field-ttl`, `cross-partition`, `unencodable`, `room-too-large` | a first send's: none. A resend's, or a marked write's on any copy: an outcome record with its code | with no record, it rests on the log end; with one, at its commit |
+| final | `conflict`, `absent-row`, `bad-shape`, `bad-key`, `no-rows`, `sparse-hole`, `too-large`, `field-ttl`, `cross-partition`, `unencodable`, `room-too-large` | a first send's: none. A resend's, or a marked write's on any copy: an outcome record with its code | with no record, it rests on the log end; with one, at its commit |
 
 A first send is copy 0 (`client-sessions.7`). A resend's refusal is logged so that every copy of the ask gets the same answer though the row changes; the slot's mark then covers it. `too-large` is not logged when even the row's steps could not fit a batch, nor for a call.
 

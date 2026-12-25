@@ -531,8 +531,8 @@ An open passes these in order:
 4. The role (`open.1`): `server: true`, or any key only a server has (`SERVER_KEYS`), makes it a server's open, and `server: false` a client's. The client is loaded only then, by a dynamic import.
 5. A process setting unlike the running server's is `config` (`config-cascade.3`).
 6. An empty name, or one that starts with `#`, is `bad-name`.
-7. The options must be ones this build takes: `server`, `listen`, `dir`, `copies`, `standbys`, `methods`. `copies` must equal the founding's count of voters, `standbys` must be 0, and `listen: false` needs a founding of one voter. Anything else is `config`.
-8. Call 8, once a name. A second open of the name joins the first.
+7. The options must be ones this build takes: `server`, `listen`, `dir`, `copies`, `standbys`, `methods`, `rows`. `copies` must equal the founding's count of voters, `standbys` must be 0, and `listen: false` needs a founding of one voter. `rows` is `false`, a stream (SURFACE 5.18), or `true`, as if left out, and `rows: false` takes no `methods`. Anything else is `config`.
+8. Call 8, once a name, its options `{ rows: false }` for a stream, else `{}`. A second open of the name joins the first; one with another `rows` is `config`, naming both. A stream's handle throws `no-rows` on `data` (`stream-rows.2`).
 
 It resolves at kind 10, when this copy holds the resource and can read it (`open.2`).
 
