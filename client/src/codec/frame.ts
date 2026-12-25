@@ -48,6 +48,9 @@ export const HELLO = 0x01
 export const DOOR = 0x02
 export const PING = 0x03
 export const DIAG = 0x04
+/** The directory's lookup and its answer (SHAPES 7.3; heal.ts): a client's on a directory link. */
+export const LOOKUP = 0x07
+export const LISTING = 0x08
 /** The Raft family (7.4), 0x10 to 0x18. */
 export const VOTE = 0x10
 export const REPAIRED = 0x18
@@ -64,13 +67,13 @@ const U32_MAX = 0xffffffff
 /**
  * The flag bits a verb read here names: PING's state (bit 0 draining, bit 1 retiring), ASK's
  * resource check (bit 0; bit 1 is kept for slice 7's trace context, so it is not named yet),
- * ANSWER's four, and SNAP's part (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece). HELLO, SUB, DELTA and END name
- * none. VerbNotYet for a verb SHAPES 11.1 lists that is not read here, BadVerb for one it does
+ * ANSWER's four, and SNAP's part (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece). HELLO, SUB, DELTA, END, LOOKUP and
+ * LISTING name none. VerbNotYet for a verb SHAPES 11.1 lists that is not read here, BadVerb for one it does
  * not list.
  */
 export const flagsNamed = (verb: number): number => {
   switch (verb) {
-    case HELLO: case SUB: case DELTA: case END: return 0
+    case HELLO: case SUB: case DELTA: case END: case LOOKUP: case LISTING: return 0
     // Bits 2 (disk full) and 3 (drained) are a member's alone (SHAPES 7.3 PING field 2): Node pings
     // member links only (spec/SHELL.md 2.6, `link-pings.1`), so no client link carries them.
     case PING: return 0b11

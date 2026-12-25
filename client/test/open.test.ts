@@ -97,16 +97,16 @@ test('a server\'s option on a client\'s open is refused config (open.1)', async 
   }
 })
 
-test('server: false and hosts are taken; any other key, and no hosts, are refused config', async () => {
+test('server: false, hosts and rendezvous are taken; any other key, both lists, and an empty one, are refused config', async () => {
   const s = new Script()
   const f = await opened(s, 'orders', { server: false, hosts: 'a' })
   assert.equal(f.name, 'orders')
-  for (const opts of [{ hosts: 'a', rendezvous: 'x' }, { hosts: 'a', project: 'p' }, { hosts: 'a', hold: 'all' }, {}, { hosts: [] }, { hosts: [''] }]) {
+  for (const opts of [{ hosts: 'a', rendezvous: 'x' }, { hosts: 'a', project: 'p' }, { hosts: 'a', hold: 'all' }, { hosts: [] }, { hosts: [''] }, { rendezvous: [] }, { rendezvous: [3] }]) {
     const e = await open('other', opts as never, s.client).then(() => null, (x: unknown) => x)
     assert.ok(e instanceof FeroError && e.code === 'config' && e.outcome === 'refused', JSON.stringify(opts))
   }
   const r = await open('other', { hosts: 'a', rendezvous: 'x' } as never, s.client).catch((x: FeroError) => x)
-  assert.match((r as FeroError).hint, /not built yet/)
+  assert.match((r as FeroError).hint, /not both/)
   assert.equal(await codeOf(open('', { hosts: 'a' }, s.client)), 'bad-name')
   assert.equal(await codeOf(open('#sessions', { hosts: 'a' }, s.client)), 'bad-name')
 })

@@ -84,11 +84,11 @@ One link an address (`links.1`), which carries every resource. The first message
 Refused at issue:
 
 - `bad-name`: a name that is empty, starts with `#`, is too long for a frame, or has no UTF-8 form.
-- `config`: no `hosts`; any key but `hosts` and `server: false` (a server's keys, `rendezvous` and unknown ones alike).
+- `config`: both `hosts` and `rendezvous`; an empty list, or an address that is not text, in either; any key but those two and `server: false` (a server's keys and unknown ones alike).
 
 The steps (`open.2`):
 
-1. A link to a seed, in `hosts` order.
+1. A link to a seed, in `hosts` order; with no `hosts`, the seeds a directory lists (below).
 2. One hint with the resource check. At the client's first open the hint of `#sessions` goes beside it, and the lease's first write (2.7).
 3. Once both hints are answered the open resolves: the layout and the leaders are known, and no rows are loaded.
 
@@ -98,6 +98,7 @@ The steps (`open.2`):
 | no answer in the resend span (2.4) | the same seed again |
 | `retry`, `no-leader`, a not-now code (70 to 89) | the same seed after its retry-after |
 | `moved` | the address it names; if that link is lost, the seeds again |
+| `wrong-cluster` | the address is dropped and the next tried (`soft-directory.8`); once every `hosts` address is dropped, the open ends `wrong-cluster` |
 | any other refusal | the open ends with that code. On `#sessions`' hint, every open that waits does |
 
 A failed open is forgotten, so the next open of the name starts again.
@@ -108,7 +109,9 @@ A failed open is forgotten, so the next open of the name starts again.
 
 **Config.** The one reader of flags, variables and files is `server/config.ts`, never `client/`: a browser's cone names no Node module, so a browser reads its call alone. On Node `hosts` and `server` come from the first of a flag, the call, a variable, then a `fero.opt.ts` file, and in each layer but the call the resource's own name comes first (`--fero.orders.hosts`, `FERO_ORDERS_HOSTS`). A `false` for `server` on any rung keeps the resource a client, and a `true` above it is refused `config`. `FERO_CONFIG=off` gives the call alone. `fero.connect(project)` reads its project the same way; one process keeps one project until `close()`, and another is refused `config` (`config-cascade.3`).
 
-Not built yet: the `rendezvous` option and the directory's lookup, with a try of the next address when a check fails (`soft-directory.8`) and every later link held to the first check's resource id (`soft-directory.13`; [HEAL](../spec/HEAL.md) 2.13); a group's incarnation read from an answer, and a link again after `wrong-cluster` (HEAL 2.15). Today a `wrong-cluster` ends the open; by V5-84 one from a `hosts` address is dropped as `soft-directory.8` drops any other, and the next tried (HEAL 2.13). `connect.wait` (API 3.1) is not built either.
+**Finding** (`find.ts`, [HEAL](../spec/HEAL.md) 2.13). With no `hosts`, a resource's seeds come from a directory: its `rendezvous` addresses (`127.0.0.1:3376` unless given) are dialed in turn as role directory, each link's `HELLO` must name the role directory and no project, and one `LOOKUP` asks for the name. The `LISTING`'s addresses are the seeds, in order. The first lookup goes at once; after a listing of none or a lost link, the next waits 100 ms, then twice the last, at most 5 s, and never gives up (`soft-directory.10`). A link to a directory closes once no lookup waits on it. A check answered `wrong-cluster`, or naming another id than the first check gave (`soft-directory.13`), drops its address; once every listed one is dropped, the client looks up again. Once a check is answered, the members it names are the seeds, and a lookup goes again only when each has failed since, while they are still tried (`soft-directory.9`). An attempt's answer whose check names another id is a fault of its link.
+
+Not built yet: a group's incarnation read from an answer, and a link again after `wrong-cluster` (HEAL 2.15); on Node a client's `rendezvous` comes from the call alone, not from a flag, a variable or a file. `connect.wait` (API 3.1) is not built either.
 
 ### 2.3 The lens and a write
 

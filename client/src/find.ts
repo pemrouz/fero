@@ -1,0 +1,243 @@
+// Where a resource's hints go (spec/HEAL.md 2.13, "Finding" and "The client's numbers"): the
+// `hosts` its open names, or, with none, what a directory lists for it and then the members its
+// check names. Each resource has its seeds (`Seeds`); the client's `Finder` puts each lookup on a
+// directory link (link.ts) to a `rendezvous` address and reads each `LISTING`.
+//
+// A lookup goes at once; after a listing that names nothing, or a lost link, the next waits
+// 100 ms, then twice the last, at most 5 s, and a listing with an address starts the wait again
+// (`soft-directory.10`). Each lookup after one that failed goes to the next `rendezvous` address.
+// A directory link closes once no lookup waits on it.
+//
+// An address whose check is answered `wrong-cluster`, or names another id than the first check
+// gave, is dropped and the next tried (`soft-directory.8`, `.13`): once each of `hosts` is
+// dropped the open ends `wrong-cluster`; once each listed address is, the resource looks up again
+// after the wait a listing that names nothing gives. Once a check is answered, the members it
+// names are the seeds; a lookup goes again only once each has failed since a check was last
+// answered, its link lost, its dial failed or its check refused, and they are still tried
+// (`soft-directory.9`).
+import { rule } from './rule.ts'
+import { type CheckAnswer } from './codec/answer.ts'
+import { type Listing, putLookup } from './codec/heal.ts'
+import { type Link, LinkFault, type Links } from './link.ts'
+
+/** The `rendezvous` a client with no `hosts` asks unless given (spec/HEAL.md 2.13). */
+export const RENDEZVOUS = '127.0.0.1:3376'
+/** The wait after the first lookup that names nothing, and the longest wait. */
+export const LOOK_MS = 100
+export const LOOK_MOST_MS = 5000
+
+/** Where one resource's hints go, and its lookups. */
+export class Seeds {
+  readonly name: string
+  /** The `rendezvous` addresses, empty when its open named `hosts`: those are never looked up. */
+  readonly rendezvous: readonly string[]
+  /** The addresses tried in turn: the hosts, a listing's, or the members a check named. */
+  list: readonly string[]
+  /** The addresses a check dropped (`soft-directory.8`). */
+  readonly #dropped = new Set<string>()
+  /** The list is the members a check named (`.9`); those that failed since. */
+  #members = false
+  readonly #failed = new Set<string>()
+  /** When the next lookup goes; null while none is to go. */
+  at: number | null
+  /** The last wait: 0 until a lookup named nothing or failed. */
+  wait = 0
+  /** The rendezvous address the next lookup goes to, by turn. */
+  turn = 0
+  /** The directory link its lookup is out or waits on, and its number once sent. */
+  on: Link | null = null
+  number = -1
+
+  constructor(name: string, hosts: readonly string[], rendezvous: readonly string[], now: number) {
+    this.name = name
+    this.list = hosts.slice()
+    this.rendezvous = hosts.length === 0 ? rendezvous.slice() : []
+    this.at = hosts.length === 0 ? now : null
+  }
+
+  /** Whether it finds through a directory. */
+  get finds(): boolean { return this.rendezvous.length > 0 }
+
+  /** The address of turn `turn` that is not dropped, or null while there is none. */
+  pick(turn: number): string | null {
+    const live = this.#dropped.size === 0 ? this.list : this.list.filter((a) => !this.#dropped.has(a))
+    return live.length === 0 ? null : live[turn % live.length] as string
+  }
+
+  /** Whether the seeds are the members a check named (`.9`): a refusal there is a failure, not a drop. */
+  get members(): boolean { return this.#members }
+
+  /**
+   * The check at `address` is refused, or named another id (`.8`, `.13`). Gives whether an
+   * address is left: with none left, a resource that finds looks up again after the wait a
+   * listing that names nothing gives.
+   */
+  drop(address: string, now: number): boolean {
+    if (this.list.includes(address)) this.#dropped.add(address)
+    if (this.pick(0) !== null) return true
+    if (this.finds && this.at === null && this.on === null) this.#later(now)
+    return false
+  }
+
+  /** A check was answered: the members it names are the seeds (`.9`). Off, the seeds stay. */
+  answered(check: CheckAnswer): void {
+    if (!this.finds) return
+    rule('soft-directory.9', () => {
+      const members: string[] = []
+      for (const g of check.groups) for (const m of g.members) if (!members.includes(m.address)) members.push(m.address)
+      this.list = members
+      this.#dropped.clear()
+      this.#members = true
+      this.#failed.clear()
+    })
+  }
+
+  /** The member at `address` failed: once each has since a check was answered, a lookup goes at once. */
+  fail(address: string, now: number): void {
+    if (!this.#members || !this.list.includes(address)) return
+    this.#failed.add(address)
+    if (this.#failed.size === this.list.length && this.at === null && this.on === null) this.at = now
+  }
+
+  /**
+   * A listing: its addresses are the seeds, the members still tried behind them, and the wait
+   * starts again. Gives whether it named an address. One that names none looks up again later.
+   */
+  listed(addresses: readonly string[], now: number): boolean {
+    this.on = null
+    this.number = -1
+    if (addresses.length === 0) {
+      this.turn++
+      this.#later(now)
+      return false
+    }
+    const kept = this.#members ? this.list.filter((a) => !addresses.includes(a)) : []
+    this.list = [...addresses, ...kept]
+    this.#dropped.clear()
+    this.#members = false
+    this.#failed.clear()
+    this.wait = 0
+    return true
+  }
+
+  /** Its directory link is lost: the next lookup goes to the next address, after the wait. */
+  lost(now: number): void {
+    this.on = null
+    this.number = -1
+    this.turn++
+    this.#later(now)
+  }
+
+  /** The next lookup after the growing wait; off, none goes again, and the open waits for good. */
+  #later(now: number): void {
+    this.wait = this.wait === 0 ? LOOK_MS : Math.min(this.wait * 2, LOOK_MOST_MS)
+    this.at = rule('soft-directory.10', () => now + this.wait, null)
+  }
+}
+
+/** The client's lookups: each resource that finds, and each directory link's lookups out. */
+export class Finder {
+  readonly #links: Links
+  readonly #seeds = new Set<Seeds>()
+  /** The lookups out, by directory link and number. */
+  readonly #out = new Map<Link, Map<number, Seeds>>()
+  #number = 0
+
+  constructor(links: Links) { this.#links = links }
+
+  /** `s` finds from now on; with `hosts` it is never looked up. */
+  add(s: Seeds): void { if (s.finds) this.#seeds.add(s) }
+
+  /** `s`'s resource ended: a lookup it has out is let go. */
+  remove(s: Seeds): void {
+    this.#seeds.delete(s)
+    if (s.on !== null) this.#letGo(s.on, s)
+  }
+
+  /** Whether a lookup is due at `now`. */
+  due(now: number): boolean {
+    for (const s of this.#seeds) if (s.at !== null && s.at <= now) return true
+    return false
+  }
+
+  /** When the next lookup is due, or null. */
+  next(): number | null {
+    let at: number | null = null
+    for (const s of this.#seeds) if (s.at !== null && (at === null || s.at < at)) at = s.at
+    return at
+  }
+
+  /** Puts each lookup that is due, and each that waited on a link now up, on its directory link. */
+  send(now: number): void {
+    for (const s of this.#seeds) {
+      if (s.on !== null && s.number < 0 && s.on.state === 'up') this.#put(s.on, s)
+      if (s.at === null || s.at > now || s.on !== null) continue
+      s.at = null
+      const link = this.#links.directoryTo(s.rendezvous[s.turn % s.rendezvous.length] as string)
+      s.on = link
+      if (link.state === 'up') this.#put(link, s)
+    }
+  }
+
+  #put(link: Link, s: Seeds): void {
+    const number = this.#number++
+    link.message((w) => { putLookup(w, number, s.name) })
+    s.number = number
+    let out = this.#out.get(link)
+    if (out === undefined) {
+      out = new Map()
+      this.#out.set(link, out)
+    }
+    out.set(number, s)
+  }
+
+  /** A `LISTING` on directory link `link`: the seeds it answers. One for no lookup out there is a fault. */
+  listing(link: Link, l: Listing, now: number): Seeds | null {
+    const out = this.#out.get(link)
+    const s = out?.get(l.number)
+    if (out === undefined || s === undefined) {
+      if (l.number < this.#number) return null
+      throw new LinkFault(`a listing for lookup ${l.number}, never asked`)
+    }
+    out.delete(l.number)
+    s.listed(l.addresses, now)
+    this.#closeIdle(link)
+    return s
+  }
+
+  /** `s`'s lookup on `link` is let go, and the link closes if none waits there. */
+  #letGo(link: Link, s: Seeds): void {
+    const out = this.#out.get(link)
+    if (out !== undefined && s.number >= 0) out.delete(s.number)
+    s.on = null
+    s.number = -1
+    this.#closeIdle(link)
+  }
+
+  /** A directory link no lookup waits on closes. */
+  #closeIdle(link: Link): void {
+    if ((this.#out.get(link)?.size ?? 0) > 0) return
+    for (const s of this.#seeds) if (s.on === link) return
+    this.#out.delete(link)
+    if (link.state === 'closed') return
+    this.#links.drop(link)
+    this.#links.close(link)
+  }
+
+  /** Directory link `link` is lost: each lookup out or waiting there goes again later. */
+  lost(link: Link, now: number): void {
+    this.#out.delete(link)
+    for (const s of this.#seeds) if (s.on === link) s.lost(now)
+  }
+
+  /** The member at `address` failed, for each resource that finds (`.9`). */
+  failed(address: string, now: number): void {
+    for (const s of this.#seeds) s.fail(address, now)
+  }
+
+  /** Every resource ended: every lookup is let go; the client closes every link. */
+  clear(): void {
+    this.#seeds.clear()
+    this.#out.clear()
+  }
+}

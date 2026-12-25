@@ -10,12 +10,16 @@
 // cap (`write-surface.13`). The live link's `SUB`s and `END`s go the same way, each `SUB`
 // numbered by the link from 0 (SHAPES 7.6 field 1). A frame the codec refuses, by its checksum or any read, closes the
 // link (`links.3`); client.ts closes it.
+//
+// A directory link (spec/HEAL.md 2.13, "Finding") is one to a `rendezvous` address, apart from the
+// servers' links: its HELLO has role 3, and it carries only the client's LOOKUPs and the
+// directory's LISTINGs (find.ts).
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
 import { Writer } from './codec/num.ts'
 import { CAP, HEAD, VERSION, beginFrame, endMessage, readFrame, sealFrame, type Message } from './codec/frame.ts'
 import { crc32, crcUpdate } from './codec/crc.ts'
-import { type Hello, putHello } from './codec/link.ts'
+import { type Hello, type Role, putHello } from './codec/link.ts'
 import { type AskBody, type AskHead, beginAsk, putAskBody } from './codec/ask.ts'
 import { type Hint } from './opens.ts'
 import { type Attempt } from './attempt.ts'
@@ -29,10 +33,12 @@ export type LinkState = 'dialing' | 'up' | 'closed'
 
 export const ZERO16 = new Uint8Array(16)
 
-/** One link to one server. */
+/** One link to one server, or to a directory. */
 export class Link {
   readonly id: number
   readonly address: string
+  /** A link to a directory, whose HELLO has role 3 (find.ts). */
+  readonly directory: boolean
   state: LinkState = 'dialing'
   /** The server's HELLO, once it came. */
   peer: Hello | null = null
@@ -58,12 +64,13 @@ export class Link {
   /** The asks put since the last seal, which leave with its frames. */
   #pending: Sent[] = []
 
-  /** `hello`: whether its first message is the client's HELLO. The line has none. */
-  constructor(id: number, address: string, project: string, hello = true) {
+  /** `role`: the role its first message, the client's HELLO, names; null for the line, which has none. */
+  constructor(id: number, address: string, project: string, role: Role | null = 'client') {
     this.id = id
     this.address = address
-    if (!hello) return
-    putHello(this.#out, { project, version: VERSION, lowest: VERSION, role: 'client', member: ZERO16, disk: ZERO16, nonce: randomBytes(16), hashes: [], folds: [] })
+    this.directory = role === 'directory'
+    if (role === null) return
+    putHello(this.#out, { project, version: VERSION, lowest: VERSION, role, member: ZERO16, disk: ZERO16, nonce: randomBytes(16), hashes: [], folds: [] })
     this.#ends.push(this.#out.n)
   }
 
@@ -85,8 +92,8 @@ export class Link {
   }
 
   /**
-   * Puts one message of the live link, a `SUB` or an `END`, written whole by `put` (subs.ts).
-   * Only on a link that is up: the drain that puts it seals it.
+   * Puts one message of the live link, a `SUB` or an `END`, written whole by `put` (subs.ts), or
+   * a directory link's `LOOKUP` (find.ts). Only on a link that is up: the drain that puts it seals it.
    */
   message(put: (w: Writer) => void): void {
     if (this.state !== 'up') throw new Error(`fero: a message put on link ${this.id}, which is not up`)
@@ -175,19 +182,21 @@ export class Links {
   #next = 0
   readonly #all = new Map<number, Link>()
   readonly #byAddress = new Map<string, Link>()
+  /** The directory links, by address: apart from the servers' (spec/HEAL.md 2.13). */
+  readonly #dirs = new Map<string, Link>()
   #dial: Drained['dial'] = []
   #close: Drained['close'] = []
 
   constructor(project: string, line: boolean) {
     this.#project = project
-    this.line = line ? this.#add(LINE, false) : null
+    this.line = line ? this.#add(LINE, null) : null
     if (this.line !== null) this.line.state = 'up'
   }
 
-  #add(address: string, hello: boolean): Link {
-    const link = new Link(this.#next++, address, this.#project, hello)
+  #add(address: string, role: Role | null): Link {
+    const link = new Link(this.#next++, address, this.#project, role)
     this.#all.set(link.id, link)
-    this.#byAddress.set(address, link)
+    ;(link.directory ? this.#dirs : this.#byAddress).set(address, link)
     return link
   }
 
@@ -200,7 +209,16 @@ export class Links {
   to(address: string): Link {
     const had = this.line ?? this.#byAddress.get(address)
     if (had !== undefined) return had
-    const link = this.#add(address, true)
+    const link = this.#add(address, 'client')
+    this.#dial.push({ link: link.id, address })
+    return link
+  }
+
+  /** The directory link to `address`: the one there is, or a new one the driver is asked to dial. */
+  directoryTo(address: string): Link {
+    const had = this.#dirs.get(address)
+    if (had !== undefined) return had
+    const link = this.#add(address, 'directory')
     this.#dial.push({ link: link.id, address })
     return link
   }
@@ -208,9 +226,9 @@ export class Links {
   /** Whether a link to `address` is up. */
   isUp(address: string): boolean { return this.#byAddress.get(address)?.state === 'up' }
 
-  /** The address of a link that is up, the first made, or null. */
+  /** The address of a server's link that is up, the first made, or null. */
   anyUp(): string | null {
-    for (const link of this.#all.values()) if (link.state === 'up') return link.address
+    for (const link of this.#all.values()) if (link.state === 'up' && !link.directory) return link.address
     return null
   }
 
@@ -219,7 +237,8 @@ export class Links {
     link.state = 'closed'
     link.forget()
     this.#all.delete(link.id)
-    if (this.#byAddress.get(link.address) === link) this.#byAddress.delete(link.address)
+    const by = link.directory ? this.#dirs : this.#byAddress
+    if (by.get(link.address) === link) by.delete(link.address)
   }
 
   /** The driver is to close `link`'s socket. */
