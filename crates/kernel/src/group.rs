@@ -13,7 +13,6 @@ use crate::expiry::Expiry;
 use crate::fences::Fences;
 use crate::index::{place_key, Index};
 use crate::input::{GroupOpts, Held, Input, NoneHeld};
-use crate::judge::Warm;
 use crate::lapse::Lapses;
 use crate::overlay::Overlay;
 use crate::seq::Seq;
@@ -24,6 +23,7 @@ use crate::tail::Tail;
 use crate::tally::Tally;
 use crate::ties::Ties;
 use crate::time::Time;
+use crate::warm::Warm;
 use crate::whole::Whole;
 use crate::window::Window;
 
