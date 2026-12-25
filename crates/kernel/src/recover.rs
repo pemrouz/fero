@@ -162,7 +162,7 @@ pub struct Fx {
     pub incarnation: u64,
     /// Its first term: the highest an answering copy holds (`recover.3`).
     pub term: u64,
-    /// The picked log's first index.
+    /// The picked log's first index: its snapshot's, or 1 with none.
     pub first: u64,
     /// The picked log's last index.
     pub last: u64,
