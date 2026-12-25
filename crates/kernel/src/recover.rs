@@ -14,7 +14,9 @@
 //! - [`Fence`]: one a copy. A Raft frame of the copy's own incarnation is
 //!   kept at one compare; one below is dropped (`meta-directory.2`); one
 //!   above, or a higher incarnation the home table names for the copy's
-//!   group, restarts the copy as a new one (`meta-directory.3`).
+//!   group, restarts the copy as a new one (`meta-directory.3`). From the
+//!   copy's answer to a recovery's outcome it holds, and Raft steps none
+//!   of its own frames; its forced config raises it.
 //! - [`check`]: a resource check's incarnation against the server's home
 //!   incarnation; a failed one is answered `wrong-cluster` naming it (the
 //!   recovery model's second change, `meta-directory.7`).
@@ -525,7 +527,8 @@ pub enum Frame {
     /// A higher one: the copy stops and comes back as a new copy
     /// (`meta-directory.3`).
     Restart,
-    /// Its own incarnation while the copy holds for a recovery's outcome.
+    /// Its own incarnation while the copy holds for a recovery's outcome:
+    /// not stepped, so the copy's answer stays true (HEAL 2.15).
     Hold,
 }
 
@@ -533,6 +536,11 @@ pub enum Frame {
 /// messages").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fence {
+    /// The incarnation a frame must name for Raft to step it at one
+    /// compare: the copy's own, or [`NEVER`] while it holds, so that its
+    /// own frames take the cold path too. No incarnation reaches `NEVER`:
+    /// each recovery raises it by one.
+    keep: u64,
     incarnation: u64,
     dropped: u64,
 }
@@ -542,7 +550,7 @@ impl Fence {
     /// record's, applied or not.
     #[must_use]
     pub const fn new(incarnation: u64) -> Fence {
-        Fence { incarnation, dropped: 0 }
+        Fence { keep: incarnation, incarnation, dropped: 0 }
     }
 
     /// The copy's incarnation.
@@ -557,10 +565,11 @@ impl Fence {
         self.dropped
     }
 
-    /// A frame of `incarnation`: one compare when it is the copy's own.
+    /// A frame of `incarnation`: one compare when it is the copy's own and
+    /// the copy does not hold.
     #[inline]
     pub fn frame(&mut self, incarnation: u64) -> Frame {
-        if incarnation == self.incarnation {
+        if incarnation == self.keep {
             Frame::Keep
         } else {
             self.other(incarnation)
@@ -576,7 +585,11 @@ impl Fence {
         if self.home(incarnation) {
             return Frame::Restart;
         }
-        Frame::Keep
+        if incarnation == self.incarnation {
+            Frame::Hold
+        } else {
+            Frame::Keep
+        }
     }
 
     /// The home table names `incarnation` for the copy's group: whether
@@ -586,27 +599,40 @@ impl Fence {
         rule!("meta-directory.3", incarnation > self.incarnation, off = false)
     }
 
-    /// A recovery's restart at `incarnation` keeps the copy: its fence
-    /// moves up to it, never down, before the copy steps any frame. Its
-    /// recover record need not be committed, so the record's apply would
-    /// come too late: an old leader's frame stepped first could replace it
+    /// The copy answered a recovery's ask: it holds until the outcome,
+    /// stepping none of its own frames and proposing nothing, so an old
+    /// leader cannot make its answer, the listing and its agreement stale
     /// (HEAL 2.15).
-    pub fn kept(&mut self, incarnation: u64) -> bool {
-        self.incarnation = self.incarnation.max(incarnation);
-        true
+    pub fn hold(&mut self) {
+        self.keep = rule!("recover.3", NEVER, off = self.incarnation);
     }
 
-    /// The copy answered a recovery's ask. Not built yet: it holds nothing.
-    pub fn hold(&mut self) {}
-
-    /// Whether the copy holds. Not built yet: never.
+    /// Whether the copy holds: Node proposes nothing for it.
     #[must_use]
     pub const fn held(&self) -> bool {
-        false
+        self.keep != self.incarnation
     }
 
-    /// The recovery's outcome releases the copy. Not built yet.
-    pub fn release(&mut self) {}
+    /// The recovery's outcome does not keep the copy: the hold ends.
+    pub fn release(&mut self) {
+        self.keep = self.incarnation;
+    }
+
+    /// A recovery's restart at `incarnation` keeps the copy: whether its
+    /// forced config is taken. Only a held copy takes one, above its own
+    /// incarnation, since a log that moved after its answer is not the one
+    /// the agreement read. The fence then rises to it and the hold ends,
+    /// before the copy steps any frame: its recover record need not be
+    /// committed, so the record's apply would come too late, as an old
+    /// leader's frame stepped first could replace it.
+    pub fn kept(&mut self, incarnation: u64) -> bool {
+        if !self.held() || incarnation <= self.incarnation {
+            return false;
+        }
+        self.incarnation = incarnation;
+        self.keep = incarnation;
+        true
+    }
 }
 
 /// How a resource check's incarnation meets the server's home incarnation.
