@@ -93,6 +93,9 @@ pub struct Group {
     /// The rows' ties to sessions: the side tables, the index by session
     /// and the leader's queue (`presence-rows.4`, `.6`; `ties.rs`).
     pub(crate) ties: Ties,
+    /// Whether the group keeps rows: false for a group of a resource opened
+    /// with `rows: false` (`stream-rows.1`; `rowless.rs`).
+    pub(crate) keeps_rows: bool,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
     /// For tests only, with the tally: whether the apply folds each record
@@ -151,6 +154,7 @@ impl Group {
             whole: Whole::default(),
             expiry: Expiry::new(place_key(&o.key)),
             ties: Ties::new(place_key(&o.key)),
+            keeps_rows: true,
             #[cfg(feature = "tally")]
             tally: Tally::default(),
             #[cfg(feature = "tally")]

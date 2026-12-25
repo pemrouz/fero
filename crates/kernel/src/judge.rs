@@ -106,7 +106,7 @@ use crate::tally::size;
 use crate::whole::{Fact, Fail, Given, Taken};
 
 pub use wire::code::{
-    ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, FORBIDDEN, GAP,
+    ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, FORBIDDEN, GAP, NO_ROWS,
     ROOM_TOO_LARGE, SPARSE_HOLE, TOO_LARGE, UNENCODABLE,
 };
 
@@ -181,7 +181,7 @@ impl Group {
     pub(crate) fn asks(&mut self, c: &mut Chunks, asks: &[Ask<'_>], own: bool, held: &dyn Held, fx: &mut Effects) {
         self.warm(c, asks);
         // The warming's lists hold the asks with a key; `k` counts them.
-        let mut k = 0u32;
+        let (mut k, rowless) = (0u32, !self.keeps_rows);
         for (i, ask) in (0u32..).zip(asks) {
             // The cap (`links.4`'s batch half; spec/SHELL.md 2.6), before
             // anything of the ask is judged: one that does not fit what is
@@ -217,7 +217,7 @@ impl Group {
                         // A full disk (spec/HEAL.md 2.11): a data write is
                         // refused at once, before its stream is read.
                     } else if ask.parts.count != 1
-                        || (w.room | (w.ttl != 0) | w.tie | matches!(w.guard, Guard::Lock(..)))
+                        || (w.room | (w.ttl != 0) | w.tie | matches!(w.guard, Guard::Lock(..)) | rowless)
                     {
                         // A batch, or a room write (spec/SURFACE.md 5.9),
                         // whose records the walk of its room tells: one
@@ -227,7 +227,8 @@ impl Group {
                         // row's end too (5.13 pick 8), a touch with none
                         // among them (`TTL_KEPT`, pick 7), a tied one
                         // (5.17), or one under a lock, whose first record
-                        // holds the lock (5.16).
+                        // holds the lock (5.16). And each write of a group
+                        // that keeps no rows (`rowless.rs`).
                         if self.cold(c, ask, w, k, own, fit == Fit::Never, held, fx) {
                             fx.full = Some(i);
                             return;
@@ -845,7 +846,7 @@ impl Group {
     }
 
     /// Leaves out `ask`, or with `B` keeps that its batch is left out.
-    fn out<const B: bool>(&mut self, ask: &Ask<'_>, mark: u64, fx: &mut Effects) {
+    pub(crate) fn out<const B: bool>(&mut self, ask: &Ask<'_>, mark: u64, fx: &mut Effects) {
         if B {
             self.whole.refuse(Fail::LeftOut);
         } else {
@@ -961,11 +962,12 @@ impl Group {
         self.tie_moved::<B>(c, spot, tie);
     }
 
-    /// A batch, a room write, or a write with a ttl or a lock, off the
-    /// plain write's path: gives whether the step stops here, a room write
-    /// that fills the open batch while it holds records
-    /// ([`Group::room_write`]), or a write with a ttl or a lock that does
-    /// not fit what is left of it ([`Group::one`]).
+    /// A batch, a room write, a write with a ttl or a lock, or any write of
+    /// a group that keeps no rows ([`Group::rowless`]), off the plain
+    /// write's path: gives whether the step stops here, a room write that
+    /// fills the open batch while it holds records ([`Group::room_write`]),
+    /// or a write with a ttl or a lock that does not fit what is left of it
+    /// ([`Group::one`]).
     #[cold]
     #[allow(clippy::too_many_arguments)]
     fn cold(
@@ -979,6 +981,9 @@ impl Group {
         held: &dyn Held,
         fx: &mut Effects,
     ) -> bool {
+        if !self.keeps_rows {
+            return self.rowless(c, ask, w, own, never, held, fx);
+        }
         if w.room {
             return self.room_write(c, ask, w, own, never, held, fx);
         }
@@ -1027,7 +1032,7 @@ impl Group {
     /// `version`, and with `made` the result an op made, and holds the
     /// overlay entry it names.
     #[allow(clippy::too_many_arguments)]
-    fn keep(
+    pub(crate) fn keep(
         &mut self,
         ask: &Ask<'_>,
         seat: Seat,
@@ -1328,7 +1333,7 @@ pub(crate) fn key_of<'a>(a: &Ask<'a>) -> Option<&'a [u8]> {
 /// not match the stream's bit 63 is left out, as the whole ask's read
 /// refuses it (`check_mark`): the record writers set bit 6 from the stream
 /// (the deriver's design, 2.9).
-fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
+pub(crate) fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     let ch = &w.change;
     if p.count != 1 || check_mark(p.stream, w.marked).is_err() {
         return true;

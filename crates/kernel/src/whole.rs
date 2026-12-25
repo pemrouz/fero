@@ -267,13 +267,7 @@ impl Group {
             let Ok(m) = m else { continue };
             let one = Write { next: &[], ..m };
             let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..*p } };
-            let h = self.index.hash(one.change.rows().bytes());
-            let found = self.index.first(h);
-            if one.ttl != 0 {
-                self.judge_one::<true, true, true>(c, &a, &one, None, seat, (h, found), false, held, fx);
-            } else {
-                self.judge_one::<true, false, true>(c, &a, &one, None, seat, (h, found), false, held, fx);
-            }
+            self.item(c, &a, &one, seat, held, fx);
             if self.whole.fail.is_some() {
                 refused = Some(one);
                 break;
@@ -640,6 +634,18 @@ impl Group {
         fx: &mut Effects,
     ) -> Option<Seat> {
         let seat = self.admit(ask, w, true, fx)?;
+        self.item(c, ask, w, seat, held, fx);
+        Some(seat)
+    }
+
+    /// Judges `w`, an item of a batch or of a whole hand-in, past its
+    /// stream's check, which gave `seat`: its key found, then the judge as
+    /// a batch's item; in a group that keeps no rows, with no key read
+    /// ([`Group::publish`]).
+    fn item(&mut self, c: &mut Chunks, ask: &Ask<'_>, w: &Write<'_>, seat: Seat, held: &dyn Held, fx: &mut Effects) {
+        if !self.keeps_rows {
+            return self.publish::<true>(ask, w, seat, false, fx);
+        }
         let h = self.index.hash(w.change.rows().bytes());
         let found = self.index.first(h);
         if w.ttl != 0 {
@@ -647,7 +653,6 @@ impl Group {
         } else {
             self.judge_one::<true, false, true>(c, ask, w, None, seat, (h, found), false, held, fx);
         }
-        Some(seat)
     }
 
     /// Answers `ask`, whose write `w` was a batch's refused item, once the
@@ -669,6 +674,10 @@ impl Group {
         match f {
             Fail::LeftOut => leave_out(ask, seat.mark, fx),
             Fail::Retry => retry(ask.reply, ask.parts.copy, seat.mark, fx),
+            // A group that keeps no rows has no key to find.
+            Fail::Refused { code } if !self.keeps_rows => {
+                self.refuse(ask, w, seat, Spot::None, code, Version::ZERO, fx);
+            }
             Fail::Refused { code } => {
                 let rows = w.change.rows().bytes();
                 let h = self.index.hash(rows);

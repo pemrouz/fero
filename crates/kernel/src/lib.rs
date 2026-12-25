@@ -84,6 +84,7 @@ mod reckon;
 mod relay;
 pub mod repair;
 mod route;
+mod rowless;
 mod run_stream;
 mod seq;
 mod sessions;
