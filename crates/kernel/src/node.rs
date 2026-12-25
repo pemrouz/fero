@@ -472,8 +472,7 @@ impl Resource {
         !self.opened && applied && both
     }
 
-    /// Whether a change a group here applied waits for a gather, so a read
-    /// (call 6) does not give it yet.
+    /// Whether a change a group here applied waits for a gather.
     pub(crate) fn ungathered(&self) -> bool {
         self.groups.iter().flatten().any(|h| h.owes)
     }
@@ -545,12 +544,13 @@ pub struct Node {
     /// in parts (spec/SHELL.md 2.8). Kept with its room.
     pub(crate) list: crate::hub::List,
     /// The numbers of the open resources the step touched: only these can
-    /// owe a seal or a hand-off at its end. And of those touched since the
-    /// last gather: only these can owe the main thread an item. Each rises
-    /// and holds a number once, and keeps its room, so a step's end and a
-    /// take cost nothing for a resource left alone ([`Node::touch`]).
+    /// owe a seal or a hand-off at its end. Of those touched since the last
+    /// gather: only these can owe the main thread an item. Of those the
+    /// last gather took, until form 25. Each rises and holds a number once,
+    /// and keeps its room, so a resource left alone costs nothing.
     pub(crate) touched: Vec<u64>,
     pub(crate) owing: Vec<u64>,
+    pub(crate) closed: Vec<u64>,
     /// Whether the next step's end seals nothing, as the loop asked
     /// ([`Node::hold`]); its touched groups stay for the step after it.
     hold: bool,
@@ -702,6 +702,7 @@ impl Node {
             list: crate::hub::List::default(),
             touched: Vec::new(),
             owing: Vec::new(),
+            closed: Vec::new(),
             hold: false,
             wakes: BinaryHeap::new(),
             wakes_room: WAKES_ROOM,
@@ -1090,7 +1091,7 @@ impl Node {
             for h in r.groups.iter().flatten() {
                 if self.touched.binary_search(n).is_err() {
                     let now = (h.heard.max(h.term.unwrap_or(0)), h.leader);
-                    let owed = h.g.opts().group == 1 && !r.other.halved && !r.ungathered();
+                    let owed = h.g.opts().group == 1 && !r.other.halved && !r.untaken();
                     let half = owed && h.commit.is_some_and(|c| h.g.applied() >= c);
                     assert!(
                         h.term.is_none() || h.waits || h.g.unsealed() == 0,
@@ -1189,12 +1190,17 @@ impl Node {
                 h.leader = h.target.take();
                 self.leads.push(Lead { resource: number, group, gained: false, term });
             }
+            // A drop on a group that leads in no term is of a batch sealed
+            // in the step that lost the lead: the loss, told first,
+            // answered its writes `unknown` (DESIGN 2.7).
             Fact::Dropped { target, tail, .. } => {
-                h.g.step(&mut r.chunks, Input::Dropped { target, tail }, fx);
-                h.waits = false;
-                if target.is_some() {
-                    h.target = target;
+                if h.term.is_some() {
+                    h.g.step(&mut r.chunks, Input::Dropped { target, tail }, fx);
+                    if target.is_some() {
+                        h.target = target;
+                    }
                 }
+                h.waits = false;
             }
             Fact::Cut { from } => h.g.step(&mut r.chunks, Input::Cut { from }, fx),
             Fact::Read { .. } => {}

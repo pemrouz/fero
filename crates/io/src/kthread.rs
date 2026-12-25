@@ -129,6 +129,9 @@ pub fn unpark(t: Thread) -> Wake {
 
 /// What a kernel thread holds under `group` beside its kit.
 pub struct Grouped {
+    /// Where this thread's take made ahead goes, for the hub to take
+    /// (spec/ROWSTORE.md part 2).
+    pub ahead: PortBack<Ahead>,
     /// The hook the main thread's wake goes through.
     pub hook: Arc<Hook>,
     /// This thread's mark in the woken set.
@@ -159,6 +162,9 @@ impl std::fmt::Debug for Grouped {
         f.debug_struct("Grouped").field("peers", &self.peers.len()).finish_non_exhaustive()
     }
 }
+
+/// A take made ahead: its items and cuts.
+pub type Ahead = (Vec<u8>, Vec<u64>);
 
 /// Everything the loop holds but Node, which holds `Rc`s and so is made
 /// on the kernel thread itself.
@@ -305,6 +311,9 @@ struct Run {
     paused: Option<(u64, usize)>,
     /// A wake Node gave and the loop has not given yet.
     owed: bool,
+    /// Under `group`, a take made ahead whose form 25 has not come: the
+    /// next waits for it (spec/ROWSTORE.md part 2).
+    untaken: bool,
     /// When the last wake was given.
     woke_at: u64,
     /// Whether the member inbox goes first in the next turn.
@@ -383,6 +392,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         touched: clock::steady_ns(),
         paused: None,
         owed: false,
+        untaken: false,
         woke_at: 0,
         member_first: true,
         ahead: None,
@@ -669,16 +679,6 @@ impl Run {
         match item {
             Lined::Call(p) => self.call(p),
             Lined::Hand(bytes) => self.hand_in(&bytes),
-            Lined::Gather(from) => {
-                self.hand_in(&gather());
-                let buf = std::mem::take(&mut self.out.items);
-                let cuts = std::mem::take(&mut self.out.cuts);
-                if !self.faulted {
-                    let thread = self.k.thread;
-                    let _ = self.k.answered.give(Answer { buf, cuts, thread, ..Answer::default() });
-                }
-                from.unpark();
-            }
             Lined::Records(left) => self.recorded(&left),
             Lined::Arrived(a) => self.arrived(Input::Member, a),
             Lined::Peer { thread, lane } => {
@@ -708,6 +708,7 @@ impl Run {
     fn hand_in(&mut self, bytes: &[u8]) {
         let mut keys = wire::Keys::new();
         let h = wire::tape::read_hand(bytes, &mut keys).expect("io: a hand-off that does not read");
+        self.untaken &= h != Hand::Taken;
         self.step(Input::Line, NodeIn::Hand(h));
     }
 
@@ -730,7 +731,7 @@ impl Run {
         if !self.faulted {
             // The caller is gone only when the process stops.
             let thread = self.k.thread;
-            let _ = self.k.answered.give(Answer { line, room, buf, cuts: Vec::new(), thread });
+            let _ = self.k.answered.give(Answer { line, room, buf, thread });
         }
         from.unpark();
     }
@@ -1122,13 +1123,31 @@ impl Run {
         if busy && now < self.woke_at + self.k.dials.wake_gap_ns {
             return;
         }
-        self.owed = false;
-        self.woke_at = now;
-        // Under `group` the hook gives it.
-        if let Some(g) = &self.k.group {
-            g.hook.woke(&g.woken);
+        // Under `group` the take is made here, ahead, so the hub's take
+        // waits for no thread, and the hook gives the wake; the next waits
+        // for form 25 (spec/ROWSTORE.md part 2).
+        if self.k.group.is_some() {
+            if self.untaken {
+                return;
+            }
+            self.owed = false;
+            self.woke_at = now;
+            self.hand_in(&gather());
+            if self.faulted {
+                return;
+            }
+            let made = (std::mem::take(&mut self.out.items), std::mem::take(&mut self.out.cuts));
+            self.untaken = true;
+            if let Some(g) = &self.k.group {
+                // Gone: the hub is gone, and the server with it.
+                if g.ahead.give(made).is_ok() {
+                    g.hook.woke(&g.woken);
+                }
+            }
             return;
         }
+        self.owed = false;
+        self.woke_at = now;
         // Counted before the unpark: the main thread reads the count before
         // it parks, so a wake is never lost and an unpark left over from a
         // line call's answer is never taken for one.

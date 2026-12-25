@@ -41,6 +41,8 @@ pub mod hand {
     /// other thread; or the life's known sessions, from `io` right after a
     /// thread's first open (spec/SURFACE.md 5.17).
     pub const KNOWN: u8 = 24;
+    /// A take made ahead is taken, from the line's hub.
+    pub const TAKEN: u8 = 25;
 }
 
 /// One hand-off (SHAPES 10.4, kind 23): what crosses from one kernel thread
@@ -153,6 +155,9 @@ pub enum Hand<'a> {
     },
     /// Form 12: a gather.
     Gather,
+    /// Form 25: the take the thread made ahead is taken, so its closed
+    /// windows' copies may go (spec/ROWSTORE.md part 2).
+    Taken,
     /// Form 24: sessions known, each a session whose lease row's register
     /// a `#sessions` thread applied and whose lapse it has not.
     Known {
@@ -179,6 +184,7 @@ impl Hand<'_> {
             Hand::Fresh { .. } => hand::FRESH,
             Hand::Gather => hand::GATHER,
             Hand::Known { .. } => hand::KNOWN,
+            Hand::Taken => hand::TAKEN,
         }
     }
 
@@ -219,7 +225,7 @@ impl Hand<'_> {
             }
             Hand::Close { resource } => 1 + v(*resource),
             Hand::Fresh { resource, point } => v(*resource) + v(*point),
-            Hand::Gather => 0,
+            Hand::Gather | Hand::Taken => 0,
             Hand::Known { sessions } => len64(sessions),
         }
     }
@@ -283,7 +289,7 @@ pub fn put_hand(out: &mut Vec<u8>, h: &Hand<'_>) {
             put_varint(out, *resource);
             put_varint(out, *point);
         }
-        Hand::Gather => {}
+        Hand::Gather | Hand::Taken => {}
         Hand::Known { sessions } => out.extend_from_slice(sessions),
     }
 }
@@ -350,6 +356,7 @@ pub(super) fn hand_body<'a>(b: &mut Reader<'a>, keys: &mut Keys) -> Result<Hand<
         hand::FRESH => Hand::Fresh { resource: b.varint()?, point: b.varint()? },
         hand::GATHER => Hand::Gather,
         hand::KNOWN => Hand::Known { sessions: session_list(b)? },
+        hand::TAKEN => Hand::Taken,
         _ => return Err(Bad::HandOff),
     })
 }
