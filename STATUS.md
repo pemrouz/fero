@@ -29,7 +29,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 ## Next
 
-1. **Slice 1's speed:** PERF-11's two cuts from delivery's design round ([client/DESIGN.md](client/DESIGN.md) 2.10, "What a delivery costs"): no spin on a kernel thread that leads no group, then one `DELTA` for the links that share it. Then the journal, PERF-09's next limit ([spec/SHELL.md](spec/SHELL.md) 5.5, "What is owed").
+1. **Slice 1's speed:** PERF-11's two cuts from delivery's design round ([client/DESIGN.md](client/DESIGN.md) 2.10, "What a delivery costs") are built: no spin on a kernel thread that leads no group, and one `DELTA` for a place. The laptop judges them by SHELL 5.5's rule. Then the journal, PERF-09's next limit ([spec/SHELL.md](spec/SHELL.md) 5.5, "What is owed").
 2. **Healing:** the recover command (G14), then the kernel's pieces wired into Node, the shell and the test world, one example that kills a server and heals.
 3. **Full API:** app rules ([spec/SURFACE.md](spec/SURFACE.md) section 6), then credits, and methods that act alone (V5-69).
 4. **Clean-up:** the pages say what is true now; the code follows, a small step at a time. [tools/tidy.json](tools/tidy.json) names the files still over their cap.
