@@ -113,8 +113,9 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // or a touch, in one of `tests/ttl.rs`; the two `fence-tokens` ids,
     // as no world draws a lock, in one of `tests/fences.rs`; the three
     // `presence-rows` ids, as no world draws a tie, in one of
-    // `tests/tied.rs`.
-    let undrawn: [&str; 17] = [
+    // `tests/tied.rs`; `stream-rows.1`, as no world opens a stream, in one
+    // of `tests/rowless.rs`.
+    let undrawn: [&str; 18] = [
         "field-guards.1",
         "judged-writes.2",
         "judged-writes.3",
@@ -132,6 +133,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "presence-rows.4",
         "presence-rows.5",
         "presence-rows.6",
+        "stream-rows.1",
     ];
     // The seal at 1 MiB, the batch's half of `links.4` (spec/SHELL.md
     // 2.6): no world of the simulator fills a batch near 1 MiB, so it is

@@ -1,14 +1,6 @@
 //! The judge (DESIGN 2.5; the leader-path page's E2 and E4): each ask
-//! judged at the log end, in `writer-judging.7`'s order.
-//!
-//! **Warming.** [`Input::Asks`](crate::Input::Asks) hands a step's asks at
-//! once. Before any is judged, their keys are hashed, each table given room
-//! for the step's keys, each key counted once, then their first key index
-//! entries found, then both cache lines of the places found touched, each
-//! pass over all the asks before the next, so their cache misses overlap
-//! (DESIGN 2.5, 5.6). The find each warming makes is the ask's one probe
-//! of the key index: the judge goes on from where it stopped (`end.rs`,
-//! CP3).
+//! judged at the log end, in `writer-judging.7`'s order, once a step's keys
+//! are warmed (`warm.rs`).
 //!
 //! **The order**, for each ask in turn:
 //! 1. the stream: an ask at or below its stream's mark at the log end is a
@@ -87,7 +79,7 @@ use wire::ask::{check_mark, AskParts, Guard, Item, Write, TTL_KEPT};
 use wire::change::{Steps, Type};
 use wire::code::DONE;
 use wire::edit::{names_inherited_but_proto, names_proto};
-use wire::num::{ix, len64};
+use wire::num::len64;
 use wire::op::{number_of, put_number, Op};
 use wire::record::{Ending, Lock, Numbers, Outcome};
 use wire::value::{depth, BYTES, DEPTH_MAX, UNDEFINED};
@@ -114,7 +106,7 @@ use crate::tally::size;
 use crate::whole::{Fact, Fail, Given, Taken};
 
 pub use wire::code::{
-    ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, FORBIDDEN, GAP,
+    ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, FORBIDDEN, GAP, NO_ROWS,
     ROOM_TOO_LARGE, SPARSE_HOLE, TOO_LARGE, UNENCODABLE,
 };
 
@@ -181,50 +173,34 @@ pub(crate) struct Seat {
     pub(crate) mark: u64,
 }
 
-/// The warming's room, reused step after step.
-#[derive(Debug, Default)]
-pub(crate) struct Warm {
-    /// Each ask's key hash, in order.
-    hashes: alloc::vec::Vec<u32>,
-    /// Room for the key index to sort the step's asks by hash, when their
-    /// count alone would grow a table (`Index::reserve`).
-    order: alloc::vec::Vec<u64>,
-    /// Each ask's first key index entry of that hash, with where a find
-    /// goes on past it, or its hole.
-    found: alloc::vec::Vec<Warmed>,
-    /// In a step with a bare mark, the place among the step's asks of
-    /// each ask with a key, in order; filled only in such a step.
-    keyed: alloc::vec::Vec<u32>,
-    /// What touching the places read, kept so the reads stay.
-    touched: u64,
-    /// An op's result, a number in its one legal form: made here, then
-    /// copied into its record and its tail row.
-    pub(crate) made: alloc::vec::Vec<u8>,
-    /// The row after an op's result, a plain field write or a merge, made
-    /// only to measure it when the row might pass 64 MiB
-    /// (`writer-judging.8`).
-    pub(crate) edit: alloc::vec::Vec<u8>,
-    /// The room a merge's keys are set in, to measure its row so.
-    pub(crate) each: wire::edit::EachRoom,
-}
-
-impl Warm {
-    /// Its room in bytes, when the tally is built (CP1).
-    #[cfg(feature = "tally")]
-    pub(crate) fn room(&self) -> u64 {
-        use crate::tally::cap;
-        let made = cap(&self.made) + cap(&self.edit) + self.each.room();
-        cap(&self.hashes) + cap(&self.order) + cap(&self.found) + cap(&self.keyed) + made
-    }
-}
-
 impl Group {
     /// E2, E4: warms the asks, then judges each in order. `own`: they are
     /// a hand-in's writes, the only asks judged in the slot leader's own
     /// stream; an ask from outside that names it is left out before the
     /// stream check (`hand.rs`; DESIGN 2.5).
     pub(crate) fn asks(&mut self, c: &mut Chunks, asks: &[Ask<'_>], own: bool, held: &dyn Held, fx: &mut Effects) {
-        self.warm(c, asks);
+        if self.keeps_rows {
+            self.judge_asks::<false>(c, asks, own, held, fx);
+        } else {
+            self.rowless_asks(c, asks, own, held, fx);
+        }
+    }
+
+    /// [`Group::asks`]'s loop; with `ROWLESS`, a group's that keeps no
+    /// rows, which warms nothing and judges each write in `rowless.rs`.
+    /// One test a step picks it, so a plain step's loop holds no test.
+    #[inline(always)]
+    pub(crate) fn judge_asks<const ROWLESS: bool>(
+        &mut self,
+        c: &mut Chunks,
+        asks: &[Ask<'_>],
+        own: bool,
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) {
+        if !ROWLESS {
+            self.warm(c, asks);
+        }
         // The warming's lists hold the asks with a key; `k` counts them.
         let mut k = 0u32;
         for (i, ask) in (0u32..).zip(asks) {
@@ -261,6 +237,9 @@ impl Group {
                     } else if self.open.level != crate::full::Level::Room && crate::full::refused(ask, w, fx) {
                         // A full disk (spec/HEAL.md 2.11): a data write is
                         // refused at once, before its stream is read.
+                    } else if ROWLESS {
+                        // Each write of a group that keeps no rows.
+                        self.rowless(c, ask, w, own, fit == Fit::Never, held, fx);
                     } else if ask.parts.count != 1
                         || (w.room | (w.ttl != 0) | w.tie | matches!(w.guard, Guard::Lock(..)))
                     {
@@ -286,36 +265,6 @@ impl Group {
                 Item::Mark(slot) => self.bare(ask, *slot, fx),
             }
         }
-    }
-
-    /// The passes of the warming.
-    fn warm(&mut self, c: &Chunks, asks: &[Ask<'_>]) {
-        let Group { index, warm, .. } = self;
-        warm.hashes.clear();
-        warm.found.clear();
-        // A bare mark has no key: it is not hashed, given room, found or
-        // touched.
-        for key in asks.iter().filter_map(key_of) {
-            warm.hashes.push(index.hash(key));
-        }
-        let all = warm.hashes.len() == asks.len();
-        if !all {
-            warm.keyed.clear();
-            warm.keyed.extend((0u32..).zip(asks).filter_map(|(i, a)| key_of(a).map(|_| i)));
-        }
-        let at = &warm.keyed;
-        index.reserve(&warm.hashes, &mut warm.order, |i, j| keyed(asks, all, at, i) == keyed(asks, all, at, j));
-        for &h in &warm.hashes {
-            warm.found.push(index.first(h));
-        }
-        let mut acc = 0;
-        for f in &warm.found {
-            if let Ok((Id::Row(r), _)) = *f {
-                let p = c.place(r);
-                acc ^= p.word(4) ^ p.word(15);
-            }
-        }
-        warm.touched ^= acc;
     }
 
     /// The steps before a write is judged, `ask`'s write `w`: its stream's
@@ -445,7 +394,7 @@ impl Group {
         fx: &mut Effects,
     ) {
         let Some(seat) = self.admit(ask, w, own, fx) else { return };
-        let found = (self.warm.hashes[ix(k)], self.warm.found[ix(k)]);
+        let found = self.warm.of(k);
         self.judge_one::<false, false, false>(c, ask, w, None, seat, found, never, held, fx);
     }
 
@@ -488,7 +437,7 @@ impl Group {
             }
         }
         let Some(seat) = self.admit(ask, w, own, fx) else { return false };
-        let found = (self.warm.hashes[ix(k)], self.warm.found[ix(k)]);
+        let found = self.warm.of(k);
         if w.ttl != 0 {
             self.judge_one::<false, true, true>(c, ask, w, None, seat, found, never, held, fx);
         } else {
@@ -920,7 +869,7 @@ impl Group {
     }
 
     /// Leaves out `ask`, or with `B` keeps that its batch is left out.
-    fn out<const B: bool>(&mut self, ask: &Ask<'_>, mark: u64, fx: &mut Effects) {
+    pub(crate) fn out<const B: bool>(&mut self, ask: &Ask<'_>, mark: u64, fx: &mut Effects) {
         if B {
             self.whole.refuse(Fail::LeftOut);
         } else {
@@ -1060,7 +1009,7 @@ impl Group {
         if ask.parts.count == 1 {
             return self.one(c, ask, w, k, own, never, held, fx);
         }
-        self.batch(c, ask, w, own, never, held, fx);
+        self.batch::<false>(c, ask, w, own, never, held, fx);
         false
     }
 
@@ -1102,7 +1051,7 @@ impl Group {
     /// `version`, and with `made` the result an op made, and holds the
     /// overlay entry it names.
     #[allow(clippy::too_many_arguments)]
-    fn keep(
+    pub(crate) fn keep(
         &mut self,
         ask: &Ask<'_>,
         seat: Seat,
@@ -1306,6 +1255,10 @@ impl Group {
     /// by a write's take rule on its stream and taken as a record of its
     /// own, kind 2, with its slot and no key, so its mark commits with it.
     /// Its answer is done with no version.
+    ///
+    /// Always inline: the loop of a group that keeps no rows calls it too
+    /// (`rowless.rs`), which left the plain step's call out of line.
+    #[inline(always)]
     fn bare(&mut self, ask: &Ask<'_>, slot: u16, fx: &mut Effects) {
         let p = &ask.parts;
         let sent = Sent::of(ask);
@@ -1385,19 +1338,11 @@ pub(crate) fn spot_of(at: At) -> Spot {
 
 /// The bytes of an ask's row key: its write's row steps. A bare mark has
 /// none.
-fn key_of<'a>(a: &Ask<'a>) -> Option<&'a [u8]> {
+pub(crate) fn key_of<'a>(a: &Ask<'a>) -> Option<&'a [u8]> {
     match &a.parts.item {
         Item::Write(w) => Some(w.change.rows().bytes()),
         Item::Mark(_) => None,
     }
-}
-
-/// The `i`th key of a step's asks, counting only the asks with a key:
-/// the `i`th ask's when `all` of them have one, else the ask at `at`'s
-/// `i`th place.
-fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
-    let place = if all { i } else { at[ix(i)] };
-    key_of(&asks[ix(place)]).unwrap_or_default()
 }
 
 /// Whether `p`'s write `w` is left out by anything but a name of its path:
@@ -1411,7 +1356,7 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
 /// not match the stream's bit 63 is left out, as the whole ask's read
 /// refuses it (`check_mark`): the record writers set bit 6 from the stream
 /// (the deriver's design, 2.9).
-fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
+pub(crate) fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     let ch = &w.change;
     if p.count != 1 || check_mark(p.stream, w.marked).is_err() {
         return true;

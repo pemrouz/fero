@@ -2,13 +2,15 @@
 // 2.12): `fero.connect`, the client's open through the package's entry, a write answered `done`,
 // its row seen through `connect`, and call 4 read by `server.health()` with the resource named. One
 // server of one host in this process, over the addon (one a process, so this file of its own); the
-// client is the same process's, on a socket.
+// client is the same process's, on a socket. And a stream (spec/SURFACE.md 5.18, S1): the kernel
+// reads call 8's `{ rows: false }`, and its leader takes a whole-row set and refuses a field
+// write, an op, a guard and a remove `no-rows`, from the client and from the server's handle.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fero, type ServerOpened } from '../index.ts'
+import { FeroError, fero, op, type ServerOpened } from '../index.ts'
 import { port, until } from './real.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-live-'))
@@ -96,4 +98,30 @@ test('a stale handle never touches the server or link that came after it', { tim
   await assert.rejects(fero.connect('live-test'), /already runs/, 'the old handle\'s close left the new link running')
   y.close()
   b.stop()
+})
+
+test('a stream: the leader takes a whole-row set, and refuses a field write, an op, a guard and a remove no-rows, from a client and from the server\'s handle (stream-rows.1, .2)', { timeout: 60_000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(scratch, 'stream-'))
+  const host = `127.0.0.1:${await port()}`
+  const s = await fero.server({ project: 'live-test', hosts: [host], me: 0, dir })
+  server = s
+  const served = await fero('ticks', { server: true, rows: false }) as ServerOpened
+  await until('both groups led here', () => s.health().groups.filter((g) => g.name === 'ticks' && g.role === 'leads' && g.leader === 1).length === 2)
+  assert.throws(() => served.data, (e: unknown) => e instanceof FeroError && e.code === 'no-rows', 'the handle\'s data')
+  const l = await fero.connect('live-test')
+  link = l
+  const ticks = await fero('ticks', { hosts: host })
+  const noRows = (e: unknown): boolean => e instanceof FeroError && e.code === 'no-rows' && e.outcome === 'refused'
+  const refused = (h: PromiseLike<unknown>, what: string): Promise<void> => assert.rejects(Promise.resolve(h), noRows, what)
+  for (const f of [ticks, served]) {
+    const ack = await f.set(['k1'], { n: 1 })
+    assert.equal(typeof ack.version, 'string', 'a whole-row set is taken')
+    await refused(f.set(['k1', 'n'], 2), 'a field write')
+    await refused(f.set(['k1'], op.merge({ n: 3 })), 'an op')
+    await refused(f.set(['k1'], { n: 4 }, { if: { present: true } }), 'a guard')
+    await refused(f.remove(['k1']), 'a remove')
+    assert.equal(typeof (await f.set(['k2'], 5)).version, 'string', 'a set after the refusals is taken')
+  }
+  l.close()
+  s.stop()
 })

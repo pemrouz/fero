@@ -236,7 +236,9 @@ impl Group {
 
     /// Applies an entry from its own bytes: read strictly, or, with the
     /// mark of a strict read this process made of them before, opened by
-    /// it (`batch-checksum.1`: each receiver runs the checksum once).
+    /// it (`batch-checksum.1`: each receiver runs the checksum once). A
+    /// group that keeps no rows folds no record (`stream-rows.1`;
+    /// `rowless.rs`).
     ///
     /// # Panics
     /// When its bytes do not read as a batch, when the batch's head does
@@ -251,7 +253,7 @@ impl Group {
     /// a record.
     #[inline(never)]
     fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, mark: Option<Checked>, fx: &mut Effects) {
-        let Group { opts, next, index, room, time, .. } = self;
+        let Group { opts, next, index, room, time, keeps_rows, .. } = self;
         let batch = match mark {
             None => match room.read(e.data) {
                 Ok(b) => b,
@@ -267,6 +269,9 @@ impl Group {
         check_head(opts, e, &head, *next, "to apply");
         time.apply(head.time);
         touch!(self.tally, time, 8);
+        if !*keeps_rows {
+            return self.rowless_bytes(e, &batch);
+        }
         // Two records in a row on one key, which a run needs
         // (spec/SURFACE.md 5.14), are seen by their hashes, in a pass of its
         // own once the keys are hashed, so the loop that hashes them is as
@@ -337,10 +342,7 @@ impl Group {
             let h = room.hashes[ix(k)];
             k += 1;
             let v = version(e.index, rec.seq);
-            // The slot from the partition's step alone, as the judge took
-            // it. Off, from the whole row key.
-            let slot =
-                rule!("record-key.1", row.slot(mask).unwrap_or_default(), off = wire::slot::slot_of(row.bytes(), mask));
+            let slot = slot_of_row(&row, mask);
             seq.apply(slot, rec.seq);
             let key = row.bytes();
             // The key index is looked at before a new place is made, so a
@@ -556,7 +558,8 @@ impl Group {
                 Spot::Overlay(o) => To::Overlay(o),
                 // A change on a key with no place and no overlay entry: a
                 // field write the judge took on a row not there, with
-                // `judged-writes.6` off. It changes nothing, as from bytes.
+                // `judged-writes.6` off, or any set of a group that keeps
+                // no rows (`rowless.rs`). It changes nothing, as from bytes.
                 Spot::None => continue,
             };
             // Made at the call, so a plain record's apply carries no more than a test.
@@ -775,8 +778,15 @@ pub(crate) fn check_head(opts: &GroupOpts, e: Entry<'_>, head: &Head, base: u64,
     );
 }
 
+/// A record's slot from its partition's step alone, as the judge took it.
+/// Off, from the whole row key.
+#[inline(always)]
+pub(crate) fn slot_of_row(row: &Steps<'_>, mask: u16) -> u16 {
+    rule!("record-key.1", row.slot(mask).unwrap_or_default(), off = wire::slot::slot_of(row.bytes(), mask))
+}
+
 /// Notes a record applied in its writer's stream, with its kept answer.
-fn note(streams: &mut Streams, sid: u32, floor: u64, k: Kept) {
+pub(crate) fn note(streams: &mut Streams, sid: u32, floor: u64, k: Kept) {
     // The mark rises with each record applied. Off, it stays.
     let raise = rule!("stream-numbers.5", true, off = false);
     streams.note(sid, Side::Applied, floor, k, raise);

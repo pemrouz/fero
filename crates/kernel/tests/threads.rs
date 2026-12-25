@@ -32,10 +32,12 @@
 //!   names); and a forward's ask number tagged with its thread.
 //! - Who pings: each thread once at a member link's up, then the front
 //!   alone, every `ping_ms`.
+//! - The hub's open hands call 8's options to both groups' threads, so
+//!   `rows: false` reaches each (`tests/rowless.rs`, R3).
 //!
-//! `input-recorder.2`'s site at kind 25 and `client-sessions.5`'s at the
-//! lapse's two phases are each switched off in a copy of this binary,
-//! which must fail (gate 10).
+//! `input-recorder.2`'s site at kind 25, `client-sessions.5`'s at the
+//! lapse's two phases and `stream-rows.1`'s are each switched off in a copy
+//! of this binary, which must fail (gate 10).
 
 mod common;
 
@@ -1944,15 +1946,11 @@ impl Stream {
     }
 }
 
-/// Row 13 (spec/SHELL.md 2.15): two threads of a resource number their
-/// rows from 1 each, the journal interleaving them in one chain; each
-/// takes its marks by its own numbers; closed and opened again, each asks
-/// a restore by its own last row and its group, and restores from pieces
-/// of its group's rows alone, named by their chain numbers, which tile the
-/// chain from 1. Each copy comes back as it was, and each thread's own
-/// numbers run on after it. Red on a build whose restore names no group,
-/// and on one that checks a piece's rows as under `one`, every chain
-/// number from its first.
+/// Row 13 (spec/SHELL.md 2.15): two threads of a resource number their rows from 1 each, the journal interleaving them
+/// in one chain; each takes its marks by its own numbers; closed and opened again, each asks a restore by its own last
+/// row and its group, and restores from pieces of its group's rows alone, named by their chain numbers, which tile the
+/// chain from 1. Each copy comes back as it was, and each thread's own numbers run on after it. Red on a build whose
+/// restore names no group, and on one that checks a piece's rows as under `one`, every chain number from its first.
 #[test]
 fn row_13_marks_and_restores_by_own_numbers() {
     let (mut a, mut b) = two();
@@ -2023,14 +2021,11 @@ fn row_13_marks_and_restores_by_own_numbers() {
     assert!(past.is_err(), "a mark by the stream's last chain number is past the thread's own rows");
 }
 
-/// Row 13, the boot under `group`: a thread whose life
-/// begins on a journal that holds rows. Its first chain number is 1 (its
-/// own numbers start over), and `held` tells the journal holds rows, so
-/// the first open of a resource asks a restore by its own last row, 0, and
-/// its group; the rows come in pieces of the
-/// group's rows alone, and the copy comes back as the first life left it.
-/// Red on a build that reads `held` as `first_chain > 1`, which under
-/// `group` is never so, and starts the copy empty.
+/// Row 13, the boot under `group`: a thread whose life begins on a journal that holds rows. Its first chain number is 1
+/// (its own numbers start over), and `held` tells the journal holds rows, so the first open of a resource asks a
+/// restore by its own last row, 0, and its group; the rows come in pieces of the group's rows alone, and the copy comes
+/// back as the first life left it. Red on a build that reads `held` as `first_chain > 1`, which under `group` is never
+/// so, and starts the copy empty.
 #[test]
 fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
     let (mut a, mut b) = two();
@@ -2079,13 +2074,10 @@ fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
     }
 }
 
-/// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15): two follower
-/// threads take one leader frame in part, each the `APPEND` of its own
-/// group. Each tape puts the frame in its pointer form: the list, its own
-/// row of its batch by its own number, and the frame with that batch left
-/// out and the other group's batch still in, which `wire` puts back whole
-/// from the rows. Red with the other messages' batches left out too, and
-/// with `input-recorder.3` off.
+/// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15): two follower threads take one leader frame in part, each
+/// the `APPEND` of its own group. Each tape puts the frame in its pointer form: the list, its own row of its batch by
+/// its own number, and the frame with that batch left out and the other group's batch still in, which `wire` puts back
+/// whole from the rows. Red with the other messages' batches left out too, and with `input-recorder.3` off.
 #[test]
 fn kind_25_s_pointer_form_names_its_own_rows_alone() {
     // Two batches, one a group, as two leader threads made them.
@@ -2451,11 +2443,16 @@ fn hubbed(rows: u64) -> (hub::Line, Hubbed) {
     (line, door)
 }
 
-/// Call 8's open input.
+/// Call 8's open input, its options `{}`.
 fn open_input(name: &str) -> Vec<u8> {
+    open_with(name, &[8, 0])
+}
+
+/// The same with the options `options`, a value's bytes.
+fn open_with(name: &str, options: &[u8]) -> Vec<u8> {
     let mut i = vec![1, u8::try_from(name.len()).unwrap()];
     i.extend_from_slice(name.as_bytes());
-    i.extend_from_slice(&[8, 0]);
+    i.extend_from_slice(options);
     i
 }
 
@@ -2785,6 +2782,30 @@ fn the_hub_s_other_calls_reach_their_threads() {
     door.w.ts.iter().for_each(T::done);
 }
 
+/// R3's hub half (`stream-rows.1`; `tests/rowless.rs`): the hub hands
+/// call 8's options to both groups' threads in form 10, so `{ rows: false
+/// }` makes each group keep no rows, and `{}` or `{ rows: true }` keeps
+/// them.
+#[test]
+fn the_hub_s_open_hands_its_options_to_both_groups() {
+    for (rows, keeps) in [(None, true), (Some(false), false), (Some(true), true)] {
+        let mut options = Vec::new();
+        put_value(&mut options, &Value::Object(rows.map(|r| ("rows".into(), Value::Bool(r))).into_iter().collect()));
+        let (mut line, mut door) = (hub::Line::new("shop"), Hubbed::new(None));
+        assert_eq!(line.call(8, &open_with(ORDERS, &options), &mut [], &mut door), 1);
+        for g in 0..2u16 {
+            let held = door.w.ts[usize::from(g) + 1].node.group(1, g).map(|(g, _)| g.keeps_rows());
+            assert_eq!(held, Some(keeps), "group {g}, rows {rows:?}");
+        }
+    }
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn stream_rows_1_off_at_the_hub_s_open_bites() {
+    bites("stream-rows.1", "the_hub_s_open_hands_its_options_to_both_groups");
+}
+
 /// The hub's line where groups share threads (spec/SHELL.md 2.15): three
 /// resources on two threads, seated by the placer. Each opens once with
 /// both groups' rows; each read, and health, finds every group on its
@@ -2904,35 +2925,26 @@ fn the_hub_s_line_over_threads_that_share_groups() {
     assert_eq!(line.router.threads(5), Some([2, 1]));
 }
 
-/// A directory link (spec/HEAL.md 2.13, "Announcements") under
-/// `Threads::Group`: every thread takes its up, the front alone pings it,
-/// and a resource's home thread, group 0's, alone announces it, at its open
-/// and on a new link, and withdraws it at its close. Red on a build where
-/// each thread that holds a group announces, or where the front does not
-/// ping.
+/// A directory link (spec/HEAL.md 2.13, "Announcements") under `Threads::Group`: every thread takes its up, the
+/// front alone pings it, and a resource's home thread, group 0's, alone announces it, at its open and on a new link,
+/// and withdraws it at its close. Red where each thread holding a group announces, or the front does not ping.
 #[test]
 fn a_resource_s_home_thread_alone_tells_the_directory() {
     const D: u32 = kernel::DIRECTORY | 1;
     let mut own = Vec::new();
     wire::link::put_hello(&mut own, &wire::link::Hello::directory(1, [4; 16])).unwrap();
-    let [mut front, mut home, mut other] = [T::new(0), T::new(1), T::new(2)];
-    for t in [&mut front, &mut home, &mut other] {
-        t.step(NodeIn::LinkUp { link: D, hello: &own[6..] });
-        assert_eq!(t.out.closed, [], "a thread closed the directory link");
-    }
-    assert_eq!(front.verbs(D), [PING]);
-    assert_eq!(home.verbs(D), []);
-    assert_eq!(other.verbs(D), []);
-    home.open(1, 0, "orders");
-    assert_eq!(home.verbs(D), [ANNOUNCE]);
-    other.open(1, 1, "orders");
-    assert_eq!(other.verbs(D), []);
-    for t in [&mut front, &mut home, &mut other] {
-        t.step(NodeIn::LinkDown { link: D });
-        t.step(NodeIn::LinkUp { link: D, hello: &own[6..] });
-    }
-    assert_eq!((front.verbs(D), home.verbs(D), other.verbs(D)), (vec![PING], vec![ANNOUNCE], vec![]));
-    home.form(&Hand::Close { resource: 1 });
-    other.form(&Hand::Close { resource: 1 });
-    assert_eq!((home.verbs(D), other.verbs(D)), (vec![WITHDRAW], vec![]));
+    let mut t = [T::new(0), T::new(1), T::new(2)];
+    let up = |t: &mut T| t.step(NodeIn::LinkUp { link: D, hello: &own[6..] });
+    let verbs = |t: &[T; 3]| t.iter().map(|t| t.verbs(D)).collect::<Vec<_>>();
+    t.iter_mut().for_each(up);
+    assert!(t.iter().all(|t| t.out.closed.is_empty()), "a thread closed the directory link");
+    assert_eq!(verbs(&t), [vec![PING], vec![], vec![]]);
+    t[1].open(1, 0, "orders");
+    t[2].open(1, 1, "orders");
+    assert_eq!((t[1].verbs(D), t[2].verbs(D)), (vec![ANNOUNCE], vec![]));
+    t.iter_mut().for_each(|t| t.step(NodeIn::LinkDown { link: D }));
+    t.iter_mut().for_each(up);
+    assert_eq!(verbs(&t), [vec![PING], vec![ANNOUNCE], vec![]]);
+    t[1..].iter_mut().for_each(|t| t.form(&Hand::Close { resource: 1 }));
+    assert_eq!((t[1].verbs(D), t[2].verbs(D)), (vec![WITHDRAW], vec![]));
 }

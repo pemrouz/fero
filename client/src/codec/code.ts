@@ -25,6 +25,7 @@ export const UNENCODABLE = 2
 export const BAD_KEY = 3
 export const BAD_SHAPE = 5
 export const BAD_ARG = 7
+export const NO_ROWS = 14
 export const ABSENT_ROW = 15
 export const SPARSE_HOLE = 17
 export const SCHEMA = 18

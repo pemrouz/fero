@@ -8,15 +8,17 @@ use std::path::Path;
 use scan::{is_ident, names, shipped, Line};
 
 /// The files the leader's apply from tail rows runs through (CP4): the
-/// door that hands the entry on, the apply, the tail rows it reads, the
-/// fold, and the tables and buffers it writes, the key index, the fence
-/// table and the window among them.
+/// door that hands the entry on, the apply and its half for a group that
+/// keeps no rows, the tail rows it reads, the fold, and the tables and
+/// buffers it writes, the key index, the fence table and the window among
+/// them.
 /// The judge's files hash each ask's key by design, and the apply reaches
 /// none of them.
-const APPLY_FILES: [&str; 15] = [
+const APPLY_FILES: [&str; 16] = [
     "group.rs",
     "apply.rs",
     "apply/run.rs",
+    "rowless.rs",
     "tail.rs",
     "fold.rs",
     "streams.rs",
@@ -56,7 +58,7 @@ const HASH_READ_WORDS: [&str; 11] =
 /// hash and the apply's read see a hash or a read made through them; this
 /// scan sees one made around them, with `wire`'s own functions or the
 /// index's free hash.
-const HASH_READ_SITES: [(&str, &str, usize, &str); 15] = [
+const HASH_READ_SITES: [(&str, &str, usize, &str); 16] = [
     (
         "apply.rs",
         "read",
@@ -83,6 +85,12 @@ const HASH_READ_SITES: [(&str, &str, usize, &str); 15] = [
         "Reader",
         3,
         "brought in, and the field path read over its tail row's span, once, for the fold: the one read the apply from tail rows makes, of a path, not a record; and a whole-row set's end read as one number right after its value's span, only for a tail row that has one (`Kind::Ending`): a number, not a record",
+    ),
+    (
+        "rowless.rs",
+        "records",
+        1,
+        "the apply from bytes of a group that keeps no rows walks its read batch's records once, for its tables",
     ),
     (
         "apply/run.rs",

@@ -161,6 +161,8 @@ Every failure an app sees is a `FeroError` (`error-shape.1`): `code`, `outcome`,
 - a refusal that leaves no record (a not-now code, `wrong-cluster`), told to a later copy when an earlier one may have been taken;
 - once a copy has left: `timeout`, `destroyed`, a call's lost link, and an attempt of a stream's old life (2.4).
 
+The client gives two leader refusals words of their own (`write.ts`, `refusalOf`): a touch's `bad-arg` with no ttl (2.29) and a stream's `no-rows` (SURFACE 5.18), each a detail that names the write and a hint.
+
 Codes of block 140 are fero's own routing and never reach app code, but as a `timeout`'s `cause`.
 
 `attempt` is its stream id in 16 hex digits, a dash and its call id (V5-49).

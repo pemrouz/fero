@@ -27,6 +27,9 @@ pub const TOO_LARGE: u8 = 11;
 pub const ROOM_TOO_LARGE: u8 = 12;
 /// `cross-partition`: a batch whose writes are in two partitions or more.
 pub const CROSS_PARTITION: u8 = 13;
+/// `no-rows`: a write a resource that keeps no rows cannot take: anything
+/// but a whole-row set with no guard, op, ttl or tie (`stream-rows.1`).
+pub const NO_ROWS: u8 = 14;
 /// `absent-row`: a field write to a row that is not there.
 pub const ABSENT_ROW: u8 = 15;
 /// `sparse-hole`: a remove of an array's own item or its `length`

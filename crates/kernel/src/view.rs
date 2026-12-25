@@ -104,6 +104,12 @@ impl Group {
         self.opts
     }
 
+    /// Whether the group keeps rows (`stream-rows.1`; `rowless.rs`).
+    #[must_use]
+    pub fn keeps_rows(&self) -> bool {
+        self.keeps_rows
+    }
+
     /// The index of the last entry applied.
     #[must_use]
     pub fn applied(&self) -> u64 {
