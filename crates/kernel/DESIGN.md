@@ -467,7 +467,7 @@ The judge pushes a tail row or a rest, and `Seal` a batch row. `Appended` writes
 
 ### 2.7 A dropped proposal
 
-Raft may drop the batch just sealed, at a leader transfer for one. A drop with no batch waiting for its place panics. The open batch, if any, was judged on that batch's log end, so it goes too. Each answer that rests on either goes at once (`writer-judging.11`):
+Raft may drop the batch just sealed, at a leader transfer for one. A drop with no batch waiting for its place panics. One drop comes after a loss: Node seals at a step's end on what the group knew at its start, so a step whose Raft messages unseat the copy can seal a batch that Raft then drops, as a copy that leads no more drops every batch. The loss was told first and answered that batch's writes `unknown`, so Node steps no drop into a group that leads in no term. The open batch, if any, was judged on that batch's log end, so it goes too. Each answer that rests on either goes at once (`writer-judging.11`):
 
 | What rests on the batch | Answer |
 |---|---|

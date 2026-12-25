@@ -1166,12 +1166,17 @@ impl Node {
                 h.leader = h.target.take();
                 self.leads.push(Lead { resource: number, group, gained: false, term });
             }
+            // A drop on a group that leads in no term is of a batch sealed
+            // in the step that lost the lead: the loss, told first,
+            // answered its writes `unknown` (DESIGN 2.7).
             Fact::Dropped { target, tail, .. } => {
-                h.g.step(&mut r.chunks, Input::Dropped { target, tail }, fx);
-                h.waits = false;
-                if target.is_some() {
-                    h.target = target;
+                if h.term.is_some() {
+                    h.g.step(&mut r.chunks, Input::Dropped { target, tail }, fx);
+                    if target.is_some() {
+                        h.target = target;
+                    }
                 }
+                h.waits = false;
             }
             Fact::Cut { from } => h.g.step(&mut r.chunks, Input::Cut { from }, fx),
             Fact::Read { .. } => {}

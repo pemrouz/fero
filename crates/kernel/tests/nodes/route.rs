@@ -11,7 +11,8 @@
 //!   the judge's refusals go out, its `bad-shape` below bytes as itself,
 //!   the left-out code as `bad-shape` on a session's first send only and
 //!   with no answer on a resend or a marked write; a loss answers `unknown`
-//!   and a drop `moved` to its target or `no-leader`.
+//!   and a drop `moved` to its target or `no-leader`, and a drop after a
+//!   loss nothing more.
 
 use super::*;
 
@@ -502,6 +503,27 @@ fn n_refuse_a_loss_answers_unknown_and_a_drop_no_leader() {
     assert_eq!(t.proposed().len(), 1);
     assert_eq!(t.send(1, &[W { stream: 6, ..w(2, 0, 1) }]), [a(1, 2, NO_LEADER).hints(ME_0).sent()]);
     assert_eq!(t.proposed(), []);
+    t.done();
+}
+
+/// A seal held over two steps (spec/SHELL.md 2.2) whose second step is a
+/// peer's vote: that step seals the write's batch before the loss is
+/// stepped, and Raft drops it, as a copy that leads no more drops every
+/// batch. The loss answered the write `unknown`, so the drop after it
+/// changes nothing (DESIGN 2.7), and the next term seals afresh.
+#[test]
+fn n_refuse_a_seal_held_past_a_loss_answers_unknown_once() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(1);
+    t.node.hold(&mut t.tape);
+    assert_eq!(t.send(1, &[w(0, 0, 1)]), []);
+    assert_eq!(t.proposed(), [], "the held step seals nothing");
+    assert_eq!(t.lose(0), [a(1, 0, UNKNOWN).hints(NONE).sent()]);
+    assert_eq!(t.proposed(), [], "a copy that leads no more appends nothing");
+    t.gain(0, 3);
+    assert_eq!(t.send(1, &[w(1, 0, 1)]), []);
+    assert_eq!(t.proposed().len(), 1);
     t.done();
 }
 
