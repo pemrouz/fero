@@ -26,6 +26,11 @@ pub const ROWS: Table = &[
         "below_the_picked_snapshot_a_copy_agrees_up_to_its_commit",
         below_the_picked_snapshot_a_copy_agrees_up_to_its_commit,
     ),
+    (
+        "where_terms_differ_at_the_picked_snapshot_a_copy_agrees_up_to_its_commit",
+        where_terms_differ_at_the_picked_snapshot_a_copy_agrees_up_to_its_commit,
+    ),
+    ("a_copys_first_span_starts_past_its_agreement", a_copys_first_span_starts_past_its_agreement),
     ("an_empty_log_is_an_answer", an_empty_log_is_an_answer),
     ("the_config_is_the_answering_voters_rising", the_config_is_the_answering_voters_rising),
     ("the_restart_raises_the_incarnation_by_one", the_restart_raises_the_incarnation_by_one),
@@ -203,6 +208,29 @@ fn below_the_picked_snapshot_a_copy_agrees_up_to_its_commit() -> Result<(), Stri
     same("each agreement", fx.agree, vec![2, 7])?;
     same("the lost writes", fx.lost, vec![lost(3, 4, 2, P1)])?;
     same("the picked log's first and last index", (fx.first, fx.last), (5, 7))
+}
+
+/// Where the copy's entry at the picked snapshot's index has another
+/// term, the copy agrees up to its commit, which the pick holds, not up to
+/// the index below the snapshot: entries 3 to 5 are the pick's loss.
+fn where_terms_differ_at_the_picked_snapshot_a_copy_agrees_up_to_its_commit() -> Result<(), String> {
+    let p = snapped(P2, 3, 6, 5, &[2, 2, 3]);
+    let x = copy(P1, 1, 2, &[1, 1, 1, 1, 1]);
+    let fx = restart(&[P1, P2, P3], &[&p, &x])?;
+    same("the pick", fx.pick, P2)?;
+    same("each agreement", fx.agree, vec![2, 7])?;
+    same("the lost writes", fx.lost, vec![lost(3, 5, 1, P1)])
+}
+
+/// A copy's first span past its agreement starts there, not at its run's
+/// first index: entries 1 and 2 the pick holds are not named lost.
+fn a_copys_first_span_starts_past_its_agreement() -> Result<(), String> {
+    let p = copy(P1, 2, 2, &[1, 1, 2]);
+    let x = copy(P2, 1, 2, &[1, 1, 1, 1]);
+    let fx = restart(&[P1, P2, P3], &[&p, &x])?;
+    same("the pick", fx.pick, P1)?;
+    same("each agreement", fx.agree, vec![3, 2])?;
+    same("the lost writes", fx.lost, vec![lost(3, 4, 1, P2)])
 }
 
 /// A voter that lost its log answers with none; it is kept, agreeing at 0.

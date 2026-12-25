@@ -25,7 +25,12 @@
 //!   `each_lost_entry_is_named_once_by_term_then_index` and the drawn
 //!   listing;
 //! - a voter heard exactly `election.ms` ago taken as still answering:
-//!   `a_voter_unheard_for_election_ms_is_dropped`.
+//!   `a_voter_unheard_for_election_ms_is_dropped`;
+//! - where terms differ at the picked snapshot's index, a copy agreeing
+//!   up to the index below it, not its commit:
+//!   `where_terms_differ_at_the_picked_snapshot_a_copy_agrees_up_to_its_commit`;
+//! - a copy's first span not cut at its agreement:
+//!   `a_copys_first_span_starts_past_its_agreement` and the drawn listing.
 
 extern crate alloc;
 
@@ -49,6 +54,8 @@ const PLANTS: &[(&str, &str)] = &[
     ("recover.1", "five_voters_with_three_dead_list_the_other_write_and_the_past"),
     ("recover.1", "each_lost_entry_is_named_once_by_term_then_index"),
     ("recover.1", "below_the_picked_snapshot_a_copy_agrees_up_to_its_commit"),
+    ("recover.1", "where_terms_differ_at_the_picked_snapshot_a_copy_agrees_up_to_its_commit"),
+    ("recover.1", "a_copys_first_span_starts_past_its_agreement"),
     ("recover.1", "each_drawn_listing_names_exactly_the_writes_the_pick_lacks"),
     ("recover.2", "a_dropped_voter_that_still_answers_refuses"),
     ("recover.2", "the_refusal_names_the_first_in_the_configs_order"),
