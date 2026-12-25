@@ -5,7 +5,8 @@
 //!
 //! - R1, a leader's judge: a whole-row set with no guard, op, ttl or tie is
 //!   taken as a plain group takes it, a batch's, a marked write's and a bare
-//!   mark's too; anything else is `no-rows`, final as any final refusal.
+//!   mark's too; anything else is `no-rows`, final as any final refusal, and
+//!   one past an empty batch `too-large`.
 //! - R2, a leader and a follower after 10,000 keys, in steps of one record
 //!   and of many: no place, no overlay row, no notice, an empty key index,
 //!   a snapshot with no rows and the per-key room flat; and none after a
@@ -20,7 +21,7 @@ mod common;
 
 use common::ask::{add, ask, batch, obj, op, remove, room, set, touch, v, Ask, What, DERIVER, G, O};
 use common::bench::{refused, Bench, Said};
-use kernel::judge::{LEFT_OUT, NO_ROWS};
+use kernel::judge::{LEFT_OUT, NO_ROWS, TOO_LARGE};
 use kernel::snap::{Cut, Load, Piece, PIECE};
 use kernel::{EndItem, Input, LineCall, Node, NodeIn, NodeOpts, NodeOut, TableItem, Tape, Threads};
 use wire::answer::{Member, LAPSED};
@@ -219,6 +220,24 @@ fn r1_a_resend_s_no_rows_and_a_marked_write_s_are_logged_and_a_repeat_is_answere
     let again = s.judge(&set("x", &[], Value::Int(1)).again(n, 1));
     assert_eq!(again, [Said { copy: 1, link: 4, ..sent[0].clone() }], "the kept answer, at once");
     assert_eq!(s.count(), 0, "no second record");
+}
+
+/// R1: a whole-row set no empty batch could hold is `too-large`, as on a
+/// plain group (`writer-judging.8`): a first send's leaves no record, a
+/// resend's is an outcome record with the code.
+#[test]
+fn r1_a_set_past_an_empty_batch_s_room_is_too_large() {
+    let large = || set("x", &[], Value::Bytes(vec![7; 1 << 20]));
+    let mut s = rowless();
+    s.ask(set("y", &[], Value::Int(1)));
+    s.through();
+    let n = s.ask(large());
+    assert_eq!((s.answer(n), s.count()), (refused(n, TOO_LARGE), 0), "a first send's: no record");
+    let n = s.ask(large().again(n, 1));
+    assert_eq!(outcome(&s), TOO_LARGE, "a resend's is logged");
+    let sent = s.through();
+    assert_eq!(sent.iter().map(|a| (a.ask, a.code)).collect::<Vec<_>>(), [(n, TOO_LARGE)]);
+    assert!(holds_no_row(&s));
 }
 
 /// R2: a leader and its follower, after 10,000 distinct keys in a mix of
@@ -468,6 +487,7 @@ fn stream_rows_1_switched_off_bites() {
             "r1_a_set_a_batch_a_marked_write_and_a_bare_mark_are_taken_as_a_plain_group_takes_them",
             "r1_anything_else_is_no_rows_final_with_no_record_on_a_first_send",
             "r1_a_resend_s_no_rows_and_a_marked_write_s_are_logged_and_a_repeat_is_answered_from_the_table",
+            "r1_a_set_past_an_empty_batch_s_room_is_too_large",
             "r2_ten_thousand_keys_make_no_place_on_a_leader_or_a_follower",
             "r2_a_gain_s_fold_a_drop_s_fold_and_an_install_make_no_place",
             "r2_a_session_s_end_applied_from_bytes_holds_once_the_follower_leads",
