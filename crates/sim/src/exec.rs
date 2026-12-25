@@ -210,6 +210,11 @@ pub trait World {
     fn changes(&self) -> Vec<Change> {
         Vec::new()
     }
+    /// The machine a kill planned for `server` takes, at its tick:
+    /// `server`, unless a world says otherwise.
+    fn kill_of(&self, server: u32) -> u32 {
+        server
+    }
     /// A machine killed for good, after its crash if it was up.
     fn gone(&mut self, _server: u32) {}
     /// Back to the first state, for this seed.
@@ -479,7 +484,7 @@ impl<W: World> Exec<W> {
         let c = self.chaos;
         self.trace.u8(T_TICK);
         self.trace.varint(u64::from(now));
-        let due: Vec<u32> = self.kills.iter().filter(|k| k.0 == now).map(|k| k.1).collect();
+        let due: Vec<u32> = self.kills.iter().filter(|k| k.0 == now).map(|k| self.world.kill_of(k.1)).collect();
         for server in due {
             self.kill(server);
         }

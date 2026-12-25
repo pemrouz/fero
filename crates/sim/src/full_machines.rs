@@ -74,6 +74,14 @@ pub enum Changes {
     /// `short`: each machine runs from tick 0 under its own name, and its
     /// disk runs short and frees again ([`crate::full_disk::Disks`]).
     Short,
+    /// `directory`: each machine runs from tick 0 under its own name, and
+    /// the world runs the soft directory ([`crate::full_directory`]).
+    Directory,
+    /// `dirhost`: as `directory`, and the host's machine is killed for good
+    /// at a tick in 100 to 299: the kill planned for machine 0 takes the
+    /// machine that hosts at its tick
+    /// ([`crate::full::FullWorld::directory_kill`]).
+    DirHost,
 }
 
 /// Where the plan's draws come from: `mix(seed ^ PLAN)`.
@@ -103,12 +111,20 @@ impl FullConfig {
     /// 2 ms, so two `PING`s fit an election and Node runs quiet copies.
     pub const QUIET: FullConfig = FullConfig { name: "quiet", ping_ms: Some(2), ..FullConfig::BASE };
 
+    /// `directory` (spec/HEAL.md 5.1): `base`'s world with the world's
+    /// directory host.
+    pub const DIRECTORY: FullConfig = FullConfig { name: "directory", changes: Changes::Directory, ..FullConfig::BASE };
+
+    /// `dirhost`: `directory`, its host's machine killed for good.
+    pub const DIRHOST: FullConfig = FullConfig { name: "dirhost", changes: Changes::DirHost, ..FullConfig::BASE };
+
     /// How many names its machines run under: the members of each Node.
     #[must_use]
     pub const fn names(&self) -> u32 {
         match self.changes {
             Changes::Wipe => self.servers - 1,
             Changes::None | Changes::Grow | Changes::Heal | Changes::Short => self.servers,
+            Changes::Directory | Changes::DirHost => self.servers,
         }
     }
 }
@@ -146,7 +162,8 @@ impl Machines {
         self.disks = Disks::plan(cfg, seed);
         let mut rng = Rng::new(mix(seed ^ PLAN));
         match cfg.changes {
-            Changes::None | Changes::Short => {}
+            Changes::None | Changes::Short | Changes::Directory => {}
+            Changes::DirHost => self.changes.push(Change::Kill { server: 0, at: 100 + rng.below(200) }),
             Changes::Grow => {
                 self.changes.push(Change::Start { server: 1, at: 20 + rng.below(100) });
                 self.changes.push(Change::Start { server: 2, at: 140 + rng.below(100) });

@@ -5,6 +5,11 @@
 //! settings: `grow` and `heal` by `voters`, no other monitor red first;
 //! `wipe` by `new-peer` with `raft-config.15` off, and with it on at the
 //! heal's end, the new machine, a voter of no copy, behind.
+//!
+//! The soft directory's worlds, beside them: `directory` green, and red by
+//! `directory` (3) with `soft-directory.1` or `.5` off on every seed, and
+//! with `.3` off only where the host's table ended; `dirhost` red at its end
+//! by `voters` (2) alone, and by (3) with `.3` or `.6` off.
 
 use core::panic::AssertUnwindSafe;
 use sim::exec::{Change, Exec};
@@ -56,7 +61,58 @@ fn each() {
         heal_is_red_by_voters_at_the_seed_s_end(setting);
         wipe_is_red_by_new_peer_at_the_first_raft_message_to_or_from_the_new_machine(setting);
         wipe_holds_new_peer_and_leaves_the_new_machine_behind(setting);
+        directory_is_green_and_red_by_three_with_a_marker_off(setting);
+        dirhost_is_red_by_voters_and_by_three_with_a_marker_off(setting);
     }
+}
+
+/// Whether a red text is `directory` (3)'s.
+fn three(red: Option<&String>) -> bool {
+    red.is_some_and(|r| r.starts_with("monitor: directory: (3) at the end "))
+}
+
+/// `directory` (spec/HEAL.md 5.1): green on seeds 1 to 20; `.1` off (no
+/// announcement at an open) and `.5` off (no withdrawal at a close, of the
+/// life's `extra` at least) red by (3) on each. `.3` off (no announcement
+/// on a new link) is red by (3) only where a crash ended the host's table,
+/// and on some seed; a seed whose servers all opened again after the last
+/// take-over announces everything by `.1`, so it stays green.
+fn directory_is_green_and_red_by_three_with_a_marker_off(setting: Setting) {
+    let mut red3 = 0;
+    for seed in 1..=20 {
+        let (_, red) = run(FullConfig::DIRECTORY, setting, seed, None);
+        assert_eq!(red, None, "seed {seed}");
+        for plant in ["soft-directory.1", "soft-directory.5"] {
+            let (_, red) = run(FullConfig::DIRECTORY, setting, seed, Some(plant));
+            assert!(three(red.as_ref()), "seed {seed} {plant}: {red:?}");
+        }
+        let (e, red) = run(FullConfig::DIRECTORY, setting, seed, Some("soft-directory.3"));
+        assert!(red.is_none() || three(red.as_ref()), "seed {seed}: {red:?}");
+        assert!(red.is_none() || e.world().counters.host_ends > 0, "seed {seed}: no table ended, and {red:?}");
+        red3 += u32::from(red.is_some());
+    }
+    assert!(red3 > 0, "{setting:?}: soft-directory.3 off is red on no seed");
+}
+
+/// `dirhost`: red at its end by `voters` (2) on seeds 1 to 20, for the
+/// machine killed, the host's at its tick, (3) holding before it; with `.3`
+/// or `.6` off red by (3) on some seed. A server that
+/// restarts after the host's machine is killed binds at its start, so `.6`
+/// off is red only where none did.
+fn dirhost_is_red_by_voters_and_by_three_with_a_marker_off(setting: Setting) {
+    let mut reds = [0; 2];
+    for seed in 1..=20 {
+        let (e, red) = run(FullConfig::DIRHOST, setting, seed, None);
+        let red = red.unwrap_or_default();
+        let gone = (0..3).find(|&k| e.world().machines.is_gone(k)).expect("a machine killed for good");
+        let peer = format!("the peer of machine {gone}, killed for good");
+        assert!(red.starts_with("monitor: voters: at the end ") && red.ends_with(&peer), "seed {seed}: {red}");
+        for (k, plant) in ["soft-directory.3", "soft-directory.6"].into_iter().enumerate() {
+            let (_, red) = run(FullConfig::DIRHOST, setting, seed, Some(plant));
+            reds[k] += u32::from(three(red.as_ref()));
+        }
+    }
+    assert!(reds.iter().all(|&n| n > 0), "{setting:?}: red by (3) with .3 and .6 off on {reds:?} seeds");
 }
 
 fn grow_is_red_by_voters_at_tick_0(setting: Setting) {

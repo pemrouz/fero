@@ -701,7 +701,9 @@ impl Monitor {
         let mut fresh: BTreeSet<HopKey> = BTreeSet::new();
         match input {
             Seen::LinkUp { link, hello: h } => match hello(h) {
-                Ok(hl) if hl.project != "shop" => {
+                // A directory's `HELLO` names no project, and `links.2`
+                // does not reach its links (spec/HEAL.md 2.13).
+                Ok(hl) if hl.project != "shop" && *link & kernel::DIRECTORY == 0 => {
                     self.counts.other_project += 1;
                     assert!(
                         out.closed.contains(&(*link, WRONG_PROJECT)),
@@ -847,7 +849,8 @@ impl Monitor {
 
         // What the step sent.
         for (link, f) in &out.frames {
-            if role(*link).is_some() {
+            let to_directory = *link & kernel::DIRECTORY != 0;
+            if role(*link).is_some() || to_directory {
                 *of.handed.entry(*link).or_insert(0) += crate::num::len64(f);
             }
             let read = frame::read(f, frame::CAP).unwrap_or_else(|r| {
@@ -921,6 +924,11 @@ impl Monitor {
                     DELTA => reads(server, "a DELTA", wire::flow::delta(m.body, &mut self.keys)),
                     END => reads(server, "an END", wire::flow::end(m.body)),
                     PING => reads(server, "a PING", ping(m.flags, m.body)),
+                    // A server's announcements, on its directory links
+                    // alone (spec/HEAL.md 2.13).
+                    frame::ANNOUNCE | frame::WITHDRAW if to_directory => {
+                        reads(server, "a directory message", wire::link_heal::read(m.verb, m.flags, m.body));
+                    }
                     // A quiet copy's `QUIET`, read as Raft's verbs are, on
                     // member links alone (spec/HEAL.md 5.1, `quiet`).
                     frame::QUIET if r != Some(Role::Client) => {
