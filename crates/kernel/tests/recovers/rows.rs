@@ -330,7 +330,7 @@ fn the_outcome_waits_for_every_voter_or_election_ms() -> Result<(), String> {
     let a = copy(P1, 2, 1, &[1, 2]);
     let b = copy(P2, 2, 1, &[1, 2]);
     let mut r = Recover::new(GROUP, INC, &[P1, P2], &[], E, false, T0);
-    same("the voters asked", r.voters(), &[P1, P2][..])?;
+    same("the copies asked", r.asked(), &[P1, P2][..])?;
     same("when it is due", r.due(), T0 + E)?;
     let mut fx = Fx::new();
     a.answer(&mut r);

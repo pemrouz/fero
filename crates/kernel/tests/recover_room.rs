@@ -50,6 +50,7 @@ fn the_fence_and_the_check_name_no_heap_word() {
             ("self.runs.extend_from_slice(log.runs);", "an answer's runs, kept once a voter"),
             ("self.agrees.push(a);", "each voter's agreement, once a recovery"),
             ("fx.config.push(v);", fx),
+            ("fx.learners.push(v);", fx),
             ("fx.agree.push(self.agrees[k]);", fx),
             ("fx.lost.push(", fx),
             ("out.push(link);", fx),

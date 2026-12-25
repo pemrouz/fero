@@ -1,13 +1,15 @@
 //! Small groups drawn at random, to check the page's properties over many
 //! pasts (spec/HEAL.md 2.15, "Which log"). Each draw runs a group of three
-//! to five voters, five in half the draws, under a plain Raft stand-in, as
-//! the terms model does: elections at a new term won by a majority whose
-//! logs the candidate's is at least as up to date as; appends to a follower
-//! at or below the leader's term, its log cut where it parts and filled to
-//! a drawn index, its commit raised to the leader's up to that index; and a
-//! leader's commit at a majority's match on an entry of its own term, each
+//! to five voters, five in half the draws, and in the even draws a learner,
+//! under a plain Raft stand-in, as the terms model does: elections at a new
+//! term won by a majority of voters whose logs the candidate's is at least
+//! as up to date as; appends to a follower or the learner at or below the
+//! leader's term, its log cut where it parts and filled to a drawn index,
+//! its commit raised to the leader's up to that index; and a leader's
+//! commit at a majority of voters' match on an entry of its own term, each
 //! such write acknowledged. Then copies are lost for good, the rest answer,
-//! and the recovery runs.
+//! and the recovery runs. The terms model leaves learners out; here a
+//! learner's answer counts as a voter's (HEAL 2.15, "The command").
 //!
 //! The checks are written apart from `recover.rs`: they read the logs
 //! entry by entry, not by runs.
@@ -66,11 +68,12 @@ impl Copy {
     }
 }
 
-/// One draw's group after a round, the voters that answer, and the writes
-/// acknowledged.
+/// One draw's group after a round (its voters, then its learner if any),
+/// the copies that answer, and the writes acknowledged.
 #[derive(Clone)]
 pub struct Past {
     copies: Vec<Copy>,
+    voters: usize,
     alive: Vec<usize>,
     acked: Vec<(u64, u64)>,
 }
@@ -87,13 +90,14 @@ impl Past {
     /// One drawn past, as it stands after each round. A round is an
     /// election at a new term; when a bare majority of voters whose logs are
     /// no more up to date than the candidate's grant it, the leader appends
-    /// one or two entries and sends each follower up to two appends, in a
+    /// one or two entries and sends each other copy up to two appends, in a
     /// drawn order, each of which may not come.
     fn draw(seed: u64) -> Vec<Past> {
         let mut d = Draw(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let n = if d.below(2) == 0 { 5 } else { 3 + usize::try_from(d.below(2)).unwrap() };
+        let all = n + usize::from(seed.is_multiple_of(2));
         let majority = n / 2 + 1;
-        let mut copies = vec![Copy::default(); n];
+        let mut copies = vec![Copy::default(); all];
         let mut acked: Vec<(u64, u64)> = Vec::new();
         let mut states = Vec::new();
         for _ in 0..ROUNDS {
@@ -110,9 +114,9 @@ impl Past {
                 for _ in 0..=d.below(2) {
                     copies[x].log.push(term);
                 }
-                let mut matched = vec![0; n];
+                let mut matched = vec![0; all];
                 matched[x] = copies[x].last();
-                let mut sends: Vec<usize> = (0..n).filter(|&f| f != x).flat_map(|f| [f, f]).collect();
+                let mut sends: Vec<usize> = (0..all).filter(|&f| f != x).flat_map(|f| [f, f]).collect();
                 sends.retain(|_| d.below(5) < 2);
                 d.shuffle(&mut sends);
                 for f in sends {
@@ -129,7 +133,7 @@ impl Past {
                     }
                     c.commit = c.commit.max(lead.commit.min(to));
                     matched[f] = matched[f].max(to);
-                    let mut ms = matched.clone();
+                    let mut ms = matched[..n].to_vec();
                     ms.sort_unstable();
                     let n_at = ms[n - majority];
                     if n_at > lead.commit && lead.at(n_at) == Some(term) {
@@ -140,29 +144,33 @@ impl Past {
                     }
                 }
             }
-            states.push(Past { copies: copies.clone(), alive: Vec::new(), acked: acked.clone() });
+            states.push(Past { copies: copies.clone(), voters: n, alive: Vec::new(), acked: acked.clone() });
         }
         states
     }
 
     /// The same past with the copies in `set`, a bit a copy, answering.
-    fn answering(&self, set: u32) -> Past {
+    fn of(&self, set: u32) -> Past {
         let alive = (0..self.copies.len()).filter(|&k| set >> k & 1 == 1).collect();
         Past { alive, ..self.clone() }
     }
 
-    fn voters_answering(&self) -> Vec<u64> {
+    fn answering(&self) -> Vec<u64> {
         self.alive.iter().map(|&k| peer(k)).collect()
     }
 
-    fn voters(&self) -> Vec<u64> {
-        (0..self.copies.len()).map(peer).collect()
+    /// The answering voters, rising, or learners.
+    fn alive(&self, voters: bool) -> Vec<usize> {
+        let mut alive: Vec<usize> = self.alive.iter().copied().filter(|&k| (k < self.voters) == voters).collect();
+        alive.sort_unstable();
+        alive
     }
 
     /// The recovery over the copies that answer: its outcome and parts.
     fn recover(&self) -> (Outcome, Fx) {
-        let voters = self.voters();
-        let mut r = Recover::new(GROUP, INC, &voters, &[], E, false, T0);
+        let voters: Vec<u64> = (0..self.voters).map(peer).collect();
+        let learners: Vec<u64> = (self.voters..self.copies.len()).map(peer).collect();
+        let mut r = Recover::new(GROUP, INC, &voters, &learners, E, false, T0);
         for &k in &self.alive {
             let c = &self.copies[k];
             let mut runs: Vec<Run> = Vec::new();
@@ -191,12 +199,16 @@ fn each(check: impl Fn(&Past, &Fx) -> Result<(), String>) -> Result<(), String> 
         for (round, drawn) in states.iter().enumerate() {
             let end = round + 1 == states.len();
             for set in (1..1u32 << drawn.copies.len()).filter(|s| end || s.count_ones() <= 2) {
-                let past = drawn.answering(set);
+                let past = drawn.of(set);
                 let (out, fx) = past.recover();
-                same(&format!("draw {seed}'s outcome"), out, Outcome::Restart)?;
-                check(&past, &fx).map_err(|why| {
-                    format!("draw {seed}, round {round}, answering {:?}: {why}", past.voters_answering())
-                })?;
+                // Learners alone make no config.
+                let want = if past.alive(true).is_empty() { Outcome::Empty } else { Outcome::Restart };
+                same(&format!("draw {seed}'s outcome"), out, want)?;
+                if out == Outcome::Restart {
+                    check(&past, &fx).map_err(|why| {
+                        format!("draw {seed}, round {round}, answering {:?}: {why}", past.answering())
+                    })?;
+                }
             }
         }
     }
@@ -223,13 +235,12 @@ pub fn no_drawn_recovery_loses_an_entry_an_answering_copy_knows_is_committed() -
     })
 }
 
-/// Where the answering copies meet every majority of the old config, the
-/// pick is Raft's own: the last entry's term, then the length, then the
-/// lower peer id.
+/// Where the answering voters meet every majority of the old config, the
+/// pick is Raft's own over the answering copies, the learner among them:
+/// the last entry's term, then the length, then the lower peer id.
 pub fn drawn_recoveries_pick_rafts_order_where_the_answers_meet_every_majority() -> Result<(), String> {
     each(|past, fx| {
-        let n = past.copies.len();
-        if past.alive.len() < n.div_ceil(2) {
+        if past.alive(true).len() < past.voters.div_ceil(2) {
             return Ok(());
         }
         let raft = past
@@ -291,19 +302,23 @@ pub fn each_drawn_acknowledged_write_is_kept_listed_or_past_the_known_commit() -
     })
 }
 
-/// The restart's config is the answering voters, rising; each agreement is
-/// where the copy's log parts from the pick's; the incarnation is one up
-/// and the first term the highest an answering copy holds.
+/// The restart's config is the answering voters, rising, and its learners
+/// the answering learners; each agreement, the config's then the
+/// learners', is where the copy's log parts from the pick's; the
+/// incarnation is one up and the first term the highest an answering copy
+/// holds.
 pub fn each_drawn_restart_holds_its_config_agreements_and_term() -> Result<(), String> {
     each(|past, fx| {
         let pick = past.copy_of(fx.pick);
-        let mut alive = past.alive.clone();
-        alive.sort_unstable();
-        same("the config", fx.config.clone(), alive.iter().map(|&k| peer(k)).collect::<Vec<_>>())?;
-        let agree: Vec<u64> = alive.iter().map(|&k| common(&past.copies[k].log, &pick.log)).collect();
+        let (voters, learners) = (past.alive(true), past.alive(false));
+        let peers = |ks: &[usize]| ks.iter().map(|&k| peer(k)).collect::<Vec<_>>();
+        same("the config", fx.config.clone(), peers(&voters))?;
+        same("the learners", fx.learners.clone(), peers(&learners))?;
+        let kept: Vec<usize> = voters.iter().chain(&learners).copied().collect();
+        let agree: Vec<u64> = kept.iter().map(|&k| common(&past.copies[k].log, &pick.log)).collect();
         same("each agreement", fx.agree.clone(), agree)?;
         same("the incarnation", fx.incarnation, INC + 1)?;
-        same("the first term", fx.term, alive.iter().map(|&k| past.copies[k].term).max().unwrap())?;
+        same("the first term", fx.term, kept.iter().map(|&k| past.copies[k].term).max().unwrap())?;
         same("the picked log's range", (fx.first, fx.last), (1, pick.last()))
     })
 }

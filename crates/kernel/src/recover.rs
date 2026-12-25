@@ -4,13 +4,13 @@
 //! refuses, and the incarnation fence that keeps old and new copies apart.
 //!
 //! - [`Recover`]: one a recovery, on the server the operator asks. It asks
-//!   each voter of the old config for its log ([`Log`]: term, commit, last
-//!   index and term runs) and, once every voter has answered or
-//!   `election.ms` has passed, gives its outcome once ([`Outcome`]): a
-//!   refusal naming a voter that still answers (`recover.2`), the listing
-//!   (`recover.1`), and without `{ list }` the restart on the copies that
-//!   answered, from the log the known order picks (`recover.3`), at the
-//!   incarnation one up (`meta-directory.2`).
+//!   each copy of the old config, voters and learners, for its log
+//!   ([`Log`]: term, commit, last index and term runs) and, once every copy
+//!   has answered or `election.ms` has passed, gives its outcome once
+//!   ([`Outcome`]): a refusal naming a voter that still answers
+//!   (`recover.2`), the listing (`recover.1`), and without `{ list }` the
+//!   restart on the copies that answered, from the log the known order
+//!   picks (`recover.3`), at the incarnation one up (`meta-directory.2`).
 //! - [`Fence`]: one a copy. A Raft frame of the copy's own incarnation is
 //!   kept at one compare; one below is dropped (`meta-directory.2`); one
 //!   above, or a higher incarnation the home table names for the copy's
@@ -79,9 +79,9 @@ pub struct Log<'a> {
 pub enum Taken {
     /// Kept.
     Kept,
-    /// From a peer that is no voter of the old config: dropped.
+    /// From a peer the recovery did not ask: dropped.
     Stranger,
-    /// A second from that voter: dropped.
+    /// A second from that copy: dropped.
     Twice,
     /// One that does not hold together ([`Log`]): dropped.
     Bad,
@@ -92,9 +92,9 @@ pub enum Taken {
 /// Answers dropped, by why.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
-    /// From no voter.
+    /// From a peer not asked.
     pub strangers: u64,
-    /// A second from one voter.
+    /// A second from one copy.
     pub twice: u64,
     /// Not holding together.
     pub bad: u64,
@@ -105,7 +105,8 @@ pub struct Counts {
 /// What [`Recover::look`] gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// Not yet: a voter has not answered and `election.ms` has not passed.
+    /// Not yet: a copy asked has not answered and `election.ms` has not
+    /// passed.
     Wait,
     /// Refused: this voter has not answered and still answers pings
     /// (`recover.2`). Nothing is listed or changed.
@@ -151,10 +152,11 @@ pub struct Fx {
     pub past: u64,
     /// The restart's config: the answering voters, rising.
     pub config: Vec<u64>,
-    /// Its learners: the answering learners, rising. Not built yet: none.
+    /// Its learners: the answering learners, rising. A learner's answer
+    /// counts as a voter's in the pick and the listing.
     pub learners: Vec<u64>,
-    /// Each config member's last index that agrees with the picked log, in
-    /// the config's order.
+    /// Each kept copy's last index that agrees with the picked log: the
+    /// config's in its order, then the learners'.
     pub agree: Vec<u64>,
     /// The restarted group's incarnation (`meta-directory.2`).
     pub incarnation: u64,
@@ -207,7 +209,7 @@ impl Fx {
     }
 }
 
-/// One voter's place: its answer, once it comes, its runs' span in the
+/// One copy's place: its answer, once it comes, its runs' span in the
 /// shared list, and the listing's next run of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Slot {
@@ -228,7 +230,11 @@ pub struct Recover {
     wait_ms: u64,
     list: bool,
     asked: u64,
-    voters: Vec<u64>,
+    /// The copies asked: the voters in the config's order, then the
+    /// learners.
+    peers: Vec<u64>,
+    /// How many of `peers` are voters.
+    voters: usize,
     slots: Vec<Slot>,
     runs: Vec<Run>,
     agrees: Vec<u64>,
@@ -239,8 +245,8 @@ pub struct Recover {
 impl Recover {
     /// A recovery of `group` at `incarnation`, whose old config's voters
     /// are `voters` in the config's order, asked at `now` with `election.ms`
-    /// as `wait_ms`; `list` is the call's `{ list }`. Not built yet: the
-    /// config's `learners` are not asked.
+    /// as `wait_ms`; `list` is the call's `{ list }`. Its `learners` are
+    /// asked too (HEAL 2.15, "The command").
     #[must_use]
     pub fn new(
         group: u16,
@@ -251,16 +257,19 @@ impl Recover {
         list: bool,
         now: u64,
     ) -> Recover {
-        let _ = learners;
+        let learners: &[u64] = rule!("recover.3", learners, off = &[]);
+        let mut peers = voters.to_vec();
+        peers.extend_from_slice(learners);
         let mut slots = Vec::new();
-        slots.resize(voters.len(), Slot::default());
+        slots.resize(peers.len(), Slot::default());
         Recover {
             group,
             incarnation,
             wait_ms,
             list,
             asked: now,
-            voters: voters.to_vec(),
+            peers,
+            voters: voters.len(),
             slots,
             runs: Vec::new(),
             agrees: Vec::new(),
@@ -275,10 +284,11 @@ impl Recover {
         self.group
     }
 
-    /// The voters to ask for their logs, this server's own copy among them.
+    /// The copies to ask for their logs, this server's own among them if
+    /// it holds one: the voters in the config's order, then the learners.
     #[must_use]
-    pub fn voters(&self) -> &[u64] {
-        &self.voters
+    pub fn asked(&self) -> &[u64] {
+        &self.peers
     }
 
     /// Answers dropped so far.
@@ -287,7 +297,7 @@ impl Recover {
         self.counts
     }
 
-    /// When the outcome is due though a voter has not answered, or
+    /// When the outcome is due though a copy has not answered, or
     /// [`NEVER`] once given.
     #[must_use]
     pub const fn due(&self) -> u64 {
@@ -298,10 +308,10 @@ impl Recover {
         }
     }
 
-    /// `from`'s answer, kept once if `from` is a voter and it holds
+    /// `from`'s answer, kept once if `from` was asked and it holds
     /// together.
     pub fn answered(&mut self, from: u64, log: &Log<'_>) -> Taken {
-        let Some(k) = self.voters.iter().position(|&v| v == from) else {
+        let Some(k) = self.peers.iter().position(|&v| v == from) else {
             self.counts.strangers += 1;
             return Taken::Stranger;
         };
@@ -339,17 +349,21 @@ impl Recover {
         }
         self.said = true;
         fx.clear();
-        for (k, s) in self.slots.iter().enumerate() {
+        for (k, s) in self.slots[..self.voters].iter().enumerate() {
             let at = heard.get(k).copied().unwrap_or(NEVER);
             // HEAL 2.15: a voter heard within `election.ms` still answers.
             if !s.answered && rule!("recover.2", at != NEVER && now.saturating_sub(at) < self.wait_ms, off = false) {
-                return Outcome::Refused { voter: self.voters[k] };
+                return Outcome::Refused { voter: self.peers[k] };
             }
+        }
+        // Learners alone make no config.
+        if !self.slots[..self.voters].iter().any(|s| s.answered) {
+            return Outcome::Empty;
         }
         let Some((p, past)) = self.pick() else {
             return Outcome::Empty;
         };
-        fx.pick = self.voters[ix64(p)];
+        fx.pick = self.peers[ix64(p)];
         fx.past = past;
         self.agrees.clear();
         for k in 0..len64(&self.slots) {
@@ -363,14 +377,17 @@ impl Recover {
             return Outcome::Listed;
         }
         let pick = self.slots[ix64(p)];
-        for (s, &v) in self.slots.iter().zip(&self.voters) {
-            if s.answered {
+        for (k, (s, &v)) in self.slots.iter().zip(&self.peers).enumerate() {
+            if s.answered && k < self.voters {
                 fx.config.push(v);
+            } else if s.answered {
+                fx.learners.push(v);
             }
         }
         fx.config.sort_unstable();
-        for v in &fx.config {
-            let k = self.voters.iter().position(|w| w == v).unwrap_or_default();
+        fx.learners.sort_unstable();
+        for v in fx.config.iter().chain(&fx.learners) {
+            let k = self.peers.iter().position(|w| w == v).unwrap_or_default();
             fx.agree.push(self.agrees[k]);
         }
         fx.incarnation = rule!("meta-directory.2", self.incarnation + 1, off = self.incarnation);
@@ -386,9 +403,9 @@ impl Recover {
         &self.runs[ix64(s.from)..ix64(s.to)]
     }
 
-    /// The known order's pick (HEAL 2.15, "Which log"), by its place in the
-    /// voters, with the highest commit an answering copy knows; none with
-    /// no answer.
+    /// The known order's pick (HEAL 2.15, "Which log"), by its place in
+    /// the copies asked, with the highest commit an answering copy knows;
+    /// none with no answer.
     fn pick(&self) -> Option<(u64, u64)> {
         let mut known: Option<(u64, u64)> = None;
         for k in 0..len64(&self.slots) {
@@ -411,7 +428,7 @@ impl Recover {
                 continue;
             }
             let key = rule!("recover.3", (runs.last().map_or(0, |r| r.term), s.last), off = (0, s.last));
-            let peer = self.voters[ix64(k)];
+            let peer = self.peers[ix64(k)];
             if best.is_none_or(|(b, bp, _)| key > b || (key == b && peer < bp)) {
                 best = Some((key, peer, k));
             }
@@ -496,7 +513,7 @@ impl Recover {
         let r = self.runs[ix64(s.next)];
         let to = if s.next + 1 < s.to { self.runs[ix64(s.next + 1)].first - 1 } else { s.last };
         let from = r.first.max(self.agrees[ix64(k)] + 1);
-        Some(Lost { from, to, term: r.term, holder: self.voters[ix64(k)] })
+        Some(Lost { from, to, term: r.term, holder: self.peers[ix64(k)] })
     }
 
     /// The room its lists hold, in bytes.
@@ -504,7 +521,7 @@ impl Recover {
     #[must_use]
     pub fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.voters) + cap(&self.slots) + cap(&self.runs) + cap(&self.agrees)
+        cap(&self.peers) + cap(&self.slots) + cap(&self.runs) + cap(&self.agrees)
     }
 }
 
