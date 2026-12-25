@@ -383,6 +383,7 @@ mod tests {
                 election_ms: 10,
                 consensus: kernel::Dials::default(),
                 threads: kernel::Threads::One,
+                held: &[],
             });
             for link in [1, 2, 77, 5 | kernel::DIRECTORY, (1 << 31) - 1] {
                 let (mut a, mut b) = (Vec::new(), Vec::new());

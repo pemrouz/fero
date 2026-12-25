@@ -78,6 +78,7 @@ fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], raft: Dials) -> NodeOpt
         index_key: kernel::index::Key::FIXED,
         members,
         disks: &[],
+        held: &[],
         dials: flow::Dials::default(),
         fresh_ms: 20,
         session_ms: 1_500,
@@ -1770,8 +1771,7 @@ fn big_write(n: u64, row: &str, len: usize) -> Vec<u8> {
     out
 }
 
-/// The batches the last step's entry rows hold: each its bytes and its
-/// records.
+/// The batches the last step's entry rows hold, each its bytes and records.
 fn sealed(t: &T) -> Vec<(usize, u32)> {
     let mut keys = Keys::new();
     t.out

@@ -271,6 +271,16 @@ pub(crate) fn rows_of<'j>(segs: &Segs<'j>, life: u32) -> Result<(Rows<'j>, u64),
     Ok((rows, first))
 }
 
+/// The resource ids of a life's view's rows before chain `first`, rising,
+/// each once: those its front was made with (spec/HEAL.md 2.13).
+fn held_of(rows: &[&[u8]], first: u64) -> Vec<[u8; 16]> {
+    let before = rows.get(..ix64(first.saturating_sub(1))).unwrap_or(rows);
+    let mut ids: Vec<[u8; 16]> = before.iter().filter_map(|raw| node_row(raw)).map(|r| r.group.resource).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 /// A row's batch: an entry's, empty for an entry with none; none for a row
 /// of another kind.
 fn batch_of(raw: &[u8]) -> Option<&[u8]> {
@@ -462,6 +472,7 @@ pub(crate) fn replay_life(
     let member = Reader::new(t).tape_header().map_err(|e| format!("the tape does not read at byte 0: {e:?}"))?.member;
     // The life's first chain number is its segment's.
     let raft = raft_dials(first, o.setting, o.ping_ms);
+    let held = if thread == 0 { held_of(rows, first) } else { Vec::new() };
     let opts = NodeOpts {
         project: PROJECT,
         member,
@@ -476,6 +487,7 @@ pub(crate) fn replay_life(
         election_ms: ELECTION_MS,
         consensus: raft,
         threads: o.setting.of(thread),
+        held: &held,
     };
     let groups = groups_of(PROJECT, t);
     let own = if o.setting == Setting::One { Own::Chain } else { Own::Groups { groups: &groups, first } };

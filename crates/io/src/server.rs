@@ -296,6 +296,9 @@ impl Server {
         };
         let kept = Arc::new(Kept::open(&retired, &cluster, life.files())?);
         let first_chain = booted.start.next;
+        // The names this dir holds an id for, which the front answers
+        // `retry` while its app has not opened them (spec/HEAL.md 2.13).
+        let names = booted.start.offsets.resources();
         let bell = Bell::new();
         let mut journal = Journal::start(life.files(), life.look()?, booted.start.clone(), o.journal)?;
         journal.tell(bell.clone());
@@ -345,6 +348,7 @@ impl Server {
             seed,
             key,
             raft,
+            names,
             flow: o.flow,
             fresh_ms: 2 * election_ms,
             // API 9's session span, which a live client renews at a third
@@ -360,7 +364,10 @@ impl Server {
         let writer = TapeWriter::start(life.files(), o.tape)?;
         let tape_end = writer.end(0, o.run.outbox).ok_or_else(|| std::io::Error::other("the tape writer's port"))?;
         let tape_counts = Arc::clone(writer.counts());
-        let (template_made, template_cluster) = (made.clone(), cluster.clone());
+        // A thread that holds groups is made with no names: the front
+        // answers every check of a name not open.
+        let template_made = Made { names: Vec::new(), ..made.clone() };
+        let template_cluster = cluster.clone();
         // Node holds `Rc`s, so it is made on the kernel thread, from the
         // record just written.
         let disk = life.member();

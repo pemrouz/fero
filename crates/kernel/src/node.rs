@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::answer::Member;
 use wire::num::{ix, len64};
-use wire::slot::{fnv1a64, SLOTS, SPLIT};
+use wire::slot::{fnv1a64, fnv1a64_on, SLOTS, SPLIT};
 use wire::tape::{Event, Group as TapeGroup, Hand};
 
 use crate::chunks::Chunks;
@@ -96,6 +96,13 @@ pub struct NodeOpts<'a> {
     pub consensus: Dials,
     /// Whether this Node holds every group or is one thread's.
     pub threads: Threads,
+    /// The resource ids whose rows the journal held at boot: a check of a
+    /// name not open here whose id is among them is answered `retry`, not
+    /// `wrong-cluster` (spec/HEAL.md 2.13, "An open that comes too
+    /// early"). Given to the front and to the one Node; empty for a
+    /// thread that holds groups, since the front answers every check of a
+    /// name not open.
+    pub held: &'a [[u8; 16]],
 }
 
 /// One input to Node, through [`Node::step`]. Each is one tape event (SHAPES 10.4).
@@ -517,6 +524,8 @@ pub struct Node {
     /// Their numbers by id, and by name.
     pub(crate) ids: BTreeMap<[u8; 16], u64>,
     pub(crate) names: BTreeMap<String, u64>,
+    /// `NodeOpts.held`, sorted, each once.
+    pub(crate) held: Vec<[u8; 16]>,
     /// The next resource number: from 1, never used twice in a life.
     pub(crate) next: u64,
     /// One step's effects, reused.
@@ -675,6 +684,12 @@ impl Node {
             resources: BTreeMap::new(),
             ids: BTreeMap::new(),
             names: BTreeMap::new(),
+            held: {
+                let mut held = o.held.to_vec();
+                held.sort_unstable();
+                held.dedup();
+                held
+            },
             next: 1,
             fx: Effects::new(),
             relays: Relays::default(),
@@ -1650,16 +1665,10 @@ impl Node {
 /// server and in every life.
 #[must_use]
 pub fn resource_id(project: &str, name: &str) -> [u8; 16] {
-    let mut input = Vec::with_capacity(project.len() + name.len() + 2);
-    input.extend_from_slice(project.as_bytes());
-    input.push(0);
-    input.extend_from_slice(name.as_bytes());
-    input.push(0);
-    let last = input.len() - 1;
+    let head = fnv1a64_on(fnv1a64_on(fnv1a64(project.as_bytes()), &[0]), name.as_bytes());
     let mut id = [0; 16];
     for (half, i) in id.chunks_exact_mut(8).zip([0u8, 1]) {
-        input[last] = i;
-        half.copy_from_slice(&fnv1a64(&input).to_le_bytes());
+        half.copy_from_slice(&fnv1a64_on(head, &[i]).to_le_bytes());
     }
     id
 }

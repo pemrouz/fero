@@ -102,6 +102,26 @@ fn call_frame(stream: u64) -> Vec<u8> {
     sealed(&m)
 }
 
+/// A raw client's check of `orders` before the server has opened it: the
+/// code that answers it, the server turning until it comes.
+fn early_check(s: &Server, at: &str) -> Option<u8> {
+    let mut m = hello_msg();
+    let mut path = Vec::new();
+    wire::change::put_key(&mut path, &[wire::change::Step::Text("p0"), wire::change::Step::Text("r")], &[]);
+    let mut h = common::client::head(1, wire::ask::AskKind::Call, 78, 1, &path, 0);
+    h.check = Some(wire::ask::Check { name: NAME, version: wire::frame::VERSION, incarnation: 0 });
+    common::client::call_under(&mut m, &h);
+    let mut c = TcpStream::connect(at).unwrap();
+    c.write_all(&sealed(&m)).unwrap();
+    let got = Arc::new(Mutex::new(None));
+    let g = Arc::clone(&got);
+    let reader = thread::spawn(move || *g.lock().unwrap() = Some(answer_to(&mut c, 1)));
+    assert!(turn_until(s, 10_000, |_| got.lock().unwrap().is_some()), "the check is answered");
+    reader.join().unwrap();
+    let code = got.lock().unwrap().take().flatten();
+    code
+}
+
 /// The room (2.8): one room goes through a turn's takes, more takes and a
 /// read, its address and length the same each time, and each answer runs
 /// from its first byte: a take's whole items, a count's one number.
@@ -198,6 +218,11 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     // A second life: boot reads the dir, the open restores the copies.
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
     assert!(s.first_chain() > 1, "boot's next chain number");
+    // Its front is made with the ids the journal held, so a check of the
+    // name before its open is answered `retry` (spec/HEAL.md 2.13).
+    let made2 = Made::read(&RealDisk, s.folder(), s.epoch(), 0).unwrap();
+    assert!(made2.names.contains(&resource_id(PROJECT, NAME)), "{:?}", made2.names);
+    assert_eq!(early_check(&s, &hosts[0]), Some(wire::code::RETRY), "a check before the open");
     open(&s, NAME);
     let caught = turn_until(&s, 10_000, |s| leads(s) && s.stats().applied[0].load(Ordering::Acquire) > applied);
     let st = s.stats();
@@ -938,6 +963,7 @@ fn a_made_records_debug_shows_neither_the_key_nor_the_seed() {
         seed: [0xC3; 16],
         key: [0xA7; 16],
         raft: dr,
+        names: Vec::new(),
         flow: df,
         fresh_ms: 1,
         session_ms: 2,
@@ -973,6 +999,7 @@ fn a_made_record_keeps_any_project_name() {
         seed: [3; 16],
         key: [4; 16],
         raft: dr,
+        names: Vec::new(),
         flow: df,
         fresh_ms: 1,
         session_ms: 2,

@@ -116,6 +116,20 @@ impl Journal {
         self.mark();
     }
 
+    /// The resource ids of the rows before the last segment, rising, each
+    /// once: those its life's dir holds an id for, which the life's front
+    /// is made with, as `io`'s boot gives them (spec/HEAL.md 2.13); none for
+    /// any other thread (`front` false).
+    #[must_use]
+    pub fn held(&self, front: bool) -> Vec<[u8; 16]> {
+        if !front {
+            return Vec::new();
+        }
+        let mut ids: Vec<[u8; 16]> = self.offsets.0.keys().map(|k| k.0).collect();
+        ids.dedup();
+        ids
+    }
+
     /// The chain number the next row takes: one past the last row of the
     /// last segment, 1 for none.
     #[must_use]

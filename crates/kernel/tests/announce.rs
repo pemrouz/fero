@@ -79,6 +79,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     election_ms: 10,
     consensus: kernel::Dials { ping_ms: 100, ..peers::DIALS },
     threads: Threads::One,
+    held: &[],
 };
 
 /// Two directory links, and a client's.

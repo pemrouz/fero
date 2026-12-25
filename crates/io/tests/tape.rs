@@ -272,6 +272,7 @@ fn made() -> Made {
         seed: [7; 16],
         key: [8; 16],
         raft: kernel::Dials::default(),
+        names: Vec::new(),
         flow: kernel::flow::Dials::default(),
         fresh_ms: 1000,
         session_ms: 1500,

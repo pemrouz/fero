@@ -234,7 +234,7 @@ fn n_flow_a_sub_waits_for_the_fold_then_gets_its_picture_and_its_deltas() {
     // Before the restore, the fold is not loaded. Off (N17), its picture
     // goes.
     t.frame(3, &framed(&whole(1, 0), 1));
-    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: code::RETRY }]], "a SUB before the fold is loaded ends retry");
+    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: RETRY }]], "a SUB before the fold is loaded ends retry");
     t.restore();
     t.gain(0, 2);
     t.commit(3, &p, 1);
@@ -261,7 +261,7 @@ fn n_flow_a_sub_waits_for_the_fold_then_gets_its_picture_and_its_deltas() {
     // picture, not `retry`.
     let other = sub_msg(5, [5; 16], wire::flow::WHOLE, wire::flow::STATE, 0, &[], None);
     t.frame(3, &framed(&[other, whole(6, 2)].concat(), 1));
-    assert_eq!(t.flows(3), [vec![F::End { sub: 5, code: code::RETRY }, F::End { sub: 6, code: code::RETRY }]]);
+    assert_eq!(t.flows(3), [vec![F::End { sub: 5, code: RETRY }, F::End { sub: 6, code: RETRY }]]);
     t.done();
 }
 
@@ -341,7 +341,7 @@ fn n_flow_a_local_reader_gets_each_batch_as_a_kind_1_item() {
     t.client(3);
     let p = part(0);
     t.call3(&reader(3, &[]));
-    assert_eq!(t.local(), [(11, 3, vec![code::RETRY])]);
+    assert_eq!(t.local(), [(11, 3, vec![RETRY])]);
     t.restore();
     t.gain(0, 2);
     t.commit(3, &p, 1);
@@ -447,12 +447,12 @@ fn n_flow_a_reader_below_the_ring_is_fed_the_log() {
     t.call3(&reader(5, &[(s, 0)]));
     t.log(5, LogRead::From { first: 2, cut: &[] });
     t.log(5, LogRead::Past { index: 3, batch: &b[1], chain: 2 });
-    assert_eq!(t.local(), [(11, 5, vec![code::RETRY])]);
+    assert_eq!(t.local(), [(11, 5, vec![RETRY])]);
     // A `Past` that does not read.
     t.call3(&reader(6, &[(s, 0)]));
     t.log(6, LogRead::From { first: 2, cut: &[] });
     t.log(6, LogRead::Past { index: 2, batch: &[1, 2, 3], chain: 9 });
-    assert_eq!(t.local(), [(11, 6, vec![code::RETRY])]);
+    assert_eq!(t.local(), [(11, 6, vec![RETRY])]);
     let [f] = t.node.faults() else { panic!("{:?}", t.node.faults()) };
     assert!(matches!(f, FlowFault { resource: 1, group: 0, why: Cause::Bytes(_), log: true }), "{f:?}");
     // A read for no feed.
@@ -561,7 +561,7 @@ fn n_flow_a_reopened_group_loads_once_its_restore_is_applied() {
     t.commit(3, &p, 1);
     t.reopen();
     t.frame(3, &framed(&[whole(1, 0), whole(2, 1)].concat(), 1));
-    let retry = [F::End { sub: 1, code: code::RETRY }, F::End { sub: 2, code: code::RETRY }];
+    let retry = [F::End { sub: 1, code: RETRY }, F::End { sub: 2, code: RETRY }];
     assert_eq!(t.flows(3), [retry.to_vec()]);
     t.restore();
     t.frame(3, &framed(&[whole(3, 0), whole(4, 1)].concat(), 1));
@@ -766,7 +766,7 @@ fn n_flow_a_local_item_alone_wakes_the_main_thread() {
     let mut t = T::reopened();
     t.call3(&reader(3, &[]));
     assert!(t.out.wake, "a kind 11 item waits");
-    assert_eq!(t.local(), [(11, 3, vec![code::RETRY])]);
+    assert_eq!(t.local(), [(11, 3, vec![RETRY])]);
     t.done();
 }
 

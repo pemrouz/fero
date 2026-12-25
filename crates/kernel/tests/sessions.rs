@@ -182,6 +182,7 @@ impl T {
             election_ms: ELECTION_MS,
             consensus: peers::DIALS,
             threads: kernel::Threads::One,
+            held: &[],
         };
         let mut t = T {
             node: Node::new(&o),

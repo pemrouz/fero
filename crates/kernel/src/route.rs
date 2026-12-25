@@ -63,11 +63,16 @@ use crate::judge::LEFT_OUT;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
 use crate::line::item;
 use crate::link::{self, BAD_SHAPE, VERSION};
-use crate::node::{Held, Node, NodeOut, Resource, LOCAL};
+use crate::node::{resource_id, Held, Node, NodeOut, Resource, LOCAL};
 use crate::sessions::LAPSE_LINK;
 
 /// Bit 0 of a reply's tag: the answer carries field 12.
 const OWED: u32 = 1;
+
+/// The retry-after, in milliseconds, of the `retry` that answers a check
+/// of a name the journal held but this server has not opened yet
+/// (spec/HEAL.md 2.13, "An open that comes too early").
+pub const EARLY_MS: u64 = 100;
 
 impl Node {
     /// Routes the last frame's asks, takes its answers to the relays and
@@ -170,7 +175,12 @@ impl Node {
             None => self.ids.get(&a.resource).copied(),
         };
         let Some(number) = found else {
-            self.answer_code(link, a.ask, WRONG_CLUSTER, None, out);
+            if self.early(a) {
+                let said = Said { retry_after: Some(EARLY_MS), ..said(a.ask, RETRY) };
+                self.answer_with(link, &said, None, out);
+            } else {
+                self.answer_code(link, a.ask, WRONG_CLUSTER, None, out);
+            }
             return;
         };
         let owed = a.check.is_some();
@@ -413,6 +423,20 @@ impl Node {
         });
         self.hand_marks.push((resource, from, len64(&self.answered)));
         self.msg = msg;
+    }
+
+    /// Whether `a`'s check, failed here, names a resource not open here
+    /// whose id the journal held at boot, so its open comes too early
+    /// (spec/HEAL.md 2.13): a check this server would pass once its app
+    /// opens the name, with field 3 zero or that id. A hash and a search,
+    /// with no allocation and no disk read.
+    fn early(&self, a: &Ask<'_>) -> bool {
+        let Some(c) = a.check.filter(|c| c.version == VERSION && c.incarnation == 0) else { return false };
+        if self.held.is_empty() || self.names.contains_key(c.name) {
+            return false;
+        }
+        let id = resource_id(&self.project, c.name);
+        (a.resource == [0; 16] || a.resource == id) && self.held.binary_search(&id).is_ok()
     }
 
     /// An answer of `code` alone to ask `ask` on `link`, with field 12 for

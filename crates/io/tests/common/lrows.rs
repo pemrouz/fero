@@ -937,6 +937,7 @@ fn real_node(hosts: &[String], me: usize) -> (Node, Tape, NodeOut) {
         election_ms: 10,
         consensus: kernel::Dials::default(),
         threads: kernel::Threads::One,
+        held: &[],
     });
     (node, Tape::new(&Header { epoch: 1, member: cluster.mine().name }, 1), NodeOut::default())
 }

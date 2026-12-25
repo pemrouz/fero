@@ -673,7 +673,7 @@ A frame that carries batches is taped with pointers to the journal's rows in the
 
 #### What a life's Node was made with
 
-A replay must make the same Node. So each kernel thread's record `node-<epoch>-<thread>` is written before its first step, once, with no flush: one line that begins `fero-node 4` and names the seed, the index key, the cluster, the setting, the groups it holds and every dial (SHAPES 6.1). With it a dir is a trace as it stands. A new option of Node's goes into this record, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
+A replay must make the same Node. So each kernel thread's record `node-<epoch>-<thread>` is written before its first step, once, with no flush: one line that begins `fero-node 5` and names the seed, the index key, the cluster, the setting, the groups it holds, the ids the journal held and every dial (SHAPES 6.1). With it a dir is a trace as it stands. A new option of Node's goes into this record, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
 
 #### How a tape ends
 
@@ -782,7 +782,7 @@ The client's timers hold nothing, and a refused dial leaves no socket, so Node.j
 
 A failed dial goes to the next seed after `AGAIN_MS`, 200 ms. An open has no deadline. A write never sent ends `timeout` after `WRITE_MS`, and a call after `CALL_MS`, both 10 s.
 
-A client that reaches a server before that server's app has opened the resource is refused `wrong-cluster` for good (7.2).
+A client that reaches a server before that server's app has opened the resource is answered `retry` after 100 ms when the dir holds its id, and `wrong-cluster` when not (HEAL 2.13).
 
 #### `fero.spawn`
 
@@ -886,7 +886,7 @@ Each link thread has its own copy of the routing table (`kernel::hub::Router`), 
 | a `PING`, a link's up and its down | every thread |
 | an `ASK` | the thread of its row's slot |
 | a hint, a root call, an ask whose write or mark does not read | the home thread |
-| an `ASK` or a `SUB` of a resource not open here | the front, which answers it (an ask `wrong-cluster`) |
+| an `ASK` or a `SUB` of a resource not open here | the front, which answers it (an ask `retry` or `wrong-cluster`, as 2.12 says) |
 | a member's `ANSWER` | the thread its ask number names |
 | a Raft verb | its group's thread; none here, the front, which drops it |
 | a `SUB` | its group's thread |
@@ -1327,7 +1327,6 @@ Two things stand in for a later slice's, by the owner's leave (V5-61):
 - **A power cut can taint a copy that lost nothing** (2.5). A hole of zeros in the unflushed tail, with whole rows after it, reads as damage. On a machine that runs all three servers, one cut can do it to more than one copy. Repair does not mend it, since the hole is in rows no flush covered (HEAL 2.12). Closes if the owner lets a tainted copy come back as a new one (HEAL 7.3 item 10).
 - **Boot can miss a bad row** (2.5). When no segment of the newest folder has a first row that reads, boot takes the folder as empty, even with whole rows after the bad one. Those rows were perhaps flushed, and may hold a vote, which a copy would then forget (`journal.16`). Closes with a row in the boot table and a look from such a segment too.
 - **A half-open client link** stays open until a write to it fails, since a client sends no `PING` (2.7). The silence rules `link-pings.2` and `.3` are for machines. Closes with a client that pings, on the client's page.
-- **An open that comes too early is refused for good** (2.12). A server's links are up before its app has opened its resources, and a check that names one not opened yet is answered `wrong-cluster`, which is final. A client cannot tell a server that has just started from one that will never hold the name. Neither can the server, so a retry needs a bound nobody can give. V5-84 answers it (HEAL 2.13); it closes with the client's finding.
 - **A call forwarded through a server that stops ends `unknown`**, though it may have run (`route-forward.3`), and a call is never sent again (`stream-numbers.14`). A write goes again by its number, so it does not meet this. Closes with the drain (HEAL 2.7), whose kernel half Node does not call yet.
 - **A row too large for the take room** (2.8). A notice whose row does not fit in 1 MiB is a kernel fault, and stops every server that listens to the resource. Closes when a take can say its room is too small ([server/DESIGN.md](../server/DESIGN.md) 7.2; [SHAPES](SHAPES.md) question 27).
 - **A lie named late in the world** (5.1). With `writer-judging.10` off, a write told `done` and then lost shows as a client that never settles. A check that a `gap` answer never names a number the client was told `done` would name it where it happens. Closes with that check.

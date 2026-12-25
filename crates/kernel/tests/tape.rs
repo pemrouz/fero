@@ -68,6 +68,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     election_ms: 10,
     consensus: peers::DIALS,
     threads: kernel::Threads::One,
+    held: &[],
 };
 
 /// `flow`'s own dials, as the world gives them.

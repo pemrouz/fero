@@ -573,6 +573,10 @@ pub struct Made {
     pub key: [u8; 16],
     /// Node's Raft dials, the life's first chain number among them.
     pub raft: kernel::Dials,
+    /// `NodeOpts.held`: the resource ids whose rows the journal held at
+    /// boot, rising, the front's and the one Node's; none for a thread
+    /// that holds groups (spec/HEAL.md 2.13).
+    pub names: Vec<[u8; 16]>,
     /// `flow`'s dials.
     pub flow: kernel::flow::Dials,
     /// `NodeOpts.fresh_ms`.
@@ -685,7 +689,7 @@ impl core::fmt::Debug for Made {
 }
 
 /// The record's first words (SHAPES 6.1); a reader refuses any other.
-const MADE_HEAD: &str = "fero-node 4";
+const MADE_HEAD: &str = "fero-node 5";
 
 impl Made {
     /// The record's name in the folder of life `epoch`, for kernel thread
@@ -704,8 +708,13 @@ impl Made {
         let transfer = r.transfer.map_or_else(|| "none".to_string(), |(g, s)| format!("{g}:{s}"));
         let cores = self.threads.most().map_or_else(String::new, |t| format!(" cores={t}"));
         let disks: Vec<String> = self.disks.iter().map(|d| d.as_ref().map_or_else(|| "-".into(), |d| hex(d))).collect();
+        let names = if self.names.is_empty() {
+            "-".to_string()
+        } else {
+            self.names.iter().map(|n| hex(n)).collect::<Vec<_>>().join(",")
+        };
         format!(
-            "{MADE_HEAD} every={} me={} hosts={} disks={} seed={} key={} held={} thread={} group={} threads={}{cores} first={} \
+            "{MADE_HEAD} every={} me={} hosts={} disks={} seed={} key={} held={} names={names} thread={} group={} threads={}{cores} first={} \
              tick-ms={} committed={} inflight={} uncommitted={} memory={} ping-ms={} ping-most-ms={} \
              restore-at-open=1 ping-idle={} transfer={} ring={} queue={} part={} frame={} past={} fresh-ms={} \
              session-ms={} election-ms={} project={}\n",
@@ -750,7 +759,7 @@ impl Made {
             .strip_suffix('\n')
             .and_then(|t| t.strip_prefix(MADE_HEAD))
             .and_then(|t| t.strip_prefix(' '))
-            .ok_or("node settings: not one line that begins `fero-node 4`")?;
+            .ok_or("node settings: not one line that begins `fero-node 5`")?;
         let mut fields = body.split(' ');
         let mut next = |key: &str| -> Result<&str, String> {
             let f = fields.next().ok_or(format!("node settings: no `{key}`"))?;
@@ -791,6 +800,19 @@ impl Made {
         let key = unhex("key", next("key")?)?;
         let key: [u8; 16] = key.try_into().map_err(|_| "node settings: a key not of 16 bytes".to_string())?;
         let held = flag("held", next("held")?)?;
+        let names = match next("names")? {
+            "-" => Vec::new(),
+            v => v
+                .split(',')
+                .map(|n| {
+                    let id = unhex("names", n)?;
+                    id.try_into().map_err(|_| format!("node settings: a resource id `{n}` not of 16 bytes"))
+                })
+                .collect::<Result<Vec<[u8; 16]>, String>>()?,
+        };
+        if !names.is_sorted_by(|a, b| a < b) {
+            return Err("node settings: `names` not rising".into());
+        }
         let thread = num("thread", next("thread")?)?;
         let group = next("group")?.to_string();
         let threads = match next("threads")? {
@@ -847,6 +869,7 @@ impl Made {
             seed,
             key,
             raft,
+            names,
             flow,
             fresh_ms,
             session_ms,
@@ -905,6 +928,7 @@ impl Made {
                 Threads::One => kernel::Threads::One,
                 Threads::Group | Threads::Shared(_) => kernel::Threads::Group { thread: self.thread },
             },
+            held: &self.names,
         }
     }
 
@@ -1170,6 +1194,7 @@ mod tests {
             seed: [0xab; 16],
             key: [0xcd; 16],
             raft: kernel::Dials { first_chain: 77, held: true, transfer: Some((1, 2)), ..kernel::Dials::default() },
+            names: vec![[0x11; 16], [0x22; 16]],
             flow: kernel::flow::Dials::default(),
             fresh_ms: 1000,
             session_ms: 1500,
@@ -1191,14 +1216,17 @@ mod tests {
         let key = "cdcd".repeat(8);
         let group = "0f".repeat(16);
         let head = format!(
-            "fero-node 4 every=1024 me=1 hosts=127.0.0.1:7001,127.0.0.1:7002 disks={},- seed={seed} key={key} held=1 \
-             thread=2 group={group}:1 threads=group first=77 ",
-            "0e".repeat(16)
+            "fero-node 5 every=1024 me=1 hosts=127.0.0.1:7001,127.0.0.1:7002 disks={},- seed={seed} key={key} held=1 \
+             names={},{} thread=2 group={group}:1 threads=group first=77 ",
+            "0e".repeat(16),
+            "11".repeat(16),
+            "22".repeat(16)
         );
         assert!(none.line().starts_with(&head), "{}", none.line());
         assert!(none.line().ends_with(&format!("project={}\n", "612073686f70203d20c3bc")));
         assert_eq!(m.holds(), Some(([0x0f; 16], 1)));
-        let one = Made { thread: 0, group: "all".into(), threads: Threads::One, ..m };
+        let one = Made { thread: 0, group: "all".into(), threads: Threads::One, names: Vec::new(), ..m };
+        assert!(one.line().contains(" held=1 names=- thread=0 "), "{}", one.line());
         assert_eq!(Made::parse(&one.line()), Ok(one.clone()));
         assert_eq!(one.holds(), None);
         assert!(matches!(one.opts([0; 16], [0; 16], &[]).threads, kernel::Threads::One));
@@ -1220,7 +1248,11 @@ mod tests {
         let line = made().line();
         for bad in [
             line.trim_end().to_string(),
-            line.replace("fero-node 4", "fero-node 3"),
+            line.replace("fero-node 5", "fero-node 4"),
+            line.replace(&format!(" names={},{}", "11".repeat(16), "22".repeat(16)), " names="),
+            line.replace(&format!(" names={}", "11".repeat(16)), &format!(" names={}", "33".repeat(16))),
+            line.replace(&format!(",{}", "22".repeat(16)), ",22"),
+            line.replace(" names=", " names=,"),
             line.replace(",- ", " "),
             line.replace(",- ", ",0e "),
             line.replace(",- ", ",-,- "),

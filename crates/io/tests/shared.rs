@@ -595,7 +595,7 @@ fn three_servers_of_different_widths_serve_one_cluster_through_kills() {
         .into_iter()
         .map(|(name, stream)| {
             let mut o = load::Opts::new(PROJECT, &hosts, name, stream);
-            (o.window, o.rate, o.early) = (8, 500, true);
+            (o.window, o.rate) = (8, 500);
             let mut l = Load::new(o);
             let (shown, st) = (l.shown(), Arc::clone(&stop));
             let t = thread::spawn(move || l.run(u64::MAX, &st, true).map(|()| l.done().to_vec()));

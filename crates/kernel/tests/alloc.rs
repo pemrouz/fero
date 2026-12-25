@@ -820,6 +820,7 @@ mod room {
                         election_ms: 10,
                         consensus: Dials { tick_ms: 1, ..Dials::default() },
                         threads: kernel::Threads::One,
+                        held: &[],
                     };
                     nodes.push((Node::new(&o), Tape::off(), NodeOut::default()));
                 }

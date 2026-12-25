@@ -1043,6 +1043,8 @@ impl FullWorld {
     /// Gives its number.
     pub(crate) fn new_thread(&mut self, server: u32) -> u32 {
         let (members, disks) = self.hosts(server);
+        // The front, or the one Node, takes the ids its journal held at boot (spec/HEAL.md 2.13).
+        let held = self.journals[ix(server)].held(self.servers[ix(server)].threads.is_empty());
         let s = &mut self.servers[ix(server)];
         let thread = crate::num::len32(&s.threads);
         assert!(thread < TRAP_THREADS, "monitor: world: server {server}'s life made more than {TRAP_THREADS} threads");
@@ -1065,6 +1067,7 @@ impl FullWorld {
             election_ms: ELECTION_MS,
             consensus: raft,
             threads: self.setting.of(thread),
+            held: &held,
         });
         // What each step did in its order, for `after-lapse` (spec/SHELL.md
         // 5.1).

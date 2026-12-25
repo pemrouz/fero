@@ -40,7 +40,7 @@ use wire::ask::{
     AskHead, AskKind, Check, Guard, NO_PATH,
 };
 use wire::change::{Step, Type};
-use wire::code::{self, ABSENT_ROW, CONFLICT, DONE, GAP, MOVED, NO_LEADER, THREW, UNKNOWN, WRONG_CLUSTER};
+use wire::code::{self, ABSENT_ROW, CONFLICT, DONE, GAP, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN, WRONG_CLUSTER};
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::hand::{put_hand_in, put_number, Head, Outcome};
 use wire::link::Role;
@@ -78,6 +78,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     election_ms: ELECTION_MS,
     consensus: peers::DIALS,
     threads: kernel::Threads::One,
+    held: &[],
 };
 
 /// How long a fresh point waits, as the world gives it.

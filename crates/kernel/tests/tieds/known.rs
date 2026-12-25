@@ -80,6 +80,7 @@ impl N {
             election_ms: 10,
             consensus: peers::DIALS,
             threads: kernel::Threads::One,
+            held: &[],
         };
         let mut n = N {
             node: Node::new(&o),

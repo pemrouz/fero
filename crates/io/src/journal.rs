@@ -244,6 +244,15 @@ impl Kept {
 pub struct Offsets(BTreeMap<([u8; 16], u16), Kept>);
 
 impl Offsets {
+    /// The resource ids of the groups whose rows were taken, rising, each
+    /// once: those a dir holds an id for (spec/HEAL.md 2.13).
+    #[must_use]
+    pub fn resources(&self) -> Vec<[u8; 16]> {
+        let mut ids: Vec<[u8; 16]> = self.0.keys().map(|k| k.0).collect();
+        ids.dedup();
+        ids
+    }
+
     /// A cut from `from`: the last offset kept and the last index kept.
     #[must_use]
     pub fn cut(&self, group: &Group, from: u64) -> (u64, u64) {
