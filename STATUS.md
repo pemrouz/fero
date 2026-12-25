@@ -17,7 +17,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 `data` 5's first part is built on its `data-5` branch, at the pin in `tools/data.mjs`, and is not on npm yet. Its second part is not built ([spec/SURFACE.md](spec/SURFACE.md) 2.15).
 
-**Speed.** Bars are judged on the owner's laptop alone (V5-41); a cloud number is advice. The last sittings are [2026-12-20](perf/laptop/results/2026-12-20/README.md), [2026-12-21](perf/laptop/results/2026-12-21/README.md) and, on shared threads, [2026-12-23](perf/laptop/results/2026-12-23/README.md) and [2026-12-24](perf/laptop/results/2026-12-24/README.md).
+**Speed.** Bars are judged on the owner's laptop alone (V5-41); a cloud number is advice. The last sittings are [2026-12-20](perf/laptop/results/2026-12-20/README.md), [2026-12-21](perf/laptop/results/2026-12-21/README.md) and, on shared threads, [2026-12-23](perf/laptop/results/2026-12-23/README.md), [2026-12-24](perf/laptop/results/2026-12-24/README.md) and [2026-12-25](perf/laptop/results/2026-12-25/README.md).
 
 | Bar | Asked | Last read there |
 |---|---|---|
@@ -29,7 +29,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 ## Next
 
-1. **Slice 1's speed:** P4's batch line, whose round takes up the held seal's miss on its plain case; then the journal, PERF-09's next limit. PERF-11's look found the shape the cause, a frame for every batch on every link, and its two cuts read no better on the cloud box; the shape goes to the owner after P4's round ([spec/SHELL.md](spec/SHELL.md) 5.5, "What is owed").
+1. **Slice 1's speed:** the owner's answer to [card 0027](spec/cards/0027-take-ahead.md). P4's cut, a take made ahead, brought its plain case within its bar on the laptop but read PERF-11 5 % lower, so the rule fixed before the run drops it. PERF-11's look found the shape the cause, a frame for every batch on every link. Then the journal, PERF-09's next limit ([spec/SHELL.md](spec/SHELL.md) 5.5, "What is owed").
 2. **Healing:** the recover command (G14), then the kernel's pieces wired into Node, the shell and the test world, one example that kills a server and heals.
 3. **Full API:** `touch()` with no ttl keeps a row's length (V5-81), `rows: false` ([spec/SURFACE.md](spec/SURFACE.md) section 6), then app rules, credits, and methods that act alone (V5-69).
 4. **Clean-up:** the pages say what is true now; the code follows, a small step at a time. [tools/tidy.json](tools/tidy.json) names the files still over their cap.
@@ -45,5 +45,6 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 Each is written out, with a lean, in section 7.3 of its page, and is asked when its step is near.
 
+- **Speed** ([card 0027](spec/cards/0027-take-ahead.md)): keep the take made ahead, and PERF-11's shape.
 - **Full API** ([spec/SURFACE.md](spec/SURFACE.md) 7.3): the words users read in hints and refusals, a room write's answer, which web pages may open a link, a live `ctx.now()`.
 - **Healing** ([spec/HEAL.md](spec/HEAL.md) 7.3): the hint call, the directory's port, defaults users see, a power cut of a whole box.
