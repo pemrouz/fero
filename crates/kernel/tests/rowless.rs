@@ -9,7 +9,8 @@
 //! - R2, a leader and a follower after 10,000 keys, in steps of one record
 //!   and of many: no place, no overlay row, no notice, an empty key index,
 //!   a snapshot with no rows and the per-key room flat; and none after a
-//!   gain's fold, a drop's or an install either.
+//!   gain's fold, a drop's or an install either. A session's end applied
+//!   from bytes holds once the follower leads.
 //! - R3, Node: it reads `rows` in call 8's options and in form 10's.
 //!
 //! With `stream-rows.1` off every group keeps rows, and each goes red (the
@@ -21,8 +22,8 @@ use common::ask::{add, ask, batch, obj, op, remove, room, set, touch, v, Ask, Wh
 use common::bench::{refused, Bench, Said};
 use kernel::judge::{LEFT_OUT, NO_ROWS};
 use kernel::snap::{Cut, Load, Piece, PIECE};
-use kernel::{EndItem, LineCall, Node, NodeIn, NodeOpts, NodeOut, TableItem, Tape, Threads};
-use wire::answer::Member;
+use kernel::{EndItem, Input, LineCall, Node, NodeIn, NodeOpts, NodeOut, TableItem, Tape, Threads};
+use wire::answer::{Member, LAPSED};
 use wire::batch::read;
 use wire::file::Header;
 use wire::record::{Body, Outcome};
@@ -181,6 +182,17 @@ fn r1_anything_else_is_no_rows_final_with_no_record_on_a_first_send() {
     }
 }
 
+/// The code of the open batch's one record, a refusal outcome.
+fn outcome(s: &Bench) -> u8 {
+    let (bytes, count) = s.g.open();
+    assert_eq!(count, 1, "one record");
+    let rec = Reader::new(bytes).record(&mut Keys::new()).expect("the record reads strictly");
+    match rec.body {
+        Body::Outcome { outcome: Outcome::Refusal(code), .. } => code,
+        b => panic!("an outcome record: {b:?}"),
+    }
+}
+
 /// R1: a resend's `no-rows` is an outcome record with the code, and so is
 /// a deriver's marked write's on its first send (`client-sessions.7`,
 /// `srchi-marks.6`); a batch's resend is refused whole, by one. A repeat
@@ -188,15 +200,6 @@ fn r1_anything_else_is_no_rows_final_with_no_record_on_a_first_send() {
 /// second record.
 #[test]
 fn r1_a_resend_s_no_rows_and_a_marked_write_s_are_logged_and_a_repeat_is_answered_from_the_table() {
-    let outcome = |s: &Bench| {
-        let (bytes, count) = s.g.open();
-        assert_eq!(count, 1, "one record");
-        let rec = Reader::new(bytes).record(&mut Keys::new()).expect("the record reads strictly");
-        match rec.body {
-            Body::Outcome { outcome: Outcome::Refusal(code), .. } => code,
-            b => panic!("an outcome record: {b:?}"),
-        }
-    };
     for (what, a) in [
         ("a resend of a remove", remove("x", &[]).again(1, 1)),
         ("a resend of a field write", set("x", &["a"], Value::Int(1)).again(1, 2)),
@@ -373,6 +376,30 @@ fn r2_a_gain_s_fold_a_drop_s_fold_and_an_install_make_no_place() {
     assert_eq!(tables(&x), tables(&on[1]));
 }
 
+/// R2: a session's end (`client-sessions.5`): a fed session's set is
+/// `lapsed`, the refusal logged as on any group; a follower never fed that
+/// applies it from its bytes, beside another session's set, refuses the
+/// session's next write once it leads, with no record, and holds no row.
+#[test]
+fn r2_a_session_s_end_applied_from_bytes_holds_once_the_follower_leads() {
+    let mut on = [rowless(), rowless_copy()];
+    on[0].step(Input::Lapsed { session: 1 });
+    let n = on[0].ask(set("x", &[], Value::Int(1)));
+    assert_eq!(outcome(&on[0]), LAPSED, "the end, logged");
+    on[0].ask(set("z", &[], Value::Int(1)).stream(2).numbered(1));
+    let index = on[0].append();
+    on[1].log.push(on[0].log.last().unwrap().clone());
+    let sent = on[0].commit(index);
+    assert_eq!(sent.iter().map(|a| a.code).collect::<Vec<_>>(), [LAPSED, 0], "the end, and the other set");
+    assert_eq!(sent[0], refused(n, LAPSED));
+    on[1].apply(index);
+    on[1].gain(2);
+    on[1].next = on[0].next;
+    let n = on[1].ask(set("y", &[], Value::Int(1)));
+    assert_eq!((on[1].answer(n), on[1].count()), (refused(n, LAPSED), 0), "ended: no take, no second end");
+    assert!(holds_no_row(&on[1]));
+}
+
 /// The cluster of R3's Node: this server and two peers.
 const MEMBERS: [Member<'static>; 3] = [
     Member { peer: 30, id: [1; 16], address: "me:1" },
@@ -443,6 +470,7 @@ fn stream_rows_1_switched_off_bites() {
             "r1_a_resend_s_no_rows_and_a_marked_write_s_are_logged_and_a_repeat_is_answered_from_the_table",
             "r2_ten_thousand_keys_make_no_place_on_a_leader_or_a_follower",
             "r2_a_gain_s_fold_a_drop_s_fold_and_an_install_make_no_place",
+            "r2_a_session_s_end_applied_from_bytes_holds_once_the_follower_leads",
             "r3_node_reads_rows_in_call_8_s_options_and_in_form_10_s",
         ],
     );
