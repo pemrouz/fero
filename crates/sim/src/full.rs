@@ -2468,17 +2468,13 @@ impl FullWorld {
 
     // ---- the end of a seed ----
 
-    /// Every copy of each group on a server up applied the same last index,
-    /// and no server's main thread is owed a turn: a life the heal starts
-    /// wakes its main thread, and a lone copy is always at one index, so
-    /// without that the heal could end before the turn that takes the
-    /// life's kind 10 items (server/DESIGN.md 2.1, "No turn owed at the
-    /// end"). Each group also has a copy that leads and has applied every
-    /// entry its log holds (spec/SHELL.md 5.1): a copy that restarts knows
-    /// only the commit its hard state flushed, and an entry committed past
-    /// it applies once a leader commits one of its own term after it, so
-    /// without that a lone copy could end the seed below a write told
-    /// `done`.
+    /// Every copy of each group on a server up applied the same last index, and no server's main thread is owed a
+    /// turn: a life the heal starts wakes its main thread, and a lone copy is always at one index, so without that
+    /// the heal could end before the turn that takes the life's kind 10 items (server/DESIGN.md 2.1, "No turn owed
+    /// at the end"). Each group also has a copy that leads and has applied every entry its log holds (spec/SHELL.md
+    /// 5.1): a copy that restarts knows only the commit its hard state flushed, and an entry committed past it
+    /// applies once a leader commits one of its own term after it, so without that a lone copy could end the seed
+    /// below a write told `done`.
     #[must_use]
     pub fn unsettled(&self) -> Option<String> {
         let mut last: BTreeMap<([u8; 16], u16), (u32, u64)> = BTreeMap::new();
@@ -2490,6 +2486,11 @@ impl FullWorld {
             }
             if s.threads.iter().any(|t| !t.queue.is_empty()) {
                 return Some(format!("server {k} has inputs waiting"));
+            }
+            // A local reader's feed below the ring is pumped as the queues
+            // are, and under several threads a pump may wait for the tick.
+            if s.threads.iter().any(|t| t.node.feeds().any(|f| f.owed || f.next.is_some_and(|n| n < f.to))) {
+                return Some(format!("server {k} has a reader's log feed waiting"));
             }
             if s.hub.busy() {
                 return Some(format!("server {k} has a hand-off on its way"));
@@ -2891,14 +2892,11 @@ pub(crate) fn room_for(len: u64) -> u64 {
     len + 128
 }
 
-/// Node's own Raft, as the world makes each life's: a Raft tick of 1 ms,
-/// the world's tick, the configuration's `ping.ms` if it sets one, the
-/// shell's other first values, its first chain number one past the last
-/// row a flush covered, and its copies restored at their open when the
-/// journal holds rows (spec/SHELL.md 5.1). Under `group` a
-/// thread's own rows count from 1 each life, `first_chain` telling only
-/// whether the journal held rows (spec/SHELL.md 2.15). A replay makes each
-/// life's so.
+/// Node's own Raft, as the world makes each life's: a Raft tick of 1 ms, the world's tick, the configuration's
+/// `ping.ms` if it sets one, the shell's other first values, its first chain number one past the last row a flush
+/// covered, and its copies restored at their open when the journal holds rows (spec/SHELL.md 5.1). Under `group` a
+/// thread's own rows count from 1 each life, `first_chain` telling only whether the journal held rows
+/// (spec/SHELL.md 2.15). A replay makes each life's so.
 #[must_use]
 pub fn raft_dials(first_chain: u64, setting: Setting, ping_ms: Option<u64>) -> kernel::Dials {
     let own = if setting == Setting::One { first_chain } else { 1 };

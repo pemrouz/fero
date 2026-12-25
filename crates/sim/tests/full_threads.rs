@@ -93,9 +93,10 @@ fn base_seeds_reach_the_hand_offs() {
 }
 
 /// Local readers fed below their ring, a feed a thread, and `solo`'s one
-/// server.
+/// server. A seed ends only once its readers' feeds are read, so a life's
+/// readers made just before its calm are fed.
 #[test]
 fn readers_and_solo_run_green() {
-    let _ = hands(FullConfig::BASE, 10, true);
+    let _ = hands(FullConfig::BASE, 30, true);
     let _ = hands(FullConfig::SOLO, 30, false);
 }

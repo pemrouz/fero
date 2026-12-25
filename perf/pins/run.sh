@@ -67,12 +67,13 @@
 # sitting"); each server says the processors it may use.
 #
 # PINS_METER=1 reads PERF-09's look (spec/SHELL.md 5.5), on `perf09` and
-# `perf09-writer`: each server runs with its meter on
-# (`FERO_BARE_METER=1`); at the moments session 1 prints its seconds 3 and
-# 13 the runner writes `meter` to each server and reads every thread of the
-# three servers, and the `load` processes, from /proc (`perf/pins/look.py
-# snap`); after the stop it prints each server's two `meter` lines, its
-# split of the window, and each thread's share. PINS_KEEP, if set, names a
+# `perf09-writer`, and PERF-11's on `perf11`: each server runs with its
+# meter on (`FERO_BARE_METER=1`); at the moments session 1 (for perf11,
+# the watcher) prints its seconds 3 and 13 the runner writes `meter` to
+# each server and reads every thread of the three servers, and the `load`
+# processes, from /proc (`perf/pins/look.py snap`); after the stop it
+# prints each server's two `meter` lines, its split of the window, its
+# work a write answered (for perf11, a delivery), and each thread's share. PINS_KEEP, if set, names a
 # folder where each server's output and error, session 1's lines and the
 # thread readings are copied at each stop, before the run's folder is
 # removed (with a number before each name after a pin's first start).
@@ -185,7 +186,8 @@ meter=${PINS_METER:-}
 if [ -n "$meter" ]; then
   case $pin in
   perf09 | perf09-writer) meter=1 && echo "meter: on, read at session 1's seconds 3 and 13" ;;
-  *) echo "FAIL pins: PINS_METER reads perf09 and perf09-writer only" && exit 2 ;;
+  perf11) meter=1 && echo "meter: on, read at the watcher's seconds 3 and 13" ;;
+  *) echo "FAIL pins: PINS_METER reads perf09, perf09-writer and perf11 only" && exit 2 ;;
   esac
 fi
 keep=${PINS_KEEP:-}
@@ -356,17 +358,18 @@ rate() {
     }' "$@"
 }
 
-# The look's moment $1 (3 or 13): once session 1 has printed its second
-# $1, `meter` to each server, then every thread read. $2 is session 1's
-# process, $3 the `load` processes. Never ends the run: a moment missed is
-# said, and the split after the stop then says it has no split.
+# The look's moment $1 (3 or 13): once session 1 (or the file $4, named
+# $5) has printed its second $1, `meter` to each server, then every thread
+# read. $2 is that file's process, $3 the `load` processes. Never ends the
+# run: a moment missed is said, and the split after the stop then says it
+# has no split.
 look_at() {
   [ -n "$meter" ] || return 0
   i=0
-  until grep -q "^at $1 " "$work/l1" 2>/dev/null; do
+  until grep -q "^at $1 " "${4:-$work/l1}" 2>/dev/null; do
     i=$((i + 1))
     if [ $i -gt 600 ] || ! kill -0 "$2" 2>/dev/null; then
-      echo "meter: session 1 printed no second $1, so nothing was read there"
+      echo "meter: ${5:-session 1} printed no second $1, so nothing was read there"
       return 0
     fi
     sleep 0.05
@@ -392,11 +395,11 @@ answered() {
 }
 
 # After the stop, with the meter on: each server's two `meter` lines, its
-# split of the window (server 1's with the busy time a write answered, $1
-# writes), and each thread's share.
+# split of the window (with the busy time a write answered, $1 writes, or
+# $1 as `<n>:delivery` for PERF-11's deliveries), and each thread's share.
 meter_report() {
   [ -n "$meter" ] || return 0
-  if [ -n "$keep" ]; then echo "$1" >"$keep/writes"; fi
+  if [ -n "$keep" ]; then echo "${1%%:*}" >"$keep/writes"; fi
   for i in 0 1 2; do
     grep '^meter ' "$work/out$i" | sed "s/^/server $i: /" || true
   done
@@ -471,6 +474,8 @@ perf11_run() {
   "$bin/load" "$to1" $((secs11 + 2)) 256 $rows8 0 $rate11 1 --bytes 100 --draw 1 --every $tlsarg >"$work/l1" 2>&1 &
   lp=$!
   pids="$pids $lp"
+  look_at $from11 $wp "$wp,$lp" "$work/watch" "the watcher"
+  look_at $to11 $wp "$wp,$lp" "$work/watch" "the watcher"
   broke=0
   wait $wp || broke=1
   wait $lp || echo "the load ended badly"
@@ -505,6 +510,7 @@ perf11_run() {
     echo "$name: delivered $1 over seconds $from11 to $to11, $2 a second; server 2's CPU $3 s over them; $4 a core-second against 3000000"
   fi
   ratio=${4:-}
+  [ "$1" = - ] || meter_report "$1:delivery"
   echo "$name writer: $wrote a second over seconds $from11 to $to11, at most $rate11"
   echo "$name ends: ${ended:-unread}; links broken: $broke"
   echo "$name ${flow:-flow: none from server 2}"

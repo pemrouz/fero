@@ -957,7 +957,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A16 | the ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | A1 to A15 |
 | A17 | the slice's end: each rule's switch turns a named test red, for at least 85 % of them (section 4); the map, the simplify review | the pins on the laptop, and every earlier pin again | all |
 
-A4 is next, then A5. A9 can be built in two halves: 2.7 first, and the step (2.17) once A4 is in. A2 and A5 need nothing of each other. A12 can run beside A6 to A9, and A15 beside A10 to A14 once A9 is done.
+AD is next. A9 can be built in two halves: 2.7 first, and the step (2.17) once A4 is in. A2 and A5 need nothing of each other. A12 can run beside A6 to A9, and A15 beside A10 to A14 once A9 is done.
 
 ## 7. Risks, open points and owner points
 

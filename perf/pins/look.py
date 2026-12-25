@@ -5,11 +5,12 @@ laptop"): the readings `perf/pins/run.sh` takes when PINS_METER=1.
       each thread's times now, and the box's
   python3 -I perf/pins/look.py threads <before> <after>
       each thread's share of the window between two snaps
-  python3 -I perf/pins/look.py meter <out> <server> [<writes> [<before> <after>]]
+  python3 -I perf/pins/look.py meter <out> <server> [<writes>[:<unit>] [<before> <after>]]
       a server's two `meter` lines, as shares of the window between them;
       with the writes answered in the window, its kernel thread's busy
       time a write, and with two snaps, its time on a processor less the
-      spin a write (the look's rule 3)
+      spin a write (the look's rule 3); `:delivery` counts PERF-11's
+      deliveries in place of writes answered
 
   python3 -I perf/pins/look.py split|split-shared <one dir>... -- <dir>...
       (a) to (c) of spec/SHELL.md 2.15's work split, from the folders
@@ -191,7 +192,7 @@ def meter_thread(label, d, journal):
     return out, steps + effects
 
 
-def meter(path, server, writes, snaps=None):
+def meter(path, server, writes, snaps=None, unit=('write answered', 'answered')):
     label = 'server %s' % server
     threads = meter_lines(path)
     if not threads:
@@ -218,14 +219,14 @@ def meter(path, server, writes, snaps=None):
         out += lines
         tapes.append(d.get('tape', 0) / (d['at'] / 1e9))
         if writes:
-            out.append('meter %s: %.2f us of the kernel thread\'s busy time a write answered (%d answered)' % (
-                name, busy / writes / 1000, writes))
+            out.append('meter %s: %.2f us of the kernel thread\'s busy time a %s (%d %s)' % (
+                name, busy / writes / 1000, unit[0], writes, unit[1]))
             on = kernel_on_ns(snaps[0], snaps[1], server, k) if snaps else None
             if on is not None:
                 # The spin over the snaps' window, scaled from the meter's.
                 work = on[0] - d.get('spin_ns', 0) * on[1] / d['at']
                 works.append(work)
-                out.append('meter %s: %.2f us on a processor less the spin a write answered' % (name, work / writes / 1000))
+                out.append('meter %s: %.2f us on a processor less the spin a %s' % (name, work / writes / 1000, unit[0]))
             else:
                 works.append(None)
     if tapes:
@@ -235,8 +236,8 @@ def meter(path, server, writes, snaps=None):
         if any(x is None for x in works):
             out.append('meter %s: a kernel thread was not read, so no sum' % label)
         else:
-            out.append('meter %s: the %d kernel threads\' work summed %.2f us a write answered; the busiest %.2f us' % (
-                label, len(works), sum(works) / writes / 1000, max(works) / writes / 1000))
+            out.append('meter %s: the %d kernel threads\' work summed %.2f us a %s; the busiest %.2f us' % (
+                label, len(works), sum(works) / writes / 1000, unit[0], max(works) / writes / 1000))
     return out
 
 
@@ -409,8 +410,10 @@ def main(argv):
         print('\n'.join(split(argv[1:i], argv[i + 1:], 'shared' if argv[0] == 'split-shared' else 'group')))
         return 0
     if len(argv) in (3, 4, 6) and argv[0] == 'meter':
-        writes = int(argv[3]) if len(argv) >= 4 and argv[3].isdigit() else 0
-        print('\n'.join(meter(argv[1], argv[2], writes, argv[4:6] if len(argv) == 6 else None)))
+        count, _, unit = (argv[3] if len(argv) >= 4 else '').partition(':')
+        writes = int(count) if count.isdigit() else 0
+        unit = ('delivery', 'delivered') if unit == 'delivery' else ('write answered', 'answered')
+        print('\n'.join(meter(argv[1], argv[2], writes, argv[4:6] if len(argv) == 6 else None, unit)))
         return 0
     sys.stderr.write(__doc__)
     return 2

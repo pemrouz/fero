@@ -17,7 +17,7 @@
 #   sh perf/laptop/run.sh dials     the dials' runs, alone, after part 2: the link threads and Raft's
 #                                   most bytes a Ready hands out, each value in turn, three rounds
 #   sh perf/laptop/run.sh cut       the cut round's sitting, alone, after part 2: the pins against
-#                                   the commit before the round, then PERF-09 metered
+#                                   the commit before the round
 #   sh perf/laptop/run.sh meter     PERF-09's look, alone, after part 2: PERF-09 plain and metered in
 #                                   turn, its per-writer half metered, then the kernel step again
 #   sh perf/laptop/run.sh status    the steps done so far
@@ -315,28 +315,28 @@ dials() {
   done
 }
 
-# The cut round's sitting (5.5, "What is owed"): the base, the commit before the round's first cut,
-# built once; each series by perf/pins/turns.sh, each run after `run.sh before`, the checks a timed
-# run makes. PERF-09, its row, and the rows it reaches, the base against shared threads at the tip;
-# then PERF-09 metered under the base, one thread and shared, for 2.15's split and the journal's
-# bytes. Its runs and marks are its own (cut/, cut.*), so an earlier sitting's do not hold it back.
-BASE_AT=8a28a223
+# The cut round's sitting (5.5, "What is owed"): the base, the commit before the round's first cut
+# that goes to the laptop, built once; each series by perf/pins/turns.sh, each run after `run.sh
+# before`, the checks a timed run makes. P4's batch line, its row, and the rows it reaches, the base
+# against shared threads at the tip. Its runs and marks are named by the base (cut-<base>/), so an
+# earlier round's do not hold it back.
+BASE_AT=de6849f6
 sitting() {
-  sd=$OUT/cut
+  round=cut-$BASE_AT
+  sd=$OUT/$round
   mkdir -p "$sd"
   data_pin
   say "the sitting: io's binaries and the addon's test build first, untimed; the base at $BASE_AT once"
   cargo build -q --release -p io --bins
   CARGO_TARGET_DIR="$ROOT/target/pins" cargo build -q --release -p node --features pins
-  if ! marked cut.base; then
-    rm -rf "$SP/base-cut"
-    sh "$ROOT/perf/pins/keep.sh" "$SP/base-cut" "$BASE_AT" >&2 || die "the base at $BASE_AT did not build"
-    mark cut.base
+  if ! marked "$round.base"; then
+    rm -rf "$SP/base-$BASE_AT"
+    sh "$ROOT/perf/pins/keep.sh" "$SP/base-$BASE_AT" "$BASE_AT" >&2 || die "the base at $BASE_AT did not build"
+    mark "$round.base"
   fi
   # PERF-08's own bar, C + 0.5 ms, from the floors' C.
   c_ms=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["C_us"] / 1000)' "$OUT/floors/C.json" 2> /dev/null || true)
-  for s in perf09 perf08 perf11 p4-real; do series "$s" base shared; done
-  series perf09-meter base one shared
+  for s in p4-real perf08 perf09 perf11; do series "$s" base shared; done
 }
 
 # The runs a series made since it started, moved to <folder>.void when the clock stopped it: a step
@@ -355,7 +355,7 @@ void_since() {
 series() {
   name=$1
   shift
-  marked "cut.$name" && return 0
+  marked "$round.$name" && return 0
   pin=${name%-meter}
   kind=
   case $name in *-meter) kind=+meter ;; esac
@@ -367,16 +367,16 @@ series() {
   rm -f "$so/turns.txt"
   mkdir -p "$so"
   touch "$so.from"
-  log_start "cut-$name"
+  log_start "$round-$name"
   rc=0
   # shellcheck disable=SC2086
-  env TURNS_BASE="$SP/base-cut" TURNS_TIMING="sh $LAP/run.sh before cut-$name" PINS_DIR="$SP/pins-work" \
+  env TURNS_BASE="$SP/base-$BASE_AT" TURNS_TIMING="sh $LAP/run.sh before $round-$name" PINS_DIR="$SP/pins-work" \
     ADDON_DIR="$SP/addon-work" ADDON_RUNS=1 PINS_C_MS="$c_ms" sh "$ROOT/perf/pins/turns.sh" "$so" "$pin" $forms >> "$so.log" 2>&1 || rc=$?
-  log_stop "cut-$name" || rc=$?
+  log_stop "$round-$name" || rc=$?
   if grep -q '^the clock is off' "$OUT/stopped" 2> /dev/null; then void_since "$so" "$so.from"; fi
   stopped
   [ $rc = 0 ] || die "the series $name stopped (exit $rc): see $so.log"
-  mark "cut.$name"
+  mark "$round.$name"
   tail -n 3 "$so/turns.txt" >&2
 }
 

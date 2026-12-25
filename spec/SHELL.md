@@ -1008,7 +1008,7 @@ Under `one` there is no front, hub, hand-off, frame in part or join, and each st
 
 The last is the owner's, the rest the builder's.
 
-- **Speed.** On the laptop, against the build before the kernel threads, shared threads write faster (PERF-09 313,302 against 267,001; PERF-08's p99 2.3 against 3.3 ms). But a follower delivers less a core-second (PERF-11 636,840 against 744,887), and the main thread waits longer (P4's plain case 0.739 against 0.267 ms). The work does not split as planned: the leader's kernel threads together do 1.47 times one thread's work a write, and the busiest of them 74 % of it (5.5, "Turns of builds and thread settings").
+- **Speed.** On the laptop shared threads write faster than the build before them, but a follower delivers less a core-second, the main thread waits longer, and the work does not split as planned (5.5, "What is owed").
 - **A heavy neighbour.** A light resource's p99 was 45 ms while a resource of a million rows on its threads was restored, against 4.5 ms with a thread a group (cloud, provisional). A snapshot's pieces will take the same turns. Moving a group between threads in a life would mend it, and is not designed.
 - **A held thread.** A thread that stands still stops every resource with a group on it. Held longer, its member inbox fills, its server stops reading its member links, and the whole server drops out of the cluster until the thread goes on. Closes with the watchdog ([HEAL.md](HEAL.md) 2.8), or with frames kept apart for each thread.
 - **A lapse waits for the slowest thread.** `#sessions` applies nothing while one thread is in a long step.
@@ -1237,13 +1237,13 @@ The readings on shared threads, beside the build before them and one kernel thre
 
 #### PERF-09's look
 
-This finds where a server's time goes when a pin misses. `PINS_METER=1` on `perf09` or `perf09-writer` turns on `bare`'s meter (`io::meter`) and reads every thread from `/proc` at seconds 3 and 13. `PINS_KEEP=<dir>` keeps the files, and `perf/pins/look.py` reads them.
+This finds where a server's time goes when a pin misses. `PINS_METER=1` on `perf09`, `perf09-writer` or `perf11` turns on `bare`'s meter (`io::meter`) and reads every thread from `/proc` at seconds 3 and 13. `PINS_KEEP=<dir>` keeps the files, and `perf/pins/look.py` reads them.
 1. *A thread is the cause* when it had work for at least 90 % of the window: for a kernel thread its steps and their effects by the meter, for any other its time on a processor plus its time waiting for one.
 2. *If none is,* look at the waits in turn: the journal's writes and flushes (90 %), a follower's busiest thread by rule 1, then the box (95 % busy, with the thread waiting over 10 %).
 3. *Work a write* is a kernel thread's time on a processor less its spin, over the writes answered. A piece with 5 % or more of the work is a candidate for a cut.
 4. *The shape is the cause* when the most every candidate could save is less than the miss, 1 − reading / bar. Then no cut is built, and the change of shape goes to the owner.
 
-On the laptop it named server 1's one kernel thread, at 3.6 to 3.9 µs a write, and by rule 4 the shape; the answer is several kernel threads (V5-71). The largest pieces of that thread's work were `flow`'s walk of each batch, the judge and the route's second read of each ask (kept by V5-61), by a profile on the cloud box (provisional). The followers bind next: their kernel threads were 60 to 69 % busy.
+On the laptop it named server 1's one kernel thread, at 3.6 to 3.9 µs a write, and by rule 4 the shape; the answer is several kernel threads (V5-71).
 
 **A cut at a server pin is kept only if all hold:** three runs of the cut and three of its base, in turn, with each of the cut's better than each of the base's; every other judged pin it reaches has a middle no worse than its base's worst; every gate is green and no seed line moves without its reason written; no owner's item moves (V5-40). A void run voids the reading and is not made again. A cut that fails is taken out.
 
@@ -1261,10 +1261,11 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 
 #### What is owed
 
-- **PERF-09 on shared threads first** (V5-79): one cut round at the work the split adds, the journal looked at beside it, then one laptop sitting (`run.sh cut`). Fixed before any run: the round aims at (b) and (c) of 2.15's split at its tip, by `turns.sh` `one+meter` against `shared+meter` on PERF-09. Each cut is kept by the rule above against the commit before it: PERF-09 is its row, PERF-08, PERF-11 and P4 are rows it reaches, and on PERF-08 and P4's plain case its middle p50 is no higher than the base's highest. Its one cut (2.2) lifts PERF-09 28 % but slows P4's plain case; kept by V5-82, P4's round takes the miss up ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)).
-- **The other misses, in order** (V5-63): PERF-11, then P4's batch line, a cut round each; PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
-- **PERF-11's next cut:** one copy of a round's shared parts. Today Node copies them into every link's frame. It would put them once in a buffer of `NodeOut`, whose spans each frame names, and `io` would make that buffer one `Arc<[u8]>`, so the kernel holds none (CP7). Moving `flow` to the link threads is no cut, since PERF-11 counts every thread. On shared threads a follower's threads each send at their own pace, so links carry more, smaller frames: about 45 % more processor time than one kernel thread for the same deliveries. Holding a link's next frame while the last is on its way was tried and gathered nothing.
-- **P4's batch line** on shared threads, where the plain case misses (0.739 ms) though one kernel thread holds it (0.197): the spin's dial moved nothing, so next a gather made ahead of the take. Takes fill 57 % of the main thread's windows there, against 34 % with one kernel thread.
+- **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 % but slows P4's plain case, and is kept by V5-82 ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)). The journal is its next limit.
+- **PERF-11's round** (V5-63), its frame as P4's below: a look on the cloud box (provisional) found the shape the cause, since every link gets a frame for every batch, and so the ratio follows the leader's writes a batch. Socket writes, one a frame, take about 40 % of server 2's time, its kernel threads half. Two cuts at the kernel threads' work a frame read no better there and were dropped. The shape is the owner's ([card 0027](cards/0027-take-ahead.md)).
+- **P4's round** (V5-63), fixed before any run. A look first, then cuts at what it names, each kept by the rule above against the commit before it: its plain case is its row, from 0.960 ms; its calls and sum, PERF-08, PERF-09 and PERF-11 are rows it reaches, and on PERF-08 and the plain case its middle p50 is no higher than the base's highest. If by rule 4 the shape is the cause, the round still runs and the shape goes to the owner after it. **The look** (cloud, provisional): takes fill 89 % of the main thread's windows. A take waits for its threads to reach its gather, and in most long waits the thread was parked or not running, not in a long step. A gather that keeps a held seal read no better and was dropped. A take made ahead, each thread stepping its gather as it passes the wake on, read 1.24 to 0.73 ms there, and on the laptop 0.8235 to 0.3005, each run better, pooled 0.281 within the bar. Calls, sum and PERF-08 are not worse and PERF-09 is void, but PERF-11 is, 614,795 against 640,022 at slightly smaller batches, so the rule drops it ([2026-12-25](../perf/laptop/results/2026-12-25/README.md)); keeping it is the owner's (card 0027).
+- **One laptop sitting for both rounds:** the commit before the first cut, then each cut in its order, each read against the one before it. The cloud box only picks which cuts go: one whose middle on its row there, three runs each way in one folder, is not better than its base's is dropped. If a cut fails on the laptop, those after it are read again without it.
+- **Later** (V5-63): PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
 
 ### 5.6 The codec guard
 
@@ -1298,7 +1299,7 @@ A row is split from the batch where 4 or 5 first fails until both hold again. It
 What this page designs is built, but for:
 
 - **The last check of the shared kernel threads** (2.15): the 1,000-seed sweep under `one` and `group` against the kept lines, and `kernel-vs-best` on the wire and the kernel as they stand.
-- **The cut rounds owed**, as 5.5's "What is owed" says. Each miss closes with its cut round and a laptop reading that holds. PERF-09's round comes first (V5-79).
+- **The cut rounds owed**, as 5.5's "What is owed" says. Each miss closes with its cut round and a laptop reading that holds. P4's round is next.
 - **RT2**, the 24-hour run (5.5). It also reads what a long life holds of lapses ([server/DESIGN.md](../server/DESIGN.md) 7.2).
 - **A nightly job** (BUILD 4.2): ASan and TSan over `io` and `node` (5.2), and a look for known faults in the versions [crates.json](crates.json) lists (V5-58).
 - **P7**, the floors on three separate disks, before the first release (V5-47). It sets how PERF-08's 0.5 ms splits between Rust and the main thread ([NOTES](NOTES.md) 48).

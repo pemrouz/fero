@@ -405,23 +405,21 @@ def look(d, warn):
     return out
 
 
-SERIES = (
-    ('perf09', 'PERF-09'), ('perf08', 'PERF-08'), ('perf11', 'PERF-11'), ('p4-real', 'P4\'s batch line'),
-    ('perf09-meter', 'PERF-09 metered: the work split, the journal and the tape'),
-)
+SERIES = (('p4-real', 'P4\'s batch line'), ('perf08', 'PERF-08'), ('perf09', 'PERF-09'), ('perf11', 'PERF-11'))
 
 
 def sitting(d, warn):
-    """The cut round's sitting (5.5, "What is owed"): each series as `turns.py` read it; nothing if it has not run."""
-    if not os.path.isdir(d):
-        return []
-    out = ['## The cut round against the commit before it (after part 2)', warn,
-           'Each series by `perf/pins/turns.sh`: three rounds of `base` (the commit before the round\'s first cut) and `shared` in turn, '
-           'PERF-09 metered also under `one`, each run after the idle check, each form against the base of its kind as `turns.py` reads '
-           'it. A cut is kept by the page\'s rule. Recorded beside each pin\'s own bar.', '']
-    for name, title in SERIES:
-        t = read(os.path.join(d, name, 'turns.txt'))
-        out += ['### ' + title, '', '```', (t or '(not run)').strip(), '```', '']
+    """A cut round's sitting (5.5, "What is owed"), a section for each folder `cut-<base>`: each series as `turns.py` read it."""
+    out = []
+    for f in sorted(os.listdir(d)):
+        if not (f.startswith('cut-') and os.path.isdir(os.path.join(d, f))):
+            continue
+        out += ['## The cut round against %s, the commit before it (after part 2)' % f[4:], warn,
+                'Each series by `perf/pins/turns.sh`: three rounds of `base` and `shared` in turn, each run after the idle check, '
+                'against the base as `turns.py` reads it. A cut is kept by the page\'s rule. Recorded beside each pin\'s own bar.', '']
+        for name, title in SERIES:
+            t = read(os.path.join(d, f, name, 'turns.txt'))
+            out += ['### ' + title, '', '```', (t or '(not run)').strip(), '```', '']
     return out
 
 
@@ -536,7 +534,7 @@ def main(d):
         out += tls(os.path.join(d, 'pins'))
         out += dials(os.path.join(d, 'dials'), warn)
         out += look(os.path.join(d, 'meter'), warn)
-        out += sitting(os.path.join(d, 'cut'), warn)
+        out += sitting(d, warn)
         out += ['## Part 2\'s rows that wait', warn, '| Row | Waits on |', '|---|---|'] + ['| %s | %s |' % w for w in WAITING] + ['']
 
     rows = wincpu(d)
