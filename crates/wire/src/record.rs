@@ -57,9 +57,11 @@
 //! the read gives [`Body::Skipped`]. 3, an expiry (spec/SURFACE.md 5.13
 //! pick 3), is a remove the writer makes when writer time passes a row's
 //! end: read as [`Body::Change`], a remove of the whole row, with its
-//! reason ([`Record::reason`]). 4 (a system record, read by
-//! [`crate::system`] alone) and 7 must be understood, and this reader does
-//! not take them: [`Refused::MustUnderstand`]. So is change type 3, the one
+//! reason ([`Record::reason`]). 4, a system record, is taken only in a
+//! log's batch ([`Reader::logged_record`]), checked by [`crate::system`]'s
+//! reader and given as [`Body::Skipped`]; [`Reader::record`], which reads a
+//! client's records, refuses it, and 7, as ones it must understand:
+//! [`Refused::MustUnderstand`]. So is change type 3, the one
 //! free code, in a record of any kind, and a value tag past the base set,
 //! 11 and up, in a change's value (SHAPES 11.2).
 //!
@@ -118,6 +120,8 @@ pub const KIND_OUTCOME: u8 = 1;
 pub const KIND_MARK: u8 = 2;
 /// Record kind 3: an expiry.
 pub const KIND_EXPIRY: u8 = 3;
+/// Kind 4: a system record (SHAPES 8), taken only in a log's batch.
+pub const KIND_SYSTEM: u8 = 4;
 
 /// A record's more-flags bit 0 (SHAPES 5.2 field 3): field 12, the row's
 /// end, follows the change, and field 15, its length, comes last.
@@ -300,8 +304,8 @@ pub enum Body<'a> {
         /// Field 11: the output slot, below 4,096.
         slot: u16,
     },
-    /// Kind 5 or 6, which a reader may skip: only fields 1 to 4 are read,
-    /// and the rest is the tail.
+    /// Kind 5 or 6, which a reader may skip, or a log's system record,
+    /// kind 4: only fields 1 to 4 are read, and the rest is the tail.
     Skipped {
         /// The record kind.
         kind: u8,
@@ -850,6 +854,23 @@ impl<'a> Reader<'a> {
         self.record_as(Check::Strict(keys))
     }
 
+    /// One record of a log's batch, read strictly as [`Reader::record`]
+    /// reads one, but a system record (kind 4) is taken: read strictly by
+    /// [`Reader::system_record`] and given as [`Body::Skipped`], so rows,
+    /// `flow` and clients see none, and a group's apply reads it again
+    /// from [`Record::bytes`] (spec/HEAL.md 2.3, "Wired in Node and `io`").
+    /// A client's records are read by [`Reader::record`], which refuses it.
+    ///
+    /// # Errors
+    /// As [`Reader::record`], and as [`Reader::system_record`] for a system
+    /// record.
+    pub fn logged_record(&mut self, keys: &mut Keys) -> Result<Record<'a>, Refused> {
+        match self.record(keys) {
+            Err(Refused::MustUnderstand) => self.system_as_record(),
+            r => r,
+        }
+    }
+
     /// One record, its change's value read as `check` says: strictly, or by
     /// its structure for bytes read strictly before (a batch's walk). Every
     /// other field is read as [`Reader::record`] reads it.
@@ -908,5 +929,23 @@ impl<'a> Reader<'a> {
         let bytes = outer.since(*self);
         *self = outer;
         Ok(Record { seq, more, body, tail, bytes })
+    }
+
+    /// A system record, read strictly by [`Reader::system_record`], as a
+    /// record to skip; [`Refused::MustUnderstand`] for any other kind. The
+    /// reader does not move on a refusal.
+    pub(crate) fn system_as_record(&mut self) -> Result<Record<'a>, Refused> {
+        let mut outer = *self;
+        let len = outer.varint()?;
+        let whole = outer.take(len)?;
+        if whole.first() != Some(&crate::system::KIND_BYTE) {
+            return Err(Refused::MustUnderstand);
+        }
+        let mut r = *self;
+        r.system_record()?;
+        let bytes = r.since(*self);
+        *self = r;
+        let tail = whole.get(2..).unwrap_or(&[]);
+        Ok(Record { seq: 0, more: &[], body: Body::Skipped { kind: KIND_SYSTEM }, tail, bytes })
     }
 }

@@ -35,7 +35,9 @@
 //! ([`Refused::BadCrc`]), an entry kind other than 0
 //! ([`Refused::BadEntryKind`]: a member change's bytes are open, SHAPES
 //! question 11), bytes after the counted records ([`Refused::Trailing`]),
-//! and, as [`Reader::record`] does, a record that does not read.
+//! and, as [`Reader::logged_record`] does, a record that does not read: a
+//! log's batch may hold system records (SHAPES 8), which a client's
+//! records never are.
 //!
 //! **Once read, a batch is walked by its structure.** Each receiver checks a
 //! batch once (`batch-checksum.1`): [`read`] runs the checksum and reads
@@ -240,7 +242,12 @@ impl<'a> Iterator for Records<'a> {
         // The batch's read read every record, so this read gives one. Were
         // it ever to fail, on bytes never read but opened with a mark that
         // matches them by chance, the walk ends; it never panics.
-        match self.r.record_as(Check::Structure) {
+        let read = match self.r.record_as(Check::Structure) {
+            // A log's system record, which only this arm costs.
+            Err(Refused::MustUnderstand) => self.r.system_as_record(),
+            r => r,
+        };
+        match read {
             Ok(rec) => {
                 self.left -= 1;
                 Some(rec)
@@ -287,9 +294,10 @@ fn head(fields: &[u8]) -> Result<(Head, u32, Reader<'_>), Refused> {
 ///
 /// # Errors
 /// [`Refused::BadLength`], [`Refused::BadCrc`], [`Refused::BadEntryKind`]
-/// and [`Refused::Trailing`] as the module says, and as [`Reader::record`]
-/// for a record that does not read, [`Refused::PastEnd`] among them when the
-/// records end before the count does.
+/// and [`Refused::Trailing`] as the module says, and as
+/// [`Reader::logged_record`] for a record that does not read,
+/// [`Refused::PastEnd`] among them when the records end before the count
+/// does.
 pub fn read<'a>(entry: &'a [u8], keys: &mut Keys) -> Result<Batch<'a>, Refused> {
     let (fields, checked) = fields(entry)?;
     if crc32(fields) != checked.crc {
@@ -300,7 +308,16 @@ pub fn read<'a>(entry: &'a [u8], keys: &mut Keys) -> Result<Batch<'a>, Refused> 
     // Each record takes two bytes at least, so a count past the bytes left
     // ends in a refusal, never in a long loop.
     for _ in 0..count {
-        r.record(keys)?;
+        // A log's batch may hold system records (SHAPES 8), which the read
+        // of a client's record refuses: each is read again by its own
+        // reader, so a data record's read costs what it did.
+        match r.record(keys) {
+            Err(Refused::MustUnderstand) => {
+                r.system_as_record()?;
+            }
+            Err(e) => return Err(e),
+            Ok(_) => {}
+        }
     }
     if !r.is_done() {
         return Err(Refused::Trailing);
