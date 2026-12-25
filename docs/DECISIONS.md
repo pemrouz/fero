@@ -996,3 +996,18 @@ Consequences:
 - `links.1`'s and `soft-directory.4`'s texts in spec/ledger.json say so; no record is added, and slice 2's last free place in its budget stays free.
 - G7's host is built on these three; HEAL 7.3 loses items 7, 19 and 20.
 - No bar or byte shape moves.
+
+## V5-85 — The take made ahead is kept, though PERF-11 reads lower, and follower delivery gets a design round first (2026-12-25; the owner's answer to card 0027, after the run)
+
+Context: V5-63 owed a round at PERF-11 and one at P4's batch line, each cut kept only by the rule against the commit before it (spec/SHELL.md 5.5). PERF-11's look found its shape the cause of its miss: every link gets a frame for every batch, so its ratio follows the writes a batch. P4's cut, a take made ahead, lets each kernel thread step its gather as it passes the wake on, so the main thread's take waits for no thread. The laptop's sixth sitting ([perf/laptop/results/2026-12-25](../perf/laptop/results/2026-12-25/README.md)) read P4's plain case at 0.3005 ms against 0.8235, every run of the cut beating every run of the base, pooled 0.281 ms within the bar. PERF-08 was not worse and PERF-09 was void. PERF-11 read 614,795 deliveries a core-second against the base's worst 640,022, at batches about 5 % smaller, so the rule did not keep the cut. Card 0027 weighed three ways for each.
+
+Decision:
+1. **Keep the take made ahead** (A). This is a looser reading than the rule fixed before the run, chosen by the owner after it.
+2. **A design round on delivery comes first** (A): what a frame could carry, what each delivery costs, and what each part could gain, written before any code. What users would see, such as a wait before a delivery, comes back to the owner. The journal's round, PERF-09's next limit, comes after.
+
+REJECTED: for 1, dropping the cut, and a version that keeps batches as large with one more sitting; for 2, the journal first with PERF-11 recorded as a miss of slice 1, and a change to how PERF-11 is read.
+
+Consequences:
+- P4's plain case meets its bar on shared threads; with calls and the running sum it still misses (0.87 and 1.03 ms).
+- PERF-11 starts its design round from about 615,000 a core-second, against 3,000,000.
+- No bar, budget or byte shape moves. Hand-off form 25 is the cut's own, drawn under several kernel threads only.
