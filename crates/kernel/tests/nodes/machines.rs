@@ -6,7 +6,8 @@
 //! once its first `HELLO` names it, and a copy follows and votes before;
 //! a check's answer names the hosts heard; health names a leader by its
 //! place in `hosts` and shows what a `PING` says; a name `hosts` does not
-//! name is refused; and late voters reach the log's stored config.
+//! name is refused; late voters reach the log's stored config; and a
+//! wiped dir's new peer is given no vote.
 
 use wire::link::{put_hello, Hello};
 use wire::Reader;
@@ -298,5 +299,27 @@ fn n_machines_late_voters_reach_the_log_s_stored_config() {
         held.sort_unstable();
         assert_eq!(held, want, "group {g}");
     }
+    t.done();
+}
+
+/// `raft-config.15`: a wiped dir back under a host's name is a new peer,
+/// none of this copy's voters, so its ask for a vote is dropped, even
+/// with the longer log; a voter's same ask is granted.
+#[test]
+fn n_machines_a_wiped_dir_is_given_no_vote() {
+    let mut t = T::cluster();
+    t.tick(1);
+    t.member(peers::LINK + 1, PEER);
+    t.step(NodeIn::LinkDown { link: peers::LINK + 1 });
+    assert_eq!(t.step(NodeIn::LinkUp { link: 7, hello: &hello_on(PEER, [1; 16]) }), []);
+    let new = kernel::members::peer_id(&PEER, &[1; 16]);
+    let granted = |t: &T, link| verbs_on(t, link).iter().any(|&(v, f)| v == frame::VOTED && f & 2 == 0);
+    assert_eq!(t.frame(7, &framed(&peers::vote(T::key(0), new, 30, 5, (4, 100), false), 1)), []);
+    t.durable();
+    assert!(!granted(&t, 7), "the wiped dir's new peer was given a vote");
+    t.member(peers::LINK + 2, OTHER);
+    assert_eq!(t.frame(peers::LINK + 2, &framed(&peers::vote(T::key(0), 20, 30, 5, (4, 100), false), 1)), []);
+    t.durable();
+    assert!(granted(&t, peers::LINK + 2), "a voter's ask: {:?}", verbs_on(&t, peers::LINK + 2));
     t.done();
 }
