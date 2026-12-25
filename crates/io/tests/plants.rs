@@ -96,7 +96,10 @@ const PLANTS: &[(&str, &str)] = &[
 /// Ids whose marker is the kernel's, and whose bite needs `io`'s threads:
 /// the switch is one number for the process, so it reaches the kernel's
 /// markers here too (SHELL 2.2).
-const KERNEL_PLANTS: &[(&str, &str)] = &[("link-pings.1", "a_quiet_cluster_loses_no_member_link")];
+const KERNEL_PLANTS: &[(&str, &str)] = &[
+    ("link-pings.1", "a_quiet_cluster_loses_no_member_link"),
+    ("link-pings.2", "appends_with_no_ping_keep_a_member_heard_with_a_real_node"),
+];
 
 #[test]
 fn every_row_is_green_and_each_marker_bites() {

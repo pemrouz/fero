@@ -63,7 +63,14 @@ pub const SOCKET_ROWS: &[(&str, Row)] = &[
     ("a_link_with_no_hello_is_closed_for_silence", a_link_with_no_hello_is_closed_for_silence),
     ("a_client_link_is_never_closed_for_silence", a_client_link_is_never_closed_for_silence),
     ("a_failed_dial_is_made_again", a_failed_dial_is_made_again),
-    ("the_newer_member_link_wins_with_a_real_node", the_newer_member_link_wins_with_a_real_node),
+    (
+        "of_two_member_links_the_higher_number_stays_with_a_real_node",
+        of_two_member_links_the_higher_number_stays_with_a_real_node,
+    ),
+    (
+        "appends_with_no_ping_keep_a_member_heard_with_a_real_node",
+        appends_with_no_ping_keep_a_member_heard_with_a_real_node,
+    ),
     ("shared_parts_are_written_in_place", shared_parts_are_written_in_place),
     ("a_full_inbox_holds_frames_in_order", a_full_inbox_holds_frames_in_order),
     ("a_kernel_close_writes_what_is_queued_then_shuts", a_kernel_close_writes_what_is_queued_then_shuts),
@@ -388,6 +395,16 @@ fn an_append(batch: &[u8]) -> Vec<u8> {
     let mut m = Vec::new();
     let at = raft::begin_append(&mut m, &fields, 1);
     raft::put_entry(&mut m, 5, Data::Batch(batch));
+    raft::end_append(&mut m, at, &fields).unwrap();
+    m
+}
+
+/// A heartbeat, an `APPEND` with no entry, from peer id `from` to `to`.
+fn a_heartbeat(from: u64, to: u64) -> Vec<u8> {
+    let head = RaftHead { group: Group { resource: [7; 16], group: 1 }, incarnation: 0, from, to, term: 6 };
+    let fields = AppendHead { head, prev_term: 0, prev_index: 0, commit: 0, kind: Kind::Heartbeat, context: None };
+    let mut m = Vec::new();
+    let at = raft::begin_append(&mut m, &fields, 0);
     raft::end_append(&mut m, at, &fields).unwrap();
     m
 }
@@ -851,31 +868,15 @@ fn a_failed_dial_is_made_again() -> Result<(), String> {
     side.stop()
 }
 
-fn the_newer_member_link_wins_with_a_real_node() -> Result<(), String> {
+/// `links.1` (spec/HEAL.md 2.1, "Two links that meet"): of two member
+/// links one side dialled, a real Node keeps the one with the higher link
+/// number, here the newer, and closes the other.
+fn of_two_member_links_the_higher_number_stays_with_a_real_node() -> Result<(), String> {
     let hosts = ports(2);
     let lo = lower_of_two(&hosts);
     let hi = 1 - lo;
     let mut side = Side::start(&hosts, hi, QUIET, 64)?;
-    let refs: Vec<&str> = hosts.iter().map(String::as_str).collect();
-    let cluster = Cluster::new(PROJECT, &refs, hi).unwrap();
-    let members = cluster.for_node(&DISK);
-    let mut node = Node::new(&NodeOpts {
-        project: PROJECT,
-        member: cluster.mine().name,
-        disk: cluster.mine().name,
-        seed: SEED,
-        index_key: kernel::index::Key::FIXED,
-        members: &members,
-        disks: &[],
-        dials: kernel::flow::Dials::default(),
-        fresh_ms: 20,
-        session_ms: 1_500,
-        election_ms: 10,
-        consensus: kernel::Dials::default(),
-        threads: kernel::Threads::One,
-    });
-    let mut tape = Tape::new(&Header { epoch: 1, member: cluster.mine().name }, 1);
-    let mut out = NodeOut::default();
+    let (mut node, mut tape, mut out) = real_node(&hosts, hi);
     let mut stepped = 0;
     // The lower member dials twice; the second link is the newer.
     let mut links = Vec::new();
@@ -904,6 +905,86 @@ fn the_newer_member_link_wins_with_a_real_node() -> Result<(), String> {
     );
     side.until(100, |_| false);
     check!(side.m.len() == 2, "a down came for a link Node closed: {:?}", side.m);
+    side.stop()
+}
+
+/// A real Node as member `me` of `hosts`, its clock stepped by the row.
+fn real_node(hosts: &[String], me: usize) -> (Node, Tape, NodeOut) {
+    let refs: Vec<&str> = hosts.iter().map(String::as_str).collect();
+    let cluster = Cluster::new(PROJECT, &refs, me).unwrap();
+    let members = cluster.for_node(&DISK);
+    let node = Node::new(&NodeOpts {
+        project: PROJECT,
+        member: cluster.mine().name,
+        disk: DISK,
+        seed: SEED,
+        index_key: kernel::index::Key::FIXED,
+        members: &members,
+        disks: &[],
+        dials: kernel::flow::Dials::default(),
+        fresh_ms: 20,
+        session_ms: 1_500,
+        election_ms: 10,
+        consensus: kernel::Dials::default(),
+        threads: kernel::Threads::One,
+    });
+    (node, Tape::new(&Header { epoch: 1, member: cluster.mine().name }, 1), NodeOut::default())
+}
+
+/// Whether health's one machine row (SHAPES 10.5, kind 5) says gone.
+fn gone_in_health(node: &mut Node, tape: &mut Tape, out: &mut NodeOut) -> Result<bool, String> {
+    let mut buf = vec![0; 4096];
+    node.step(NodeIn::Line(kernel::LineCall::Health(&mut buf)), tape, out);
+    let mut r = wire::Reader::new(&buf[..usize::try_from(out.line).unwrap()]);
+    let mut gone = Vec::new();
+    while !r.is_done() {
+        let (kind, len) = (r.u8().unwrap(), r.varint().unwrap());
+        let mut b = wire::Reader::new(r.take(len).unwrap());
+        if kind == 5 {
+            let (_peer, _link, _since) = (b.u64().unwrap(), b.u32().unwrap(), b.varint().unwrap());
+            gone.push(b.u8().unwrap() == 1);
+        }
+    }
+    gone.first().copied().filter(|_| gone.len() == 1).ok_or(format!("machine rows: {gone:?}"))
+}
+
+/// `link-pings.2` over real sockets: a member that sends `APPEND`s and no
+/// `PING` is heard, so not gone past `evict.after` (10 minutes, on the
+/// row's clock); once it is silent that long it is.
+fn appends_with_no_ping_keep_a_member_heard_with_a_real_node() -> Result<(), String> {
+    const EVICT_MS: u64 = 600_000;
+    let hosts = ports(2);
+    let lo = lower_of_two(&hosts);
+    let mut side = Side::start(&hosts, 1 - lo, QUIET, 64)?;
+    let (mut node, mut tape, mut out) = real_node(&hosts, 1 - lo);
+    let tick = |node: &mut Node, tape: &mut Tape, out: &mut NodeOut, ms: u64| {
+        node.step(NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: ms }, tape, out);
+    };
+    tick(&mut node, &mut tape, &mut out, 1);
+    let mut s = connect(side.links().local_addr());
+    their_hello(&mut s)?;
+    s.write_all(&member_hello(&hosts, lo, 1)).unwrap();
+    let refs: Vec<&str> = hosts.iter().map(String::as_str).collect();
+    let peer = |k: usize| kernel::members::peer_id(&Cluster::new(PROJECT, &refs, k).unwrap().mine().name, &DISK);
+    let append = frame_of(&[a_heartbeat(peer(lo), peer(1 - lo))]);
+    for k in 0..=4 {
+        if k > 0 {
+            s.write_all(&append).unwrap();
+        }
+        check!(side.until(WAIT_MS, |s| s.m.len() > k), "frame {k} did not come up");
+        match &side.m[k] {
+            Arrived::Up { link, hello } => node.step(NodeIn::LinkUp { link: *link, hello }, &mut tape, &mut out),
+            Arrived::Frame { link, frame, .. } => {
+                node.step(NodeIn::Frame { link: *link, bytes: frame }, &mut tape, &mut out)
+            }
+            other => return Err(format!("came: {other:?}")),
+        };
+        check!(out.closed.is_empty(), "Node closed {:?} at frame {k}", out.closed);
+        tick(&mut node, &mut tape, &mut out, 1 + k as u64 * EVICT_MS / 3);
+    }
+    check!(!gone_in_health(&mut node, &mut tape, &mut out)?, "a member heard by its appends is gone");
+    tick(&mut node, &mut tape, &mut out, 2 + 4 * EVICT_MS / 3 + EVICT_MS);
+    check!(gone_in_health(&mut node, &mut tape, &mut out)?, "a member silent past evict.after is not gone");
     side.stop()
 }
 
@@ -1243,238 +1324,6 @@ pub fn an_accept_out_of_handles_is_tried_again() -> Result<(), String> {
     side.stop()
 }
 
-/// The rows under the test feature `tls-timing` (spec/SHELL.md 2.11), on
-/// real loopback sockets with the fake kernel side above. Their keys are
-/// made by `openssl` here, as `perf/pins/run.sh tls` makes them.
+/// The rows under the test feature `tls-timing` (spec/SHELL.md 2.11).
 #[cfg(feature = "tls-timing")]
-pub mod tls {
-    use std::path::Path;
-    use std::process::Command;
-
-    use ::io::disk::RealDisk;
-    use ::io::sock::{ClientLink, Keys, Sock};
-
-    use super::super::Scratch;
-    use super::*;
-
-    /// The rows.
-    pub const TLS_ROWS: &[(&str, Row)] = &[
-        ("two_members_link_up_and_frames_go_both_ways_under_tls", two_members_under_tls),
-        ("a_clients_link_carries_frames_both_ways_under_tls", a_clients_link_under_tls),
-        ("a_client_that_trusts_another_authority_is_refused", a_client_of_another_authority_is_refused),
-        ("a_full_connection_refuses_a_write_as_would_block", a_full_connection_refuses_as_would_block),
-        ("a_slow_clients_16_mib_of_frames_come_whole_under_tls", a_slow_clients_frames_come_whole),
-    ];
-
-    /// A test authority named `name` and a certificate for 127.0.0.1 it
-    /// signs, made in `dir`: `ca.pem`, `server.pem` and `server.key`.
-    fn made(dir: &Path, name: &str) -> Result<(), String> {
-        let run = |args: &[&str]| -> Result<(), String> {
-            let out = Command::new("openssl")
-                .args(args)
-                .current_dir(dir)
-                .output()
-                .map_err(|e| format!("openssl, which these rows need, did not run: {e}"))?;
-            check!(out.status.success(), "openssl {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr));
-            Ok(())
-        };
-        std::fs::write(dir.join("ext.txt"), "subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n")
-            .map_err(|e| e.to_string())?;
-        let subject = format!("/CN={name}");
-        run(&["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "ca.key"])?;
-        run(&["req", "-x509", "-new", "-key", "ca.key", "-subj", &subject, "-days", "2", "-out", "ca.pem"])?;
-        run(&["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "server.key"])?;
-        run(&["req", "-new", "-key", "server.key", "-subj", "/CN=127.0.0.1", "-out", "server.csr"])?;
-        run(&[
-            "x509",
-            "-req",
-            "-in",
-            "server.csr",
-            "-CA",
-            "ca.pem",
-            "-CAkey",
-            "ca.key",
-            "-CAcreateserial",
-            "-days",
-            "2",
-            "-extfile",
-            "ext.txt",
-            "-out",
-            "server.pem",
-        ])
-    }
-
-    /// An authority's keys, made in a folder of `dir`; a server's with its
-    /// own certificate and key.
-    fn keys(dir: &Scratch, name: &str, server: bool) -> Result<Keys, String> {
-        let d = dir.join(&name.replace(' ', "-"));
-        std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-        made(&d, name)?;
-        Keys::read(&RealDisk, &d, server)
-    }
-
-    fn two_members_under_tls() -> Result<(), String> {
-        let dir = Scratch::new();
-        two_members(Some(keys(&dir, "fero test authority", true)?))
-    }
-
-    fn a_clients_link_under_tls() -> Result<(), String> {
-        let dir = Scratch::new();
-        let k = keys(&dir, "fero test authority", true)?;
-        let hosts = ports(1);
-        let mut side = Side::start_with(&hosts, 0, DIALS, 64, Some(k.clone()))?;
-        let addr = side.links().local_addr();
-        let mut c = ClientLink::new(connect(addr), Some(&k), addr.ip()).map_err(|e| format!("the handshake: {e}"))?;
-        check!(their_hello(&mut c)? == lower_than_none(&hosts), "the server's HELLO names another member");
-        c.write_all(&frame_of(&[client_hello(), an_ask(AskKind::Write, 9, 1)])).unwrap();
-        check!(side.until(WAIT_MS, |s| s.a.len() >= 2), "came: {:?}", side.a);
-        let Arrived::Up { link, hello } = &side.a[0] else { return Err(format!("not an up first: {:?}", side.a)) };
-        let link = *link;
-        check!(hello[..] == client_hello()[6..], "the up's body is not the client's HELLO");
-        let rest = frame_of(&[an_ask(AskKind::Write, 9, 1)]);
-        check!(
-            matches!(&side.a[1], Arrived::Frame { link: l, frame, .. } if *l == link && *frame == rest),
-            "the ask did not follow: {:?}",
-            side.a[1]
-        );
-        let f = frame_of(&[ping(7)]);
-        side.send(Out::Frame { link, frame: Outgoing::whole(f.clone()) });
-        check!(read_frame(&mut c).ok() == Some(f.clone()), "the client did not read the frame");
-        // `Sent` counts the frame's own bytes, not the records around them.
-        let len = u64::try_from(f.len()).unwrap();
-        check!(side.until(WAIT_MS, |s| s.sent.get(&link) == Some(&len)), "sent {:?}, not {len}", side.sent);
-        drop(c);
-        check!(side.until(WAIT_MS, |s| s.a.len() == 3), "no down: {:?}", side.a);
-        check!(side.a[2] == Arrived::Down { link }, "not the down last: {:?}", side.a[2]);
-        side.stop()
-    }
-
-    /// 16 MiB of frames to a client that reads a frame a millisecond: the
-    /// socket fills, then the connection's buffer, whose refusals the link
-    /// must read as `WouldBlock`, not as an end; every frame comes whole
-    /// and in order. (The push on a writable pass with nothing queued is
-    /// not held here: loopback frees too much room at each wake for its
-    /// case to come by itself.)
-    fn a_slow_clients_frames_come_whole() -> Result<(), String> {
-        let dir = Scratch::new();
-        let k = keys(&dir, "fero test authority", true)?;
-        let hosts = ports(1);
-        let mut side = Side::start_with(&hosts, 0, DIALS, 64, Some(k.clone()))?;
-        let addr = side.links().local_addr();
-        let mut c = ClientLink::new(connect(addr), Some(&k), addr.ip()).map_err(|e| format!("the handshake: {e}"))?;
-        their_hello(&mut c)?;
-        c.write_all(&frame_of(&[client_hello()])).unwrap();
-        check!(side.until(WAIT_MS, |s| !s.a.is_empty()), "no up: {:?}", side.a);
-        let Arrived::Up { link, .. } = side.a[0] else { return Err(format!("not an up: {:?}", side.a)) };
-        let frames: Vec<Vec<u8>> = (0..256u32)
-            .map(|n| {
-                let mut f = vec![0; 64 << 10];
-                let len = u32::try_from(f.len() - 12).unwrap();
-                f[4..8].copy_from_slice(&len.to_le_bytes());
-                f[12..16].copy_from_slice(&n.to_le_bytes());
-                f
-            })
-            .collect();
-        for f in &frames {
-            side.send(Out::Frame { link, frame: Outgoing::whole(f.clone()) });
-        }
-        for (n, f) in frames.iter().enumerate() {
-            let got = read_frame(&mut c).map_err(|e| format!("frame {n} of {} did not come: {e}", frames.len()))?;
-            check!(got == *f, "frame {n} came changed");
-            thread::sleep(Duration::from_millis(1));
-        }
-        side.stop()
-    }
-
-    fn a_client_of_another_authority_is_refused() -> Result<(), String> {
-        let dir = Scratch::new();
-        let k = keys(&dir, "fero test authority", true)?;
-        let other = keys(&dir, "another authority", false)?;
-        let hosts = ports(1);
-        let mut side = Side::start_with(&hosts, 0, QUIET, 64, Some(k))?;
-        let addr = side.links().local_addr();
-        let made = ClientLink::new(connect(addr), Some(&other), addr.ip());
-        check!(made.is_err(), "a client that trusts another authority ended its handshake");
-        drop(made);
-        let ended = side.until(WAIT_MS, |s| s.links().closes(Close::Ended) == 1);
-        check!(ended, "the link did not end: {} ended", side.links().closes(Close::Ended));
-        check!(side.a.is_empty() && side.m.is_empty(), "something came up: {:?} {:?}", side.a, side.m);
-        side.stop()
-    }
-
-    /// A `Sock` pair on loopback, the server's taken and the client's
-    /// dialled, their sockets not blocking.
-    fn pair(k: &Keys) -> (Sock, Sock) {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = l.local_addr().unwrap();
-        let c = TcpStream::connect(addr).unwrap();
-        let (t, _) = l.accept().unwrap();
-        c.set_nonblocking(true).unwrap();
-        t.set_nonblocking(true).unwrap();
-        let server = Sock::taken(mio::net::TcpStream::from_std(t), Some(k)).unwrap();
-        let client = Sock::dialled(mio::net::TcpStream::from_std(c), Some(k), addr.ip()).unwrap();
-        (server, client)
-    }
-
-    /// One read of `s`: its bytes, none on `WouldBlock`.
-    fn read_some(s: &mut Sock, buf: &mut [u8]) -> Result<usize, String> {
-        match s.read(buf) {
-            Ok(0) => Err("the link ended".into()),
-            Ok(n) => Ok(n),
-            Err(e) if e.kind() == ErrorKind::WouldBlock => Ok(0),
-            Err(e) => Err(format!("a read: {e}")),
-        }
-    }
-
-    fn a_full_connection_refuses_as_would_block() -> Result<(), String> {
-        let dir = Scratch::new();
-        let k = keys(&dir, "fero test authority", true)?;
-        let (mut server, mut client) = pair(&k);
-        let mut buf = vec![0; 64 << 10];
-        // The handshake: a byte the client writes is held until it ends,
-        // and the server reads it once both sides have driven it.
-        check!(client.write(b"x").ok() == Some(1), "the client's first write was not taken whole");
-        let end = Instant::now() + Duration::from_millis(WAIT_MS);
-        loop {
-            check!(Instant::now() < end, "the handshake did not end");
-            if read_some(&mut server, &mut buf)? == 1 {
-                break;
-            }
-            read_some(&mut client, &mut buf)?;
-            client.push().map_err(|e| e.to_string())?;
-            thread::sleep(Duration::from_millis(1));
-        }
-        // The server writes while the client reads nothing: the socket
-        // fills, then the connection's buffer, and the write that it then
-        // takes nothing of is refused as `WouldBlock`, as a full socket's.
-        let chunk = vec![7; 16 << 10];
-        let mut taken = 0;
-        loop {
-            match server.write(&chunk) {
-                Ok(n) => {
-                    check!(n > 0, "a write took nothing and said so");
-                    taken += n;
-                    check!(taken < 256 << 20, "the connection never refused a write");
-                }
-                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                Err(e) => return Err(format!("a full connection's write failed as `{e}`, not `WouldBlock`")),
-            }
-        }
-        check!(server.pending(), "refused, with no records held");
-        // Every byte taken comes, the server pushing what it holds.
-        let mut got = 0;
-        let end = Instant::now() + Duration::from_millis(WAIT_MS);
-        while got < taken {
-            check!(Instant::now() < end, "{got} of {taken} bytes came");
-            let n = read_some(&mut client, &mut buf)?;
-            check!(buf[..n].iter().all(|&b| b == 7), "a byte that was not written came");
-            got += n;
-            if n == 0 {
-                server.push().map_err(|e| e.to_string())?;
-                thread::sleep(Duration::from_millis(1));
-            }
-        }
-        check!(got == taken && !server.pending(), "{got} bytes came of {taken}");
-        Ok(())
-    }
-}
+pub mod tls;
