@@ -432,9 +432,10 @@ impl Node {
     /// with no allocation and no disk read.
     fn early(&self, a: &Ask<'_>) -> bool {
         let Some(c) = a.check.filter(|c| c.version == VERSION && c.incarnation == 0) else { return false };
-        if self.held.is_empty() || self.names.contains_key(c.name) {
+        if self.held.is_empty() {
             return false;
         }
+        // A name open here has this id too, so its check failed by field 3 and fails here.
         let id = resource_id(&self.project, c.name);
         (a.resource == [0; 16] || a.resource == id) && self.held.binary_search(&id).is_ok()
     }
