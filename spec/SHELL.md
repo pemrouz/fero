@@ -66,6 +66,7 @@ A server is one process with one dir and one port.
     journal-<epoch>-<chain>          journal segments, by their first row's chain number
     spare-<epoch>-<n>                the next segment, made ahead and not yet named
     node-<epoch>-<thread>            what a kernel thread's Node was made with (2.9)
+    hosts-<epoch>-<n>                the hosts' disk ids (HEAL 2.1)
     tape-<epoch>-<thread>-<event>    a kernel thread's tape files, by their first event's number (2.9)
     condemned-<epoch>                an empty file, written when a write or a flush failed (2.3)
   retired-<epoch>/                   an earlier life's folder, renamed, then read only
@@ -73,7 +74,7 @@ A server is one process with one dir and one port.
 
 Every name in a life's folder carries its epoch (`dir-lease.14`). `lock` and `takeover` have fixed names, since a claim by hard link works only onto a name every contender knows.
 
-Nothing cuts the journal yet, so retired folders stay. Boot lists the `retired-*` folders and reads them in epoch order. It must not walk a chain of boot records instead: a life can crash after it renamed the old folder and before its own boot record is on disk, and the walk would lose every folder before it. A folder's end comes from the next folder's first chain number (2.5), as a segment's end comes from the next segment's name (`journal.4`).
+Nothing cuts the journal yet, so retired folders stay. Boot lists the `retired-*` folders and reads them in epoch order. It must not walk a chain of boot records instead: a life can crash after it renamed the old folder and before its own boot record is on disk, and the walk would lose the folders before it. A folder's end comes from the next folder's first chain number (2.5), as a segment's end comes from the next segment's name (`journal.4`).
 
 ## 2. How it works
 
@@ -237,11 +238,11 @@ Group segments and their indexes (`journal.9`) are slice 2's (V5-62).
 
 ### 2.4 The dir and its lock
 
-One process holds a dir at a time (`dir-lease.1` to `.18`). Every disk call, the reads of `/proc` and `/etc/machine-id` among them, goes through one trait, `io::disk::Disk`, so the tests can make a disk's faults and power cuts on cue.
+One process holds a dir at a time (`dir-lease.1` to `.18`). Every disk call, the reads of `/proc` and `/etc/machine-id` among them, goes through one trait, `io::disk::Disk`, so tests can make faults and power cuts on cue.
 
 #### The lock record
 
-The record is one line of text (SHAPES 6.1): pid, start time, boot id, pid namespace, machine id, epoch and when it was written. It is written whole to a side file, flushed, and hard-linked onto `lock` (`.1`). The takeover marker has the same form. A line of any other form is never taken: the start refuses `dir-held` (122) and shows it.
+The record is one line of text (SHAPES 6.1). It is written whole to a side file, flushed, and hard-linked onto `lock` (`.1`). The takeover marker has the same form. A line of any other form is never taken: the start refuses `dir-held` (122).
 
 The touch time is the file's modified time, not a field, so a touch never writes the line. The holder sets it through the handle of the file it linked, so it can never touch another's record (`.8`).
 
@@ -255,7 +256,7 @@ The touch time is the file's modified time, not a field, so a touch never writes
 
 Both ids are needed. The boot id changes at a reboot, and some systems have no machine id.
 
-Before a holder is called stale its touch is watched for the rest of its lease (`.6`), a dead pid's too. One judged by its lease is watched for at least two touches and a poll, since a forward step of the wall clock makes a live holder's touch look old. So a server killed and started again at once waits up to a whole lease. The dials are `lease_ns` 10 s (at least 3 touches), `touch_ns` 1 s and `poll_ns` 0.5 s (at most a touch).
+Before a holder is called stale its touch is watched for the rest of its lease (`.6`), a dead pid's too. One judged by its lease is watched for at least two touches and a poll, since a forward step of the wall clock makes a live holder's touch look old. The dials are `lease_ns` 10 s (at least 3 touches), `touch_ns` 1 s and `poll_ns` 0.5 s (at most a touch).
 
 #### A takeover
 
@@ -671,7 +672,7 @@ A frame that carries batches is taped with pointers to the journal's rows in the
 
 #### What a life's Node was made with
 
-A replay must make the same Node. So each kernel thread's record `node-<epoch>-<thread>` is written before its first step, once, with no flush: one line that begins `fero-node 3` and names the seed, the index key, the cluster, the setting, the groups it holds and every dial (SHAPES 6.1). With it a dir is a trace as it stands. A new option of Node's goes into this record, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
+A replay must make the same Node. So each kernel thread's record `node-<epoch>-<thread>` is written before its first step, once, with no flush: one line that begins `fero-node 4` and names the seed, the index key, the cluster, the setting, the groups it holds and every dial (SHAPES 6.1). With it a dir is a trace as it stands. A new option of Node's goes into this record, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
 
 #### How a tape ends
 
