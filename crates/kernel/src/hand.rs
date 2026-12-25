@@ -142,11 +142,11 @@ impl Group {
         // The cap (`links.4`'s batch half; spec/SHELL.md 2.6): the
         // hand-in's writes together, first by its bytes and each write's
         // most past them, which is never under the sum of their bounds (an
-        // op's 8 and a ttl's end, `TTL_MORE`, counted on every write), and
-        // only when that does not fit by the sum. One that does not fit
-        // what is left of a batch that holds records waits for the seal,
-        // nothing of it judged; one that could never fit an empty batch is
-        // judged write by write, or, taken whole, refused.
+        // op's 8 and a ttl's end and length, `TTL_MORE`, counted on every
+        // write), and only when that does not fit by the sum. One that does
+        // not fit what is left of a batch that holds records waits for the
+        // seal, nothing of it judged; one that could never fit an empty
+        // batch is judged write by write, or, taken whole, refused.
         let writes = h.writes();
         let quick = len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE + TTL_MORE);
         // A merge makes a record a key of its operand, more than its bytes

@@ -101,6 +101,13 @@ pub const MORE_TTL: u8 = 1;
 /// The most a ttl may be: 2^53 − 1 milliseconds, so a JavaScript client's
 /// number is exact (SHAPES 7.5 field 20).
 pub const TTL_MOST: u64 = (1 << 53) - 1;
+
+/// [`Write::ttl`] of a touch that gives no ttl: it keeps the row's length
+/// (spec/SURFACE.md 5.13 pick 7). Past [`TTL_MOST`], so no field 20 reads
+/// as it, and [`put_item`] writes none for it. So a judge that sends every
+/// write with a ttl off the plain write's path sends this touch with it,
+/// by the same test.
+pub const TTL_KEPT: u64 = u64::MAX;
 use crate::op::{put_op, Op};
 use crate::record::{record_kind, HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE, KIND_MARK, MARK_STREAM};
 use crate::text::put_text;
@@ -377,7 +384,8 @@ pub struct Write<'a> {
     /// room's one step (spec/SURFACE.md 5.9). Never with an op or a mark.
     pub room: bool,
     /// Field 20, with more-flags bit 0 ([`MORE_TTL`]): the row's ttl in
-    /// milliseconds, 1 to [`TTL_MOST`]; 0 for none.
+    /// milliseconds, 1 to [`TTL_MOST`]; 0 for none, and [`TTL_KEPT`] for
+    /// a touch with none.
     pub ttl: u64,
     /// More-flags bit 1 ([`MORE_TIE`]): the write ties its row to the ask's
     /// stream, its session (spec/SURFACE.md 5.17). Only on an update with
@@ -557,9 +565,9 @@ impl<'a> Reader<'a> {
     }
 
     /// A write's field 20 and field 16, as its more-flags byte `more`
-    /// says, past the room's: the ttl, 0 for none, and the op, a touch
-    /// only on a change of `path` steps none whose value `value` is
-    /// `undefined`. Off the plain write's read.
+    /// says, past the room's: the ttl, 0 for none and [`TTL_KEPT`] for a
+    /// touch's none, and the op, a touch only on a change of `path` steps
+    /// none whose value `value` is `undefined`. Off the plain write's read.
     ///
     /// # Errors
     /// As [`Reader::ttl`] and [`Reader::op`], and [`Refused::BadOp`] for a
@@ -576,8 +584,13 @@ impl<'a> Reader<'a> {
         let ttl = if more & MORE_TTL != 0 { self.ttl()? } else { 0 };
         let op = if more & MORE_OP != 0 { Some(self.op(keys)?) } else { None };
         // A touch has one form, and a tie is not in it (5.17 pick 1).
-        if matches!(op, Some(Op::Touch)) && (more & MORE_TIE != 0 || !touch_form(path, value)) {
-            return Err(Refused::BadOp);
+        if matches!(op, Some(Op::Touch)) {
+            if more & MORE_TIE != 0 || !touch_form(path, value) {
+                return Err(Refused::BadOp);
+            }
+            if ttl == 0 {
+                return Ok((TTL_KEPT, op));
+            }
         }
         Ok((ttl, op))
     }
@@ -946,6 +959,12 @@ pub fn begin_ask(out: &mut Vec<u8>, h: &AskHead<'_>) -> u64 {
     at
 }
 
+/// Whether a write read gave a ttl, field 20: a touch with none reads as
+/// [`TTL_KEPT`], which it never sends.
+const fn given_ttl(w: &Write<'_>) -> bool {
+    w.ttl != 0 && w.ttl != TTL_KEPT
+}
+
 /// Appends an item as it was read: a write's kind byte, its change's bytes
 /// as they stand, its guard and its op, then a batch's later writes
 /// ([`Write::next`]); or a bare mark. So an ask read can be written again,
@@ -956,12 +975,12 @@ pub fn put_item(out: &mut Vec<u8>, item: &Item<'_>) {
             let more = if w.op.is_some() { MORE_OP } else { 0 }
                 | if w.room { MORE_ROOM } else { 0 }
                 | if w.tie { MORE_TIE } else { 0 }
-                | if w.ttl != 0 { MORE_TTL } else { 0 };
+                | if given_ttl(w) { MORE_TTL } else { 0 };
             put_kind(out, w.change.ty(), w.change.at().is_some(), w.marked, more);
             out.extend_from_slice(w.change.bytes());
             put_guard(out, w.guard);
             // The ttl, after the guard and before the op.
-            if w.ttl != 0 {
+            if given_ttl(w) {
                 put_varint(out, w.ttl);
             }
             if let Some(op) = w.op {

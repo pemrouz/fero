@@ -433,12 +433,12 @@ pub const CASES: &[(&str, Case)] = &[
             numbers: Some(Numbers { stream: 9, number: 7, floor: 7 }),
             mark: false,
             body: RB::Change(U1_NULL),
-            tail: &[0xe8, 0x07],
+            tail: &[0xe8, 0x07, 0xe8, 0x07],
         })),
     ),
     // A write taken under a lock: field 13 behind more-flags bit 2, after
-    // field 12 when bit 0 is set too, and on a remove of nothing
-    // (spec/SURFACE.md 5.16).
+    // field 12 and before field 15 when bit 0 is set too, and on a remove
+    // of nothing (spec/SURFACE.md 5.16).
     (
         "record-lock",
         Good(Meaning::Record(R {
@@ -458,7 +458,7 @@ pub const CASES: &[(&str, Case)] = &[
             numbers: Some(Numbers { stream: 9, number: 7, floor: 7 }),
             mark: false,
             body: RB::Change(U1_NULL),
-            tail: &[0xe8, 0x07, 0x03, 0x6a, 0x6f, 0x62, 0x01, 0x05],
+            tail: &[0xe8, 0x07, 0x03, 0x6a, 0x6f, 0x62, 0x01, 0x05, 0xe8, 0x07],
         })),
     ),
     // A tied row (spec/SURFACE.md 5.17): bit 1, no field, alone and with
@@ -482,7 +482,7 @@ pub const CASES: &[(&str, Case)] = &[
             numbers: Some(Numbers { stream: 9, number: 7, floor: 7 }),
             mark: false,
             body: RB::Change(U1_NULL),
-            tail: &[0xe8, 0x07],
+            tail: &[0xe8, 0x07, 0xe8, 0x07],
         })),
     ),
     (
@@ -568,6 +568,12 @@ pub const CASES: &[(&str, Case)] = &[
     ("bad-record-outcome-mark-no-bit", Bad(Form::Record, Refused::BadMark)),
     ("bad-record-flags-zero", Bad(Form::Record, Refused::EmptyFlags)),
     ("bad-record-change-past-length", Bad(Form::Record, Refused::PastEnd)),
+    // An end with no length after it, a length of 0 or one of 2^53 (SHAPES
+    // 5.2 field 15): the length is the ttl the end came from, so its refusal
+    // is a ttl's.
+    ("bad-record-end-no-length", Bad(Form::Record, Refused::BadTtl)),
+    ("bad-record-length-0", Bad(Form::Record, Refused::BadTtl)),
+    ("bad-record-length-2-53", Bad(Form::Record, Refused::BadTtl)),
     ("batch-empty", Good(Meaning::Batch(HEAD, &[]))),
     ("batch-one", Good(Meaning::Batch(HEAD, THREE.split_at(1).0))),
     ("batch-three", Good(Meaning::Batch(HEAD, THREE))),

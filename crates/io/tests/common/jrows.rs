@@ -888,14 +888,16 @@ fn cut_rows_keep_the_group_check() -> Result<(), String> {
 }
 
 /// `.17`: a segment, or a boot record, whose header reads whole but names
-/// a version boot cannot read refuses the dir, naming the file.
+/// a version boot cannot read refuses the dir, naming the file: a segment
+/// of format version 1, whose records' ends had no length (SHAPES 6.6,
+/// 5.2 field 15), and a boot record of version 2.
 fn a_file_of_another_version_is_refused() -> Result<(), String> {
     const M: [u8; 16] = [3; 16];
-    for (file, kind) in [("journal-3-1", wj::FILE_KIND), ("boot-3", wire::boot::FILE_KIND)] {
+    for (file, kind, version) in [("journal-3-1", wj::FILE_KIND, 1), ("boot-3", wire::boot::FILE_KIND, 2)] {
         let mut m = Machine::new();
         life_folder(&m.dir, "e3", 3, M, &[]);
         let mut head = Vec::new();
-        put_header(&mut head, kind, 2, &wire::file::Header { epoch: 3, member: M });
+        put_header(&mut head, kind, version, &wire::file::Header { epoch: 3, member: M });
         head.extend_from_slice(&[0u8; 64]);
         fs::write(m.path("e3").join(file), head).unwrap();
         let (_d, o) = m.life()?;

@@ -17,6 +17,7 @@
 
 use alloc::vec::Vec;
 
+use wire::record::Ending;
 use wire::Version;
 
 use wire::num::ix;
@@ -414,15 +415,33 @@ impl Group {
     }
 
     /// The ends of the row whose key's bytes are `key` (`writer-time.4`),
-    /// applied and at the log end, each 0 for none: a place's from the
-    /// group's table of ends, a key in the overlay's log end alone (it has
-    /// no applied end). None for a key the index does not hold.
+    /// applied and at the log end, each 0 for none, as [`Group::endings`]
+    /// gives them with their lengths.
     #[must_use]
     pub fn ends(&self, c: &Chunks, key: &[u8]) -> Option<(u64, u64)> {
+        self.endings(c, key).map(|(a, e)| (a.end, e.end))
+    }
+
+    /// The ends and their lengths of the row whose key's bytes are `key`
+    /// (`writer-time.4`; spec/SURFACE.md 5.13 pick 4), applied and at the
+    /// log end: a place's from the group's tables of ends, a key in the
+    /// overlay's log end alone (it has no applied end). None for a key the
+    /// index does not hold.
+    #[must_use]
+    pub fn endings(&self, c: &Chunks, key: &[u8]) -> Option<(Ending, Ending)> {
         match self.find(c, key)? {
             Id::Row(r) => Some(self.expiry.of(c, r)),
-            Id::Overlay(o) => Some((0, self.expiry.ending(o))),
+            Id::Overlay(o) => Some((Ending::NONE, self.expiry.ending(o))),
         }
+    }
+
+    /// The entries of the tables of the log end's own ends and ties, by
+    /// place (`side.rs`): the rows whose log end the judge moved past what
+    /// they applied, until the apply catches up or a loss or a drop puts
+    /// them back. Always empty on a follower.
+    #[must_use]
+    pub fn moved(&self) -> [u64; 2] {
+        [self.expiry.entries().1, self.ties.entries().1]
     }
 
     /// The ties of the row whose key's bytes are `key` (`presence-rows.4`),
@@ -436,9 +455,9 @@ impl Group {
         }
     }
 
-    /// The ties' tables as they stand (`ties.rs`): the entries by place
-    /// and by overlay id, the rows the index by session holds, and the
-    /// sessions the leader's queue holds.
+    /// The ties' tables as they stand (`ties.rs`): the places tied in
+    /// either layer, the entries by overlay id, the rows the index by
+    /// session holds, and the sessions the leader's queue holds.
     #[must_use]
     pub fn tied(&self) -> [u64; 4] {
         self.ties.held()
@@ -446,8 +465,9 @@ impl Group {
 
     /// The table of ends as it stands (`expiry.rs`): W, the largest writer
     /// time of the leader's seals in its term (none before the first); the
-    /// pairs its heap holds, live or not; the two side tables' entries, by
-    /// place and by overlay id; and the live ends the heap counts.
+    /// pairs its heap holds, live or not; the places with an end in either
+    /// layer and the overlay keys with one; and the live ends the heap
+    /// counts.
     #[must_use]
     pub fn expiry(&self) -> (Option<u64>, u64, u64, u64) {
         let (pairs, entries, live) = self.expiry.held();

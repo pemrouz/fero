@@ -65,7 +65,7 @@ use rule::rule;
 use wire::batch::HEAD;
 use wire::change::Type;
 use wire::num::len32;
-use wire::record::Body;
+use wire::record::{Body, Ending};
 use wire::Version;
 
 use crate::apply::{check_head, kept, parts, version};
@@ -385,11 +385,12 @@ impl Group {
                         ),
                     };
                     let (whole, holds) = (ch.path().left() == 0, ch.holds(wire::value::BYTES));
-                    // A whole-row set's end, field 12 (`writer-time.4`): a
-                    // whole-row record moves the row's end at the log end
-                    // to it, or clears it; a field record keeps it.
-                    let ending = rec.expiry();
-                    let ends = if remove { 0 } else { ending.unwrap_or(0) };
+                    // A whole-row set's end and length, fields 12 and 15
+                    // (`writer-time.4`): a whole-row record moves the row's
+                    // at the log end to them, or clears them; a field
+                    // record keeps them.
+                    let ending = rec.ending();
+                    let ends = if remove { Ending::NONE } else { ending.unwrap_or_default() };
                     // And its tie, bit 1 (`presence-rows.4`), the same way.
                     let tie = if !remove && rec.tied() { numbers.stream } else { 0 };
                     if let Some((ve, there)) = after(here, whole, remove, v) {
@@ -400,7 +401,7 @@ impl Group {
                                 // Only a row that has an end or gets one
                                 // reaches its place again (PK7).
                                 let tied = p.tied();
-                                if whole && (ends != 0 || p.ends()) {
+                                if whole && (!ends.is_none() || p.ends()) {
                                     expiry.put_end(c, r, ends);
                                 }
                                 if whole && (tie != 0 || tied) {
@@ -435,7 +436,8 @@ impl Group {
                     let from = end - len_of(ch.bytes());
                     let path = Bytes { at: from + len_of(ch.rows().bytes()), len: len_of(ch.path().bytes()) };
                     let value = ch.value().map_or(Bytes::default(), |x| Bytes { at: end - len_of(x), len: len_of(x) });
-                    let kind = if remove { Kind::Remove } else { Kind::set(holds, ending.is_some(), tie != 0) };
+                    let (ends, locks) = (ending.is_some(), rec.lock().is_some());
+                    let kind = if remove { Kind::Remove } else { Kind::set(holds, ends, tie != 0, ends && locks) };
                     (kind, path, value)
                 }
                 None => {

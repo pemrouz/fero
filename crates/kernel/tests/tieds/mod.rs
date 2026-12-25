@@ -52,7 +52,7 @@ pub fn records(data: &[u8]) -> Vec<Rec> {
                 stream: numbers.stream,
                 key: change.rows().bytes().to_vec(),
                 path,
-                end: rec.expiry(),
+                end: rec.ending().map(|e| e.end),
                 reason: rec.reason(),
                 tie: rec.tied(),
             });
@@ -165,10 +165,15 @@ impl Two {
         self.on[i].g.ties(&self.on[i].c, &key(row))
     }
 
-    /// Copy `i`'s ties tables: the entries by place and by overlay id, the
-    /// rows the index holds, the sessions queued.
+    /// Copy `i`'s ties tables: the places tied in either layer, the
+    /// entries by overlay id, the rows the index holds, the sessions queued.
     pub fn tied(&self, i: usize) -> [u64; 4] {
         self.on[i].g.tied()
+    }
+
+    /// The entries of copy `i`'s table of the log end's own ties (`side.rs`).
+    pub fn moved(&self, i: usize) -> u64 {
+        self.on[i].g.moved()[1]
     }
 
     /// Copy `i`'s applied rows, by key.

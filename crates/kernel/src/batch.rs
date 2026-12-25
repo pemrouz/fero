@@ -37,11 +37,11 @@ use rule::rule;
 use wire::batch::{begin, fill_head, Head, CRC_LEN, EMPTY};
 use wire::change::{Change, Steps};
 use wire::crc::crc32;
-use wire::num::{ix, len32, len64, put_u32, varint_len};
+use wire::num::{ix, len32, len64, put_u32};
 use wire::record::{
     key_bytes, put_change_record, put_change_record_ending, put_change_record_more, put_expiry_record, put_mark_record,
-    put_outcome_record, put_outcome_record_locked, put_set_record, put_set_record_ending, put_set_record_more, Lock,
-    More, Numbers, Outcome, Reason, HEAD_MOST,
+    put_outcome_record, put_outcome_record_locked, put_set_record, put_set_record_ending, put_set_record_more, Ending,
+    Lock, More, Numbers, Outcome, Reason, HEAD_MOST,
 };
 
 use crate::chunks::Chunks;
@@ -99,12 +99,14 @@ pub(crate) enum Put<'a> {
     /// A deriver's bare mark: no change and no key, its output slot alone
     /// (record kind 2; the deriver's design, 2.9).
     Mark(u16),
-    /// A whole-row set copied whole from the ask, with the row's end, field
-    /// 12, after it (`writer-time.4`): a set with a ttl.
-    Ending(&'a Change<'a>, u64),
-    /// [`Put::Set`] with the row's end after it: a whole-row op with a
-    /// ttl, or a touch, which sets the row's value at the log end.
-    SetEnding(&'a Change<'a>, &'a [u8], u64),
+    /// A whole-row set copied whole from the ask, with the row's end and
+    /// its length, fields 12 and 15, after it (`writer-time.4`): a set
+    /// with a ttl.
+    Ending(&'a Change<'a>, Ending),
+    /// [`Put::Set`] with the row's end and its length after it: a
+    /// whole-row op with a ttl, or a touch, which sets the row's value at
+    /// the log end.
+    SetEnding(&'a Change<'a>, &'a [u8], Ending),
     /// An expiry (record kind 3, `writer-time.5`): the remove of the whole
     /// row whose row key's list these bytes are, and its reason.
     Expiry(&'a [u8], Reason),
@@ -202,11 +204,11 @@ impl Open {
             }
             Put::Ending(c, ends) => {
                 put_change_record_ending(&mut self.bytes, s, &n, c, ends);
-                self.change_spans(c, varint_len(ends))
+                self.change_spans(c, ends.size())
             }
             Put::SetEnding(c, value, ends) => {
                 put_set_record_ending(&mut self.bytes, s, &n, c, value, ends);
-                self.set_spans(c, value, varint_len(ends))
+                self.set_spans(c, value, ends.size())
             }
             Put::Expiry(row, why) => {
                 put_expiry_record(&mut self.bytes, s, &n, row, why);

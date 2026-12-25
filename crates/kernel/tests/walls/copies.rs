@@ -94,7 +94,7 @@ const COPY_WORDS: [&str; 37] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 81] = [
+const COPY_SITES: [(&str, &str, usize, &str); 84] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -201,9 +201,9 @@ const COPY_SITES: [(&str, &str, usize, &str); 81] = [
     (
         "expiry.rs",
         "Vec",
-        3,
+        4,
         "brought in; the buffer a row's key is copied into for its expiry record, and the room a key kept in the \
-         big table is read into: a key, never a change",
+         big table is read into: a key, never a change; the places whose pairs a rebuild of the heap drops: numbers",
     ),
     (
         "expiry.rs",
@@ -213,7 +213,13 @@ const COPY_SITES: [(&str, &str, usize, &str); 81] = [
     ),
     ("expiry.rs", "put_end", 1, "a row's ends cleared in the side table as its expiry record is written: numbers"),
     ("expiry.rs", "put_overlay", 1, "an overlay key's end cleared as its expiry record is written: a number"),
-    ("expiry.rs", "push", 1, "an end and its row into the heap, as it is put: numbers"),
+    (
+        "expiry.rs",
+        "push",
+        3,
+        "an end and its row into the heap, as it is put, or as it is made again, and a place whose pair it drops: \
+         numbers",
+    ),
     ("expiry.rs", "extend", 1, "the heap made again from the side table's ends: numbers"),
     (
         "expiry.rs",
@@ -413,14 +419,28 @@ const COPY_SITES: [(&str, &str, usize, &str); 81] = [
          the bytes let go pass theirs: versions and op results the judge made, never a change, and at most as \
          many bytes moved as were let go",
     ),
-    ("side.rs", "copied", 2, "a row's two values read out of the side table by place, and an overlay key's out of the one by id: numbers"),
+    (
+        "side.rs",
+        "copied",
+        2,
+        "a row's value read out of the table of applied values by place, the table of the log end's own, or \
+         the one by overlay id: numbers, an end and its length or a session",
+    ),
     (
         "side.rs",
         "insert",
-        4,
-        "a row's two values into the side table by place, into the entry found, a new one, or one for a place \
-         that held none; and an overlay key's value into the one by id: numbers",
+        8,
+        "a row's applied value into the table by place, its log end's own into the second table, and an \
+         overlay key's value into the one by id: numbers",
     ),
+    ("side.rs", "vec", 2, "the path that brings `Vec` in, and the second table's slots made: numbers"),
+    (
+        "side.rs",
+        "Vec",
+        3,
+        "brought in; the second table's slots, and its default: a row number and a value each, numbers",
+    ),
+    ("side.rs", "resize", 3, "the second table made again at another size: its row numbers and values, numbers"),
     ("side.rs", "put_end", 1, "`Side::put_end` made, which sets a row's value at the log end: numbers"),
     ("side.rs", "put_overlay", 1, "`Side::put_overlay` made, which sets an overlay key's value: a number"),
     ("tail.rs", "copied", 2, "a batch row read out of its deque: numbers"),

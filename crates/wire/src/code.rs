@@ -14,6 +14,9 @@ pub const BAD_KEY: u8 = 3;
 /// `bad-shape`: bytes that do not decode; a field write below a value that
 /// holds no such field (`shape-rule.2`, `.3`).
 pub const BAD_SHAPE: u8 = 5;
+/// `bad-arg`: `touch()` with no ttl on a row with no end at the log end
+/// (spec/SURFACE.md 5.13 pick 7).
+pub const BAD_ARG: u8 = 7;
 /// `field-ttl`: a ttl on a field write, or on an op or a merge on a field
 /// (`field-records.2`).
 pub const FIELD_TTL: u8 = 8;

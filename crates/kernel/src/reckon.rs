@@ -54,10 +54,11 @@ fn batch_most(w: &Write<'_>) -> u64 {
     hand_most(w) + w.more().map(|m| m.map_or(0, |m| hand_most(&m))).sum::<u64>()
 }
 
-/// The bytes a write's record holds past [`write_most`] when it has a ttl
-/// (spec/SURFACE.md 5.13 pick 8): its more-flags byte and its end's
-/// `varint`, at most 10.
-pub(crate) const TTL_MORE: u64 = 11;
+/// The bytes a write's record holds past [`write_most`] when it has a ttl,
+/// or is a touch (spec/SURFACE.md 5.13 pick 8): its more-flags byte, its
+/// end's `varint`, at most 10, and its length's, at most 8, a ttl being
+/// below 2^53.
+pub(crate) const TTL_MORE: u64 = 19;
 
 /// [`write_most`] and, for a write with a ttl, [`TTL_MORE`], with a lock,
 /// [`lock_more`], and with a tie its more-flags byte (spec/SURFACE.md

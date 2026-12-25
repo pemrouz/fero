@@ -6,7 +6,7 @@ import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { crc32 } from '../src/codec/crc.ts'
 import { type Change, type Step, changeBits, putChange, readChange, putStep, putSteps, putKey, readKey } from '../src/codec/change.ts'
 import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
-import { type LogRecord, type Outcome, putRecord, readRecord, readOutputSlot, expiryOf, lockOf, tiedOf } from '../src/codec/record.ts'
+import { type LogRecord, type Outcome, putRecord, readRecord, readOutputSlot, expiryOf, lengthOf, lockOf, tiedOf } from '../src/codec/record.ts'
 import { putPosition } from '../src/codec/version.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
 import { putText } from '../src/codec/text.ts'
@@ -76,7 +76,7 @@ test('records: the length is right at every size, in a writer of any room', () =
 })
 
 test('records: more flags, a tail, a wide stream and the skipped kinds round trip', () => {
-  const r1 = rec({ more: bytes('01'), tail: bytes('05aabb') })
+  const r1 = rec({ more: bytes('01'), tail: bytes('050aaabb') })
   r1.body = { kind: 'change', numbers: { stream: 2n ** 63n - 1n, number: 2 ** 53 - 1, floor: 0 }, change: { type: 'remove', rows: [1, 'b'], path: [], at: null, value: undefined } }
   const r2: LogRecord = { seq: 2 ** 53 - 1, more: new Uint8Array(0), body: { kind: 'skipped', code: 6, bits: 0x61 }, tail: bytes('0102') }
   const r3: LogRecord = { seq: 0, more: new Uint8Array(0), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: ['eu', 'u1'], outcome: { kind: 'call-taken' } }, tail: new Uint8Array(0) }
@@ -415,10 +415,10 @@ test('records: a bare mark\'s kind byte takes no type, no at, and no more flags'
 })
 
 test('records: the tail and the more flags are copies, never views of the frame', () => {
-  const frame = write((w) => putRecord(w, rec({ more: bytes('01'), tail: bytes('05aabb') })))
+  const frame = write((w) => putRecord(w, rec({ more: bytes('01'), tail: bytes('050aaabb') })))
   const got = readRecord(new Reader(frame))
   frame.fill(0)
-  assert.equal(hex(got.tail), '05aabb')
+  assert.equal(hex(got.tail), '050aaabb')
   assert.equal(hex(got.more), '01')
 })
 
@@ -460,33 +460,33 @@ test('records: an expiry (kind 3) reads as the remove of a whole row with its re
   refuses(() => putRecord(new Writer(), { ...upd, body: { kind: 'change', numbers, change: { type: 'remove', rows: ['l'], path: ['a'], at: null, value: undefined } } }), 'BadOutcome')
 })
 
-test('records: a whole-row set\'s row end (field 12) rides in the tail, behind more-flags bit 0', () => {
-  for (const end of [0, 1, 6_001, 2 ** 40, 2 ** 53 - 1]) {
-    const tail = write((w) => w.varint(end))
+test('records: a whole-row set\'s row end (field 12) and its length (field 15) ride in the tail, behind more-flags bit 0', () => {
+  for (const [end, length] of [[1, 1], [1, 30_000], [6_001, 6_000], [2 ** 40, 2 ** 40 - 5], [2 ** 53 - 1, 2 ** 53 - 1]]) {
+    const tail = write((w) => { w.varint(end as number); w.varint(length as number) })
     const r = rec({ more: bytes('01'), tail }, { path: [], value: { a: 1 } })
     const b = write((w) => putRecord(w, r))
     assert.equal((b[1] as number) & 0x80, 0x80)
     assert.equal(b[2], 0x01)
     const back = readRecord(new Reader(b))
     assert.deepEqual(back, r)
-    assert.equal(expiryOf(back), end)
+    assert.deepEqual([expiryOf(back), lengthOf(back)], [end, length])
   }
-  assert.equal(expiryOf(rec()), null, 'no bit 0: no end')
-  assert.equal(expiryOf(rec({ more: bytes('02'), tail: bytes('05') })), null, 'another bit: no end')
+  assert.deepEqual([expiryOf(rec()), lengthOf(rec())], [null, null], 'no bit 0: no end')
+  assert.deepEqual([expiryOf(rec({ more: bytes('02'), tail: bytes('05') })), lengthOf(rec({ more: bytes('02'), tail: bytes('0506') }))], [null, null], 'another bit: no end')
 })
 
 /** Field 13's bytes: a lock's name as text, then its token as a position. */
 const lockBytes = (name: string, epoch: number, seq: number): Uint8Array => write((w) => { putText(w, name); putPosition(w, epoch, seq) })
 
-test('records: a lock (field 13) rides in the tail behind more-flags bit 2, after field 12', () => {
+test('records: a lock (field 13) rides in the tail behind more-flags bit 2, after field 12 and before field 15', () => {
   const lock = lockBytes('job', 1, 5)
-  const end = write((w) => w.varint(1000))
-  for (const [more, tail, ending] of [['04', lock, null], ['05', new Uint8Array([...end, ...lock]), 1000]] as const) {
+  const [end, length] = [write((w) => w.varint(1000)), write((w) => w.varint(400))]
+  for (const [more, tail, ending, len] of [['04', lock, null, null], ['05', new Uint8Array([...end, ...lock, ...length]), 1000, 400]] as const) {
     const r = rec({ more: bytes(more), tail }, { path: [], value: null })
     const back = readRecord(new Reader(write((w) => putRecord(w, r))))
     assert.deepEqual(back, r)
     assert.deepEqual(lockOf(back), { name: 'job', token: { epoch: 1, seq: 5 } })
-    assert.equal(expiryOf(back), ending)
+    assert.deepEqual([expiryOf(back), lengthOf(back)], [ending, len])
   }
   // A remove of nothing under a lock: record-nothing-lock's bytes.
   const nothing: LogRecord = { seq: 6, more: bytes('04'), body: { kind: 'outcome', numbers: { stream: 9n, number: 4, floor: 4 }, rows: ['u1'], outcome: { kind: 'nothing' } }, tail: lock }
@@ -494,13 +494,13 @@ test('records: a lock (field 13) rides in the tail behind more-flags bit 2, afte
   assert.equal(hex(b), '1a' + '84' + '04' + '06' + '0900000000000000' + '04' + '04' + '010102753100' + '02' + '036a6f62' + '0105')
   assert.deepEqual(lockOf(readRecord(new Reader(b))), { name: 'job', token: { epoch: 1, seq: 5 } })
   assert.equal(lockOf(rec()), null, 'no bit 2: no lock')
-  assert.equal(lockOf(rec({ more: bytes('01'), tail: bytes('05') })), null, 'bit 0 alone: no lock')
+  assert.equal(lockOf(rec({ more: bytes('01'), tail: bytes('0506') })), null, 'bit 0 alone: no lock')
 })
 
 test('records: a tie (more-flags bit 1) rides with no field on a whole-row update, beside an end and a lock', () => {
   const lock = lockBytes('job', 1, 5)
-  const end = write((w) => w.varint(1000))
-  const cases = [['02', new Uint8Array(0)], ['03', end], ['06', lock], ['07', new Uint8Array([...end, ...lock])]] as const
+  const end = write((w) => { w.varint(1000); w.varint(400) })
+  const cases = [['02', new Uint8Array(0)], ['03', end], ['06', lock], ['07', new Uint8Array([...end.subarray(0, 2), ...lock, ...end.subarray(2)])]] as const
   for (const [more, tail] of cases) {
     const r = rec({ more: bytes(more), tail }, { path: [], value: { at: 1 } })
     const back = readRecord(new Reader(write((w) => putRecord(w, r))))
@@ -512,7 +512,7 @@ test('records: a tie (more-flags bit 1) rides with no field on a whole-row updat
   assert.equal(tiedOf(rec({ more: bytes('01'), tail: end }, { path: [] })), false, 'bit 0 alone: no tie')
 })
 
-test('records: a more flag a kind never sets is BadKind, and fields 12 and 13 read strictly, both ways', () => {
+test('records: a more flag a kind never sets is BadKind, and fields 12, 13 and 15 read strictly, both ways', () => {
   const lock = lockBytes('job', 0, 7)
   const numbers = { stream: 1n, number: 1, floor: 1 }
   const outcome = (o: Outcome, more: string, tail: Uint8Array): LogRecord => ({ seq: 1, more: bytes(more), body: { kind: 'outcome', numbers, rows: o.kind === 'nothing' && o.room ? ['g1'] : ['u1'], outcome: o }, tail })
@@ -539,6 +539,15 @@ test('records: a more flag a kind never sets is BadKind, and fields 12 and 13 re
     [rec({ more: bytes('04') }), 'PastEnd'],
     [rec({ more: bytes('04'), tail: lock.subarray(0, -1) }), 'PastEnd'],
     [rec({ more: bytes('05'), tail: bytes('05') }), 'PastEnd'],
+    // Field 12, an end of 0, which no stamp makes; field 15, the end's length: none after the end, 0,
+    // or past 2^53 - 1 (spec/SURFACE.md 5.13 pick 4).
+    [rec({ more: bytes('01'), tail: bytes('0001') }), 'BadTtl'],
+    [rec({ more: bytes('05'), tail: new Uint8Array([0, ...lock, 1]) }), 'BadTtl'],
+    [rec({ more: bytes('01'), tail: bytes('05') }), 'BadTtl'],
+    [rec({ more: bytes('03'), tail: bytes('05') }, { path: [] }), 'BadTtl'],
+    [rec({ more: bytes('05'), tail: new Uint8Array([5, ...lock]) }), 'BadTtl'],
+    [rec({ more: bytes('01'), tail: bytes('0500') }), 'BadTtl'],
+    [rec({ more: bytes('01'), tail: bytes('058080808080808010') }), 'BadTtl'],
     [rec({ more: bytes('04'), tail: bytes('01ff0000') }), 'NotUtf8'],
     [rec({ more: bytes('04'), tail: bytes('00808080801000') }), 'EpochTooBig'],
   ]

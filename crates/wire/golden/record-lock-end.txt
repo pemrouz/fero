@@ -1,7 +1,7 @@
-= {"form":"record","record":{"seq":"9","more":"05","numbers":{"stream":"9","number":"7","floor":"7"},"mark":false,"body":["change",{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["null"]}],"tail":"e807036a6f620105"}}
-1c                       # SHAPES 5.2 field 1 length: 28 bytes follow
+= {"form":"record","record":{"seq":"9","more":"05","numbers":{"stream":"9","number":"7","floor":"7"},"mark":false,"body":["change",{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["null"]}],"tail":"e807036a6f620105e807"}}
+1e                       # SHAPES 5.2 field 1 length: 30 bytes follow
 80                       # SHAPES 5.2 field 2 kind: type 0 update, record kind 0, bit 7 more flags follow
-05                       # SHAPES 5.2 field 3 more flags: bit 0 an expiry time and bit 2 a lock follow; bit 7 clear, no more
+05                       # SHAPES 5.2 field 3 more flags: bit 0 an expiry time and its length and bit 2 a lock follow; bit 7 clear, no more
 09                       # SHAPES 5.2 field 4 slot sequence: 9
 09 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 9
 07                       # SHAPES 5.2 field 6 number: 7
@@ -10,3 +10,4 @@
 e8 07                    # SHAPES 5.2 field 12 expiry time: 1000, before field 13
 03 6a 6f 62              # SHAPES 5.2 field 13 lock: its name as text, "job"
 01 05                    # SHAPES 5.2 field 13 lock: its token as a position, epoch 1, sequence 5
+e8 07                    # SHAPES 5.2 field 15 the end's length: 1000 ms, last, after field 13

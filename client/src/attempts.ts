@@ -69,7 +69,7 @@ const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefi
 
 /** The FeroError `a` ends with at an answer's refusal. */
 const refusal = (a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error =>
-  refusalOf(ans, { outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined })
+  refusalOf(ans, { outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body.kind === 'item' && a.body.kept === true)
 
 /** The attempts not ended. */
 export class Attempts {
