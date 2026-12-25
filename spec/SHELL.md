@@ -478,7 +478,7 @@ A server's links, to members and to clients, live on the link threads. `links.rs
 #### Names, peer ids and who dials
 
 - `hosts` is the member list, the same addresses in the same order on every server. Each entry is an IP address and a port; no name is looked up.
-- A **member name** is `kernel::resource_id(project, address)`, over the address as `hosts` writes it. Every member works out every other's, so a `HELLO` (field 5) is checked with no exchange. It is not the dir's member id, the random disk incarnation (2.4).
+- A **member name** is `kernel::name_hash(project, address)` (SHAPES 6.1), over the address as `hosts` writes it. Every member works out every other's, so a `HELLO` (field 5) is checked with no exchange. It is not the dir's member id, the random disk incarnation (2.4).
 - A **peer id**, the member's Raft id, is made from the name and the dir's disk id (SHAPES 2), so a wiped dir comes back as a new peer (`raft-config.15`). A server knows its own; another's comes with its first `HELLO` (HEAL 2.1).
 - Of two members, the one with the lower name dials, so two servers never dial each other at once.
 
@@ -674,7 +674,7 @@ A frame that carries batches is taped with pointers to the journal's rows in the
 
 #### What a life's Node was made with
 
-A replay must make the same Node. So each kernel thread's record `node-<epoch>-<thread>` is written before its first step, once, with no flush: one line that begins `fero-node 5` and names the seed, the index key, the cluster, the setting, the groups it holds, the ids the journal held and every dial (SHAPES 6.1). With it a dir is a trace as it stands. A new option of Node's goes into this record, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
+A replay must make the same Node. So each kernel thread's record `node-<epoch>-<thread>` is written before its first step, once, with no flush: one line that begins `fero-node 6` and names the seed, the index key, the cluster, the setting, the groups it holds, the ids its id files held and every dial (SHAPES 6.1). With it a dir is a trace as it stands. A new option of Node's goes into this record, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
 
 #### How a tape ends
 
