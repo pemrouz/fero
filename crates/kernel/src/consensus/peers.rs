@@ -1,7 +1,8 @@
 //! The drive's servers and voters, by Raft id: each server a row of Node's
 //! table of machines, numbered by its place there, and each copy's voters
-//! the hosts' peer ids (spec/HEAL.md 2.1).
+//! the hosts' peer ids, none until each is known (spec/HEAL.md 2.1).
 
+use raft::raftpb as pb;
 use wire::num::{ix, len32};
 
 use super::Drive;
@@ -29,17 +30,30 @@ impl Drive {
         assert_eq!(self.peers.get(ix(n)), Some(&id), "kernel: server numbers are given in order, once (HEAL 2.1)");
     }
 
-    /// Each copy's voters, by Raft id, given once before any copy starts.
+    /// Each copy's voters, by Raft id, given once. A copy that started
+    /// before has none, so it follows and votes but never stands; it takes
+    /// them now, one at a time, as Raft takes a change of one voter
+    /// (HEAL 2.1, "The table's rows").
     ///
     /// # Panics
     /// When given twice, or when a voter is no server's: the caller's fault.
     pub(crate) fn voters(&mut self, voters: impl Iterator<Item = u64>) {
         assert!(self.voters.is_empty(), "kernel: a drive's voters are given once (HEAL 2.1)");
         self.voters.extend(voters);
-        let Drive { peers, voters, hush, me, .. } = self;
+        let Drive { peers, voters, hush, me, copies, stirred, .. } = self;
         let id = peers[ix(*me)];
         let server = |p: u64| number(peers, p).expect("kernel: a voter's Raft id is a server's (HEAL 2.1)");
         hush.voters(voters.iter().filter(|&&p| p != id).map(|&p| (server(p), p)));
+        // Each copy's progress moves, which its floor reads: it is stirred.
+        for (&key, c) in copies.iter_mut() {
+            for &v in voters.iter() {
+                let add =
+                    pb::ConfChange { r#type: Some(pb::ConfChangeAddNode), node_id: Some(v), ..Default::default() };
+                c.node.apply_conf_change(&add);
+            }
+            hush.give(&mut c.quiet);
+            c.stir(key, stirred);
+        }
     }
 
     /// How many servers the drive knows the Raft ids of.
@@ -47,7 +61,7 @@ impl Drive {
         len32(&self.peers).expect("kernel: fewer than 2^32 servers, as the table numbers them")
     }
 
-    /// Whether the copies' voters are known, so a copy can start.
+    /// Whether the copies' voters are known.
     pub(crate) fn has_voters(&self) -> bool {
         !self.voters.is_empty()
     }

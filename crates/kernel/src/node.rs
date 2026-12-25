@@ -503,9 +503,6 @@ pub struct Node {
     /// group's members in a resource check's answer (SHAPES 7.5 field 12);
     /// empty until the voters are known.
     pub(crate) by_peer: Vec<u32>,
-    /// The copies' opens that came before their voters were known, in
-    /// order: each resource id, and its group under `Threads::Group`.
-    pub(crate) waiting: Vec<([u8; 16], Option<u16>)>,
     /// This server's number.
     pub(crate) me: u32,
     /// The last tick's steady clock, in milliseconds; 0 before the first.
@@ -676,7 +673,6 @@ impl Node {
             machines,
             mfx: crate::members::Fx::new(),
             by_peer: Vec::new(),
-            waiting: Vec::new(),
             me,
             now: 0,
             ticked: false,

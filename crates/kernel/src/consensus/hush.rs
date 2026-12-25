@@ -102,14 +102,19 @@ impl Hush {
         })
     }
 
-    /// A copy's `Quiet`, awake, its voters the other servers; with none
-    /// while the drive runs no quiet copy, so it holds no heap.
+    /// A copy's `Quiet`, awake, its voters the other servers ([`Hush::give`]).
     pub(crate) fn quiet(&self, me: u64) -> Quiet {
         let mut q = Quiet::new(me, self.election);
+        self.give(&mut q);
+        q
+    }
+
+    /// A copy's `Quiet` takes the other voters; none while the drive runs
+    /// no quiet copy, so it holds no heap.
+    pub(crate) fn give(&self, q: &mut Quiet) {
         if self.on {
             q.voters(&self.others);
         }
-        q
     }
 
     /// The other voters, each its server number and its Raft id.

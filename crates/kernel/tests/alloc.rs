@@ -1068,6 +1068,7 @@ const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("verbs.rs", "to_vec", 3, true, "each entry's batch copied out of its frame, whose buffer the link reuses, into the entry's handle: the copy and the handle, two heap calls a batch (1, steady on a follower); a context (2)"),
     ("verbs.rs", "collect(", 1, true, "an APPEND's entries, one list a message (steady on a follower)"),
     ("verbs.rs", "vec!", 2, false, "a read index's one entry, asked or given"),
+    ("peers.rs", "Default::default", 1, false, "a voter's change's absent fields, once a copy that started with none at its voters' coming: no heap block"),
     ("ping.rs", "BTreeMap", 2, false, "the member links' times, grown at a new link"),
     ("hush.rs", "Box", 3, false, "the quiet copies' shared part, boxed once at the drive's making so the drive moves no more bytes at each settle"),
     ("mod.rs", "Box", 1, false, "the drive's boxed quiet part: no heap call past its making"),

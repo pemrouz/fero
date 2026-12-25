@@ -450,7 +450,7 @@ pub(crate) struct Drive {
     /// machines each (spec/HEAL.md 2.1).
     peers: Vec<u64>,
     /// Each copy's voters, by Raft id: the hosts' peer ids, once each is
-    /// known; empty before, and no copy starts then (HEAL 2.1).
+    /// known; empty before, when a copy starts with none (HEAL 2.1).
     voters: Vec<u64>,
     /// This server's number.
     me: u32,
@@ -740,15 +740,14 @@ impl Drive {
     }
 
     /// A copy of each group of a resource starts, on an empty log whose
-    /// voters are the cluster's servers: Node is told the leader known
-    /// (term 0, none) and the commit index (0).
+    /// voters are the hosts', none until each is known ([`Drive::voters`]):
+    /// Node is told the leader known (term 0, none) and the commit index (0).
     /// A resource whose copies handed out a row in this life starts from
     /// the journal instead: a restore is asked, and its copies start at
     /// its last piece (spec/SHELL.md 2.6); so does every resource in a life
     /// that began on a journal holding rows (5.1). Only `group` starts, under `Threads::Group`;
     /// both, under `Threads::One`, which names none.
     pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>) {
-        assert!(self.has_voters(), "kernel: a copy starts once its voters are known (spec/HEAL.md 2.1)");
         let held = group.map_or([true, true], |g| [g == 0, g == 1]);
         if self.dials.held || self.wrote.contains_key(&resource) {
             let wrote = self.wrote.get(&resource).copied().unwrap_or(0);

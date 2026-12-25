@@ -3,7 +3,7 @@
 //! Raft messages (`raft-config.15`); a machine silent past `evict.after` is
 //! gone to health, and back once it speaks, any frame a sign of life
 //! (`link-pings.2` to `.4`); a host the caller gives no peer id is a voter
-//! once its first `HELLO` names it, and no copy starts before.
+//! once its first `HELLO` names it, and a copy follows and votes before.
 
 use wire::link::{put_hello, Hello};
 use wire::Reader;
@@ -100,11 +100,20 @@ fn n_machines_a_member_that_sends_appends_but_no_ping_is_not_gone() {
     assert!(!peer.3, "a member heard by its heartbeats is gone: {peer:?}");
 }
 
+/// Each message Node sent on `link` in the last step: its verb and flags.
+fn verbs_on(t: &T, link: u32) -> Vec<(u8, u8)> {
+    let on = t.out.frames.iter().filter(|(l, _)| *l == link);
+    on.flat_map(|(_, f)| frame::read(f, frame::CAP).unwrap().messages().map(|m| (m.verb, m.flags)).collect::<Vec<_>>())
+        .collect()
+}
+
 /// HEAL 2.1, "The table's rows": hosts the caller gives no peer id, as
-/// `io` gives them, are numbered by their first `HELLO`, and no copy
-/// starts before each has one; then each copy's voters are theirs.
+/// `io` gives them, are numbered by their first `HELLO`. A copy opens at
+/// once with no voters: it follows a leader and votes, but never stands,
+/// so a server that restarts while a host is down serves under the
+/// others' leader; once each host has a row, its voters are theirs.
 #[test]
-fn n_machines_copies_wait_for_each_hosts_first_hello() {
+fn n_machines_a_copy_follows_and_votes_before_each_host_is_known() {
     let hosts = [
         Member { peer: 30, id: [1; 16], address: "me:1" },
         Member { peer: 0, id: PEER, address: "peer:2" },
@@ -112,13 +121,35 @@ fn n_machines_copies_wait_for_each_hosts_first_hello() {
     ];
     let mut t = T::made(&NodeOpts { members: &hosts, ..OPTS });
     assert_eq!(t.open(NAME), 1);
-    assert_eq!(t.node.copies().count(), 0, "a copy started before its voters were known");
+    assert_eq!(t.node.copies().count(), 2, "both copies open at once");
     assert_eq!(t.step(NodeIn::LinkUp { link: 5, hello: &hello_on(PEER, [2; 16]) }), []);
-    assert_eq!(t.node.copies().count(), 0, "a copy started with one host unheard");
+    let (peer, key) = (kernel::members::peer_id(&PEER, &[2; 16]), T::key(0));
+    // PEER leads in term 1: the copy follows it and answers its heartbeat.
+    let beat = peers::append(key, (peer, 30, 1), (0, 0), 0, Kind::Heartbeat, None, &[]);
+    assert_eq!(t.frame(5, &framed(&beat, 1)), []);
+    let v = t.node.copies().find(|(k, _)| *k == key).unwrap().1;
+    assert_eq!((v.term, v.leader, v.leads), (1, Some(1), false), "the leader known");
+    assert!(verbs_on(&t, 5).iter().any(|m| m.0 == frame::APPENDED), "{:?}", verbs_on(&t, 5));
+    // It votes: PEER's vote for a transfer in term 2 is granted.
+    let vote = peers::vote(key, peer, 30, 2, (0, 0), true);
+    assert_eq!(t.frame(5, &framed(&vote, 1)), []);
+    t.durable();
+    assert!(verbs_on(&t, 5).iter().any(|&(v, f)| v == frame::VOTED && f & 2 == 0), "{:?}", verbs_on(&t, 5));
+    // It never stands while OTHER is unheard, not even when told to.
+    let now = peers::timeout_now(key, peer, 30, 2);
+    assert_eq!(t.frame(5, &framed(&now, 1)), []);
+    assert!(!verbs_on(&t, 5).iter().any(|m| m.0 == frame::VOTE), "it stood with no voters");
+    // OTHER's HELLO: each host has a row, and the copy's voters are theirs,
+    // which moves what its floor reads, so the next tick looks at it.
+    t.tick(1);
+    t.tick(2);
     assert_eq!(t.step(NodeIn::LinkUp { link: 6, hello: &hello_on(OTHER, [3; 16]) }), []);
-    assert_eq!(t.node.copies().count(), 2, "both copies start once each host has a peer id");
+    t.tick(3);
+    assert_eq!(t.frame(5, &framed(&now, 1)), []);
+    for link in [5, 6] {
+        assert!(verbs_on(&t, link).iter().any(|m| m.0 == frame::VOTE), "no vote asked on {link}");
+    }
     let peers: Vec<u64> = machines(&mut t).iter().map(|m| m.0).collect();
-    let want = [kernel::members::peer_id(&PEER, &[2; 16]), kernel::members::peer_id(&OTHER, &[3; 16])];
-    assert_eq!(peers, want);
+    assert_eq!(peers, [peer, kernel::members::peer_id(&OTHER, &[3; 16])]);
     t.done();
 }

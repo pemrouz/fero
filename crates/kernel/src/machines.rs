@@ -1,9 +1,8 @@
 //! Node's half of the table of machines (spec/HEAL.md 2.1; the table is
 //! `members.rs`): the table made from `NodeOpts.members`, fed by each
 //! member link's up and down, its frames, its `PING`s and the ticks; the
-//! copies' voters taken from it once each host has a row, with the opens
-//! that came before held until then; and health's machine rows (SHAPES
-//! 10.5).
+//! copies' voters taken from it once each host has a row; and health's
+//! machine rows (SHAPES 10.5).
 
 use alloc::vec::Vec;
 
@@ -34,8 +33,8 @@ pub(crate) fn table(o: &NodeOpts<'_>) -> Machines {
 
 impl Node {
     /// The table's rows the drive does not hold yet go to it, by number,
-    /// and once each host has a row the copies' voters do, with the
-    /// opens held for them (HEAL 2.1, "The table's rows").
+    /// and once each host has a row the copies' voters do (HEAL 2.1,
+    /// "The table's rows").
     pub(crate) fn machines_known(&mut self) {
         let d = self.drive.as_mut().expect(IN);
         for (n, m) in self.machines.rows().skip(wire::num::ix(d.servers())) {
@@ -49,20 +48,6 @@ impl Node {
         let mut by_peer: Vec<u32> = self.machines.hosts_rows().collect();
         by_peer.sort_by_key(|&n| self.machines.get(n).map_or(0, |m| m.peer));
         self.by_peer = by_peer;
-        for (id, group) in core::mem::take(&mut self.waiting) {
-            d.open(id, group);
-        }
-    }
-
-    /// The copies of `id` start, `group` alone if one is named: at once,
-    /// or once their voters are known.
-    pub(crate) fn open_copies(&mut self, id: [u8; 16], group: Option<u16>) {
-        let d = self.drive.as_mut().expect(IN);
-        if d.has_voters() {
-            d.open(id, group);
-        } else {
-            self.waiting.push((id, group));
-        }
     }
 
     /// A frame came from machine `n`: a sign of life (`link-pings.2`).

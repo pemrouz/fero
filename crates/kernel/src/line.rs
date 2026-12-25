@@ -397,7 +397,7 @@ impl Node {
         let groups = [Some(made(id, 0, &self.index_key)), Some(made(id, 1, &self.index_key))];
         self.add_resource(number, id, name, groups);
         // A copy of each group starts (spec/SHELL.md 2.6).
-        self.open_copies(id, None);
+        self.drive.as_mut().expect(crate::node::IN).open(id, None);
         number
     }
 
@@ -416,7 +416,7 @@ impl Node {
         groups[ix(u32::from(group))] = Some(made(id, group, &self.index_key));
         self.add_resource(number, id, name, groups);
         self.next = self.next.max(number + 1);
-        self.open_copies(id, Some(group));
+        self.drive.as_mut().expect(crate::node::IN).open(id, Some(group));
     }
 
     /// Enters an opened resource under its number, its id and its name, with
