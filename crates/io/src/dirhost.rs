@@ -16,6 +16,12 @@
 //! crate's table ([`Directory`]), and each listing goes back in a frame of
 //! its own. The table beats each `beat_ms` (`ping.ms`), so a link silent
 //! for 20 beats ends. A link whose bytes do not read ends.
+//!
+//! A link here keeps a member link's limits, from the link threads' dials
+//! (`links`): at most `pass` bytes read a pass and `read` a read, so one
+//! busy caller does not hold the rest; ended once its queued bytes pass
+//! `member_cap`, at once and with its buffers; and ended when its caller's
+//! `HELLO` has not passed in 20 beats.
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Write};
@@ -25,7 +31,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use directory::{Directory, Effect, Effects, Input, Takeover};
+use directory::{Directory, Effect, Effects, Input, Takeover, SILENT_BEATS};
 use mio::net::{TcpListener, TcpStream};
 use mio::{Events, Interest, Poll, Token};
 use wire::frame::{self, CAP, HELLO, VERSION};
@@ -101,7 +107,7 @@ pub struct Opts {
     /// first half, the take-over's waits its second.
     pub key: [u8; 16],
     /// The link threads' dials, whose limits a link to the host keeps too:
-    /// `read` bytes at most a read.
+    /// `read`, `pass` and `member_cap`.
     pub dials: Dials,
 }
 
@@ -134,8 +140,13 @@ fn run(o: Opts, watch: &Watch, stop: &AtomicBool, mut poll: Poll) {
     let mut next_try = Some(now_ms());
     let mut host: Option<Host> = None;
     let mut next_beat = now_ms() + beat;
+    let mut wait = Duration::ZERO;
     while !stop.load(Ordering::Relaxed) {
+        let _ = poll.poll(&mut events, Some(wait));
         let now = now_ms();
+        if let Some(h) = host.as_mut() {
+            h.mark(&events);
+        }
         let seen = watch.ups.load(Ordering::Relaxed);
         if seen != ups {
             ups = seen;
@@ -157,29 +168,25 @@ fn run(o: Opts, watch: &Watch, stop: &AtomicBool, mut poll: Poll) {
                 }
             }
         }
-        if let Some(h) = host.as_mut() {
-            while next_beat <= now {
-                h.step(Input::Tick);
-                next_beat += beat;
-            }
-            h.flush(&poll);
-        } else {
+        let Some(h) = host.as_mut() else {
             next_beat = now + beat;
+            wait = Duration::from_millis(next_try.map_or(NAP_MS, |t| t.saturating_sub(now)).min(NAP_MS));
+            continue;
+        };
+        h.accept(&poll, now);
+        h.read_all();
+        while next_beat <= now {
+            h.step(Input::Tick);
+            next_beat += beat;
         }
-        let wake = next_try.map_or(next_beat, |t| t.min(next_beat));
-        let _ = poll.poll(&mut events, Some(Duration::from_millis(wake.saturating_sub(now_ms()).min(NAP_MS))));
-        let Some(h) = host.as_mut() else { continue };
-        for e in &events {
-            if e.token() == LISTENER {
-                h.accept(&poll);
-            } else if let Some(link) = e.token().0.checked_sub(1).and_then(|l| u32::try_from(l).ok()) {
-                h.read(link);
-            }
-        }
-        h.flush(&poll);
+        h.late(now.saturating_sub(SILENT_BEATS * beat));
+        h.flush();
         let c = h.dir.counts();
         watch.links.store(u64::try_from(h.conns.len()).unwrap_or(u64::MAX), Ordering::Relaxed);
         watch.entries.store(c.resources + c.machines, Ordering::Relaxed);
+        // A link read to its budget has more: read it again at once.
+        let more = h.conns.values().any(|c| c.readable);
+        wait = Duration::from_millis(if more { 0 } else { next_beat.saturating_sub(now).min(NAP_MS) });
     }
 }
 
@@ -189,30 +196,64 @@ struct Conn {
     stream: TcpStream,
     /// The bytes come, cut into frames as `links`' are.
     frames: Frames,
-    /// The bytes to write.
+    /// The bytes queued to write, from `sent` on.
     out: Vec<u8>,
+    sent: usize,
+    /// When it came, in ms.
+    born: u64,
     /// Its caller's `HELLO` passed.
     up: bool,
-    /// It ends once `out` is written.
-    ending: bool,
+    /// Whether a read or a write may give more than `WouldBlock`, as the
+    /// poll last said (its events come at a change only).
+    readable: bool,
+    writable: bool,
+}
+
+impl Conn {
+    /// The bytes queued and not yet written.
+    fn queued(&self) -> usize {
+        self.out.len() - self.sent
+    }
 }
 
 /// The table and its links, while this server hosts.
 #[derive(Debug)]
 struct Host {
     listener: TcpListener,
+    /// The poll said a link waits at the listener.
+    waiting: bool,
     dir: Directory,
     fx: Effects,
     conns: BTreeMap<u32, Conn>,
     next: u32,
     seed: [u8; 16],
     dials: Dials,
+    /// The links to end once a step or a flush is done: the table ended
+    /// them, their queue passed the cap, or a write failed.
+    ends: Vec<u32>,
+    /// The links to read this pass.
+    ready: Vec<u32>,
 }
 
 impl Host {
     fn new(listener: TcpListener, o: &Opts) -> Host {
         let (dir, fx, conns) = (Directory::new(half(&o.key, 0)), Effects::new(), BTreeMap::new());
-        Host { listener, dir, fx, conns, next: 1, seed: o.seed, dials: o.dials }
+        let (seed, dials) = (o.seed, o.dials);
+        Host { listener, waiting: true, dir, fx, conns, next: 1, seed, dials, ends: Vec::new(), ready: Vec::new() }
+    }
+
+    /// What the poll said of the listener and of each link.
+    fn mark(&mut self, events: &Events) {
+        for e in events {
+            if e.token() == LISTENER {
+                self.waiting = true;
+            } else if let Some(c) =
+                e.token().0.checked_sub(1).and_then(|l| u32::try_from(l).ok()).and_then(|l| self.conns.get_mut(&l))
+            {
+                c.readable |= e.is_readable() || e.is_read_closed() || e.is_error();
+                c.writable |= e.is_writable() || e.is_write_closed() || e.is_error();
+            }
+        }
     }
 
     /// The next link number: from 1 up, below [`HOSTED`], and none a live
@@ -227,49 +268,61 @@ impl Host {
         }
     }
 
-    fn accept(&mut self, poll: &Poll) {
-        loop {
+    /// Takes every link waiting at the listener.
+    fn accept(&mut self, poll: &Poll, now: u64) {
+        while self.waiting {
             match self.listener.accept() {
                 Ok((mut stream, _)) => {
                     let link = self.number();
                     let token = Token(usize::try_from(link).unwrap_or(usize::MAX - 1) + 1);
                     if poll.registry().register(&mut stream, token, Interest::READABLE | Interest::WRITABLE).is_ok() {
                         let _ = stream.set_nodelay(true);
-                        let c = Conn { stream, frames: Frames::default(), out: Vec::new(), up: false, ending: false };
+                        let (frames, out, sent, born) = (Frames::default(), Vec::new(), 0, now);
+                        let c = Conn { stream, frames, out, sent, born, up: false, readable: true, writable: true };
                         self.conns.insert(link, c);
-                        self.read(link);
                     }
                 }
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(_) => return,
+                Err(_) => self.waiting = false,
             }
         }
     }
 
-    /// Reads what link `link` has, and steps the table on each whole frame,
-    /// cut as `links`' are (`links.4`'s cap). A link the table ends is
-    /// read no more.
-    fn read(&mut self, link: u32) {
-        let Some(c) = self.conns.get_mut(&link) else { return };
-        let mut gone = false;
-        loop {
-            match c.frames.read_from(&mut c.stream, self.dials.read) {
-                Ok(0) => {
-                    gone = true;
-                    break;
-                }
-                Ok(_) => {}
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                Err(_) => {
-                    gone = true;
-                    break;
-                }
-            }
+    /// Reads each link the poll said is readable.
+    fn read_all(&mut self) {
+        let mut ready = std::mem::take(&mut self.ready);
+        ready.extend(self.conns.iter().filter(|(_, c)| c.readable).map(|(&l, _)| l));
+        for &link in &ready {
+            self.read(link);
         }
+        ready.clear();
+        self.ready = ready;
+    }
+
+    /// Reads link `link`, at most `pass` bytes and `read` a read, and steps
+    /// the table on each whole frame, cut as `links`' are (`links.4`'s
+    /// cap).
+    fn read(&mut self, link: u32) {
+        let mut budget = self.dials.pass;
+        while budget > 0 {
+            let Some(c) = self.conns.get_mut(&link).filter(|c| c.readable) else { return };
+            match c.frames.read_from(&mut c.stream, self.dials.read.min(budget)) {
+                Ok(0) => return self.end(link),
+                Ok(n) => budget = budget.saturating_sub(n),
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => c.readable = false,
+                Err(_) => return self.end(link),
+            }
+            self.cut(link);
+        }
+    }
+
+    /// Steps the table on each whole frame `link` holds.
+    fn cut(&mut self, link: u32) {
+        let Some(c) = self.conns.get_mut(&link) else { return };
         // The frames are lent while the table steps on them.
         let mut frames = std::mem::take(&mut c.frames);
-        while self.conns.get(&link).is_some_and(|c| !c.ending) {
+        while self.conns.contains_key(&link) {
             match frames.cut() {
                 Ok(Some(f)) => self.frame(link, f),
                 Ok(None) => break,
@@ -278,9 +331,6 @@ impl Host {
         }
         if let Some(c) = self.conns.get_mut(&link) {
             c.frames = frames;
-        }
-        if gone && self.conns.remove(&link).is_some() {
-            self.step(Input::Down { link });
         }
     }
 
@@ -327,51 +377,68 @@ impl Host {
                         f.extend_from_slice(self.fx.of(bytes));
                         let _ = frame::seal(&mut f, VERSION, &[]);
                         c.out.extend_from_slice(&f);
+                        // A caller that does not read its listings is ended
+                        // once they pass a member link's cap, as a member
+                        // is (SHELL 2.7).
+                        if c.queued() > self.dials.member_cap {
+                            self.ends.push(link);
+                        }
                     }
                 }
-                Effect::End { link, .. } => {
-                    if let Some(c) = self.conns.get_mut(&link) {
-                        c.ending = true;
-                    }
-                }
+                Effect::End { link, .. } => self.ends.push(link),
             }
+        }
+        self.end_all();
+    }
+
+    /// Ends each link of `ends`.
+    fn end_all(&mut self) {
+        while let Some(link) = self.ends.pop() {
+            self.end(link);
         }
     }
 
-    /// A link ended by the host: the table drops it.
+    /// Ends a link at once, its buffers with it; the table drops it and
+    /// what it announced, if it has not already.
     fn end(&mut self, link: u32) {
-        self.step(Input::Down { link });
-        self.conns.remove(&link);
+        if self.conns.remove(&link).is_some() {
+            self.step(Input::Down { link });
+        }
     }
 
-    /// Writes what each link has queued; a link the table ended goes once
-    /// its queue is written.
-    fn flush(&mut self, poll: &Poll) {
-        let mut done = Vec::new();
+    /// Ends each link whose caller's `HELLO` has not passed and that came
+    /// before `born`, 20 beats ago, as the table ends one silent for 20.
+    /// The table never had it.
+    fn late(&mut self, born: u64) {
+        self.conns.retain(|_, c| c.up || c.born >= born);
+    }
+
+    /// Writes what each link has queued, while its socket takes it.
+    fn flush(&mut self) {
         for (&link, c) in &mut self.conns {
-            while !c.out.is_empty() {
-                match c.stream.write(&c.out) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        c.out.drain(..n);
-                    }
+            while c.writable && c.queued() > 0 {
+                match c.stream.write(&c.out[c.sent..]) {
+                    Ok(0) => c.writable = false,
+                    Ok(n) => c.sent += n,
                     Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => c.writable = false,
                     Err(_) => {
-                        c.out.clear();
-                        c.ending = true;
+                        self.ends.push(link);
+                        break;
                     }
                 }
             }
-            if c.ending && c.out.is_empty() {
-                done.push(link);
+            // The bytes written go once they are half the buffer, so the
+            // rest moves once in a while, not at each write.
+            if c.sent == c.out.len() {
+                c.out.clear();
+                c.sent = 0;
+            } else if c.sent * 2 >= c.out.len() {
+                c.out.drain(..c.sent);
+                c.sent = 0;
             }
         }
-        for link in done {
-            if let Some(mut c) = self.conns.remove(&link) {
-                let _ = poll.registry().deregister(&mut c.stream);
-            }
-        }
+        self.end_all();
     }
 }
 
