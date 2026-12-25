@@ -1194,6 +1194,9 @@ impl Drive {
     /// copy here is dropped: a peer may open a resource first. A message
     /// Raft refuses is dropped, as etcd's loop drops it.
     pub(crate) fn step(&mut self, key: Key, m: pb::Message) {
+        if self.unasked(&m) {
+            return;
+        }
         self.quiet_steps(key, &m);
         let Some(c) = self.copies.get_mut(&key) else { return };
         // A follower's read index keeps a leader busy until Raft answers it

@@ -5,6 +5,7 @@
 use alloc::vec::Vec;
 
 use raft::raftpb as pb;
+use rule::rule;
 use wire::num::{ix, len32};
 
 use super::Drive;
@@ -60,6 +61,15 @@ impl Drive {
             hush.give(&mut c.quiet);
             c.stir(key, stirred);
         }
+    }
+
+    /// Whether a vote is asked by a peer id that is none of the voters, once
+    /// they are known: it is dropped unread. A wiped dir back under a
+    /// host's name, a voter in its own copies' eyes alone, so never leads
+    /// (`raft-config.15`; HEAL 2.1). Off, Raft's log rule alone decides.
+    pub(super) fn unasked(&self, m: &pb::Message) -> bool {
+        let asks = matches!(m.get_type(), pb::MsgVote | pb::MsgPreVote) && !self.voters.is_empty();
+        rule!("raft-config.15", asks && !self.voters.contains(&m.get_from()), off = false)
     }
 
     /// How many servers the drive knows the Raft ids of.
