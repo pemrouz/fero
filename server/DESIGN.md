@@ -306,7 +306,7 @@ The **line** is the one boundary between a server's main thread and its Rust. Pr
 - A caller's options value goes on the tape as it came, so a number not in its one form is refused, never encoded again.
 - `world/line.ts` also reads each input back with a strict reader, `world/bytes.ts`.
 - A row number is a whole number, never put through a 32-bit operator. On several threads its lowest bit names the group.
-- Call 3 always gives 0: each outcome comes up in a take, as kind 1 or 11 (SHAPES 10.1 says otherwise: 7.2). Call 8's options are always the empty object, and Node reads nothing in them.
+- Call 3 always gives 0: each outcome comes up in a take, as kind 1 or 11 (SHAPES 10.1 says otherwise: 7.2). Call 8's options are `{ rows: false }` for a stream, else the empty object, and Node reads `rows` alone in them (2.10).
 
 `tools/line-check.mjs` holds `server/line.ts`, SHAPES 10.1 and the sketch above to each other: a call added to one alone fails.
 

@@ -39,7 +39,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3; 6 in
 
 | Part | Rules | Runs in | Section | Built |
 |---|---|---|---|---|
-| The judge in full | `field-guards.1`, `field-records.1`, `.2`, `judged-writes.2`, `.3`, `.5`, `shape-rule.1`, `writer-judging.6`, `.8`, `room-write.1`, `.2`, `writer-time.4`, `.5`, `fence-tokens.1`, `.2`, `presence-rows.4` to `.6`, `stream-rows.1`, `.2` | the kernel; `stream-rows` in TypeScript (7.2 item 10) | 2.1 | all but `shape-rule.1`, `stream-rows` |
+| The judge in full | `field-guards.1`, `field-records.1`, `.2`, `judged-writes.2`, `.3`, `.5`, `shape-rule.1`, `writer-judging.6`, `.8`, `room-write.1`, `.2`, `writer-time.4`, `.5`, `fence-tokens.1`, `.2`, `presence-rows.4` to `.6`, `stream-rows.1`, `.2` | the kernel; `stream-rows.2` in TypeScript | 2.1 | all but `shape-rule.1` and a client's `stream-rows.2` (7.2 item 40) |
 | App rules and the hold | `app-judging.1` to `.4`, `leader-code.1`, `.2`, `fold-version.2` | the kernel's hold; the rules in the server's TypeScript | 2.2 | no |
 | Credits and pacing | `subscribe.17`, `.19`, `.33`, `.34`, `admission-credits.1` to `.4`, `write-surface.12`, `srchi-marks.13` | `flow` and the link threads; the client | 2.3 | `write-surface.12`, and with it the limit of `admission-credits.4` |
 | The log over a link | `log-reader.1` to `.8`, `positions.4` to `.7`, `position-args.2`, `changes.1`, `.2`, `commit-object.3`, `.4` | `flow` and Node; the client | 2.4 | no |
@@ -96,7 +96,7 @@ Slice 4 makes no need of the hosted stage harder:
 
 ### 2.1 The judge in full
 
-**Built, in part.** The kernel judges every built-in check in Rust, at the log end, with no JavaScript; [crates/kernel/DESIGN.md](../crates/kernel/DESIGN.md) 2.5 has the order and the tables. The checks on a value: a row's `absent` and `present` (5.5); a field's, ops, and the size of what the leader made (5.6); a batch as one entry or none (5.8); merges and room writes (5.9); `equals` (5.11, bar V5-70); `ttl`, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17); streams, framed (5.18). Three picks hold for all of them:
+**Built, in part.** The kernel judges every built-in check in Rust, at the log end, with no JavaScript; [crates/kernel/DESIGN.md](../crates/kernel/DESIGN.md) 2.5 has the order and the tables. The checks on a value: a row's `absent` and `present` (5.5); a field's, ops, and the size of what the leader made (5.6); a batch as one entry or none (5.8); merges and room writes (5.9); `equals` (5.11, bar V5-70); `ttl`, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17); streams (5.18). Three picks hold for all of them:
 - *One read of the log end, by a walk* (pick 1). The judge takes the applied row and folds on it the records judged since. The other way, a pending value kept for each row, was timed and is slower. It stays behind the kernel's cargo feature `overlay`, in no build that ships, until the laptop has read both (5.6).
 - *A record holds the result, never the op* (pick 3). So a follower and a client apply plain values, and the two applies stay one law (`fold-all.1`).
 - *An expiry is a record* (pick 4). So every copy removes the row at one place in the log, and no copy reads a clock.
@@ -821,7 +821,7 @@ A merge of n keys logs n records, one field set a key (5.9). The apply folds the
 6. **Its room and its reads** (CP1 and CP4 of the kernel page's 5.5). The pass keeps its buffers, grown to the longest run, so a later run makes no heap call. On the leader it reads no record, and each later record's path once. On a follower a run's later records are not looked up in the key index. They are read twice, as any record is; the run's second is read once more, to see that a run starts, and on a row that is not an object each is.
    - The code of a run is cold and out of line, and `wire::edit::leaf_span` is kept inline by hand, as the window's calls are (5.13, "What a ttl costs").
 
-**What it is held to.** A key of a merge costs the apply at most log2(n) / 8 times as many instructions at n keys as at 256, on the leader and on a follower, so it grows no faster than n log n. It is met with nothing listening. It is met with a listener too, the take counted in: at 1,024 to 8,192 keys a key reads 1.02 to 1.06 times as many instructions as at 256, against 1.25 to 1.625 *(counted)*. What V5-72 rests on: one merge that sets all 8,192 keys of a row, each to a small object `{ a, b }`, is a log entry of 401,275 bytes, and with a notice a record its listened take held 1,744,551,813 *(counted)*. A take of many big rows can still pass 4 GiB (7.2 item 30).
+**What it is held to.** A key of a merge costs the apply at most log2(n) / 8 times as many instructions at n keys as at 256, on the leader and on a follower, so it grows no faster than n log n. It is met with nothing listening. It is met with a listener too, the take counted in: at 1,024 to 8,192 keys a key reads 1.02 to 1.06 times as many instructions as at 256, against 1.25 to 1.625 *(counted)*. What V5-72 rests on (5.15): one merge that sets all 8,192 keys of a row, each to a small object `{ a, b }`, is a log entry of 401,275 bytes *(counted)*. A take of many big rows can still pass 4 GiB (7.2 item 30).
 
 **Tests.**
 - `crates/kernel/tests/runs.rs`: **P1** seeded entries, from bytes on a follower and from asks on a leader and a follower, against a plain model that folds each record alone. What a record notes beside its row is held to a twin copy that never folds a run (`Group::fold_runs`, with the feature `tally`). **P2** named cases: the records after a merge in its entry; sets refused or leaving the row as it was, a row removed before, a row that is a number; the bytes flag as the judge reads it; a row with an end.
@@ -859,7 +859,7 @@ A **notice** tells the main thread that a row changed since the last **take**, t
 
 `tests/runs.rs` and `tests/window.rs` fold their models' takes the same way. CP1 (`tests/alloc.rs`) holds a listened take and a take that lets notices go. `data`'s check C7 runs the same takes told both ways and holds every listener's output equal.
 
-**The reading V5-72 rests on**, counted: the listened take of a merge of 8,192 keys was 8,192 notices and 1.7 GB, and is one notice and 425,864 bytes. A plain write stayed within the 5 instructions of V5-70. One cost is known: another record on a row that has a notice already, outside a run, reads about 40 instructions more while nothing listens.
+**The reading V5-72 rests on**, counted: the listened take of a merge of 8,192 keys was 8,192 notices and 1,744,551,813 bytes, and is one notice and 425,864 bytes. A plain write stayed within the 5 instructions of V5-70. One cost is known: another record on a row that has a notice already, outside a run, reads about 40 instructions more while nothing listens.
 
 ### 5.16 Locks and fences
 
@@ -877,14 +877,7 @@ The bytes are SHAPES 5.2 (more-flags bit 2, field 13) and 7.5 (guard 5); the tab
 
 **The tests.** `crates/kernel/tests/fences.rs`: F1 runs seeded writes of pick 2, marked or not, with put backs, losses, drops and gains, against a model of the table on a leader and a follower, checking every answer, record's lock, layer and the table's size each step; F2 names each case. `wire`'s goldens hold a record and a remove of nothing with a lock. Each bites on a planted form and with each rule off.
 
-**The readings**, on the fat LTO build (V5-73), against v5 before locks, lines fixed first.
-
-| Reading | Line |
-|---|---|
-| A plain write, `Group::step_held` an ask (`kernel-vs-best count kernel 1 40`) | within 5 of the base |
-| A record at 1 and 64 writers, at a million rows and at PK2's 10,000; a follower's record | within 5 |
-| A write under a lock, an ask, with 1, 1,000 and 100,000 names in the table | recorded, with its misses |
-| A follower's record that carries a lock; a field write refused past the bound | recorded |
+**The readings**, on the fat LTO build (V5-73), against v5 before locks, lines fixed first. Within 5 of the base: a plain write, `Group::step_held` an ask (`kernel-vs-best count kernel 1 40`); a record at 1 and 64 writers, at a million rows and at PK2's 10,000; a follower's record. Recorded: a write under a lock, an ask, with 1, 1,000 and 100,000 names in the table, with its misses; a follower's record that carries a lock; a field write refused past the bound.
 
 **Read:** a plain write 9,611.56 (base 9,645.28); a record 6,442.98 and 6,442.83, and 6,293.86 and 6,265.17 at PK2's rows, each 2 to 8 below its base; a follower's 5,732.24 (5,785.14). Under a lock, at a million rows less the client (cachegrind, 2 MiB last level), at 1, 1,000 and 100,000 names (4,096, 382,062, 400,629 fences): a write 5,931, 5,979 and 6,055, misses 3.68, 5.39 and 5.42 (4,959 and 3.76 under a version); a follower's record 6,648, 6,751 and 6,872, misses 6.04, 7.03 and 7.05 (5,732 and 5.03). A refused field write: 6.2 million (`fence_counts`, a test build).
 
@@ -916,18 +909,18 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 ### 5.18 Resources that keep no rows
 
-**Framed, not built yet.** A server's open with `rows: false` makes a **stream** (API.md 6, P-06): its records are logged and sent on, to copies and log readers, and folded into no store (`stream-rows.1`).
+**Built.** A server's open with `rows: false` makes a **stream** (API.md 6, P-06): its records are logged and sent on, to copies and log readers, and folded into no store (`stream-rows.1`).
 
 **The picks**, the builder's (V5-40):
-1. **The open** checks `rows` in a server's call alone, and call 8's options carry `{ rows: false }` ([server DESIGN](../server/DESIGN.md) 2.10, check 7).
+1. **The open** checks `rows` in a server's call alone, and call 8's options carry `{ rows: false }` ([server DESIGN](../server/DESIGN.md) 2.10, checks 7 and 8).
 2. **Node tells the kernel at the open**, from call 8's options and form 10's; every copy of its groups then keeps none. `GroupOpts` stays.
-3. **The judge takes only a whole-row set** with no guard, op, ttl or tie, a batch's item, a marked write and a bare mark too. Else it is `no-rows`, final, first after what is left out ([kernel DESIGN](../crates/kernel/DESIGN.md) 2.5, "A resource that keeps no rows"). That is more than the rule's op, claim and condition: each reads or keeps a row's state (a remove, if its row is there), and a refusal can be lifted later, where a taken write could never be refused. Off, the group keeps rows.
-4. **Nothing is kept a key**: no index probe, place, notice, end or tie; the stream table, slot sequences and writer time as any group's. It holds 0 rows, in a snapshot too, for calls 6 and 7.
-5. **The server's handle** (`stream-rows.2`): its `data` throws `no-rows`. Another process's client cannot tell a stream until slice 2's settings record reaches it (7.2 item 40): its `get` and `connect` read no rows.
+3. **The judge takes only a whole-row set** with no guard, op, ttl or tie, a batch's item, a marked write and a bare mark too. Else it is `no-rows`, final, first after what is left out ([kernel DESIGN](../crates/kernel/DESIGN.md) 2.5, "A resource that keeps no rows"). That is more than the rule's op, claim and condition: each reads or keeps a row's state (a remove, if its row is there), and a refusal can be lifted later, where a taken write cannot be refused. Off, the group keeps rows.
+4. **Nothing is kept a key**: no index probe, place, notice, end or tie. It holds 0 rows, in a snapshot too, for calls 6 and 7.
+5. **The server's handle** (`stream-rows.2`): its `data` throws `no-rows`. Another process's client cannot tell a stream yet (7.2 item 40). A leader's `no-rows` reaches the app with what it refused.
 
-**The tests.** `crates/kernel/tests/stream.rs`: **R1** pick 3's writes on a leader, alone and in a batch, with answers, records and resends; **R2** a leader and a follower after 10,000 keys; **R3** Node's opens. `server/test/stream.test.ts`: **S1** picks 1 and 5, and a client's op refused by the leader. Each bites planted and with its rule off. No world draws a stream: `stream-rows.1` is pinned `undrawn` (`crates/sim-run/tests/kernel.rs`).
+**The tests.** `crates/kernel/tests/stream.rs`: **R1** pick 3's writes on a leader, alone and in a batch, with answers, records and resends; **R2** a leader and a follower after 10,000 keys, a gain's and a drop's fold, an install; **R3** Node's opens. `server/test/stream.test.ts`: **S1** picks 1 and 5; `live.test.ts` a real leader's `no-rows` to a client's and the handle's field write, op, guard and remove. Each bites planted and with its rule off. No world draws a stream: `stream-rows.1` is pinned `undrawn` (7.2 item 14).
 
-**The lines**, set first and counted as 5.13's: a plain write within 5 instructions of v5 before (V5-70 item 3); a set on a stream, an ask and a follower's record, at most a plain set's.
+**The lines**, set first and counted as 5.13's: a plain write within 5 instructions of v5 before (V5-70 item 3); a set on a stream, an ask and a follower's record, at most a plain set's. Met *(counted)*: a plain write −0.98 to +0.75 against v5 before; a stream's ask 50 % to 54 % of a plain set's, a follower's record 60 % to 61 %, a leader's 76 %, at 1 and 64 writers, a million rows and PK2's.
 
 ## 6. Order of work
 
@@ -940,7 +933,7 @@ Each step has a short code, which comments, tests and other pages use.
 - AV: versions on reads, and a row's `absent` and `present` (5.5).
 - A1: config (5.7).
 - A2, all but the row below: the log-end read, field guards and ops (5.6), batches (5.8), merges (5.9), `equals` (5.11), and their speed (5.12, 5.14).
-- A3, its first parts: rooms (5.9); ttl, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17).
+- A3, its first parts: rooms (5.9); ttl, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17); streams (5.18).
 - A8, all but the row below: `too-large`, the root, `set(fn)`, the write queue's limit, and `methods-only` on a client (5.10).
 - One notice a row a take (5.15).
 - AD's first part, in `data` 5 (2.15): the commit object and versions in the diff (`data-sink.1` to `.4`), three fixes (`data-fixes.1` to `.3`) and the build id (`data-contract.1`). fero pins it in [tools/data.mjs](../tools/data.mjs).
@@ -953,7 +946,7 @@ Each step has a short code, which comments, tests and other pages use.
 | AN | the step in the same model (5.2) | its reading; ten planted mistakes caught | AM |
 | AD | `data` 5's second part (2.15): the lens handle (`data-lens.1`, `.2`), path subscriptions found by key (`data-paths.1`), sources of two levels (`data-store.6`, `.7`), bytes a row (`data-store.9`), views owned by their handle (`data-views.1`), the schedule version (`data-contract.2`) | `data`'s suite and pins; fero's pin moved | |
 | A2 | `shape-rule.1` (7.2 item 13); a merge as a batch's item (7.2 item 17); `op.max` and `op.min` on texts, `op.push` and `op.now` (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
-| A3 | `rows: false` (`stream-rows.1`, `.2`); `touch()` with no `ttl` (7.3 item 26); a tie in the world (7.2 item 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
+| A3 | `touch()` with no `ttl` (7.3 item 26); a tie in the world (7.2 item 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
 | A5 | credits and pacing (2.3) | `pace`; `credit`; PERF-11 with credits | |
 | A6 | the log over a link, positions, `changes()` with a remove's `reason`, the commit object (2.4) | `log`; `log-exact` | A5 |
@@ -1012,7 +1005,6 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).
-- **10.** The judge refuses a stream's writes that need a row (5.18 pick 3).
 - **14.** The rules no world draws are pinned `undrawn` (`crates/sim-run/tests/kernel.rs`), each biting in the kernel's own tests.
 - **16.** A plain field write's row is checked, and a merge's (5.16 pick 5).
 - **29.** The writer time a ttl counts from never goes back in a term (5.13).
