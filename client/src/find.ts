@@ -52,10 +52,11 @@ export class Seeds {
   on: Link | null = null
   number = -1
 
+  /** With no `hosts`, it finds through `rendezvous`, or [`RENDEZVOUS`] when that is empty. */
   constructor(name: string, hosts: readonly string[], rendezvous: readonly string[], now: number) {
     this.name = name
     this.list = hosts.slice()
-    this.rendezvous = hosts.length === 0 ? rendezvous.slice() : []
+    this.rendezvous = hosts.length > 0 ? [] : rendezvous.length > 0 ? rendezvous.slice() : [RENDEZVOUS]
     this.at = hosts.length === 0 ? now : null
   }
 

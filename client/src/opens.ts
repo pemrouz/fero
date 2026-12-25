@@ -8,6 +8,7 @@ import { DONE, MOVED, NO_LEADER, RETRY, WRONG_CLUSTER, codeName } from './codec/
 import { type Answer, type CheckAnswer, hasRetry } from './codec/answer.ts'
 import { type AskHead } from './codec/ask.ts'
 import { VERSION } from './codec/frame.ts'
+import { sameBytes } from './codec/num.ts'
 import { fromWire, refused } from './error.ts'
 import { type Link, LinkFault, type Links, ZERO16 } from './link.ts'
 import { Routes } from './route.ts'
@@ -270,7 +271,7 @@ export class Opens {
 
   /** Whether `check` names another id than the resource's first check gave (`soft-directory.13`). Off, any id is taken. */
   otherId(res: Resource, check: CheckAnswer): boolean {
-    return rule('soft-directory.13', () => res.id !== ZERO16 && !sameId(res.id, check.resource), false)
+    return rule('soft-directory.13', () => res.id !== ZERO16 && !sameBytes(res.id, check.resource), false)
   }
 
   /**
@@ -346,6 +347,3 @@ export class Opens {
     return true
   }
 }
-
-/** Whether two resource ids are the same bytes. */
-const sameId = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, i) => x === b[i])

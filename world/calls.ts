@@ -28,7 +28,7 @@ import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'
 import type { MakeClient } from '../server/main.ts'
 import type { Stream } from '../client/src/stream.ts'
-import { Reader, Writer } from '../client/src/codec/num.ts'
+import { Reader, Writer, sameBytes as same } from '../client/src/codec/num.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import { DONE } from '../client/src/codec/code.ts'
 import { type Answer, putAnswer } from '../client/src/codec/answer.ts'
@@ -89,8 +89,6 @@ export interface CallsResult { readonly red: string | null, readonly calls: read
 /** One macrotask: every microtask queued before it runs first, as the runner waits before `finish()`. */
 const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
 
-const same = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, k) => x === b[k])
-const sameId = (a: Uint8Array, b: Uint8Array): boolean => same(a, b)
 const groupKey = (g: Group): string => `${Array.from(g.id, (b) => b.toString(16).padStart(2, '0')).join('')}:${g.group}`
 
 /** A hand-in's call: its link and ask number (SHAPES 10.2 field 2, after the group's 18 bytes). */
@@ -336,7 +334,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         leads.set(groupKey(it.group), { leads: it.gained, term: it.term })
         for (const c of calls) {
           const p = c.run?.place
-          if (p === undefined || p.group === null || p.group !== it.group.group || !sameId(p.id, it.group.id) || (it.gained && it.term <= p.term)) continue
+          if (p === undefined || p.group === null || p.group !== it.group.group || !same(p.id, it.group.id) || (it.gained && it.term <= p.term)) continue
           c.run?.lose()
         }
         return
@@ -351,9 +349,9 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       case CALL: {
         const ask = it.ask, call = ask.call
         if (call === null) throw new Error(`call ${ask.ask} carries no method`)
-        const number = ask.check !== null ? byName.get(ask.check.name) : [...byNumber.entries()].find(([, x]) => x.id !== null && sameId(x.id, ask.resource))?.[0]
+        const number = ask.check !== null ? byName.get(ask.check.name) : [...byNumber.entries()].find(([, x]) => x.id !== null && same(x.id, ask.resource))?.[0]
         const r = number === undefined ? undefined : byNumber.get(number)
-        const gone = ask.check !== null ? closedNames.has(ask.check.name) && (r === undefined || r.id === null) : r === undefined && closedIds.some((x) => sameId(x, ask.resource))
+        const gone = ask.check !== null ? closedNames.has(ask.check.name) && (r === undefined || r.id === null) : r === undefined && closedIds.some((x) => same(x, ask.resource))
         if (gone) return
         if (r === undefined || r.id === null) throw new Error(`call ${ask.ask} on link ${it.link} to a resource the life has not opened`)
         const id = r.id, layout = r.layout
@@ -397,7 +395,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         // What the life's client learned of a resource, from the first answer with a check.
         const check = it.said.check
         if (check !== null) {
-          const name = [...byNumber.values()].find((x) => x.id !== null && sameId(x.id, check.resource))?.name ?? sent.ask.check?.name
+          const name = [...byNumber.values()].find((x) => x.id !== null && same(x.id, check.resource))?.name ?? sent.ask.check?.name
           if (name !== undefined && !learned.has(name)) {
             learned.set(name, it.said)
             for (const c of calls) teach(c, name)

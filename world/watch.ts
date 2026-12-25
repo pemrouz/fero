@@ -22,7 +22,7 @@ import { readAnswer } from '../client/src/codec/answer.ts'
 import { type Parts, putPosition } from '../client/src/codec/version.ts'
 import { putSteps } from '../client/src/codec/change.ts'
 import { putValue } from '../client/src/codec/value.ts'
-import { Writer } from '../client/src/codec/num.ts'
+import { Writer, sameBytes } from '../client/src/codec/num.ts'
 import { SLOTS, slotOfText } from '../client/src/codec/slot.ts'
 import { Place } from './history.ts'
 import { PROJECT, resourceId } from './wasm.ts'
@@ -392,8 +392,7 @@ export class Watch {
     if (name === undefined) return
     this.#checks.delete(key)
     if (id === null) return
-    const want = idOf(name)
-    if (id.length !== want.length || id.some((x, i) => x !== want[i])) {
+    if (!sameBytes(id, idOf(name))) {
       this.found ??= `monitor: directory: (1) client ${this.process}: the check of ${name} on ${key} named another id than the world founded it with`
     }
   }
@@ -468,7 +467,7 @@ export const clientReach = (watches: readonly Watch[]): ClientReach => {
       if (s.end.by === 'server' && s.end.code === RETRY) {
         r.a++
         const end = s.end.at
-        const same = (x: Subscription): boolean => x.selector === s.selector && x.group === s.group && x.key === s.key && x.resource.every((b, k) => b === s.resource[k])
+        const same = (x: Subscription): boolean => x.selector === s.selector && x.group === s.group && x.key === s.key && sameBytes(x.resource, s.resource)
         if (subs.some((x) => x !== s && x.at >= end && x.link !== s.link && same(x) && x.cursor.size > 0)) r.b++
       }
       // Only a whole its client ended: a link's loss or a server's END hands over too.

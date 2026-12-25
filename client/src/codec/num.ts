@@ -37,6 +37,9 @@ export class Refused extends Error {
 /** 2^53: the first whole number a JavaScript number does not hold exactly with its neighbours. */
 export const SAFE_END = 2 ** 53
 
+/** Whether `a` and `b` hold the same bytes. */
+export const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, k) => x === b[k])
+
 /**
  * Checks `v`, a whole number a writer keeps as a JavaScript number, before it is written:
  * Unencodable if it is not a whole number from 0. Gives true when it is 2^53 or more, so the

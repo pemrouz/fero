@@ -6,7 +6,7 @@ import { SLOTS, slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
 import { ONE_READ, PARTITION, WHOLE } from '../client/src/codec/flow.ts'
 import { type LogRecord, putRecord } from '../client/src/codec/record.ts'
-import { Writer } from '../client/src/codec/num.ts'
+import { Writer, sameBytes } from '../client/src/codec/num.ts'
 import { BACKPRESSURE, MOVED, RETRY, codeName, codeNumber } from '../client/src/codec/code.ts'
 import { type Fold, type GroupLog, type Rec, type Version, past } from './log.ts'
 import { type CallbackOp, type CallOp, type History, type Place, type WriteOp } from './history.ts'
@@ -682,8 +682,6 @@ const bytesOf = (rec: LogRecord, w: Writer): Uint8Array => {
   return w.copy()
 }
 
-const equalBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, k) => x === b[k])
-
 /**
  * M-flow and M-time over one client's frames, as far as the records go. Gives the first
  * subscription still open that lacks records of its group's log after its start (its row's
@@ -732,7 +730,7 @@ export const flowOf = (v: Pick<SeedView, 'folds' | 'nameOf'>, w: Watch): string 
         if (slot === null || r === undefined || r.group !== s.group) {
           throw new MonitorRed('M-flow', p, at, `${where}: a record of slot ${slot} sequence ${rec.seq} the group's log does not hold`)
         }
-        if (!equalBytes(bytesOf(rec, scratch), bytesOf(r.record, scratch))) {
+        if (!sameBytes(bytesOf(rec, scratch), bytesOf(r.record, scratch))) {
           throw new MonitorRed('M-flow', p, at, `${where}: slot ${slot} sequence ${rec.seq} is not the log's record there (group ${r.group} record ${r.at})`)
         }
         batches.set(r.batch, r)

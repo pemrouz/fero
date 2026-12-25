@@ -23,7 +23,7 @@ import { type Answer, readAnswer } from './codec/answer.ts'
 import { ANSWER, DELTA, END, HELLO, LISTING, PING, SNAP, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
 import { readListing } from './codec/heal.ts'
-import { Finder, RENDEZVOUS } from './find.ts'
+import { Finder } from './find.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
 import { type Drained, type Link, LinkFault, Links } from './link.ts'
 import { Behind } from './behind.ts'
@@ -192,7 +192,7 @@ export class Client {
    * is open already. At the client's first open, `#sessions`' hint goes beside its own, to the
    * same seed, or found as it is found (2.2 step 2).
    */
-  resource(name: string, hosts: readonly string[], rendezvous: readonly string[] = [RENDEZVOUS]): Resource {
+  resource(name: string, hosts: readonly string[], rendezvous: readonly string[] = []): Resource {
     const had = this.#opens.get(name)
     if (had !== undefined) return had
     const res = this.#opens.add(name, hosts, rendezvous)

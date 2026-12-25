@@ -91,7 +91,7 @@ const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: st
   if (hosts.length > 0 && rendezvous.length > 0) {
     return refused('config', name, { detail: 'both hosts and rendezvous', hint: 'Name the servers in hosts, or the directories in rendezvous: not both.' })
   }
-  return { hosts, rendezvous: rendezvous.length > 0 ? rendezvous : [RENDEZVOUS] }
+  return { hosts, rendezvous }
 }
 
 /** Opens `name` as a client, on `client` or the process's client. */

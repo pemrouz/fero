@@ -22,7 +22,7 @@
 // nothing, and none of this runs.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { Reader } from '../client/src/codec/num.ts'
+import { Reader, sameBytes as same } from '../client/src/codec/num.ts'
 import { KIND } from '../server/calls.ts'
 import { CONFIGS, type ConfigName, ROOT, type ReplayAt, type RunInfo, type Sim, THREADS, TRAP_THREADS, type Threads } from './wasm.ts'
 
@@ -83,8 +83,6 @@ const concat = (parts: readonly Uint8Array[]): Uint8Array => {
   }
   return out
 }
-
-const same = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, k) => x === b[k])
 
 /** A varint at `at` (SHAPES 1): its value and its end, or null when the bytes end inside it. */
 const varintAt = (b: Uint8Array, at: number): { v: number, end: number } | null => {
