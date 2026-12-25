@@ -159,6 +159,16 @@ impl FullWorld {
         self.dirs.sides.get(ix(server)).and_then(|s| s.extra)
     }
 
+    /// Whether a wake of `server`'s main thread is owed, which a close of
+    /// `extra` waits out (spec/HEAL.md 5.1): a close after a take that left
+    /// one would drop the items it woke for, and the next turn's take would
+    /// give nothing (`main-wake.1`).
+    #[must_use]
+    pub fn wake_owed(&self, server: u32) -> bool {
+        let s = &self.servers[ix(server)];
+        s.woke || !s.hub.woken.is_empty()
+    }
+
     /// At a server's tick: the listings owed it, its try and its dial when
     /// due, and the host's beat on its machine.
     pub(crate) fn directory_tick(&mut self, server: u32, now: u32, out: &mut Out<'_, Msg>) {

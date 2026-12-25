@@ -212,7 +212,7 @@ pub(crate) struct Hub {
     asks: BTreeMap<(u32, u64), u32>,
     /// The woken set, and whether the main thread has taken since its last
     /// wake.
-    woken: BTreeSet<u64>,
+    pub(crate) woken: BTreeSet<u64>,
     taken: bool,
     /// The sessions whose lapse the life applied, and those between the
     /// two phases.
@@ -577,16 +577,6 @@ impl FullWorld {
         }
         self.servers[ix(server)].hub.woken.insert(u64::from(thread));
         self.wake_main(server, now);
-    }
-
-    /// Whether a wake of `server`'s main thread is owed, which a close of
-    /// `extra` waits out (spec/HEAL.md 5.1): a close after a take that left
-    /// one would drop the items it woke for, and the next turn's take would
-    /// give nothing (`main-wake.1`).
-    #[must_use]
-    pub fn wake_owed(&self, server: u32) -> bool {
-        let s = &self.servers[ix(server)];
-        s.woke || !s.hub.woken.is_empty()
     }
 
     /// The main thread is woken when a thread is in the woken set and it has
