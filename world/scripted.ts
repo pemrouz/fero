@@ -173,7 +173,7 @@ export class Scripted {
   #helloInto(w: Writer, project: string): void {
     const nonce = new Uint8Array(16)
     for (let k = 0; k < 16; k++) nonce[k] = this.#draw.below(256)
-    putHello(w, { project, version: 1, lowest: 1, role: 'client', member: ZERO16, nonce })
+    putHello(w, { project, version: 1, lowest: 1, role: 'client', member: ZERO16, disk: ZERO16, nonce, hashes: [], folds: [] })
   }
 
   /** The bad frame of kind `what`. */

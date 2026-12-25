@@ -26,11 +26,11 @@ const message = (verb: number, flags: number, body: readonly number[], len = bod
 const ask = message(ASK, 0, [1, 2, 3]), answer = message(ANSWER, 0, [1, 2, 3])
 /** An `APPEND` of one entry: its batch of `batch` left out, and there. */
 const APPEND = 0x12, CONTEXT = 1 << 4
-const entry = [...new Array<number>(66).fill(0), 1, ...new Array<number>(8).fill(0), 1]
+const entry = [...new Array<number>(67).fill(0), 1, ...new Array<number>(8).fill(0), 1]
 const without = (batch: readonly number[]): number[] => message(APPEND, 0, entry, entry.length + batch.length)
 const within = (batch: readonly number[]): number[] => message(APPEND, 0, [...entry, ...batch])
 /** A heartbeat with a context. */
-const beat = (context: readonly number[]): number[] => message(APPEND, CONTEXT, [...new Array<number>(66).fill(0), 0, context.length, ...context])
+const beat = (context: readonly number[]): number[] => message(APPEND, CONTEXT, [...new Array<number>(67).fill(0), 0, context.length, ...context])
 /** A link, with bit 31 for the pointer form; the form's list of two rows (40, then a step of 3); and a frame's head, which a member link's frame is not held to. */
 const LINK = u32(3), POINTED = u32(2 ** 31 + 3), ROWS = [2, 40, 0, 0, 0, 0, 0, 0, 0, 3], HEAD = new Array<number>(12).fill(0)
 /** Bytes a walk that lost its place reads as a message that ends far past the frame. */

@@ -1229,14 +1229,7 @@ mod tests {
             self.e.act(|w, out| w.client_dial(me, link, ADDRESSES[ix(server)].as_bytes(), out));
             self.run(3);
             let mut m = Vec::new();
-            let hello = wire::link::Hello {
-                project: PROJECT,
-                version: 1,
-                lowest: 1,
-                role: Role::Client,
-                member: [0; 16],
-                nonce: [5; 16],
-            };
+            let hello = wire::link::Hello::client(PROJECT, 1, [5; 16]);
             wire::link::put_hello(&mut m, &hello).expect("a HELLO writes");
             self.send(link, &[m]);
             self.run(3);
@@ -1916,7 +1909,8 @@ mod tests {
     fn lined(s: &Small, setting: Setting, seed: u64) -> Result<Vec<Given>, String> {
         let (w, cfg) = (s.w(), *s.w().config());
         let dials = cfg.dials(setting);
-        let o = crate::replay::Opts { servers: cfg.servers, seed, server: 0, every: 1, dials, plant: None, setting };
+        let (servers, ping_ms) = (cfg.servers, cfg.ping_ms);
+        let o = crate::replay::Opts { servers, seed, server: 0, every: 1, dials, plant: None, setting, ping_ms };
         let (mut at, mut view) = ([0; 4], Vec::new());
         crate::replay_hub::replay_views(&o, 1, &w.trace(0)[0], w.journal(0).bytes(), &mut at, None, &mut view)?;
         let mut r = wire::num::Reader::new(&view);

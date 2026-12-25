@@ -112,6 +112,9 @@ pub struct Opts {
     pub open: bool,
     /// The life's 16 bytes, each `HELLO`'s nonce made from them.
     pub seed: [u8; 16],
+    /// This server's disk id, which each `HELLO` names (SHAPES 7.3 field
+    /// 7).
+    pub disk: [u8; 16],
     /// The dials.
     pub dials: Dials,
     /// A test's timing of each client ask inside the server
@@ -519,6 +522,7 @@ impl Links {
                 ups: ups.clone(),
                 cluster: Arc::clone(&cluster),
                 seed: opts.seed,
+                disk: opts.disk,
                 dials: d,
                 counts: Arc::clone(&counts),
                 stop: Arc::clone(&stop),
@@ -734,6 +738,7 @@ struct Worker {
     ups: Ups,
     cluster: Arc<Cluster>,
     seed: [u8; 16],
+    disk: [u8; 16],
     dials: Dials,
     counts: Arc<Counts>,
     stop: Arc<AtomicBool>,
@@ -972,7 +977,7 @@ impl Worker {
         let link = self.number()?;
         self.poll.registry().register(s.tcp_mut(), token(link), Interest::READABLE | Interest::WRITABLE).ok()?;
         let mut hello = Vec::new();
-        crate::link::hello(&self.cluster, &self.seed, link, &mut hello);
+        crate::link::hello(&self.cluster, self.disk, &self.seed, link, &mut hello);
         let len = hello.len();
         let mut queue = VecDeque::new();
         queue.push_back(Queued { frame: Outgoing::whole(hello), own: true, from: 0, owners: Vec::new() });

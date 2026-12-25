@@ -54,6 +54,13 @@ impl Pings {
         self.links.keys().copied()
     }
 
+    /// When member link `link` is next due a `PING` ([`Pings::due`]), for a
+    /// park's end (spec/HEAL.md 2.9): `now` for a link with no frame out
+    /// yet.
+    pub(crate) fn next(&self, link: u32, now: u64, ping_ms: u64, most_ms: u64) -> u64 {
+        self.links.get(&link).map_or(now, |&(any, ping)| any.saturating_add(ping_ms).min(ping.saturating_add(most_ms)))
+    }
+
     /// Whether member link `link` is due a `PING` at `now`: nothing went
     /// on it for `ping_ms`, or no `PING` for `most_ms`. A link with no
     /// frame out yet counts from `now`. Off, none is ever due.

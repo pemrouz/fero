@@ -355,7 +355,6 @@ fn expect(bytes: &[u8], role: Role, list: Option<&[u8]>, keys: &mut Keys) -> Opt
 /// A write's key, as one member hop reads it: stream, number, copy, call
 /// id. A writer's call ids count its attempts under its stream, so no two
 /// copies of a stream share one.
-/// A write's copy across hops: its stream, number, copy and call id.
 type HopKey = (u64, u64, u64, u64);
 
 /// What a frame asks of a server: close the link; or keep it with these
@@ -918,25 +917,18 @@ impl Monitor {
                             }
                         }
                     }
-                    SNAP => {
-                        let _ = wire::flow::snap(m.flags, m.body, &mut self.keys).unwrap_or_else(|e| {
-                            panic!("monitor: frames: server {server} sent a SNAP that does not read: {e:?}")
-                        });
-                    }
-                    DELTA => {
-                        let _ = wire::flow::delta(m.body, &mut self.keys).unwrap_or_else(|e| {
-                            panic!("monitor: frames: server {server} sent a DELTA that does not read: {e:?}")
-                        });
-                    }
-                    END => {
-                        let _ = wire::flow::end(m.body).unwrap_or_else(|e| {
-                            panic!("monitor: frames: server {server} sent an END that does not read: {e:?}")
-                        });
-                    }
-                    PING => {
-                        let _ = ping(m.flags, m.body).unwrap_or_else(|e| {
-                            panic!("monitor: frames: server {server} sent a PING that does not read: {e:?}")
-                        });
+                    SNAP => reads(server, "a SNAP", wire::flow::snap(m.flags, m.body, &mut self.keys)),
+                    DELTA => reads(server, "a DELTA", wire::flow::delta(m.body, &mut self.keys)),
+                    END => reads(server, "an END", wire::flow::end(m.body)),
+                    PING => reads(server, "a PING", ping(m.flags, m.body)),
+                    // A quiet copy's `QUIET`, read as Raft's verbs are, on
+                    // member links alone (spec/HEAL.md 5.1, `quiet`).
+                    frame::QUIET if r != Some(Role::Client) => {
+                        reads(
+                            server,
+                            "a QUIET",
+                            wire::raft_heal::read(frame::QUIET, m.flags, m.body, wire::raft::MOST),
+                        );
                     }
                     // Node's own Raft talks on member links alone, each
                     // verb read strictly, each batch too (spec/SHELL.md
@@ -954,7 +946,7 @@ impl Monitor {
                             matches!(&rv, wire::raft::Raft::Append(a) if a.fields.kind == wire::raft::Kind::ReadIndex);
                         self.raft_heads.push((*link, h.from, h.to, asks));
                         if let wire::raft::Raft::Append(a) = rv {
-                            for e in a.entries().filter_map(|e| e.batch) {
+                            for e in a.entries().filter_map(|e| e.data.batch()) {
                                 let _ = wire::batch::read(e, &mut self.keys).unwrap_or_else(|e| {
                                     panic!("monitor: frames: server {server} sent a batch that does not read: {e:?}")
                                 });
@@ -1004,6 +996,13 @@ impl Monitor {
         for code in codes {
             self.refusal(code);
         }
+    }
+}
+
+/// Server `server` sent `what`, which must read.
+fn reads<T, E: core::fmt::Debug>(server: u32, what: &str, read: Result<T, E>) {
+    if let Err(e) = read {
+        panic!("monitor: frames: server {server} sent {what} that does not read: {e:?}");
     }
 }
 
@@ -1279,6 +1278,7 @@ mod tests {
             result: None,
             methods: 0,
             check: None,
+            home: None,
         };
         wire::answer::put_answer(&mut f, &a).expect("an ANSWER writes");
         frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");

@@ -449,6 +449,7 @@ fn answer_said(ask: u64, code: u8) -> wire::answer::Answer<'static> {
         result: None,
         methods: 0,
         check: None,
+        home: None,
     }
 }
 

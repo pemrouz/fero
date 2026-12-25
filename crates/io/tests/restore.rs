@@ -21,8 +21,8 @@ use common::jr::{booted, journal, mark, rows_of, send, Machine, Rows, GA, GB, GC
 use kernel::{resource_id, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, Tape};
 use wire::answer::Member;
 use wire::frame;
-use wire::link::{put_hello, Hello, Role};
-use wire::raft::{self as rv, AppendHead, Head, Kind, Vote};
+use wire::link::{put_hello, Hello};
+use wire::raft::{self as rv, AppendHead, Data, Head, Kind, Vote};
 use wire::tape::{Group, Hand, Header};
 
 /// Dials small enough that a few dozen of Node's rows cross segment ends
@@ -51,12 +51,12 @@ fn id() -> [u8; 16] {
 }
 
 fn head(from: u64, to: u64, term: u64) -> Head {
-    Head { group: Group { resource: id(), group: 0 }, from, to, term }
+    Head { group: Group { resource: id(), group: 0 }, incarnation: 0, from, to, term }
 }
 
 fn hello(member: [u8; 16]) -> Vec<u8> {
     let mut m = Vec::new();
-    let h = Hello { project: "shop", version: 1, lowest: 1, role: Role::Member, member, nonce: [5; 16] };
+    let h = Hello::member("shop", 1, member, [0; 16], [5; 16]);
     put_hello(&mut m, &h).unwrap();
     m[6..].to_vec()
 }
@@ -90,7 +90,7 @@ fn append(prev: u64, commit: u64, n: u64) -> Vec<u8> {
     };
     let at = rv::begin_append(&mut m, &a, n);
     for _ in 0..n {
-        rv::put_entry(&mut m, 1, None);
+        rv::put_entry(&mut m, 1, Data::Empty);
     }
     rv::end_append(&mut m, at, &a).unwrap();
     m
@@ -114,6 +114,7 @@ impl Run {
         let opts = NodeOpts {
             project: "shop",
             member: ME,
+            disk: ME,
             seed: [7; 16],
             index_key: kernel::index::Key::FIXED,
             members: &MEMBERS,
@@ -755,6 +756,7 @@ fn group_opts(thread: u64) -> NodeOpts<'static> {
     NodeOpts {
         project: "shop",
         member: ME,
+        disk: ME,
         seed: [7; 16],
         index_key: kernel::index::Key::FIXED,
         members: &MEMBERS,
@@ -837,7 +839,7 @@ impl GRun {
 fn append_of(g: u16, prev: u64, commit: u64, entries: &[Option<&[u8]>]) -> Vec<u8> {
     let mut m = Vec::new();
     let a = AppendHead {
-        head: Head { group: Group { resource: id(), group: g }, from: PEER_ID, to: ME_ID, term: 1 },
+        head: Head { group: Group { resource: id(), group: g }, incarnation: 0, from: PEER_ID, to: ME_ID, term: 1 },
         prev_term: u64::from(prev > 0),
         prev_index: prev,
         commit,
@@ -846,7 +848,7 @@ fn append_of(g: u16, prev: u64, commit: u64, entries: &[Option<&[u8]>]) -> Vec<u
     };
     let at = rv::begin_append(&mut m, &a, u64::try_from(entries.len()).unwrap());
     for e in entries {
-        rv::put_entry(&mut m, 1, *e);
+        rv::put_entry(&mut m, 1, e.map_or(Data::Empty, Data::Batch));
     }
     rv::end_append(&mut m, at, &a).unwrap();
     m
@@ -880,7 +882,8 @@ fn two_threads_restore_by_own_numbers_and_replay_through_the_map() {
     // PEER's vote in term 1, a group each.
     for (t, g) in ts.iter_mut().zip([0u16, 1]) {
         let mut v = Vec::new();
-        let head = Head { group: Group { resource: id(), group: g }, from: PEER_ID, to: ME_ID, term: 1 };
+        let head =
+            Head { group: Group { resource: id(), group: g }, incarnation: 0, from: PEER_ID, to: ME_ID, term: 1 };
         rv::put_vote(&mut v, &Vote { head, last_term: 0, last_index: 0, pre: false, transfer: false }).unwrap();
         t.step(&mut s, NodeIn::Frame { link: TO_PEER, bytes: &framed(&v) });
     }

@@ -115,14 +115,14 @@ pub fn raft_again(out: &mut Vec<u8>, verb: u8, flags: u8, body: &[u8]) -> Result
         Raft::Vote(v) => put_vote(out, &v)?,
         Raft::Voted(v) => put_voted(out, &v)?,
         Raft::Appended(a) => put_appended(out, &a)?,
-        Raft::TimeoutNow(h) => put_timeout_now(out, &h)?,
+        Raft::TimeoutNow(t) => put_timeout_now(out, &t)?,
         Raft::Append(a) => {
             let at = begin_append(out, &a.fields, a.count());
             let mut n = 0;
             for e in a.entries() {
                 n += 1;
                 assert_eq!(e.index, a.fields.prev_index + n, "an entry's index is the previous index plus its place");
-                put_entry(out, e.term, e.batch);
+                put_entry(out, e.term, e.data);
             }
             assert_eq!(n, a.count(), "the walk gives every entry the read took");
             end_append(out, at, &a.fields)?;

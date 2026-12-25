@@ -439,14 +439,7 @@ fn bad_message_ends_the_link() -> Result<(), String> {
 /// from its caller, a second `HELLO`, an unknown verb (SHAPES 7.3).
 fn verb_not_on_a_directory_link_ends_it() -> Result<(), String> {
     let mut hello = Vec::new();
-    let h = wire::link::Hello {
-        project: P,
-        version: 1,
-        lowest: 1,
-        role: wire::link::Role::Client,
-        member: [0; 16],
-        nonce: [3; 16],
-    };
+    let h = wire::link::Hello::client(P, 1, [3; 16]);
     wire::link::put_hello(&mut hello, &h).unwrap();
     for (what, m, verb) in [
         ("a listing", golden("heal-link-listing-addresses"), LISTING),

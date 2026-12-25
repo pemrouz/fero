@@ -253,8 +253,8 @@ impl Running {
 /// A dir opened and booted as server `me` of `hosts`: its rows.
 pub fn boot_dir(dir: &Path, hosts: &[String], me: usize) -> Vec<Row> {
     let refs: Vec<&str> = hosts.iter().map(String::as_str).collect();
-    let peer = Cluster::new(PROJECT, &refs, me).unwrap().mine().peer;
-    let o = DirOpts { project: PROJECT.into(), peer, dials: lease::Dials::SHELL };
+    let name = Cluster::new(PROJECT, &refs, me).unwrap().mine().name;
+    let o = DirOpts { project: PROJECT.into(), name, dials: lease::Dials::SHELL };
     let quiet: OnLost = Box::new(|_| {});
     let opened = dir::open(Arc::new(RealDisk), dir, &o, quiet).unwrap();
     let b = boot::boot(&opened.retired, opened.life.member(), journal::Dials::SHELL.piece).unwrap();

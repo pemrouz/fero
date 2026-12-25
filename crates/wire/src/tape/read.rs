@@ -313,7 +313,7 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
             }
             Event::Boot { first, last, end }
         }
-        kind::BAD_BATCH => Event::BadBatch { group: b.group()?, offset: b.u64()? },
+        kind::BAD_BATCH => Event::BadBatch { group: b.group()?, index: b.u64()?, term: b.u64()? },
         kind::HAND_IN => Event::HandIn(b.take(b.left())?),
         kind::LINK_UP => Event::LinkUp { link: b.u32()?, hello: b.take(b.left())? },
         kind::LINK_DOWN => Event::LinkDown { link: b.u32()? },

@@ -6,8 +6,8 @@
 //! Slice 1 sends none of them, and the frame's walk
 //! ([`crate::frame::flags_named`]) still refuses their codes, so this
 //! module reads one message's verb, flags and body, as
-//! [`crate::raft::read`] does. A directory link's `HELLO` (role 3) is not
-//! here: it changes a `HELLO`, which slice 1 writes.
+//! [`crate::raft::read`] does. A directory link's `HELLO` (role 3) is
+//! [`crate::link`]'s, with every `HELLO`.
 //!
 //! **One legal form.** Every flag is zero ([`Refused::BadFlags`]). A kind
 //! byte is one the verb names ([`Refused::BadCode`]). A `HINT` names one
@@ -98,11 +98,14 @@ impl Machine<'_> {
 /// bytes that hold them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct List<'a> {
-    count: u64,
-    bytes: &'a [u8],
+    pub(crate) count: u64,
+    pub(crate) bytes: &'a [u8],
 }
 
 impl<'a> List<'a> {
+    /// A list of no item.
+    pub const NONE: List<'static> = List { count: 0, bytes: &[] };
+
     /// How many items it holds.
     #[must_use]
     pub const fn count(&self) -> u64 {
@@ -131,6 +134,13 @@ impl<'a> List<'a> {
     pub fn peers(&self) -> impl Iterator<Item = u64> + 'a {
         let mut r = Reader::new(self.bytes);
         core::iter::from_fn(move || r.u64().ok())
+    }
+
+    /// Its items as fold versions, for a `HELLO`'s field 9: each `data`'s
+    /// schedule version, then fero's fold version.
+    pub fn folds(&self) -> impl Iterator<Item = (u64, u64)> + 'a {
+        let mut r = Reader::new(self.bytes);
+        core::iter::from_fn(move || Some((r.varint().ok()?, r.varint().ok()?)))
     }
 }
 
@@ -331,14 +341,23 @@ impl<'a> Reader<'a> {
         let address = r.text()?;
         let copies = r.varint()?;
         let room = r.u8()?;
-        let count = r.varint()?;
-        let hashes = r.take(count.checked_mul(16).ok_or(Refused::PastEnd)?)?;
+        let hashes = r.hashes()?;
         *self = r;
         Ok(Machine { peer, address, copies, room, hashes })
     }
 
+    /// Code hashes as `HELLO` field 8 holds them: a `varint` count, then 16
+    /// bytes each, given back to back.
+    pub(crate) fn hashes(&mut self) -> Result<&'a [u8], Refused> {
+        let mut r = *self;
+        let count = r.varint()?;
+        let hashes = r.take(count.checked_mul(16).ok_or(Refused::PastEnd)?)?;
+        *self = r;
+        Ok(hashes)
+    }
+
     /// A list of `count` items, each read by `item`.
-    fn list(
+    pub(crate) fn list(
         &mut self,
         count: u64,
         mut item: impl FnMut(&mut Reader<'a>) -> Result<(), Refused>,

@@ -11,7 +11,7 @@ import { putBatch } from '../../client/src/codec/batch.ts'
 import { putEnd, putSub, LOG, WHOLE } from '../../client/src/codec/flow.ts'
 import { Reader } from '../../client/src/codec/num.ts'
 import { type Ask, type AskWrite, beginAsk, encodeAskCall, putAskBody, readAsk, readAskWrite } from '../../client/src/codec/ask.ts'
-import { type Answer, putAnswer } from '../../client/src/codec/answer.ts'
+import { type Answer, hasHome, putAnswer } from '../../client/src/codec/answer.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { readValue } from '../../client/src/codec/value.ts'
 import type { Step } from '../../client/src/codec/change.ts'
@@ -226,7 +226,8 @@ export const subMessage = (sub: number): Uint8Array => {
 
 /** An answer to ask `ask`: `code`, every other field empty but those given. */
 export const answer = (ask: number, code: number, more: Partial<Answer> = {}): Answer => ({
-  ask, stage: 0, code, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null, ...more,
+  ask, stage: 0, code, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null,
+  home: hasHome(code) ? 0 : null, ...more,
 })
 
 /** A kind 9 item's body: the link, the ask number, the number in a run (0 for an own ask), then the whole ANSWER message. */

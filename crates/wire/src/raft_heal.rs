@@ -1,21 +1,16 @@
 //! Slice 2's Raft verbs (SHAPES 7.4; spec/HEAL.md 3.3): `SNAPSHOT`,
-//! `QUIET`, `REPAIR`, `REPAIRED`, `TRANSFER` and `LEAVE`; and the two new
-//! flag bits on slice 1's verbs, `APPENDED`'s bit 5 (the sender's main
-//! thread is not healthy) and `TIMEOUT-NOW`'s bit 0 (a hand-back's).
+//! `QUIET`, `REPAIR`, `REPAIRED`, `TRANSFER` and `LEAVE`.
 //!
 //! Slice 1 sends none of these, so they live apart from [`crate::raft`],
-//! whose [`Raft`] the kernel matches in full: a verb added there would
+//! whose `Raft` the kernel matches in full: a verb added there would
 //! break that match. The step that wires slice 2's Raft into the kernel
-//! moves them in. The frame's walk ([`crate::frame::flags_named`]) still
-//! refuses these verbs and bits until then, so this module reads one
-//! message's verb, flags and body, as [`crate::raft::read`] does.
+//! moves them in. The frame's walk ([`crate::frame::flags_named`]) takes
+//! `QUIET`, which Node sends (spec/HEAL.md 2.9), and still refuses the
+//! others, so this module reads one message's verb, flags and body, as
+//! [`crate::raft::read`] does.
 //!
-//! **The head.** Each new verb starts with SHAPES 7.4's common fields in
-//! slice 2's order: the group (18 bytes), the group's incarnation
-//! (`varint`), the sender's and the receiver's peer ids and the term (a
-//! `u64` each): [`Head`]. Slice 1's five verbs do not carry the
-//! incarnation yet, since it would move their bytes; so the two new bits
-//! ride slice 1's head ([`crate::raft::Head`]), as today.
+//! **The head.** Each starts with SHAPES 7.4's five common fields, as
+//! slice 1's verbs do: [`Head`], read and written by [`crate::raft`].
 //!
 //! **One legal form.** Flags are zero but on `SNAPSHOT`: bit 0 the first
 //! chunk, with the head before it; bit 1 the last; bit 2, alone, the
@@ -41,12 +36,10 @@
 use alloc::vec::Vec;
 
 use crate::batch::EMPTY;
-use crate::frame::{
-    begin_message, end_message, APPENDED, LEAVE, QUIET, REPAIR, REPAIRED, SNAPSHOT, TIMEOUT_NOW, TRANSFER,
-};
-use crate::num::{len64, put_u16, put_u64, put_varint};
-use crate::raft::{self, Raft};
-use crate::tape::Group;
+use crate::frame::{begin_message, end_message, LEAVE, QUIET, REPAIR, REPAIRED, SNAPSHOT, TRANSFER};
+use crate::num::{len64, put_u64, put_varint};
+use crate::raft::put_head;
+pub use crate::raft::Head;
 use crate::text::put_bytes;
 use crate::{Reader, Refused};
 
@@ -57,11 +50,6 @@ pub const LAST: u8 = 1 << 1;
 /// `SNAPSHOT`'s flag bit 2, alone: a third snapshot at a time refused
 /// (`healing-self.18`).
 pub const THIRD: u8 = 1 << 2;
-/// `APPENDED`'s flag bit 5: the sender's main thread is not healthy
-/// (`watchdog.3`), on any answer.
-pub const UNHEALTHY: u8 = 1 << 5;
-/// `TIMEOUT-NOW`'s flag bit 0: a hand-back's (`handback.3`).
-pub const HAND_BACK: u8 = 1;
 /// The most bytes one `SNAPSHOT` chunk carries: 64 KiB.
 pub const CHUNK_MOST: u64 = 1 << 16;
 
@@ -82,21 +70,6 @@ pub mod leave {
     pub const ASK: u8 = 1;
     /// The yes, with the index the leaver must not pass.
     pub const YES: u8 = 2;
-}
-
-/// The common fields of slice 2's Raft verbs, in their bytes' order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Head {
-    /// Field 1: which group.
-    pub group: Group,
-    /// Field 5: the group's incarnation as the sender holds it.
-    pub incarnation: u64,
-    /// Field 2: the sender's peer id.
-    pub from: u64,
-    /// Field 3: the receiver's peer id.
-    pub to: u64,
-    /// Field 4: the sender's term.
-    pub term: u64,
 }
 
 /// A list of peer ids that rises strictly, read in place: a `varint` count
@@ -168,19 +141,6 @@ impl<'a> Reader<'a> {
         let bytes = r.since(from);
         *self = r;
         Ok(Peers { count, bytes })
-    }
-
-    /// Slice 2's common fields of a Raft verb, the term at most `most`.
-    fn heal_head(&mut self, most: u64) -> Result<Head, Refused> {
-        let mut r = *self;
-        let resource = r.take16()?;
-        let group = r.u16()?;
-        let incarnation = r.varint()?;
-        let from = r.u64()?;
-        let to = r.u64()?;
-        let term = bounded(r.u64()?, most)?;
-        *self = r;
-        Ok(Head { group: Group { resource, group }, incarnation, from, to, term })
     }
 }
 
@@ -302,15 +262,6 @@ const fn code_of(v: &Verb<'_>) -> (u8, u8) {
         Verb::Transfer => (TRANSFER, 0),
         Verb::Leave(_) => (LEAVE, 0),
     }
-}
-
-fn put_head(out: &mut Vec<u8>, h: &Head) {
-    out.extend_from_slice(&h.group.resource);
-    put_u16(out, h.group.group);
-    put_varint(out, h.incarnation);
-    put_u64(out, h.from);
-    put_u64(out, h.to);
-    put_u64(out, h.term);
 }
 
 /// Appends one of slice 2's Raft messages, whole: its head, flags and
@@ -447,7 +398,7 @@ pub fn read(verb: u8, flags: u8, body: &[u8], most: u64) -> Result<Message<'_>, 
         return Err(Refused::BadFlags);
     }
     let mut r = Reader::new(body);
-    let head = r.heal_head(most)?;
+    let head = r.raft_head(most)?;
     let verb = match verb {
         SNAPSHOT if flags == THIRD => Verb::Snapshot(Snapshot::Third),
         SNAPSHOT => Verb::Snapshot(chunk(&mut r, flags, most)?),
@@ -501,62 +452,4 @@ fn chunk<'a>(r: &mut Reader<'a>, flags: u8, most: u64) -> Result<Snapshot<'a>, R
     }
     let bytes = r.bytes()?;
     Ok(Snapshot::Chunk { first, last: flags & LAST != 0, place, bytes })
-}
-
-/// What slice 1's two verbs say in slice 2's new bits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct Said {
-    /// `APPENDED`'s bit 5: the sender's main thread is not healthy.
-    pub unhealthy: bool,
-    /// `TIMEOUT-NOW`'s bit 0: a hand-back's.
-    pub hand_back: bool,
-}
-
-/// Appends an `APPENDED` message with bit 5 as `unhealthy` says, its other
-/// bytes as [`raft::put_appended`] writes them.
-///
-/// # Errors
-/// As [`raft::put_appended`].
-pub fn put_appended(out: &mut Vec<u8>, a: &raft::Appended<'_>, unhealthy: bool) -> Result<(), Refused> {
-    let at = out.len();
-    raft::put_appended(out, a)?;
-    if unhealthy {
-        if let Some(f) = out.get_mut(at + 1) {
-            *f |= UNHEALTHY;
-        }
-    }
-    Ok(())
-}
-
-/// Appends a `TIMEOUT-NOW` message with bit 0 as `hand_back` says.
-///
-/// # Errors
-/// As [`raft::put_timeout_now`].
-pub fn put_timeout_now(out: &mut Vec<u8>, h: &raft::Head, hand_back: bool) -> Result<(), Refused> {
-    let at = out.len();
-    raft::put_timeout_now(out, h)?;
-    if hand_back {
-        if let Some(f) = out.get_mut(at + 1) {
-            *f |= HAND_BACK;
-        }
-    }
-    Ok(())
-}
-
-/// Reads one of slice 1's Raft messages as [`raft::read`] does, with
-/// slice 2's two new bits read too: `APPENDED`'s bit 5 and `TIMEOUT-NOW`'s
-/// bit 0. Bytes without them read exactly as [`raft::read`] reads them,
-/// with nothing said.
-///
-/// # Errors
-/// As [`raft::read`].
-pub fn read_said(verb: u8, flags: u8, body: &[u8], most: u64) -> Result<(Raft<'_>, Said), Refused> {
-    let bit = match verb {
-        APPENDED => UNHEALTHY,
-        TIMEOUT_NOW => HAND_BACK,
-        _ => 0,
-    } & flags;
-    let read = raft::read(verb, flags & !bit, body, most)?;
-    let said = Said { unhealthy: verb == APPENDED && bit != 0, hand_back: verb == TIMEOUT_NOW && bit != 0 };
-    Ok((read, said))
 }

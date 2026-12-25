@@ -28,6 +28,10 @@ io = { path = "../io" }
 [dev-dependencies]
 # Reads the source for tests/rules.rs.
 scan = { path = "../scan" }
+# PERF-12's reading (tests/idle.rs) writes its asks with them, as io's
+# test helpers do, with no feature of their own.
+kernel = { path = "../kernel" }
+wire = { path = "../wire" }
 
 # The workspace list, with one change: `unsafe_code` is "deny" here, not
 # "forbid". This is the boundary with Node: every `unsafe` sits in

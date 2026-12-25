@@ -29,7 +29,7 @@ use wire::frame::{self, begin, seal, Splice, ASK, CAP, HELLO, VERSION};
 use wire::link::{put_hello, put_ping, Hello, Ping, Role};
 use wire::num::put_u32;
 use wire::parts::Body;
-use wire::raft::{self, AppendHead, Head as RaftHead, Kind};
+use wire::raft::{self, AppendHead, Data, Head as RaftHead, Kind};
 use wire::tape::{Group, Header};
 use wire::value::{put_value, Value};
 
@@ -42,6 +42,7 @@ pub const LINK_ROWS: &[(&str, Row)] = &[
     ("a_stream_cut_anywhere_gives_the_same_frames", a_stream_cut_anywhere_gives_the_same_frames),
     ("member_hellos_are_checked_against_the_list", member_hellos_are_checked_against_the_list),
     ("a_peer_of_another_project_is_refused", a_peer_of_another_project_is_refused),
+    ("a_directory_hello_on_a_member_port_closes_bad_shape", a_directory_hello_on_a_member_port_closes_bad_shape),
     ("a_frame_that_does_not_read_closes_bad_shape", a_frame_that_does_not_read_closes_bad_shape),
     ("a_frame_past_the_cap_closes_before_its_body", a_frame_past_the_cap_closes_before_its_body),
     ("a_frame_is_cut_only_once_its_header_is_whole", a_frame_is_cut_only_once_its_header_is_whole),
@@ -78,6 +79,8 @@ pub const SOCKET_ROWS: &[(&str, Row)] = &[
 
 const PROJECT: &str = "shop";
 const SEED: [u8; 16] = [3; 16];
+/// Each side's disk id, which its `HELLO` names.
+const DISK: [u8; 16] = [0x0d; 16];
 
 // ---- bytes ----
 
@@ -103,7 +106,7 @@ fn frame_of(messages: &[Vec<u8>]) -> Vec<u8> {
 /// A `HELLO` message.
 fn hello_msg(project: &str, role: Role, member: [u8; 16]) -> Vec<u8> {
     let mut m = Vec::new();
-    let h = Hello { project, version: VERSION, lowest: VERSION, role, member, nonce: [5; 16] };
+    let h = Hello { role, member, ..Hello::client(project, VERSION, [5; 16]) };
     put_hello(&mut m, &h).unwrap();
     m
 }
@@ -305,6 +308,20 @@ fn a_peer_of_another_project_is_refused() -> Result<(), String> {
     Ok(())
 }
 
+fn a_directory_hello_on_a_member_port_closes_bad_shape() -> Result<(), String> {
+    // A member port takes no directory link (SHAPES 7.3), taken or
+    // dialled, whatever member id it names.
+    let c = three();
+    let low = lower(&c);
+    for came in [Came::Taken, Came::Dialled(low)] {
+        for who in [[0; 16], low] {
+            let (got, end) = feed(&c, came, &frame_of(&[hello_msg(PROJECT, Role::Directory, who)]), &[]);
+            check!(got.is_empty() && end == Some(Why::Shape), "{came:?}, {who:?}: {got:?}, {end:?}");
+        }
+    }
+    Ok(())
+}
+
 fn a_frame_that_does_not_read_closes_bad_shape() -> Result<(), String> {
     // A checksum gone wrong.
     let mut bad = frame_of(&[ping(1)]);
@@ -366,11 +383,11 @@ fn a_frame_is_cut_only_once_its_header_is_whole() -> Result<(), String> {
 
 /// An `APPEND` of one entry carrying `batch`.
 fn an_append(batch: &[u8]) -> Vec<u8> {
-    let head = RaftHead { group: Group { resource: [7; 16], group: 1 }, from: 1, to: 2, term: 6 };
+    let head = RaftHead { group: Group { resource: [7; 16], group: 1 }, incarnation: 0, from: 1, to: 2, term: 6 };
     let fields = AppendHead { head, prev_term: 5, prev_index: 70, commit: 69, kind: Kind::Entries, context: None };
     let mut m = Vec::new();
     let at = raft::begin_append(&mut m, &fields, 1);
-    raft::put_entry(&mut m, 5, Some(batch));
+    raft::put_entry(&mut m, 5, Data::Batch(batch));
     raft::end_append(&mut m, at, &fields).unwrap();
     m
 }
@@ -521,7 +538,7 @@ impl Side {
         let (atx, asks) = sync_channel(inbox);
         let (rtx, returns) = channel();
         let ups = Ups { members: mtx, asks: atx, returns: rtx, kernel: Some(bound_bell()) };
-        let opts = Opts { cluster, open: false, seed: SEED, dials, asks: None, keys };
+        let opts = Opts { cluster, open: false, seed: SEED, disk: DISK, dials, asks: None, keys };
         let (links, to) = Links::start(opts, ups).map_err(|e| format!("{e:?}"))?;
         Ok(Side { links: Some(links), to, members, asks, returns, m: Vec::new(), a: Vec::new(), sent: BTreeMap::new() })
     }
@@ -621,7 +638,7 @@ fn member_hello(hosts: &[String], me: usize, link: u32) -> Vec<u8> {
     let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
     let c = Cluster::new(PROJECT, &hosts, me).unwrap();
     let mut f = Vec::new();
-    link::hello(&c, &SEED, link, &mut f);
+    link::hello(&c, DISK, &SEED, link, &mut f);
     f
 }
 
@@ -845,6 +862,7 @@ fn the_newer_member_link_wins_with_a_real_node() -> Result<(), String> {
     let mut node = Node::new(&NodeOpts {
         project: PROJECT,
         member: cluster.mine().name,
+        disk: cluster.mine().name,
         seed: SEED,
         index_key: kernel::index::Key::FIXED,
         members: &members,

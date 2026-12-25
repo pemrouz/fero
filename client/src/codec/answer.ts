@@ -14,6 +14,7 @@
 // | 10 | result | a value | flag bit 2 |
 // | 11 | method table version | varint; 0 until slice 4 | always |
 // | 12 | resource check answer | see below | flag bit 1 |
+// | 13 | home incarnation | varint | code wrong-cluster |
 //
 // The bytes say which fields follow, so a reader needs no memory of the ask. **One legal
 // form**: bits 0, 2 and 3 only with code 0; bit 0 with bit 3 clear; bits 2 and 3 together only
@@ -36,8 +37,8 @@
 // its group's count of members, or 255 (BadCode). As in wire, a run whose group is not listed
 // is found only once every group is read, so a later group's own fault is named first.
 //
-// The ask number, the retry after, the method table version and the incarnations are
-// JavaScript numbers, refused UnsafeNumber from 2^53 once every other check has passed. A run's
+// The ask number, the retry after, the method table version and the incarnations, field 13's
+// too, are JavaScript numbers, refused UnsafeNumber from 2^53 once every other check has passed. A run's
 // length is a JavaScript number too: one past 4,096 is BadLayout already. The writer refuses
 // what the read refuses, puts a field only with the code or flag that carries it (a field given
 // that the bytes cannot hold, or missing where they need one, is Unencodable), and leaves the
@@ -72,6 +73,8 @@ export const hasWhere = (code: number): boolean => code === MOVED
 export const hasCurrent = (code: number): boolean => code === CONFLICT || code === FENCED
 /** Whether a code carries field 9, reason: rule, invalid, schema and threw. */
 export const hasReason = (code: number): boolean => code === RULE || code === INVALID || code === SCHEMA || code === THREW
+/** Whether a code carries field 13, home incarnation: wrong-cluster. */
+export const hasHome = (code: number): boolean => code === WRONG_CLUSTER
 
 /** One run of a layout (field 12, part 5): `len` slots from `first`, held by group `group`. */
 export interface LayoutRun { first: number, len: number, group: number }
@@ -102,6 +105,8 @@ export interface Answer {
   result: { value: unknown } | null
   methods: number
   check: CheckAnswer | null
+  /** Field 13: the answering server's home incarnation for the checked name, 0 when it holds no copy. */
+  home: number | null
 }
 
 /** Checks the flags against the code and each other: BadFlags when they do not fit. */
@@ -200,6 +205,10 @@ export const putAnswer = (w: Writer, a: Answer): void => {
     wide = isWide(a.methods, 'method table version') || wide
     w.varint(wide ? 0 : a.methods)
     if (a.check !== null) wide = putCheckAnswer(w, a.check) || wide
+    if (carried(hasHome(code), a.home, 'home incarnation')) {
+      wide = isWide(a.home, 'home incarnation') || wide
+      w.varint(wide ? 0 : a.home as number)
+    }
     if (wide) throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
     endMessage(w, at)
   } catch (e) {
@@ -277,10 +286,11 @@ export const readAnswer = (flags: number, body: Uint8Array): Answer => {
   const result = flags & HAS_RESULT ? { value: readValue(r) } : null
   const methods = r.varintOrBig()
   const check = flags & HAS_CHECK ? readCheckAnswer(r) : null
+  const home = hasHome(code) ? r.varintOrBig() : null
   if (!r.done()) throw new Refused('Trailing')
-  if (!(ask < SAFE_END && (retryAfter === null || retryAfter < SAFE_END) && methods < SAFE_END
+  if (!(ask < SAFE_END && (retryAfter === null || retryAfter < SAFE_END) && methods < SAFE_END && (home === null || home < SAFE_END)
     && (check === null || (check.incarnation < SAFE_END && check.groups.every((g) => g.incarnation < SAFE_END))))) {
     throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
   }
-  return { ask, stage, code, version, skipped: (flags & SKIPPED) !== 0, retryAfter, where, current, reason, result, methods, check }
+  return { ask, stage, code, version, skipped: (flags & SKIPPED) !== 0, retryAfter, where, current, reason, result, methods, check, home }
 }

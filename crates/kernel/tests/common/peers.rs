@@ -33,14 +33,15 @@ use wire::raft::{self as rv, AppendHead, Appended, Head, Kind, Vote, Voted};
 use wire::tape::Group;
 
 /// The harness's Raft dials: the shell's first values (2.6), but a Raft
-/// tick and a member's `PING` past any row's clock.
+/// tick and a member's `PING` past any row's clock, the `PING`s too far
+/// apart for Node to run quiet copies (spec/HEAL.md 2.9, "What Node does").
 pub const DIALS: Dials = Dials {
     tick_ms: 1 << 40,
     committed_per_ready: 64 << 10,
     inflight_bytes: 8 << 20,
     uncommitted: 16 << 20,
     memory_cap: 64 << 20,
-    ping_ms: 1 << 40,
+    ping_ms: 1 << 43,
     ping_most_ms: 1 << 40,
     first_chain: 1,
     held: false,
@@ -88,7 +89,7 @@ pub fn hello(role: Role, member: [u8; 16]) -> Vec<u8> {
 /// A `HELLO` body to `project`, its highest version `version`.
 pub fn hello_to(project: &str, version: u8, role: Role, member: [u8; 16]) -> Vec<u8> {
     let mut m = Vec::new();
-    put_hello(&mut m, &Hello { project, version, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
+    put_hello(&mut m, &Hello { lowest: 1, role, member, ..Hello::client(project, version, [5; 16]) }).unwrap();
     m[6..].to_vec()
 }
 
@@ -102,13 +103,13 @@ pub fn framed(messages: &[u8]) -> Vec<u8> {
 }
 
 fn head(key: Key, from: u64, to: u64, term: u64) -> Head {
-    Head { group: Group { resource: key.0, group: key.1 }, from, to, term }
+    Head { group: Group { resource: key.0, group: key.1 }, incarnation: 0, from, to, term }
 }
 
 /// A `TIMEOUT-NOW`.
 pub fn timeout_now(key: Key, from: u64, to: u64, term: u64) -> Vec<u8> {
     let mut m = Vec::new();
-    rv::put_timeout_now(&mut m, &head(key, from, to, term)).unwrap();
+    rv::put_timeout_now(&mut m, &rv::TimeoutNow { head: head(key, from, to, term), hand_back: false }).unwrap();
     m
 }
 
@@ -144,7 +145,7 @@ pub fn append(
         AppendHead { head: head(key, from, to, term), prev_term: prev.0, prev_index: prev.1, commit, kind, context };
     let at = rv::begin_append(&mut m, &a, u64::try_from(entries.len()).unwrap());
     for (t, batch) in entries {
-        rv::put_entry(&mut m, *t, *batch);
+        rv::put_entry(&mut m, *t, batch.map_or(rv::Data::Empty, rv::Data::Batch));
     }
     rv::end_append(&mut m, at, &a).unwrap();
     m
@@ -159,8 +160,16 @@ pub fn appended(
     context: Option<&[u8]>,
 ) -> Vec<u8> {
     let mut m = Vec::new();
-    let a =
-        Appended { head: head(key, from, to, term), index, hint_index: 0, hint_term: 0, kind, refused: false, context };
+    let a = Appended {
+        head: head(key, from, to, term),
+        index,
+        hint_index: 0,
+        hint_term: 0,
+        kind,
+        refused: false,
+        context,
+        unhealthy: false,
+    };
     rv::put_appended(&mut m, &a).unwrap();
     m
 }
