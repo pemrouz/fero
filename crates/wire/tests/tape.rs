@@ -54,15 +54,16 @@ const PING: &[u8] =
     &[0xf5, 0x01, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00];
 
 /// `tape-frame-pointed`'s frame, its two batches left out: the header and
-/// an `APPEND`'s head as the whole frame has them, then its fields, its
-/// count and each entry's term and type (SHAPES 7.1, 7.4).
+/// an `APPEND`'s head as the whole frame has them, then its fields (the
+/// incarnation after the group), its count and each entry's term and type
+/// (SHAPES 7.1, 7.4).
 const POINTED_FRAME: &[u8] = &[
-    0xf5, 0x01, 0x00, 0x00, 0xc9, 0x00, 0x00, 0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0x12, 0x00, 0xc3, 0x00, 0x00, 0x00, 0x01,
-    0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x01, 0x00, 0x02, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x05,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0xf5, 0x01, 0x00, 0x00, 0xca, 0x00, 0x00, 0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0x12, 0x00, 0xc4, 0x00, 0x00, 0x00, 0x01,
+    0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x01, 0x00, 0x00, 0x02,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
 ];
 
 /// A list of one session, 5, and of two, 5 and 0x0102030405060708 (SHAPES
@@ -79,14 +80,14 @@ const TWO_PINGS: &[u8] = &[
 /// `tape-part-pointed`'s frame: two messages, an `APPEND` of two type 1
 /// entries whose batches are left out (message 0, on the list) and a
 /// `PING` (message 1, whole). Its header says the whole frame's length,
-/// 207, which the left-out batches (two empty ones, 55 bytes each) make up.
+/// 208, which the left-out batches (two empty ones, 55 bytes each) make up.
 const PART_POINTED_FRAME: &[u8] = &[
-    0xf5, 0x01, 0x00, 0x00, 0xcf, 0x00, 0x00, 0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0x12, 0x00, 0xc3, 0x00, 0x00, 0x00, 0x01,
-    0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x01, 0x00, 0x02, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x05,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xf5, 0x01, 0x00, 0x00, 0xd0, 0x00, 0x00, 0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0x12, 0x00, 0xc4, 0x00, 0x00, 0x00, 0x01,
+    0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x01, 0x00, 0x00, 0x02,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
 ];
 
 /// A pointer that names no batch.
@@ -133,7 +134,8 @@ const CASES: &[(&str, Case)] = &[
     ("tape-boot-piece", Case::Event(Event::Boot { first: 1, last: 1, end: false })),
     ("bad-tape-boot-falls", BadEvent(Bad::Boot)),
     ("bad-tape-boot-end-2", BadEvent(Bad::Flag)),
-    ("tape-bad-batch", Case::Event(Event::BadBatch { group: G1, offset: 12 })),
+    ("tape-bad-batch", Case::Event(Event::BadBatch { group: G1, index: 12, term: 3 })),
+    ("bad-tape-bad-batch-short", BadEvent(Bad::Field(Refused::PastEnd))),
     ("tape-hand-in", Case::Event(Event::HandIn(&[1, 2, 3, 4, 5]))),
     ("tape-link-up", Case::Event(Event::LinkUp { link: 2, hello: &[0x01, 0x02, 0x03] })),
     ("tape-link-down", Case::Event(Event::LinkDown { link: 2 })),
@@ -379,8 +381,13 @@ mod json {
             Event::Boot { first, last, end } => {
                 format!("{{\"kind\":\"boot\",\"first\":{},\"last\":{},\"end\":{end}}}", num(first), num(last))
             }
-            Event::BadBatch { group: g, offset } => {
-                format!("{{\"kind\":\"bad-batch\",\"group\":{},\"offset\":{}}}", group(g), num(offset))
+            Event::BadBatch { group: g, index, term } => {
+                format!(
+                    "{{\"kind\":\"bad-batch\",\"group\":{},\"index\":{},\"term\":{}}}",
+                    group(g),
+                    num(index),
+                    num(term)
+                )
             }
             Event::HandIn(b) => format!("{{\"kind\":\"hand-in\",\"buffer\":{}}}", hex(b)),
             Event::LinkUp { link, hello } => {
@@ -662,7 +669,7 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Fsync { durable: 1 << 33 },
         Event::Store { call: u64::MAX, code: 255 },
         Event::Boot { first: 0, last: u64::MAX, end: true },
-        Event::BadBatch { group: g, offset: u64::MAX },
+        Event::BadBatch { group: g, index: u64::MAX, term: u64::MAX },
         Event::HandIn(&[9; 200]),
         Event::LinkUp { link: 0, hello: &[] },
         Event::LinkDown { link: 1 << 20 },
@@ -999,31 +1006,43 @@ fn a_read_back_s_rows_are_written_and_walked_as_chain_numbers() {
     assert_eq!(Reader::new(&bytes).tape_event(), Ok(e));
 }
 
-/// A frame of an `APPEND` of a batch, Raft's own entry and a batch, an
-/// `APPENDED`, then an `APPEND` of one batch: whole, read strictly.
+/// A frame of an `APPEND` of a batch, Raft's own entry, a member change
+/// and a batch, an `APPENDED`, then an `APPEND` of one batch: whole, read
+/// strictly. Its incarnation, 300, takes two bytes, so a walk that steps
+/// over one byte for it loses its place.
 fn member_frame() -> (Vec<u8>, Vec<Vec<u8>>) {
-    use wire::raft::{self, AppendHead, Appended, Head, Kind};
+    use wire::raft::{self, AppendHead, Appended, Data, Head, Kind};
+    use wire::rows::{Change, MemberChange};
     let batch = |len: u32, fill: u8| {
         let mut b = len.to_le_bytes().to_vec();
         b.resize(usize::try_from(len).unwrap(), fill);
         b
     };
     let batches = vec![batch(60, 1), batch(300, 2), batch(55, 3)];
-    let head = Head { group: Group { resource: MEMBER, group: 1 }, from: 2, to: 1, term: 5 };
+    let head = Head { group: Group { resource: MEMBER, group: 1 }, incarnation: 300, from: 2, to: 1, term: 5 };
     let fields = AppendHead { head, prev_term: 5, prev_index: 9, commit: 9, kind: Kind::Entries, context: None };
     let mut f = Vec::new();
     wire::frame::begin(&mut f);
-    let at = raft::begin_append(&mut f, &fields, 3);
-    raft::put_entry(&mut f, 5, Some(&batches[0]));
-    raft::put_entry(&mut f, 5, None);
-    raft::put_entry(&mut f, 5, Some(&batches[1]));
+    let at = raft::begin_append(&mut f, &fields, 4);
+    raft::put_entry(&mut f, 5, Data::Batch(&batches[0]));
+    raft::put_entry(&mut f, 5, Data::Empty);
+    raft::put_entry(&mut f, 5, Data::Member(MemberChange { change: Change::Learner, peer: 3 }));
+    raft::put_entry(&mut f, 5, Data::Batch(&batches[1]));
     raft::end_append(&mut f, at, &fields).unwrap();
-    let a =
-        Appended { head, index: 9, hint_index: 0, hint_term: 0, kind: Kind::Entries, refused: false, context: None };
+    let a = Appended {
+        head,
+        index: 9,
+        hint_index: 0,
+        hint_term: 0,
+        kind: Kind::Entries,
+        refused: false,
+        context: None,
+        unhealthy: false,
+    };
     raft::put_appended(&mut f, &a).unwrap();
-    let next = AppendHead { prev_index: 12, ..fields };
+    let next = AppendHead { prev_index: 13, ..fields };
     let at = raft::begin_append(&mut f, &next, 1);
-    raft::put_entry(&mut f, 5, Some(&batches[2]));
+    raft::put_entry(&mut f, 5, Data::Batch(&batches[2]));
     raft::end_append(&mut f, at, &next).unwrap();
     wire::frame::seal(&mut f, 1, &[]).unwrap();
     wire::frame::read(&f, wire::frame::CAP).unwrap();
@@ -1034,7 +1053,7 @@ fn member_frame() -> (Vec<u8>, Vec<Vec<u8>>) {
 fn a_frame_in_its_pointer_form_is_put_back_whole_from_its_rows() {
     let (whole, batches) = member_frame();
     let mut left = Vec::new();
-    assert_eq!(tape::leave_out(&whole, &mut left), 3, "three batches, Raft's own entry has none");
+    assert_eq!(tape::leave_out(&whole, &mut left), 3, "three batches; Raft's own entry and the change have none");
     let gone: usize = batches.iter().map(Vec::len).sum();
     assert_eq!(left.len() + gone, whole.len());
     // Rows 40, 41 and 300 hold the three batches.

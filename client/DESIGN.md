@@ -75,7 +75,7 @@ Two printers are options: `fault` for a link's faults (link -1 is a fault of no 
 
 #### Links
 
-One link an address (`links.1`), which carries every resource. The first message each way is `HELLO` (`links.2`): the client's names the project, protocol 1, the role client, no member id and 16 random bytes. The server's must name the same project and the role member. These close the link with a named fault (`links.3`): a bad checksum, bytes that do not decode, a message a client is never sent (a second `HELLO`, an `ASK`, a `SUB`), and anything before the server's `HELLO`. `PING` is read and dropped; a client sends none. Ask numbers start at 0 on each link, and an answer is taken only on the link its ask went out on.
+One link an address (`links.1`), which carries every resource. The first message each way is `HELLO` (`links.2`): the client's names the project, protocol 1, the role client, no member id or disk id, 16 random bytes, and no code hash or fold version. The server's must name the same project and the role member. These close the link with a named fault (`links.3`): a bad checksum, bytes that do not decode, a message a client is never sent (a second `HELLO`, an `ASK`, a `SUB`), and anything before the server's `HELLO`. `PING` is read and dropped; a client sends none. Ask numbers start at 0 on each link, and an answer is taken only on the link its ask went out on.
 
 ### 2.2 Open
 

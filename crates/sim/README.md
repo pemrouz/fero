@@ -31,7 +31,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `full_disk.rs`, `full_journal.rs` | the disk under Node's Raft, with late flushes and what a crash loses, and on `short` (spec/HEAL.md 5.1) its spans run short, the free space posted to each kernel thread as `io` posts it, and the `disk-full` monitor; the journal in SHAPES's bytes, and the fault seed's bad row |
 | `full_client.rs` | the Rust driver and its scripted clients, the stand-ins for `world/run.ts` and the TypeScript client, and the seed line's hash |
 | `full_monitor.rs`, `full_raft.rs`, `full_lapse.rs` | the monitors; Raft's own among them; the one for writes of a session after its lapse |
-| `full_machines.rs` | machines as a set that changes (spec/HEAL.md 5.1): the late starts, kills and wiped dirs a seed plans, the name each machine runs under, `grow`, `heal` and `wipe`, and the `voters` and `new-peer` monitors |
+| `full_machines.rs` | machines as a set that changes (spec/HEAL.md 5.1): the late starts, kills and wiped dirs a seed plans, the name each machine runs under, `grow`, `heal`, `wipe` and `quiet` (`base` with `ping.ms` 2, so Node runs quiet copies), and the `voters` and `new-peer` monitors |
 | `full_trace.rs` | `tape-read`: a server's tapes and journal read whole and strictly |
 | `replay.rs`, `replay_hub.rs` | a thread's tape fed to a fresh Node and its effects compared; the line's calls run again over several threads' replays |
 

@@ -90,6 +90,8 @@ pub struct Opts {
     /// How the run's servers laid their groups on kernel threads
     /// (spec/SHELL.md 2.15).
     pub setting: Setting,
+    /// The configuration's `ping.ms`, if it sets one (`FullConfig::ping_ms`).
+    pub ping_ms: Option<u64>,
 }
 
 /// Where a replay is, written before each step: the life, with its kernel
@@ -456,10 +458,11 @@ pub(crate) fn replay_life(
     let (_, seed) = life_seed_of(o.seed, o.server, life);
     let cluster = members(o.servers);
     // The life's first chain number is its segment's.
-    let raft = raft_dials(first, o.setting);
+    let raft = raft_dials(first, o.setting, o.ping_ms);
     let opts = NodeOpts {
         project: PROJECT,
         member: member_id(o.server),
+        disk: member_id(o.server),
         seed,
         index_key: kernel::index::Key::FIXED,
         members: &cluster,
@@ -909,6 +912,7 @@ mod tests {
             dials: if readers { Dials { ring_cap: 1, ..cfg.dials(Setting::One) } } else { cfg.dials(Setting::One) },
             plant: None,
             setting: Setting::One,
+            ping_ms: cfg.ping_ms,
         }
     }
 

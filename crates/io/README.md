@@ -106,7 +106,7 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `shared.rs` | the rows of several kernel threads again, on shared ones (`IO_GROUP_ROW=<name>` runs one) |
 | `three.rs`, `watch.rs` | three `bare` processes: leaders killed (`IO_THREE_SEED` is the seed); subscribers served by a follower |
 | `tape.rs`, `recorder.rs`, `lines.rs` | the tape writer; real tapes replay the same, after a fault too; a life's line view is what its main thread got |
-| `flush_time.rs`, `opens.rs` | timed readings, ignored: run each alone, with `-- --ignored --nocapture` |
+| `flush_time.rs`, `opens.rs` | timed readings, ignored: run each alone, with `-- --ignored --nocapture`; and in `opens.rs`, the bar of a thread of quiet groups' park (PERF-12's reading is the addon's, `crates/node/tests/idle.rs`) |
 
 ## Walls
 

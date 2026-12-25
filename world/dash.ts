@@ -17,7 +17,7 @@ const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, thread_
 const BASE = {
   name: 'base', servers: 3, clients: 2, resources: ['orders', 'totals'],
   chaos: { ticks: 400, crash_per_1000: 20, crash_min: 3, crash_span: 10, cut_per_1000: 20, cut_min: 5, cut_span: 10, loss_per_1000: 50, client_loss_per_1000: 20, delay_min: 1, delay_span: 3 },
-  heal_ticks: 300, scripted: true, ...FLOW, e01: false, changes: 'none',
+  heal_ticks: 300, scripted: true, ...FLOW, e01: false, changes: 'none', ping_ms: null as number | null,
 }
 export type World = typeof BASE
 const CALM = { cut_per_1000: 0, cut_min: 1, cut_span: 1, loss_per_1000: 0, client_loss_per_1000: 0, delay_min: 1, delay_span: 1 }
@@ -38,6 +38,7 @@ export const WORLDS: Readonly<Record<string, World>> = {
   heal: { ...BASE, name: 'heal', servers: 4, scripted: false, changes: 'heal' },
   wipe: { ...BASE, name: 'wipe', servers: 4, scripted: false, changes: 'wipe' },
   short: { ...BASE, name: 'short', ring_cap: 1 << 10, part_cap: 24, queue_cap: 12 << 10, thread_queue_cap: 8256, frame_budget: 4 << 10, scripted: false, changes: 'short' },
+  quiet: { ...BASE, name: 'quiet', ping_ms: 2 },
 }
 /** The heal's most calm ticks with the TypeScript clients (world/runner.ts; the test holds them to it). */
 export const HEAL = { typescript: 4300, methods: 10_300 }
@@ -62,6 +63,7 @@ const DOES: Record<ConfigName, string> = {
   heal: '`base` with no scripted frames on four machines, one of them killed for good at a tick from 100 to 299. Red until the group heals to three voters, none of them the dead machine.',
   wipe: '`base` with no scripted frames, three names on four machines: one of the first three is killed for good at a tick from 100 to 299, and 3 to 12 ticks later the fourth starts under its name and address with an empty dir. Red until the wiped dir comes back as a new peer and the group heals the dead peer out.',
   short: '`churn` with no scripted frames, on machines whose disks run short: each has up to two spans, from a tick from 20 to 379 and 20 to 219 ticks long, with no free space or a little above the reserve. While its disk is short a server refuses writes `disk-full`, never a remove, and takes them again within 100 ms of the space coming back, with no one to ask.',
+  quiet: '`base`, but each server\'s Node pings its members every 2 ms, so two pings fit an election and Node runs quiet copies: a group with nothing to do goes quiet, its leader sending no heartbeat and its followers no election tick, and wakes for a write, a lost leader or a link back (spec/HEAL.md 2.9).',
 }
 /** A configuration's words: the sentences above, and its fresh points from `CONFIG`. */
 const does = (c: ConfigName): string => `${DOES[c]}${CONFIG[c].points === true ? ' Each server life also asks whether its copies have caught up (a fresh point).' : ''}`

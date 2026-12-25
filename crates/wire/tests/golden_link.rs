@@ -29,8 +29,9 @@ use wire::cursor::{put_cursor, Slots};
 use wire::flow;
 use wire::frame::{self, begin, begin_message, end_message, seal, CAP};
 use wire::link::{self, Role};
-use wire::raft::{self, Kind, Raft};
+use wire::raft::{self, Data, Kind, Raft};
 use wire::record::{Body, Record, HAS_MARK};
+use wire::rows::Change as MemberKind;
 use wire::{Keys, Reader, Refused};
 
 /// Every link file: `good` ones hold a meaning, the others a refusal.
@@ -59,8 +60,21 @@ const CASES: &[&str] = &[
     "bad-cursor-short",
     "msg-hello-client",
     "msg-hello-member",
-    "bad-msg-hello-role-3",
+    "msg-hello-directory",
+    "msg-hello-directory-caller",
+    "bad-msg-hello-role-4",
     "bad-msg-hello-client-member",
+    "bad-msg-hello-client-disk",
+    "bad-msg-hello-client-hashes",
+    "bad-msg-hello-client-folds",
+    "bad-msg-hello-directory-member",
+    "bad-msg-hello-directory-disk",
+    "bad-msg-hello-directory-hashes",
+    "bad-msg-hello-directory-folds",
+    "bad-msg-hello-folds-fall",
+    "bad-msg-hello-folds-twice",
+    "bad-msg-hello-folds-count-past",
+    "bad-msg-hello-hashes-short",
     "bad-msg-hello-flags",
     "bad-msg-hello-trailing",
     "msg-ping",
@@ -173,6 +187,8 @@ const CASES: &[&str] = &[
     "msg-answer-invalid",
     "msg-answer-schema",
     "msg-answer-wrong-cluster",
+    "msg-answer-wrong-cluster-none",
+    "msg-answer-wrong-cluster-big",
     "msg-answer-unknown",
     "msg-answer-timeout",
     "msg-answer-hint",
@@ -183,6 +199,8 @@ const CASES: &[&str] = &[
     "bad-msg-answer-version-refused",
     "bad-msg-answer-skipped-version",
     "bad-msg-answer-check-wrong-cluster",
+    "bad-msg-answer-wrong-cluster-short",
+    "bad-msg-answer-wrong-cluster-long",
     "bad-msg-answer-stage-3",
     "bad-msg-answer-stage-1",
     "bad-msg-answer-stage-2",
@@ -304,12 +322,16 @@ const CASES: &[&str] = &[
     "raft-voted",
     "raft-voted-pre-refused",
     "bad-raft-voted-term-2-62",
+    "bad-raft-voted-incarnation-long",
     "raft-append",
     "raft-append-none",
     "raft-append-heartbeat",
     "raft-append-heartbeat-bare",
     "raft-append-read-index",
     "raft-append-most",
+    "raft-append-member",
+    "bad-raft-append-member-kind-2",
+    "bad-raft-append-member-kind-4",
     "bad-raft-append-term-2-62",
     "bad-raft-append-prev-term-2-62",
     "bad-raft-append-prev-index-2-62",
@@ -321,7 +343,7 @@ const CASES: &[&str] = &[
     "bad-raft-append-context-empty",
     "bad-raft-append-heartbeat-entry",
     "bad-raft-append-read-index-entry",
-    "bad-raft-append-entry-type-2",
+    "bad-raft-append-entry-type-3",
     "bad-raft-append-batch-short",
     "bad-raft-append-count-past",
     "raft-appended",
@@ -329,6 +351,11 @@ const CASES: &[&str] = &[
     "raft-appended-heartbeat",
     "raft-appended-read-index",
     "raft-appended-most",
+    "raft-appended-unhealthy",
+    "raft-appended-heartbeat-unhealthy",
+    "raft-appended-refused-unhealthy",
+    "bad-raft-appended-flag-6",
+    "bad-raft-appended-refused-heartbeat-unhealthy",
     "bad-raft-appended-term-2-62",
     "bad-raft-appended-index-2-62",
     "bad-raft-appended-hint-index-2-62",
@@ -337,10 +364,14 @@ const CASES: &[&str] = &[
     "bad-raft-appended-heartbeat-read-index",
     "bad-raft-appended-context-on-plain",
     "raft-timeout-now",
+    "raft-timeout-now-hand-back",
+    "raft-timeout-now-incarnation-2",
+    "bad-raft-timeout-now-flag-1",
     "bad-raft-timeout-now-term-2-62",
     "bad-raft-timeout-now-trailing",
     "raft-frame-append",
     "raft-frame-vote",
+    "raft-frame-member",
     "bad-raft-frame-crc-over-batches",
 ];
 
@@ -446,14 +477,21 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
     Ok(match m.verb {
         frame::HELLO => {
             let h = link::hello(m.body)?;
-            let role = if h.role == Role::Member { "member" } else { "client" };
+            let role = match h.role {
+                Role::Member => "member",
+                Role::Client => "client",
+                Role::Directory => "directory",
+            };
+            let folds = list(h.folds.folds().map(|(s, f)| format!("{{\"schedule\":{},\"fold\":{}}}", num(s), num(f))));
             format!(
-                "{{\"form\":\"hello\",\"project\":{},\"version\":{},\"lowest\":{},\"role\":\"{role}\",\"member\":{},\"nonce\":{}}}",
+                "{{\"form\":\"hello\",\"project\":{},\"version\":{},\"lowest\":{},\"role\":\"{role}\",\"member\":{},\"disk\":{},\"nonce\":{},\"hashes\":{},\"folds\":{folds}}}",
                 text(h.project),
                 num(h.version),
                 num(h.lowest),
                 hex(&h.member),
-                hex(&h.nonce)
+                hex(&h.disk),
+                hex(&h.nonce),
+                list(h.hashes().map(hex))
             )
         }
         frame::PING => {
@@ -524,7 +562,7 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
         frame::ANSWER => {
             let a = answer::answer(m.flags, m.body, &mut keys)?;
             format!(
-                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"methods\":{},\"check\":{}}}",
+                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"methods\":{},\"check\":{},\"home\":{}}}",
                 num(a.ask),
                 num(a.stage),
                 num(a.code),
@@ -537,6 +575,7 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 opt(a.result, value_of),
                 num(a.methods),
                 opt(a.check, |c| check_answer(&c)),
+                opt(a.home, num),
             )
         }
         frame::SUB => {
@@ -613,6 +652,14 @@ fn kind(k: Kind) -> &'static str {
     }
 }
 
+fn member_kind(c: MemberKind) -> &'static str {
+    match c {
+        MemberKind::Voter => "voter",
+        MemberKind::Remove => "remove",
+        MemberKind::Learner => "learner",
+    }
+}
+
 /// A whole Raft message read under the bound `links.7` gives, printed as
 /// its meaning line: the common four, then the verb's own fields.
 fn raft_line(bytes: &[u8]) -> Result<String, Refused> {
@@ -641,7 +688,14 @@ fn raft_line(bytes: &[u8]) -> Result<String, Refused> {
         Raft::Voted(v) => format!(",\"pre\":{},\"refused\":{}", v.pre, v.refused),
         Raft::Append(a) => {
             let entries = list(a.entries().map(|e| {
-                format!("{{\"index\":{},\"term\":{},\"batch\":{}}}", num(e.index), num(e.term), opt(e.batch, hex))
+                let data = match e.data {
+                    Data::Empty => "\"batch\":null".to_string(),
+                    Data::Batch(b) => format!("\"batch\":{}", hex(b)),
+                    Data::Member(m) => {
+                        format!("\"member\":{{\"change\":\"{}\",\"peer\":{}}}", member_kind(m.change), num(m.peer))
+                    }
+                };
+                format!("{{\"index\":{},\"term\":{},{data}}}", num(e.index), num(e.term))
             }));
             let f = a.fields;
             format!(
@@ -654,20 +708,22 @@ fn raft_line(bytes: &[u8]) -> Result<String, Refused> {
             )
         }
         Raft::Appended(a) => format!(
-            ",\"index\":{},\"hint_index\":{},\"hint_term\":{},\"kind\":\"{}\",\"refused\":{},\"context\":{}",
+            ",\"index\":{},\"hint_index\":{},\"hint_term\":{},\"kind\":\"{}\",\"refused\":{},\"context\":{},\"unhealthy\":{}",
             num(a.index),
             num(a.hint_index),
             num(a.hint_term),
             kind(a.kind),
             a.refused,
-            opt(a.context, hex)
+            opt(a.context, hex),
+            a.unhealthy
         ),
-        Raft::TimeoutNow(_) => String::new(),
+        Raft::TimeoutNow(t) => format!(",\"hand_back\":{}", t.hand_back),
     };
     Ok(format!(
-        "{{\"form\":\"raft\",\"verb\":\"{verb}\",\"resource\":{},\"group\":{},\"from\":{},\"to\":{},\"term\":{}{own}}}",
+        "{{\"form\":\"raft\",\"verb\":\"{verb}\",\"resource\":{},\"group\":{},\"incarnation\":{},\"from\":{},\"to\":{},\"term\":{}{own}}}",
         hex(&h.group.resource),
         num(h.group.group),
+        num(h.incarnation),
         num(h.from),
         num(h.to),
         num(h.term)

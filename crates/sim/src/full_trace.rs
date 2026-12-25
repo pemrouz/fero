@@ -332,7 +332,7 @@ fn pointed(list: Option<&[u8]>, rows: &[u8], frame: &[u8], view: &View<'_, '_>) 
         let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) else {
             return Err(String::from("an APPEND that does not read"));
         };
-        for e in a.entries().filter(|e| e.batch.is_some()) {
+        for e in a.entries().filter(|e| e.data.batch().is_some()) {
             let c = chains.next().ok_or("fewer rows than batches")?;
             let h = view.mine(c).ok_or_else(|| format!("chain {c}, which the view does not hold"))?;
             if h.group != a.fields.head.group || h.index != e.index || h.term != e.term {

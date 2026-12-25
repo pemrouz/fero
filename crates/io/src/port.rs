@@ -19,7 +19,7 @@
 //! at once, and a loop's wait after a wake too, so no wake is lost.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, OnceLock};
 use std::thread::Thread;
@@ -181,17 +181,41 @@ impl<T: Weigh> PortOut<T> {
 /// How a thread that sends to the kernel thread tells it (SHELL 2.2): each
 /// item sent is counted, then the kernel thread is unparked. The count
 /// lets the kernel thread see, before it parks, that an item is on its
-/// way, and count a park that ran out while one came (the counted block,
+/// way, and count an item whose wake came late (the counted block,
 /// 5.5). A bell is made before the kernel thread, so the threads that send
 /// to it can start first, and bound to it once it runs; until then a wake
 /// tells no one, and the kernel thread reads its queues on its first pass.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Bell {
     thread: Arc<OnceLock<Thread>>,
     sent: Arc<AtomicU64>,
     /// The count of items sent as the last wake read it: every item
     /// counted up to it has had its wake.
     woken: Arc<AtomicU64>,
+    /// While the kernel thread parks: when the first item was counted and
+    /// when the first wake came, in steady nanoseconds ([`NONE`] for
+    /// none), so it sees a block's 10 ms from a count to its wake (SHELL
+    /// 2.1). A sender reads the clock only while the thread parks.
+    parked: Arc<AtomicBool>,
+    first: Arc<AtomicU64>,
+    woke: Arc<AtomicU64>,
+}
+
+/// No time: no item counted, or no wake given, while the kernel thread
+/// parks.
+pub const NONE: u64 = u64::MAX;
+
+impl Default for Bell {
+    fn default() -> Bell {
+        Bell {
+            thread: Arc::default(),
+            sent: Arc::default(),
+            woken: Arc::default(),
+            parked: Arc::default(),
+            first: Arc::new(AtomicU64::new(NONE)),
+            woke: Arc::new(AtomicU64::new(NONE)),
+        }
+    }
 }
 
 impl Bell {
@@ -208,6 +232,9 @@ impl Bell {
 
     /// One item was sent: counted, after the send and before the unpark.
     pub fn count(&self) {
+        if self.parked.load(Ordering::SeqCst) {
+            first_time(&self.first);
+        }
         self.sent.fetch_add(1, Ordering::Release);
     }
 
@@ -215,6 +242,9 @@ impl Bell {
     /// item counted so far woken.
     pub fn wake(&self) {
         self.woken.fetch_max(self.sent.load(Ordering::Acquire), Ordering::AcqRel);
+        if self.parked.load(Ordering::SeqCst) {
+            first_time(&self.woke);
+        }
         if let Some(t) = self.thread.get() {
             t.unpark();
         }
@@ -237,6 +267,30 @@ impl Bell {
     #[must_use]
     pub fn woken(&self) -> u64 {
         self.woken.load(Ordering::Acquire)
+    }
+
+    /// The kernel thread is about to park: the times start again. It reads
+    /// [`Bell::sent`] after this, before it parks.
+    pub fn parking(&self) {
+        self.first.store(NONE, Ordering::Relaxed);
+        self.woke.store(NONE, Ordering::Relaxed);
+        self.parked.store(true, Ordering::SeqCst);
+    }
+
+    /// The kernel thread's park is over: when the first item was counted
+    /// in it and when the first wake came, each [`NONE`] if none was seen.
+    /// A count in the park's last instants may give none.
+    #[must_use]
+    pub fn unparked(&self) -> (u64, u64) {
+        self.parked.store(false, Ordering::SeqCst);
+        (self.first.load(Ordering::Acquire), self.woke.load(Ordering::Acquire))
+    }
+}
+
+/// Sets `at` to now if it holds no time yet.
+fn first_time(at: &AtomicU64) {
+    if at.load(Ordering::Relaxed) == NONE {
+        let _ = at.compare_exchange(NONE, crate::clock::steady_ns(), Ordering::AcqRel, Ordering::Relaxed);
     }
 }
 

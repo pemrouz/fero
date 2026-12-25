@@ -161,6 +161,8 @@ pub struct FullConfig {
     pub e01: bool,
     /// The changes its seeds make to its machines (spec/HEAL.md 5.1).
     pub changes: Changes,
+    /// Each Node's `ping.ms`, when not the shell's (`quiet`, HEAL 5.1).
+    pub ping_ms: Option<u64>,
 }
 
 impl FullConfig {
@@ -194,6 +196,7 @@ impl FullConfig {
         frame_budget: kernel::flow::FRAME_BUDGET,
         e01: false,
         changes: Changes::None,
+        ping_ms: None,
     };
 
     /// `solo`: one server, one client, `orders`; crashes, no cut, no loss,
@@ -225,6 +228,7 @@ impl FullConfig {
         frame_budget: kernel::flow::FRAME_BUDGET,
         e01: false,
         changes: Changes::None,
+        ping_ms: None,
     };
 
     /// `derive`: `base`, where server 0's lives run a deriver outside Rust
@@ -333,9 +337,9 @@ impl FullConfig {
     }
 
     /// The configurations, by name, in the WASM build's order.
-    pub const ALL: [&'static str; 16] = [
+    pub const ALL: [&'static str; 17] = [
         "base", "solo", "derive", "crash", "two", "methods", "behind", "cut", "cut-one", "churn", "still", "disk",
-        "grow", "heal", "wipe", "short",
+        "grow", "heal", "wipe", "short", "quiet",
     ];
 
     /// A configuration by its name.
@@ -358,6 +362,7 @@ impl FullConfig {
             "heal" => Some(FullConfig::HEAL),
             "wipe" => Some(FullConfig::WIPE),
             "short" => Some(FullConfig::SHORT),
+            "quiet" => Some(FullConfig::QUIET),
             _ => None,
         }
     }
@@ -1040,11 +1045,12 @@ impl FullWorld {
         let members = members(self.cfg.names());
         let member = member_id(self.machines.name(server));
         self.machines.made(server, self.cfg.names());
-        let d = raft_dials(s.first, self.setting);
+        let d = raft_dials(s.first, self.setting, self.cfg.ping_ms);
         let raft = kernel::Dials { memory_cap: self.memory_cap.unwrap_or(d.memory_cap), ..d };
         let mut node = Node::new(&NodeOpts {
             project: PROJECT,
             member,
+            disk: member,
             seed,
             index_key: kernel::index::Key::FIXED,
             members: &members,
@@ -1213,7 +1219,7 @@ impl FullWorld {
                 continue;
             };
             let g = a.fields.head.group;
-            for e in a.entries().filter(|e| e.batch.is_some()) {
+            for e in a.entries().filter(|e| e.data.batch().is_some()) {
                 let c = chains.next().expect("a row for each batch: the frame put back whole");
                 let row = journal.row(c).expect("a row named holds an entry: the frame put back whole");
                 assert!(
@@ -2862,17 +2868,18 @@ pub(crate) fn room_for(len: u64) -> u64 {
 }
 
 /// Node's own Raft, as the world makes each life's: a Raft tick of 1 ms,
-/// the world's tick, the shell's other first values, its first chain number
-/// one past the last row a flush covered, and its copies restored at their
-/// open when the journal holds rows (spec/SHELL.md 5.1). Under `group` a
+/// the world's tick, the configuration's `ping.ms` if it sets one, the
+/// shell's other first values, its first chain number one past the last
+/// row a flush covered, and its copies restored at their open when the
+/// journal holds rows (spec/SHELL.md 5.1). Under `group` a
 /// thread's own rows count from 1 each life, `first_chain` telling only
 /// whether the journal held rows (spec/SHELL.md 2.15). A replay makes each
 /// life's so.
 #[must_use]
-pub fn raft_dials(first_chain: u64, setting: Setting) -> kernel::Dials {
+pub fn raft_dials(first_chain: u64, setting: Setting, ping_ms: Option<u64>) -> kernel::Dials {
     let own = if setting == Setting::One { first_chain } else { 1 };
-    let held = first_chain > 1;
-    kernel::Dials { tick_ms: 1, first_chain: own, held, ..kernel::Dials::default() }
+    let (held, d) = (first_chain > 1, kernel::Dials::default());
+    kernel::Dials { tick_ms: 1, first_chain: own, held, ping_ms: ping_ms.unwrap_or(d.ping_ms), ..d }
 }
 
 /// An input's tape kind (SHAPES 10.4), for the trace.
@@ -3326,14 +3333,7 @@ mod tests {
         let EndAt::Server { link: Some(nl), .. } = e.world().links[&wl].ends[1] else { panic!("no server end") };
         let mut f = Vec::new();
         frame::begin(&mut f);
-        let h = wire::link::Hello {
-            project: PROJECT,
-            version: 1,
-            lowest: 1,
-            role: wire::link::Role::Client,
-            member: [0; 16],
-            nonce: [5; 16],
-        };
+        let h = wire::link::Hello::client(PROJECT, 1, [5; 16]);
         wire::link::put_hello(&mut f, &h).expect("a HELLO writes");
         let ping = wire::link::Ping::at(START_MS);
         wire::link::put_ping(&mut f, ping).expect("a PING writes");

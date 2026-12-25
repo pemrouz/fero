@@ -133,7 +133,7 @@ export class Endpoint {
     this.app.onEnd = (part) => { this.watch.appEnded(part) }
     // Client 0's stop draws from a fifth stream, so the other draws stay `base`'s.
     this.#stopAt = (config === 'lapse' || rests(config, seed)) && index === 0 ? STOP_FROM + new Draw(mix(mix(mix(mix(mix(own)))))).below(STOP_SPAN) : null
-    this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw, config === 'base' && sim.run().threads !== 'one' ? resourceId(PROJECT, 'orders') : null) : null
+    this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw, (config === 'base' || config === 'quiet') && sim.run().threads !== 'one' ? resourceId(PROJECT, 'orders') : null) : null
   }
 
   /**

@@ -459,6 +459,19 @@ impl TapeEnd {
         Ok(())
     }
 
+    /// When [`TapeEnd::aged`] next hands the buffer, in steady nanoseconds,
+    /// for the end of a park past a tick (spec/HEAL.md 2.9, "A thread's
+    /// turns and its park"): none while it holds ticks alone. A hand by
+    /// size since the last look makes it early, never late.
+    #[must_use]
+    pub const fn age_due(&self) -> Option<u64> {
+        if self.more {
+            Some(self.at.saturating_add(self.dials.age_ns))
+        } else {
+            None
+        }
+    }
+
     /// Hands `buf` now, whatever it holds (a stop's last bytes), and swaps
     /// it for an empty one; nothing when it is empty. The buffers back are
     /// taken here: they are no work, so they ring no bell.
@@ -848,13 +861,19 @@ impl Made {
         Made::parse(&text).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))
     }
 
-    /// Node's options: these, with this server's member id and the
-    /// cluster's members (`names::Cluster::for_node`).
+    /// Node's options: these, with this server's member id, its disk id
+    /// and the cluster's members (`names::Cluster::for_node`).
     #[must_use]
-    pub fn opts<'a>(&'a self, member: [u8; 16], members: &'a [wire::answer::Member<'a>]) -> NodeOpts<'a> {
+    pub fn opts<'a>(
+        &'a self,
+        member: [u8; 16],
+        disk: [u8; 16],
+        members: &'a [wire::answer::Member<'a>],
+    ) -> NodeOpts<'a> {
         NodeOpts {
             project: &self.project,
             member,
+            disk,
             seed: self.seed,
             index_key: kernel::index::Key::new(self.key),
             members,
@@ -1161,14 +1180,14 @@ mod tests {
         let one = Made { thread: 0, group: "all".into(), threads: Threads::One, ..m };
         assert_eq!(Made::parse(&one.line()), Ok(one.clone()));
         assert_eq!(one.holds(), None);
-        assert!(matches!(one.opts([0; 16], &[]).threads, kernel::Threads::One));
+        assert!(matches!(one.opts([0; 16], [0; 16], &[]).threads, kernel::Threads::One));
         // A shared thread's: its T beside the setting, and no group named
         // (spec/SHELL.md 2.15).
         let shared = Made { thread: 2, group: "opened".into(), threads: Threads::Shared(3), ..one };
         assert!(shared.line().contains(" thread=2 group=opened threads=shared cores=3 first=77 "), "{}", shared.line());
         assert_eq!(Made::parse(&shared.line()), Ok(shared.clone()));
         assert_eq!(shared.holds(), None);
-        assert!(matches!(shared.opts([0; 16], &[]).threads, kernel::Threads::Group { thread: 2 }));
+        assert!(matches!(shared.opts([0; 16], [0; 16], &[]).threads, kernel::Threads::Group { thread: 2 }));
         for bad in ["", " cores=1", " cores=x"] {
             assert!(Made::parse(&shared.line().replace(" cores=3", bad)).is_err(), "a T that is `{bad}`");
         }

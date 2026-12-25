@@ -22,9 +22,12 @@ pub struct Stats {
     pub paused: AtomicBool,
     /// Parks begun.
     pub parks: AtomicU64,
-    /// Blocks: parks that ran out while an item came whose wake was still
-    /// not there 10 ms later, a late wake (the pin: 0).
+    /// Blocks: parks in which an item came whose wake came 10 ms or more
+    /// after its count, a late wake (the pin: 0).
     pub blocks: AtomicU64,
+    /// Parks that ran out while an item came whose wake had not come yet:
+    /// a block, or a wake that came within its 10 ms.
+    pub lates: AtomicU64,
     /// Pauses of the ask inbox, by cause: the journal's outbox, a link
     /// thread's, the reader's, the tape writer's.
     pub pauses: [AtomicU64; 4],

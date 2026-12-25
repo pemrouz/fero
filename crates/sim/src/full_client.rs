@@ -41,7 +41,7 @@ use wire::change::{put_steps, Step, Type};
 use wire::code::{CONFLICT, DISK_FULL, DONE, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN};
 use wire::frame::{self, end_message, ANSWER, DELTA, END, SNAP};
 use wire::line::item;
-use wire::link::{put_hello, Hello, Role};
+use wire::link::{put_hello, Hello};
 use wire::slot::{slot_group, slot_of, SLOT_MASK};
 use wire::tape::{put_event, Event, Fnv};
 use wire::value::{put_value, Value};
@@ -240,7 +240,7 @@ impl Scripted {
         nonce[..8].copy_from_slice(&self.rng.next_u64().to_le_bytes());
         nonce[8..].copy_from_slice(&self.rng.next_u64().to_le_bytes());
         let mut m = Vec::new();
-        let h = Hello { project, version: 1, lowest: 1, role: Role::Client, member: [0; 16], nonce };
+        let h = Hello::client(project, 1, nonce);
         put_hello(&mut m, &h).expect("a HELLO writes");
         m
     }

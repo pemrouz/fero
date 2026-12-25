@@ -117,9 +117,9 @@ A link thread moves what it is handed into each link's own write buffer at once,
 
 #### The one wait
 
-A kernel thread waits in one place, a park until its next tick. A sender counts its send on the thread's `Bell` and then unparks it. The thread parks only when it has taken every item counted, and a park after an unpark returns at once, so no wake is lost. A link thread unparks once, at its pass's end, so the first send of a pass may wait for that pass (at most 1 MiB read a link).
+A kernel thread waits in one place, a park until its next tick, or, with every copy quiet, until the park's end of [HEAL.md](HEAL.md) 2.9. A sender counts its send on the thread's `Bell` and then unparks it. The thread parks only when it has taken every item counted, and a park after an unpark returns at once, so no wake is lost. A link thread unparks once, at its pass's end, so the first send of a pass may wait for that pass (at most 1 MiB read a link).
 
-The pin "no lock, no wait" (5.5) wants 0 **blocks**. A block is a park that ran to its timeout while an item came whose wake was still not there 10 ms later. A pause of the ask inbox is not a block, since the thread goes on stepping.
+The pin "no lock, no wait" (5.5) wants 0 **blocks**. A block is an item counted while the thread parks whose wake comes 10 ms or more after its count. A pause of the ask inbox is no block: the thread goes on stepping.
 
 #### The wake
 
@@ -135,7 +135,7 @@ loop {
   4. the line
   5. inputs, the member inbox and the ask inbox in turn (asks only while not paused), one taken
      ahead, the line after each; at most `inputs` (4,096) before 6
-  6. one Tick, once `tick_ns` (5 ms) has passed, or at once while a picture's walk has more to do
+  6. one Tick, once `tick_ns` (5 ms) or, with every copy quiet, the park's end has passed, or at once while a picture's walk has more to do
   7. the wake, if Node gave one
   8. if the pass did nothing: a spin, then the park
 }
@@ -952,7 +952,7 @@ A thread may hold hundreds of quiet groups, so a step's work must follow what it
 
 - **The bar**, in counted instructions: a write to a busy group costs at most 1.1 times as much with 63 quiet groups beside it as with 1, and the same with a live subscription on each. It read 1.06 at most, with 255 too. `crates/kernel/tests/threads.rs` has the reading; it is run by hand.
 - Node's work at a step's end goes over the groups the step touched, and `flow`'s over the subscriptions that may have something to send. With the feature `tally`, Node and `flow` check at every step's end that what they passed over owed nothing.
-- **Raft ticks in turns** (`consensus/mod.rs`). The copies are dealt over 10 turns (`TURNS`), 5 ms apart, so each still ticks every `tick_ms` (50 ms). A copy that opens joins the first turn with fewer than 32 (`TURN_FILL`), else the emptiest. Without turns every copy's tick falls in one step that every other input waits for. Few copies share the first turn, so their frames still go together.
+- **Raft ticks in turns** (`consensus/mod.rs`). The awake copies are dealt over 10 turns (`TURNS`), 5 ms apart, so each ticks every `tick_ms` (50 ms); a quiet one leaves its turn (HEAL 2.9). A copy that opens joins the first turn with fewer than 32 (`TURN_FILL`), else the emptiest. Without turns every copy's tick falls in one step that every other input waits for. Few copies share the first turn, so their frames still go together.
 - **Expiry** has one heap of wakes a Node, so a group with no writes still expires its rows ([SURFACE.md](SURFACE.md) 5.13).
 
 #### A fault, a halt, a clean stop
@@ -1004,7 +1004,6 @@ Under `one` there is no front, hub, hand-off, frame in part or join, and each st
 - **A resource with more groups than threads** (slice 3). Its groups would then share threads, at most ⌈G/T⌉ on one. That needs row numbers of G'p + g, for a G' fixed at the open, and a Node that holds several groups of one resource.
 - **A link's credits** (slice 4, [SURFACE.md](SURFACE.md) 2.3). A link's credit is one, but each thread has its own `flow` and ask inbox. Form 13, a link paused, and form 14, a link that may go on, are to go from the link thread to each thread with a sub on it.
 - **Counts across a process's groups** (slice 2, [HEAL.md](HEAL.md) 2.5, 2.6, 2.8): how many snapshots load and how many groups pull back at once, and the watchdog's verdict. Each is kept on the front and handed out by forms 15 on.
-- **Quiet groups that take no tick** (HEAL 2.9). Today an idle group's copy still ticks. When a thread can park with no tick, its earliest expiry must become the park's end.
 
 #### Open points and risks
 

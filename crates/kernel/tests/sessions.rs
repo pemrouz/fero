@@ -171,6 +171,7 @@ impl T {
         let o = NodeOpts {
             project: "shop",
             member: [1; 16],
+            disk: [1; 16],
             seed: [seed; 16],
             index_key: kernel::index::Key::FIXED,
             members: &MEMBERS,

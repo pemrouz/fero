@@ -58,6 +58,11 @@ a buffer), which another thread could write during the call (SHELL 2.8).
   with no build script and with `unsafe_code`, `unsafe_op_in_unsafe_fn` and
   `undocumented_unsafe_blocks` denied. Its `the_checks_can_fail` plants
   each break.
+- `tests/idle.rs`, ignored in the suite: PERF-12's reading (spec/HEAL.md
+  5.3), here since this build runs the kernel as it ships, with no
+  `tally` and no `switch`. It takes `io`'s test helpers whole. Run it
+  alone with `cargo test --release -p node --test idle -- --ignored
+  --nocapture`, `IO_IDLE=1000 IO_IDLE_HOSTS=3 IO_THREADS=shared`.
 - The addon itself runs in the server's suite:
   `node --test --experimental-strip-types server/test/addon.test.ts`
   builds it by cargo (unless `FERO_ADDON` names a built one) and runs one

@@ -260,8 +260,9 @@ const verbsOf = (b) => {
   return verbs
 }
 // A client's `HELLO` of project `shop` (SHAPES 7.3: version 1, lowest 1,
-// role 2, member zero, a nonce), and a `PING` at world time 0.
-const CLIENT_HELLO = message(HELLO, [4, ...new TextEncoder().encode('shop'), 1, 1, 2, ...new Array(16).fill(0), ...new Array(16).fill(5)])
+// role 2, member and disk zero, a nonce, no code hash and no fold
+// version), and a `PING` at world time 0.
+const CLIENT_HELLO = message(HELLO, [4, ...new TextEncoder().encode('shop'), 1, 1, 2, ...new Array(32).fill(0), ...new Array(16).fill(5), 0, 0])
 const A_PING = message(PING, [0x00, 0x68, 0xe5, 0xcf, 0x8b, 0x01, 0x00, 0x00])
 
 /**

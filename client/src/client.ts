@@ -677,7 +677,7 @@ export class Client {
         if (link.peer !== null) throw new LinkFault('a second HELLO')
         const h = readHello(m.body)
         if (h.project !== this.project) throw new LinkFault(`a HELLO of the project ${h.project}`)
-        if (h.role !== 'member') throw new LinkFault('a HELLO of a client')
+        if (h.role !== 'member') throw new LinkFault(`a HELLO of a ${h.role}`)
         link.peer = h
         this.#opens.reached(link)
         return

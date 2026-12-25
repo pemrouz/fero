@@ -29,7 +29,7 @@ const drained = (c: Client): { asks: { link: number, ask: Ask }[], verbs: number
 /** An answer to `ask`: done with a check for a hint, else of code `code`. */
 const answer = (ask: Ask, code = 0): Answer => ({
   ask: ask.ask, stage: 0, code, version: null, skipped: false, retryAfter: null, where: null,
-  current: null, reason: null, result: null, methods: 0,
+  current: null, reason: null, result: null, methods: 0, home: null,
   check: ask.check !== null && code === 0 ? layout() : null,
 })
 
@@ -166,7 +166,7 @@ test('a HELLO on the line is a fault of the line link, though it names the proje
   c.write(holder, [keyIn(0)], 'update', 1, undefined)
   const link = (drained(c).asks[0] as { link: number }).link
   const w = new Writer(64)
-  putHello(w, { project: 'shop', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(7), nonce: new Uint8Array(16).fill(1) })
+  putHello(w, { project: 'shop', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(7), disk: new Uint8Array(16), nonce: new Uint8Array(16).fill(1), hashes: [], folds: [] })
   c.deliver(link, frameOf(w.copy()))
   assert.equal(faults.length, 1, 'the HELLO is refused')
   assert.equal(faults[0]?.link, link)

@@ -41,8 +41,10 @@ use crate::lease::{self, Dials, Error, Lease, Look, Me, OnLost};
 pub struct Opts {
     /// The project the dir belongs to (the boot record's field 1).
     pub project: String,
-    /// This copy's Raft peer id (the boot record's field 4).
-    pub peer: u64,
+    /// This server's member name (SHAPES 7.3 `HELLO` field 5). With the
+    /// dir's disk id it makes the boot record's peer id (field 4), as
+    /// SHAPES 2 draws a peer id.
+    pub name: [u8; 16],
     /// The lease's dials.
     pub dials: Dials,
 }
@@ -213,7 +215,8 @@ fn after_the_lock(
     d.create_dir(&folder)?;
     let mut bytes = Vec::new();
     let header = Header { epoch, member };
-    boot::put_boot(&mut bytes, &Boot { header, project: &opts.project, retired: renamed, end, peer: opts.peer });
+    let peer = kernel::members::peer_id(&opts.name, &member);
+    boot::put_boot(&mut bytes, &Boot { header, project: &opts.project, retired: renamed, end, peer });
     let h = d.create_new(&folder.join(format!("boot-{epoch}")))?;
     d.write_all_at(&h, 0, &bytes)?;
     rule!("dir-lease.16", {

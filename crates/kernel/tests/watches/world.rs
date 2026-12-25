@@ -11,8 +11,8 @@
 //! - a copy a thread follows ticks only while `Told::stands`, else as by
 //!   `tick_quiesced`, its count moving and no stand; a `TIMEOUT-NOW` is
 //!   stepped in only when `Pull::takes`, given the verdict, says so;
-//! - each `APPENDED` is written by `wire::raft_heal::put_appended` with
-//!   `Told::unhealthy`, read back by the leader with `read_said`, and fed
+//! - each `APPENDED` is written by `wire::raft::put_appended` with
+//!   `Told::unhealthy` as its bit 5, read back by the leader, and fed
 //!   to its heal; a leader's heal ticks every step, and its transfer is
 //!   Raft's: writes refused, the target caught up, its `TIMEOUT-NOW`, an
 //!   abort after `election.ms`;
@@ -46,7 +46,6 @@ use kernel::heal::{Facts, Fx, Heal, Out, Pull};
 use kernel::watch::{Told, Verdict, Watch};
 use wire::line::call::TAKE;
 use wire::raft::{self, Appended, Head, Kind, Raft};
-use wire::raft_heal;
 use wire::tape::Group;
 
 use super::{hold, WAIT};
@@ -747,6 +746,7 @@ impl World {
         let a = Appended {
             head: Head {
                 group: Group { resource: [7; 16], group: u16::try_from(g).unwrap() },
+                incarnation: 0,
                 from: peer(letter(s)),
                 to: peer(letter(to)),
                 term,
@@ -757,14 +757,15 @@ impl World {
             kind: Kind::Entries,
             refused: !ok,
             context: None,
+            unhealthy,
         };
         let mut bytes = Vec::new();
-        raft_heal::put_appended(&mut bytes, &a, unhealthy).expect("an APPENDED written");
+        raft::put_appended(&mut bytes, &a).expect("an APPENDED written");
         self.send(s, to, g, Msg::Appended { bytes, truth });
     }
 
     fn appended(&mut self, from: usize, to: usize, g: usize, bytes: &[u8], truth: bool) {
-        let (read, said) = raft_heal::read_said(bytes[0], bytes[1], &bytes[6..], raft::MOST).expect("an APPENDED read");
+        let read = raft::read(bytes[0], bytes[1], &bytes[6..], raft::MOST).expect("an APPENDED read");
         let Raft::Appended(a) = read else {
             self.broke(WORLD, "an APPENDED read as another message".into());
             return;
@@ -784,12 +785,12 @@ impl World {
         c.said[from] = truth;
         if a.refused {
             c.next[from] = c.next[from].saturating_sub(1).min(a.hint_index + 1).max(1);
-            c.heal.refused(p, said.unhealthy, now);
+            c.heal.refused(p, a.unhealthy, now);
             return;
         }
         c.matched[from] = c.matched[from].max(a.index);
         c.next[from] = c.matched[from] + 1;
-        c.heal.answer(p, a.index, said.unhealthy, now);
+        c.heal.answer(p, a.index, a.unhealthy, now);
         let mut m = c.matched;
         m[to] = c.last();
         m.sort_unstable();

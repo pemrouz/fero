@@ -63,7 +63,7 @@ export class Link {
     this.id = id
     this.address = address
     if (!hello) return
-    putHello(this.#out, { project, version: VERSION, lowest: VERSION, role: 'client', member: ZERO16, nonce: randomBytes(16) })
+    putHello(this.#out, { project, version: VERSION, lowest: VERSION, role: 'client', member: ZERO16, disk: ZERO16, nonce: randomBytes(16), hashes: [], folds: [] })
     this.#ends.push(this.#out.n)
   }
 

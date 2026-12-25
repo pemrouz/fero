@@ -629,10 +629,10 @@ test('a frame in its pointer form is walked past an APPEND\'s context too, and o
   const APPEND = 0x12, CONTEXT = 1 << 4
   const u32 = (n: number): number[] => [n & 255, (n >> 8) & 255, (n >> 16) & 255, n >>> 24]
   const message = (verb: number, flags: number, len: number, body: number[]): number[] => [verb, flags, ...u32(len), ...body]
-  const fields = new Array<number>(66).fill(7)
+  const fields = new Array<number>(67).fill(7)
   // An `APPEND` of one entry, its batch of 500 bytes left out; a heartbeat with 8 bytes of context, which has no batch; an `ASK`.
   const entry = [...fields, 1, ...new Array<number>(9).fill(9)]
-  const beat = message(APPEND, CONTEXT, 66 + 1 + 1 + 8, [...fields, 0, 8, ...new Array<number>(8).fill(5)])
+  const beat = message(APPEND, CONTEXT, 67 + 1 + 1 + 8, [...fields, 0, 8, ...new Array<number>(8).fill(5)])
   const ask = message(ASK, 0, 3, [1, 2, 3])
   const head = new Array<number>(12).fill(0)
   const want = [{ verb: ASK, flags: 0, body: Uint8Array.from([1, 2, 3]), mine: true, place: 2 }]
@@ -642,6 +642,11 @@ test('a frame in its pointer form is walked past an APPEND\'s context too, and o
   const frame = Uint8Array.from([...head, ...kept, ...beat, ...ask])
   assert.deepEqual(messagesOf(frame, true, new Set([1, 2])), want)
   assert.deepEqual(messagesOf(frame, true, new Set([1])), [{ ...want[0], mine: false }])
+  // An incarnation of 300 takes two bytes, and a member change's kind and peer id follow its type;
+  // its batch of 500 bytes left out.
+  const wide = [...fields.slice(0, 18), 0xac, 0x02, ...fields.slice(19), 2, ...new Array<number>(8).fill(9), 2, 3,
+    ...new Array<number>(8).fill(9), ...new Array<number>(8).fill(9), 1]
+  assert.deepEqual(messagesOf(Uint8Array.from([...head, ...message(APPEND, 0, wide.length + 500, wide), ...ask]), true), [{ ...want[0], place: 1 }])
 })
 
 test('a member\'s PING that says its disk is full or its stop drained is read, and a bit no PING names is still refused', () => {

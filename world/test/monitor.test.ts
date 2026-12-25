@@ -565,7 +565,7 @@ const callAsk = (n: number, number: number, callId: number, row: string | null) 
 })
 const answer = (n: number, code: number) => (w: Writer) => putAnswer(w, {
   ask: n, stage: 0, code, version: null, skipped: false, retryAfter: code === RETRY ? 10 : null, where: null, current: null,
-  reason: code === THREW ? 'boom' : null, result: code === 0 ? { value: 'totals.p3' } : null, methods: 0, check: null,
+  reason: code === THREW ? 'boom' : null, result: code === 0 ? { value: 'totals.p3' } : null, methods: 0, check: null, home: null,
 })
 
 interface CallPlant {
@@ -770,7 +770,7 @@ const writeAsk = (n: number, copy: number, number = 1) => (w: Writer) => putAsk(
   rows: [], path: [], item: { kind: 'write', write: { change: { type: 'update', rows: ['p3'], path: [], at: null, value: 5 }, guard: { kind: 'none' } } }, call: null,
 })
 const writeAnswer = (n: number, code = 0) => (w: Writer) => putAnswer(w, {
-  ask: n, stage: 0, code, version: code === 0 ? parts(1) : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null,
+  ask: n, stage: 0, code, version: code === 0 ? parts(1) : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null, home: null,
 })
 
 test('taken: a write told done by an older copy\'s answer is red; by its latest copy\'s, or before a later copy\'s answer it waited for, green', () => {

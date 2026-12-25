@@ -41,12 +41,13 @@ Each file's head says how it works.
 | `live.rs` | Node with [flow](../flow/README.md): subscriptions, and pictures walked from the rows |
 | `sessions.rs`, `fresh.rs` | the leases of `#sessions`; fresh points |
 | `tape.rs` | the recorder's tape, and the digest of each step's effects |
-| `consensus/` | Node's Raft: the drive (`mod.rs`), its log, its verbs, the pings |
+| `consensus/` | Node's Raft: the drive (`mod.rs`), its log, its verbs, the pings, its quiet copies (`hush.rs`) |
+| `hush.rs` | quiet groups in Node: each member's ping time, the `QUIET`s sent, and when a thread may park |
 | `hub.rs`, `hub/` | the line over several kernel threads, and which thread a group runs on (`seats.rs`) |
 | `handoff.rs` | what one kernel thread hands another |
 | `space.rs` | a thread's free space as `io` posts it, its share of the disk and the snapshot room; each group's level set from it |
 
-**Groups that heal** ([spec/HEAL.md](../../spec/HEAL.md)). Each is pure state with its own tests. Node feeds `full.rs` (`space.rs`, above); it calls none of the others yet.
+**Groups that heal** ([spec/HEAL.md](../../spec/HEAL.md)). Each is pure state with its own tests. Node feeds `full.rs` (`space.rs`, above) and runs `quiet.rs` beside each copy (`hush.rs`, above); it calls none of the others yet.
 
 | File | Holds | HEAL |
 |---|---|---|

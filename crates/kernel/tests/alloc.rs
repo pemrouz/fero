@@ -809,6 +809,7 @@ mod room {
                     let o = NodeOpts {
                         project: "shop",
                         member: *me,
+                        disk: *me,
                         seed: [u8::try_from(n).unwrap() + 1; 16],
                         index_key: kernel::index::Key::FIXED,
                         members: &THREE,
@@ -1067,6 +1068,14 @@ const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("verbs.rs", "collect(", 1, true, "an APPEND's entries, one list a message (steady on a follower)"),
     ("verbs.rs", "vec!", 2, false, "a read index's one entry, asked or given"),
     ("ping.rs", "BTreeMap", 2, false, "the member links' times, grown at a new link"),
+    ("hush.rs", "vec!", 1, false, "each server's ping time, made once"),
+    ("hush.rs", "Box", 3, false, "the quiet copies' shared part, boxed once at the drive's making so the drive moves no more bytes at each settle"),
+    ("mod.rs", "Box", 1, false, "the drive's boxed quiet part: no heap call past its making"),
+    ("hush.rs", "Vec::new", 5, false, "the quiet copies' lists, made once, each kept with its room"),
+    ("hush.rs", "VecDeque::new", 1, false, "the made-up messages' queue, made once; it grows to the most made in one step"),
+    ("hush.rs", "Default::default", 2, false, "a made-up message's absent fields: no heap block"),
+    ("hush.rs", "collect(", 1, false, "the copies' keys, at a member link's up"),
+    ("hush.rs", "mem::take", 1, false, "the list of copies whose turns move, taken out while they move and put back with its room: no heap block"),
 ];
 
 /// The port's heap calls on the steady path, each a function of
@@ -1094,7 +1103,11 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
     let mut files: Vec<String> =
         fs::read_dir(&src).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     files.sort();
-    assert_eq!(files, ["log.rs", "mod.rs", "ping.rs", "verbs.rs"], "a new file of src/consensus/ joins the list");
+    assert_eq!(
+        files,
+        ["hush.rs", "log.rs", "mod.rs", "ping.rs", "verbs.rs"],
+        "a new file of src/consensus/ joins the list"
+    );
     let mut found: Vec<(String, &str, u32)> = Vec::new();
     for file in &files {
         let text = fs::read_to_string(src.join(file)).unwrap();

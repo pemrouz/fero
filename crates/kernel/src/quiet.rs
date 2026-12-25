@@ -18,10 +18,10 @@
 //!
 //! It is pure state: each input is a method, time comes in as a number
 //! (Node's steady clock, in milliseconds), and what it gives goes out in
-//! [`Fx`], buffers the caller owns. Raft stays outside it: Node hands in
-//! what its Raft says as plain numbers ([`Facts`]) and each voter's ping
-//! time, the reached time its thread's table of machines keeps
-//! (`members.rs`), in the order of the voters it gave.
+//! [`Fx`], buffers the caller owns. Raft stays outside it: the drive
+//! (`consensus/hush.rs`) hands in what its Raft says as plain numbers
+//! ([`Facts`]) and each voter's ping time, when the thread last took a
+//! frame on that voter's member link, in the order of the voters it gave.
 //!
 //! The quiet groups model's five fixes (HEAL 2.9) are each a line under
 //! the marker of the rule it is a line of: a vote asked wakes a quiet copy
@@ -34,9 +34,6 @@
 //!
 //! A quiet copy costs nothing a tick: Node reads [`Quiet::ticks`] and makes
 //! no call. It needs a look only at [`Quiet::due`].
-//!
-//! Node does not call it yet: step HT owns Node's files until it ends, so
-//! the wiring waits for it (HEAL 6).
 
 use alloc::vec::Vec;
 

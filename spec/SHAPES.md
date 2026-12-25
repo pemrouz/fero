@@ -295,7 +295,7 @@ The boot record is the header, then:
 | 1 | project | `text` | A dir of another project is refused `wrong-project` | S (field) |
 | 2 | retired folder's epoch | `u64`, 0 for none | The folder the new holder renamed before it read it | S (field), P (encoding) |
 | 3 | end | `u64` | A bound in the retired folder that this holder never reads past, named before it reads the folder: the bytes of the folder's journal segments laid end to end in chain order, as they stood at the rename. With segments made at full size it is not where the rows end: that comes from the next folder's first chain number, as a segment's end comes from the next segment's name (`journal.4`; spec/SHELL.md 3.1) | S (field), P (encoding) |
-| 4 | peer id | `u64` | This copy's Raft id. *Slice 2's draft (HEAL 2.1, 3.1):* made from the member name and the disk id as section 2 draws it, so a wiped dir boots as a new peer. Slice 1 writes the member name's first 8 bytes here | P (question 5, closed for the dir) |
+| 4 | peer id | `u64` | This copy's Raft id. *Slice 2's draft (HEAL 2.1, 3.1):* made from the member name and the disk id as section 2 draws it, so a wiped dir boots as a new peer. `io` still makes its Raft ids from the name alone until HEAL 6's item owed to `io` lands | P (question 5, closed for the dir) |
 | 5 | checksum | `crc` over fields 1 to 4 | | N |
 
 ### 6.3 One journal row
@@ -484,7 +484,7 @@ A receiver that meets a verb it does not know ends the link *(reasoned: fail clo
 | 6 | nonce | 16 random bytes, fresh for each link | What the door's proof covers, from both sides, so a proof cannot be replayed (`cluster-credentials.1`, `cluster-credentials.2`). Sent from slice 1, so the shape does not change when the door turns on in slice 7 | S (field), P (size) |
 | 7 | disk id | `id16`; zero from a client and on a directory link from a client | *Slice 2's draft (HEAL 2.1, 3.2):* the sender's disk incarnation, 6.2 field 6, so a peer can make its peer id (section 2) and tell a wiped dir from the one it knew (`disk-incarnation.2`). In the bytes it comes after field 5 | N |
 | 8 | code hashes | `varint` count, then 16 bytes each | *Slice 2's draft (HEAL 2.14, 3.2):* the code this machine can run (`meta-catalog.3`), checked when a machine joins and by healing. Count 0 from a client. What a hash covers is the owner's (HEAL 7.3 item 4), so only its size is drawn | N |
-| 9 | fold versions | `varint` count, then each as section 8's fold version body: `data`'s schedule version `varint`, then fero's fold version `varint`; the pairs rising, by schedule version and then fold version | *Slice 2's draft (HEAL 2.14, 3.2):* the fold versions this machine's build can run (`fold-version.6`). A roll raises a group's fold version only once every copy in its config has said, by the `HELLO` of the life it runs now, that it can run it (HEAL 2.14, the format model's first finding). The resource versions it can speak are field 3's up to field 2's, so a raise of the resource's version (`cluster-version.2`) is counted from them in the same way. Count 0 from a client and on a directory link | N |
+| 9 | fold versions | `varint` count, then each as section 8's fold version body: `data`'s schedule version `varint`, then fero's fold version `varint`; the pairs rising strictly, by schedule version and then fold version, so a list has one form | *Slice 2's draft (HEAL 2.14, 3.2):* the fold versions this machine's build can run (`fold-version.6`). A roll raises a group's fold version only once every copy in its config has said, by the `HELLO` of the life it runs now, that it can run it (HEAL 2.14, the format model's first finding). The resource versions it can speak are field 3's up to field 2's, so a raise of the resource's version (`cluster-version.2`) is counted from them in the same way. Count 0 from a client and on a directory link | N |
 
 In the bytes, since slice 2's draft: fields 1 to 5, then 7, then 6, then 8, then 9.
 
@@ -535,7 +535,7 @@ In the bytes, since slice 2's draft: fields 1, 5, 2, 3, 4. The peer ids in field
 
 Then, by verb:
 
-| Verb | Slice | Fields after the common four | State |
+| Verb | Slice | Fields after the common five | State |
 |---|---|---|---|
 | `VOTE` | 1 | last log term `u64`; last log index `u64`. Flag bit 0: this is a pre-vote. Flag bit 1: sent for a leader transfer | S (pre-vote is a `VOTE` with a flag), P (bytes) |
 | `VOTED` | 1 | Flag bit 0: answers a pre-vote. Flag bit 1: refused | S (etcd), P (bytes) |
@@ -854,7 +854,7 @@ A tape file is a file header (6.2), file kind 3 and format version 1 in slice 1,
 | fsync done | the durable mark, a `u64`: the number of the kernel thread's last row the flush covers | S (the durable mark), P (as a row number) |
 | store call done | call number `varint`, result code `u8` | S (the input), slice 2 or later |
 | boot replay | one piece of a restore, which each open of a resource asks (spec/SHELL.md 2.6, "A copy's start"): its first and last chain numbers `u64`, then a `u8`, 1 on the restore's last piece and 0 on any other. The rows are in the journal. With several kernel threads Node is given only its group's rows between the two numbers, still named by their chain numbers; under `one`, every row | S (the input), P |
-| bad batch found | group, offset `u64` | S (the input), P |
+| bad batch found | group, then the bad batch's index `u64` and term `u64` from its row's head, as `REPAIR` names it (HEAL 2.12) | S (the input), P |
 | writes handed in | call 1's buffer as it was handed in: 10.2's writes and the main thread's own asks (10.1 call 1). Not a journal pointer: the batches do not exist before the kernel steps on the input (`input-recorder.1`) | N |
 | link up, link down | link `u32`; for up, the peer's `HELLO` body | N |
 | a take, a listen, a read of rows | the call's input in bytes (10.1): a take's buffer size; a listen's resource, flag and fields; a read's resource, buffer size and form `u8` (1 by key, 2 by row number, 3 a pass from a cursor, with or without one partition, 4 a count, 5 marks by a reader's name part), then that form's operands. A take and a listen change what the kernel sends next; a read changes nothing, but every crossing is an input (`input-recorder.6`) | N (V5-42) |
@@ -874,7 +874,7 @@ A tape file is a file header (6.2), file kind 3 and format version 1 in slice 1,
 
 **Whose row numbers.** Kinds 1, 4 and 25 name rows by the kernel thread's own numbers, counted from 1 in its life; under the test setting `one` they are the chain numbers. Kinds 2, 6 and 21 name them by the journal's chain numbers.
 
-**Slice 2's tape kinds** (HEAL 3.6). Each new input slice 2 makes is a tape kind, drawn at the step that first makes it, 26 and from 28 on in 11.10: a dial's answer, a snapshot written, a snapshot chunk received, a snapshot send ended, a snapshot piece loaded, free space and a directory message. A store's answer is kind 5, store call done, as drawn. Kind 7, bad batch found, will name the batch by the index and term from its row's head in place of an offset, as `REPAIR` does (HEAL 2.12), at the step that builds repair. A snapshot's cut makes effects, folded into the digest, not inputs. The front thread's counts for the two-snapshots cap and the hand-back's cap (HEAL 2.5) take kind 23 forms from 15, numbered at G6 and G9, and the watchdog's judgement handed to each group's thread (HEAL 2.8) its own form at G12; forms 13 and 14 are slice 4's.
+**Slice 2's tape kinds** (HEAL 3.6). Each new input slice 2 makes is a tape kind, drawn at the step that first makes it, 26 and from 28 on in 11.10: a dial's answer, a snapshot written, a snapshot chunk received, a snapshot send ended, a snapshot piece loaded, free space and a directory message. A store's answer is kind 5, store call done, as drawn. A snapshot's cut makes effects, folded into the digest, not inputs. The front thread's counts for the two-snapshots cap and the hand-back's cap (HEAL 2.5) take kind 23 forms from 15, numbered at G6 and G9, and the watchdog's judgement handed to each group's thread (HEAL 2.8) its own form at G12; forms 13 and 14 are slice 4's.
 
 **One legal form.** An event's body is exactly its length. A kind the reader does not know is refused, never skipped, since a replay must take every input. A journal pointer's count is at least 1, but inside a log read's entry (kind 21), which names one batch or none: a count of 0 has a first chain number of 0. A frame recorded whole is read by its 12 bytes of header and the body its length gives, no more, since a frame with a bad magic or checksum is still an input. A restore piece's first chain number is at most its last; with several kernel threads, a restore that finds no row of its group is one piece with none of its rows in it.
 
