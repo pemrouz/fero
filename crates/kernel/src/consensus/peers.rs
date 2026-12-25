@@ -34,8 +34,8 @@ impl Drive {
 
     /// Each copy's voters, by Raft id, given once. A copy that started
     /// before has none, so it follows and votes but never stands; it takes
-    /// them now, one at a time, as Raft takes a change of one voter
-    /// (HEAL 2.1, "The table's rows").
+    /// them now, one at a time, as Raft takes a change of one voter, and
+    /// its log's stored config takes them (HEAL 2.1, "The table's rows").
     ///
     /// # Panics
     /// When given twice, or when a voter is no server's: the caller's fault.
@@ -48,11 +48,15 @@ impl Drive {
         hush.voters(voters.iter().filter(|&&p| p != id).map(|&p| (server(p), p)));
         // Each copy's progress moves, which its floor reads: it is stirred.
         for (&key, c) in copies.iter_mut() {
+            let mut conf_state = pb::ConfState::default();
             for &v in voters.iter() {
                 let add =
                     pb::ConfChange { r#type: Some(pb::ConfChangeAddNode), node_id: Some(v), ..Default::default() };
-                c.node.apply_conf_change(&add);
+                conf_state = c.node.apply_conf_change(&add);
             }
+            // The log's stored config holds them too, so what is made from
+            // its storage names them.
+            c.log.config(conf_state);
             hush.give(&mut c.quiet);
             c.stir(key, stirred);
         }
@@ -72,8 +76,7 @@ impl Drive {
     /// a snapshot made from its storage would name.
     pub(crate) fn stored_voters(&self, key: super::Key) -> Option<Vec<u64>> {
         use raft::Storage;
-        let c = self.copies.get(&key)?;
-        Some(c.log.initial_state().map_or_else(|_| Vec::new(), |(_, cs)| cs.voters))
+        self.copies.get(&key).and_then(|c| c.log.initial_state().ok()).map(|(_, cs)| cs.voters)
     }
 }
 
