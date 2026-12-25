@@ -2468,6 +2468,11 @@ impl FullWorld {
             if s.threads.iter().any(|t| !t.queue.is_empty()) {
                 return Some(format!("server {k} has inputs waiting"));
             }
+            // A local reader's feed below the ring is pumped as the queues
+            // are, and under several threads a pump may wait for the tick.
+            if s.threads.iter().any(|t| t.node.feeds().any(|f| f.owed || f.next.is_some_and(|n| n < f.to))) {
+                return Some(format!("server {k} has a reader's log feed waiting"));
+            }
             if s.hub.busy() {
                 return Some(format!("server {k} has a hand-off on its way"));
             }
