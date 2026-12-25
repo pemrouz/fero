@@ -798,6 +798,26 @@ test('T8: under a world with the seam\'s sources, FERO_SERVER makes a bare open 
   })
 })
 
+test('T8: a client\'s hosts from a variable or a flag pass over the call\'s rendezvous; the call\'s own hosts beside it are refused (SURFACE 5.7)', async () => {
+  const seen: unknown[][] = []
+  const client = { resource: (...a: unknown[]) => { seen.push(a); return { name: a[0] } }, listen: () => {} }
+  useClient(client as unknown as Client)
+  try {
+    sourcesSeam(sources({ env: { FERO_HOSTS: 'a:1' } }))
+    await aroundMain({}, async () => {
+      assert.equal(await outcome(fero('items', { rendezvous: 'r:1' })), 'waiting', 'the open goes through the variable\'s hosts')
+      isConfig(await outcome(fero('items', { hosts: 'c:1', rendezvous: 'r:1' })), /both hosts and rendezvous/)
+    })
+    sourcesSeam(sources({ argv: ['--fero.hosts=f:1'] }))
+    await aroundMain({}, async () => {
+      assert.equal(await outcome(fero('items', { hosts: 'c:1', rendezvous: 'r:1' })), 'waiting', 'the flag\'s hosts are over the call\'s')
+    })
+    assert.deepEqual(seen.map((a) => a.slice(0, 2)), [['items', ['a:1']], ['items', ['f:1']]], 'each open\'s seeds are the layer\'s hosts')
+  } finally {
+    useClient(null)
+  }
+})
+
 test('T8: under a world with no seam, the process\'s own variables and flags are not read', async () => {
   const had = process.env['FERO_SERVER']
   process.env['FERO_SERVER'] = 'true'
