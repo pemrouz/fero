@@ -1,13 +1,13 @@
 //! Small groups drawn at random, to check the page's properties over many
 //! pasts (spec/HEAL.md 2.15, "Which log"). Each draw runs a group of three
-//! to five voters under a plain Raft stand-in, as the terms model does:
-//! elections at a new term won by a majority whose logs the candidate's is
-//! at least as up to date as, appends by any leader still at its term,
-//! replication to a follower at or below that term (its log cut where it
-//! parts and filled to a drawn index, its commit raised to the leader's,
-//! up to that index), and a leader's commit at a majority's match on an
-//! entry of its own term, each such write acknowledged. Then copies are
-//! lost for good, the rest answer, and the recovery runs.
+//! to five voters, five in half the draws, under a plain Raft stand-in, as
+//! the terms model does: elections at a new term won by a majority whose
+//! logs the candidate's is at least as up to date as; appends to a follower
+//! at or below the leader's term, its log cut where it parts and filled to
+//! a drawn index, its commit raised to the leader's up to that index; and a
+//! leader's commit at a majority's match on an entry of its own term, each
+//! such write acknowledged. Then copies are lost for good, the rest answer,
+//! and the recovery runs.
 //!
 //! The checks are written apart from `recover.rs`: they read the logs
 //! entry by entry, not by runs.
@@ -16,10 +16,11 @@ use kernel::recover::{Fx, Log, Outcome, Recover, Run, NEVER};
 
 use super::{same, E, GROUP, INC, T0};
 
-/// Draws a recovery checks.
-const DRAWS: u64 = 3_000;
-/// Steps a draw runs before its copies are lost.
-const STEPS: u64 = 40;
+/// Pasts drawn.
+const DRAWS: u64 = 1_500;
+/// Rounds a past runs; after each, the recovery is checked from every set
+/// of one or two answering copies, and at the end from every set.
+const ROUNDS: u64 = 12;
 
 struct Draw(u64);
 
@@ -27,6 +28,16 @@ impl Draw {
     fn below(&mut self, n: u64) -> u64 {
         self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         (self.0 >> 33) % n
+    }
+
+    fn at(&mut self, n: usize) -> usize {
+        usize::try_from(self.below(n as u64)).unwrap()
+    }
+
+    fn shuffle<T>(&mut self, v: &mut [T]) {
+        for k in (1..v.len()).rev() {
+            v.swap(k, self.at(k + 1));
+        }
     }
 }
 
@@ -55,15 +66,9 @@ impl Copy {
     }
 }
 
-/// A leader: its copy, its term and each copy's match.
-struct Lead {
-    who: usize,
-    term: u64,
-    matched: Vec<u64>,
-}
-
-/// One draw's group after its steps, the voters that answer, and the
-/// writes acknowledged.
+/// One draw's group after a round, the voters that answer, and the writes
+/// acknowledged.
+#[derive(Clone)]
 pub struct Past {
     copies: Vec<Copy>,
     alive: Vec<usize>,
@@ -79,55 +84,42 @@ fn peer(k: usize) -> u64 {
 }
 
 impl Past {
-    fn draw(seed: u64) -> Past {
+    /// One drawn past, as it stands after each round. A round is an
+    /// election at a new term; when a bare majority of voters whose logs are
+    /// no more up to date than the candidate's grant it, the leader appends
+    /// one or two entries and sends each follower up to two appends, in a
+    /// drawn order, each of which may not come.
+    fn draw(seed: u64) -> Vec<Past> {
         let mut d = Draw(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
-        let n = 3 + usize::try_from(d.below(3)).unwrap();
+        let n = if d.below(2) == 0 { 5 } else { 3 + usize::try_from(d.below(2)).unwrap() };
         let majority = n / 2 + 1;
         let mut copies = vec![Copy::default(); n];
-        let mut leads: Vec<Lead> = Vec::new();
         let mut acked: Vec<(u64, u64)> = Vec::new();
-        for _ in 0..STEPS {
-            match d.below(4) {
-                0 => {
-                    let x = usize::try_from(d.below(n as u64)).unwrap();
-                    let term = copies.iter().map(|c| c.term).max().unwrap_or(0) + 1;
-                    let me = (copies[x].last_term(), copies[x].last());
-                    let voters: Vec<usize> = (0..n)
-                        .filter(|&v| v == x || (d.below(3) > 0 && (copies[v].last_term(), copies[v].last()) <= me))
-                        .collect();
-                    copies[x].term = term;
-                    if voters.len() >= majority {
-                        for &v in &voters {
-                            copies[v].term = term;
-                        }
-                        let mut matched = vec![0; n];
-                        matched[x] = copies[x].last();
-                        leads.push(Lead { who: x, term, matched });
-                    }
+        let mut states = Vec::new();
+        for _ in 0..ROUNDS {
+            let x = d.at(n);
+            let term = copies.iter().map(|c| c.term).max().unwrap_or(0) + 1;
+            copies[x].term = term;
+            let key = |c: &Copy| (c.last_term(), c.last());
+            let mut up: Vec<usize> = (0..n).filter(|&v| v != x && key(&copies[v]) <= key(&copies[x])).collect();
+            d.shuffle(&mut up);
+            if up.len() + 1 >= majority {
+                for &v in &up[..majority - 1] {
+                    copies[v].term = term;
                 }
-                1 => {
-                    let live: Vec<usize> =
-                        (0..leads.len()).filter(|&l| copies[leads[l].who].term == leads[l].term).collect();
-                    if let Some(&l) = live.get(usize::try_from(d.below(live.len().max(1) as u64)).unwrap()) {
-                        let (who, term) = (leads[l].who, leads[l].term);
-                        for _ in 0..=d.below(2) {
-                            copies[who].log.push(term);
-                        }
-                        leads[l].matched[who] = copies[who].last();
-                    }
+                for _ in 0..=d.below(2) {
+                    copies[x].log.push(term);
                 }
-                _ => {
-                    let live: Vec<usize> =
-                        (0..leads.len()).filter(|&l| copies[leads[l].who].term == leads[l].term).collect();
-                    let Some(&l) = live.get(usize::try_from(d.below(live.len().max(1) as u64)).unwrap()) else {
-                        continue;
-                    };
-                    let (who, term) = (leads[l].who, leads[l].term);
-                    let f = usize::try_from(d.below(n as u64)).unwrap();
-                    if f == who || copies[f].term > term {
+                let mut matched = vec![0; n];
+                matched[x] = copies[x].last();
+                let mut sends: Vec<usize> = (0..n).filter(|&f| f != x).flat_map(|f| [f, f]).collect();
+                sends.retain(|_| d.below(5) < 2);
+                d.shuffle(&mut sends);
+                for f in sends {
+                    if copies[f].term > term {
                         continue;
                     }
-                    let lead = copies[who].clone();
+                    let lead = copies[x].clone();
                     let prev = common(&copies[f].log, &lead.log);
                     let to = prev + d.below(lead.last() - prev + 1);
                     let c = &mut copies[f];
@@ -136,25 +128,31 @@ impl Past {
                         c.log = lead.log[..usize::try_from(to).unwrap()].to_vec();
                     }
                     c.commit = c.commit.max(lead.commit.min(to));
-                    let m = &mut leads[l].matched;
-                    m[f] = m[f].max(to);
-                    let mut ms = m.clone();
+                    matched[f] = matched[f].max(to);
+                    let mut ms = matched.clone();
                     ms.sort_unstable();
                     let n_at = ms[n - majority];
                     if n_at > lead.commit && lead.at(n_at) == Some(term) {
                         for i in lead.commit + 1..=n_at {
                             acked.push((i, lead.at(i).unwrap()));
                         }
-                        copies[who].commit = n_at;
+                        copies[x].commit = n_at;
                     }
                 }
             }
+            states.push(Past { copies: copies.clone(), alive: Vec::new(), acked: acked.clone() });
         }
-        let mut alive: Vec<usize> = (0..n).filter(|_| d.below(2) == 0).collect();
-        if alive.is_empty() {
-            alive.push(usize::try_from(d.below(n as u64)).unwrap());
-        }
-        Past { copies, alive, acked }
+        states
+    }
+
+    /// The same past with the copies in `set`, a bit a copy, answering.
+    fn answering(&self, set: u32) -> Past {
+        let alive = (0..self.copies.len()).filter(|&k| set >> k & 1 == 1).collect();
+        Past { alive, ..self.clone() }
+    }
+
+    fn voters_answering(&self) -> Vec<u64> {
+        self.alive.iter().map(|&k| peer(k)).collect()
     }
 
     fn voters(&self) -> Vec<u64> {
@@ -185,14 +183,22 @@ impl Past {
     }
 }
 
-/// Runs `check` over every draw's past and its recovery, naming the first
-/// draw it fails on.
+/// Runs `check` over every draw's past and each set of copies that may
+/// answer, naming the first it fails on.
 fn each(check: impl Fn(&Past, &Fx) -> Result<(), String>) -> Result<(), String> {
     for seed in 1..=DRAWS {
-        let past = Past::draw(seed);
-        let (out, fx) = past.recover();
-        same(&format!("draw {seed}'s outcome"), out, Outcome::Restart)?;
-        check(&past, &fx).map_err(|why| format!("draw {seed}: {why}"))?;
+        let states = Past::draw(seed);
+        for (round, drawn) in states.iter().enumerate() {
+            let end = round + 1 == states.len();
+            for set in (1..1u32 << drawn.copies.len()).filter(|s| end || s.count_ones() <= 2) {
+                let past = drawn.answering(set);
+                let (out, fx) = past.recover();
+                same(&format!("draw {seed}'s outcome"), out, Outcome::Restart)?;
+                check(&past, &fx).map_err(|why| {
+                    format!("draw {seed}, round {round}, answering {:?}: {why}", past.voters_answering())
+                })?;
+            }
+        }
     }
     Ok(())
 }

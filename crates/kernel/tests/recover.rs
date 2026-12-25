@@ -6,6 +6,26 @@
 //! Node does not call `recover.rs` yet (HEAL 6), so no world reaches its
 //! markers and `sim-run kernel-events --off` turns no table red for them:
 //! these rows are their bites.
+//!
+//! Plants made by hand, each in a temporary edit, and the rows they
+//! turned red:
+//! - the model's first change left out, `Push::rose` naming no link:
+//!   `a_link_is_checked_again_once_the_home_incarnation_rises`,
+//!   `a_link_down_is_named_no_more`;
+//! - the model's second change left out, a failed check naming the
+//!   asker's incarnation, not the server's:
+//!   `a_wrong_cluster_answer_names_the_servers_home_incarnation`,
+//!   `a_check_from_a_newer_incarnation_restarts_the_home_copy`;
+//! - the known order left out, every log in Raft's order:
+//!   `rafts_order_loses_a_known_committed_write_on_five_voters`,
+//!   `with_list_it_lists_and_restarts_nothing` and the drawn check that no
+//!   known-committed entry is lost (on five voters, two answering);
+//! - the listing's trim not started again at each term, so a term's spans
+//!   lose the indices an earlier term named:
+//!   `each_lost_entry_is_named_once_by_term_then_index` and the drawn
+//!   listing;
+//! - a voter heard exactly `election.ms` ago taken as still answering:
+//!   `a_voter_unheard_for_election_ms_is_dropped`.
 
 extern crate alloc;
 
