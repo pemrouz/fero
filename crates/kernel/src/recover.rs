@@ -32,6 +32,10 @@
 //! (HEAL 7.2 item 12).
 
 use alloc::vec::Vec;
+use core::cmp::Reverse;
+
+use rule::rule;
+use wire::num::{ix64, len64};
 
 /// A time that never comes, and a voter never heard.
 pub const NEVER: u64 = u64::MAX;
@@ -218,6 +222,7 @@ pub struct Recover {
     voters: Vec<u64>,
     slots: Vec<Slot>,
     runs: Vec<Run>,
+    agrees: Vec<u64>,
     spans: Vec<Lost>,
     said: bool,
     counts: Counts,
@@ -229,16 +234,18 @@ impl Recover {
     /// as `wait_ms`; `list` is the call's `{ list }`.
     #[must_use]
     pub fn new(group: u16, incarnation: u64, voters: &[u64], wait_ms: u64, list: bool, now: u64) -> Recover {
-        let _ = voters;
+        let mut slots = Vec::new();
+        slots.resize(voters.len(), Slot::default());
         Recover {
             group,
             incarnation,
             wait_ms,
             list,
             asked: now,
-            voters: Vec::new(),
-            slots: Vec::new(),
+            voters: voters.to_vec(),
+            slots,
             runs: Vec::new(),
+            agrees: Vec::new(),
             spans: Vec::new(),
             said: false,
             counts: Counts::default(),
@@ -267,20 +274,196 @@ impl Recover {
     /// [`NEVER`] once given.
     #[must_use]
     pub const fn due(&self) -> u64 {
-        NEVER
+        if self.said {
+            NEVER
+        } else {
+            self.asked.saturating_add(self.wait_ms)
+        }
     }
 
-    /// `from`'s answer.
+    /// `from`'s answer, kept once if `from` is a voter and it holds
+    /// together.
     pub fn answered(&mut self, from: u64, log: &Log<'_>) -> Taken {
-        let _ = (from, log);
-        Taken::Late
+        let Some(k) = self.voters.iter().position(|&v| v == from) else {
+            self.counts.strangers += 1;
+            return Taken::Stranger;
+        };
+        let taken = if self.said {
+            Taken::Late
+        } else if self.slots[k].answered {
+            Taken::Twice
+        } else if !holds(log) {
+            Taken::Bad
+        } else {
+            let at = len64(&self.runs);
+            self.runs.extend_from_slice(log.runs);
+            let to = len64(&self.runs);
+            self.slots[k] = Slot { answered: true, term: log.term, commit: log.commit, last: log.last, from: at, to };
+            return Taken::Kept;
+        };
+        let c = &mut self.counts;
+        *match taken {
+            Taken::Late => &mut c.late,
+            Taken::Twice => &mut c.twice,
+            _ => &mut c.bad,
+        } += 1;
+        taken
     }
 
     /// The outcome at `now`, once: `heard` is each voter's last ping time,
     /// in the voters' order, [`NEVER`] for none.
     pub fn look(&mut self, now: u64, heard: &[u64], fx: &mut Fx) -> Outcome {
-        let _ = (now, heard, fx);
-        Outcome::Wait
+        if self.said {
+            return Outcome::Said;
+        }
+        if now < self.due() && self.slots.iter().any(|s| !s.answered) {
+            return Outcome::Wait;
+        }
+        self.said = true;
+        fx.clear();
+        for (k, s) in self.slots.iter().enumerate() {
+            let at = heard.get(k).copied().unwrap_or(NEVER);
+            // HEAL 2.15: a voter heard within `election.ms` still answers.
+            if !s.answered && rule!("recover.2", at != NEVER && now.saturating_sub(at) < self.wait_ms, off = false) {
+                return Outcome::Refused { voter: self.voters[k] };
+            }
+        }
+        let Some((p, past)) = self.pick() else {
+            return Outcome::Empty;
+        };
+        fx.pick = self.voters[ix64(p)];
+        fx.past = past;
+        self.agrees.clear();
+        for k in 0..len64(&self.slots) {
+            let a = self.agree(k, p);
+            self.agrees.push(a);
+        }
+        rule!("recover.1", {
+            self.list(p, fx);
+        });
+        if self.list {
+            return Outcome::Listed;
+        }
+        let pick = self.slots[ix64(p)];
+        for (s, &v) in self.slots.iter().zip(&self.voters) {
+            if s.answered {
+                fx.config.push(v);
+            }
+        }
+        fx.config.sort_unstable();
+        for v in &fx.config {
+            let k = self.voters.iter().position(|w| w == v).unwrap_or_default();
+            fx.agree.push(self.agrees[k]);
+        }
+        fx.incarnation = rule!("meta-directory.2", self.incarnation + 1, off = self.incarnation);
+        let top = self.slots.iter().filter(|s| s.answered).map(|s| s.term).max().unwrap_or(pick.term);
+        fx.term = rule!("recover.3", top, off = pick.term);
+        fx.first = first(self.runs_of(p));
+        fx.last = pick.last;
+        Outcome::Restart
+    }
+
+    fn runs_of(&self, k: u64) -> &[Run] {
+        let s = &self.slots[ix64(k)];
+        &self.runs[ix64(s.from)..ix64(s.to)]
+    }
+
+    /// The known order's pick (HEAL 2.15, "Which log"), by its place in the
+    /// voters, with the highest commit an answering copy knows; none with
+    /// no answer.
+    fn pick(&self) -> Option<(u64, u64)> {
+        let mut known: Option<(u64, u64)> = None;
+        for k in 0..len64(&self.slots) {
+            let s = &self.slots[ix64(k)];
+            if s.answered && known.is_none_or(|(c, _)| s.commit > c) {
+                known = Some((s.commit, k));
+            }
+        }
+        let (commit, knower) = known?;
+        let at = if commit == 0 { 0 } else { term_at(self.runs_of(knower), commit) };
+        let mut best: Option<((u64, u64), u64, u64)> = None;
+        for k in 0..len64(&self.slots) {
+            let s = &self.slots[ix64(k)];
+            let runs = self.runs_of(k);
+            // Log matching: a log whose entry at the highest known commit
+            // has the knower's term holds every entry known committed.
+            if !s.answered
+                || !rule!("recover.3", commit == 0 || (s.last >= commit && term_at(runs, commit) == at), off = true)
+            {
+                continue;
+            }
+            let key = rule!("recover.3", (runs.last().map_or(0, |r| r.term), s.last), off = (0, s.last));
+            let peer = self.voters[ix64(k)];
+            if best.is_none_or(|(b, bp, _)| key > b || (key == b && peer < bp)) {
+                best = Some((key, peer, k));
+            }
+        }
+        best.map(|(_, _, k)| (k, commit))
+    }
+
+    /// Copy `x`'s last index that agrees with the pick `p`. Agreement is a
+    /// prefix (log matching), so it is a search over the indices both logs
+    /// show; below either's first index, `x` agrees up to its own commit,
+    /// which the pick holds.
+    fn agree(&self, x: u64, p: u64) -> u64 {
+        let (sx, sp) = (&self.slots[ix64(x)], &self.slots[ix64(p)]);
+        if x == p || !sx.answered {
+            return if x == p { sp.last } else { 0 };
+        }
+        let (rx, rp) = (self.runs_of(x), self.runs_of(p));
+        let top = sx.last.min(sp.last);
+        let low = sx.commit.min(top);
+        let start = low.max(first(rx)).max(first(rp));
+        if start > top {
+            return low;
+        }
+        let same = |i: u64| term_at(rx, i) == term_at(rp, i);
+        if !same(start) {
+            return if start > low { low } else { start - 1 };
+        }
+        let (mut a, mut b) = (start, top);
+        while a < b {
+            let mid = a + (b - a).div_ceil(2);
+            if same(mid) {
+                a = mid;
+            } else {
+                b = mid - 1;
+            }
+        }
+        a
+    }
+
+    /// The listing's writes (`recover.1`): each answering copy's entries
+    /// past its agreement, each entry once, by term and then index, each
+    /// span held whole by its holder.
+    fn list(&mut self, p: u64, fx: &mut Fx) {
+        self.spans.clear();
+        for k in 0..len64(&self.slots) {
+            let s = &self.slots[ix64(k)];
+            let a = self.agrees[ix64(k)];
+            if k == p || !s.answered || a >= s.last {
+                continue;
+            }
+            let runs = &self.runs[ix64(s.from)..ix64(s.to)];
+            for (j, r) in runs.iter().enumerate() {
+                let end = runs.get(j + 1).map_or(s.last, |n| n.first - 1);
+                let from = r.first.max(a + 1);
+                if from <= end {
+                    self.spans.push(Lost { from, to: end, term: r.term, holder: self.voters[ix64(k)] });
+                }
+            }
+        }
+        self.spans.sort_unstable_by_key(|l| (l.term, l.from, Reverse(l.to)));
+        let (mut term, mut end) = (0, 0);
+        for l in &self.spans {
+            if l.term != term {
+                (term, end) = (l.term, 0);
+            }
+            if l.to > end {
+                fx.lost.push(Lost { from: l.from.max(end + 1), ..*l });
+                end = l.to;
+            }
+        }
     }
 
     /// The room its lists hold, in bytes.
@@ -288,8 +471,33 @@ impl Recover {
     #[must_use]
     pub fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.voters) + cap(&self.slots) + cap(&self.runs) + cap(&self.spans)
+        cap(&self.voters) + cap(&self.slots) + cap(&self.runs) + cap(&self.agrees) + cap(&self.spans)
     }
+}
+
+/// Whether an answer holds together ([`Log`]).
+fn holds(log: &Log<'_>) -> bool {
+    let (Some(head), Some(tail)) = (log.runs.first(), log.runs.last()) else {
+        return log.last == 0 && log.commit == 0;
+    };
+    let rising = log.runs.windows(2).all(|w| w[0].first < w[1].first && w[0].term < w[1].term);
+    rising
+        && head.first >= 1
+        && head.first <= log.commit.max(1)
+        && log.commit <= log.last
+        && tail.first <= log.last
+        && tail.term <= log.term
+}
+
+/// A log's first index, 1 for an empty one.
+fn first(runs: &[Run]) -> u64 {
+    runs.first().map_or(1, |r| r.first)
+}
+
+/// The term of entry `i`, which the runs show.
+fn term_at(runs: &[Run], i: u64) -> u64 {
+    let at = runs.partition_point(|r| r.first <= i);
+    runs[at - 1].term
 }
 
 /// What a copy does with a Raft frame, by the incarnation it names.
@@ -331,9 +539,25 @@ impl Fence {
         self.dropped
     }
 
-    /// A frame of `incarnation`.
+    /// A frame of `incarnation`: one compare when it is the copy's own.
+    #[inline]
     pub fn frame(&mut self, incarnation: u64) -> Frame {
-        let _ = incarnation;
+        if incarnation == self.incarnation {
+            Frame::Keep
+        } else {
+            self.other(incarnation)
+        }
+    }
+
+    #[cold]
+    fn other(&mut self, incarnation: u64) -> Frame {
+        if rule!("meta-directory.2", incarnation < self.incarnation, off = false) {
+            self.dropped += 1;
+            return Frame::Drop;
+        }
+        if self.home(incarnation) {
+            return Frame::Restart;
+        }
         Frame::Keep
     }
 
@@ -341,14 +565,13 @@ impl Fence {
     /// the copy restarts.
     #[must_use]
     pub fn home(&self, incarnation: u64) -> bool {
-        let _ = incarnation;
-        false
+        rule!("meta-directory.3", incarnation > self.incarnation, off = false)
     }
 
     /// The copy's own log applied a recover record of `incarnation`: a
-    /// kept copy's fence moves up to it.
+    /// kept copy's fence moves up to it, never down.
     pub fn raise(&mut self, incarnation: u64) {
-        let _ = incarnation;
+        self.incarnation = self.incarnation.max(incarnation);
     }
 }
 
@@ -375,8 +598,18 @@ pub enum Check {
 /// A check that names `asked` at a server whose home incarnation is `home`.
 #[must_use]
 pub fn check(asked: u64, home: u64) -> Check {
-    let _ = (asked, home);
-    Check::Pass
+    if asked == 0 || asked == home {
+        return Check::Pass;
+    }
+    // The model's second change: the answer names the server's (field 13).
+    let named = rule!("meta-directory.7", home, off = 0);
+    if asked < home {
+        Check::Older { home: named }
+    } else if rule!("meta-directory.3", asked > home, off = false) {
+        Check::Newer { home: named }
+    } else {
+        Check::Pass
+    }
 }
 
 /// The links of one resource on a server, each with the home incarnation
@@ -397,24 +630,38 @@ impl Push {
     /// `link` is up at home incarnation `home`: whether its first ask
     /// carries the check whatever the resource's asks.
     pub fn up(&mut self, link: u32, home: u64) -> bool {
-        let _ = (link, home);
-        false
+        match self.links.binary_search_by_key(&link, |l| l.0) {
+            Ok(at) => self.links[at].1 = 0,
+            Err(at) => self.links.insert(at, (link, 0)),
+        }
+        rule!("meta-directory.7", home > 0, off = false)
     }
 
     /// `link`'s check passed at `incarnation`.
     pub fn passed(&mut self, link: u32, incarnation: u64) {
-        let _ = (link, incarnation);
+        if let Ok(at) = self.links.binary_search_by_key(&link, |l| l.0) {
+            self.links[at].1 = incarnation;
+        }
     }
 
     /// `link` is down.
     pub fn down(&mut self, link: u32) {
-        let _ = link;
+        if let Ok(at) = self.links.binary_search_by_key(&link, |l| l.0) {
+            self.links.remove(at);
+        }
     }
 
     /// The home incarnation is now `home`: the links whose check passed
-    /// below it, each to send a hint with the check on (`ASK` kind 5).
+    /// below it, rising, each to send a hint with the check on (`ASK` kind
+    /// 5).
     pub fn rose(&self, home: u64, out: &mut Vec<u32>) {
-        let _ = (home, out);
+        rule!("meta-directory.7", {
+            for &(link, at) in &self.links {
+                if at < home {
+                    out.push(link);
+                }
+            }
+        });
     }
 
     /// The room its list holds, in bytes.
