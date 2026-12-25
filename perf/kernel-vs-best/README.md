@@ -7,7 +7,7 @@ This bench times the kernel ([crates/kernel](../../crates/kernel/README.md)) aga
 | `run.sh` | one stamped run: commit, toolchain, way of building, `calls.mjs`, start time, builds on the box, then the bench |
 | `src/main.rs` | the store frame (PK8), `equals`, the counted lines, the bars, `count`'s arguments |
 | `src/step.rs` | the frames of PK1 to PK6: each side's step and client, the checks, the clock check |
-| `src/step/count.rs` | `count`: one side alone, a stream's among them |
+| `src/step/count.rs` | `count`: one side alone, the rowless ones among them |
 | `src/equals_cases.rs` | `equals`' nine cases, a copy of the makers in `crates/wire/tests/equals_common/shared.rs` |
 | `bytes/` | the crate `place-bytes`: the kernel's place written as bytes, line for line after `place.rs` and `chunks.rs`, for PK8 only |
 | `best/` | best's Rust core. Its code does not change: a change there moves every bar |
@@ -32,7 +32,7 @@ CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release --manifest-pa
 valgrind --tool=cachegrind --cache-sim=yes --LL=2097152,16,64 perf/kernel-vs-best/target/release/kernel-vs-best count kernel 64 200
 ```
 
-A side's count a record is its run with 200 steps less its run with 0, over 51,200 records, less the same for its client (`kernel-client`, `best-client`). The lock side is read the same way, each run with `names`, and its last-level misses from cachegrind's `DLmr`, `DLmw` and `ILmr`. On the kernel's side half of `wire::crc::update` is the CRC timed again outside the step; take it out. `follower` less `follower-leader`, both at 1 writer and 200 steps, is PK4's kernel side alone. `stream`, `stream-follower` and `stream-follower-leader` are `kernel`, `follower` and `follower-leader` on groups that keep no rows (spec/SURFACE.md 5.18), each ask a whole-row set with no guard, and are read the same way. The last cache level is set to 2 MiB, one core's own.
+A side's count a record is its run with 200 steps less its run with 0, over 51,200 records, less the same for its client (`kernel-client`, `best-client`). The lock side is read the same way, each run with `names`, and its last-level misses from cachegrind's `DLmr`, `DLmw` and `ILmr`. On the kernel's side half of `wire::crc::update` is the CRC timed again outside the step; take it out. `follower` less `follower-leader`, both at 1 writer and 200 steps, is PK4's kernel side alone. `rowless`, `rowless-follower` and `rowless-follower-leader` are `kernel`, `follower` and `follower-leader` on groups that keep no rows (spec/SURFACE.md 5.18), each ask a whole-row set with no guard, and are read the same way. The last cache level is set to 2 MiB, one core's own.
 
 ## What every frame holds alike
 

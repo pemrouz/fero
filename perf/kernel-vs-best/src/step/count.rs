@@ -1,7 +1,7 @@
 //! `count`: one side of the bench alone for cachegrind, a step of the
-//! bench's own split from it (`step.rs`). The stream's sides run the
+//! bench's own split from it (`step.rs`). The `rowless` sides run the
 //! kernel's on a group that keeps no rows (spec/SURFACE.md 5.18), its asks
-//! guardless whole-row sets: a stream takes no guard.
+//! guardless whole-row sets: such a group takes no guard.
 
 use std::hint::black_box;
 
@@ -20,8 +20,8 @@ use super::{best_round, kernel_round, Asks, BestSide, Follower, Leader, Shape, S
 /// untimed round, then `steps` steps more, where only `follower` has the
 /// follower apply each step's batch from its bytes and take; so
 /// `follower`'s count less `follower-leader`'s is the follower's alone.
-/// `stream`, `stream-follower` and `stream-follower-leader` are `kernel`,
-/// `follower` and `follower-leader` on groups that keep no rows.
+/// `rowless`, `rowless-follower` and `rowless-follower-leader` are
+/// `kernel`, `follower` and `follower-leader` on groups that keep no rows.
 /// With `names` above 0, the kernel's sides are the lock side
 /// ([`super::KernelClient`]), and each says how many fences its table holds.
 pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize, rows: u32, names: u32) {
@@ -31,9 +31,9 @@ pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize, rows: u32,
         g.fences(&mut |_, _, _, _| n += 1);
         println!("count: {names} names, {n} fences");
     };
-    // A stream's side is the kernel's side of the same name on groups that
-    // keep no rows; a stream takes no lock, and any other is no side.
-    let (keep, plain) = match side.strip_prefix("stream") {
+    // A rowless side is the kernel's side of the same name on groups that
+    // keep no rows; such a group takes no lock, and any other is no side.
+    let (keep, plain) = match side.strip_prefix("rowless") {
         Some("") if names == 0 => (false, "kernel"),
         Some(rest) if names == 0 && rest.starts_with("-follower") => (false, &rest[1..]),
         Some(_) => (true, ""),
@@ -90,8 +90,8 @@ pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize, rows: u32,
             fences(&l.g);
         }
         _ => panic!(
-            "count: the side is kernel, kernel-client, best, best-client, follower, follower-leader, stream, \
-             stream-follower or stream-follower-leader, not {side}, and best's and a stream's take no names"
+            "count: the side is kernel, kernel-client, best, best-client, follower, follower-leader, rowless, \
+             rowless-follower or rowless-follower-leader, not {side}, and best's and a rowless one's take no names"
         ),
     }
 }

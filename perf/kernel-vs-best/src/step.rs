@@ -196,7 +196,7 @@ struct KernelClient {
     value: Vec<u8>,
     keys: Keys,
     names: u32,
-    /// Whether its asks are a stream's: guardless, since a stream takes no guard.
+    /// Whether its asks are for a group that keeps no rows: guardless, since such a group takes none.
     rowless: bool,
 }
 
@@ -256,7 +256,7 @@ impl KernelClient {
         }
     }
 
-    /// A stream's asks, as `make`'s with no guard, in a loop of their own so the plain one pays
+    /// The asks of a group that keeps no rows, as `make`'s with no guard, in a loop of their own so the plain one pays
     /// one test a step for them.
     fn make_rowless(&mut self, a: &Asks, from: usize, count: usize) {
         for c in from..from + count {
@@ -296,7 +296,7 @@ struct Leader {
     held: Vec<Vec<u8>>,
     /// Whether the asks are `count`'s lock side's.
     locks: bool,
-    /// Whether the group keeps no rows, a stream's (spec/SURFACE.md 5.18), whose take hands on no notice.
+    /// Whether the group keeps no rows (spec/SURFACE.md 5.18), so its take hands on no notice.
     rowless: bool,
 }
 
@@ -311,7 +311,7 @@ impl Leader {
     }
 
     /// [`Leader::new`], on a group that keeps rows only with `keep`: else a
-    /// stream's, its rows set with no guard.
+    /// group that keeps no rows, its rows set with no guard.
     fn new_as(
         writers: u64,
         rows: u32,
@@ -394,10 +394,10 @@ impl Leader {
         self.asks = recycle(asks);
         let taken = self.answers.iter().filter(|a| a.1.is_some()).count();
         assert!(self.answers.len() == spans.len(), "every ask answered at the commit");
-        // Under locks a row's second ask in a step is taken too, its notice folded (5.15). A stream makes none.
+        // Under locks a row's second ask in a step is taken too, its notice folded (5.15). A rowless group makes none.
         let n = self.fx.notices.len();
         let noticed = if self.rowless { n == 0 } else { n == taken || self.locks && n < taken };
-        assert!(noticed && self.fx.arena.is_empty(), "a notice a row taken, none on a stream, no bytes");
+        assert!(noticed && self.fx.arena.is_empty(), "a notice a row taken, none on a rowless group, no bytes");
         self.taken += u64::try_from(taken).expect("a count");
         // The CRC alone over the batch just sealed, outside the step's
         // clock: what of the seal it is.

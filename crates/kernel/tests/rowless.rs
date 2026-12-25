@@ -1,7 +1,7 @@
-//! A resource that keeps no rows, which API.md calls a stream
-//! (`stream-rows.1`; spec/SURFACE.md 5.18; DESIGN 2.5, "A resource that
-//! keeps no rows"), on a group whose flag is set by the call Node makes at
-//! the open:
+//! A group that keeps no rows, a group of a resource opened with `rows:
+//! false`, which API.md calls a stream (`stream-rows.1`; spec/SURFACE.md
+//! 5.18; DESIGN 2.5, "A resource that keeps no rows"), its flag set by the
+//! call Node makes at the open:
 //!
 //! - R1, a leader's judge: a whole-row set with no guard, op, ttl or tie is
 //!   taken as a plain group takes it, a batch's, a marked write's and a bare
@@ -33,15 +33,15 @@ use wire::{Keys, Reader};
 
 /// A copy of a group that keeps no rows, told so as Node tells it at the
 /// open, before anything else.
-fn stream_copy() -> Bench {
+fn rowless_copy() -> Bench {
     let mut b = Bench::follower();
     b.g.keep_rows(false);
     b
 }
 
 /// The same, leading in term 1.
-fn stream() -> Bench {
-    let mut b = stream_copy();
+fn rowless() -> Bench {
+    let mut b = rowless_copy();
     b.gain(1);
     b
 }
@@ -71,7 +71,7 @@ fn end_rows(b: &Bench) -> usize {
 /// Whether a copy holds no row anywhere: no key in the index, no place or
 /// overlay key at the log end (its walk reads every place given), none
 /// applied, and none counted.
-fn rowless(b: &Bench) -> bool {
+fn holds_no_row(b: &Bench) -> bool {
     b.g.key_index().is_empty() && end_rows(b) == 0 && b.rows().is_empty() && b.g.count() == 0
 }
 
@@ -91,9 +91,9 @@ fn cut_rows(b: &Bench) -> u32 {
 }
 
 /// R1: a whole-row set, a batch of them, a deriver's marked write and a
-/// bare mark are taken on a stream as on a plain group: the same answers,
-/// the same records byte for byte, each answer's version its record's. The
-/// apply makes no notice and no row, and the tables come out the same.
+/// bare mark are taken as on a plain group: the same answers, the same
+/// records byte for byte, each answer's version its record's. The apply
+/// makes no notice and no row, and the tables come out the same.
 #[test]
 fn r1_a_set_a_batch_a_marked_write_and_a_bare_mark_are_taken_as_a_plain_group_takes_them() {
     let asks = [
@@ -103,7 +103,7 @@ fn r1_a_set_a_batch_a_marked_write_and_a_bare_mark_are_taken_as_a_plain_group_ta
         bare(1, 6 * 256 + 255),
         set("x", &[], Value::Int(4)),
     ];
-    let (mut s, mut p) = (stream(), Bench::lead(1));
+    let (mut s, mut p) = (rowless(), Bench::lead(1));
     for a in &asks {
         assert_eq!(s.judge(a), p.judge(a), "{a:?}");
     }
@@ -126,16 +126,16 @@ fn r1_a_set_a_batch_a_marked_write_and_a_bare_mark_are_taken_as_a_plain_group_ta
     assert_eq!((s.apply(i), s.rows()), (0, Vec::new()), "no notice and no row");
     assert_ne!(p.apply(j), 0, "a plain group's apply makes notices");
     assert_eq!(s.table(), p.table(), "the slots' sequences, the stream table and the writer time");
-    assert!(rowless(&s));
+    assert!(holds_no_row(&s));
 }
 
-/// R1: on a stream anything but a whole-row set with no guard, op, ttl or
-/// tie is `no-rows`, a final refusal whose first send leaves no record,
-/// though a plain group's copy of the row is there to read: a remove, a
-/// field write, each guard, each op, a touch with and without a ttl, a
-/// ttl, a tie, a room write and a batch holding one such item. What any
-/// group leaves out by the form alone (an insert, a set at an order step)
-/// is left out first (DESIGN 2.5, step 6's first row).
+/// R1: anything but a whole-row set with no guard, op, ttl or tie is
+/// `no-rows`, a final refusal whose first send leaves no record, though a
+/// plain group's copy of the row is there to read: a remove, a field
+/// write, each guard, each op, a touch with and without a ttl, a ttl, a
+/// tie, a room write and a batch holding one such item. What any group
+/// leaves out by the form alone (an insert, a set at an order step) is
+/// left out first (DESIGN 2.5, step 6's first row).
 #[test]
 fn r1_anything_else_is_no_rows_final_with_no_record_on_a_first_send() {
     let one = || Value::Int(1);
@@ -165,17 +165,17 @@ fn r1_anything_else_is_no_rows_final_with_no_record_on_a_first_send() {
         ("a batch with a guard", batch(&[set("y", &[], one()), set("z", &[], one()).guard(G::Absent)])),
     ];
     for (what, a) in cases {
-        let mut s = stream();
+        let mut s = rowless();
         s.ask(set("x", &[], obj(&[("a", one()), ("n", one())])));
         s.through();
         let n = s.ask(a);
         assert_eq!((s.answer(n), s.count()), (refused(n, NO_ROWS), 0), "{what}");
-        assert!(rowless(&s), "{what}");
+        assert!(holds_no_row(&s), "{what}");
     }
     for (what, a) in
         [("an insert", ask("x", &[], What::Insert(one()))), ("a set at an order step", ask("x", &[], What::At(one())))]
     {
-        let mut s = stream();
+        let mut s = rowless();
         let n = s.ask(a);
         assert_eq!((s.answer(n), s.count()), (refused(n, LEFT_OUT), 0), "{what}");
     }
@@ -203,14 +203,14 @@ fn r1_a_resend_s_no_rows_and_a_marked_write_s_are_logged_and_a_repeat_is_answere
         ("a resend of a batch", batch(&[set("x", &[], Value::Int(1)), remove("y", &[])]).again(1, 1)),
         ("a marked field write", set("x", &["a"], Value::Int(1)).derived(5 * 256 + 1).before(0)),
     ] {
-        let mut s = stream();
+        let mut s = rowless();
         let n = s.ask(a);
         assert_eq!(outcome(&s), NO_ROWS, "{what}");
         let sent = s.through();
         assert_eq!(sent.iter().map(|a| (a.ask, a.code)).collect::<Vec<_>>(), [(n, NO_ROWS)], "{what}");
-        assert!(rowless(&s), "{what}");
+        assert!(holds_no_row(&s), "{what}");
     }
-    let mut s = stream();
+    let mut s = rowless();
     let n = s.ask(set("x", &[], Value::Int(1)));
     let sent = s.through();
     let again = s.judge(&set("x", &[], Value::Int(1)).again(n, 1));
@@ -225,7 +225,7 @@ fn r1_a_resend_s_no_rows_and_a_marked_write_s_are_logged_and_a_repeat_is_answere
 /// is what it was after the first 1,000 keys; and the tables agree.
 #[test]
 fn r2_ten_thousand_keys_make_no_place_on_a_leader_or_a_follower() {
-    let mut on = [stream(), stream_copy()];
+    let mut on = [rowless(), rowless_copy()];
     let mut marks = 5 * 256;
     #[cfg(feature = "tally")]
     let mut first = None;
@@ -264,7 +264,7 @@ fn r2_ten_thousand_keys_make_no_place_on_a_leader_or_a_follower() {
         }
     }
     for b in &on {
-        assert!(rowless(b), "no row");
+        assert!(holds_no_row(b), "no row");
         assert_eq!(cut_rows(b), 0, "a snapshot with no rows");
         #[cfg(feature = "tally")]
         {
@@ -296,7 +296,7 @@ fn r2_ten_thousand_keys_make_no_place_on_a_leader_or_a_follower() {
 /// snapshot and applies the next entry from bytes.
 #[test]
 fn r2_a_gain_s_fold_a_drop_s_fold_and_an_install_make_no_place() {
-    let mut on = [stream(), stream_copy()];
+    let mut on = [rowless(), rowless_copy()];
     let sets = |from: u32| (from..from + 50).map(|k| set(&format!("k{k}"), &[], Value::Int(1))).collect::<Vec<_>>();
     on[0].asks(&sets(0));
     on[0].through();
@@ -313,18 +313,18 @@ fn r2_a_gain_s_fold_a_drop_s_fold_and_an_install_make_no_place() {
     // goes on numbering where it was.
     on[1].gain(2);
     on[1].next = on[0].next;
-    assert!(rowless(&on[1]), "after the gain's fold");
+    assert!(holds_no_row(&on[1]), "after the gain's fold");
     on[1].asks(&sets(100));
     on[1].seal();
     on[1].drop_batch(None);
-    assert!(rowless(&on[1]), "after the drop's fold");
+    assert!(holds_no_row(&on[1]), "after the drop's fold");
     on[1].asks(&sets(150));
     let index = on[1].append();
     on[1].commit(index);
     for i in 2..=index {
         assert_eq!(on[1].apply(i), 0);
     }
-    assert!(rowless(&on[1]), "after the applies");
+    assert!(holds_no_row(&on[1]), "after the applies");
     // The install: a snapshot of the leader at its applied index.
     let l = &on[1];
     let cut = Cut::open(&l.g);
@@ -349,7 +349,7 @@ fn r2_a_gain_s_fold_a_drop_s_fold_and_an_install_make_no_place() {
     let mut file = Vec::new();
     put_snapshot(&mut file, &s, core::iter::empty::<Row<'_>>());
     let read = wire::snapshot::read(&file).expect("the snapshot reads");
-    let mut x = stream_copy();
+    let mut x = rowless_copy();
     let mut load = Load::begin(&mut x.g, &read);
     let mut rows = read.rows();
     while !load.piece(&mut x.g, &mut x.c, &mut rows, PIECE) {}
@@ -359,7 +359,7 @@ fn r2_a_gain_s_fold_a_drop_s_fold_and_an_install_make_no_place() {
     on[1].commit(next);
     x.log.push(on[1].log.last().unwrap().clone());
     assert_eq!((on[1].apply(next), x.apply(next)), (0, 0));
-    assert!(rowless(&x), "after the install and an apply from bytes");
+    assert!(holds_no_row(&x), "after the install and an apply from bytes");
     // The kept answers a snapshot carries are its own (HEAL); the slots'
     // sequences, the marks and the writer time agree.
     let tables = |b: &Bench| b.table().into_iter().filter(|t| !matches!(t, TableItem::Kept { .. })).collect::<Vec<_>>();
