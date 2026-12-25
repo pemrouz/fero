@@ -44,9 +44,12 @@ impl Node {
             return;
         }
         let t = &self.machines;
-        self.by_peer.clear();
-        self.by_peer.extend(t.hosts_rows());
-        self.by_peer.sort_by_key(|&n| t.get(n).map_or(0, |m| m.peer));
+        // A host's row, once made, stays: only a new one changes the list.
+        if t.hosts_rows().count() != self.by_peer.len() {
+            self.by_peer.clear();
+            self.by_peer.extend(t.hosts_rows());
+            self.by_peer.sort_by_key(|&n| t.get(n).map_or(0, |m| m.peer));
+        }
         if let Some(voters) = t.hosts() {
             d.voters(voters);
         }
