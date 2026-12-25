@@ -42,7 +42,7 @@ Each file's head says how it works.
 | `live.rs` | Node with [flow](../flow/README.md): subscriptions, and pictures walked from the rows |
 | `sessions.rs`, `fresh.rs` | the leases of `#sessions`; fresh points |
 | `tape.rs` | the recorder's tape, and the digest of each step's effects |
-| `consensus/` | Node's Raft: the drive (`mod.rs`), its servers and voters (`peers.rs`), its log, its verbs, the pings, its quiet copies (`hush.rs`) |
+| `consensus/` | Node's Raft: the drive (`mod.rs`), its servers and voters, and the votes it drops (`peers.rs`), its log, its verbs, the pings, its quiet copies (`hush.rs`) |
 | `hush.rs` | quiet groups in Node: each member's ping time, the `QUIET`s sent, and when a thread may park |
 | `hub.rs`, `hub/` | the line over several kernel threads, and which thread a group runs on (`seats.rs`) |
 | `handoff.rs` | what one kernel thread hands another |
