@@ -18,11 +18,13 @@
 //!   copy's answer to a recovery's outcome it holds, and Raft steps none
 //!   of its own frames; its forced config raises it.
 //! - [`check`]: a resource check's incarnation against the server's home
-//!   incarnation; a failed one is answered `wrong-cluster` naming it (the
+//!   incarnation ([`home_incarnation`]: its home copy's, else its home
+//!   table's); a failed one is answered `wrong-cluster` naming it (the
 //!   recovery model's second change, `meta-directory.7`).
 //! - [`Push`]: one a resource on a server. It keeps the incarnation each
-//!   live link's check last passed at and names the links to check again
-//!   when the home incarnation rises (the model's first change, `.7`).
+//!   live link's check last passed at and names the links to send a hint
+//!   with the check on: a new one at once, and each passed below the home
+//!   incarnation when it rises (the model's first change, `.7`).
 //!
 //! Each is pure: time comes in as a number (Node's steady clock, in
 //! milliseconds), and each copy's Raft comes in as plain numbers. The fence
@@ -655,13 +657,13 @@ pub enum Check {
     },
 }
 
-/// The home incarnation a server says on a check and pushes, from its home
-/// copy's fence and its home table's record of the home group. Not built
-/// yet: 0 with no home copy, as SHAPES 7.5 field 13 said.
+/// The home incarnation a server says on a check and pushes: its home
+/// copy's fence's, or with no home copy its home table's record of the home
+/// group (SHAPES 7.5 field 13; the model's `Hinc`). With 0 there, its checks
+/// would be first contacts, which pass at every old copy.
 #[must_use]
 pub fn home_incarnation(copy: Option<&Fence>, table: u64) -> u64 {
-    let _ = table;
-    copy.map_or(0, Fence::incarnation)
+    copy.map_or(rule!("meta-directory.7", table, off = 0), Fence::incarnation)
 }
 
 /// A check that names `asked` at a server whose home incarnation is `home`.
@@ -696,14 +698,19 @@ impl Push {
         Push { links: Vec::new() }
     }
 
-    /// `link` is up at home incarnation `home`. Not built yet: it names no
-    /// link, and the link waits for a resource's first ask.
+    /// `link` is up at home incarnation `home`: its check has passed at 0,
+    /// so while `home` is above 0 it is named in `out` at once, to send a
+    /// hint with the check on, as [`Push::rose`] names a link. Waiting for
+    /// a resource's first ask, an old copy on a link no resource asks on
+    /// would never be told (the model's `PushNow`).
     pub fn up(&mut self, link: u32, home: u64, out: &mut Vec<u32>) {
         match self.links.binary_search_by_key(&link, |l| l.0) {
             Ok(at) => self.links[at].1 = 0,
             Err(at) => self.links.insert(at, (link, 0)),
         }
-        let _ = (home, out);
+        if rule!("meta-directory.7", home > 0, off = false) {
+            out.push(link);
+        }
     }
 
     /// `link`'s check passed at `incarnation`.
