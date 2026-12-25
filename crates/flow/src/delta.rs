@@ -39,13 +39,14 @@ use core::cell::{Cell, RefCell};
 
 use rule::rule;
 use wire::batch::{open, read, Checked};
-use wire::flow::{begin_delta, put_run, RETRY};
+use wire::crc::{combine, crc32, update};
+use wire::flow::{begin_delta, begin_delta_of, put_delta_head, put_run, RETRY};
 use wire::frame::{end_message, MESSAGE_HEAD};
-use wire::num::{ix, len64, varint_len};
+use wire::num::{ix, ix64, len64, varint_len};
 use wire::record::{Body, Record};
 use wire::{Refused, Version};
 
-use crate::effect::{Cause, Effect, Effects, Piece, Records};
+use crate::effect::{Cause, Effect, Effects, Of, Piece, Records, Rest};
 use crate::part::{partition_of, Part, Run};
 use crate::queue::Item;
 use crate::ring::Entry;
@@ -286,26 +287,42 @@ impl Links {
 
     /// Writes the `DELTA` `plan` planned for subscription `sub`, of `runs`,
     /// into `fx`: the head and each run's step and count as own bytes, each
-    /// run's records shared.
-    pub(crate) fn write_delta(&mut self, link: LinkId, sub: u64, plan: &Plan, runs: &[Run], fx: &mut Effects) {
+    /// run's records shared. One whose runs, from an empty queue, reached
+    /// the ring's end from its place `from` there is that place's: its head
+    /// to its sub number, then the rest as one part, kept for the seal's
+    /// other subscriptions at the place.
+    pub(crate) fn write_delta(
+        &mut self,
+        at: (LinkId, u64),
+        plan: &Plan,
+        runs: &[Run],
+        from: Option<u64>,
+        fx: &mut Effects,
+    ) {
+        // The records go as the log's own bytes, built once for every
+        // subscriber of the batch, or of the batch and partition, and a
+        // place's `DELTA` once for the place. Off, each subscriber's are
+        // its own, byte for byte the same.
+        let shared = rule!("subscribe.32", true, off = false);
+        if let Some(place) = from.filter(|_| shared) {
+            return self.write_place(at, place, plan, runs, fx);
+        }
+        let (link, sub) = at;
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let mut from = len64(&fx.bytes);
-        let at = begin_delta(&mut fx.bytes, sub, &plan.touched, len64(runs));
-        let mut shared = 0u64;
+        let head = begin_delta(&mut fx.bytes, sub, &plan.touched, len64(runs));
+        let mut spliced = 0u64;
         for run in runs {
             put_run(&mut fx.bytes, time_step(s.last_time, run.time()), u64::from(run.count()));
             s.last_time = Some(s.last_time.map_or(run.time(), |last| last.max(run.time())));
-            // The records go as the log's own bytes, built once for every
-            // subscriber of the batch, or of the batch and partition. Off,
-            // each subscriber's are its own, byte for byte the same.
-            if rule!("subscribe.32", true, off = false) {
+            if shared {
                 if run.crc_made().1 {
                     self.counts.parts += 1;
                 }
                 fx.cut(from);
-                fx.pieces.push(Piece::Shared(Records(run.clone())));
+                fx.pieces.push(Piece::Shared(Records(Of::Run(run.clone()))));
                 from = len64(&fx.bytes);
-                shared += run.records_len();
+                spliced += run.records_len();
             } else {
                 self.counts.parts += 1;
                 fx.bytes.extend_from_slice(run.records());
@@ -313,8 +330,103 @@ impl Links {
         }
         // The length counts the shared parts' bytes too; a frame holds a few
         // MiB, so it always fits its `u32`.
-        let _ = end_message(&mut fx.bytes, at, shared);
+        let _ = end_message(&mut fx.bytes, head, spliced);
         fx.cut(from);
+    }
+
+    /// Writes the `DELTA` of place `from` for subscription `at`, of `runs`,
+    /// as `write_delta` would, and keeps the rest for the seal: the slots,
+    /// the count of runs, and each run's step, count and records, copied
+    /// in, its CRC combined from theirs, so a batch's records are still
+    /// checksummed once (CL4).
+    fn write_place(&mut self, at: (LinkId, u64), from: u64, plan: &Plan, runs: &[Run], fx: &mut Effects) {
+        let Some(s) = self.subs.get_mut(&at) else { return };
+        let (group, part, last_time) = (s.group, s.part().map(|p| p.0.to_vec()), s.last_time);
+        let mut bytes = Vec::new();
+        put_delta_head(&mut bytes, &plan.touched, len64(runs));
+        let mut crc = crc32(&[]);
+        let mut own = 0;
+        for run in runs {
+            put_run(&mut bytes, time_step(s.last_time, run.time()), u64::from(run.count()));
+            s.last_time = Some(s.last_time.map_or(run.time(), |last| last.max(run.time())));
+            crc = update(crc, &bytes[ix64(own)..]);
+            let (records, made) = run.crc_made();
+            if made {
+                self.counts.parts += 1;
+            }
+            bytes.extend_from_slice(run.records());
+            crc = combine(crc, records, run.records_len());
+            own = len64(&bytes);
+        }
+        let place = Place {
+            group,
+            part,
+            from,
+            last_time,
+            then: (s.next, s.last_time),
+            runs: len64(runs),
+            rest: Rc::new(Rest { bytes, crc }),
+        };
+        Place::write(&place.rest, at.1, fx);
+        self.places.push(place);
+    }
+}
+
+/// A place's `DELTA`, kept for a seal (client DESIGN 2.10, "One `DELTA` for
+/// a place"): the subscriptions it is for, by their group, their part
+/// (none for the whole), their place in the ring and the last writer time
+/// sent on them; their place and last writer time after it; its count of
+/// runs; and all of it after the sub number.
+#[derive(Debug)]
+pub(crate) struct Place {
+    group: GroupNo,
+    part: Option<Vec<u8>>,
+    from: u64,
+    last_time: Option<u64>,
+    then: (u64, Option<u64>),
+    runs: u64,
+    rest: Rc<Rest>,
+}
+
+impl Place {
+    /// Writes subscription `sub`'s `DELTA` of the rest `rest`: the message's
+    /// head and its sub number as own bytes, then the rest shared.
+    fn write(rest: &Rc<Rest>, sub: u64, fx: &mut Effects) {
+        let from = len64(&fx.bytes);
+        let head = begin_delta_of(&mut fx.bytes, sub);
+        let _ = end_message(&mut fx.bytes, head, len64(&rest.bytes));
+        fx.cut(from);
+        fx.pieces.push(Piece::Shared(Records(Of::Rest(Rc::clone(rest)))));
+    }
+}
+
+impl Links {
+    /// Writes subscription `at`'s `DELTA` as its place's, when the seal
+    /// kept one for it and all of it fits in a frame that holds `used`
+    /// bytes already: its first run goes whatever its size in an empty
+    /// frame, and its length only grows as runs join, so the whole length
+    /// is the one to judge. Gives its length; none when it plans its own.
+    pub(crate) fn shared(&mut self, at: (LinkId, u64), used: u64, fx: &mut Effects) -> Option<u64> {
+        let s = self.subs.get(&at)?;
+        if !s.queue.is_empty() || s.state != State::Live || at.0.local {
+            return None;
+        }
+        let part = s.part().map(|p| p.0);
+        let p = self
+            .places
+            .iter()
+            .find(|p| (p.group, p.from, p.last_time) == (s.group, s.next, s.last_time) && p.part.as_deref() == part)?;
+        let len = u64::from(MESSAGE_HEAD) + u64::from(varint_len(at.1)) + len64(&p.rest.bytes);
+        let fits = (used == 0 && p.runs == 1) || used.saturating_add(len) <= self.dials.frame_budget;
+        let held = self.links.get(&at.0).map_or(0, crate::Link::held);
+        if !fits || held.saturating_add(len) > self.dials.queue_cap {
+            return None;
+        }
+        let ((next, last_time), rest) = (p.then, Rc::clone(&p.rest));
+        Place::write(&rest, at.1, fx);
+        let s = self.subs.get_mut(&at)?;
+        (s.next, s.last_time) = (next, last_time);
+        Some(len)
     }
 }
 

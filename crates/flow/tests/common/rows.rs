@@ -2,7 +2,7 @@
 
 use alloc::collections::BTreeMap;
 
-use flow::{Dials, Effect, Effects, Input, Piece, RingAt};
+use flow::{Dials, Effect, Effects, Input, LinkId, Links, Piece, RingAt};
 use wire::flow::{BAD_CURSOR, LOG, RETRY};
 use wire::frame::Splice;
 use wire::value::Keys;
@@ -29,6 +29,7 @@ pub const ROWS: Table = &[
     ("end_drops_the_subscription", end_drops_the_subscription),
     ("every_subscriber_gets_each_batch", every_subscriber_gets_each_batch),
     ("records_part_built_once", records_part_built_once),
+    ("place_delta_goes_only_where_it_all_fits", place_delta_goes_only_where_it_all_fits),
     ("time_steps_from_the_last_sent", time_steps_from_the_last_sent),
     ("slots_touched_from_the_records", slots_touched_from_the_records),
     ("full_queue_ends_backpressure_and_closes", full_queue_ends_backpressure_and_closes),
@@ -450,7 +451,8 @@ fn every_subscriber_gets_each_batch() -> Result<(), String> {
 }
 
 /// `subscribe.32`, CL4: a batch's records part is built once whatever the
-/// subscribers, and shared by each frame.
+/// subscribers, and the place's `DELTA` once, shared by each frame (client
+/// DESIGN 2.10, "One `DELTA` for a place").
 fn records_part_built_once() -> Result<(), String> {
     let mut l = links();
     let a = slot("u1");
@@ -464,9 +466,45 @@ fn records_part_built_once() -> Result<(), String> {
     let all = frames(&fx);
     same("frames", all.len(), 3)?;
     hold(all.iter().all(|(_, b)| *b == all[0].1), "the frames are byte for byte the same")?;
-    let shared = fx.pieces.iter().filter(|p| matches!(p, Piece::Shared(_))).count();
-    same("shared parts", shared, 6)?;
+    let shared: Vec<&[u8]> = fx
+        .pieces
+        .iter()
+        .filter_map(|p| match p {
+            Piece::Shared(r) => Some(r.bytes()),
+            Piece::Own(_) => None,
+        })
+        .collect();
+    same("shared parts", shared.len(), 3)?;
+    hold(shared.iter().all(|b| b.as_ptr() == shared[0].as_ptr()), "the frames share one part")?;
     same("parts built", l.counts().parts, 2)
+}
+
+/// Client DESIGN 2.10, "One `DELTA` for a place": a link takes its place's
+/// `DELTA` only when all of it fits under its cap. L2 still holds the first
+/// round's bytes, so it plans its own, which holds its run back.
+fn place_delta_goes_only_where_it_all_fits() -> Result<(), String> {
+    let a = slot("u1");
+    // A round's frames, then a `Sent` for L1's alone.
+    let round = |l: &mut Links, seq: u64| -> Vec<(LinkId, Vec<u8>)> {
+        apply(l, &u1(seq, T + seq));
+        let all = frames(&seal(l));
+        for (_, f) in all.iter().filter(|(link, _)| *link == L1) {
+            l.step(Input::Sent { link: L1, bytes: wire::num::len64(f) }, &mut Effects::new());
+        }
+        all
+    };
+    let two = |queue_cap: u64| {
+        let mut l = links_with(Dials { queue_cap, ..Dials::default() });
+        load(&mut l, &[(a, 0)]);
+        sub(&mut l, L1, 1, &[(a, 0)]);
+        sub(&mut l, L2, 1, &[(a, 0)]);
+        (round(&mut l, 1), round(&mut l, 2))
+    };
+    let (first, second) = two(u64::MAX);
+    same("frames", (first.len(), second.len()), (2, 2))?;
+    let (first, second) = two(wire::num::len64(&first[1].1) + wire::num::len64(&second[1].1) - 1);
+    same("first round", first.len(), 2)?;
+    same("second round", second.iter().map(|(link, _)| *link).collect::<Vec<_>>(), vec![L1])
 }
 
 /// `subscribe.41`: each run's step is its writer time less the last sent
@@ -683,9 +721,10 @@ fn ring_cap_drops_the_oldest() -> Result<(), String> {
 
 /// A frame Node writes with its own message and splices flow's shared
 /// parts into is, once the parts are in their gaps, the frame written
-/// whole, and reads.
+/// whole, and reads. The first batch has left the ring for the queue, so
+/// the `DELTA` is no place's, and each run's records are a part.
 fn spliced_frame_is_the_whole_frame() -> Result<(), String> {
-    let mut l = links();
+    let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
     sub(&mut l, L1, 1, &[(a, 0)]);
@@ -1707,7 +1746,8 @@ fn partition_gets_its_records_only() -> Result<(), String> {
             Piece::Own(_) => None,
         })
         .collect();
-    same("records", shared, vec![want])
+    same("parts", shared.len(), 1)?;
+    hold(shared[0].ends_with(&want), "the part ends with the run's records")
 }
 
 /// A batch with no record of a partition is no run on its link, though it
@@ -2117,7 +2157,7 @@ fn spliced_partition_frame_is_the_whole_frame() -> Result<(), String> {
             Piece::Own(_) => None,
         })
         .collect();
-    same("parts", parts.len(), 2)?;
+    same("parts", parts.len(), 1)?;
     let mut sent = Vec::new();
     let mut from = 0;
     for (s, part) in splices.iter().zip(&parts) {
