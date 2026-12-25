@@ -1,0 +1,62 @@
+//! The recover command, the kernel's half (spec/HEAL.md 2.15): every row
+//! green, then each marker of `recover.rs` switched off in turn
+//! (`rule::plants`). The rows are in `recovers/rows.rs`; the drawn pasts in
+//! `recovers/world.rs`.
+//!
+//! Node does not call `recover.rs` yet (HEAL 6), so no world reaches its
+//! markers and `sim-run kernel-events --off` turns no table red for them:
+//! these rows are their bites.
+
+extern crate alloc;
+
+mod recovers;
+
+use rule::plants::Plants;
+
+/// Each id with a marker in `recover.rs`, and a row its off form must turn
+/// red; an id listed twice must turn both red. `recover.1`, the listing
+/// left empty, so the write the pick drops goes unnamed; `.2`, the refusal
+/// never given while a dropped voter still answers; `.3`, the known order's
+/// test left out (Raft's order, which loses Figure 8's write), the order by
+/// length alone, which takes the staler log on four voters, and the first
+/// term the pick's own; `meta-directory.2`, the incarnation not raised and
+/// a lower frame kept; `.3`, a higher frame, home table or check that
+/// restarts nothing; `.7`, the model's two changes: no link checked again
+/// when the home incarnation rises and no new link's check, and a
+/// `wrong-cluster` answer that names 0.
+const PLANTS: &[(&str, &str)] = &[
+    ("recover.1", "the_longest_log_can_be_the_staler_one_on_four_voters"),
+    ("recover.1", "five_voters_with_three_dead_list_the_other_write_and_the_past"),
+    ("recover.1", "each_lost_entry_is_named_once_by_term_then_index"),
+    ("recover.1", "below_the_picked_snapshot_a_copy_agrees_up_to_its_commit"),
+    ("recover.1", "each_drawn_listing_names_exactly_the_writes_the_pick_lacks"),
+    ("recover.2", "a_dropped_voter_that_still_answers_refuses"),
+    ("recover.2", "the_refusal_names_the_first_in_the_configs_order"),
+    ("recover.2", "the_refusal_comes_with_list_too"),
+    ("recover.3", "the_longest_log_can_be_the_staler_one_on_four_voters"),
+    ("recover.3", "rafts_order_loses_a_known_committed_write_on_five_voters"),
+    ("recover.3", "the_first_term_is_the_highest_an_answering_copy_holds"),
+    ("recover.3", "no_drawn_recovery_loses_an_entry_an_answering_copy_knows_is_committed"),
+    ("recover.3", "drawn_recoveries_pick_rafts_order_where_the_answers_meet_every_majority"),
+    ("meta-directory.2", "the_restart_raises_the_incarnation_by_one"),
+    ("meta-directory.2", "a_frame_of_a_lower_incarnation_is_dropped"),
+    ("meta-directory.2", "a_kept_copy_raised_by_its_recover_record_drops_old_frames"),
+    ("meta-directory.2", "each_drawn_restart_holds_its_config_agreements_and_term"),
+    ("meta-directory.3", "a_frame_of_a_higher_incarnation_restarts_the_copy"),
+    ("meta-directory.3", "a_higher_incarnation_in_the_home_table_restarts_the_copy"),
+    ("meta-directory.3", "a_check_from_a_newer_incarnation_restarts_the_home_copy"),
+    ("meta-directory.7", "a_wrong_cluster_answer_names_the_servers_home_incarnation"),
+    ("meta-directory.7", "a_link_is_checked_again_once_the_home_incarnation_rises"),
+    ("meta-directory.7", "a_new_link_carries_the_check_once_the_home_incarnation_is_above_0"),
+];
+
+#[test]
+fn every_row_is_green_and_each_marker_bites() {
+    let plants = Plants {
+        src: concat!(env!("CARGO_MANIFEST_DIR"), "/src/recover.rs"),
+        plants: PLANTS,
+        tables: &[recovers::rows::ROWS],
+        ..Plants::NONE
+    };
+    plants.check();
+}
