@@ -154,9 +154,8 @@ impl Full {
     /// trap table moves to it, so its address stays the instance's.
     fn take_up(&mut self, config: u32) -> &mut One {
         let k = usize::try_from(config).expect("a configuration index fits");
-        let name = FullConfig::ALL.get(k).unwrap_or_else(|| panic!("full: no configuration of index {config}"));
+        let cfg = *FullConfig::ALL.get(k).unwrap_or_else(|| panic!("full: no configuration of index {config}"));
         if self.worlds[k].is_none() {
-            let cfg = FullConfig::named(name).expect("every name of FullConfig::ALL is a configuration");
             let mut one = One { exec: Exec::new(FullWorld::new(cfg)), driver: Driver::new(cfg) };
             self.dial(&mut one);
             self.worlds[k] = Some(one);
@@ -725,8 +724,7 @@ pub extern "C" fn full_ring_cap(cap: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn full_flow_dial(config: u32, which: u32) -> u32 {
     let k = usize::try_from(config).expect("a u32 fits a usize");
-    let name = FullConfig::ALL.get(k).unwrap_or_else(|| panic!("full: no configuration of index {config}"));
-    let cfg = FullConfig::named(name).expect("every name of FullConfig::ALL is a configuration");
+    let cfg = FullConfig::ALL.get(k).unwrap_or_else(|| panic!("full: no configuration of index {config}"));
     let d = cfg.dials(with(|f| f.threads));
     let n = match which {
         0 => d.ring_cap,

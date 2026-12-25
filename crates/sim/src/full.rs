@@ -336,35 +336,31 @@ impl FullConfig {
         }
     }
 
-    /// The configurations, by name, in the WASM build's order.
-    pub const ALL: [&'static str; 17] = [
-        "base", "solo", "derive", "crash", "two", "methods", "behind", "cut", "cut-one", "churn", "still", "disk",
-        "grow", "heal", "wipe", "short", "quiet",
+    /// The configurations, in the WASM build's order.
+    pub const ALL: [FullConfig; 17] = [
+        Self::BASE,
+        Self::SOLO,
+        Self::DERIVE,
+        Self::CRASH,
+        Self::TWO,
+        Self::METHODS,
+        Self::BEHIND,
+        Self::CUT,
+        Self::CUT_ONE,
+        Self::CHURN,
+        Self::STILL,
+        Self::DISK,
+        Self::GROW,
+        Self::HEAL,
+        Self::WIPE,
+        Self::SHORT,
+        Self::QUIET,
     ];
 
     /// A configuration by its name.
     #[must_use]
     pub fn named(name: &str) -> Option<FullConfig> {
-        match name {
-            "base" => Some(FullConfig::BASE),
-            "solo" => Some(FullConfig::SOLO),
-            "derive" => Some(FullConfig::DERIVE),
-            "crash" => Some(FullConfig::CRASH),
-            "two" => Some(FullConfig::TWO),
-            "methods" => Some(FullConfig::METHODS),
-            "behind" => Some(FullConfig::BEHIND),
-            "cut" => Some(FullConfig::CUT),
-            "cut-one" => Some(FullConfig::CUT_ONE),
-            "churn" => Some(FullConfig::CHURN),
-            "still" => Some(FullConfig::STILL),
-            "disk" => Some(FullConfig::DISK),
-            "grow" => Some(FullConfig::GROW),
-            "heal" => Some(FullConfig::HEAL),
-            "wipe" => Some(FullConfig::WIPE),
-            "short" => Some(FullConfig::SHORT),
-            "quiet" => Some(FullConfig::QUIET),
-            _ => None,
-        }
+        Self::ALL.iter().find(|c| c.name == name).copied()
     }
 }
 

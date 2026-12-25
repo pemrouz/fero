@@ -794,9 +794,8 @@ mod tests {
                 }
                 assert!(spans.iter().all(|s| s.to > 0) && d.free(server, 0) == ROOMY && d.free(server, 1_000) == ROOMY);
             }
-            for name in FullConfig::ALL.iter().filter(|&&n| n != "short") {
-                let cfg = FullConfig::named(name).expect("a configuration");
-                assert!((0..cfg.servers).all(|k| Disks::plan(&cfg, seed).spans(k).is_empty()), "{name} has spans");
+            for cfg in FullConfig::ALL.iter().filter(|c| c.name != "short") {
+                assert!((0..cfg.servers).all(|k| Disks::plan(cfg, seed).spans(k).is_empty()), "{} has spans", cfg.name);
             }
         }
         // Both forms of a span are drawn.

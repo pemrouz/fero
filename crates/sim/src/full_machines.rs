@@ -330,8 +330,7 @@ mod tests {
 
     #[test]
     fn slice_one_configurations_plan_nothing() {
-        for name in FullConfig::ALL {
-            let cfg = FullConfig::named(name).expect("a configuration");
+        for cfg in FullConfig::ALL {
             if cfg.changes != Changes::None {
                 continue;
             }
