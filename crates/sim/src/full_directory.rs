@@ -23,6 +23,12 @@
 //! directory's `HELLO` its first frame, and each `LISTING` reaches it in the
 //! step that made it. A crash of the host's machine ends it.
 //!
+//! In `directory`, until the chaos ends, each host's table lists first,
+//! for each resource a client asks, a stale entry of another id at
+//! [`STALE`], no machine's address, on a link of the host's own; a client's
+//! dial there is up at once, a member's `HELLO` its first frame, and each
+//! check on it is answered `wrong-cluster` (5.1).
+//!
 //! (3), read at the seed's end, once calm: the host's table holds, for
 //! each resource, one entry for each live machine that holds it, at that
 //! machine's address, and no other (`soft-directory.1`, `.3`, `.4`, `.5`).
@@ -35,14 +41,17 @@ use crate::full_machines::Changes;
 use crate::full_threads::Heard;
 use crate::num::{ix, len64};
 use crate::rng::{mix, Rng};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use directory::{Directory, Effect, Effects, Input, Named, Takeover};
 use kernel::{resource_id, DIRECTORY};
+use wire::answer::{put_answer, Answer};
+use wire::code::WRONG_CLUSTER;
 use wire::frame;
 use wire::link::{put_hello, Hello, Role};
+use wire::link_heal::{self, Link};
 
 /// The resource each life of a directory world opens beside its
 /// configuration's, which no client asks (5.1).
@@ -51,6 +60,9 @@ pub const EXTRA: &str = "extra";
 /// The world's `rendezvous` address, the client's default (spec/HEAL.md
 /// 2.13): a client's dial there is a link to the host.
 pub const RENDEZVOUS: &[u8] = b"127.0.0.1:3376";
+
+/// The address of `directory`'s stale entries, no machine's (5.1).
+pub const STALE: &str = "s9";
 
 /// How the end's clause (3) starts each red.
 const RED: &str = "monitor: directory: (3) at the end";
@@ -75,6 +87,10 @@ pub(crate) struct Dirs {
     /// Each client's link to the host, by the client and its link: the
     /// host's number, and whether its `HELLO` came.
     clients: BTreeMap<(u32, u32), (u32, bool)>,
+    /// The host's link of the stale entries, while it lists them.
+    stale: Option<u32>,
+    /// Each client's link to [`STALE`], by the client and its link.
+    stale_links: BTreeSet<(u32, u32)>,
 }
 
 /// The far end of one of the host's links.
@@ -84,6 +100,8 @@ enum Caller {
     Server(u32, u32),
     /// A client's, by its own link number.
     Client(u32, u32),
+    /// The stale entries' own.
+    Stale,
 }
 
 /// The host: its machine, its table, and its links.
@@ -176,6 +194,11 @@ impl FullWorld {
             return;
         }
         self.directory_owed(out);
+        if now >= self.cfg.chaos.ticks {
+            if let Some(hl) = self.dirs.stale.take() {
+                self.host_end(hl, now);
+            }
+        }
         self.directory_due(server, now);
         // The beat is `ping.ms`, as `io`'s (spec/HEAL.md 2.13).
         let ping = self.cfg.ping_ms.unwrap_or(kernel::Dials::default().ping_ms);
@@ -206,11 +229,35 @@ impl FullWorld {
                     beat: now,
                 };
                 self.dirs.host = Some(host);
+                self.stale_up(now);
             }
         }
         if self.dirs.sides[ix(server)].dial_at.is_some_and(|t| t <= now) {
             self.directory_dial(server, now);
         }
+    }
+
+    /// In `directory`, until the chaos ends, a new host's table takes, on a
+    /// link of its own, an entry at [`STALE`] for each resource a client
+    /// asks, its id made in another project.
+    fn stale_up(&mut self, now: u32) {
+        if self.cfg.changes != Changes::Directory || now >= self.cfg.chaos.ticks {
+            return;
+        }
+        let Some(h) = self.dirs.host.as_mut() else { return };
+        let hl = h.next;
+        h.next += 1;
+        h.links.insert(hl, Caller::Stale);
+        self.dirs.stale = Some(hl);
+        self.host_step(Input::Up { link: hl, project: PROJECT }, now);
+        let mut f = Vec::new();
+        frame::begin(&mut f);
+        for &name in self.cfg.resources {
+            let entry = Link::AnnounceResource { name, id: resource_id(STALE, name), address: STALE };
+            link_heal::put(&mut f, &entry).expect("a stale entry writes");
+        }
+        frame::seal(&mut f, frame::VERSION, &[]).expect("the stale entries seal");
+        self.host_frame(hl, &f, now);
     }
 
     /// A server dials the host: with none, its dial fails; else its link is
@@ -268,6 +315,10 @@ impl FullWorld {
     /// dial fails at once; else its link is up, the directory's `HELLO` its
     /// first frame. Gives whether the address is the rendezvous one.
     pub(crate) fn client_rendezvous(&mut self, client: u32, link: u32, address: &[u8]) -> bool {
+        if self.cfg.changes == Changes::Directory && address == STALE.as_bytes() {
+            self.stale_dial(client, link);
+            return true;
+        }
         if !self.directs() || address != RENDEZVOUS {
             return false;
         }
@@ -285,9 +336,62 @@ impl FullWorld {
         true
     }
 
+    /// A client dials [`STALE`] as its link `link`: up at once, a member's
+    /// `HELLO` of the world's project its first frame.
+    fn stale_dial(&mut self, client: u32, link: u32) {
+        if !self.dirs.stale_links.insert((client, link)) {
+            return self.client_event(client, ClientEvent::Down { link });
+        }
+        let mut f = Vec::new();
+        frame::begin(&mut f);
+        let hello = Hello::member(PROJECT, frame::VERSION, [9; 16], [9; 16], [9; 16]);
+        put_hello(&mut f, &hello).expect("a HELLO writes");
+        frame::seal(&mut f, frame::VERSION, &[]).expect("a HELLO seals");
+        self.client_event(client, ClientEvent::Up { link });
+        self.client_event(client, ClientEvent::Frame { link, bytes: f });
+    }
+
+    /// A client's frame on its link to [`STALE`]: each ask in it answered
+    /// `wrong-cluster`, in one frame; anything else passed over.
+    fn stale_frame(&mut self, client: u32, link: u32, f: &[u8]) {
+        let Ok(read) = frame::read(f, frame::CAP) else { return };
+        let (mut out, mut keys) = (Vec::new(), wire::Keys::new());
+        frame::begin(&mut out);
+        let mut any = false;
+        for m in read.messages().filter(|m| m.verb == frame::ASK) {
+            let Ok(a) = wire::ask::ask(m.flags, m.body, &mut keys) else { continue };
+            let said = Answer {
+                ask: a.ask,
+                stage: 0,
+                code: WRONG_CLUSTER,
+                version: None,
+                skipped: false,
+                retry_after: None,
+                moved_to: None,
+                current: None,
+                reason: None,
+                result: None,
+                methods: 0,
+                check: None,
+                home: None,
+            };
+            put_answer(&mut out, &said).expect("an ANSWER writes");
+            any = true;
+        }
+        if any {
+            frame::seal(&mut out, frame::VERSION, &[]).expect("the answers seal");
+            self.client_event(client, ClientEvent::Frame { link, bytes: out });
+        }
+    }
+
     /// A client's frame on its link `link`: on a link to the host, the host
-    /// takes it, its `HELLO` first. Gives whether the link is one.
+    /// takes it, its `HELLO` first; on one to [`STALE`], its asks are
+    /// answered. Gives whether the link is one.
     pub(crate) fn client_rendezvous_frame(&mut self, client: u32, link: u32, f: &[u8]) -> bool {
+        if self.dirs.stale_links.contains(&(client, link)) {
+            self.stale_frame(client, link, f);
+            return true;
+        }
         let Some(&(hl, hello)) = self.dirs.clients.get(&(client, link)) else { return false };
         let now = self.now;
         if hello {
@@ -306,8 +410,11 @@ impl FullWorld {
     }
 
     /// A client closed its link `link`: on a link to the host, the host's
-    /// table drops it. Gives whether the link is one.
+    /// table drops it. Gives whether the link is one, or one to [`STALE`].
     pub(crate) fn client_rendezvous_close(&mut self, client: u32, link: u32) -> bool {
+        if self.dirs.stale_links.remove(&(client, link)) {
+            return true;
+        }
         let Some((hl, _)) = self.dirs.clients.remove(&(client, link)) else { return false };
         let now = self.now;
         if self.dirs.host.as_mut().and_then(|h| h.links.remove(&hl)).is_some() {
@@ -326,6 +433,7 @@ impl FullWorld {
                     self.client_event(client, ClientEvent::Down { link });
                 }
             }
+            Caller::Stale => self.dirs.stale = None,
         }
     }
 
@@ -464,6 +572,7 @@ impl FullWorld {
                     match caller {
                         Caller::Server(server, nl) => self.dirs.owed.push((server, nl, f)),
                         Caller::Client(client, link) => told.push((client, ClientEvent::Frame { link, bytes: f })),
+                        Caller::Stale => {}
                     }
                 }
                 Effect::End { link, .. } => ends.push(link),
@@ -574,7 +683,6 @@ mod tests {
     use crate::exec::Exec;
     use crate::full::FullConfig;
     use crate::full_client::{run_full_seed, Driver};
-    use wire::link_heal::{self, Link};
 
     /// One message forged onto the host's link `hl`, in a frame of its own.
     fn forge(w: &mut FullWorld, hl: u32, m: &Link<'_>) {
@@ -617,6 +725,68 @@ mod tests {
         assert!(red.starts_with("monitor: directory: (3) at the end no machine hosts the directory"), "{red}");
         w.dirs.host = host;
         assert_eq!(w.directory_end(), None);
+    }
+
+    /// `directory`'s stale entries (spec/HEAL.md 5.1): listed at [`STALE`]
+    /// with another id, and (3) red on them; a client's link there is up
+    /// with a member's `HELLO`, and its check is answered `wrong-cluster`;
+    /// at the chaos's end they go, and (3) is green.
+    #[test]
+    fn a_stale_entry_is_listed_until_the_chaos_ends_and_its_check_is_refused() {
+        use wire::ask::{begin_ask, AskHead, AskKind, Check, NO_PATH};
+        let cfg = FullConfig::DIRECTORY;
+        let (mut e, mut d) = (Exec::new(FullWorld::new(cfg)), Driver::new(cfg));
+        let _ = run_full_seed(&mut e, &mut d, 1);
+        let w = e.world_mut();
+        let stale = |w: &FullWorld| {
+            let h = w.dirs.host.as_ref().expect("a machine hosts");
+            h.dir.entries().filter(|v| matches!(v.named, Named::Resource { address, .. } if address == STALE)).count()
+        };
+        assert_eq!((stale(w), w.directory_end()), (0, None), "none at a calm seed's end");
+        w.stale_up(0);
+        assert_eq!(stale(w), cfg.resources.len(), "one for each resource a client asks");
+        let red = w.directory_end().unwrap_or_default();
+        assert!(red.ends_with("which no server announced") && red.contains(STALE), "{red}");
+        let client = cfg.servers;
+        while w.client_next(client).is_some() {}
+        assert!(w.client_rendezvous(client, 900, STALE.as_bytes()));
+        assert!(matches!(w.client_next(client), Some(ClientEvent::Up { link: 900 })));
+        let Some(ClientEvent::Frame { link: 900, bytes }) = w.client_next(client) else { panic!("no HELLO") };
+        let read = frame::read(&bytes, frame::CAP).expect("the HELLO's frame reads");
+        let h = wire::link::hello(read.messages().next().expect("a message").body).expect("a HELLO");
+        assert_eq!((h.role, h.project), (Role::Member, PROJECT));
+        let mut f = Vec::new();
+        frame::begin(&mut f);
+        let check = Some(Check { name: cfg.resources[0], version: frame::VERSION, incarnation: 0 });
+        let head = AskHead {
+            ask: 7,
+            kind: AskKind::Hint,
+            resource: [0; 16],
+            check,
+            stream: 3,
+            number: 0,
+            floor: 0,
+            copy: 0,
+            call_id: 0,
+            time_left: 40,
+            before: 0,
+            stage: 0,
+            path: NO_PATH,
+            count: 0,
+        };
+        let at = begin_ask(&mut f, &head);
+        frame::end_message(&mut f, at, 0).expect("an ASK ends");
+        frame::seal(&mut f, frame::VERSION, &[]).expect("the frame seals");
+        assert!(w.client_rendezvous_frame(client, 900, &f));
+        let Some(ClientEvent::Frame { link: 900, bytes }) = w.client_next(client) else { panic!("no ANSWER") };
+        let read = frame::read(&bytes, frame::CAP).expect("the ANSWER's frame reads");
+        let m = read.messages().next().expect("a message");
+        let a = wire::answer::answer(m.flags, m.body, &mut wire::Keys::new()).expect("an ANSWER");
+        assert_eq!((m.verb, a.ask, a.code), (frame::ANSWER, 7, WRONG_CLUSTER));
+        assert!(w.client_rendezvous_close(client, 900));
+        let (server, end) = (w.dirs.host.as_ref().map_or(0, |h| h.machine), cfg.chaos.ticks);
+        e.act(|w, out| w.directory_tick(server, end, out));
+        assert_eq!((stale(e.world()), e.world().directory_end()), (0, None), "gone at the chaos's end");
     }
 
     /// A client's link to [`RENDEZVOUS`] (spec/HEAL.md 5.1): up with the

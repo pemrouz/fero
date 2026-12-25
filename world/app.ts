@@ -625,7 +625,8 @@ export class App {
       }
     }, (e: unknown) => {
       this.#opening--
-      this.fault ??= `the open of ${name} failed: ${e instanceof Error ? e.message : String(e)}`
+      // Through the directory, a refused open is `directory`'s (2) too (spec/HEAL.md 5.1).
+      this.fault ??= `${this.#hosts.length === 0 ? 'monitor: directory: (2) ' : ''}the open of ${name} failed: ${e instanceof Error ? e.message : String(e)}`
     })
   }
 
