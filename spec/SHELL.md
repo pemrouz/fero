@@ -147,7 +147,7 @@ Each input is one step of Node, and Node seals the open batches at its end, unle
 
 #### The spin
 
-With nothing to step, the loop spins `spin_ns` (50 µs) before it parks, and after a wake for `after_wake_ns` (500 µs), so the calls the wake brings find it awake. It does not spin after ticks alone, nor for asks held back by a pause. Under several kernel threads, a thread whose copies lead no group keeps no window: its take is made ahead (2.15) and writes go to leaders, so only a read finds it parked.
+With nothing to step, the loop spins `spin_ns` (50 µs) before it parks, and after a wake for `after_wake_ns` (500 µs), so the calls the wake brings find it awake. It does not spin after ticks alone, nor for asks held back by a pause. Under several kernel threads, a thread whose copies lead no group keeps no window and no spin before a park: its take is made ahead (2.15) and writes go to leaders, so only a read or a Raft message finds it parked.
 
 #### With several kernel threads
 
