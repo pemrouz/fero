@@ -6,10 +6,10 @@
 //! - R1, a leader's judge: a whole-row set with no guard, op, ttl or tie is
 //!   taken as a plain group takes it, a batch's, a marked write's and a bare
 //!   mark's too; anything else is `no-rows`, final as any final refusal.
-//! - R2, a leader and a follower after 10,000 keys: no place, no overlay
-//!   row, no notice, an empty key index, a snapshot with no rows and the
-//!   per-key room flat; and none after a gain's fold, a drop's or an
-//!   install either.
+//! - R2, a leader and a follower after 10,000 keys, in steps of one record
+//!   and of many: no place, no overlay row, no notice, an empty key index,
+//!   a snapshot with no rows and the per-key room flat; and none after a
+//!   gain's fold, a drop's or an install either.
 //! - R3, Node: it reads `rows` in call 8's options and in form 10's.
 //!
 //! With `stream-rows.1` off every group keeps rows, and each goes red (the
@@ -220,22 +220,26 @@ fn r1_a_resend_s_no_rows_and_a_marked_write_s_are_logged_and_a_repeat_is_answere
 
 /// R2: a leader and its follower, after 10,000 distinct keys in a mix of
 /// sets, batches, marked writes, bare marks and a refusal now and then,
-/// and no remove: no place, no overlay row, no notice, an empty key index,
-/// no row counted and a snapshot with no rows, on both; the per-key room
-/// is what it was after the first 1,000 keys; and the tables agree.
+/// and no remove, in steps of one ask to 96, so that some batches hold one
+/// record: no place, no overlay row, no notice, an empty key index, no row
+/// counted and a snapshot with no rows, on both, the follower checked and
+/// its tables matched to the leader's after each step; the per-key room
+/// is what it was after the first 1,000 keys.
 #[test]
 fn r2_ten_thousand_keys_make_no_place_on_a_leader_or_a_follower() {
     let mut on = [rowless(), rowless_copy()];
     let mut marks = 5 * 256;
     #[cfg(feature = "tally")]
     let mut first = None;
-    for step in 0..100u32 {
+    let mut k = 0u32;
+    // Each step's size: one ask, a whole-row set and so one record, in
+    // two steps of every four.
+    for (step, n) in (0u32..).zip([1u32, 2, 1, 96].into_iter().cycle().take(400)) {
         let mut asks = Vec::new();
-        for i in 0..100u32 {
-            let k = step * 100 + i;
+        for i in 0..n {
             let row = format!("k{k}");
             let value = Value::Int(i32::try_from(k).unwrap());
-            asks.push(match i % 25 {
+            asks.push(match if n == 1 { 4 } else { i % 25 } {
                 0 => batch(&[set(&row, &[], value.clone()), set(&format!("{row}b"), &[], value)]),
                 1 => {
                     marks += 256;
@@ -248,6 +252,7 @@ fn r2_ten_thousand_keys_make_no_place_on_a_leader_or_a_follower() {
                 3 => set(&row, &["a"], value),
                 _ => set(&row, &[], value),
             });
+            k += 1;
         }
         on[0].asks(&asks);
         on[0].seal();
@@ -258,11 +263,14 @@ fn r2_ten_thousand_keys_make_no_place_on_a_leader_or_a_follower() {
         for b in &mut on {
             assert_eq!(b.apply(index), 0, "no notice, step {step}");
         }
+        assert!(holds_no_row(&on[1]), "the follower holds no row, step {step} of {n} asks");
+        assert_eq!(on[0].table(), on[1].table(), "the tables agree, step {step}");
         #[cfg(feature = "tally")]
-        if step == 9 {
+        if k == 1_000 {
             first = Some(on.each_ref().map(|b| b.g.room()));
         }
     }
+    assert_eq!(k, 10_000);
     for b in &on {
         assert!(holds_no_row(b), "no row");
         assert_eq!(cut_rows(b), 0, "a snapshot with no rows");
@@ -278,7 +286,6 @@ fn r2_ten_thousand_keys_make_no_place_on_a_leader_or_a_follower() {
             assert!(t.seqs > 0 && t.streams > 0, "the slots' sequences and the stream table, as any group's");
         }
     }
-    assert_eq!(on[0].table(), on[1].table(), "the tables agree");
     #[cfg(feature = "tally")]
     {
         let rooms = first.unwrap();
