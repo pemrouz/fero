@@ -759,17 +759,11 @@ impl<'a> Reader<'a> {
             return Err(Refused::BadKind);
         }
         let mut more = Vec::new();
-        if k.more {
-            loop {
-                let b = r.byte()?;
-                more.push(b);
-                if b & HAS_MORE == 0 {
-                    if b == 0 {
-                        return Err(Refused::EmptyFlags);
-                    }
-                    break;
-                }
-            }
+        while k.more && more.last().is_none_or(|b| b & HAS_MORE != 0) {
+            more.push(r.byte()?);
+        }
+        if more.last() == Some(&0) {
+            return Err(Refused::EmptyFlags);
         }
         let seq = r.varint()?;
         if k.record == 5 || k.record == 6 {
@@ -790,18 +784,26 @@ impl<'a> Reader<'a> {
         }
         let body = match k.record {
             0 => Body::Change(r.change_after(k)?),
-            1 => {
-                let (rows, o) = r.outcome()?;
-                Body::Outcome(rows, o)
-            }
+            1 => r.outcome().map(|(rows, o)| Body::Outcome(rows, o))?,
             2 => Body::Mark(r.output_slot()?),
-            _ => {
-                let (rows, why) = r.expiry()?;
-                Body::Expiry(rows, why)
-            }
+            _ => r.expiry().map(|(rows, why)| Body::Expiry(rows, why))?,
         };
         let tail = r.take(r.left())?.to_vec();
+        Reader::new(&tail).more_fields(more.first().copied().unwrap_or(0))?;
         Ok(Record { seq, more, numbers: Some(numbers), mark: k.mark, body, tail })
+    }
+
+    /// A record's tail by its more flags (SHAPES 5.2), read as `wire` reads
+    /// it: bit 0's end, never 0 (field 12), bit 2's lock (field 13), then
+    /// bit 0's length, 1 to [`LONGEST_TTL`] (field 15); else `BadTtl`.
+    fn more_fields(mut self, flags: u8) -> Result<(), Refused> {
+        if flags & 0x01 != 0 && self.varint()? == 0 {
+            return Err(Refused::BadTtl);
+        }
+        let _lock = if flags & 0x04 != 0 { Some((self.text()?, self.position()?)) } else { None };
+        let past = |why| if why == Refused::PastEnd { Refused::BadTtl } else { why };
+        let length = if flags & 0x01 != 0 { self.varint().map_err(past)? } else { 1 };
+        (1..=LONGEST_TTL).contains(&length).then_some(()).ok_or(Refused::BadTtl)
     }
 
     /// One write of an ask (SHAPES 7.5 fields 14 to 16 and 20): the kind
