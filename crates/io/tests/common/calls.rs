@@ -33,7 +33,9 @@
 //!   round.
 //! - (12) `a_take_of_two_threads_is_one_list_in_any_room`: both groups'
 //!   notices and own answers in one take, in pick 16's order, the two
-//!   groups' notices side by side; the same through small takes.
+//!   groups' notices side by side; the same through small takes. Each
+//!   group's asks are one batch, applied and answered in one step, so its
+//!   thread's take made ahead holds them all.
 //! - (13) `a_start_reads_the_journal_once_for_both_groups`: a second
 //!   life's open: its two threads' restores read the retired segment once,
 //!   and each group has its own rows, told by a write guarded as new; and
@@ -582,34 +584,32 @@ fn own(link: u32, message: &[u8]) -> Vec<u8> {
 fn a_take_of_two_threads_is_one_list_in_any_room() -> Result<(), String> {
     let dir = Scratch::new();
     let halts: Halts = Arc::default();
-    let (s, hosts, mut room) = one_server(&dir, &halts)?;
-    let mut c = Client::new(&hosts[0]);
+    let (s, _, mut room) = one_server(&dir, &halts)?;
     let _ = s.call(Call::Listen { resource: 1, on: true, fields: vec![0] });
     let _ = takes(&s, &mut room, 300, |_| false);
     let mut rounds = Vec::new();
-    let mut ask = 0;
     let mut size = 1usize << 20;
     for round in 1..4u64 {
-        // An own ask and a client's write in each group, and no take until
-        // both groups have applied and answered them. The first round's
-        // rows are read again (kind 8), since nothing listened when the
-        // window before them opened.
+        // Two own asks in each group, in one hand-in, so one batch a group
+        // and one step that applies and answers it: the take its thread
+        // makes ahead holds them all (spec/ROWSTORE.md part 2). No take
+        // until both groups have applied them. The first round's rows are
+        // read again (kind 8), since nothing listened when the window
+        // before them opened.
         let applied = |g: usize| s.stats().applied[g].load(Ordering::Acquire);
         let from = [applied(0), applied(1)];
         let mut entries = Vec::new();
-        let mut m = Vec::new();
         for g in 0..2u16 {
             let p = part(g);
-            let k = 10 * round + u64::from(g);
-            entries.extend(own(0, &write_to(k, "orders", &[&p, "own"], (0x600 + k, 1), Some(1), false)));
-            ask += 1;
-            write(&mut m, ask, round, g);
+            for (j, row) in [(0, "own"), (1, "two")] {
+                let k = 10 * round + 2 * u64::from(g) + j;
+                entries.extend(own(0, &write_to(k, "orders", &[&p, row], (0x600 + k, 1), Some(1), false)));
+            }
         }
         let _ = s.call(Call::HandIn(entries));
-        c.send(&sealed(&m));
         let end = Instant::now() + Duration::from_secs(10);
-        while c.codes(ask).is_empty() || c.codes(ask - 1).is_empty() || applied(0) == from[0] || applied(1) == from[1] {
-            check!(Instant::now() < end, "round {round}: the writes are answered");
+        while applied(0) == from[0] || applied(1) == from[1] {
+            check!(Instant::now() < end, "round {round}: the writes are applied");
             thread::sleep(Duration::from_millis(1));
         }
         thread::sleep(Duration::from_millis(100));
@@ -638,10 +638,10 @@ fn a_take_of_two_threads_is_one_list_in_any_room() -> Result<(), String> {
     let first = &rounds[0].0;
     let read_again = |k: &u8| *k == 8 || (*k == 7 && !beside().is_empty());
     check!(
-        first.len() == 4 && first[..2].iter().all(read_again) && first[2..] == [9, 9],
+        first.len() == 6 && first[..2].iter().all(read_again) && first[2..] == [9; 4],
         "the first window: {first:?}"
     );
-    check!(rounds[1].0 == [7, 7, 9, 9], "a wide take's items: {:?}", rounds[1].0);
+    check!(rounds[1].0 == [7, 7, 9, 9, 9, 9], "a wide take's items: {:?}", rounds[1].0);
     check!(rounds[1].2 == 1 && rounds[2].2 > 1, "takes: a wide room {}, a small {}", rounds[1].2, rounds[2].2);
     // In any room: the two groups' notices side by side, whole, then the
     // own answers.
@@ -655,7 +655,7 @@ fn a_take_of_two_threads_is_one_list_in_any_room() -> Result<(), String> {
             }
         }
         check!(groups.iter().map(|g| g.0).eq([0, 1]), "the notices' groups: {groups:?}");
-        check!(k[k.len() - 2..] == [9, 9] && !k[..k.len() - 2].contains(&9), "own answers come last: {k:?}");
+        check!(k[k.len() - 4..] == [9; 4] && !k[..k.len() - 4].contains(&9), "own answers come last: {k:?}");
         said.push(groups.iter().map(|g| g.1.len()).collect::<Vec<_>>());
     }
     check!(said[0] == said[1], "each group's notices in a wide room {:?} bytes, in a small {:?}", said[0], said[1]);
@@ -893,7 +893,11 @@ fn a_fault_in_the_hub_stops_with_every_tape_written() -> Result<(), String> {
         let gathers = e.iter().filter(|x| x.0 == kind::HAND && x.1 == 12).count();
         check!(gathers > 0, "thread {t}'s tape holds no gather");
     }
-    check!(last.iter().any(|e| e[..] == [(kind::HAND, 12)]), "no tape ends at the gather: {last:?}");
+    // The take's gather was made ahead, so a tape ends at the take's form
+    // 25, or at the gather when the halt came before it (spec/ROWSTORE.md
+    // part 2).
+    let at_take = |e: &Vec<(u8, u32)>| e[..] == [(kind::HAND, 12)] || e[..] == [(kind::HAND, 25)];
+    check!(last.iter().any(at_take), "no tape ends at the take: {last:?}");
     Ok(())
 }
 

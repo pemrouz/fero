@@ -79,8 +79,8 @@ pub enum Ask {
         /// The fields.
         fields: Vec<u8>,
     },
-    /// A hand-off of the hub's (tape kind 23, forms 4 and 10 to 12), its
-    /// body.
+    /// A hand-off of the hub's (tape kind 23, forms 4, 10 to 12 and 25),
+    /// its body.
     Hand(Vec<u8>),
 }
 
@@ -306,9 +306,10 @@ impl Line {
     }
 
     /// Call 2: with the list empty, a gather of every thread in the woken
-    /// set, merged in pick 16's order; then the take from the list's front.
-    /// A turn gathers at most once: with the list not empty it gathers
-    /// nothing.
+    /// set, merged in pick 16's order, then form 25 to each, since the main
+    /// thread has their items (spec/ROWSTORE.md part 2); then the take from
+    /// the list's front. A turn gathers at most once: with the list not
+    /// empty it gathers nothing.
     fn take(&mut self, input: &[u8], buf: &mut [u8], door: &mut impl Door) -> u64 {
         if self.list.is_empty() {
             let threads = door.woken();
@@ -326,6 +327,8 @@ impl Line {
                 })
                 .collect();
             self.router.merge(&mut parts, &mut self.list);
+            let taken = Ask::hand(&Hand::Taken);
+            door.step(threads.iter().map(|&thread| Part { thread, ask: taken.clone() }).collect());
         } else {
             door.record(TAKE, input, &[]);
         }

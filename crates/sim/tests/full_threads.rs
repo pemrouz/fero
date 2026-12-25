@@ -16,13 +16,13 @@ fn world(cfg: FullConfig, setting: Setting) -> (Exec<FullWorld>, Driver) {
 }
 
 /// Each form of kind 23 seeds `1..=to` of `cfg` step, with readers or not.
-fn hands(cfg: FullConfig, to: u64, readers: bool) -> [u64; 13] {
+fn hands(cfg: FullConfig, to: u64, readers: bool) -> [u64; 26] {
     let (mut e, mut d) = world(cfg, Setting::Group);
     if readers {
         e.world_mut().set_ring_cap(1);
         d.set_readers(true);
     }
-    let mut sum = [0; 13];
+    let mut sum = [0; 26];
     for seed in 1..=to {
         let _ = run_full_seed(&mut e, &mut d, seed);
         let c = &e.world().counters;
@@ -57,9 +57,9 @@ fn each_setting_gives_its_own_trace_whatever_ran_before() {
 #[test]
 fn the_first_seeds_keep_their_recorded_lines_a_thread_a_group() {
     let want = [
-        (FullConfig::BASE, false, "base 1 19909 f4b5f075c25b0078 heal 9 crashes 7 cuts 5 lost 635 gains 11"),
-        (FullConfig::SOLO, false, "solo 1 1959 c6c6e7ab68eef457 heal 27 crashes 9 cuts 0 lost 73 gains 12"),
-        (FullConfig::BASE, true, "base 1 17845 274bc53fc584e68a heal 10 crashes 6 cuts 8 lost 684 gains 28"),
+        (FullConfig::BASE, false, "base 1 18746 fa98e41d4417a354 heal 21 crashes 7 cuts 10 lost 648 gains 16"),
+        (FullConfig::SOLO, false, "solo 1 1913 450a753da264a9f6 heal 5 crashes 8 cuts 0 lost 54 gains 14"),
+        (FullConfig::BASE, true, "base 1 19065 332f2f60b0ab4671 heal 6 crashes 5 cuts 8 lost 660 gains 16"),
     ];
     for (cfg, readers, line) in want {
         let (mut e, mut d) = world(cfg, Setting::Group);
@@ -80,13 +80,14 @@ fn the_first_seeds_keep_their_recorded_lines_a_thread_a_group() {
 /// Seeds 1 to 30 of `base` step the forms these clients reach: who leads a
 /// group told to its resource's other thread, an open's form 10 on each group's thread and form 4
 /// after it, a form 5 for each kind 10, form 8 for a call's link gone, form
-/// 9 for the scripted reuse, and a gather for each take. No client here
+/// 9 for the scripted reuse, and a gather for each take made ahead and a
+/// form 25 for each take of one (spec/ROWSTORE.md part 2). No client here
 /// leases a session or asks a fresh point, so no lapse's form is stepped,
 /// nor 6, nor 11: `world/run.ts`'s clients reach those.
 #[test]
 fn base_seeds_reach_the_hand_offs() {
     let h = hands(FullConfig::BASE, 30, false);
-    for form in [1, 4, 5, 8, 9, 10, 12] {
+    for form in [1, 4, 5, 8, 9, 10, 12, 25] {
         assert!(h[form] > 0, "no form {form} stepped: {h:?}");
     }
     assert_eq!([h[2], h[3], h[6], h[7], h[11]], [0; 5], "{h:?}");

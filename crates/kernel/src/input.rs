@@ -208,6 +208,12 @@ pub enum Input<'a> {
     /// E13: close the window of notices and give it; reads are then as of
     /// this take.
     Take,
+    /// E13: a take made ahead: as `Take`, but reads stay as of the take
+    /// before until `Taken` (spec/ROWSTORE.md part 2).
+    Ahead,
+    /// E13: the main thread has the take made ahead, so reads are as of it
+    /// and the closed window's copies go.
+    Taken,
     /// E13: whether something listens to the rows. The notices switch at
     /// the next take.
     Listen(bool),

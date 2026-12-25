@@ -226,7 +226,12 @@ impl Group {
             Input::Gained { term, tail } => self.gained(c, term, tail),
             Input::Lost => self.lost(c, fx),
             Input::Cut { from } => self.cut(from),
-            Input::Take => self.take(c, fx),
+            Input::Take => {
+                self.take(c, fx);
+                self.window.taken();
+            }
+            Input::Ahead => self.take(c, fx),
+            Input::Taken => self.window.taken(),
             Input::Listen(on) => self.listen(on),
             Input::Lapsed { session } => self.lapse_fed(session),
         }

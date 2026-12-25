@@ -39,6 +39,7 @@
 //! lapse's two phases and `stream-rows.1`'s are each switched off in a copy
 //! of this binary, which must fail (gate 10).
 
+mod ahead;
 mod common;
 
 extern crate alloc;
@@ -327,9 +328,16 @@ impl T {
         self.holds.push((number, group));
     }
 
-    /// Form 12: what this thread gathered, its items and its kind 7 and 8
-    /// entries' starts.
+    /// Form 12, its items and its kind 7 and 8 entries' starts, then form 25,
+    /// as the hub sends once it has merged them (spec/ROWSTORE.md part 2).
     fn gather(&mut self) -> (Vec<u8>, Vec<u64>) {
+        let got = self.ahead();
+        self.form(&Hand::Taken);
+        got
+    }
+
+    /// Form 12 alone: the take made ahead, not yet taken.
+    fn ahead(&mut self) -> (Vec<u8>, Vec<u64>) {
         self.form(&Hand::Gather);
         (self.out.items.clone(), self.out.cuts.clone())
     }
@@ -984,8 +992,10 @@ fn a_half_waits_for_the_gather_of_the_rows_it_speaks_of() {
     assert_eq!(b.view(key_of(ORDERS, 1)).applied, 1, "the point's index is applied");
     b.tick(2);
     assert_eq!(of(&mut b, 6), 0, "the change waits for a gather, and the half with it");
-    b.gather();
-    assert_eq!(of(&mut b, 6), 1, "the gather that takes the change hands the half");
+    b.ahead();
+    assert_eq!(of(&mut b, 6), 0, "and for form 25, which says the main thread has it");
+    b.form(&Hand::Taken);
+    assert_eq!(of(&mut b, 6), 1, "the take of the change hands the half");
     b.form(&Hand::Fresh { resource: ORDERS_NO, point: 2 });
     b.read_index(1, 1, 2);
     assert_eq!(of(&mut b, 6), 1, "nothing waits: at once");
