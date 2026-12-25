@@ -296,7 +296,7 @@ test('a leader\'s no-rows reaches the app as no-rows with what it names and its 
     await answer(s, s.last(), { code: 14 })
     const e = await rejection(h) as FeroError
     assert.deepEqual([e.code, e.outcome], ['no-rows', 'refused'])
-    assert.match(e.message, /: a write that is not a set of a whole row, on a resource opened with rows: false$/)
+    assert.match(e.message, /: a write other than a set of a whole row with no if, op, ttl or while, on a resource opened with rows: false$/)
     assert.match(e.hint, /^Publish with set\(\) of a whole row/)
     f.set([keyIn(0)], 2)
     await settle()

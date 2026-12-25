@@ -297,8 +297,8 @@ export const ackOf = (key: readonly string[], ans: Answer, body: AskBody, attemp
  */
 const LEADER_BAD_ARG = { detail: 'touch() with no ttl on a row with no end', hint: 'Give the ttl: touch({ ttl: \'30s\' }), or set the row with one first.' }
 
-/** What a leader's `no-rows` names: a write a stream does not take (`stream-rows.1`). Its hint is the code's own. */
-const LEADER_NO_ROWS = { detail: 'a write that is not a set of a whole row, on a resource opened with rows: false' }
+/** What a leader's `no-rows` names: a write a stream does not take (`stream-rows.1`), in the words of the code's own hint. */
+const LEADER_NO_ROWS = { detail: 'a write other than a set of a whole row with no if, op, ttl or while, on a resource opened with rows: false' }
 
 /**
  * The FeroError of an answer's refusal (`error-shape.1`), with the version and the reason it
