@@ -65,6 +65,9 @@ struct Link {
 pub(crate) struct Links {
     /// Each link that is up, by its number.
     up: BTreeMap<u32, Link>,
+    /// How many of them are directory links: with none, a tick looks for
+    /// none (spec/HEAL.md 2.13, "Announcements").
+    directories: u32,
     /// The asks and answers of the last step, their legal bodies one
     /// after another.
     asks: Vec<u8>,
@@ -180,6 +183,7 @@ impl Links {
             l.server = n;
             l.peer = m.get(n).map_or(0, |r| r.peer);
         }
+        self.directories += u32::from(dialled);
         self.up.insert(link, l);
     }
 
@@ -187,6 +191,7 @@ impl Links {
     pub(crate) fn down(&mut self, link: u32) {
         self.last_call.remove(&link);
         if let Some(l) = self.up.remove(&link) {
+            self.directories -= u32::from(link & DIRECTORY != 0);
             if l.role == Role::Member {
                 self.fell = true;
                 self.dropped.push((l.server, link));
@@ -406,6 +411,11 @@ impl Links {
     /// The directory links that are up, by number.
     pub(crate) fn directories(&self) -> impl Iterator<Item = u32> + '_ {
         self.up.range(DIRECTORY..LOCAL).map(|(&link, _)| link)
+    }
+
+    /// Whether any directory link is up.
+    pub(crate) fn any_directory(&self) -> bool {
+        self.directories > 0
     }
 }
 

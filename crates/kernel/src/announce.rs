@@ -44,6 +44,9 @@ impl Node {
     /// Resource `number` opened on this thread: if this is its home, it is
     /// announced on each directory link (`soft-directory.1`).
     pub(crate) fn announce_opened(&mut self, number: u64, out: &mut NodeOut) {
+        if !self.links.any_directory() {
+            return;
+        }
         let Some(r) = self.resources.get(&number).filter(|r| r.groups[0].is_some()) else { return };
         let address = self.address_of(self.me);
         let msg = message(&Link::AnnounceResource { name: &r.name, id: r.id, address });
@@ -55,15 +58,15 @@ impl Node {
     /// A resource named `name`, whose home was this thread, closed: it is
     /// withdrawn on each directory link (`soft-directory.5`).
     pub(crate) fn withdraw_closed(&mut self, name: &str, out: &mut NodeOut) {
-        if rule!("soft-directory.5", true, off = false) {
+        if self.links.any_directory() && rule!("soft-directory.5", true, off = false) {
             self.tell_directories(&message(&Link::WithdrawResource(name)), out);
         }
     }
 
     /// At a tick, a `PING` to each directory link due one, from the thread
-    /// that pings.
+    /// that pings; with no directory link, nothing to look at.
     pub(crate) fn directory_pings(&mut self, out: &mut NodeOut) {
-        if !self.pings_directories() {
+        if !self.links.any_directory() || !self.pings_directories() {
             return;
         }
         let d = self.drive.as_mut().expect(IN);
@@ -81,7 +84,7 @@ impl Node {
 
     /// When the next directory link is due a `PING`, for a park's end.
     pub(crate) fn directory_ping_due(&self) -> Option<u64> {
-        if !self.pings_directories() {
+        if !self.links.any_directory() || !self.pings_directories() {
             return None;
         }
         let d = self.drive.as_ref().expect(IN);
