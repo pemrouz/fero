@@ -470,7 +470,7 @@ Config comes from several places, and one file reads them all: `server/config.ts
 | `me` | not in API.md 9: this server's place in `hosts` (7.3 item 14) | `fero.server` | flag, call, variable; no file, since servers that share one would all get the same place | refused | a whole number from 0, below the count of `hosts` |
 | `dir` | this process | `fero.server` | all | refused: one a process | text, not empty |
 | `server` | this open | the open | all | yes | `true` or `false`; in a flag or a variable also `1` or `0`; a bare flag is `true` |
-| `rendezvous` | this process | `fero.server`: the box's directory; a client's open with no `hosts`: its seeds' lookup (HEAL 2.13) | all; a client's open, the call alone | refused: one a process | `ip:port`, a list for a client, never beside `hosts`; given none, a server uses no directory (HEAL 1 item 12), a client asks `127.0.0.1:3376` |
+| `rendezvous` | this process | `fero.server`: the box's directory; a client's open with no `hosts`: its seeds' lookup (HEAL 2.13) | all; a client's open, the call alone | refused: one a process | `ip:port`, a list for a client, refused beside the call's `hosts`; given none, a server uses no directory (HEAL 1 item 12), a client asks `127.0.0.1:3376` |
 | `listen` | this process | the open (`false` is a solo node, `open.8`) | the call | no | the open's own check |
 | `copies`, `standbys` | the resource | the open | the call | no | the open's own check |
 | `methods` | the resource's code | the open | the call | no | the open's own check |
