@@ -43,6 +43,19 @@ pub struct Watch {
     ups: AtomicU64,
     /// Whether this server hosts the box's directory.
     hosting: AtomicBool,
+    /// While it hosts, the links the host holds and the table's entries.
+    links: AtomicU64,
+    entries: AtomicU64,
+}
+
+/// What the directory this server hosts holds (spec/HEAL.md 2.13,
+/// "Health").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hosted {
+    /// The links the host holds, up or not yet.
+    pub links: u64,
+    /// The table's entries, resources and machines.
+    pub entries: u64,
 }
 
 impl Watch {
@@ -60,6 +73,15 @@ impl Watch {
     #[must_use]
     pub fn hosting(&self) -> bool {
         self.hosting.load(Ordering::Relaxed)
+    }
+
+    /// What the directory this server hosts holds, while it hosts.
+    #[must_use]
+    pub fn hosted(&self) -> Option<Hosted> {
+        self.hosting().then(|| Hosted {
+            links: self.links.load(Ordering::Relaxed),
+            entries: self.entries.load(Ordering::Relaxed),
+        })
     }
 }
 
@@ -146,6 +168,9 @@ fn run(o: Opts, watch: &Watch, stop: &AtomicBool, mut poll: Poll) {
             }
         }
         h.flush(&poll);
+        let c = h.dir.counts();
+        watch.links.store(u64::try_from(h.conns.len()).unwrap_or(u64::MAX), Ordering::Relaxed);
+        watch.entries.store(c.resources + c.machines, Ordering::Relaxed);
     }
 }
 

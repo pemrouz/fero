@@ -713,6 +713,13 @@ impl Server {
         self.watch.as_ref().is_some_and(|w| w.hosting())
     }
 
+    /// What the directory this server hosts holds, while it hosts
+    /// (spec/HEAL.md 2.13, "Health").
+    #[must_use]
+    pub fn hosted(&self) -> Option<crate::dirhost::Hosted> {
+        self.watch.as_ref().and_then(|w| w.hosted())
+    }
+
     /// What the kernel thread counts.
     #[must_use]
     pub fn stats(&self) -> &Arc<Stats> {
