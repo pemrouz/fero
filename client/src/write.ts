@@ -13,7 +13,7 @@ import { Refused } from './codec/num.ts'
 import { type AskBody, type AskWrite, type Guard, type Op, MORE_OP, TTL_MOST, encodeAskItem } from './codec/ask.ts'
 import { type Change, HAS_MORE } from './codec/change.ts'
 import { type Answer } from './codec/answer.ts'
-import { BAD_ARG, FENCED } from './codec/code.ts'
+import { BAD_ARG, FENCED, NO_ROWS } from './codec/code.ts'
 import { type Parts, readVersionText, versionText } from './codec/version.ts'
 import { type AttemptName, type ErrorParts, FeroError, fromWire, refused } from './error.ts'
 import { Ack } from './handle.ts'
@@ -297,13 +297,16 @@ export const ackOf = (key: readonly string[], ans: Answer, body: AskBody, attemp
  */
 const LEADER_BAD_ARG = { detail: 'touch() with no ttl on a row with no end', hint: 'Give the ttl: touch({ ttl: \'30s\' }), or set the row with one first.' }
 
+/** What a leader's `no-rows` names: a write a stream does not take (`stream-rows.1`). Its hint is the code's own. */
+const LEADER_NO_ROWS = { detail: 'a write that is not a set of a whole row, on a resource opened with rows: false' }
+
 /**
  * The FeroError of an answer's refusal (`error-shape.1`), with the version and the reason it
- * brought, and for the leader's `bad-arg` of a touch with no ttl (`kept`) what it names. Its retry
- * after is the caller's to pass: a handler's error carries none.
+ * brought, and what the leader's `bad-arg` of a touch with no ttl (`kept`) and its `no-rows`
+ * name. Its retry after is the caller's to pass: a handler's error carries none.
  */
 export const refusalOf = (ans: Answer, parts: Omit<ErrorParts, 'code'>, kept = false): Error =>
-  fromWire(ans.code, { ...(kept && ans.code === BAD_ARG ? LEADER_BAD_ARG : {}), ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? undefined })
+  fromWire(ans.code, { ...(kept && ans.code === BAD_ARG ? LEADER_BAD_ARG : ans.code === NO_ROWS ? LEADER_NO_ROWS : {}), ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? undefined })
 
 /**
  * Whether a position is (0, 0). A `fenced`'s current of (0, 0) names none (SHAPES 7.5 field 8):
