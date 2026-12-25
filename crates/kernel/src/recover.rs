@@ -30,8 +30,8 @@
 //! milliseconds), and each copy's Raft comes in as plain numbers. The fence
 //! and the check hold no heap room.
 //!
-//! Node does not call it yet: step HT owns Node's files until it ends, so
-//! the wiring waits for it (HEAL 6). The listing's ask and answer and the
+//! Node does not call it yet: the wiring is owed (HEAL 6, "Owed to Node
+//! and the front"). The listing's ask and answer and the
 //! forced config are this file's own types until `wire` draws their bytes
 //! (HEAL 7.2 item 12).
 

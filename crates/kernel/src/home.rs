@@ -25,8 +25,8 @@
 //! size as the last of its kind fits the room the last one left
 //! (`tests/home_room.rs`).
 //!
-//! Node does not call it yet: step HT owns Node's files until it ends, so
-//! the wiring waits for it (HEAL 6), with what `wire`'s second half owes:
+//! Node does not call it yet: the wiring is owed (HEAL 6, "Owed to Node
+//! and the front"), with what `wire`'s second half owes:
 //! its readers of a batch and a record taking kind 4, so a group's apply
 //! reaches its system records.
 
