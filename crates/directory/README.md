@@ -18,8 +18,10 @@ the caller gives, and nothing it gives depends on the seed, so a replay
 gives the same effects. Each rule in its code is wrapped in a `rule!`
 marker with the rule's id.
 
-`io` runs it on the directory host's thread (`crates/io/src/dirhost.rs`).
-The client's finding and the world's host are not built yet (HEAL 6).
+`io` runs it on the directory host's thread (`crates/io/src/dirhost.rs`),
+and the test world on the machine that hosts
+(`crates/sim/src/full_directory.rs`). The TypeScript client looks its seeds
+up in it (`client/src/find.ts`).
 
 ## The door
 
