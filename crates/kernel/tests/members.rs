@@ -17,9 +17,9 @@ use rule::plants::Plants;
 /// kernel's half: `link-pings.2`, "a peer that sends appends but no ping is gone", and a
 /// `HELLO` is a frame; `.3`, a dead voter never gone, so never replaced;
 /// `.4`, a link cut and healed that stays gone, at a `PING`, at any frame
-/// and at a heal past `evict.after`; and `links.1`'s slice-2 site, two
-/// links that meet (HEAL 7.2 item 7), both ways round, the higher number
-/// of one side's two, and two tables fed one side's two in two orders;
+/// and at a heal past `evict.after`; `links.1`'s slice-2 site, the higher
+/// number of two links to one machine, and two tables fed the two in two
+/// orders;
 /// `raft-config.15`'s plant at G4, a wiped dir read as its old peer by its
 /// member name, by a `HELLO` alone and against the members record (the
 /// kernel's wall reads the port's word outside strings).
@@ -34,8 +34,6 @@ const PLANTS: &[(&str, &str)] = &[
     ("raft-config.15", "a_wiped_dir_is_a_new_peer"),
     ("raft-config.15", "a_hello_with_another_disk_than_the_record_is_a_new_peer"),
     ("raft-config.15", "a_wiped_dir_under_a_numbered_hosts_name_is_a_new_peer"),
-    ("links.1", "two_links_that_meet_keep_the_one_the_lower_name_dialled"),
-    ("links.1", "two_links_that_meet_the_other_way_round"),
     ("links.1", "of_two_links_one_side_dialled_the_higher_number_stays"),
     ("links.1", "two_tables_fed_two_orders_close_the_same_link"),
 ];

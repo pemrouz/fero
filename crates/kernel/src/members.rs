@@ -97,8 +97,6 @@ pub struct Machine {
     pub address: String,
     /// Its member link, while one is up.
     pub link: Option<u32>,
-    /// Whether this side dialled `link`.
-    pub here: bool,
     /// When it was last heard from, in milliseconds of the steady clock:
     /// its silence counts from this. A row a members record or a listing
     /// made counts it from its making.
@@ -359,12 +357,11 @@ impl Machines {
     }
 
     /// A member link up: its peer's member name and disk id, from its
-    /// `HELLO`, and whether this side dialled it. Gives the machine's
+    /// `HELLO`. Gives the machine's
     /// number, a new row's for a machine not known, with the change.
     ///
-    /// When the machine already has a link up, one of the two is closed,
-    /// named in `fx.closed`: the one the lower member name did not dial,
-    /// or of two that one side dialled, the one with the lower number.
+    /// When the machine already has a link up, the one of the two with
+    /// the lower number is closed, named in `fx.closed`.
     ///
     /// # Errors
     /// [`Refused::PeerZero`] when the name and disk id make a peer id of
@@ -372,7 +369,7 @@ impl Machines {
     /// whatever its disk id, as `io`'s slice-1 check refuses this server
     /// itself; [`Refused::TwoMachines`] when the peer id they make names a
     /// row of another name or disk id. Nothing changes then.
-    pub fn up(&mut self, link: u32, here: bool, who: Who, now: u64, fx: &mut Fx) -> Result<u32, Refused> {
+    pub fn up(&mut self, link: u32, who: Who, now: u64, fx: &mut Fx) -> Result<u32, Refused> {
         let peer = peer_id(&who.name, &who.disk);
         if peer == 0 {
             return Err(Refused::PeerZero);
@@ -416,20 +413,15 @@ impl Machines {
                 }
             }
         };
-        let lower_here = mine.is_some_and(|me| me < who.name);
         let m = &mut self.rows[ix(n)];
         m.dialled = None;
         match m.link {
             Some(old) if old != link => {
-                // `links.1`: two machines keep one link (HEAL 2.5, "Who
-                // dials"). Of two that meet, the one the lower member name
-                // dialled, so both ends keep the same one. Of two that one
-                // side dialled, the higher number, which every kernel
-                // thread reads the same: the order of two ups can differ
-                // from thread to thread (HEAL 2.1). Off, the two stay side
-                // by side.
-                let keep = if here == m.here { link > old } else { here == lower_here };
-                let keep_new = rule!("links.1", Some(keep), off = None);
+                // `links.1`: two machines keep one link (HEAL 2.1, "Two links
+                // to one machine"): the higher number, which every kernel
+                // thread reads the same, as the order of two ups can differ
+                // from thread to thread. Off, the two stay side by side.
+                let keep_new = rule!("links.1", Some(link > old), off = None);
                 if keep_new == Some(false) {
                     fx.closed.push(link);
                 } else {
@@ -437,13 +429,9 @@ impl Machines {
                         fx.closed.push(old);
                     }
                     m.link = Some(link);
-                    m.here = here;
                 }
             }
-            _ => {
-                m.link = Some(link);
-                m.here = here;
-            }
+            _ => m.link = Some(link),
         }
         // A `HELLO` is a frame from the peer.
         self.frame(n, now, fx);
@@ -728,7 +716,6 @@ impl Machines {
             who,
             address,
             link: None,
-            here: false,
             heard: now,
             reached: None,
             says: 0,

@@ -177,10 +177,7 @@ impl Links {
                 out.closed.push((link, WRONG_CLUSTER));
                 return;
             }
-            // While the table holds `hosts` alone, the lower member name
-            // dials (spec/HEAL.md 2.1, "While the table holds `hosts` alone").
-            let here = m.get(m.me()).and_then(|r| r.who).is_some_and(|me| me.name < h.member);
-            let Ok(n) = m.up(link, here, Who { name: h.member, disk: h.disk }, now, fx) else {
+            let Ok(n) = m.up(link, Who { name: h.member, disk: h.disk }, now, fx) else {
                 out.closed.push((link, WRONG_CLUSTER));
                 return;
             };

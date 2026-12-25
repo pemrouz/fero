@@ -73,8 +73,8 @@ pub fn table() -> (Machines, Fx) {
 }
 
 /// A link up, its number checked: `Err` naming what came instead.
-pub fn up(t: &mut Machines, fx: &mut Fx, link: u32, here: bool, w: Who, now: u64) -> Result<u32, String> {
-    t.up(link, here, w, now, fx).map_err(|e| format!("a HELLO of {w:?} on link {link} refused: {e:?}"))
+pub fn up(t: &mut Machines, fx: &mut Fx, link: u32, w: Who, now: u64) -> Result<u32, String> {
+    t.up(link, w, now, fx).map_err(|e| format!("a HELLO of {w:?} on link {link} refused: {e:?}"))
 }
 
 /// A members record's bytes, as a home log holds it: each machine with its

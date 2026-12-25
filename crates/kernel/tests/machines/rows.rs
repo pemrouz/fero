@@ -49,11 +49,6 @@ pub const ROWS: Table = &[
     ("a_frame_before_the_first_tick_is_reached_at_it", a_frame_before_the_first_tick_is_reached_at_it),
     ("this_server_is_never_gone", this_server_is_never_gone),
     ("the_flags_are_kept_and_told_once_a_change", the_flags_are_kept_and_told_once_a_change),
-    (
-        "two_links_that_meet_keep_the_one_the_lower_name_dialled",
-        two_links_that_meet_keep_the_one_the_lower_name_dialled,
-    ),
-    ("two_links_that_meet_the_other_way_round", two_links_that_meet_the_other_way_round),
     ("of_two_links_one_side_dialled_the_higher_number_stays", of_two_links_one_side_dialled_the_higher_number_stays),
     ("two_tables_fed_two_orders_close_the_same_link", two_tables_fed_two_orders_close_the_same_link),
     ("a_down_of_another_link_leaves_the_link", a_down_of_another_link_leaves_the_link),
@@ -98,7 +93,7 @@ fn numbered_hosts_are_the_first_rows_in_their_order() -> Result<(), String> {
         same("found by peer id", t.server(h.peer), Some(k))?;
     }
     same("told", told(&mut fx), vec![])?;
-    same("a HELLO of host 3 on its disk", up(&mut t.clone(), &mut fx, 10, true, who(3, 30), T0)?, 2)
+    same("a HELLO of host 3 on its disk", up(&mut t.clone(), &mut fx, 10, who(3, 30), T0)?, 2)
 }
 
 /// A host whose peer id is given and whose disk id is not takes its
@@ -108,12 +103,12 @@ fn a_numbered_host_takes_its_first_hellos_disk() -> Result<(), String> {
     let hosts = NUMBERED.map(|h| Host { disk: None, ..h });
     let (mut t, mut fx) = numbered(who(2, 20), &hosts);
     same("this server's number", t.me(), 1)?;
-    same("number", up(&mut t, &mut fx, 10, false, who(1, 11), T0)?, 0)?;
+    same("number", up(&mut t, &mut fx, 10, who(1, 11), T0)?, 0)?;
     let m = t.get(0).ok_or("no row 0")?;
     same("who", (m.who, m.peer), (Some(who(1, 11)), 1))?;
     same("told", told(&mut fx), vec![])?;
     t.down(0, 10);
-    same("on another disk", up(&mut t, &mut fx, 11, false, who(1, 12), T0 + 1)?, 3)?;
+    same("on another disk", up(&mut t, &mut fx, 11, who(1, 12), T0 + 1)?, 3)?;
     same("told", told(&mut fx), vec![Change::Made(3)])
 }
 
@@ -122,7 +117,7 @@ fn a_numbered_host_takes_its_first_hellos_disk() -> Result<(), String> {
 /// host's row keeps its peer id, with no link.
 fn a_wiped_dir_under_a_numbered_hosts_name_is_a_new_peer() -> Result<(), String> {
     let (mut t, mut fx) = numbered(who(2, 20), &NUMBERED);
-    let n = up(&mut t, &mut fx, 10, true, who(3, 31), T0)?;
+    let n = up(&mut t, &mut fx, 10, who(3, 31), T0)?;
     same("the new disk's number", n, 3)?;
     same("its peer id", t.get(3).ok_or("no row 3")?.peer, peer(who(3, 31)))?;
     same("its address, the host's", t.get(3).ok_or("no row 3")?.address.as_str(), A3)?;
@@ -148,9 +143,9 @@ fn the_hosts_peer_ids_come_once_each_has_a_row() -> Result<(), String> {
     hosts[0].peer = peer(who(1, 1));
     let (mut t, mut fx) = numbered(who(1, 1), &hosts);
     same("before", t.hosts().map(Iterator::count), None)?;
-    up(&mut t, &mut fx, 10, true, who(3, 30), T0)?;
+    up(&mut t, &mut fx, 10, who(3, 30), T0)?;
     same("with one", t.hosts().map(Iterator::count), None)?;
-    up(&mut t, &mut fx, 11, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 11, who(2, 20), T0)?;
     let peers: Option<Vec<u64>> = t.hosts().map(Iterator::collect);
     same("once each has a row", peers, Some(vec![peer(who(1, 1)), peer(who(2, 20)), peer(who(3, 30))]))
 }
@@ -179,14 +174,14 @@ fn this_server_is_the_first_row() -> Result<(), String> {
 /// from `hosts`, its link, told as made.
 fn a_hello_makes_a_row_with_its_peer_id() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    let n = up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    let n = up(&mut t, &mut fx, 10, who(2, 20), T0)?;
     same("number", n, 1)?;
     same("told", told(&mut fx), vec![Change::Made(1)])?;
     let m = t.get(1).ok_or("no row 1")?;
     same("peer id", m.peer, peer(who(2, 20)))?;
     same("who", m.who, Some(who(2, 20)))?;
     same("address from hosts", m.address.as_str(), A2)?;
-    same("link", (m.link, m.here), (Some(10), true))?;
+    same("link", m.link, Some(10))?;
     same("found by peer id", t.server(peer(who(2, 20))), Some(1))
 }
 
@@ -194,11 +189,11 @@ fn a_hello_makes_a_row_with_its_peer_id() -> Result<(), String> {
 /// number, and nothing is told.
 fn a_machine_back_with_its_disk_keeps_its_number() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
     t.down(1, 10);
     same("link after its down", t.get(1).ok_or("no row 1")?.link, None)?;
     fx.clear();
-    same("number again", up(&mut t, &mut fx, 11, false, who(2, 20), T0 + 5)?, 1)?;
+    same("number again", up(&mut t, &mut fx, 11, who(2, 20), T0 + 5)?, 1)?;
     same("told", told(&mut fx), vec![])?;
     same("count", t.count(), 2)?;
     same("link", t.get(1).ok_or("no row 1")?.link, Some(11))
@@ -209,10 +204,10 @@ fn a_machine_back_with_its_disk_keeps_its_number() -> Result<(), String> {
 /// was, with no link.
 fn a_wiped_dir_is_a_new_peer() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
     t.down(1, 10);
     fx.clear();
-    let n = up(&mut t, &mut fx, 11, true, who(2, 21), T0 + 5)?;
+    let n = up(&mut t, &mut fx, 11, who(2, 21), T0 + 5)?;
     same("the new disk's number", n, 2)?;
     same("told", told(&mut fx), vec![Change::Made(2)])?;
     let new = t.get(2).ok_or("no row 2")?;
@@ -235,7 +230,7 @@ fn a_hello_with_another_disk_than_the_record_is_a_new_peer() -> Result<(), Strin
     same("refused", t.members(&members(&bytes), &mut roll, T0, &mut fx), 0)?;
     same("the record's row", t.server(peer(who(2, 20))), Some(1))?;
     fx.clear();
-    let n = up(&mut t, &mut fx, 10, false, who(2, 21), T0 + 5)?;
+    let n = up(&mut t, &mut fx, 10, who(2, 21), T0 + 5)?;
     same("the HELLO's number", n, 2)?;
     same("told", told(&mut fx), vec![Change::Made(2)])?;
     same("the HELLO's peer id", t.get(2).ok_or("no row 2")?.peer, peer(who(2, 21)))?;
@@ -251,7 +246,7 @@ fn a_hello_finds_the_row_the_record_made() -> Result<(), String> {
     let bytes = record(&[(peer(who(3, 30)), who(3, 30), A3, false)]);
     t.members(&members(&bytes), &mut roll, T0, &mut fx);
     same("told", told(&mut fx), vec![Change::Made(1)])?;
-    same("number", up(&mut t, &mut fx, 10, true, who(3, 30), T0 + 1)?, 1)?;
+    same("number", up(&mut t, &mut fx, 10, who(3, 30), T0 + 1)?, 1)?;
     same("told", told(&mut fx), vec![])?;
     same("count", t.count(), 2)
 }
@@ -264,7 +259,7 @@ fn a_hello_fills_the_row_a_listing_made() -> Result<(), String> {
     t.listing(&listed(&bytes), T0, &mut fx);
     same("told", told(&mut fx), vec![Change::Made(1)])?;
     same("who before", t.get(1).ok_or("no row 1")?.who, None)?;
-    same("number", up(&mut t, &mut fx, 10, true, who(5, 50), T0 + 1)?, 1)?;
+    same("number", up(&mut t, &mut fx, 10, who(5, 50), T0 + 1)?, 1)?;
     let m = t.get(1).ok_or("no row 1")?;
     same("who after", m.who, Some(who(5, 50)))?;
     same("address", m.address.as_str(), "10.0.0.5:7000")?;
@@ -274,7 +269,7 @@ fn a_hello_fills_the_row_a_listing_made() -> Result<(), String> {
 /// A `HELLO` that names this server's own name and disk id is refused.
 fn a_hello_of_this_server_itself_is_refused() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    same("refused", t.up(10, false, who(1, 1), T0, &mut fx), Err(Refused::Me))?;
+    same("refused", t.up(10, who(1, 1), T0, &mut fx), Err(Refused::Me))?;
     same("my link", t.get(0).ok_or("no row 0")?.link, None)?;
     same("told", told(&mut fx), vec![])
 }
@@ -284,7 +279,7 @@ fn a_hello_of_this_server_itself_is_refused() -> Result<(), String> {
 /// link (HEAL 2.1, "The table's rows"): no row is made, nothing is told.
 fn a_hello_of_this_servers_name_on_another_disk_is_refused() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    same("refused", t.up(10, false, who(1, 2), T0, &mut fx), Err(Refused::Me))?;
+    same("refused", t.up(10, who(1, 2), T0, &mut fx), Err(Refused::Me))?;
     same("count", t.count(), 1)?;
     same("found by its peer id", t.server(peer(who(1, 2))), None)?;
     same("told", told(&mut fx), vec![])
@@ -367,7 +362,7 @@ fn a_listing_makes_rows_and_keeps_their_load() -> Result<(), String> {
 /// `PING` is heard, and never gone.
 fn any_frame_is_a_sign_of_life() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
     fx.clear();
     let mut now = T0;
     while now < T0 + 3 * EVICT {
@@ -383,9 +378,9 @@ fn any_frame_is_a_sign_of_life() -> Result<(), String> {
 /// `link-pings.2`: a `HELLO` on a new link is a frame, so a sign of life.
 fn a_hello_is_a_sign_of_life() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
     t.down(1, 10);
-    up(&mut t, &mut fx, 11, true, who(2, 20), T0 + EVICT - 1)?;
+    up(&mut t, &mut fx, 11, who(2, 20), T0 + EVICT - 1)?;
     t.tick(T0 + EVICT + 5, &mut fx);
     same("gone", t.get(1).ok_or("no row 1")?.gone, false)?;
     same("heard", t.get(1).ok_or("no row 1")?.heard, T0 + EVICT - 1)
@@ -395,7 +390,7 @@ fn a_hello_is_a_sign_of_life() -> Result<(), String> {
 /// silent past it, it is, told once.
 fn a_peer_silent_past_evict_after_is_gone() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
     fx.clear();
     t.tick(T0 + EVICT, &mut fx);
     same("gone at evict.after", t.get(1).ok_or("no row 1")?.gone, false)?;
@@ -422,7 +417,7 @@ fn a_machine_never_heard_is_gone_from_when_it_was_known() -> Result<(), String> 
 /// `PING`, told once.
 fn the_gone_mark_clears_when_it_answers() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
     t.tick(T0 + EVICT + 1, &mut fx);
     fx.clear();
     t.ping(1, 0, T0 + EVICT + 7, &mut fx);
@@ -433,7 +428,7 @@ fn the_gone_mark_clears_when_it_answers() -> Result<(), String> {
 /// `link-pings.4` with `.2`: any frame clears the mark too.
 fn any_frame_clears_the_gone_mark() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
     t.tick(T0 + EVICT + 1, &mut fx);
     fx.clear();
     t.frame(1, T0 + EVICT + 7, &mut fx);
@@ -446,7 +441,7 @@ fn any_frame_clears_the_gone_mark() -> Result<(), String> {
 /// its answer.
 fn gone_is_told_once_and_again_only_after_a_whole_silence() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
     fx.clear();
     let mut now = T0;
     while now < T0 + 2 * EVICT {
@@ -468,7 +463,7 @@ fn gone_is_told_once_and_again_only_after_a_whole_silence() -> Result<(), String
 /// gone and nothing is told.
 fn a_peer_pinged_every_ping_ms_is_never_gone() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
     fx.clear();
     let mut now = T0;
     while now < T0 + 2 * EVICT {
@@ -504,8 +499,8 @@ fn a_row_made_after_a_walk_that_found_none_falls_due() -> Result<(), String> {
 /// once in four of them.
 fn gone_is_told_once_while_another_peer_keeps_the_walks_going() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
-    up(&mut t, &mut fx, 11, true, who(3, 30), T0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 11, who(3, 30), T0)?;
     fx.clear();
     let mut now = T0;
     while now < T0 + 4 * EVICT {
@@ -525,7 +520,7 @@ fn gone_is_told_once_while_another_peer_keeps_the_walks_going() -> Result<(), St
 /// reads: no row, no gone, no back, the same number.
 fn a_short_cut_link_is_no_change_at_all() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
     fx.clear();
     t.ping(1, 0, T0 + 100, &mut fx);
     t.down(1, 10);
@@ -534,7 +529,7 @@ fn a_short_cut_link_is_no_change_at_all() -> Result<(), String> {
         now += 1_000;
         t.tick(now, &mut fx);
     }
-    same("number", up(&mut t, &mut fx, 11, true, who(2, 20), now)?, 1)?;
+    same("number", up(&mut t, &mut fx, 11, who(2, 20), now)?, 1)?;
     t.ping(1, 0, now + 1, &mut fx);
     t.tick(now + 2, &mut fx);
     same("told", told(&mut fx), vec![])
@@ -544,7 +539,7 @@ fn a_short_cut_link_is_no_change_at_all() -> Result<(), String> {
 /// is back once, and stays while it pings.
 fn a_long_cut_link_is_gone_once_and_back_once() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
     fx.clear();
     t.down(1, 10);
     let mut now = T0;
@@ -552,7 +547,7 @@ fn a_long_cut_link_is_gone_once_and_back_once() -> Result<(), String> {
         now += 1_000;
         t.tick(now, &mut fx);
     }
-    same("number", up(&mut t, &mut fx, 11, true, who(2, 20), now)?, 1)?;
+    same("number", up(&mut t, &mut fx, 11, who(2, 20), now)?, 1)?;
     for _ in 0..6_000 {
         now += PING;
         t.ping(1, 0, now, &mut fx);
@@ -566,7 +561,7 @@ fn a_long_cut_link_is_gone_once_and_back_once() -> Result<(), String> {
 /// its silence from that tick, not from 0.
 fn silence_counts_from_the_first_tick() -> Result<(), String> {
     let (mut t, mut fx) = unclocked(who(1, 1));
-    up(&mut t, &mut fx, 10, true, who(2, 20), 0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), 0)?;
     fx.clear();
     t.tick(T0, &mut fx);
     same("gone at the first tick", t.get(1).ok_or("no row 1")?.gone, false)?;
@@ -591,7 +586,7 @@ fn a_row_a_record_or_a_listing_made_is_not_reached() -> Result<(), String> {
     same("the listing's row", reached(&t, 2), Some((None, false)))?;
     t.tick(at + EVICT, &mut fx);
     same("the record's row at evict.after", reached(&t, 1), Some((None, false)))?;
-    up(&mut t, &mut fx, 10, true, who(3, 30), at + EVICT + 7)?;
+    up(&mut t, &mut fx, 10, who(3, 30), at + EVICT + 7)?;
     same("the record's row at its HELLO", reached(&t, 1), Some((Some(at + EVICT + 7), false)))?;
     same("the listing's row still", reached(&t, 2), Some((None, false)))?;
     same("this server's own row", t.get(0).map(|m| m.reached), Some(None))
@@ -602,7 +597,7 @@ fn a_row_a_record_or_a_listing_made_is_not_reached() -> Result<(), String> {
 fn reached_is_when_the_last_frame_came() -> Result<(), String> {
     let (mut t, mut fx) = table();
     let reached = |t: &Machines| t.get(1).and_then(|m| m.reached);
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0 + 3)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0 + 3)?;
     same("at its HELLO", reached(&t), Some(T0 + 3))?;
     t.frame(1, T0 + 5, &mut fx);
     same("at a frame", reached(&t), Some(T0 + 5))?;
@@ -619,7 +614,7 @@ fn reached_is_when_the_last_frame_came() -> Result<(), String> {
 /// unreached.
 fn a_frame_before_the_first_tick_is_reached_at_it() -> Result<(), String> {
     let (mut t, mut fx) = unclocked(who(1, 1));
-    up(&mut t, &mut fx, 10, true, who(2, 20), 0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), 0)?;
     t.listing(&listed(&listing(&[(peer(who(5, 50)), "10.0.0.5:7000", 1, 1)])), 0, &mut fx);
     same("before the tick", t.get(1).and_then(|m| m.reached), Some(0))?;
     t.tick(T0, &mut fx);
@@ -640,7 +635,7 @@ fn this_server_is_never_gone() -> Result<(), String> {
 /// told once a change.
 fn the_flags_are_kept_and_told_once_a_change() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
     fx.clear();
     t.ping(1, 0, T0 + 1, &mut fx);
     same("told at no flag", told(&mut fx), vec![])?;
@@ -655,83 +650,44 @@ fn the_flags_are_kept_and_told_once_a_change() -> Result<(), String> {
     same("told", told(&mut fx), vec![Change::Said(1), Change::Said(1)])
 }
 
-/// `links.1` (HEAL 2.5, "Who dials"; 7.2 item 7): machines 1 and 2 dial
-/// each other at once. Each side sees the other's link first, then its
-/// own; both keep the link machine 1, the lower name, dialled, and close
-/// the other.
-fn two_links_that_meet_keep_the_one_the_lower_name_dialled() -> Result<(), String> {
-    // Machine 1: link 10 it dialled, link 11 machine 2 dialled.
-    let (mut a, mut fa) = table();
-    // Machine 2: link 21 machine 1 dialled (link 10's other end), link 20
-    // it dialled (link 11's).
-    let (mut b, mut fb) = unclocked(who(2, 20));
-    b.tick(T0, &mut fb);
-    up(&mut a, &mut fa, 11, false, who(2, 20), T0)?;
-    up(&mut b, &mut fb, 21, false, who(1, 1), T0)?;
-    up(&mut a, &mut fa, 10, true, who(2, 20), T0 + 1)?;
-    up(&mut b, &mut fb, 20, true, who(1, 1), T0 + 1)?;
-    same("machine 1 closed", fa.closed.clone(), vec![11])?;
-    same("machine 1 keeps", a.get(1).ok_or("no row 1")?.link, Some(10))?;
-    same("machine 2 closed", fb.closed.clone(), vec![20])?;
-    same("machine 2 keeps", b.get(1).ok_or("no row 1")?.link, Some(21))
-}
-
-/// `links.1`: the same, each side seeing its own link first.
-fn two_links_that_meet_the_other_way_round() -> Result<(), String> {
-    let (mut a, mut fa) = table();
-    let (mut b, mut fb) = unclocked(who(2, 20));
-    b.tick(T0, &mut fb);
-    up(&mut a, &mut fa, 10, true, who(2, 20), T0)?;
-    up(&mut b, &mut fb, 20, true, who(1, 1), T0)?;
-    up(&mut a, &mut fa, 11, false, who(2, 20), T0 + 1)?;
-    up(&mut b, &mut fb, 21, false, who(1, 1), T0 + 1)?;
-    same("machine 1 closed", fa.closed.clone(), vec![11])?;
-    same("machine 1 keeps", a.get(1).ok_or("no row 1")?.link, Some(10))?;
-    same("machine 2 closed", fb.closed.clone(), vec![20])?;
-    same("machine 2 keeps", b.get(1).ok_or("no row 1")?.link, Some(21))
-}
-
-/// `links.1` (HEAL 2.1, "Two links that meet"): of two links one side
-/// dialled, as after a drop the other side has seen and this side has
+/// `links.1` (HEAL 2.1, "Two links to one machine"): of two links to one
+/// machine, as after a drop the other side has seen and this side has
 /// not, the one with the higher link number stays, whichever came first.
 fn of_two_links_one_side_dialled_the_higher_number_stays() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
-    up(&mut t, &mut fx, 12, true, who(2, 20), T0 + 1)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 12, who(2, 20), T0 + 1)?;
     same("closed", fx.closed.clone(), vec![10])?;
     same("link", t.get(1).ok_or("no row 1")?.link, Some(12))?;
     fx.clear();
-    up(&mut t, &mut fx, 14, false, who(3, 30), T0 + 2)?;
-    up(&mut t, &mut fx, 13, false, who(3, 30), T0 + 3)?;
-    same("closed, the peer's two, the lower second", fx.closed.clone(), vec![13])?;
-    same("link", (t.get(2).ok_or("no row 2")?.link, t.get(2).ok_or("no row 2")?.here), (Some(14), false))
+    up(&mut t, &mut fx, 14, who(3, 30), T0 + 2)?;
+    up(&mut t, &mut fx, 13, who(3, 30), T0 + 3)?;
+    same("closed, the lower second", fx.closed.clone(), vec![13])?;
+    same("link", t.get(2).ok_or("no row 2")?.link, Some(14))
 }
 
 /// `links.1`: two kernel threads of one server, each with a table of its
-/// own, see the same two ups of links one side dialled in opposite
-/// orders, as two link threads can hand them on. Both close the same
-/// link, so `io` keeps one.
+/// own, see the same two ups of links to one machine in opposite orders,
+/// as two link threads can hand them on. Both close the same link, so
+/// `io` keeps one.
 fn two_tables_fed_two_orders_close_the_same_link() -> Result<(), String> {
-    for here in [true, false] {
-        let (mut a, mut fa) = table();
-        let (mut b, mut fb) = table();
-        up(&mut a, &mut fa, 3, here, who(2, 20), T0)?;
-        up(&mut a, &mut fa, 4, here, who(2, 20), T0 + 1)?;
-        up(&mut b, &mut fb, 4, here, who(2, 20), T0)?;
-        up(&mut b, &mut fb, 3, here, who(2, 20), T0 + 1)?;
-        same(&format!("dialled here {here}: closed, 3 then 4"), fa.closed.clone(), vec![3])?;
-        same(&format!("dialled here {here}: closed, 4 then 3"), fb.closed.clone(), vec![3])?;
-        let kept = (a.get(1).ok_or("no row 1")?.link, b.get(1).ok_or("no row 1")?.link);
-        same(&format!("dialled here {here}: kept"), kept, (Some(4), Some(4)))?;
-    }
-    Ok(())
+    let (mut a, mut fa) = table();
+    let (mut b, mut fb) = table();
+    up(&mut a, &mut fa, 3, who(2, 20), T0)?;
+    up(&mut a, &mut fa, 4, who(2, 20), T0 + 1)?;
+    up(&mut b, &mut fb, 4, who(2, 20), T0)?;
+    up(&mut b, &mut fb, 3, who(2, 20), T0 + 1)?;
+    same("closed, 3 then 4", fa.closed.clone(), vec![3])?;
+    same("closed, 4 then 3", fb.closed.clone(), vec![3])?;
+    let kept = (a.get(1).ok_or("no row 1")?.link, b.get(1).ok_or("no row 1")?.link);
+    same("kept", kept, (Some(4), Some(4)))
 }
 
 /// A down of a link the row no longer holds changes nothing.
 fn a_down_of_another_link_leaves_the_link() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
-    up(&mut t, &mut fx, 12, true, who(2, 20), T0 + 1)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 12, who(2, 20), T0 + 1)?;
     t.down(1, 10);
     same("link", t.get(1).ok_or("no row 1")?.link, Some(12))
 }
@@ -750,7 +706,7 @@ fn a_dial_is_asked_once_a_dials_time() -> Result<(), String> {
     t.reach(1, T0 + DIAL, &mut fx);
     same("after it", fx.dials.clone(), vec![1, 1])?;
     fx.clear();
-    up(&mut t, &mut fx, 10, true, who(3, 30), T0 + DIAL + 1)?;
+    up(&mut t, &mut fx, 10, who(3, 30), T0 + DIAL + 1)?;
     t.reach(1, T0 + DIAL + 2, &mut fx);
     same("with the link up", fx.dials.clone(), vec![])?;
     t.down(1, 10);
@@ -761,7 +717,7 @@ fn a_dial_is_asked_once_a_dials_time() -> Result<(), String> {
 /// No dial to a machine with no address, nor to this server.
 fn no_dial_with_no_address_or_to_this_server() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    up(&mut t, &mut fx, 10, true, who(9, 90), T0)?;
+    up(&mut t, &mut fx, 10, who(9, 90), T0)?;
     t.down(1, 10);
     same("no address", t.get(1).ok_or("no row 1")?.address.as_str(), "")?;
     t.reach(1, T0 + 1, &mut fx);
@@ -787,7 +743,7 @@ fn numbers_and_peer_ids_never_move() -> Result<(), String> {
         match pick {
             0 | 1 => {
                 link += 1;
-                let _ = t.up(link, x & 1 == 0, who(k, d), now, &mut fx);
+                let _ = t.up(link, who(k, d), now, &mut fx);
             }
             2 => {
                 let w = who(k, d);
@@ -834,10 +790,10 @@ fn numbers_and_peer_ids_never_move() -> Result<(), String> {
 /// dir's new peer has no place.
 fn a_row_keeps_its_place_in_hosts_whatever_its_number() -> Result<(), String> {
     let (mut t, mut fx) = table();
-    same("host 3 first", up(&mut t, &mut fx, 10, true, who(3, 30), T0)?, 1)?;
-    same("then host 2", up(&mut t, &mut fx, 11, true, who(2, 20), T0)?, 2)?;
+    same("host 3 first", up(&mut t, &mut fx, 10, who(3, 30), T0)?, 1)?;
+    same("then host 2", up(&mut t, &mut fx, 11, who(2, 20), T0)?, 2)?;
     t.down(1, 10);
-    same("host 3 wiped", up(&mut t, &mut fx, 12, true, who(3, 31), T0 + 1)?, 3)?;
+    same("host 3 wiped", up(&mut t, &mut fx, 12, who(3, 31), T0 + 1)?, 3)?;
     let places: Vec<Option<u32>> = (0..4).map(|n| t.place(n)).collect();
     same("places", places, vec![Some(0), Some(2), Some(1), None])
 }
