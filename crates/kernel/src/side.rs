@@ -459,6 +459,14 @@ impl<V> Default for ByPlace<V> {
 /// The fewest slots a second table holds once it holds an entry.
 const SLOTS_LEAST: u32 = 16;
 
+/// The slots a second table keeps as it empties: it gives half its room
+/// back once it holds an eighth of it only past these. The judge fills it
+/// and the apply empties it at each step, so a table that gave its room
+/// back when it emptied was made again at every step; 1,024 slots hold a
+/// step of 512 moved ends with no growth, in 24 KiB (spec/SURFACE.md 5.13,
+/// "What a ttl costs").
+const SLOTS_KEPT: u32 = 1024;
+
 impl<V> ByPlace<V> {
     /// An empty table under `key`.
     const fn new(key: u64) -> ByPlace<V> {
@@ -525,8 +533,9 @@ impl<V: Copy + Default> ByPlace<V> {
     }
 
     /// Takes `r`'s entry: gives its value. The entries after it in its
-    /// probe run move back, so no slot is left marked, and a table that
-    /// holds an eighth of its room is made again at half of it.
+    /// probe run move back, so no slot is left marked, and a table past
+    /// [`SLOTS_KEPT`] slots that holds an eighth of its room is made again
+    /// at half of it.
     fn remove(&mut self, r: u32) -> Option<V> {
         if self.len == 0 {
             return None;
@@ -552,9 +561,7 @@ impl<V: Copy + Default> ByPlace<V> {
         self.slots[ix(hole)] = (0, V::default());
         self.len -= 1;
         let slots = u32::try_from(self.slots.len()).unwrap_or(u32::MAX);
-        if self.len == 0 {
-            *self = ByPlace::new(self.mult);
-        } else if slots > SLOTS_LEAST && self.len * 8 < slots {
+        if slots > SLOTS_KEPT && self.len * 8 < slots {
             self.resize(slots / 2);
         }
         Some(v)
@@ -582,7 +589,9 @@ impl<V: Copy + Default> ByPlace<V> {
 mod tests {
     use alloc::collections::BTreeMap;
 
-    use super::{ByPlace, GOLDEN};
+    use wire::num::ix;
+
+    use super::{ByPlace, GOLDEN, SLOTS_KEPT};
 
     /// The second table against a tree, on drawn puts and takes of few row
     /// numbers, so probe runs meet, wrap past the last slot and move back
@@ -612,6 +621,35 @@ mod tests {
         }
         assert_eq!((under.slots.len(), longest(&under)), (1024, 512), "one run under the key they were picked for");
         assert!(longest(&other) < 64, "a run of {} under another key", longest(&other));
+    }
+
+    /// A table that a judge's step fills and its apply empties again keeps
+    /// its room: the second step and every one after it grows it never and
+    /// gives none back, and a table grown past [`SLOTS_KEPT`] keeps that
+    /// many once it empties.
+    #[test]
+    fn an_emptied_table_keeps_its_room() {
+        let mut t = ByPlace::<u64>::default();
+        let mut room = None;
+        for step in 0..8u32 {
+            for r in 0..64 {
+                t.insert(step * 64 + r, 1);
+            }
+            let full = (t.slots.as_ptr(), t.slots.len());
+            for r in 0..64 {
+                t.remove(step * 64 + r);
+            }
+            assert_eq!(t.len, 0);
+            assert_eq!((t.slots.as_ptr(), t.slots.len()), full, "step {step}'s takes made the table again");
+            assert_eq!(*room.get_or_insert(full), full, "step {step}'s puts made the table again");
+        }
+        for r in 0..100_000 {
+            t.insert(r, 1);
+        }
+        for r in 0..100_000 {
+            t.remove(r);
+        }
+        assert_eq!(t.slots.len(), ix(SLOTS_KEPT), "an emptied table keeps its room, at most SLOTS_KEPT slots");
     }
 
     fn holds_what_a_tree_holds(key: u64) {
@@ -645,6 +683,7 @@ mod tests {
         for r in m.keys().copied().collect::<alloc::vec::Vec<_>>() {
             t.remove(r);
         }
-        assert!(t.slots.is_empty(), "an empty table gives its room back");
+        assert_eq!(t.len, 0);
+        assert!(t.slots.len() <= ix(SLOTS_KEPT), "an emptied table keeps at most SLOTS_KEPT slots");
     }
 }
