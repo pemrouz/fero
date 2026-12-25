@@ -11,9 +11,8 @@ use crate::chunks::{Chunks, Share};
 use crate::effect::Effects;
 use crate::expiry::Expiry;
 use crate::fences::Fences;
-use crate::index::Index;
+use crate::index::{place_key, Index};
 use crate::input::{GroupOpts, Held, Input, NoneHeld};
-use crate::judge::Warm;
 use crate::lapse::Lapses;
 use crate::overlay::Overlay;
 use crate::seq::Seq;
@@ -24,6 +23,7 @@ use crate::tail::Tail;
 use crate::tally::Tally;
 use crate::ties::Ties;
 use crate::time::Time;
+use crate::warm::Warm;
 use crate::whole::Whole;
 use crate::window::Window;
 
@@ -93,6 +93,9 @@ pub struct Group {
     /// The rows' ties to sessions: the side tables, the index by session
     /// and the leader's queue (`presence-rows.4`, `.6`; `ties.rs`).
     pub(crate) ties: Ties,
+    /// Whether the group keeps rows: false for a group of a resource opened
+    /// with `rows: false` (`stream-rows.1`; `rowless.rs`).
+    pub(crate) keeps_rows: bool,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
     /// For tests only, with the tally: whether the apply folds each record
@@ -149,8 +152,9 @@ impl Group {
             walk: Walk::default(),
             lapses: Lapses::default(),
             whole: Whole::default(),
-            expiry: Expiry::default(),
-            ties: Ties::default(),
+            expiry: Expiry::new(place_key(&o.key)),
+            ties: Ties::new(place_key(&o.key)),
+            keeps_rows: true,
             #[cfg(feature = "tally")]
             tally: Tally::default(),
             #[cfg(feature = "tally")]

@@ -1,27 +1,32 @@
-//! A row's ttl, a touch and an expiry in bytes (spec/SURFACE.md 5.13,
-//! slice 4's A3; SHAPES 5.2 fields 11 and 12, 7.5 fields 14, 16 and 20).
+//! A row's ttl, a touch and an expiry in bytes (spec/SURFACE.md 5.13;
+//! SHAPES 5.2 fields 11, 12 and 15, 7.5 fields 14, 16 and 20).
 //!
 //! T1: an ask's write with a ttl, a touch with and without one, a field
 //! write with a ttl, a handler's change with a ttl and a batch whose items
-//! each carry their own, written and read back field for field. T2: each
-//! form the reads refuse, by name. T3: a record with an expiry time and an
-//! expiry record, written and read back, and each form the read refuses.
+//! each carry their own, and a record's end and its length (V5-81), with
+//! a lock and a tie beside them, written and read back field for field.
+//! T2: each form the reads refuse, by name, a record's end with no length
+//! and a length of 0 or 2^53 among them. T3: a record with an end and an
+//! expiry record, written and read back, each form the read refuses, and
+//! a journal segment and a tape of format version 1 refused.
 
 use wire::again;
 use wire::ask::{
-    self, begin_ask, put_ask_more_write, put_ask_touch, put_item, AskHead, AskKind, Guard, Item, Write, TTL_MOST,
+    self, begin_ask, put_ask_more_write, put_ask_touch, put_item, AskHead, AskKind, Guard, Item, Write, TTL_KEPT,
+    TTL_MOST,
 };
 use wire::change::{put_change, Step, Type};
+use wire::file::Header;
 use wire::frame::end_message;
 use wire::hand::{self, put_hand_in, put_number, Head, Outcome};
 use wire::num::put_varint;
 use wire::op::{put_op, Op};
 use wire::record::{
-    put_change_record, put_change_record_ending, put_expiry_record, put_set_record_ending, Body, Numbers, Reason,
-    KIND_EXPIRY,
+    put_change_record, put_change_record_ending, put_change_record_more, put_expiry_record, put_set_record_ending,
+    put_set_record_more, Body, Ending, Lock, More, Numbers, Reason, KIND_EXPIRY,
 };
 use wire::value::{put_value, Value};
-use wire::{Keys, Reader, Refused};
+use wire::{journal, tape, Keys, Reader, Refused, Version};
 
 const U1: [Step<'static>; 1] = [Step::Text("u1")];
 const HEAD: Head = Head { resource: [0; 16], group: 1, link: 7, ask: 3 };
@@ -107,7 +112,7 @@ fn t1_a_ttl_and_a_touch_read_back_field_for_field() {
     }
     // The ttl sits after the guard and before the op: a whole-row op with
     // a ttl.
-    let b = write(&[], &Value::Int(-1), Guard::Version(wire::Version::new(1, 300).unwrap()), 7, Some(Op::Add));
+    let b = write(&[], &Value::Int(-1), Guard::Version(Version::new(1, 300).unwrap()), 7, Some(Op::Add));
     assert_eq!(b[1], 0x21);
     let w = read(&b).unwrap();
     assert_eq!((w.ttl, w.op), (7, Some(Op::Add)));
@@ -122,13 +127,14 @@ fn t1_a_ttl_and_a_touch_read_back_field_for_field() {
     let b = write(&[], &one, Guard::None, 0, None);
     assert_eq!(b[0], 0x00);
     assert_eq!(read(&b).unwrap().ttl, 0);
-    // A touch, with a ttl and without one.
-    for (ttl, more) in [(1000u64, 0x21u8), (0, 0x20)] {
+    // A touch, with a ttl and without one, which reads as `TTL_KEPT` and
+    // is written again with no field 20.
+    for (ttl, more, read_as) in [(1000u64, 0x21u8, 1000), (0, 0x20, TTL_KEPT)] {
         let mut b = Vec::new();
-        put_ask_touch(&mut b, &U1, Guard::Version(wire::Version::new(0, 4).unwrap()), ttl);
+        put_ask_touch(&mut b, &U1, Guard::Version(Version::new(0, 4).unwrap()), ttl);
         assert_eq!(b[1], more);
         let w = read(&b).unwrap();
-        assert_eq!((w.ttl, w.op), (ttl, Some(Op::Touch)));
+        assert_eq!((w.ttl, w.op), (read_as, Some(Op::Touch)));
         assert_eq!(w.change.value(), Some(&[2u8][..]), "undefined");
         assert_eq!(w.change.path().left(), 0);
         let mut again = Vec::new();
@@ -288,29 +294,32 @@ fn t3_an_expiry_time_and_an_expiry_record() {
     let mut cb = Vec::new();
     put_change(&mut cb, &U1, &[], None, Some(&enc(&Value::Int(1))));
     let set = change_of(&cb, Type::Update);
-    // A whole-row set with an end, from the change and from a value given.
-    for end in [0u64, 1, 1_700_000_000_000, u64::MAX] {
+    // A whole-row set with an end and its length, from the change and from
+    // a value given: the end, then the length.
+    for end in [1u64, 128, 1_700_000_000_000, u64::MAX] {
+        let e = Ending { end, length: 30_000 };
         let mut out = Vec::new();
-        put_change_record_ending(&mut out, 5, &N, &set, end);
+        put_change_record_ending(&mut out, 5, &N, &set, e);
         let mut given = Vec::new();
-        put_set_record_ending(&mut given, 5, &N, &set, &enc(&Value::Int(1)), end);
+        put_set_record_ending(&mut given, 5, &N, &set, &enc(&Value::Int(1)), e);
         assert_eq!(given, out, "one form, by either writer");
         let mut r = Reader::new(&out);
         let rec = r.record(&mut Keys::new()).unwrap();
         assert!(r.is_done());
         assert_eq!(rec.more, &[0x01]);
-        assert_eq!(rec.expiry(), Some(end));
+        assert_eq!(rec.ending(), Some(e));
         assert_eq!(rec.reason(), None);
         let Body::Change { numbers, change } = rec.body else { panic!("{:?}", rec.body) };
         assert_eq!((numbers, change), (N, set));
         let mut tail = Vec::new();
         put_varint(&mut tail, end);
+        put_varint(&mut tail, 30_000);
         assert_eq!(rec.tail, &tail[..]);
     }
     // A record with no end has none.
     let mut out = Vec::new();
     put_change_record(&mut out, 5, &N, &set);
-    assert_eq!(Reader::new(&out).record(&mut Keys::new()).unwrap().expiry(), None);
+    assert_eq!(Reader::new(&out).record(&mut Keys::new()).unwrap().ending(), None);
     // An expiry: the remove of the whole row, with its reason.
     let row = {
         let mut k = Vec::new();
@@ -326,7 +335,7 @@ fn t3_an_expiry_time_and_an_expiry_record() {
         assert!(r.is_done());
         assert_eq!((rec.seq, rec.more, rec.tail), (12, &[][..], &[][..]));
         assert_eq!(rec.reason(), Some(reason));
-        assert_eq!(rec.expiry(), None);
+        assert_eq!(rec.ending(), None);
         let Body::Change { numbers, change } = rec.body else { panic!("{:?}", rec.body) };
         assert_eq!(numbers, OWN);
         assert_eq!((change.ty(), change.path().left(), change.at(), change.value()), (Type::Remove, 0, None, None));
@@ -360,4 +369,136 @@ fn t3_an_expiry_time_and_an_expiry_record() {
     let mut out = Vec::new();
     put_expiry_record(&mut out, 12, &OWN, &row, Reason::Ttl);
     assert_eq!(lay_expiry(0x0e, &key, &[0x01]), out);
+}
+
+/// A whole-row set's change, `u1` set to 1.
+fn set_change(bytes: &mut Vec<u8>) -> wire::change::Change<'_> {
+    put_change(bytes, &U1, &[], None, Some(&enc(&Value::Int(1))));
+    change_of(bytes, Type::Update)
+}
+
+#[test]
+fn t1_a_records_end_and_its_length_read_back_field_for_field() {
+    let mut cb = Vec::new();
+    let set = set_change(&mut cb);
+    let lock = Lock { name: "job", token: Version::new(1, 5).unwrap() };
+    for (end, length) in [(1_000u64, 1u64), (1_700_000_030_000, 30_000), (u64::MAX, TTL_MOST)] {
+        let e = Ending { end, length };
+        for (tie, with_lock) in [(false, None), (true, None), (false, Some(lock)), (true, Some(lock))] {
+            let more = More { end: Some(e), tie, lock: with_lock };
+            for given in [false, true] {
+                let mut out = Vec::new();
+                if given {
+                    put_set_record_more(&mut out, 4, &N, &set, &enc(&Value::Int(1)), &more);
+                } else {
+                    put_change_record_more(&mut out, 4, &N, &set, &more);
+                }
+                let mut r = Reader::new(&out);
+                let rec = r.record(&mut Keys::new()).unwrap();
+                assert!(r.is_done());
+                assert_eq!((rec.ending(), rec.tied(), rec.lock()), (Some(e), tie, with_lock), "{more:?}");
+                // The tail: the end, the lock, then the length, last.
+                let mut tail = Vec::new();
+                put_varint(&mut tail, end);
+                if let Some(l) = with_lock {
+                    wire::text::put_text(&mut tail, l.name);
+                    wire::version::put_position(&mut tail, l.token);
+                }
+                put_varint(&mut tail, length);
+                assert_eq!(rec.tail, &tail[..], "{more:?}");
+                // What a newer writer adds after the length is stepped over.
+                let mut newer = out.clone();
+                newer.push(0x2a);
+                newer[0] += 1;
+                let rec = Reader::new(&newer).record(&mut Keys::new()).unwrap();
+                assert_eq!((rec.ending(), rec.lock()), (Some(e), with_lock));
+            }
+        }
+    }
+    // A touch with no ttl: its bytes carry none, and read so.
+    let mut b = Vec::new();
+    put_ask_touch(&mut b, &U1, Guard::None, 0);
+    assert_eq!(&b[..2], &[0x80, 0x20], "an op, no ttl");
+    assert_eq!((read(&b).unwrap().ttl, read(&b).unwrap().op), (TTL_KEPT, Some(Op::Touch)));
+}
+
+#[test]
+fn t2_a_records_end_of_0_or_with_no_length_or_a_length_out_of_its_form_is_refused_by_name() {
+    let mut cb = Vec::new();
+    let set = set_change(&mut cb);
+    let lock = Lock { name: "job", token: Version::new(1, 5).unwrap() };
+    for with_lock in [None, Some(lock)] {
+        let good = {
+            let mut out = Vec::new();
+            put_change_record_more(
+                &mut out,
+                4,
+                &N,
+                &set,
+                &More { end: Some(Ending { end: 9, length: 1 }), tie: false, lock: with_lock },
+            );
+            out
+        };
+        assert!(Reader::new(&good).record(&mut Keys::new()).is_ok());
+        // The length cut off: format version 1's form, an end alone.
+        let mut cut = good.clone();
+        cut.pop();
+        cut[0] -= 1;
+        // A length of 0, of 2^53 and of 2^64 - 1.
+        let with = |length: u64| {
+            let mut b = cut.clone();
+            let before = b.len();
+            put_varint(&mut b, length);
+            b[0] += u8::try_from(b.len() - before).unwrap();
+            b
+        };
+        for (bytes, what) in
+            [(cut.clone(), "no length"), (with(0), "0"), (with(TTL_MOST + 1), "2^53"), (with(u64::MAX), "2^64 - 1")]
+        {
+            let mut r = Reader::new(&bytes);
+            assert_eq!(r.record(&mut Keys::new()), Err(Refused::BadTtl), "{what}, lock {with_lock:?}");
+            assert_eq!(r.rest(), &bytes[..], "a refused read moved the reader");
+        }
+        // One cut inside a long length is refused so too.
+        let mut short = with(TTL_MOST);
+        short.pop();
+        short[0] -= 1;
+        assert_eq!(Reader::new(&short).record(&mut Keys::new()), Err(Refused::BadTtl), "a length cut short");
+        // An end of 0 with a length: no stamp makes one, since an end is
+        // writer time plus a length of 1 at least.
+        let mut zero = Vec::new();
+        let end = Ending { end: 0, length: 1 };
+        put_change_record_more(&mut zero, 4, &N, &set, &More { end: Some(end), tie: false, lock: with_lock });
+        let mut r = Reader::new(&zero);
+        assert_eq!(r.record(&mut Keys::new()), Err(Refused::BadTtl), "an end of 0, lock {with_lock:?}");
+        assert_eq!(r.rest(), &zero[..], "a refused read moved the reader");
+    }
+}
+
+#[test]
+fn t3_a_journal_segment_and_a_tape_of_format_version_1_are_refused() {
+    assert_eq!((journal::VERSION, tape::VERSION), (2, 2));
+    let h = Header { epoch: 3, member: [7; 16] };
+    for (kind, version) in
+        [(journal::FILE_KIND, 1u16), (journal::FILE_KIND, 2), (tape::FILE_KIND, 1), (tape::FILE_KIND, 2)]
+    {
+        let mut b = Vec::new();
+        wire::file::put_header(&mut b, kind, version, &h);
+        let ok = version == 2;
+        if kind == journal::FILE_KIND {
+            b.extend_from_slice(&7u64.to_le_bytes());
+            b.push(0);
+            let got = Reader::new(&b).journal_segment();
+            assert_eq!(got.is_ok(), ok, "journal version {version}: {got:?}");
+            if !ok {
+                assert_eq!(got, Err(journal::Bad::Version));
+            }
+        } else {
+            let got = Reader::new(&b).tape_header();
+            assert_eq!(got.is_ok(), ok, "tape version {version}: {got:?}");
+            if !ok {
+                assert_eq!(got, Err(tape::Bad::Version));
+            }
+        }
+    }
 }

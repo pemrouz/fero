@@ -1194,10 +1194,12 @@ fn a_dir_boot_refuses_stops_the_start_with_its_name() {
     assert_eq!(named(&condemned), ("dir-condemned", 129), "{condemned}");
     assert!(condemned.why.contains("flush failed"), "{condemned}");
     assert!(condemned.to_string().starts_with("dir-condemned (129): "), "{condemned}");
-    // A whole header that names a version boot cannot read (a torn one is read past).
+    // A whole header that names a version boot cannot read (a torn one is
+    // read past): a segment of format version 1, whose records' ends had
+    // no length (SHAPES 6.6, 5.2 field 15).
     let version = life(&|folder, epoch, member| {
         let mut head = Vec::new();
-        wire::file::put_header(&mut head, wire::journal::FILE_KIND, 2, &wire::file::Header { epoch, member });
+        wire::file::put_header(&mut head, wire::journal::FILE_KIND, 1, &wire::file::Header { epoch, member });
         head.extend_from_slice(&[0u8; 64]);
         std::fs::write(folder.join(format!("journal-{epoch}-1")), head).unwrap();
     });

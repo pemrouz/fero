@@ -100,6 +100,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-journal-segment-file-kind", BadSegment(Bad::FileKind)),
     ("bad-journal-segment-reserve-2", BadSegment(Bad::Reserve)),
     ("bad-journal-segment-first-0", BadSegment(Bad::Chain)),
+    ("bad-journal-segment-version-1", BadSegment(Bad::Version)),
     ("bad-journal-row-kind-0", BadRow(Bad::Kind)),
     ("bad-journal-row-kind-4", BadRow(Bad::Kind)),
     ("bad-journal-row-reserved", BadRow(Bad::RowReserved)),

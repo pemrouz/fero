@@ -142,11 +142,11 @@ impl Group {
         // The cap (`links.4`'s batch half; spec/SHELL.md 2.6): the
         // hand-in's writes together, first by its bytes and each write's
         // most past them, which is never under the sum of their bounds (an
-        // op's 8 and a ttl's end, `TTL_MORE`, counted on every write), and
-        // only when that does not fit by the sum. One that does not fit
-        // what is left of a batch that holds records waits for the seal,
-        // nothing of it judged; one that could never fit an empty batch is
-        // judged write by write, or, taken whole, refused.
+        // op's 8 and a ttl's end and length, `TTL_MORE`, counted on every
+        // write), and only when that does not fit by the sum. One that does
+        // not fit what is left of a batch that holds records waits for the
+        // seal, nothing of it judged; one that could never fit an empty
+        // batch is judged write by write, or, taken whole, refused.
         let writes = h.writes();
         let quick = len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE + TTL_MORE);
         // A merge makes a record a key of its operand, more than its bytes
@@ -177,7 +177,12 @@ impl Group {
             // Read only once that check, which holds `links.4`, has found
             // it does not fit.
             let never = split || (fit == Fit::Wait && most > ROOM_MOST);
-            last = self.hand_whole(c, reply, run, h.writes(), never, held, fx);
+            // One test of the group's flag a hand-in, none an item.
+            last = if self.keeps_rows {
+                self.hand_whole::<false>(c, reply, run, h.writes(), never, held, fx)
+            } else {
+                self.hand_whole::<true>(c, reply, run, h.writes(), never, held, fx)
+            };
         } else {
             for (k, w) in (0u32..).zip(h.writes()) {
                 // Past an empty batch's room, the hand-in stops before the
@@ -221,11 +226,11 @@ impl Group {
 
     /// A hand-in taken whole, its changes `writes` (`writer-judging.6`;
     /// the module's "Taken whole"): judged as one, all or none, never
-    /// split. `never`: it could never fit an empty batch. Gives the last
-    /// change's number in the run.
+    /// split. `never`: it could never fit an empty batch. `ROWLESS`: the
+    /// group keeps no rows. Gives the last change's number in the run.
     #[cold]
     #[allow(clippy::too_many_arguments)]
-    fn hand_whole(
+    fn hand_whole<const ROWLESS: bool>(
         &mut self,
         c: &mut Chunks,
         reply: Reply,
@@ -277,7 +282,7 @@ impl Group {
             let (answers, stand) = (fx.count(), self.tail.stand());
             let ask = self.hand_ask(reply, run, &w.write);
             let Item::Write(one) = ask.parts.item else { continue };
-            let at = self.hand_item(c, &ask, &one, held, fx);
+            let at = self.hand_item::<ROWLESS>(c, &ask, &one, held, fx);
             if self.whole.fail.is_some() || at.is_none() {
                 refused = Some((w.number, ask, at, answers));
                 break;

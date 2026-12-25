@@ -57,12 +57,18 @@ export const TAKE_ROOM = 1 << 20
 /** fero's server files, as their URL's prefix, for the fault printer's place. */
 export const SERVER_ROOT: string = new URL('./', import.meta.url).href
 
-/** Call 8's options: the empty object, since Node reads no option yet (7.2). */
-const NO_OPTIONS: Uint8Array = (() => {
+/** Call 8's options as a value's bytes. Node reads `rows` in them and nothing else (2.10, check 8). */
+const optionsOf = (o: Readonly<Record<string, unknown>>): Uint8Array => {
   const w = new Writer(8)
-  putValue(w, {})
+  putValue(w, o)
   return w.copy()
-})()
+}
+
+/** Call 8's options for a resource that keeps rows: the empty object. */
+const NO_OPTIONS: Uint8Array = optionsOf({})
+
+/** Call 8's options for a stream, a resource opened with `rows: false` (`stream-rows.1`). */
+const NO_ROWS: Uint8Array = optionsOf({ rows: false })
 
 /**
  * What the shell founds this server's groups with: in a world its voters, three or one; on a
@@ -146,6 +152,8 @@ export class Main {
   readonly #byName = new Map<string, Res>()
   /** The resources this life closed, by name: a kind 2 gathered before a close can come after it. */
   readonly #closedNames = new Set<string>()
+  /** Whether each name opened in this life keeps rows, false for a stream, as its first open gave it: kept past a close, as `#closedNames` keeps names (2.10, check 8). */
+  readonly #rows = new Map<string, boolean>()
   readonly #closedIds: Uint8Array[] = []
   readonly #byNumber = new Map<number, Res>()
   readonly #readers = new Map<number, { reader: LocalReader, resource: Uint8Array, group: number }>()
@@ -585,12 +593,13 @@ export class Main {
   leads(group: Group): { leads: boolean, term: number } | undefined { return this.#leads.get(groupKey(group)) }
 
   /**
-   * Opens `name` as a server's resource: call 8 the first time in this life, else the open
-   * already made. Gives a promise that settles once kind 10 names its number.
+   * Opens `name` as a server's resource: call 8 while it is not open, a stream's with `rows`
+   * false, else the open already made, whatever `rows` says (open.ts checks it against
+   * `keepsRows` first). Gives a promise that settles once kind 10 names its number.
    */
-  open(name: string): Promise<void> {
+  open(name: string, rows = true): Promise<void> {
     this.#reacting = true
-    return (this.#byName.get(name) ?? this.#make(name)).opened
+    return (this.#byName.get(name) ?? this.#make(name, false, rows)).opened
   }
 
   /** Opens a system resource with no handle and no check: the shell and the world each open `#sessions` this way at a life's start. */
@@ -598,16 +607,20 @@ export class Main {
     if (!this.#byName.has(name)) this.#make(name, true)
   }
 
-  #make(name: string, system = false): Res {
-    const number = line().open(name, NO_OPTIONS)
+  #make(name: string, system = false, rows = true): Res {
+    const number = line().open(name, rows ? NO_OPTIONS : NO_ROWS)
     if (this.#byNumber.has(number)) throw new Error(`fero: Node gave ${name} the number of an open resource, ${number}`)
     let done: () => void = () => {}
     const opened = new Promise<void>((ok) => { done = ok })
     const r: Res = { name, number, opened, done, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null }
+    if (!this.#rows.has(name)) this.#rows.set(name, rows)
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
     return r
   }
+
+  /** Whether `name` keeps rows, as its first open in this life gave it, closed since or not: false for a stream; undefined before that open. */
+  keepsRows(name: string): boolean | undefined { return this.#rows.get(name) }
 
   /** Whether `name` holds a method table in this life. */
   holdsMethods(name: string): boolean { return this.#byName.get(name)?.methods != null }

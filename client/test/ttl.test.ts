@@ -1,10 +1,12 @@
 // A row's ttl and a touch at issue (spec/SURFACE.md 5.13). Planted: the ttl dropped where it is
-// encoded turns C1 and C2 red; a touch sent with no ttl or on a field, C2.
+// encoded turns C1 and C2 red; a touch with no ttl refused at issue or sent with one, a touch sent
+// on a field, and the leader's `bad-arg` shown with nothing it names, C2.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { op } from '../src/index.ts'
+import { codeNumber } from '../src/codec/code.ts'
 import { readVersionText } from '../src/codec/version.ts'
-import { fails, keyIn, lastWrite, opened, Script, settle, type Any } from './script.ts'
+import { answer, fails, keyIn, lastWrite, manual, opened, Script, settle, type Any } from './script.ts'
 
 test('C1: a set\'s ttl, a number of ms or a Duration\'s text, goes as field 20 in whole ms, rounded up, on every form (spec/SURFACE.md 5.13 picks 8 and 12)', async () => {
   const s = new Script()
@@ -77,16 +79,46 @@ test('C2: touch({ ttl, if }) on a row\'s lens and f.touch([k], opts) send a touc
   assert.deepEqual(lastWrite(s).write.guard, { kind: 'expired' })
 })
 
-test('C2: touch() with no ttl, with a lease, on a field, at the root, or with an option it does not take is refused at issue and nothing is sent (spec/SURFACE.md 5.13 pick 7; 7.3 item 26)', async () => {
+test('C2: touch() with no ttl sends a touch with none, op kind 6 and no field 20, on every form; the leader\'s bad-arg, on a row with no end, reaches the app as bad-arg with what it names (spec/SURFACE.md 5.13 pick 7)', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  const data = f.data as Any
+  for (const touch of [() => data[k].touch(), () => f.touch([k]), () => f.touch([k], {}), () => data[k].touch({ if: { present: true } })]) {
+    const h = touch()
+    await settle()
+    const g = s.last()
+    const w = lastWrite(s).write
+    assert.deepEqual([w.change.type, w.change.path, w.change.value, w.op, w.ttl], ['update', [], undefined, { kind: 'touch' }, undefined])
+    assert.equal(Object.hasOwn(w, 'ttl'), false, 'no ttl read: no field 20')
+    await answer(s, g, { code: codeNumber('bad-arg') })
+    const e = await fails(h)
+    assert.deepEqual([e.code, e.outcome, e.key], ['bad-arg', 'refused', [k]])
+    assert.match(e.message, /: touch\(\) with no ttl on a row with no end$/)
+    assert.match(e.hint, /Give the ttl/)
+  }
+  // Another write's bad-arg names nothing the wire carries.
+  for (const write of [() => data[k].set(1), () => data[k].touch({ ttl: 5 })]) {
+    const h = write()
+    await settle()
+    await answer(s, s.last(), { code: codeNumber('bad-arg') })
+    const e = await fails(h)
+    assert.equal(e.code, 'bad-arg')
+    assert.doesNotMatch(e.message, /touch\(\) with no ttl/)
+  }
+  // Taken, it is answered as a touch with a ttl is.
+  const h = data[k].touch()
+  await settle()
+  await answer(s, s.last(), { code: 0, version: { epoch: 0, seq: 3 } })
+  assert.equal(typeof (await h).version, 'string')
+})
+
+test('C2: touch() with a lease, on a field, at the root, or with an option it does not take is refused at issue and nothing is sent (spec/SURFACE.md 5.13 pick 7)', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
   const data = f.data as Any
   const n = s.kind('write').length
   const cases: [PromiseLike<unknown>, string, RegExp][] = [
-    [data[k].touch(), 'bad-arg', /new ttl/],
-    [f.touch([k]), 'bad-arg', /new ttl/],
-    [f.touch([k], {}), 'bad-arg', /new ttl/],
     [data[k].touch({ ttl: 5, lease: 5 }), 'bad-arg', /lease/],
     [data[k].touch({ lease: 5 }), 'bad-arg', /lease/],
     [data[k].n.touch({ ttl: 5 }), 'bad-path', /a field has no touch/],

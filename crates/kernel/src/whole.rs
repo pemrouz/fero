@@ -24,6 +24,7 @@ use wire::ask::{check_mark, AskParts, Guard, Item, Write};
 use wire::change::{put_step, Step, Type};
 use wire::code::{DONE, TOO_LARGE};
 use wire::num::{ix64, len64, put_varint, Reader};
+use wire::record::Ending;
 use wire::text::put_bytes;
 use wire::value::{part, Part, ARRAY, BYTES, UNDEFINED};
 use wire::version::put_position;
@@ -69,9 +70,9 @@ pub(crate) enum Fact {
     Overlay { id: u32, end: Version, here: bool, bytes: bool },
     /// A key the item put in the overlay and the key index, by its hash.
     Put { id: u32, hash: u32 },
-    /// A row's end at the log end, 0 for none (`writer-time.4`): a place's
-    /// or a key in the overlay's.
-    Ending { spot: Spot, end: u64 },
+    /// A row's end and its length at the log end (`writer-time.4`): a
+    /// place's or a key in the overlay's.
+    Ending { spot: Spot, end: Ending },
     /// A row's tie at the log end, 0 for none (`presence-rows.4`; `ties.rs`).
     Tie { spot: Spot, tie: u64 },
 }
@@ -220,10 +221,12 @@ impl Group {
     /// reckoned it whole, so it never splits. Then its writes are judged in
     /// order, each as an ask of one write with the ask's numbers, each
     /// reading the log end with those before it, and the batch is taken
-    /// whole or refused whole (`whole.rs`).
+    /// whole or refused whole (`whole.rs`). With `ROWLESS`, a batch of a
+    /// group that keeps no rows, each item by [`Group::publish`]: the
+    /// step's one test picked it, so no item tests the group's flag.
     #[cold]
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn batch(
+    pub(crate) fn batch<const ROWLESS: bool>(
         &mut self,
         c: &mut Chunks,
         ask: &Ask<'_>,
@@ -266,13 +269,7 @@ impl Group {
             let Ok(m) = m else { continue };
             let one = Write { next: &[], ..m };
             let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..*p } };
-            let h = self.index.hash(one.change.rows().bytes());
-            let found = self.index.first(h);
-            if one.ttl != 0 {
-                self.judge_one::<true, true, true>(c, &a, &one, None, seat, (h, found), false, held, fx);
-            } else {
-                self.judge_one::<true, false, true>(c, &a, &one, None, seat, (h, found), false, held, fx);
-            }
+            self.item::<ROWLESS>(c, &a, &one, seat, held, fx);
             if self.whole.fail.is_some() {
                 refused = Some(one);
                 break;
@@ -629,8 +626,9 @@ impl Group {
 
     /// An item of a whole hand-in (`hand.rs`), an ask of one write in the
     /// slot leader's own stream: the stream's check, then the judge as a
-    /// batch's item. Gives what the check gave, or none when it answered.
-    pub(crate) fn hand_item(
+    /// batch's item, with `ROWLESS` a group's that keeps no rows. Gives
+    /// what the check gave, or none when it answered.
+    pub(crate) fn hand_item<const ROWLESS: bool>(
         &mut self,
         c: &mut Chunks,
         ask: &Ask<'_>,
@@ -639,6 +637,26 @@ impl Group {
         fx: &mut Effects,
     ) -> Option<Seat> {
         let seat = self.admit(ask, w, true, fx)?;
+        self.item::<ROWLESS>(c, ask, w, seat, held, fx);
+        Some(seat)
+    }
+
+    /// Judges `w`, an item of a batch or of a whole hand-in, past its
+    /// stream's check, which gave `seat`: its key found, then the judge as
+    /// a batch's item; with `ROWLESS`, a group's that keeps no rows, with
+    /// no key read ([`Group::publish`]).
+    fn item<const ROWLESS: bool>(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        seat: Seat,
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) {
+        if ROWLESS {
+            return self.publish::<true>(ask, w, seat, false, fx);
+        }
         let h = self.index.hash(w.change.rows().bytes());
         let found = self.index.first(h);
         if w.ttl != 0 {
@@ -646,7 +664,6 @@ impl Group {
         } else {
             self.judge_one::<true, false, true>(c, ask, w, None, seat, (h, found), false, held, fx);
         }
-        Some(seat)
     }
 
     /// Answers `ask`, whose write `w` was a batch's refused item, once the
@@ -668,6 +685,10 @@ impl Group {
         match f {
             Fail::LeftOut => leave_out(ask, seat.mark, fx),
             Fail::Retry => retry(ask.reply, ask.parts.copy, seat.mark, fx),
+            // A group that keeps no rows has no key to find.
+            Fail::Refused { code } if !self.keeps_rows => {
+                self.refuse(ask, w, seat, Spot::None, code, Version::ZERO, fx);
+            }
             Fail::Refused { code } => {
                 let rows = w.change.rows().bytes();
                 let h = self.index.hash(rows);

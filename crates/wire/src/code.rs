@@ -14,6 +14,9 @@ pub const BAD_KEY: u8 = 3;
 /// `bad-shape`: bytes that do not decode; a field write below a value that
 /// holds no such field (`shape-rule.2`, `.3`).
 pub const BAD_SHAPE: u8 = 5;
+/// `bad-arg`: `touch()` with no ttl on a row with no end at the log end
+/// (spec/SURFACE.md 5.13 pick 7).
+pub const BAD_ARG: u8 = 7;
 /// `field-ttl`: a ttl on a field write, or on an op or a merge on a field
 /// (`field-records.2`).
 pub const FIELD_TTL: u8 = 8;
@@ -24,6 +27,9 @@ pub const TOO_LARGE: u8 = 11;
 pub const ROOM_TOO_LARGE: u8 = 12;
 /// `cross-partition`: a batch whose writes are in two partitions or more.
 pub const CROSS_PARTITION: u8 = 13;
+/// `no-rows`: a write a resource that keeps no rows cannot take: anything
+/// but a whole-row set with no guard, op, ttl or tie (`stream-rows.1`).
+pub const NO_ROWS: u8 = 14;
 /// `absent-row`: a field write to a row that is not there.
 pub const ABSENT_ROW: u8 = 15;
 /// `sparse-hole`: a remove of an array's own item or its `length`

@@ -104,6 +104,17 @@ pub fn put_varint(out: &mut Vec<u8>, v: u64) {
         return;
     }
     let mut buf = [0u8; 10];
+    let n = varint_into(&mut buf, v);
+    out.extend_from_slice(&buf[..n]);
+}
+
+/// Writes `v` as a `varint`, in its shortest form, at the start of `buf`,
+/// which holds 10 bytes at least: gives how many it wrote.
+///
+/// # Panics
+/// When `buf` is shorter than the varint.
+#[inline]
+pub fn varint_into(buf: &mut [u8], v: u64) -> usize {
     let mut n = 0;
     let mut v = v;
     while v >= 0x80 {
@@ -112,7 +123,7 @@ pub fn put_varint(out: &mut Vec<u8>, v: u64) {
         n += 1;
     }
     buf[n] = low(v);
-    out.extend_from_slice(&buf[..=n]);
+    n + 1
 }
 
 /// `n` through zigzag: 0, -1, 1, -2, ... become 0, 1, 2, 3, ...

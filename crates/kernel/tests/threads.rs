@@ -32,10 +32,12 @@
 //!   names); and a forward's ask number tagged with its thread.
 //! - Who pings: each thread once at a member link's up, then the front
 //!   alone, every `ping_ms`.
+//! - The hub's open hands call 8's options to both groups' threads, so
+//!   `rows: false` reaches each (`tests/rowless.rs`, R3).
 //!
-//! `input-recorder.2`'s site at kind 25 and `client-sessions.5`'s at the
-//! lapse's two phases are each switched off in a copy of this binary,
-//! which must fail (gate 10).
+//! `input-recorder.2`'s site at kind 25, `client-sessions.5`'s at the
+//! lapse's two phases and `stream-rows.1`'s are each switched off in a copy
+//! of this binary, which must fail (gate 10).
 
 mod common;
 
@@ -2449,11 +2451,16 @@ fn hubbed(rows: u64) -> (hub::Line, Hubbed) {
     (line, door)
 }
 
-/// Call 8's open input.
+/// Call 8's open input, its options `{}`.
 fn open_input(name: &str) -> Vec<u8> {
+    open_with(name, &[8, 0])
+}
+
+/// The same with the options `options`, a value's bytes.
+fn open_with(name: &str, options: &[u8]) -> Vec<u8> {
     let mut i = vec![1, u8::try_from(name.len()).unwrap()];
     i.extend_from_slice(name.as_bytes());
-    i.extend_from_slice(&[8, 0]);
+    i.extend_from_slice(options);
     i
 }
 
@@ -2781,6 +2788,30 @@ fn the_hub_s_other_calls_reach_their_threads() {
         .collect();
     assert_eq!(on, calls, "every call whole on the front's tape, in order");
     door.w.ts.iter().for_each(T::done);
+}
+
+/// R3's hub half (`stream-rows.1`; `tests/rowless.rs`): the hub hands
+/// call 8's options to both groups' threads in form 10, so `{ rows: false
+/// }` makes each group keep no rows, and `{}` or `{ rows: true }` keeps
+/// them.
+#[test]
+fn the_hub_s_open_hands_its_options_to_both_groups() {
+    for (rows, keeps) in [(None, true), (Some(false), false), (Some(true), true)] {
+        let mut options = Vec::new();
+        put_value(&mut options, &Value::Object(rows.map(|r| ("rows".into(), Value::Bool(r))).into_iter().collect()));
+        let (mut line, mut door) = (hub::Line::new("shop"), Hubbed::new(None));
+        assert_eq!(line.call(8, &open_with(ORDERS, &options), &mut [], &mut door), 1);
+        for g in 0..2u16 {
+            let held = door.w.ts[usize::from(g) + 1].node.group(1, g).map(|(g, _)| g.keeps_rows());
+            assert_eq!(held, Some(keeps), "group {g}, rows {rows:?}");
+        }
+    }
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn stream_rows_1_off_at_the_hub_s_open_bites() {
+    bites("stream-rows.1", "the_hub_s_open_hands_its_options_to_both_groups");
 }
 
 /// The hub's line where groups share threads (spec/SHELL.md 2.15): three

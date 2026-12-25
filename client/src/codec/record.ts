@@ -23,9 +23,11 @@
 // MustUnderstand, never stepped over (`subscribe.42`'s codec half; the selection ends on it).
 //
 // **An expiry time and an expiry** (spec/SURFACE.md 5.13 picks 3 and 4; wire's record.rs). A
-// whole-row set the leader stamps with a row's end has more-flags bit 0 and field 12 after the
-// change, the end as a varint of milliseconds in writer time: the read keeps it in the tail, as
-// before, and `expiryOf` reads it from there. An expiry (kind 3) has one form: change type 2,
+// whole-row set the leader stamps with a row's end has more-flags bit 0, field 12 after the
+// change, the end as a varint of milliseconds in writer time, not 0, and field 15 last, its
+// length, the ttl it came from, from 1 to 2^53 - 1 (BadTtl else, and for an end with no length
+// after it): the read keeps them in the tail, and `expiryOf` and `lengthOf` read them from there.
+// An expiry (kind 3) has one form: change type 2,
 // no `at`, no mark and no more flags (BadKind else); its key with no field-path step, then its
 // reason, 1 ttl, 2 max, 3 where, 4 session (BadOutcome else). A record read from one carries
 // `reason`; a record with `reason` is written as one.
@@ -33,10 +35,10 @@
 // **A lock** (spec/SURFACE.md 5.16; wire's record.rs). A write taken under a `lock` guard has
 // more-flags bit 2 and field 13 on its first record: the lock's name as text, then its token as
 // a position, after field 12 when bit 0 is set too; a remove of nothing taken under one carries
-// it on its outcome. The read keeps it in the tail, and `lockOf` reads it from there. Of the more
-// flags a data change sets only bits 0 to 2, a remove of nothing only bit 2, no other outcome
-// nor a bare mark any (BadKind else, both ways), and fields 12 and 13 are read strictly when
-// their bits say they follow.
+// it on its outcome, before field 15. The read keeps it in the tail, and `lockOf` reads it from
+// there. Of the more flags a data change sets only bits 0 to 2, a remove of nothing only bit 2,
+// no other outcome nor a bare mark any (BadKind else, both ways), and fields 12, 13 and 15 are
+// read strictly when their bits say they follow.
 //
 // **A tie** (spec/SURFACE.md 5.17; wire's record.rs). A whole-row set written `while: 'session'`
 // has more-flags bit 1, with no field: the record's stream names the session (`tiedOf`). Only a
@@ -147,6 +149,28 @@ export const expiryOf = (rec: LogRecord): number | null => {
 }
 
 /**
+ * Field 15, the length of a row's end, the ttl it came from, when more-flags bit 0 says it
+ * follows: last in the tail, after fields 12 and 13. Null when the bit is clear; a record read
+ * strictly has it.
+ */
+export const lengthOf = (rec: LogRecord): number | null => {
+  const flags = rec.more.length === 0 ? 0 : rec.more[0] as number
+  if ((flags & MORE_EXPIRY) === 0) return null
+  try {
+    const r = new Reader(rec.tail)
+    r.varintOrBig()
+    if (flags & MORE_LOCK) {
+      readText(r)
+      readPosition(r)
+    }
+    const v = r.varintOrBig()
+    return v < SAFE_END ? v : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Field 13, the lock a write was taken under, when more-flags bit 2 says it follows: in the tail,
  * after field 12 when bit 0 is set too. Null when the bit is clear; a record read strictly has the
  * field in its form.
@@ -184,10 +208,23 @@ const checkMoreFields = (more: Uint8Array, body: Body, tail: Uint8Array): void =
   const flags = more[0] as number
   if (more.length !== 1 || (flags & ~may) !== 0) throw new Refused('BadKind', 'a more flag the record\'s kind never sets')
   const r = new Reader(tail)
-  if (flags & MORE_EXPIRY) r.varintOrBig()
+  // An end is writer time plus a length of 1 at least: never 0.
+  if ((flags & MORE_EXPIRY) && r.varintOrBig() === 0) throw new Refused('BadTtl', 'an end of 0')
   if (flags & MORE_LOCK) {
     readText(r)
     readPosition(r)
+  }
+  // The end's length, last of the fields this reader knows: an end with none is a record of the
+  // journal's format version 1.
+  if (flags & MORE_EXPIRY) {
+    let length: number
+    try {
+      length = r.varintOrBig()
+    } catch (e) {
+      if (e instanceof Refused && e.why === 'PastEnd') throw new Refused('BadTtl', 'an end with no length after it')
+      throw e
+    }
+    if (length === 0 || !(length < SAFE_END)) throw new Refused('BadTtl', `an end's length of ${length}`)
   }
 }
 

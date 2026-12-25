@@ -36,7 +36,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use rule::rule;
 use wire::num::{ix, ix64, len32, len64};
-use wire::record::Record;
+use wire::record::{Ending, Record};
 use wire::Version;
 
 use crate::index::{lock_hash, Key};
@@ -274,14 +274,14 @@ impl Fences {
 
     /// The apply from bytes' raise (`fence-tokens.2`): the record `rec` of
     /// `slot`, which has more flags, raises the applied layer by the lock
-    /// it carries, if it does. Gives its row's end, field 12, 0 for none,
-    /// which the same flags say.
+    /// it carries, if it does. Gives its row's end and length, fields 12
+    /// and 15, none for none, which the same flags say.
     #[cold]
-    pub(crate) fn applied_from(&mut self, slot: u16, rec: &Record<'_>) -> u64 {
+    pub(crate) fn applied_from(&mut self, slot: u16, rec: &Record<'_>) -> Ending {
         if let Some(l) = rec.lock() {
             self.raise_applied(slot, l.name, l.token);
         }
-        rec.expiry().unwrap_or(0)
+        rec.ending().unwrap_or_default()
     }
 
     /// The tail rows before `popped` in the order judged were applied:

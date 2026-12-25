@@ -13,7 +13,7 @@ import { Refused } from './codec/num.ts'
 import { type AskBody, type AskWrite, type Guard, type Op, MORE_OP, TTL_MOST, encodeAskItem } from './codec/ask.ts'
 import { type Change, HAS_MORE } from './codec/change.ts'
 import { type Answer } from './codec/answer.ts'
-import { FENCED } from './codec/code.ts'
+import { BAD_ARG, FENCED, NO_ROWS } from './codec/code.ts'
 import { type Parts, readVersionText, versionText } from './codec/version.ts'
 import { type AttemptName, type ErrorParts, FeroError, fromWire, refused } from './error.ts'
 import { Ack } from './handle.ts'
@@ -252,13 +252,14 @@ export const encodeWrite = (resource: string, w: Item, marked: boolean, tally: T
     const body = encodeAskItem({ kind: 'write', write: askOf(w, marked) })
     // The record it makes past what an empty batch takes in (`write-surface.4`, its record half;
     // spec/SURFACE.md 5.10 pick 1): what the kernel refuses as never fitting; a merge by its keys'
-    // records, as the kernel reckons it (5.12); a ttl by its end's bytes (5.13 pick 8); a lock by
-    // its record's field 13 (5.16); a tie by its more-flags byte (5.17). A touch's
-    // record holds the row's value, which only the leader reads: its op adds no result. Off, only
-    // the frame's cap.
+    // records, as the kernel reckons it (5.12); a ttl or a touch by its end's and its length's
+    // bytes (5.13 pick 8); a lock by its record's field 13 (5.16); a tie by its more-flags byte
+    // (5.17). A touch's record holds the row's value, which only the leader reads: its op adds no
+    // result. Off, only the frame's cap.
     const merge = op?.kind === 'merge'
-    const ops = op === undefined || merge || op.kind === 'touch' ? 0 : 1
-    const more = (merge ? mergeMore(change) : 0) + (ttl !== undefined ? TTL_MORE : 0) + lockMore(w.guard) + (w.tie === true ? TIE_MORE : 0)
+    const touch = op?.kind === 'touch'
+    const ops = op === undefined || merge || touch ? 0 : 1
+    const more = (merge ? mergeMore(change) : 0) + (ttl !== undefined || touch ? TTL_MORE : 0) + lockMore(w.guard) + (w.tie === true ? TIE_MORE : 0)
     if (rule('write-surface.4', () => pastRoom(body.bytes.length, 1, ops, () => changeBytes(change), more), false)) {
       return refused('too-large', resource, { key: key.text, detail: 'a write past the 1 MiB a record holds', hint: RECORD_HINT })
     }
@@ -290,11 +291,22 @@ export const ackOf = (key: readonly string[], ans: Answer, body: AskBody, attemp
   new Ack(key, versionOf(ans.version), ans.skipped, attempt, carriesOp(body) ? ans.result : null)
 
 /**
- * The FeroError of an answer's refusal (`error-shape.1`), with the version and the reason it
- * brought. Its retry after is the caller's to pass: a handler's error carries none.
+ * What the leader's `bad-arg` of a touch with no ttl names: a row with no end at the log end, which
+ * has no length to keep (spec/SURFACE.md 5.13 pick 7). A handler's `bad-arg`, or a call's, names
+ * nothing the wire carries.
  */
-export const refusalOf = (ans: Answer, parts: Omit<ErrorParts, 'code'>): Error =>
-  fromWire(ans.code, { ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? undefined })
+const LEADER_BAD_ARG = { detail: 'touch() with no ttl on a row with no end', hint: 'Give the ttl: touch({ ttl: \'30s\' }), or set the row with one first.' }
+
+/** What a leader's `no-rows` names: a write a stream does not take (`stream-rows.1`), in the words of the code's own hint. */
+const LEADER_NO_ROWS = { detail: 'a write other than a set of a whole row with no if, op, ttl or while, on a resource opened with rows: false' }
+
+/**
+ * The FeroError of an answer's refusal (`error-shape.1`), with the version and the reason it
+ * brought, and what the leader's `bad-arg` of a touch with no ttl (`kept`) and its `no-rows`
+ * name. Its retry after is the caller's to pass: a handler's error carries none.
+ */
+export const refusalOf = (ans: Answer, parts: Omit<ErrorParts, 'code'>, kept = false): Error =>
+  fromWire(ans.code, { ...(kept && ans.code === BAD_ARG ? LEADER_BAD_ARG : ans.code === NO_ROWS ? LEADER_NO_ROWS : {}), ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? undefined })
 
 /**
  * Whether a position is (0, 0). A `fenced`'s current of (0, 0) names none (SHAPES 7.5 field 8):
@@ -352,10 +364,10 @@ export const itemAtIssue = (resource: string, steps: readonly unknown[], type: '
 
 /**
  * A touch's checks at issue (`judged-writes.5`; 2.29): an update of the whole row whose value is
- * `undefined`, with op kind 6 and the row's new `ttl`. A FeroError on a field (`bad-path`: a touch
- * is a row's verb), with no `ttl` (`bad-arg`: no record holds the ttl a row was given, only its
- * end; spec/SURFACE.md 7.3 item 26), with a `lease`, which is not built, or with any option a
- * write does not take.
+ * `undefined`, with op kind 6 and the row's new `ttl`, or none, which keeps the row's length: only
+ * the leader knows it, and refuses `bad-arg` on a row with no end (spec/SURFACE.md 5.13 pick 7). A
+ * FeroError on a field (`bad-path`: a touch is a row's verb), with a `lease`, which is not built,
+ * or with any option a write does not take.
  */
 export const touchAtIssue = (resource: string, steps: readonly unknown[], opts: unknown): Item | FeroError => {
   if (steps.length > depthOf(resource)) {
@@ -369,9 +381,6 @@ export const touchAtIssue = (resource: string, steps: readonly unknown[], opts: 
   if (o.from !== undefined) return refused('bad-arg', resource, { detail: 'a from on a touch', hint: 'Leave from out: a touch carries no mark.' })
   // A touch keeps its row's tie as it is (spec/SURFACE.md 5.17 pick 1).
   if (o.tie) return noWhile(resource, undefined, 'a touch')
-  if (o.ttl === undefined) {
-    return refused('bad-arg', resource, { detail: 'touch() with no ttl', hint: 'Give the row\'s new ttl: touch({ ttl: \'30s\' }).' })
-  }
   const guard = guardOf(resource, o.cond)
   if (guard instanceof FeroError) return guard
   const key = keyAtIssue(resource, steps, { type: 'update', value: undefined })

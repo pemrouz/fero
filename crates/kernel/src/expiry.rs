@@ -1,8 +1,9 @@
 //! A row's end and its expiry (`writer-time.4`, `.5`; spec/SURFACE.md 5.13
-//! picks 1, 2 and 4 to 6).
+//! picks 1, 2 and 4 to 7).
 //!
 //! **Where an end sits.** A row's end is a time in writer time, past
-//! which the leader removes the row. Each copy keeps it with the row, in
+//! which the leader removes the row, and its length is the ttl it came
+//! from (V5-81). Each copy keeps both with the row, as one [`Ending`], in
 //! the two layers of a side table by place (`side.rs`): a place's word 4
 //! says whether the row has one as applied (bit 61) and at the log end
 //! (bit 62). A key judged with no place yet keeps its log-end end by its
@@ -10,14 +11,17 @@
 //! size. So a row with no end costs no byte, and a group whose rows have
 //! none holds no table byte.
 //!
-//! **The apply** sets the applied end from a whole-row record's field 12,
-//! clears it on a whole-row record without one and on any whole remove
-//! (an expiry among them), and keeps it on a field record (`apply.rs`).
+//! **The apply** sets the applied end and length from a whole-row
+//! record's fields 12 and 15, clears them on a whole-row record without
+//! them and on any whole remove (an expiry among them), and keeps them on
+//! a field record (`apply.rs`).
 //!
 //! **The judge** moves the log-end end (`judge.rs`): a whole-row set with
-//! a ttl, a whole-row op with one and a touch set it to W + ttl; a
-//! whole-row set or op without one, and a whole remove, clear it; a field
-//! write keeps it. W is the largest writer time of the leader's judged
+//! a ttl, a whole-row op with one and a touch with one set it to W + ttl,
+//! the ttl its length; a touch with none sets it to W + the length at the
+//! log end, which it keeps; a whole-row set or op without one, and a
+//! whole remove, clear it; a field write keeps it. A length goes where
+//! its end goes. W is the largest writer time of the leader's judged
 //! steps and seals in its term ([`Ends::now`]), so it never goes back in
 //! the term; before the first of them there is none, and what needs it is
 //! refused `retry`.
@@ -25,8 +29,10 @@
 //! **The leader's table of ends ordered by time** is a binary heap of
 //! (end, row) pairs with lazy removal: a moved or dropped end leaves its
 //! pair, and a pair popped whose row's log-end end is no longer that end
-//! is skipped. It is made again from the live ends alone once its pairs
-//! pass twice the live ends plus [`SLACK`]. It is built at a gain, from
+//! is skipped. It is made again once its pairs pass twice the live ends
+//! plus [`SLACK`], plus the ends applied but gone at the log end, whose
+//! pairs a heap made again keeps, since no place is read to leave them
+//! out (`side.rs`). It is built at a gain, from
 //! the ends the applied rows and the tail's fold leave at the log end,
 //! built again after a drop, and dropped at a loss (`lead.rs`). A key in
 //! the overlay is a pair too, its overlay id past [`IN_OVERLAY`], so ties
@@ -46,7 +52,7 @@ use core::cmp::Reverse;
 use rule::rule;
 use wire::code::DONE;
 use wire::num::{len64, Reader};
-use wire::record::{Numbers, Reason};
+use wire::record::{Ending, Numbers, Reason};
 
 use crate::batch::{Fit, Put, RECORD_MOST};
 use crate::chunks::Chunks;
@@ -93,6 +99,8 @@ pub(crate) struct Ends {
 }
 
 impl Hook for Ends {
+    type V = Ending;
+
     fn has(p: &Place) -> bool {
         p.ends()
     }
@@ -101,14 +109,25 @@ impl Hook for Ends {
         p.ends_at_end()
     }
 
-    fn mark(p: &mut Place, a: u64, e: u64) {
-        p.set_ends_applied(a != 0);
-        p.set_ends_at_end(e != 0);
+    fn none_applied(p: &Place) -> bool {
+        !p.ends_applied()
+    }
+
+    fn mark(p: &mut Place, a: bool, e: bool) {
+        p.set_ends_applied(a);
+        p.set_ends_at_end(e);
     }
 
     /// On the leader, the live count, and a pair for a new end; the heap
-    /// asks to be made again from the live ends once it passes its bound.
-    fn moved(&mut self, was: u64, now: u64, who: u64) -> bool {
+    /// asks to be made again once it passes its bound: twice the live
+    /// ends, plus the `stale` pairs a heap made again keeps ([`Hook::again`]),
+    /// plus [`SLACK`]. So stale pairs, many as they may be until the apply
+    /// catches up, never make it ask at each end. A length moved alone
+    /// moves no pair.
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
+    fn moved(&mut self, was: Ending, now: Ending, who: u64, stale: u64) -> bool {
+        let (was, now) = (was.end, now.end);
         if !self.built || was == now {
             return false;
         }
@@ -122,16 +141,46 @@ impl Hook for Ends {
         // Below every end the heap holds: Node's wake must come sooner.
         self.owes |= self.heap.peek().is_none_or(|&Reverse((e, _))| now < e);
         self.heap.push(Reverse((now, who)));
-        len64(self.heap.as_slice()) > 2 * self.live + SLACK
+        len64(self.heap.as_slice()) > (2 * self.live).saturating_add(stale) + SLACK
     }
 
-    /// The heap made again from the live ends alone: each place's end at
-    /// the log end, then each overlay key's.
-    fn again(&mut self, ends: &mut dyn Iterator<Item = (u64, u64)>) {
+    /// The heap made again from the live ends: each place's applied end,
+    /// by row number, then where the log end holds another a search among
+    /// them puts it right, and each overlay key's. Only the pairs make the
+    /// heap, not their order, so the second table's order does not reach
+    /// it. The `stale` places with an end applied and none at the log end
+    /// leave a pair each, which the seal passes over as any pair of an end
+    /// moved since (`Group::expire`), and are not live.
+    fn again(
+        &mut self,
+        applied: impl Iterator<Item = (u64, Ending)>,
+        over: impl Iterator<Item = (u64, Ending)>,
+        stale: u64,
+    ) {
         let mut pairs = core::mem::take(&mut self.heap).into_vec();
         pairs.clear();
-        pairs.extend(ends.map(|(who, e)| Reverse((e, who))));
-        self.live = len64(&pairs);
+        pairs.extend(applied.map(|(who, e)| Reverse((e.end, who))));
+        let placed = pairs.len();
+        let mut gone = Vec::new();
+        for (who, e) in over {
+            let at = if who < IN_OVERLAY {
+                pairs[..placed].binary_search_by_key(&who, |&Reverse((_, w))| w)
+            } else {
+                Err(0)
+            };
+            match at {
+                Ok(i) if e.end == 0 => gone.push(i),
+                Ok(i) => pairs[i] = Reverse((e.end, who)),
+                Err(_) if e.end != 0 => pairs.push(Reverse((e.end, who))),
+                Err(_) => {}
+            }
+        }
+        // From the back, so each index still names its pair.
+        gone.sort_unstable();
+        for i in gone.into_iter().rev() {
+            pairs.swap_remove(i);
+        }
+        self.live = len64(&pairs).saturating_sub(stale);
         self.heap = BinaryHeap::from(pairs);
     }
 }
@@ -194,11 +243,11 @@ impl Expiry {
         rule!("writer-time.4", end < now, off = false).then_some((end, who))
     }
 
-    /// The pairs in the heap, the two side tables' entries and the live
-    /// ends, for the tests.
+    /// The pairs in the heap, the places and overlay keys with an end in
+    /// either layer, and the live ends, for the tests.
     pub(crate) fn held(&self) -> (u64, u64, u64) {
-        let (table, overlay) = self.entries();
-        (len64(self.hook.heap.as_slice()), table.saturating_add(overlay), self.hook.live)
+        let (places, _, overlay) = self.entries();
+        (len64(self.hook.heap.as_slice()), places.saturating_add(overlay), self.hook.live)
     }
 }
 
@@ -216,7 +265,7 @@ impl Group {
             let spot = if who < IN_OVERLAY {
                 let r = u32::try_from(who).expect("kernel: a place's row number is a u32");
                 let p = c.place(r);
-                let live = p.here_at_end() && self.expiry.at_end(c, r) == end;
+                let live = p.here_at_end() && self.expiry.at_end(c, r).end == end;
                 key.clear();
                 if live {
                     key.extend_from_slice(p.key(&self.big, &mut self.expiry.hook.room));
@@ -227,7 +276,7 @@ impl Group {
                 // An overlay key holds an end only while it is in the
                 // overlay; a key there at the log end gives its bytes.
                 key.clear();
-                let there = if self.expiry.ending(id) == end { self.overlay.there_key(id) } else { None };
+                let there = if self.expiry.ending(id).end == end { self.overlay.there_key(id) } else { None };
                 if let Some(k) = there {
                     key.extend_from_slice(k);
                 }
@@ -262,9 +311,9 @@ impl Group {
         let written = rule!("writer-time.5", Some(self.open.put(&mut self.seq, slot, &n, body)), off = None);
         // Its end goes at the log end, with the record or without it.
         if let Spot::Row(r) = spot {
-            self.expiry.put_end(c, r, 0);
+            self.expiry.put_end(c, r, Ending::NONE);
         } else if let Spot::Overlay(id) = spot {
-            self.expiry.put_overlay(id, 0);
+            self.expiry.put_overlay(id, Ending::NONE);
         }
         self.tie_moved::<false>(c, spot, 0);
         let Some(w) = written else { return };

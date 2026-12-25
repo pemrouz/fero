@@ -140,6 +140,11 @@ const DEFAULTS: &[(&str, &str, &str)] = &[
     ("edit.rs", "#[derive(Debug, Default)]", "`EachRoom`'s own `Default`: the maker no line here may call"),
     ("change.rs", "self.rows.slot(mask).unwrap_or_default()", "slot 0, a `u16`"),
     ("version.rs", "#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]", "a version of zero"),
+    (
+        "record.rs",
+        "#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]",
+        "`Ending`: an end and its length, two numbers",
+    ),
     ("value.rs", "#[derive(Debug, Default)]", "the room's own `Default`: the maker no line here may call"),
     (
         "value.rs",

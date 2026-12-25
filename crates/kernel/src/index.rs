@@ -261,6 +261,17 @@ pub fn lock_hash(key: &Key, slot: u16, name: &[u8]) -> u64 {
     finish(v)
 }
 
+/// The key the side tables' second layer starts its probes under
+/// (`side.rs`): SipHash-1-3's state under `key` given one word of 0 with
+/// 255 in its top byte, which no other hash here compresses alone. So it
+/// tells nothing of the group's key.
+#[must_use]
+pub(crate) fn place_key(key: &Key) -> u64 {
+    let mut v = state(key.k);
+    compress(&mut v, 0xff << 56);
+    finish(v)
+}
+
 /// The state SipHash starts from under the key `k`.
 #[inline]
 fn state(k: [u64; 2]) -> [u64; 4] {

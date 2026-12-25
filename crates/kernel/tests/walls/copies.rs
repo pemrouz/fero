@@ -14,9 +14,10 @@ use std::path::Path;
 use scan::{is_ident, shipped, Line};
 
 /// The files the take runs an ask's change through (CP2): the judge and the
-/// files it is split into (`end_value.rs`, `reckon.rs`, `whole.rs`), the
-/// open batch it writes each record into, and the tail, whose row holds
-/// where the change's path and value sit in the batch, never their bytes.
+/// files it is split into (`end_value.rs`, `reckon.rs`, `rowless.rs`,
+/// `warm.rs`, `whole.rs`), the open batch it writes each record into, and
+/// the tail, whose row holds where the change's path and value sit in the
+/// batch, never their bytes.
 /// A call's take (`calls.rs`) is one too: a call holds no change, and its
 /// take record copies its row key once, by the same writer. So is a
 /// hand-in (`hand.rs`): it hands each change to the judge as an ask of one
@@ -30,7 +31,7 @@ use scan::{is_ident, shipped, Line};
 /// hold numbers: all three are listed so a new site is seen. `group.rs`
 /// only hands the asks on; every other file gets from the judge a key, a
 /// hash or numbers, never the change.
-const TAKE_FILES: [&str; 12] = [
+const TAKE_FILES: [&str; 14] = [
     "batch.rs",
     "calls.rs",
     "end_value.rs",
@@ -38,10 +39,12 @@ const TAKE_FILES: [&str; 12] = [
     "hand.rs",
     "judge.rs",
     "reckon.rs",
+    "rowless.rs",
     "run_stream.rs",
     "shape.rs",
     "side.rs",
     "tail.rs",
+    "warm.rs",
     "whole.rs",
 ];
 
@@ -94,7 +97,7 @@ const COPY_WORDS: [&str; 37] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 81] = [
+const COPY_SITES: [(&str, &str, usize, &str); 87] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -201,9 +204,9 @@ const COPY_SITES: [(&str, &str, usize, &str); 81] = [
     (
         "expiry.rs",
         "Vec",
-        3,
+        4,
         "brought in; the buffer a row's key is copied into for its expiry record, and the room a key kept in the \
-         big table is read into: a key, never a change",
+         big table is read into: a key, never a change; the places whose pairs a rebuild of the heap drops: numbers",
     ),
     (
         "expiry.rs",
@@ -213,7 +216,13 @@ const COPY_SITES: [(&str, &str, usize, &str); 81] = [
     ),
     ("expiry.rs", "put_end", 1, "a row's ends cleared in the side table as its expiry record is written: numbers"),
     ("expiry.rs", "put_overlay", 1, "an overlay key's end cleared as its expiry record is written: a number"),
-    ("expiry.rs", "push", 1, "an end and its row into the heap, as it is put: numbers"),
+    (
+        "expiry.rs",
+        "push",
+        3,
+        "an end and its row into the heap, as it is put, or as it is made again, and a place whose pair it drops: \
+         numbers",
+    ),
     ("expiry.rs", "extend", 1, "the heap made again from the side table's ends: numbers"),
     (
         "expiry.rs",
@@ -253,21 +262,11 @@ const COPY_SITES: [(&str, &str, usize, &str); 81] = [
     ),
     (
         "judge.rs",
-        "Vec",
-        6,
-        "the warming's four lists (the asks' hashes, the same sorted with their places, the finds, and in a step with \
-         a bare mark the places of the asks with a key), and the rooms of an op's result and of the row measured \
-         after it",
-    ),
-    ("judge.rs", "vec", 6, "the path that names each of those `Vec`s"),
-    ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
-    (
-        "judge.rs",
         "push",
-        20,
-        "into those lists; the step's answers and judgements, which hold numbers; the tail rows of a record and of a \
-         session's end, which hold numbers and where the change sits in the batch; and what a batch's item changed \
-         and gave (`whole.rs`): log-end facts, stream notes and versions, numbers and at most 9 bytes each",
+        18,
+        "the step's answers and judgements, which hold numbers; the tail rows of a record and of a session's end, \
+         which hold numbers and where the change sits in the batch; and what a batch's item changed and gave \
+         (`whole.rs`): log-end facts, stream notes and versions, numbers and at most 9 bytes each",
     ),
     (
         "judge.rs",
@@ -413,17 +412,49 @@ const COPY_SITES: [(&str, &str, usize, &str); 81] = [
          the bytes let go pass theirs: versions and op results the judge made, never a change, and at most as \
          many bytes moved as were let go",
     ),
-    ("side.rs", "copied", 2, "a row's two values read out of the side table by place, and an overlay key's out of the one by id: numbers"),
+    (
+        "side.rs",
+        "copied",
+        2,
+        "a row's value read out of the table of applied values by place, the table of the log end's own, or \
+         the one by overlay id: numbers, an end and its length or a session",
+    ),
     (
         "side.rs",
         "insert",
-        4,
-        "a row's two values into the side table by place, into the entry found, a new one, or one for a place \
-         that held none; and an overlay key's value into the one by id: numbers",
+        8,
+        "a row's applied value into the table by place, its log end's own into the second table, and an \
+         overlay key's value into the one by id: numbers",
     ),
+    ("side.rs", "vec", 2, "the path that brings `Vec` in, and the second table's slots made: numbers"),
+    (
+        "side.rs",
+        "Vec",
+        3,
+        "brought in; the second table's slots, and its default: a row number and a value each, numbers",
+    ),
+    ("side.rs", "resize", 3, "the second table made again at another size: its row numbers and values, numbers"),
     ("side.rs", "put_end", 1, "`Side::put_end` made, which sets a row's value at the log end: numbers"),
     ("side.rs", "put_overlay", 1, "`Side::put_overlay` made, which sets an overlay key's value: a number"),
+    (
+        "rowless.rs",
+        "put",
+        1,
+        "a set's record into the open batch, a group's that keeps no rows: the one copy, by `Open::put`",
+    ),
+    ("rowless.rs", "push", 2, "a batch's item's stream note and version (`whole.rs`): numbers"),
     ("tail.rs", "copied", 2, "a batch row read out of its deque: numbers"),
+    (
+        "warm.rs",
+        "Vec",
+        6,
+        "the warming's four lists (the asks' hashes, the same sorted with their places, the finds, and in a step with \
+         a bare mark the places of the asks with a key), and the rooms of an op's result and of the row measured \
+         after it",
+    ),
+    ("warm.rs", "vec", 6, "the path that names each of those `Vec`s"),
+    ("warm.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
+    ("warm.rs", "push", 2, "the asks' hashes and their finds into the warming's lists: numbers"),
     ("whole.rs", "vec", 1, "the path that brings `Vec` in"),
     (
         "whole.rs",

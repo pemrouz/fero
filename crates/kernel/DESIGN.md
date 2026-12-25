@@ -98,7 +98,7 @@ One `Group` is one group on one copy. `Chunks`, the resource's list of places, i
 | `index.rs`, `overlay.rs` | the key index, a key's hash to its row number or overlay id; and the keys judged with no place yet. A key leaves the overlay at its first whole-row record applied, and its place takes its log-end facts, so no count of pending records is kept |
 | `end.rs` | a key's log-end facts: from its place, else the overlay, else (0, 0) and not there |
 | `streams.rs`, `seq.rs`, `time.rs` | applied and at the log end: each `(slot, stream)`'s mark and kept answers, slot sequences, writer time; and the members' clock readings |
-| `judge.rs`, `reckon.rs`, `end_value.rs`, `shape.rs`, `whole.rs`, `run_stream.rs`, `calls.rs`, `hand.rs`, `lapse.rs` | the judge, the most an ask can add, its read of a value at the log end and the walk that folds it, what is judged whole, `retry` behind a live call, calls, hand-ins, ended sessions (2.5) |
+| `judge.rs`, `warm.rs`, `reckon.rs`, `end_value.rs`, `shape.rs`, `whole.rs`, `run_stream.rs`, `calls.rs`, `hand.rs`, `lapse.rs`, `rowless.rs` | the judge, its warming, the most an ask can add, its read of a value at the log end and the walk that folds it, what is judged whole, `retry` behind a live call, calls, hand-ins, ended sessions, a group that keeps no rows (2.5) |
 | `batch.rs` | the open batch, the record writer, the seal and its cap (2.4) |
 | `tail.rs`, `apply.rs`, `fold.rs` | what a leader holds until its entries apply; a committed entry, from its tail rows or its bytes; one change into its place, by `wire`'s edits (2.6) |
 | `lead.rs`, `expiry.rs`, `window.rs` | leadership and the log's end (2.7); a row's end (SURFACE 5.13); the take and the reads as of it (2.4) |
@@ -115,6 +115,7 @@ Both of the kernel's hash tables start their probes from a hash under a key that
 
 - **The hash** is SipHash-1-3 over the row key's bytes, folded to 32 bits (`index::hash`). The top 6 bits pick the table. The judge hashes each ask's key once, and an apply from bytes each record's. A leader's apply from its tail rows hashes nothing (CP4).
 - **The key** is the group's, `GroupOpts.key`. Node makes it from the life's key, `NodeOpts.index_key`, with the resource's id and the group's number (`Key::group`). So one group's key tells nothing of another's or of the life's.
+- **The side tables' second layer** (`side.rs`; 2.5, "Rows with an end") starts its probes from a row number, which a writer can foresee, since places are given in order: the top bits of the row number times an odd multiplier made from the group's key (`index::place_key`), a universal hash that keeps rows given in order spread. SipHash there would cost a write with a ttl, which finds its row in it up to three times, past SURFACE 5.13's line.
 - **Where the life's key lives.** The server draws it once a life from its random source, apart from `NodeOpts.seed`, which is not secret. It is written only in the life's `node-<E>` record (SHAPES 6.1), so a replay makes the same tables. It is on no tape, and no `Debug` prints it, so a shared tape gives no one the key. The simulator, the tests and the bench use `Key::FIXED`.
 - **No answer hangs on it**, only where an entry sits, so no tape digest can show a wrong key. So a test starts a server and makes a Node from its `node-<E>` through `io`'s `node_of`, the one call the kernel thread makes too. Keep that seam.
 - **What it costs:** about 87 instructions a record in the step (provisional; 5.6). With link-time optimisation it read slower than its counts explain (7.2).
@@ -221,6 +222,7 @@ Past step 5 only writes go on. Step 6 reads the ask's form and the row's shape, 
 | Step 6 | Answer |
 |---|---|
 | what the judge leaves out for anything but a name of its path | left out |
+| on a resource that keeps no rows, anything but a whole-row set with no guard, op, ttl or tie (A resource that keeps no rows, below) | `no-rows` (`stream-rows.1`) |
 | `__proto__` at any step of the path | `bad-key` (`shape-rule.2`) |
 | a ttl on a field write, on an op on a field, or on a merge | `field-ttl` (`field-records.2`) |
 | a ttl before the term's first seal | `retry` |
@@ -291,10 +293,10 @@ The record sets the op's **result** as a plain value, so no copy of the group wo
 #### Rows with an end
 
 A ttl becomes an end, W + ttl. **W** is the largest writer time of the leader's judged steps and seals in its term, so it never goes back in one. Node sets it before each step it hands the group to judge (`Group::clocked`): a step's end seals only the groups the step touched, so a quiet group's last seal may be an hour old. A write with a ttl that finds no W is `retry` (`writer-time.4`; SURFACE 5.13).
-- A whole-row write with a ttl sets the end, one without clears it, a whole remove drops it, a field write keeps it.
-- A **touch** (`judged-writes.5`) logs a whole-row set of the value at the log end with a new end, so no copy learns a new kind of record. On a row not there it is `absent-row`. It is reckoned once the value is read: `too-large` past an empty batch's room, `retry` if it does not fit what is left.
+- A whole-row write with a ttl sets the end, one without clears it, a whole remove drops it, a field write keeps it. The end's **length**, the ttl it came from, goes and stays with it (V5-81).
+- A **touch** (`judged-writes.5`) logs a whole-row set of the value at the log end with a new end, so no copy learns a new kind of record. On a row not there it is `absent-row`. With no ttl the new end is W plus the row's length at the log end, and a row with no end there refuses it `bad-arg`; `wire` reads that ask's ttl as `TTL_KEPT`, so the door, `one` and the reckoning treat it as any write with a ttl. It is reckoned once the value is read: `too-large` past an empty batch's room, `retry` if it does not fit what is left.
 - A **seal** first stamps W, then makes an expiry record for each row whose end is below W, the earliest first, while each fits the batch; the rest wait for the next seal (`writer-time.5`). An expiry is in the slot leader's own stream and makes no answer. A group that takes no write still seals once an end passes: Node keeps each group's earliest end as a wake (`Group::take_wake`).
-- Two flags in the place's word 4 say whether it has an end, applied and at the log end. The ends sit in a side table (`side.rs`), so a row with no end costs no byte. The leader's heap of ends is built at a gain and after a drop, and goes at a loss. A moved end leaves its old pair, skipped when popped; the heap is made again past twice the live ends plus `SLACK`, 64.
+- Two flags in the place's word 4 say whether it has an end, applied and at the log end. The applied end and length sit in a side table by place (`side.rs`), so a row with no end costs no byte. The log end's own, where the judge moved them, sit in a second table by place until the apply catches up or a loss or a drop puts them back: a follower holds one end and one length a row. That table, an open hash by place that keeps up to 1,024 slots as it empties (CP1), holds only what the bits cannot say: an end gone at the log end is its `ee` bit alone, so an expiry or a plain set over an end makes no entry. A heap made again keeps those applied ends' pairs, counted not live (`Side::bare`), and its bound counts them. The leader's heap of ends is built at a gain and after a drop, and goes at a loss. A moved end leaves its old pair, skipped when popped; the heap is made again past twice the live ends plus `SLACK`, 64, plus those pairs.
 
 #### Fences
 
@@ -380,13 +382,21 @@ A **tied** row goes when its session lapses (SURFACE 5.17). The tie is the strea
 - **The removes** (`presence-rows.6`). A fed lapse queues the session on the leader's copy. At the next seal, after the ends', the leader logs an expiry of each row tied to it at the log end, reason 4, while each fits the batch; the rest wait for the next seal. A gain queues each fed session with rows tied at the log end. A group that takes no write still seals, with no wake: the step that feeds the lapse notes the group, as each fact does (a gain, a drop, the `Appended` of a batch a seal filled first), and Node seals the groups a step notes at its end. A follower queues nothing.
 - **A marked write, a write in stream 0 or of a stream with bit 63** with bit 1 is `BadKind` where it is read, since no lease binds those streams.
 
+#### A resource that keeps no rows
+
+A resource opened with `rows: false`, which API.md calls a stream (SURFACE 5.18), logs its records and sends them on, and folds none into a store (`stream-rows.1`). Its groups keep no rows.
+- **Told at the open.** Node reads `rows` in call 8's options and in form 10's, and nothing else there, and tells each group it holds of the resource by `Group::keep_rows`; `GroupOpts` stays as it is. Such a copy keeps no rows whether it leads or not. `rowless.rs` holds the rest.
+- **The judge.** One test a step sends such a group's step to a copy of the judge's loop of its own, built by a const parameter, so a plain step's loop holds no test, and it warms nothing. A batch and a whole hand-in pick their items' judge so too, by one test each, so no item tests the flag. Past step 5, a write is judged by its form alone. It takes a whole-row set with no guard, op, ttl or tie, a batch's item, a marked write and a bare mark; anything else is `no-rows`, final, a remove too, since step 8 reads whether its row is there. It probes no key index and keeps no log-end facts of a key: no place's, no overlay row, no end, no tie. Its answer's version is its record's.
+- **The apply** folds no record of such a group's batch. From bytes it is one test a batch, not a record, so a plain group's apply pays one branch a batch. A leader's apply from its tail rows tests nothing: no row such a group's judge keeps has a place or an overlay row, so the walk folds none. The stream table, the slot sequences, the writer time and the ended sessions are applied as any group's. The fold of the log's tail at a gain and after a drop reads no key either. No place, notice, end or tie is made, the row count stays 0 and a snapshot holds no rows.
+- **Off** (`stream-rows.1`), the group keeps rows as any group does.
+
 #### Refusals, and what a resend is told
 
 | Kind | Which | Record | When it goes |
 |---|---|---|---|
 | sent again by the client | `moved`, `gap`, `retry` | none | at once |
 | the caller's or left out | `forbidden`, `LEFT_OUT` | none | at once |
-| final | `conflict`, `absent-row`, `bad-shape`, `bad-key`, `sparse-hole`, `too-large`, `field-ttl`, `cross-partition`, `unencodable`, `room-too-large` | a first send's: none. A resend's, or a marked write's on any copy: an outcome record with its code | with no record, it rests on the log end; with one, at its commit |
+| final | `conflict`, `absent-row`, `bad-shape`, `bad-key`, `no-rows`, `sparse-hole`, `too-large`, `field-ttl`, `cross-partition`, `unencodable`, `room-too-large` | a first send's: none. A resend's, or a marked write's on any copy: an outcome record with its code | with no record, it rests on the log end; with one, at its commit |
 
 A first send is copy 0 (`client-sessions.7`). A resend's refusal is logged so that every copy of the ask gets the same answer though the row changes; the slot's mark then covers it. `too-large` is not logged when even the row's steps could not fit a batch, nor for a call.
 
