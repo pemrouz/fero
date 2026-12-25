@@ -99,10 +99,11 @@ const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 /// (`full_threads.rs`, spec/SHELL.md 2.15), and no other. So no other file
 /// can hand a plain-side file `wire`'s or the kernel's code, whatever the
 /// manifest says.
-const DRIVES_THE_KERNEL: [&str; 12] = [
+const DRIVES_THE_KERNEL: [&str; 13] = [
     "beside/kernel_copy.rs",
     "kernel_events.rs",
     "full.rs",
+    "full_ahead.rs",
     "full_client.rs",
     "full_monitor.rs",
     "full_lapse.rs",

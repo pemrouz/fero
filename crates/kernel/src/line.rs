@@ -661,6 +661,21 @@ impl Node {
         crate::hub::take(&mut self.list, buf)
     }
 
+    /// Form 25: the main thread has the take made ahead, so each closed
+    /// window's copies go, and the step's end looks at each resource whose
+    /// form 5 or reached form 6 waited for it.
+    pub(crate) fn taken_all(&mut self) {
+        for number in core::mem::take(&mut self.closed) {
+            let Some(r) = self.resources.get_mut(&number) else { continue };
+            for h in r.groups.iter_mut().flatten() {
+                if h.g.window.closed() {
+                    h.g.step(&mut r.chunks, Input::Taken, &mut self.fx);
+                }
+            }
+            crate::node::note(&mut self.touched, number);
+        }
+    }
+
     /// Gathers the items a take hands (pick 16's order): the leadership
     /// events, then each group's notices, in resource number and group
     /// order, then the answers to own asks and handed-in writes, then each
@@ -690,7 +705,10 @@ impl Node {
                 crate::node::note(&mut self.touched, number);
             }
             for h in r.groups.iter_mut().flatten() {
-                h.g.step(&mut r.chunks, Input::Take, &mut self.fx);
+                // Under `group` form 25 says the main thread has the take;
+                // under `one` it has it at once (spec/ROWSTORE.md part 2).
+                let take = if two { Input::Ahead } else { Input::Take };
+                h.g.step(&mut r.chunks, take, &mut self.fx);
                 h.owes = false;
                 for c in &self.fx.calls {
                     let (_, msg) = self
@@ -772,7 +790,7 @@ impl Node {
             // form 8 says this kind 10 went.
             let mut rows = r.other.half.map_or(0, |h| h.1);
             for h in r.groups.iter().flatten() {
-                rows += h.g.count();
+                rows += h.g.window.at_take();
             }
             if two {
                 crate::handoff::hand(
@@ -808,6 +826,9 @@ impl Node {
             false
         });
         self.going = going;
+        if two {
+            self.closed.clone_from(&owing);
+        }
         owing.clear();
         self.owing = owing;
         self.list.items = items;
@@ -843,6 +864,15 @@ pub(crate) fn item(out: &mut Vec<u8>, kind: u8, body: impl FnOnce(&mut Vec<u8>))
 fn put_group(out: &mut Vec<u8>, id: &[u8; 16], group: u16) {
     out.extend_from_slice(id);
     put_u16(out, group);
+}
+
+impl Resource {
+    /// Whether a change a group here applied is not yet the main thread's:
+    /// it waits for a gather, or for the take made ahead to be taken, so a
+    /// read (call 6) does not give it yet (spec/SHELL.md 2.15).
+    pub(crate) fn untaken(&self) -> bool {
+        self.ungathered() || self.groups.iter().flatten().any(|h| h.g.window.closed())
+    }
 }
 
 #[cfg(test)]

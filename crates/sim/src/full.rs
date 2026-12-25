@@ -650,8 +650,8 @@ pub struct Counters {
     pub restores: u64,
     pub backs: u64,
     /// Under `group`, the hand-offs of each form of kind 23 a Node stepped,
-    /// by the form's number (spec/SHELL.md 2.15).
-    pub hands: [u64; 13],
+    /// by the form's number, 1 to 25 (spec/SHELL.md 2.15).
+    pub hands: [u64; 26],
 }
 
 /// Why a line call was refused before it was an input.
@@ -1103,6 +1103,7 @@ impl FullWorld {
             match h {
                 wire::tape::Hand::Open { .. } => self.opens(server, thread),
                 wire::tape::Hand::Dropped { link, sub } => self.drops(server, thread, *link, *sub),
+                wire::tape::Hand::Taken => self.taken_ahead(server, thread),
                 _ => {}
             }
         }
@@ -1173,6 +1174,7 @@ impl FullWorld {
         if let Some(f) = member_frame {
             self.pointed(server, thread, len, &f);
         }
+        self.made_ahead(server, out);
     }
 
     /// The `journal` monitor on a member frame's event, after its step and
@@ -1532,7 +1534,7 @@ impl FullWorld {
     /// until all are empty: while several threads have work, one of them is
     /// drawn and steps once (spec/SHELL.md 2.15).
     fn pump(&mut self, server: u32, out: &mut Out<'_, Msg>) {
-        while let Some(thread) = self.next_thread(server, &[]) {
+        while let Some(thread) = self.next_thread(server) {
             self.step_next(server, thread, out);
         }
         self.all_read(server);
@@ -1545,19 +1547,6 @@ impl FullWorld {
     fn pump_or_not(&mut self, server: u32, out: &mut Out<'_, Msg>) {
         if self.setting == Setting::One || self.draw(server).is_multiple_of(2) {
             self.pump(server, out);
-        }
-    }
-
-    /// While a take gathers: the server's threads run on, three draws in
-    /// four for each step. One of `asked`, whose gather it has not stepped
-    /// yet, steps what is on its returns alone, which it reads before its
-    /// line; any other whatever waits for it. A flush whose time has come
-    /// and that its tick left lands first.
-    pub(crate) fn run_on(&mut self, server: u32, asked: &[u32], out: &mut Out<'_, Msg>) {
-        self.land(server, out);
-        while !self.draw(server).is_multiple_of(4) {
-            let Some(thread) = self.next_thread(server, asked) else { return };
-            self.step_next(server, thread, out);
         }
     }
 
@@ -1602,17 +1591,10 @@ impl FullWorld {
 
     /// The thread of a server that steps next: the one with an input or a
     /// log feed waiting, drawn when there are several; none when none has.
-    /// One of `asked` counts only for what is on its returns.
-    fn next_thread(&mut self, server: u32, asked: &[u32]) -> Option<u32> {
+    fn next_thread(&mut self, server: u32) -> Option<u32> {
         let s = &self.servers[ix(server)];
         let feeds = |t: &Thr| t.node.feeds().any(|f| f.owed || f.next.is_some_and(|n| n < f.to));
-        let ready = |t: &&(u32, &Thr)| {
-            if asked.contains(&t.0) {
-                t.1.queue.iter().any(In::returned)
-            } else {
-                !t.1.queue.is_empty() || feeds(t.1)
-            }
-        };
+        let ready = |t: &&(u32, &Thr)| !t.1.queue.is_empty() || feeds(t.1);
         let with: Vec<u32> = (0u32..).zip(&s.threads).filter(|t| ready(&t)).map(|t| t.0).collect();
         match with[..] {
             [] => None,

@@ -206,6 +206,7 @@ impl Node {
                 core::mem::swap(&mut out.cuts, &mut self.list.cuts);
                 self.list.clear();
             }
+            Hand::Taken => self.taken_all(),
         }
     }
 
@@ -223,7 +224,7 @@ impl Node {
         for &number in &self.touched {
             let Some(r) = self.resources.get_mut(&number) else { continue };
             let id = r.id;
-            let other = r.other.halved || r.ungathered();
+            let other = r.other.halved || r.untaken();
             let mut half = None;
             for h in r.groups.iter_mut().flatten() {
                 let group = h.g.opts().group;
