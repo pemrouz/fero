@@ -46,10 +46,6 @@ pub const ROWS: Table = &[
         "a_higher_incarnation_in_the_home_table_restarts_the_copy",
         a_higher_incarnation_in_the_home_table_restarts_the_copy,
     ),
-    (
-        "a_kept_copy_raised_by_its_recover_record_drops_old_frames",
-        a_kept_copy_raised_by_its_recover_record_drops_old_frames,
-    ),
     ("a_kept_copy_drops_old_frames_from_its_restart", a_kept_copy_drops_old_frames_from_its_restart),
     ("a_first_contact_and_an_equal_check_pass", a_first_contact_and_an_equal_check_pass),
     (
@@ -384,22 +380,11 @@ fn a_higher_incarnation_in_the_home_table_restarts_the_copy() -> Result<(), Stri
     same("each one", (f.home(2), f.home(3), f.home(4)), (false, false, true))
 }
 
-/// A copy the recovery kept applies its recover record: its fence moves up,
-/// so the new incarnation's frames are kept and the old one's dropped; a
-/// raise never lowers it.
-fn a_kept_copy_raised_by_its_recover_record_drops_old_frames() -> Result<(), String> {
-    let mut f = Fence::new(2);
-    f.raise(3);
-    f.raise(1);
-    same("its incarnation", f.incarnation(), 3)?;
-    same("each frame", (f.frame(3), f.frame(2), f.frame(4)), (Frame::Keep, Frame::Drop, Frame::Restart))
-}
-
 /// `meta-directory.2` from the restart on: P1, P2 and P3 at incarnation 2,
 /// P1 alone answering, and P2, cut off and unheard, leading the old config
 /// at term 6. P1 restarts at 3 with its recover record not yet applied; it
 /// must drop P2's append of incarnation 2, or it would follow P2 and drop
-/// the record.
+/// the record. A raise never lowers the fence.
 fn a_kept_copy_drops_old_frames_from_its_restart() -> Result<(), String> {
     let p1 = copy(P1, 5, 2, &[1, 1, 5]);
     let fx = restart(&[P1, P2, P3], &[&p1])?;
@@ -407,7 +392,9 @@ fn a_kept_copy_drops_old_frames_from_its_restart() -> Result<(), String> {
     let mut f = Fence::new(INC);
     f.kept(fx.incarnation);
     same("P2's append of the old incarnation", f.frame(INC), Frame::Drop)?;
-    same("a frame of the new one", f.frame(INC + 1), Frame::Keep)
+    f.kept(INC - 1);
+    same("its incarnation, never lowered", f.incarnation(), INC + 1)?;
+    same("frames of the new one and above", (f.frame(INC + 1), f.frame(INC + 2)), (Frame::Keep, Frame::Restart))
 }
 
 /// A check naming 0 is a first contact, and one naming the server's home

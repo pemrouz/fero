@@ -536,7 +536,8 @@ pub struct Fence {
 }
 
 impl Fence {
-    /// The fence of a copy at `incarnation`, its own log's (`Own`).
+    /// The fence of a copy at `incarnation`: at its open, its last recover
+    /// record's, applied or not.
     #[must_use]
     pub const fn new(incarnation: u64) -> Fence {
         Fence { incarnation, dropped: 0 }
@@ -583,15 +584,14 @@ impl Fence {
         rule!("meta-directory.3", incarnation > self.incarnation, off = false)
     }
 
-    /// The copy's own log applied a recover record of `incarnation`: a
-    /// kept copy's fence moves up to it, never down.
-    pub fn raise(&mut self, incarnation: u64) {
+    /// A recovery's restart at `incarnation` keeps the copy: its fence
+    /// moves up to it, never down, before the copy steps any frame. Its
+    /// recover record need not be committed, so the record's apply would
+    /// come too late: an old leader's frame stepped first could replace it
+    /// (HEAL 2.15).
+    pub fn kept(&mut self, incarnation: u64) {
         self.incarnation = self.incarnation.max(incarnation);
     }
-
-    /// A recovery's restart at `incarnation` keeps the copy. Not built yet:
-    /// the fence moves only at the recover record's apply.
-    pub fn kept(&mut self, _incarnation: u64) {}
 }
 
 /// How a resource check's incarnation meets the server's home incarnation.
