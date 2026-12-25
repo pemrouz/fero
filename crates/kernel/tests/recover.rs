@@ -67,6 +67,8 @@ const PLANTS: &[(&str, &str)] = &[
     ("recover.3", "drawn_recoveries_pick_rafts_order_where_the_answers_meet_every_majority"),
     ("recover.3", "an_append_to_an_answered_copy_before_the_outcome_changes_nothing"),
     ("recover.3", "the_outcome_ends_the_hold"),
+    ("recover.3", "a_learners_answer_keeps_the_writes_it_holds_committed"),
+    ("recover.3", "the_outcome_waits_for_each_learner_too"),
     ("meta-directory.2", "the_restart_raises_the_incarnation_by_one"),
     ("meta-directory.2", "a_frame_of_a_lower_incarnation_is_dropped"),
     ("meta-directory.2", "a_kept_copy_drops_old_frames_from_its_restart"),

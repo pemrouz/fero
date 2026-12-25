@@ -42,6 +42,9 @@ pub const ROWS: Table = &[
     ("with_list_it_lists_and_restarts_nothing", with_list_it_lists_and_restarts_nothing),
     ("no_answer_gives_none", no_answer_gives_none),
     ("the_outcome_waits_for_every_voter_or_election_ms", the_outcome_waits_for_every_voter_or_election_ms),
+    ("a_learners_answer_keeps_the_writes_it_holds_committed", a_learners_answer_keeps_the_writes_it_holds_committed),
+    ("the_outcome_waits_for_each_learner_too", the_outcome_waits_for_each_learner_too),
+    ("an_unanswered_learner_refuses_nothing", an_unanswered_learner_refuses_nothing),
     ("the_outcome_is_given_once", the_outcome_is_given_once),
     ("answers_that_do_not_count_are_dropped_and_counted", answers_that_do_not_count_are_dropped_and_counted),
     ("a_frame_of_its_own_incarnation_is_kept", a_frame_of_its_own_incarnation_is_kept),
@@ -326,18 +329,59 @@ fn no_answer_gives_none() -> Result<(), String> {
 fn the_outcome_waits_for_every_voter_or_election_ms() -> Result<(), String> {
     let a = copy(P1, 2, 1, &[1, 2]);
     let b = copy(P2, 2, 1, &[1, 2]);
-    let mut r = Recover::new(GROUP, INC, &[P1, P2], E, false, T0);
+    let mut r = Recover::new(GROUP, INC, &[P1, P2], &[], E, false, T0);
     same("the voters asked", r.voters(), &[P1, P2][..])?;
     same("when it is due", r.due(), T0 + E)?;
     let mut fx = Fx::new();
     a.answer(&mut r);
     same("before election.ms", r.look(T0 + E - 1, &[NEVER, NEVER], &mut fx), Outcome::Wait)?;
     same("at election.ms", r.look(T0 + E, &[NEVER, NEVER], &mut fx), Outcome::Restart)?;
-    let mut r = Recover::new(GROUP, INC, &[P1, P2], E, false, T0);
+    let mut r = Recover::new(GROUP, INC, &[P1, P2], &[], E, false, T0);
     a.answer(&mut r);
     b.answer(&mut r);
     same("once every voter answered", r.look(T0 + 1, &[T0, T0], &mut fx), Outcome::Restart)?;
     same("the config", fx.config.clone(), vec![P1, P2])
+}
+
+/// Voters P1 to P3 and learner P4 (HEAL 2.15, "The command"): P1 and P2
+/// acknowledged two writes P4 holds at its commit 3, then were lost for
+/// good; of the voters only P3 answers, with entry 1 alone. P4's log is
+/// picked, so both writes are kept, and P4 stays a learner.
+fn a_learners_answer_keeps_the_writes_it_holds_committed() -> Result<(), String> {
+    let p3 = copy(P3, 1, 1, &[1]);
+    let p4 = copy(P4, 2, 3, &[1, 2, 2]);
+    let fx = restart_of(&[P1, P2, P3], &[P4], &[&p3, &p4])?;
+    same("the pick", fx.pick, P4)?;
+    same("the highest known commit", fx.past, 3)?;
+    same("the config", fx.config.clone(), vec![P3])?;
+    same("the learners", fx.learners.clone(), vec![P4])?;
+    same("each agreement, the config's then the learners'", fx.agree.clone(), vec![1, 3])?;
+    same("the lost writes", fx.lost.clone(), vec![])?;
+    same("the first term", fx.term, 2)
+}
+
+/// The outcome waits for each learner asked as for each voter, and comes
+/// at once when the last copy answers.
+fn the_outcome_waits_for_each_learner_too() -> Result<(), String> {
+    let mut r = Recover::new(GROUP, INC, &[P1, P2], &[P3], E, false, T0);
+    copy(P1, 2, 1, &[1, 2]).answer(&mut r);
+    copy(P2, 2, 1, &[1, 2]).answer(&mut r);
+    let mut fx = Fx::new();
+    same("with the learner unanswered", r.look(T0 + 1, &[T0, T0], &mut fx), Outcome::Wait)?;
+    same("its answer", copy(P3, 2, 2, &[1, 2]).answer(&mut r), Taken::Kept)?;
+    same("once it answers", r.look(T0 + 1, &[T0, T0], &mut fx), Outcome::Restart)?;
+    same("the learners", fx.learners.clone(), vec![P3])
+}
+
+/// Only voters refuse (`recover.2`): a learner that never answers is not
+/// kept, whatever its ping time, and the voters' ping times are all the
+/// look takes.
+fn an_unanswered_learner_refuses_nothing() -> Result<(), String> {
+    let p1 = copy(P1, 2, 1, &[1, 2]);
+    let p2 = copy(P2, 2, 1, &[1, 2]);
+    let (out, fx) = recover_of(&[P1, P2], &[P3], &[&p1, &p2], &[T0, T0], false);
+    same("the outcome", out, Outcome::Restart)?;
+    same("the config and learners", (fx.config, fx.learners), (vec![P1, P2], vec![]))
 }
 
 /// Given once: a later look is `Said`, a later answer `Late`, and no look
@@ -345,7 +389,7 @@ fn the_outcome_waits_for_every_voter_or_election_ms() -> Result<(), String> {
 fn the_outcome_is_given_once() -> Result<(), String> {
     let a = copy(P1, 2, 1, &[1, 2]);
     let b = copy(P2, 2, 1, &[1, 2]);
-    let mut r = Recover::new(GROUP, INC, &[P1, P2], E, false, T0);
+    let mut r = Recover::new(GROUP, INC, &[P1, P2], &[], E, false, T0);
     a.answer(&mut r);
     let mut fx = Fx::new();
     same("the first look", r.look(T0 + E, &[NEVER, NEVER], &mut fx), Outcome::Restart)?;
@@ -358,7 +402,7 @@ fn the_outcome_is_given_once() -> Result<(), String> {
 /// An answer from no voter, a second one, and ones that do not hold
 /// together are dropped and counted; the rest are kept.
 fn answers_that_do_not_count_are_dropped_and_counted() -> Result<(), String> {
-    let mut r = Recover::new(GROUP, INC, &[P1, P2, P3], E, false, T0);
+    let mut r = Recover::new(GROUP, INC, &[P1, P2, P3], &[], E, false, T0);
     let good = copy(P1, 2, 1, &[1, 2]);
     same("a voter's", good.answer(&mut r), Taken::Kept)?;
     same("a stranger's", copy(P4, 2, 1, &[1, 2]).answer(&mut r), Taken::Stranger)?;
@@ -441,7 +485,7 @@ fn a_kept_copy_drops_old_frames_from_its_restart() -> Result<(), String> {
 fn an_append_to_an_answered_copy_before_the_outcome_changes_nothing() -> Result<(), String> {
     let mut p1 = copy(P1, 5, 2, &[1, 1, 5]);
     let p3 = copy(P3, 4, 2, &[1, 1, 4, 4]);
-    let mut r = Recover::new(GROUP, INC, &[P1, P2, P3], E, false, T0);
+    let mut r = Recover::new(GROUP, INC, &[P1, P2, P3], &[], E, false, T0);
     let mut fence = Fence::new(INC);
     p1.answer(&mut r);
     fence.hold();

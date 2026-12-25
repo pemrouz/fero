@@ -205,7 +205,7 @@ fn world(shape: Shape, n: u64) -> World {
 /// One recovery: made, every answer taken, the outcome given.
 fn recover_case(w: &mut World) -> u128 {
     let took = timed(1, |_| {
-        let mut r = Recover::new(3, INC, &VOTERS, E, false, T0);
+        let mut r = Recover::new(3, INC, &VOTERS, &[], E, false, T0);
         for (a, &v) in w.answers.iter().zip(&VOTERS) {
             let log = Log { term: a.term, commit: a.commit, last: a.last, runs: &a.runs };
             black_box(r.answered(black_box(v), &log));

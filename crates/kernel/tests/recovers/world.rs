@@ -162,7 +162,7 @@ impl Past {
     /// The recovery over the copies that answer: its outcome and parts.
     fn recover(&self) -> (Outcome, Fx) {
         let voters = self.voters();
-        let mut r = Recover::new(GROUP, INC, &voters, E, false, T0);
+        let mut r = Recover::new(GROUP, INC, &voters, &[], E, false, T0);
         for &k in &self.alive {
             let c = &self.copies[k];
             let mut runs: Vec<Run> = Vec::new();

@@ -151,6 +151,8 @@ pub struct Fx {
     pub past: u64,
     /// The restart's config: the answering voters, rising.
     pub config: Vec<u64>,
+    /// Its learners: the answering learners, rising. Not built yet: none.
+    pub learners: Vec<u64>,
     /// Each config member's last index that agrees with the picked log, in
     /// the config's order.
     pub agree: Vec<u64>,
@@ -173,6 +175,7 @@ impl Fx {
             lost: Vec::new(),
             past: 0,
             config: Vec::new(),
+            learners: Vec::new(),
             agree: Vec::new(),
             incarnation: 0,
             term: 0,
@@ -187,6 +190,7 @@ impl Fx {
         self.lost.clear();
         self.past = 0;
         self.config.clear();
+        self.learners.clear();
         self.agree.clear();
         self.incarnation = 0;
         self.term = 0;
@@ -199,7 +203,7 @@ impl Fx {
     #[must_use]
     pub fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.lost) + cap(&self.config) + cap(&self.agree)
+        cap(&self.lost) + cap(&self.config) + cap(&self.learners) + cap(&self.agree)
     }
 }
 
@@ -235,9 +239,19 @@ pub struct Recover {
 impl Recover {
     /// A recovery of `group` at `incarnation`, whose old config's voters
     /// are `voters` in the config's order, asked at `now` with `election.ms`
-    /// as `wait_ms`; `list` is the call's `{ list }`.
+    /// as `wait_ms`; `list` is the call's `{ list }`. Not built yet: the
+    /// config's `learners` are not asked.
     #[must_use]
-    pub fn new(group: u16, incarnation: u64, voters: &[u64], wait_ms: u64, list: bool, now: u64) -> Recover {
+    pub fn new(
+        group: u16,
+        incarnation: u64,
+        voters: &[u64],
+        learners: &[u64],
+        wait_ms: u64,
+        list: bool,
+        now: u64,
+    ) -> Recover {
+        let _ = learners;
         let mut slots = Vec::new();
         slots.resize(voters.len(), Slot::default());
         Recover {

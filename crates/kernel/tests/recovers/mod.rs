@@ -81,7 +81,12 @@ impl Copy {
 /// at once `election.ms` has passed, with `heard` each voter's last ping
 /// ([`NEVER`] for none, the default when `heard` is empty).
 pub fn recover(voters: &[u64], copies: &[&Copy], heard: &[u64], list: bool) -> (Outcome, Fx) {
-    let mut r = Recover::new(GROUP, INC, voters, E, list, T0);
+    recover_of(voters, &[], copies, heard, list)
+}
+
+/// [`recover`] of a config with `learners` too.
+pub fn recover_of(voters: &[u64], learners: &[u64], copies: &[&Copy], heard: &[u64], list: bool) -> (Outcome, Fx) {
+    let mut r = Recover::new(GROUP, INC, voters, learners, E, list, T0);
     for c in copies {
         c.answer(&mut r);
     }
@@ -93,7 +98,12 @@ pub fn recover(voters: &[u64], copies: &[&Copy], heard: &[u64], list: bool) -> (
 
 /// A recovery that must restart: its `Fx`, or why not.
 pub fn restart(voters: &[u64], copies: &[&Copy]) -> Result<Fx, String> {
-    match recover(voters, copies, &[], false) {
+    restart_of(voters, &[], copies)
+}
+
+/// [`restart`] of a config with `learners` too.
+pub fn restart_of(voters: &[u64], learners: &[u64], copies: &[&Copy]) -> Result<Fx, String> {
+    match recover_of(voters, learners, copies, &[], false) {
         (Outcome::Restart, fx) => Ok(fx),
         (other, _) => Err(format!("the outcome is {other:?}, not a restart")),
     }

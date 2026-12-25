@@ -40,8 +40,10 @@ fn the_fence_and_the_check_name_no_heap_word() {
     Source::of(env!("CARGO_MANIFEST_DIR"), "recover.rs").none_but(
         &[
             ("-> Fx {", "empty buffers, made once"),
-            ("-> Recover {", "made once a recovery"),
             ("-> Push {", "made once a resource"),
+            // `Recover::new`, its head over lines; after `Push`'s, which
+            // holds the same text.
+            ("pub fn new(", "made once a recovery"),
             ("pub fn up(", "a link that comes up takes its place in the list: the one place it grows"),
         ],
         &[
@@ -77,7 +79,7 @@ fn warm_buffers_take_no_room_as_they_go() {
             (false, T0 + 1, &[&s3][..], Outcome::Refused { voter: P1 }),
             (false, NEVER, &[][..], Outcome::Empty),
         ] {
-            let mut r = Recover::new(GROUP, INC, &voters, E, list, T0);
+            let mut r = Recover::new(GROUP, INC, &voters, &[], E, list, T0);
             for c in copies {
                 c.answer(&mut r);
             }
