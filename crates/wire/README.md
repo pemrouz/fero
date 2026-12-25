@@ -41,7 +41,7 @@ Each file's head has its fields, its legal form and what it refuses.
 | `hand.rs` | a hand-in: what one turn of a handler hands down | 10.2 |
 | `line.rs` | the line's numbers: its calls, a take's item kinds, the kinds of health row | 10.1, 10.3, 10.5 |
 
-`link_heal`, `raft_heal`, `system` and `rows` have readers of their own. The frame's walk, `parts` and the plain readers of a record, an `ASK` and a journal row still refuse those verbs, kinds and rows ([HEAL](../../spec/HEAL.md) 6 says what joins them).
+`link_heal`, `raft_heal`, `system` and `rows` have readers of their own. The frame's walk takes the directory's four verbs, and `parts` a `LISTING` from a directory (role 3) alone; the walk, `parts` and the plain readers of a record, an `ASK` and a journal row still refuse the other verbs, kinds and rows ([HEAL](../../spec/HEAL.md) 6 says what joins them).
 
 ## Using it
 

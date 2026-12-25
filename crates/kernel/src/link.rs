@@ -26,7 +26,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::ask::AskKind;
-use wire::frame::{self, Splice, ANSWER, ASK, END, PING, SUB};
+use wire::frame::{self, Splice, ANSWER, ASK, END, LISTING, PING, SUB};
 use wire::link::{put_hello, Hello, Role};
 use wire::num::len64;
 use wire::parts::{Limits, Part, Parts};
@@ -38,6 +38,13 @@ use crate::members::{Fx, Machines, Who};
 use crate::node::{NodeOut, LOCAL};
 
 pub use wire::code::{BAD_SHAPE, ENDED, WRONG_CLUSTER, WRONG_PROJECT};
+
+/// The bit of a link's number that names a link this server dialled to
+/// a directory at a `rendezvous` address (spec/HEAL.md 2.13): its peer's
+/// `HELLO` is the directory's own, of role 3 and no project, and no other
+/// link takes one, so a peer that dials this server cannot pass for a
+/// directory.
+pub const DIRECTORY: u32 = 1 << 30;
 
 /// The protocol version Node speaks: the one version of slice 1 (SHAPES
 /// 7.1 field 2).
@@ -137,17 +144,27 @@ impl Links {
             !self.up.contains_key(&link),
             "kernel: LinkUp for link {link}, which is up, is the caller's fault (server/DESIGN.md 2.5)"
         );
-        // A member port takes no directory link (SHAPES 7.3, "A directory
-        // link's `HELLO`s").
+        // A member port takes no directory link, and a link dialled to a
+        // directory takes the directory's own `HELLO` alone (SHAPES 7.3, "A
+        // directory link's `HELLO`s").
+        let dialled = link & DIRECTORY != 0;
         let h = match wire::link::hello(hello) {
-            Ok(h) if h.version == VERSION && h.role != Role::Directory => h,
+            Ok(h)
+                if h.version == VERSION
+                    && (h.role == Role::Directory) == dialled
+                    && (!dialled || h.project.is_empty()) =>
+            {
+                h
+            }
             _ => {
                 out.closed.push((link, BAD_SHAPE));
                 return;
             }
         };
         // `links.2`: a peer of another project is refused. Off, it is taken.
-        if rule!("links.2", h.project != project, off = false) {
+        // A directory serves every project of its box and names none
+        // (V5-83).
+        if !dialled && rule!("links.2", h.project != project, off = false) {
             out.closed.push((link, WRONG_PROJECT));
             return;
         }
@@ -270,6 +287,9 @@ impl Links {
                 Err(_) => false,
             },
             ASK => self.take_ask(link, p, body),
+            // A directory's answer to a lookup, which the read takes only
+            // from a directory: Node makes no lookup, so it is passed over.
+            LISTING => l.role == Role::Directory,
             // An answer to a relayed ask, which the read takes only from a
             // member, for the relays; a `SUB` and an `END`, for `flow`;
             // each kept in the frame's order.
@@ -382,6 +402,11 @@ impl Links {
     pub(crate) fn fell(&self) -> bool {
         self.fell
     }
+
+    /// The directory links that are up, by number.
+    pub(crate) fn directories(&self) -> impl Iterator<Item = u32> + '_ {
+        self.up.range(DIRECTORY..LOCAL).map(|(&link, _)| link)
+    }
 }
 
 /// One message kept from the last step's frame: its link, its verb, its
@@ -418,13 +443,18 @@ impl<'a> Iterator for Asks<'a> {
 }
 
 /// Writes into `out` Node's `HELLO` for `link`, one whole frame: its
-/// project, version 1, lowest 1, role member, its member id and disk id,
-/// the link's nonce (`links.2`'s server half), and no code hash or fold
-/// version, until Node holds a build's (spec/HEAL.md 2.14). The link layer
-/// sends it once, first.
+/// project, version 1, lowest 1, role member (a caller's role 3 on a link
+/// to a directory, SHAPES 7.3), its member id and disk id, the link's nonce
+/// (`links.2`'s server half), and no code hash or fold version, until Node
+/// holds a build's (spec/HEAL.md 2.14). The link layer sends it once, first.
 pub(crate) fn hello(project: &str, member: [u8; 16], disk: [u8; 16], seed: &[u8; 16], link: u32, out: &mut Vec<u8>) {
     frame::begin(out);
-    let h = Hello::member(project, VERSION, member, disk, nonce(seed, link));
+    let n = nonce(seed, link);
+    let h = if link & DIRECTORY == 0 {
+        Hello::member(project, VERSION, member, disk, n)
+    } else {
+        Hello::caller(project, VERSION, member, disk, n)
+    };
     put_hello(out, &h).expect("kernel: a project's name past 4 GiB does not fit a HELLO");
     seal(out, &[]);
 }

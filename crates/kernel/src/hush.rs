@@ -45,6 +45,9 @@ impl Node {
                 at = at.min(d.pings.next(link, self.now, ping_ms, most_ms));
             }
         }
+        if let Some(due) = self.directory_ping_due() {
+            at = at.min(due);
+        }
         // An expiry's end is in writer time, which runs with the wall.
         if let Some(&Reverse((end, _))) = self.wakes.peek() {
             at = at.min(self.now.saturating_add(end.saturating_sub(self.wall)));

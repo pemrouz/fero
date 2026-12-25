@@ -59,7 +59,7 @@ Every change leaves the part it touches simpler than it found it. This is part o
 | crates/flow | the server's half of the live link: fan-out to subscriptions | [client DESIGN](client/DESIGN.md) 2.10 |
 | crates/directory | who holds which resource | [HEAL](spec/HEAL.md) 2.13 |
 | crates/raft, raft-harness | etcd's Raft, ported (Apache-2.0, see NOTICE), and its tests | [README](crates/raft/README.md) |
-| crates/io | the shell: dir, journal, links, kernel threads, recorder | [SHELL](spec/SHELL.md) |
+| crates/io | the shell: dir, journal, links, kernel threads, the directory host, recorder | [SHELL](spec/SHELL.md) |
 | crates/node | the addon Node loads | [SHELL](spec/SHELL.md) 2.8 |
 | crates/rule | the rule marker, the runner of a crate's plants, a test run again with a rule off | [README](spec/README.md) |
 | crates/scan | Rust source read for each crate's `tests/rules.rs` | its head |

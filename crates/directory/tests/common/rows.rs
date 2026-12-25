@@ -3,7 +3,7 @@
 //! HEAL 4 names, and the other records' rows hold the directory's half of
 //! what a server or a client does.
 
-use directory::{Counts, Directory, Effect, Effects, Input, Why};
+use directory::{Counts, Directory, Effect, Effects, Input, Takeover, Why, MAX_ENTRIES};
 use wire::frame::{HELLO, HINT, LISTING};
 use wire::link_heal::Link;
 
@@ -44,6 +44,10 @@ pub const ROWS: Table = &[
     ("up_again_starts_the_link_afresh", up_again_starts_the_link_afresh),
     ("ended_link_is_passed_over", ended_link_is_passed_over),
     ("same_inputs_any_seed_same_effects", same_inputs_any_seed_same_effects),
+    ("link_holds_at_most_4096_entries", link_holds_at_most_4096_entries),
+    ("full_link_takes_over_nothing_but_keeps_its_own", full_link_takes_over_nothing_but_keeps_its_own),
+    ("takeover_waits_50_to_249_ms_then_twice_the_range", takeover_waits_50_to_249_ms_then_twice_the_range),
+    ("takeover_tries_again_after_each_failure", takeover_tries_again_after_each_failure),
 ];
 
 /// `soft-directory.1`: each announced copy is found, in the order
@@ -220,7 +224,11 @@ fn down_drops_every_entry_of_the_link() -> Result<(), String> {
     same("orders", t.lookup(L3, "orders")?, list(&[B]))?;
     same("items", t.lookup(L3, "items")?, list(&[A]))?;
     same("the machines", t.peers(L3)?, vec![6])?;
-    same("the counts", t.d.counts(), Counts { links: 2, projects: 1, names: 2, resources: 2, machines: 1, beat: 0 })
+    same(
+        "the counts",
+        t.d.counts(),
+        Counts { links: 2, projects: 1, names: 2, resources: 2, machines: 1, passed: 0, beat: 0 },
+    )
 }
 
 /// `soft-directory.4`: a link silent for 20 of the host's beats is ended
@@ -344,7 +352,11 @@ fn clean_leave_leaves_no_dead_address() -> Result<(), String> {
     same("orders", t.lookup(L2, "orders")?, list(&[]))?;
     same("items", t.lookup(L2, "items")?, list(&[]))?;
     same("the machines", t.machines(L2)?, vec![])?;
-    same("the counts", t.d.counts(), Counts { links: 2, projects: 1, names: 0, resources: 0, machines: 0, beat: 1 })
+    same(
+        "the counts",
+        t.d.counts(),
+        Counts { links: 2, projects: 1, names: 0, resources: 0, machines: 0, passed: 0, beat: 1 },
+    )
 }
 
 /// `soft-directory.12` in v4's shape (I-34): a server that announces and
@@ -404,7 +416,11 @@ fn fresh_table_rebuilds_from_announcements() -> Result<(), String> {
     same("orders", t.lookup(L3, "orders")?, list(&[A, B]))?;
     same("items", t.lookup(L3, "items")?, list(&[A]))?;
     same("the machines", t.machines(L3)?, vec![mach(5, A, 3, 9), mach(6, B, 1, 200)])?;
-    same("the counts", t.d.counts(), Counts { links: 3, projects: 1, names: 2, resources: 3, machines: 2, beat: 0 })
+    same(
+        "the counts",
+        t.d.counts(),
+        Counts { links: 3, projects: 1, names: 2, resources: 3, machines: 2, passed: 0, beat: 0 },
+    )
 }
 
 /// A message that does not decode ends its link, with `wire`'s reason,
@@ -561,6 +577,94 @@ fn same_inputs_any_seed_same_effects() -> Result<(), String> {
     hold(one.iter().any(|(_, b)| b.len() > 10), "the run listed something")?;
     for seed in [2, 0, u64::MAX] {
         hold(run(seed) == one, &format!("seed {seed} gave other effects"))?;
+    }
+    Ok(())
+}
+
+/// A link's 4,096 entries: names `r0` and on, at `A`.
+fn full(t: &mut T, link: LinkNo) -> Result<(), String> {
+    for k in 0..MAX_ENTRIES {
+        t.announce(link, &format!("r{k}"), ID, A)?;
+    }
+    Ok(())
+}
+
+/// `soft-directory.4` (V5-83; spec/HEAL.md 2.13, "Its port"): one link
+/// holds at most 4,096 entries. The 4,097th, a resource or a machine, is
+/// passed over and counted, and the link stays: its entries are listed
+/// and a beat after a `PING` keeps it.
+fn link_holds_at_most_4096_entries() -> Result<(), String> {
+    let mut t = T::new();
+    full(&mut t, L1)?;
+    t.announce(L1, "past", ID, A)?;
+    t.machine(L1, &mach(5, A, 1, 9))?;
+    same("past the cap", t.lookup(L2, "past")?, list(&[]))?;
+    same("the machines past the cap", t.machines(L2)?, vec![])?;
+    same("the last entry under the cap", t.lookup(L2, "r4095")?, list(&[A]))?;
+    let c = t.d.counts();
+    same("the entries and those passed over", (c.resources, c.machines, c.passed), (4096, 0, 2))?;
+    t.ping(L1)?;
+    same("a beat's effects", t.tick(1), vec![])?;
+    t.announce(L2, "past", ID, B)?;
+    same("another link's entry", t.lookup(L3, "past")?, list(&[B]))
+}
+
+/// The cap counts a link's own entries: a full link takes over no other
+/// link's entry, which stays the other's, and an entry it holds is taken
+/// again, with its new id; one freed by a withdrawal makes room.
+fn full_link_takes_over_nothing_but_keeps_its_own() -> Result<(), String> {
+    let mut t = T::new();
+    t.announce(L2, "orders", ID, B)?;
+    full(&mut t, L1)?;
+    t.announce(L1, "orders", ID, B)?;
+    t.down(L2);
+    same("orders after its announcer's end", t.lookup(L3, "orders")?, list(&[]))?;
+    t.announce(L1, "r7", OLD, A)?;
+    same("an entry held, announced again", t.ids(P, "r7"), vec![(A.to_string(), OLD)])?;
+    t.withdraw(L1, "r7")?;
+    t.announce(L1, "orders", ID, C)?;
+    same("orders once a withdrawal made room", t.lookup(L3, "orders")?, list(&[C]))?;
+    same("passed over", t.d.counts().passed, 1)
+}
+
+/// `soft-directory.6` (spec/HEAL.md 2.13, "The take-over"): after one
+/// failure the wait is drawn from 50 to 249 ms, the range doubling with
+/// each further failure before a link is up, at most 5 s; an up starts it
+/// again. Over many seeds each range is met near both its ends.
+fn takeover_waits_50_to_249_ms_then_twice_the_range() -> Result<(), String> {
+    let mut seen = [(u64::MAX, 0u64); 8];
+    for seed in 0..2_000u64 {
+        let mut k = Takeover::new(seed);
+        for (fails, s) in seen.iter_mut().enumerate() {
+            let wait = k.failed().ok_or("a failure with no try after it")?;
+            *s = (s.0.min(wait), s.1.max(wait));
+            let most = (50 + (200u64 << fails) - 1).min(5_000);
+            hold((50..=most).contains(&wait), &format!("failure {fails} waits {wait} ms, past 50 to {most}"))?;
+        }
+        k.up();
+        let wait = k.failed().ok_or("a failure after an up with no try")?;
+        hold((50..=249).contains(&wait), &format!("after an up the wait is {wait} ms"))?;
+    }
+    for (fails, (low, high)) in seen.iter().enumerate() {
+        let most = (50 + (200u64 << fails) - 1).min(5_000);
+        hold(
+            *low < 50 + (200u64 << fails) / 20 && *high + most / 20 > most,
+            &format!("failure {fails}: waits from {low} to {high} ms"),
+        )?;
+    }
+    same("the longest wait", seen[7].1 <= 5_000 && seen[7].1 > 4_500, true)
+}
+
+/// `soft-directory.6`: whatever has failed, a server tries again, so one of
+/// the box's servers takes the host's place; the same seed draws the same
+/// waits.
+fn takeover_tries_again_after_each_failure() -> Result<(), String> {
+    let mut a = Takeover::new(9);
+    let mut b = Takeover::new(9);
+    for n in 0..40 {
+        let wait = a.failed();
+        hold(wait.is_some(), &format!("failure {n} has no try after it"))?;
+        same("the same seed's wait", wait, b.failed())?;
     }
     Ok(())
 }

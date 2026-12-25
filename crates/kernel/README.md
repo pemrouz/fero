@@ -47,6 +47,7 @@ Each file's head says how it works.
 | `hub.rs`, `hub/` | the line over several kernel threads, and which thread a group runs on (`seats.rs`) |
 | `handoff.rs` | what one kernel thread hands another |
 | `space.rs` | a thread's free space as `io` posts it, its share of the disk and the snapshot room; each group's level set from it |
+| `announce.rs` | the soft directory's links (numbered with `DIRECTORY`): a resource's home thread announces it at its open and on each new link and withdraws it at its close; the front pings each link ([HEAL](../../spec/HEAL.md) 2.13) |
 
 **Groups that heal** ([spec/HEAL.md](../../spec/HEAL.md)). Each is pure state with its own tests. Node feeds `full.rs` (`space.rs`, above), runs `quiet.rs` beside each copy (`hush.rs`, above) and keeps a table of `members.rs` (`machines.rs`); it calls none of the others yet.
 

@@ -78,6 +78,7 @@ dependencies = [
 name = "io"
 version = "0.0.0"
 dependencies = [
+ "directory",
  "kernel",
  "mio",
  "nix",
