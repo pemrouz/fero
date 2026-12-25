@@ -18,7 +18,7 @@
 //! for 20 beats ends. A link whose bytes do not read ends.
 
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Write};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -28,10 +28,12 @@ use std::time::Duration;
 use directory::{Directory, Effect, Effects, Input, Takeover};
 use mio::net::{TcpListener, TcpStream};
 use mio::{Events, Interest, Poll, Token};
-use wire::frame::{self, CAP, HEAD, HELLO, VERSION};
+use wire::frame::{self, CAP, HELLO, VERSION};
 use wire::link::{put_hello, Hello, Role};
 
 use crate::clock;
+use crate::link::Frames;
+use crate::links::Dials;
 
 /// What the link threads tell the host's thread, and what it shows.
 #[derive(Debug, Default)]
@@ -94,6 +96,9 @@ pub struct Opts {
     pub beat_ms: u64,
     /// The seed of the take-over's waits and of the table's hashes.
     pub seed: u64,
+    /// The link threads' dials, whose limits a link to the host keeps too:
+    /// `read` bytes at most a read.
+    pub dials: Dials,
 }
 
 /// The listener's token; a link's is its number and 1.
@@ -143,7 +148,7 @@ fn run(o: Opts, watch: &Watch, stop: &AtomicBool, mut poll: Poll) {
             next_try = None;
             if let Ok(mut l) = TcpListener::bind(o.rendezvous) {
                 if poll.registry().register(&mut l, LISTENER, Interest::READABLE).is_ok() {
-                    host = Some(Host::new(l, o.seed));
+                    host = Some(Host::new(l, o.seed, o.dials));
                     watch.hosting.store(true, Ordering::Relaxed);
                 }
             }
@@ -178,8 +183,8 @@ fn run(o: Opts, watch: &Watch, stop: &AtomicBool, mut poll: Poll) {
 #[derive(Debug)]
 struct Conn {
     stream: TcpStream,
-    /// The bytes come and not yet cut into frames.
-    inb: Vec<u8>,
+    /// The bytes come, cut into frames as `links`' are.
+    frames: Frames,
     /// The bytes to write.
     out: Vec<u8>,
     /// Its caller's `HELLO` passed.
@@ -197,11 +202,13 @@ struct Host {
     conns: BTreeMap<u32, Conn>,
     next: u32,
     seed: u64,
+    dials: Dials,
 }
 
 impl Host {
-    fn new(listener: TcpListener, seed: u64) -> Host {
-        Host { listener, dir: Directory::new(seed), fx: Effects::new(), conns: BTreeMap::new(), next: 1, seed }
+    fn new(listener: TcpListener, seed: u64, dials: Dials) -> Host {
+        let (dir, fx, conns) = (Directory::new(seed), Effects::new(), BTreeMap::new());
+        Host { listener, dir, fx, conns, next: 1, seed, dials }
     }
 
     fn accept(&mut self, poll: &Poll) {
@@ -213,7 +220,7 @@ impl Host {
                     let token = Token(usize::try_from(link).unwrap_or(usize::MAX - 1) + 1);
                     if poll.registry().register(&mut stream, token, Interest::READABLE | Interest::WRITABLE).is_ok() {
                         let _ = stream.set_nodelay(true);
-                        let c = Conn { stream, inb: Vec::new(), out: Vec::new(), up: false, ending: false };
+                        let c = Conn { stream, frames: Frames::default(), out: Vec::new(), up: false, ending: false };
                         self.conns.insert(link, c);
                         self.read(link);
                     }
@@ -224,18 +231,19 @@ impl Host {
         }
     }
 
-    /// Reads what link `link` has, and steps the table on each whole frame.
+    /// Reads what link `link` has, and steps the table on each whole frame,
+    /// cut as `links`' are (`links.4`'s cap). A link the table ends is
+    /// read no more.
     fn read(&mut self, link: u32) {
         let Some(c) = self.conns.get_mut(&link) else { return };
-        let mut buf = [0u8; 16 << 10];
         let mut gone = false;
         loop {
-            match c.stream.read(&mut buf) {
+            match c.frames.read_from(&mut c.stream, self.dials.read) {
                 Ok(0) => {
                     gone = true;
                     break;
                 }
-                Ok(n) => c.inb.extend_from_slice(&buf[..n]),
+                Ok(_) => {}
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(_) => {
@@ -244,31 +252,21 @@ impl Host {
                 }
             }
         }
-        while let Some(f) = self.cut(link) {
-            match f {
-                Some(f) => self.frame(link, &f),
-                None => return self.end(link),
+        // The frames are lent while the table steps on them.
+        let mut frames = std::mem::take(&mut c.frames);
+        while self.conns.get(&link).is_some_and(|c| !c.ending) {
+            match frames.cut() {
+                Ok(Some(f)) => self.frame(link, f),
+                Ok(None) => break,
+                Err(_) => return self.end(link),
             }
+        }
+        if let Some(c) = self.conns.get_mut(&link) {
+            c.frames = frames;
         }
         if gone && self.conns.remove(&link).is_some() {
             self.step(Input::Down { link });
         }
-    }
-
-    /// The next whole frame of `link`: `Some(None)` for a length past the
-    /// cap.
-    fn cut(&mut self, link: u32) -> Option<Option<Vec<u8>>> {
-        let c = self.conns.get_mut(&link).filter(|c| !c.ending)?;
-        let head = c.inb.get(..wire::num::ix(HEAD))?;
-        let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
-        if len > CAP {
-            return Some(None);
-        }
-        let whole = wire::num::ix(HEAD) + wire::num::ix64(u64::from(len));
-        if c.inb.len() < whole {
-            return None;
-        }
-        Some(Some(c.inb.drain(..whole).collect()))
     }
 
     /// One whole frame of `link`: its caller's `HELLO` first, then the
