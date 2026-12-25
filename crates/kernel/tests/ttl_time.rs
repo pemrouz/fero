@@ -13,7 +13,8 @@
 //! **The step**, as `guard_time.rs` runs it: the asks made before the
 //! clock, then on the clock each ask read by `wire`, judged, the batch
 //! sealed, appended, committed, applied and taken. Every seal is stamped
-//! with one clock, which moves only for an expiry's seals.
+//! with one clock, which moves for an expiry's seals and by 1 before each
+//! touch round, so that each touch moves its row's end.
 //!
 //! **The frames.** One group, made as `tests/ttl.rs` makes it, leads.
 //! Before any reading it holds `others` rows with an end far off (10^3 or
@@ -38,7 +39,9 @@
 //! before it; for `expiry`, the `k` rows made before it and their seals
 //! and applies in it. Under callgrind with `--toggle-collect=*measured*`,
 //! the instructions with `k` less those with `k` = 0, over `k`, are its
-//! instructions an ask or a row.
+//! instructions an ask or a row. The leader's heap of ends is made again
+//! just before a write form's `measured` ([`Side::fresh_heap`]), so that
+//! no form's counted asks hold a rebuild of it, which the count checks.
 //!
 //! **The bytes**: with `TTL_BYTES` set to `leader` or `follower` and
 //! `ttl`, `tied` or `plain` (`leader-ttl`, ...), the test makes 10^5 rows,
@@ -266,6 +269,29 @@ impl Side {
         self.g.expiry().3
     }
 
+    /// The pairs the leader's heap holds, live or not.
+    fn pairs(&self) -> u64 {
+        self.g.expiry().1
+    }
+
+    /// The leader's heap made again, off the clock: spare rows set with a
+    /// ttl, a new end at each step, until the heap's pairs pass its bound
+    /// and fall, then set plain. Its pairs are then about its live ends,
+    /// so a round of asks, each a pair at most, holds no rebuild.
+    fn fresh_heap(&mut self) {
+        let value = self.value.clone();
+        for ttl in FAR.. {
+            let pairs = self.pairs();
+            let bytes: Vec<Vec<u8>> = (0..K).map(|r| set(&format!("s{r}"), &value, ttl)).collect();
+            self.step(&bytes);
+            if self.pairs() < pairs {
+                break;
+            }
+        }
+        let bytes: Vec<Vec<u8>> = (0..K).map(|r| set(&format!("s{r}"), &value, 0)).collect();
+        self.step(&bytes);
+    }
+
     /// `n` rows that end at one time, made off the clock with the ttl 1:
     /// the time past their end.
     fn make_ending(&mut self, n: u64) -> u64 {
@@ -324,12 +350,15 @@ fn measured(side: &mut Side, steps: &[Vec<Vec<u8>>], past: Option<u64>) {
 
 /// Before a write form's counted or timed asks: its rows as the rounds
 /// leave them for it. A plain set, a ttl set and a remove meet rows with no
-/// end; a touch meets rows a ttl set gave one.
+/// end; a touch meets rows a ttl set gave one, and then W moves on by an
+/// empty seal, so that each touch moves its row's end.
 fn ready(side: &mut Side, form: Form) {
     match form {
         Form::Plain | Form::Ttl | Form::Remove => side.put_back(),
         Form::Touch | Form::Touch0 => {
             side.round(Form::Ttl);
+            side.clock += 1;
+            assert!(!side.seal_apply(), "an empty seal moves W");
         }
     }
 }
@@ -361,8 +390,13 @@ fn count(spec: &str) {
         }
         side.round(form);
         ready(&mut side, form);
+        side.fresh_heap();
         let steps: Vec<Vec<Vec<u8>>> = (0..k / K).map(|_| side.make(form, K)).collect();
+        let pairs = side.pairs();
         measured(&mut side, &steps, None);
+        // Each ask with an end to move moves it: a pair each, none dropped.
+        let moves = if matches!(form, Form::Plain | Form::Remove) { 0 } else { k };
+        assert_eq!(side.pairs(), pairs + moves, "the counted asks hold no rebuild of the heap");
         format!("count {} with {others} other ends: {k} asks in measured", form.name())
     };
     println!("{line}");
