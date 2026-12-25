@@ -61,6 +61,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("meta-directory.2", "the_restart_raises_the_incarnation_by_one"),
     ("meta-directory.2", "a_frame_of_a_lower_incarnation_is_dropped"),
     ("meta-directory.2", "a_kept_copy_raised_by_its_recover_record_drops_old_frames"),
+    ("meta-directory.2", "a_kept_copy_drops_old_frames_from_its_restart"),
     ("meta-directory.2", "each_drawn_restart_holds_its_config_agreements_and_term"),
     ("meta-directory.3", "a_frame_of_a_higher_incarnation_restarts_the_copy"),
     ("meta-directory.3", "a_higher_incarnation_in_the_home_table_restarts_the_copy"),

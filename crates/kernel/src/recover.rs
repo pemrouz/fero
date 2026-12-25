@@ -588,6 +588,10 @@ impl Fence {
     pub fn raise(&mut self, incarnation: u64) {
         self.incarnation = self.incarnation.max(incarnation);
     }
+
+    /// A recovery's restart at `incarnation` keeps the copy. Not built yet:
+    /// the fence moves only at the recover record's apply.
+    pub fn kept(&mut self, _incarnation: u64) {}
 }
 
 /// How a resource check's incarnation meets the server's home incarnation.
