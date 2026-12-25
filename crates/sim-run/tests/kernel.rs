@@ -62,11 +62,12 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // the other way, is red too. A new copy stays green, since it applies
     // nothing. Node's ids, in its own files, reach no group table: each is
     // pinned as turning none red, and bites in a switched copy of
-    // `tests/node.rs`, `tests/tape.rs` or `tests/sessions.rs` instead (the
-    // kernel's README, "Node, the tape and the links"). The source has a
+    // `tests/node.rs`, `tests/tape.rs`, `tests/sessions.rs` or
+    // `tests/announce.rs` instead (the kernel's README, "Node, the tape and
+    // the links"; no world runs a directory yet). The source has a
     // folder, `src/consensus/`, walked too; its ids are Node's, and bite in
     // a switched copy of `tests/raft_door.rs`.
-    let node_only: [&str; 22] = [
+    let node_only: [&str; 25] = [
         "client-sessions.14",
         "cluster-version.1",
         "input-recorder.1",
@@ -86,6 +87,9 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "route-forward.2",
         "route-forward.3",
         "slot-table.3",
+        "soft-directory.1",
+        "soft-directory.3",
+        "soft-directory.5",
         "subscribe.4",
         "subscribe.6",
         "writer-time.6",
