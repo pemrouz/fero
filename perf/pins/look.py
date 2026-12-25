@@ -192,7 +192,7 @@ def meter_thread(label, d, journal):
     return out, steps + effects
 
 
-def meter(path, server, writes, snaps=None, unit='write answered'):
+def meter(path, server, writes, snaps=None, unit=('write answered', 'answered')):
     label = 'server %s' % server
     threads = meter_lines(path)
     if not threads:
@@ -219,14 +219,14 @@ def meter(path, server, writes, snaps=None, unit='write answered'):
         out += lines
         tapes.append(d.get('tape', 0) / (d['at'] / 1e9))
         if writes:
-            out.append('meter %s: %.2f us of the kernel thread\'s busy time a %s (%d counted)' % (
-                name, busy / writes / 1000, unit, writes))
+            out.append('meter %s: %.2f us of the kernel thread\'s busy time a %s (%d %s)' % (
+                name, busy / writes / 1000, unit[0], writes, unit[1]))
             on = kernel_on_ns(snaps[0], snaps[1], server, k) if snaps else None
             if on is not None:
                 # The spin over the snaps' window, scaled from the meter's.
                 work = on[0] - d.get('spin_ns', 0) * on[1] / d['at']
                 works.append(work)
-                out.append('meter %s: %.2f us on a processor less the spin a %s' % (name, work / writes / 1000, unit))
+                out.append('meter %s: %.2f us on a processor less the spin a %s' % (name, work / writes / 1000, unit[0]))
             else:
                 works.append(None)
     if tapes:
@@ -237,7 +237,7 @@ def meter(path, server, writes, snaps=None, unit='write answered'):
             out.append('meter %s: a kernel thread was not read, so no sum' % label)
         else:
             out.append('meter %s: the %d kernel threads\' work summed %.2f us a %s; the busiest %.2f us' % (
-                label, len(works), sum(works) / writes / 1000, unit, max(works) / writes / 1000))
+                label, len(works), sum(works) / writes / 1000, unit[0], max(works) / writes / 1000))
     return out
 
 
@@ -412,7 +412,8 @@ def main(argv):
     if len(argv) in (3, 4, 6) and argv[0] == 'meter':
         count, _, unit = (argv[3] if len(argv) >= 4 else '').partition(':')
         writes = int(count) if count.isdigit() else 0
-        print('\n'.join(meter(argv[1], argv[2], writes, argv[4:6] if len(argv) == 6 else None, unit or 'write answered')))
+        unit = ('delivery', 'delivered') if unit == 'delivery' else ('write answered', 'answered')
+        print('\n'.join(meter(argv[1], argv[2], writes, argv[4:6] if len(argv) == 6 else None, unit)))
         return 0
     sys.stderr.write(__doc__)
     return 2
