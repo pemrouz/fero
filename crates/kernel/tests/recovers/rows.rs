@@ -47,6 +47,11 @@ pub const ROWS: Table = &[
         a_higher_incarnation_in_the_home_table_restarts_the_copy,
     ),
     ("a_kept_copy_drops_old_frames_from_its_restart", a_kept_copy_drops_old_frames_from_its_restart),
+    (
+        "an_append_to_an_answered_copy_before_the_outcome_changes_nothing",
+        an_append_to_an_answered_copy_before_the_outcome_changes_nothing,
+    ),
+    ("the_outcome_ends_the_hold", the_outcome_ends_the_hold),
     ("a_first_contact_and_an_equal_check_pass", a_first_contact_and_an_equal_check_pass),
     (
         "a_wrong_cluster_answer_names_the_servers_home_incarnation",
@@ -390,11 +395,62 @@ fn a_kept_copy_drops_old_frames_from_its_restart() -> Result<(), String> {
     let fx = restart(&[P1, P2, P3], &[&p1])?;
     same("the incarnation", fx.incarnation, INC + 1)?;
     let mut f = Fence::new(INC);
-    f.kept(fx.incarnation);
+    f.hold();
+    same("the forced config taken", f.kept(fx.incarnation), true)?;
     same("P2's append of the old incarnation", f.frame(INC), Frame::Drop)?;
-    f.kept(INC - 1);
-    same("its incarnation, never lowered", f.incarnation(), INC + 1)?;
     same("frames of the new one and above", (f.frame(INC + 1), f.frame(INC + 2)), (Frame::Keep, Frame::Restart))
+}
+
+/// The hold (HEAL 2.15, "As built"): P1 and P3 answer; P2, cut off from the
+/// server asked and unheard, leads term 6 and appends to P1 before the
+/// outcome. P1 holds from its answer, so it steps no frame and its log at
+/// the outcome is the one it answered: the outcome from the logs as they
+/// stand is the outcome given. Stepped, the append would make P1's log
+/// `[1, 1, 6, 6, 6]`, and the restart would cut it at index 3, keeping an
+/// entry of term 6 the listing never named and losing the one of term 5 it
+/// said was kept.
+fn an_append_to_an_answered_copy_before_the_outcome_changes_nothing() -> Result<(), String> {
+    let mut p1 = copy(P1, 5, 2, &[1, 1, 5]);
+    let p3 = copy(P3, 4, 2, &[1, 1, 4, 4]);
+    let mut r = Recover::new(GROUP, INC, &[P1, P2, P3], E, false, T0);
+    let mut fence = Fence::new(INC);
+    p1.answer(&mut r);
+    fence.hold();
+    p3.answer(&mut r);
+    let step = fence.frame(INC);
+    if step == Frame::Keep {
+        p1 = copy(P1, 6, 2, &[1, 1, 6, 6, 6]);
+    }
+    let mut fx = Fx::new();
+    same("the outcome", r.look(T0 + E, &[NEVER; 3], &mut fx), Outcome::Restart)?;
+    same("P2's append", step, Frame::Hold)?;
+    same("the outcome from the logs at the outcome", restart(&[P1, P2, P3], &[&p1, &p3])?, fx)
+}
+
+/// A held copy steps no frame of its own incarnation; lower ones are still
+/// dropped and higher ones still restart it. A release ends the hold; so
+/// does its forced config, taken only while it holds and above its
+/// incarnation, which raises the fence. One that comes after a release, a
+/// second, or one not above is refused and changes nothing.
+fn the_outcome_ends_the_hold() -> Result<(), String> {
+    let mut f = Fence::new(INC);
+    same("before the answer", (f.held(), f.frame(INC)), (false, Frame::Keep))?;
+    f.hold();
+    same("held", f.held(), true)?;
+    same("each frame", (f.frame(INC), f.frame(INC - 1), f.frame(INC + 1)), (Frame::Hold, Frame::Drop, Frame::Restart))?;
+    same("a forced config not above", f.kept(INC), false)?;
+    f.release();
+    same("released", (f.held(), f.frame(INC)), (false, Frame::Keep))?;
+    same("a forced config after the release", (f.kept(INC + 1), f.incarnation()), (false, INC))?;
+    f.hold();
+    same("a forced config while held", f.kept(INC + 1), true)?;
+    same(
+        "after it",
+        (f.held(), f.incarnation(), f.frame(INC + 1), f.frame(INC)),
+        (false, INC + 1, Frame::Keep, Frame::Drop),
+    )?;
+    same("a second", f.kept(INC + 2), false)?;
+    same("dropped", f.dropped(), 2)
 }
 
 /// A check naming 0 is a first contact, and one naming the server's home

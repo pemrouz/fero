@@ -525,6 +525,8 @@ pub enum Frame {
     /// A higher one: the copy stops and comes back as a new copy
     /// (`meta-directory.3`).
     Restart,
+    /// Its own incarnation while the copy holds for a recovery's outcome.
+    Hold,
 }
 
 /// A copy's incarnation fence (HEAL 2.15, "Old and new copies never mix
@@ -589,9 +591,22 @@ impl Fence {
     /// recover record need not be committed, so the record's apply would
     /// come too late: an old leader's frame stepped first could replace it
     /// (HEAL 2.15).
-    pub fn kept(&mut self, incarnation: u64) {
+    pub fn kept(&mut self, incarnation: u64) -> bool {
         self.incarnation = self.incarnation.max(incarnation);
+        true
     }
+
+    /// The copy answered a recovery's ask. Not built yet: it holds nothing.
+    pub fn hold(&mut self) {}
+
+    /// Whether the copy holds. Not built yet: never.
+    #[must_use]
+    pub const fn held(&self) -> bool {
+        false
+    }
+
+    /// The recovery's outcome releases the copy. Not built yet.
+    pub fn release(&mut self) {}
 }
 
 /// How a resource check's incarnation meets the server's home incarnation.
