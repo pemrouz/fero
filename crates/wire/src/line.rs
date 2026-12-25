@@ -53,6 +53,8 @@ pub mod item {
     pub const FRESH: u8 = 12;
     /// `more`: the last item of a take that left items behind.
     pub const MORE: u8 = 13;
+    /// `an id named`: the front's, for the hub alone (spec/HEAL.md 2.3).
+    pub const NAMED: u8 = 14;
 }
 
 /// The kinds of health row (SHAPES 10.5).

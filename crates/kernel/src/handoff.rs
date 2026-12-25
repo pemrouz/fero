@@ -186,7 +186,9 @@ impl Node {
                 self.drop_sub(link, sub);
                 hand(&mut self.handing, HandTo::Io, h);
             }
-            Hand::Open { resource, group, name, options } => self.open_group(resource, group, name, options, out),
+            Hand::Open { resource, group, id, name, options, .. } => {
+                self.open_group(resource, group, id, name, options, out);
+            }
             Hand::Close { resource } => {
                 if self.resources.contains_key(&resource) {
                     self.close(resource, out);

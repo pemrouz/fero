@@ -404,17 +404,24 @@ impl Node {
         number
     }
 
-    /// Form 10's open (spec/SHELL.md 2.15): group `group` of `name`,
-    /// numbered `number` by the hub, held alone, over a chunk list and a
-    /// key index of its own, its `options` read as call 8's. A number this
-    /// thread holds already, or a name, is the hub's fault.
-    pub(crate) fn open_group(&mut self, number: u64, group: u16, name: &str, options: &[u8], out: &mut NodeOut) {
+    /// Form 10's open (spec/SHELL.md 2.15): group `group` of `name`, of id
+    /// `id`, numbered `number` by the hub, held alone, over a chunk list
+    /// and a key index of its own, its `options` read as call 8's. A
+    /// number this thread holds already, or a name, is the hub's fault.
+    pub(crate) fn open_group(
+        &mut self,
+        number: u64,
+        group: u16,
+        id: [u8; 16],
+        name: &str,
+        options: &[u8],
+        out: &mut NodeOut,
+    ) {
         assert!(group < 2, "kernel: form 10 names group {group}: a resource has groups 0 and 1");
         assert!(
             !self.resources.contains_key(&number) && !self.names.contains_key(name),
             "kernel: form 10 opens resource {number} on a thread that holds it (spec/SHELL.md 2.15)"
         );
-        let id = resource_id(&self.project, name);
         let mut groups = [None, None];
         groups[ix(u32::from(group))] = Some(copy_of(id, group, &self.index_key, options));
         self.add_resource(number, id, name, groups);

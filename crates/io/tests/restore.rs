@@ -786,7 +786,7 @@ impl GRun {
             handed: Vec::new(),
             restores: Vec::new(),
         };
-        r.step(s, NodeIn::Hand(Hand::Open { resource: 1, group: g, name: NAME, options: &[8, 0] }));
+        r.step(s, NodeIn::Hand(Hand::Open { resource: 1, group: g, id: id(), founds: false, name: NAME, options: &[8, 0] }));
         let asks: Vec<_> = std::mem::take(&mut r.restores).into_iter().map(|a| (a, mark)).collect();
         for pieces in reader.restores(&asks) {
             r.boot(s, g, &pieces.unwrap());
@@ -951,7 +951,8 @@ fn two_threads_restore_by_own_numbers_and_replay_through_the_map() {
     for (t, g) in ts.iter_mut().zip([0u16, 1]) {
         let last = t.handed.last().unwrap().chain;
         t.step(&mut s, NodeIn::Hand(Hand::Close { resource: 1 }));
-        t.step(&mut s, NodeIn::Hand(Hand::Open { resource: 2, group: g, name: NAME, options: &[8, 0] }));
+        let open = Hand::Open { resource: 2, group: g, id: id(), founds: false, name: NAME, options: &[8, 0] };
+        t.step(&mut s, NodeIn::Hand(open));
         let r = Restore { resource: id(), last, group: Some(g) };
         assert_eq!(t.restores, core::slice::from_ref(&r), "by its own last row and its group");
         let chain = t.marked(&mut s, last);

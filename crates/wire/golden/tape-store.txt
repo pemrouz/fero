@@ -1,5 +1,7 @@
-= {"form":"tape-event","event":{"kind":"store","call":"300","code":"2"}}
+= {"form":"tape-event","event":{"kind":"store","resource":"300","form":"2","id":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"}}
 05                       # SHAPES 10.4 field 1 kind: 5, store call done (11.10)
-03                       # SHAPES 10.4 field 2 length: varint, 3 bytes of body
-ac 02                    # SHAPES 10.4 body: call number varint, 300
-02                       # SHAPES 10.4 body: result code u8, 2
+13                       # SHAPES 10.4 field 2 length: varint, 19 bytes of body
+ac 02                    # SHAPES 10.4 body: call 8's resource number varint, 300
+02                       # SHAPES 10.4 body: form u8, 2 stored
+a0 a1 a2 a3 a4 a5 a6 a7  # SHAPES 10.4 body: the id the store holds, id16
+a8 a9 aa ab ac ad ae af  # SHAPES 10.4 body: (the id's last 8 bytes)

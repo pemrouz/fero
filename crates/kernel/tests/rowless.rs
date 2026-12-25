@@ -474,7 +474,8 @@ fn r3_node_reads_rows_in_call_8_s_options_and_in_form_10_s() {
         for g in 0..2 {
             let (mut n, mut tape, mut out) = node(Threads::Group { thread: u64::from(g) });
             n.step(NodeIn::Tick { steady_ns: 1_000_000, wall_ms: 1_700_000_000_001 }, &mut tape, &mut out);
-            let open = Hand::Open { resource: 1, group: g, name: "orders", options: bytes };
+            let id = kernel::resource_id("shop", "orders");
+            let open = Hand::Open { resource: 1, group: g, id, founds: false, name: "orders", options: bytes };
             n.step(NodeIn::Hand(open), &mut tape, &mut out);
             assert_eq!(n.group(1, g).map(|(g, _)| g.keeps_rows()), Some(*keeps), "form 10, group {g}, {bytes:?}");
         }

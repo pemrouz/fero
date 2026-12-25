@@ -327,7 +327,7 @@ impl T {
 
     /// Form 10: group `group` of `name`, numbered `number`.
     fn open(&mut self, number: u64, group: u16, name: &str) {
-        self.form(&Hand::Open { resource: number, group, name, options: &[8, 0] });
+        self.form(&Hand::Open { resource: number, group, id: id(name), founds: false, name, options: &[8, 0] });
         self.holds.push((number, group));
     }
 
@@ -525,7 +525,7 @@ fn row_1_a_resource_s_two_groups_are_never_on_one_thread() {
     assert!(a.node.group(ORDERS_NO, 0).is_some() && a.node.group(ORDERS_NO, 1).is_none());
     assert!(b.node.group(ORDERS_NO, 1).is_some() && b.node.group(ORDERS_NO, 0).is_none());
     // The other group on a thread that holds one.
-    let o = Hand::Open { resource: ORDERS_NO, group: 1, name: ORDERS, options: &[8, 0] };
+    let o = Hand::Open { resource: ORDERS_NO, group: 1, id: id(ORDERS), founds: false, name: ORDERS, options: &[8, 0] };
     let again = catch_unwind(AssertUnwindSafe(|| a.node.step(NodeIn::Hand(o), &mut a.tape, &mut a.out)));
     assert!(again.is_err(), "a thread that holds group 0 takes group 1 of the same resource");
     assert!(matches!(a.events().last(), Some(tape::Event::Hand(Hand::Open { group: 1, .. }))));

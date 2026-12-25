@@ -521,6 +521,7 @@ impl Line {
         self.resource += 1;
         let number = self.resource;
         let threads = door.place(number, name);
+        let id = resource_id(&self.project, name);
         let (lapsed, waiting) = door.lapses();
         let known = door.known();
         let (mut l, mut w, mut k) = (Vec::new(), Vec::new(), Vec::new());
@@ -529,7 +530,8 @@ impl Line {
         put_sessions(&mut k, &known);
         let mut parts = Vec::new();
         for (group, thread) in (0u16..).zip(threads) {
-            parts.push(Part { thread, ask: Ask::hand(&Hand::Open { resource: number, group, name, options }) });
+            let open = Hand::Open { resource: number, group, id, founds: false, name, options };
+            parts.push(Part { thread, ask: Ask::hand(&open) });
             if self.router.first(thread).is_none() {
                 parts.push(Part { thread, ask: Ask::hand(&Hand::Lapses { lapsed: &l, waiting: &w }) });
                 if !known.is_empty() {
@@ -538,7 +540,7 @@ impl Line {
             }
         }
         door.step(parts);
-        self.router.open(number, resource_id(&self.project, name), name, threads);
+        self.router.open(number, id, name, threads);
         door.routed(&self.router);
         number
     }

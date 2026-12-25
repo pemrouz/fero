@@ -51,12 +51,15 @@ pub enum Event<'a> {
         /// flush covers.
         durable: u64,
     },
-    /// Kind 5: a store call done.
+    /// Kind 5: a store call done, its answer to the Node that asked
+    /// (spec/HEAL.md 2.3).
     Store {
-        /// The call's number.
-        call: u64,
-        /// Its result code.
-        code: u8,
+        /// Call 8's resource number.
+        resource: u64,
+        /// 1 written, 2 stored, 3 kept.
+        form: u8,
+        /// The candidate written, the id the store holds, or the id kept.
+        id: [u8; 16],
     },
     /// Kind 6: one piece of the rows a boot read. The rows are in the
     /// journal.
@@ -318,7 +321,7 @@ impl Event<'_> {
             Event::Fsync { .. } => 8,
             Event::Free { .. } => 36,
             Event::Boot { .. } => 17,
-            Event::Store { call, .. } => v(*call) + 1,
+            Event::Store { resource, .. } => v(*resource) + 17,
             Event::BadBatch { .. } => GROUP + 16,
             Event::HandIn(b) => len64(b),
             Event::Open { name, options } => {
@@ -380,9 +383,10 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             put_u64(out, *last);
             out.push(u8::from(*end));
         }
-        Event::Store { call, code } => {
-            put_varint(out, *call);
-            out.push(*code);
+        Event::Store { resource, form, id } => {
+            put_varint(out, *resource);
+            out.push(*form);
+            out.extend_from_slice(id);
         }
         Event::BadBatch { group, index, term } => {
             put_group(out, group);

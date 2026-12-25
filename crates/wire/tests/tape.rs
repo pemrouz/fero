@@ -42,6 +42,8 @@ use Case::{BadEvent, BadFile, BadHeader};
 
 const MEMBER: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 const ZERO16: [u8; 16] = [0; 16];
+/// A resource id, drawn at a founding (spec/HEAL.md 2.3).
+const ID: [u8; 16] = [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf];
 const H: Header = Header { epoch: 3, member: MEMBER };
 const G1: Group = Group { resource: ZERO16, group: 1 };
 /// The read-back files' group: resource id 1 to 16, group 1.
@@ -129,7 +131,8 @@ const CASES: &[(&str, Case)] = &[
         "tape-free",
         Case::Event(Event::Free { free: 1 << 30, written: 4096, reserve: 64 << 20, threads: 3, room: 3 << 20 }),
     ),
-    ("tape-store", Case::Event(Event::Store { call: 300, code: 2 })),
+    ("tape-store", Case::Event(Event::Store { resource: 300, form: 2, id: ID })),
+    ("bad-tape-store-form-4", BadEvent(Bad::Store)),
     ("tape-boot", Case::Event(Event::Boot { first: 70, last: 77, end: true })),
     ("tape-boot-piece", Case::Event(Event::Boot { first: 1, last: 1, end: false })),
     ("bad-tape-boot-falls", BadEvent(Bad::Boot)),
@@ -247,10 +250,24 @@ const CASES: &[(&str, Case)] = &[
         Case::Event(Event::Hand(Hand::Open {
             resource: 3,
             group: 1,
+            id: ID,
+            founds: false,
             name: "orders",
             options: &[0x08, 0x01, 0x01, b'a', 0x05, 0x02],
         })),
     ),
+    (
+        "tape-hand-open-founds",
+        Case::Event(Event::Hand(Hand::Open {
+            resource: 3,
+            group: 0,
+            id: ID,
+            founds: true,
+            name: "orders",
+            options: &[0x08, 0x00],
+        })),
+    ),
+    ("bad-tape-hand-open-founds-group-1", BadEvent(Bad::HandOff)),
     ("tape-hand-close", Case::Event(Event::Hand(Hand::Close { resource: 3 }))),
     ("tape-hand-fresh", Case::Event(Event::Hand(Hand::Fresh { resource: 3, point: 300 }))),
     ("tape-hand-gather", Case::Event(Event::Hand(Hand::Gather))),
@@ -260,7 +277,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-hand-form-13", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-form-23", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-form-26", BadEvent(Bad::HandOff)),
-    ("bad-tape-hand-open-code-3", BadEvent(Bad::HandOff)),
+    ("bad-tape-hand-open-code-4", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-group-2", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-half-reserved", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-trailing", BadEvent(Bad::Trailing)),
@@ -376,8 +393,8 @@ mod json {
                 num(threads),
                 num(room)
             ),
-            Event::Store { call, code } => {
-                format!("{{\"kind\":\"store\",\"call\":{},\"code\":{}}}", num(call), num(code))
+            Event::Store { resource, form, id } => {
+                format!("{{\"kind\":\"store\",\"resource\":{},\"form\":{},\"id\":{}}}", num(resource), num(form), hex(id))
             }
             Event::Boot { first, last, end } => {
                 format!("{{\"kind\":\"boot\",\"first\":{},\"last\":{},\"end\":{end}}}", num(first), num(last))
@@ -504,10 +521,11 @@ mod json {
             ),
             Hand::Gone { resource } => format!("\"form\":\"gone\",\"resource\":{}", num(resource)),
             Hand::Dropped { link, sub } => format!("\"form\":\"dropped\",\"link\":{},\"sub\":{}", num(link), num(sub)),
-            Hand::Open { resource, group, name, options } => format!(
-                "\"form\":\"open\",\"resource\":{},\"group\":{},\"name\":{},\"options\":{}",
+            Hand::Open { resource, group, id, founds, name, options } => format!(
+                "\"form\":\"open\",\"resource\":{},\"group\":{},\"id\":{},\"founds\":{founds},\"name\":{},\"options\":{}",
                 num(resource),
                 num(group),
+                hex(id),
                 text(name),
                 hex(options)
             ),
@@ -669,7 +687,7 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Pointer(p),
         Event::Tick { steady_ns: u64::MAX, wall_ms: 1 },
         Event::Fsync { durable: 1 << 33 },
-        Event::Store { call: u64::MAX, code: 255 },
+        Event::Store { resource: u64::MAX, form: 3, id: [0xff; 16] },
         Event::Boot { first: 0, last: u64::MAX, end: true },
         Event::BadBatch { group: g, index: u64::MAX, term: u64::MAX },
         Event::HandIn(&[9; 200]),
@@ -720,7 +738,8 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Hand(Hand::Applied { resource: 1 << 20, sessions: SESSIONS_TWO, applied: true }),
         Event::Hand(Hand::Gone { resource: 1 }),
         Event::Hand(Hand::Dropped { link: u32::MAX, sub: u64::MAX }),
-        Event::Hand(Hand::Open { resource: 1 << 30, group: 0, name: "orders", options: &[0x08, 0x00] }),
+        Event::Hand(Hand::Open { resource: 1 << 30, group: 0, id: [0; 16], founds: true, name: "o", options: &[0x08, 0x00] }),
+        Event::Hand(Hand::Open { resource: 1, group: 1, id: [7; 16], founds: false, name: "orders", options: &[0x08, 0x00] }),
         Event::Hand(Hand::Close { resource: u64::MAX }),
         Event::Hand(Hand::Fresh { resource: 2, point: 1 << 33 }),
         Event::Hand(Hand::Gather),
