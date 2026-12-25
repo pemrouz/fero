@@ -18,6 +18,11 @@
 //! the host's machine ends its table and every link to it. The table beats
 //! each `ping.ms` while it has a link.
 //!
+//! A client dials the host at [`RENDEZVOUS`], a loopback link too: its
+//! dial fails at once while no machine hosts; else it is up at once, the
+//! directory's `HELLO` its first frame, and each `LISTING` reaches it in the
+//! step that made it. A crash of the host's machine ends it.
+//!
 //! (3), read at the seed's end, once calm: the host's table holds, for
 //! each resource, one entry for each live machine that holds it, at that
 //! machine's address, and no other (`soft-directory.1`, `.3`, `.4`, `.5`).
@@ -25,7 +30,7 @@
 //! machine hosts, for its link there ([`FullWorld::directory_unsettled`]).
 
 use crate::exec::Out;
-use crate::full::{FullWorld, Msg, ADDRESSES, PROJECT};
+use crate::full::{ClientEvent, FullWorld, Msg, ADDRESSES, PROJECT};
 use crate::full_machines::Changes;
 use crate::full_threads::Heard;
 use crate::num::{ix, len64};
@@ -42,6 +47,10 @@ use wire::link::{put_hello, Hello, Role};
 /// The resource each life of a directory world opens beside its
 /// configuration's, which no client asks (5.1).
 pub const EXTRA: &str = "extra";
+
+/// The world's `rendezvous` address, the client's default (spec/HEAL.md
+/// 2.13): a client's dial there is a link to the host.
+pub const RENDEZVOUS: &[u8] = b"127.0.0.1:3376";
 
 /// How the end's clause (3) starts each red.
 const RED: &str = "monitor: directory: (3) at the end";
@@ -63,6 +72,18 @@ pub(crate) struct Dirs {
     /// Listings the host sent, each to a server's Node link, to be heard
     /// at the server's next tick or frame.
     owed: Vec<(u32, u32, Vec<u8>)>,
+    /// Each client's link to the host, by the client and its link: the
+    /// host's number, and whether its `HELLO` came.
+    clients: BTreeMap<(u32, u32), (u32, bool)>,
+}
+
+/// The far end of one of the host's links.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Caller {
+    /// A server's, by its Node's link number.
+    Server(u32, u32),
+    /// A client's, by its own link number.
+    Client(u32, u32),
 }
 
 /// The host: its machine, its table, and its links.
@@ -71,8 +92,8 @@ struct Host {
     machine: u32,
     dir: Directory,
     fx: Effects,
-    /// Each link, by the host's number: its caller's server and Node link.
-    links: BTreeMap<u32, (u32, u32)>,
+    /// Each link, by the host's number: its caller.
+    links: BTreeMap<u32, Caller>,
     next: u32,
     /// The tick of its next beat.
     beat: u32,
@@ -197,29 +218,104 @@ impl FullWorld {
         let h = self.dirs.host.as_mut().expect("a machine hosts");
         let hl = h.next;
         h.next += 1;
-        h.links.insert(hl, (server, nl));
+        h.links.insert(hl, Caller::Server(server, nl));
         let side = &mut self.dirs.sides[ix(server)];
         side.link = Some((nl, hl));
         if let Some(t) = side.takeover.as_mut() {
             t.up();
         }
-        let nonce = {
-            let a = mix(self.seed ^ DRAWS ^ (u64::from(h.machine) << 32) ^ u64::from(hl));
-            let mut n = [0; 16];
-            n[..8].copy_from_slice(&a.to_le_bytes());
-            n[8..].copy_from_slice(&mix(a).to_le_bytes());
-            n
-        };
+        let f = self.host_hello_frame(hl);
         if !self.host_hello(hl, &said, now) {
             return;
         }
+        let (hello, _) = crate::full::split_first(&f).expect("the directory's HELLO reads");
+        if self.dirs.sides[ix(server)].link == Some((nl, hl)) {
+            self.hear(server, nl, Heard::Up(hello));
+        }
+    }
+
+    /// The directory's `HELLO` on the host's link `hl`, in a frame of its
+    /// own, its nonce drawn from the seed, the machine and the link.
+    fn host_hello_frame(&self, hl: u32) -> Vec<u8> {
+        let machine = self.dirs.host.as_ref().map_or(0, |h| h.machine);
+        let a = mix(self.seed ^ DRAWS ^ (u64::from(machine) << 32) ^ u64::from(hl));
+        let mut nonce = [0; 16];
+        nonce[..8].copy_from_slice(&a.to_le_bytes());
+        nonce[8..].copy_from_slice(&mix(a).to_le_bytes());
         let mut f = Vec::new();
         frame::begin(&mut f);
         put_hello(&mut f, &Hello::directory(frame::VERSION, nonce)).expect("the directory's HELLO writes");
         frame::seal(&mut f, frame::VERSION, &[]).expect("the directory's HELLO seals");
-        let (hello, _) = crate::full::split_first(&f).expect("the directory's HELLO reads");
-        if self.dirs.sides[ix(server)].link == Some((nl, hl)) {
-            self.hear(server, nl, Heard::Up(hello));
+        f
+    }
+
+    /// An event to client `client`, taken at its next step.
+    fn client_event(&mut self, client: u32, e: ClientEvent) {
+        self.clients[ix(client - self.cfg.servers)].inbox.push_back(e);
+    }
+
+    /// A client dials [`RENDEZVOUS`] as its link `link`: with no host its
+    /// dial fails at once; else its link is up, the directory's `HELLO` its
+    /// first frame. Gives whether the address is the rendezvous one.
+    pub(crate) fn client_rendezvous(&mut self, client: u32, link: u32, address: &[u8]) -> bool {
+        if !self.directs() || address != RENDEZVOUS {
+            return false;
+        }
+        let Some(h) = self.dirs.host.as_mut().filter(|_| !self.dirs.clients.contains_key(&(client, link))) else {
+            self.client_event(client, ClientEvent::Down { link });
+            return true;
+        };
+        let hl = h.next;
+        h.next += 1;
+        h.links.insert(hl, Caller::Client(client, link));
+        self.dirs.clients.insert((client, link), (hl, false));
+        let bytes = self.host_hello_frame(hl);
+        self.client_event(client, ClientEvent::Up { link });
+        self.client_event(client, ClientEvent::Frame { link, bytes });
+        true
+    }
+
+    /// A client's frame on its link `link`: on a link to the host, the host
+    /// takes it, its `HELLO` first. Gives whether the link is one.
+    pub(crate) fn client_rendezvous_frame(&mut self, client: u32, link: u32, f: &[u8]) -> bool {
+        let Some(&(hl, hello)) = self.dirs.clients.get(&(client, link)) else { return false };
+        let now = self.now;
+        if hello {
+            self.host_frame(hl, f, now);
+            return true;
+        }
+        // The client's first frame holds its `HELLO` and the lookups after it.
+        if !self.host_hello(hl, f, now) {
+            return true;
+        }
+        self.dirs.clients.insert((client, link), (hl, true));
+        if let Some((_, Some(rest))) = crate::full::split_first(f) {
+            self.host_frame(hl, &rest, now);
+        }
+        true
+    }
+
+    /// A client closed its link `link`: on a link to the host, the host's
+    /// table drops it. Gives whether the link is one.
+    pub(crate) fn client_rendezvous_close(&mut self, client: u32, link: u32) -> bool {
+        let Some((hl, _)) = self.dirs.clients.remove(&(client, link)) else { return false };
+        let now = self.now;
+        if self.dirs.host.as_mut().and_then(|h| h.links.remove(&hl)).is_some() {
+            self.host_step(Input::Down { link: hl }, now);
+        }
+        true
+    }
+
+    /// The host ended the link to `caller`: a server's Node hears it down,
+    /// a client is told it is down.
+    fn caller_down(&mut self, caller: Caller, now: u32) {
+        match caller {
+            Caller::Server(server, nl) => self.directory_down(server, nl, now),
+            Caller::Client(client, link) => {
+                if self.dirs.clients.remove(&(client, link)).is_some() {
+                    self.client_event(client, ClientEvent::Down { link });
+                }
+            }
         }
     }
 
@@ -272,8 +368,8 @@ impl FullWorld {
         if self.dirs.host.as_ref().is_some_and(|h| h.machine == server) {
             let h = self.dirs.host.take().expect("a machine hosts");
             self.counters.host_ends += 1;
-            for (caller, nl) in h.links.into_values().filter(|l| l.0 != server) {
-                self.directory_down(caller, nl, now);
+            for caller in h.links.into_values().filter(|c| !matches!(c, Caller::Server(s, _) if *s == server)) {
+                self.caller_down(caller, now);
             }
         } else if let Some((_, hl)) = self.dirs.sides[ix(server)].link {
             if let Some(h) = self.dirs.host.as_mut() {
@@ -336,9 +432,9 @@ impl FullWorld {
     /// Node hears it down.
     fn host_end(&mut self, hl: u32, now: u32) {
         let Some(h) = self.dirs.host.as_mut() else { return };
-        let Some((server, nl)) = h.links.remove(&hl) else { return };
+        let Some(caller) = h.links.remove(&hl) else { return };
         self.host_step(Input::Down { link: hl }, now);
-        self.directory_down(server, nl, now);
+        self.caller_down(caller, now);
     }
 
     /// One step of the host's table, and its effects: a listing owed its
@@ -346,24 +442,29 @@ impl FullWorld {
     fn host_step(&mut self, input: Input<'_>, now: u32) {
         let Some(h) = self.dirs.host.as_mut() else { return };
         h.dir.step(input, &mut h.fx);
-        let mut ends = Vec::new();
+        let (mut ends, mut told) = (Vec::new(), Vec::new());
         for e in &h.fx.list {
             match *e {
                 Effect::Send { link, bytes } => {
-                    if let Some(&(server, nl)) = h.links.get(&link) {
-                        let mut f = Vec::new();
-                        frame::begin(&mut f);
-                        f.extend_from_slice(h.fx.of(bytes));
-                        frame::seal(&mut f, frame::VERSION, &[]).expect("a listing seals");
-                        self.dirs.owed.push((server, nl, f));
+                    let Some(&caller) = h.links.get(&link) else { continue };
+                    let mut f = Vec::new();
+                    frame::begin(&mut f);
+                    f.extend_from_slice(h.fx.of(bytes));
+                    frame::seal(&mut f, frame::VERSION, &[]).expect("a listing seals");
+                    match caller {
+                        Caller::Server(server, nl) => self.dirs.owed.push((server, nl, f)),
+                        Caller::Client(client, link) => told.push((client, ClientEvent::Frame { link, bytes: f })),
                     }
                 }
                 Effect::End { link, .. } => ends.push(link),
             }
         }
+        for (client, e) in told {
+            self.client_event(client, e);
+        }
         for hl in ends {
-            if let Some((server, nl)) = self.dirs.host.as_mut().and_then(|h| h.links.remove(&hl)) {
-                self.directory_down(server, nl, now);
+            if let Some(caller) = self.dirs.host.as_mut().and_then(|h| h.links.remove(&hl)) {
+                self.caller_down(caller, now);
             }
         }
     }
@@ -485,7 +586,9 @@ mod tests {
         let _ = run_full_seed(&mut e, &mut d, 1);
         let w = e.world_mut();
         assert_eq!(w.directory_end(), None);
-        let (&hl, &(k, _)) = w.dirs.host.as_ref().expect("a machine hosts").links.iter().next().expect("a link");
+        let links = &w.dirs.host.as_ref().expect("a machine hosts").links;
+        let found = links.iter().find_map(|(&hl, c)| if let Caller::Server(k, _) = *c { Some((hl, k)) } else { None });
+        let (hl, k) = found.expect("a server's link");
         let address = ADDRESSES[ix(w.machines.name(k))];
         let ghost = Link::AnnounceResource { name: "ghost", id: resource_id(PROJECT, "ghost"), address };
         forge(w, hl, &ghost);
@@ -504,5 +607,44 @@ mod tests {
         assert!(red.starts_with("monitor: directory: (3) at the end no machine hosts the directory"), "{red}");
         w.dirs.host = host;
         assert_eq!(w.directory_end(), None);
+    }
+
+    /// A client's link to [`RENDEZVOUS`] (spec/HEAL.md 5.1): up with the
+    /// host's `HELLO`; its own `HELLO` and a `LOOKUP` in one frame are
+    /// answered with a `LISTING` of the name; with no host its dial fails
+    /// at once.
+    #[test]
+    fn a_client_looks_a_name_up_at_the_host() {
+        let cfg = FullConfig::DIRECTORY;
+        let (mut e, mut d) = (Exec::new(FullWorld::new(cfg)), Driver::new(cfg));
+        let _ = run_full_seed(&mut e, &mut d, 1);
+        let w = e.world_mut();
+        let client = cfg.servers;
+        while w.client_next(client).is_some() {}
+        assert!(w.client_rendezvous(client, 900, RENDEZVOUS));
+        assert!(matches!(w.client_next(client), Some(ClientEvent::Up { link: 900 })));
+        let Some(ClientEvent::Frame { link: 900, bytes }) = w.client_next(client) else { panic!("no HELLO") };
+        let read = frame::read(&bytes, frame::CAP).expect("the host's frame reads");
+        let m = read.messages().next().expect("a message");
+        let h = wire::link::hello(m.body).expect("a HELLO");
+        assert_eq!((m.verb, h.role, h.project), (frame::HELLO, Role::Directory, ""));
+        let mut f = Vec::new();
+        frame::begin(&mut f);
+        let hello = Hello { role: Role::Directory, ..Hello::client(PROJECT, frame::VERSION, [5; 16]) };
+        put_hello(&mut f, &hello).expect("a HELLO writes");
+        link_heal::put(&mut f, &Link::LookupResource { number: 4, name: "orders" }).expect("a LOOKUP writes");
+        frame::seal(&mut f, frame::VERSION, &[]).expect("the frame seals");
+        assert!(w.client_rendezvous_frame(client, 900, &f));
+        let Some(ClientEvent::Frame { link: 900, bytes }) = w.client_next(client) else { panic!("no LISTING") };
+        let read = frame::read(&bytes, frame::CAP).expect("the host's frame reads");
+        let m = read.messages().next().expect("a message");
+        let listing = link_heal::read(m.verb, m.flags, m.body).expect("a LISTING");
+        let Link::ListingAddresses { number: 4, addresses } = listing else { panic!("{listing:?}") };
+        assert!(addresses.count() > 0, "orders listed at no address");
+        assert!(w.client_rendezvous_close(client, 900));
+        let host = w.dirs.host.take();
+        assert!(w.client_rendezvous(client, 901, RENDEZVOUS));
+        assert!(matches!(w.client_next(client), Some(ClientEvent::Down { link: 901 })));
+        w.dirs.host = host;
     }
 }

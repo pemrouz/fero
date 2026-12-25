@@ -17,7 +17,7 @@ import { App, Draw, PART_LINK, type Still, TakeAway } from './app.ts'
 import { type History } from './history.ts'
 import { Watch, awayOf, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
-import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, churns, namesOf, resourceId, rests } from './wasm.ts'
+import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, churns, directs, namesOf, resourceId, rests } from './wasm.ts'
 
 /**
  * The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 5.1), and,
@@ -123,7 +123,8 @@ export class Endpoint {
     } finally {
       setCurrent(null)
     }
-    const servers = ADDRESSES.slice(0, namesOf(config))
+    // In a directory world the apps name no servers: they find them (spec/HEAL.md 5.1).
+    const servers = directs(config) ? [] : ADDRESSES.slice(0, namesOf(config))
     // The reads draw from a stream of their own, so the writes keep the draws they had.
     // On `methods`, the calls draw from a third stream, so the writes and reads keep theirs.
     const calls = config === 'methods' ? new Draw(mix(mix(mix(own)))) : null
@@ -131,6 +132,13 @@ export class Endpoint {
     const churn = churns(config) ? new Draw(mix(mix(mix(mix(own))))) : null
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn, config === 'still' ? still : null)
     this.app.onEnd = (part) => { this.watch.appEnded(part) }
+    this.watch.finds = directs(config)
+    if (config === 'dirhost' && index === 1) {
+      this.app.opensWhen = () => {
+        for (let s = 0; s < cfg.servers; s++) if (sim.gone(s)) return true
+        return false
+      }
+    }
     // Client 0's stop draws from a fifth stream, so the other draws stay `base`'s.
     this.#stopAt = (config === 'lapse' || rests(config, seed)) && index === 0 ? STOP_FROM + new Draw(mix(mix(mix(mix(mix(own)))))).below(STOP_SPAN) : null
     this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw, (config === 'base' || config === 'quiet') && sim.run().threads !== 'one' ? resourceId(PROJECT, 'orders') : null) : null
@@ -216,6 +224,7 @@ export class Endpoint {
         this.client.down(link)
       } else if (kind === 3) {
         this.#history.timed(() => this.watch.handed(link, frame))
+        this.fault ??= this.watch.found
         this.client.deliver(link, frame)
       } else throw new Error(`world: an event of kind ${kind}`)
     }

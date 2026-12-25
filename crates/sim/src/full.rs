@@ -597,8 +597,8 @@ impl Srv {
 
 /// One client's side of the world: what it is told, and its links.
 #[derive(Debug, Default)]
-struct Cli {
-    inbox: VecDeque<ClientEvent>,
+pub(crate) struct Cli {
+    pub(crate) inbox: VecDeque<ClientEvent>,
     links: BTreeMap<u32, u32>,
 }
 
@@ -698,7 +698,7 @@ pub struct FullWorld {
     cuts: BTreeMap<([u8; 16], u16), LogCut>,
     pub(crate) links: BTreeMap<u32, Link>,
     next_link: u32,
-    clients: Vec<Cli>,
+    pub(crate) clients: Vec<Cli>,
     pub(crate) monitor: Monitor,
     pub counters: Counters,
     dials: Dials,
@@ -2415,6 +2415,9 @@ impl FullWorld {
         out.trace.u8(1);
         out.trace.varint(u64::from(link));
         out.trace.bytes(address);
+        if self.client_rendezvous(client, link, address) {
+            return;
+        }
         let server = self.machines.at(address);
         let c = &mut self.clients[ix(client - self.cfg.servers)];
         let Some(server) = server.filter(|_| !c.links.contains_key(&link)) else {
@@ -2437,6 +2440,9 @@ impl FullWorld {
         out.trace.u8(3);
         out.trace.varint(u64::from(link));
         out.trace.u64(digest(bytes));
+        if self.client_rendezvous_frame(client, link, bytes) {
+            return;
+        }
         let Some(&wl) = self.clients[ix(client - self.cfg.servers)].links.get(&link) else { return };
         if !self.links.get(&wl).is_some_and(|l| l.opened[0]) {
             return;
@@ -2450,6 +2456,9 @@ impl FullWorld {
         out.trace.varint(u64::from(client));
         out.trace.u8(2);
         out.trace.varint(u64::from(link));
+        if self.client_rendezvous_close(client, link) {
+            return;
+        }
         let Some(wl) = self.clients[ix(client - self.cfg.servers)].links.remove(&link) else { return };
         self.send_item(wl, client, Item::Fin, out);
         if let Some(l) = self.links.get_mut(&wl) {

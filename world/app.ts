@@ -1,7 +1,8 @@
 // The app code a world client runs (server/DESIGN.md 2.1, "The app"): the Rust scripted client's
 // writes, made through the product client's API. At its first tick it opens each resource of its
-// configuration, its hosts the servers' addresses from its own index on. Client 0 also connects to
-// `orders` whole once its open resolves.
+// configuration, its hosts the servers' addresses from its own index on; in a directory world it
+// names none and finds them (spec/HEAL.md 5.1). Client 0 also connects to `orders` whole once its
+// open resolves.
 //
 // **The draws**, each tick before the heal, each kind from a stream of its own, so none moves the
 // client's own seeded bytes. A row or a call whose last write or call has not ended is skipped.
@@ -225,6 +226,9 @@ export class App {
   /** On `churn`, row `p3` taken away (`TakeAway`), set by the endpoint; null elsewhere. */
   takeAway: TakeAway | null = null
 
+  /** On `dirhost`, client 1's: its opens wait until this says the host's machine is killed (spec/HEAL.md 5.1). */
+  opensWhen: (() => boolean) | null = null
+
   constructor(index: number, process: number, servers: readonly string[], resources: readonly string[], draw: Draw, reads: Draw, client: Client, history: History, calls: Draw | null = null, churn: Draw | null = null, still: Still | null = null) {
     this.#still = still
     this.#calling = calls
@@ -250,6 +254,7 @@ export class App {
   /** The app's tick: its opens at the first, then a write drawn and a read drawn; in the heal no read, and a write only while `writeInHeal`. */
   tick(healing: boolean): void {
     if (!this.#asked) {
+      if (this.opensWhen !== null && !this.opensWhen()) return
       this.#asked = true
       for (const name of this.#resources) this.#open(name)
     }
@@ -605,7 +610,8 @@ export class App {
 
   #open(name: string): void {
     this.#opening++
-    open(name, { hosts: this.#hosts }).then((f) => {
+    // With no servers given, it finds them through the world's directory (spec/HEAL.md 5.1).
+    open(name, this.#hosts.length === 0 ? {} : { hosts: this.#hosts }).then((f) => {
       this.#opening--
       this.#opened.set(name, f)
       if (this.#still === null && this.#index === 0 && name === 'orders') {
@@ -657,7 +663,9 @@ export class App {
 
   /** What is still open, for a seed that does not settle. */
   unsettled(): string | null {
-    if (this.#opening > 0) return `${this.#opening} open not resolved`
+    if (!this.#asked) return 'its opens not made'
+    // Through the directory, an open that never resolves is `directory`'s (2) (spec/HEAL.md 5.1).
+    if (this.#opening > 0) return `${this.#hosts.length === 0 ? 'monitor: directory: (2) ' : ''}${this.#opening} open not resolved`
     if (this.#reading !== null) return `a read of ${this.#reading.resource} row ${this.#reading.row} not answered`
     const w = this.#writes.find((x) => !x.handle.settled)
     if (w !== undefined) return `a write to ${w.resource} row ${this.#key(w.part)} not answered`
