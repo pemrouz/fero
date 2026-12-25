@@ -21,7 +21,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `reader.rs` | the reader thread: a group's restore, and Raft's read-backs |
 | `tape.rs` | the tape writer thread; `Made`, what a Node was made with; `Trace`, a dir read back |
 | **The links** | |
-| `names.rs` | the members off `hosts`, and which of two dials |
+| `names.rs` | the members off `hosts`, this server's peer id, and which of two dials |
 | `link.rs` | one link's bytes, with no socket: frames cut and read, the `HELLO` checked |
 | `links.rs`, `links/` | the link threads: the port, the dials, the reads; a link's writes, the routing to kernel threads |
 | `sock.rs` | a link's socket, plain or (a test build) under TLS |
