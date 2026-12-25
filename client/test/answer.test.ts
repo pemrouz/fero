@@ -304,6 +304,18 @@ test('a leader\'s no-rows reaches the app as no-rows with what it names and its 
   }
 })
 
+test('only a leader\'s no-rows names a stream: its fenced and its bad-arg of a set name no such write (stream-rows.1)', async () => {
+  for (const [code, name] of [[51, 'fenced'], [7, 'bad-arg']] as const) {
+    const { s, f } = await manual()
+    const h = f.set([keyIn(0)], 1) as Handle<Ack>
+    await settle()
+    await answer(s, s.last(), { code })
+    const e = await rejection(h) as FeroError
+    assert.equal(e.code, name)
+    assert.doesNotMatch(e.message, /rows: false/, name)
+  }
+})
+
 // ---- Only the latest copy's answer counts ----
 
 test('only the latest copy\'s answer counts (client-sessions.1)', async () => {
