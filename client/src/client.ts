@@ -633,6 +633,9 @@ export class Client {
     return this.#finds ? soonest(at, this.#finder.next()) : at
   }
 
+  /** Whether a lookup through the directory is due or out (find.ts). */
+  finding(): boolean { return this.#finds && this.#finder.finding() }
+
   /**
    * On the line, every copy waiting out its line wait goes at once: the main thread saw a
    * leader change (a take's kind 3 item), so the wait's reason may have passed.

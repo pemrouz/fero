@@ -192,6 +192,12 @@ export class Finder {
     return false
   }
 
+  /** Whether a lookup is due or out. */
+  finding(): boolean {
+    for (const s of this.#seeds) if (s.at !== null || s.on !== null) return true
+    return false
+  }
+
   /** When the next lookup is due, or null. */
   next(): number | null {
     let at: number | null = null

@@ -385,7 +385,7 @@ export class Runner {
       let text = trap !== '' ? trap : e instanceof Red ? e.message : textOf(e)
       if (this.#healing) {
         for (const p of this.#endpoints) {
-          const open = p.app.unsettled()
+          const open = p.app.unsettled() ?? (p.client.finding() ? 'a lookup due or out' : null)
           if (open === null) continue
           text += `${text.endsWith(': ') ? '' : '; '}client ${p.at}: ${open}`
           break
@@ -639,6 +639,8 @@ export class Runner {
         if (row !== null) throw new Red(`tick ${this.#tick}`, `monitor: run-writes: server ${s.at} life ${s.life}: a handler's write to ${row} never ended, and the world has settled`)
       }
     }
+    // Nor while a client has a lookup due or out: its next step dials or reads (spec/HEAL.md 5.1).
+    if (this.#endpoints.some((p) => p.client.finding())) return false
     if (!(this.#endpoints.every((p) => p.app.settled()) && this.#servers.every((s) => s.app?.settled() ?? true) && this.sim.openAsks() === 0)) return false
     this.#lag = null
     this.#lag = this.#history.timed(() => this.#lagging())
