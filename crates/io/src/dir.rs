@@ -329,8 +329,12 @@ pub struct Life {
     lease: Lease,
 }
 
-/// Whether a file name carries epoch `e`: `<kind>-<e>` or `<kind>-<e>-<n>`.
+/// Whether a file name carries epoch `e`: `<kind>-<e>` or `<kind>-<e>-<n>`,
+/// or a resource id file's `resource-<name hash>-<e>` (SHAPES 6.1).
 fn carries(name: &str, e: u64) -> bool {
+    if let Some((hash, epoch)) = name.strip_prefix("resource-").and_then(|n| n.split_once('-')) {
+        return hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()) && epoch == e.to_string();
+    }
     let mut parts = name.split('-');
     let kind = parts.next().unwrap_or_default();
     !kind.is_empty() && parts.next() == Some(&e.to_string()) && parts.all(|p| p.parse::<u64>().is_ok())
