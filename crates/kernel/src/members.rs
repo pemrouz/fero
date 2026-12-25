@@ -662,6 +662,13 @@ impl Machines {
             .then(|| self.hosts.iter().filter_map(|h| h.row).map(|n| rows[ix(n)].peer))
     }
 
+    /// Whether a member of `name` may link: `hosts` names it, or names
+    /// none (HEAL 2.1, "The table's rows").
+    #[must_use]
+    pub fn named(&self, name: &[u8; 16]) -> bool {
+        self.hosts.is_empty() || self.hosts.iter().any(|h| h.name == *name)
+    }
+
     /// The rows of the machines `hosts` names that have one, in its order.
     pub fn hosts_rows(&self) -> impl Iterator<Item = u32> + '_ {
         self.hosts.iter().filter_map(|h| h.row)

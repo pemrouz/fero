@@ -356,11 +356,11 @@ fn seven() -> Vec<(u32, Vec<u8>, u32)> {
     vec![
         (0, hello(Role::Client, [0; 16]), 1),
         (0, hello_to("other", 1, Role::Client, [0; 16]), 2),
-        (0, hello(Role::Member, [9; 16]), 3),
+        (0, hello(Role::Member, [3; 16]), 3),
         (1, hex("f501000006000000aabbccdd030000000000"), 1),
         (2, Vec::new(), 0),
         (3, Vec::new(), 0),
-        (0, hello(Role::Member, [9; 16]), 4),
+        (0, hello(Role::Member, [3; 16]), 4),
     ]
 }
 

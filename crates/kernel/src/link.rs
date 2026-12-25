@@ -123,7 +123,8 @@ impl Links {
 
     /// A link comes up, with its peer's `HELLO` body; a member's goes to
     /// the table of machines `m`, at steady time `now`, its effects into
-    /// `fx`, and one the table refuses is closed `wrong-cluster`.
+    /// `fx`, and one the table refuses, or of a name `hosts` does not
+    /// name, is closed `wrong-cluster`.
     ///
     /// # Panics
     /// When `link` is up already: the caller's fault.
@@ -170,6 +171,12 @@ impl Links {
         }
         let mut l = Link { role: h.role, server: 0, peer: 0 };
         if h.role == Role::Member {
+            // A name `hosts` does not name, while it names any, is refused,
+            // as `io` refuses it (HEAL 2.1, "The table's rows").
+            if !m.named(&h.member) {
+                out.closed.push((link, WRONG_CLUSTER));
+                return;
+            }
             // While the table holds `hosts` alone, the lower member name
             // dials (spec/HEAL.md 2.1, "While the table holds `hosts` alone").
             let here = m.get(m.me()).and_then(|r| r.who).is_some_and(|me| me.name < h.member);
