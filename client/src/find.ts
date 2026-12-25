@@ -24,6 +24,8 @@ import { type Link, LinkFault, type Links } from './link.ts'
 
 /** The `rendezvous` a client with no `hosts` asks unless given (spec/HEAL.md 2.13). */
 export const RENDEZVOUS = '127.0.0.1:3376'
+/** The `rendezvous` of an open with `hosts`: none. */
+const NONE: readonly string[] = []
 /** The wait after the first lookup that names nothing, and the longest wait. */
 export const LOOK_MS = 100
 export const LOOK_MOST_MS = 5000
@@ -35,11 +37,11 @@ export class Seeds {
   readonly rendezvous: readonly string[]
   /** The addresses tried in turn: the hosts, a listing's, or the members a check named. */
   list: readonly string[]
-  /** The addresses a check dropped (`soft-directory.8`). */
-  readonly #dropped = new Set<string>()
+  /** The addresses a check dropped (`soft-directory.8`), made at the first. */
+  #dropped: Set<string> | null = null
   /** The list is the members a check named (`.9`); the addresses that failed since it was set. */
   #members = false
-  readonly #failed = new Set<string>()
+  #failed: Set<string> | null = null
   /** A check was answered while a lookup was out: its listing changes nothing. */
   #stale = false
   /** When the next lookup goes; null while none is to go. */
@@ -56,7 +58,7 @@ export class Seeds {
   constructor(name: string, hosts: readonly string[], rendezvous: readonly string[], now: number) {
     this.name = name
     this.list = hosts.slice()
-    this.rendezvous = hosts.length > 0 ? [] : rendezvous.length > 0 ? rendezvous.slice() : [RENDEZVOUS]
+    this.rendezvous = hosts.length > 0 ? NONE : rendezvous.length > 0 ? rendezvous.slice() : [RENDEZVOUS]
     this.at = hosts.length === 0 ? now : null
   }
 
@@ -65,7 +67,8 @@ export class Seeds {
 
   /** The address of turn `turn` that is not dropped, or null while there is none. */
   pick(turn: number): string | null {
-    const live = this.#dropped.size === 0 ? this.list : this.list.filter((a) => !this.#dropped.has(a))
+    const dropped = this.#dropped
+    const live = dropped === null || dropped.size === 0 ? this.list : this.list.filter((a) => !dropped.has(a))
     return live.length === 0 ? null : live[turn % live.length] as string
   }
 
@@ -78,7 +81,7 @@ export class Seeds {
    * listing that names nothing gives.
    */
   drop(address: string, now: number): boolean {
-    if (this.list.includes(address)) this.#dropped.add(address)
+    if (this.list.includes(address)) (this.#dropped ??= new Set()).add(address)
     if (this.pick(0) !== null) return true
     if (this.finds && this.at === null && this.on === null) this.#later(now)
     return false
@@ -99,9 +102,9 @@ export class Seeds {
       const members: string[] = []
       for (const g of check.groups) for (const m of g.members) if (!members.includes(m.address)) members.push(m.address)
       this.list = members
-      this.#dropped.clear()
+      this.#dropped?.clear()
       this.#members = true
-      this.#failed.clear()
+      this.#failed?.clear()
     })
   }
 
@@ -112,9 +115,9 @@ export class Seeds {
    */
   fail(address: string, now: number): void {
     if (!this.finds || !this.list.includes(address)) return
-    this.#failed.add(address)
+    const failed = (this.#failed ??= new Set()).add(address)
     if (this.at !== null || this.on !== null) return
-    for (const a of this.list) if (!this.#failed.has(a) && !this.#dropped.has(a)) return
+    for (const a of this.list) if (!failed.has(a) && this.#dropped?.has(a) !== true) return
     if (this.#members) this.at = now
     else this.#later(now)
   }
@@ -138,9 +141,9 @@ export class Seeds {
     }
     const kept = this.#members ? this.list.filter((a) => !addresses.includes(a)) : []
     this.list = [...addresses, ...kept]
-    this.#dropped.clear()
+    this.#dropped?.clear()
     this.#members = false
-    this.#failed.clear()
+    this.#failed?.clear()
     this.wait = 0
     return true
   }

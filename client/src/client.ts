@@ -52,6 +52,9 @@ import { FeroError, refused } from './error.ts'
 const readKey = (resource: string, steps: readonly unknown[]): { rows: string[], path: string[] } | FeroError =>
   steps.length === 0 ? { rows: [], path: [] } : textKey(resource, steps, { type: 'remove', value: undefined }, 'a read')
 
+/** The sooner of two times, or the one there is. */
+const soonest = (a: number | null, b: number | null): number | null => a === null || (b !== null && b < a) ? b : a
+
 /** What makes a client. */
 export interface ClientOptions {
   /** The client's project: its HELLO names it, and the server's must too. */
@@ -107,6 +110,8 @@ export class Client {
   readonly #links: Links
   /** The lookups of each resource opened with no `hosts` (find.ts). */
   readonly #finder: Finder
+  /** An open with no `hosts` was made: from then on the finder's lookups are walked. */
+  #finds = false
   /** At a stream's new life its old life's open attempts end `unknown` (2.4): their numbers went with it. */
   readonly #streams = new Streams(() => { this.#attempts.drop((a) => a.life !== a.stream.life, 'unknown', 'its stream began a new life') })
   readonly #opens: Opens
@@ -196,6 +201,7 @@ export class Client {
     const had = this.#opens.get(name)
     if (had !== undefined) return had
     const res = this.#opens.add(name, hosts, rendezvous)
+    if (hosts.length === 0) this.#finds = true
     if (this.#opens.get(SESSIONS) === undefined) {
       this.#opens.add(SESSIONS, hosts, rendezvous)
       // The lease's register, beside `#sessions`' hint (2.7).
@@ -623,9 +629,8 @@ export class Client {
    * client only on a wake ticks it then too (the server page's 2.12).
    */
   due(): number | null {
-    let at: number | null = null
-    for (const t of [this.#lease?.due ?? null, this.#attempts.nextWait(), this.#finder.next()]) if (t !== null && (at === null || t < at)) at = t
-    return at
+    const at = soonest(this.#lease?.due ?? null, this.#attempts.nextWait())
+    return this.#finds ? soonest(at, this.#finder.next()) : at
   }
 
   /**
@@ -649,7 +654,7 @@ export class Client {
 
   /** Whether a hint, an attempt or a subscription is due to go. */
   #due(): boolean {
-    return this.#finder.due(this.#now) || this.#opens.due() || this.#attempts.due() || this.reads.due()
+    return (this.#finds && this.#finder.due(this.#now)) || this.#opens.due() || this.#attempts.due() || this.reads.due()
   }
 
   /** Asks the driver for a drain, once until it comes. */
@@ -667,7 +672,7 @@ export class Client {
   drain(): Drained {
     this.#woken = false
     this.reads.send()
-    this.#finder.send(this.#now)
+    if (this.#finds) this.#finder.send(this.#now)
     this.#opens.send()
     this.#attempts.send()
     this.#streams.letGo((s) => this.#attempts.rides(s))
