@@ -57,7 +57,7 @@ use wire::answer::{Member, DONE, LAPSED};
 use wire::ask::{begin_ask, put_ask_mark, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::code::NO_LEADER;
-use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, SNAP};
+use wire::frame::{self, end_message, ANNOUNCE, ANSWER, ASK, DELTA, END, PING, SNAP, WITHDRAW};
 use wire::link::Role;
 use wire::raft::Kind;
 use wire::tape::{self, put_sessions, read_hand, Hand, Header};
@@ -272,12 +272,14 @@ impl T {
             seed: [7; 16],
             index_key: kernel::index::Key::FIXED,
             members: &MEMBERS,
+            disks: &[],
             dials: flow::Dials::default(),
             fresh_ms: 20,
             session_ms: SESSION_MS,
             election_ms: ELECTION_MS,
             consensus: dials,
             threads: Threads::Group { thread },
+            held: &[],
         };
         let mut t = T {
             node: Node::new(&o),
@@ -1167,9 +1169,9 @@ fn the_front_alone_pings_a_member_link_at_its_up_and_every_ping_ms() {
         let (mut front, mut b) = (T::with(0, dials), T::with(2, dials));
         b.open(ORDERS_NO, 1, ORDERS);
         front.step(NodeIn::LinkUp { link: PEER_LINK, hello: &hello(Role::Member, PEER) });
-        assert_eq!(front.verbs(PEER_LINK), [frame::PING], "the front's first frame on the link");
+        assert_eq!(front.verbs(PEER_LINK), [PING], "the front's first frame on the link");
         b.step(NodeIn::LinkUp { link: PEER_LINK, hello: &hello(Role::Member, PEER) });
-        assert!(!b.verbs(PEER_LINK).contains(&frame::PING), "group 1's thread at the link's up, ping_idle {idle}");
+        assert!(!b.verbs(PEER_LINK).contains(&PING), "group 1's thread at the link's up, ping_idle {idle}");
         for ms in 2..=301 {
             // The front answers an ask that names no open resource now and
             // then, so the link is never quiet for `ping_ms`.
@@ -1178,10 +1180,10 @@ fn the_front_alone_pings_a_member_link_at_its_up_and_every_ping_ms() {
                 assert_eq!(front.verbs(PEER_LINK), [ANSWER]);
             }
             front.tick(ms);
-            let want: &[u8] = if ms % 100 == 1 { &[frame::PING] } else { &[] };
+            let want: &[u8] = if ms % 100 == 1 { &[PING] } else { &[] };
             assert_eq!(front.verbs(PEER_LINK), want, "the front at {ms} ms, ping_idle {idle}");
             b.tick(ms);
-            assert!(!b.verbs(PEER_LINK).contains(&frame::PING), "group 1's thread at {ms} ms, ping_idle {idle}");
+            assert!(!b.verbs(PEER_LINK).contains(&PING), "group 1's thread at {ms} ms, ping_idle {idle}");
         }
     }
 }
@@ -1878,15 +1880,11 @@ impl Stream {
     }
 }
 
-/// Row 13 (spec/SHELL.md 2.15): two threads of a resource number their
-/// rows from 1 each, the journal interleaving them in one chain; each
-/// takes its marks by its own numbers; closed and opened again, each asks
-/// a restore by its own last row and its group, and restores from pieces
-/// of its group's rows alone, named by their chain numbers, which tile the
-/// chain from 1. Each copy comes back as it was, and each thread's own
-/// numbers run on after it. Red on a build whose restore names no group,
-/// and on one that checks a piece's rows as under `one`, every chain
-/// number from its first.
+/// Row 13 (spec/SHELL.md 2.15): two threads of a resource number their rows from 1 each, the journal interleaving them
+/// in one chain; each takes its marks by its own numbers; closed and opened again, each asks a restore by its own last
+/// row and its group, and restores from pieces of its group's rows alone, named by their chain numbers, which tile the
+/// chain from 1. Each copy comes back as it was, and each thread's own numbers run on after it. Red on a build whose
+/// restore names no group, and on one that checks a piece's rows as under `one`, every chain number from its first.
 #[test]
 fn row_13_marks_and_restores_by_own_numbers() {
     let (mut a, mut b) = two();
@@ -1957,14 +1955,11 @@ fn row_13_marks_and_restores_by_own_numbers() {
     assert!(past.is_err(), "a mark by the stream's last chain number is past the thread's own rows");
 }
 
-/// Row 13, the boot under `group`: a thread whose life
-/// begins on a journal that holds rows. Its first chain number is 1 (its
-/// own numbers start over), and `held` tells the journal holds rows, so
-/// the first open of a resource asks a restore by its own last row, 0, and
-/// its group; the rows come in pieces of the
-/// group's rows alone, and the copy comes back as the first life left it.
-/// Red on a build that reads `held` as `first_chain > 1`, which under
-/// `group` is never so, and starts the copy empty.
+/// Row 13, the boot under `group`: a thread whose life begins on a journal that holds rows. Its first chain number is 1
+/// (its own numbers start over), and `held` tells the journal holds rows, so the first open of a resource asks a
+/// restore by its own last row, 0, and its group; the rows come in pieces of the group's rows alone, and the copy comes
+/// back as the first life left it. Red on a build that reads `held` as `first_chain > 1`, which under `group` is never
+/// so, and starts the copy empty.
 #[test]
 fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
     let (mut a, mut b) = two();
@@ -2013,13 +2008,10 @@ fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
     }
 }
 
-/// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15): two follower
-/// threads take one leader frame in part, each the `APPEND` of its own
-/// group. Each tape puts the frame in its pointer form: the list, its own
-/// row of its batch by its own number, and the frame with that batch left
-/// out and the other group's batch still in, which `wire` puts back whole
-/// from the rows. Red with the other messages' batches left out too, and
-/// with `input-recorder.3` off.
+/// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15): two follower threads take one leader frame in part, each
+/// the `APPEND` of its own group. Each tape puts the frame in its pointer form: the list, its own row of its batch by
+/// its own number, and the frame with that batch left out and the other group's batch still in, which `wire` puts back
+/// whole from the rows. Red with the other messages' batches left out too, and with `input-recorder.3` off.
 #[test]
 fn kind_25_s_pointer_form_names_its_own_rows_alone() {
     // Two batches, one a group, as two leader threads made them.
@@ -2865,4 +2857,28 @@ fn the_hub_s_line_over_threads_that_share_groups() {
     }
     assert_eq!(line.call(8, &open_input("d"), &mut [], &mut door), 5);
     assert_eq!(line.router.threads(5), Some([2, 1]));
+}
+
+/// A directory link (spec/HEAL.md 2.13, "Announcements") under `Threads::Group`: every thread takes its up, the
+/// front alone pings it, and a resource's home thread, group 0's, alone announces it, at its open and on a new link,
+/// and withdraws it at its close. Red where each thread holding a group announces, or the front does not ping.
+#[test]
+fn a_resource_s_home_thread_alone_tells_the_directory() {
+    const D: u32 = kernel::DIRECTORY | 1;
+    let mut own = Vec::new();
+    wire::link::put_hello(&mut own, &wire::link::Hello::directory(1, [4; 16])).unwrap();
+    let mut t = [T::new(0), T::new(1), T::new(2)];
+    let up = |t: &mut T| t.step(NodeIn::LinkUp { link: D, hello: &own[6..] });
+    let verbs = |t: &[T; 3]| t.iter().map(|t| t.verbs(D)).collect::<Vec<_>>();
+    t.iter_mut().for_each(up);
+    assert!(t.iter().all(|t| t.out.closed.is_empty()), "a thread closed the directory link");
+    assert_eq!(verbs(&t), [vec![PING], vec![], vec![]]);
+    t[1].open(1, 0, "orders");
+    t[2].open(1, 1, "orders");
+    assert_eq!((t[1].verbs(D), t[2].verbs(D)), (vec![ANNOUNCE], vec![]));
+    t.iter_mut().for_each(|t| t.step(NodeIn::LinkDown { link: D }));
+    t.iter_mut().for_each(up);
+    assert_eq!(verbs(&t), [vec![PING], vec![ANNOUNCE], vec![]]);
+    t[1..].iter_mut().for_each(|t| t.form(&Hand::Close { resource: 1 }));
+    assert_eq!((t[1].verbs(D), t[2].verbs(D)), (vec![WITHDRAW], vec![]));
 }

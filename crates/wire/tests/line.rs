@@ -61,7 +61,7 @@ fn each_health_row_s_kind_is_the_page_s() {
     let page = section("10.5 Health");
     let row = page.lines().find(|l| l.starts_with("| 1 | row kind |")).expect("the row kinds");
     let rows = constants("health");
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 4);
     for (number, words) in rows {
         assert!(row.contains(&format!("{number} {words}")), "{number} {words} is not on the page");
     }

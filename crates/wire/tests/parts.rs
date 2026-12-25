@@ -9,8 +9,9 @@ use wire::answer::{put_answer, Answer};
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{put_change, Step, Type};
 use wire::flow::{self, begin_snap, end_snap, put_end, put_sub};
-use wire::frame::{self, begin, end_message, seal, ASK, CAP, DELTA, PING};
+use wire::frame::{self, begin, end_message, seal, ASK, CAP, DELTA, LISTING, PING};
 use wire::link::{put_hello, put_ping, Hello, Ping, Role};
+use wire::link_heal::{self, Link};
 use wire::num::put_u32;
 use wire::parts::{read, Body, Limits, Parts};
 use wire::raft::{self, AppendHead, Head as RaftHead, Kind, Vote};
@@ -218,6 +219,51 @@ fn a_member_may_send_answers_and_raft_verbs_and_a_client_may_not() {
     }
 }
 
+/// A directory's link (spec/HEAL.md 2.13; SHAPES 7.3): a server takes a
+/// `PING` and a `LISTING` from a directory, and nothing else; and a
+/// directory's verbs from a member or a client alone, never.
+#[test]
+fn a_directory_sends_pings_and_listings_and_nothing_else() {
+    let mut listing = Vec::new();
+    link_heal::put_listing_addresses(&mut listing, 7, &["10.0.0.7:47101"]).unwrap();
+    let f = frame_of(&[from_anyone()[0].clone(), listing.clone()], frame::VERSION);
+    let p = read_as(&f, Role::Directory, &LIMITS).unwrap();
+    assert_eq!(p.messages.iter().map(|m| m.verb).collect::<Vec<_>>(), [PING, LISTING]);
+    assert_eq!(p.body(&f, &p.messages[1]), &listing[6..]);
+    for m in from_anyone().into_iter().skip(1).chain(from_a_member()) {
+        let f = frame_of(&[m], frame::VERSION);
+        assert_eq!(read_as(&f, Role::Directory, &LIMITS), Err(Refused::BadVerb));
+    }
+    let announce = |m: &Link<'_>| {
+        let mut out = Vec::new();
+        link_heal::put(&mut out, m).unwrap();
+        out
+    };
+    let theirs = [
+        listing,
+        announce(&Link::AnnounceResource { name: "orders", id: [6; 16], address: "10.0.0.7:47101" }),
+        announce(&Link::WithdrawResource("orders")),
+        announce(&Link::LookupResource { number: 1, name: "orders" }),
+    ];
+    for m in theirs {
+        let f = frame_of(core::slice::from_ref(&m), frame::VERSION);
+        for role in [Role::Client, Role::Member] {
+            assert_eq!(read_as(&f, role, &LIMITS), Err(Refused::BadVerb), "verb {:#04x}", m[0]);
+        }
+        if m[0] != LISTING {
+            assert_eq!(read_as(&f, Role::Directory, &LIMITS), Err(Refused::BadVerb), "verb {:#04x}", m[0]);
+        }
+    }
+    // A listing that does not read is refused as its reader refuses it.
+    let mut bad = Vec::new();
+    link_heal::put_listing_addresses(&mut bad, 7, &[]).unwrap();
+    bad[1] = 0;
+    bad.push(0);
+    let n = u32::from_le_bytes(bad[2..6].try_into().unwrap()) + 1;
+    bad[2..6].copy_from_slice(&n.to_le_bytes());
+    assert_eq!(read_as(&frame_of(&[bad], frame::VERSION), Role::Directory, &LIMITS), Err(Refused::Trailing));
+}
+
 #[test]
 fn a_hello_a_picture_or_a_delta_is_never_taken() {
     let mut hello = Vec::new();
@@ -228,7 +274,7 @@ fn a_hello_a_picture_or_a_delta_is_never_taken() {
     end_snap(&mut snap, at, 0).unwrap();
     for m in [hello, snap, msg(DELTA, 0, &[0])] {
         let f = frame_of(&[from_anyone()[0].clone(), m], frame::VERSION);
-        for role in [Role::Client, Role::Member] {
+        for role in [Role::Client, Role::Member, Role::Directory] {
             assert_eq!(read_as(&f, role, &LIMITS), Err(Refused::BadVerb));
         }
     }

@@ -195,10 +195,7 @@ impl Node {
     fn again(&mut self, link: u32, e: Relay, out: &mut NodeOut) {
         let leader =
             self.resources[&e.resource].groups[wire::num::ix(u32::from(e.group))].as_ref().and_then(|h| h.leader);
-        let to = leader
-            .filter(|&l| l != self.me)
-            .and_then(|l| self.links.member(&self.cluster[wire::num::ix(l)].id))
-            .unwrap_or(link);
+        let to = leader.filter(|&l| l != self.me).and_then(|l| self.link_of(l)).unwrap_or(link);
         let mut keys = core::mem::take(&mut self.keys);
         let a = read_ask(e.flags, &e.body, &mut keys).expect("kernel: a kept ask reads, as it did at the frame");
         self.keys = keys;

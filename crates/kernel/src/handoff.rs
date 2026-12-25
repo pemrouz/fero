@@ -127,9 +127,11 @@ impl Node {
         );
         match *h {
             Hand::Leader { resource, group, term, leader } => {
+                // Forms 1 and 5 name a leader by its peer id, since each
+                // thread numbers its own machines (spec/HEAL.md 2.1).
+                let leader = self.number_of_peer(leader);
                 let Some(r) = self.resources.get_mut(&resource) else { return };
                 if r.id == group.resource && group.group < 2 && !r.holds(group.group) {
-                    let leader = leader.checked_sub(1).and_then(|l| u32::try_from(l).ok());
                     r.other.leader = Some((term, leader));
                 }
             }
@@ -151,9 +153,9 @@ impl Node {
                 }
             }
             Hand::Half { resource, leader, rows, .. } => {
+                let leader = self.number_of_peer(leader);
                 let Some(r) = self.resources.get_mut(&resource) else { return };
                 if r.holds(0) && !r.holds(1) {
-                    let leader = leader.checked_sub(1).and_then(|l| u32::try_from(l).ok());
                     r.other.half = Some((leader, rows));
                     self.touch(resource);
                 }
@@ -184,10 +186,10 @@ impl Node {
                 self.drop_sub(link, sub);
                 hand(&mut self.handing, HandTo::Io, h);
             }
-            Hand::Open { resource, group, name, options } => self.open_group(resource, group, name, options),
+            Hand::Open { resource, group, name, options } => self.open_group(resource, group, name, options, out),
             Hand::Close { resource } => {
                 if self.resources.contains_key(&resource) {
-                    self.close(resource);
+                    self.close(resource, out);
                 }
             }
             Hand::Fresh { resource, point } => {
@@ -231,7 +233,7 @@ impl Node {
                 let now = (h.heard.max(h.term.unwrap_or(0)), h.leader);
                 if h.told != Some(now) {
                     h.told = Some(now);
-                    let leader = now.1.map_or(0, |l| u64::from(l) + 1);
+                    let leader = crate::machines::peer_of(&self.machines, now.1);
                     let to = HandTo::Group { resource: number, group: 1 - group };
                     let g = wire::tape::Group { resource: id, group };
                     hand(&mut self.handing, to, &Hand::Leader { resource: number, group: g, term: now.0, leader });
@@ -242,7 +244,7 @@ impl Node {
                 if group == 1 && !other && applied {
                     let mut rows = 0u64;
                     h.g.rows(&r.chunks, &mut |_, _, _| rows += 1);
-                    half = Some((h.leader.map_or(0, |l| u64::from(l) + 1), rows));
+                    half = Some((crate::machines::peer_of(&self.machines, h.leader), rows));
                 }
             }
             if let Some((leader, rows)) = half {

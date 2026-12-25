@@ -96,10 +96,11 @@ const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 /// two that replay it (`replay.rs`, 2.7, and `replay_hub.rs`, the line of a
 /// server of several threads), the world's disk (`full_disk.rs`,
 /// spec/SHELL.md 5.1), the server of several kernel threads
-/// (`full_threads.rs`, spec/SHELL.md 2.15), and no other. So no other file
+/// (`full_threads.rs`, spec/SHELL.md 2.15), the world's soft directory
+/// (`full_directory.rs`, spec/HEAL.md 5.1), and no other. So no other file
 /// can hand a plain-side file `wire`'s or the kernel's code, whatever the
 /// manifest says.
-const DRIVES_THE_KERNEL: [&str; 13] = [
+const DRIVES_THE_KERNEL: [&str; 14] = [
     "beside/kernel_copy.rs",
     "kernel_events.rs",
     "full.rs",
@@ -109,6 +110,7 @@ const DRIVES_THE_KERNEL: [&str; 13] = [
     "full_lapse.rs",
     "full_disk.rs",
     "full_threads.rs",
+    "full_directory.rs",
     "full_journal.rs",
     "full_trace.rs",
     "replay.rs",
@@ -180,9 +182,10 @@ fn sim_source_keeps_the_rules() {
 }
 
 /// The dependencies of the manifest, line for line.
-const DEPENDENCIES: [&str; 4] = [
+const DEPENDENCIES: [&str; 5] = [
     "raft = { path = \"../raft\" }",
     "kernel = { path = \"../kernel\", features = [\"switch\", \"tally\"] }",
+    "directory = { path = \"../directory\" }",
     "wire = { path = \"../wire\" }",
     "rule = { path = \"../rule\", features = [\"switch\"] }",
 ];

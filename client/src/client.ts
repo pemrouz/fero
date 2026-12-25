@@ -9,7 +9,7 @@
 // link for its attempt to end before it.
 //
 // It joins the parts, and each keeps its own state: the links (link.ts), the opens with their
-// hints and routes (opens.ts, route.ts), the session and the other streams (stream.ts), the
+// hints and routes (opens.ts, route.ts), the lookups of a client with no `hosts` (find.ts), the session and the other streams (stream.ts), the
 // attempts not ended (attempts.ts), what waits for a selection to catch up (behind.ts), the
 // selections (select.ts) and the lease (lease.ts). A verb's checks at issue are in a file of
 // their own (write.ts, batch.ts, room.ts, setfn.ts, call.ts, get.ts, connect.ts), between the
@@ -20,8 +20,10 @@ import { randomBytes } from './world.ts'
 import { type Printer, printer } from './fault.ts'
 import { EMPTY, END_CODE, STALE_ATTEMPT } from './codec/code.ts'
 import { type Answer, readAnswer } from './codec/answer.ts'
-import { ANSWER, DELTA, END, HELLO, PING, SNAP, type Message } from './codec/frame.ts'
+import { ANSWER, DELTA, END, HELLO, LISTING, PING, SNAP, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
+import { readListing } from './codec/heal.ts'
+import { Finder } from './find.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
 import { type Drained, type Link, LinkFault, Links } from './link.ts'
 import { Behind } from './behind.ts'
@@ -49,6 +51,9 @@ import { FeroError, refused } from './error.ts'
 /** A read's key: none on the root; else a row and a path, checked as a write's key is. */
 const readKey = (resource: string, steps: readonly unknown[]): { rows: string[], path: string[] } | FeroError =>
   steps.length === 0 ? { rows: [], path: [] } : textKey(resource, steps, { type: 'remove', value: undefined }, 'a read')
+
+/** The sooner of two times, or the one there is. */
+const soonest = (a: number | null, b: number | null): number | null => a === null || (b !== null && b < a) ? b : a
 
 /** What makes a client. */
 export interface ClientOptions {
@@ -103,6 +108,10 @@ export class Client {
   #woken = false
   #now: number
   readonly #links: Links
+  /** The lookups of each resource opened with no `hosts` (find.ts). */
+  readonly #finder: Finder
+  /** An open with no `hosts` was made: from then on the finder's lookups are walked. */
+  #finds = false
   /** At a stream's new life its old life's open attempts end `unknown` (2.4): their numbers went with it. */
   readonly #streams = new Streams(() => { this.#attempts.drop((a) => a.life !== a.stream.life, 'unknown', 'its stream began a new life') })
   readonly #opens: Opens
@@ -127,6 +136,7 @@ export class Client {
     this.#fault = opts.fault ?? ((link, e) => print(`link ${link}`, e))
     this.#now = opts.now ?? 0
     this.#links = new Links(opts.project, opts.line === true)
+    this.#finder = new Finder(this.#links)
     const b = randomBytes(2)
     this.span = 1000 + (((b[0] as number) | ((b[1] as number) << 8)) % 1001)
     const clock = (): number => this.#now
@@ -150,7 +160,7 @@ export class Client {
     if (!(lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
     this.reads = new Selections(net)
     this.#behind = new Behind(this.reads)
-    this.#opens = new Opens(net, this.#links, this.reads, (res, fresh) => { this.#attempts.learned(res, fresh) })
+    this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => { this.#attempts.learned(res, fresh) })
     this.#attempts = new Attempts(net, this.#links, this.#opens, this.#streams, this.reads, this.#behind, this.tally, lineWait)
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
     this.#lease = lease ? new Lease(this.sessionMs()) : null
@@ -183,15 +193,17 @@ export class Client {
   // ---- The open (2.2) ----
 
   /**
-   * Opens `name` on `seeds`, or gives it if it is open already. At the client's first open,
-   * `#sessions`' hint goes beside its own, to the same seed (2.2 step 2).
+   * Opens `name` on its `hosts`, or, with none, through `rendezvous` (find.ts), or gives it if it
+   * is open already. At the client's first open, `#sessions`' hint goes beside its own, to the
+   * same seed, or found as it is found (2.2 step 2).
    */
-  resource(name: string, seeds: readonly string[]): Resource {
+  resource(name: string, hosts: readonly string[], rendezvous: readonly string[] = []): Resource {
     const had = this.#opens.get(name)
     if (had !== undefined) return had
-    const res = this.#opens.add(name, seeds)
+    const res = this.#opens.add(name, hosts, rendezvous)
+    if (hosts.length === 0) this.#finds = true
     if (this.#opens.get(SESSIONS) === undefined) {
-      this.#opens.add(SESSIONS, seeds)
+      this.#opens.add(SESSIONS, hosts, rendezvous)
       // The lease's register, beside `#sessions`' hint (2.7).
       if (this.#lease !== null) this.#leaseRegister()
     }
@@ -574,7 +586,8 @@ export class Client {
     const link = this.#links.get(id)
     if (link === undefined || link.state !== 'dialing') return
     link.state = 'up'
-    this.#opens.up(link)
+    // A directory link's lookups go at the next drain.
+    if (!link.directory) this.#opens.up(link)
     this.#attempts.up(link)
     this.#poke()
   }
@@ -616,10 +629,12 @@ export class Client {
    * client only on a wake ticks it then too (the server page's 2.12).
    */
   due(): number | null {
-    const renew = this.#lease?.due ?? null
-    const wait = this.#attempts.nextWait()
-    return renew === null || wait === null ? renew ?? wait : Math.min(renew, wait)
+    const at = soonest(this.#lease?.due ?? null, this.#attempts.nextWait())
+    return this.#finds ? soonest(at, this.#finder.next()) : at
   }
+
+  /** Whether a lookup through the directory is due or out (find.ts). */
+  finding(): boolean { return this.#finds && this.#finder.finding() }
 
   /**
    * On the line, every copy waiting out its line wait goes at once: the main thread saw a
@@ -642,7 +657,7 @@ export class Client {
 
   /** Whether a hint, an attempt or a subscription is due to go. */
   #due(): boolean {
-    return this.#opens.due() || this.#attempts.due() || this.reads.due()
+    return (this.#finds && this.#finder.due(this.#now)) || this.#opens.due() || this.#attempts.due() || this.reads.due()
   }
 
   /** Asks the driver for a drain, once until it comes. */
@@ -660,6 +675,7 @@ export class Client {
   drain(): Drained {
     this.#woken = false
     this.reads.send()
+    if (this.#finds) this.#finder.send(this.#now)
     this.#opens.send()
     this.#attempts.send()
     this.#streams.letGo((s) => this.#attempts.rides(s))
@@ -671,6 +687,7 @@ export class Client {
   // ---- Reading ----
 
   #message(link: Link, m: Message): void {
+    if (link.directory) return this.#directory(link, m)
     switch (m.verb) {
       case HELLO: {
         if (link === this.#links.line) throw new LinkFault('a HELLO on the line')
@@ -699,6 +716,26 @@ export class Client {
     }
   }
 
+  /**
+   * A message on a directory link (spec/HEAL.md 2.13): the directory's `HELLO`, of role 3 and no
+   * project, then `LISTING`s. A listing that names an address lets its resource's hints go.
+   */
+  #directory(link: Link, m: Message): void {
+    if (m.verb === HELLO) {
+      if (link.peer !== null) throw new LinkFault('a second HELLO')
+      const h = readHello(m.body)
+      if (h.role !== 'directory' || h.project !== '') throw new LinkFault(`a directory link's HELLO of a ${h.role} of the project ${h.project}`)
+      link.peer = h
+      return
+    }
+    if (m.verb !== LISTING) throw new LinkFault(`a message of verb ${m.verb} on a directory link`)
+    if (link.peer === null) throw new LinkFault('a LISTING before the directory\'s HELLO')
+    const s = this.#finder.listing(link, readListing(m.body), this.#now)
+    const res = s === null ? undefined : this.#opens.get(s.name)
+    if (res !== undefined && res.seeds === s && s.pick(0) !== null && s.at === null) this.#opens.found(res)
+    else if (this.#due()) this.#poke()
+  }
+
   /** One answer, by 2.4's table. Only the latest copy's counts (`client-sessions.1`). */
   #answer(link: Link, ans: Answer): void {
     const sent = link.asks.get(ans.ask)
@@ -712,9 +749,17 @@ export class Client {
     else this.#attempts.answer(link, sent.attempt, sent.copy, ans)
   }
 
-  /** A link is lost: its hints, its copies and its subscriptions go elsewhere. */
+  /**
+   * A link is lost: its hints, its copies and its subscriptions go elsewhere, and the member there
+   * has failed (`soft-directory.9`). A directory link's lookups go again later.
+   */
   #lose(link: Link): void {
     this.#links.drop(link)
+    if (link.directory) {
+      this.#finder.lost(link, this.#now)
+      return
+    }
+    this.#finder.failed(link.address, this.#now)
     this.#opens.lost(link)
     this.#attempts.lost(link)
     link.asks.clear()

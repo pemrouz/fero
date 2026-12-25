@@ -27,16 +27,15 @@ fn a_frame_and_a_ping_name_no_heap_word() {
     let effects = "into the effects' lists, which the caller empties and which keep their room";
     Source::of(env!("CARGO_MANIFEST_DIR"), "members.rs").none_but(
         &[
-            ("pub address: String,", "a machine's address, held in its row"),
-            ("numbers: BTreeMap<", "each row's number by its peer id, which only a new machine grows"),
-            ("hosts: BTreeMap<", "the hosts file, read once"),
+            ("address: String,", "a machine's address, held in its row and in `hosts`"),
+            ("struct Numbers(", "each row's number by its peer id, shared with Node's drive"),
+            ("fn clone(&self) -> Numbers", "a clone of the table, a map of its own"),
+            ("fn insert(", "each row's number by its peer id, which only a new machine grows"),
             ("-> Machines {", "made once"),
             ("pub fn up(", "a link that comes up"),
             ("pub fn members(&mut self", "a new record of the machines"),
             ("pub fn listing(", "a directory's listing"),
-            ("fn make(", "a new machine"),
             ("fn address(", "a machine's new address"),
-            ("pub fn room(", "the room held, for the tally"),
         ],
         &[("fx.changes.push(", effects), ("fx.dials.push(", effects)],
     );
@@ -55,7 +54,7 @@ fn round(t: &mut kernel::members::Machines, fx: &mut kernel::members::Fx, now: &
         t.frame(n, *now, fx);
         t.ping(n, flags, *now, fx);
         t.down(n, 1_000 + n - 1);
-        t.up(1_000 + n - 1, n % 2 == 1, who(1 + u8::try_from(n).unwrap(), 9), *now, fx).unwrap();
+        t.up(1_000 + n - 1, who(1 + u8::try_from(n).unwrap(), 9), *now, fx).unwrap();
     }
     let told = fx.changes.len();
     for _ in 0..1_000 {
@@ -80,7 +79,7 @@ fn a_tick_at_rest_looks_at_no_row() {
     let (mut t, mut fx) = table();
     let machines: u32 = 64;
     for k in 0..machines {
-        t.up(1_000 + k, true, who(2 + u8::try_from(k).unwrap(), 9), T0, &mut fx).unwrap();
+        t.up(1_000 + k, who(2 + u8::try_from(k).unwrap(), 9), T0, &mut fx).unwrap();
     }
     fx.clear();
     let mut now = T0;
@@ -109,7 +108,7 @@ fn a_warm_table_takes_no_room_on_the_hot_path() {
     let machines: u32 = 64;
     for k in 0..machines {
         let w = who(2 + u8::try_from(k).unwrap(), 9);
-        let n = t.up(1_000 + k, k % 2 == 0, w, T0, &mut fx).unwrap();
+        let n = t.up(1_000 + k, w, T0, &mut fx).unwrap();
         assert_eq!(t.server(peer(w)), Some(n));
     }
     fx.clear();

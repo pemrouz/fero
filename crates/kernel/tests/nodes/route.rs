@@ -68,6 +68,73 @@ fn n_route_a_check_that_fails_gets_wrong_cluster_alone() {
 }
 
 #[test]
+fn n_route_a_check_of_a_name_the_journal_held_but_not_open_gets_retry() {
+    // spec/HEAL.md 2.13, "An open that comes too early": the journal held
+    // rows of "later" and of `NAME`, and this life has opened neither.
+    let held = [resource_id("shop", "later"), id()];
+    let mut t = T::made(&NodeOpts { held: &held, ..OPTS });
+    t.client(1);
+    let early = A { retry: Some(kernel::EARLY_MS), ..a(1, 0, RETRY) };
+    let asks = [
+        W { check: Some(("later", 1, 0)), ..w(0, 0, 1) },
+        W { kind: AskKind::Hint, ..w(1, 0, 1) },
+        // Field 3 naming the name's own id passes too.
+        W { resource: id(), ..w(2, 0, 1) },
+    ];
+    let want = [early.clone().sent(), A { ask: 1, ..early.clone() }.sent(), A { ask: 2, ..early }.sent()];
+    assert_eq!(t.send(1, &asks), want);
+    // A name the journal did not hold, another id in field 3, a version
+    // not spoken or another incarnation: `wrong-cluster`, as before.
+    let other = resource_id("shop", "other");
+    let bad = [
+        W { check: Some(("other", 1, 0)), ..w(3, 0, 1) },
+        W { resource: other, check: Some(("later", 1, 0)), ..w(4, 0, 1) },
+        W { check: Some(("later", 2, 0)), ..w(5, 0, 1) },
+        W { check: Some(("later", 1, 1)), ..w(6, 0, 1) },
+        W { resource: id(), ..w(7, 0, 1).plain() },
+    ];
+    let want: Vec<Sent> = (3..8).map(|n| a(1, n, WRONG_CLUSTER).sent()).collect();
+    assert_eq!(t.send(1, &bad), want);
+    // Once the name is open, its check passes.
+    assert_eq!(t.open(NAME), 1);
+    assert_eq!(t.send(1, &[w(8, 0, 1)]), [a(1, 8, NO_LEADER).hints(NONE).sent()]);
+    t.done();
+}
+
+#[test]
+fn n_route_a_held_name_opened_and_closed_in_this_life_gets_wrong_cluster() {
+    // spec/HEAL.md 2.13's pick: a dir holds a name's id until its app
+    // closes the name in this life. Under one thread, by the Node's close.
+    let held = [id()];
+    let mut t = T::made(&NodeOpts { held: &held, ..OPTS });
+    t.client(1);
+    let n = t.open(NAME);
+    t.step(NodeIn::Line(LineCall::Close { resource: n }));
+    assert_eq!(t.send(1, &[w(0, 0, 1)]), [a(1, 0, WRONG_CLUSTER).sent()]);
+    t.done();
+    // Under a thread a group, at the front, by the records of the calls: the
+    // hub numbers each name not open from 1, and a close names its number.
+    let mut f = T::made(&NodeOpts { held: &held, threads: kernel::Threads::Group { thread: 0 }, ..OPTS });
+    f.client(1);
+    let call = |f: &mut T, e: &tape::Event<'_>| {
+        let mut input = Vec::new();
+        tape::put_body(&mut input, e);
+        f.step(NodeIn::Called { call: 8, input: &input, threads: &[] });
+    };
+    let early = A { retry: Some(kernel::EARLY_MS), ..a(1, 0, RETRY) };
+    call(&mut f, &tape::Event::Open { name: "other", options: &[8, 0] });
+    call(&mut f, &tape::Event::Open { name: NAME, options: &[8, 0] });
+    // A check the links still route to the front while the name is open.
+    assert_eq!(f.send(1, &[w(0, 0, 1)]), [early.clone().sent()]);
+    call(&mut f, &tape::Event::Open { name: NAME, options: &[8, 0] });
+    call(&mut f, &tape::Event::Close { resource: 1 });
+    assert_eq!(f.send(1, &[w(1, 0, 1)]), [A { ask: 1, ..early }.sent()]);
+    call(&mut f, &tape::Event::Close { resource: 2 });
+    assert_eq!(f.send(1, &[w(2, 0, 1)]), [a(1, 2, WRONG_CLUSTER).sent()]);
+    f.done();
+}
+
+#[test]
 fn n_route_a_write_at_the_leader_is_answered_at_its_commit() {
     let mut t = T::cluster();
     t.gain(0, 1);

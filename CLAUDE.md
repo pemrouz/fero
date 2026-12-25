@@ -59,7 +59,7 @@ Every change leaves the part it touches simpler than it found it. This is part o
 | crates/flow | the server's half of the live link: fan-out to subscriptions | [client DESIGN](client/DESIGN.md) 2.10 |
 | crates/directory | who holds which resource | [HEAL](spec/HEAL.md) 2.13 |
 | crates/raft, raft-harness | etcd's Raft, ported (Apache-2.0, see NOTICE), and its tests | [README](crates/raft/README.md) |
-| crates/io | the shell: dir, journal, links, kernel threads, recorder | [SHELL](spec/SHELL.md) |
+| crates/io | the shell: dir, journal, links, kernel threads, the directory host, recorder | [SHELL](spec/SHELL.md) |
 | crates/node | the addon Node loads | [SHELL](spec/SHELL.md) 2.8 |
 | crates/rule | the rule marker, the runner of a crate's plants, a test run again with a rule off | [README](spec/README.md) |
 | crates/scan | Rust source read for each crate's `tests/rules.rs` | its head |
@@ -67,7 +67,7 @@ Every change leaves the part it touches simpler than it found it. This is part o
 | crates/codec-guard | the same records through Rust and through the client, rows compared | [SHELL](spec/SHELL.md) 5.6 |
 | server/ | the server's TypeScript: the line, the main thread, methods, config | [DESIGN](server/DESIGN.md), [SURFACE](spec/SURFACE.md) |
 | server/derive/ | the deriver | [DESIGN](server/derive/DESIGN.md) |
-| client/ | the client: lens, writes, reads, session, its own codec | [DESIGN](client/DESIGN.md), [SURFACE](spec/SURFACE.md) |
+| client/ | the client: lens, writes, reads, session, finding, its own codec | [DESIGN](client/DESIGN.md), [SURFACE](spec/SURFACE.md) |
 | world/ | the test world: whole servers and clients under seeded chaos; the viewer, the debugger | [README](world/README.md), [RECORDER](spec/RECORDER.md) |
 | examples/ | runnable examples, each a user's copy | [01](examples/01/README.md) |
 | perf/ | timed pins, the laptop's sheet | [SHELL](spec/SHELL.md) 5.5, kernel [DESIGN](crates/kernel/DESIGN.md) 5.6 |

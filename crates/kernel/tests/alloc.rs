@@ -813,12 +813,14 @@ mod room {
                         seed: [u8::try_from(n).unwrap() + 1; 16],
                         index_key: kernel::index::Key::FIXED,
                         members: &THREE,
+                        disks: &[],
                         dials: flow::Dials::default(),
                         fresh_ms: 20,
                         session_ms: 1_500,
                         election_ms: 10,
                         consensus: Dials { tick_ms: 1, ..Dials::default() },
                         threads: kernel::Threads::One,
+                        held: &[],
                     };
                     nodes.push((Node::new(&o), Tape::off(), NodeOut::default()));
                 }
@@ -1050,8 +1052,8 @@ mod room {
 const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("mod.rs", "BTreeMap", 11, false, "the copies, and a leader's matches, pins and reads in flight, by key: grown at an open, a new voter or a read-back; how many rows each resource's copies handed out this life (2 of the 11): grown at a resource's first row"),
     ("mod.rs", "VecDeque::new", 2, false, "the held answers' queue and the restores' queue, made once; they grow to the most held at once"),
-    ("mod.rs", "Vec::new", 15, false, "the drive's lists, made once (12), and its turns, which grow at an open (1), each kept with its room; a tick's list of the voters' progress (1), once a tick; with the tally only, the list of what the steps did, made once the world asks (1)"),
-    ("mod.rs", "collect(", 4, false, "a tail at a gain or a drop (2), a read-back's entries (1), a restore's tail (1)"),
+    ("mod.rs", "Vec::new", 16, false, "the drive's lists, made once (12), the copies' voters, empty until they are known (1), and its turns, which grow at an open (1), each kept with its room; a tick's list of the voters' progress (1), once a tick; with the tally only, the list of what the steps did, made once the world asks (1)"),
+    ("mod.rs", "collect(", 5, false, "a tail at a gain or a drop (2), a read-back's entries (1), a restore's tail (1), the servers' Raft ids at the drive's making (1)"),
     ("mod.rs", ".clone()", 5, false, "a copy's log handle (1); a restore's batches, copied in (1), and its entries' handles (1); an applied entry's handle, a count and no heap block (1); with the tally only, once the world asks, each batch sealed, kept for its `after-lapse` monitor (1; no server's build has it)"),
     ("mod.rs", "to_vec", 2, true, "each entry row's batch, copied out of the entry's handle, since a row goes to the journal's thread and a handle cannot (1, steady, on every copy); a read-back's batches, copied in (1)"),
     ("mod.rs", "vec!", 1, false, "the turns of the Raft tick, made once"),
@@ -1067,11 +1069,11 @@ const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("verbs.rs", "to_vec", 3, true, "each entry's batch copied out of its frame, whose buffer the link reuses, into the entry's handle: the copy and the handle, two heap calls a batch (1, steady on a follower); a context (2)"),
     ("verbs.rs", "collect(", 1, true, "an APPEND's entries, one list a message (steady on a follower)"),
     ("verbs.rs", "vec!", 2, false, "a read index's one entry, asked or given"),
+    ("peers.rs", "Default::default", 1, false, "a voter's change's absent fields, once a copy that started with none at its voters' coming: no heap block"),
     ("ping.rs", "BTreeMap", 2, false, "the member links' times, grown at a new link"),
-    ("hush.rs", "vec!", 1, false, "each server's ping time, made once"),
     ("hush.rs", "Box", 3, false, "the quiet copies' shared part, boxed once at the drive's making so the drive moves no more bytes at each settle"),
     ("mod.rs", "Box", 1, false, "the drive's boxed quiet part: no heap call past its making"),
-    ("hush.rs", "Vec::new", 5, false, "the quiet copies' lists, made once, each kept with its room"),
+    ("hush.rs", "Vec::new", 8, false, "the quiet copies' lists, made once, each kept with its room (5), and the other voters' ids and numbers and each server's ping time, empty until the voters are known (3)"),
     ("hush.rs", "VecDeque::new", 1, false, "the made-up messages' queue, made once; it grows to the most made in one step"),
     ("hush.rs", "Default::default", 2, false, "a made-up message's absent fields: no heap block"),
     ("hush.rs", "collect(", 1, false, "the copies' keys, at a member link's up"),
@@ -1105,7 +1107,7 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
     files.sort();
     assert_eq!(
         files,
-        ["hush.rs", "log.rs", "mod.rs", "ping.rs", "verbs.rs"],
+        ["hush.rs", "log.rs", "mod.rs", "peers.rs", "ping.rs", "verbs.rs"],
         "a new file of src/consensus/ joins the list"
     );
     let mut found: Vec<(String, &str, u32)> = Vec::new();

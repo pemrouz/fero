@@ -25,7 +25,11 @@ pub mod dials;
 #[cfg(target_os = "linux")]
 pub mod dir;
 #[cfg(target_os = "linux")]
+pub mod dirhost;
+#[cfg(target_os = "linux")]
 pub mod disk;
+#[cfg(target_os = "linux")]
+pub mod hosts;
 #[cfg(target_os = "linux")]
 pub mod hub;
 #[cfg(target_os = "linux")]

@@ -2,7 +2,8 @@
 //! record, and a life's own files: `dir-lease.2` and `.14` to `.18`
 //! (spec/SHELL.md 2.4 and 2.5).
 //!
-//! The open, in order: take the lock and start the lease thread (`.2`:
+//! The open, in order: refuse a dir whose `project` names another
+//! project (`.19`); take the lock and start the lease thread (`.2`:
 //! before any boot record is read); rename each live folder `e<k>/` to
 //! `retired-<k>/` (`.15`) and flush the dir; take the size of each file of
 //! each retired folder, once; read the member id; work out the bound (the
@@ -35,6 +36,7 @@ use wire::{journal, Reader};
 use crate::clock;
 use crate::disk::{Disk, Handle};
 use crate::lease::{self, Dials, Error, Lease, Look, Me, OnLost};
+use crate::Refused;
 
 /// What an open needs from its caller.
 #[derive(Clone, Debug)]
@@ -112,14 +114,61 @@ fn sizes(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Vec<(String, u64)
     Ok(out)
 }
 
-/// The boot record of the folder of epoch `k`, if it has one that reads.
-fn boot_in(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Option<(Header, u64, u64)>> {
+/// The boot record of the folder of epoch `k`, if it has one that reads:
+/// its header, its retired folder and bound, and its project.
+fn boot_in(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Option<(Header, u64, u64, String)>> {
     let bytes = match read_file(disk, &folder.join(format!("boot-{k}"))) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    Ok(boot::read(&bytes).ok().map(|b| (b.header, b.retired, b.end)))
+    Ok(boot::read(&bytes).ok().map(|b| (b.header, b.retired, b.end, b.project.to_string())))
+}
+
+/// The project the dir's `project` file names, if it has one that reads:
+/// the name's bytes in hex, one line (SHAPES 6.1).
+fn project_file(disk: &dyn Disk, dir: &Path) -> io::Result<Option<String>> {
+    let bytes = match read_file(disk, &dir.join("project")) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let Some(hex) = bytes.strip_suffix(b"\n").filter(|h| h.len().is_multiple_of(2)) else { return Ok(None) };
+    let name: Option<Vec<u8>> =
+        hex.chunks(2).map(|d| core::str::from_utf8(d).ok().and_then(|d| u8::from_str_radix(d, 16).ok())).collect();
+    Ok(name.and_then(|n| String::from_utf8(n).ok()))
+}
+
+/// Writes the dir's `project` file, whole, and flushes it and the dir: a
+/// file there that does not read is left by a cut write, and goes first.
+fn put_project(disk: &dyn Disk, dir: &Path, project: &str) -> io::Result<()> {
+    let path = dir.join("project");
+    match disk.remove_file(&path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut line: String = project.bytes().map(|b| format!("{b:02x}")).collect();
+    line.push('\n');
+    let h = disk.create_new(&path)?;
+    disk.write_all_at(&h, 0, line.as_bytes())?;
+    disk.sync_all(&h)?;
+    disk.sync_dir(dir)
+}
+
+/// The refusal of a dir of another project, naming both (`dir-lease.19`).
+fn other_project(dir: &Path, other: &str, opts: &Opts) -> Error {
+    let why = format!("dir {}: it holds project {other:?}, not {:?}", dir.display(), opts.project);
+    Refused::config(why).into()
+}
+
+/// The project the newest boot record that reads names, if one does.
+fn project_of(disk: &dyn Disk, dir: &Path) -> io::Result<Option<String>> {
+    for (k, folder) in folders(disk, dir, u64::MAX)?.iter().rev() {
+        if let Some((.., project)) = boot_in(disk, folder, *k)? {
+            return Ok(Some(project));
+        }
+    }
+    Ok(None)
 }
 
 /// The dir's member id (SHAPES 6.2 field 6): from the newest folder's boot
@@ -128,7 +177,7 @@ fn boot_in(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Option<(Header,
 fn member_of(disk: &dyn Disk, dir: &Path) -> io::Result<[u8; 16]> {
     let found = folders(disk, dir, u64::MAX)?;
     for (k, folder) in found.iter().rev() {
-        if let Some((h, _, _)) = boot_in(disk, folder, *k)? {
+        if let Some((h, ..)) = boot_in(disk, folder, *k)? {
             return Ok(h.member);
         }
     }
@@ -156,12 +205,20 @@ pub fn open(disk: Arc<dyn Disk>, dir: &Path, opts: &Opts, on_lost: OnLost) -> Re
     opts.dials.check()?;
     let d = &*disk;
     let me = Me::read(d)?;
+    // `dir-lease.19`: a dir of another project is refused before its lock,
+    // so nothing in it is taken, renamed or written. Off, it is opened.
+    let kept = project_file(d, dir)?;
+    if let Some(other) = kept.as_deref().filter(|p| *p != opts.project) {
+        if rule!("dir-lease.19", true, off = false) {
+            return Err(other_project(dir, other, opts));
+        }
+    }
     // `.2`'s off form reads the boot record before the lock is taken.
     let early = rule!("dir-lease.2", None, off = Some(member_of(d, dir)?));
     let held = lease::take(d, dir, &me, opts.dials)?;
     let epoch = held.record().epoch;
     let lease = Lease::start(Arc::clone(&disk), dir, held, opts.dials, on_lost)?;
-    match after_the_lock(&disk, dir, opts, epoch, early) {
+    match after_the_lock(&disk, dir, opts, epoch, early, kept.is_some()) {
         Ok((folder, member, retired)) => Ok(Opened { life: Life { disk, folder, epoch, member, lease }, retired }),
         Err(e) => {
             // The open failed with the lock held: it goes, if still ours.
@@ -178,6 +235,7 @@ fn after_the_lock(
     opts: &Opts,
     epoch: u64,
     early: Option<[u8; 16]>,
+    kept: bool,
 ) -> Result<(PathBuf, [u8; 16], Vec<Retired>), Error> {
     let d = &**disk;
     // `.15`: each live folder renamed before anything in it is read.
@@ -202,6 +260,20 @@ fn after_the_lock(
         Some(m) => m,
         None => member_of(d, dir)?,
     };
+    // `dir-lease.19`, in a dir with no `project`: one whose newest boot
+    // record names another project is refused, naming both, before this
+    // open writes a thing of its own. Off, it is opened as this project's.
+    if let Some(other) = project_of(d, dir)?.filter(|p| *p != opts.project) {
+        if rule!("dir-lease.19", true, off = false) {
+            return Err(other_project(dir, &other, opts));
+        }
+    }
+    let peer = kernel::members::peer_id(&opts.name, &member);
+    if peer == 0 {
+        // SHAPES 2: Raft takes a peer id of 0 for none (one chance in 2^64).
+        let why = format!("dir {}: its disk id and this member name make a peer id of 0", dir.display());
+        return Err(Refused::config(why).into());
+    }
     // The bound: the renamed folder's segments, their sizes at the rename
     // laid end to end.
     let end = found
@@ -211,11 +283,15 @@ fn after_the_lock(
         .map(|(_, size)| size)
         .sum();
 
+    if !kept {
+        rule!("dir-lease.19", {
+            put_project(d, dir, &opts.project)?;
+        });
+    }
     let folder = dir.join(format!("e{epoch}"));
     d.create_dir(&folder)?;
     let mut bytes = Vec::new();
     let header = Header { epoch, member };
-    let peer = kernel::members::peer_id(&opts.name, &member);
     boot::put_boot(&mut bytes, &Boot { header, project: &opts.project, retired: renamed, end, peer });
     let h = d.create_new(&folder.join(format!("boot-{epoch}")))?;
     d.write_all_at(&h, 0, &bytes)?;
@@ -231,7 +307,7 @@ fn after_the_lock(
         bounds.insert(renamed, end);
     }
     for (k, f, _) in &found {
-        if let Some((_, named, end)) = boot_in(d, f, *k)? {
+        if let Some((_, named, end, _)) = boot_in(d, f, *k)? {
             if named > 0 {
                 bounds.entry(named).or_insert(end);
             }
@@ -423,6 +499,18 @@ impl Files {
     pub fn remove(&self, name: &str) -> io::Result<()> {
         self.own(name)?;
         self.disk.remove_file(&self.folder.join(name))
+    }
+
+    /// Condemns the dir after a failed write or flush (`journal.12`, SHELL
+    /// 2.14): `condemned-<E>` made, flushed and the folder flushed, if it
+    /// can be. Gives the stop's sentence, `why` first.
+    #[must_use]
+    pub fn condemn(&self, why: &str) -> String {
+        if let Ok(h) = self.create(&format!("condemned-{}", self.epoch)) {
+            let _ = self.disk.sync_all(&h);
+            let _ = self.sync();
+        }
+        format!("{why}; the dir {} is condemned", self.folder.display())
     }
 
     /// Flushes the folder's names.

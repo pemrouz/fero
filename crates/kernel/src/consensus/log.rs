@@ -76,27 +76,38 @@ fn len64_deque(d: &VecDeque<u64>) -> u64 {
     u64::try_from(d.len()).expect("kernel: a length fits 64 bits")
 }
 
+/// A memory storage whose stored config is `conf_state`, its floor at
+/// `floor`, an index and its term, its hard state `hard`, and above the
+/// floor `entries`, in index order.
+fn storage(
+    conf_state: pb::ConfState,
+    floor: (u64, u64),
+    hard: Option<pb::HardState>,
+    entries: &[&[pb::Entry]],
+) -> MemoryStorage {
+    let mut ms = MemoryStorage::new();
+    let metadata = pb::SnapshotMetadata { conf_state: Some(conf_state), index: Some(floor.0), term: Some(floor.1) };
+    ms.apply_snapshot(pb::Snapshot { data: None, metadata: Some(metadata) }).expect("kernel: a floor is taken");
+    ms.set_hard_state(hard).expect("kernel: a hard state is taken");
+    for e in entries {
+        ms.append(e).expect("kernel: a log's entries follow its floor, in order");
+    }
+    ms
+}
+
 impl Log {
     /// An empty log of a group whose voters are `voters`, by Raft id.
     pub(crate) fn new(voters: &[u64]) -> Log {
-        let mut ms = MemoryStorage::new();
         let conf_state = pb::ConfState { voters: voters.to_vec(), ..Default::default() };
-        let metadata = pb::SnapshotMetadata { conf_state: Some(conf_state), index: None, term: None };
-        ms.apply_snapshot(pb::Snapshot { data: None, metadata: Some(metadata) })
-            .expect("kernel: a new log takes its voters");
-        Log(Rc::new(RefCell::new(ms)), Rc::new(RefCell::new(Sizes::default())))
+        Log(Rc::new(RefCell::new(storage(conf_state, (0, 0), None, &[]))), Rc::new(RefCell::new(Sizes::default())))
     }
 
     /// A log restored from the journal (spec/SHELL.md 2.6): its floor at
     /// `floor`, an index and its term, the hard state `hard`, and the
     /// entries above the floor.
     pub(crate) fn restored(voters: &[u64], floor: (u64, u64), hard: pb::HardState, entries: &[pb::Entry]) -> Log {
-        let mut ms = MemoryStorage::new();
         let conf_state = pb::ConfState { voters: voters.to_vec(), ..Default::default() };
-        let metadata = pb::SnapshotMetadata { conf_state: Some(conf_state), index: Some(floor.0), term: Some(floor.1) };
-        ms.apply_snapshot(pb::Snapshot { data: None, metadata: Some(metadata) }).expect("kernel: a floor is taken");
-        ms.set_hard_state(Some(hard)).expect("kernel: a hard state is taken");
-        ms.append(entries).expect("kernel: a restore's entries follow its floor");
+        let ms = storage(conf_state, floor, Some(hard), &[entries]);
         let mut sizes = Sizes::default();
         for e in entries {
             sizes.push(e);
@@ -153,23 +164,28 @@ impl Log {
     pub(crate) fn below(&self, first: (u64, u64), entries: &[pb::Entry]) {
         let floor = self.first() - 1;
         let held = self.from(floor + 1);
-        let ms = self.0.borrow();
-        let (hard, conf_state) = ms.initial_state().expect("kernel: a log's state reads");
-        drop(ms);
-        let metadata = pb::SnapshotMetadata { conf_state: Some(conf_state), index: Some(first.0), term: Some(first.1) };
-        let mut fresh = MemoryStorage::new();
-        fresh.apply_snapshot(pb::Snapshot { data: None, metadata: Some(metadata) }).expect("kernel: a floor is taken");
-        fresh.set_hard_state(hard).expect("kernel: a hard state is taken");
+        let (hard, conf_state) = self.0.borrow().initial_state().expect("kernel: a log's state reads");
         let lower: Vec<pb::Entry> =
             entries.iter().filter(|e| e.get_index() > first.0 && e.get_index() <= floor).cloned().collect();
-        fresh.append(&lower).expect("kernel: a read-back's entries follow its first");
-        fresh.append(&held).expect("kernel: the entries held follow the read-back's");
-        *self.0.borrow_mut() = fresh;
+        *self.0.borrow_mut() = storage(conf_state, first, hard, &[&lower, &held]);
         let mut sizes = Sizes::default();
         for e in lower.iter().chain(&held) {
             sizes.push(e);
         }
         *self.1.borrow_mut() = sizes;
+    }
+
+    /// The stored config becomes `conf_state`, as a copy's voters given
+    /// late make it (HEAL 2.1, "The table's rows"): the floor, its term,
+    /// the hard state and the entries held stay as they are.
+    pub(crate) fn config(&self, conf_state: pb::ConfState) {
+        let floor = self.first() - 1;
+        let held = self.from(floor + 1);
+        let ms = self.0.borrow();
+        let term = ms.term(floor).expect("kernel: a log's floor has a term");
+        let (hard, _) = ms.initial_state().expect("kernel: a log's state reads");
+        drop(ms);
+        *self.0.borrow_mut() = storage(conf_state, (floor, term), hard, &[&held]);
     }
 
     /// Takes a storage append's entries, a tail they replace cut first.

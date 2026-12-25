@@ -45,6 +45,9 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.17", "zombie_extending_a_segment_moves_no_share"),
     ("dir-lease.18", "roll_leaves_a_reader_whole"),
     ("dir-lease.18", "roll_survives_a_power_cut"),
+    ("dir-lease.19", "a_dir_of_another_project_is_refused_naming_both"),
+    ("dir-lease.19", "a_dir_of_another_project_is_left_as_it_was"),
+    ("dir-lease.19", "a_first_open_writes_the_project"),
     ("input-recorder.5", "a_kernel_fault_leaves_its_input_last_on_the_tape"),
     ("journal.1", "rounds_keep_buffers_in_order"),
     ("journal.1", "two_threads_rows_take_chain_numbers_as_they_come"),
@@ -95,7 +98,16 @@ const PLANTS: &[(&str, &str)] = &[
 /// Ids whose marker is the kernel's, and whose bite needs `io`'s threads:
 /// the switch is one number for the process, so it reaches the kernel's
 /// markers here too (SHELL 2.2).
-const KERNEL_PLANTS: &[(&str, &str)] = &[("link-pings.1", "a_quiet_cluster_loses_no_member_link")];
+const KERNEL_PLANTS: &[(&str, &str)] = &[
+    ("link-pings.1", "a_quiet_cluster_loses_no_member_link"),
+    ("link-pings.2", "appends_with_no_ping_keep_a_member_heard_with_a_real_node"),
+    ("soft-directory.1", "a_server_hosts_the_directory_and_announces_what_it_opens"),
+    ("soft-directory.3", "another_server_takes_the_host_s_place"),
+    ("soft-directory.5", "a_closed_copy_is_withdrawn_under_one"),
+    ("soft-directory.5", "a_closed_copy_is_withdrawn_under_group"),
+    ("soft-directory.5", "a_closed_copy_is_withdrawn_under_shared"),
+    ("soft-directory.6", "another_server_takes_the_host_s_place"),
+];
 
 #[test]
 fn every_row_is_green_and_each_marker_bites() {
@@ -113,6 +125,7 @@ fn every_row_is_green_and_each_marker_bites() {
             common::srows::SERVER_ROWS,
             common::grows::GROUP_ROWS,
             common::calls::CALL_ROWS,
+            common::drows::DIR_ROWS,
         ],
         ..Plants::NONE
     };

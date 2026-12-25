@@ -21,6 +21,7 @@
 //! but the kernel thread stops the process.
 
 use std::io::Write as _;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -35,6 +36,7 @@ use crate::boot::{self, Error as BootError};
 use crate::clock;
 use crate::dir::{self, Life};
 use crate::disk::{Disk, RealDisk};
+use crate::hosts::Kept;
 use crate::hub::{Env, Halter, Hub, Kt, Template, Ticks, View};
 use crate::journal::{self, Journal};
 use crate::kthread::{self, Answer, Call, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, Wake};
@@ -119,6 +121,11 @@ pub struct Opts {
     /// a kernel thread a group beside the front, or at most T that the
     /// groups share (spec/SHELL.md 2.15).
     pub threads: Threads,
+    /// The box's `rendezvous` address (spec/HEAL.md 2.13): this server
+    /// links and announces to it, and when it is a loopback address tries
+    /// to host the soft directory there and takes the host's place when it
+    /// stops. `None`: no directory.
+    pub rendezvous: Option<SocketAddr>,
 }
 
 impl Opts {
@@ -151,6 +158,7 @@ impl Opts {
             tls: None,
             meter: None,
             threads: Threads::shared(),
+            rendezvous: None,
         }
     }
 }
@@ -172,7 +180,7 @@ pub const SHARED_PIECE: u64 = 64 << 10;
 /// fix 1).
 #[must_use]
 pub fn node_of(made: &Made, cluster: &Cluster, disk: [u8; 16]) -> Node {
-    let members = cluster.for_node();
+    let members = cluster.for_node(&disk, &made.disks);
     Node::new(&made.opts(cluster.mine().name, disk, &members))
 }
 
@@ -239,6 +247,10 @@ pub struct Server {
     stats: Arc<Stats>,
     meter: Option<Arc<Meter>>,
     links: Option<Links>,
+    /// The directory host's thread, when `rendezvous` is set.
+    dirhost: Option<JoinHandle<()>>,
+    /// What it shows.
+    watch: Option<Arc<crate::dirhost::Watch>>,
     reader: Option<ReaderThread>,
     journal: Option<Journal>,
     tape: Option<TapeWriter>,
@@ -282,7 +294,11 @@ impl Server {
             Err(BootError::Refused(r)) => return Err(r.named()),
             Err(BootError::Disk(e)) => return Err(e.into()),
         };
+        let kept = Arc::new(Kept::open(&retired, &cluster, life.files())?);
         let first_chain = booted.start.next;
+        // The names this dir holds an id for, which the front answers
+        // `retry` while its app has not opened them (spec/HEAL.md 2.13).
+        let names = booted.start.offsets.resources();
         let bell = Bell::new();
         let mut journal = Journal::start(life.files(), life.look()?, booted.start.clone(), o.journal)?;
         journal.tell(bell.clone());
@@ -306,6 +322,7 @@ impl Server {
         let (atx, arx) = mpsc::sync_channel(o.links.queue);
         let (rtx, rrx) = mpsc::channel();
         let ups = Ups { members: mtx, asks: atx, returns: rtx, kernel: Some(bell.clone()) };
+        let watch = o.rendezvous.map(|_| Arc::new(crate::dirhost::Watch::default()));
         let lopts = links::Opts {
             cluster: cluster.clone(),
             open: false,
@@ -314,6 +331,8 @@ impl Server {
             dials: o.links,
             asks: o.asks.clone(),
             keys: o.tls.clone(),
+            rendezvous: o.rendezvous.into_iter().collect(),
+            watch: watch.clone(),
         };
         let (links, to_links) = if grouped { Links::start_routed(lopts, ups) } else { Links::start(lopts, ups) }?;
         // Under `group` each thread's own rows are numbered from 1 each
@@ -325,9 +344,11 @@ impl Server {
             every: DIGEST_EVERY,
             me: o.me,
             hosts: o.hosts.clone(),
+            disks: kept.disks(),
             seed,
             key,
             raft,
+            names,
             flow: o.flow,
             fresh_ms: 2 * election_ms,
             // API 9's session span, which a live client renews at a third
@@ -343,7 +364,10 @@ impl Server {
         let writer = TapeWriter::start(life.files(), o.tape)?;
         let tape_end = writer.end(0, o.run.outbox).ok_or_else(|| std::io::Error::other("the tape writer's port"))?;
         let tape_counts = Arc::clone(writer.counts());
-        let (template_made, template_cluster) = (made.clone(), cluster.clone());
+        // A thread that holds groups is made with no names: the front
+        // answers every check of a name not open.
+        let template_made = Made { names: Vec::new(), ..made.clone() };
+        let template_cluster = cluster.clone();
         // Node holds `Rc`s, so it is made on the kernel thread, from the
         // record just written.
         let disk = life.member();
@@ -427,6 +451,7 @@ impl Server {
             steps: steps.clone(),
             meter: o.meter.clone(),
             group,
+            kept: Arc::clone(&kept),
         };
         let kthread = thread::Builder::new().name(kernel_thread(0)).spawn(move || kthread::run(make, kit))?;
         bell.bind(kthread.thread().clone());
@@ -437,6 +462,7 @@ impl Server {
                 let template = Template {
                     made: template_made,
                     cluster: template_cluster,
+                    kept,
                     files: life.files(),
                     header: Header { epoch: life.epoch(), member: life.member() },
                     tape_off: o.tape_off,
@@ -470,7 +496,18 @@ impl Server {
             }
             _ => (Some(kthread), Some(answers_rx), None),
         };
+        // Only a loopback `rendezvous` is this box's to host (spec/HEAL.md
+        // 2.13, "The take-over").
+        let dirhost = match (o.rendezvous, &watch) {
+            (Some(rendezvous), Some(w)) if rendezvous.ip().is_loopback() => {
+                let d = crate::dirhost::Opts { rendezvous, beat_ms: o.raft.ping_ms, seed, key, dials: o.links };
+                Some(crate::dirhost::start(d, Arc::clone(w), Arc::clone(&stop))?)
+            }
+            _ => None,
+        };
         Ok(Server {
+            dirhost,
+            watch,
             stop,
             bell,
             kthread,
@@ -684,6 +721,20 @@ impl Server {
         }
     }
 
+    /// Whether this server hosts its box's soft directory (spec/HEAL.md
+    /// 2.13).
+    #[must_use]
+    pub fn hosting(&self) -> bool {
+        self.watch.as_ref().is_some_and(|w| w.hosting())
+    }
+
+    /// What the directory this server hosts holds, while it hosts
+    /// (spec/HEAL.md 2.13, "Health").
+    #[must_use]
+    pub fn hosted(&self) -> Option<crate::dirhost::Hosted> {
+        self.watch.as_ref().and_then(|w| w.hosted())
+    }
+
     /// What the kernel thread counts.
     #[must_use]
     pub fn stats(&self) -> &Arc<Stats> {
@@ -762,6 +813,12 @@ impl Server {
         }
         if let Some(l) = self.links.take() {
             l.stop();
+        }
+        if let Some(d) = self.dirhost.take() {
+            if let Some(w) = &self.watch {
+                w.wake();
+            }
+            let _ = d.join();
         }
         if let Some(r) = self.reader.take() {
             r.stop();

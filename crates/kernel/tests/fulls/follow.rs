@@ -198,7 +198,7 @@ fn a_full_time_before_the_first_tick_counts_from_it() -> Result<(), String> {
     let o = members::Opts { me: who(A), address: "me:7000", hosts: &[], evict_ms: EVICT, dial_ms: AGAIN };
     let mut t = Machines::new(&o);
     let mut fx = members::Fx::new();
-    let n = t.up(1, true, who(C), T0 - 50, &mut fx).map_err(|why| format!("{why:?}"))?;
+    let n = t.up(1, who(C), T0 - 50, &mut fx).map_err(|why| format!("{why:?}"))?;
     t.ping(n, FULL, T0 - 50, &mut fx);
     t.tick(T0, &mut fx);
     same("full from the first tick", t.get(n).and_then(|m| m.full), Some(T0))?;

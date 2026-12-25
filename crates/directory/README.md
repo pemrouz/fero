@@ -18,10 +18,10 @@ the caller gives, and nothing it gives depends on the seed, so a replay
 gives the same effects. Each rule in its code is wrapped in a `rule!`
 marker with the rule's id.
 
-This is step G7's first half (HEAL 6). The host that runs it (`io`'s
-directory thread and its port), the `HELLO` of role 3 that names a link's
-project, a server's announcements, the client's finding and the world's
-part are later steps.
+`io` runs it on the directory host's thread (`crates/io/src/dirhost.rs`),
+and the test world on the machine that hosts
+(`crates/sim/src/full_directory.rs`). The TypeScript client looks its seeds
+up in it (`client/src/find.ts`).
 
 ## The door
 
@@ -42,7 +42,9 @@ clears first and whose room it keeps.
 | `End { link, why }` | Closes the link: silent, bad bytes, or a verb it does not carry. The table has already dropped the link and its entries. |
 
 `counts()` and `entries()` are the listing for health; `room()` sums what
-the table's lists and texts hold.
+the table's lists and texts hold. `Takeover` is a server's, not the
+table's: the waits before it tries to take the host's place, drawn from a
+seed, so `io` and the world draw them by the same code.
 
 **An announcement** of a resource names its project by its link, its name,
 its id and its address. The same name and address again updates the id and
@@ -58,7 +60,8 @@ none, or not known, is listed with none.
 
 | Id | Where | What it holds |
 |---|---|---|
-| `soft-directory.4` | `Table::close`, `Table::tick` | A link's end drops every entry it made, and a link silent for 20 beats is ended. A wheel of 32 lists keeps each link under the beat it was last heard, so a beat looks only at the links heard 20 beats before. |
+| `soft-directory.4` | `Table::close`, `Table::tick`, `Table::full` | A link's end drops every entry it made, and a link silent for 20 beats is ended. A wheel of 32 lists keeps each link under the beat it was last heard, so a beat looks only at the links heard 20 beats before. A link holds at most 4,096 entries (`MAX_ENTRIES`, V5-83): an announcement that would add one more, a new entry or one taken over from another link, is passed over and counted (`Counts::passed`), and the link stays. |
+| `soft-directory.6` | `Takeover::failed` | Each time a server's link to the host ends or its dial there fails, it tries to bind the address after a wait drawn from 50 to 249 ms, the range doubling for each further failure before a link is up, at most 5 s (HEAL 2.13, "The take-over"). |
 | `soft-directory.11` | `Table::claim`, `Table::withdraw` | A later announcement takes the entry over, and only its announcer may withdraw it, so an old link's end or withdrawal leaves the new entry. |
 | `soft-directory.12` | `Table::own_new` | An entry is tied to its announcer's link in the step that makes it, so a server that leaves cleanly, even in the same beat, leaves no address behind. With entries kept by link, the tie is the "seen" mark (the design's E-51). |
 
@@ -66,10 +69,11 @@ none, or not known, is listed with none.
 
 `cargo test --release -p directory` runs:
 
-- `tests/plants.rs`, the crate's table (`tests/common/rows.rs`, 33 rows,
+- `tests/plants.rs`, the crate's table (`tests/common/rows.rs`, 37 rows,
   written before the code): every input and record, the golden files of
-  `wire` byte for byte, each of the 10 bad link files, the three rules'
-  cases, and that any seed gives the same effects; then each rule switched
+  `wire` byte for byte, each of the 10 bad link files, the rules'
+  cases, a link's cap, the take-over's waits, and that any seed gives the
+  same effects; then each rule switched
   off in turn, with the rows it must turn red, and a check that every
   marker has a plant ([rule](../rule/src/plants.rs));
 - `tests/model.rs`, 700,000 seeded steps held to a plain model of lists

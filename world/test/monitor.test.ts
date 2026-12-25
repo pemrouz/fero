@@ -20,6 +20,7 @@ import { putCursor } from '../../client/src/codec/cursor.ts'
 import { Fold, LogFault, readLog, withField } from '../log.ts'
 import { type DiffEntry, History, Place, placeOfCursor } from '../history.ts'
 import { Watch, awayOf, callKey, rowBytes } from '../watch.ts'
+import { PROJECT, resourceId } from '../wasm.ts'
 import { type Final, MonitorRed, type SeedView, behindCalls, checkSeed, insideFault, rywFault } from '../monitor.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -948,4 +949,27 @@ test('awayOf: the last SUB covering a row, sent away by a lost link or by END re
   w.sent(2, frame(part(6, 'p3')))
   w.sent(2, frame(end(6, END_CODE)))
   assert.equal(awayOf(w, 'p3'), false, 'the client ended it')
+})
+
+// `directory`'s (1) (spec/HEAL.md 5.1): each check's answer a client is handed names the id the
+// world founded its resource with. A hint of `orders` with its check goes as ask 20 on link 6.
+const hint = (n: number) => (w: Writer) => putAsk(w, {
+  ask: n, kind: 'hint', resource: new Uint8Array(16), check: { name: 'orders', version: 1, incarnation: 0 }, numbers: { stream: S1, number: 0, floor: 0, before: 0 },
+  copy: 0, callId: 0, timeLeft: 5000, stage: 0, rows: [], path: [], item: null, call: null,
+})
+const checked = (n: number, id: Uint8Array) => (w: Writer) => putAnswer(w, {
+  ask: n, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0,
+  check: { resource: id, version: 1, incarnation: 0, layout: [{ first: 0, len: 4096, group: 0 }], groups: [{ number: 0, incarnation: 0, members: [{ peer: 1n, id: ID, address: 'a:1' }], leader: 255 }] }, home: null,
+})
+
+test('directory (1): a check\'s answer naming another id than the world founded the resource with is red; its own id, green', () => {
+  const run = (id: Uint8Array): string | null => {
+    const w = new Watch(PROCESS, () => 0)
+    w.finds = true
+    w.sent(6, frame(hint(20)))
+    w.handed(6, frame(checked(20, id)))
+    return w.fault ?? w.found
+  }
+  assert.match(run(ID) ?? '', /^monitor: directory: \(1\) client \d+: the check of orders on 6\/20 named another id than the world founded it with$/)
+  assert.equal(run(resourceId(PROJECT, 'orders')), null)
 })

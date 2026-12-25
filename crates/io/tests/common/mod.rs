@@ -6,6 +6,7 @@
 pub mod bare;
 pub mod calls;
 pub mod client;
+pub mod drows;
 pub mod fault;
 pub mod grows;
 pub mod jr;

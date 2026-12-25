@@ -42,8 +42,13 @@ pub const fn who(k: u8, d: u8) -> Who {
 }
 
 /// The machines `hosts` names: this server (1) and 2 and 3.
-pub const HOSTS: [Host<'static>; 3] =
-    [Host { name: name(1), address: A1 }, Host { name: name(2), address: A2 }, Host { name: name(3), address: A3 }];
+pub const HOSTS: [Host<'static>; 3] = [host(1, A1), host(2, A2), host(3, A3)];
+
+/// A machine `hosts` names as `io` gives it: its peer id and disk id not
+/// known, so its row is made at its first `HELLO`.
+pub const fn host(k: u8, address: &'static str) -> Host<'static> {
+    Host { name: name(k), address, peer: 0, disk: None }
+}
 
 /// A peer id as SHAPES 2 draws it: FNV-1a 64 over the member name's 16
 /// bytes, then the disk id's 16 bytes.
@@ -68,8 +73,8 @@ pub fn table() -> (Machines, Fx) {
 }
 
 /// A link up, its number checked: `Err` naming what came instead.
-pub fn up(t: &mut Machines, fx: &mut Fx, link: u32, here: bool, w: Who, now: u64) -> Result<u32, String> {
-    t.up(link, here, w, now, fx).map_err(|e| format!("a HELLO of {w:?} on link {link} refused: {e:?}"))
+pub fn up(t: &mut Machines, fx: &mut Fx, link: u32, w: Who, now: u64) -> Result<u32, String> {
+    t.up(link, w, now, fx).map_err(|e| format!("a HELLO of {w:?} on link {link} refused: {e:?}"))
 }
 
 /// A members record's bytes, as a home log holds it: each machine with its

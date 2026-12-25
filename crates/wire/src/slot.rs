@@ -34,7 +34,15 @@ pub(crate) const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 #[inline]
 #[must_use]
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(FNV_START, |h, &b| (h ^ u64::from(b)).wrapping_mul(FNV_PRIME))
+    fnv1a64_on(FNV_START, bytes)
+}
+
+/// FNV-1a 64 carried on from `h` over `bytes`: the hash of bytes before
+/// them, then these, with nothing joined.
+#[inline]
+#[must_use]
+pub fn fnv1a64_on(h: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(h, |h, &b| (h ^ u64::from(b)).wrapping_mul(FNV_PRIME))
 }
 
 /// The slot of a partition, from its step's payload: a text's UTF-8 bytes or

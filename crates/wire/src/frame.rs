@@ -15,9 +15,10 @@
 //!
 //! **The verbs read here** are `HELLO` and `PING` (7.3, [`crate::link`]),
 //! `ASK` and `ANSWER` (7.5, [`crate::ask`]), `SUB`, `SNAP`, `DELTA` and
-//! `END` (7.6, [`crate::flow`]), and five Raft verbs between members (7.4,
+//! `END` (7.6, [`crate::flow`]), five Raft verbs between members (7.4,
 //! [`crate::raft`]): `VOTE`, `VOTED`, `APPEND`, `APPENDED` and
-//! `TIMEOUT-NOW`. A verb SHAPES 11.1 lists that this walk does not take yet
+//! `TIMEOUT-NOW`, and the soft directory's four on a directory link (7.3,
+//! [`crate::link_heal`]): `ANNOUNCE`, `WITHDRAW`, `LOOKUP` and `LISTING`. A verb SHAPES 11.1 lists that this walk does not take yet
 //! is refused by name ([`Refused::VerbNotYet`]), and a verb it does not
 //! list ends the link ([`Refused::BadVerb`]). Which link may carry a Raft
 //! verb is the caller's: a client's may not (7.2).
@@ -132,17 +133,17 @@ pub const CREDIT: u8 = 0x34;
 /// 1 last, bit 2 cut, bit 3 piece); and the Raft verbs' (7.4): `VOTE`'s
 /// and `VOTED`'s bits 0 and 1, `APPEND`'s bits 0, 3 and 4, `APPENDED`'s
 /// bits 0, 1, 3, 4 and 5, and `TIMEOUT-NOW`'s bit 0. `HELLO`, `SUB`,
-/// `DELTA`, `END` and `QUIET` name none.
+/// `DELTA`, `END`, `QUIET` and the directory's four name none.
 ///
 /// # Errors
 /// [`Refused::VerbNotYet`] for a verb of SHAPES 11.1's table that is not
 /// read here and is not slice 2's draft. [`Refused::BadVerb`] for any
-/// other code, slice 2's draft verbs among them (`ANNOUNCE` to `HINT`,
-/// `TRANSFER` and `LEAVE`, HEAL 3.2 and 3.3), which [`crate::link_heal`]
-/// and [`crate::raft_heal`] read but the frame's walk does not take yet.
+/// other code, slice 2's draft verbs among them (`HINT`, `TRANSFER` and
+/// `LEAVE`, HEAL 3.2 and 3.3), which [`crate::link_heal`] and
+/// [`crate::raft_heal`] read but the frame's walk does not take yet.
 pub const fn flags_named(verb: u8) -> Result<u8, Refused> {
     match verb {
-        HELLO | SUB | DELTA | END | QUIET => Ok(0),
+        HELLO | SUB | DELTA | END | QUIET | ANNOUNCE | WITHDRAW | LOOKUP | LISTING => Ok(0),
         TIMEOUT_NOW => Ok(0b1),
         PING => Ok(0b1111),
         VOTE | VOTED => Ok(0b11),

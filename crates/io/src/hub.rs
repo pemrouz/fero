@@ -62,6 +62,7 @@ use wire::tape::{called, put_hand, put_rising, Event, Hand, Header};
 
 use crate::clock;
 use crate::dir::Files;
+use crate::hosts::Kept;
 use crate::journal::Journal;
 use crate::kthread::{
     self, panic_text, Answer, Call, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, HALT_DROP, HALT_KEEP,
@@ -211,6 +212,9 @@ pub struct Template {
     pub made: Made,
     /// The cluster.
     pub cluster: Cluster,
+    /// The hosts' disk ids the dir keeps: a thread's Node takes those kept
+    /// at its making (spec/HEAL.md 2.1).
+    pub kept: Arc<Kept>,
     /// The life's files.
     pub files: Files,
     /// The tapes' header.
@@ -278,7 +282,7 @@ impl Template {
         let (journal, said) = env.journal.join(k, self.run.outbox, bell.clone())?;
         let (reads, answers) = env.reader.join(self.run.outbox, bell.clone())?;
         let writer = env.writer.end(k, self.run.outbox)?;
-        let made = Made { thread: k, group: group.clone(), ..self.made.clone() };
+        let made = Made { thread: k, group: group.clone(), disks: self.kept.disks(), ..self.made.clone() };
         made.write(&self.files).ok()?;
         let (ltx, lrx) = mpsc::channel();
         let lane = Lane::new(ltx, bell.clone());
@@ -331,6 +335,7 @@ impl Template {
                 ticked: None,
                 downs: None,
             }),
+            kept: Arc::clone(&self.kept),
         };
         let (cluster, disk) = (self.cluster.clone(), self.header.member);
         let make = move || node_of(&made, &cluster, disk);

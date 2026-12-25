@@ -60,20 +60,22 @@ A server is one process with one dir and one port.
 <dir>/
   lock                               the lock record (2.4)
   takeover                           the takeover marker (2.4)
+  project                            the project (2.4)
   <either>.<epoch>.<pid>.<n>         its side file, hard-linked onto it, then removed
   e<epoch>/                          this life's folder
     boot-<epoch>                     the boot record
     journal-<epoch>-<chain>          journal segments, by their first row's chain number
     spare-<epoch>-<n>                the next segment, made ahead and not yet named
     node-<epoch>-<thread>            what a kernel thread's Node was made with (2.9)
+    hosts-<epoch>-<n>                the hosts' disk ids (HEAL 2.1)
     tape-<epoch>-<thread>-<event>    a kernel thread's tape files, by their first event's number (2.9)
     condemned-<epoch>                an empty file, written when a write or a flush failed (2.3)
   retired-<epoch>/                   an earlier life's folder, renamed, then read only
 ```
 
-Every name in a life's folder carries its epoch (`dir-lease.14`). `lock` and `takeover` have fixed names, since a claim by hard link works only onto a name every contender knows.
+Every name in a life's folder carries its epoch (`dir-lease.14`). `lock`, `takeover` and `project` have fixed names, since a claim by hard link, and a read before the lock, work only on a name every contender knows.
 
-Nothing cuts the journal yet, so retired folders stay. Boot lists the `retired-*` folders and reads them in epoch order. It must not walk a chain of boot records instead: a life can crash after it renamed the old folder and before its own boot record is on disk, and the walk would lose every folder before it. A folder's end comes from the next folder's first chain number (2.5), as a segment's end comes from the next segment's name (`journal.4`).
+Nothing cuts the journal yet, so retired folders stay. Boot lists the `retired-*` folders and reads them in epoch order. It must not walk a chain of boot records instead: a life can crash after it renamed the old folder and before its own boot record is on disk, and the walk would lose the folders before it. A folder's end comes from the next folder's first chain number (2.5), as a segment's end comes from the next segment's name (`journal.4`).
 
 ## 2. How it works
 
@@ -237,11 +239,11 @@ Group segments and their indexes (`journal.9`) are slice 2's (V5-62).
 
 ### 2.4 The dir and its lock
 
-One process holds a dir at a time (`dir-lease.1` to `.18`). Every disk call, the reads of `/proc` and `/etc/machine-id` among them, goes through one trait, `io::disk::Disk`, so the tests can make a disk's faults and power cuts on cue.
+One process holds a dir at a time (`dir-lease.1` to `.19`). Every disk call, the reads of `/proc` and `/etc/machine-id` among them, goes through one trait, `io::disk::Disk`, so tests can make faults and power cuts on cue.
 
 #### The lock record
 
-The record is one line of text (SHAPES 6.1): pid, start time, boot id, pid namespace, machine id, epoch and when it was written. It is written whole to a side file, flushed, and hard-linked onto `lock` (`.1`). The takeover marker has the same form. A line of any other form is never taken: the start refuses `dir-held` (122) and shows it.
+The record is one line of text (SHAPES 6.1). It is written whole to a side file, flushed, and hard-linked onto `lock` (`.1`). The takeover marker has the same form. A line of any other form is never taken: the start refuses `dir-held` (122).
 
 The touch time is the file's modified time, not a field, so a touch never writes the line. The holder sets it through the handle of the file it linked, so it can never touch another's record (`.8`).
 
@@ -255,7 +257,7 @@ The touch time is the file's modified time, not a field, so a touch never writes
 
 Both ids are needed. The boot id changes at a reboot, and some systems have no machine id.
 
-Before a holder is called stale its touch is watched for the rest of its lease (`.6`), a dead pid's too. One judged by its lease is watched for at least two touches and a poll, since a forward step of the wall clock makes a live holder's touch look old. So a server killed and started again at once waits up to a whole lease. The dials are `lease_ns` 10 s (at least 3 touches), `touch_ns` 1 s and `poll_ns` 0.5 s (at most a touch).
+Before a holder is called stale its touch is watched for the rest of its lease (`.6`), a dead pid's too. One judged by its lease is watched for at least two touches and a poll, since a forward step of the wall clock makes a live holder's touch look old. The dials are `lease_ns` 10 s (at least 3 touches), `touch_ns` 1 s and `poll_ns` 0.5 s (at most a touch).
 
 #### A takeover
 
@@ -285,7 +287,7 @@ A step that fails releases the lock.
 
 The life's own files go through `Files`, which refuses any name that does not carry the epoch before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`).
 
-Not built yet: the refusal of a dir of another project (`dir-lease.19`, slice 2).
+A dir of another project is refused `config`, naming both (`dir-lease.19`): by `project` before step 1, or by step 4's boot record in a dir with none, which step 5 writes.
 
 ### 2.5 Boot
 
@@ -476,13 +478,13 @@ A server's links, to members and to clients, live on the link threads. `links.rs
 #### Names, peer ids and who dials
 
 - `hosts` is the member list, the same addresses in the same order on every server. Each entry is an IP address and a port; no name is looked up.
-- A **member name** is `kernel::resource_id(project, address)`, over the address as `hosts` writes it. Every member works out every other's, so a `HELLO` (field 5) is checked with no exchange. It is not the dir's member id, the random disk incarnation (2.4), which slice 1 does not check against a peer.
-- A **peer id**, the member's Raft id, is the name's first eight bytes, low byte first.
+- A **member name** is `kernel::resource_id(project, address)`, over the address as `hosts` writes it. Every member works out every other's, so a `HELLO` (field 5) is checked with no exchange. It is not the dir's member id, the random disk incarnation (2.4).
+- A **peer id**, the member's Raft id, is made from the name and the dir's disk id (SHAPES 2), so a wiped dir comes back as a new peer (`raft-config.15`). A server knows its own; another's comes with its first `HELLO` (HEAL 2.1).
 - Of two members, the one with the lower name dials, so two servers never dial each other at once.
 
-The start refuses `config` (120), naming `hosts`, for an entry that does not read, a place past the list, two entries with one name or one peer id, and a peer id of 0.
+The start refuses `config` (120), naming `hosts`, for an entry that does not read, a place past the list, or two entries with one name; a dir's open refuses a peer id of 0 (2.4).
 
-Not built yet: slice 2's form ([HEAL.md](HEAL.md) 2.1, 2.5, 2.13), where the dir's disk id is part of the peer id, so a wiped dir comes back as a new peer (`raft-config.15`, `disk-incarnation.2`), and a server links to the machines it learns of.
+Not built yet: slice 2's form ([HEAL.md](HEAL.md) 2.1, 2.5, 2.13), where a server links to the machines it learns of.
 
 #### One port
 
@@ -490,7 +492,7 @@ Members and clients dial the same port, and `HELLO`'s role says which they are (
 
 #### The link threads
 
-Thread 0 holds the listener and gives each link it accepts to the thread with the fewest. Each member this server dials has a slot on one thread, which makes its first dial and every later one. Link thread `t` of `n` numbers its links `t + 1`, `t + 1 + n` and so on, so a link's thread is `(link - 1) mod n` and no table is needed. A life never uses a number twice, and numbers stay below 2^31, the bit Node sets for a local link.
+Thread 0 holds the listener and gives each link it accepts to the thread with the fewest. Each member this server dials has a slot on one thread, which makes its first dial and every later one. Link thread `t` of `n` numbers its links `t + 1`, `t + 1 + n` and so on, so a link's thread is `(link - 1) mod n`. A life never uses a number twice, and numbers stay below 2^30: bit 30 marks a directory link, bit 31 a local one.
 
 The loop is edge-triggered. So an accept that fails for any reason but `WouldBlock` (no file handles left) is tried again within `retry_ms`: no new event would come for it.
 
@@ -672,7 +674,7 @@ A frame that carries batches is taped with pointers to the journal's rows in the
 
 #### What a life's Node was made with
 
-A replay must make the same Node. So each kernel thread's record `node-<epoch>-<thread>` is written before its first step, once, with no flush: one line that begins `fero-node 3` and names the seed, the index key, the cluster, the setting, the groups it holds and every dial (SHAPES 6.1). With it a dir is a trace as it stands. A new option of Node's goes into this record, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
+A replay must make the same Node. So each kernel thread's record `node-<epoch>-<thread>` is written before its first step, once, with no flush: one line that begins `fero-node 5` and names the seed, the index key, the cluster, the setting, the groups it holds, the ids the journal held and every dial (SHAPES 6.1). With it a dir is a trace as it stands. A new option of Node's goes into this record, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
 
 #### How a tape ends
 
@@ -781,7 +783,7 @@ The client's timers hold nothing, and a refused dial leaves no socket, so Node.j
 
 A failed dial goes to the next seed after `AGAIN_MS`, 200 ms. An open has no deadline. A write never sent ends `timeout` after `WRITE_MS`, and a call after `CALL_MS`, both 10 s.
 
-A client that reaches a server before that server's app has opened the resource is refused `wrong-cluster` for good (7.2).
+A client that reaches a server before that server's app has opened the resource is answered `retry` after 100 ms when the dir holds its id, and `wrong-cluster` when not; the dir holds it, by HEAL 2.13's pick, when its journal held rows of it at boot and its app has not closed it since.
 
 #### `fero.spawn`
 
@@ -886,7 +888,7 @@ Each link thread has its own copy of the routing table (`kernel::hub::Router`), 
 | a `PING`, a link's up and its down | every thread |
 | an `ASK` | the thread of its row's slot |
 | a hint, a root call, an ask whose write or mark does not read | the home thread |
-| an `ASK` or a `SUB` of a resource not open here | the front, which answers it (an ask `wrong-cluster`) |
+| an `ASK` or a `SUB` of a resource not open here | the front, which answers it (an ask `retry` or `wrong-cluster`, as 2.12 says) |
 | a member's `ANSWER` | the thread its ask number names |
 | a Raft verb | its group's thread; none here, the front, which drops it |
 | a `SUB` | its group's thread |
@@ -1328,7 +1330,6 @@ Two things stand in for a later slice's, by the owner's leave (V5-61):
 - **A power cut can taint a copy that lost nothing** (2.5). A hole of zeros in the unflushed tail, with whole rows after it, reads as damage. On a machine that runs all three servers, one cut can do it to more than one copy. Repair does not mend it, since the hole is in rows no flush covered (HEAL 2.12). Closes if the owner lets a tainted copy come back as a new one (HEAL 7.3 item 10).
 - **Boot can miss a bad row** (2.5). When no segment of the newest folder has a first row that reads, boot takes the folder as empty, even with whole rows after the bad one. Those rows were perhaps flushed, and may hold a vote, which a copy would then forget (`journal.16`). Closes with a row in the boot table and a look from such a segment too.
 - **A half-open client link** stays open until a write to it fails, since a client sends no `PING` (2.7). The silence rules `link-pings.2` and `.3` are for machines. Closes with a client that pings, on the client's page.
-- **An open that comes too early is refused for good** (2.12). A server's links are up before its app has opened its resources, and a check that names one not opened yet is answered `wrong-cluster`, which is final. A client cannot tell a server that has just started from one that will never hold the name. Neither can the server, so a retry needs a bound nobody can give. Closes with HEAL 2.13 and the owner's word (HEAL 7.3 item 11).
 - **A call forwarded through a server that stops ends `unknown`**, though it may have run (`route-forward.3`), and a call is never sent again (`stream-numbers.14`). A write goes again by its number, so it does not meet this. Closes with the drain (HEAL 2.7), whose kernel half Node does not call yet.
 - **A row too large for the take room** (2.8). A notice whose row does not fit in 1 MiB is a kernel fault, and stops every server that listens to the resource. Closes when a take can say its room is too small ([server/DESIGN.md](../server/DESIGN.md) 7.2; [SHAPES](SHAPES.md) question 27).
 - **A lie named late in the world** (5.1). With `writer-judging.10` off, a write told `done` and then lost shows as a client that never settles. A check that a `gap` answer never names a number the client was told `done` would name it where it happens. Closes with that check.
@@ -1342,4 +1343,4 @@ Two things stand in for a later slice's, by the owner's leave (V5-61):
 
 One is open, and 2.15 holds it: what the viewer's check takes when a killed leader's tape holds no seal of its term. Items 1 to 22 are answered (V5-47, V5-58 to V5-63, V5-67, V5-71, V5-79, V5-82).
 
-Three open owner points of [HEAL.md](HEAL.md) 7.3 change what this page says: item 10, a tainted copy that heals in place of the `group-tainted` stop (2.5, 2.14); item 11, an open that comes too early (2.12); item 12, a restart after a crash that waits out the lease (2.4).
+Two open owner points of [HEAL.md](HEAL.md) 7.3 change what this page says: item 10, a tainted copy that heals in place of the `group-tainted` stop (2.5, 2.14); item 12, a restart after a crash that waits out the lease (2.4).

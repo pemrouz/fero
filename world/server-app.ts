@@ -43,6 +43,9 @@
 // life asks a fresh point of each resource once its open resolves, and again a gap after the last
 // one ended, until three are reached or eight asked. Each must end while the life lives.
 //
+// In a directory world (spec/HEAL.md 5.1), each life also opens `extra`, which no client asks,
+// and destroys its handle at the tick the world drew, so its Node withdraws it there.
+//
 // The runner may give `opened` (2.8): called with each first open's handle once it
 // resolves, so on `text-key` the life builds its views over the handle's `data` (outputs.ts). A
 // throw there is the life's fault.
@@ -57,7 +60,7 @@ import { slotOfText } from '../client/src/codec/slot.ts'
 import { putText } from '../client/src/codec/text.ts'
 import { putSteps } from '../client/src/codec/change.ts'
 import { putPosition, readVersionText } from '../client/src/codec/version.ts'
-import { PARTS } from './wasm.ts'
+import { EXTRA, PARTS } from './wasm.ts'
 import { derive } from '../server/derive/index.ts'
 import type { Keep } from './app.ts'
 import { type Entry, type Runner } from '../server/derive/derive.ts'
@@ -204,6 +207,9 @@ export class ServerApp {
   readonly #points: boolean
   /** On `short`, whose disks run short: an own write may end `disk-full` (spec/HEAL.md 5.1). */
   readonly #short: boolean
+  /** In a directory world, the time at which the life destroys its handle of `extra`; null elsewhere; and whether a wake of its main thread is owed. */
+  readonly #extra: number | null
+  readonly #owed: () => boolean
   readonly #asked = new Map<string, number>()
   readonly #reached = new Map<string, number>()
   #pointsOpen = 0
@@ -213,7 +219,7 @@ export class ServerApp {
   /** What the runner does with each first open's handle once it resolves, or null. */
   opened: ((name: string, h: ServerOpened) => void) | null = null
 
-  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods = false, deriving: Deriving | null = null, points = false, short = false) {
+  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods = false, deriving: Deriving | null = null, points = false, short = false, extra: number | null = null, owed: () => boolean = () => false) {
     this.at = at
     this.#main = main
     this.#resources = resources
@@ -229,6 +235,8 @@ export class ServerApp {
     this.methods = methods ? new Set(METHODS) : null
     this.#points = points && sessions
     this.#short = short
+    this.#extra = extra
+    this.#owed = owed
   }
 
   /**
@@ -305,6 +313,7 @@ export class ServerApp {
   /** The life's start: the opens. */
   start(): void {
     for (const name of this.#resources) this.#open(name)
+    if (this.#extra !== null) this.#open(EXTRA)
     fero(UNBOUND, { server: true }).then(
       () => { this.fault ??= `monitor: world: server ${this.at}: ${UNBOUND}, which the world does not bind, opened` },
       (e: unknown) => {
@@ -331,12 +340,33 @@ export class ServerApp {
       } catch (e) {
         this.fault ??= `monitor: outputs: server ${this.at} life ${this.#life}: its views over ${name}'s data threw: ${e instanceof Error ? e.message : String(e)}`
       }
-      if (this.#points) this.#point(name)
+      if (name === EXTRA && this.#extra !== null) this.#closeAt(h as ServerOpened, this.#extra)
+      else if (this.#points) this.#point(name)
       if (name === OWN && this.#own) this.#write(h as ServerOpened)
       if (name === SOURCE && this.#derivation !== null) this.#source(h as ServerOpened)
       if (this.#derives && this.#runner === null && this.#handles.has(SOURCE) && this.#handles.has(TARGET)) this.#derive()
     }, (e: unknown) => {
       this.fault ??= `monitor: open: server ${this.at}: ${name} refused: ${e instanceof Error ? e.message : String(e)}`
+    })
+  }
+
+  /**
+   * Destroys `h`, the life's one handle of its name, after the takes of the first turn that
+   * gives bytes and leaves no wake owed once the world's time reaches `at` (spec/HEAL.md 5.1):
+   * a close between a wake and its turn's takes may leave that turn nothing to take, which
+   * the `turn` monitor calls red.
+   */
+  #closeAt(h: ServerOpened, at: number): void {
+    const close = (): void => { void this.#main.nextTake().then(() => { if (this.#owed()) close(); else void h.destroy() }) }
+    if (mono() >= at) return close()
+    const off = this.#main.ticker({
+      tick: (now) => {
+        if (now < at) return false
+        off()
+        close()
+        return true
+      },
+      due: () => at,
     })
   }
 

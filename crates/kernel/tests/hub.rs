@@ -6,7 +6,7 @@ use kernel::hub::{self, merge, one_group, split_read, tag, tagged};
 use kernel::hub::{Calls, Gathered, List, Routed, Router, Seat, Seats, FRONT};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
-use wire::frame::{end_message, ANSWER, ASK, END, PING, SUB};
+use wire::frame::{end_message, ANSWER, ASK, END, LISTING, PING, SUB};
 use wire::value::{put_value, Value};
 
 const ID: [u8; 16] = [3; 16];
@@ -723,4 +723,25 @@ fn s1_with_no_limit_each_group_has_a_thread_of_its_own() {
         assert_eq!(seats.open(100 + k, &name), Seat { made: [false, false], ..seat });
     }
     assert_eq!(seats.made(), 200);
+}
+
+/// A directory's `LISTING` (spec/HEAL.md 2.13, "Announcements") goes to
+/// the thread its lookup number's tag names, while the table names it,
+/// and to the front for any other; a `PING` on a directory link goes to
+/// every thread.
+#[test]
+fn a_listing_goes_by_its_lookup_number_s_tag() {
+    let mut r = Router::new();
+    r.open(1, ID, "orders", [3, 4]);
+    let link = kernel::DIRECTORY | 1;
+    let listing = |number: u64| {
+        let mut m = Vec::new();
+        wire::link_heal::put_listing_addresses(&mut m, number, &[]).unwrap();
+        m[6..].to_vec()
+    };
+    assert_eq!(r.route(link, LISTING, 0, &listing(tag(4, 1))), Routed::To(4));
+    assert_eq!(r.route(link, LISTING, 0, &listing(tag(7, 1))), Routed::To(FRONT), "a thread the table does not name");
+    assert_eq!(r.route(link, LISTING, 0, &listing(1)), Routed::To(FRONT), "a number that names the front");
+    assert_eq!(r.route(link, LISTING, 0, &[]), Routed::To(FRONT), "a body with no number");
+    assert_eq!(r.route(link, PING, 0, &[]), Routed::Every);
 }

@@ -175,12 +175,14 @@ impl T {
             seed: [seed; 16],
             index_key: kernel::index::Key::FIXED,
             members: &MEMBERS,
+            disks: &[],
             dials: flow::Dials::default(),
             fresh_ms: 20,
             session_ms: SESSION_MS,
             election_ms: ELECTION_MS,
             consensus: peers::DIALS,
             threads: kernel::Threads::One,
+            held: &[],
         };
         let mut t = T {
             node: Node::new(&o),

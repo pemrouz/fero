@@ -327,6 +327,19 @@ test('T4: fero.server\'s call takes its four keys alone, as an object (config-ca
   assert.deepEqual(notError(serverSettings(BASE, sources())), BASE)
 })
 
+test('T4: fero.server reads rendezvous, one ip:port, from any layer; none is no directory (5.7)', () => {
+  const r = '127.0.0.1:3376'
+  assert.deepEqual(notError(serverSettings({ ...BASE, rendezvous: r }, sources())), { ...BASE, rendezvous: r })
+  assert.deepEqual(notError(serverSettings(BASE, sources({ env: { FERO_RENDEZVOUS: ' [::1]:3376 ' } }))), { ...BASE, rendezvous: '[::1]:3376' })
+  const file = { files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt({ rendezvous: r }) } }
+  assert.deepEqual(notError(serverSettings(BASE, sources(file))), { ...BASE, rendezvous: r })
+  assert.equal('rendezvous' in notError(serverSettings(BASE, sources())), false)
+  for (const bad of ['localhost:3376', '127.0.0.1', '', 3376]) {
+    isConfig(serverSettings({ ...BASE, rendezvous: bad }, sources()), /rendezvous .* from the call: it must be one address, ip:port/)
+  }
+  isConfig(openConfig('orders', {}, false, sources({ argv: ['--fero.orders.rendezvous=127.0.0.1:1'] })), /rendezvous/)
+})
+
 // ── T5, unknown names (`config-cascade.2`) ──────────────────────────────────────────────────
 
 test('T5: an unknown name in a flag, a variable or a file is config naming it, with the nearest key (config-cascade.2)', () => {
@@ -783,6 +796,26 @@ test('T8: under a world with the seam\'s sources, FERO_SERVER makes a bare open 
     isConfig(await outcome(fero('orders', { listen: false })), /listen in the call makes a server, while server false from FERO_SERVER/)
     assert.deepEqual(line.calls, [])
   })
+})
+
+test('T8: a client\'s hosts from a variable or a flag pass over the call\'s rendezvous; the call\'s own hosts beside it are refused (SURFACE 5.7)', async () => {
+  const seen: unknown[][] = []
+  const client = { resource: (...a: unknown[]) => { seen.push(a); return { name: a[0] } }, listen: () => {} }
+  useClient(client as unknown as Client)
+  try {
+    sourcesSeam(sources({ env: { FERO_HOSTS: 'a:1' } }))
+    await aroundMain({}, async () => {
+      assert.equal(await outcome(fero('items', { rendezvous: 'r:1' })), 'waiting', 'the open goes through the variable\'s hosts')
+      isConfig(await outcome(fero('items', { hosts: 'c:1', rendezvous: 'r:1' })), /both hosts and rendezvous/)
+    })
+    sourcesSeam(sources({ argv: ['--fero.hosts=f:1'] }))
+    await aroundMain({}, async () => {
+      assert.equal(await outcome(fero('items', { hosts: 'c:1', rendezvous: 'r:1' })), 'waiting', 'the flag\'s hosts are over the call\'s')
+    })
+    assert.deepEqual(seen.map((a) => a.slice(0, 2)), [['items', ['a:1']], ['items', ['f:1']]], 'each open\'s seeds are the layer\'s hosts')
+  } finally {
+    useClient(null)
+  }
 })
 
 test('T8: under a world with no seam, the process\'s own variables and flags are not read', async () => {

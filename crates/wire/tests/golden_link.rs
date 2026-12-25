@@ -28,7 +28,7 @@ use wire::change::{Change, Step, Steps, Type};
 use wire::cursor::{put_cursor, Slots};
 use wire::flow;
 use wire::frame::{self, begin, begin_message, end_message, seal, CAP};
-use wire::link::{self, Role};
+use wire::link::{self, put_hello, Hello, Role};
 use wire::raft::{self, Data, Kind, Raft};
 use wire::record::{Body, Record, HAS_MARK};
 use wire::rows::Change as MemberKind;
@@ -889,4 +889,24 @@ fn the_check_can_fail() {
     assert!(check("bad-msg-answer-leader", &line.replace("BadCode", "BadLayout"), &bytes).is_err());
     assert!(check("msg-answer-leader", line, &bytes).is_err());
     assert_eq!(form_of("{\"form\":\"sub\",\"refused\":\"BadCode\"}"), ("sub", Some("BadCode")));
+}
+
+/// A directory's own `HELLO` and its caller's (SHAPES 7.3), as
+/// `Hello::directory` and `Hello::caller` make them, byte for byte as the
+/// golden files.
+#[test]
+fn the_directory_hellos_are_made_as_the_golden_files() {
+    for (name, own) in [("msg-hello-directory", true), ("msg-hello-directory-caller", false)] {
+        let text = fs::read_to_string(golden_dir().join(format!("{name}.txt"))).unwrap();
+        let bytes = bytes_of(name, &text);
+        let h = link::hello(&bytes[6..]).unwrap();
+        let made = if own {
+            Hello::directory(h.version, h.nonce)
+        } else {
+            Hello::caller(h.project, h.version, h.member, h.disk, h.nonce)
+        };
+        let mut out = Vec::new();
+        put_hello(&mut out, &Hello { lowest: h.lowest, hashes: h.hashes, ..made }).unwrap();
+        assert_eq!(out, bytes, "{name}");
+    }
 }

@@ -185,8 +185,8 @@ impl Node {
             LineCall::Health(buf) => out.line = self.health(buf),
             LineCall::Read { resource, form, operands, buf } => out.line = self.read(*resource, *form, operands, buf),
             LineCall::Listen { resource, on, .. } => self.listen(*resource, *on),
-            LineCall::Open { name, options } => out.line = self.open(name, options),
-            LineCall::Close { resource } => self.close(*resource),
+            LineCall::Open { name, options } => out.line = self.open(name, options, out),
+            LineCall::Close { resource } => self.close(*resource, out),
             LineCall::Fresh { resource } => out.line = self.fresh(*resource, out),
         }
     }
@@ -195,8 +195,9 @@ impl Node {
     /// rows, each its kind, its length and its body, in order, until the
     /// first that does not fit: the journal row, the durable mark; each
     /// copy's group row, by resource id and group, its role, term, the
-    /// leader it knows (its place plus 1, 0 for none), its commit and
-    /// applied indexes; each member link up, by link. The bytes filled.
+    /// leader it knows (its place in `hosts` plus 1, 0 for none), its commit and
+    /// applied indexes; each member link up, by link; each machine of the
+    /// table but this server, by number (`machines.rs`). The bytes filled.
     fn health(&mut self, buf: &mut [u8]) -> u64 {
         let mut rows = Vec::new();
         let mut row = Vec::new();
@@ -214,18 +215,19 @@ impl Node {
             put_u16(&mut row, group);
             row.push(if v.leads { 1 } else { 2 });
             put_varint(&mut row, v.term);
-            put_varint(&mut row, v.leader.map_or(0, |s| u64::from(s) + 1));
+            put_varint(&mut row, v.leader.and_then(|s| self.machines.place(s)).map_or(0, |k| u64::from(k) + 1));
             put_varint(&mut row, v.commit);
             put_varint(&mut row, v.applied);
             put(health::GROUP, &mut row, &mut rows);
         }
-        let mut links: Vec<u32> = self.links.member_links().collect();
+        let mut links: Vec<u32> = self.member_links().map(|(_, l)| l).collect();
         links.sort_unstable();
         for link in links {
             put_u32(&mut row, link);
             row.push(1);
             put(health::LINK, &mut row, &mut rows);
         }
+        self.machine_rows(&mut row, |row| put(health::MACHINE, row, &mut rows));
         // Whole rows that fit, in order: the first that does not ends it.
         let mut rd = Reader::new(&rows);
         let mut end = 0;
@@ -381,7 +383,7 @@ impl Node {
     /// name is opened, with its id and its two groups over one `Chunks`.
     /// Node reads `rows` in the options and nothing else ([`copy_of`]); a
     /// second open of the name keeps the first's.
-    fn open(&mut self, name: &str, options: &[u8]) -> u64 {
+    fn open(&mut self, name: &str, options: &[u8], out: &mut NodeOut) -> u64 {
         assert!(
             self.thread.is_none(),
             "kernel: call 8 on a thread of `Threads::Group` is the caller's fault: the hub hands form 10 (spec/SHELL.md \
@@ -398,6 +400,7 @@ impl Node {
         self.add_resource(number, id, name, groups);
         // A copy of each group starts (spec/SHELL.md 2.6).
         self.drive.as_mut().expect(crate::node::IN).open(id, None);
+        self.announce_opened(number, out);
         number
     }
 
@@ -405,7 +408,7 @@ impl Node {
     /// numbered `number` by the hub, held alone, over a chunk list and a
     /// key index of its own, its `options` read as call 8's. A number this
     /// thread holds already, or a name, is the hub's fault.
-    pub(crate) fn open_group(&mut self, number: u64, group: u16, name: &str, options: &[u8]) {
+    pub(crate) fn open_group(&mut self, number: u64, group: u16, name: &str, options: &[u8], out: &mut NodeOut) {
         assert!(group < 2, "kernel: form 10 names group {group}: a resource has groups 0 and 1");
         assert!(
             !self.resources.contains_key(&number) && !self.names.contains_key(name),
@@ -417,6 +420,7 @@ impl Node {
         self.add_resource(number, id, name, groups);
         self.next = self.next.max(number + 1);
         self.drive.as_mut().expect(crate::node::IN).open(id, Some(group));
+        self.announce_opened(number, out);
     }
 
     /// Enters an opened resource under its number, its id and its name, with
@@ -441,13 +445,17 @@ impl Node {
 
     /// Call 8, a close: the resource and its groups go, with what waits on
     /// them. Under `Threads::Group`, form 10's close.
-    pub(crate) fn close(&mut self, number: u64) {
+    pub(crate) fn close(&mut self, number: u64, out: &mut NodeOut) {
         let r = self
             .resources
             .remove(&number)
             .expect("kernel: a close of a resource not open is the caller's fault (server/DESIGN.md 2.5)");
+        if r.groups[0].is_some() {
+            self.withdraw_closed(&r.name, out);
+        }
         self.ids.remove(&r.id);
         self.names.remove(&r.name);
+        self.unhold(&r.id);
         self.relays.closed(number);
         self.leads.retain(|l| l.resource != number);
         self.ups.retain(|_, (n, _)| *n != number);

@@ -3,10 +3,10 @@
 //! (`soft-directory`), and `HINT`, a planner hint between servers
 //! (`planner-hints`).
 //!
-//! Slice 1 sends none of them, and the frame's walk
-//! ([`crate::frame::flags_named`]) still refuses their codes, so this
-//! module reads one message's verb, flags and body, as
-//! [`crate::raft::read`] does. A directory link's `HELLO` (role 3) is
+//! The frame's walk ([`crate::frame::flags_named`]) takes the directory's
+//! four and still refuses `HINT`'s code; this module reads one message's
+//! verb, flags and body, as [`crate::raft::read`] does, and
+//! [`crate::parts::read`] takes a `LISTING` from a directory alone. A directory link's `HELLO` (role 3) is
 //! [`crate::link`]'s, with every `HELLO`.
 //!
 //! **One legal form.** Every flag is zero ([`Refused::BadFlags`]). A kind

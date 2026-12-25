@@ -401,7 +401,7 @@ impl W {
                 St::Down(age) => (age, true),
                 _ => continue,
             };
-            let n = t.up(link, true, who(l), NOW - age, &mut mfx).expect("a HELLO taken");
+            let n = t.up(link, who(l), NOW - age, &mut mfx).expect("a HELLO taken");
             if m.says != 0 {
                 t.ping(n, m.says, NOW - age, &mut mfx);
             }
@@ -686,7 +686,7 @@ impl Built {
     /// Machine `l`'s link came up at `now`: a `HELLO` on link `link`.
     pub fn up(&mut self, l: u8, link: u32, now: u64) {
         let mut mfx = members::Fx::new();
-        self.machines.up(link, true, who(l), now, &mut mfx).expect("a HELLO taken");
+        self.machines.up(link, who(l), now, &mut mfx).expect("a HELLO taken");
     }
 
     /// The table's tick at `now`.

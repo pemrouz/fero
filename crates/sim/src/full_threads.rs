@@ -20,7 +20,7 @@
 //!   thread when it has taken since the last wake.
 
 use crate::exec::Out;
-use crate::full::{room_for, FullWorld, In, Msg, Srv, Thr, PROJECT};
+use crate::full::{disk_id, disks, member_id, members, room_for, Form, FullWorld, In, Msg, Srv, Thr, PROJECT};
 use crate::full_monitor::{self, Seen};
 use crate::num::{ix, ix64, len32, len64};
 use crate::rng::mix;
@@ -30,6 +30,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use kernel::hub::{Ask, Door, Got, Line, Part, Routed, Router, Seats};
 use kernel::{resource_id, HandTo, LineCall, NodeIn, Threads};
+use wire::answer::Member;
 use wire::ask::{ask as read_ask, AskKind, Item};
 use wire::frame::{self, PING};
 use wire::line::call::TAKE;
@@ -212,7 +213,7 @@ pub(crate) struct Hub {
     asks: BTreeMap<(u32, u64), u32>,
     /// The woken set, and whether the main thread has taken since its last
     /// wake.
-    woken: BTreeSet<u64>,
+    pub(crate) woken: BTreeSet<u64>,
     taken: bool,
     /// The sessions whose lapse the life applied, and those between the
     /// two phases.
@@ -408,6 +409,30 @@ impl At<'_, '_> {
 }
 
 impl FullWorld {
+    /// The hosts a Node of `server` is made with and their disk ids
+    /// (`NodeOpts.members`, `.disks`): in the world's form each founder's;
+    /// in `io`'s, this server's own peer id and each other host's its dir
+    /// keeps, 0 and none before (`Machines::kept`).
+    pub(crate) fn hosts(&self, server: u32) -> (Vec<Member<'static>>, Vec<Option<[u8; 16]>>) {
+        let names = self.cfg.names();
+        let Some(kept) = self.machines.kept(server) else { return (members(names), disks(names)) };
+        let own = self.machines.name(server);
+        let disk = |k: u32| if k == own { Some(disk_id(server)) } else { kept[ix(k)] };
+        let peer = |k| disk(k).map_or(0, |d| kernel::members::peer_id(&member_id(k), &d));
+        (members(names).into_iter().zip(0..).map(|(m, k)| Member { peer: peer(k), ..m }).collect(), kept)
+    }
+
+    /// A `HELLO` before a Node of `server` takes it: under `io`'s form, a
+    /// member's is kept in its dir (`Machines::keep`).
+    pub(crate) fn kept_hello(&mut self, server: u32, hello: &[u8]) {
+        if self.machines.form == Form::World {
+            return;
+        }
+        if let Some(h) = wire::link::hello(hello).ok().filter(|h| h.role == Role::Member) {
+            self.machines.keep(server, h.member, h.disk);
+        }
+    }
+
     // ---- the draws ----
 
     /// The next number of a server's own stream, which moves no draw of the
@@ -514,6 +539,7 @@ impl FullWorld {
         let hub = &self.servers[ix(server)].hub;
         let (hellos, pings) = (hub.hellos.clone(), hub.pings.clone());
         for (link, hello) in &hellos {
+            self.kept_hello(server, hello);
             let room = room_for(len64(hello));
             self.node_step(server, thread, NodeIn::LinkUp { link: *link, hello }, room, out);
         }
@@ -632,7 +658,8 @@ impl FullWorld {
             bound: wire::raft::MOST,
             again: true,
         };
-        let role = if member { Role::Member } else { Role::Client };
+        let plain = if member { Role::Member } else { Role::Client };
+        let role = if link & kernel::DIRECTORY != 0 { Role::Directory } else { plain };
         let mut parts = core::mem::take(&mut s.hub.parts);
         let read = parts::read(&bytes, role, &limits, &mut s.hub.keys, &mut s.hub.room, &mut parts);
         if read.is_err() || parts.messages.is_empty() {
@@ -1902,8 +1929,8 @@ mod tests {
     fn lined(s: &Small, setting: Setting, seed: u64) -> Result<Vec<Given>, String> {
         let (w, cfg) = (s.w(), *s.w().config());
         let dials = cfg.dials(setting);
-        let (servers, ping_ms) = (cfg.servers, cfg.ping_ms);
-        let o = crate::replay::Opts { servers, seed, server: 0, every: 1, dials, plant: None, setting, ping_ms };
+        let (names, ping_ms) = (cfg.names(), cfg.ping_ms);
+        let o = crate::replay::Opts { names, seed, server: 0, every: 1, dials, plant: None, setting, ping_ms };
         let (mut at, mut view) = ([0; 4], Vec::new());
         crate::replay_hub::replay_views(&o, 1, &w.trace(0)[0], w.journal(0).bytes(), &mut at, None, &mut view)?;
         let mut r = wire::num::Reader::new(&view);

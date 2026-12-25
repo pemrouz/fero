@@ -35,7 +35,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use wire::ask::{ask as read_ask, AskKind, Item};
-use wire::frame::{ANSWER, ASK, END, PING, SUB};
+use wire::frame::{ANSWER, ASK, END, LISTING, PING, SUB};
 use wire::line::{item, HAND_IN_VERB};
 use wire::num::{ix, ix64, len64, put_varint};
 use wire::slot::{slot_group, SLOT_MASK};
@@ -515,6 +515,13 @@ impl Router {
             ANSWER => {
                 let t = Reader::new(body).varint().map_or(FRONT, tagged);
                 Routed::To(if self.members.contains(&link) && self.held.contains_key(&t) { t } else { FRONT })
+            }
+            // A directory's listing: by the thread its lookup number
+            // carries, as a member's answer (spec/HEAL.md 2.13); the front
+            // for one that names no thread here.
+            LISTING => {
+                let t = Reader::new(body).varint().map_or(FRONT, tagged);
+                Routed::To(if self.held.contains_key(&t) { t } else { FRONT })
             }
             SUB => {
                 let Ok(s) = wire::flow::sub(body) else { return Routed::To(FRONT) };

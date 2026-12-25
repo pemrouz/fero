@@ -7,6 +7,7 @@ use sim::exec::{Exec, Outcome};
 use sim::full::{Counters, FullConfig, FullWorld};
 use sim::full_client::{finish, heal_more, heal_start, run_full_seed, settled, Driver, Steps};
 use sim::full_monitor::Counts;
+use sim::full_threads::Setting;
 
 fn world(cfg: FullConfig) -> (Exec<FullWorld>, Driver) {
     (Exec::new(FullWorld::new(cfg)), Driver::new(cfg))
@@ -286,4 +287,26 @@ fn the_heal_waits_for_a_leader_that_applied_its_log() {
 fn read_backs_are_answered_from_the_rows_written() {
     let sum = run_disk(FullConfig::BASE, 1, 10, Some(1));
     assert!(sum.backs > 0 && sum.done > 0, "{sum:?}");
+}
+
+/// With `flow`'s queue capped low, a subscriber's link closes
+/// `backpressure` in the step whose frame holds its `END`s, and the
+/// client takes the frame before the link's end: the world sends a
+/// step's frames before its closes (server/DESIGN.md 2.1, the links).
+#[test]
+fn a_step_s_frames_go_before_its_closes() {
+    let cfg = FullConfig::BASE;
+    let (mut ends, mut seeds) = (0, 0);
+    for seed in 1..=10 {
+        let mut w = FullWorld::new(cfg);
+        let mut dials = cfg.dials(Setting::One);
+        dials.queue_cap = 4096;
+        w.set_dials(dials);
+        let mut e = Exec::new(w);
+        let mut d = Driver::new(cfg);
+        let _ = run_full_seed(&mut e, &mut d, seed);
+        ends += d.steps.ends;
+        seeds += u64::from(d.steps.ends > 0);
+    }
+    assert!(ends > 0 && seeds > 0, "{ends} ENDs");
 }

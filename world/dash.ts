@@ -39,6 +39,8 @@ export const WORLDS: Readonly<Record<string, World>> = {
   wipe: { ...BASE, name: 'wipe', servers: 4, scripted: false, changes: 'wipe' },
   short: { ...BASE, name: 'short', ring_cap: 1 << 10, part_cap: 24, queue_cap: 12 << 10, thread_queue_cap: 8256, frame_budget: 4 << 10, scripted: false, changes: 'short' },
   quiet: { ...BASE, name: 'quiet', ping_ms: 2 },
+  directory: { ...BASE, name: 'directory', changes: 'directory' },
+  dirhost: { ...BASE, name: 'dirhost', changes: 'dirhost' },
 }
 /** The heal's most calm ticks with the TypeScript clients (world/runner.ts; the test holds them to it). */
 export const HEAL = { typescript: 4300, methods: 10_300 }
@@ -64,6 +66,8 @@ const DOES: Record<ConfigName, string> = {
   wipe: '`base` with no scripted frames, three names on four machines: one of the first three is killed for good at a tick from 100 to 299, and 3 to 12 ticks later the fourth starts under its name and address with an empty dir. Red until the wiped dir comes back as a new peer and the group heals the dead peer out.',
   short: '`churn` with no scripted frames, on machines whose disks run short: each has up to two spans, from a tick from 20 to 379 and 20 to 219 ticks long, with no free space or a little above the reserve. While its disk is short a server refuses writes `disk-full`, never a remove, and takes them again within 100 ms of the space coming back, with no one to ask.',
   quiet: '`base`, but each server\'s Node pings its members every 2 ms, so two pings fit an election and Node runs quiet copies: a group with nothing to do goes quiet, its leader sending no heartbeat and its followers no election tick, and wakes for a write, a lost leader or a link back (spec/HEAL.md 2.9).',
+  directory: '`base` with the directory: one machine hosts its table, bound by the first take-over try, and each server announces what it opens there and withdraws what it closes. Each server life also opens `extra`, which no client asks, and closes it 20 to 119 ticks later. At the end the table must list each resource a live machine holds, and nothing else (spec/HEAL.md 5.1).',
+  dirhost: '`directory`, but the host\'s machine is killed for good at a tick from 100 to 299, so another must take the table over and each server announce there again. Red at its end, as `heal` is, until the group heals the dead machine out.',
 }
 /** A configuration's words: the sentences above, and its fresh points from `CONFIG`. */
 const does = (c: ConfigName): string => `${DOES[c]}${CONFIG[c].points === true ? ' Each server life also asks whether its copies have caught up (a fresh point).' : ''}`

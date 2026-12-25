@@ -78,6 +78,7 @@ dependencies = [
 name = "io"
 version = "0.0.0"
 dependencies = [
+ "directory",
  "kernel",
  "mio",
  "nix",
@@ -222,6 +223,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 name = "sim"
 version = "0.0.0"
 dependencies = [
+ "directory",
  "kernel",
  "raft",
  "rule",

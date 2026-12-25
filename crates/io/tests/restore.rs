@@ -118,12 +118,14 @@ impl Run {
             seed: [7; 16],
             index_key: kernel::index::Key::FIXED,
             members: &MEMBERS,
+            disks: &[],
             dials: kernel::flow::Dials::default(),
             fresh_ms: 20,
             session_ms: 1_500,
             election_ms: 10,
             consensus: Dials { tick_ms: 1, first_chain, held: first_chain > 1, ..Dials::default() },
             threads: kernel::Threads::One,
+            held: &[],
         };
         let mut r = Run {
             node: Node::new(&opts),
@@ -760,12 +762,14 @@ fn group_opts(thread: u64) -> NodeOpts<'static> {
         seed: [7; 16],
         index_key: kernel::index::Key::FIXED,
         members: &MEMBERS,
+        disks: &[],
         dials: kernel::flow::Dials::default(),
         fresh_ms: 20,
         session_ms: 1_500,
         election_ms: 10,
         consensus: Dials { tick_ms: 1, first_chain: 1, held: true, ..Dials::default() },
         threads: kernel::Threads::Group { thread },
+        held: &[],
     }
 }
 

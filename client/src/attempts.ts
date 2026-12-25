@@ -268,8 +268,8 @@ export class Attempts {
     const routes = res?.routes ?? null
     if (res === undefined || routes === null) return
     const group = a.slot === null ? null : routes.groupOf(a.slot)
-    // Any server: a link that is up, else the resource's seeds, by turn.
-    const any = (): string => this.#links.anyUp() ?? res.seeds[a.turn % res.seeds.length] as string
+    // Any server: a link that is up, else the resource's seeds, by turn, else its first member.
+    const any = (): string => this.#links.anyUp() ?? res.seeds.pick(a.turn) ?? routes.target(0)
     const address = a.kind === 'call'
       ? callTarget(group !== null, () => routes.target(group as number), any)
       : routes.target(group as number)
@@ -379,8 +379,11 @@ export class Attempts {
     const many = ans.code === DONE && a.items !== undefined && a.items.length > 1 ? a.items : null
     const acks = many === null ? null : acksOf(many, ans.result, (key, v, result) => new Ack(key, v, false, a.name, result))
     if (many !== null && acks === null) throw new LinkFault('a batch\'s done whose list is not one version an item')
-    link.asks.delete(ans.ask)
     const res = this.#opens.get(a.resource)
+    // A server holds every later link to the id the first check gave (`soft-directory.13`), so
+    // one that names another took an ask that was not its own.
+    if (ans.check !== null && res !== undefined && this.#opens.otherId(res, ans.check)) throw new LinkFault('a check\'s answer naming another resource id')
+    link.asks.delete(ans.ask)
     const fresh = ans.check === null || res === undefined ? [] : this.#opens.learn(res, link, ans.check)
     // A position seen: a write's version, a conflict's current version (`positions.2`). A
     // fenced's current is a lock's token, a version of another row's write, maybe in another

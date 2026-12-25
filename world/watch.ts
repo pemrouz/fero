@@ -22,9 +22,10 @@ import { readAnswer } from '../client/src/codec/answer.ts'
 import { type Parts, putPosition } from '../client/src/codec/version.ts'
 import { putSteps } from '../client/src/codec/change.ts'
 import { putValue } from '../client/src/codec/value.ts'
-import { Writer } from '../client/src/codec/num.ts'
+import { Writer, sameBytes } from '../client/src/codec/num.ts'
 import { SLOTS, slotOfText } from '../client/src/codec/slot.ts'
 import { Place } from './history.ts'
+import { PROJECT, resourceId } from './wasm.ts'
 
 /** A picture, its parts joined: its rows, its place, and how many `SNAP`s carried it. */
 export interface Picture { readonly rows: readonly Row[], readonly place: Place, readonly at: number, readonly parts: number }
@@ -128,6 +129,17 @@ export const isStill = (t: CallTrips): boolean => t.first !== null && finalCode(
 
 const placeOf = (slots: readonly { slot: number, at: Parts }[]): Place => Place.of(slots)
 
+/** Each name's id as the world founds it, worked out once. */
+const ids = new Map<string, Uint8Array>()
+const idOf = (name: string): Uint8Array => {
+  let id = ids.get(name)
+  if (id === undefined) {
+    id = resourceId(PROJECT, name)
+    ids.set(name, id)
+  }
+  return id
+}
+
 /** A call's key among the watch's calls: its stream in 16 hex digits, a dash, its call id. */
 export const callKey = (stream: bigint, call: number): string => `${stream.toString(16).padStart(16, '0')}-${call}`
 
@@ -141,6 +153,14 @@ export class Watch {
   readonly #open = new Map<string, Subscription>()
   /** The first frame the watch could not read. */
   fault: string | null = null
+  /**
+   * In a directory world, `directory`'s (1) (spec/HEAL.md 5.1): each check's answer names the id
+   * the world founded its resource with. `found` is its first red; `#checks` each ask with a
+   * check not answered yet, by link and ask number, and its name.
+   */
+  finds = false
+  found: string | null = null
+  readonly #checks = new Map<string, string>()
   /** Each call's trips, by its stream (16 hex digits) and call id. */
   readonly calls = new Map<string, CallTrips>()
   /** The copies of calls with no answer yet, by link and ask number. */
@@ -200,6 +220,7 @@ export class Watch {
   #sentOne(link: number, m: { verb: number, flags: number, body: Uint8Array }): void {
     if (m.verb === ASK) {
       const a = readAsk(m.flags, m.body)
+      if (this.finds && a.check !== null) this.#checks.set(`${link}/${a.ask}`, a.check.name)
       const key = a.item?.kind === 'write' ? a.item.write.change.rows : []
       if (a.numbers.mark !== true && key.length === 1 && key[0] === a.numbers.stream.toString(16).padStart(16, '0')) {
         // A write of the stream's own lease row: the client's register or renew.
@@ -266,6 +287,7 @@ export class Watch {
     if (m.verb === ANSWER) {
       const a = readAnswer(m.flags, m.body)
       const key = `${link}/${a.ask}`
+      if (this.finds) this.#checked(key, a.check?.resource ?? null)
       const l = this.#leaseAsks.get(key)
       if (l !== undefined) {
         this.#leaseAsks.delete(key)
@@ -364,6 +386,17 @@ export class Watch {
     return s
   }
 
+  /** An answer to ask `key`: its check's id, if it has one, is the world's for the name asked. */
+  #checked(key: string, id: Uint8Array | null): void {
+    const name = this.#checks.get(key)
+    if (name === undefined) return
+    this.#checks.delete(key)
+    if (id === null) return
+    if (!sameBytes(id, idOf(name))) {
+      this.found ??= `monitor: directory: (1) client ${this.process}: the check of ${name} on ${key} named another id than the world founded it with`
+    }
+  }
+
   /** One message's read: a refusal is the watch's fault. */
   #guard(link: number, how: string, go: () => void): void {
     try {
@@ -434,7 +467,7 @@ export const clientReach = (watches: readonly Watch[]): ClientReach => {
       if (s.end.by === 'server' && s.end.code === RETRY) {
         r.a++
         const end = s.end.at
-        const same = (x: Subscription): boolean => x.selector === s.selector && x.group === s.group && x.key === s.key && x.resource.every((b, k) => b === s.resource[k])
+        const same = (x: Subscription): boolean => x.selector === s.selector && x.group === s.group && x.key === s.key && sameBytes(x.resource, s.resource)
         if (subs.some((x) => x !== s && x.at >= end && x.link !== s.link && same(x) && x.cursor.size > 0)) r.b++
       }
       // Only a whole its client ended: a link's loss or a server's END hands over too.

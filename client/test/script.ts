@@ -16,6 +16,10 @@
 // after its first part, while `cuts` says. Each batch committed after that goes to each live subscription as a `DELTA` of one
 // run, after the write's `ANSWER` in the same flush. A test turns these off (`auto.subs`,
 // `auto.deltas`) and writes its own `SNAP`, `DELTA` and `END` with `snap`, `delta` and `end`.
+//
+// It plays the directories too (spec/HEAL.md 2.13): a link to an address in `directories` is
+// answered with a directory's HELLO, and each `LOOKUP` with a `LISTING` of what `listed` names
+// for the name, unless `auto.listings` is off; a test writes its own with `listing`.
 import assert from 'node:assert/strict'
 import { Client } from '../src/client.ts'
 import { type Drained } from '../src/link.ts'
@@ -23,8 +27,10 @@ import { FeroError } from '../src/error.ts'
 import { type OpenOptions, type Opened, open } from '../src/index.ts'
 import { type Resource } from '../src/opens.ts'
 import { NOT_NOW_MS } from '../src/route.ts'
-import { Writer } from '../src/codec/num.ts'
-import { ASK, END, HEAD, HELLO, MAGIC, SUB, VERSION, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
+import { Reader, Writer } from '../src/codec/num.ts'
+import { ASK, END, HEAD, HELLO, LISTING, LOOKUP, MAGIC, SUB, VERSION, beginFrame, beginMessage, endMessage, readFrame, sealFrame } from '../src/codec/frame.ts'
+import { putText, readText } from '../src/codec/text.ts'
+import { RENDEZVOUS } from '../src/find.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
 import { type Hello, putHello, readHello } from '../src/codec/link.ts'
 import { type Ask, type AskItem, encodeAskItem, readAsk } from '../src/codec/ask.ts'
@@ -104,6 +110,9 @@ const applied = (row: unknown, path: readonly Step[], type: Change['type'], valu
 /** One ASK the script was sent: the link, its server, and the ask as read. */
 export interface Got { link: number, address: string, ask: Ask, answered: boolean }
 
+/** One LOOKUP the script's directories were sent. */
+export interface Lookup { link: number, address: string, number: number, name: string }
+
 /** One server's end of one link. */
 interface End { address: string, up: boolean, closed: boolean, hello: Hello | null, out: Writer, waiting: boolean }
 
@@ -139,13 +148,21 @@ export const positionBytes = (epoch: number, seq: number): Uint8Array => {
 export class Script {
   readonly client: Client
   /** Whether the script answers each kind by itself. */
-  readonly auto = { hello: true, hints: true, writes: true, calls: true, subs: true, deltas: true }
+  readonly auto = { hello: true, hints: true, writes: true, calls: true, subs: true, deltas: true, listings: true }
   /** Addresses whose dial fails at once, and those whose dial never comes up. */
   readonly refuse = new Set<string>()
   readonly hold = new Set<string>()
   /** The check's answer a hint gets, and the names whose check fails `wrong-cluster`. */
   check: CheckAnswer = layout()
   readonly wrongCluster = new Set<string>()
+  /** The servers whose every check fails `wrong-cluster`, and those whose check names another id. */
+  readonly wrongAt = new Set<string>()
+  readonly otherIdAt = new Set<string>()
+  /** The addresses the script plays a directory at, and what each lists for a name: none unless named. */
+  readonly directories = new Set<string>([RENDEZVOUS])
+  readonly listed = new Map<string, string[]>()
+  /** Every LOOKUP sent, in order. */
+  readonly lookups: Lookup[] = []
   /** Every ASK sent, in order; every frame the client sealed; every drain; every link closed. */
   readonly got: Got[] = []
   readonly frames: { link: number, address: string, bytes: Uint8Array }[] = []
@@ -274,6 +291,7 @@ export class Script {
     const end = this.#ends.get(link)
     if (end === undefined) throw new Error(`the script got a frame on link ${link}, which it never saw dialed`)
     this.frames.push({ link, address: end.address, bytes })
+    if (this.directories.has(end.address)) return this.#directory(link, end, bytes)
     for (const m of readFrame(bytes).messages) {
       if (m.verb === HELLO) {
         if (end.hello !== null) throw new Error('the client sent a second HELLO')
@@ -295,11 +313,45 @@ export class Script {
     }
   }
 
+  /** A frame on a directory link: the client's HELLO, of role 3, then its LOOKUPs. */
+  #directory(link: number, end: End, bytes: Uint8Array): void {
+    for (const m of readFrame(bytes).messages) {
+      if (m.verb === HELLO) {
+        if (end.hello !== null) throw new Error('the client sent a second HELLO')
+        end.hello = readHello(m.body)
+        assert.equal(end.hello.role, 'directory', 'a directory link\'s HELLO names role 3')
+        if (this.auto.hello) this.hello(link, { project: '', role: 'directory', member: new Uint8Array(16) })
+        continue
+      }
+      if (m.verb !== LOOKUP) throw new Error(`the client sent verb ${m.verb} on a directory link`)
+      if (end.hello === null) throw new Error('the client sent a LOOKUP before its HELLO')
+      const r = new Reader(m.body)
+      const number = r.varint()
+      assert.equal(r.u8(), 1, 'a client looks up a resource')
+      const name = readText(r)
+      assert.ok(r.done())
+      this.lookups.push({ link, address: end.address, number, name })
+      if (this.auto.listings) this.listing(link, number, this.listed.get(name) ?? [])
+    }
+  }
+
+  /** Puts a directory's LISTING of `addresses` for lookup `number` on link `link`, for the next flush. */
+  listing(link: number, number: number, addresses: readonly string[]): void {
+    const end = this.#ends.get(link) as End
+    const at = beginMessage(end.out, LISTING, 0)
+    end.out.varint(number)
+    end.out.u8(1)
+    end.out.varint(addresses.length)
+    for (const a of addresses) putText(end.out, a)
+    endMessage(end.out, at)
+    end.waiting = true
+  }
+
   #auto(g: Got): void {
     const a = g.ask
     if (a.kind === 'hint') {
       if (!this.auto.hints) return
-      if (a.check !== null && this.wrongCluster.has(a.check.name)) this.reply(g, { code: 124 })
+      if (a.check !== null && (this.wrongCluster.has(a.check.name) || this.wrongAt.has(g.address))) this.reply(g, { code: 124 })
       else this.reply(g, { code: 0 })
     } else if (a.kind === 'write' && this.auto.writes) {
       const item = a.item
@@ -536,7 +588,8 @@ export class Script {
    */
   reply(g: Got, r: Reply = {}): void {
     const code = r.code ?? 0
-    const check = g.ask.check !== null && code !== 124 ? { ...this.check, resource: this.idOf(g.ask.check.name) } : null
+    const id = this.otherIdAt.has(g.address) ? id16(0x77) : g.ask.check === null ? null : this.idOf(g.ask.check.name)
+    const check = g.ask.check !== null && code !== 124 ? { ...this.check, resource: id as Uint8Array } : null
     const ans: Answer = {
       ask: g.ask.ask, stage: 0, code, version: null, skipped: false,
       retryAfter: hasRetry(code) ? 0 : null, where: hasWhere(code) ? 'c' : null,

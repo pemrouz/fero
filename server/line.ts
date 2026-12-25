@@ -108,6 +108,8 @@ export interface Settings {
   readonly me: number
   /** Its dir. */
   readonly dir: string
+  /** The box's directory, `ip:port`; none, no directory (spec/SURFACE.md 5.7). */
+  readonly rendezvous?: string
 }
 
 /** The addon's four functions (crates/node). */
@@ -192,7 +194,8 @@ export const startLine = (settings: Settings, wake: () => void): void => {
   if (installed !== null || live !== null) throw new Error('fero: a line is already installed')
   const a = load()
   const w = new Writer()
-  putValue(w, { project: settings.project, hosts: [...settings.hosts], me: settings.me, dir: settings.dir })
+  const { project, hosts, me, dir, rendezvous } = settings
+  putValue(w, { project, hosts: [...hosts], me, dir, ...(rendezvous === undefined ? {} : { rendezvous }) })
   a.start(w.copy(), wake)
   let view = views.get(a)
   if (view === undefined) {

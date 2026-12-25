@@ -1,8 +1,9 @@
 //! Links and frames (server/DESIGN.md 2.11).
 //!
 //! A link is a connection to one peer: a member of the cluster or a
-//! client. Node keeps one link a peer (`links.1`), takes the peer's `HELLO`
-//! when the link comes up (`links.2`), takes each frame whole, read into
+//! client. Node takes the peer's `HELLO` when the link comes up
+//! (`links.2`), a member's into its table of machines, which keeps one
+//! link a machine (`links.1`, `members.rs`), takes each frame whole, read into
 //! its parts, before any of it goes on, and closes the link `bad-shape` on
 //! any fault (`links.3`). An `ASK` in a form with one meaning that is not
 //! the legal one is written in its legal form before anything reads it
@@ -25,7 +26,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::ask::AskKind;
-use wire::frame::{self, Splice, ANSWER, ASK, END, PING, SUB};
+use wire::frame::{self, Splice, ANSWER, ASK, END, LISTING, PING, SUB};
 use wire::link::{put_hello, Hello, Role};
 use wire::num::len64;
 use wire::parts::{Limits, Part, Parts};
@@ -33,19 +34,29 @@ use wire::slot::fnv1a64;
 use wire::Keys;
 
 use crate::consensus::verbs;
+use crate::members::{Fx, Machines, Who};
 use crate::node::{NodeOut, LOCAL};
 
-pub use wire::code::{BAD_SHAPE, ENDED, WRONG_PROJECT};
+pub use wire::code::{BAD_SHAPE, ENDED, WRONG_CLUSTER, WRONG_PROJECT};
+
+/// The bit of a link's number that names a link this server dialled to
+/// a directory at a `rendezvous` address (spec/HEAL.md 2.13): its peer's
+/// `HELLO` is the directory's own, of role 3 and no project, and no other
+/// link takes one, so a peer that dials this server cannot pass for a
+/// directory.
+pub const DIRECTORY: u32 = 1 << 30;
 
 /// The protocol version Node speaks: the one version of slice 1 (SHAPES
 /// 7.1 field 2).
 pub const VERSION: u8 = frame::VERSION;
 
-/// One link that is up: its peer's kind, and a member's id.
+/// One link that is up: its peer's kind, and a member's server number
+/// and peer id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Link {
     role: Role,
-    member: [u8; 16],
+    server: u32,
+    peer: u64,
 }
 
 /// The links that are up, the last frame's asks in their legal form and
@@ -54,8 +65,9 @@ struct Link {
 pub(crate) struct Links {
     /// Each link that is up, by its number.
     up: BTreeMap<u32, Link>,
-    /// Each member's one link, by the member's id (`links.1`).
-    members: BTreeMap<[u8; 16], u32>,
+    /// How many of them are directory links: with none, a tick looks for
+    /// none (spec/HEAL.md 2.13, "Announcements").
+    directories: u32,
     /// The asks and answers of the last step, their legal bodies one
     /// after another.
     asks: Vec<u8>,
@@ -76,12 +88,12 @@ pub(crate) struct Links {
     lent: bool,
     /// The room the strict reads keep a wide object's keys in.
     keys: Keys,
-    /// This server's peer id and each member's, by its member id: a
-    /// member's Raft verbs are read once it is known.
-    ids: Option<(u64, BTreeMap<[u8; 16], u64>)>,
-    /// The last frame's `PING`s from members: each member's id and its
-    /// clock (for writer time).
-    pings: Vec<([u8; 16], u64)>,
+    /// This server's peer id: a member's Raft verbs are read once it is
+    /// known.
+    me: Option<u64>,
+    /// The last frame's `PING`s from members: each member's server
+    /// number, its clock (for writer time) and its flags.
+    pings: Vec<(u32, u64, u8)>,
     /// The marks of the strict reads of the last frame's members' batches,
     /// in the order they came (`batch-checksum.1`; spec/SHELL.md 2.6).
     marks: Vec<Option<wire::batch::Checked>>,
@@ -92,12 +104,15 @@ pub(crate) struct Links {
     /// Whether a member's link went down in this step: the relays on it
     /// end then (server/DESIGN.md 2.5, "The leader's link down").
     fell: bool,
+    /// Each member's link that went down since the table of machines last
+    /// took them: its server number and its link.
+    dropped: Vec<(u32, u32)>,
 }
 
 impl Links {
-    /// This server's peer id, and each member's by its member id, which a member's Raft verbs name (spec/SHELL.md 2.6).
-    pub(crate) fn know(&mut self, me: u64, peers: BTreeMap<[u8; 16], u64>) {
-        self.ids = Some((me, peers));
+    /// This server's peer id, which a member's Raft verbs name (spec/SHELL.md 2.6).
+    pub(crate) fn know(&mut self, me: u64) {
+        self.me = Some(me);
     }
 
     /// Forgets the last step's asks, and its links down.
@@ -109,11 +124,21 @@ impl Links {
         self.marks.clear();
     }
 
-    /// A link comes up, with its peer's `HELLO` body.
+    /// A link comes up, with its peer's `HELLO` body; a member's goes to
+    /// the table of machines `m`, at steady time `now`, its effects into
+    /// `fx`, and one the table refuses, or of a name `hosts` does not
+    /// name, is closed `wrong-cluster`.
     ///
     /// # Panics
     /// When `link` is up already: the caller's fault.
-    pub(crate) fn up(&mut self, link: u32, hello: &[u8], project: &str, out: &mut NodeOut) {
+    pub(crate) fn up(
+        &mut self,
+        link: u32,
+        hello: &[u8],
+        project: &str,
+        (m, now, fx): (&mut Machines, u64, &mut Fx),
+        out: &mut NodeOut,
+    ) {
         assert!(
             link & LOCAL == 0,
             "kernel: LinkUp for link {link}, past 2^31, is the caller's fault: Node names a local link with bit 31 \
@@ -123,40 +148,57 @@ impl Links {
             !self.up.contains_key(&link),
             "kernel: LinkUp for link {link}, which is up, is the caller's fault (server/DESIGN.md 2.5)"
         );
-        // A member port takes no directory link (SHAPES 7.3, "A directory
-        // link's `HELLO`s").
+        // A member port takes no directory link, and a link dialled to a
+        // directory takes the directory's own `HELLO` alone (SHAPES 7.3, "A
+        // directory link's `HELLO`s").
+        let dialled = link & DIRECTORY != 0;
         let h = match wire::link::hello(hello) {
-            Ok(h) if h.version == VERSION && h.role != Role::Directory => h,
+            Ok(h)
+                if h.version == VERSION
+                    && (h.role == Role::Directory) == dialled
+                    && (!dialled || h.project.is_empty()) =>
+            {
+                h
+            }
             _ => {
                 out.closed.push((link, BAD_SHAPE));
                 return;
             }
         };
         // `links.2`: a peer of another project is refused. Off, it is taken.
-        if rule!("links.2", h.project != project, off = false) {
+        // A directory serves every project of its box and names none
+        // (V5-83).
+        if !dialled && rule!("links.2", h.project != project, off = false) {
             out.closed.push((link, WRONG_PROJECT));
             return;
         }
+        let mut l = Link { role: h.role, server: 0, peer: 0 };
         if h.role == Role::Member {
-            // `links.1`: two machines keep one link, so a newer link from a
-            // member replaces its older one, which is closed. Off, the two
-            // stay side by side.
-            if let Some(old) = rule!("links.1", self.members.insert(h.member, link), off = None) {
-                self.up.remove(&old);
-                self.fell = true;
-                out.closed.push((old, ENDED));
+            // A name `hosts` does not name, while it names any, is refused,
+            // as `io` refuses it (HEAL 2.1, "The table's rows").
+            if !m.named(&h.member) {
+                out.closed.push((link, WRONG_CLUSTER));
+                return;
             }
+            let Ok(n) = m.up(link, Who { name: h.member, disk: h.disk }, now, fx) else {
+                out.closed.push((link, WRONG_CLUSTER));
+                return;
+            };
+            l.server = n;
+            l.peer = m.get(n).map_or(0, |r| r.peer);
         }
-        self.up.insert(link, Link { role: h.role, member: h.member });
+        self.directories += u32::from(dialled);
+        self.up.insert(link, l);
     }
 
     /// A link goes down. One that is not up changes nothing.
     pub(crate) fn down(&mut self, link: u32) {
         self.last_call.remove(&link);
         if let Some(l) = self.up.remove(&link) {
-            self.fell |= l.role == Role::Member;
-            if self.members.get(&l.member) == Some(&link) {
-                self.members.remove(&l.member);
+            self.directories -= u32::from(link & DIRECTORY != 0);
+            if l.role == Role::Member {
+                self.fell = true;
+                self.dropped.push((l.server, link));
             }
         }
     }
@@ -247,13 +289,16 @@ impl Links {
             PING => match wire::link::ping(p.flags, body) {
                 Ok(ping) => {
                     if l.role == Role::Member {
-                        self.pings.push((l.member, ping.clock));
+                        self.pings.push((l.server, ping.clock, p.flags));
                     }
                     true
                 }
                 Err(_) => false,
             },
             ASK => self.take_ask(link, p, body),
+            // A directory's answer to a lookup, which the read takes only
+            // from a directory: Node makes no lookup, so it is passed over.
+            LISTING => l.role == Role::Directory,
             // An answer to a relayed ask, which the read takes only from a
             // member, for the relays; a `SUB` and an `END`, for `flow`;
             // each kept in the frame's order.
@@ -261,25 +306,24 @@ impl Links {
             // A Raft verb (SHAPES 7.4), from a member, read
             // under `links.7`'s bound and naming the link's member and this
             // server (spec/SHELL.md 2.6).
-            v if verbs::is_verb(v) => l.role == Role::Member && self.take_verb(link, l.member, p.verb, p.flags, body),
+            v if verbs::is_verb(v) => l.role == Role::Member && self.take_verb(link, l.peer, p.verb, p.flags, body),
             // The read refused every other verb.
             _ => false,
         }
     }
 
-    /// A member's Raft verb: read, its sender the link's member and its
-    /// receiver this server, and kept as it came. Before the links know
-    /// the cluster ([`Links::inside`], at Node's start) none is taken.
-    fn take_verb(&mut self, link: u32, member: [u8; 16], verb: u8, flags: u8, body: &[u8]) -> bool {
-        let Some((me, peers)) = &self.ids else { return false };
-        let Some(&from) = peers.get(&member) else { return false };
-        verbs::check(verb, flags, body, (from, *me), &mut self.keys, &mut self.marks)
+    /// A member's Raft verb: read, its sender the link's member, `from`,
+    /// and its receiver this server, and kept as it came. Before the links
+    /// know this server ([`Links::know`], at Node's start) none is taken.
+    fn take_verb(&mut self, link: u32, from: u64, verb: u8, flags: u8, body: &[u8]) -> bool {
+        let Some(me) = self.me else { return false };
+        verbs::check(verb, flags, body, (from, me), &mut self.keys, &mut self.marks)
             && self.keep(link, verb, flags, body)
     }
 
-    /// The clocks the last frame's `PING`s from a member read, each with
-    /// the member's id.
-    pub(crate) fn pings(&self) -> &[([u8; 16], u64)] {
+    /// The last frame's `PING`s from a member, each the member's server
+    /// number, the clock it read and its flags.
+    pub(crate) fn pings(&self) -> &[(u32, u64, u8)] {
         &self.pings
     }
 
@@ -345,9 +389,10 @@ impl Links {
         self.up.get(&link).map(|l| l.role)
     }
 
-    /// The member on `link`, while it is a member's link that is up.
-    pub(crate) fn member_of(&self, link: u32) -> Option<[u8; 16]> {
-        self.up.get(&link).filter(|l| l.role == Role::Member).map(|l| l.member)
+    /// The server number of the member on `link`, while it is a member's
+    /// link that is up.
+    pub(crate) fn server_of(&self, link: u32) -> Option<u32> {
+        self.up.get(&link).filter(|l| l.role == Role::Member).map(|l| l.server)
     }
 
     /// Whether `link` is up.
@@ -355,20 +400,26 @@ impl Links {
         self.up.contains_key(&link)
     }
 
+    /// Each member's link that went down since the last call, its server
+    /// number and its link, for the table of machines; emptied, its room
+    /// kept.
+    pub(crate) fn dropped(&mut self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.dropped.drain(..)
+    }
+
     /// Whether a member's link went down in this step.
     pub(crate) fn fell(&self) -> bool {
         self.fell
     }
 
-    /// Each member's link that is up, in no set order (call 4's link rows,
-    /// SHAPES 10.5).
-    pub(crate) fn member_links(&self) -> impl Iterator<Item = u32> + '_ {
-        self.members.values().copied()
+    /// The directory links that are up, by number.
+    pub(crate) fn directories(&self) -> impl Iterator<Item = u32> + '_ {
+        self.up.range(DIRECTORY..LOCAL).map(|(&link, _)| link)
     }
 
-    /// The link of the member whose id is `member`, when one is up.
-    pub(crate) fn member(&self, member: &[u8; 16]) -> Option<u32> {
-        self.members.get(member).copied()
+    /// Whether any directory link is up.
+    pub(crate) fn any_directory(&self) -> bool {
+        self.directories > 0
     }
 }
 
@@ -406,13 +457,18 @@ impl<'a> Iterator for Asks<'a> {
 }
 
 /// Writes into `out` Node's `HELLO` for `link`, one whole frame: its
-/// project, version 1, lowest 1, role member, its member id and disk id,
-/// the link's nonce (`links.2`'s server half), and no code hash or fold
-/// version, until Node holds a build's (spec/HEAL.md 2.14). The link layer
-/// sends it once, first.
+/// project, version 1, lowest 1, role member (a caller's role 3 on a link
+/// to a directory, SHAPES 7.3), its member id and disk id, the link's nonce
+/// (`links.2`'s server half), and no code hash or fold version, until Node
+/// holds a build's (spec/HEAL.md 2.14). The link layer sends it once, first.
 pub(crate) fn hello(project: &str, member: [u8; 16], disk: [u8; 16], seed: &[u8; 16], link: u32, out: &mut Vec<u8>) {
     frame::begin(out);
-    let h = Hello::member(project, VERSION, member, disk, nonce(seed, link));
+    let n = nonce(seed, link);
+    let h = if link & DIRECTORY == 0 {
+        Hello::member(project, VERSION, member, disk, n)
+    } else {
+        Hello::caller(project, VERSION, member, disk, n)
+    };
     put_hello(out, &h).expect("kernel: a project's name past 4 GiB does not fit a HELLO");
     seal(out, &[]);
 }

@@ -68,7 +68,7 @@ fn warm(machines: u32) -> (Machines, Fx, u64) {
     let mut fx = Fx::new();
     t.tick(T0, &mut fx);
     for k in 1..=machines {
-        t.up(k, true, machine(k), T0, &mut fx).unwrap();
+        t.up(k, machine(k), T0, &mut fx).unwrap();
     }
     let mut now = T0 + EVICT + 1;
     t.tick(now, &mut fx);

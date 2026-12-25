@@ -126,6 +126,19 @@ impl<'a> Hello<'a> {
         Hello { role: Role::Member, member, disk, ..Hello::client(project, version, nonce) }
     }
 
+    /// A directory's own `HELLO` (SHAPES 7.3): role 3, no project, no ids.
+    #[must_use]
+    pub const fn directory(version: u8, nonce: [u8; 16]) -> Hello<'a> {
+        Hello { role: Role::Directory, ..Hello::client("", version, nonce) }
+    }
+
+    /// The `HELLO` of a caller of a directory (SHAPES 7.3): role 3, its
+    /// project named; a server's member id and disk id, zero from a client.
+    #[must_use]
+    pub const fn caller(project: &'a str, version: u8, member: [u8; 16], disk: [u8; 16], nonce: [u8; 16]) -> Hello<'a> {
+        Hello { role: Role::Directory, ..Hello::member(project, version, member, disk, nonce) }
+    }
+
     /// Its code hashes, each 16 bytes.
     pub fn hashes(&self) -> impl Iterator<Item = &[u8]> {
         self.hashes.chunks(16)

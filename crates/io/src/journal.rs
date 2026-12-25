@@ -244,6 +244,15 @@ impl Kept {
 pub struct Offsets(BTreeMap<([u8; 16], u16), Kept>);
 
 impl Offsets {
+    /// The resource ids of the groups whose rows were taken, rising, each
+    /// once: those a dir holds an id for (spec/HEAL.md 2.13).
+    #[must_use]
+    pub fn resources(&self) -> Vec<[u8; 16]> {
+        let mut ids: Vec<[u8; 16]> = self.0.keys().map(|k| k.0).collect();
+        ids.dedup();
+        ids
+    }
+
     /// A cut from `from`: the last offset kept and the last index kept.
     #[must_use]
     pub fn cut(&self, group: &Group, from: u64) -> (u64, u64) {
@@ -1080,15 +1089,9 @@ impl Writer {
         }
     }
 
-    /// Condemns the dir (`.12`): `condemned-<E>` made, flushed and its
-    /// folder flushed, if it can be. Gives the stop.
+    /// Condemns the dir (`.12`). Gives the stop.
     fn condemn(&self, why: &str) -> Stop {
-        let name = format!("condemned-{}", self.files.epoch());
-        if let Ok(h) = self.files.create(&name) {
-            let _ = self.files.disk().sync_all(&h);
-            let _ = self.files.sync();
-        }
-        Stop::Condemned(format!("{why}; the dir {} is condemned", self.files.folder().display()))
+        Stop::Condemned(self.files.condemn(why))
     }
 }
 

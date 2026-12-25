@@ -68,7 +68,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::kthread::{Call, Stats};
-use ::io::names::Cluster;
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use kernel::resource_id;
@@ -196,12 +195,16 @@ fn write_to(
 }
 
 /// Each server's place among the members as an answer names them, in
-/// rising peer id.
-fn places(hosts: &[String]) -> Vec<u8> {
-    let texts: Vec<&str> = hosts.iter().map(String::as_str).collect();
-    let c = Cluster::new("shop", &texts, 0).unwrap();
-    let rank = |p: u64| c.members.iter().filter(|m| m.peer < p).count();
-    c.members.iter().map(|m| u8::try_from(rank(m.peer)).unwrap()).collect()
+/// rising peer id: each peer id as its life's boot record names it, made
+/// from the member name and the dir's disk id (SHAPES 6.2 field 4).
+fn places(servers: &[Server]) -> Vec<u8> {
+    let peer = |s: &Server| {
+        let bytes = std::fs::read(s.folder().join(format!("boot-{}", s.epoch()))).unwrap();
+        wire::boot::read(&bytes).unwrap().peer
+    };
+    let peers: Vec<u64> = servers.iter().map(peer).collect();
+    let rank = |p: u64| peers.iter().filter(|&&q| q < p).count();
+    peers.iter().map(|&p| u8::try_from(rank(p)).unwrap()).collect()
 }
 
 /// The stats of each kernel thread, by number.
@@ -219,7 +222,7 @@ fn an_answer_names_both_groups_leaders_after_one_changes() -> Result<(), String>
         o.raft.transfer = Some((kernel::Dials::EVERY_GROUP, 0));
         started.push(Server::start(o).map_err(|e| e.to_string())?);
     }
-    let place = places(&hosts);
+    let place = places(&started);
     let mut room = Room::new(1 << 20);
     for s in &started {
         open(s, "orders");

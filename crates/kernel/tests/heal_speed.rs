@@ -275,7 +275,7 @@ fn world(n: u32, shape: Shape) -> World {
     let live: Vec<u32> = (1..n).filter(|&k| !(gone && k == 2)).collect();
     take(&mut t, &list(&live), NOW - 1_000, &mut mfx);
     for &k in live.iter().filter(|&&k| shape != Shape::Unreached || k < 3) {
-        t.up(k, true, machine(k), NOW, &mut mfx).unwrap();
+        t.up(k, machine(k), NOW, &mut mfx).unwrap();
     }
     t.tick(NOW, &mut mfx);
     let mut words = Words::new();

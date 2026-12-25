@@ -1,6 +1,7 @@
 //! The directory's timed reading (spec/HEAL.md 2.13: a lookup
-//! and an announcement are hot paths): inputs a second on tables of 1,000
-//! and 100,000 resource entries. A reading, never a bar: every number it
+//! and an announcement are hot paths): inputs a second on tables of 1,000,
+//! 100,000 and 819,000 resource entries, the last 4,095 a link, so with its
+//! machine each link holds its cap. A reading, never a bar: every number it
 //! prints is provisional until the quiet machine reads it.
 //!
 //! Its frame. Each table: 200 links in 50 projects of 4, each link
@@ -21,7 +22,9 @@
 //! - `beat`: a beat that looks at the 200 links heard 20 beats before,
 //!   each link pinged between beats off the clock;
 //! - `leave, return`: each link down, up again and its names and machine
-//!   announced again.
+//!   announced again;
+//! - `past the cap`, on the table whose links hold their cap: a name no one
+//!   announced, on each link, passed over (`soft-directory.4`).
 //!
 //! The yardstick: after each timed run, the same messages are read by
 //! `wire` alone (`link_heal::read`, and `link::ping` for a ping), and the
@@ -42,7 +45,7 @@ use core::hint::black_box;
 use core::time::Duration;
 use std::time::Instant;
 
-use directory::{Directory, Effects, Input, LinkNo};
+use directory::{Directory, Effects, Input, LinkNo, MAX_ENTRIES};
 use wire::frame::PING;
 use wire::link_heal::{self, Link, Machine};
 
@@ -196,7 +199,14 @@ pub fn cases(entries: u32) -> Vec<Case> {
                 }
             }),
         },
+        Case {
+            name: "past the cap",
+            steps: if per + 1 == MAX_ENTRIES { each(&|l, n| vec![announce(l, per + n, l)]) } else { Vec::new() },
+        },
     ]
+    .into_iter()
+    .filter(|c| !c.steps.is_empty())
+    .collect()
 }
 
 /// Runs `steps`: the time of the timed ones, and how many there were.
@@ -305,7 +315,7 @@ fn warm(d: &mut Directory, fx: &mut Effects, steps: &[(bool, Step)]) -> u32 {
 #[ignore = "a timed reading: run it alone"]
 #[allow(clippy::print_stdout)]
 fn inputs_a_second() {
-    for entries in [1_000, 100_000] {
+    for entries in [1_000, 100_000, LINKS * (MAX_ENTRIES - 1)] {
         let (mut d, mut fx) = (Directory::new(9), Effects::new());
         let steps = fill(entries);
         let mut pairs = Vec::new();

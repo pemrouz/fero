@@ -23,6 +23,9 @@ raft = { path = "../raft" }
 # runs compare. Neither may reach a build that ships: the check
 # `node tools/kernel-switch.mjs` reads the kernel's own graph.
 kernel = { path = "../kernel", features = ["switch", "tally"] }
+# The soft directory's table and take-over, which the world's directory
+# host runs (src/full_directory.rs).
+directory = { path = "../directory" }
 # SHAPES's bytes: the kernel's copy writes an ask with them, and the slot
 # test checks the runs' slot against them (tests/slot.rs).
 wire = { path = "../wire" }

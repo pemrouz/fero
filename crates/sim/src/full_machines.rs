@@ -4,7 +4,8 @@
 //!
 //! A machine is one endpoint of the fake network with one dir. Its name is
 //! the member it runs as: the number whose id ([`crate::full::member_id`])
-//! and address ([`crate::full::ADDRESSES`]) its Node is made with. In the
+//! and address ([`crate::full::ADDRESSES`]) its Node is made with. Its dir
+//! is made with machine k's disk id ([`disk_id`]) whatever its name. In the
 //! configurations of slice 1 machine k runs under name k from tick 0 on,
 //! and nothing here draws from the seed. A configuration with changes draws
 //! them at each reset from a stream of its own, so the executive's draws
@@ -19,6 +20,13 @@
 //! verb, in the sender's step, so a wiped dir back under its old name is
 //! red before it takes the message ([`Machines::sent`]).
 //!
+//! The world gives a Node its hosts in one of two forms ([`Form`]): its
+//! own, each founder's peer id and disk id, as the world makes every dir;
+//! or `io`'s, which knows only this server's own and each other host's
+//! that the dir keeps from the first `HELLO` it took of that host
+//! (`io/src/hosts.rs`, spec/HEAL.md 2.1). A replay makes the world's form
+//! alone.
+//!
 //! `voters` (spec/HEAL.md 5.1; growth.1, .2, .5 and healing-self.2, .5,
 //! .7, .9, .15), read from the members a Node is made with, which every
 //! copy of that Node holds as its config's voters:
@@ -31,14 +39,52 @@
 //!    killed for good ([`Machines::end`]).
 
 use crate::exec::Change;
-use crate::full::{FullConfig, FullWorld, Link, ADDRESSES};
+use crate::full::{member_id, FullConfig, FullWorld, Link, ADDRESSES};
 use crate::full_disk::Disks;
-use crate::num::ix;
+use crate::num::{ix, len32};
 use crate::rng::{mix, Rng};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+
+/// The disk id of machine `machine`'s dir (spec/HEAL.md 5.1): its member
+/// id's bytes, so a machine under its own name is on the disk its name was
+/// founded on, and a wiped dir under another's name is not.
+#[must_use]
+pub fn disk_id(machine: u32) -> [u8; 16] {
+    member_id(machine)
+}
+
+/// The disk ids the members of `members(servers)` were founded on, in
+/// their order (`NodeOpts::disks`): member k's is machine k's.
+#[must_use]
+pub fn disks(servers: u32) -> Vec<Option<[u8; 16]>> {
+    (0..servers).map(|k| Some(disk_id(k))).collect()
+}
+
+/// How the world gives a Node its hosts (`NodeOpts.members`, `.disks`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Form {
+    /// Each founder's peer id and disk id: the world makes every dir.
+    #[default]
+    World,
+    /// As `io` gives them: this server's own peer id, and another host's
+    /// once its dir keeps that host's disk id; 0 and none before.
+    Io,
+}
+
+impl Form {
+    /// The form a word names: `world` or `io`.
+    #[must_use]
+    pub fn named(word: &str) -> Option<Form> {
+        match word {
+            "world" => Some(Form::World),
+            "io" => Some(Form::Io),
+            _ => None,
+        }
+    }
+}
 
 /// The changes a configuration's seeds make to its machines (spec/HEAL.md
 /// 5.1). Each tick is drawn per seed.
@@ -58,6 +104,14 @@ pub enum Changes {
     /// `short`: each machine runs from tick 0 under its own name, and its
     /// disk runs short and frees again ([`crate::full_disk::Disks`]).
     Short,
+    /// `directory`: each machine runs from tick 0 under its own name, and
+    /// the world runs the soft directory ([`crate::full_directory`]).
+    Directory,
+    /// `dirhost`: as `directory`, and the host's machine is killed for good
+    /// at a tick in 100 to 299: the kill planned for machine 0 takes the
+    /// machine that hosts at its tick
+    /// ([`crate::full::FullWorld::directory_kill`]).
+    DirHost,
 }
 
 /// Where the plan's draws come from: `mix(seed ^ PLAN)`.
@@ -87,12 +141,20 @@ impl FullConfig {
     /// 2 ms, so two `PING`s fit an election and Node runs quiet copies.
     pub const QUIET: FullConfig = FullConfig { name: "quiet", ping_ms: Some(2), ..FullConfig::BASE };
 
+    /// `directory` (spec/HEAL.md 5.1): `base`'s world with the world's
+    /// directory host.
+    pub const DIRECTORY: FullConfig = FullConfig { name: "directory", changes: Changes::Directory, ..FullConfig::BASE };
+
+    /// `dirhost`: `directory`, its host's machine killed for good.
+    pub const DIRHOST: FullConfig = FullConfig { name: "dirhost", changes: Changes::DirHost, ..FullConfig::BASE };
+
     /// How many names its machines run under: the members of each Node.
     #[must_use]
     pub const fn names(&self) -> u32 {
         match self.changes {
             Changes::Wipe => self.servers - 1,
             Changes::None | Changes::Grow | Changes::Heal | Changes::Short => self.servers,
+            Changes::Directory | Changes::DirHost => self.servers,
         }
     }
 }
@@ -101,6 +163,11 @@ impl FullConfig {
 /// which have started and which are killed for good, and their disks.
 #[derive(Debug, Default)]
 pub struct Machines {
+    /// How a Node is given its hosts; a seed's reset keeps it.
+    pub form: Form,
+    /// Under `io`'s form, each machine's dir's disk id of each host, by
+    /// name.
+    kept: Vec<Vec<Option<[u8; 16]>>>,
     names: Vec<u32>,
     pub(crate) changes: Vec<Change>,
     pub disks: Disks,
@@ -128,9 +195,11 @@ impl Machines {
         self.peers.clear();
         self.asked.clear();
         self.disks = Disks::plan(cfg, seed);
+        self.kept = vec![vec![None; ix(cfg.names())]; ix(n)];
         let mut rng = Rng::new(mix(seed ^ PLAN));
         match cfg.changes {
-            Changes::None | Changes::Short => {}
+            Changes::None | Changes::Short | Changes::Directory => {}
+            Changes::DirHost => self.changes.push(Change::Kill { server: 0, at: 100 + rng.below(200) }),
             Changes::Grow => {
                 self.changes.push(Change::Start { server: 1, at: 20 + rng.below(100) });
                 self.changes.push(Change::Start { server: 2, at: 140 + rng.below(100) });
@@ -181,8 +250,25 @@ impl Machines {
     /// The machine a client's dial of `address` reaches: the first not
     /// killed for good whose name has that address.
     pub(crate) fn at(&self, address: &[u8]) -> Option<u32> {
-        let n = crate::num::len32(&self.names);
+        let n = len32(&self.names);
         (0..n).find(|&k| !self.gone[ix(k)] && ADDRESSES[ix(self.names[ix(k)])].as_bytes() == address)
+    }
+
+    /// Under `io`'s form, the disk id `machine`'s dir keeps of each host,
+    /// by name, none for its own; none under the world's.
+    pub(crate) fn kept(&self, machine: u32) -> Option<Vec<Option<[u8; 16]>>> {
+        (self.form == Form::Io).then(|| self.kept[ix(machine)].clone())
+    }
+
+    /// A member's `HELLO` of name `name` on disk `disk`, before a Node of
+    /// `machine` takes it: kept, if its dir keeps no disk id of that host
+    /// and the name is not its own.
+    pub(crate) fn keep(&mut self, machine: u32, name: [u8; 16], disk: [u8; 16]) {
+        let own = self.name(machine);
+        let kept = &mut self.kept[ix(machine)];
+        if let Some(k) = (0..len32(kept)).find(|&k| member_id(k) == name && k != own) {
+            kept[ix(k)].get_or_insert(disk);
+        }
     }
 
     /// A Node of `machine` made with `members` names, the voters of each
@@ -200,7 +286,7 @@ impl Machines {
         if self.made.is_empty() {
             return;
         }
-        let n = crate::num::len32(&self.names);
+        let n = len32(&self.names);
         let started = |v: u32| (0..n).any(|k| self.started[ix(k)] && self.name(k) == v);
         for &(machine, members) in &self.made {
             if let Some(v) = (0..members).find(|&v| !started(v)) {
@@ -248,7 +334,7 @@ impl Machines {
     /// `members` names as their voters. Gives what is wrong, in words.
     #[must_use]
     pub fn end(&self, members: u32) -> Option<String> {
-        let n = crate::num::len32(&self.names);
+        let n = len32(&self.names);
         let live: Vec<u32> = (0..n).filter(|&k| !self.gone[ix(k)] && self.started[ix(k)]).collect();
         let first = *live.first()?;
         let killed = |v: u32| (0..n).find(|&k| self.gone[ix(k)] && self.name(k) == v);
@@ -259,7 +345,7 @@ impl Machines {
                 u64::from(v) + 1
             ));
         }
-        let want = crate::num::len32(&live).min(3);
+        let want = len32(&live).min(3);
         if members != want {
             return Some(format!(
                 "monitor: voters: at the end machine {first}'s copies hold {members} voters, with {} machines live: want {want}",
@@ -314,8 +400,7 @@ mod tests {
 
     #[test]
     fn slice_one_configurations_plan_nothing() {
-        for name in FullConfig::ALL {
-            let cfg = FullConfig::named(name).expect("a configuration");
+        for cfg in FullConfig::ALL {
             if cfg.changes != Changes::None {
                 continue;
             }
@@ -458,5 +543,38 @@ mod tests {
         two.kill(1);
         assert!(two.end(2).is_some_and(|r| r.contains("voter 2, the peer of machine 1")));
         assert_eq!(two.end(1), None);
+    }
+
+    /// Member links 5 and 6 up on server 0, from member id 1 on disks
+    /// `disks`, as the `frames` monitor reads them (`full_monitor.rs`).
+    fn two_member_links(disks: [[u8; 16]; 2]) {
+        use crate::full_monitor::{Monitor, Role, Seen};
+        let w = FullWorld::new(FullConfig::SOLO);
+        let mut m = Monitor::default();
+        for (link, disk) in [5, 6].into_iter().zip(disks) {
+            let mut h = Vec::new();
+            let hello = wire::link::Hello::member(crate::full::PROJECT, 1, [1; 16], disk, [5; 16]);
+            wire::link::put_hello(&mut h, &hello).expect("a HELLO writes");
+            // `LinkUp` carries the message's body, past its head.
+            let up = Seen::LinkUp { link, hello: &h[ix(wire::frame::MESSAGE_HEAD)..] };
+            let node = w.node(0, 0).expect("a server up");
+            m.step((0, 0), &up, false, &kernel::NodeOut::default(), node, &|_| Some(Role::Member));
+        }
+    }
+
+    /// `frames`: two member links up to one peer, one member id on one
+    /// disk, fail the seed.
+    #[test]
+    #[should_panic(expected = "monitor: frames: server 0 holds two member links up to one peer")]
+    fn frames_fails_two_member_links_up_to_one_peer() {
+        two_member_links([[2; 16], [2; 16]]);
+    }
+
+    /// `frames`: a wiped dir back under an old member id is another peer
+    /// (spec/HEAL.md 2.1), so its link beside the old one's, which a peer
+    /// holds half open after a kill, is not two links up to one peer.
+    #[test]
+    fn frames_takes_a_wiped_dir_under_an_old_name_as_another_peer() {
+        two_member_links([[2; 16], [3; 16]]);
     }
 }

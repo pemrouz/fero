@@ -33,8 +33,8 @@ import { otherRows, porcupine } from './porcupine.ts'
 import { ServerApp } from './server-app.ts'
 import { type SeedTrace, Recorder } from './tape.ts'
 import {
-  type ConfigName, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, HAND_FORMS, PROJECT, START, START_MS, Sim,
-  TURN, churns, namesOf, resourceId, rests,
+  type ConfigName, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, EXTRA, HAND_FORMS, PROJECT, START, START_MS, Sim,
+  TURN, churns, directs, namesOf, resourceId, rests,
 } from './wasm.ts'
 import { type ClientReach, clientReach } from './watch.ts'
 
@@ -312,7 +312,7 @@ export class Runner {
 
   /** Whether the world binds a name. */
   #binds(name: string): boolean {
-    return name === '#sessions' || CONFIG[this.#config].resources.includes(name) || (name === GROUPS && this.#derivation !== null)
+    return name === '#sessions' || CONFIG[this.#config].resources.includes(name) || (name === GROUPS && this.#derivation !== null) || (name === EXTRA && directs(this.#config))
   }
 
   /** Takes the world and the line away, so a test may make another runner in its process. */
@@ -385,7 +385,7 @@ export class Runner {
       let text = trap !== '' ? trap : e instanceof Red ? e.message : textOf(e)
       if (this.#healing) {
         for (const p of this.#endpoints) {
-          const open = p.app.unsettled()
+          const open = p.app.unsettled() ?? (p.client.finding() ? 'a lookup due or out' : null)
           if (open === null) continue
           text += `${text.endsWith(': ') ? '' : '; '}client ${p.at}: ${open}`
           break
@@ -449,6 +449,9 @@ export class Runner {
       this.sim.heal()
       await this.#run()
     }
+    // `directory`'s (3), read at the calm, before the end's other checks (spec/HEAL.md 5.1).
+    const table = this.sim.directory()
+    if (table !== null) throw new Red(`tick ${this.#tick}`, table)
     // Every answer read before the acked writes go to `finish`.
     await macrotask()
     // Every server life's opens resolved, and its unbound open refused.
@@ -636,6 +639,8 @@ export class Runner {
         if (row !== null) throw new Red(`tick ${this.#tick}`, `monitor: run-writes: server ${s.at} life ${s.life}: a handler's write to ${row} never ended, and the world has settled`)
       }
     }
+    // Nor while a client has a lookup due or out: its next step dials or reads (spec/HEAL.md 5.1).
+    if (this.#endpoints.some((p) => p.client.finding())) return false
     if (!(this.#endpoints.every((p) => p.app.settled()) && this.#servers.every((s) => s.app?.settled() ?? true) && this.sim.openAsks() === 0)) return false
     this.#lag = null
     this.#lag = this.#history.timed(() => this.#lagging())
@@ -881,7 +886,8 @@ export class Runner {
     const main = new Main({ founding: { voters: namesOf(this.#config) }, print: () => { this.counts.faults++ }, ...say, ...client, ...data })
     s.main = main
     const deriving = d === null ? null : { d, derives: cfg.derivers.includes(s.at), pause: cfg.pause ?? null, cut: (name: string) => { this.#cut(name) }, ...(cfg.after === undefined ? {} : { after: cfg.after }) }
-    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving, cfg.points === true, this.#config === 'short')
+    const extra = this.sim.extra(s.at)
+    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving, cfg.points === true, this.#config === 'short', extra === null ? null : START_MS + extra, () => this.sim.wakeOwed(s.at))
     this.#apps.push(s.app)
     const outputs = this.#outputs
     if (outputs !== null) s.app.opened = (name, h) => { outputs.open(s.at, s.life, name, h.data) }

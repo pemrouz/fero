@@ -94,6 +94,19 @@ test('lapse seed 903: the heal waits for client 0\'s stop, held back by a lease 
   }
 })
 
+test('directory seed 131 under group: the calm waits for a client\'s lookup due after its one listed seed failed', async () => {
+  const r = new Runner(module, readArgs(['--threads', 'group'], {}))
+  try {
+    await r.load()
+    // Red before: client 4's #sessions lost its link to s0, the one address its listing named,
+    // and its lookup 100 ms later dialled the directory in the calm's own tick, so the world
+    // filed an event no step took.
+    await r.seed('directory', 131)
+  } finally {
+    r.close()
+  }
+})
+
 test('short seed 12: client 0\'s stop does not take a session whose register was refused disk-full', async () => {
   // A low `#sessions` refused its first register `disk-full`; the stop must not take that session,
   // which has no lease to lapse (spec/HEAL.md 5.1).

@@ -21,9 +21,11 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `reader.rs` | the reader thread: a group's restore, and Raft's read-backs |
 | `tape.rs` | the tape writer thread; `Made`, what a Node was made with; `Trace`, a dir read back |
 | **The links** | |
-| `names.rs` | the members off `hosts`, and which of two dials |
+| `names.rs` | the members off `hosts`, their peer ids, and which of two dials |
+| `hosts.rs` | each other host's disk id, kept in the dir from its first `HELLO` and read back at boot ([HEAL](../../spec/HEAL.md) 2.1) |
 | `link.rs` | one link's bytes, with no socket: frames cut and read, the `HELLO` checked |
 | `links.rs`, `links/` | the link threads: the port, the dials, the reads; a link's writes, the routing to kernel threads |
+| `dirhost.rs` | the directory host: the box's soft directory at its `rendezvous` address, on a thread of its own, and the take-over when its host stops ([HEAL](../../spec/HEAL.md) 2.13) |
 | `sock.rs` | a link's socket, plain or (a test build) under TLS |
 | **The kernel threads** | |
 | `kthread.rs`, `kthread/` | a thread's loop over its Node; the calls that cross the line to it, how it ends, what it counts |
@@ -102,6 +104,7 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `procs.rs`, `restore.rs` | the lock between real processes; restores and read-backs |
 | `crash.rs` | a journal writer killed at drawn moments loses no row a mark covered |
 | `links.rs` | the links' rows under TLS, and out of handles |
+| `dirhost.rs` | a server hosts the directory and announces to it; another takes the host's place; a lookup's round trip, timed and ignored |
 | `server.rs`, `line.rs` | one server's threads in this process; the same driven as the addon drives it |
 | `shared.rs` | the rows of several kernel threads again, on shared ones (`IO_GROUP_ROW=<name>` runs one) |
 | `three.rs`, `watch.rs` | three `bare` processes: leaders killed (`IO_THREE_SEED` is the seed); subscribers served by a follower |
@@ -115,7 +118,7 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 - there is no `unsafe`, and only `clock.rs` names a clock or a random source;
 - no thread waits inside a channel's receive, no queue has room for 0, and `kthread.rs` and `kthread/` name no lock, sleep, wait or channel;
 - everything but `start` and `refuse` is Linux only, and nothing hides code from the scan;
-- the dependencies are `kernel`, `wire`, `rule`, `mio` and `nix`, and `rustls` for `tls-timing` alone. A new one goes in the test's `DEPS`, an outside crate in [crates.json](../../spec/crates.json) too, which `node tools/crates-gate.mjs` holds.
+- the dependencies are `kernel`, `wire`, `rule`, `directory`, `mio` and `nix`, and `rustls` for `tls-timing` alone. A new one goes in the test's `DEPS`, an outside crate in [crates.json](../../spec/crates.json) too, which `node tools/crates-gate.mjs` holds.
 
 `sim` is a dependency of the tests alone. `cargo check -p io --target wasm32-unknown-unknown` is the build off Linux.
 

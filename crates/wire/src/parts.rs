@@ -11,9 +11,12 @@
 //!
 //! **What a server takes.** From any peer: `PING`, `ASK` (7.5), `SUB` and
 //! `END` (7.6). From a member alone: `ANSWER`, to an ask it relayed, the
-//! five Raft verbs and `QUIET` (7.4; spec/HEAL.md 2.9). Never: a second `HELLO`, `SNAP` or `DELTA`,
-//! which only a server sends; each is refused [`Refused::BadVerb`], as a
-//! member-only verb from a client is.
+//! five Raft verbs and `QUIET` (7.4; spec/HEAL.md 2.9). From a directory
+//! (role 3, a link this server dialled to its `rendezvous`): `PING` and
+//! `LISTING` alone (7.3; spec/HEAL.md 2.13). Never: a second `HELLO`, `SNAP` or `DELTA`,
+//! which only a server sends, nor `ANNOUNCE`, `WITHDRAW` or `LOOKUP`,
+//! which only a directory takes; each is refused [`Refused::BadVerb`], as
+//! a member-only verb from a client is.
 //!
 //! **What the caller gives** ([`Limits`]), as [`crate::frame::read`] takes
 //! its cap: the version the frame must carry; the frame's cap; the cap on
@@ -33,7 +36,7 @@
 use alloc::vec::Vec;
 
 use crate::ask::{ask, AskKind};
-use crate::frame::{self, ANSWER, ASK, END, HEAD, MESSAGE_HEAD, PING, QUIET, SUB};
+use crate::frame::{self, ANSWER, ASK, END, HEAD, LISTING, MESSAGE_HEAD, PING, QUIET, SUB};
 use crate::link::Role;
 use crate::num::{len64, Reader};
 use crate::raft;
@@ -149,6 +152,7 @@ pub fn read(
         return Err(Refused::BadCode);
     }
     let member = role == Role::Member;
+    let directory = role == Role::Directory;
     let size = len64(f.body);
     let mut r = Reader::new(f.body);
     while !r.is_done() {
@@ -164,6 +168,10 @@ pub fn read(
             PING => {
                 crate::link::ping(m.flags, m.body)?;
             }
+            LISTING if directory => {
+                crate::link_heal::read(LISTING, m.flags, m.body)?;
+            }
+            _ if directory => return Err(Refused::BadVerb),
             ASK => {
                 let (k, n, b) = take_ask(m.flags, m.body, limits, keys, room, out)?;
                 kind = Some(k);

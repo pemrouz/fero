@@ -730,6 +730,9 @@ pub struct Driver {
     readers: bool,
     /// For each server, the tick its life's readers are due, until made.
     reader_at: Vec<Option<u32>>,
+    /// In a directory world, each server life's `extra`: its number and
+    /// the tick it closes, until closed (spec/HEAL.md 5.1).
+    extra: Vec<Option<(u64, u32)>>,
     /// The writes told `done` to a client outside this driver (the
     /// TypeScript ones), for `finish`: each its resource, row key and
     /// version.
@@ -748,6 +751,7 @@ impl Driver {
             healing: false,
             readers: false,
             reader_at: Vec::new(),
+            extra: Vec::new(),
             outside: Vec::new(),
             steps: Steps::default(),
         }
@@ -766,6 +770,7 @@ impl Driver {
         self.clients = (0..cfg.clients).map(|c| Scripted::new(cfg.servers + c, c, &cfg, seed)).collect();
         self.healing = false;
         self.reader_at = (0..cfg.servers).map(|_| None).collect();
+        self.extra = (0..cfg.servers).map(|_| None).collect();
         self.outside.clear();
         self.steps = Steps::default();
     }
@@ -868,6 +873,12 @@ impl Driver {
                 for name in self.cfg.resources {
                     let _ = self.call(exec, server, &Event::Open { name, options: &OPTIONS });
                 }
+                if let Some(at) = exec.world().extra_close(server) {
+                    let name = crate::full_directory::EXTRA;
+                    let number = self.call(exec, server, &Event::Open { name, options: &OPTIONS });
+                    self.extra[ix(server)] = Some((number, at));
+                    exec.world_mut().set_due(server, Some(at));
+                }
                 if self.readers {
                     self.reader_at[ix(server)] = Some(exec.now() + 20);
                 }
@@ -886,6 +897,12 @@ impl Driver {
                     if n == 0 || !more(&self.buf) {
                         break;
                     }
+                }
+                // After the turn's takes, so a close drops no item its wake
+                // was for.
+                if let Some((resource, _)) = self.extra[ix(server)].filter(|e| e.1 <= exec.now()) {
+                    self.extra[ix(server)] = None;
+                    let _ = self.call(exec, server, &Event::Close { resource });
                 }
             }
             Outside::Deliver { client } => {
@@ -987,18 +1004,25 @@ pub fn settled(exec: &Exec<FullWorld>, d: &Driver) -> bool {
 /// The heal's `n`th calm tick, from 1. Then a driver steps to `End`.
 ///
 /// # Panics
-/// Past the configuration's calm ticks: `node-asks` if an ask is still
-/// open, else `finish`.
+/// Past the configuration's calm ticks: `directory`'s (3) if the world is
+/// calm and it fails, else `node-asks` if an ask is still open, else
+/// `finish`.
 pub fn heal_more(exec: &mut Exec<FullWorld>, d: &Driver, n: u32) {
     let cfg = *exec.world().config();
     if n > cfg.heal_ticks {
+        // `directory`'s (3) is read once the world is calm, before any
+        // other end check (spec/HEAL.md 5.1).
+        let world = exec.world().unsettled();
+        if let Some(red) = exec.world().directory_end().filter(|_| world.is_none()) {
+            panic!("{red}");
+        }
         let open = exec.world().open_asks();
         assert!(
             open.is_empty(),
             "monitor: node-asks: asks with no answer after {} calm ticks: {open:?}",
             cfg.heal_ticks
         );
-        let why = exec.world().unsettled().or_else(|| d.unsettled()).unwrap_or_default();
+        let why = world.or_else(|| d.unsettled()).unwrap_or_default();
         panic!("monitor: finish: not settled after {} calm ticks: {why}", cfg.heal_ticks);
     }
     exec.world_mut().counters.heal = u64::from(n);

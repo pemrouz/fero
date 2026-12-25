@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::answer::Member;
 use wire::num::{ix, len64};
-use wire::slot::{fnv1a64, SLOTS, SPLIT};
+use wire::slot::{fnv1a64, fnv1a64_on, SLOTS, SPLIT};
 use wire::tape::{Event, Group as TapeGroup, Hand};
 
 use crate::chunks::Chunks;
@@ -66,11 +66,19 @@ pub struct NodeOpts<'a> {
     /// [`Key::group`]: a server's random source gives it once a life, apart
     /// from `seed`, which a peer may learn; the world and tests give [`Key::FIXED`].
     pub index_key: Key,
-    /// The cluster's servers, in the order of their server numbers: a
-    /// server's number is its place here, the number a `moved` and a
-    /// `Dropped` target name. This server's member id is among them. In 1a
-    /// every server holds every group (server/DESIGN.md 2.4).
+    /// The machines `hosts` names, this server's member id among them, in
+    /// order: each its member id, its address, and its peer id, 0 when the
+    /// caller does not know it, so its first `HELLO` makes it (spec/HEAL.md
+    /// 2.1, "The table's rows"). Those with a peer id are the first rows
+    /// of the table of machines, so a server's number is its place here,
+    /// the number a `moved` and a `Dropped` target name. Their peer ids are
+    /// every copy's voters until a members record names them (G5).
     pub members: &'a [Member<'a>],
+    /// The disk id each of `members` runs on, in its order, where the
+    /// caller knows it: the world makes every dir, and `io` keeps each
+    /// one a `HELLO` gave (HEAL 2.1). A member with none, or past the
+    /// list, gives its own in its first `HELLO`.
+    pub disks: &'a [Option<[u8; 16]>],
     /// `flow`'s dials (server/DESIGN.md 2.11): the world gives
     /// `flow::Dials::default()`; a test gives smaller caps.
     pub dials: flow::Dials,
@@ -88,6 +96,13 @@ pub struct NodeOpts<'a> {
     pub consensus: Dials,
     /// Whether this Node holds every group or is one thread's.
     pub threads: Threads,
+    /// The resource ids whose rows the journal held at boot: a check of a
+    /// name not open here whose id is among them is answered `retry`, not
+    /// `wrong-cluster` (spec/HEAL.md 2.13, "An open that comes too
+    /// early"). Given to the front and to the one Node; empty for a
+    /// thread that holds groups, since the front answers every check of a
+    /// name not open.
+    pub held: &'a [[u8; 16]],
 }
 
 /// One input to Node, through [`Node::step`]. Each is one tape event (SHAPES 10.4).
@@ -384,17 +399,6 @@ pub(crate) const IN: &str = "kernel: Node's drive is out only inside a step's en
 /// hub hands a thread only its own group's work (spec/SHELL.md 2.15).
 pub(crate) const HELD: &str = "kernel: a group this Node holds";
 
-/// One server of the cluster, as Node keeps it.
-#[derive(Debug)]
-pub(crate) struct Server {
-    /// Its peer id.
-    pub(crate) peer: u64,
-    /// Its member id.
-    pub(crate) id: [u8; 16],
-    /// Its address.
-    pub(crate) address: String,
-}
-
 /// One group of an open resource, and what Node keeps beside it.
 #[derive(Debug)]
 pub(crate) struct Held {
@@ -498,10 +502,13 @@ pub struct Node {
     /// `NodeOpts.index_key`.
     pub(crate) index_key: Key,
     pub(crate) links: Links,
-    /// The cluster, in server number order.
-    pub(crate) cluster: Vec<Server>,
-    /// The cluster's server numbers in rising peer id: the order of a
-    /// group's members in a resource check's answer (SHAPES 7.5 field 12).
+    /// The table of machines (spec/HEAL.md 2.1; `machines.rs`), and what
+    /// its inputs gave in the step.
+    pub(crate) machines: crate::members::Machines,
+    pub(crate) mfx: crate::members::Fx,
+    /// The server numbers of the hosts with a row, in rising peer id: a
+    /// group's members in a resource check's answer (SHAPES 7.5 field 12;
+    /// HEAL 2.1).
     pub(crate) by_peer: Vec<u32>,
     /// This server's number.
     pub(crate) me: u32,
@@ -516,6 +523,11 @@ pub struct Node {
     /// Their numbers by id, and by name.
     pub(crate) ids: BTreeMap<[u8; 16], u64>,
     pub(crate) names: BTreeMap<String, u64>,
+    /// `NodeOpts.held`, sorted, each once, less the ids closed since.
+    pub(crate) held: Vec<[u8; 16]>,
+    /// At the front, with ids held, each resource open by the line's
+    /// records: its number, as the hub gave it, and its id.
+    pub(crate) opened: Vec<(u64, [u8; 16])>,
     /// The next resource number: from 1, never used twice in a life.
     pub(crate) next: u64,
     /// One step's effects, reused.
@@ -641,43 +653,33 @@ impl Node {
     /// member id or a peer id twice.
     #[must_use]
     pub fn new(o: &NodeOpts<'_>) -> Node {
-        let cluster: Vec<Server> =
-            o.members.iter().map(|m| Server { peer: m.peer, id: m.id, address: String::from(m.address) }).collect();
-        let count = u32::try_from(cluster.len()).expect("kernel: a cluster of fewer than 2^32 servers");
-        let me = (0..count)
-            .find(|&n| cluster[ix(n)].id == o.member)
-            .expect("kernel: NodeOpts.members holds this server's member id (server/DESIGN.md 2.5)");
-        let mut by_peer: Vec<u32> = (0..count).collect();
-        by_peer.sort_by_key(|&n| cluster[ix(n)].peer);
-        for (k, pair) in by_peer.windows(2).enumerate() {
-            let (a, b) = (&cluster[ix(pair[0])], &cluster[ix(pair[1])]);
-            assert!(a.peer != b.peer, "kernel: two servers of the cluster share peer id {} ({k})", a.peer);
+        assert!(
+            o.members.iter().any(|m| m.id == o.member),
+            "kernel: NodeOpts.members holds this server's member id (server/DESIGN.md 2.5)"
+        );
+        for (k, s) in o.members.iter().enumerate() {
+            for t in o.members.iter().skip(k + 1) {
+                assert!(t.id != s.id, "kernel: two servers of the cluster share a member id");
+                assert!(s.peer == 0 || t.peer != s.peer, "kernel: two servers of the cluster share peer id {}", s.peer);
+            }
         }
-        for (k, s) in cluster.iter().enumerate() {
-            assert!(
-                cluster.iter().skip(k + 1).all(|t| t.id != s.id),
-                "kernel: two servers of the cluster share a member id"
-            );
-        }
+        let count = u32::try_from(o.members.len()).expect("kernel: a cluster of fewer than 2^32 servers");
+        let machines = crate::machines::table(o);
+        let me = machines.me();
         let mut links = Links::default();
         let dials = o.consensus;
-        links.know(cluster[ix(me)].peer, cluster.iter().map(|s| (s.id, s.peer)).collect());
-        let drive = Some(Drive::new(
-            dials,
-            cluster.iter().map(|s| s.peer).collect(),
-            me,
-            o.seed,
-            matches!(o.threads, Threads::Group { .. }),
-        ));
-        Node {
+        links.know(machines.get(me).expect(IN).peer);
+        let drive = Some(Drive::new(dials, &machines, o.seed, matches!(o.threads, Threads::Group { .. })));
+        let mut node = Node {
             project: String::from(o.project),
             member: o.member,
             disk: o.disk,
             seed: o.seed,
             index_key: o.index_key,
             links,
-            cluster,
-            by_peer,
+            machines,
+            mfx: crate::members::Fx::new(),
+            by_peer: Vec::new(),
             me,
             now: 0,
             ticked: false,
@@ -685,6 +687,13 @@ impl Node {
             resources: BTreeMap::new(),
             ids: BTreeMap::new(),
             names: BTreeMap::new(),
+            held: {
+                let mut held = o.held.to_vec();
+                held.sort_unstable();
+                held.dedup();
+                held
+            },
+            opened: Vec::new(),
             next: 1,
             fx: Effects::new(),
             relays: Relays::default(),
@@ -732,7 +741,9 @@ impl Node {
             halves: BTreeMap::new(),
             reached: Vec::new(),
             lapse: crate::handoff::Lapse::default(),
-        }
+        };
+        node.machines_known();
+        node
     }
 
     /// Steps on a frame from `link` with the parts the link thread read it
@@ -909,8 +920,15 @@ impl Node {
         let mut take = false;
         match input {
             NodeIn::LinkUp { link, hello } => {
-                self.links.up(*link, hello, &self.project, out);
+                self.links.up(*link, hello, &self.project, (&mut self.machines, self.now, &mut self.mfx), out);
+                // Only a row the up made is news to the drive and the voters.
+                if self.machines.count() > self.drive.as_ref().expect(IN).servers() {
+                    self.machines_known();
+                }
                 self.member_up(*link, out);
+                if self.links.role(*link) == Some(wire::link::Role::Directory) {
+                    self.directory_up(*link, out);
+                }
             }
             NodeIn::LinkDown { link } => {
                 self.links.down(*link);
@@ -945,7 +963,9 @@ impl Node {
                 self.fresh_deadlines();
                 self.lapse_writer(out);
                 self.drive.as_mut().expect(IN).tick(self.now);
+                self.machines.tick(self.now, &mut self.mfx);
                 self.pings(out);
+                self.directory_pings(out);
             }
             NodeIn::Back { group, first, entries, .. } => {
                 self.drive.as_mut().expect(IN).back((group.resource, group.group), *first, entries);
@@ -963,10 +983,13 @@ impl Node {
                 take = matches!(h, Hand::Gather);
                 self.hand_off(h, out);
             }
-            NodeIn::Called { .. } => assert!(
-                self.thread == Some(0),
-                "kernel: a line call's record (tape kind 24) is the front thread's alone (spec/SHELL.md 2.15)"
-            ),
+            NodeIn::Called { call, input, .. } => {
+                assert!(
+                    self.thread == Some(0),
+                    "kernel: a line call's record (tape kind 24) is the front thread's alone (spec/SHELL.md 2.15)"
+                );
+                self.called(*call, input);
+            }
             NodeIn::Part { link, list, bytes } => {
                 self.links.frame_part(*link, bytes, list, out);
                 self.heard_on(*link);
@@ -975,6 +998,7 @@ impl Node {
                 self.clocks_in();
             }
         }
+        self.machines_out(out);
         if self.links.fell() {
             self.leader_gone(out);
         }
@@ -989,7 +1013,7 @@ impl Node {
         self.flush(out);
         let d = self.drive.as_mut().expect(IN);
         for (link, _) in &out.frames {
-            if self.links.role(*link) == Some(wire::link::Role::Member) {
+            if matches!(self.links.role(*link), Some(wire::link::Role::Member | wire::link::Role::Directory)) {
                 d.pings.went(*link, self.now);
             }
         }
@@ -1352,7 +1376,7 @@ impl Node {
         for &(to, len) in &d.sends {
             let msg = &d.sent[at..at + ix(len)];
             at += ix(len);
-            if let Some(link) = self.links.member(&self.cluster[ix(to)].id) {
+            if let Some(link) = self.link_of(to) {
                 self.send(link, msg, out);
             }
         }
@@ -1414,10 +1438,9 @@ impl Node {
     /// The clocks the last frame's `PING`s read, each kept with the
     /// steady time it came (`writer-time.1`).
     fn clocks_in(&mut self) {
-        for &(member, clock) in self.links.pings() {
-            if let Some(n) = self.number_of(&member) {
-                self.readings.came(n, clock, self.now);
-            }
+        for &(n, clock, flags) in self.links.pings() {
+            self.readings.came(n, clock, self.now);
+            self.machines.ping(n, flags, self.now, &mut self.mfx);
         }
     }
 
@@ -1655,16 +1678,10 @@ impl Node {
 /// server and in every life.
 #[must_use]
 pub fn resource_id(project: &str, name: &str) -> [u8; 16] {
-    let mut input = Vec::with_capacity(project.len() + name.len() + 2);
-    input.extend_from_slice(project.as_bytes());
-    input.push(0);
-    input.extend_from_slice(name.as_bytes());
-    input.push(0);
-    let last = input.len() - 1;
+    let head = fnv1a64_on(fnv1a64_on(fnv1a64(project.as_bytes()), &[0]), name.as_bytes());
     let mut id = [0; 16];
     for (half, i) in id.chunks_exact_mut(8).zip([0u8, 1]) {
-        input[last] = i;
-        half.copy_from_slice(&fnv1a64(&input).to_le_bytes());
+        half.copy_from_slice(&fnv1a64_on(head, &[i]).to_le_bytes());
     }
     id
 }

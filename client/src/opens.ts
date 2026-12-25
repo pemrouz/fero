@@ -1,16 +1,20 @@
 // The opens (client DESIGN 2.2): each resource this client has opened, with its routes and its
 // handles, and the hints that learn those routes. A hint is an ASK of kind 5 with the resource
 // check, sent to a seed. The first open brings `#sessions`' hint beside its own, and an open
-// resolves once both are answered (`open.2`).
-import { DONE, MOVED, NO_LEADER, codeName } from './codec/code.ts'
+// resolves once both are answered (`open.2`). Where a hint goes is the resource's seeds (find.ts):
+// its `hosts`, or what a directory lists; a hint waits while there is none.
+import { rule } from './rule.ts'
+import { DONE, MOVED, NO_LEADER, RETRY, WRONG_CLUSTER, codeName } from './codec/code.ts'
 import { type Answer, type CheckAnswer, hasRetry } from './codec/answer.ts'
 import { type AskHead } from './codec/ask.ts'
 import { VERSION } from './codec/frame.ts'
+import { sameBytes } from './codec/num.ts'
 import { fromWire, refused } from './error.ts'
 import { type Link, LinkFault, type Links, ZERO16 } from './link.ts'
 import { Routes } from './route.ts'
 import { AGAIN_MS, type Net } from './net.ts'
 import { type Selections } from './select.ts'
+import { type Finder, Seeds } from './find.ts'
 
 /** The system resource whose hint rides beside a client's first open. */
 export const SESSIONS = '#sessions'
@@ -21,8 +25,8 @@ export type OpenEvent = { kind: 'reached' } | { kind: 'learned' } | { kind: 'fai
 /** One resource this client has opened: its seeds, its check's answer and its routes. */
 export interface Resource {
   readonly name: string
-  readonly seeds: readonly string[]
-  /** The resource id (SHAPES 7.5 field 3), from its check's answer. */
+  readonly seeds: Seeds
+  /** The resource id (SHAPES 7.5 field 3), from its first check's answer: `ZERO16` until then. */
   id: Uint8Array
   /** Its home group's incarnation, from its check's answer: 0 until then. */
   incarnation: number
@@ -46,12 +50,15 @@ export interface Resource {
 /** One handle of a resource, as each open gives one: its destroy() closes it alone (`open.6`). */
 export interface Holder { readonly res: Resource, closed: boolean }
 
-/** One hint. Its states are an attempt's: made, waiting on a link that is dialing, out, to go again at `at`, done. */
+/**
+ * One hint. Its states are an attempt's: made, waiting on a link that is dialing, out, to go again
+ * at `at`, done; and waiting for its resource's seeds, while a lookup finds none (find.ts).
+ */
 export interface Hint {
   readonly res: Resource
   turn: number
   copies: number
-  state: 'new' | 'wait' | 'out' | 'again' | 'done'
+  state: 'new' | 'wait' | 'out' | 'again' | 'done' | 'find'
   at: number
   wait: number | null
   /** Where a `moved` answer sent it, until that link is lost; else its seeds, by turn. */
@@ -69,26 +76,45 @@ export class Opens {
   readonly #net: Net
   readonly #links: Links
   readonly #reads: Selections
+  readonly #finder: Finder
   readonly #learned: (res: Resource, fresh: readonly number[]) => void
   readonly #resources = new Map<string, Resource>()
   #hints: Hint[] = []
 
   /** `learned` is told each check's answer taken: the resource, whose routes are known now, and its groups with a new leader. */
-  constructor(net: Net, links: Links, reads: Selections, learned: (res: Resource, fresh: readonly number[]) => void) {
+  constructor(net: Net, links: Links, reads: Selections, finder: Finder, learned: (res: Resource, fresh: readonly number[]) => void) {
     this.#net = net
     this.#links = links
     this.#reads = reads
+    this.#finder = finder
     this.#learned = learned
   }
 
   get(name: string): Resource | undefined { return this.#resources.get(name) }
 
-  /** Opens `name`: its hint goes at the next drain. */
-  add(name: string, seeds: readonly string[]): Resource {
-    const res: Resource = { name, seeds: seeds.slice(), id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, handles: 0, destroyed: false, methods: [], listeners: [] }
+  /** Opens `name` on its `hosts`, or, with none, through `rendezvous`: its hint goes at the next drain. */
+  add(name: string, hosts: readonly string[], rendezvous: readonly string[]): Resource {
+    const seeds = new Seeds(name, hosts, rendezvous, this.#net.now)
+    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, handles: 0, destroyed: false, methods: [], listeners: [] }
     this.#resources.set(name, res)
+    this.#finder.add(seeds)
     this.#hint(res, null)
     return res
+  }
+
+  /**
+   * A listing named addresses for `res`: its hints that waited for seeds go. Once its open has
+   * resolved, a hint goes with the check, to learn the resource from its new seeds (`soft-directory.9`).
+   */
+  found(res: Resource): void {
+    let waits = false
+    for (const h of this.#hints) {
+      if (h.res !== res || h.fixed !== null || h.state === 'done') continue
+      waits = true
+      if (h.state === 'find') this.#again(h, 0)
+    }
+    if (!waits && res.learned) this.#hint(res, null)
+    this.#net.poke()
   }
 
   /** A hint with `res`'s check on `link` alone, unless one is out there. */
@@ -137,7 +163,12 @@ export class Opens {
       h.state = 'done'
       return
     }
-    const link = h.fixed ?? this.#links.to(h.to ?? res.seeds[h.turn % res.seeds.length] as string)
+    const address = h.fixed === null ? h.to ?? res.seeds.pick(h.turn) : null
+    if (h.fixed === null && address === null) {
+      h.state = 'find'
+      return
+    }
+    const link = h.fixed ?? this.#links.to(address as string)
     if (link.state !== 'up') {
       h.state = 'wait'
       h.wait = link.id
@@ -181,7 +212,9 @@ export class Opens {
     link.asks.delete(ans.ask)
     if (h.state === 'done') return
     const res = h.res
-    if (ans.code === DONE && ans.check !== null) {
+    // A check of another id than the first check gave is the address's refusal (`soft-directory.13`).
+    const other = ans.code === DONE && ans.check !== null && this.otherId(res, ans.check)
+    if (ans.code === DONE && ans.check !== null && !other) {
       h.state = 'done'
       this.learn(res, link, ans.check)
       res.learned = true
@@ -191,16 +224,54 @@ export class Opens {
       return
     }
     if (hasRetry(ans.code)) {
-      // A moved names who answers the check: the hint goes there next.
+      // A moved names who answers the check: the hint goes there next. A retry's goes to the next
+      // seed, and comes back round to this one in turn (spec/HEAL.md 2.13, V5-84).
       if (h.fixed === null && ans.code === MOVED && ans.where !== null) h.to = ans.where
+      else if (h.fixed === null && ans.code === RETRY) {
+        h.to = null
+        h.turn++
+      }
       this.#again(h, h.fixed === null ? ans.retryAfter ?? 0 : Math.max(ans.retryAfter ?? 0, AGAIN_MS))
       if (h.at <= this.#net.now) this.#net.poke()
       return
     }
-    h.state = 'done'
+    const code = other ? WRONG_CLUSTER : ans.code
     // A link's own hint, refused: each subscription waiting on it stops.
-    if (h.fixed !== null) this.#reads.refusedCheck(res, link, ans.code)
-    else this.#failed(res, ans.code)
+    if (h.fixed !== null) {
+      h.state = 'done'
+      this.#reads.refusedCheck(res, link, code)
+      return
+    }
+    // `wrong-cluster` drops the address, and the next is tried; once each is dropped, `hosts`
+    // end the open and a listing's look up again. Off, the open ends with it.
+    const seeds = res.seeds
+    if (code === WRONG_CLUSTER && rule('soft-directory.8', () => true, false)) {
+      if (seeds.members) {
+        // A member's refusal is its failure (`soft-directory.9`): the next member, as at a lost link.
+        seeds.fail(link.address, this.#net.now)
+        this.#next(h)
+      } else if (seeds.drop(link.address, this.#net.now)) {
+        // The address after it, which takes its turn now.
+        h.to = null
+        this.#again(h, 0)
+        this.#net.poke()
+      } else if (seeds.finds) h.state = 'find'
+      else this.#refused(h, code)
+      return
+    }
+    seeds.fail(link.address, this.#net.now)
+    this.#refused(h, code)
+  }
+
+  /** `h` is refused for good: its open fails, unless it had resolved, as a hint to learn again has. */
+  #refused(h: Hint, code: number): void {
+    h.state = 'done'
+    if (!h.res.told) this.#failed(h.res, code)
+  }
+
+  /** Whether `check` names another id than the resource's first check gave (`soft-directory.13`). Off, any id is taken. */
+  otherId(res: Resource, check: CheckAnswer): boolean {
+    return rule('soft-directory.13', () => res.id !== ZERO16 && !sameBytes(res.id, check.resource), false)
   }
 
   /**
@@ -210,6 +281,7 @@ export class Opens {
   learn(res: Resource, link: Link, check: CheckAnswer): readonly number[] {
     res.id = check.resource
     res.incarnation = check.incarnation
+    res.seeds.answered(check)
     res.routes ??= new Routes()
     const fresh = res.routes.learn(check)
     link.known.add(res.name)
@@ -238,6 +310,7 @@ export class Opens {
 
   #forget(res: Resource): void {
     this.#resources.delete(res.name)
+    this.#finder.remove(res.seeds)
     this.#hints = this.#hints.filter((h) => h.res !== res)
   }
 
@@ -269,6 +342,7 @@ export class Opens {
     this.#emit(res, { kind: 'failed', error: refused('destroyed', res.name, { detail: 'destroy() before the open resolved' }) })
     if ([...this.#resources.keys()].some((n) => n !== SESSIONS)) return false
     this.#resources.clear()
+    this.#finder.clear()
     this.#hints = []
     return true
   }

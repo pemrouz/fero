@@ -44,15 +44,14 @@ pub(crate) fn opts(
     (server, every, ring_cap, threads): (u32, u32, u32, u32),
     plant: Option<&'static str>,
 ) -> Opts {
-    let name =
+    let cfg =
         FullConfig::ALL.get(ix(config)).unwrap_or_else(|| panic!("full_replay: no configuration of index {config}"));
-    let cfg = FullConfig::named(name).expect("every name of FullConfig::ALL is a configuration");
     let setting = setting(threads);
     let mut dials = cfg.dials(setting);
     if ring_cap != 0 {
         dials.ring_cap = u64::from(ring_cap);
     }
-    Opts { servers: cfg.servers, seed, server, every, dials, plant, setting, ping_ms: cfg.ping_ms }
+    Opts { names: cfg.names(), seed, server, every, dials, plant, setting, ping_ms: cfg.ping_ms }
 }
 
 fn ix(n: u32) -> usize {

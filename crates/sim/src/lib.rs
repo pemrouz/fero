@@ -20,7 +20,8 @@
 //!   under Node's Raft, and on `short` its free space and `disk-full`),
 //!   [`full_journal`] (the journal's stand-in, in SHAPES's bytes),
 //!   [`full_monitor`] (its monitors, with [`full_raft`], Raft's own, and
-//!   [`full_lapse`], `after-lapse`'s Node half), [`full_machines`]
+//!   [`full_lapse`], `after-lapse`'s Node half), [`full_directory`] (the
+//!   directory host and each server's link there), [`full_machines`]
 //!   (machines that start late, die for good or come back wiped, and the
 //!   monitors that read them), [`full_threads`] (a server of several kernel
 //!   threads), [`full_trace`] (`tape-read`, the check of a seed's tapes and
@@ -45,6 +46,7 @@ pub mod exec;
 pub mod full;
 pub mod full_ahead;
 pub mod full_client;
+pub mod full_directory;
 pub mod full_disk;
 pub mod full_journal;
 pub mod full_lapse;

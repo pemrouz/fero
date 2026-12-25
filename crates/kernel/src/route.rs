@@ -49,11 +49,13 @@ use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{ask as read_ask, Ask, AskKind, Item};
 use wire::code::RETRY;
 use wire::frame::{self, ANSWER, ASK, CAP, END, HEAD, SUB};
+use wire::line::call::OPEN;
 use wire::line::item;
 use wire::link::Role;
 use wire::num::{ix, ix64, len32, len64, put_u32, put_varint};
 use wire::record::MARK_STREAM;
 use wire::slot::{slot_group, SLOTS, SLOT_MASK, SPLIT};
+use wire::tape::{called, Event};
 use wire::value::TEXT;
 use wire::Reader;
 
@@ -63,11 +65,16 @@ use crate::judge::LEFT_OUT;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
 use crate::line::item;
 use crate::link::{self, BAD_SHAPE, VERSION};
-use crate::node::{Held, Node, NodeOut, Resource, LOCAL};
+use crate::node::{resource_id, Held, Node, NodeOut, Resource, LOCAL};
 use crate::sessions::LAPSE_LINK;
 
 /// Bit 0 of a reply's tag: the answer carries field 12.
 const OWED: u32 = 1;
+
+/// The retry-after, in milliseconds, of the `retry` that answers a check
+/// of a name the journal held but this server has not opened yet
+/// (spec/HEAL.md 2.13, "An open that comes too early").
+pub const EARLY_MS: u64 = 100;
 
 impl Node {
     /// Routes the last frame's asks, takes its answers to the relays and
@@ -170,7 +177,12 @@ impl Node {
             None => self.ids.get(&a.resource).copied(),
         };
         let Some(number) = found else {
-            self.answer_code(link, a.ask, WRONG_CLUSTER, None, out);
+            if self.early(a) {
+                let said = Said { retry_after: Some(EARLY_MS), ..said(a.ask, RETRY) };
+                self.answer_with(link, &said, None, out);
+            } else {
+                self.answer_code(link, a.ask, WRONG_CLUSTER, None, out);
+            }
             return;
         };
         let owed = a.check.is_some();
@@ -212,7 +224,7 @@ impl Node {
             // refused `moved`, naming the target, never dropped or held.
             let to = self.drive.as_ref().expect(crate::node::IN).transferee((self.resources[&number].id, group));
             if let (Some(t), Some(_)) = (to, &parts) {
-                let address = self.cluster[ix(t)].address.clone();
+                let address = alloc::string::String::from(self.address_of(t));
                 let said = Said { code: MOVED, moved_to: Some(&address), ..said(a.ask, MOVED) };
                 self.answer_with(link, &said, owed.then_some(number), out);
                 return;
@@ -248,7 +260,7 @@ impl Node {
         // A copy whose forwarded message would pass the frame's cap is not
         // forwarded, and goes to step 7.
         if link & LOCAL != 0 || self.links.role(link) == Some(Role::Client) {
-            if let Some(to) = leader.and_then(|l| self.links.member(&self.cluster[ix(l)].id)) {
+            if let Some(to) = leader.and_then(|l| self.link_of(l)) {
                 if self.forward(to, link, flags, body, a, owed, number, group, out) {
                     return;
                 }
@@ -260,7 +272,7 @@ impl Node {
             return;
         }
         let (code, address) = match leader {
-            Some(l) => (MOVED, Some(self.cluster[ix(l)].address.clone())),
+            Some(l) => (MOVED, Some(alloc::string::String::from(self.address_of(l)))),
             None => (NO_LEADER, None),
         };
         let said = Said { code, moved_to: address.as_deref(), ..said(a.ask, code) };
@@ -366,7 +378,7 @@ impl Node {
                 (MOVED, None) => (NO_LEADER, None),
                 (c, _) => (c, None),
             };
-            let address = server.map(|n| self.cluster[ix(n)].address.clone());
+            let address = server.map(|n| alloc::string::String::from(self.address_of(n)));
             // A call's end: its return value with done, its reason, a text,
             // with a refusal (2.9, "In Node", item 7).
             let value =
@@ -413,6 +425,57 @@ impl Node {
         });
         self.hand_marks.push((resource, from, len64(&self.answered)));
         self.msg = msg;
+    }
+
+    /// Whether `a`'s check, failed here, names a resource not open here
+    /// whose id the journal held at boot, so its open comes too early
+    /// (spec/HEAL.md 2.13): a check this server would pass once its app
+    /// opens the name, with field 3 zero or that id. A hash and a search,
+    /// with no allocation and no disk read.
+    fn early(&self, a: &Ask<'_>) -> bool {
+        let Some(c) = a.check.filter(|c| c.version == VERSION && c.incarnation == 0) else { return false };
+        if self.held.is_empty() {
+            return false;
+        }
+        // A name open here has this id too, so its check failed by field 3 and fails here.
+        let id = resource_id(&self.project, c.name);
+        (a.resource == [0; 16] || a.resource == id) && self.held.binary_search(&id).is_ok()
+    }
+
+    /// A name closed in this life is held no longer (spec/HEAL.md 2.13's
+    /// pick).
+    pub(crate) fn unhold(&mut self, id: &[u8; 16]) {
+        if let Ok(i) = self.held.binary_search(id) {
+            self.held.remove(i);
+        }
+    }
+
+    /// The front's record of line call `call` (tape kind 24), with ids
+    /// held: as the hub does, an open of a name not open takes the next
+    /// number, and a close drops its name's id from those held
+    /// (spec/HEAL.md 2.13's pick). The id goes at the close alone, so a
+    /// check the links route here while an open is on its way is early.
+    pub(crate) fn called(&mut self, call: u8, input: &[u8]) {
+        if call != OPEN || self.held.is_empty() {
+            return;
+        }
+        let bad = "kernel: a call 8 whose input does not read is the caller's fault (server/DESIGN.md 2.5)";
+        match called(call, input).expect(bad) {
+            Event::Open { name, .. } => {
+                let id = resource_id(&self.project, name);
+                if !self.opened.iter().any(|o| o.1 == id) {
+                    self.opened.push((self.next, id));
+                    self.next += 1;
+                }
+            }
+            Event::Close { resource } => {
+                if let Some(i) = self.opened.iter().position(|o| o.0 == resource) {
+                    let (_, id) = self.opened.swap_remove(i);
+                    self.unhold(&id);
+                }
+            }
+            _ => panic!("{bad}"),
+        }
     }
 
     /// An answer of `code` alone to ask `ask` on `link`, with field 12 for
@@ -514,18 +577,16 @@ impl Node {
 
     /// Resource `number`'s check answer (SHAPES 7.5 field 12): its id,
     /// version 1, incarnation 0, the layout's two runs, and both groups of
-    /// incarnation 0 with every server of the cluster, in rising peer id,
-    /// and the leader known's place among them, or 255: this server only
-    /// while this copy leads.
+    /// incarnation 0 with each host that has a row, in rising peer id
+    /// (HEAL 2.1), and the leader known's place among them, or 255: this
+    /// server only while this copy leads.
     fn put_check(&self, number: u64, out: &mut Vec<u8>) {
         let r = &self.resources[&number];
         let members: Vec<Member<'_>> = self
             .by_peer
             .iter()
-            .map(|&n| {
-                let s = &self.cluster[ix(n)];
-                Member { peer: s.peer, id: s.id, address: &s.address }
-            })
+            .filter_map(|&n| self.machines.get(n))
+            .map(|m| Member { peer: m.peer, id: m.who.map_or([0; 16], |w| w.name), address: &m.address })
             .collect();
         // The hint names this server only while this copy leads: a relayed
         // `moved` can name it before its `Gained` comes.

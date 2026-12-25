@@ -63,4 +63,6 @@ pub mod health {
     pub const LINK: u8 = 2;
     /// `the journal`.
     pub const JOURNAL: u8 = 3;
+    /// `a machine`, slice 2's draft (spec/HEAL.md 2.1).
+    pub const MACHINE: u8 = 5;
 }

@@ -153,7 +153,7 @@ test('no hint or message a user reads names a build step or a slice', async () =
   take(await fails(h.received))
   take(await fails(h.replicated))
   await h
-  for (const opts of [{ hosts: 'a', rendezvous: 'x' }, { hosts: 'a', hold: 'all' }, {}]) {
+  for (const opts of [{ hosts: 'a', rendezvous: 'x' }, { hosts: 'a', hold: 'all' }, { hosts: [] }, { rendezvous: [] }]) {
     take(await open('x', opts as Any, s.client).then(() => null, (e: unknown) => e))
   }
   take(await open('x', { hosts: 'a' }).then(() => null, (e: unknown) => e))

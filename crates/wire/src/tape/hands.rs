@@ -59,7 +59,8 @@ pub enum Hand<'a> {
         group: Group,
         /// Raft's term.
         term: u64,
-        /// The leader: its server number plus one, 0 for none.
+        /// The leader: its peer id, 0 for none (each thread numbers its own
+        /// machines).
         leader: u64,
     },
     /// Form 2: a lapse coming.
@@ -94,7 +95,7 @@ pub enum Hand<'a> {
         len: u64,
         /// The run's group.
         group: u16,
-        /// The group's leader: its server number plus one, 0 for none.
+        /// The group's leader: its peer id, 0 for none.
         leader: u64,
         /// The group's row count.
         rows: u64,

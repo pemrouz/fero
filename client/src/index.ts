@@ -1,10 +1,11 @@
 // The open (client DESIGN 2.2) and a resource's handle.
 //
 // `open(name, opts)` opens a resource as a client: a bare name, or `server: false`, with its
-// seeds in `hosts` (`open.1`'s client half). Any other key is refused `config`, a server's
-// options among them. The open puts the resource's hint on a seed's link, with `#sessions`'
-// beside it at the client's first open, and resolves once both are answered: a server reached,
-// the layout and the leaders learned, no rows (`open.2`'s client half).
+// seeds in `hosts`, or with none found through the directories `rendezvous` names (find.ts;
+// `open.1`'s client half). Any other key is refused `config`, a server's options among them. The
+// open puts the resource's hint on a seed's link, with `#sessions`' beside it at the client's
+// first open, and resolves once both are answered: a server reached, the layout and the leaders
+// learned, no rows (`open.2`'s client half).
 //
 // The handle is `{ name, data, set, remove, touch, batch, destroy }`: `data` is the root lens
 // (lens.ts), `set`, `remove` and `touch` the array forms (API 3.4), `batch` several changes to one partition, all or
@@ -24,9 +25,10 @@ import { type Ack, type Handle, asHandle, ended } from './handle.ts'
 import { depthOf, pathOf } from './key.ts'
 import { SERVER_KEYS, badName } from './opening.ts'
 import { pastCap } from './size.ts'
+import { RENDEZVOUS } from './find.ts'
 
-/** What a client's open takes in slice 1. */
-export interface OpenOptions { server?: false, hosts?: string | readonly string[] }
+/** What a client's open takes: its seeds, or the directories that find them (spec/HEAL.md 2.13). */
+export interface OpenOptions { server?: false, hosts?: string | readonly string[], rendezvous?: string | readonly string[] }
 
 /** A resource's handle, as a client holds it. */
 export interface Opened {
@@ -60,8 +62,14 @@ const noClient = (): Error => new Error('fero: no client runs in this process ye
 const isServer = (o: Readonly<Record<string, unknown>>): boolean =>
   Object.keys(o).some((k) => SERVER_KEYS.includes(k) || (k === 'server' && o[k] !== false))
 
-/** The open's options, checked: its seeds, or a FeroError `config`. */
-const seedsOf = (name: string, opts: unknown): string[] | FeroError => {
+/** A list option: one text or a list of texts, none empty; null when it is not one; empty when not given. */
+const listOf = (v: unknown): string[] | null => {
+  const list = v === undefined ? [] : typeof v === 'string' ? [v] : Array.isArray(v) ? v as unknown[] : null
+  return list !== null && list.every((s) => typeof s === 'string' && s !== '') ? list as string[] : null
+}
+
+/** The open's options, checked: its `hosts`, empty when it finds, and its `rendezvous`; or a FeroError `config`. */
+const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: string[] } | FeroError => {
   if (opts !== undefined && (opts === null || typeof opts !== 'object')) return refused('config', name, { detail: 'options that are not an object' })
   const o = (opts ?? {}) as Readonly<Record<string, unknown>>
   // Off, a server's option is let through and left unread.
@@ -69,16 +77,21 @@ const seedsOf = (name: string, opts: unknown): string[] | FeroError => {
     return refused('config', name, { detail: 'a server\'s option on a client\'s open', hint: 'Open a server where it serves; a client takes hosts and server: false.' })
   }
   for (const k of Object.keys(o)) {
-    if (k === 'hosts' || k === 'server' || SERVER_KEYS.includes(k)) continue
-    const hint = k === 'rendezvous' ? 'Name the servers in hosts: the directory is not built yet.' : `Leave ${k} out: a client takes hosts and server: false.`
-    return refused('config', name, { detail: `the option ${k}`, hint })
+    if (k === 'hosts' || k === 'rendezvous' || k === 'server' || SERVER_KEYS.includes(k)) continue
+    return refused('config', name, { detail: `the option ${k}`, hint: `Leave ${k} out: a client takes hosts, rendezvous and server: false.` })
   }
-  const hosts = o['hosts']
-  const seeds = typeof hosts === 'string' ? [hosts] : Array.isArray(hosts) ? hosts as unknown[] : []
-  if (seeds.length === 0 || !seeds.every((s) => typeof s === 'string' && s !== '')) {
-    return refused('config', name, { detail: 'no hosts', hint: 'Name a server in hosts: a client finds its servers there.' })
+  const hosts = listOf(o['hosts'])
+  const rendezvous = listOf(o['rendezvous'])
+  if (hosts === null || (o['hosts'] !== undefined && hosts.length === 0)) {
+    return refused('config', name, { detail: 'hosts that name no server', hint: 'Name a server in hosts, or leave hosts out to find one through rendezvous.' })
   }
-  return seeds as string[]
+  if (rendezvous === null || (o['rendezvous'] !== undefined && rendezvous.length === 0)) {
+    return refused('config', name, { detail: 'a rendezvous that names no address', hint: `Name a directory in rendezvous, or leave it out for ${RENDEZVOUS}.` })
+  }
+  if (hosts.length > 0 && rendezvous.length > 0) {
+    return refused('config', name, { detail: 'both hosts and rendezvous', hint: 'Name the servers in hosts, or the directories in rendezvous: not both.' })
+  }
+  return { hosts, rendezvous }
 }
 
 /** Opens `name` as a client, on `client` or the process's client. */
@@ -94,7 +107,7 @@ export const open = (name: string, opts?: OpenOptions, client?: Client): Promise
   const seeds = seedsOf(name, opts)
   if (seeds instanceof FeroError) return Promise.reject(seeds)
   return new Promise<Opened>((resolve, reject) => {
-    const res = c.resource(name, seeds)
+    const res = c.resource(name, seeds.hosts, seeds.rendezvous)
     c.listen(res, (e: OpenEvent) => {
       if (e.kind === 'failed') reject(e.error)
       // Off, the open resolves once a server's HELLO comes, before the layout is learned.

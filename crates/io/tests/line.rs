@@ -30,6 +30,34 @@ fn port() -> String {
     TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()
 }
 
+/// Whether a caller's `HELLO` at `at` is answered with the directory's.
+fn hosts_the_directory(at: &str) -> bool {
+    use std::io::{Read, Write};
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        if let Ok(mut s) = std::net::TcpStream::connect(at) {
+            let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut f = Vec::new();
+            wire::frame::begin(&mut f);
+            let hello = wire::link::Hello::caller("shop", 1, [0; 16], [0; 16], [7; 16]);
+            wire::link::put_hello(&mut f, &hello).unwrap();
+            wire::frame::seal(&mut f, 1, &[]).unwrap();
+            let mut head = [0; 12];
+            if s.write_all(&f).is_ok() && s.read_exact(&mut head).is_ok() {
+                let mut body = vec![0; u32::from_le_bytes(head[4..8].try_into().unwrap()) as usize];
+                let _ = s.read_exact(&mut body);
+                let mut whole = head.to_vec();
+                whole.extend_from_slice(&body);
+                let read = wire::frame::read(&whole, wire::frame::CAP).unwrap();
+                let first = read.messages().next().unwrap();
+                return wire::link::hello(first.body).is_ok_and(|h| h.role == wire::link::Role::Directory);
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
 fn text(s: &str) -> Value {
     Value::Text(s.into())
 }
@@ -93,7 +121,13 @@ fn rows(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
 fn the_settings_are_one_object_of_four_keys_each_of_its_type() {
     let dir = PathBuf::from("/srv/d");
     let s = Settings::read(&settings(good(&dir, "127.0.0.1:1"))).unwrap();
-    assert_eq!(s, Settings { project: "shop".into(), hosts: vec!["127.0.0.1:1".into()], me: 0, dir });
+    let want = Settings { project: "shop".into(), hosts: vec!["127.0.0.1:1".into()], me: 0, dir, rendezvous: None };
+    assert_eq!(s, want);
+    // `rendezvous`, one `ip:port`, as spec/SURFACE.md 5.7 gives it.
+    let mut f = good(&PathBuf::from("/srv/d"), "127.0.0.1:1");
+    f.push(("rendezvous", text("127.0.0.1:3376")));
+    let s = Settings::read(&settings(f)).unwrap();
+    assert_eq!(s, Settings { rendezvous: Some("127.0.0.1:3376".parse().unwrap()), ..want });
     let mut bad: Vec<Vec<u8>> = Vec::new();
     let with = |k: &str, v: Value| {
         let mut f = good(&PathBuf::from("/srv/d"), "127.0.0.1:1");
@@ -109,6 +143,8 @@ fn the_settings_are_one_object_of_four_keys_each_of_its_type() {
     bad.push(with("project", Value::Null));
     bad.push(with("dir", Value::Int(3)));
     bad.push(with("listen", text("x")));
+    bad.push(with("rendezvous", text("localhost:3376")));
+    bad.push(with("rendezvous", Value::Int(3376)));
     let mut short = good(&PathBuf::from("/srv/d"), "h");
     short.pop();
     bad.push(settings(short));
@@ -147,7 +183,14 @@ fn drive(threads: Option<Threads>) {
     let host = port();
     let wakes = Arc::new(AtomicU64::new(0));
     let w = Arc::clone(&wakes);
-    let s = Settings::read(&settings(good(&dir, &host))).unwrap();
+    // As the product starts it, with the box's `rendezvous` too, which it
+    // hosts (spec/SURFACE.md 5.7).
+    let mut f = good(&dir, &host);
+    let rendezvous = port();
+    if threads.is_none() {
+        f.push(("rendezvous", text(&rendezvous)));
+    }
+    let s = Settings::read(&settings(f)).unwrap();
     let wake = Box::new(move || {
         w.fetch_add(1, Ordering::Relaxed);
     });
@@ -170,6 +213,9 @@ fn drive(threads: Option<Threads>) {
         }
     }
     assert_eq!(shell.take_room(), (ptr, len), "the take room stays where it is");
+    if threads.is_none() {
+        assert!(hosts_the_directory(&rendezvous), "the server given a rendezvous hosts no directory there");
+    }
     assert!(!io::hub::inside(), "inside the hub after a take");
     // Call 4 until both of `orders`' groups lead on this one voter.
     let mut buf = vec![0u8; 4096];
