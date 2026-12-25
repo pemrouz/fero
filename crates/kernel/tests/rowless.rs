@@ -12,7 +12,8 @@
 //!   a snapshot with no rows and the per-key room flat; and none after a
 //!   gain's fold, a drop's or an install either. A session's end applied
 //!   from bytes holds once the follower leads.
-//! - R3, Node: it reads `rows` in call 8's options and in form 10's.
+//! - R3, Node: it reads `rows` in call 8's options and in form 10's; the
+//!   hub's half is in `tests/threads.rs`.
 //!
 //! With `stream-rows.1` off every group keeps rows, and each goes red (the
 //! test at the end).
