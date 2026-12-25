@@ -19,9 +19,10 @@
 //! - L13: a seeded run against a plain model;
 //! - L14: a group whose rows have no end holds no table byte;
 //! - L15: a row's length (V5-81): what sets, keeps and drops it, `touch()`
-//!   with no ttl, and each length put back by a batch put back, a loss, a
-//!   drop and a gain; the table of the log end's own values empty once
-//!   the apply catches up, and on a follower always;
+//!   with no ttl and its `bad-arg`, sent again too, and each length put
+//!   back by a batch put back, a loss, a drop and a gain, from an entry or
+//!   the bits alone; the table of the log end's own values empty once the
+//!   apply catches up, and on a follower always;
 //! - and each of the step's markers, switched off in a copy of this binary,
 //!   turns its tests red.
 //!
@@ -40,7 +41,7 @@ use wire::change::{put_steps, Step};
 use wire::code::RETRY;
 use wire::edit::{set_at, Edit};
 use wire::hand::Outcome;
-use wire::record::{Body, Ending, Reason, HEAD_MOST};
+use wire::record::{Body, Ending, Outcome as RecordOutcome, Reason, HEAD_MOST};
 use wire::value::Value;
 use wire::{Keys, Reader, Version};
 
@@ -1202,6 +1203,53 @@ fn l15_what_sets_keeps_and_drops_a_length() {
     assert_eq!((t.moved(0), t.moved(1)), ([0, 0], [0, 0]));
 }
 
+/// A batch's refusals: each outcome record's number and code.
+fn refusals(data: &[u8]) -> Vec<(u64, u8)> {
+    let mut keys = Keys::new();
+    let batch = wire::batch::read(data, &mut keys).expect("a sealed batch reads strictly");
+    let mut out = Vec::new();
+    for rec in batch.records() {
+        if let Body::Outcome { numbers, outcome: RecordOutcome::Refusal(code), .. } = rec.body {
+            out.push((numbers.number, code));
+        }
+    }
+    out
+}
+
+/// L15, sent again: `touch()` with no ttl on a row with no end is
+/// `bad-arg`, a final refusal. A first send's refusal is left out of the
+/// log and a copy sent again is judged and logged (`client-sessions.7`),
+/// so each later copy, to the same leader and to the next after a switch,
+/// is told `bad-arg` from the log, though the row has an end by then and a
+/// judge would take it.
+#[test]
+fn l15_a_touch_with_no_ttl_sent_again_is_told_bad_arg_from_the_log() {
+    let mut t = T::new();
+    t.seal(1_000);
+    t.ask(set("x", &[], Value::Int(1)));
+    t.through(1_100);
+    let a = touch("x", 0);
+    let n = t.ask(a.clone());
+    assert_eq!(t.code(n), BAD_ARG, "the first send");
+    assert_eq!(t.leader().count(), 0, "the first send's refusal is left out of the log");
+    t.ask(a.clone().again(n, 1));
+    assert_eq!(t.code(n), BAD_ARG, "copy 1, judged");
+    let data = t.seal(1_200).expect("copy 1's refusal");
+    assert_eq!(refusals(&data), [(n, BAD_ARG)], "copy 1's refusal is logged");
+    t.apply_all();
+    t.ask(set("x", &[], Value::Int(2)).ttl(500));
+    t.through(1_300);
+    let ended = Ending { end: 1_700, length: 500 };
+    assert_eq!(t.ending_at_end("x"), ended);
+    t.ask(a.clone().again(n, 2));
+    assert_eq!(t.code(n), BAD_ARG, "copy 2, from the log");
+    t.switch();
+    t.ask(a.again(n, 3));
+    assert_eq!(t.code(n), BAD_ARG, "copy 3, from the log on the next leader");
+    assert_eq!(t.leader().count(), 0, "nothing judged");
+    assert_eq!(t.ending_at_end("x"), ended, "the row as it was");
+}
+
 /// L15, put back: a batch put back puts each length back with its end; a
 /// loss puts the log end's back to the applied ones; a gain folds the
 /// tail's in, a key with no place and a lock among them; a drop builds
@@ -1265,6 +1313,35 @@ fn l15_each_length_is_put_back() {
     t.apply_all();
     for i in 0..2 {
         assert_eq!((t.lengths(i, "a"), t.moved(i)), ((600, 600), [0, 0]), "{i}");
+    }
+}
+
+/// L15, put back from the bits alone: a row whose log end has no end over
+/// one applied, which only its place's bits say, with no entry in the
+/// table of the log end's own values, gets the applied end and length
+/// back at a drop and at a loss.
+#[test]
+fn l15_no_end_at_the_log_end_over_one_applied_is_put_back() {
+    let mut t = T::new();
+    t.seal(1_000);
+    t.ask(set("a", &[], Value::Int(1)).ttl(500));
+    t.ask(set("b", &[], Value::Int(1)).ttl(800));
+    t.through(1_100);
+    let ended = ((500, 500), (800, 800), [0, 0]);
+    for put_back in ["a drop", "a loss"] {
+        // A plain set and a remove: no end at the log end, by the bits.
+        t.ask(set("a", &[], Value::Int(2)));
+        t.ask(remove("b", &[]));
+        let l = t.lead;
+        assert_eq!((t.lengths(l, "a"), t.lengths(l, "b"), t.moved(l)), ((500, 0), (800, 0), [0, 0]), "{put_back}");
+        if put_back == "a drop" {
+            let lead = t.leader();
+            assert!(!lead.at(1_150).seal().is_empty());
+            lead.drop_batch(None);
+        } else {
+            t.switch();
+        }
+        assert_eq!((t.lengths(l, "a"), t.lengths(l, "b"), t.moved(l)), ended, "{put_back} puts them back");
     }
 }
 
