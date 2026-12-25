@@ -74,8 +74,9 @@
 //! follower's apply from bytes against best's, and [`lag_frame`] PK6, the
 //! apply four batches late against the apply at once (DESIGN 5.6).
 //!
-//! `count` runs one side for a set number of steps after a whole untimed
-//! round, for cachegrind's counts a record (the bench's README).
+//! `count` (`step/count.rs`) runs one side for a set number of steps after
+//! a whole untimed round, for cachegrind's counts a record (the bench's
+//! README).
 
 use std::fmt::Write as _;
 use std::hint::black_box;
@@ -93,6 +94,9 @@ use wire::change::{put_steps, Step, Type};
 use wire::{Keys, Reader, Version};
 
 use super::{median, nanos, ns_of, thousandths, times_of, verdict, Asks, PK1_BAR, RECORDS, ROWS, STEP, STEPS};
+
+mod count;
+pub(crate) use count::count;
 
 /// The writers PK1 is read at.
 pub(crate) const WRITERS: [u64; 3] = [1, 8, 64];
@@ -192,6 +196,8 @@ struct KernelClient {
     value: Vec<u8>,
     keys: Keys,
     names: u32,
+    /// Whether its asks are for a group that keeps no rows: guardless, since such a group takes none.
+    rowless: bool,
 }
 
 impl KernelClient {
@@ -204,6 +210,7 @@ impl KernelClient {
             value: Vec::with_capacity(64),
             keys: Keys::new(),
             names: 0,
+            rowless: false,
         }
     }
 
@@ -231,6 +238,9 @@ impl KernelClient {
     fn make(&mut self, a: &Asks, from: usize, count: usize) {
         self.src.clear();
         self.spans.clear();
+        if self.rowless {
+            return self.make_rowless(a, from, count);
+        }
         let (names, mut name) = (self.names, String::new());
         for c in from..from + count {
             let (k0, k1) = a.keys[c];
@@ -243,6 +253,16 @@ impl KernelClient {
                 Guard::Lock(&name, Version::new(1, 1).expect("a version"))
             };
             self.put(key, value_of(c), guard, true);
+        }
+    }
+
+    /// The asks of a group that keeps no rows, as `make`'s with no guard, in a loop of their own so the plain one pays
+    /// one test a step for them.
+    fn make_rowless(&mut self, a: &Asks, from: usize, count: usize) {
+        for c in from..from + count {
+            let (k0, k1) = a.keys[c];
+            let key = core::str::from_utf8(&a.src[k0..k1]).expect("a key is text");
+            self.put(key, value_of(c), Guard::None, true);
         }
     }
 
@@ -276,6 +296,8 @@ struct Leader {
     held: Vec<Vec<u8>>,
     /// Whether the asks are `count`'s lock side's.
     locks: bool,
+    /// Whether the group keeps no rows (spec/SURFACE.md 5.18), so its take hands on no notice.
+    rowless: bool,
 }
 
 impl Leader {
@@ -284,7 +306,19 @@ impl Leader {
     /// its client, who has heard each row's version (not timed). `after`
     /// sees the leader after each step of that, its sealed batch in
     /// `buffer`.
-    fn new(writers: u64, rows: u32, shape: Shape, mut after: impl FnMut(&Leader)) -> (Leader, KernelClient) {
+    fn new(writers: u64, rows: u32, shape: Shape, after: impl FnMut(&Leader)) -> (Leader, KernelClient) {
+        Leader::new_as(writers, rows, shape, true, after)
+    }
+
+    /// [`Leader::new`], on a group that keeps rows only with `keep`: else a
+    /// group that keeps no rows, its rows set with no guard.
+    fn new_as(
+        writers: u64,
+        rows: u32,
+        shape: Shape,
+        keep: bool,
+        mut after: impl FnMut(&Leader),
+    ) -> (Leader, KernelClient) {
         let opts =
             GroupOpts { resource: [0; 16], group: 0, slots: SLOTS, held: (0, SLOTS), key: kernel::index::Key::FIXED };
         let mut l = Leader {
@@ -301,16 +335,20 @@ impl Leader {
             taken: 0,
             held: Vec::new(),
             locks: false,
+            rowless: !keep,
         };
+        l.g.keep_rows(keep);
         l.g.step(&mut l.c, Input::Gained { term: 1, tail: &[] }, &mut l.fx);
         let mut cl = KernelClient::new(rows, shape);
+        cl.rowless = !keep;
+        let seed = if keep { Guard::Version(Version::ZERO) } else { Guard::None };
         let mut t = [0u64; 8];
         for from in (0..rows).step_by(STEP) {
             cl.src.clear();
             cl.spans.clear();
             let to = (from + u32::try_from(STEP).expect("a step")).min(rows);
             for i in from..to {
-                cl.put(&format!("u{i}"), i, Guard::Version(Version::ZERO), false);
+                cl.put(&format!("u{i}"), i, seed, false);
             }
             l.step(&cl.src, &cl.spans, 0, &mut t);
             after(&l);
@@ -356,9 +394,10 @@ impl Leader {
         self.asks = recycle(asks);
         let taken = self.answers.iter().filter(|a| a.1.is_some()).count();
         assert!(self.answers.len() == spans.len(), "every ask answered at the commit");
-        // Under locks a row's second ask in a step is taken too, its notice folded (5.15).
+        // Under locks a row's second ask in a step is taken too, its notice folded (5.15). A rowless group makes none.
         let n = self.fx.notices.len();
-        assert!((n == taken || self.locks && n < taken) && self.fx.arena.is_empty(), "a notice a row taken, no bytes");
+        let noticed = if self.rowless { n == 0 } else { n == taken || self.locks && n < taken };
+        assert!(noticed && self.fx.arena.is_empty(), "a notice a row taken, none on a rowless group, no bytes");
         self.taken += u64::try_from(taken).expect("a count");
         // The CRC alone over the batch just sealed, outside the step's
         // clock: what of the seal it is.
@@ -900,10 +939,13 @@ struct Follower {
 }
 
 impl Follower {
-    fn new() -> Follower {
+    /// A follower whose group keeps rows only with `keep`.
+    fn new(keep: bool) -> Follower {
         let opts =
             GroupOpts { resource: [0; 16], group: 0, slots: SLOTS, held: (0, SLOTS), key: kernel::index::Key::FIXED };
-        Follower { g: Group::new(&opts), c: Chunks::new(), fx: Effects::new(), index: 0 }
+        let mut g = Group::new(&opts);
+        g.keep_rows(keep);
+        Follower { g, c: Chunks::new(), fx: Effects::new(), index: 0 }
     }
 
     /// Applies the batch the leader sealed last, from its bytes, then
@@ -948,7 +990,7 @@ impl BestFollower {
 /// the step's batches and takes, inside it.
 pub(crate) fn follower_frame(a: &Asks) -> Ratio {
     let made = Instant::now();
-    let mut kf = Follower::new();
+    let mut kf = Follower::new(true);
     let (mut l, mut cl) = Leader::new(1, ROWS, Shape::Whole, |l| {
         kf.follow(l);
     });
@@ -1120,81 +1162,5 @@ pub(crate) fn first_green(
             );
             true
         }
-    }
-}
-
-/// One side alone for cachegrind: its store of `rows` rows made and one
-/// untimed round run, then `steps` steps more. Two runs that differ only in `steps` give
-/// the counts of the steps between them. The client makes and hears each
-/// step's asks there too, so `kernel-client` and `best-client` run the
-/// same round, then only the client's part of `steps` steps more: its asks
-/// made, and the last step's answers heard again. A side's count less its
-/// client's is the step's alone. `follower` and `follower-leader` run
-/// PK4's frame at one writer: a leader and its follower through one
-/// untimed round, then `steps` steps more, where only `follower` has the
-/// follower apply each step's batch from its bytes and take; so
-/// `follower`'s count less `follower-leader`'s is the follower's alone.
-/// With `names` above 0, the kernel's sides are the lock side
-/// ([`KernelClient`]), and each says how many fences its table holds.
-pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize, rows: u32, names: u32) {
-    assert!(steps <= STEPS, "at most {STEPS} steps");
-    let fences = |g: &Group| {
-        let mut n = 0u64;
-        g.fences(&mut |_, _, _, _| n += 1);
-        println!("count: {names} names, {n} fences");
-    };
-    match side {
-        "kernel" | "kernel-client" => {
-            let (mut l, mut cl) = Leader::new(writers, rows, Shape::Whole, |_| {});
-            (cl.names, l.locks) = (names, names > 0);
-            kernel_round(&mut l, &mut cl, a, STEPS);
-            if side == "kernel" {
-                kernel_round(&mut l, &mut cl, a, steps);
-            } else {
-                let last = (STEPS - 1) * STEP;
-                for k in 0..steps {
-                    cl.make(a, k * STEP, STEP);
-                    cl.hear(a, last, black_box(&l.answers));
-                }
-            }
-            println!("count: {side} with {writers} writers, {steps} steps after a round, {} asks taken", l.taken);
-            fences(&l.g);
-        }
-        "best" | "best-client" if names == 0 => {
-            let (mut b, mut cl) = BestSide::new(rows, Shape::Whole, false, |_| {});
-            best_round(&mut b, &mut cl, a, STEPS);
-            if side == "best" {
-                best_round(&mut b, &mut cl, a, steps);
-            } else {
-                let last = (STEPS - 1) * STEP;
-                for k in 0..steps {
-                    cl.make(a, k * STEP);
-                    cl.hear(a, last, black_box(&b.v.answers));
-                }
-            }
-            println!("count: {side}, {steps} steps after a round, {} asks taken", b.taken);
-        }
-        "follower" | "follower-leader" => {
-            let mut kf = Follower::new();
-            let (mut l, mut cl) = Leader::new(1, rows, Shape::Whole, |l| {
-                kf.follow(l);
-            });
-            (cl.names, l.locks) = (names, names > 0);
-            let mut part = [0u64; 8];
-            for k in 0..STEPS + steps {
-                let from = (k % STEPS) * STEP;
-                cl.make(a, from, STEP);
-                l.step(&cl.src, &cl.spans, from, &mut part);
-                cl.hear(a, from, &l.answers);
-                if k < STEPS || side == "follower" {
-                    black_box(kf.follow(&l));
-                }
-            }
-            println!("count: {side}, {steps} steps after a round, {} asks taken", l.taken);
-            fences(&l.g);
-        }
-        _ => panic!(
-            "count: the side is kernel, kernel-client, best, best-client, follower or follower-leader, not {side}, and best's take no names"
-        ),
     }
 }

@@ -304,8 +304,23 @@ impl Group {
         }
         // Only this copy writes entries of the term it leads in.
         let mine = self.term == Some(e.term);
-        let Group { opts, index, big, room, overlay, seq, streams, time, tail, lapses, expiry, ties, fences, .. } =
-            self;
+        let Group {
+            opts,
+            index,
+            big,
+            room,
+            overlay,
+            seq,
+            streams,
+            time,
+            tail,
+            lapses,
+            expiry,
+            ties,
+            fences,
+            keeps_rows,
+            ..
+        } = self;
         let batch = match room.read(e.data) {
             Ok(b) => b,
             Err(why) => panic!("batch-checksum.1: entry {} of the tail does not read as a batch: {why:?}", e.index),
@@ -350,20 +365,25 @@ impl Group {
                 fences.raise_end(slot, l.name, l.token, tail.pushed(), None);
             }
             let key = row.bytes();
-            let h = index.hash(key);
-            let kw = KeyWords::pack(key);
-            let found = index.find(h, |id| match id {
-                Id::Row(r) => c.place(r).key_is(big, &kw),
-                Id::Overlay(o) => overlay.key_is(o, key),
+            // A group that keeps no rows reads and keeps no key at the log
+            // end (`stream-rows.1`; `rowless.rs`).
+            let found = keeps_rows.then(|| {
+                let h = index.hash(key);
+                let kw = KeyWords::pack(key);
+                let found = index.find(h, |id| match id {
+                    Id::Row(r) => c.place(r).key_is(big, &kw),
+                    Id::Overlay(o) => overlay.key_is(o, key),
+                });
+                (h, found)
             });
             // The key's log-end facts before this record.
             let (before, here, mut spot) = match found {
-                Ok(Id::Row(r)) => (c.place(r).end(), c.place(r).here_at_end(), Spot::Row(r)),
-                Ok(Id::Overlay(o)) => {
+                Some((_, Ok(Id::Row(r)))) => (c.place(r).end(), c.place(r).here_at_end(), Spot::Row(r)),
+                Some((_, Ok(Id::Overlay(o)))) => {
                     let (end, there) = overlay.end(o);
                     (end, there, Spot::Overlay(o))
                 }
-                Err(_) => (Version::ZERO, false, Spot::None),
+                Some((_, Err(_))) | None => (Version::ZERO, false, Spot::None),
             };
             let sid = streams.find(slot, numbers.stream);
             // A session's end raises no mark and keeps no answer: the
@@ -395,7 +415,7 @@ impl Group {
                     let tie = if !remove && rec.tied() { numbers.stream } else { 0 };
                     if let Some((ve, there)) = after(here, whole, remove, v) {
                         match found {
-                            Ok(Id::Row(r)) => {
+                            Some((_, Ok(Id::Row(r)))) => {
                                 let p = c.place_mut(r);
                                 p.move_end(ve, there, holds);
                                 // Only a row that has an end or gets one
@@ -408,14 +428,14 @@ impl Group {
                                     ties.put_end(c, r, tie);
                                 }
                             }
-                            Ok(Id::Overlay(o)) => {
+                            Some((_, Ok(Id::Overlay(o)))) => {
                                 overlay.move_end(o, ve, there, holds);
                                 if whole {
                                     expiry.put_overlay(o, ends);
                                     ties.put_overlay(o, tie);
                                 }
                             }
-                            Err(hole) => {
+                            Some((h, Err(hole))) => {
                                 let id = overlay.put(key, h, ve, there);
                                 overlay.set_bytes(id, holds);
                                 index.put(hole, Id::Overlay(id));
@@ -425,6 +445,7 @@ impl Group {
                                     ties.put_overlay(id, tie);
                                 }
                             }
+                            None => {}
                         }
                     }
                     // The change's bytes end the record, before any fields

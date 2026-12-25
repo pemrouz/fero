@@ -45,13 +45,14 @@ use wire::line::{health, item, HAND_IN_VERB};
 use wire::num::{ix, ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
 use wire::slot::{slot_group, SLOT_MASK};
 use wire::tape::{Event, Hand};
+use wire::value::{part, Part, FALSE};
 use wire::version::put_position;
 use wire::{Reader, Version};
 
 use crate::chunks::Chunks;
 use crate::effect::Span;
 use crate::input::Input;
-use crate::node::{made, resource_id, HandTo, Node, NodeOut, Resource, LOCAL};
+use crate::node::{made, resource_id, HandTo, Held, Node, NodeOut, Resource, LOCAL};
 use crate::route::{reason, said, LAYOUT};
 
 /// The one local link call 1 serves in slice 1, as call 3 does.
@@ -184,7 +185,7 @@ impl Node {
             LineCall::Health(buf) => out.line = self.health(buf),
             LineCall::Read { resource, form, operands, buf } => out.line = self.read(*resource, *form, operands, buf),
             LineCall::Listen { resource, on, .. } => self.listen(*resource, *on),
-            LineCall::Open { name, .. } => out.line = self.open(name, out),
+            LineCall::Open { name, options } => out.line = self.open(name, options, out),
             LineCall::Close { resource } => self.close(*resource, out),
             LineCall::Fresh { resource } => out.line = self.fresh(*resource, out),
         }
@@ -380,8 +381,9 @@ impl Node {
 
     /// Call 8, an open: the resource's number, made the first time its
     /// name is opened, with its id and its two groups over one `Chunks`.
-    /// Node reads nothing in the options.
-    fn open(&mut self, name: &str, out: &mut NodeOut) -> u64 {
+    /// Node reads `rows` in the options and nothing else ([`copy_of`]); a
+    /// second open of the name keeps the first's.
+    fn open(&mut self, name: &str, options: &[u8], out: &mut NodeOut) -> u64 {
         assert!(
             self.thread.is_none(),
             "kernel: call 8 on a thread of `Threads::Group` is the caller's fault: the hub hands form 10 (spec/SHELL.md \
@@ -394,7 +396,7 @@ impl Node {
         assert!(!self.ids.contains_key(&id), "kernel: two names of one project hash to one resource id");
         let number = self.next;
         self.next += 1;
-        let groups = [Some(made(id, 0, &self.index_key)), Some(made(id, 1, &self.index_key))];
+        let groups = [Some(copy_of(id, 0, &self.index_key, options)), Some(copy_of(id, 1, &self.index_key, options))];
         self.add_resource(number, id, name, groups);
         // A copy of each group starts (spec/SHELL.md 2.6).
         self.drive.as_mut().expect(crate::node::IN).open(id, None);
@@ -404,9 +406,9 @@ impl Node {
 
     /// Form 10's open (spec/SHELL.md 2.15): group `group` of `name`,
     /// numbered `number` by the hub, held alone, over a chunk list and a
-    /// key index of its own. A number this thread holds already, or a name,
-    /// is the hub's fault.
-    pub(crate) fn open_group(&mut self, number: u64, group: u16, name: &str, out: &mut NodeOut) {
+    /// key index of its own, its `options` read as call 8's. A number this
+    /// thread holds already, or a name, is the hub's fault.
+    pub(crate) fn open_group(&mut self, number: u64, group: u16, name: &str, options: &[u8], out: &mut NodeOut) {
         assert!(group < 2, "kernel: form 10 names group {group}: a resource has groups 0 and 1");
         assert!(
             !self.resources.contains_key(&number) && !self.names.contains_key(name),
@@ -414,7 +416,7 @@ impl Node {
         );
         let id = resource_id(&self.project, name);
         let mut groups = [None, None];
-        groups[ix(u32::from(group))] = Some(made(id, group, &self.index_key));
+        groups[ix(u32::from(group))] = Some(copy_of(id, group, &self.index_key, options));
         self.add_resource(number, id, name, groups);
         self.next = self.next.max(number + 1);
         self.drive.as_mut().expect(crate::node::IN).open(id, Some(group));
@@ -423,7 +425,7 @@ impl Node {
 
     /// Enters an opened resource under its number, its id and its name, with
     /// the groups this thread holds, over a chunk list of its own.
-    fn add_resource(&mut self, number: u64, id: [u8; 16], name: &str, groups: [Option<crate::node::Held>; 2]) {
+    fn add_resource(&mut self, number: u64, id: [u8; 16], name: &str, groups: [Option<Held>; 2]) {
         let r = Resource {
             id,
             name: String::from(name),
@@ -850,6 +852,17 @@ pub(crate) fn item(out: &mut Vec<u8>, kind: u8, body: impl FnOnce(&mut Vec<u8>))
 fn put_group(out: &mut Vec<u8>, id: &[u8; 16], group: u16) {
     out.extend_from_slice(id);
     put_u16(out, group);
+}
+
+/// A new copy of group `group` of the resource `id`, told whether it keeps
+/// rows: none when the open's `options` are an object whose `rows` is
+/// `false` (`stream-rows.1`; spec/SURFACE.md 5.18 pick 2). Any other
+/// options, ones that do not read among them, keep rows.
+fn copy_of(id: [u8; 16], group: u16, key: &crate::index::Key, options: &[u8]) -> Held {
+    let rows = |f: wire::value::Fields<'_>| f.find(b"rows") == Ok(Some(&[FALSE][..]));
+    let mut held = made(id, group, key);
+    held.g.keep_rows(!matches!(part(options), Ok(Part::Object(f)) if rows(f)));
+    held
 }
 
 #[cfg(test)]

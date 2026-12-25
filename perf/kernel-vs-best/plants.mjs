@@ -113,8 +113,7 @@ const PLANTS = [
   {
     name: 'the kernel\'s asks with no version guard',
     edits: [
-      [STEP, 'n: u32, guard: Version, field: bool) {', 'n: u32, _guard: Version, field: bool) {'],
-      [STEP, 'Guard::Version(guard),', 'Guard::None,'],
+      [STEP, 'Guard::Version(self.heard[ix(a.rows[c])])', 'Guard::None'],
     ],
     stepCheck: true,
   },

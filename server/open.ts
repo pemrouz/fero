@@ -5,8 +5,8 @@
 // In order: under a world, a name the world does not bind is refused `unbound` before any line
 // call or frame (`world.1`); the role; a server's options, checked against the founding the
 // shell gave (a live shell's founding holds its hosts, spec/SHELL.md 2.8); call 8, whose
-// options are still the empty object; and the open resolves once kind 10 names its number,
-// when the groups are held and applied (`open.2`). The handle is `{ name, set, remove, destroy
+// options are `{ rows: false }` for a stream, else the empty object; and the open resolves once
+// kind 10 names its number, when the groups are held and applied (`open.2`). The handle is `{ name, set, remove, destroy
 // }`: `set` and `remove` are the client's array forms (API 3.4), each a write through the
 // life's client on the line (main.ts), on a holder of the handle's own made at its first
 // write. The handle has `data` too (2.8): the resource's rows as `data` reads them, one backed
@@ -18,6 +18,11 @@
 // its key names, anything else refused `config`. A resource's table is given once a life: a
 // later open of the name that gives `methods` too is refused `config`, and one that gives none
 // joins the first.
+//
+// `rows` (spec/SURFACE.md 5.18): `false` makes a stream, a resource that keeps no rows, and
+// takes no `methods`; `true` is as if left out; anything else is `config`. A later open of the
+// name in this life with another `rows`, after a close too, is `config`, naming both. A
+// stream's handle throws `no-rows` on `data` (`stream-rows.2`).
 //
 // This is one of the three places that ask whether a world is on (the server page's wall 4),
 // by `binds`, the binding check, which only it and world.ts name. A server's open no longer
@@ -43,7 +48,7 @@ import type { Handler } from './run.ts'
 import type { Data } from './backing.ts'
 
 /** The keys a server's open takes. */
-const TAKEN = new Set(['server', 'listen', 'dir', 'copies', 'standbys', 'methods'])
+const TAKEN = new Set(['server', 'listen', 'dir', 'copies', 'standbys', 'methods', 'rows'])
 
 /** A server's handle. */
 export interface ServerOpened {
@@ -76,6 +81,8 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: 
     if (!TAKEN.has(k)) return refused('config', name, { detail: `the option ${k}`, hint: SERVER_KEYS.includes(k) ? `Leave ${k} out: it is not built yet.` : `Leave ${k} out: a server's open takes ${[...TAKEN].join(', ')}.` })
   }
   if (o['listen'] !== undefined && typeof o['listen'] !== 'boolean') return refused('config', name, { detail: 'listen that is not true or false' })
+  if (o['rows'] !== undefined && typeof o['rows'] !== 'boolean') return refused('config', name, { detail: 'rows that is not true or false' })
+  if (o['rows'] === false && o['methods'] !== undefined) return refused('config', name, { detail: 'methods with rows: false' })
   const copies = o['copies']
   if (copies !== undefined && copies !== 1 && copies !== 3 && copies !== 5) return refused('config', name, { detail: `copies ${String(copies)}`, hint: 'Give copies as 1, 3 or 5.' })
   if (o['standbys'] !== undefined && o['standbys'] !== 0) return refused('config', name, { detail: `standbys ${String(o['standbys'])}`, hint: `Leave standbys out: ${founded}.` })
@@ -163,12 +170,20 @@ const serve = (name: string, o: Readonly<Record<string, unknown>>): Promise<Serv
   if (table !== null && m.holdsMethods(name)) {
     return Promise.reject(refused('config', name, { detail: 'methods given twice in one life', hint: 'Give a resource its methods at its first open; open it again with none.' }))
   }
-  const opened = m.open(name)
+  const rows = o['rows'] !== false
+  const first = m.keepsRows(name)
+  if (first !== undefined && first !== rows) {
+    return Promise.reject(refused('config', name, { detail: `rows: ${String(rows)}, where its first open in this life gave rows: ${String(first)}` }))
+  }
+  const opened = m.open(name, rows)
   if (table !== null) m.giveMethods(name, table)
   // Off, the open resolves at call 8, before its groups are held and applied.
   const ready = rule('open.2', () => opened, Promise.resolve())
   return ready.then(() => handleOf(m, name))
 }
+
+/** The hint of a stream's `data`. */
+const NO_DATA = 'Publish with set(): a stream keeps no rows to read, and its log readers are not built yet.'
 
 /** Each server handle this process gave out, and whether it is still live: for `derive()`, which takes only those. */
 const handles = new WeakMap<object, { readonly name: string, readonly main: Main, live: () => boolean }>()
@@ -200,6 +215,9 @@ const handleOf = (m: Main, name: string): ServerOpened => {
     name,
     get data(): Data {
       if (gone) throw refused('destroyed', name, { detail: 'data on a destroyed handle' })
+      // A stream keeps no rows to read (`stream-rows.2`). Off, its `data` is made as any
+      // resource's, and reads none.
+      if (rule('stream-rows.2', () => m.keepsRows(name) === false, false)) throw refused('no-rows', name, { detail: 'data on a resource opened with rows: false', hint: NO_DATA })
       return m.data(name)
     },
     set: (path, value, opts) => write(path, 'update', value, opts),

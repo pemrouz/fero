@@ -284,6 +284,38 @@ test('bad-shape on a later copy, every earlier copy answered not taken: refused,
   assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 1])
 })
 
+// ---- `no-rows`, a stream's leader's answer (spec/SURFACE.md 5.18) ----
+
+test('a leader\'s no-rows reaches the app as no-rows with what it names and its hint, refused, on copy 0 a hole and on a resend none (stream-rows.1; client-sessions.7)', async () => {
+  const forms = [[(f: Any) => f.set([keyIn(0), 'n'], 1), false], [(f: Any) => f.remove([keyIn(0)]), false], [(f: Any) => f.data[keyIn(0)].touch({ ttl: 5 }), true], [(f: Any) => f.set([keyIn(0)], 1, { if: { present: true } }), true]] as const
+  for (const [write, resend] of forms) {
+    const { s, f } = await manual()
+    const h = write(f) as Handle<Ack>
+    await settle()
+    if (resend) await notNow(s, s.last(), 142)
+    await answer(s, s.last(), { code: 14 })
+    const e = await rejection(h) as FeroError
+    assert.deepEqual([e.code, e.outcome], ['no-rows', 'refused'])
+    assert.match(e.message, /: a write other than a set of a whole row with no if, op, ttl or while, on a resource opened with rows: false$/)
+    assert.match(e.hint, /^Publish with set\(\) of a whole row/)
+    f.set([keyIn(0)], 2)
+    await settle()
+    assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, resend ? 1 : 0], resend ? 'the logged refusal is no hole' : 'a hole')
+  }
+})
+
+test('only a leader\'s no-rows names a stream: its fenced and its bad-arg of a set name no such write (stream-rows.1)', async () => {
+  for (const [code, name] of [[51, 'fenced'], [7, 'bad-arg']] as const) {
+    const { s, f } = await manual()
+    const h = f.set([keyIn(0)], 1) as Handle<Ack>
+    await settle()
+    await answer(s, s.last(), { code })
+    const e = await rejection(h) as FeroError
+    assert.equal(e.code, name)
+    assert.doesNotMatch(e.message, /rows: false/, name)
+  }
+})
+
 // ---- Only the latest copy's answer counts ----
 
 test('only the latest copy\'s answer counts (client-sessions.1)', async () => {
