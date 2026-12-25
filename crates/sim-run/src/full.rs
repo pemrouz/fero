@@ -43,7 +43,8 @@ pub(crate) fn full(args: &[String]) -> ExitCode {
         },
     };
     let Some(cfg) = FullConfig::named(name) else {
-        eprintln!("sim-run full: no configuration {name}; there are {:?}", FullConfig::ALL);
+        let names: Vec<&str> = FullConfig::ALL.iter().map(|c| c.name).collect();
+        eprintln!("sim-run full: no configuration {name}; there are {names:?}");
         return ExitCode::from(2);
     };
     let Some(threads) = Setting::named(flag(args, "--threads").unwrap_or("group")) else {

@@ -669,7 +669,8 @@ impl FullWorld {
             bound: wire::raft::MOST,
             again: true,
         };
-        let role = if member { Role::Member } else { Role::Client };
+        let plain = if member { Role::Member } else { Role::Client };
+        let role = if link & kernel::DIRECTORY != 0 { Role::Directory } else { plain };
         let mut parts = core::mem::take(&mut s.hub.parts);
         let read = parts::read(&bytes, role, &limits, &mut s.hub.keys, &mut s.hub.room, &mut parts);
         if read.is_err() || parts.messages.is_empty() {

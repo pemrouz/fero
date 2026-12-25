@@ -701,7 +701,9 @@ impl Monitor {
         let mut fresh: BTreeSet<HopKey> = BTreeSet::new();
         match input {
             Seen::LinkUp { link, hello: h } => match hello(h) {
-                Ok(hl) if hl.project != "shop" => {
+                // A directory's `HELLO` names no project, and `links.2`
+                // does not reach its links (spec/HEAL.md 2.13).
+                Ok(hl) if hl.project != "shop" && *link & kernel::DIRECTORY == 0 => {
                     self.counts.other_project += 1;
                     assert!(
                         out.closed.contains(&(*link, WRONG_PROJECT)),
@@ -847,7 +849,8 @@ impl Monitor {
 
         // What the step sent.
         for (link, f) in &out.frames {
-            if role(*link).is_some() {
+            let to_directory = *link & kernel::DIRECTORY != 0;
+            if role(*link).is_some() || to_directory {
                 *of.handed.entry(*link).or_insert(0) += crate::num::len64(f);
             }
             let read = frame::read(f, frame::CAP).unwrap_or_else(|r| {
@@ -921,6 +924,11 @@ impl Monitor {
                     DELTA => reads(server, "a DELTA", wire::flow::delta(m.body, &mut self.keys)),
                     END => reads(server, "an END", wire::flow::end(m.body)),
                     PING => reads(server, "a PING", ping(m.flags, m.body)),
+                    // A server's announcements, on its directory links
+                    // alone (spec/HEAL.md 2.13).
+                    frame::ANNOUNCE | frame::WITHDRAW if to_directory => {
+                        reads(server, "a directory message", wire::link_heal::read(m.verb, m.flags, m.body));
+                    }
                     // A quiet copy's `QUIET`, read as Raft's verbs are, on
                     // member links alone (spec/HEAL.md 5.1, `quiet`).
                     frame::QUIET if r != Some(Role::Client) => {
@@ -1209,29 +1217,7 @@ mod tests {
     fn forward() -> Vec<u8> {
         let mut f = Vec::new();
         frame::begin(&mut f);
-        let head = wire::ask::AskHead {
-            ask: 0,
-            kind: AskKind::Write,
-            resource: [7; 16],
-            check: None,
-            stream: 1 << 40,
-            number: 1,
-            floor: 1,
-            copy: 0,
-            call_id: 1,
-            time_left: 40,
-            before: 0,
-            stage: 0,
-            path: wire::ask::NO_PATH,
-            count: 1,
-        };
-        let at = wire::ask::begin_ask(&mut f, &head);
-        let mut v = Vec::new();
-        wire::value::put_value(&mut v, &wire::value::Value::Int(1));
-        let row = [wire::change::Step::Text("p0"), wire::change::Step::Text("r")];
-        let none = wire::ask::Guard::None;
-        wire::ask::put_ask_write(&mut f, wire::change::Type::Update, &row, &[], None, Some(&v), none);
-        frame::end_message(&mut f, at, 0).expect("an ASK ends");
+        f.extend_from_slice(&own(0)[4..]);
         frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
         f
     }

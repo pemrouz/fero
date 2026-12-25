@@ -29,6 +29,7 @@
 //!   `FERO_PINS_REPORT=1` and `FERO_PINS_THREADS=one|group|shared` from
 //!   the environment ([`Pins`]).
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -236,6 +237,8 @@ pub struct Settings {
     pub me: usize,
     /// The dir.
     pub dir: PathBuf,
+    /// The box's directory (spec/SURFACE.md 5.7); none, no directory.
+    pub rendezvous: Option<SocketAddr>,
 }
 
 impl Settings {
@@ -243,8 +246,9 @@ impl Settings {
     ///
     /// # Errors
     /// `config` when the bytes are not one object of exactly the four keys,
-    /// each of its type: `project` and `dir` texts, `hosts` an array of
-    /// texts, at least one, and `me` an int that is a place in it.
+    /// each of its type, and `rendezvous` or not: `project` and `dir`
+    /// texts, `hosts` an array of texts, at least one, `me` an int that is
+    /// a place in it, and `rendezvous` a text that is one `ip:port`.
     pub fn read(bytes: &[u8]) -> Result<Settings, Refused> {
         let bad = |why: &str| Refused::config(format!("the server's settings: {why}"));
         let mut r = Reader::new(bytes);
@@ -253,11 +257,14 @@ impl Settings {
             return Err(bad("bytes after the value"));
         }
         let Value::Object(fields) = v else { return Err(bad("not an object")) };
-        let (mut project, mut hosts, mut me, mut dir) = (None, None, None, None);
+        let (mut project, mut hosts, mut me, mut dir, mut rendezvous) = (None, None, None, None, None);
         for (k, v) in fields {
             match (k.as_str(), v) {
                 ("project", Value::Text(t)) if project.is_none() => project = Some(t),
                 ("dir", Value::Text(t)) if dir.is_none() => dir = Some(PathBuf::from(t)),
+                ("rendezvous", Value::Text(t)) if rendezvous.is_none() => {
+                    rendezvous = Some(t.parse().map_err(|_| bad(&format!("rendezvous {t}, not one ip:port")))?);
+                }
                 ("me", Value::Int(n)) if me.is_none() => {
                     me = Some(usize::try_from(n).map_err(|_| bad("me below 0"))?);
                 }
@@ -271,7 +278,7 @@ impl Settings {
                 }
                 (k, _) => {
                     return Err(bad(&format!(
-                        "the key {k}, of the wrong type, twice, or not one of project, hosts, me and dir"
+                        "the key {k}, of the wrong type, twice, or not one of project, hosts, me, dir and rendezvous"
                     )))
                 }
             }
@@ -285,7 +292,7 @@ impl Settings {
         if me >= hosts.len() {
             return Err(bad(&format!("me {me}, not a place among {} hosts", hosts.len())));
         }
-        Ok(Settings { project, hosts, me, dir })
+        Ok(Settings { project, hosts, me, dir, rendezvous })
     }
 
     /// The server's options: these settings and the shell's dials, with
@@ -295,6 +302,7 @@ impl Settings {
             wake: Some(wake),
             time_steps: pins.time_steps,
             threads,
+            rendezvous: self.rendezvous,
             ..Opts::new(self.project, self.hosts, self.me, self.dir)
         };
         if let Some(d) = pins.dials {

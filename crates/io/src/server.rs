@@ -489,8 +489,7 @@ impl Server {
         // 2.13, "The take-over").
         let dirhost = match (o.rendezvous, &watch) {
             (Some(rendezvous), Some(w)) if rendezvous.ip().is_loopback() => {
-                let seed = u64::from_le_bytes(seed[..8].try_into().unwrap_or([0; 8]));
-                let d = crate::dirhost::Opts { rendezvous, beat_ms: o.raft.ping_ms, seed };
+                let d = crate::dirhost::Opts { rendezvous, beat_ms: o.raft.ping_ms, seed, key, dials: o.links };
                 Some(crate::dirhost::start(d, Arc::clone(w), Arc::clone(&stop))?)
             }
             _ => None,
@@ -718,6 +717,13 @@ impl Server {
         self.watch.as_ref().is_some_and(|w| w.hosting())
     }
 
+    /// What the directory this server hosts holds, while it hosts
+    /// (spec/HEAL.md 2.13, "Health").
+    #[must_use]
+    pub fn hosted(&self) -> Option<crate::dirhost::Hosted> {
+        self.watch.as_ref().and_then(|w| w.hosted())
+    }
+
     /// What the kernel thread counts.
     #[must_use]
     pub fn stats(&self) -> &Arc<Stats> {
@@ -798,6 +804,9 @@ impl Server {
             l.stop();
         }
         if let Some(d) = self.dirhost.take() {
+            if let Some(w) = &self.watch {
+                w.wake();
+            }
             let _ = d.join();
         }
         if let Some(r) = self.reader.take() {

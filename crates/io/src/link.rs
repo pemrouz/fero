@@ -99,13 +99,87 @@ pub enum Got {
     },
 }
 
+/// One link's bytes as they come, and the whole frames cut from them by
+/// their length: a member's, a client's or a caller's of the directory
+/// host (spec/HEAL.md 2.13).
+#[derive(Debug, Default)]
+pub struct Frames {
+    /// The bytes come and not yet cut, `start` to `end`; the buffer past
+    /// `end` is room a read writes into, set once, as it grows.
+    buf: Vec<u8>,
+    start: usize,
+    end: usize,
+}
+
+impl Frames {
+    /// The bytes held and not yet cut into a frame.
+    #[must_use]
+    pub fn held(&self) -> usize {
+        self.end - self.start
+    }
+
+    /// Room for `most` more bytes past `end`. The bytes already cut are
+    /// dropped first once they are half of what the buffer holds, so the
+    /// rest moves once in a while, not once a frame.
+    fn room(&mut self, most: usize) -> &mut [u8] {
+        if self.start > 0 && self.start * 2 >= self.end {
+            self.buf.copy_within(self.start..self.end, 0);
+            self.end -= self.start;
+            self.start = 0;
+        }
+        if self.buf.len() < self.end + most {
+            self.buf.resize(self.end + most, 0);
+        }
+        &mut self.buf[self.end..self.end + most]
+    }
+
+    /// One read of at most `most` bytes from `from` into the buffer: what
+    /// the read gave.
+    ///
+    /// # Errors
+    /// The read's error; the buffer is as it was.
+    pub fn read_from(&mut self, from: &mut impl Read, most: usize) -> io::Result<usize> {
+        let n = from.read(self.room(most))?;
+        self.end += n;
+        Ok(n)
+    }
+
+    /// Takes `bytes` as come, as a read would.
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.room(bytes.len()).copy_from_slice(bytes);
+        self.end += bytes.len();
+    }
+
+    /// Cuts the next whole frame by its length, the cap read from the
+    /// header before the body, once the header's 12 bytes are all there
+    /// (SHELL 2.7; 2.2). The frame is lent until the next call.
+    ///
+    /// # Errors
+    /// `too-large` for a length past the cap (`links.4`).
+    pub fn cut(&mut self) -> Result<Option<&[u8]>, Why> {
+        let have = &self.buf[self.start..self.end];
+        let Some(head) = have.get(..wire::num::ix(HEAD)) else { return Ok(None) };
+        let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
+        // `links.4`: a frame is at most 2^22 bytes of body, read from its
+        // length before its body. Off, no cap.
+        if len > rule!("links.4", CAP, off = u32::MAX) {
+            return Err(Why::TooLarge);
+        }
+        let whole = wire::num::ix(HEAD) + wire::num::ix64(u64::from(len));
+        if have.len() < whole {
+            return Ok(None);
+        }
+        let at = self.start;
+        self.start += whole;
+        Ok(Some(&self.buf[at..at + whole]))
+    }
+}
+
 /// One link's bytes as they come, cut into frames.
 #[derive(Debug)]
 pub struct Inbound {
     came: Came,
-    /// The bytes come and not yet cut, from `start` on.
-    buf: Vec<u8>,
-    start: usize,
+    frames: Frames,
     /// The peer's kind, once its `HELLO` passed.
     role: Option<Role>,
     /// The rest of the first frame, after its `HELLO`, sealed again.
@@ -118,7 +192,7 @@ impl Inbound {
     /// A link's reader, the link come as `came`.
     #[must_use]
     pub fn new(came: Came) -> Inbound {
-        Inbound { came, buf: Vec::new(), start: 0, role: None, rest: None, keys: Keys::new(), room: Vec::new() }
+        Inbound { came, frames: Frames::default(), role: None, rest: None, keys: Keys::new(), room: Vec::new() }
     }
 
     /// The peer's kind, once its `HELLO` passed.
@@ -130,7 +204,7 @@ impl Inbound {
     /// The bytes held and not yet cut into a frame.
     #[must_use]
     pub fn held(&self) -> usize {
-        self.buf.len() - self.start
+        self.frames.held()
     }
 
     /// One read of at most `most` bytes from `from` into the buffer: what
@@ -139,20 +213,12 @@ impl Inbound {
     /// # Errors
     /// The read's error; the buffer is as it was.
     pub fn read_from(&mut self, from: &mut impl Read, most: usize) -> io::Result<usize> {
-        if self.start > 0 && self.start * 2 >= self.buf.len() {
-            self.buf.drain(..self.start);
-            self.start = 0;
-        }
-        let at = self.buf.len();
-        self.buf.resize(at + most, 0);
-        let read = from.read(&mut self.buf[at..]);
-        self.buf.truncate(at + read.as_ref().map_or(0, |n| *n));
-        read
+        self.frames.read_from(from, most)
     }
 
     /// Takes `bytes` as come, as a read would.
     pub fn push(&mut self, bytes: &[u8]) {
-        self.buf.extend_from_slice(bytes);
+        self.frames.push(bytes);
     }
 
     /// The next thing the bytes give, if a whole frame is there.
@@ -163,30 +229,11 @@ impl Inbound {
         if let Some(rest) = self.rest.take() {
             return self.frame(rest).map(Some);
         }
-        let Some(frame) = self.cut()? else { return Ok(None) };
+        let Some(frame) = self.frames.cut()?.map(<[u8]>::to_vec) else { return Ok(None) };
         if self.role.is_none() {
             return self.hello(&frame, c).map(Some);
         }
         self.frame(frame).map(Some)
-    }
-
-    /// Cuts the next whole frame by its length, the cap read from the
-    /// header before the body, once the header's 12 bytes are all there
-    /// (SHELL 2.7; 2.2).
-    fn cut(&mut self) -> Result<Option<Vec<u8>>, Why> {
-        let have = &self.buf[self.start..];
-        let Some(head) = have.get(..wire::num::ix(HEAD)) else { return Ok(None) };
-        let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
-        // `links.4`: a frame is at most 2^22 bytes of body, read from its
-        // length before its body. Off, no cap.
-        if len > rule!("links.4", CAP, off = u32::MAX) {
-            return Err(Why::TooLarge);
-        }
-        let whole = wire::num::ix(HEAD) + wire::num::ix64(u64::from(len));
-        let Some(frame) = have.get(..whole) else { return Ok(None) };
-        let frame = frame.to_vec();
-        self.start += whole;
-        Ok(Some(frame))
     }
 
     /// The first frame: the peer's `HELLO`, checked, then the rest kept to
@@ -295,8 +342,9 @@ pub fn hello(c: &Cluster, disk: [u8; 16], seed: &[u8; 16], link: u32, out: &mut 
 
 /// The nonce of `link`: FNV-1a 64 over the seed, the link's number and the
 /// byte 0, then the same with the byte 1, each hash low byte first. Fresh
-/// for each link of a life, since a life never numbers two links alike.
-fn nonce(seed: &[u8; 16], link: u32) -> [u8; 16] {
+/// for each link of a life, since a life never numbers two links alike;
+/// the directory host's `HELLO`s take theirs so too (spec/HEAL.md 2.13).
+pub(crate) fn nonce(seed: &[u8; 16], link: u32) -> [u8; 16] {
     let mut input = [0; 21];
     input[..16].copy_from_slice(seed);
     input[16..20].copy_from_slice(&link.to_le_bytes());

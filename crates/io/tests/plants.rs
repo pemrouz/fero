@@ -101,6 +101,12 @@ const PLANTS: &[(&str, &str)] = &[
 const KERNEL_PLANTS: &[(&str, &str)] = &[
     ("link-pings.1", "a_quiet_cluster_loses_no_member_link"),
     ("link-pings.2", "appends_with_no_ping_keep_a_member_heard_with_a_real_node"),
+    ("soft-directory.1", "a_server_hosts_the_directory_and_announces_what_it_opens"),
+    ("soft-directory.3", "another_server_takes_the_host_s_place"),
+    ("soft-directory.5", "a_closed_copy_is_withdrawn_under_one"),
+    ("soft-directory.5", "a_closed_copy_is_withdrawn_under_group"),
+    ("soft-directory.5", "a_closed_copy_is_withdrawn_under_shared"),
+    ("soft-directory.6", "another_server_takes_the_host_s_place"),
 ];
 
 #[test]
@@ -119,6 +125,7 @@ fn every_row_is_green_and_each_marker_bites() {
             common::srows::SERVER_ROWS,
             common::grows::GROUP_ROWS,
             common::calls::CALL_ROWS,
+            common::drows::DIR_ROWS,
         ],
         ..Plants::NONE
     };

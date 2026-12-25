@@ -327,6 +327,19 @@ test('T4: fero.server\'s call takes its four keys alone, as an object (config-ca
   assert.deepEqual(notError(serverSettings(BASE, sources())), BASE)
 })
 
+test('T4: fero.server reads rendezvous, one ip:port, from any layer; none is no directory (5.7)', () => {
+  const r = '127.0.0.1:3376'
+  assert.deepEqual(notError(serverSettings({ ...BASE, rendezvous: r }, sources())), { ...BASE, rendezvous: r })
+  assert.deepEqual(notError(serverSettings(BASE, sources({ env: { FERO_RENDEZVOUS: ' [::1]:3376 ' } }))), { ...BASE, rendezvous: '[::1]:3376' })
+  const file = { files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt({ rendezvous: r }) } }
+  assert.deepEqual(notError(serverSettings(BASE, sources(file))), { ...BASE, rendezvous: r })
+  assert.equal('rendezvous' in notError(serverSettings(BASE, sources())), false)
+  for (const bad of ['localhost:3376', '127.0.0.1', '', 3376]) {
+    isConfig(serverSettings({ ...BASE, rendezvous: bad }, sources()), /rendezvous .* from the call: it must be one address, ip:port/)
+  }
+  isConfig(openConfig('orders', {}, false, sources({ argv: ['--fero.orders.rendezvous=127.0.0.1:1'] })), /rendezvous/)
+})
+
 // ── T5, unknown names (`config-cascade.2`) ──────────────────────────────────────────────────
 
 test('T5: an unknown name in a flag, a variable or a file is config naming it, with the nearest key (config-cascade.2)', () => {

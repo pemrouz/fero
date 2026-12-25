@@ -471,6 +471,7 @@ Config comes from several places, and one file reads them all: `server/config.ts
 | `me` | not in API.md 9: this server's place in `hosts` (7.3 item 14) | `fero.server` | flag, call, variable; no file, since servers that share one would all get the same place | refused | a whole number from 0, below the count of `hosts` |
 | `dir` | this process | `fero.server` | all | refused: one a process | text, not empty |
 | `server` | this open | the open | all | yes | `true` or `false`; in a flag or a variable also `1` or `0`; a bare flag is `true` |
+| `rendezvous` | this process | `fero.server`: the box's directory, which it links and announces to, and hosts when the address is a loopback one (HEAL 2.13) | all | refused: one a process | one address, `ip:port`. *(The builder's pick:)* a server given none links to no directory and hosts none, not API.md 9's `127.0.0.1:3376`, so a slice-1 cluster runs as it did |
 | `listen` | this process | the open (`false` is a solo node, `open.8`) | the call | no | the open's own check |
 | `copies`, `standbys` | the resource | the open | the call | no | the open's own check |
 | `methods` | the resource's code | the open | the call | no | the open's own check |

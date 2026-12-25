@@ -36,6 +36,7 @@ const ROWS: Table = &[
     ("a_new_directory_link_is_told_each_resource_held", a_new_directory_link_is_told_each_resource_held),
     ("a_close_is_withdrawn_on_each_directory_link", a_close_is_withdrawn_on_each_directory_link),
     ("a_directory_link_takes_pings_and_listings_alone", a_directory_link_takes_pings_and_listings_alone),
+    ("a_member_or_client_link_refuses_the_directory_s_verbs", a_member_or_client_link_refuses_the_directory_s_verbs),
     ("a_directory_hello_is_taken_on_a_dialled_link_alone", a_directory_hello_is_taken_on_a_dialled_link_alone),
     ("each_directory_link_is_pinged_each_ping_ms", each_directory_link_is_pinged_each_ping_ms),
 ];
@@ -275,6 +276,33 @@ fn a_directory_link_takes_pings_and_listings_alone() -> Result<(), String> {
     t.step(NodeIn::Frame { link: CLIENT, bytes: &framed(&listing) });
     same("a client's listing", t.closed.clone(), vec![(CLIENT, BAD_SHAPE)])?;
     hold(LISTING != PING, "two verbs")
+}
+
+/// SHAPES 7.3: the directory's verbs go on a directory link alone, so a
+/// member's or a client's `LISTING`, `ANNOUNCE`, `WITHDRAW` or `LOOKUP`
+/// closes its link `bad-shape`.
+fn a_member_or_client_link_refuses_the_directory_s_verbs() -> Result<(), String> {
+    let mut listing = Vec::new();
+    link_heal::put_listing_addresses(&mut listing, 1, &["peer:2"]).map_err(|e| format!("{e:?}"))?;
+    let mut msgs = vec![("a listing", listing)];
+    for (what, m) in [
+        ("an announcement", Link::AnnounceResource { name: "orders", id: [3; 16], address: "peer:2" }),
+        ("a withdrawal", Link::WithdrawResource("orders")),
+        ("a lookup", Link::LookupResource { number: 1, name: "orders" }),
+    ] {
+        let mut msg = Vec::new();
+        link_heal::put(&mut msg, &m).map_err(|e| format!("{e:?}"))?;
+        msgs.push((what, msg));
+    }
+    for (role, link) in [(Role::Member, 11), (Role::Client, CLIENT)] {
+        for (what, msg) in &msgs {
+            let mut t = T::new();
+            t.up(link, &hello_to("shop", 1, role, [9; 16]));
+            t.step(NodeIn::Frame { link, bytes: &framed(msg) });
+            same(&format!("a {role:?}'s {what}"), t.closed.clone(), vec![(link, BAD_SHAPE)])?;
+        }
+    }
+    Ok(())
 }
 
 /// A directory's own `HELLO` (role 3, no project, SHAPES 7.3) is taken on

@@ -995,7 +995,7 @@ mod tests {
     /// Every tape of `wipe` replays the same, the machine that takes a
     /// wiped one's name among them: its Node is made under the name its
     /// tape's header gives, with the configuration's names as members.
-    /// The run stops before the heal, which `finish` ends red until G8.
+    /// The run stops before the heal, which `finish` ends red while Node does not heal (spec/HEAL.md 5.1).
     #[test]
     fn a_wiped_machine_s_tapes_replay_the_same() {
         let cfg = FullConfig::WIPE;

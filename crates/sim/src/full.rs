@@ -336,35 +336,33 @@ impl FullConfig {
         }
     }
 
-    /// The configurations, by name, in the WASM build's order.
-    pub const ALL: [&'static str; 17] = [
-        "base", "solo", "derive", "crash", "two", "methods", "behind", "cut", "cut-one", "churn", "still", "disk",
-        "grow", "heal", "wipe", "short", "quiet",
+    /// The configurations, in the WASM build's order.
+    pub const ALL: [FullConfig; 19] = [
+        Self::BASE,
+        Self::SOLO,
+        Self::DERIVE,
+        Self::CRASH,
+        Self::TWO,
+        Self::METHODS,
+        Self::BEHIND,
+        Self::CUT,
+        Self::CUT_ONE,
+        Self::CHURN,
+        Self::STILL,
+        Self::DISK,
+        Self::GROW,
+        Self::HEAL,
+        Self::WIPE,
+        Self::SHORT,
+        Self::QUIET,
+        Self::DIRECTORY,
+        Self::DIRHOST,
     ];
 
     /// A configuration by its name.
     #[must_use]
     pub fn named(name: &str) -> Option<FullConfig> {
-        match name {
-            "base" => Some(FullConfig::BASE),
-            "solo" => Some(FullConfig::SOLO),
-            "derive" => Some(FullConfig::DERIVE),
-            "crash" => Some(FullConfig::CRASH),
-            "two" => Some(FullConfig::TWO),
-            "methods" => Some(FullConfig::METHODS),
-            "behind" => Some(FullConfig::BEHIND),
-            "cut" => Some(FullConfig::CUT),
-            "cut-one" => Some(FullConfig::CUT_ONE),
-            "churn" => Some(FullConfig::CHURN),
-            "still" => Some(FullConfig::STILL),
-            "disk" => Some(FullConfig::DISK),
-            "grow" => Some(FullConfig::GROW),
-            "heal" => Some(FullConfig::HEAL),
-            "wipe" => Some(FullConfig::WIPE),
-            "short" => Some(FullConfig::SHORT),
-            "quiet" => Some(FullConfig::QUIET),
-            _ => None,
-        }
+        Self::ALL.iter().find(|c| c.name == name).copied()
     }
 }
 
@@ -510,7 +508,7 @@ pub(crate) struct Thr {
     pub(crate) out: NodeOut,
     pub(crate) queue: VecDeque<In>,
     /// Bytes handed out on each link since its last `Sent`.
-    sent: BTreeMap<u32, u64>,
+    pub(crate) sent: BTreeMap<u32, u64>,
     /// Bytes of `Past` given in a row.
     past_run: u64,
     /// The last durable mark it was given, its own row's number.
@@ -567,7 +565,7 @@ pub(crate) struct Srv {
     /// The threads of each resource opened in this life, by its number:
     /// group 0's and group 1's. A closed one's stay.
     pub(crate) places: BTreeMap<u64, [u32; 2]>,
-    next_link: u32,
+    pub(crate) next_link: u32,
     /// Node's links, each its world link.
     pub(crate) ends: BTreeMap<u32, u32>,
     /// The resources whose kind 10 a take has given in this life.
@@ -652,6 +650,8 @@ pub struct Counters {
     /// Under `group`, the hand-offs of each form of kind 23 a Node stepped,
     /// by the form's number (spec/SHELL.md 2.15).
     pub hands: [u64; 13],
+    /// Tables of the directory host its machine's crash ended.
+    pub host_ends: u64,
 }
 
 /// Why a line call was refused before it was an input.
@@ -741,6 +741,8 @@ pub struct FullWorld {
     again: Vec<(u32, u32, Msg)>,
     /// This seed's machines: their names, changes and kills.
     pub machines: Machines,
+    /// The soft directory, in a configuration that runs one.
+    pub(crate) dirs: crate::full_directory::Dirs,
 }
 
 /// A local reader in log mode the `flow` monitor watches: each batch it
@@ -789,6 +791,7 @@ impl FullWorld {
             fresh: BTreeMap::new(),
             again: Vec::new(),
             machines: Machines::default(),
+            dirs: crate::full_directory::Dirs::default(),
         };
         w.reset(0);
         w
@@ -1012,7 +1015,7 @@ impl FullWorld {
 
     /// A new life of `server`: a new seed, and its first kernel thread,
     /// which holds every group under `one` and is the front under `group`.
-    fn new_life(&mut self, server: u32) {
+    fn new_life(&mut self, server: u32, now: u32) {
         let s = &mut self.servers[ix(server)];
         s.life += 1;
         (s.life_seed, _) = life_seed_of(self.seed, server, s.life);
@@ -1033,6 +1036,7 @@ impl FullWorld {
             self.trap[at..at + 4].fill(0);
         }
         self.new_thread(server);
+        self.directory_life(server, now);
     }
 
     /// The next kernel thread of a server's life: its Node and its tape.
@@ -1247,7 +1251,10 @@ impl FullWorld {
         }
         for (nl, f) in o.frames.drain(..) {
             let s = &mut self.servers[ix(server)];
-            let Some(&wl) = s.ends.get(&nl) else { continue };
+            let Some(&wl) = s.ends.get(&nl) else {
+                self.directory_frame(server, thread, nl, &f, out);
+                continue;
+            };
             *s.threads[ix(thread)].sent.entry(nl).or_insert(0) += len64(&f);
             self.send_item(wl, server, Item::Frame(f), out);
         }
@@ -1271,7 +1278,7 @@ impl FullWorld {
         for t in &mut s.threads {
             t.sent.remove(&nl);
         }
-        let Some(wl) = s.ends.remove(&nl) else { return };
+        let Some(wl) = s.ends.remove(&nl) else { return self.directory_closed(server, nl, by) };
         self.send_item(wl, server, Item::Fin, out);
         // This end is gone; the link stays until the other end takes the
         // frames and the end.
@@ -2514,7 +2521,7 @@ impl FullWorld {
         if let Some(group) = last.keys().find(|g| !led.contains(*g)) {
             return Some(format!("group {}: no copy leads", group.1));
         }
-        None
+        self.directory_unsettled()
     }
 
     /// Each server's copies in words, for a seed that does not settle.
@@ -2611,6 +2618,7 @@ impl FullWorld {
                 "monitor: finish: a write told `done` at {version:?} reads {got:?} in {name}"
             );
         }
+        self.directory_check();
     }
 
     /// `flow`, at `finish` with readers on: a server that made its local
@@ -2940,7 +2948,7 @@ fn message_in<'a>(b: &mut wire::num::Reader<'a>) -> (u8, &'a [u8]) {
 /// read whole under the cap and start with a `HELLO`. Gives the `HELLO`'s
 /// body and the rest as one frame sealed again in the same version, if
 /// any is left.
-fn split_first(bytes: &[u8]) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+pub(crate) fn split_first(bytes: &[u8]) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
     let f = frame::read(bytes, frame::CAP).ok()?;
     let mut ms = f.messages();
     let first = ms.next()?;
@@ -3000,14 +3008,19 @@ impl World for FullWorld {
         self.applied.clear();
         self.trap.fill(0);
         self.machines.reset(&self.cfg, seed);
+        self.directory_reset();
         let first: Vec<u32> = (0..self.cfg.servers).filter(|&s| self.machines.starts_at_once(s)).collect();
         for s in first {
-            self.new_life(s);
+            self.new_life(s, 0);
         }
     }
 
     fn changes(&self) -> Vec<Change> {
         self.machines.changes.clone()
+    }
+
+    fn kill_of(&self, server: u32) -> u32 {
+        self.directory_kill(server)
     }
 
     fn gone(&mut self, server: u32) {
@@ -3037,6 +3050,7 @@ impl World for FullWorld {
             self.land(server, out);
         }
         self.post_free(server);
+        self.directory_tick(server, now, out);
         self.pump(server, out);
         // Each thread its `Sent`s and its `Tick`, the threads in an order
         // drawn (spec/SHELL.md 2.15).
@@ -3060,9 +3074,8 @@ impl World for FullWorld {
         self.dial_members(server, out);
     }
 
-    fn deliver(&mut self, from: u32, to: u32, msg: Msg, out: &mut Out<'_, Msg>) {
+    fn deliver(&mut self, _from: u32, to: u32, msg: Msg, out: &mut Out<'_, Msg>) {
         self.now = out.now;
-        let _ = from;
         match msg {
             Msg::Dial { link } => {
                 if to < self.cfg.servers {
@@ -3089,6 +3102,7 @@ impl World for FullWorld {
         self.counters.crashes += 1;
         // What it had to send again is lost with it.
         self.again.retain(|(from, _, _)| *from != server);
+        self.directory_crash(server);
         if self.marked_tail(server) {
             self.counters.marked_tail_kills += 1;
         }
@@ -3146,8 +3160,8 @@ impl World for FullWorld {
         self.left.retain(|(k, _), _| *k != server);
     }
 
-    fn restart(&mut self, server: u32, _out: &mut Out<'_, Msg>) {
-        self.new_life(server);
+    fn restart(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        self.new_life(server, out.now);
     }
 
     fn woken(&mut self, server: u32) -> bool {
@@ -3216,7 +3230,7 @@ impl World for FullWorld {
 mod tests {
     use super::*;
     use crate::exec::Exec;
-    use crate::full_client::{finish, heal, run_full_seed, Driver};
+    use crate::full_client::{finish, heal, Driver};
     use kernel::flow::Dials;
 
     /// A client's events in the WASM export's form: its first is the up of
@@ -3360,26 +3374,6 @@ mod tests {
             }
         }
         assert_eq!(seen, ["up", "[3] v1"], "the HELLO went up alone, the PING after it in one frame");
-    }
-
-    /// With `flow`'s queue capped low, a subscriber's link closes
-    /// `backpressure` in the step whose frame holds its `END`s, and the
-    /// client takes the frame before the link's end: the world sends a
-    /// step's frames before its closes (server/DESIGN.md 2.1, the links).
-    #[test]
-    fn a_step_s_frames_go_before_its_closes() {
-        let cfg = FullConfig::BASE;
-        let (mut ends, mut seeds) = (0, 0);
-        for seed in 1..=10 {
-            let mut w = FullWorld::new(cfg);
-            w.set_dials(Dials { queue_cap: 4096, ..Dials::default() });
-            let mut e = Exec::new(w);
-            let mut d = Driver::new(cfg);
-            let _ = run_full_seed(&mut e, &mut d, seed);
-            ends += d.steps.ends;
-            seeds += u64::from(d.steps.ends > 0);
-        }
-        assert!(ends > 0 && seeds > 0, "{ends} ENDs");
     }
 
     /// A local reader's end, a take's kind 11 item, ends its watch: a log

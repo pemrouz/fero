@@ -33,8 +33,8 @@ import { otherRows, porcupine } from './porcupine.ts'
 import { ServerApp } from './server-app.ts'
 import { type SeedTrace, Recorder } from './tape.ts'
 import {
-  type ConfigName, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, HAND_FORMS, PROJECT, START, START_MS, Sim,
-  TURN, churns, namesOf, resourceId, rests,
+  type ConfigName, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, EXTRA, HAND_FORMS, PROJECT, START, START_MS, Sim,
+  TURN, churns, directs, namesOf, resourceId, rests,
 } from './wasm.ts'
 import { type ClientReach, clientReach } from './watch.ts'
 
@@ -312,7 +312,7 @@ export class Runner {
 
   /** Whether the world binds a name. */
   #binds(name: string): boolean {
-    return name === '#sessions' || CONFIG[this.#config].resources.includes(name) || (name === GROUPS && this.#derivation !== null)
+    return name === '#sessions' || CONFIG[this.#config].resources.includes(name) || (name === GROUPS && this.#derivation !== null) || (name === EXTRA && directs(this.#config))
   }
 
   /** Takes the world and the line away, so a test may make another runner in its process. */
@@ -881,7 +881,8 @@ export class Runner {
     const main = new Main({ founding: { voters: namesOf(this.#config) }, print: () => { this.counts.faults++ }, ...say, ...client, ...data })
     s.main = main
     const deriving = d === null ? null : { d, derives: cfg.derivers.includes(s.at), pause: cfg.pause ?? null, cut: (name: string) => { this.#cut(name) }, ...(cfg.after === undefined ? {} : { after: cfg.after }) }
-    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving, cfg.points === true, this.#config === 'short')
+    const extra = this.sim.extra(s.at)
+    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving, cfg.points === true, this.#config === 'short', extra === null ? null : START_MS + extra)
     this.#apps.push(s.app)
     const outputs = this.#outputs
     if (outputs !== null) s.app.opened = (name, h) => { outputs.open(s.at, s.life, name, h.data) }

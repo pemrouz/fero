@@ -193,12 +193,12 @@ const rustConfigs = (): { all: string[], worlds: Record<string, unknown>, fewer:
   for (const a of arms.matchAll(/([\w:|\s]+?)=>\s*self\.servers(?:\s*-\s*(\d+))?\s*,/g)) {
     for (const c of (a[1] ?? '').matchAll(/Changes::(\w+)/g)) fewer[(c[1] as string).toLowerCase()] = Number(a[2] ?? 0)
   }
-  return { all: [...all.matchAll(/"([^"]+)"/g)].map((x) => x[1] as string), worlds, fewer }
+  return { all: [...all.matchAll(/Self::(\w+)/g)].map((x) => consts[x[1] as string]?.['name'] as string), worlds, fewer }
 }
 
 test('the copy of FullConfig is full.rs\'s, field for field, as are the module\'s world index and the names; the heal is runner.ts\'s', () => {
   const rust = rustConfigs()
-  assert.equal(rust.all.length, 17)
+  assert.equal(rust.all.length, 19)
   assert.deepEqual(Object.keys(WORLDS), rust.all, 'the same worlds, in the same order')
   assert.deepEqual(MODULE_WORLDS, rust.all, 'the module\'s worlds, by index, are FullConfig::ALL')
   for (const name of rust.all) assert.deepEqual(WORLDS[name], rust.worlds[name], `world ${name}`)
