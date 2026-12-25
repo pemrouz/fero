@@ -1,6 +1,8 @@
 // The codec's numbers, text, checksum, slot and versions, beyond the golden files: the edges a
 // file does not hold, and each writer's refusals.
 import { test } from 'node:test'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { Reader, Writer, varintLen } from '../src/codec/num.ts'
 import { putText, readText, readBytes, utf8Len } from '../src/codec/text.ts'
@@ -191,4 +193,15 @@ test('a version\'s text is the number in Crockford base 32, made and read, again
     const seq = seqs[i % seqs.length] as number
     assert.equal(versionText(epoch, seq), ref(epoch, seq), `${epoch} ${seq} in turn`)
   }
+})
+
+// A text the client keeps (a row's field, a key) should cost about its own bytes. V8 keeps a
+// text built by `+=` as a chain of pieces, about 32 bytes a character past the first few, and a
+// kept row keeps the chain. Read in a fresh process, whose heap holds nothing else.
+test('a short ASCII text is read flat, not as a chain of pieces', () => {
+  const probe = fileURLToPath(new URL('./flat-text.ts', import.meta.url))
+  const run = spawnSync(process.execPath, ['--expose-gc', '--experimental-strip-types', '--no-warnings', probe], { encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
+  const per = Number(run.stdout.trim())
+  assert.ok(per > 0 && per < 100, `a 20-byte text keeps ${per.toFixed(0)} bytes`)
 })
