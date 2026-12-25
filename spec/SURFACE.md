@@ -111,7 +111,7 @@ Slice 4 makes no need of the hosted stage harder:
 
 1. The kernel sends the write up once every write ahead of it on its row has committed, with the row's bytes and version (`app-judging.1`; SHAPES 10.3, kind 2's second form). Later asks for that row wait behind it, in order (`.2`).
 2. The rules read the row from those bytes, not through `data`. A write they turn down is refused `invalid`, `schema` or `rule`, with the reason (`leader-code.2`). A rule that throws or runs too long refuses it `rule-threw` or `rule-timeout`, and nothing is appended (`leader-code.1`).
-3. The write comes back down, and is judged against the version its row went up at as well as its own guard (`app-judging.3`).
+3. The write comes back down, and is judged against the version its row went up at and its own guard (`app-judging.3`).
 4. The hold ends when the write is back, or when its clock runs out (`app-judging.4`): a time tied to the watchdog's wait (slice 2, HEAL 2.8; 7.2 item 3).
 
 **The model comes first.** Before any hold is coded, the plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)) gains the hold, with the commit lagging. It must catch each of six planted mistakes:
@@ -884,7 +884,7 @@ The bytes are SHAPES 5.2 (more-flags bit 2, field 13) and 7.5 (guard 5); the tab
 
 ### 5.17 Rows tied to a session
 
-A row written `while: 'session'` is **tied** to the writer's session: it goes when the session's lease lapses in `#sessions` (V5-54), as a presence row should. The tie is the write's stream, which is the client's session (the client's page, 2.7), so a record holds it as a flag (`presence-rows.4`). A group's leader takes a tied write only from a session whose lease its server has applied (`presence-rows.5`), and once a lapse is fed to the group, its leader removes the session's rows by expiries in its own log (`presence-rows.6`).
+A row written `while: 'session'` is **tied** to the writer's session: it goes when the session's lease lapses in `#sessions` (V5-54), as a presence row should. The tie is the write's stream, the client's session (the client's page, 2.7), so a record holds it as a flag (`presence-rows.4`). A group's leader takes a tied write only from a session whose lease its server has applied (`presence-rows.5`), and once a lapse is fed to the group, its leader removes the session's rows by expiries in its own log (`presence-rows.6`).
 
 The bytes are SHAPES 5.2 (more-flags bit 1, no field) and 7.5 (field 14's bit 1); the known sessions, the ties and the removes, the kernel page ([DESIGN](../crates/kernel/DESIGN.md) 2.5, "Rows tied to a session"); a register's crossing, SHELL 2.15, "A session's lapse".
 
