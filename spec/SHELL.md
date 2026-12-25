@@ -285,7 +285,7 @@ A step that fails releases the lock.
 
 The life's own files go through `Files`, which refuses any name that does not carry the epoch before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`).
 
-Not built yet: the refusal of a dir of another project (`dir-lease.19`, slice 2).
+A dir whose newest boot record names another project is refused `config`, naming both (`dir-lease.19`).
 
 ### 2.5 Boot
 

@@ -113,14 +113,25 @@ fn sizes(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Vec<(String, u64)
     Ok(out)
 }
 
-/// The boot record of the folder of epoch `k`, if it has one that reads.
-fn boot_in(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Option<(Header, u64, u64)>> {
+/// The boot record of the folder of epoch `k`, if it has one that reads:
+/// its header, its retired folder and bound, and its project.
+fn boot_in(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Option<(Header, u64, u64, String)>> {
     let bytes = match read_file(disk, &folder.join(format!("boot-{k}"))) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    Ok(boot::read(&bytes).ok().map(|b| (b.header, b.retired, b.end)))
+    Ok(boot::read(&bytes).ok().map(|b| (b.header, b.retired, b.end, b.project.to_string())))
+}
+
+/// The project the newest boot record that reads names, if one does.
+fn project_of(disk: &dyn Disk, dir: &Path) -> io::Result<Option<String>> {
+    for (k, folder) in folders(disk, dir, u64::MAX)?.iter().rev() {
+        if let Some((.., project)) = boot_in(disk, folder, *k)? {
+            return Ok(Some(project));
+        }
+    }
+    Ok(None)
 }
 
 /// The dir's member id (SHAPES 6.2 field 6): from the newest folder's boot
@@ -129,7 +140,7 @@ fn boot_in(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Option<(Header,
 fn member_of(disk: &dyn Disk, dir: &Path) -> io::Result<[u8; 16]> {
     let found = folders(disk, dir, u64::MAX)?;
     for (k, folder) in found.iter().rev() {
-        if let Some((h, _, _)) = boot_in(disk, folder, *k)? {
+        if let Some((h, ..)) = boot_in(disk, folder, *k)? {
             return Ok(h.member);
         }
     }
@@ -203,6 +214,15 @@ fn after_the_lock(
         Some(m) => m,
         None => member_of(d, dir)?,
     };
+    // `dir-lease.19`: a dir whose newest boot record names another project
+    // is refused, naming both, before this open writes a thing of its own.
+    // Off, it is opened as this project's.
+    if let Some(other) = project_of(d, dir)?.filter(|p| *p != opts.project) {
+        if rule!("dir-lease.19", true, off = false) {
+            let why = format!("dir {}: it holds project {other:?}, not {:?}", dir.display(), opts.project);
+            return Err(Refused::config(why).into());
+        }
+    }
     let peer = kernel::members::peer_id(&opts.name, &member);
     if peer == 0 {
         // SHAPES 2: Raft takes a peer id of 0 for none (one chance in 2^64).
@@ -237,7 +257,7 @@ fn after_the_lock(
         bounds.insert(renamed, end);
     }
     for (k, f, _) in &found {
-        if let Some((_, named, end)) = boot_in(d, f, *k)? {
+        if let Some((_, named, end, _)) = boot_in(d, f, *k)? {
             if named > 0 {
                 bounds.entry(named).or_insert(end);
             }

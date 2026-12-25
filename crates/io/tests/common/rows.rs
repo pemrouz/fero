@@ -21,6 +21,7 @@ use crate::check;
 /// Every row, by name.
 pub const ROWS: &[(&str, Row)] = &[
     ("empty_dir_takes_epoch_1_and_draws_a_member", empty_dir_takes_epoch_1_and_draws_a_member),
+    ("a_dir_of_another_project_is_refused_naming_both", a_dir_of_another_project_is_refused_naming_both),
     ("bad_dials_are_refused_before_the_disk", bad_dials_are_refused_before_the_disk),
     ("record_goes_whole_by_a_side_file", record_goes_whole_by_a_side_file),
     ("crash_while_writing_leaves_no_lock", crash_while_writing_leaves_no_lock),
@@ -895,6 +896,30 @@ fn member_from_a_segment_when_no_boot_record_reads() -> Result<(), String> {
     let a = process(&w, who(ME));
     let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
     check!(o.life.member() == [5; 16], "member {:?}", o.life.member());
+    Ok(())
+}
+
+/// `dir-lease.19`: a dir whose newest boot record names another project is
+/// refused at its open, naming both, before the open writes a boot record
+/// of its own.
+fn a_dir_of_another_project_is_refused_naming_both() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let f = dir.join("e3");
+    fs::create_dir_all(&f).unwrap();
+    let mut b = Vec::new();
+    put_boot(&mut b, &Boot { header: Header { epoch: 3, member: M3 }, project: "farm", retired: 0, end: 0, peer: 7 });
+    fs::write(f.join("boot-3"), b).unwrap();
+    plant(&dir, "lock", &lock_line(&who(4100), 3), OLD);
+    let a = process(&w, who(ME));
+    match open(&a, &dir) {
+        Err(Error::Refused(r)) => {
+            check!(r.name == "config" && r.why.contains("\"farm\"") && r.why.contains("\"shop\""), "refused {r:?}");
+        }
+        Err(e) => return Err(format!("refused, but not by name: {e}")),
+        Ok(_) => return Err(String::from("the dir of another project was opened")),
+    }
+    check!(!dir.join("e4").exists(), "the open made its own folder");
     Ok(())
 }
 
