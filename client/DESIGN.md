@@ -428,6 +428,20 @@ A large picture is walked while its link has room, over many steps, and is still
 
 A partition's picture and a one-time read still walk the whole group and keep only their rows.
 
+#### What a delivery costs (PERF-11's round)
+
+PERF-11 counts a follower's deliveries over its processor time, against 3,000,000 a core-second ([SHELL](../spec/SHELL.md) 5.5). Every link gets a frame for every batch, so a delivery's cost is its frame's cost shared by the writes in its batch. This round finds what each part costs, then what a frame could carry, before any code (V5-85).
+
+**The look.** PERF-11's run on the cloud box (provisional), with the meter, shared threads, and server 2 on half the processors alone (`PINS_OWN=1`), three runs each:
+
+1. Links: 16, 32 and 64 at 20,000 writes a second (`PINS_LINKS`). Server 2's processor time a second against the links gives a link's share, the slope, and what server 2 pays once a batch, the rest.
+2. Batch size: 5,000, 10,000, 20,000 and 40,000 writes a second at 64 links (`PINS_RATE`). With the batches server 2 built, it splits a link's share into a part a frame and a part a write.
+3. Each thread's share of server 2: the link threads, and the kernel threads' work and spin.
+
+A run counts only where PERF-11's own checks hold: the writer at 95 % of its rate, no `END`, no link broken. The model is server 2's time a second = its idle time + B × (once a batch + L × (a frame + w × a write)), for B batches a second of w writes each and L links.
+
+**What it decides.** Each candidate's gain is read off the model before it is built: a frame of k batches saves (k − 1)/k of the part a frame; a `DELTA`'s plan made once for the links that share it saves that plan on all but one; a kernel thread that does not spin when it leads no group saves the spin. A candidate whose bound is under 5 % of server 2's time is not built. What users would see, such as a wait before a delivery, goes to the owner.
+
 ### 2.11 What is left out, each by name
 
 An option or a form that is not built is refused at issue by name, never dropped in silence. Nothing is sent, and the hint says that it is not built yet, naming no slice and no build step: those are this repo's words, not a user's.
