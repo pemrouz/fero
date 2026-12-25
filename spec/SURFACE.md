@@ -897,13 +897,7 @@ The bytes are SHAPES 5.2 (more-flags bit 1, no field) and 7.5 (field 14's bit 1)
 
 **The tests.** `crates/kernel/tests/tied.rs`: S1, seeded, against a model on a leader and a follower, at every step; S2 names each case; `tieds/known.rs` a Node's door, `tieds/time.rs` the readings. `crates/io/tests/shared.rs` a register's crossing; `wire`'s goldens hold the bytes; the client's `tie.test.ts` picks 1 and 2. Each bites on a planted form and with each rule off. No world draws a tie (7.2 item 38).
 
-**The readings**, on the fat LTO build (V5-73), against v5 before ties, lines fixed first *(counted)*.
-
-| Reading | Line | Read |
-|---|---|---|
-| A plain write, `Group::step_held` an ask; a record at 1 and 64 writers, at a million rows and at PK2's; a follower's record | within 5 of the base | −17.66; +1.54, +1.53; +2.35, +2.36; −0.50 |
-| A tied write, an ask, with 1, 1,000 and 100,000 sessions known; a follower's tied record | recorded, with its misses | 14,333, 13,962, 14,459 (plain 10,944 to 11,188), LL misses 6.8, 5.6, 0.1; 6,671 (plain 5,390) |
-| A lapse fed with 1, 100 and 10,000 rows tied: the leader's instructions a row removed | recorded | 37,417, 5,570, 5,731 |
+**The readings**, on the fat LTO build (V5-73), against v5 before ties, lines fixed first *(counted)*. Within 5 of the base: a plain write, `Group::step_held` an ask, −17.66; a record at 1 and 64 writers, +1.54 and +1.53 at a million rows and +2.35 and +2.36 at PK2's; a follower's −0.50. Recorded, with its misses: a tied write, an ask, with 1, 1,000 and 100,000 sessions known, 14,333, 13,962 and 14,459 (plain 10,944 to 11,188), LL misses 6.8, 5.6 and 0.1; a follower's tied record 6,671 (plain 5,390). Recorded: a lapse fed with 1, 100 and 10,000 rows tied, the leader's instructions a row removed, 37,417, 5,570 and 5,731.
 
 As read, the ends and the ties sit in two side tables of one kind (`side.rs`): one of both would hold 69 bytes a row with an end on a follower, past 5.13's 64. A tied record's check reads only what its read has read (`wire::record::ties`); the index by session is one set of pairs. The tied counts are `Node::run`'s in `tieds/time.rs`, under callgrind on the ship build.
 
@@ -918,7 +912,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 4. **Nothing is kept a key**: no index probe, place, notice, end or tie. It holds 0 rows, in a snapshot too, for calls 6 and 7.
 5. **The server's handle** (`stream-rows.2`): its `data` throws `no-rows`. Another process's client cannot tell a stream yet (7.2 item 40). A leader's `no-rows` reaches the app with what it refused.
 
-**The tests.** `crates/kernel/tests/rowless.rs`: **R1** pick 3's writes on a leader, alone and in a batch, with answers, records and resends; **R2** a leader and a follower after 10,000 keys, a gain's and a drop's fold, an install; **R3** Node's opens. `server/test/stream.test.ts`: **S1** picks 1 and 5; `live.test.ts` a real leader's `no-rows` to a client's and the handle's field write, op, guard and remove. Each bites planted and with its rule off. No world draws a stream: `stream-rows.1` is pinned `undrawn` (7.2 item 14).
+**The tests.** `crates/kernel/tests/rowless.rs`: **R1** pick 3's writes on a leader, alone and in a batch, with answers, records and resends, and a set too large for any batch; **R2** a leader and a follower after 10,000 keys, in steps of one record and more, a session's end, a gain's and a drop's fold, an install; **R3** Node's opens, and the hub's (`threads.rs`). `server/test/stream.test.ts`: **S1** picks 1 and 5, and a name's `rows` held past a close; `live.test.ts` a real leader's `no-rows` to a client's and the handle's field write, op, guard and remove. Each bites planted and with its rule off. No world draws a stream: `stream-rows.1` is pinned `undrawn` (7.2 item 14).
 
 **The lines**, set first and counted as 5.13's: a plain write within 5 instructions of v5 before (bc1df62d; V5-70 item 3); a set on a stream, an ask and a follower's record, at most a plain set's. Met *(counted)*: a plain write −0.98 to +0.75; a stream's ask 50 % to 54 % of a plain set's, a follower's record 60 % to 61 %, a leader's 76 %, at 1 and 64 writers, a million rows and PK2's.
 
