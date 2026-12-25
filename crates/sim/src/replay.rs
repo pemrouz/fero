@@ -459,7 +459,7 @@ pub(crate) fn replay_life(
     let disks = crate::full::disks(o.names);
     // The name the world made the life's Node under, as its tape's header
     // says: a machine that took a wiped one's place runs under its name.
-    let member = Reader::new(t).tape_header().map_err(|e| format!("replay: a tape's header: {e:?}"))?.member;
+    let member = Reader::new(t).tape_header().map_err(|e| format!("the tape does not read at byte 0: {e:?}"))?.member;
     // The life's first chain number is its segment's.
     let raft = raft_dials(first, o.setting, o.ping_ms);
     let opts = NodeOpts {
