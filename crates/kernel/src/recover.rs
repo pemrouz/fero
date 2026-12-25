@@ -199,8 +199,8 @@ impl Fx {
     }
 }
 
-/// One voter's place: its answer, once it comes, and its runs' span in the
-/// shared list.
+/// One voter's place: its answer, once it comes, its runs' span in the
+/// shared list, and the listing's next run of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Slot {
     answered: bool,
@@ -209,6 +209,7 @@ struct Slot {
     last: u64,
     from: u64,
     to: u64,
+    next: u64,
 }
 
 /// One recovery of a group (HEAL 2.15).
@@ -223,7 +224,6 @@ pub struct Recover {
     slots: Vec<Slot>,
     runs: Vec<Run>,
     agrees: Vec<u64>,
-    spans: Vec<Lost>,
     said: bool,
     counts: Counts,
 }
@@ -246,7 +246,6 @@ impl Recover {
             slots,
             runs: Vec::new(),
             agrees: Vec::new(),
-            spans: Vec::new(),
             said: false,
             counts: Counts::default(),
         }
@@ -298,7 +297,8 @@ impl Recover {
             let at = len64(&self.runs);
             self.runs.extend_from_slice(log.runs);
             let to = len64(&self.runs);
-            self.slots[k] = Slot { answered: true, term: log.term, commit: log.commit, last: log.last, from: at, to };
+            self.slots[k] =
+                Slot { answered: true, term: log.term, commit: log.commit, last: log.last, from: at, to, next: to };
             return Taken::Kept;
         };
         let c = &mut self.counts;
@@ -435,35 +435,50 @@ impl Recover {
 
     /// The listing's writes (`recover.1`): each answering copy's entries
     /// past its agreement, each entry once, by term and then index, each
-    /// span held whole by its holder.
+    /// span held whole by its holder. Each copy's runs rise in term, so the
+    /// spans come from them merged, the least first, with no list sorted.
     fn list(&mut self, p: u64, fx: &mut Fx) {
-        self.spans.clear();
         for k in 0..len64(&self.slots) {
-            let s = &self.slots[ix64(k)];
             let a = self.agrees[ix64(k)];
-            if k == p || !s.answered || a >= s.last {
-                continue;
-            }
-            let runs = &self.runs[ix64(s.from)..ix64(s.to)];
-            for (j, r) in runs.iter().enumerate() {
-                let end = runs.get(j + 1).map_or(s.last, |n| n.first - 1);
-                let from = r.first.max(a + 1);
-                if from <= end {
-                    self.spans.push(Lost { from, to: end, term: r.term, holder: self.voters[ix64(k)] });
+            let s = &mut self.slots[ix64(k)];
+            s.next = if k == p || !s.answered || a >= s.last {
+                s.to
+            } else {
+                let runs = &self.runs[ix64(s.from)..ix64(s.to)];
+                s.from + len64(&runs[..runs.partition_point(|r| r.first <= a + 1)]).saturating_sub(1)
+            };
+        }
+        let (mut term, mut end) = (0, 0);
+        loop {
+            let mut least: Option<(Lost, u64)> = None;
+            for k in 0..len64(&self.slots) {
+                let Some(l) = self.span(k) else { continue };
+                if least.is_none_or(|(b, _)| (l.term, l.from, Reverse(l.to)) < (b.term, b.from, Reverse(b.to))) {
+                    least = Some((l, k));
                 }
             }
-        }
-        self.spans.sort_unstable_by_key(|l| (l.term, l.from, Reverse(l.to)));
-        let (mut term, mut end) = (0, 0);
-        for l in &self.spans {
+            let Some((l, k)) = least else { break };
+            self.slots[ix64(k)].next += 1;
             if l.term != term {
                 (term, end) = (l.term, 0);
             }
             if l.to > end {
-                fx.lost.push(Lost { from: l.from.max(end + 1), ..*l });
+                fx.lost.push(Lost { from: l.from.max(end + 1), ..l });
                 end = l.to;
             }
         }
+    }
+
+    /// Copy `k`'s next span past its agreement, if any.
+    fn span(&self, k: u64) -> Option<Lost> {
+        let s = &self.slots[ix64(k)];
+        if s.next >= s.to {
+            return None;
+        }
+        let r = self.runs[ix64(s.next)];
+        let to = if s.next + 1 < s.to { self.runs[ix64(s.next + 1)].first - 1 } else { s.last };
+        let from = r.first.max(self.agrees[ix64(k)] + 1);
+        Some(Lost { from, to, term: r.term, holder: self.voters[ix64(k)] })
     }
 
     /// The room its lists hold, in bytes.
@@ -471,7 +486,7 @@ impl Recover {
     #[must_use]
     pub fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.voters) + cap(&self.slots) + cap(&self.runs) + cap(&self.agrees) + cap(&self.spans)
+        cap(&self.voters) + cap(&self.slots) + cap(&self.runs) + cap(&self.agrees)
     }
 }
 
