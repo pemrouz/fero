@@ -901,7 +901,10 @@ impl Node {
         match input {
             NodeIn::LinkUp { link, hello } => {
                 self.links.up(*link, hello, &self.project, (&mut self.machines, self.now, &mut self.mfx), out);
-                self.machines_known();
+                // Only a row the up made is news to the drive and the voters.
+                if self.machines.count() > self.drive.as_ref().expect(IN).servers() {
+                    self.machines_known();
+                }
                 self.member_up(*link, out);
                 if self.links.role(*link) == Some(wire::link::Role::Directory) {
                     self.directory_up(*link, out);

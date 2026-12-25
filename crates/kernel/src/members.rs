@@ -532,7 +532,19 @@ impl Machines {
     /// silent past `evict.after` is gone, told once. The first tick of a
     /// life starts every row's silence: a row made before it counts from
     /// it, and a frame before it counts as reached at it.
+    #[inline]
     pub fn tick(&mut self, now: u64, fx: &mut Fx) {
+        // At rest no row falls due: the walk is not made.
+        if self.clocked && now <= self.soonest {
+            return;
+        }
+        self.walk(now, fx);
+    }
+
+    /// The walk of [`Machines::tick`], out of line so the step at rest
+    /// pays only the look.
+    #[inline(never)]
+    fn walk(&mut self, now: u64, fx: &mut Fx) {
         if !self.clocked {
             self.clocked = true;
             for m in &mut self.rows {
@@ -541,9 +553,6 @@ impl Machines {
                 m.full = m.full.map(|at| at.max(now));
             }
             self.soonest = now.saturating_add(self.evict);
-            return;
-        }
-        if now <= self.soonest {
             return;
         }
         let mut soonest = u64::MAX;
