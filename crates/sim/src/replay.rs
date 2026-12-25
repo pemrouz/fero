@@ -62,9 +62,7 @@ use wire::file::MAGIC;
 use wire::tape::{self, kind, Event, Pointer};
 use wire::Reader;
 
-use crate::full::{
-    life_seed_of, line_call, member_id, members, raft_dials, Setting, ELECTION_MS, FRESH_MS, PROJECT, SESSION_MS,
-};
+use crate::full::{life_seed_of, line_call, members, raft_dials, Setting, ELECTION_MS, FRESH_MS, PROJECT, SESSION_MS};
 use crate::full_journal::node_row;
 use crate::full_threads::groups_of;
 use crate::num::{ix64, len64};
@@ -74,8 +72,9 @@ use crate::replay_hub::{End, Parts};
 /// trace's `run.txt` names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Opts {
-    /// The cluster's size: the configuration's servers.
-    pub servers: u32,
+    /// How many members each Node has: the configuration's names
+    /// (`FullConfig::names`), fewer than its machines in `wipe`.
+    pub names: u32,
     /// The run's seed.
     pub seed: u64,
     /// The server whose tapes these are.
@@ -456,13 +455,16 @@ pub(crate) fn replay_life(
     views: Views<'_>,
 ) -> Result<u64, String> {
     let (_, seed) = life_seed_of(o.seed, o.server, life);
-    let cluster = members(o.servers);
-    let disks = crate::full::disks(o.servers);
+    let cluster = members(o.names);
+    let disks = crate::full::disks(o.names);
+    // The name the world made the life's Node under, as its tape's header
+    // says: a machine that took a wiped one's place runs under its name.
+    let member = Reader::new(t).tape_header().map_err(|e| format!("replay: a tape's header: {e:?}"))?.member;
     // The life's first chain number is its segment's.
     let raft = raft_dials(first, o.setting, o.ping_ms);
     let opts = NodeOpts {
         project: PROJECT,
-        member: member_id(o.server),
+        member,
         disk: crate::full::disk_id(o.server),
         seed,
         index_key: kernel::index::Key::FIXED,
@@ -907,7 +909,7 @@ mod tests {
 
     fn opts(cfg: FullConfig, seed: u64, server: u32, readers: bool) -> Opts {
         Opts {
-            servers: cfg.servers,
+            names: cfg.names(),
             seed,
             server,
             every: 1,
@@ -988,6 +990,30 @@ mod tests {
             }
         }
         assert!(boots > 0 && lost > 0, "{boots} boot pieces, {lost} rows lost");
+    }
+
+    /// Every tape of `wipe` replays the same, the machine that takes a
+    /// wiped one's name among them: its Node is made under the name its
+    /// tape's header gives, with the configuration's names as members.
+    /// The run stops before the heal, which `finish` ends red until G8.
+    #[test]
+    fn a_wiped_machine_s_tapes_replay_the_same() {
+        let cfg = FullConfig::WIPE;
+        let (mut e, mut d) = world(cfg, false);
+        let mut third = 0;
+        for seed in 1..=5 {
+            e.begin(seed, cfg.chaos);
+            d.reset(seed);
+            d.run_to_end(&mut e);
+            let mut inputs = 0;
+            for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
+                let (r, _) = replay(&opts(cfg, seed, s, false), 1, &tapes, &journal);
+                inputs += r.expect("no fault").unwrap_or_else(|w| panic!("wipe seed {seed} server {s}: {w}"));
+                third += if s == 3 { tapes.len() } else { 0 };
+            }
+            assert_eq!(inputs, e.world().counters.node_steps, "wipe seed {seed}: every step replayed");
+        }
+        assert!(third > 0, "the machine that takes a wiped one's name ran no life");
     }
 
     /// The sent view: each batch a copy applied was one a leader wrote as

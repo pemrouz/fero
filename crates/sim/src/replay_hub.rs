@@ -491,7 +491,7 @@ mod tests {
 
     fn opts(cfg: FullConfig, setting: Setting, seed: u64, server: u32) -> Opts {
         let dials = cfg.dials(setting);
-        Opts { servers: cfg.servers, seed, server, every: 1, dials, plant: None, setting, ping_ms: cfg.ping_ms }
+        Opts { names: cfg.names(), seed, server, every: 1, dials, plant: None, setting, ping_ms: cfg.ping_ms }
     }
 
     /// Under `group`, every thread's tape of every life reads, names the
