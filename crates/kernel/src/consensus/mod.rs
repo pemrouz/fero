@@ -462,6 +462,10 @@ pub(crate) struct Drive {
     /// The seed the copies' random sources are made from.
     seed: [u8; 16],
     copies: BTreeMap<Key, Copy>,
+    /// How many copies lead, each one whose `lt` is set: the shell keeps
+    /// a wake's window only on a thread whose copies lead (spec/SHELL.md
+    /// 2.2, "The spin").
+    led: u32,
     /// The steady time of the last Raft tick; none before the first `Tick`.
     ticked: Option<u64>,
     /// Which copies take their Raft tick in each of its turns, in key
@@ -617,6 +621,7 @@ impl Drive {
             life,
             seed,
             copies: BTreeMap::new(),
+            led: 0,
             ticked: None,
             turns: vec![Vec::new(); ix(if grouped { TURNS } else { 1 })],
             passed: 0,
@@ -812,7 +817,9 @@ impl Drive {
             reading: 0,
         };
         self.stirred.push(key);
-        self.copies.insert(key, copy);
+        if self.copies.insert(key, copy).is_some_and(|old| old.lt.is_some()) {
+            self.led -= 1;
+        }
         self.take_turn(key);
     }
 
@@ -904,6 +911,8 @@ impl Drive {
 
     /// A resource's copies go, with the answers they owe.
     pub(crate) fn close(&mut self, resource: [u8; 16]) {
+        let led = self.copies.iter().filter(|(k, c)| k.0 == resource && c.lt.is_some()).count();
+        self.led -= u32::try_from(led).expect("kernel: a count of copies fits a u32");
         self.copies.retain(|k, _| k.0 != resource);
         for t in &mut self.turns {
             t.retain(|k| k.0 != resource);
@@ -1105,6 +1114,11 @@ impl Drive {
             })
             .collect();
         c.log.below(base, &es);
+    }
+
+    /// Whether some copy here leads.
+    pub(crate) fn leads(&self) -> bool {
+        self.led > 0
     }
 
     /// The first index a copy holds whole, and its last: a view for tests.
@@ -1317,6 +1331,7 @@ impl Drive {
         let leads = st.soft_state.raft_state == StateType::StateLeader;
         if c.lt.is_some() && (!leads || c.lt != Some(term)) {
             c.lt = None;
+            self.led -= 1;
             c.proposed = false;
             c.reading = 0;
             self.said.push((key, Said::Lost));
@@ -1326,6 +1341,7 @@ impl Drive {
             let tail = owned(&c.log.from(c.applied + 1));
             self.said.push((key, Said::Gained { term, tail }));
             c.lt = Some(term);
+            self.led += 1;
             c.reading = 0;
             gained = true;
         }

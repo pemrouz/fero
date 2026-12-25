@@ -119,6 +119,15 @@ impl Lapse {
 }
 
 impl Node {
+    /// Whether some copy this Node holds leads its group: under several
+    /// kernel threads, the shell keeps a wake's window only on a thread
+    /// whose copies lead (spec/SHELL.md 2.2, "The spin"). A view of
+    /// Node's state, so no tape byte moves.
+    #[must_use]
+    pub fn leads(&self) -> bool {
+        self.drive.as_ref().is_some_and(crate::consensus::Drive::leads)
+    }
+
     /// One hand-off, stepped (tape kind 23).
     pub(crate) fn hand_off(&mut self, h: &Hand<'_>, out: &mut NodeOut) {
         assert!(

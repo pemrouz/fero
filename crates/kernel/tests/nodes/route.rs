@@ -594,6 +594,27 @@ fn n_refuse_a_seal_held_past_a_loss_answers_unknown_once() {
     t.done();
 }
 
+/// `Node::leads` says whether some copy here leads, for the shell's
+/// wake's window (spec/SHELL.md 2.2, "The spin"): not before a gain, yes
+/// after it, not after a loss, and not once the resource that led closes.
+#[test]
+fn n_leads_while_a_copy_here_leads() {
+    let mut t = T::cluster();
+    assert!(!t.node.leads(), "before a gain");
+    t.gain(0, 1);
+    t.gain(1, 1);
+    assert!(t.node.leads(), "both groups lead");
+    t.lose(0);
+    assert!(t.node.leads(), "group 1 still leads");
+    t.lose(1);
+    assert!(!t.node.leads(), "after both losses");
+    t.gain(1, 3);
+    assert!(t.node.leads(), "a later term");
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    assert!(!t.node.leads(), "the resource that led is closed");
+    t.done();
+}
+
 #[cfg(feature = "switch")]
 #[test]
 fn n1_route_forward_1_off_bites() {
