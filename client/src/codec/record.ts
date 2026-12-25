@@ -24,10 +24,10 @@
 //
 // **An expiry time and an expiry** (spec/SURFACE.md 5.13 picks 3 and 4; wire's record.rs). A
 // whole-row set the leader stamps with a row's end has more-flags bit 0, field 12 after the
-// change, the end as a varint of milliseconds in writer time, and field 15 last, its length, the
-// ttl it came from, from 1 to 2^53 - 1 (BadTtl else, and for an end with no length after it): the
-// read keeps them in the tail, and `expiryOf` and `lengthOf` read them from there. An expiry
-// (kind 3) has one form: change type 2,
+// change, the end as a varint of milliseconds in writer time, not 0, and field 15 last, its
+// length, the ttl it came from, from 1 to 2^53 - 1 (BadTtl else, and for an end with no length
+// after it): the read keeps them in the tail, and `expiryOf` and `lengthOf` read them from there.
+// An expiry (kind 3) has one form: change type 2,
 // no `at`, no mark and no more flags (BadKind else); its key with no field-path step, then its
 // reason, 1 ttl, 2 max, 3 where, 4 session (BadOutcome else). A record read from one carries
 // `reason`; a record with `reason` is written as one.
@@ -208,7 +208,8 @@ const checkMoreFields = (more: Uint8Array, body: Body, tail: Uint8Array): void =
   const flags = more[0] as number
   if (more.length !== 1 || (flags & ~may) !== 0) throw new Refused('BadKind', 'a more flag the record\'s kind never sets')
   const r = new Reader(tail)
-  if (flags & MORE_EXPIRY) r.varintOrBig()
+  // An end is writer time plus a length of 1 at least: never 0.
+  if ((flags & MORE_EXPIRY) && r.varintOrBig() === 0) throw new Refused('BadTtl', 'an end of 0')
   if (flags & MORE_LOCK) {
     readText(r)
     readPosition(r)

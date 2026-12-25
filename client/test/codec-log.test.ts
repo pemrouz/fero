@@ -461,7 +461,7 @@ test('records: an expiry (kind 3) reads as the remove of a whole row with its re
 })
 
 test('records: a whole-row set\'s row end (field 12) and its length (field 15) ride in the tail, behind more-flags bit 0', () => {
-  for (const [end, length] of [[0, 1], [1, 30_000], [6_001, 6_000], [2 ** 40, 2 ** 40 - 5], [2 ** 53 - 1, 2 ** 53 - 1]]) {
+  for (const [end, length] of [[1, 1], [1, 30_000], [6_001, 6_000], [2 ** 40, 2 ** 40 - 5], [2 ** 53 - 1, 2 ** 53 - 1]]) {
     const tail = write((w) => { w.varint(end as number); w.varint(length as number) })
     const r = rec({ more: bytes('01'), tail }, { path: [], value: { a: 1 } })
     const b = write((w) => putRecord(w, r))
@@ -539,7 +539,10 @@ test('records: a more flag a kind never sets is BadKind, and fields 12, 13 and 1
     [rec({ more: bytes('04') }), 'PastEnd'],
     [rec({ more: bytes('04'), tail: lock.subarray(0, -1) }), 'PastEnd'],
     [rec({ more: bytes('05'), tail: bytes('05') }), 'PastEnd'],
-    // Field 15, the end's length: none after the end, 0, or past 2^53 - 1 (spec/SURFACE.md 5.13 pick 4).
+    // Field 12, an end of 0, which no stamp makes; field 15, the end's length: none after the end, 0,
+    // or past 2^53 - 1 (spec/SURFACE.md 5.13 pick 4).
+    [rec({ more: bytes('01'), tail: bytes('0001') }), 'BadTtl'],
+    [rec({ more: bytes('05'), tail: new Uint8Array([0, ...lock, 1]) }), 'BadTtl'],
     [rec({ more: bytes('01'), tail: bytes('05') }), 'BadTtl'],
     [rec({ more: bytes('03'), tail: bytes('05') }, { path: [] }), 'BadTtl'],
     [rec({ more: bytes('05'), tail: new Uint8Array([5, ...lock]) }), 'BadTtl'],

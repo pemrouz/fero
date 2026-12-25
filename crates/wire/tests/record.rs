@@ -327,7 +327,7 @@ fn a_lock_is_written_as_field_13_after_field_12_and_before_field_15() {
     let lock = Lock { name: "caf\u{e9}", token: Version::new(3, 1 << 40).unwrap() };
     let value = enc(&Value::Int(9));
     let ending = |end| Ending { end, length: 30_000 };
-    for end in [None, Some(ending(0)), Some(ending(1 << 40))] {
+    for end in [None, Some(ending(1)), Some(ending(1 << 40))] {
         for with_lock in [None, Some(lock)] {
             for tie in [false, true] {
                 let more = More { end, tie, lock: with_lock };
@@ -562,8 +562,9 @@ impl Rng {
             return (Vec::new(), Vec::new());
         }
         let mut fields = Vec::new();
+        // The end, never 0 (field 12).
         if flags & MORE_EXPIRY != 0 {
-            put_varint(&mut fields, self.number());
+            put_varint(&mut fields, self.number().max(1));
         }
         if flags & MORE_LOCK != 0 {
             let name = *self.pick(&["", "a", "job", "caf\u{e9}"]);

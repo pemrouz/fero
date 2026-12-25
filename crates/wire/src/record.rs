@@ -21,8 +21,8 @@
 //! **An expiry time and an expiry** (spec/SURFACE.md 5.13 picks 3 and 4). A
 //! whole-row set the leader stamps with a row's end has more-flags bit 0
 //! ([`MORE_EXPIRY`]), field 12 after the change, the end as a `varint` of
-//! milliseconds in writer time, and field 15 last, the end's length, the
-//! ttl it came from, a `varint` from 1 to [`TTL_MOST`] (V5-81;
+//! milliseconds in writer time, not 0, and field 15 last, the end's length,
+//! the ttl it came from, a `varint` from 1 to [`TTL_MOST`] (V5-81;
 //! [`Ending`], [`put_set_record_ending`], [`put_change_record_ending`]).
 //! The length comes after the lock and the once name, so their places do
 //! not move (SHAPES 11.11 rule 1). The read keeps both in the tail, and
@@ -92,11 +92,12 @@
 //! bare mark any),
 //! a bare mark's output slot past 4,095 ([`Refused::BadSlot`]), a bad
 //! outcome ([`Refused::BadOutcome`]), a field that runs past the
-//! record's length ([`Refused::PastEnd`]), and an end with no length after
-//! it, or a length of 0 or past [`TTL_MOST`] ([`Refused::BadTtl`]). Fields
-//! 12, 13 and 15 are read strictly when their bits say they follow. The
-//! bytes after the fields it knows, up to the length, are given as the
-//! tail, and stepped over (SHAPES 11.11 rule 1).
+//! record's length ([`Refused::PastEnd`]), and an end of 0, an end with
+//! no length after it, or a length of 0 or past [`TTL_MOST`]
+//! ([`Refused::BadTtl`]). Fields 12, 13 and 15 are read strictly when
+//! their bits say they follow. The bytes after the fields it knows, up to
+//! the length, are given as the tail, and stepped over (SHAPES 11.11 rule
+//! 1).
 
 use alloc::vec::Vec;
 
@@ -726,9 +727,10 @@ impl<'a> Reader<'a> {
     /// # Errors
     /// [`Refused::BadKind`] for a flag the record's kind never sets, or a
     /// second more-flags byte, which sets a flag past bit 6;
-    /// [`Refused::BadTtl`] for an end with no length after it, or a length
-    /// of 0 or past [`TTL_MOST`] (field 15); and as [`Reader::varint`],
-    /// [`Reader::text`] and [`Reader::position`] for fields 12 and 13.
+    /// [`Refused::BadTtl`] for an end of 0 (field 12), an end with no
+    /// length after it, or a length of 0 or past [`TTL_MOST`] (field 15);
+    /// and as [`Reader::varint`], [`Reader::text`] and [`Reader::position`]
+    /// for fields 12 and 13.
     fn more_fields(more: &[u8], body: &Body<'_>, tie: bool, tail: &'a [u8]) -> Result<(), Refused> {
         let may = match body {
             Body::Skipped { .. } => return Ok(()),
@@ -741,8 +743,9 @@ impl<'a> Reader<'a> {
             return Err(Refused::BadKind);
         }
         let mut r = Reader::new(tail);
-        if flags & MORE_EXPIRY != 0 {
-            r.varint()?;
+        // An end is writer time plus a length of 1 at least: never 0.
+        if flags & MORE_EXPIRY != 0 && r.varint()? == 0 {
+            return Err(Refused::BadTtl);
         }
         if flags & MORE_LOCK != 0 {
             r.text()?;

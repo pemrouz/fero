@@ -296,7 +296,7 @@ fn t3_an_expiry_time_and_an_expiry_record() {
     let set = change_of(&cb, Type::Update);
     // A whole-row set with an end and its length, from the change and from
     // a value given: the end, then the length.
-    for end in [0u64, 1, 1_700_000_000_000, u64::MAX] {
+    for end in [1u64, 128, 1_700_000_000_000, u64::MAX] {
         let e = Ending { end, length: 30_000 };
         let mut out = Vec::new();
         put_change_record_ending(&mut out, 5, &N, &set, e);
@@ -423,7 +423,7 @@ fn t1_a_records_end_and_its_length_read_back_field_for_field() {
 }
 
 #[test]
-fn t2_a_records_end_with_no_length_or_a_length_out_of_its_form_is_refused_by_name() {
+fn t2_a_records_end_of_0_or_with_no_length_or_a_length_out_of_its_form_is_refused_by_name() {
     let mut cb = Vec::new();
     let set = set_change(&mut cb);
     let lock = Lock { name: "job", token: Version::new(1, 5).unwrap() };
@@ -464,6 +464,14 @@ fn t2_a_records_end_with_no_length_or_a_length_out_of_its_form_is_refused_by_nam
         short.pop();
         short[0] -= 1;
         assert_eq!(Reader::new(&short).record(&mut Keys::new()), Err(Refused::BadTtl), "a length cut short");
+        // An end of 0 with a length: no stamp makes one, since an end is
+        // writer time plus a length of 1 at least.
+        let mut zero = Vec::new();
+        let end = Ending { end: 0, length: 1 };
+        put_change_record_more(&mut zero, 4, &N, &set, &More { end: Some(end), tie: false, lock: with_lock });
+        let mut r = Reader::new(&zero);
+        assert_eq!(r.record(&mut Keys::new()), Err(Refused::BadTtl), "an end of 0, lock {with_lock:?}");
+        assert_eq!(r.rest(), &zero[..], "a refused read moved the reader");
     }
 }
 
