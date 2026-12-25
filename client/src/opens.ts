@@ -4,7 +4,7 @@
 // resolves once both are answered (`open.2`). Where a hint goes is the resource's seeds (find.ts):
 // its `hosts`, or what a directory lists; a hint waits while there is none.
 import { rule } from './rule.ts'
-import { DONE, MOVED, NO_LEADER, WRONG_CLUSTER, codeName } from './codec/code.ts'
+import { DONE, MOVED, NO_LEADER, RETRY, WRONG_CLUSTER, codeName } from './codec/code.ts'
 import { type Answer, type CheckAnswer, hasRetry } from './codec/answer.ts'
 import { type AskHead } from './codec/ask.ts'
 import { VERSION } from './codec/frame.ts'
@@ -223,8 +223,13 @@ export class Opens {
       return
     }
     if (hasRetry(ans.code)) {
-      // A moved names who answers the check: the hint goes there next.
+      // A moved names who answers the check: the hint goes there next. A retry's goes to the next
+      // seed, and comes back round to this one in turn (spec/HEAL.md 2.13, V5-84).
       if (h.fixed === null && ans.code === MOVED && ans.where !== null) h.to = ans.where
+      else if (h.fixed === null && ans.code === RETRY) {
+        h.to = null
+        h.turn++
+      }
       this.#again(h, h.fixed === null ? ans.retryAfter ?? 0 : Math.max(ans.retryAfter ?? 0, AGAIN_MS))
       if (h.at <= this.#net.now) this.#net.poke()
       return

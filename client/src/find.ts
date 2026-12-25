@@ -10,11 +10,13 @@
 //
 // An address whose check is answered `wrong-cluster`, or names another id than the first check
 // gave, is dropped and the next tried (`soft-directory.8`, `.13`): once each of `hosts` is
-// dropped the open ends `wrong-cluster`; once each listed address is, the resource looks up again
-// after the wait a listing that names nothing gives. Once a check is answered, the members it
-// names are the seeds; a lookup goes again only once each has failed since a check was last
-// answered, its link lost, its dial failed or its check refused, and they are still tried
-// (`soft-directory.9`).
+// dropped the open ends `wrong-cluster`. A listed address whose dial fails or whose link is lost
+// has failed, and is still tried; once each listed address is dropped or has failed, the resource
+// looks up again after the wait a listing that names nothing gives. Once a check is answered, the
+// members it names are the seeds, a lookup not yet sent is called off and the wait starts again,
+// and a listing still out changes nothing; a lookup goes again, at once, only once each member
+// has failed since a check was last answered, its link lost, its dial failed or its check
+// refused, and they are still tried (`soft-directory.9`).
 import { rule } from './rule.ts'
 import { type CheckAnswer } from './codec/answer.ts'
 import { type Listing, putLookup } from './codec/heal.ts'
@@ -35,9 +37,11 @@ export class Seeds {
   list: readonly string[]
   /** The addresses a check dropped (`soft-directory.8`). */
   readonly #dropped = new Set<string>()
-  /** The list is the members a check named (`.9`); those that failed since. */
+  /** The list is the members a check named (`.9`); the addresses that failed since it was set. */
   #members = false
   readonly #failed = new Set<string>()
+  /** A check was answered while a lookup was out: its listing changes nothing. */
+  #stale = false
   /** When the next lookup goes; null while none is to go. */
   at: number | null
   /** The last wait: 0 until a lookup named nothing or failed. */
@@ -79,9 +83,17 @@ export class Seeds {
     return false
   }
 
-  /** A check was answered: the members it names are the seeds (`.9`). Off, the seeds stay. */
+  /**
+   * A check was answered: no lookup is owed, so one not yet sent is called off and the wait starts
+   * again, and one out changes nothing when its listing comes. The members it names are the seeds
+   * (`.9`); off, the seeds stay.
+   */
   answered(check: CheckAnswer): void {
     if (!this.finds) return
+    if (this.on === null) {
+      this.at = null
+      this.wait = 0
+    } else this.#stale = true
     rule('soft-directory.9', () => {
       const members: string[] = []
       for (const g of check.groups) for (const m of g.members) if (!members.includes(m.address)) members.push(m.address)
@@ -92,20 +104,32 @@ export class Seeds {
     })
   }
 
-  /** The member at `address` failed: once each has since a check was answered, a lookup goes at once. */
+  /**
+   * The seed at `address` failed: its link lost, its dial failed or, a member's, its check refused.
+   * Once each seed is dropped or has failed, a lookup goes: at once for members, else after the wait
+   * a listing that names nothing gives.
+   */
   fail(address: string, now: number): void {
-    if (!this.#members || !this.list.includes(address)) return
+    if (!this.finds || !this.list.includes(address)) return
     this.#failed.add(address)
-    if (this.#failed.size === this.list.length && this.at === null && this.on === null) this.at = now
+    if (this.at !== null || this.on !== null) return
+    for (const a of this.list) if (!this.#failed.has(a) && !this.#dropped.has(a)) return
+    if (this.#members) this.at = now
+    else this.#later(now)
   }
 
   /**
    * A listing: its addresses are the seeds, the members still tried behind them, and the wait
-   * starts again. Gives whether it named an address. One that names none looks up again later.
+   * starts again. Gives whether it named an address that is taken. One that names none looks up
+   * again later; one a check answered past changes nothing.
    */
   listed(addresses: readonly string[], now: number): boolean {
     this.on = null
     this.number = -1
+    if (this.#stale) {
+      this.#stale = false
+      return false
+    }
     if (addresses.length === 0) {
       this.turn++
       this.#later(now)
@@ -120,12 +144,16 @@ export class Seeds {
     return true
   }
 
-  /** Its directory link is lost: the next lookup goes to the next address, after the wait. */
+  /**
+   * Its directory link is lost: the next lookup goes to the next address, after the wait, unless
+   * a check was answered since this one went.
+   */
   lost(now: number): void {
     this.on = null
     this.number = -1
     this.turn++
-    this.#later(now)
+    if (this.#stale) this.#stale = false
+    else this.#later(now)
   }
 
   /** The next lookup after the growing wait; off, none goes again, and the open waits for good. */
@@ -191,7 +219,10 @@ export class Finder {
     out.set(number, s)
   }
 
-  /** A `LISTING` on directory link `link`: the seeds it answers. One for no lookup out there is a fault. */
+  /**
+   * A `LISTING` on directory link `link`: the seeds it gave addresses, or null. One for no lookup
+   * out there is a fault.
+   */
   listing(link: Link, l: Listing, now: number): Seeds | null {
     const out = this.#out.get(link)
     const s = out?.get(l.number)
@@ -200,9 +231,9 @@ export class Finder {
       throw new LinkFault(`a listing for lookup ${l.number}, never asked`)
     }
     out.delete(l.number)
-    s.listed(l.addresses, now)
+    const taken = s.listed(l.addresses, now)
     this.#closeIdle(link)
-    return s
+    return taken ? s : null
   }
 
   /** `s`'s lookup on `link` is let go, and the link closes if none waits there. */
@@ -230,7 +261,7 @@ export class Finder {
     for (const s of this.#seeds) if (s.on === link) s.lost(now)
   }
 
-  /** The member at `address` failed, for each resource that finds (`.9`). */
+  /** The seed at `address` failed, for each resource that finds. */
   failed(address: string, now: number): void {
     for (const s of this.#seeds) s.fail(address, now)
   }
