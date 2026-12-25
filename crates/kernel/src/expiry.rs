@@ -124,6 +124,8 @@ impl Hook for Ends {
     /// plus [`SLACK`]. So stale pairs, many as they may be until the apply
     /// catches up, never make it ask at each end. A length moved alone
     /// moves no pair.
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
     fn moved(&mut self, was: Ending, now: Ending, who: u64, stale: u64) -> bool {
         let (was, now) = (was.end, now.end);
         if !self.built || was == now {

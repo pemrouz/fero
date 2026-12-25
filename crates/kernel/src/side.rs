@@ -43,7 +43,7 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 use core::fmt::Debug;
 
-use wire::num::ix;
+use wire::num::{ix, ix64};
 
 use crate::chunks::Chunks;
 use crate::place::Place;
@@ -225,6 +225,8 @@ impl<H: Hook> Side<H> {
     /// The place `p`, row number `r`, whose applied value is `a`: its
     /// log-end value moves to `e`, in the second table only where it is
     /// not `a`, and its bits and the hook follow. Gives what it was.
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
     fn end_to(&mut self, p: &mut Place, r: u32, a: H::V, e: H::V) -> H::V {
         let ends = H::at_end(p);
         self.mark(p, !none(a), !none(e));
@@ -238,11 +240,16 @@ impl<H: Hook> Side<H> {
 
     /// Sets the place `p`'s bits for a value applied, `a`, and one at the
     /// log end, `e`, and keeps [`Side::bare`]'s count.
+    #[inline]
     fn mark(&mut self, p: &mut Place, a: bool, e: bool) {
-        let bare = |p: &Place| u64::from(!H::none_applied(p) && !H::at_end(p));
+        let bare = |p: &Place| !H::none_applied(p) && !H::at_end(p);
         let was = bare(p);
         H::mark(p, a, e);
-        self.bare = (self.bare + bare(p)).saturating_sub(was);
+        match (was, bare(p)) {
+            (false, true) => self.bare += 1,
+            (true, false) => self.bare = self.bare.saturating_sub(1),
+            _ => {}
+        }
     }
 
     /// Sets the place `r`'s value at the log end to `e`, and keeps its
@@ -308,7 +315,10 @@ impl<H: Hook> Side<H> {
         }
     }
 
-    #[cold]
+    /// The apply's half past its one test, inlined in the apply's one
+    /// call for a record or a row with more than a plain write's
+    /// (`Rows::side_tables`), which is out of the plain write's path.
+    #[inline]
     fn applied_cold(&mut self, p: &mut Place, r: u32, whole: bool, v: Option<H::V>, met: bool) {
         if !whole {
             // The applied value stays: the log end moves only where it
@@ -359,6 +369,12 @@ impl<H: Hook> Side<H> {
     fn apply(&mut self, p: &Place, r: u32, v: H::V) -> H::V {
         self.found.set(Default::default());
         if !none(v) {
+            // A row with one applied: one find, and its value set in place.
+            if !H::none_applied(p) {
+                if let Some(a) = self.table.get_mut(&r) {
+                    return core::mem::replace(a, v);
+                }
+            }
             self.table.insert(r, v).unwrap_or_default()
         } else if H::none_applied(p) {
             v
@@ -435,10 +451,13 @@ impl<H: Hook> Side<H> {
 /// it makes does not hang on the order.
 #[derive(Debug)]
 struct ByPlace<V> {
-    /// The slots: a row number plus 1 and its value, 0 for an empty slot.
+    /// The slots: a row number plus 1, the slot's key, and its value; 0
+    /// for an empty slot.
     slots: Vec<(u64, V)>,
     /// The entries held.
     len: u32,
+    /// The slots' count less 1; 0 while there are none.
+    mask: u64,
     /// 64 less the bits of the slots' count, so a hash's top bits name the
     /// slot.
     shift: u32,
@@ -470,37 +489,41 @@ const SLOTS_KEPT: u32 = 1024;
 impl<V> ByPlace<V> {
     /// An empty table under `key`.
     const fn new(key: u64) -> ByPlace<V> {
-        ByPlace { slots: Vec::new(), len: 0, shift: 64, mult: key | 1 }
+        ByPlace { slots: Vec::new(), len: 0, mask: 0, shift: 64, mult: key | 1 }
     }
 }
 
 impl<V: Copy + Default> ByPlace<V> {
-    /// The slots' count less 1.
-    fn mask(&self) -> u32 {
-        u32::try_from(self.slots.len()).map_or(u32::MAX, |n| n.wrapping_sub(1))
+    /// The slot the probe of the slot key `k`, a row number plus 1, starts
+    /// at: the top bits of `k` times the key's odd multiplier:
+    /// multiply-shift, a universal hash, so for any two rows at most 2 keys
+    /// in m give them one start, m the slots' count. Rows given in order
+    /// stay spread, as under the golden ratio's. SipHash, as the other
+    /// tables start from, would cost a write with a ttl, which finds its
+    /// row here up to three times, past its line. Called only while there
+    /// are slots, so the shift is below 64.
+    #[inline]
+    fn home_of(&self, k: u64) -> u64 {
+        k.wrapping_mul(self.mult).wrapping_shr(self.shift) & self.mask
     }
 
-    /// The slot a row number's probe starts at: the top bits of the row
-    /// number times the key's odd multiplier: multiply-shift, a universal
-    /// hash, so for any two rows at most 2 keys in m give them one start,
-    /// m the slots' count. Rows given in order stay spread, as under the
-    /// golden ratio's. SipHash, as the other tables start from, would cost a
-    /// write with a ttl, which finds its row here up to three times, past
-    /// its line.
-    fn home(&self, r: u32) -> u32 {
-        let h = u64::from(r).wrapping_mul(self.mult).checked_shr(self.shift).unwrap_or(0);
-        u32::try_from(h).unwrap_or(0) & self.mask()
+    /// The slot the probe of the row number `r` starts at.
+    #[cfg(test)]
+    fn home(&self, r: u32) -> u64 {
+        self.home_of(u64::from(r) + 1)
     }
 
-    /// The slot that holds `r`, or the empty one its probe ends at.
-    fn find(&self, r: u32) -> (u32, bool) {
-        let (key, mask) = (u64::from(r) + 1, self.mask());
-        let mut i = self.home(r);
+    /// The slot that holds `r`, or the empty one its probe ends at. Called
+    /// only while there are slots.
+    #[inline]
+    fn find(&self, r: u32) -> (u64, bool) {
+        let key = u64::from(r) + 1;
+        let mut i = self.home_of(key);
         loop {
-            match self.slots[ix(i)].0 {
-                0 => return (i, false),
+            match self.slots[ix64(i)].0 {
                 k if k == key => return (i, true),
-                _ => i = (i + 1) & mask,
+                0 => return (i, false),
+                _ => i = i.wrapping_add(1) & self.mask,
             }
         }
     }
@@ -512,69 +535,88 @@ impl<V: Copy + Default> ByPlace<V> {
             return None;
         }
         match self.find(r) {
-            (i, true) => Some(self.slots[ix(i)].1),
+            (i, true) => Some(self.slots[ix64(i)].1),
             _ => None,
         }
     }
 
-    /// Sets `r`'s value: gives what it was.
+    /// Sets `r`'s value: gives what it was. The table grows once it would
+    /// pass half full: `(len + 1) * 2 > mask + 1`.
+    #[inline]
     fn insert(&mut self, r: u32, v: V) -> Option<V> {
-        if (self.len + 1) * 2 > u32::try_from(self.slots.len()).unwrap_or(u32::MAX) {
-            self.resize((self.len + 1).next_power_of_two().max(SLOTS_LEAST / 2) * 2);
+        if u64::from(self.len) * 2 >= self.mask {
+            self.grow();
         }
-        match self.find(r) {
-            (i, true) => Some(core::mem::replace(&mut self.slots[ix(i)].1, v)),
-            (i, false) => {
-                self.slots[ix(i)] = (u64::from(r) + 1, v);
-                self.len += 1;
-                None
-            }
+        let (i, there) = self.find(r);
+        let slot = &mut self.slots[ix64(i)];
+        if there {
+            return Some(core::mem::replace(&mut slot.1, v));
         }
+        *slot = (u64::from(r) + 1, v);
+        self.len += 1;
+        None
+    }
+
+    /// The table made again at twice the slots its entries and one more
+    /// need, [`SLOTS_LEAST`] at least.
+    #[cold]
+    fn grow(&mut self) {
+        self.resize((self.len + 1).next_power_of_two().max(SLOTS_LEAST / 2) * 2);
     }
 
     /// Takes `r`'s entry: gives its value. The entries after it in its
     /// probe run move back, so no slot is left marked, and a table past
     /// [`SLOTS_KEPT`] slots that holds an eighth of its room is made again
     /// at half of it.
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
     fn remove(&mut self, r: u32) -> Option<V> {
         if self.len == 0 {
             return None;
         }
         let (mut hole, true) = self.find(r) else { return None };
-        let v = self.slots[ix(hole)].1;
-        let mask = self.mask();
+        let v = self.slots[ix64(hole)].1;
+        let mask = self.mask;
         let mut j = hole;
         loop {
-            j = (j + 1) & mask;
-            let k = self.slots[ix(j)].0;
+            j = j.wrapping_add(1) & mask;
+            let k = self.slots[ix64(j)].0;
             if k == 0 {
                 break;
             }
             // The entry at `j` moves to the hole unless its home lies
             // after the hole, up to `j`, in the run's order.
-            let home = self.home(u32::try_from(k - 1).unwrap_or(u32::MAX));
+            let home = self.home_of(k);
             if (j.wrapping_sub(home) & mask) >= (j.wrapping_sub(hole) & mask) {
-                self.slots[ix(hole)] = self.slots[ix(j)];
+                self.slots[ix64(hole)] = self.slots[ix64(j)];
                 hole = j;
             }
         }
-        self.slots[ix(hole)] = (0, V::default());
+        self.slots[ix64(hole)] = (0, V::default());
         self.len -= 1;
-        let slots = u32::try_from(self.slots.len()).unwrap_or(u32::MAX);
-        if slots > SLOTS_KEPT && self.len * 8 < slots {
-            self.resize(slots / 2);
+        // Past the slots kept and an eighth full: `slots > SLOTS_KEPT` and
+        // `len * 8 < mask + 1`.
+        if mask >= u64::from(SLOTS_KEPT) && u64::from(self.len) * 8 <= mask {
+            self.shrink();
         }
         Some(v)
+    }
+
+    /// The table made again at half its slots.
+    #[cold]
+    fn shrink(&mut self) {
+        self.resize(u32::try_from(self.mask.div_ceil(2)).unwrap_or(u32::MAX));
     }
 
     /// The table made again with `n` slots, a power of two.
     fn resize(&mut self, n: u32) {
         let old = core::mem::replace(&mut self.slots, alloc::vec![(0, V::default()); ix(n)]);
         self.shift = 64 - n.trailing_zeros();
+        self.mask = u64::from(n) - 1;
         for (k, v) in old {
             if k != 0 {
                 let (i, _) = self.find(u32::try_from(k - 1).unwrap_or(u32::MAX));
-                self.slots[ix(i)] = (k, v);
+                self.slots[ix64(i)] = (k, v);
             }
         }
     }
