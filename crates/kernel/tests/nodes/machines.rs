@@ -3,7 +3,8 @@
 //! Raft messages (`raft-config.15`); a machine silent past `evict.after` is
 //! gone to health, and back once it speaks, any frame a sign of life
 //! (`link-pings.2` to `.4`); a host the caller gives no peer id is a voter
-//! once its first `HELLO` names it, and a copy follows and votes before.
+//! once its first `HELLO` names it, and a copy follows and votes before;
+//! a check's answer names the hosts heard.
 
 use wire::link::{put_hello, Hello};
 use wire::Reader;
@@ -151,5 +152,44 @@ fn n_machines_a_copy_follows_and_votes_before_each_host_is_known() {
     }
     let peers: Vec<u64> = machines(&mut t).iter().map(|m| m.0).collect();
     assert_eq!(peers, [peer, kernel::members::peer_id(&OTHER, &[3; 16])]);
+    t.done();
+}
+
+/// Group 0's members in the check's answer Node sent on `link` in the
+/// last step: each its peer id and address.
+fn check_members(t: &T, link: u32) -> Vec<(u64, String)> {
+    let (_, f) = t.out.frames.iter().find(|(l, _)| *l == link).unwrap();
+    let read = frame::read(f, frame::CAP).unwrap();
+    let m = read.messages().next().unwrap();
+    let r = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
+    let g = r.check.unwrap().groups.next().unwrap();
+    g.members.map(|m| (m.peer, String::from(m.address))).collect()
+}
+
+/// HEAL 2.1, "The table's rows": before each host has a row, a check's
+/// answer names the hosts that have one, in rising peer id (SHAPES 7.5
+/// field 12), never no member.
+#[test]
+fn n_machines_a_check_before_each_host_is_known_names_the_hosts_heard() {
+    let hosts = [
+        Member { peer: 30, id: [1; 16], address: "me:1" },
+        Member { peer: 0, id: PEER, address: "peer:2" },
+        Member { peer: 0, id: OTHER, address: "other:3" },
+    ];
+    let mut t = T::made(&NodeOpts { members: &hosts, ..OPTS });
+    assert_eq!(t.open(NAME), 1);
+    t.client(1);
+    let hint = W { kind: AskKind::Hint, ..w(4, 0, 1) };
+    let mut want = vec![(30, String::from("me:1"))];
+    assert_eq!(t.send(1, core::slice::from_ref(&hint)), [a(1, 4, DONE).hints(NONE).sent()]);
+    assert_eq!(check_members(&t, 1), want, "no host heard yet");
+    let heard = [(5, PEER, [2; 16], "peer:2"), (6, OTHER, [3; 16], "other:3")];
+    for (link, name, disk, address) in heard {
+        assert_eq!(t.step(NodeIn::LinkUp { link, hello: &hello_on(name, disk) }), []);
+        want.push((kernel::members::peer_id(&name, &disk), String::from(address)));
+        want.sort();
+        assert_eq!(t.send(1, core::slice::from_ref(&hint)), [a(1, 4, DONE).hints(NONE).sent()]);
+        assert_eq!(check_members(&t, 1), want, "after {address}'s HELLO");
+    }
     t.done();
 }

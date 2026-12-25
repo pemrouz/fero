@@ -499,9 +499,9 @@ pub struct Node {
     /// its inputs gave in the step.
     pub(crate) machines: crate::members::Machines,
     pub(crate) mfx: crate::members::Fx,
-    /// The voters' server numbers in rising peer id: the order of a
-    /// group's members in a resource check's answer (SHAPES 7.5 field 12);
-    /// empty until the voters are known.
+    /// The server numbers of the hosts with a row, in rising peer id: a
+    /// group's members in a resource check's answer (SHAPES 7.5 field 12;
+    /// HEAL 2.1).
     pub(crate) by_peer: Vec<u32>,
     /// This server's number.
     pub(crate) me: u32,

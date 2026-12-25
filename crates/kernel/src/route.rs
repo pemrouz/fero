@@ -514,9 +514,9 @@ impl Node {
 
     /// Resource `number`'s check answer (SHAPES 7.5 field 12): its id,
     /// version 1, incarnation 0, the layout's two runs, and both groups of
-    /// incarnation 0 with every server of the cluster, in rising peer id,
-    /// and the leader known's place among them, or 255: this server only
-    /// while this copy leads.
+    /// incarnation 0 with each host that has a row, in rising peer id
+    /// (HEAL 2.1), and the leader known's place among them, or 255: this
+    /// server only while this copy leads.
     fn put_check(&self, number: u64, out: &mut Vec<u8>) {
         let r = &self.resources[&number];
         let members: Vec<Member<'_>> = self

@@ -32,9 +32,9 @@ pub(crate) fn table(o: &NodeOpts<'_>) -> Machines {
 }
 
 impl Node {
-    /// The table's rows the drive does not hold yet go to it, by number,
-    /// and once each host has a row the copies' voters do (HEAL 2.1,
-    /// "The table's rows").
+    /// The table's rows the drive does not hold yet go to it, by number;
+    /// the hosts with a row are a check's members; and once each host has
+    /// a row the copies' voters are theirs (HEAL 2.1, "The table's rows").
     pub(crate) fn machines_known(&mut self) {
         let d = self.drive.as_mut().expect(IN);
         for (n, m) in self.machines.rows().skip(wire::num::ix(d.servers())) {
@@ -43,11 +43,13 @@ impl Node {
         if d.has_voters() {
             return;
         }
-        let Some(voters) = self.machines.hosts() else { return };
-        d.voters(voters);
-        let mut by_peer: Vec<u32> = self.machines.hosts_rows().collect();
-        by_peer.sort_by_key(|&n| self.machines.get(n).map_or(0, |m| m.peer));
-        self.by_peer = by_peer;
+        let t = &self.machines;
+        self.by_peer.clear();
+        self.by_peer.extend(t.hosts_rows());
+        self.by_peer.sort_by_key(|&n| t.get(n).map_or(0, |m| m.peer));
+        if let Some(voters) = t.hosts() {
+            d.voters(voters);
+        }
     }
 
     /// A frame came from machine `n`: a sign of life (`link-pings.2`).
