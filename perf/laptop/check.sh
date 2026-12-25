@@ -334,12 +334,12 @@ for r in 1 2 3; do sed -i 's/ [0-9]* a core-second against / 999990 a core-secon
 python3 -I "$ROOT/perf/dials/judge.py" judge spin "$fake/dials" | grep -qxF "spin=long does not pass: each run beats each of the code's on p4-real, but its median is worse than the code's worst on perf11" ||
   { echo "FAIL laptop-check: the spin's judge did not say why long does not pass"; exit 1; }
 # The sitting's section: each series' turns as they were written, a series not run said so.
-mkdir -p "$fake/cut/perf11"
-echo "turns shared against base: middle 1 against the base's worst 2 a core-second, higher is better: worse" > "$fake/cut/perf11/turns.txt"
+mkdir -p "$fake/cut-0123abcd/perf11"
+echo "turns shared against base: middle 1 against the base's worst 2 a core-second, higher is better: worse" > "$fake/cut-0123abcd/perf11/turns.txt"
 python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
-for want in '## The cut round against the commit before it (after part 2)' '### PERF-11' \
+for want in '## The cut round against 0123abcd, the commit before it (after part 2)' '### PERF-11' \
   "turns shared against base: middle 1 against the base's worst 2 a core-second, higher is better: worse" \
-  '### PERF-09 metered: the work split, the journal and the tape' '(not run)'; do
+  '### PERF-09' '(not run)'; do
   grep -qxF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sitting's section lacks: $want"; exit 1; }
 done
 # data_pin runs inside steps that keep their folder in `d`; it must not set it.
