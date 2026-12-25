@@ -199,6 +199,7 @@ interface Exports {
   full_voters(): number
   full_gone(server: number): number
   full_extra(server: number): number
+  full_wake_owed(server: number): number
   full_hash_lo(): number
   full_hash_hi(): number
   full_count(which: number): number
@@ -357,6 +358,8 @@ export class Sim {
   gone(server: number): boolean { return this.x.full_gone(server) === 1 }
   /** In a directory world, the tick at which this life of a server closes `extra`; null elsewhere. */
   extra(server: number): number | null { return this.x.full_extra(server) >>> 0 || null }
+  /** Whether a wake of a server's main thread is owed. */
+  wakeOwed(server: number): boolean { return this.x.full_wake_owed(server) === 1 }
   hash(): string { return (this.x.full_hash_hi() >>> 0).toString(16).padStart(8, '0') + (this.x.full_hash_lo() >>> 0).toString(16).padStart(8, '0') }
   /** 0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains; the rest as crates/wasm/src/full.rs lists them, 13 the steps the seed's Nodes took. */
   count(which: number): number { return this.x.full_count(which) >>> 0 }
