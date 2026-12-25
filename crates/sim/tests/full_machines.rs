@@ -1,8 +1,10 @@
 //! The full-stack world's machines as a set that changes (spec/HEAL.md
 //! 5.1), under the Rust driver: each change a seed plans reaches the world,
 //! and on today's Node, which heals nothing, each configuration that
-//! changes its machines is red by its own monitor on every seed 1 to 20,
-//! no other monitor red first, under both thread settings.
+//! changes its machines is red on every seed 1 to 20 under both thread
+//! settings: `grow` and `heal` by `voters`, no other monitor red first;
+//! `wipe` by `new-peer` with `raft-config.15` off, and with it on at the
+//! heal's end, the new machine, a voter of no copy, behind.
 
 use core::panic::AssertUnwindSafe;
 use sim::exec::{Change, Exec};
@@ -11,13 +13,14 @@ use sim::full_client::{run_full_seed, Driver};
 use sim::full_threads::Setting;
 use std::panic::catch_unwind;
 
-/// A seed of `cfg` run whole in a fresh world under `setting`: the world
-/// after, and the first monitor's red text, if any. The red is not
-/// printed; the tests of this file run one at a time ([`each`]), so no
-/// other test's is lost.
-fn run(cfg: FullConfig, setting: Setting, seed: u64) -> (Exec<FullWorld>, Option<String>) {
+/// A seed of `cfg` run whole in a fresh world under `setting`, with rule
+/// `plant` off: the world after, and the first monitor's red text, if
+/// any. The red is not printed; the tests of this file run one at a time
+/// ([`each`]), so no other test's is lost.
+fn run(cfg: FullConfig, setting: Setting, seed: u64, plant: Option<&'static str>) -> (Exec<FullWorld>, Option<String>) {
     let (mut e, mut d) = (Exec::new(FullWorld::new(cfg)), Driver::new(cfg));
     e.world_mut().set_threads(setting);
+    e.world_mut().set_plant(plant);
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let r = catch_unwind(AssertUnwindSafe(|| run_full_seed(&mut e, &mut d, seed)));
@@ -52,12 +55,13 @@ fn each() {
         grow_is_red_by_voters_at_tick_0(setting);
         heal_is_red_by_voters_at_the_seed_s_end(setting);
         wipe_is_red_by_new_peer_at_the_first_raft_message_to_or_from_the_new_machine(setting);
+        wipe_holds_new_peer_and_leaves_the_new_machine_behind(setting);
     }
 }
 
 fn grow_is_red_by_voters_at_tick_0(setting: Setting) {
     for seed in 1..=20 {
-        let (e, red) = run(FullConfig::GROW, setting, seed);
+        let (e, red) = run(FullConfig::GROW, setting, seed, None);
         let red = red.unwrap_or_default();
         assert!(red.starts_with("monitor: voters: machine 0's copies hold voter 2,"), "seed {seed}: {red}");
         assert_eq!((e.now(), e.world().life(1), e.world().life(2)), (0, 0, 0), "seed {seed}: machines 1 and 2 wait");
@@ -66,7 +70,7 @@ fn grow_is_red_by_voters_at_tick_0(setting: Setting) {
 
 fn heal_is_red_by_voters_at_the_seed_s_end(setting: Setting) {
     for seed in 1..=20 {
-        let (e, red) = run(FullConfig::HEAL, setting, seed);
+        let (e, red) = run(FullConfig::HEAL, setting, seed, None);
         let red = red.unwrap_or_default();
         let (victim, at) = kill(&e);
         assert!(red.starts_with("monitor: voters: at the end "), "seed {seed}: {red}");
@@ -77,9 +81,11 @@ fn heal_is_red_by_voters_at_the_seed_s_end(setting: Setting) {
     }
 }
 
+/// `raft-config.15` off: a `HELLO` that names a known machine with
+/// another disk id is read as the old one (spec/HEAL.md 5.1, item 1).
 fn wipe_is_red_by_new_peer_at_the_first_raft_message_to_or_from_the_new_machine(setting: Setting) {
     for seed in 1..=20 {
-        let (e, red) = run(FullConfig::WIPE, setting, seed);
+        let (e, red) = run(FullConfig::WIPE, setting, seed, Some("raft-config.15"));
         let red = red.unwrap_or_default();
         let (victim, at) = kill(&e);
         let want = format!("monitor: new-peer: peer {} is machine {victim}'s, and machine ", victim + 1);
@@ -93,5 +99,22 @@ fn wipe_is_red_by_new_peer_at_the_first_raft_message_to_or_from_the_new_machine(
         let firsts = e.world().journal(3).firsts();
         let lives = usize::try_from(life).expect("a life count fits a usize");
         assert_eq!((firsts.first().copied(), firsts.len()), (Some(1), lives), "seed {seed}: machine 3's journal");
+    }
+}
+
+/// Every rule on: the wiped dir is a new peer, so `new-peer` holds. It is
+/// a voter of no copy until healing (G8), so its copies never hear a
+/// leader: at the heal's last calm tick it has applied nothing (`finish`),
+/// or its own asks are still open (`node-asks`).
+fn wipe_holds_new_peer_and_leaves_the_new_machine_behind(setting: Setting) {
+    for seed in 1..=20 {
+        let (_, red) = run(FullConfig::WIPE, setting, seed, None);
+        let red = red.unwrap_or_default();
+        let behind = red.starts_with("monitor: finish: not settled after ") && red.ends_with(", server 3 0");
+        let asks =
+            red.split_once("monitor: node-asks: asks with no answer after ").and_then(|(_, a)| a.split_once(": [("));
+        let asks = asks.and_then(|(_, a)| a.split_once(")]")).map_or("", |(a, _)| a);
+        let open = !asks.is_empty() && asks.split("), (").all(|a| a.starts_with("3, "));
+        assert!(behind || open, "seed {seed}: {red}");
     }
 }

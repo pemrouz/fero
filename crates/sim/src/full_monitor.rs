@@ -11,7 +11,7 @@
 //!   deriver's name, on two servers, write the same streams and may make
 //!   the same key: the configuration `two`), and a copy goes out on a
 //!   member link at most once in a life (forwarded once); a Node never
-//!   holds two member links up to one peer.
+//!   holds two member links up to one peer id (spec/HEAL.md 2.1).
 //! - `world`: a `LinkUp` whose `HELLO` names another project closes its
 //!   link in that step; the world's own inputs tell Node the truth: each
 //!   `Sent` gives the bytes Node handed out on its link since the last, as
@@ -112,8 +112,8 @@ struct Open {
 struct Of {
     /// The last tick's time its Node was given, in milliseconds.
     now: Option<u64>,
-    /// Member links up, each its peer's member id.
-    members: BTreeMap<u32, [u8; 16]>,
+    /// Member links up, each its peer id, from its `HELLO`.
+    members: BTreeMap<u32, u64>,
     /// Bytes of `out.frames` handed out on each link the world knows, since
     /// the last `Sent` the world owes for it.
     handed: BTreeMap<u32, u64>,
@@ -710,7 +710,7 @@ impl Monitor {
                     );
                 }
                 Ok(hl) if role(*link) == Some(Role::Member) && !closed.contains(link) => {
-                    of.members.insert(*link, hl.member);
+                    of.members.insert(*link, kernel::members::peer_id(&hl.member, &hl.disk));
                 }
                 _ => {}
             },
@@ -989,8 +989,8 @@ impl Monitor {
             }
         }
         let mut peers = BTreeSet::new();
-        for id in of.members.values() {
-            assert!(peers.insert(*id), "monitor: frames: server {server} holds two member links up to one peer");
+        for peer in of.members.values() {
+            assert!(peers.insert(*peer), "monitor: frames: server {server} holds two member links up to one peer");
         }
         assert!(node.faults().is_empty(), "monitor: flow: server {server}: {}", fault_text(node));
         for code in codes {

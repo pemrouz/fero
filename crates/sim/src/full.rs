@@ -49,7 +49,7 @@
 use crate::exec::{Change, Chaos, Out, World};
 use crate::full_disk::{first_applied, flush_ticks, pieces, spread, Disk as Store, Held, Piece, Post, PIECE};
 use crate::full_journal::{Journal, Rot};
-pub use crate::full_machines::{Changes, Machines};
+pub use crate::full_machines::{disk_id, disks, Changes, Machines};
 use crate::full_monitor::{Monitor, Role, Seen};
 use crate::full_threads::{self as threads, Heard, Hub};
 use crate::num::{ix, ix64, len64};
@@ -1043,6 +1043,7 @@ impl FullWorld {
         assert!(thread < TRAP_THREADS, "monitor: world: server {server}'s life made more than {TRAP_THREADS} threads");
         let (_, seed) = life_seed_of(self.seed, server, s.life);
         let members = members(self.cfg.names());
+        let disks = disks(self.cfg.names());
         let member = member_id(self.machines.name(server));
         self.machines.made(server, self.cfg.names());
         let d = raft_dials(s.first, self.setting, self.cfg.ping_ms);
@@ -1050,11 +1051,11 @@ impl FullWorld {
         let mut node = Node::new(&NodeOpts {
             project: PROJECT,
             member,
-            disk: member,
+            disk: disk_id(server),
             seed,
             index_key: kernel::index::Key::FIXED,
             members: &members,
-            disks: &[],
+            disks: &disks,
             dials: self.dials,
             fresh_ms: FRESH_MS,
             session_ms: SESSION_MS,

@@ -4,7 +4,8 @@
 //!
 //! A machine is one endpoint of the fake network with one dir. Its name is
 //! the member it runs as: the number whose id ([`crate::full::member_id`])
-//! and address ([`crate::full::ADDRESSES`]) its Node is made with. In the
+//! and address ([`crate::full::ADDRESSES`]) its Node is made with. Its dir
+//! is made with machine k's disk id ([`disk_id`]) whatever its name. In the
 //! configurations of slice 1 machine k runs under name k from tick 0 on,
 //! and nothing here draws from the seed. A configuration with changes draws
 //! them at each reset from a stream of its own, so the executive's draws
@@ -31,7 +32,7 @@
 //!    killed for good ([`Machines::end`]).
 
 use crate::exec::Change;
-use crate::full::{FullConfig, FullWorld, Link, ADDRESSES};
+use crate::full::{member_id, FullConfig, FullWorld, Link, ADDRESSES};
 use crate::full_disk::Disks;
 use crate::num::ix;
 use crate::rng::{mix, Rng};
@@ -39,6 +40,21 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+
+/// The disk id of machine `machine`'s dir (spec/HEAL.md 5.1): its member
+/// id's bytes, so a machine under its own name is on the disk its name was
+/// founded on, and a wiped dir under another's name is not.
+#[must_use]
+pub fn disk_id(machine: u32) -> [u8; 16] {
+    member_id(machine)
+}
+
+/// The disk ids the members of `members(servers)` were founded on, in
+/// their order (`NodeOpts::disks`): member k's is machine k's.
+#[must_use]
+pub fn disks(servers: u32) -> Vec<[u8; 16]> {
+    (0..servers).map(disk_id).collect()
+}
 
 /// The changes a configuration's seeds make to its machines (spec/HEAL.md
 /// 5.1). Each tick is drawn per seed.
@@ -458,5 +474,38 @@ mod tests {
         two.kill(1);
         assert!(two.end(2).is_some_and(|r| r.contains("voter 2, the peer of machine 1")));
         assert_eq!(two.end(1), None);
+    }
+
+    /// Member links 5 and 6 up on server 0, from member id 1 on disks
+    /// `disks`, as the `frames` monitor reads them (`full_monitor.rs`).
+    fn two_member_links(disks: [[u8; 16]; 2]) {
+        use crate::full_monitor::{Monitor, Role, Seen};
+        let w = FullWorld::new(FullConfig::SOLO);
+        let mut m = Monitor::default();
+        for (link, disk) in [5, 6].into_iter().zip(disks) {
+            let mut h = Vec::new();
+            let hello = wire::link::Hello::member(crate::full::PROJECT, 1, [1; 16], disk, [5; 16]);
+            wire::link::put_hello(&mut h, &hello).expect("a HELLO writes");
+            // `LinkUp` carries the message's body, past its head.
+            let up = Seen::LinkUp { link, hello: &h[ix(wire::frame::MESSAGE_HEAD)..] };
+            let node = w.node(0, 0).expect("a server up");
+            m.step((0, 0), &up, false, &kernel::NodeOut::default(), node, &|_| Some(Role::Member));
+        }
+    }
+
+    /// `frames`: two member links up to one peer, one member id on one
+    /// disk, fail the seed.
+    #[test]
+    #[should_panic(expected = "monitor: frames: server 0 holds two member links up to one peer")]
+    fn frames_fails_two_member_links_up_to_one_peer() {
+        two_member_links([[2; 16], [2; 16]]);
+    }
+
+    /// `frames`: a wiped dir back under an old member id is another peer
+    /// (spec/HEAL.md 2.1), so its link beside the old one's, which a peer
+    /// holds half open after a kill, is not two links up to one peer.
+    #[test]
+    fn frames_takes_a_wiped_dir_under_an_old_name_as_another_peer() {
+        two_member_links([[2; 16], [3; 16]]);
     }
 }

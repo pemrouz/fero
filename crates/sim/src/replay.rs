@@ -457,16 +457,17 @@ pub(crate) fn replay_life(
 ) -> Result<u64, String> {
     let (_, seed) = life_seed_of(o.seed, o.server, life);
     let cluster = members(o.servers);
+    let disks = crate::full::disks(o.servers);
     // The life's first chain number is its segment's.
     let raft = raft_dials(first, o.setting, o.ping_ms);
     let opts = NodeOpts {
         project: PROJECT,
         member: member_id(o.server),
-        disk: member_id(o.server),
+        disk: crate::full::disk_id(o.server),
         seed,
         index_key: kernel::index::Key::FIXED,
         members: &cluster,
-        disks: &[],
+        disks: &disks,
         dials: o.dials,
         fresh_ms: FRESH_MS,
         session_ms: SESSION_MS,
