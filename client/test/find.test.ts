@@ -138,7 +138,7 @@ test('a listed address whose check is wrong-cluster is dropped; once each is, th
   assert.deepEqual(hinted(s), ['x', 'y', 'b'])
 })
 
-test('a check answered retry waits its retry-after and goes again to the same seed (V5-84)', async () => {
+test('a check answered retry waits its retry-after, then goes to the next seed, and comes back round to it (V5-84)', async () => {
   const s = new Script()
   s.auto.hints = false
   const p = open('orders', { hosts: ['a', 'b'] }, s.client)
@@ -150,10 +150,16 @@ test('a check answered retry waits its retry-after and goes again to the same se
   s.flush()
   s.tick(99)
   assert.deepEqual(hinted(s), ['a'])
-  s.auto.hints = true
   s.tick(1)
+  assert.deepEqual(hinted(s), ['a', 'b'], 'the next seed after the wait')
+  const next = s.kind('hint').filter((x) => x.address === 'b' && !x.answered)[0]
+  assert.ok(next !== undefined)
+  s.reply(next, { code: RETRY, retryAfter: 100 })
+  s.flush()
+  s.auto.hints = true
+  s.tick(100)
   assert.equal((await p).name, 'orders')
-  assert.deepEqual(hinted(s), ['a', 'a'])
+  assert.deepEqual(hinted(s), ['a', 'b', 'a'], 'and round to the first again')
 })
 
 test('once a check is answered its members are the seeds; once each failed the name is looked up again, and a check of another id there is dropped (soft-directory.9, .13)', async () => {
@@ -168,16 +174,91 @@ test('once a check is answered its members are the seeds; once each failed the n
   s.listed.set('orders', ['y', 'z'])
   s.otherIdAt.add('y')
   s.check = at('z')
-  // The check named a, b and c; each fails in turn, as a write goes to each.
+  // The check named a, b and c; each fails in turn, as a write goes to each. No lookup goes while
+  // one of them has not failed, and one goes once the last has.
   s.refuse.add('a').add('b').add('c')
+  const failed = (): number => new Set(s.drains.flatMap((d) => d.dial.map((x) => x.address)).filter((x) => s.refuse.has(x))).size
+  const lookups = (): number => asked(s).filter((n) => n === 'orders').length
   const w = f.set([keyIn(0)], 1)
   s.pump()
-  for (let i = 0; i < 8 && !(await settled(w)); i++) s.tick(AGAIN_MS)
+  const seen: [number, number][] = [[failed(), lookups()]]
+  for (let i = 0; i < 8 && !(await settled(w)); i++) {
+    s.tick(AGAIN_MS)
+    seen.push([failed(), lookups()])
+  }
+  for (const [n, l] of seen) assert.ok(n === 3 || l === 1, `a lookup once ${n} of 3 members failed: ${JSON.stringify(seen)}`)
+  assert.ok(seen.some(([n]) => n === 1) && seen.some(([n]) => n === 2), `the members failed one at a time: ${JSON.stringify(seen)}`)
   assert.deepEqual(asked(s).filter((n) => n === 'orders'), ['orders', 'orders'], 'a lookup once each member failed')
   assert.deepEqual(hinted(s), ['x', 'y', 'z'], 'y is dropped, and z checked')
   assert.ok(s.kind('write').some((g) => g.address === 'z' && g.answered), 'the write went to the member the new check named')
   assert.equal((await w).key[0], keyIn(0))
   assert.equal(s.client.resource('orders', []).id[0], 0x5e, 'the id of the first check is kept')
+})
+
+test('a listed address whose dial fails has failed; once each listed address has, the name is looked up again after the wait (HEAL 2.13)', async () => {
+  const s = new Script()
+  s.refuse.add('x')
+  s.listed.set('orders', ['x']).set('#sessions', ['a'])
+  const p = open('orders', {}, s.client)
+  s.pump()
+  const lookups = (): number => asked(s).filter((n) => n === 'orders').length
+  assert.equal(lookups(), 1)
+  s.listed.set('orders', ['b'])
+  s.tick(LOOK_MS - 1)
+  assert.equal(lookups(), 1, 'not before the wait')
+  s.tick(1)
+  assert.equal(lookups(), 2, 'a lookup after the wait')
+  for (let i = 0; i < 10 && !(await settled(p)); i++) s.tick(AGAIN_MS)
+  assert.equal((await p).name, 'orders')
+  assert.equal(hinted(s).at(-1), 'b')
+})
+
+test('once a member answers again, a lookup not yet sent is called off, and a listing still out changes no seed (soft-directory.9)', async () => {
+  const s = new Script()
+  s.listed.set('orders', ['x']).set('#sessions', ['x'])
+  const f = await (async () => {
+    const p = open('orders', {}, s.client)
+    s.pump()
+    return p
+  })()
+  const lookups = (): number => asked(s).filter((n) => n === 'orders').length
+  // Each member fails, and the directory lists nothing: lookups go with the growing wait.
+  s.listed.delete('orders')
+  s.refuse.add('a').add('b').add('c')
+  const w = f.set([keyIn(0)], 1)
+  s.pump()
+  for (let i = 0; i < 8 && lookups() < 3; i++) s.tick(AGAIN_MS)
+  assert.ok(lookups() >= 3, 'lookups while every member has failed')
+  // The members come back: a check is answered, the write settles, and no lookup goes again.
+  s.refuse.clear()
+  for (let i = 0; i < 40 && !(await settled(w)); i++) s.tick(AGAIN_MS)
+  assert.equal((await w).key[0], keyIn(0))
+  const after = lookups()
+  for (let i = 0; i < 12; i++) s.tick(5000)
+  assert.equal(lookups(), after, 'no lookup once a member answered')
+  // A lookup out when a member answers: its listing, when it comes, changes no seed.
+  s.auto.listings = false
+  for (const m of ['a', 'b', 'c']) {
+    s.refuse.add(m)
+    s.drop(s.linkTo(m))
+  }
+  const v = f.set([keyIn(0)], 2)
+  s.pump()
+  for (let i = 0; i < 8 && lookups() === after; i++) s.tick(AGAIN_MS)
+  assert.equal(lookups(), after + 1, 'a lookup once each failed again')
+  const out = s.lookups.at(-1)
+  assert.ok(out !== undefined)
+  s.refuse.clear()
+  for (let i = 0; i < 40 && !(await settled(v)); i++) s.tick(AGAIN_MS)
+  await v
+  const hints = hinted(s).length
+  s.listing(out.link, out.number, ['y'])
+  s.pump()
+  for (let i = 0; i < 4; i++) s.tick(AGAIN_MS)
+  assert.equal(hinted(s).length, hints, 'no hint to the stale listing')
+  assert.ok(!s.drains.some((d) => d.dial.some((x) => x.address === 'y')), 'y never dialled')
+  for (let i = 0; i < 12; i++) s.tick(5000)
+  assert.equal(lookups(), after + 1, 'and no lookup after it')
 })
 
 test('an attempt\'s check of another id than the first closes its link as a fault, and the write goes on elsewhere (soft-directory.13)', async () => {

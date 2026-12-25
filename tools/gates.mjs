@@ -31,7 +31,8 @@ const green = (config, threads) => `node world/sweep.ts --threads ${threads} --c
 const ioForm = (threads) => ['base', 'crash', 'quiet', 'wipe']
   .map((c) => `cargo run -q --release -p sim-run -- full ${c} 1 200 --threads ${threads} --form io --every off${c === 'wipe' ? ' --may-fail finish' : ''}`)
   .join(' && ')
-const tsTests = (glob) => `node --test --experimental-strip-types '${glob}'`
+/** The TypeScript tests `glob` names; with `bound`, a test that runs past it, in ms, is red. */
+const tsTests = (glob, bound) => `node --test${bound === undefined ? '' : ` --test-timeout=${bound}`} --experimental-strip-types '${glob}'`
 
 /** set: quick, full, nightly or timed. cargo: takes the target folder. ends: how a line of the output starts. */
 const GATES = [
@@ -59,7 +60,8 @@ const GATES = [
   { id: 'wasm-trap', set: 'full', cargo: true, run: 'sh crates/wasm/compare.sh trap', ends: 'ok wasm compare trap' },
   { id: 'wasm-full', set: 'full', cargo: true, run: 'sh crates/wasm/full-compare.sh', ends: 'ok wasm full compare' },
   // TypeScript, and the test world. The world's and the server's tests build their Rust halves by cargo.
-  { id: 'ts-client', set: 'quick', run: tsTests('client/test/*.test.ts') },
+  // A client test that hangs is red at 30 s, and never holds the gate.
+  { id: 'ts-client', set: 'quick', run: tsTests('client/test/*.test.ts', 30000) },
   { id: 'ts-derive', set: 'quick', run: tsTests('server/derive/test/*.test.ts') },
   { id: 'bite', set: 'full', run: 'node tools/bite.mjs', ends: 'ok bite' },
   { id: 'ts-server', set: 'full', cargo: true, run: tsTests('server/test/*.test.ts') },
