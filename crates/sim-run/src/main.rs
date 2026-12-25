@@ -5,6 +5,7 @@
 //!                                        the kernel beside the plain model: one
 //!                                        line per seed, then its `ok` line
 //! sim-run full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>] [--threads <T>]
+//!              [--form world|io] [--may-fail <monitor>]
 //!                                        the full-stack world: one line per seed,
 //!                                        then its `ok` line
 //! sim-run kernel-events [--off <id>]     the kernel's event tables, one line each,

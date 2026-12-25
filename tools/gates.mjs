@@ -27,6 +27,10 @@ const kept = (threads, configs, name = 'kept') => `node world/sweep.ts --kept --
 const FIRST = 'base,methods,lapse,disk,crash,two', REST = 'solo,derive,behind,cut,cut-one,churn,text-key'
 /** `short` and `quiet`, the full disk's and quiet groups' worlds (spec/HEAL.md 5.1), 200 seeds green: their lines are not kept yet. */
 const green = (config, threads) => `node world/sweep.ts --threads ${threads} --configs ${config} --seeds 1..200 --jobs 3 --out target/world/${config}-${threads}`
+/** `io`'s form (spec/HEAL.md 2.1): each Node given only the disk ids its dir keeps; `wipe` red by `finish` alone until G8 (5.1). */
+const ioForm = (threads) => ['base', 'crash', 'quiet', 'wipe']
+  .map((c) => `cargo run -q --release -p sim-run -- full ${c} 1 200 --threads ${threads} --form io --every off${c === 'wipe' ? ' --may-fail finish' : ''}`)
+  .join(' && ')
 const tsTests = (glob) => `node --test --experimental-strip-types '${glob}'`
 
 /** set: quick, full, nightly or timed. cargo: takes the target folder. ends: how a line of the output starts. */
@@ -66,6 +70,8 @@ const GATES = [
   { id: 'world-short-one', set: 'full', cargo: true, run: green('short', 'one'), ends: 'ok sweep' },
   { id: 'world-quiet-group', set: 'full', cargo: true, run: green('quiet', 'group'), ends: 'ok sweep' },
   { id: 'world-quiet-one', set: 'full', cargo: true, run: green('quiet', 'one'), ends: 'ok sweep' },
+  { id: 'world-io-group', set: 'full', cargo: true, run: ioForm('group'), ends: 'ok full wipe: 200 seeds' },
+  { id: 'world-io-one', set: 'full', cargo: true, run: ioForm('one'), ends: 'ok full wipe: 200 seeds' },
   { id: 'world-again', set: 'full', cargo: true, run: 'node world/run.ts --again --config base --seeds 1..20', ends: /^ok world: .*, again$/m },
   { id: 'codec-guard', set: 'full', cargo: true, run: 'node world/guard.ts', ends: 'ok codec guard' },
   { id: 'codec-guard-plants', set: 'full', cargo: true, run: 'node world/guard.ts --plants', ends: 'ok codec guard plants' },

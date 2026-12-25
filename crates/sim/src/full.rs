@@ -49,7 +49,7 @@
 use crate::exec::{Change, Chaos, Out, World};
 use crate::full_disk::{first_applied, flush_ticks, pieces, spread, Disk as Store, Held, Piece, Post, PIECE};
 use crate::full_journal::{Journal, Rot};
-pub use crate::full_machines::{disk_id, disks, Changes, Machines};
+pub use crate::full_machines::{disk_id, disks, Changes, Form, Machines};
 use crate::full_monitor::{Monitor, Role, Seen};
 use crate::full_threads::{self as threads, Heard, Hub};
 use crate::num::{ix, ix64, len64};
@@ -1038,12 +1038,11 @@ impl FullWorld {
     /// The next kernel thread of a server's life: its Node and its tape.
     /// Gives its number.
     pub(crate) fn new_thread(&mut self, server: u32) -> u32 {
+        let (members, disks) = self.hosts(server);
         let s = &mut self.servers[ix(server)];
         let thread = crate::num::len32(&s.threads);
         assert!(thread < TRAP_THREADS, "monitor: world: server {server}'s life made more than {TRAP_THREADS} threads");
         let (_, seed) = life_seed_of(self.seed, server, s.life);
-        let members = members(self.cfg.names());
-        let disks = disks(self.cfg.names());
         let member = member_id(self.machines.name(server));
         self.machines.made(server, self.cfg.names());
         let d = raft_dials(s.first, self.setting, self.cfg.ping_ms);
@@ -1651,7 +1650,10 @@ impl FullWorld {
     /// One queued input as its thread's Node's.
     fn step_in(&mut self, server: u32, thread: u32, i: In, out: &mut Out<'_, Msg>) {
         let (input, room) = match &i {
-            In::LinkUp { link, hello } => (NodeIn::LinkUp { link: *link, hello }, room_for(len64(hello))),
+            In::LinkUp { link, hello } => {
+                self.kept_hello(server, hello);
+                (NodeIn::LinkUp { link: *link, hello }, room_for(len64(hello)))
+            }
             In::LinkDown { link } => (NodeIn::LinkDown { link: *link }, 64),
             In::Frame { link, bytes } => (NodeIn::Frame { link: *link, bytes }, room_for(len64(bytes))),
             In::Part { link, list, bytes } => {

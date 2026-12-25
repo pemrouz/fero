@@ -2,17 +2,21 @@
 
 use crate::args::{flag, panic_text, quiet_hook, rule_off};
 use sim::exec::Exec;
-use sim::full::{FullConfig, FullWorld, Setting};
+use sim::full::{Form, FullConfig, FullWorld, Setting};
 use sim::full_client::{run_full_seed, Driver};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::ExitCode;
 use std::time::Instant;
 
 /// `full <config> <start> <count> [--plant <id>] [--readers] [--every
-/// <n|off>] [--threads one|group|shared2|shared3|shared4]`: seeds of the full-stack world
+/// <n|off>] [--threads one|group|shared2|shared3|shared4] [--form world|io]
+/// [--may-fail <monitor>]`: seeds of the full-stack world
 /// (server/DESIGN.md 2.1) under the Rust driver. `--threads` is how a
 /// server's groups sit on its kernel threads, `group` unless given
-/// (spec/SHELL.md 2.15); `one` is one Node a server. `--every` is the
+/// (spec/SHELL.md 2.15); `one` is one Node a server. `--form` is how a
+/// Node is given its hosts, the world's unless given (`sim::full::Form`).
+/// With `--may-fail`, a seed red by that monitor is counted, not printed,
+/// and the run goes on. `--every` is the
 /// tapes' digest spacing, 1 unless given, `off` for tapes that record
 /// nothing (spec/RECORDER.md 5.1); the seed lines move with it, as they
 /// fold the tapes (2.7). One seed line each, `<config> <seed> <events>
@@ -24,7 +28,7 @@ use std::time::Instant;
 pub(crate) fn full(args: &[String]) -> ExitCode {
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
     let (Some(name), Some(start), Some(count)) = (args.get(1), num(2), num(3)) else {
-        eprintln!("usage: sim-run full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>] [--threads one|group|shared2|shared3|shared4]");
+        eprintln!("usage: sim-run full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>] [--threads one|group|shared2|shared3|shared4] [--form world|io] [--may-fail <monitor>]");
         return ExitCode::from(2);
     };
     let every = match flag(args, "--every") {
@@ -46,6 +50,11 @@ pub(crate) fn full(args: &[String]) -> ExitCode {
         eprintln!("sim-run full: --threads is one, group, or shared2 to shared4");
         return ExitCode::from(2);
     };
+    let Some(form) = Form::named(flag(args, "--form").unwrap_or("world")) else {
+        eprintln!("sim-run full: --form is world or io");
+        return ExitCode::from(2);
+    };
+    let may_fail = flag(args, "--may-fail").map(|m| format!("monitor: {m}: "));
     let plant = match rule_off(args, "full", "--plant") {
         Ok(plant) => plant,
         Err(refused) => return refused,
@@ -55,6 +64,7 @@ pub(crate) fn full(args: &[String]) -> ExitCode {
     let new = || {
         let mut w = FullWorld::new(cfg);
         w.set_threads(threads);
+        w.machines.form = form;
         w.set_plant(plant);
         w.set_every(every);
         if readers {
@@ -68,6 +78,7 @@ pub(crate) fn full(args: &[String]) -> ExitCode {
     let (mut outside, mut node_steps, mut events) = (0u64, 0u64, 0u64);
     let mut refused = std::collections::BTreeMap::<u8, u64>::new();
     let mut hands = [0u64; 13];
+    let mut failed = 0u64;
     let started = Instant::now();
     for seed in start..start + count {
         match catch_unwind(AssertUnwindSafe(|| run_full_seed(&mut exec, &mut d, seed))) {
@@ -89,8 +100,14 @@ pub(crate) fn full(args: &[String]) -> ExitCode {
                 }
             }
             Err(p) => {
-                println!("{}", full_red(name, seed, exec.now(), &panic_text(p.as_ref())));
-                return ExitCode::from(1);
+                let text = panic_text(p.as_ref());
+                if !may_fail.as_ref().is_some_and(|m| text.starts_with(m.as_str())) {
+                    println!("{}", full_red(name, seed, exec.now(), &text));
+                    return ExitCode::from(1);
+                }
+                failed += 1;
+                // A red seed may leave its world part way: the next starts on new ones.
+                (exec, d) = new();
             }
         }
     }
@@ -109,6 +126,9 @@ pub(crate) fn full(args: &[String]) -> ExitCode {
     eprintln!("refused {name}: {}", codes.join(", "));
     let forms: Vec<String> = (1..hands.len()).map(|f| format!("{f} {}", hands[f])).collect();
     eprintln!("handoffs {name}: {}", forms.join(", "));
+    if let Some(m) = flag(args, "--may-fail") {
+        eprintln!("may fail {name}: {failed} of {count} seeds red by {m}");
+    }
     println!("{}", full_ok(name, count, plant, readers));
     ExitCode::SUCCESS
 }

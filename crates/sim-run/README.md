@@ -24,6 +24,8 @@ The native runner of the simulator: seeds in, a line a seed out. It is a command
 Flags of `full`:
 - `--threads one|group|shared2|shared3|shared4`: how a server's groups sit on its kernel threads, `group` unless given.
 - `--plant <id>` switches one rule off, and `--readers` adds local readers below a tiny ring.
+- `--form world|io`: how a Node is given its hosts, `world` unless given: the world's form gives each founder's peer id and disk id; `io`'s gives this server's own and each other host's its dir keeps, as `io` does ([HEAL](../../spec/HEAL.md) 2.1).
+- `--may-fail <monitor>`: a seed red by that monitor is counted, not printed, and the run goes on; its count is on the error stream (`may fail ...`).
 - `--every <n|off>` is how many inputs lie between two digests on a tape, 1 unless given. The seed's hash folds the tapes, so its line moves with this.
 - Every configuration of `FullConfig::ALL` runs, but for those whose point is their app code (`derive`, `two`, `methods`) use `node world/run.ts`.
 

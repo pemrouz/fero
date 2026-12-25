@@ -20,6 +20,13 @@
 //! verb, in the sender's step, so a wiped dir back under its old name is
 //! red before it takes the message ([`Machines::sent`]).
 //!
+//! The world gives a Node its hosts in one of two forms ([`Form`]): its
+//! own, each founder's peer id and disk id, as the world makes every dir;
+//! or `io`'s, which knows only this server's own and each other host's
+//! that the dir keeps from the first `HELLO` it took of that host
+//! (`io/src/hosts.rs`, spec/HEAL.md 2.1). A replay makes the world's form
+//! alone.
+//!
 //! `voters` (spec/HEAL.md 5.1; growth.1, .2, .5 and healing-self.2, .5,
 //! .7, .9, .15), read from the members a Node is made with, which every
 //! copy of that Node holds as its config's voters:
@@ -34,7 +41,7 @@
 use crate::exec::Change;
 use crate::full::{member_id, FullConfig, FullWorld, Link, ADDRESSES};
 use crate::full_disk::Disks;
-use crate::num::ix;
+use crate::num::{ix, len32};
 use crate::rng::{mix, Rng};
 use alloc::format;
 use alloc::string::String;
@@ -54,6 +61,29 @@ pub fn disk_id(machine: u32) -> [u8; 16] {
 #[must_use]
 pub fn disks(servers: u32) -> Vec<Option<[u8; 16]>> {
     (0..servers).map(|k| Some(disk_id(k))).collect()
+}
+
+/// How the world gives a Node its hosts (`NodeOpts.members`, `.disks`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Form {
+    /// Each founder's peer id and disk id: the world makes every dir.
+    #[default]
+    World,
+    /// As `io` gives them: this server's own peer id, and another host's
+    /// once its dir keeps that host's disk id; 0 and none before.
+    Io,
+}
+
+impl Form {
+    /// The form a word names: `world` or `io`.
+    #[must_use]
+    pub fn named(word: &str) -> Option<Form> {
+        match word {
+            "world" => Some(Form::World),
+            "io" => Some(Form::Io),
+            _ => None,
+        }
+    }
 }
 
 /// The changes a configuration's seeds make to its machines (spec/HEAL.md
@@ -117,6 +147,11 @@ impl FullConfig {
 /// which have started and which are killed for good, and their disks.
 #[derive(Debug, Default)]
 pub struct Machines {
+    /// How a Node is given its hosts; a seed's reset keeps it.
+    pub form: Form,
+    /// Under `io`'s form, each machine's dir's disk id of each host, by
+    /// name.
+    kept: Vec<Vec<Option<[u8; 16]>>>,
     names: Vec<u32>,
     pub(crate) changes: Vec<Change>,
     pub disks: Disks,
@@ -144,6 +179,7 @@ impl Machines {
         self.peers.clear();
         self.asked.clear();
         self.disks = Disks::plan(cfg, seed);
+        self.kept = vec![vec![None; ix(cfg.names())]; ix(n)];
         let mut rng = Rng::new(mix(seed ^ PLAN));
         match cfg.changes {
             Changes::None | Changes::Short => {}
@@ -197,8 +233,25 @@ impl Machines {
     /// The machine a client's dial of `address` reaches: the first not
     /// killed for good whose name has that address.
     pub(crate) fn at(&self, address: &[u8]) -> Option<u32> {
-        let n = crate::num::len32(&self.names);
+        let n = len32(&self.names);
         (0..n).find(|&k| !self.gone[ix(k)] && ADDRESSES[ix(self.names[ix(k)])].as_bytes() == address)
+    }
+
+    /// Under `io`'s form, the disk id `machine`'s dir keeps of each host,
+    /// by name, none for its own; none under the world's.
+    pub(crate) fn kept(&self, machine: u32) -> Option<Vec<Option<[u8; 16]>>> {
+        (self.form == Form::Io).then(|| self.kept[ix(machine)].clone())
+    }
+
+    /// A member's `HELLO` of name `name` on disk `disk`, before a Node of
+    /// `machine` takes it: kept, if its dir keeps no disk id of that host
+    /// and the name is not its own.
+    pub(crate) fn keep(&mut self, machine: u32, name: [u8; 16], disk: [u8; 16]) {
+        let own = self.name(machine);
+        let kept = &mut self.kept[ix(machine)];
+        if let Some(k) = (0..len32(kept)).find(|&k| member_id(k) == name && k != own) {
+            kept[ix(k)].get_or_insert(disk);
+        }
     }
 
     /// A Node of `machine` made with `members` names, the voters of each
@@ -216,7 +269,7 @@ impl Machines {
         if self.made.is_empty() {
             return;
         }
-        let n = crate::num::len32(&self.names);
+        let n = len32(&self.names);
         let started = |v: u32| (0..n).any(|k| self.started[ix(k)] && self.name(k) == v);
         for &(machine, members) in &self.made {
             if let Some(v) = (0..members).find(|&v| !started(v)) {
@@ -264,7 +317,7 @@ impl Machines {
     /// `members` names as their voters. Gives what is wrong, in words.
     #[must_use]
     pub fn end(&self, members: u32) -> Option<String> {
-        let n = crate::num::len32(&self.names);
+        let n = len32(&self.names);
         let live: Vec<u32> = (0..n).filter(|&k| !self.gone[ix(k)] && self.started[ix(k)]).collect();
         let first = *live.first()?;
         let killed = |v: u32| (0..n).find(|&k| self.gone[ix(k)] && self.name(k) == v);
@@ -275,7 +328,7 @@ impl Machines {
                 u64::from(v) + 1
             ));
         }
-        let want = crate::num::len32(&live).min(3);
+        let want = len32(&live).min(3);
         if members != want {
             return Some(format!(
                 "monitor: voters: at the end machine {first}'s copies hold {members} voters, with {} machines live: want {want}",
