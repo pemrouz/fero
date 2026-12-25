@@ -238,13 +238,14 @@ impl KernelClient {
     fn make(&mut self, a: &Asks, from: usize, count: usize) {
         self.src.clear();
         self.spans.clear();
+        if self.rowless {
+            return self.make_rowless(a, from, count);
+        }
         let (names, mut name) = (self.names, String::new());
         for c in from..from + count {
             let (k0, k1) = a.keys[c];
             let key = core::str::from_utf8(&a.src[k0..k1]).expect("a key is text");
-            let guard = if self.rowless {
-                Guard::None
-            } else if names == 0 {
+            let guard = if names == 0 {
                 Guard::Version(self.heard[ix(a.rows[c])])
             } else {
                 name.clear();
@@ -252,6 +253,16 @@ impl KernelClient {
                 Guard::Lock(&name, Version::new(1, 1).expect("a version"))
             };
             self.put(key, value_of(c), guard, true);
+        }
+    }
+
+    /// A stream's asks, as `make`'s with no guard, in a loop of their own so the plain one pays
+    /// one test a step for them.
+    fn make_rowless(&mut self, a: &Asks, from: usize, count: usize) {
+        for c in from..from + count {
+            let (k0, k1) = a.keys[c];
+            let key = core::str::from_utf8(&a.src[k0..k1]).expect("a key is text");
+            self.put(key, value_of(c), Guard::None, true);
         }
     }
 
