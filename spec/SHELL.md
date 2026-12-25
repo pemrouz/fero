@@ -60,6 +60,7 @@ A server is one process with one dir and one port.
 <dir>/
   lock                               the lock record (2.4)
   takeover                           the takeover marker (2.4)
+  project                            the project (2.4)
   <either>.<epoch>.<pid>.<n>         its side file, hard-linked onto it, then removed
   e<epoch>/                          this life's folder
     boot-<epoch>                     the boot record
@@ -72,7 +73,7 @@ A server is one process with one dir and one port.
   retired-<epoch>/                   an earlier life's folder, renamed, then read only
 ```
 
-Every name in a life's folder carries its epoch (`dir-lease.14`). `lock` and `takeover` have fixed names, since a claim by hard link works only onto a name every contender knows.
+Every name in a life's folder carries its epoch (`dir-lease.14`). `lock`, `takeover` and `project` have fixed names, since a claim by hard link, and a read before the lock, work only on a name every contender knows.
 
 Nothing cuts the journal yet, so retired folders stay. Boot lists the `retired-*` folders and reads them in epoch order. It must not walk a chain of boot records instead: a life can crash after it renamed the old folder and before its own boot record is on disk, and the walk would lose the folders before it. A folder's end comes from the next folder's first chain number (2.5), as a segment's end comes from the next segment's name (`journal.4`).
 
@@ -238,7 +239,7 @@ Group segments and their indexes (`journal.9`) are slice 2's (V5-62).
 
 ### 2.4 The dir and its lock
 
-One process holds a dir at a time (`dir-lease.1` to `.18`). Every disk call, the reads of `/proc` and `/etc/machine-id` among them, goes through one trait, `io::disk::Disk`, so tests can make faults and power cuts on cue.
+One process holds a dir at a time (`dir-lease.1` to `.19`). Every disk call, the reads of `/proc` and `/etc/machine-id` among them, goes through one trait, `io::disk::Disk`, so tests can make faults and power cuts on cue.
 
 #### The lock record
 
@@ -286,7 +287,7 @@ A step that fails releases the lock.
 
 The life's own files go through `Files`, which refuses any name that does not carry the epoch before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`).
 
-A dir whose newest boot record names another project is refused `config`, naming both (`dir-lease.19`).
+A dir of another project is refused `config`, naming both (`dir-lease.19`): by `project` before step 1, or by step 4's boot record in a dir with none, which step 5 writes.
 
 ### 2.5 Boot
 

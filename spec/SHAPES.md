@@ -248,15 +248,16 @@ Rules that depend on it: `batch-checksum`, `journal`, `raft-log`, `raft-commit`,
 
 Shape state: **draft**. The journal, the lock file and the boot record are built in slice 1. Group segments and local snapshots come in slice 2. The store's objects come later still.
 
-Every file name carries the lease epoch of the process that wrote it, but `lock` and `takeover`. Those two keep fixed names, since a claim by hard link works only onto a name every contender knows; their side files carry the epoch being claimed. A holder writes only files of its own epoch. Files roll by a new file and an unlink, never by cutting in place *(checked: `dir-lease.14`, `dir-lease.18`)*.
+Every file name carries the lease epoch of the process that wrote it, but `lock`, `takeover` and `project`. The first two keep fixed names, since a claim by hard link works only onto a name every contender knows, and their side files carry the epoch being claimed; `project` is read before any lock. A holder writes only files of its own epoch. Files roll by a new file and an unlink, never by cutting in place *(checked: `dir-lease.14`, `dir-lease.18`)*.
 
-**The live folder** (spec/SHELL.md 1.3). A holder of epoch E keeps its own files in a folder of its own, `e<E>/`: its boot record, its journal segments, its spare segment, its tapes, node settings and hosts files, and its condemned file if it writes one. The next holder renames that folder to `retired-<E>/` before it reads it (`dir-lease.15`). `lock`, `takeover` and their side files sit in the dir itself.
+**The live folder** (spec/SHELL.md 1.3). A holder of epoch E keeps its own files in a folder of its own, `e<E>/`: its boot record, its journal segments, its spare segment, its tapes, node settings and hosts files, and its condemned file if it writes one. The next holder renames that folder to `retired-<E>/` before it reads it (`dir-lease.15`). `lock`, `takeover`, their side files and `project` sit in the dir itself.
 
 | File | Name (draft pick) | Holds | State |
 |---|---|---|---|
 | lock | `lock` | The holder, put in place in one atomic step: one line of text (spec/SHELL.md 2.4), `fero-lock 1 pid=<pid> start=<ticks> boot=<boot id> ns=<pid namespace> host=<machine id> epoch=<epoch> made=<ns>`; its touch time is the file's modified time, never a write of the line | S (fields), O question 16 for the encoding |
 | side file | `lock.<epoch>.<pid>.<n>`, `takeover.<epoch>.<pid>.<n>` | A lock record or a takeover marker, written whole, then hard-linked onto `lock` or `takeover`, then removed (`dir-lease.1`, `dir-lease.9`) | S (field, `dir-lease.1`), P (name) |
 | takeover marker | `takeover` | The heir taking over a stale lock (`dir-lease.9`), put in place as the lock is: the lock's line, starting `fero-takeover 1` (spec/SHELL.md 2.4) | S (field, `dir-lease.9`), P (name) |
+| project | `project` | The project's name in hex, one line, written and flushed at the dir's first open; read before the lock (`dir-lease.19`, spec/SHELL.md 2.4) | P |
 | live folder | `e<epoch>/` | This holder's own files, under the names below | S (the folder, `dir-lease.15`), P (name) |
 | boot record | `boot-<epoch>` | 6.2 | S (fields), P (name) |
 | journal segment | `journal-<epoch>-<first chain number>` | Journal rows, 6.4 | S (epoch in the name), P (the rest) |
