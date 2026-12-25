@@ -118,7 +118,8 @@ mod json {
     /// What a write's more flags say, each only when it is there, so a
     /// write with none prints as it did before them.
     fn more(x: X<'_>) -> String {
-        let ttl = if x.ttl == 0 { String::new() } else { format!(",\"ttl\":{}", num(x.ttl)) };
+        let given = x.ttl != 0 && x.ttl != wire::ask::TTL_KEPT;
+        let ttl = if given { format!(",\"ttl\":{}", num(x.ttl)) } else { String::new() };
         let tie = if x.tie { ",\"tie\":true" } else { "" };
         let op = x.op.map_or_else(String::new, |o| format!(",\"op\":{}", op(o)));
         format!("{ttl}{tie}{op}{}", if x.room { ",\"room\":true" } else { "" })

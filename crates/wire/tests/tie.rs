@@ -16,7 +16,7 @@ use wire::change::{Step, Type};
 use wire::frame::end_message;
 use wire::hand::{self, put_hand_in, put_number, Head, Outcome};
 use wire::op::Op;
-use wire::record::{put_change_record_more, put_set_record_more, Lock, More, Numbers, MARK_STREAM};
+use wire::record::{put_change_record_more, put_set_record_more, Ending, Lock, More, Numbers, MARK_STREAM};
 use wire::value::{put_value, Value, UNDEFINED};
 use wire::{Keys, Reader, Refused, Version};
 
@@ -195,7 +195,8 @@ fn i3_a_tied_record_is_bit_1_with_no_field() {
     };
     let change = Reader::new(&change_b).change(Type::Update, false, &mut Keys::new()).unwrap();
     let lock = Lock { name: "job", token: Version::new(1, 5).unwrap() };
-    for (end, lock, flags) in [(None, None, 0x02), (Some(1000), None, 0x03), (Some(1000), Some(lock), 0x07)] {
+    let e = Some(Ending { end: 1000, length: 30 });
+    for (end, lock, flags) in [(None, None, 0x02), (e, None, 0x03), (e, Some(lock), 0x07)] {
         let more = More { end, tie: true, lock };
         assert_eq!(more.flags(), flags);
         let without = More { tie: false, ..more };
@@ -207,7 +208,7 @@ fn i3_a_tied_record_is_bit_1_with_no_field() {
         // alone is set.
         assert_eq!(out.len(), plain.len() + usize::from(without.is_empty()));
         let rec = Reader::new(&out).record(&mut Keys::new()).unwrap();
-        assert_eq!((rec.tied(), rec.expiry(), rec.lock()), (true, end, lock));
+        assert_eq!((rec.tied(), rec.ending(), rec.lock()), (true, end, lock));
         assert!(!Reader::new(&plain).record(&mut Keys::new()).unwrap().tied());
         // An op's result, a touch or a merge's row: a set of a value.
         let mut out = Vec::new();

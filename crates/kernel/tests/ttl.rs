@@ -18,6 +18,11 @@
 //! - L12: the heap's bound;
 //! - L13: a seeded run against a plain model;
 //! - L14: a group whose rows have no end holds no table byte;
+//! - L15: a row's length (V5-81): what sets, keeps and drops it, `touch()`
+//!   with no ttl and its `bad-arg`, sent again too, and each length put
+//!   back by a batch put back, a loss, a drop and a gain, from an entry or
+//!   the bits alone; the table of the log end's own values empty once the
+//!   apply catches up, and on a follower always;
 //! - and each of the step's markers, switched off in a copy of this binary,
 //!   turns its tests red.
 //!
@@ -28,7 +33,7 @@ extern crate alloc;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
-use kernel::judge::{ABSENT_ROW, CONFLICT, FIELD_TTL, LEFT_OUT, TOO_LARGE};
+use kernel::judge::{ABSENT_ROW, BAD_ARG, CONFLICT, FIELD_TTL, LEFT_OUT, TOO_LARGE};
 use kernel::{CallAsk, Input, Reply};
 #[cfg(feature = "switch")]
 use rule::copy::bites;
@@ -36,9 +41,9 @@ use wire::change::{put_steps, Step};
 use wire::code::RETRY;
 use wire::edit::{set_at, Edit};
 use wire::hand::Outcome;
-use wire::record::{Body, Reason, HEAD_MOST};
+use wire::record::{Body, Ending, Outcome as RecordOutcome, Reason, HEAD_MOST};
 use wire::value::Value;
-use wire::{Keys, Reader};
+use wire::{Keys, Reader, Version};
 
 mod common;
 use common::ask::{add, batch, enc, obj, op, remove, set, touch, v, Ask, G, O, P};
@@ -68,6 +73,7 @@ struct Rec {
     path: Vec<String>,
     value: Option<Vec<u8>>,
     end: Option<u64>,
+    length: Option<u64>,
     reason: Option<Reason>,
 }
 
@@ -93,7 +99,8 @@ fn records(data: &[u8]) -> Vec<Rec> {
                 key: change.rows().bytes().to_vec(),
                 path,
                 value: change.value().map(<[u8]>::to_vec),
-                end: rec.expiry(),
+                end: rec.ending().map(|e| e.end),
+                length: rec.ending().map(|e| e.length),
                 reason: rec.reason(),
             });
         }
@@ -201,6 +208,21 @@ impl T {
         self.ends(self.lead, row).map_or(0, |e| e.1)
     }
 
+    /// Copy `i`'s lengths of `row`, applied and at the log end, 0 for none.
+    fn lengths(&self, i: usize, row: &str) -> (u64, u64) {
+        self.on[i].g.endings(&self.on[i].c, &key(row)).map_or((0, 0), |(a, e)| (a.length, e.length))
+    }
+
+    /// The leader's end and length at the log end of `row`.
+    fn ending_at_end(&self, row: &str) -> Ending {
+        self.on[self.lead].g.endings(&self.on[self.lead].c, &key(row)).map_or(Ending::NONE, |e| e.1)
+    }
+
+    /// The entries of copy `i`'s tables of the log end's own ends and ties.
+    fn moved(&self, i: usize) -> [u64; 2] {
+        self.on[i].g.moved()
+    }
+
     /// Copy `i`'s applied rows.
     fn rows(&self, i: usize) -> BTreeMap<Vec<u8>, Vec<u8>> {
         let mut out = BTreeMap::new();
@@ -210,13 +232,13 @@ impl T {
         out
     }
 
-    /// Copy `i`'s applied ends, by row.
-    fn applied_ends(&self, i: usize) -> BTreeMap<Vec<u8>, u64> {
+    /// Copy `i`'s applied ends and their lengths, by row.
+    fn applied_ends(&self, i: usize) -> BTreeMap<Vec<u8>, Ending> {
         self.rows(i)
             .keys()
             .filter_map(|k| {
-                let e = self.on[i].g.ends(&self.on[i].c, k).unwrap().0;
-                (e != 0).then(|| (k.clone(), e))
+                let e = self.on[i].g.endings(&self.on[i].c, k).unwrap().0;
+                (!e.is_none()).then(|| (k.clone(), e))
             })
             .collect()
     }
@@ -358,24 +380,30 @@ fn l3_what_moves_an_end() {
     assert_eq!(t.end_at_end("x"), 1_500);
     t.through(1_100);
     assert_eq!((t.ends(0, "x"), t.ends(1, "x")), (Some((1_500, 1_500)), Some((1_500, 1_500))));
+    assert_eq!((t.lengths(0, "x"), t.lengths(1, "x")), ((500, 500), (500, 500)), "its length, the ttl");
     // A plain set clears it.
     t.ask(set("x", &[], row.clone()));
     assert_eq!(t.end_at_end("x"), 0, "a plain set clears the end at the log end");
+    assert_eq!(t.lengths(0, "x"), (500, 0), "and its length");
     t.through(1_200);
     assert_eq!((t.ends(0, "x"), t.ends(1, "x")), (Some((0, 0)), Some((0, 0))));
+    assert_eq!((t.lengths(0, "x"), t.lengths(1, "x")), ((0, 0), (0, 0)));
     // A new ttl moves it; a field write keeps it.
     t.ask(set("x", &[], row.clone()).ttl(1_000));
     assert_eq!(t.end_at_end("x"), 2_200);
     t.through(1_300);
     t.ask(set("x", &["b"], Value::Int(2)));
     assert_eq!(t.end_at_end("x"), 2_200, "a field write keeps the end");
+    assert_eq!(t.lengths(0, "x"), (1_000, 1_000), "and its length");
     t.through(1_400);
     assert_eq!((t.ends(0, "x"), t.ends(1, "x")), (Some((2_200, 2_200)), Some((2_200, 2_200))));
+    assert_eq!((t.lengths(0, "x"), t.lengths(1, "x")), ((1_000, 1_000), (1_000, 1_000)));
     // A remove drops it.
     t.ask(remove("x", &[]));
     assert_eq!(t.end_at_end("x"), 0);
     t.through(1_500);
     assert_eq!((t.ends(0, "x"), t.ends(1, "x")), (Some((0, 0)), Some((0, 0))));
+    assert_eq!((t.lengths(0, "x"), t.lengths(1, "x")), ((0, 0), (0, 0)));
     // A whole-row op with a ttl sets the end it carries; one without clears.
     t.ask(set("n", &[], Value::Int(1)));
     t.through(1_600);
@@ -383,12 +411,15 @@ fn l3_what_moves_an_end() {
     assert_eq!(t.end_at_end("n"), 1_900, "a whole-row op with a ttl");
     t.through(1_700);
     assert_eq!((t.ends(0, "n"), t.ends(1, "n")), (Some((1_900, 1_900)), Some((1_900, 1_900))));
+    assert_eq!((t.lengths(0, "n"), t.lengths(1, "n")), ((300, 300), (300, 300)));
     assert_eq!(t.value(1, "n"), t.value(0, "n"));
     t.ask(add("n", &[], Value::Int(5)));
     assert_eq!(t.end_at_end("n"), 0, "a whole-row op without one");
     t.through(1_800);
     assert_eq!((t.ends(0, "n"), t.ends(1, "n")), (Some((0, 0)), Some((0, 0))));
+    assert_eq!((t.lengths(0, "n"), t.lengths(1, "n")), ((0, 0), (0, 0)));
     assert_eq!(t.on[0].g.expiry().2, 0, "no table entry is left");
+    assert_eq!((t.moved(0), t.moved(1)), ([0, 0], [0, 0]), "nor one of the log end's own");
 }
 
 /// L4: a ttl write, a touch and an `expired` guard on a row with an end,
@@ -576,22 +607,23 @@ fn handed(t: &mut T, number: u64, whole: bool, writes: &[Ask]) -> (Vec<u8>, Opti
 
 /// A whole-row set of `row` with a ttl of 100, its record's most with the
 /// ttl's bytes `under` bytes below an empty batch's room, past it when
-/// `under` is below 11 (`filling`'s most has no ttl).
+/// `under` is below 19 (`filling`'s most has no ttl).
 fn ttl_set(row: &str, under: u64) -> Ask {
     set(row, &[], Value::Bytes(vec![0; filling(row, under)])).ttl(100)
 }
 
 /// L7, a ttl's bytes at the cap (pick 8): a record with a ttl holds up to
-/// 11 bytes more than the same write's most without one ([`ttl_set`]).
+/// 19 bytes more than the same write's most without one ([`ttl_set`]): an
+/// end and its length.
 /// Here a single write, one byte past the room and at it.
 #[test]
 fn l7_a_single_writes_ttl_is_reckoned_at_the_cap() {
     let mut t = T::new();
     t.seal(1_000);
-    let n = t.ask(ttl_set("big", 10));
-    assert_eq!(t.code(n), TOO_LARGE, "a ttl's 11 bytes past the room");
-    let n = t.ask(ttl_set("big", 11));
-    assert_eq!(t.code(n), 0, "a ttl's 11 bytes at the room");
+    let n = t.ask(ttl_set("big", 18));
+    assert_eq!(t.code(n), TOO_LARGE, "a ttl's 19 bytes past the room");
+    let n = t.ask(ttl_set("big", 19));
+    assert_eq!(t.code(n), 0, "a ttl's 19 bytes at the room");
     let data = t.seal(1_100).expect("the set");
     assert!(u64::try_from(data.len()).unwrap() <= CAP, "a batch of {} bytes", data.len());
     assert_eq!(records(&data)[0].end, Some(1_100));
@@ -605,9 +637,9 @@ fn l7_a_batch_items_ttl_is_reckoned_at_the_cap() {
     t.seal(1_000);
     let small = set("s", &[], Value::Int(1));
     let room = RECORD_MOST + u64::try_from(key("s").len() + 1 + enc(&Value::Int(1)).len()).unwrap();
-    let n = t.ask(batch(&[ttl_set("big", room + 10), small.clone()]));
+    let n = t.ask(batch(&[ttl_set("big", room + 18), small.clone()]));
     assert_eq!(t.code(n), TOO_LARGE, "a batch whose item's ttl takes it past the room");
-    let n = t.ask(batch(&[ttl_set("big", room + 11), small]));
+    let n = t.ask(batch(&[ttl_set("big", room + 19), small]));
     assert_eq!(t.code(n), 0, "a batch whose item's ttl takes it to the room");
     let data = t.seal(1_100).expect("the batch");
     assert!(u64::try_from(data.len()).unwrap() <= CAP, "a batch of {} bytes", data.len());
@@ -620,7 +652,7 @@ fn l7_a_batch_items_ttl_is_reckoned_at_the_cap() {
 fn l7_a_hand_ins_ttl_is_reckoned_at_the_cap() {
     let mut t = T::new();
     t.seal(1_000);
-    let cases = [(1, true, 10, TOO_LARGE), (2, false, 10, TOO_LARGE), (3, true, 11, 0), (4, false, 11, 0)];
+    let cases = [(1, true, 18, TOO_LARGE), (2, false, 18, TOO_LARGE), (3, true, 19, 0), (4, false, 19, 0)];
     for (number, whole, under, want) in cases {
         let ctx = format!("{under} below the room, whole: {whole}");
         call(&mut t, number);
@@ -641,9 +673,9 @@ fn l7_a_hand_ins_ttl_is_reckoned_at_the_cap() {
 }
 
 /// L8: `touch` resets the end and keeps the value at the log end and the
-/// row's place; a row not there is `absent-row`; with no ttl it is left
-/// out; with a guard it is judged; one whose record passes an empty batch
-/// is `too-large`.
+/// row's place; a row not there is `absent-row`; with no ttl it keeps the
+/// row's length (L15 has the rest); with a guard it is judged; one whose
+/// record passes an empty batch is `too-large`.
 #[test]
 fn l8_touch() {
     let mut t = T::new();
@@ -657,7 +689,6 @@ fn l8_touch() {
     t.seal(1_150);
     let n = t.ask(touch("x", 5_000));
     assert_eq!(t.code(n), 0);
-    let version = t.answer(n).version.unwrap();
     assert_eq!(t.end_at_end("x"), 6_150);
     t.through(1_200);
     let want = enc(&obj(&[("a", Value::Int(1)), ("b", Value::Int(2))]));
@@ -667,7 +698,9 @@ fn l8_touch() {
     let a = t.ask(touch("nope", 100));
     assert_eq!(t.code(a), ABSENT_ROW);
     let b = t.ask(touch("x", 0));
-    assert_eq!(t.code(b), LEFT_OUT, "a touch with no ttl");
+    assert_eq!(t.code(b), 0, "a touch with no ttl");
+    assert_eq!(t.ending_at_end("x"), Ending { end: 1_200 + 5_000, length: 5_000 }, "W + the row's length");
+    let version = t.answer(b).version.unwrap();
     let c = t.ask(touch("x", 100).guard(G::Version(version + 7)));
     assert_eq!(t.code(c), CONFLICT);
     let d = t.ask(touch("x", 100).guard(G::Version(version)));
@@ -832,19 +865,75 @@ fn l12_the_heap_holds_its_bound() {
     }
 }
 
-/// L13's plain model of the log end: each row there, with its end.
+/// L12: an end gone at the log end before its apply, by a plain set, has
+/// no entry of the log end's own, only its row's bit, and a heap made
+/// again while it waits leaves its pair, which counts not live.
+#[test]
+fn l12_an_end_gone_before_its_apply_is_not_live() {
+    let mut t = T::new();
+    t.seal(1_000);
+    t.ask(set("gone", &[], Value::Int(1)).ttl(1_000_000));
+    t.through(1_000);
+    t.ask(set("gone", &[], Value::Int(2)));
+    assert_eq!((t.ends(0, "gone"), t.moved(0)), (Some((1_001_000, 0)), [0, 0]));
+    for i in 1..=200u64 {
+        t.ask(set("x", &[], Value::Int(1)).ttl(1_000 + i));
+        let (_, pairs, _, live) = t.on[0].g.expiry();
+        assert_eq!(live, 1, "only x's, at move {i}");
+        assert!(pairs <= 2 * live + 1 + 64, "{pairs} pairs at move {i}: the bound counts the one gone");
+    }
+    t.through(1_100);
+    assert_eq!((t.ends(0, "gone"), t.on[0].g.expiry().3), (Some((0, 0)), 1));
+}
+
+/// L12: ends gone at the log end before their apply, more than half of
+/// all, keep their pairs in a heap made again, and the heap's bound counts
+/// them, so it is not made again at each new end while they wait.
+#[test]
+fn l12_many_ends_gone_before_their_apply_do_not_make_the_heap_again_at_each_end() {
+    let mut t = T::new();
+    t.seal(1_000);
+    let rows: Vec<String> = (0..200).map(|i| format!("r{i}")).collect();
+    for r in &rows {
+        t.ask(set(r, &[], Value::Int(1)).ttl(1_000_000));
+    }
+    t.through(1_000);
+    for r in &rows[..150] {
+        t.ask(set(r, &[], Value::Int(2)));
+    }
+    assert_eq!(t.on[0].g.expiry().3, 50);
+    // The first new end makes the heap again from the 200 applied ends
+    // and its own; then each adds one pair, and none makes it again.
+    for i in 1..=100u64 {
+        t.ask(set("x", &[], Value::Int(1)).ttl(1_000 + i));
+        let (_, pairs, _, live) = t.on[0].g.expiry();
+        assert_eq!((pairs, live), (200 + i, 51), "no heap made again at move {i}");
+    }
+    // Once the apply catches up, the gone ends are not applied either: x's
+    // place, made there, makes the heap again from the 51 live ends alone,
+    // and the next new end adds its pair.
+    t.through(1_100);
+    assert_eq!((t.on[0].g.expiry().1, t.on[0].g.expiry().3), (51, 51), "made again as the apply caught up");
+    t.ask(set("x", &[], Value::Int(1)).ttl(5_000));
+    let (_, pairs, _, live) = t.on[0].g.expiry();
+    assert_eq!((pairs, live), (52, 51));
+}
+
+/// L13's plain model of the log end: each row there, with its end and
+/// its length.
 #[derive(Default)]
 struct Model {
-    rows: BTreeMap<String, u64>,
+    rows: BTreeMap<String, Ending>,
     now: Option<u64>,
 }
 
-/// L13's fold of the committed log: each row's value and end.
-fn fold(log: &mut BTreeMap<Vec<u8>, (Vec<u8>, u64)>, recs: &[Rec]) {
+/// L13's fold of the committed log: each row's value, end and length.
+fn fold(log: &mut BTreeMap<Vec<u8>, (Vec<u8>, Ending)>, recs: &[Rec]) {
     for r in recs {
         match (&r.value, r.path.is_empty()) {
             (Some(value), true) => {
-                log.insert(r.key.clone(), (value.clone(), r.end.unwrap_or(0)));
+                let e = Ending { end: r.end.unwrap_or(0), length: r.length.unwrap_or(0) };
+                log.insert(r.key.clone(), (value.clone(), e));
             }
             (Some(value), false) => {
                 let Some(row) = log.get_mut(&r.key) else { continue };
@@ -866,11 +955,13 @@ fn fold(log: &mut BTreeMap<Vec<u8>, (Vec<u8>, u64)>, recs: &[Rec]) {
 }
 
 /// L13: seeded, 200 runs: sets with and without a ttl, field writes,
-/// removes, touches, `expired` guards, seals at rising times, applies at
-/// random lags, and now and then a loss and a gain, the new leader's tail
-/// holding batches not yet applied; every answer, every expiry, and every
-/// row and end on the leader and the follower read as a plain model reads
-/// them.
+/// removes, touches with a ttl and with none, `expired` guards, seals at
+/// rising times, applies at random lags, and now and then a loss and a
+/// gain, the new leader's tail holding batches not yet applied; every
+/// answer, every expiry, and every row, end and length on the leader and
+/// the follower, in both layers, read as a plain model reads them, and the
+/// tables of the log end's own values are empty on the follower and once
+/// the leader's apply catches up.
 #[test]
 fn l13_seeded_runs_read_as_a_plain_model() {
     for seed in 1..=200u64 {
@@ -882,14 +973,14 @@ fn run(seed: u64) {
     let mut r = Seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let mut t = T::new();
     let mut m = Model::default();
-    let mut log: BTreeMap<Vec<u8>, (Vec<u8>, u64)> = BTreeMap::new();
+    let mut log: BTreeMap<Vec<u8>, (Vec<u8>, Ending)> = BTreeMap::new();
     let mut clock = 1_000u64;
     let names = ["r0", "r1", "r2", "r3", "r4", "r5"];
     for step in 0..120i32 {
         let row = names[usize::try_from(r.below(6)).unwrap()];
         let ttl = [0, 0, 10, 20, 30, 50][usize::try_from(r.below(6)).unwrap()];
         let there = m.rows.contains_key(row);
-        let end = m.rows.get(row).copied().unwrap_or(0);
+        let Ending { end, length } = m.rows.get(row).copied().unwrap_or_default();
         let ctx = format!("seed {seed} step {step} {row}");
         match r.below(10) {
             0..=2 => {
@@ -898,7 +989,8 @@ fn run(seed: u64) {
                     assert_eq!(t.code(n), RETRY, "{ctx}");
                 } else {
                     assert_eq!(t.code(n), 0, "{ctx}");
-                    m.rows.insert(row.to_string(), if ttl == 0 { 0 } else { m.now.unwrap() + ttl });
+                    let e = if ttl == 0 { Ending::NONE } else { Ending { end: m.now.unwrap() + ttl, length: ttl } };
+                    m.rows.insert(row.to_string(), e);
                 }
             }
             3 => {
@@ -911,17 +1003,20 @@ fn run(seed: u64) {
                 m.rows.remove(row);
             }
             5 => {
-                let ttl = ttl.max(10);
+                // A touch with no ttl one time in three: W + the row's
+                // length, `bad-arg` on a row with none.
+                let ttl = if r.below(3) == 0 { 0 } else { ttl.max(10) };
                 let n = t.ask(touch(row, ttl));
-                let want = match (m.now, there) {
-                    (None, _) => RETRY,
-                    (Some(_), false) => ABSENT_ROW,
-                    (Some(now), true) => {
-                        m.rows.insert(row.to_string(), now + ttl);
+                let want = match (m.now, there, if ttl == 0 { length } else { ttl }) {
+                    (None, _, _) => RETRY,
+                    (Some(_), false, _) => ABSENT_ROW,
+                    (Some(_), true, 0) => BAD_ARG,
+                    (Some(now), true, length) => {
+                        m.rows.insert(row.to_string(), Ending { end: now + length, length });
                         0
                     }
                 };
-                assert_eq!(t.code(n), want, "{ctx}");
+                assert_eq!(t.code(n), want, "{ctx}: a touch with ttl {ttl}");
             }
             6 => {
                 let n = t.ask(set(row, &[], obj(&[("e", Value::Int(1))])).guard(G::Expired));
@@ -934,7 +1029,7 @@ fn run(seed: u64) {
                 };
                 assert_eq!(t.code(n), want, "{ctx}");
                 if want == 0 {
-                    m.rows.insert(row.to_string(), 0);
+                    m.rows.insert(row.to_string(), Ending::NONE);
                 }
             }
             7 | 8 => {
@@ -943,7 +1038,7 @@ fn run(seed: u64) {
                 m.now = Some(clock);
                 let mut want: BTreeSet<Vec<u8>> = BTreeSet::new();
                 m.rows.retain(|k, e| {
-                    let goes = *e != 0 && *e < clock;
+                    let goes = e.end != 0 && e.end < clock;
                     if goes {
                         want.insert(key(k));
                     }
@@ -970,7 +1065,7 @@ fn run(seed: u64) {
                     // tail.
                     clock += 1;
                     t.seal(clock);
-                    m.rows.retain(|_, e| *e == 0 || *e >= clock);
+                    m.rows.retain(|_, e| e.end == 0 || e.end >= clock);
                     let lag = usize::try_from(r.below(3)).unwrap();
                     while t.leader().unapplied().len() > lag {
                         fold(&mut log, &records(&t.leader().unapplied()[0].2));
@@ -985,17 +1080,24 @@ fn run(seed: u64) {
     }
 }
 
-/// L13's check: both copies' applied rows and ends are the log's fold, and
-/// the leader's ends at the log end are the model's.
-fn check(t: &T, m: &Model, log: &BTreeMap<Vec<u8>, (Vec<u8>, u64)>, ctx: &str) {
+/// L13's check: both copies' applied rows, ends and lengths are the log's
+/// fold, and the leader's at the log end are the model's; the follower's
+/// table of the log end's own values is empty, and the leader's too once
+/// every batch is applied.
+fn check(t: &T, m: &Model, log: &BTreeMap<Vec<u8>, (Vec<u8>, Ending)>, ctx: &str) {
     let rows: BTreeMap<Vec<u8>, Vec<u8>> = log.iter().map(|(k, v)| (k.clone(), v.0.clone())).collect();
-    let ends: BTreeMap<Vec<u8>, u64> = log.iter().filter(|(_, v)| v.1 != 0).map(|(k, v)| (k.clone(), v.1)).collect();
+    let ends: BTreeMap<Vec<u8>, Ending> =
+        log.iter().filter(|(_, v)| !v.1.is_none()).map(|(k, v)| (k.clone(), v.1)).collect();
     for i in 0..2 {
         assert_eq!(t.rows(i), rows, "{ctx}: copy {i}'s rows");
-        assert_eq!(t.applied_ends(i), ends, "{ctx}: copy {i}'s applied ends");
+        assert_eq!(t.applied_ends(i), ends, "{ctx}: copy {i}'s applied ends and lengths");
     }
     for (row, &end) in &m.rows {
-        assert_eq!(t.end_at_end(row), end, "{ctx}: {row}'s end at the log end");
+        assert_eq!(t.ending_at_end(row), end, "{ctx}: {row}'s end and length at the log end");
+    }
+    assert_eq!(t.moved(1 - t.lead), [0, 0], "{ctx}: the follower's table of the log end's own");
+    if t.on[t.lead].unapplied().is_empty() {
+        assert_eq!(t.moved(t.lead), [0, 0], "{ctx}: the leader's, its apply caught up");
     }
 }
 
@@ -1014,6 +1116,232 @@ fn l14_rows_with_no_end_hold_no_table_byte() {
     for i in 0..2 {
         let (_, pairs, entries, live) = t.on[i].g.expiry();
         assert_eq!((pairs, entries, live), (0, 0, 0), "copy {i}");
+    }
+}
+
+/// L15: a row's length (V5-81; 5.13 picks 4, 6 and 7), the ttl its end
+/// came from: what sets, keeps and drops it on both layers and both
+/// copies, `touch()` with no ttl and its `bad-arg`, a lock between an end
+/// and its length, and the table of the log end's own values, which only
+/// a leader whose judge is past its apply fills.
+#[test]
+fn l15_what_sets_keeps_and_drops_a_length() {
+    let mut t = T::new();
+    t.seal(1_000);
+    let row = obj(&[("a", Value::Int(1))]);
+    // A key with no place yet keeps its length in the overlay's table.
+    t.ask(set("x", &[], row.clone()).ttl(500));
+    assert_eq!((t.lengths(0, "x"), t.moved(0)), ((0, 500), [0, 0]));
+    t.through(1_100);
+    assert_eq!((t.lengths(0, "x"), t.lengths(1, "x")), ((500, 500), (500, 500)));
+    // A new ttl judged: the log end's own sits in its table, and a field
+    // write keeps it.
+    t.ask(set("x", &[], row.clone()).ttl(2_000));
+    t.ask(set("x", &["b"], Value::Int(2)));
+    assert_eq!((t.lengths(0, "x"), t.moved(0), t.moved(1)), ((500, 2_000), [1, 0], [0, 0]));
+    t.seal(1_200).expect("the set and the field write");
+    // `touch()` with no ttl: W + the log end's length, not the applied one.
+    let n = t.ask(touch("x", 0));
+    assert_eq!(t.code(n), 0);
+    let touched = Ending { end: 1_200 + 2_000, length: 2_000 };
+    assert_eq!(t.ending_at_end("x"), touched);
+    let recs = t.through(1_300);
+    assert_eq!(recs.last().map(|r| (r.end, r.length)), Some((Some(3_200), Some(2_000))), "its record");
+    for i in 0..2 {
+        assert_eq!(t.on[i].g.endings(&t.on[i].c, &key("x")), Some((touched, touched)), "copy {i}");
+        assert_eq!(t.moved(i), [0, 0], "copy {i}: the apply caught up");
+    }
+    // A touch with a ttl gives it a new length.
+    t.ask(touch("x", 700));
+    assert_eq!(t.lengths(0, "x"), (2_000, 700));
+    t.through(1_400);
+    assert_eq!((t.lengths(0, "x"), t.lengths(1, "x")), ((700, 700), (700, 700)));
+    // A plain set drops it at the log end, which the row's bit says with no
+    // entry of the log end's own: `touch()` with no ttl is then `bad-arg`,
+    // though the row has one applied, and its guard comes first.
+    let s = t.ask(set("x", &[], row.clone()));
+    let vs = t.answer(s).version.unwrap();
+    assert_eq!((t.lengths(0, "x"), t.moved(0)), ((700, 0), [0, 0]));
+    let n = t.ask(touch("x", 0).guard(G::Version(vs + 7)));
+    assert_eq!(t.code(n), CONFLICT, "the guard first");
+    let n = t.ask(touch("x", 0).guard(G::Version(vs)));
+    assert_eq!(t.code(n), BAD_ARG, "no end at the log end");
+    assert_eq!(t.lengths(0, "x"), (700, 0), "a refusal moves nothing");
+    t.through(1_500);
+    assert_eq!((t.lengths(0, "x"), t.lengths(1, "x")), ((0, 0), (0, 0)));
+    let n = t.ask(touch("x", 0));
+    assert_eq!(t.code(n), BAD_ARG, "no end in either layer");
+    let n = t.ask(touch("nope", 0));
+    assert_eq!(t.code(n), ABSENT_ROW);
+    // A whole-row op with a ttl sets one, and a touch with none keeps it.
+    t.ask(set("n", &[], Value::Int(1)));
+    t.through(1_600);
+    t.ask(add("n", &[], Value::Int(5)).ttl(300));
+    let n = t.ask(touch("n", 0));
+    assert_eq!((t.code(n), t.ending_at_end("n")), (0, Ending { end: 1_900, length: 300 }));
+    // A remove drops it, and so does an expiry.
+    t.through(1_700);
+    t.ask(remove("n", &[]));
+    assert_eq!(t.lengths(0, "n"), (300, 0));
+    t.through(1_800);
+    assert_eq!((t.lengths(0, "n"), t.lengths(1, "n")), ((0, 0), (0, 0)));
+    t.ask(set("e", &[], Value::Int(1)).ttl(150));
+    t.through(1_900);
+    assert_eq!((t.lengths(0, "e"), t.lengths(1, "e")), ((150, 150), (150, 150)));
+    let recs = t.through(2_000);
+    assert_eq!(recs.iter().map(|r| r.key.clone()).collect::<Vec<_>>(), [key("e")], "e's expiry");
+    assert_eq!((t.lengths(0, "e"), t.lengths(1, "e")), ((0, 0), (0, 0)));
+    // A lock between an end and its length (SHAPES 5.2): the leader applies
+    // it from its tail rows, the follower from the bytes.
+    let lock = Version::new(0, 3).unwrap();
+    t.ask(set("k", &[], row.clone()).ttl(900).under("job", lock));
+    let n = t.ask(touch("k", 0).under("job", lock));
+    assert_eq!((t.code(n), t.ending_at_end("k")), (0, Ending { end: 2_900, length: 900 }));
+    let recs = t.through(2_100);
+    assert_eq!(recs.iter().map(|r| r.length).collect::<Vec<_>>(), [Some(900), Some(900)]);
+    assert_eq!((t.lengths(0, "k"), t.lengths(1, "k")), ((900, 900), (900, 900)));
+    assert_eq!((t.moved(0), t.moved(1)), ([0, 0], [0, 0]));
+}
+
+/// A batch's refusals: each outcome record's number and code.
+fn refusals(data: &[u8]) -> Vec<(u64, u8)> {
+    let mut keys = Keys::new();
+    let batch = wire::batch::read(data, &mut keys).expect("a sealed batch reads strictly");
+    let mut out = Vec::new();
+    for rec in batch.records() {
+        if let Body::Outcome { numbers, outcome: RecordOutcome::Refusal(code), .. } = rec.body {
+            out.push((numbers.number, code));
+        }
+    }
+    out
+}
+
+/// L15, sent again: `touch()` with no ttl on a row with no end is
+/// `bad-arg`, a final refusal. A first send's refusal is left out of the
+/// log and a copy sent again is judged and logged (`client-sessions.7`),
+/// so each later copy, to the same leader and to the next after a switch,
+/// is told `bad-arg` from the log, though the row has an end by then and a
+/// judge would take it.
+#[test]
+fn l15_a_touch_with_no_ttl_sent_again_is_told_bad_arg_from_the_log() {
+    let mut t = T::new();
+    t.seal(1_000);
+    t.ask(set("x", &[], Value::Int(1)));
+    t.through(1_100);
+    let a = touch("x", 0);
+    let n = t.ask(a.clone());
+    assert_eq!(t.code(n), BAD_ARG, "the first send");
+    assert_eq!(t.leader().count(), 0, "the first send's refusal is left out of the log");
+    t.ask(a.clone().again(n, 1));
+    assert_eq!(t.code(n), BAD_ARG, "copy 1, judged");
+    let data = t.seal(1_200).expect("copy 1's refusal");
+    assert_eq!(refusals(&data), [(n, BAD_ARG)], "copy 1's refusal is logged");
+    t.apply_all();
+    t.ask(set("x", &[], Value::Int(2)).ttl(500));
+    t.through(1_300);
+    let ended = Ending { end: 1_700, length: 500 };
+    assert_eq!(t.ending_at_end("x"), ended);
+    t.ask(a.clone().again(n, 2));
+    assert_eq!(t.code(n), BAD_ARG, "copy 2, from the log");
+    t.switch();
+    t.ask(a.again(n, 3));
+    assert_eq!(t.code(n), BAD_ARG, "copy 3, from the log on the next leader");
+    assert_eq!(t.leader().count(), 0, "nothing judged");
+    assert_eq!(t.ending_at_end("x"), ended, "the row as it was");
+}
+
+/// L15, put back: a batch put back puts each length back with its end; a
+/// loss puts the log end's back to the applied ones; a gain folds the
+/// tail's in, a key with no place and a lock among them; a drop builds
+/// them again from the tail it keeps. The table of the log end's own
+/// values empties each time the log end meets the applied state.
+#[test]
+fn l15_each_length_is_put_back() {
+    let mut t = T::new();
+    t.seal(1_000);
+    t.ask(set("a", &[], Value::Int(1)).ttl(500));
+    t.through(1_100);
+    let refused = |v: i32| set("a", &[], Value::Int(v)).guard(G::Version(99));
+    // A batch put back on a row whose log end is its applied state.
+    let n = t.ask(batch(&[set("a", &[], Value::Int(2)).ttl(9_000), refused(3)]));
+    assert_eq!(t.code(n), CONFLICT);
+    assert_eq!((t.ending_at_end("a"), t.moved(0)), (Ending { end: 1_500, length: 500 }, [0, 0]));
+    // On a row whose log end the judge moved already: back to that, its
+    // entry kept; a plain set's clearing put back the same way.
+    t.ask(set("a", &[], Value::Int(4)).ttl(700));
+    let moved = Ending { end: 1_800, length: 700 };
+    let n = t.ask(batch(&[set("a", &[], Value::Int(5)).ttl(9_000), set("b", &[], Value::Int(5)), refused(6)]));
+    assert_eq!(t.code(n), CONFLICT);
+    assert_eq!((t.ending_at_end("a"), t.moved(0)), (moved, [1, 0]));
+    let n = t.ask(batch(&[set("a", &[], Value::Int(5)), refused(6)]));
+    assert_eq!(t.code(n), CONFLICT);
+    assert_eq!((t.ending_at_end("a"), t.moved(0)), (moved, [1, 0]));
+    t.through(1_200);
+    assert_eq!((t.lengths(0, "a"), t.lengths(1, "a")), ((700, 700), (700, 700)));
+    assert_eq!((t.moved(0), t.moved(1)), ([0, 0], [0, 0]));
+    // A loss and a gain, the tail holding a new length for a row with a
+    // place and one for a key with none, under a lock.
+    t.ask(set("a", &[], Value::Int(7)).ttl(4_000));
+    t.ask(set("c", &[], Value::Int(1)).ttl(300).under("job", Version::new(0, 2).unwrap()));
+    t.seal(1_300).expect("the sets");
+    let old = t.lead;
+    assert_eq!((t.moved(old), t.moved(1 - old)), ([1, 0], [0, 0]));
+    t.switch();
+    let new = t.lead;
+    assert_eq!((t.lengths(old, "a"), t.moved(old)), ((700, 700), [0, 0]), "the loss puts it back");
+    assert_eq!((t.lengths(new, "a"), t.moved(new)), ((700, 4_000), [1, 0]), "the gain folds the tail's in");
+    assert_eq!(t.lengths(new, "c"), (0, 300), "a key with no place: its length after its lock");
+    t.apply_all();
+    for i in 0..2 {
+        assert_eq!((t.lengths(i, "a"), t.lengths(i, "c"), t.moved(i)), ((4_000, 4_000), (300, 300), [0, 0]), "{i}");
+    }
+    // A drop: the log end built again without the batch dropped, from the
+    // tail before it.
+    t.seal(1_400);
+    t.ask(set("a", &[], Value::Int(8)).ttl(9_000));
+    let l = t.leader();
+    assert!(!l.at(1_450).seal().is_empty());
+    l.drop_batch(None);
+    assert_eq!((t.lengths(new, "a"), t.moved(new)), ((4_000, 4_000), [0, 0]), "the drop puts it back");
+    t.ask(set("a", &[], Value::Int(9)).ttl(600));
+    t.seal(1_500).expect("a's set, placed and not applied");
+    t.ask(set("a", &[], Value::Int(10)).ttl(9_000));
+    let l = t.leader();
+    assert!(!l.at(1_550).seal().is_empty());
+    l.drop_batch(None);
+    assert_eq!((t.lengths(new, "a"), t.moved(new)), ((4_000, 600), [1, 0]), "built again from the tail");
+    t.apply_all();
+    for i in 0..2 {
+        assert_eq!((t.lengths(i, "a"), t.moved(i)), ((600, 600), [0, 0]), "{i}");
+    }
+}
+
+/// L15, put back from the bits alone: a row whose log end has no end over
+/// one applied, which only its place's bits say, with no entry in the
+/// table of the log end's own values, gets the applied end and length
+/// back at a drop and at a loss.
+#[test]
+fn l15_no_end_at_the_log_end_over_one_applied_is_put_back() {
+    let mut t = T::new();
+    t.seal(1_000);
+    t.ask(set("a", &[], Value::Int(1)).ttl(500));
+    t.ask(set("b", &[], Value::Int(1)).ttl(800));
+    t.through(1_100);
+    let ended = ((500, 500), (800, 800), [0, 0]);
+    for put_back in ["a drop", "a loss"] {
+        // A plain set and a remove: no end at the log end, by the bits.
+        t.ask(set("a", &[], Value::Int(2)));
+        t.ask(remove("b", &[]));
+        let l = t.lead;
+        assert_eq!((t.lengths(l, "a"), t.lengths(l, "b"), t.moved(l)), ((500, 0), (800, 0), [0, 0]), "{put_back}");
+        if put_back == "a drop" {
+            let lead = t.leader();
+            assert!(!lead.at(1_150).seal().is_empty());
+            lead.drop_batch(None);
+        } else {
+            t.switch();
+        }
+        assert_eq!((t.lengths(l, "a"), t.lengths(l, "b"), t.moved(l)), ended, "{put_back} puts them back");
     }
 }
 

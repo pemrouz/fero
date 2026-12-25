@@ -110,7 +110,7 @@ fn records(data: &[u8]) -> Vec<Rec> {
             _ => "other".to_string(),
         };
         let lock = r.lock().map(|l| (l.name.to_string(), l.token));
-        out.push(Rec { what, end: r.expiry(), lock });
+        out.push(Rec { what, end: r.ending().map(|e| e.end), lock });
     }
     out
 }
@@ -687,9 +687,9 @@ fn f2_a_locks_bytes_are_reckoned_at_the_cap() {
 }
 
 /// F2: a single write with a ttl and a lock is reckoned with both
-/// (`Group::one`): the ttl's 11 bytes and the lock's 7. A set whose
-/// record's most is 18 bytes below an empty batch's room is taken with
-/// both, and one 17 below is `too-large`, though it fits with either
+/// (`Group::one`): the ttl's 19 bytes and the lock's 7. A set whose
+/// record's most is 26 bytes below an empty batch's room is taken with
+/// both, and one 25 below is `too-large`, though it fits with either
 /// alone.
 #[test]
 fn f2_a_ttl_beside_a_lock_is_reckoned_at_the_cap() {
@@ -705,10 +705,10 @@ fn f2_a_ttl_beside_a_lock_is_reckoned_at_the_cap() {
         assert!(u64::try_from(j.at(1_100).seal().len()).unwrap() <= CAP);
         code
     };
-    assert_eq!(write(17, true, false), DONE, "a ttl alone fits");
-    assert_eq!(write(17, false, true), DONE, "a lock alone fits");
-    assert_eq!(write(17, true, true), TOO_LARGE, "both: a byte past the room");
-    assert_eq!(write(18, true, true), DONE, "both: at the room");
+    assert_eq!(write(25, true, false), DONE, "a ttl alone fits");
+    assert_eq!(write(25, false, true), DONE, "a lock alone fits");
+    assert_eq!(write(25, true, true), TOO_LARGE, "both: a byte past the room");
+    assert_eq!(write(26, true, true), DONE, "both: at the room");
 }
 
 /// F2: a batch's item under a lock is reckoned with the lock's bytes: the

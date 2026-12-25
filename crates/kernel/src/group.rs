@@ -11,7 +11,7 @@ use crate::chunks::{Chunks, Share};
 use crate::effect::Effects;
 use crate::expiry::Expiry;
 use crate::fences::Fences;
-use crate::index::Index;
+use crate::index::{place_key, Index};
 use crate::input::{GroupOpts, Held, Input, NoneHeld};
 use crate::judge::Warm;
 use crate::lapse::Lapses;
@@ -149,8 +149,8 @@ impl Group {
             walk: Walk::default(),
             lapses: Lapses::default(),
             whole: Whole::default(),
-            expiry: Expiry::default(),
-            ties: Ties::default(),
+            expiry: Expiry::new(place_key(&o.key)),
+            ties: Ties::new(place_key(&o.key)),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
             #[cfg(feature = "tally")]

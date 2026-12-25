@@ -51,8 +51,11 @@ export const OP_MORE = 8
 export const ROOM_MOST = 2 ** 20 - EMPTY
 /** The bytes a merge's field set adds past its key's value: its path's count and its step's tag, as the kernel's `FIELD_MORE`. */
 export const FIELD_MORE = 2
-/** The bytes a record with a ttl adds: its more-flags byte and its end's varint, as the kernel's `TTL_MORE` (spec/SURFACE.md 5.13 pick 8). */
-export const TTL_MORE = 11
+/**
+ * The bytes a record with an end adds, a ttl's or a touch's: its more-flags byte, its end's varint
+ * and its length's, as the kernel's `TTL_MORE` (spec/SURFACE.md 5.13 pick 8).
+ */
+export const TTL_MORE = 19
 
 /** The byte a tied record adds, its more-flags byte, as the kernel reckons it (spec/SURFACE.md 5.17; `hand_most`). */
 export const TIE_MORE = 1

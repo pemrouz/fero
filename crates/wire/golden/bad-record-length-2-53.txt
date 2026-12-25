@@ -1,0 +1,11 @@
+= {"form":"record","refused":"BadTtl"}
+1e                       # SHAPES 5.2 field 1 length: 30 bytes follow
+80                       # SHAPES 5.2 field 2 kind: type 0 update, record kind 0, bit 7 more flags follow
+01                       # SHAPES 5.2 field 3 more flags: bit 0 an expiry time and its length follow; bit 7 clear, no more
+09                       # SHAPES 5.2 field 4 slot sequence: 9
+09 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 9
+07                       # SHAPES 5.2 field 6 number: 7
+07                       # SHAPES 5.2 field 7 floor: 7
+01 01 02 75 31 00 01     # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key "u1", no field path, value null
+e8 07                    # SHAPES 5.2 field 12 expiry time: 1000
+80 80 80 80 80 80 80 10  # SHAPES 5.2 field 15 the end's length: 2^53, past 2^53 - 1; refused

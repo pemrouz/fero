@@ -272,7 +272,9 @@ pub enum Refused {
     BadRoom,
     /// A write's ttl (SHAPES 7.5 field 20; spec/SURFACE.md 5.13 pick 8) not
     /// in its one form: 0, or 2^53 and more, or a ttl on a remove, an
-    /// insert or a change with `at`.
+    /// insert or a change with `at`. In a record, an end with no length
+    /// after it (field 15, the ttl it came from), or a length of 0 or of
+    /// 2^53 and more (SHAPES 5.2).
     BadTtl,
     /// Slice 2's: a list the shape says rises strictly that does not, or
     /// a peer named in two lists that share no peer: a snapshot's voters
