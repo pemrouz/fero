@@ -1,15 +1,16 @@
 //! S1, a group's ties in seeded runs (`presence-rows.4`, `.6`;
 //! spec/SURFACE.md 5.17, "The tests"): tied, untied and field writes,
-//! whole-row ops, ttls, touches, removes, batches and their puts back, lapses fed to
-//! each copy, seals, drops, applies, losses and gains, on a leader and a
-//! follower, against a plain model of the rows' ties. After each step it
+//! whole-row ops, ttls, touches with a ttl and with none, removes, batches
+//! and their puts back, lapses fed to each copy, seals, drops, applies,
+//! losses and gains, on a leader and a follower, against a plain model of
+//! the rows' ties and ends' lengths. After each step it
 //! checks every answer, both layers of each row's tie on both copies, and
 //! the tables' sizes; at each seal, each record's bit 1 and each expiry's
 //! reason. The known sessions' half is `known.rs`'s.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
-use kernel::judge::{ABSENT_ROW, CONFLICT, FIELD_TTL};
+use kernel::judge::{ABSENT_ROW, BAD_ARG, CONFLICT, FIELD_TTL};
 use wire::code::{DONE, LAPSED, RETRY};
 use wire::record::Reason;
 use wire::value::Value;
@@ -23,12 +24,13 @@ const ROWS: [&str; 6] = ["o0", "o1", "o2", "o3", "n0", "n1"];
 /// The sessions' streams: 0x40 and up, this many.
 const SESSIONS: u64 = 48;
 
-/// A row as the model holds it: its tie, 0 for none, and its end, 0 for
-/// none.
+/// A row as the model holds it: its tie, 0 for none, and its end and the
+/// end's length, the ttl it came from, 0 for none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct M {
     tie: u64,
     end: u64,
+    length: u64,
 }
 
 /// The rows there, by name.
@@ -75,8 +77,9 @@ fn value(name: &str, n: i32) -> Value {
 
 /// How often a run met each case: tied records, the ttl's expiries, the
 /// sessions' removes, a batch put back with a tie in it, a drop that took
-/// records, a switch with rows tied, `lapsed`, `field-ttl`, and a touch of
-/// a tied row that kept its tie and one that took it off.
+/// records, a switch with rows tied, `lapsed`, `field-ttl`, a touch of a
+/// tied row that kept its tie and one that took it off, a touch with no
+/// ttl that kept a tie, and the `bad-arg` of one on a row with no end.
 #[derive(Debug, Default)]
 struct Seen {
     tied: u32,
@@ -89,6 +92,8 @@ struct Seen {
     field_ttl: u32,
     touch_kept: u32,
     touch_untied: u32,
+    kept_length: u32,
+    bad_arg: u32,
 }
 
 /// One run of `steps` steps of seed `seed`.
@@ -118,10 +123,11 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
         let num = name.starts_with('n');
         let lapsed = m.fed[lead].contains(&s) || m.ending.contains(&s);
         match r.below(20) {
-            // A whole-row set, tied or not, with a ttl now and then.
+            // A whole-row set, tied or not, with a ttl now and then: one
+            // gone at the next seal, or one a touch with none can keep.
             0..=5 | 17 => {
                 let tie = r.one_in(2);
-                let ttl = if r.one_in(4) { 1 } else { 0 };
+                let ttl = if r.one_in(4) { [1, 5_000][usize::from(r.one_in(2))] } else { 0 };
                 let mut a = set(name, &[], value(name, 1)).stream(s).ttl(ttl);
                 if tie {
                     a = a.tied();
@@ -134,7 +140,7 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
                     RETRY
                 } else {
                     let end = if ttl != 0 { m.w.unwrap_or(0) + ttl } else { 0 };
-                    m.open.insert(name, M { tie: if tie { s } else { 0 }, end });
+                    m.open.insert(name, M { tie: if tie { s } else { 0 }, end, length: ttl });
                     m.pending.push((key(name), tie));
                     m.making.insert(name);
                     DONE
@@ -175,7 +181,7 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
                     m.ending.insert(s);
                     LAPSED
                 } else {
-                    m.open.insert(name, M { tie: if tie { s } else { 0 }, end: 0 });
+                    m.open.insert(name, M { tie: if tie { s } else { 0 }, ..M::default() });
                     m.pending.push((key(name), tie));
                     m.making.insert(name);
                     DONE
@@ -226,7 +232,7 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
                     CONFLICT
                 } else {
                     for (&x, &tie) in names.iter().zip(&ties) {
-                        m.open.insert(x, M { tie: if tie { s } else { 0 }, end: 0 });
+                        m.open.insert(x, M { tie: if tie { s } else { 0 }, ..M::default() });
                         m.pending.push((key(x), tie));
                         m.making.insert(x);
                     }
@@ -307,12 +313,20 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
             }
             // A touch (5.13 pick 7), from the stream its row is tied to now
             // and then: from it the tie stays, from another it goes (5.17
-            // pick 1).
+            // pick 1). With no ttl one time in three: W + the row's length,
+            // `bad-arg` on a row with no end. One time in two, on a tied
+            // row with an end if there is one, from its tie's stream.
             19 => {
-                let was = m.open.get(name).map_or(0, |x| x.tie);
-                let s = if was != 0 && r.one_in(2) { was } else { s };
+                let ended: Vec<&str> =
+                    m.open.iter().filter(|(_, x)| x.tie != 0 && x.length != 0).map(|(&k, _)| k).collect();
+                let aimed = !ended.is_empty() && r.one_in(2);
+                let name = if aimed { *r.pick(&ended) } else { name };
+                let row = m.open.get(name).copied().unwrap_or_default();
+                let was = row.tie;
+                let s = if was != 0 && (aimed || r.one_in(2)) { was } else { s };
                 let lapsed = m.fed[lead].contains(&s) || m.ending.contains(&s);
-                let ttl = if r.one_in(2) { 1 } else { 5_000 };
+                let ttl = [0, 1, 5_000][usize::try_from(r.below(3)).unwrap()];
+                let length = if ttl == 0 { row.length } else { ttl };
                 let n = t.ask(touch(name, ttl).stream(s));
                 let want = if lapsed {
                     m.ending.insert(s);
@@ -321,16 +335,20 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
                     RETRY
                 } else if !m.open.contains_key(name) {
                     ABSENT_ROW
+                } else if length == 0 {
+                    BAD_ARG
                 } else {
                     let tie = if was == s { s } else { 0 };
-                    m.open.insert(name, M { tie, end: m.w.unwrap_or(0) + ttl });
+                    m.open.insert(name, M { tie, end: m.w.unwrap_or(0) + length, length });
                     m.pending.push((key(name), tie != 0));
                     m.making.insert(name);
                     seen.touch_kept += u32::from(tie != 0);
                     seen.touch_untied += u32::from(was != 0 && tie == 0);
+                    seen.kept_length += u32::from(ttl == 0 && tie != 0);
                     DONE
                 };
-                assert_eq!(t.code(n), want, "{at}: a touch");
+                assert_eq!(t.code(n), want, "{at}: a touch with ttl {ttl}");
+                seen.bad_arg += u32::from(want == BAD_ARG);
             }
             // A loss and a gain on the other copy.
             18 => {
@@ -381,21 +399,23 @@ fn check(t: &Two, m: &Model, at: &str) {
 #[test]
 fn s1_seeded_ties_against_a_plain_model() {
     let mut seen = Seen::default();
-    for seed in 1..=40 {
+    for seed in 1..=80 {
         run(seed, 400, &mut seen);
     }
-    let Seen { tied, ttl, session, back, drops, switches, lapsed, field_ttl, touch_kept, touch_untied } = seen;
+    let s = &seen;
     for (what, n) in [
-        ("tied records", tied),
-        ("ttl expiries", ttl),
-        ("sessions' removes", session),
-        ("puts back", back),
-        ("drops", drops),
-        ("switches", switches),
-        ("sessions ended", lapsed),
-        ("field-ttl", field_ttl),
-        ("touches that kept a tie", touch_kept),
-        ("touches that took one off", touch_untied),
+        ("tied records", s.tied),
+        ("ttl expiries", s.ttl),
+        ("sessions' removes", s.session),
+        ("puts back", s.back),
+        ("drops", s.drops),
+        ("switches", s.switches),
+        ("sessions ended", s.lapsed),
+        ("field-ttl", s.field_ttl),
+        ("touches that kept a tie", s.touch_kept),
+        ("touches that took one off", s.touch_untied),
+        ("touches with no ttl that kept a tie", s.kept_length),
+        ("touches with no ttl on a row with no end", s.bad_arg),
     ] {
         assert!(n >= 20, "the runs met {n} {what}: {seen:?}");
     }
