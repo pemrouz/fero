@@ -1170,11 +1170,12 @@ impl Run {
         let after = if self.paused.is_some() { seen } else { self.taken };
         let from = clock::steady_ns();
         // Under several threads, a thread whose copies lead no group keeps
-        // no wake's window: its take was made ahead, and the calls that
-        // follow a take go to leaders (spec/SHELL.md 2.2, "The spin").
-        let window =
-            if self.k.group.is_none() || self.node.leads() { self.woke_at + self.k.dials.after_wake_ns } else { 0 };
-        let until = if self.worked { (from + self.k.dials.spin_ns).max(window) } else { from };
+        // no wake's window and no spin before a park: its take was made
+        // ahead, and the calls that follow a take go to leaders
+        // (spec/SHELL.md 2.2, "The spin").
+        let spins = self.worked && (self.k.group.is_none() || self.node.leads());
+        let until =
+            if spins { (from + self.k.dials.spin_ns).max(self.woke_at + self.k.dials.after_wake_ns) } else { from };
         while clock::steady_ns() < until {
             if self.k.bell.sent() > after || self.k.stop.load(Ordering::Acquire) {
                 self.spun(from);
