@@ -134,10 +134,8 @@ fn project_file(disk: &dyn Disk, dir: &Path) -> io::Result<Option<String>> {
         Err(e) => return Err(e),
     };
     let Some(hex) = bytes.strip_suffix(b"\n").filter(|h| h.len().is_multiple_of(2)) else { return Ok(None) };
-    let name: Option<Vec<u8>> = hex
-        .chunks(2)
-        .map(|d| core::str::from_utf8(d).ok().and_then(|d| u8::from_str_radix(d, 16).ok()))
-        .collect();
+    let name: Option<Vec<u8>> =
+        hex.chunks(2).map(|d| core::str::from_utf8(d).ok().and_then(|d| u8::from_str_radix(d, 16).ok())).collect();
     Ok(name.and_then(|n| String::from_utf8(n).ok()))
 }
 
