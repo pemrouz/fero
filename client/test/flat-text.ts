@@ -5,7 +5,7 @@ import { readText, putText } from '../src/codec/text.ts'
 import { Reader } from '../src/codec/num.ts'
 import { write } from './bytes.ts'
 
-const gc = (globalThis as { gc?: () => void }).gc!
+const gc = globalThis.gc!
 const n = 20_000
 const raw: Uint8Array[] = []
 for (let i = 0; i < n; i++) raw.push(write((w) => putText(w, `user${String(i).padStart(8, '0')}@host.io`)))
