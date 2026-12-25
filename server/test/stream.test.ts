@@ -11,7 +11,7 @@ import { fero, type ServerOpened } from '../open.ts'
 import { lifeData } from '../backing.ts'
 import { OPENED } from '../items.ts'
 import { aroundMain, opened, outcome, take } from './stub.ts'
-import { FeroError } from '../../client/src/error.ts'
+import { FeroError, hintOf } from '../../client/src/error.ts'
 
 /** `{ rows: false }` as a value's bytes (SHAPES 8): an object of one field, `rows`, false. */
 const ROWS_FALSE = Uint8Array.of(8, 1, 4, 0x72, 0x6f, 0x77, 0x73, 3)
@@ -20,6 +20,14 @@ const ROWS_FALSE = Uint8Array.of(8, 1, 4, 0x72, 0x6f, 0x77, 0x73, 3)
 const EMPTY = Uint8Array.of(8, 0)
 
 const said = (x: unknown): string => (x instanceof FeroError ? `${x.code} ${x.outcome}: ${x.message}` : x instanceof Error ? `error: ${x.message}` : String(x))
+
+/** Waits for `p`, refused `config` naming `named`, with `config`'s own hint: the open's `rows`
+ * refusals add a detail and no words of their own. */
+const config = async (p: PromiseLike<unknown>, named: string, why = named): Promise<void> => {
+  const x = await outcome(p)
+  assert.ok(said(x).startsWith('config refused: ') && said(x).includes(named), `${said(x)} (${why})`)
+  assert.equal((x as FeroError).hint, hintOf('config'), why)
+}
 
 test('S1: rows: false opens a stream, call 8 carrying { rows: false }; rows: true or left out carries the empty object (2.10, check 8)', async () => {
   await aroundMain({}, async (line) => {
@@ -40,10 +48,10 @@ test('S1: rows: false opens a stream, call 8 carrying { rows: false }; rows: tru
 test('S1: rows that is not true or false, and rows: false with methods, are refused config with no call (2.10, check 7)', async () => {
   await aroundMain({}, async (line) => {
     for (const rows of [0, 1, 'false', null, {}, []]) {
-      assert.match(said(await outcome(fero('ticks', { server: true, rows }))), /^config refused: .*rows that is not true or false/, JSON.stringify(rows))
+      await config(fero('ticks', { server: true, rows }), 'rows that is not true or false', JSON.stringify(rows))
     }
     for (const methods of [{}, { stamp: () => 1 }, 'x']) {
-      assert.match(said(await outcome(fero('ticks', { server: true, rows: false, methods }))), /^config refused: .*methods with rows: false/)
+      await config(fero('ticks', { server: true, rows: false, methods }), 'methods with rows: false')
     }
     assert.deepEqual(line.calls, [])
     // rows: true is as if left out: it takes methods.
@@ -59,8 +67,8 @@ test('S1: a second open of the name with another rows is config naming both, whi
     assert.deepEqual(line.names(), ['open', 'open'])
     line.calls.length = 0
     // While the first waits for kind 10.
-    assert.match(said(await outcome(fero('ticks', { server: true }))), /^config refused: .*rows: true, where its first open in this life gave rows: false/)
-    assert.match(said(await outcome(fero('orders', { server: true, rows: false }))), /^config refused: .*rows: false, where its first open in this life gave rows: true/)
+    await config(fero('ticks', { server: true }), 'rows: true, where its first open in this life gave rows: false')
+    await config(fero('orders', { server: true, rows: false }), 'rows: false, where its first open in this life gave rows: true')
     assert.deepEqual(line.names(), [], 'a refused open makes no call')
     line.takes.push(take([OPENED, opened(1)], [OPENED, opened(2)]))
     m.turn()
@@ -68,8 +76,8 @@ test('S1: a second open of the name with another rows is config naming both, whi
     assert.equal((await outcome(orders) as ServerOpened).name, 'orders')
     line.calls.length = 0
     // Once it is open.
-    assert.match(said(await outcome(fero('ticks', { server: true, rows: true }))), /^config refused: .*rows: true, where its first open in this life gave rows: false/)
-    assert.match(said(await outcome(fero('orders', { server: true, rows: false }))), /^config refused: .*rows: false, where its first open in this life gave rows: true/)
+    await config(fero('ticks', { server: true, rows: true }), 'rows: true, where its first open in this life gave rows: false')
+    await config(fero('orders', { server: true, rows: false }), 'rows: false, where its first open in this life gave rows: true')
     assert.equal((await outcome(fero('ticks', { rows: false })) as ServerOpened).name, 'ticks', 'the same rows joins the first')
     assert.equal((await outcome(fero('orders', { server: true, rows: true })) as ServerOpened).name, 'orders', 'rows: true is as if left out')
     assert.deepEqual(line.calls, [], 'no second call 8')

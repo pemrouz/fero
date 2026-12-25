@@ -81,8 +81,8 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: 
     if (!TAKEN.has(k)) return refused('config', name, { detail: `the option ${k}`, hint: SERVER_KEYS.includes(k) ? `Leave ${k} out: it is not built yet.` : `Leave ${k} out: a server's open takes ${[...TAKEN].join(', ')}.` })
   }
   if (o['listen'] !== undefined && typeof o['listen'] !== 'boolean') return refused('config', name, { detail: 'listen that is not true or false' })
-  if (o['rows'] !== undefined && typeof o['rows'] !== 'boolean') return refused('config', name, { detail: 'rows that is not true or false', hint: 'Give rows: false for a stream, or leave rows out.' })
-  if (o['rows'] === false && o['methods'] !== undefined) return refused('config', name, { detail: 'methods with rows: false', hint: 'Leave methods out: a stream keeps no rows for a method to read.' })
+  if (o['rows'] !== undefined && typeof o['rows'] !== 'boolean') return refused('config', name, { detail: 'rows that is not true or false' })
+  if (o['rows'] === false && o['methods'] !== undefined) return refused('config', name, { detail: 'methods with rows: false' })
   const copies = o['copies']
   if (copies !== undefined && copies !== 1 && copies !== 3 && copies !== 5) return refused('config', name, { detail: `copies ${String(copies)}`, hint: 'Give copies as 1, 3 or 5.' })
   if (o['standbys'] !== undefined && o['standbys'] !== 0) return refused('config', name, { detail: `standbys ${String(o['standbys'])}`, hint: `Leave standbys out: ${founded}.` })
@@ -173,7 +173,7 @@ const serve = (name: string, o: Readonly<Record<string, unknown>>): Promise<Serv
   const rows = o['rows'] !== false
   const first = m.keepsRows(name)
   if (first !== undefined && first !== rows) {
-    return Promise.reject(refused('config', name, { detail: `rows: ${String(rows)}, where its first open in this life gave rows: ${String(first)}`, hint: 'Open a resource again with the rows its first open gave.' }))
+    return Promise.reject(refused('config', name, { detail: `rows: ${String(rows)}, where its first open in this life gave rows: ${String(first)}` }))
   }
   const opened = m.open(name, rows)
   if (table !== null) m.giveMethods(name, table)
