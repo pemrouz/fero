@@ -61,10 +61,10 @@
 //! Ignored in the suite: run it alone with
 //! `cargo test --release -p kernel --features tally --test recover_speed -- --ignored --nocapture`.
 //!
-//! As read on the cloud box, three runs: `frame` and `check` 0.9 to 1.6
-//! ns, 0.76 to 1.44 times the compare (most 0.9 to 1.1). A recovery of five copies of
-//! 1,000,000 entries: `terms` 1.2 to 1.8 us; `own` 69 to 104 ms, 2.1 to
-//! 2.5 times the copy; `agreed` 39 to 46 ms, 1.13 to 1.16 times. Past the
+//! As read on the cloud box, two runs: `frame` and `check` 0.7 to 0.9
+//! ns, 0.87 to 1.00 times the compare. A recovery of five copies of
+//! 1,000,000 entries: `terms` 1.2 to 1.3 us; `own` 65 ms, 2.21 and 2.27
+//! times the copy; `agreed` 30 and 33 ms, 1.13 and 1.14 times. Past the
 //! copy, `own` costs 5.3, 6.0 and 7.3 ns a run at 1,000, 100,000 and
 //! 1,000,000 entries, so the pick and the listing are linear in the runs;
 //! the copy's own cost a run rises with the size (0.7, 1.7 and 6.6 ns), a
