@@ -60,6 +60,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("recover.2", "a_dropped_voter_that_still_answers_refuses"),
     ("recover.2", "the_refusal_names_the_first_in_the_configs_order"),
     ("recover.2", "the_refusal_comes_with_list_too"),
+    ("recover.2", "a_voter_with_no_ping_time_given_still_answers"),
     ("recover.3", "the_longest_log_can_be_the_staler_one_on_four_voters"),
     ("recover.3", "rafts_order_loses_a_known_committed_write_on_five_voters"),
     ("recover.3", "the_first_term_is_the_highest_an_answering_copy_holds"),

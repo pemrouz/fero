@@ -38,6 +38,7 @@ pub const ROWS: Table = &[
     ("a_dropped_voter_that_still_answers_refuses", a_dropped_voter_that_still_answers_refuses),
     ("the_refusal_names_the_first_in_the_configs_order", the_refusal_names_the_first_in_the_configs_order),
     ("a_voter_unheard_for_election_ms_is_dropped", a_voter_unheard_for_election_ms_is_dropped),
+    ("a_voter_with_no_ping_time_given_still_answers", a_voter_with_no_ping_time_given_still_answers),
     ("the_refusal_comes_with_list_too", the_refusal_comes_with_list_too),
     ("with_list_it_lists_and_restarts_nothing", with_list_it_lists_and_restarts_nothing),
     ("no_answer_gives_none", no_answer_gives_none),
@@ -299,6 +300,16 @@ fn a_voter_unheard_for_election_ms_is_dropped() -> Result<(), String> {
     let (out, fx) = recover(&[P1, P2, P3], &[&a], &heard, false);
     same("the outcome", out, Outcome::Restart)?;
     same("the config", fx.config, vec![P1])
+}
+
+/// A voter whose ping time is missing from those given counts as heard
+/// now (HEAL 2.15, "The refusal"), the stricter side: P3 is not dropped
+/// but refuses. Node gives `now` for its own copy.
+fn a_voter_with_no_ping_time_given_still_answers() -> Result<(), String> {
+    let a = copy(P1, 2, 1, &[1, 2]);
+    let heard = [T0, NEVER];
+    let (out, _) = recover(&[P1, P2, P3], &[&a], &heard, false);
+    same("the outcome", out, Outcome::Refused { voter: P3 })
 }
 
 fn the_refusal_comes_with_list_too() -> Result<(), String> {
