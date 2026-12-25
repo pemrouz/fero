@@ -42,13 +42,14 @@ use rule::plants::Plants;
 /// red; an id listed twice must turn both red. `recover.1`, the listing
 /// left empty, so the write the pick drops goes unnamed; `.2`, the refusal
 /// never given while a dropped voter still answers; `.3`, the known order's
-/// test left out (Raft's order, which loses Figure 8's write), the order by
-/// length alone, which takes the staler log on four voters, and the first
-/// term the pick's own; `meta-directory.2`, the incarnation not raised and
-/// a lower frame kept; `.3`, a higher frame, home table or check that
-/// restarts nothing; `.7`, the model's two changes: no link checked again
-/// when the home incarnation rises and no new link's check, and a
-/// `wrong-cluster` answer that names 0.
+/// test left out, the order by length alone, which takes the staler log on
+/// four voters, the first term the pick's own, the learners not asked, and
+/// no hold from a copy's answer to the outcome; `meta-directory.2`, the
+/// incarnation not raised and a lower frame kept; `.3`, a higher frame,
+/// home table or check that restarts nothing; `.7`, the model's two
+/// changes: no link sent the check, new or when the home incarnation
+/// rises, and a `wrong-cluster` answer that names 0, as does a server with
+/// no home copy.
 const PLANTS: &[(&str, &str)] = &[
     ("recover.1", "the_longest_log_can_be_the_staler_one_on_four_voters"),
     ("recover.1", "five_voters_with_three_dead_list_the_other_write_and_the_past"),
