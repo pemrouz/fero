@@ -98,7 +98,9 @@ pub(crate) struct Side<H: Hook> {
     /// The last find in the first table, its row number plus 1 and the
     /// value, 0 for none: the judge of a touch with no ttl reads the row's
     /// length, then its applied value (5.13 pick 7). A write to the table
-    /// drops it.
+    /// drops it, but for a new place's first (`made`, `moved_in`): a find
+    /// runs only on a place whose bits say it has an applied value, which
+    /// a new place has not, so none named it since its row's last write.
     found: Cell<(u64, H::V)>,
     /// By a key's overlay id: its value at the log end, an entry only while
     /// it has one. Cleared with the overlay ([`Side::clear_overlay`]).
@@ -387,7 +389,6 @@ impl<H: Hook> Side<H> {
     /// gives it `v`, not none: its value applied and at the log end.
     #[cold]
     pub(crate) fn made(&mut self, p: &mut Place, r: u32, v: H::V) {
-        self.found.set(Default::default());
         self.table.insert(r, v);
         self.mark(p, true, true);
         if self.hook.moved(H::V::default(), v, u64::from(r), self.bare) {
@@ -406,7 +407,6 @@ impl<H: Hook> Side<H> {
         // No hook asks to be made again for a value gone.
         self.hook.moved(e, H::V::default(), IN_OVERLAY | u64::from(id), self.bare);
         if !none(v) {
-            self.found.set(Default::default());
             self.table.insert(r, v);
         }
         self.mark(p, !none(v), !none(e));
