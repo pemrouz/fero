@@ -154,6 +154,9 @@ pub struct Answer {
     pub room: Option<Room>,
     /// Any other call's bytes, back, and a read's operands.
     pub buf: Vec<u8>,
+    /// Under `group`, a gather's answer: where each kind 7 and 8 entry
+    /// starts in `buf`, which holds the items.
+    pub cuts: Vec<u64>,
     /// The kernel thread that answered.
     pub thread: u64,
 }
@@ -165,9 +168,12 @@ pub enum Lined {
     /// A line call, or under `group` a thread's part of one: answered on
     /// the line's answers.
     Call(Posted),
-    /// A hand-off's kind 23 body: from the hub (forms 4, 10, 11 and 25)
-    /// or from another kernel thread.
+    /// A hand-off's kind 23 body: from the hub (forms 4, 10 and 11) or
+    /// from another kernel thread.
     Hand(Vec<u8>),
+    /// Form 12, a gather: its items answered on the line's answers, the
+    /// thread named unparked.
+    Gather(Thread),
     /// The front's records of line calls (kind 24) that come before the
     /// items behind this one, as the hub left them ([`crate::hub::Left`]).
     Records(Vec<u8>),

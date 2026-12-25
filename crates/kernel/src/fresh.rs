@@ -175,7 +175,7 @@ impl Node {
     pub(crate) fn fresh_gathered(&mut self) {
         let kept = core::mem::take(&mut self.reached);
         for (number, point) in kept {
-            if self.resources.get(&number).is_some_and(Resource::untaken) {
+            if self.resources.get(&number).is_some_and(Resource::ungathered) {
                 self.reached.push((number, point));
             } else {
                 self.fresh_half(number, point, false);

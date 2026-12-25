@@ -63,23 +63,13 @@ impl Stepped {
                 Ask::Listen { resource: *resource, on: *on, fields: fields.to_vec() }
             }
             Event::Hand(
-                Hand::Lapses { .. }
-                | Hand::Open { .. }
-                | Hand::Close { .. }
-                | Hand::Fresh { .. }
-                | Hand::Gather
-                | Hand::Taken,
+                Hand::Lapses { .. } | Hand::Open { .. } | Hand::Close { .. } | Hand::Fresh { .. } | Hand::Gather,
             ) => Ask::Hand(body_of(raw).to_vec()),
             _ => return,
         };
         let got = Got { line: out.line, filled: filled.to_vec(), items: out.items.clone(), cuts: out.cuts.clone() };
         self.0.push_back((ask, got));
     }
-}
-
-/// Whether a part is a gather (form 12).
-fn gathers(ask: &Ask) -> bool {
-    matches!(ask, Ask::Hand(body) if hand(body) == Hand::Gather)
 }
 
 /// A part in words, by its kind and not its bytes.
@@ -92,7 +82,6 @@ fn words(ask: &Ask) -> String {
         Ask::Listen { .. } => "a listen",
         Ask::Hand(body) => match hand(body) {
             Hand::Gather => "a gather",
-            Hand::Taken => "a take's form 25",
             Hand::Open { .. } => "an open",
             Hand::Close { .. } => "a close",
             Hand::Fresh { .. } => "a fresh point",
@@ -207,14 +196,9 @@ struct Replayed {
 
 impl Replayed {
     /// The body of the hand-off waiting at thread `t`, `past` parts from its
-    /// next, when that part is one; past a take made ahead, as [`part`]
-    /// reads it.
-    ///
-    /// [`part`]: Replayed::part
+    /// next, when that part is one.
     fn next_hand(&self, t: u64, past: u32) -> Option<Hand<'_>> {
-        let parts = &self.of(t)?.0;
-        let ahead = u32::from(parts.front().is_some_and(|(a, _)| gathers(a)));
-        match parts.get(ix(past + ahead))? {
+        match self.of(t)?.0.get(ix(past))? {
             (Ask::Hand(body), _) => Some(hand(body)),
             _ => None,
         }
@@ -243,18 +227,7 @@ impl Replayed {
         }
         // A number past the threads' may not fit a machine's word.
         let of = self.threads.iter_mut().zip(0u64..).find(|(_, t)| *t == p.thread).map(|(t, _)| t);
-        // A take made ahead sits on its thread's tape before the parts of
-        // the calls before its take (spec/ROWSTORE.md part 2): another part
-        // is the one behind it.
-        let next = of.map(|t| {
-            let ahead = !gathers(&p.ask) && t.0.front().is_some_and(|(a, _)| gathers(a));
-            if ahead {
-                t.0.remove(1)
-            } else {
-                t.0.pop_front()
-            }
-        });
-        match next {
+        match of.map(|t| t.0.pop_front()) {
             Some(Some((ask, got))) if ask == p.ask => got,
             Some(Some((ask, _))) => {
                 let (was, now) = (words(&ask), words(&p.ask));
@@ -393,11 +366,7 @@ fn hub(project: &str, most: Option<u64>, threads: Vec<Parts>, view: &mut Vec<u8>
         }
         line_record(view, tape::call_kind(c.call).unwrap_or(0), c.n, given, &room);
     }
-    // A take made ahead that no take took is no part left over.
-    let left = (0u32..).zip(&door.threads).find_map(|(t, s)| {
-        let first = &s.0.front()?.0;
-        (s.0.len() > 1 || !gathers(first)).then(|| (t, s.0.len(), words(first)))
-    });
+    let left = (0u32..).zip(&door.threads).find_map(|(t, s)| Some((t, s.0.len(), words(&s.0.front()?.0))));
     match left {
         // A thread is made for an open alone.
         None => match (door.seats.made() + 1..len64(&door.threads)).next() {

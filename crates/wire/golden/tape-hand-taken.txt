@@ -1,4 +1,0 @@
-= {"form":"tape-event","event":{"kind":"hand","form":"taken"}}
-17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
-01                       # SHAPES 10.4 field 2 length: varint, 1 bytes of body
-19                       # SHAPES 10.4 body: form u8: 25, a take made ahead is taken, no body

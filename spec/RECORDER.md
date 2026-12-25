@@ -152,7 +152,7 @@ A trace is the same thing from the world and from a real server:
 
 **A world's trace** is a folder `<config>-<seed>/`. The runner writes it for each seed under `--keep <dir>`, and for any red seed under `target/world/`. `run.txt` is one line: `config`, `seed`, `every`, `ring-cap`, `rule-off`, `rot` and `threads`, each a word and its value. `ring-cap` is the cap the run was given, else the configuration's own where that is not `flow`'s, else `none`. A replay needs the line and refuses a folder without it. If a new option changes how the world makes its Nodes, it goes in too, or kept traces stop replaying. A line with no `threads` reads as `one`.
 
-**Several kernel threads.** A server has a front thread, 0, and threads that hold groups ([SHELL](SHELL.md) 2.15). Each has a tape a life, and each tape replays alone. A life replays the same when every one of its tapes does. The front's kind 24 records say in what order the line calls came. A thread's take made ahead (SHELL 2.15) is on its tape before the parts of the calls that came before its take, and the replay holds it for that take; one that no take took before the life ended is no part left over. The settings are the runner's `--threads one|group|shared2|shared3|shared4`; `group` is the default.
+**Several kernel threads.** A server has a front thread, 0, and threads that hold groups ([SHELL](SHELL.md) 2.15). Each has a tape a life, and each tape replays alone. A life replays the same when every one of its tapes does. The front's kind 24 records say in what order the line calls came. The settings are the runner's `--threads one|group|shared2|shared3|shared4`; `group` is the default.
 
 **The seed line's hash** covers the traces. It is FNV-1a 64 over the world's own trace hash, then each server's trace digest in server order. A server's digest covers its tapes, by life and then by thread, and then its journal. So two runs of a seed that give the same line had the same tapes. The clients' histories are not in it (7.2 item 9).
 
@@ -373,7 +373,7 @@ At each seed's end, in this order:
 
 | Monitor | What it holds |
 |---|---|
-| `tape-calls` | The line calls the runner made are the tape's call events, in order and byte for byte. With several threads they are the front's kind 24 records, on thread 0 alone, and each take that names a thread is held to that thread's gathers, but a last gather with no form 25 after it, a take made ahead that no take took. |
+| `tape-calls` | The line calls the runner made are the tape's call events, in order and byte for byte. With several threads they are the front's kind 24 records, on thread 0 alone, and each take that names a thread is held to that thread's gathers. |
 | `tape-read` | Each trace reads back whole (below). |
 | `replay` | Every tape replays the same (2.7), and the inputs replayed are as many as the steps the Nodes took. |
 | `call-replay` | On `methods`: every call replays the same, alone (2.8). |

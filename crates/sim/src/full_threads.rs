@@ -15,8 +15,7 @@
 //! - **Hand-offs** wait in the channel of their sender and receiver and
 //!   land in order after a drawn delay. `io` is a party of its own, [`IO`],
 //!   which plays the lapse's two phases.
-//! - **The wake**: a thread's wake makes its take ahead
-//!   ([`crate::full_ahead`]), then joins the woken set, and wakes the main
+//! - **The wake**: a thread's wake joins the woken set, and wakes the main
 //!   thread when it has taken since the last wake.
 
 use crate::exec::Out;
@@ -227,10 +226,8 @@ pub(crate) struct Hub {
     /// The links the front's Node has seen end since the last line call.
     downs: Vec<u32>,
     /// How far each group of each open had applied at its thread's last
-    /// take taken, which is what a read of its rows answers as of.
+    /// gather, which is what a read of its rows answers as of.
     pub(crate) gathered: BTreeMap<(u64, u16), u64>,
-    /// The threads' takes made ahead.
-    pub(crate) ahead: crate::full_ahead::Ahead,
     keys: Keys,
     room: Vec<u8>,
     parts: Parts,
@@ -309,20 +306,27 @@ impl Door for At<'_, '_> {
         self.w.node_step(self.server, FRONT, NodeIn::Called { call, input, threads: &list }, room, self.out);
     }
 
-    /// A take's gathers are the threads' takes made ahead, from their
-    /// slots; every other part is stepped on its thread inside the call.
+    /// The threads run on between a take's start and its asks; then they
+    /// gather in an order drawn, and around each one's gather they run on,
+    /// those still to gather on their returns alone.
     fn step(&mut self, parts: Vec<Part>) -> Vec<Got> {
-        let mut got = Vec::with_capacity(parts.len());
-        for p in &parts {
-            if matches!(&p.ask, Ask::Hand(b) if hand(b) == Hand::Gather) {
-                let t = u32::try_from(p.thread).expect("full: a part names a thread of the server");
-                let made = self.w.servers[ix(self.server)].hub.ahead.take(t);
-                got.push(made.expect("full: only a thread that made its take ahead is woken"));
-            } else {
-                got.push(self.part(p));
-            }
+        let gathers = |p: &Part| matches!(&p.ask, Ask::Hand(b) if hand(b) == Hand::Gather);
+        let thread = |p: &Part| u32::try_from(p.thread).expect("full: a part names a thread of the server");
+        if !parts.iter().any(gathers) {
+            return parts.iter().map(|p| self.part(p)).collect();
         }
-        got
+        let mut got: Vec<Option<Got>> = parts.iter().map(|_| None).collect();
+        self.w.run_on(self.server, &[], self.out);
+        let mut asked: Vec<u32> = parts.iter().map(thread).collect();
+        while !asked.is_empty() {
+            self.w.run_on(self.server, &asked, self.out);
+            let next = asked.remove(ix64(self.w.draw(self.server) % len64(&asked)));
+            let k = parts.iter().position(|p| thread(p) == next).expect("a thread asked has its part");
+            got[k] = Some(self.part(&parts[k]));
+            self.gathered(next);
+        }
+        self.w.run_on(self.server, &[], self.out);
+        got.into_iter().map(|g| g.expect("full: each thread asked has gathered")).collect()
     }
 
     fn woken(&mut self) -> Vec<u64> {
@@ -378,6 +382,19 @@ impl Door for At<'_, '_> {
 }
 
 impl At<'_, '_> {
+    /// A thread has stepped its gather: how far its groups had applied.
+    fn gathered(&mut self, thread: u32) {
+        let Srv { threads, hub, places, .. } = &mut self.w.servers[ix(self.server)];
+        let node = &threads[ix(thread)].node;
+        for (&number, two) in places.iter() {
+            for (g, _) in (0u16..).zip(two).filter(|(_, t)| **t == thread) {
+                if let Some((group, _)) = node.group(number, g) {
+                    hub.gathered.insert((number, g), group.applied());
+                }
+            }
+        }
+    }
+
     /// One part of a call, stepped on its thread, and what it gave.
     fn part(&mut self, p: &Part) -> Got {
         let thread = u32::try_from(p.thread).expect("full: a part names a thread of the server");
@@ -525,19 +542,13 @@ impl FullWorld {
 
     // ---- the wake ----
 
-    /// A thread's Node woke the main thread; with several threads, its take
-    /// is made ahead first.
+    /// A thread's Node woke the main thread.
     pub(crate) fn thread_woke(&mut self, server: u32, thread: u32, now: u32) {
         if self.setting == Setting::One {
             self.servers[ix(server)].woke = true;
             self.monitor.woke(server, now);
             return;
         }
-        self.woke_ahead(server, thread);
-    }
-
-    /// A thread's take made ahead is in its slot: it joins the woken set.
-    pub(crate) fn thread_made(&mut self, server: u32, thread: u32, now: u32) {
         self.servers[ix(server)].hub.woken.insert(u64::from(thread));
         self.wake_main(server, now);
     }
@@ -1823,14 +1834,10 @@ mod tests {
         s.send(link, &[write(3, "orders", &[&part(1)], 6, 2)]);
         s.run(30);
         assert_eq!(s.codes(link), [(3, DONE)]);
-        // Each thread made its take ahead at its first wake, so the client's
-        // write it applied after waits for a take of its own: both threads
-        // woke again while the turn handed out the list (spec/ROWSTORE.md
-        // part 2).
         let threads: Vec<&[u64]> = s.took.iter().map(|t| &t.threads[..]).collect();
-        assert_eq!(threads, [&[1, 2][..], &[], &[1, 2], &[2]], "the list, its rest, then the threads that woke");
-        assert_eq!(s.turned.len(), 3, "a turn a wake");
-        assert_eq!(s.took[3].items.iter().map(|i| i.0).collect::<Vec<_>>(), [7]);
+        assert_eq!(threads, [&[1, 2][..], &[], &[2]], "the list, its rest, then the thread that woke");
+        assert_eq!(s.turned.len(), 2, "a turn a wake");
+        assert_eq!(s.took[2].items.iter().map(|i| i.0).collect::<Vec<_>>(), [7]);
     }
 
     /// The line view of a life of several threads gives what each line call
@@ -1980,10 +1987,7 @@ mod tests {
     /// gather that gives it.
     fn ended_with_a_batch_applied() -> Small {
         let (mut s, link) = two_threads_full();
-        // Every take made ahead taken, the later ones too, and the turn of
-        // their last wake run.
-        while s.take(0, ROOM) || !s.w().servers[0].hub.woken.is_empty() {}
-        s.run(5);
+        while s.take(0, ROOM) {}
         s.e.world_mut().servers[0].hub.taken = false;
         let (mut m, mut end, id) = (Vec::new(), Vec::new(), resource_id(PROJECT, "orders"));
         wire::flow::put_sub(&mut m, 1, &id, wire::flow::WHOLE, wire::flow::LOG, 1, &[], None).expect("a SUB writes");

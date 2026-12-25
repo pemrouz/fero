@@ -145,16 +145,12 @@ test('tape-calls holds the calls made to the tape: one missing, one other or one
       const none = first.bytes.slice()
       none[first.bytes.length - first.body.length] = 10
       assert.match(check(cut(at, at + first.bytes.length, none)), /that holds no line call$/)
-      // A gather taken off a thread's tape, and one more on it than the
-      // takes name, its form 25 after it; one with none after it is a take
-      // made ahead that no take took (spec/ROWSTORE.md part 2).
+      // A gather taken off a thread's tape, and one more on it than the takes name.
       const gather = events(one).find((e) => e.kind === TAPE.hand && e.body[0] === 12) as ReturnType<typeof events>[number]
       const from = gather.bytes.byteOffset - one.byteOffset
       const without = Uint8Array.from([...one.subarray(0, from), ...one.subarray(from + gather.bytes.length)])
       assert.match(check([[tape, without, ...rest], ...later]), /life 1: thread 1: 1 takes name a gather it has not$/)
-      const taken = Uint8Array.from([...gather.bytes.subarray(0, gather.bytes.length - 1), 25])
-      assert.match(check([[tape, Uint8Array.from([...one, ...gather.bytes, ...taken]), ...rest], ...later]), /life 1: thread 1: \d+ gathers no take names$/)
-      assert.equal(check([[tape, Uint8Array.from([...one, ...taken, ...gather.bytes]), ...rest], ...later]), '')
+      assert.match(check([[tape, Uint8Array.from([...one, ...gather.bytes]), ...rest], ...later]), /life 1: thread 1: 1 gathers no take names$/)
       assert.equal(calledOf(Uint8Array.of(2, 5, 2, 1, 1)), null)
       assert.deepEqual(calledOf(Uint8Array.of(2, 5, 2, 1, 3)), { kind: 11, body: Uint8Array.of(5) })
       assert.equal(calledOf(Uint8Array.of(2, 5, 2, 1)), null)

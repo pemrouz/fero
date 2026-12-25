@@ -120,7 +120,7 @@ export const DEFAULT_THREADS: Threads = 'group'
 /** The trap table's rows a server, one a kernel thread (crates/sim's `TRAP_THREADS`). */
 export const TRAP_THREADS = 16
 /** The forms of a hand-off between kernel threads (SHAPES 10.4, kind 23): 1 to this. */
-export const HAND_FORMS = 25
+export const HAND_FORMS = 12
 
 /** The addresses machines run under, by name (crates/sim's `ADDRESSES`). */
 export const ADDRESSES = ['s0', 's1', 's2', 's3'] as const

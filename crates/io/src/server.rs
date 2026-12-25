@@ -372,8 +372,6 @@ impl Server {
         // The front tells the hub its link downs in its own order
         // (spec/SHELL.md 2.15).
         let (front_downs, hub_downs) = crate::hub::downs();
-        // The front's takes made ahead, to the hub (spec/ROWSTORE.md part 2).
-        let (ahead_tx, ahead) = mpsc::channel();
         let (wake, halt, group, hook, halter, ticks) = if grouped {
             let hook = Arc::new(Hook::new(o.wake, Arc::clone(&stats)));
             let halter = Arc::new(Halter::new(o.halt, Arc::clone(&halting), o.tape.wait_ns));
@@ -383,7 +381,6 @@ impl Server {
             let ticked: Option<Box<dyn FnMut() -> bool + Send>> =
                 touch.is_some().then(|| Box::new(move || t.all()) as Box<dyn FnMut() -> bool + Send>);
             let g = Grouped {
-                ahead: PortBack::new(ahead_tx, None),
                 hook: Arc::clone(&hook),
                 woken: Arc::new(AtomicBool::new(false)),
                 halting: Arc::clone(&halting),
@@ -457,7 +454,6 @@ impl Server {
                     time_steps: o.time_steps,
                 };
                 let front = Kt {
-                    ahead,
                     lane,
                     woken,
                     stats: Arc::clone(&stats),

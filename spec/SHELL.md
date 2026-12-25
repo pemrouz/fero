@@ -583,7 +583,6 @@ The hop is judged by P4's batch line in the real server (V5-59), which misses (5
 - The line is looked at after every step, and a step is bounded (2.2).
 - A kernel thread spins before it parks (2.2), and the caller spins for its answer before it parks.
 - A take that leaves nothing behind says so, and the main thread makes no empty take (3.4).
-- With several kernel threads a take waits for none: each makes its take as it wakes the main thread (2.15).
 - A take fills the take room in place.
 
 An apply cut into pieces between committed entries was tried and taken out: a durable mark commits about one entry a group, so there was almost nothing to cut. A cut that helps would be inside one entry, at its records.
@@ -869,13 +868,12 @@ A hand-off is tape kind 23 ([SHAPES 10.4](SHAPES.md)), written by `handoff.rs`. 
 | 9 | a link thread, to a kernel thread and back | this sub number is used again elsewhere: end it here |
 | 10 | the hub, to both threads | an open, or a close |
 | 11 | the hub, to both threads | a fresh point asked |
-| 12 | a thread, to itself, or the hub, to it | a gather: hand up what you have |
-| 25 | the hub, to a thread | the take it made ahead is taken |
+| 12 | the hub, to a thread | a gather: hand up what you have |
 
 Forms 13 and 14 are kept for slice 4's credits and 15 on for slice 2's counts (below).
 
 - A form that names an open carries the number `io` gave that open, never used twice in a life. Where that number is not open any more, the form is dropped with nothing done.
-- A reached fresh point and an open answer only what the main thread can read. A read answers as of the main thread's last take, so group 1 keeps back form 5, and a reached form 6, until the main thread has every change its group made. A group that knows no leader ends its half of a fresh point at once.
+- A reached fresh point and an open answer only what the main thread can read. A read answers as of the last gather, so group 1 keeps back form 5, and a reached form 6, until its group holds no change not yet gathered. A group that knows no leader ends its half of a fresh point at once.
 
 #### Routing on the link threads
 
@@ -922,7 +920,7 @@ Every call is first left whole for the front to record (tape kind 24, `input-rec
 | Call | How it is split |
 |---|---|
 | 1 hand-in | by entry: a run's to its group's thread, an own ask by its slot, a root call's end to the thread that brought the call up, an ask of a resource not open to the front |
-| 2 take | when the list is empty, the takes made ahead by the threads that woke, then the merge and form 25 to each; then as Node's take |
+| 2 take | when the list is empty, a gather of the threads that woke, then the merge; then as Node's take |
 | 3 a local `SUB` or `END` | as a link's |
 | 4 health | every thread; the groups' rows by resource and group, the links' from the front |
 | 6 read | rows by slot or by number and laid back in the caller's order; a walk of the keys goes through group 0, then group 1; counts are summed |
@@ -931,8 +929,7 @@ Every call is first left whole for the front to record (tape kind 24, `input-rec
 | 9 close | out of the table first, then form 10's close to both |
 | a fresh point | form 11 to both |
 
-- **It waits** for a read, health and a local `SUB` or `END`, with every part queued before the first wait, and it fills the caller's buffer itself, from at most 16 rooms lent to the threads at once (`ROOMS`). It waits for nothing else, so a take, a hand-in, a listen, a close or a fresh point costs no round trip.
-- **A take made ahead.** A thread steps a gather when it passes the wake on, and leaves its items for the hub. It makes no other until form 25 has come, and a read in between is as of the take before ([ROWSTORE](ROWSTORE.md) part 2). A thread is woken only once its take is in its slot.
+- **It waits** for a gather, a read, health and a local `SUB` or `END`, with every part queued before the first wait, and it fills the caller's buffer itself, from at most 16 rooms lent to the threads at once (`ROOMS`). It waits for nothing else, so a hand-in, a listen, a close or a fresh point costs no round trip. A held thread therefore holds a turn only when a take gathers from it.
 - **The merge** keeps the order one Node gives its items (`hub::rank`; [server/DESIGN.md](../server/DESIGN.md) 2.5). A turn gathers at most once. A resource's two groups' notices stand side by side whatever threads they came from, so `data` gets one commit.
 - **A read, listen, close or fresh point of a resource that is not open** is the caller's fault, and the hub panics on it.
 - **Root calls.** While one is open, a hand-in waits until the front has stepped its record, then forgets each call whose link the front saw go down before it. The end of such a call goes to the front, which drops it. The replay draws the same line from the front's tape.
@@ -1263,8 +1260,8 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 #### What is owed
 
 - **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 % but slows P4's plain case, and is kept by V5-82 ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)). The journal is its next limit.
-- **PERF-11's round** (V5-63), its frame as P4's below: a look on the cloud box found the shape the cause, since every link gets a frame for every batch, so the ratio follows the writes a batch. Socket writes, one a frame, take about 40 % of server 2's time, its kernel threads half. Two cuts at the kernel threads' work a frame read no better there: dropped. The shape goes to the owner after P4's round.
-- **P4's round** (V5-63), fixed before any run. A look first, then cuts at what it names, each kept by the rule above against the commit before it: its plain case is its row, from 0.960 ms; its calls and sum, PERF-08, PERF-09 and PERF-11 are rows it reaches, and on PERF-08 and the plain case its middle p50 is no higher than the base's highest. If by rule 4 the shape is the cause, the round still runs and the shape goes to the owner after it. **The look** (cloud, provisional): takes fill 89 % of the main thread's windows. A take waits for its threads to reach its gather, in most long waits parked or off a processor. A gather that keeps a held seal read no better and was dropped. The take made ahead (2.15) took the plain case's middle there from 1.24 to 0.73 ms, and goes to the laptop.
+- **PERF-11's round** (V5-63), its frame as P4's below: a look on the cloud box (provisional) found the shape the cause, since every link gets a frame for every batch, and so the ratio follows the leader's writes a batch. Socket writes, one a frame, take about 40 % of server 2's time, its kernel threads half. Two cuts at the kernel threads' work a frame read no better there and were dropped. The shape goes to the owner after P4's round.
+- **P4's round** (V5-63), fixed before any run. A look first, then cuts at what it names, each kept by the rule above against the commit before it: its plain case is its row, from 0.960 ms; its calls and sum, PERF-08, PERF-09 and PERF-11 are rows it reaches, and on PERF-08 and the plain case its middle p50 is no higher than the base's highest. If by rule 4 the shape is the cause, the round still runs and the shape goes to the owner after it. **The look** (cloud, provisional): takes fill 89 % of the main thread's windows. A take waits for its threads to reach its gather, and in most long waits the thread was parked or not running, not in a long step. A gather that keeps a held seal read no better and was dropped. Next, the take made ahead (2.15).
 - **One laptop sitting for both rounds:** the commit before the first cut, then each cut in its order, each read against the one before it. The cloud box only picks which cuts go: one whose middle on its row there, three runs each way in one folder, is not better than its base's is dropped. If a cut fails on the laptop, those after it are read again without it.
 - **Later** (V5-63): PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
 
