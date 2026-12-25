@@ -799,6 +799,9 @@ impl Server {
             l.stop();
         }
         if let Some(d) = self.dirhost.take() {
+            if let Some(w) = &self.watch {
+                w.wake();
+            }
             let _ = d.join();
         }
         if let Some(r) = self.reader.take() {

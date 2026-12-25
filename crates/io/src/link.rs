@@ -104,40 +104,50 @@ pub enum Got {
 /// host (spec/HEAL.md 2.13).
 #[derive(Debug, Default)]
 pub struct Frames {
-    /// The bytes come and not yet cut, from `start` on.
+    /// The bytes come and not yet cut, `start` to `end`; the buffer past
+    /// `end` is room a read writes into, set once, as it grows.
     buf: Vec<u8>,
     start: usize,
+    end: usize,
 }
 
 impl Frames {
     /// The bytes held and not yet cut into a frame.
     #[must_use]
     pub fn held(&self) -> usize {
-        self.buf.len() - self.start
+        self.end - self.start
+    }
+
+    /// Room for `most` more bytes past `end`. The bytes already cut are
+    /// dropped first once they are half of what the buffer holds, so the
+    /// rest moves once in a while, not once a frame.
+    fn room(&mut self, most: usize) -> &mut [u8] {
+        if self.start > 0 && self.start * 2 >= self.end {
+            self.buf.copy_within(self.start..self.end, 0);
+            self.end -= self.start;
+            self.start = 0;
+        }
+        if self.buf.len() < self.end + most {
+            self.buf.resize(self.end + most, 0);
+        }
+        &mut self.buf[self.end..self.end + most]
     }
 
     /// One read of at most `most` bytes from `from` into the buffer: what
-    /// the read gave. The bytes already cut are dropped first once they
-    /// are half the buffer, so the buffer moves once in a while, not once
-    /// a frame.
+    /// the read gave.
     ///
     /// # Errors
     /// The read's error; the buffer is as it was.
     pub fn read_from(&mut self, from: &mut impl Read, most: usize) -> io::Result<usize> {
-        if self.start > 0 && self.start * 2 >= self.buf.len() {
-            self.buf.drain(..self.start);
-            self.start = 0;
-        }
-        let at = self.buf.len();
-        self.buf.resize(at + most, 0);
-        let read = from.read(&mut self.buf[at..]);
-        self.buf.truncate(at + read.as_ref().map_or(0, |n| *n));
-        read
+        let n = from.read(self.room(most))?;
+        self.end += n;
+        Ok(n)
     }
 
     /// Takes `bytes` as come, as a read would.
     pub fn push(&mut self, bytes: &[u8]) {
-        self.buf.extend_from_slice(bytes);
+        self.room(bytes.len()).copy_from_slice(bytes);
+        self.end += bytes.len();
     }
 
     /// Cuts the next whole frame by its length, the cap read from the
@@ -147,7 +157,7 @@ impl Frames {
     /// # Errors
     /// `too-large` for a length past the cap (`links.4`).
     pub fn cut(&mut self) -> Result<Option<&[u8]>, Why> {
-        let have = &self.buf[self.start..];
+        let have = &self.buf[self.start..self.end];
         let Some(head) = have.get(..wire::num::ix(HEAD)) else { return Ok(None) };
         let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
         // `links.4`: a frame is at most 2^22 bytes of body, read from its

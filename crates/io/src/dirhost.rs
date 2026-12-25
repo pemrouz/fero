@@ -27,14 +27,14 @@ use std::collections::BTreeMap;
 use std::io::{ErrorKind, Write};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use directory::{Directory, Effect, Effects, Input, Takeover, SILENT_BEATS};
 use mio::net::{TcpListener, TcpStream};
-use mio::{Events, Interest, Poll, Token};
-use wire::frame::{self, CAP, HELLO, VERSION};
+use mio::{Events, Interest, Poll, Token, Waker};
+use wire::frame::{self, CAP, HEAD, HELLO, VERSION};
 use wire::link::{put_hello, Hello, Role};
 
 use crate::clock;
@@ -54,6 +54,9 @@ pub struct Watch {
     /// While it hosts, the links the host holds and the table's entries.
     links: AtomicU64,
     entries: AtomicU64,
+    /// Wakes the host's thread, which waits in its poll until its next
+    /// beat or try: for a count above, or for its stop.
+    waker: OnceLock<Waker>,
 }
 
 /// What the directory this server hosts holds (spec/HEAL.md 2.13,
@@ -70,11 +73,21 @@ impl Watch {
     /// A link to a directory ended, or a dial there failed.
     pub fn failed(&self) {
         self.fails.fetch_add(1, Ordering::Relaxed);
+        self.wake();
     }
 
     /// A link to a directory came up.
     pub fn up(&self) {
         self.ups.fetch_add(1, Ordering::Relaxed);
+        self.wake();
+    }
+
+    /// Wakes the host's thread, if it runs: for its stop, once the stop
+    /// is set.
+    pub fn wake(&self) {
+        if let Some(w) = self.waker.get() {
+            let _ = w.wake();
+        }
     }
 
     /// Whether this server hosts the box's directory.
@@ -111,12 +124,9 @@ pub struct Opts {
     pub dials: Dials,
 }
 
-/// The listener's token; a link's is its number and 1.
+/// The listener's token, and the waker's; a link's is its number and 1.
 const LISTENER: Token = Token(0);
-
-/// The longest the thread sleeps, in ms, so a failure the link threads
-/// count is seen soon.
-const NAP_MS: u64 = 10;
+const WAKE: Token = Token(usize::MAX);
 
 /// The steady clock in milliseconds.
 fn now_ms() -> u64 {
@@ -129,20 +139,21 @@ fn now_ms() -> u64 {
 /// When the thread's poll cannot be made, or the thread cannot start.
 pub fn start(o: Opts, watch: Arc<Watch>, stop: Arc<AtomicBool>) -> std::io::Result<JoinHandle<()>> {
     let poll = Poll::new()?;
+    let _ = watch.waker.set(Waker::new(poll.registry(), WAKE)?);
     thread::Builder::new().name("fero-dirhost".into()).spawn(move || run(o, &watch, &stop, poll))
 }
 
 fn run(o: Opts, watch: &Watch, stop: &AtomicBool, mut poll: Poll) {
     let mut events = Events::with_capacity(256);
     let mut takeover = Takeover::new(half(&o.key, 1));
-    let beat = o.beat_ms.max(1);
+    let every = o.beat_ms.max(1);
     let (mut fails, mut ups) = (0, 0);
     let mut next_try = Some(now_ms());
     let mut host: Option<Host> = None;
-    let mut next_beat = now_ms() + beat;
-    let mut wait = Duration::ZERO;
+    let mut beat = Beat { next: now_ms() + every, every };
+    let mut wait = Some(Duration::ZERO);
     while !stop.load(Ordering::Relaxed) {
-        let _ = poll.poll(&mut events, Some(wait));
+        let _ = poll.poll(&mut events, wait);
         let now = now_ms();
         if let Some(h) = host.as_mut() {
             h.mark(&events);
@@ -168,25 +179,53 @@ fn run(o: Opts, watch: &Watch, stop: &AtomicBool, mut poll: Poll) {
                 }
             }
         }
+        // Not hosting, the thread waits for its next try, or for a count
+        // of the link threads' that may start one.
         let Some(h) = host.as_mut() else {
-            next_beat = now + beat;
-            wait = Duration::from_millis(next_try.map_or(NAP_MS, |t| t.saturating_sub(now)).min(NAP_MS));
+            wait = next_try.map(|t| Duration::from_millis(t.saturating_sub(now)));
             continue;
         };
         h.accept(&poll, now);
         h.read_all();
-        while next_beat <= now {
+        // The links are read before the beat (spec/HEAL.md 2.13).
+        if h.conns.is_empty() {
+            beat.next = now + beat.every;
+        } else if beat.due(now) {
             h.step(Input::Tick);
-            next_beat += beat;
+            h.late(now.saturating_sub(SILENT_BEATS * beat.every));
         }
-        h.late(now.saturating_sub(SILENT_BEATS * beat));
         h.flush();
         let c = h.dir.counts();
         watch.links.store(u64::try_from(h.conns.len()).unwrap_or(u64::MAX), Ordering::Relaxed);
         watch.entries.store(c.resources + c.machines, Ordering::Relaxed);
-        // A link read to its budget has more: read it again at once.
-        let more = h.conns.values().any(|c| c.readable);
-        wait = Duration::from_millis(if more { 0 } else { next_beat.saturating_sub(now).min(NAP_MS) });
+        // A link read to its budget has more, read again at once; else the
+        // thread waits for a link's bytes or its next beat, and with no
+        // link, for one.
+        wait = if h.conns.values().any(|c| c.readable) {
+            Some(Duration::ZERO)
+        } else {
+            (!h.conns.is_empty()).then(|| Duration::from_millis(beat.next.saturating_sub(now)))
+        };
+    }
+}
+
+/// The host's beat, in ms: when the next is due, and how often.
+#[derive(Debug)]
+struct Beat {
+    next: u64,
+    every: u64,
+}
+
+impl Beat {
+    /// Whether a beat is due at `now`. One that comes late is stepped
+    /// once, however late: the beats a stall of the thread missed are not
+    /// counted against the links, whose pings wait to be read.
+    fn due(&mut self, now: u64) -> bool {
+        if now < self.next {
+            return false;
+        }
+        self.next = if self.next + self.every > now { self.next + self.every } else { now + self.every };
+        true
     }
 }
 
@@ -349,14 +388,12 @@ impl Host {
                 .ok()
                 .filter(|h| h.version == VERSION && h.role == Role::Directory && !h.project.is_empty());
             let Some(h) = caller else { return self.end(link) };
-            let mut own = Vec::new();
-            frame::begin(&mut own);
             let nonce = crate::link::nonce(&self.seed, HOSTED | link);
-            let _ = put_hello(&mut own, &Hello::directory(VERSION, nonce));
-            let _ = frame::seal(&mut own, VERSION, &[]);
             if let Some(c) = self.conns.get_mut(&link) {
                 c.up = true;
-                c.out.extend_from_slice(&own);
+                queue(&mut c.out, |out| {
+                    let _ = put_hello(out, &Hello::directory(VERSION, nonce));
+                });
             }
             self.step(Input::Up { link, project: h.project });
         }
@@ -372,11 +409,7 @@ impl Host {
             match *e {
                 Effect::Send { link, bytes } => {
                     if let Some(c) = self.conns.get_mut(&link) {
-                        let mut f = Vec::new();
-                        frame::begin(&mut f);
-                        f.extend_from_slice(self.fx.of(bytes));
-                        let _ = frame::seal(&mut f, VERSION, &[]);
-                        c.out.extend_from_slice(&f);
+                        queue(&mut c.out, |out| out.extend_from_slice(self.fx.of(bytes)));
                         // A caller that does not read its listings is ended
                         // once they pass a member link's cap, as a member
                         // is (SHELL 2.7).
@@ -442,6 +475,16 @@ impl Host {
     }
 }
 
+/// Queues one frame at the end of `out`, its messages those `put` writes,
+/// sealed in place.
+fn queue(out: &mut Vec<u8>, put: impl FnOnce(&mut Vec<u8>)) {
+    let at = out.len();
+    out.resize(at + wire::num::ix(HEAD), 0);
+    put(out);
+    // A listing or a `HELLO` is well within a frame's cap.
+    let _ = frame::seal(&mut out[at..], VERSION, &[]);
+}
+
 /// The bit a host's link number carries in its `HELLO`'s nonce, bit 31,
 /// which no link thread's number does: so no nonce of the host's is one
 /// of the link threads', made from the same seed.
@@ -452,4 +495,20 @@ fn half(key: &[u8; 16], i: usize) -> u64 {
     let mut h = [0; 8];
     h.copy_from_slice(&key[i * 8..i * 8 + 8]);
     u64::from_le_bytes(h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Beat;
+
+    #[test]
+    fn a_late_beat_is_stepped_once() {
+        let mut b = Beat { next: 100, every: 100 };
+        assert!(!b.due(99));
+        assert!(b.due(100) && b.next == 200);
+        assert!(b.due(250) && b.next == 300);
+        // A stall of 25 beats: one beat, the next a beat on.
+        assert!(b.due(2_800) && b.next == 2_900);
+        assert!(!b.due(2_899));
+    }
 }
