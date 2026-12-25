@@ -339,7 +339,9 @@ impl Recover {
     }
 
     /// The outcome at `now`, once: `heard` is each voter's last ping time,
-    /// in the voters' order, [`NEVER`] for none.
+    /// in the voters' order, [`NEVER`] for none. A time missing from it
+    /// counts as `now`, the stricter side; Node gives `now` for its own
+    /// copy, which has no ping time (HEAL 2.15, "The refusal").
     pub fn look(&mut self, now: u64, heard: &[u64], fx: &mut Fx) -> Outcome {
         if self.said {
             return Outcome::Said;
@@ -350,7 +352,7 @@ impl Recover {
         self.said = true;
         fx.clear();
         for (k, s) in self.slots[..self.voters].iter().enumerate() {
-            let at = heard.get(k).copied().unwrap_or(NEVER);
+            let at = heard.get(k).copied().unwrap_or(now);
             // HEAL 2.15: a voter heard within `election.ms` still answers.
             if !s.answered && rule!("recover.2", at != NEVER && now.saturating_sub(at) < self.wait_ms, off = false) {
                 return Outcome::Refused { voter: self.peers[k] };
