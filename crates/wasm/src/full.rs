@@ -34,8 +34,9 @@
 //!   Node took this seed. `full_voters() -> len`: `voters` (2), a seed's
 //!   last check, 0 when green, else its red text in the output buffer.
 //!   `full_gone(server) -> 0 | 1`: whether a machine is killed for good
-//!   (spec/HEAL.md 5.1). `full_open_asks() -> n`: the asks Node has taken
-//!   and not yet answered.
+//!   (spec/HEAL.md 5.1). `full_extra(server) -> tick`: in a directory
+//!   world, when this life closes `extra`, else 0. `full_open_asks() -> n`:
+//!   the asks Node has taken and not yet answered.
 //! - `full_seed(config, seed_lo, seed_hi) -> events` runs one seed whole
 //!   with the Rust driver.
 //! - `full_tape(server, life, thread) -> len`: the tape of a life's kernel
@@ -529,6 +530,15 @@ pub extern "C" fn full_voters() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn full_gone(server: u32) -> u32 {
     with(|f| u32::from(f.one().exec.world().machines.is_gone(server)))
+}
+
+/// In a directory world, the tick at which this life of a server closes
+/// `extra`; 0 elsewhere.
+// SAFETY: the name `full_extra` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_extra(server: u32) -> u32 {
+    with(|f| f.one().exec.world().extra_close(server).unwrap_or(0))
 }
 
 /// Runs one seed whole with the Rust driver. Returns the number of events.

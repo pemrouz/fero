@@ -85,10 +85,16 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   // spec/HEAL.md 5.1: `base`'s world, whose Nodes ping every 2 ms and so run quiet copies.
   quiet: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   // spec/HEAL.md 5.1: `base`'s world with the world's directory host; on `dirhost` its machine is
-  // killed for good.
+  // killed for good. Each server life also opens `extra` and closes it (`directs`).
   directory: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   dirhost: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
 }
+
+/** Whether a configuration runs the soft directory: a server life opens `EXTRA` too, and closes it at the tick the world drew. */
+export const directs = (config: ConfigName): boolean => config === 'directory' || config === 'dirhost'
+
+/** The resource each server life of a directory world opens beside its configuration's, which no client asks. */
+export const EXTRA = 'extra'
 
 /** Whether a configuration's apps churn: remove rows, write a row again before its last write is answered, and set one field. */
 export const churns = (config: ConfigName): boolean => config === 'churn' || config === 'short'
@@ -192,6 +198,7 @@ interface Exports {
   full_finish(): number
   full_voters(): number
   full_gone(server: number): number
+  full_extra(server: number): number
   full_hash_lo(): number
   full_hash_hi(): number
   full_count(which: number): number
@@ -348,6 +355,8 @@ export class Sim {
   voters(): string | null { return this.x.full_voters() === 0 ? null : new TextDecoder().decode(this.output()) }
   /** Whether a machine is killed for good. */
   gone(server: number): boolean { return this.x.full_gone(server) === 1 }
+  /** In a directory world, the tick at which this life of a server closes `extra`; null elsewhere. */
+  extra(server: number): number | null { return this.x.full_extra(server) >>> 0 || null }
   hash(): string { return (this.x.full_hash_hi() >>> 0).toString(16).padStart(8, '0') + (this.x.full_hash_lo() >>> 0).toString(16).padStart(8, '0') }
   /** 0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains; the rest as crates/wasm/src/full.rs lists them, 13 the steps the seed's Nodes took. */
   count(which: number): number { return this.x.full_count(which) >>> 0 }
