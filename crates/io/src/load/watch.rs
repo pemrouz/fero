@@ -11,6 +11,13 @@
 //! `END` is never answered with a new `SUB`. A link that closes before an
 //! `END` on it, a frame that does not read, or a message a subscriber is
 //! not sent is a break: its thread says so on the error stream and stops.
+//!
+//! Each run's records are also counted by their age as read: this
+//! machine's wall clock less the run's writer time, kept a sub from the
+//! time steps (SHAPES 7.6, `DELTA` field 4). Writer time is the leader's
+//! tick time, up to a tick (5 ms) behind its clock, so an age is up to that
+//! much more than the delivery took. The ages tell what a wait before a
+//! frame costs (client DESIGN 2.10, "The wait before a frame").
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -61,6 +68,56 @@ pub struct Watched {
     pub first: AtomicU64,
     /// Links broken: closed before an `END`, or sent what does not read.
     pub broken: AtomicU64,
+    /// Deliveries by their age in milliseconds, the last one of
+    /// [`MOST_AGE`] ms or more.
+    pub ages: Ages,
+}
+
+/// The oldest age counted on its own, in milliseconds.
+pub const MOST_AGE: usize = 1000;
+
+/// Deliveries by their age, one count a millisecond.
+#[derive(Debug)]
+pub struct Ages(Box<[AtomicU64]>);
+
+impl Default for Ages {
+    fn default() -> Ages {
+        Ages((0..=MOST_AGE).map(|_| AtomicU64::new(0)).collect())
+    }
+}
+
+impl Ages {
+    /// The counts now.
+    #[must_use]
+    pub fn counts(&self) -> Vec<u64> {
+        self.0.iter().map(|a| a.load(Ordering::Acquire)).collect()
+    }
+
+    fn add(&self, ms: u64, n: u64) {
+        let at = usize::try_from(ms).unwrap_or(MOST_AGE).min(MOST_AGE);
+        self.0[at].fetch_add(n, Ordering::Relaxed);
+    }
+}
+
+/// `p50 <ms> p99 <ms> most <ms> of <n> deliveries` over counts by age,
+/// each the least age at or below which that share of them is, or `none`.
+#[must_use]
+pub fn ages_said(counts: &[u64]) -> String {
+    let n: u64 = counts.iter().sum();
+    if n == 0 {
+        return "none".into();
+    }
+    let at = |share: u64| {
+        let want = (n * share).div_ceil(100).max(1);
+        let mut sum = 0;
+        counts.iter().position(|c| {
+            sum += c;
+            sum >= want
+        })
+    };
+    let most = counts.iter().rposition(|&c| c > 0);
+    let ms = |p: Option<usize>| p.map_or_else(|| "-".into(), |p| p.to_string());
+    format!("p50 {} p99 {} most {} of {n} deliveries", ms(at(50)), ms(at(99)), ms(most))
 }
 
 /// The first frame of a link: its `HELLO`, then its two `SUB`s.
@@ -117,11 +174,14 @@ struct Link {
     last: [bool; 2],
     /// An `END` came on this link.
     ended: bool,
+    /// Each sub's last writer time, milliseconds since 1970; 0 before its
+    /// first run.
+    time: [u64; 2],
 }
 
 impl Link {
     fn new(k: usize) -> Link {
-        Link { k, keys: Keys::new(), last: [false; 2], ended: false }
+        Link { k, keys: Keys::new(), last: [false; 2], ended: false, time: [0; 2] }
     }
 
     /// Reads until the link closes: whole frames by their head's length.
@@ -152,6 +212,7 @@ impl Link {
         let k = self.k;
         let read =
             frame::read(f, CAP).map_err(|e| format!("load: watch link {k}: a frame that does not read: {e:?}"))?;
+        let now = clock::wall_ms();
         for m in read.messages() {
             match m.verb {
                 HELLO | PING => {}
@@ -174,7 +235,12 @@ impl Link {
                     if !self.last[ix] {
                         return Err(format!("load: watch link {k}: a DELTA of sub {} before its picture", d.sub));
                     }
-                    let n: u64 = d.runs.map(|r| r.count).sum();
+                    let mut n = 0;
+                    for r in d.runs {
+                        self.time[ix] += r.time_step;
+                        w.ages.add(now.saturating_sub(self.time[ix]), r.count);
+                        n += r.count;
+                    }
                     if w.first.load(Ordering::Acquire) == 0 {
                         let _ =
                             w.first.compare_exchange(0, clock::steady_ns().max(1), Ordering::AcqRel, Ordering::Acquire);
@@ -253,6 +319,23 @@ mod tests {
         assert_eq!(whole(&f), Some(f.len()));
         assert_eq!(whole(&f[..f.len() - 1]), None, "a frame not all there");
         assert_eq!(whole(&f[..7]), None, "a head not all there");
+    }
+
+    #[test]
+    fn ages_are_said_by_the_least_age_that_holds_the_share() {
+        let mut c = vec![0u64; MOST_AGE + 1];
+        assert_eq!(ages_said(&c), "none");
+        c[2] = 50;
+        c[3] = 49;
+        c[40] = 1;
+        assert_eq!(ages_said(&c), "p50 2 p99 3 most 40 of 100 deliveries");
+        c[MOST_AGE] = 1;
+        assert_eq!(ages_said(&c), "p50 3 p99 40 most 1000 of 101 deliveries");
+        let a = Ages::default();
+        a.add(7, 2);
+        a.add(u64::MAX, 1);
+        let got = a.counts();
+        assert_eq!((got[7], got[MOST_AGE], got.iter().sum::<u64>()), (2, 1, 3));
     }
 
     #[test]
