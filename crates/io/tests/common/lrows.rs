@@ -82,6 +82,10 @@ pub const SOCKET_ROWS: &[(&str, Row)] = &[
     ("a_link_closed_while_frames_wait_goes_down_after_them", a_link_closed_while_frames_wait_goes_down_after_them),
     ("a_read_cut_by_its_budget_goes_on_at_once", a_read_cut_by_its_budget_goes_on_at_once),
     ("a_taken_link_hears_this_servers_hello_first", a_taken_link_hears_this_servers_hello_first),
+    (
+        "a_client_links_deliveries_wait_and_an_answer_goes_at_once",
+        a_client_links_deliveries_wait_and_an_answer_goes_at_once,
+    ),
 ];
 
 const PROJECT: &str = "shop";
@@ -513,6 +517,7 @@ const DIALS: Dials = Dials {
     member_cap: 64 << 20,
     read: 64 << 10,
     pass: 1 << 20,
+    wait_ns: 0,
 };
 
 /// Dials under which no row waits on silence.
@@ -1028,6 +1033,63 @@ fn shared_parts_are_written_in_place() -> Result<(), String> {
     check!(bodies == [&p1[6..], &p2[6..], &p3[6..], &p4[6..]], "the pings are out of place");
     let total = u64::try_from(total).unwrap();
     check!(side.until(WAIT_MS, |s| s.sent.get(&link) == Some(&total)), "sent {:?}", side.sent);
+    side.stop()
+}
+
+/// Client DESIGN 2.10, "The wait before a frame": with a wait on, a
+/// client link writes a frame of `DELTA`s alone at once only when its last
+/// write is older than the wait; else the frame waits for it, unless a frame
+/// of anything else comes, which takes what waits with it, in order.
+fn a_client_links_deliveries_wait_and_an_answer_goes_at_once() -> Result<(), String> {
+    const W: u64 = 500;
+    let hosts = ports(1);
+    let mut side = Side::start(&hosts, 0, Dials { wait_ns: W * 1_000_000, ..QUIET }, 64)?;
+    let mut c = connect(side.links().local_addr());
+    their_hello(&mut c)?;
+    c.write_all(&frame_of(&[client_hello()])).unwrap();
+    check!(side.until(WAIT_MS, |s| s.a.len() == 1), "no up");
+    let Arrived::Up { link, .. } = side.a[0] else { return Err("no up".into()) };
+    let delta = |k: u8| frame_of(&[msg(frame::DELTA, 0, &[k; 9])]);
+    // A frame of two DELTAs, the second's body a shared part.
+    let two = {
+        let mut own = Vec::new();
+        begin(&mut own);
+        own.extend_from_slice(&msg(frame::DELTA, 0, &[2; 5]));
+        own.extend_from_slice(&[frame::DELTA, 0]);
+        put_u32(&mut own, 7);
+        let at = u64::try_from(own.len()).unwrap();
+        seal(&mut own, VERSION, &[Splice { at, len: 7, crc: crc32(&[4; 7]) }]).unwrap();
+        Outgoing { bytes: own, parts: vec![Shared { at, bytes: Arc::from(&[4u8; 7][..]) }] }
+    };
+    let at = usize::try_from(two.parts[0].at).unwrap();
+    let two_bytes = [&two.bytes[..at], &two.parts[0].bytes[..], &two.bytes[at..]].concat();
+    let quiet = |c: &mut TcpStream, ms: u64| {
+        c.set_read_timeout(Some(Duration::from_millis(ms))).unwrap();
+        let mut b = [0u8; 1];
+        let got = c.read(&mut b);
+        c.set_read_timeout(Some(Duration::from_millis(WAIT_MS))).unwrap();
+        matches!(got, Err(ref e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut))
+    };
+    // The link's last write, its HELLO, is older than the wait: a DELTA
+    // goes at once.
+    side.until(W + 100, |_| false);
+    let sent = Instant::now();
+    side.send(Out::Frame { link, frame: Outgoing::whole(delta(1)) });
+    check!(read_frame(&mut c).ok() == Some(delta(1)), "the first DELTA did not come");
+    check!(sent.elapsed() < Duration::from_millis(W / 2), "the first DELTA waited: {:?}", sent.elapsed());
+    // The next waits, its DELTAs read across its shared part.
+    side.send(Out::Frame { link, frame: two });
+    check!(quiet(&mut c, W / 4), "a DELTA did not wait");
+    // A frame of something else takes it, at once and in order.
+    let sent = Instant::now();
+    side.send(Out::Frame { link, frame: Outgoing::whole(frame_of(&[ping(9)])) });
+    check!(read_frame(&mut c).ok() == Some(two_bytes), "what waited is not first");
+    check!(read_frame(&mut c).ok() == Some(frame_of(&[ping(9)])), "the ping did not come");
+    check!(sent.elapsed() < Duration::from_millis(W / 2), "the ping waited: {:?}", sent.elapsed());
+    // The last write was the ping: a DELTA now waits, then goes on its own.
+    side.send(Out::Frame { link, frame: Outgoing::whole(delta(3)) });
+    check!(quiet(&mut c, W / 4), "a DELTA after the ping did not wait");
+    check!(read_frame(&mut c).ok() == Some(delta(3)), "the DELTA that waited never came");
     side.stop()
 }
 
