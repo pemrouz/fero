@@ -1230,7 +1230,7 @@ The readings on shared threads, beside the build before them and one kernel thre
 `sh perf/pins/run.sh <pin>` runs one pin on any box; its head lists its settings. `PINS_SHORT=1` checks the runner and is never a reading. How a run is read is stricter than its frame, never looser:
 - **A run is no pass** when its tape lost a byte, since it did not time the recorder as it ships. For PERF-11, also when the writer answered under 19,000 a second, a watcher saw an `END`, a link broke, or server 2 built more parts than batches ("encoded once", from its `flow` line).
 - **An ask's time** runs from cutting the frame that holds it to the socket taking the last byte of its answer's frame. Only asks read after `bare` has printed `timing`, and answered `done`, are timed; refused ones are counted apart.
-- **PERF-11's watchers start before the first write**, so their pictures are empty and every row arrives in a `DELTA`.
+- **PERF-11's watchers start before the first write**, so their pictures are empty and every row arrives in a `DELTA`. They record the deliveries' ages from second 3: their clock less each run's writer time, which lags by up to a tick.
 
 #### The rows on the addon
 
@@ -1265,7 +1265,7 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 #### What is owed
 
 - **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 % but slows P4's plain case, and is kept by V5-82 ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)). The journal is its next limit, after delivery's design round.
-- **PERF-11's round** (V5-63): a look on the cloud box found the shape the cause. Every link gets a frame for every batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time, its kernel threads half. Two cuts at the work a frame read no better. The design round (V5-85; [client DESIGN](../client/DESIGN.md) 2.10, "What a delivery costs") found a quarter of the follower's time is spin. Its three steps, the window, the spin before a park and one `DELTA` for a place, wait for the laptop; then the wait before a delivery, a setting ([card 0028](cards/0028-delivery-wait.md)).
+- **PERF-11's round** (V5-63): a look on the cloud box found the shape the cause. Every link gets a frame for every batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time, its kernel threads half. Two cuts at the work a frame read no better. The design round (V5-85; [client DESIGN](../client/DESIGN.md) 2.10, "What a delivery costs") found a quarter of the follower's time is spin. Its three steps, the window, the spin before a park and one `DELTA` for a place, wait for the laptop; then the wait before a delivery, a setting, off (V5-87), read at 0, 2 and 5 ms.
 - **P4's round** (V5-63): takes filled 89 % of the main thread's windows, each waiting for its threads to be scheduled. Its cut, the take made ahead (2.15), read the plain case from 0.8235 to 0.3005 ms on the laptop, each run better, but PERF-11 5 % lower at smaller batches; V5-85 keeps it against the rule ([2026-12-25](../perf/laptop/results/2026-12-25/README.md)).
 - **Later** (V5-63): PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
 
