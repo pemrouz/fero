@@ -405,6 +405,10 @@ Not built yet: the live server reads no log for `flow`, so there a local reader 
 
 A link's queue never passes its cap (`subscribe.31`): it counts what waits and what is framed but not yet taken, `flow`'s bytes only. Past it, what is unsent is dropped, every subscription of the link ends `backpressure`, and the link closes after that frame. The readers come back with their cursors. A link whose held-back runs could never go, since nothing of it is on its way, is past its cap too: no `Sent` would come to make room.
 
+#### The wait before a frame
+
+A server may hold a client link's deliveries a short while, so one socket write carries several batches (V5-87). The wait is the link threads' dial `wait_ns`, 0 by default, so off; the dials' test switch sets it in µs (`wait=`, at most a second). With a wait of T, a frame for a client link whose messages are all `DELTA`s is not written while the link's last write is less than T old; it goes once T has passed, with every frame queued behind it. Any other frame for the link, such as an answer or a picture, goes at once, and what is held goes with it, in order. Under several kernel threads the held frames join into one ([SHELL](../spec/SHELL.md) 2.15, "Joining"), so a frame carries several batches. A delivery after a quiet spell goes at once, and none waits more than T and the poll's millisecond. Not a key of the server's config: once the laptop's readings at 0, 2 and 5 ms are in and the default is chosen, whether users set it is the owner's.
+
 #### Every message under the frame cap
 
 No message of `flow`'s passes 2 MiB (`MESSAGE_CAP`), so a frame with Node's own messages stays under the 4 MiB cap; larger dials are lowered.
