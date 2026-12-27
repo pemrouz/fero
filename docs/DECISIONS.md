@@ -1051,3 +1051,15 @@ Consequences:
 - `data-lens.2`'s text says `changes` and `past` are there only where a log is.
 - render's promise changes for bindings on a path (pick 10). 10,000 such bindings cost about 1,950 times a bare write before.
 - fero's client and server files that call data change when fero's pin moves after AD (`sink` becomes `connect`, `get(k)` becomes `at(k)`).
+
+## V5-87 — A follower's wait before a delivery is a setting, off until the laptop reads it (2026-12-27; the owner's answer to card 0028, the card's lean)
+
+Context: delivery's design round ([client DESIGN](../client/DESIGN.md) 2.10, "What a delivery costs") found about 36 % of a follower's time is paid once a frame, and a frame carries one batch, since a follower applies about one batch a step. Only a wait lets a frame carry more: about 1 + 0.31 T batches a frame at a wait of T ms, by the cloud box's numbers. A wait is something users see, so card 0028 asked.
+
+Decision: **A.** The wait is built as a setting, off by default. The laptop reads PERF-11 and the time to a delivery at 0, 2 and 5 ms, and the default is chosen on those numbers.
+
+REJECTED: B, a wait of 2 ms on by default; C, no wait.
+
+Consequences:
+- A user sees no change until the default is chosen.
+- PERF-11's reading on the laptop includes the setting's three values once it is built; the two cuts no user sees are judged without it.
