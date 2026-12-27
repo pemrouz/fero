@@ -17,10 +17,15 @@ export const readBytes = (r: Reader): Uint8Array => {
   }
 }
 
-/** UTF-8 bytes as text, strictly: bytes that are not UTF-8 are refused NotUtf8. */
+/**
+ * UTF-8 bytes as text, strictly: bytes that are not UTF-8 are refused NotUtf8. Up to 4 ASCII
+ * bytes are put together here, which is quicker than the decoder; past that the decoder is
+ * quicker, and its text is flat, where V8 keeps a text built by `+=` past 12 characters as a
+ * chain of pieces (288 bytes kept for 20 characters, against 40).
+ */
 export const utf8 = (b: Uint8Array): string => {
   const n = b.length
-  if (n <= 32) {
+  if (n <= 4) {
     let s = ''
     for (let i = 0; i < n; i++) {
       const c = b[i] as number

@@ -393,13 +393,15 @@ Not built yet: the live server reads no log for `flow`, so there a local reader 
 
 #### The ring and the runs
 
-- One walk of an applied batch finds the slots it touched (`positions.1`). Every subscriber gets the same records' bytes, uncopied (`subscribe.32`), with its own count and time step. A batch that touches no slot makes no `DELTA` but goes to log readers.
+- One walk of an applied batch finds the slots it touched (`positions.1`). Every subscriber gets the same records' bytes, made once (`subscribe.32`), with its own count and time step. A batch that touches no slot makes no `DELTA` but goes to log readers.
 - A remote subscriber is a place in the ring and costs its link nothing until its runs are framed. When the ring drops a batch that a subscriber is still owed, the batch moves to that subscriber's queue and counts there.
 - **A partition's link** gets only the records whose row key's first step is its partition, in bytes and in kind (the text "5" is not the number 5). A partition's part of a batch is copied once, whatever its subscribers, and counts in the ring's cap. A bare mark is in no partition's run, but the slot's last sequence still counts it.
 
 #### The queue and the seal
 
 `seal` makes one frame a remote link a round. A subscription's own messages go before its runs, and subscriptions take turns, so a busy one does not starve the rest. Runs are framed while the frame budget and the link's cap have room.
+
+**One `DELTA` for a place.** In a seal, subscriptions that would get the same `DELTA` but for its sub number share it: the same group, the same part (the whole, or one partition), the same place in the ring, the same last writer time sent, and nothing in their queues. The first of them plans its `DELTA` as above. When its runs reach the ring's end, all that follows its sub number (the slots, the count of runs, and each run's step, count and records) is kept for the seal as one shared part, its checksum combined from the records' own, so a batch's records are still checksummed once (CL4). Each of the others takes that part whole when its frame's budget and its link's cap would let in all of it, and writes only the message's head and its sub number; else it plans its own. Its bytes are the same either way. Off (`subscribe.32`), each plans its own.
 
 A link's queue never passes its cap (`subscribe.31`): it counts what waits and what is framed but not yet taken, `flow`'s bytes only. Past it, what is unsent is dropped, every subscription of the link ends `backpressure`, and the link closes after that frame. The readers come back with their cursors. A link whose held-back runs could never go, since nothing of it is on its way, is past its cap too: no `Sent` would come to make room.
 
@@ -427,6 +429,38 @@ A large picture is walked while its link has room, over many steps, and is still
 - A hold goes when its walk ends, or when `flow` no longer waits for it: an `END`, a link gone, `backpressure`, a fault.
 
 A partition's picture and a one-time read still walk the whole group and keep only their rows.
+
+#### What a delivery costs (PERF-11's round)
+
+PERF-11 counts a follower's deliveries over its processor time, against 3,000,000 a core-second ([SHELL](../spec/SHELL.md) 5.5). Every link gets a frame for every batch, so a delivery's cost is its frame's cost shared by the writes in its batch. This round finds what each part costs, then what a frame could carry, before any code (V5-85).
+
+**The look.** PERF-11's run on the cloud box (provisional), with the meter, shared threads, and server 2 on half the processors alone (`PINS_OWN=1`), three runs each:
+
+1. Links: 16, 32 and 64 at 20,000 writes a second (`PINS_LINKS`). Server 2's processor time a second against the links gives a link's share, the slope, and what server 2 pays once a batch, the rest.
+2. Batch size: 5,000, 10,000, 20,000 and 40,000 writes a second at 64 links (`PINS_RATE`). With the batches server 2 built, it splits a link's share into a part a frame and a part a write.
+3. Each thread's share of server 2: the link threads, and the kernel threads' work and spin.
+
+A run counts only where PERF-11's own checks hold: the writer at 95 % of its rate, no `END`, no link broken. The model is server 2's time a second = its idle time + B × (once a batch + L × (a frame + w × a write)), for B batches a second of w writes each and L links.
+
+**What it decides.** Each candidate's gain is read off the model before it is built: a frame of k batches saves (k − 1)/k of the part a frame; a `DELTA`'s plan made once for the links that share it saves that plan on all but one; a kernel thread that does not spin when it leads no group saves the spin. A candidate whose bound is under 5 % of server 2's time is not built. What users would see, such as a wait before a delivery, goes to the owner.
+
+**What the look found** (2026-12-25, 33 runs, provisional). At 64 links and 20,000 writes a second, server 2 used 1.12 to 1.20 cores for 1,280,000 deliveries a second, 1.07M to 1.15M a core-second, at 27 to 32 writes a batch and about 650 batches a second over both groups:
+
+- **Its kernel threads, 0.62 cores, of which 0.26 is spin.** About 0.14 is the wake's window ([SHELL](../spec/SHELL.md) 2.2), which each apply opens, since it owes the main thread a wake; about 0.10 is the spin before a park. Their work, 0.36, is about 0.55 ms a batch at 64 links. Against links and batch size it fits about 0.1 ms once a batch, 2 to 3 µs a link and frame, and 0.1 to 0.2 µs a link and write.
+- **Its link threads, 0.41 cores**: about 7 µs a frame, one socket write each, and about 0.13 cores whatever the frames.
+- The journal 0.07, the rest 0.03.
+- The runs at 40,000 writes a second do not count: the writer reached 28,000 to 31,000.
+- **Links cost less than they seem.** At 16 links server 2 used about the same, 1.07 to 1.21 cores, since spin filled the time the frames left: 0.45 of it. **Smaller batches cost more**: at 5,000 writes a second, 4.6 writes a batch, 1.38 to 1.42 cores.
+- **Server 2 with no spin** (`PINS_DIALS_MEASURED=spin=0,wake=0`) read 1.37M to 1.43M, each run above each of the code's three beside it (1.07M to 1.13M), at the same batches. With only the window off it read 1.24M to 1.31M; with only the spin before a park off, 1.17M to 1.28M.
+
+**What each part could gain**, at 64 links:
+
+1. **No spin on a kernel thread that leads no group**: up to 24 % of server 2, in two steps, each kept only by the rule (SHELL 5.5). First the wake's window: it keeps a thread awake for the calls its wake brings, and under several threads the take is already made ahead, so on a thread that leads no group only a read would find it parked (1.24M to 1.31M above). Then the spin before a park, which keeps such a thread's Raft answers quick, so PERF-08 and P4 must be no worse. No user sees either.
+2. **A `DELTA` made once for the links that share it** ("One `DELTA` for a place" above): the work a link and write is at most about 0.2 cores here, 18 %, an upper bound, since the apply's own work a write is in the fit too. So instructions were counted first, on `flow`'s seal and the kernel's frame of it alone, 26 records a batch at 64 links: about 14,700 a link and batch at one batch a frame, 13,000 at two, about 2 µs. At PERF-11's 50,000 links and batches a second that is 0.09 to 0.11 cores, 8 to 10 % of server 2. The plan, the head and all but one checksum combine a frame are about 70 % of it, so sharing could save 5.5 to 7 %: over the bound, so it is built, and kept only by the rule.
+3. **Several batches in a frame.** The part a frame costs, the link threads' write and the kernel's work a link, is about 0.40 cores, 36 %. A frame of k batches saves (k − 1)/k of it. At PERF-11's pace a follower applies 1.1 batches a step, so with no wait a frame carries no more; each group's thread frames its own batches, so the two groups' frames cannot join either. Only a wait helps: each link gets about 310 batches a second from each group, so a wait of T ms gives about 1 + 0.31 T batches a frame, 17 % at 3 ms and 27 % at 10 ms. A wait before a delivery is what users see, so it goes to the owner ([card 0028](../spec/cards/0028-delivery-wait.md)).
+4. **Fewer `Sent`s**: about 38,000 a second, 3 % of server 2, under the bound. Not built.
+
+Together, 1 and 2 could take the cloud's reading from about 1.1M to between 1.4M and 1.9M a core-second. 3,000,000 needs most of the part a frame costs gone as well, so it needs the wait, or a cheaper write than one socket call a frame.
 
 ### 2.11 What is left out, each by name
 

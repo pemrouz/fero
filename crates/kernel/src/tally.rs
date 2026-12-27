@@ -309,3 +309,23 @@ impl<T> Cap for alloc::collections::VecDeque<T> {
 pub(crate) fn cap(v: &impl Cap) -> u64 {
     v.room()
 }
+
+/// With the tally: what Node's steps did in their order,
+/// for the world's `after-lapse` monitor (spec/SHELL.md 5.1).
+impl crate::Node {
+    /// From now on, this life keeps what each step does, in order, for
+    /// [`crate::Node::take_done`]. Without it nothing is kept, so a
+    /// server's room is as it was.
+    pub fn keep_done(&mut self) {
+        if let Some(d) = self.drive.as_mut() {
+            d.done.get_or_insert_with(alloc::vec::Vec::new);
+        }
+    }
+
+    /// What the steps did since the last take, in the order Node did it:
+    /// each batch sealed, each entry applied and each gain taken. Empty
+    /// unless [`crate::Node::keep_done`] was asked.
+    pub fn take_done(&mut self) -> alloc::vec::Vec<crate::consensus::Done> {
+        self.drive.as_mut().and_then(|d| d.done.as_mut()).map(core::mem::take).unwrap_or_default()
+    }
+}
