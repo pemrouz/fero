@@ -316,11 +316,13 @@ dials() {
 }
 
 # The cut round's sitting (5.5, "What is owed"): the base, the commit before the round's first cut
-# that goes to the laptop, built once; each series by perf/pins/turns.sh, each run after `run.sh
-# before`, the checks a timed run makes. P4's batch line, its row, and the rows it reaches, the base
-# against shared threads at the tip. Its runs and marks are named by the base (cut-<base>/), so an
-# earlier round's do not hold it back.
-BASE_AT=de6849f6
+# that goes to the laptop, and each of the round's steps but the last (STEPS, in order), each built
+# once; each series by perf/pins/turns.sh, each run after `run.sh before`, the checks a timed run
+# makes. P4's batch line, PERF-08, PERF-09 and PERF-11: the base, each step, then shared threads at
+# the tip, the last step, each judged against the one before it (TURNS_CHAIN). Its runs and marks
+# are named by the base (cut-<base>/), so an earlier round's do not hold it back.
+BASE_AT=5c6475fb
+STEPS="8bad00de 2bfafbb6"
 sitting() {
   round=cut-$BASE_AT
   sd=$OUT/$round
@@ -334,9 +336,19 @@ sitting() {
     sh "$ROOT/perf/pins/keep.sh" "$SP/base-$BASE_AT" "$BASE_AT" >&2 || die "the base at $BASE_AT did not build"
     mark "$round.base"
   fi
+  builds=base
+  for c in $STEPS; do
+    if ! marked "$round.kept-$c"; then
+      rm -rf "$SP/kept-$c"
+      sh "$ROOT/perf/pins/keep.sh" "$SP/kept-$c" "$c" >&2 || die "the step at $c did not build"
+      mark "$round.kept-$c"
+    fi
+    builds="$builds kept-$c"
+  done
   # PERF-08's own bar, C + 0.5 ms, from the floors' C.
   c_ms=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["C_us"] / 1000)' "$OUT/floors/C.json" 2> /dev/null || true)
-  for s in p4-real perf08 perf09 perf11; do series "$s" base shared; done
+  # shellcheck disable=SC2086
+  for s in p4-real perf08 perf09 perf11; do series "$s" $builds shared; done
 }
 
 # The runs a series made since it started, moved to <folder>.void when the clock stopped it: a step
@@ -370,7 +382,7 @@ series() {
   log_start "$round-$name"
   rc=0
   # shellcheck disable=SC2086
-  env TURNS_BASE="$SP/base-$BASE_AT" TURNS_TIMING="sh $LAP/run.sh before $round-$name" PINS_DIR="$SP/pins-work" \
+  env TURNS_BASE="$SP/base-$BASE_AT" TURNS_KEPT="$SP" TURNS_CHAIN=1 TURNS_TIMING="sh $LAP/run.sh before $round-$name" PINS_DIR="$SP/pins-work" \
     ADDON_DIR="$SP/addon-work" ADDON_RUNS=1 PINS_C_MS="$c_ms" sh "$ROOT/perf/pins/turns.sh" "$so" "$pin" $forms >> "$so.log" 2>&1 || rc=$?
   log_stop "$round-$name" || rc=$?
   if grep -q '^the clock is off' "$OUT/stopped" 2> /dev/null; then void_since "$so" "$so.from"; fi

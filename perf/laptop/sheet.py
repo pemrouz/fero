@@ -415,8 +415,9 @@ def sitting(d, warn):
         if not (f.startswith('cut-') and os.path.isdir(os.path.join(d, f))):
             continue
         out += ['## The cut round against %s, the commit before it (after part 2)' % f[4:], warn,
-                'Each series by `perf/pins/turns.sh`: three rounds of `base` and `shared` in turn, each run after the idle check, '
-                'against the base as `turns.py` reads it. A cut is kept by the page\'s rule. Recorded beside each pin\'s own bar.', '']
+                'Each series by `perf/pins/turns.sh`: three rounds of `base`, each step kept (`kept-<commit>`) and `shared` (the tip) in turn, '
+                'each run after the idle check, each against the one before it as `turns.py` reads it. A step is kept by the page\'s rule. '
+                'Recorded beside each pin\'s own bar.', '']
         for name, title in SERIES:
             t = read(os.path.join(d, f, name, 'turns.txt'))
             out += ['### ' + title, '', '```', (t or '(not run)').strip(), '```', '']
