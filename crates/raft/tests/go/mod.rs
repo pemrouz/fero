@@ -23,3 +23,4 @@ mod common;
 mod raft_a;
 mod raft_b;
 mod raft_c;
+mod raft_d;
