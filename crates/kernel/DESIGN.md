@@ -367,7 +367,7 @@ A write, a call or a bare mark from outside that names stream 0 is `forbidden`, 
 #### Sessions that lapsed
 
 Once `#sessions` commits a lapse, Node feeds the session's id to each group of every other open resource (`Input::Lapsed`); a resource opened later is fed the whole set. Every copy keeps it. Stream 0 and a deriver's stream have no lease: feeding one panics. With no session fed the check costs a plain write one load and one branch.
-- The first attempt of a fed session past its repeats **ends** the session in this group's log: a refusal record, code 60, on a first send too. A later attempt is `lapsed` with no record, resting on the log end, so it never goes before the end commits (`client-sessions.5`, `.9`).
+- The first attempt of a fed session past its repeats **ends** the session in this group's log: a refusal record, code 60, on a first send too. A later attempt is `lapsed` with no record, resting on the log end, so it never goes before the end commits (`client-sessions.5`, `.9`). An attempt whose row steps alone could never fit a batch is `too-large` and ends nothing ([SHELL.md](../../spec/SHELL.md) 2.6).
 - The end raises no mark and keeps no answer. Were the mark raised, an earlier attempt lost on its way would later read as a repeat and be told done, never having landed.
 - The check sits before `gap`, so an old session's numbers never meet `gap`. An attempt taken before the end keeps its answer.
 - Ended sessions have two layers, applied and log end, as streams do. A loss forgets an end that never committed.
