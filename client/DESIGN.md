@@ -139,7 +139,9 @@ A write is checked in full before it takes a number (`write-surface.3`). One tha
 
 A row's own bound of 64 MiB is not checked here: the client does not see the row. The kernel answers `too-large` to an op or a plain field write that would pass it ([SURFACE.md](../spec/SURFACE.md) 5.16 pick 5).
 
-**The queue** (`write-surface.12`). At 512 unanswered writes (`QUEUE_MOST`), or when a write would take their bytes past 64 MiB (`QUEUE_BYTES`), a write is refused `backpressure` with a retry-after of 50 ms. It counts a set, a remove, a touch, an op, a batch or a room write (as one) and each write of a `set(fn)`. It never counts fero's own (marked writes, bare marks, the lease's), calls, or a server's asks.
+**The queue** (`write-surface.12`, `admission-credits.4`; [SURFACE.md](../spec/SURFACE.md) 5.19 pick 9). At 512 unanswered writes (`QUEUE_MOST`), or when a write would take their bytes past 64 MiB (`QUEUE_BYTES`), a write is refused `backpressure` with a retry-after of 50 ms. It counts a set, a remove, a touch, an op, a batch or a room write (as one), each write of a `set(fn)`, and a deriver's marked write; those waiting for a grant are among them. It never counts bare marks, the lease's writes, calls, or a server's asks.
+
+**The line** (`srchi-marks.13`; 5.19 pick 12). A marked write is never refused `backpressure`: past the limit it waits in line, unsent, in the order made, in the state `line`. A caller's number is checked at issue, so none below it can be given, but it is kept only as the write leaves the line; a drawn one is drawn then. A bare mark waits behind a lined write of its stream. A freed place goes to the line first. While the line holds a write, a plain write is refused `backpressure` though it would fit, with the text of the limit the line met. The line is short when it holds none: `client.short`, and `whenShort()` resolves then, which A6's `changes()` reader is to wait on.
 
 **Methods only** (`write-surface.14`, `write-surface.15`). When the client knows that a resource has methods, a plain write or a bare mark on it is `methods-only`, and the hint lists the methods. A server's own asks pass. Not built yet: the open's answer that brings the method table (`methods.6`), so the table is empty in every live client.
 
@@ -216,7 +218,11 @@ A write told `unknown` waits the same 50 ms and goes again with the same number:
 
 - A write that left and has no answer goes again after the resend span. A call that left never does.
 - A failed dial waits 200 ms (`AGAIN_MS`), and while a link dials an attempt waits with no copy made.
-- A write that never left within 10 s (`WRITE_MS`) ends `timeout`, outcome `refused`. One that left ends only at a definite answer, `lapsed` among them, or at `destroy()`.
+- A write that never left within 10 s (`WRITE_MS`) ends `timeout`, outcome `refused` (`admission-credits.2`), one in line or waiting for its grant too. One that left ends only at a definite answer, `lapsed` among them, or at `destroy()`.
+
+#### The grant
+
+A group's leader hands its grant with each answer to a write ([SURFACE.md](../spec/SURFACE.md) 5.19 picks 7, 8 and 11). The client keeps at most that many writes out to the group (`admission-credits.1`): 256 (`GRANT_FIRST`) until a server hands one, then the last handed, read from any answer that carries one. An app's write and a marked one hold a place from their first copy to their end; a call, a bare mark and the lease's writes take none. Off the server's line only: a server's own writes have no limit. Past the grant a write waits in the state `grant`, unsent, as a tied write waits in `lease`, and so does each later attempt of its stream, resource and slot, so none meets `gap`. An end, or a higher grant, lets the oldest waiting go; a lower grant recalls none.
 
 #### Holes
 
