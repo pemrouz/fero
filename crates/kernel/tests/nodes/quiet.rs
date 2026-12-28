@@ -10,13 +10,21 @@
 use alloc::collections::VecDeque;
 
 use kernel::quiet::State;
-use kernel::{LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
-use wire::frame::{APPENDED, PING, QUIET};
+use kernel::{resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
+use wire::change::{Step, Type};
+use wire::frame::{end_message, APPENDED, PING, QUIET};
 use wire::link::Role;
 use wire::raft::{put_vote, Head, Vote};
 use wire::tape::{self, Group, Header};
+use wire::value::NULL;
+
+use crate::common::peers::{lease, session};
 
 use super::{framed, hello, id, items, w, Member, MEMBERS, NAME, OPTS, W};
+
+/// The resource that holds the leases.
+const SESSIONS: &str = "#sessions";
 
 /// Each server's link to server `n` is `LINK + n`.
 const LINK: u32 = 100;
@@ -472,6 +480,56 @@ fn a_leader_whose_wall_clock_runs_ahead_parks_until_a_row_s_end() {
     c.ahead[l] = 3_600_000;
     c.run(1);
     c.write_ttl(l, 0, 1, 10_000);
+    assert!(c.until(20 * E, C::all_quiet), "the groups did not go quiet again");
+    let mut most = 0;
+    for _ in 0..E {
+        c.run(1);
+        most = most.max(c.node(l).idle_until().map_or(0, |at| at - c.now));
+    }
+    assert_eq!(most, 2, "it parks until its next ping at the most");
+}
+
+/// A lease's end is in writer time too (`writer-time.6`): the leader of
+/// `#sessions` whose own wall clock runs an hour ahead parks while a lease's
+/// end is far off.
+#[test]
+fn a_leader_whose_wall_clock_runs_ahead_parks_until_a_lease_s_end() {
+    let mut c = settled();
+    for n in 0..3 {
+        c.step(n, NodeIn::Line(LineCall::Open { name: SESSIONS, options: &[8, 0] }));
+        c.res = c.nodes[n].2.line;
+    }
+    assert!(c.until(500, |c| c.leader(0).is_some() && c.leader(1).is_some()), "no leader in 500 ms");
+    let l = c.leader(0).unwrap();
+    c.ahead[l] = 3_600_000;
+    c.run(1);
+    let s = session(0, 1);
+    let mut m = Vec::new();
+    let head = AskHead {
+        ask: 1,
+        kind: AskKind::Write,
+        resource: resource_id("shop", SESSIONS),
+        check: None,
+        stream: s,
+        number: 1,
+        floor: 0,
+        copy: 0,
+        call_id: 1,
+        time_left: 1000,
+        before: 0,
+        stage: 0,
+        path: NO_PATH,
+        count: 1,
+    };
+    let at = begin_ask(&mut m, &head);
+    put_ask_write(&mut m, Type::Update, &[Step::Text(&lease(s))], &[], None, Some(&[NULL]), Guard::None);
+    end_message(&mut m, at, 0).unwrap();
+    c.step(l, NodeIn::LinkUp { link: CLIENT, hello: &hello(Role::Client, [0; 16]) });
+    c.step(l, NodeIn::Frame { link: CLIENT, bytes: &framed(&m, 1) });
+    c.carry();
+    assert_eq!(c.node(l).known(), 1, "the lease is registered");
+    // Past the wait of a new leader (`presence-rows.3`), a park's end too.
+    c.run(2 * E);
     assert!(c.until(20 * E, C::all_quiet), "the groups did not go quiet again");
     let mut most = 0;
     for _ in 0..E {
