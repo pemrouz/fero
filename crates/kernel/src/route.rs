@@ -60,6 +60,7 @@ use wire::value::TEXT;
 use wire::Reader;
 
 use crate::effect::Reply;
+use crate::handoff::HeldAhead;
 use crate::input::{Ask as Judged, CallAsk, Input};
 use crate::judge::LEFT_OUT;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
@@ -135,7 +136,8 @@ impl Node {
     /// door is given the batches the group's copy holds whole in Raft's
     /// log, sealed and not yet applied, which the judge reads for the value
     /// at the log end (DESIGN 2.5, and every value check, spec/SURFACE.md
-    /// 5.6): a handle to each, no byte copied. First the group's W is set
+    /// 5.6): a handle to each, no byte copied; on `#sessions`, those of the
+    /// entries kept for a lapse too. First the group's W is set
     /// to the step's writer time (`Group::clocked`), which a ttl, a touch
     /// and an `expired` guard count from.
     pub(crate) fn step_judged(&mut self, number: u64, group: u16, input: Input<'_>, open: &str) {
@@ -145,7 +147,11 @@ impl Node {
         let g = &mut r.groups[ix(u32::from(group))].as_mut().expect(crate::node::HELD).g;
         g.clocked(clock);
         match self.drive.as_ref().and_then(|d| d.held((r.id, group))) {
-            Some(held) => g.step_held(&mut r.chunks, input, &held, &mut self.fx),
+            Some(log) if self.sessions.is(number) => {
+                let held = HeldAhead { kept: self.lapse.kept_in(group), log };
+                g.step_held(&mut r.chunks, input, &held, &mut self.fx);
+            }
+            Some(log) => g.step_held(&mut r.chunks, input, &log, &mut self.fx),
             None => g.step(&mut r.chunks, input, &mut self.fx),
         }
     }

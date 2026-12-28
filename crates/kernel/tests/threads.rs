@@ -42,6 +42,7 @@
 
 mod ahead;
 mod common;
+mod lapses;
 
 extern crate alloc;
 
