@@ -268,7 +268,7 @@ const keep = async (s: Start): Promise<number> => {
         }
       } else if (!said && h === null && Date.now() - v.since > QUIET_MS) {
         said = true
-        tell(v.n, 'waiting', `not up yet: ${path.basename(s.file)} must call fero.server(), and the rows of a server that was killed are free after about 10 s`)
+        tell(v.n, 'waiting', `not up yet: ${path.basename(s.file)} must call fero.server()`)
       }
       await sleep(LOOK_MS)
     }

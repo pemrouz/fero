@@ -918,8 +918,8 @@ pub struct Lease {
 impl Lease {
     /// Starts the lease thread on a lock just taken. A lost lease calls
     /// `on_lost` once, and the thread ends. A thread that cannot start lets
-    /// the lock go, as an open that fails after the lock does, so the next
-    /// process need not wait out the lease.
+    /// the lock go, as an open that fails after the lock does: the process
+    /// lives on, and its lock would refuse every later start.
     ///
     /// # Errors
     /// The system's error when the thread cannot start; `InvalidInput` for

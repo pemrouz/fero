@@ -5,9 +5,9 @@
 //     from client/src/world.ts (the clock lint); both are refused under a world;
 //   - one SIGINT and one SIGTERM listener, kept here: put in place by the first live child and
 //     taken away by the last, so a process with no child keeps Node's default;
-//   - a stop waits GRACE, 15 s, not v4's 5 s: a server started again after a SIGKILL holds its
-//     JavaScript thread for up to a whole lease (about 10.5 s, SHELL 7.2), and reads a Ctrl-C
-//     sent meanwhile only after it.
+//   - a stop waits GRACE, 15 s, not v4's 5 s: a server whose start waits on a holder judged by
+//     its lease holds its JavaScript thread for up to a whole lease (about 10.5 s, SHELL 2.4),
+//     and reads a Ctrl-C sent meanwhile only after it.
 //
 // The handle is what a script or a check needs: the pid, what the process printed, and a stop()
 // that is the reader's Ctrl-C (SIGINT, after which a fero process stops cleanly and exits 0) but

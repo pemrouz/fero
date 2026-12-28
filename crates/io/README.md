@@ -65,7 +65,6 @@ Its switches come from the environment. One shown with `=1` is on at any value, 
 | `MORE=<name>,...` | more resources to open |
 | `LEAD=<k>` | hands every group a copy gains to server `k` |
 | `DIALS=threads=<n>,ready=<bytes>` | the link threads (1, 2 or 4); the most committed bytes one Raft `Ready` hands out |
-| `LEASE_MS=<ms>` | the lease's length (10 s when unset); after a kill, a restart waits out the rest |
 | `FLUSH_MS=<ms>` | a disk whose every flush takes that long |
 | `TAPE=off` | the tape records nothing |
 | `TLS=<dir>` | links under TLS by its `ca.pem`, `server.pem` and `server.key`; needs `tls-timing` |

@@ -47,19 +47,14 @@ impl Machine {
 
     /// The next process of the machine, its disk following what is
     /// flushed. The processes before it are dead to the world, so the dir
-    /// is taken over at once; their threads may still run, as a paused
-    /// holder's that wakes.
+    /// is taken over at once (`dir-lease.4`); their threads may still run,
+    /// as a paused holder's that wakes, but their touches land nowhere.
     pub fn process(&mut self) -> Arc<FaultDisk> {
         for &p in &self.pids {
             self.world.kill(p);
         }
         for d in &self.disks {
             d.quiet_touches();
-        }
-        // The lock's last touch a long time ago: the dir is taken over with
-        // no wait.
-        if let Ok(f) = fs::File::options().write(true).open(self.dir.join("lock")) {
-            let _ = f.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600));
         }
         self.next()
     }
