@@ -1,0 +1,68 @@
+// `fero ls` (cli/DESIGN.md 1.2, 2.4): what runs on this computer, or how one resource is.
+import type { GroupHealth } from '../server/shell.ts'
+import { Asked, type Command } from './ask.ts'
+import { type RunState, resourcesOf, runs } from './door.ts'
+import { json, note, say, span, table } from './out.ts'
+import { servers, settings } from './place.ts'
+import { AS, find } from './rows.ts'
+
+/** Every run, one a line. */
+const list = async (asJson: boolean): Promise<number> => {
+  const all = await runs()
+  if (asJson) { say(json(all)); return 0 }
+  if (all.length === 0) { note('nothing runs here. Start your project with fero run.'); return 0 }
+  const rows = all.map((r) => [
+    r.project, `${r.servers.filter((s) => s.state === 'up').length} of ${r.servers.length}`,
+    resourcesOf(r).join(', ') || '-', span(Date.now() - r.since), r.folder,
+  ])
+  for (const l of table(['project', 'servers', 'resources', 'up for', 'folder'], rows)) say(l)
+  return 0
+}
+
+/** One resource's servers: which are up, what each leads and how far behind it is. */
+const one = (r: RunState, resource: string, asJson: boolean): number => {
+  const now = Date.now()
+  const groupsOf = (s: RunState['servers'][number]): GroupHealth[] => (s.health?.groups ?? []).filter((g) => g.name === resource)
+  // A group's last write is its leader's.
+  const last = new Map<number, number>()
+  for (const s of r.servers) for (const g of groupsOf(s)) if (g.role === 'leads') last.set(g.group, g.commit)
+  const seen = new Set(r.servers.flatMap((s) => groupsOf(s).map((g) => g.group)))
+  const rows = r.servers.map((s) => {
+    const mine = groupsOf(s)
+    const leads = mine.filter((g) => g.role === 'leads').map((g) => g.group)
+    const behind = mine.every((g) => last.has(g.group)) ? mine.reduce((n, g) => n + Math.max(0, (last.get(g.group) ?? 0) - g.applied), 0) : null
+    return { server: s.server, address: s.address, state: s.state, since: s.since, holds: mine.length > 0, leads, behind: mine.length > 0 ? behind : null }
+  })
+  const up = rows.filter((s) => s.holds).length
+  const need = Math.floor(r.servers.length / 2) + 1
+  const state = up < need ? 'stopped' : last.size < seen.size ? 'choosing' : 'fine'
+  if (asJson) { say(json({ project: r.project, resource, state, up, need, servers: rows })); return state === 'fine' ? 0 : 1 }
+  const lines = table(['server', 'state', 'leads', 'behind'], rows.map((s) => [
+    s.server, s.state === 'up' ? 'up' : `${s.state} ${span(now - s.since)}`,
+    s.leads.length === 0 ? '-' : s.leads.map((g) => `${resource}/${g}`).join(', '),
+    s.behind === null ? '-' : s.behind === 0 ? 'nothing' : `${s.behind} writes`,
+  ]))
+  for (const l of lines) say(l)
+  say(state === 'fine' ? `fine: a write needs ${need} of ${servers(r.servers.length)}, and ${up} ${up === 1 ? 'is' : 'are'} up`
+    : state === 'choosing' ? 'choosing a leader: writes wait a moment'
+      : `stopped: a write needs ${need} of ${servers(r.servers.length)}, and ${up} ${up === 1 ? 'is' : 'are'} up`)
+  return state === 'fine' ? 0 : 1
+}
+
+export const ls: Command = {
+  name: 'ls',
+  words: '[resource]',
+  about: 'what runs here, or how one resource is doing',
+  flags: { as: AS },
+  more: [
+    'fero ls          every project that runs on this computer',
+    'fero ls orders   its servers: which are up, which lead, which are behind',
+  ],
+  run: async (ask) => {
+    const word = ask.names[0]
+    if (word === undefined) return list(ask.json)
+    const t = await find(word, settings(), ask.flags['as'])
+    if (t.run === null) throw new Asked(`no fero run has ${word}`, 'See what runs here with fero ls.')
+    return one(t.run, t.resource, ask.json)
+  },
+}
