@@ -112,7 +112,9 @@ let shell: { main: Main, stop: () => void } | null = null
 export const startShell = (settings: Settings): Main => {
   if (shell !== null) throw new Error('fero: this process\'s server is already started')
   const s = stepper(soon)
-  startLine(settings, s.wake)
+  // Node only warns of what a native wake's callback throws, and goes on. A macrotask of its own
+  // makes it uncaught, so a fault in a step a wake started stops the process as any other does.
+  startLine(settings, () => { try { s.wake() } catch (e) { soon(() => { throw e }) } })
   let main: Main
   try {
     main = new Main({

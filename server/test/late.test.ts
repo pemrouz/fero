@@ -79,3 +79,23 @@ test('a handle of a stopped server never touches the server that came after it',
   s.stop()
   assert.equal(await h.destroy(), true, 'with no server running')
 })
+
+test('a fault in a step that a wake started stops the process, as one in any other step', LIMIT, async () => {
+  const at = (file: string): string => JSON.stringify(new URL(file, import.meta.url).href)
+  // The fault is planted once the server is quiet, so the next turn is one that a wake starts.
+  const src = `
+    import { fero } from ${at('../index.ts')}
+    import { Main } from ${at('../main.ts')}
+    await fero.server({ project: 'late-test', hosts: ['127.0.0.1:${await port()}'], me: 0, dir: ${JSON.stringify(fs.mkdtempSync(path.join(scratch, 'd-')))} })
+    const h = await fero('orders', { server: true })
+    await h.set(['k'], 1)
+    setTimeout(() => {
+      Main.prototype.turn = () => { throw new Error('a planted fault') }
+      void h.set(['k'], 2)
+    }, 200)
+    setTimeout(() => { console.log('still runs'); process.exit(0) }, 3000)
+  `
+  const r = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', src], { encoding: 'utf8', timeout: 30_000 })
+  assert.deepEqual([r.status, r.stdout], [1, ''], r.stderr)
+  assert.match(r.stderr, /a planted fault/)
+})
