@@ -1063,3 +1063,19 @@ REJECTED: B, a wait of 2 ms on by default; C, no wait.
 Consequences:
 - A user sees no change until the default is chosen.
 - PERF-11's reading on the laptop includes the setting's three values once it is built; the two cuts no user sees are judged without it.
+
+## V5-88 — Rows in two levels: made with `rows: 'grouped'`, two levels and no more, and data's choices for them (2026-12-27; the owner took every pick of data's STATUS, "sources in two levels, decided before the code", item 5, and of the lens's last points, with the option renamed)
+
+Context: step AD's third piece builds V5-12 pick 4's two levels in data (`data-store.6`, `.7`). The record names the option `depth: 1 | 2`. data's frame left seven choices open (P1 to P7), and the lens five more points. Before answering, the owner asked whether two levels are worth keeping, and whether any depth should be allowed.
+
+Decision:
+1. Two levels stay, and no deeper form comes. The first key picks a log, the second a row in it, and a row's own value nests as deep as it likes.
+2. The option is named for what a log builds: `rows: 'grouped'` on fero's open, on data's `$()` and on `backed()`, beside fero's `rows: false` (a stream). Where API.md and V5-12 write `depth: 2`, the option reads `rows: 'grouped'`. "Depth 2" stays the design's name for the shape.
+3. data's P2 to P7: a pair goes out as the row's key with its partition beside it (`partition` on every diff entry; the argument after the key in a user function); the native record forms over pairs throw at depth 2 until `data-contract.2`; `rowOf(target, ...keys)` and `versionOf` take the keys that reach a row; a partition takes `patch(pairs)` and `raf()`, `insert` is refused, and the root takes only `ingest`, the lane and `promote`; the backing's three interfaces gain members for a pair; SCHEDULE clause 11 gains one sentence on pair keys at `data-contract.2`'s raise.
+4. The lens's last points: m7's bars stay, and m7 joins data's speed gate only once every line passes; a ratio over a plain write that got faster is judged by its own time, with the ratio recorded; `scope(fn)` keeps its name; data's texts stay as built and are read in one pass before 5.0.0; the bytes step's write line is read again on the laptop.
+
+REJECTED: any depth (every key, view and page would handle keys of any length, for nicer addressing alone); `depth: 2` as the name (it reads as nesting in general); a call of its own, such as `$.two`; the depth read from the value (it cannot be told from one level of object rows); a pair given out as one array, or data's joined key given out; the partition in the wire records now (a contract change before `data-contract.2`).
+
+Consequences:
+- A resource has rows (the default), `rows: false` (a stream) or `rows: 'grouped'`. Which step builds the open's form, and where a browser learns it, stays SURFACE 7.3 item 22.
+- A view's function at two levels takes `(row, key, partition)`.
