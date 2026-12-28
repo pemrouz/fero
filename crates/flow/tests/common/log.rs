@@ -272,6 +272,22 @@ pub fn log_feed_empty_entry_goes_nowhere() -> Result<(), String> {
     says(&past(&mut l, 1, &[], 4), &["batch 2"])
 }
 
+/// A batch of system records alone goes to no log reader fed below the
+/// ring either, though its feed has started (spec/HEAL.md 2.3, "Wired in
+/// Node and `io`"); the ring holds none of it.
+pub fn log_feed_system_only_batch_goes_nowhere() -> Result<(), String> {
+    let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    apply_at(&mut l, &u1(1, T), 1);
+    apply_at(&mut l, &system_batch(), 2);
+    apply_at(&mut l, &u1(2, T), 3);
+    log_sub(&mut l, 1, &[(a, 0)]);
+    log_from(&mut l, 1, 1, &[]);
+    says(&past(&mut l, 1, &u1(1, T), 1), &["past 1"])?;
+    says(&past(&mut l, 1, &system_batch(), 2), &["batch 1"])
+}
+
 /// Node feeds `Applied` for every committed index, in order,
 /// so one past the next is a fault of Node's, which flow cannot serve
 /// across: the ring would have a hole no reader can be told of. Every

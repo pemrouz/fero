@@ -48,6 +48,7 @@ pub const ROWS: Table = &[
     ("three_catch_ups_fit_one_link", three_catch_ups_fit_one_link),
     ("queue_never_passes_its_cap_on_real_bytes", queue_never_passes_its_cap_on_real_bytes),
     ("skippable_only_batch_makes_no_delta", skippable_only_batch_makes_no_delta),
+    ("system_only_batch_reaches_no_reader", system_only_batch_reaches_no_reader),
     ("a_busy_sub_does_not_starve_another", a_busy_sub_does_not_starve_another),
     ("gap_of_one_raises_the_floor", gap_of_one_raises_the_floor),
     ("loaded_one_past_raises_the_floor", loaded_one_past_raises_the_floor),
@@ -117,6 +118,7 @@ pub const ROWS: Table = &[
     ("log_feed_replay_is_passed_over", log::log_feed_replay_is_passed_over),
     ("log_feed_bad_batch_retries_and_faults", log::log_feed_bad_batch_retries_and_faults),
     ("log_feed_empty_entry_goes_nowhere", log::log_feed_empty_entry_goes_nowhere),
+    ("log_feed_system_only_batch_goes_nowhere", log::log_feed_system_only_batch_goes_nowhere),
     ("log_to_when_the_ring_is_empty", log::log_to_when_the_ring_is_empty),
     ("log_from_again_after_a_cut", log::log_from_again_after_a_cut),
     ("log_feed_for_a_reader_not_reading_is_passed_over", log::log_feed_for_a_reader_not_reading_is_passed_over),
@@ -920,6 +922,24 @@ fn skippable_only_batch_makes_no_delta() -> Result<(), String> {
     for (_, b) in frames(&fx) {
         decode(&b)?;
     }
+    apply(&mut l, &u1(1, T));
+    let msgs = sealed(&mut l, L1)?;
+    same("next", seqs_of(&msgs, 1), vec![1])
+}
+
+/// A batch of system records alone, as the home group's first entry, is
+/// Node's (spec/HEAL.md 2.3, "Wired in Node and `io`"): flow keeps it out
+/// of its ring, as an empty entry, so no local reader gets it and no
+/// state subscriber a `DELTA`.
+fn system_only_batch_reaches_no_reader() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    log_sub(&mut l, 1, &[]);
+    let fx = apply(&mut l, &system_batch());
+    same("local", batches(&fx).len(), 0)?;
+    same("ring", l.ring(G).0, 0)?;
     apply(&mut l, &u1(1, T));
     let msgs = sealed(&mut l, L1)?;
     same("next", seqs_of(&msgs, 1), vec![1])

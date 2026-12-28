@@ -169,6 +169,16 @@ pub fn batch_of(records: &[u8], count: u32, time: u64) -> Vec<u8> {
     out
 }
 
+/// A batch of one system record, as the home group's first entry holds
+/// (wire SHAPES 8).
+pub fn system_batch() -> Vec<u8> {
+    let mut body = Vec::new();
+    wire::system::put_version(&mut body, 1);
+    let mut rec = Vec::new();
+    wire::system::put_record(&mut rec, &body, &[]);
+    batch_of(&rec, 1, T)
+}
+
 /// The index of the next entry applied, a group: each group's rising by
 /// one from entry to entry, as Node feeds every committed index, and
 /// across every row.
