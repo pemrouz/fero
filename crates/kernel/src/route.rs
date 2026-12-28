@@ -77,25 +77,37 @@ const OWED: u32 = 1;
 /// (spec/HEAL.md 2.13, "An open that comes too early").
 pub const EARLY_MS: u64 = 100;
 
+/// How long, in milliseconds, the ends and ties a dropped batch put back
+/// wait for a commit before they are sealed again without one. A commit
+/// makes room under Raft's cap, from the next step on; a transfer given up
+/// brings none.
+pub(crate) const DROPPED_MS: u64 = 1_000;
+
 impl Held {
     /// Whether a group may seal: this copy leads it and no sealed batch
-    /// waits for its place. One whose batch Raft dropped in this step
-    /// seals again in it only for asks judged since. The ends and ties the
-    /// drop put back would make the same batch, dropped again without end;
-    /// the next step seals them (`writer-judging.11`).
+    /// waits for its place. One whose batch Raft dropped seals only for
+    /// asks judged since, until the step after a commit or [`DROPPED_MS`].
+    /// The ends and ties the drop put back would make the same batch,
+    /// dropped again without end (`writer-judging.11`), and each drop folds
+    /// the whole uncommitted log again, so not each step may try.
     pub(crate) fn again(&self) -> bool {
-        self.term.is_some() && !self.waits && (!self.dropped || self.g.open.count > 0)
+        self.term.is_some() && !self.waits && (self.dropped.is_none() || self.g.open.count > 0)
     }
 }
 
 impl Node {
     /// The step's end lets its touched resources go, but those with a batch
-    /// dropped: the next step seals what the drop put back ([`Held::again`]).
+    /// dropped. Once the wait after the drop is over, the next step seals
+    /// what the drop put back ([`Held::again`]).
     pub(crate) fn touched_end(&mut self) {
-        let Node { touched, resources, .. } = self;
+        let Node { touched, resources, now, .. } = self;
         touched.retain(|n| {
-            let groups = resources.get_mut(n).into_iter().flat_map(|r| r.groups.iter_mut().flatten());
-            groups.filter_map(|h| core::mem::take(&mut h.dropped).then_some(())).count() > 0
+            let mut dropped = false;
+            for h in resources.get_mut(n).into_iter().flat_map(|r| r.groups.iter_mut().flatten()) {
+                dropped |= h.dropped.is_some();
+                h.dropped = h.dropped.filter(|at| *now < *at);
+            }
+            dropped
         });
     }
 

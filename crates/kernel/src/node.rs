@@ -408,8 +408,9 @@ pub(crate) struct Held {
     pub(crate) term: Option<u64>,
     /// Whether a sealed batch waits for its `Appended`.
     pub(crate) waits: bool,
-    /// Whether Raft dropped a batch of this step ([`Held::again`]).
-    pub(crate) dropped: bool,
+    /// Raft dropped a batch: when the wait of what it put back ends, in
+    /// steady milliseconds ([`Held::again`]).
+    pub(crate) dropped: Option<u64>,
     /// The last commit index Raft gave.
     pub(crate) commit: Option<u64>,
     /// Whether the group's window owes the next take a notice or a
@@ -1140,10 +1141,8 @@ impl Node {
         // Under `Threads::Group`, an entry of `#sessions` that lapses
         // sessions waits for every other thread to hold their attempts
         // (`crate::handoff`).
-        if let Fact::Apply { entry } = *fact {
-            if self.keep_for_lapse(number, group, entry, mark) {
-                return;
-            }
+        if matches!(*fact, Fact::Apply { entry } if self.keep_for_lapse(number, group, entry, mark)) {
+            return;
         }
         // A picture of the group held: the rows the entry changes are saved
         // first, and the entry is read once here (`live.rs`).
@@ -1164,6 +1163,7 @@ impl Node {
             Fact::Committed { index } => {
                 h.g.step(&mut r.chunks, Input::Committed { index }, fx);
                 h.commit = Some(index);
+                h.dropped = h.dropped.map(|_| 0);
                 h.loads.get_or_insert(index);
             }
             Fact::Apply { entry, .. } => {
@@ -1185,9 +1185,8 @@ impl Node {
                 self.leads.push(Lead { resource: number, group, gained: true, term });
             }
             Fact::Lost => {
-                let term = h.term.unwrap_or(0);
+                let term = h.term.take().unwrap_or(0);
                 h.g.step(&mut r.chunks, Input::Lost, fx);
-                h.term = None;
                 h.waits = false;
                 h.leader = h.target.take();
                 self.leads.push(Lead { resource: number, group, gained: false, term });
@@ -1198,10 +1197,8 @@ impl Node {
             Fact::Dropped { target, tail, .. } => {
                 if h.term.is_some() {
                     h.g.step(&mut r.chunks, Input::Dropped { target, tail }, fx);
-                    if target.is_some() {
-                        h.target = target;
-                    }
-                    h.dropped = true;
+                    h.target = target.or(h.target);
+                    h.dropped = Some(self.now.saturating_add(crate::route::DROPPED_MS));
                 }
                 h.waits = false;
             }
@@ -1709,7 +1706,7 @@ pub(crate) fn made(id: [u8; 16], group: u16, key: &Key) -> Held {
         g: Group::new(&o),
         term: None,
         waits: false,
-        dropped: false,
+        dropped: None,
         commit: None,
         owes: false,
         leader: None,

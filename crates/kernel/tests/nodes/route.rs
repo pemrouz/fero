@@ -390,6 +390,41 @@ fn n_route_a_dropped_expiry_ends_its_step_and_goes_later() {
     }
 }
 
+/// While Raft's uncommitted bytes are at their cap, one row past its end
+/// costs one drop, not one a step: each drop folds the whole uncommitted
+/// log again, and a thread steps for each frame of every group it holds.
+/// With no commit, a tick a second on tries again.
+#[cfg(feature = "tally")]
+#[test]
+fn n_route_a_dropped_expiry_is_not_made_again_at_each_step() {
+    let consensus = kernel::Dials { uncommitted: 1, ..peers::DIALS };
+    let mut t = T::made(&NodeOpts { consensus, ..OPTS });
+    t.open(NAME);
+    t.tick(10);
+    t.gain(0, 1);
+    t.client(1);
+    t.send(1, &[W { ttl: 1_000, ..w(0, 0, 1) }]);
+    t.commits(0);
+    // The log past the applied state: a batch of 100 records, not committed.
+    let asks: Vec<W> = (2..102).map(|n| W { row: "s", ..w(n, 0, n).plain() }).collect();
+    t.send(1, &asks);
+    assert_eq!(t.proposed().len(), 1);
+    let walked = |t: &T| t.node.group(1, 0).unwrap().0.tally().reset_rows;
+    let before = walked(&t);
+    t.tick(1_100);
+    let one = walked(&t) - before;
+    assert!(one >= 100, "the drop walks the log past the applied state: {one} rows");
+    for n in 0..50 {
+        t.send(1, &[W { kind: AskKind::Hint, ..w(n, 0, 1) }]);
+    }
+    assert_eq!(walked(&t) - before, one, "50 frames that write nothing walk no more");
+    for now in [2_200, 2_205] {
+        t.tick(now);
+    }
+    assert_eq!(walked(&t) - before, 2 * one, "a second on, the next step tries again");
+    t.done();
+}
+
 /// The wakes over two groups, a row written again with no ttl, and the
 /// heap made again (spec/SURFACE.md 5.13, "A quiet group"): each group's
 /// rows go at the first tick past their end, a wake whose end went makes
