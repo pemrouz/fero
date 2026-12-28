@@ -120,14 +120,14 @@ test('short seed 12: client 0\'s stop does not take a session whose register was
   }
 })
 
-test('base seed 4: a stop on a session whose register ended unknown begins as before, its line the kept one', async () => {
-  // Its register's last copy was answered `unknown` at tick 72, so it may have committed: the stop
-  // takes the session at tick 194, as it did before `short` came (spec/HEAL.md 5.1).
+test('base seed 8: a stop on a session whose register ended unknown begins, its line the kept one', async () => {
+  // Its register's last copy was answered `unknown` at tick 333, so it may have committed: the stop
+  // takes the session at tick 901, once its next lease write is told `done` (spec/HEAL.md 5.1).
   const r = new Runner(module, readArgs([], {}))
   try {
     await r.load()
-    const kept = readFileSync(path.join(ROOT, 'world', 'sweep', 'base.txt'), 'utf8').split('\n')[3]
-    assert.equal(await r.seed('base', 4), kept)
+    const kept = readFileSync(path.join(ROOT, 'world', 'sweep', 'base.txt'), 'utf8').split('\n')[7]
+    assert.equal(await r.seed('base', 8), kept)
     assert.equal(r.counts.lease.stopped, 1)
   } finally {
     r.close()
