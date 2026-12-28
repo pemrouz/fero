@@ -37,6 +37,8 @@ the effects first.
 | `Down` | Drops the link's subscriptions and its queue. |
 | `LogFrom` | After `NeedLog`, at once: the log's first kept index and each slot's last change below it. Ends the reader `expired` where a change past its place was cut; else its feed starts there. |
 | `Past` | One entry of the log below the ring for a reader, read strictly: see the log read below. |
+| `Paused` | Tape form 13: the link's thread holds a frame of it past its credit. See a paused link below. |
+| `Go` | Tape form 14: the thread holds nothing of it again. Its runs go on from the ring, and each subscription that skipped takes a fresh picture (`NeedPicture`) on the same sub. |
 
 | Effect | What Node does |
 |---|---|
@@ -180,6 +182,17 @@ link closes; so too when a round holds runs back and frames nothing with
 nothing in flight, since no `Sent` will come to make room. A link past its
 cap takes no new `SUB`. A link's subscriptions take turns in its frames.
 
+**A paused link** ([SURFACE](../../spec/SURFACE.md) 5.19 pick 5), between
+forms 13 and 14, is framed nothing (`subscribe.33`): its subscriptions
+stay listed for the seal after form 14, and their runs wait in the ring.
+A link past its cap still sends its `END`s and closes. When the ring
+drops a batch a live subscription of it is owed as a run, the
+subscription skips (`subscribe.34`): its runs go, their bytes with them,
+it is owed nothing more, and at form 14 it takes a fresh picture on the
+same sub. A picture under way is kept, its owed runs counted in the
+queue under its cap. `Links` counts its paused links, so while none is
+a batch's steps and a seal look no link up for it (`tests/count.rs`).
+
 The dials, each a guess: the ring's cap 4 MiB (it counts what the ring
 keeps, as above), the queue's 8 MiB, a picture's
 part 1 MiB, the bytes of flow's messages a frame takes, 2 MiB of the
@@ -190,7 +203,8 @@ above.
 ## Tests
 
 `tests/plants.rs` runs the F-flow event table (`tests/common/rows.rs`, the
-log read's rows in `tests/common/log.rs`, and question 27's in
+log read's rows in `tests/common/log.rs`, a paused link's in
+`tests/common/pause.rs`, and question 27's in
 `tests/common/cut.rs`, which join each picture's cut rows as a client
 does, strictly, and run 300 seeded pictures of rows of many sizes, values
 of one byte and keys near the cap among them, under part caps from 0 to
@@ -205,10 +219,13 @@ rounds of log readers on a small ring, Node feeding them from a model log
 that is cut now and then, and checks that each reader gets every batch it
 is owed once and in order, and ends `expired` only when the log no longer
 holds one. Then it switches each of the
-twelve markers off in turn and checks that a row it names goes red, and
+fourteen markers off in turn and checks that a row it names goes red, and
 that every marker has a plant ([rule](../rule/src/plants.rs)). `tests/rules.rs` reads the source for what
-the crate must not use. Two unit tests in the source hold a part's run to
-its part alone, and the ring's charges to what a 64-bit build lays out.
+the crate must not use. Three unit tests in the source hold a part's run
+to its part alone, the ring's charges to what a 64-bit build lays out,
+and the count of paused links to the links that are. `tests/count.rs`,
+ignored, is what a batch costs, read under callgrind (SURFACE 5.19, "The
+lines").
 
 ```
 cargo test --release -p flow
