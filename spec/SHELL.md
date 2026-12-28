@@ -638,7 +638,7 @@ An own ask has no other server to go to. One refused `retry`, `no-leader` or `mo
 
 #### Health
 
-Call 4 fills whole rows, in order, until one does not fit: the journal's durable mark, each group (role, term, the leader known, commit, applied), then each member link that is up. A server's handle reads it by `health()` (2.12): a leader is its place in `hosts` plus 1, or 0 for none known, and a row kind it does not know is passed over, since call 4 may grow (SHAPES 10.5). Nothing outside the process can read health, so the example's servers print it. Health in full is slice 2's (HEAL 2.17).
+Call 4 fills whole rows, in order, until one does not fit: the journal's durable mark, each group (role, term, the leader known, commit, applied), then each member link that is up. The shell reads it by `health()`: a leader is its place in `hosts` plus 1, or 0 for none known, and a row kind it does not know is passed over, since call 4 may grow (SHAPES 10.5). Health in full is slice 2's (HEAL 2.17).
 
 #### A main thread that falls behind
 
@@ -735,23 +735,20 @@ Slice 1's links are plain TCP; TLS for users comes with slice 7's door. A test b
 
 ### 2.12 The examples, the entry and the live client
 
-[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. `fero run` keeps the servers, and `22-by-hand` shows them without it. Node 22.17 refuses a `.ts` file, 22.18 does not.
+[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. `node` alone runs one server, `fero run` three; `22-by-hand` does without. Node 22.17 refuses a `.ts` file, 22.18 does not.
 
 An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Its check may also import `../lib.ts`. Wall 5 (`tools/walls.mjs`) holds that, so the packed test (2.13) points one path at the package. It runs `20-kill-a-server`.
 
-#### The entry and its handles
+#### The entry, and what a process shares
 
-`server/index.ts` is the package's entry on Node. It gives `fero`, `FeroError` and `op`; on `fero` sit (V5-60):
+`server/index.ts` is the package's entry on Node. It gives `fero`, `FeroError` and `op`. `fero(name, opts)` opens a resource; on it sit **`fero.derive(source, target, fn, opts)`**, a deriver, and **`fero.spawn(file, args, opts)`**, a child process (below) (V5-95).
 
-- **`fero.server({ project, hosts, me, dir })`** starts this process's one server on its main thread. `me` is its place in `hosts`, from 0. It resolves to a handle with `stop()` and `health()` (2.8), while its groups may still be electing: an open waits for them.
-- **`fero.connect(project)`** makes this process's one live client. It resolves to a handle with `close()`.
-- **`fero.derive(source, target, fn, opts)`** runs a deriver, and **`fero.spawn(file, args, opts)`** a child process (below).
+A process has one server and one client at most, and an app names neither. `server/shared.ts` starts each at the first open that needs it, with that open's keys ([CONFIG.md](CONFIG.md)), and later opens share it:
 
-The first two take keys from the call or another config layer ([SURFACE.md](SURFACE.md) 5.7).
-
-- A start that cannot be made rejects; it never throws. A second start is refused: `config` when a key is unlike the running one's (`config-cascade.3`), else a plain error that says one already runs.
-- A handle belongs to the server or link that made it, and never touches a later one. `stop()` and `close()` finish before they return; what is in flight ends `destroyed`.
-- After a stop, `stop()` and `health()` throw `fero: no server runs`. A second `close()` does nothing.
+- **The start.** The open is checked first. A start that cannot be made rejects it, and the next open, or one that waited, tries again.
+- **The last close.** Once no resource is open, a deriver's hold counted, the server or the client ends and lets the process go: its timers, links, lines and listeners. `close()` resolves after that; what is in flight ends `closed`. An open made in the same step joins, and nothing ends.
+- **Both in one process** end apart. A client's open there uses a socket.
+- **Ctrl-C**, or `SIGTERM`, stops a server cleanly and ends its process with 0 (`open.7`), unless the app listens for that signal itself: then the app ends the process, and the server stops as it exits.
 - A start on a dir whose holder was killed holds the JavaScript thread for up to a whole lease, about 10.5 s (2.4).
 
 #### The live client
@@ -763,17 +760,17 @@ The client is a step object with no socket or timer ([client/DESIGN.md](../clien
 - A link's `down` is said once. An `up` or a frame from a link that is gone is dropped.
 - It ticks the client each `TICK_MS`, 10. Keep it from 1 to 50: a longer tick makes lease renews and call deadlines late.
 
-`client/src/node.ts` is Node's half: `dial` (TCP, Nagle's wait off), `child` and `hold`. It alone may name `node:net` and `node:child_process`, and only `live.ts` and `server/spawn.ts` import it. A browser loads `client/` alone, so wall 6 keeps the import cone of `client/src/index.ts` free of `node:` modules and of any top-level `await`. Under a test world each of the three throws.
+`client/src/node.ts` is Node's half: `dial` (TCP, Nagle's wait off), `child` and `hold`. Only `live.ts` and `server/` import it, and it alone may name `node:net` and `node:child_process`, but for `net` in `server/folder.ts` ([cli/DESIGN.md](../cli/DESIGN.md) 2.2). A browser loads `client/` alone, so wall 6 keeps the import cone of `client/src/index.ts` free of `node:` modules and of any top-level `await`. Under a test world each of the three throws.
 
 #### What keeps a client's process alive
 
 The client's timers hold nothing, and a refused dial leaves no socket, so Node.js would exit while the app still waits. `live.ts` reads `Client.waits()` after each drain and tick, and keeps the process with `hold()`, a message port no one writes to, while it is true.
 
-- **What holds:** an open not settled; a write, a call or a `set(fn)` not ended; a `done` waiting for a selection here to reach it (`subscribe.25`); a `get()` with no answer; and any `connect()` link on a resource, from the call until its `disconnect()`, its handle's `destroy()` or the client's close, also while its server is gone (V5-63).
-- **What does not:** the client's own lease in `#sessions`, so an idle client lets its process end.
+- **What holds:** an open not settled; a write, a call or a `set(fn)` not ended; a `done` waiting for a selection here to reach it (`subscribe.25`); a `get()` with no answer; and any `connect()` link on a resource, from the call until its `disconnect()`, its handle's `close()`, also while its server is gone (V5-63).
+- **What does not:** a socket, or the client's own lease in `#sessions`, so an idle client lets its process end with nothing closed.
 - **The cost, taken by the owner:** a script that forgets to end its `connect()` never exits.
 
-A failed dial goes to the next seed after `AGAIN_MS`, 200 ms. An open has no deadline. A write never sent ends `timeout` after `WRITE_MS`, and a call after `CALL_MS`, both 10 s.
+A failed dial, or one not up after `DIAL_MS`, 5 s, goes to the next seed after `AGAIN_MS`, 200 ms. An open has no deadline. A write never sent ends `timeout` after `WRITE_MS`, and a call after `CALL_MS`, both 10 s.
 
 A client that reaches a server before that server's app has opened the resource is answered `retry` after 100 ms when the dir holds its id, and `wrong-cluster` when not; the dir holds it, by HEAL 2.13's pick, when its journal held rows of it at boot and its app has not closed it since.
 

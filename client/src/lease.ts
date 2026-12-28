@@ -63,7 +63,7 @@ export class Lease {
 
   /**
    * Its write ended at `now` with no `done` and no lapse (a refusal at issue, a not-now code,
-   * `timeout`, `wrong-cluster`, `destroyed`): the lease goes on a span later, unless it was
+   * `timeout`, `wrong-cluster`, `closed`): the lease goes on a span later, unless it was
    * stopped. A renew goes with the same guard; a register never done makes the next write a new
    * session's register (`tick`).
    */

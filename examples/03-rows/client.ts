@@ -1,7 +1,6 @@
 // The ways to write a row, whole or in part.
 import { fero, FeroError, op } from '../../server/index.ts'
 
-const link = await fero.connect()
 const shop: any = await fero('shop')
 const tea = shop.data.tea
 
@@ -28,4 +27,4 @@ try {
   console.log('a field of no row:', e.code)
 }
 
-link.close()
+await shop.close()

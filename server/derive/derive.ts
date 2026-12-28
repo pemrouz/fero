@@ -246,7 +246,7 @@ export class Loop implements Runner {
     })
   }
 
-  #stopped(): FeroError { return refused('destroyed', this.#o.target.name, { detail: 'the deriver stopped' }) }
+  #stopped(): FeroError { return refused('closed', this.#o.target.name, { detail: 'the deriver stopped' }) }
 
   /** The local reads, with a take that fails once `stop()` is called. */
   #localOf(): Local {

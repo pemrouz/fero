@@ -301,16 +301,16 @@ test('a claim row with no name stops the life, as another name\'s does', async (
   assert.equal(((await why(p)) as FeroError).code, 'config')
 })
 
-test('#groups destroyed: the start ends destroyed, a FeroError', async () => {
+test('#groups closed: the start ends closed, a FeroError', async () => {
   const { s, g } = await server()
   const groups = s.client.resource(GROUPS, ['a'])
-  s.client.destroy(groups)
+  s.client.close(groups)
   const p = restart({ client: s.client, groups, target: TARGET, name: NAME, h: H, local: g.local })
   p.catch(() => undefined)
   await drive(s, g, [p])
   const e = await why(p)
   assert.ok(e instanceof FeroError)
-  assert.equal(e.code, 'destroyed')
+  assert.equal(e.code, 'closed')
 })
 
 test('a claim answered done but skipped is no win: the barrier again, then the claim read again', async () => {

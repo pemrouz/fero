@@ -1,5 +1,5 @@
 // The live main thread (spec/SHELL.md 2.8): a server's JavaScript stepped by its own addon,
-// outside any world, for `fero.spawn` to build on.
+// outside any world. shared.ts starts it at a process's first server open.
 //
 // startShell(settings) starts the line (server/line.ts loads the addon and starts the server),
 // makes the life's Main with the founding the settings give (each host a voter) and its take
@@ -11,8 +11,10 @@
 // own write made after an await). One step at a time: a wake or an ask that comes during a
 // step is taken by the next. A throw from a step is the product's fault, and stops the
 // process, as a kernel fault does; so does a throw nothing catches. On the process's `exit` the
-// shell stops the server cleanly first, so its tape is whole. stopShell() stops the timer, the
-// server and the line. The stepping itself is stepper(), given its macrotask wait, so a test
+// shell stops the server cleanly first, so its tape is whole; Ctrl-C ends the process so
+// (signals.ts, `open.7`). When the last resource app code opened is closed, the shell stops by
+// itself (spec/SHELL.md 2.12, `open.6`). stopShell() stops the timer, the server and the line.
+// The stepping itself is stepper(), given its macrotask wait, so a test
 // holds its order.
 // watchSteps(w) lets a timed run see each step's start and end (spec/SHELL.md 5.5, "The rows on
 // the addon"); the shell reads no clock for it, the watcher does.
@@ -22,6 +24,7 @@ import { lifeData } from './backing.ts'
 import { Client } from '../client/src/client.ts'
 import { Reader } from '../client/src/codec/num.ts'
 import { every, mono, soon } from '../client/src/world.ts'
+import { onStop } from './signals.ts'
 
 /** How often the shell asks whether a step with no turn is due, in ms. */
 export const DUE_MS = 10
@@ -108,10 +111,13 @@ export const stepper = (soon: (fn: () => void) => void): Stepper => {
 }
 
 /** The live shell, while it runs. */
-let shell: { main: Main, stop: () => void } | null = null
+let shell: { main: Main, settings: Settings, stop: () => void } | null = null
 
-/** Starts this process's server and its main thread. Gives the life's Main. */
-export const startShell = (settings: Settings): Main => {
+/** What this process's server runs with; null while none runs. */
+export const settingsNow = (): Settings | null => shell?.settings ?? null
+
+/** Starts this process's server and its main thread, and gives the life's Main. `ended` is told of its stop. */
+export const startShell = (settings: Settings, ended: () => void = () => {}): Main => {
   if (shell !== null) throw new Error('fero: this process\'s server is already started')
   const s = stepper(soon)
   // Node only warns of what a native wake's callback throws, and goes on. A macrotask of its own
@@ -125,6 +131,13 @@ export const startShell = (settings: Settings): Main => {
       data: lifeData(),
       room: lineRoom(),
       poke: s.want,
+      closed: () => new Promise((done, fail) => {
+        // The first macrotask ends the step that closed it; then only if nothing was opened since.
+        soon(() => { soon(() => {
+          try { if (shell?.main === main && main.idle) stopShell() } catch (e) { fail(e as Error); return }
+          done()
+        }) })
+      }),
     })
     useMain(main)
     main.system('#sessions')
@@ -146,14 +159,18 @@ export const startShell = (settings: Settings): Main => {
   // the server stops cleanly there, as it ends.
   const exiting = (): void => { if (shell?.main === m) stopShell() }
   process.on('exit', exiting)
+  const unlisten = onStop()
   shell = {
     main: m,
+    settings,
     stop: () => {
       process.off('exit', exiting)
+      unlisten()
       s.stop()
       timer()
       useMain(null)
       m.end()
+      ended()
       stopLine()
     },
   }
@@ -168,29 +185,6 @@ export const stopShell = (): void => {
   const s = shell
   shell = null
   s.stop()
-}
-
-/** What `fero.server` resolves to (spec/SHELL.md 2.12): one server's stop and health. */
-export interface ServerHandle {
-  /** Stops this server, its main thread's timer and its line. What its own handles have in flight is told `destroyed`. Throws when it is already stopped. */
-  stop(): void
-  /** This server's health (call 4), decoded. Throws when it is stopped. */
-  health(): Health
-}
-
-/**
- * `fero.server(settings)`: starts this process's server and resolves to its handle. A start
- * that cannot be made rejects with the error `startShell` threw. The handle belongs to this
- * start: once it is stopped, or another server runs, it never touches the other.
- */
-export const server = async (settings: Settings): Promise<ServerHandle> => {
-  startShell(settings)
-  const mine = shell
-  const live = (): void => { if (shell === null || shell !== mine) throw new Error('fero: no server runs') }
-  return {
-    stop: () => { live(); stopShell() },
-    health: () => { live(); return health() },
-  }
 }
 
 /** A group's row of call 4 (SHAPES 10.5, slice 1's least), its resource named when the life has it open. */
@@ -218,16 +212,16 @@ export interface Health {
 
 const HEALTH_ROOM = 64 * 1024
 
-/**
- * This server's health (call 4), decoded, read on its own main thread: the one place a server's
- * health can be read, which a check outside reads from what the server prints (spec/SHELL.md
- * 2.12). Throws when no server runs.
- */
+/** This server's health (call 4), decoded, read on its own main thread. Throws when no server runs. */
 export const health = (): Health => {
   if (shell === null) throw new Error('fero: no server runs')
   const buf = new Uint8Array(HEALTH_ROOM)
   return decodeHealth(buf.subarray(0, line().health(buf)), (id) => shell?.main.nameOf(id))
 }
+
+/** Whether a server is up: it holds groups, and each knows its leader. */
+export const isUp = (h: Health | null): h is Health =>
+  h !== null && h.groups.length > 0 && h.groups.every((g) => g.role === 'leads' || (g.role === 'follows' && g.leader > 0))
 
 /**
  * Call 4's bytes (SHAPES 10.5's least) read into a `Health`: a row of kind 3 is the durable

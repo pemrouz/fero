@@ -10,12 +10,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { fero } from '../index.ts'
 import type { Ctx } from '../run.ts'
-import { port, until } from './real.ts'
+import { health } from '../shell.ts'
+import { endAll, port, until } from './real.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-outside-'))
-let stop: (() => void) | null = null
 after(() => {
-  try { stop?.() } catch { /* stopped */ }
+  endAll()
   fs.rmSync(scratch, { recursive: true, force: true })
 })
 
@@ -37,10 +37,8 @@ const at = (ctx: Ctx): At => ctx.at as At
 
 test('a handler that awaits a 20 ms timer, then writes, batches or ends, is answered within 200 ms on a quiet server (spec/SHELL.md 2.8)', { timeout: 120_000 }, async (t) => {
   const host = `127.0.0.1:${await port()}`
-  const s = await fero.server({ project: 'outside-test', hosts: [host], me: 0, dir: scratch })
-  stop = () => { s.stop() }
   await fero('orders', {
-    server: true,
+    server: true, project: 'outside-test', hosts: [host], me: 0, dir: scratch,
     methods: {
       // Its write and its end both come after the wait: the write is not waited for.
       both: async (n: unknown, ctx: Ctx) => {
@@ -67,9 +65,7 @@ test('a handler that awaits a 20 ms timer, then writes, batches or ends, is answ
       },
     },
   })
-  await until('both groups led here', () => s.health().groups.filter((g) => g.name === 'orders' && g.role === 'leads').length === 2)
-  const l = await fero.connect('outside-test')
-  stop = () => { l.close(); s.stop() }
+  await until('both groups led here', () => health().groups.filter((g) => g.name === 'orders' && g.role === 'leads').length === 2)
   const orders = await fero('orders', { hosts: host }) as unknown as { data: Record<string, Record<string, (arg: unknown) => PromiseLike<unknown>>> }
   const row = orders.data['o1'] as Record<string, (arg: unknown) => PromiseLike<unknown>>
   // A first call, untimed: the client's open and the life's first steps are not what is read.
@@ -86,7 +82,4 @@ test('a handler that awaits a 20 ms timer, then writes, batches or ends, is answ
   t.diagnostic(`ms: ${JSON.stringify(took)}`)
   const slow = Object.entries(took).filter(([, ms]) => ms.some((x) => x > BOUND_MS))
   assert.deepEqual(slow, [], `each call within ${BOUND_MS} ms; took ${JSON.stringify(took)}`)
-  l.close()
-  s.stop()
-  stop = null
 })

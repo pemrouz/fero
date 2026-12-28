@@ -221,7 +221,7 @@ What follows is what every method gets (step A9 of section 6). The point on read
 
 ### 2.9 Config
 
-**Built** (`config-cascade.1` to `.3`; 5.7). One file, [server/config.ts](../server/config.ts), reads flags, `FERO_` variables and `fero.opt` files. Each key names the layers that may carry it; one met elsewhere, or a process key unlike this process's, is refused `config`. The entries stay `fero.server(opts)` and `fero.connect(project)` (V5-60).
+**Built** (`config-cascade.1` to `.3`; 5.7). One file, [server/config.ts](../server/config.ts), reads flags, `FERO_` variables and `fero.opt` files. Each key names the layers that may carry it; one met elsewhere, or a process key unlike this process's, is refused `config`. An app calls no entry of its own for them: they are read at each open (V5-95).
 
 ### 2.10 The test world
 
@@ -259,12 +259,12 @@ What follows is what every method gets (step A9 of section 6). The point on read
 
 1. **The ask** (`resource-drop.2`) goes to the resource's home group leader. A name that is not stored resolves at once, as a remove that finds nothing does. A system name, one that starts with `#`, is `bad-arg`. Until the door (slice 7) any process of the project may drop, as any may write (V5-24 item 2); the door adds `admin-only`.
 2. **The entries** (`resource-drop.1`). The home leader commits a drop entry in the home log, then writes one into each other group's log.
-   - From its own entry on, a group refuses every new ask `destroyed`, with outcome `refused`: it was not taken.
+   - From its own entry on, a group refuses every new ask `closed`, with outcome `refused`: it was not taken.
    - Each copy that applies the entry ends that group within `settle.ms` (30 s by default) of the commit. Its Raft node stops, its rows leave the row store and its ring leaves `flow`, its snapshots and group segments are deleted, the resource's id file leaves the dir, and the journal's cut no longer waits for it (`journal.10`).
    - A subscription on the group ends with `END` code `end`, so a client with a live link hears of the drop at once.
 3. **The store** (`resource-drop.2`). Once every group's entry has committed, the home leader removes the name's id from the store, only while that id is still the stored one. It then commits a last home entry, which ends the home group on each copy, and only then is the ask answered `done`. A new home leader that finds the drop entry without the last one carries on.
 4. **A copy that was down** never applies its group's entry, and its peers no longer hold the group. So a server checks each resource id it holds against the store at boot, and again for a group that has had no leader for `settle.ms`. If the store no longer names the id, the copy ends its group as in item 2. Until then it is a minority, so it takes no write.
-5. **What others see** (`resource-drop.3`). A handle ends when a server tells it so. Its writes and calls in flight answer `destroyed`, with outcome `unknown` where the write may have committed before the entry. Its links reject `closed` with `ended`, and a later read of a value throws `ended`. Each error's hint says the resource was dropped, since the app's own `destroy()` gives the same codes (7.3 item 2). A name opened again gets a new id, and an old cursor carries the old one. A deriver whose source or target is dropped stops for good ([server/derive/DESIGN.md](../server/derive/DESIGN.md) 2.1), and health names it: a new life of it might found the name anew. If this needs a rule of its own, that is a card.
+5. **What others see** (`resource-drop.3`). A handle ends when a server tells it so. Its writes and calls in flight answer `closed`, with outcome `unknown` where the write may have committed before the entry. Its links reject `closed` with `ended`, and a later read of a value throws `ended`. Each error's hint says the resource was dropped, since the app's own `close()` gives the same codes (7.3 item 2). A name opened again gets a new id, and an old cursor carries the old one. A deriver whose source or target is dropped stops for good ([server/derive/DESIGN.md](../server/derive/DESIGN.md) 2.1), and health names it: a new life of it might found the name anew. If this needs a rule of its own, that is a card.
 6. **What it costs**: an entry in the home log, one in each group's and a last one at home, one store call, and the files' deletes. The store's bytes are freed with the tier (V5-64).
 
 Open: how a one-box store deletes only if equal, which needs a lock where its create needs none (`store-calls.1`; 7.2 item 6).
@@ -308,7 +308,7 @@ What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any
 5. **`CREDIT`** (7.6). Not drawn. SHAPES's draft has it for each subscription, and the rule for each link, so it is to take subscription number 0, which means the link. The grant for writes is to be a field at the end of `ANSWER` that may be skipped.
 6. **Mode 2 over a link and selector 4** (7.6 field 4, 11.8). Not drawn: the start as a version, a cursor, a count back or a time; the end place. And for `get({ fresh: true })`, a flag on a selector 3 `SUB` that makes the copy wait for a read index first.
 7. **The method table** (7.5 field 12 part 4, and field 11). Not drawn: the names, each with its declared place and kind, and the table's version.
-8. **A drop.** Not drawn: an ask kind of its own; a system body code in SHAPES 8 for the drop entry and the last home entry; `END` code `end` on each subscription of a dropped group, one of the codes a client acts on by itself (11.7); and code 92, `destroyed`, on an `ANSWER`. No byte in the dir: a copy that was down asks the store.
+8. **A drop.** Not drawn: an ask kind of its own; a system body code in SHAPES 8 for the drop entry and the last home entry; `END` code `end` on each subscription of a dropped group, one of the codes a client acts on by itself (11.7); and code 92, `closed`, on an `ANSWER`. No byte in the dir: a copy that was down asks the store.
 9. **A WebSocket frame.** Settled: one frame a binary message.
 10. **The tape.** No new kind of event. A root handler's read is call 6, already recorded, and a step's is a new form of it ([STEPS.md](STEPS.md) (j)). `ctx.now()` reads a tick's time, already recorded.
 11. **A hand-in taken whole or not at all** (10.2), for a batch and for a step's end. Built with batches (5.8): field 3's bit 7 says so, and field 7 counts its checks. A batch has none, so the reader refuses any count but 0. Not drawn: the checks of a step, each a kind byte and its fields:
@@ -591,7 +591,7 @@ What a client checks before it sends a write, beside the key and the value: its 
    - What `fn` gives may not be a function (`bad-arg`) or a promise (`unencodable`: `fn` cannot be async). A promise that then rejects goes to the fault printer, or it would stop a Node process.
    - A read after a `conflict` is made in a later microtask, once the whole frame is folded, never inside the fold.
 4. **`set(fn)` on a field** (`write-surface.8`) guards by the field, not by the row's version, so a write to a sibling field does not make it try again. It sends `if: { equals: now }` of the value it read (5.11), or `if: { absent: true }` on the field when it read `undefined`. On a missing row the leader then refuses it `absent-row`, as any field write.
-5. **The wait before a retry** (`write-surface.9`). Where a selection here holds the row, the next read waits until its fold has passed the version the `conflict` named, and then reads the store. Elsewhere it is a one-time read, whose floor is already at or past that version, since a refusal's `current` counts as seen (`positions.2`). A destroy of its handle ends a waiting `set(fn)` `destroyed`.
+5. **The wait before a retry** (`write-surface.9`). Where a selection here holds the row, the next read waits until its fold has passed the version the `conflict` named, and then reads the store. Elsewhere it is a one-time read, whose floor is already at or past that version, since a refusal's `current` counts as seen (`positions.2`). A close of its handle ends a waiting `set(fn)` `closed`.
 6. **`set(fn)`'s options.** It takes no mark, so `from` is `bad-arg` (`srchi-marks.15`), and it makes its own guard, so `if` is `bad-arg`. On a field, `ttl` and `while` are `field-ttl`. On a row they are `bad-arg` (5.13 pick 12, 5.17 pick 1); `once` and `timeout` are too, not built yet.
 7. **The forms.** An assignment of a function is a `set(fn)` with no answer: a refusal where it is issued throws, and what ends it later goes to the fault printer as one line (`fault.1`), since no one holds its handle. A batch's item whose value is a function is `bad-arg`. *Not built yet:* `set(fn)` in a handler, whose reads come with methods in full (2.7), and on a server's own line. Both are `bad-arg`.
 8. **The queue's limit** (`write-surface.12`; `client/src/queue.ts`). A client holds at most 512 app writes not yet answered, and at most 64 MiB (2^26) of their encoded bytes. Past either, a write is refused `backpressure` where it is issued, nothing sent and no number taken: a verb's handle rejects, an assignment throws. Its `retryAfter` is 50 ms, the client's own wait after a not-now refusal.
@@ -605,14 +605,14 @@ What a client checks before it sends a write, beside the key and the value: its 
     - (b) In `route.rs`'s `ask`, between its steps 2 and 3, an ask that is not a call, on a client's link, for a resource with a table, is answered `methods-only` (20) at once by `answer_code`, with field 12 when it is owed. No record is written, so the number is a hole on the client (`client-sessions.7`). It is never forwarded, so a follower refuses it as the leader would. The site carries `write-surface.14`, and `.15` for a bare mark.
     - (c) `route.rs`'s `put_check` writes the table into the check's answer (field 12 part 4) once its bytes are drawn, so the client fills `Resource.methods`.
     - (d) The world's `methods` configuration writes `totals` plainly, so its scenario and its kept lines move with (b).
-11. **The order of the checks at issue**: `destroyed`, `methods-only`, then the options, guard, op and key, then `unencodable` and `too-large`, and `backpressure` last, since it counts the encoded bytes.
+11. **The order of the checks at issue**: `closed`, `methods-only`, then the options, guard, op and key, then `unencodable` and `too-large`, and `backpressure` last, since it counts the encoded bytes.
 
 The hints of picks 1 to 9 and the 50 ms are the owner's to reword (7.3 item 19).
 
 **The tests.**
 - `client/test/size.test.ts` and `server/test/run.test.ts`: W1 the bound of pick 1, one byte either side.
 - `client/test/issue.test.ts`: W2 the root; M1 `methods-only`.
-- `client/test/setfn.test.ts`: F1 a row that changes under it; F2 giving up after 8; F3 nothing written, and a missing row; F4 a field; F5 the wait, and a destroy during it; F6 the options; F7 the forms, a throw and a promise.
+- `client/test/setfn.test.ts`: F1 a row that changes under it; F2 giving up after 8; F3 nothing written, and a missing row; F4 a field; F5 the wait, and a close during it; F6 the options; F7 the forms, a throw and a promise.
 - `client/test/queue.test.ts`: Q1 the two limits, what counts, and each end that frees a place.
 - `client/test/room.test.ts` holds a room write to Q1's and M1's rules too.
 ### 5.11 equals
@@ -968,7 +968,7 @@ Closed, and still cited by number:
 
 Each is asked before the step it names, A16 if it names none. Where something is built, it stays as built until the owner answers.
 
-- **2. `fero.drop`'s words** (2.13). A handle of a dropped resource ends with `destroyed` and `ended`, codes that exist, and a hint that names the drop (V5-64). A handle's own `destroy()` gives the same codes, so an app tells the two apart only by the hint. The other way is a code of its own, such as `dropped`. Before A14.
+- **2. `fero.drop`'s words** (2.13). A handle of a dropped resource ends with `closed` and `ended`, codes that exist, and a hint that names the drop (V5-64). A handle's own `close()` gives the same codes, so an app tells the two apart only by the hint. The other way is a code of its own, such as `dropped`. Before A14.
 - **3. The words of the room's size rule**: "one batch", 1 MiB, refused `room-too-large`. Built so (5.9).
 - **4. What a test world does with a handler that reads the clock** (2.10). The lean: stand-ins for the whole process that count and name such reads, which also give a user's own test code the world's clock. The other ways: refuse the read, or no stand-ins and the debugger's repeat check alone. Before A11.
 - **5. The words of the clock's line and of "not repeatable"** in the debugger (2.10, 2.14). Before A15.

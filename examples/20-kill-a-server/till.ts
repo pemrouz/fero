@@ -2,7 +2,6 @@
 import readline from 'node:readline'
 import { fero } from '../../server/index.ts'
 
-const link = await fero.connect()
 const sales: any = await fero('sales')
 const totals: any = await fero('totals')
 
@@ -31,7 +30,6 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
     clearInterval(telling)
     const lost = sold.filter((id) => books[id] !== 1).length
     console.log(`the day: sold ${sold.length}, failed ${failed}, on the books ${kept}, total ${total}, lost ${lost}`)
-    link.close()
     process.exit(0)
   }, 100)
 })

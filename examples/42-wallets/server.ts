@@ -1,7 +1,6 @@
 // The bank's server.
 import { fero, FeroError, op } from '../../server/index.ts'
 
-await fero.server()
 const bank = await fero('bank', {
   server: true,
   methods: {

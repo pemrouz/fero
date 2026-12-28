@@ -90,7 +90,7 @@ test('S1: a close keeps the first open\'s rows for the life: a reopen with anoth
     const ticks = fero('ticks', { server: true, rows: false })
     line.takes.push(take([OPENED, opened(1)]))
     m.turn()
-    await (await outcome(ticks) as ServerOpened).destroy()
+    await (await outcome(ticks) as ServerOpened).close()
     assert.deepEqual(line.calls.filter((x) => x.call === 'close'), [{ call: 'close', res: 1 }], 'the last handle closes it')
     line.calls.length = 0
     await config(fero('ticks', { server: true }), 'rows: true, where its first open in this life gave rows: false')
@@ -115,10 +115,10 @@ test('S1: a stream\'s handle throws no-rows on data, refused, with its detail an
     assert.match(e.message, /: data on a resource opened with rows: false$/)
     assert.match(e.hint, /^Publish with set\(\)/)
     assert.equal(typeof o.data, 'function', 'a resource that keeps rows gives its data (a lens of data\'s, which is a function)')
-    // A second handle of the stream throws the same; a destroyed one throws destroyed first.
+    // A second handle of the stream throws the same; a closed one throws closed first.
     const again = await outcome(fero('ticks', { server: true, rows: false })) as ServerOpened
     assert.throws(() => again.data, (x: unknown) => x instanceof FeroError && x.code === 'no-rows')
-    await again.destroy()
-    assert.throws(() => again.data, (x: unknown) => x instanceof FeroError && x.code === 'destroyed')
+    await again.close()
+    assert.throws(() => again.data, (x: unknown) => x instanceof FeroError && x.code === 'closed')
   })
 })

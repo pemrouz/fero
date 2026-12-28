@@ -2,7 +2,7 @@
 // J-open's rows. A handle's write goes through the life's client on the line: the
 // open's hints first, as one hand-in, then the write in a later one, each own ask the local
 // link 0 and a whole ASK message (E4); its answer comes up as a kind 9 item and resolves it
-// (E1). A write in flight at destroy() is answered `destroyed`, `refused` before a copy left
+// (E1). A write in flight at close() is answered `closed`, `refused` before a copy left
 // and `unknown` after (open.6). Kind 9 is read strictly, and a life with no client for its own
 // writes refuses one.
 import { test } from 'node:test'
@@ -156,7 +156,7 @@ test('an own write refused no-leader waits the line wait; a kind 3 item the turn
   }, true, false, () => t, 50)
 })
 
-test('a write in flight at destroy() answers destroyed: refused before a copy left, unknown after (open.6)', async () => {
+test('a write in flight at close() answers closed: refused before a copy left, unknown after (open.6)', async () => {
   await withMain(async (line, m) => {
     const keep = await handle(line, m)
     const w0 = keep.set(['p3', 'r'], 0)
@@ -165,35 +165,35 @@ test('a write in flight at destroy() answers destroyed: refused before a copy le
     m.finish()
     answerAll(line, m, handed(line, from0))
     assert.ok(!((await outcome(w0)) instanceof Error))
-    // Destroyed in the step that wrote it: no copy left.
+    // Closed in the step that wrote it: no copy left.
     const b = await handle(line, m, false)
     const before = b.set(['p1', 'r'], 1)
-    assert.equal(await b.destroy(), true)
-    assert.equal(code(await outcome(before)), 'destroyed refused')
-    // Destroyed after its copy left.
+    assert.equal(await b.close(), true)
+    assert.equal(code(await outcome(before)), 'closed refused')
+    // Closed after its copy left.
     const c = await handle(line, m, false)
     const after = c.set(['p2', 'r'], 1)
     const from = line.calls.length
     m.finish()
     assert.deepEqual(handed(line, from).map((o) => o.ask.kind), ['write'])
-    assert.equal(await c.destroy(), true)
-    assert.equal(code(await outcome(after)), 'destroyed unknown')
+    assert.equal(await c.close(), true)
+    assert.equal(code(await outcome(after)), 'closed unknown')
     // The first handle's writes go on, and the resource stays open while it holds.
     assert.deepEqual(line.calls.filter((x) => x.call === 'close'), [])
     const w = keep.set(['p3', 'r'], 1)
     const at = line.calls.length
     m.finish()
     const own = handed(line, at)
-    assert.deepEqual(own.map((o) => o.ask.kind), ['write'], 'the destroyed write does not go')
+    assert.deepEqual(own.map((o) => o.ask.kind), ['write'], 'the closed write does not go')
     answerAll(line, m, own)
     assert.ok(!((await outcome(w)) instanceof Error))
-    assert.equal(code(await outcome(b.set(['p1', 'r'], 2))), 'destroyed refused')
-    assert.equal(await keep.destroy(), true)
+    assert.equal(code(await outcome(b.set(['p1', 'r'], 2))), 'closed refused')
+    assert.equal(await keep.close(), true)
     assert.deepEqual(line.calls.filter((x) => x.call === 'close'), [{ call: 'close', res: 1 }])
   })
 })
 
-test('destroy() of a handle that is not the last leaves a run\'s own ask in flight, though no other handle has written (open.6)', async () => {
+test('close() of a handle that is not the last leaves a run\'s own ask in flight, though no other handle has written (open.6)', async () => {
   await withMain(async (line, m) => {
     const row = (g: number): string => { for (let k = 0; ; k++) if ((slotOfStep(`p${k}`) >= 2048 ? 1 : 0) === g) return `p${k}` }
     let w: PromiseLike<unknown> | null = null
@@ -213,8 +213,8 @@ test('destroy() of a handle that is not the last leaves a run\'s own ask in flig
     assert.deepEqual(run.map(changeType), ['update'])
     const other = await handle(line, m, false)
     const mine = other.set(['p1', 'r'], 1)
-    assert.equal(await other.destroy(), true)
-    assert.equal(code(await outcome(mine)), 'destroyed refused')
+    assert.equal(await other.close(), true)
+    assert.equal(code(await outcome(mine)), 'closed refused')
     assert.equal(await outcome(w!), 'waiting', 'the run\'s write is not that handle\'s')
     answerAll(line, m, run)
     assert.ok(!((await outcome(w!)) instanceof Error))

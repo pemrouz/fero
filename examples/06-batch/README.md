@@ -3,7 +3,7 @@
 Moving tea from the shelf to the window is two changes. If one cannot happen, neither may.
 
 ```sh
-fero run            # terminal 1
+node server.ts      # terminal 1
 node client.ts      # terminal 2
 ```
 
