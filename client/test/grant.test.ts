@@ -140,6 +140,20 @@ test('C5: a higher grant on an answer that ends nothing lets the waiting go at o
   assert.deepEqual(s.kind('write').slice(n + 1).map((g) => g.ask.item?.kind === 'write' && g.ask.item.write.change.rows[0]), [keyIn(0, 1), keyIn(0, 2)], 'b and c go with the answer, a still out')
 })
 
+test('C5: a resource ended at its last handle drops its grants: opened again, its groups start at 256 (admission-credits.1)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const g = await opened(s, 'totals', { hosts: 'a' })
+  await granted(s, f, 0, 1)
+  await f.destroy()
+  const again = await opened(s)
+  const n = s.kind('write').length
+  for (let i = 0; i < 3; i++) void again.set([keyIn(0, i)], i)
+  await settle()
+  assert.equal(s.kind('write').length - n, 3, 'three out, not the old grant of 1')
+  await g.destroy()
+})
+
 test('C5: the lease\'s writes are fero\'s own and take no place: a renew goes while a write to #sessions holds the one place its group grants (admission-credits.1)', async () => {
   const s = new Script({ lease: true, sessionMs: 3_000 })
   s.auto.writes = false

@@ -96,8 +96,8 @@ export class Attempts {
   readonly #leased = new WeakSet<Stream>()
   /** How many attempts wait in `lease`: while none does, an untied issue looks no further. */
   #held = 0
-  /** Each group's grant, by its resource and number (spec/SURFACE.md 5.19 picks 7 and 8). */
-  readonly #grants = new Map<string, Grant>()
+  /** Each group's grant, by its resource and number (spec/SURFACE.md 5.19 picks 7 and 8): a resource's go at its end. */
+  readonly #grants = new Map<string, Map<number, Grant>>()
   /** How many attempts wait in `grant`: while none does, a send that holds no place looks no further. */
   #granting = 0
   /** The queue's line: marked writes past its limit, and bare marks behind one of their stream, in the order made (5.19 pick 12). */
@@ -387,10 +387,21 @@ export class Attempts {
 
   /** The grant of `resource`'s `group`: `GRANT_FIRST` until a server hands one. */
   #grantOf(resource: string, group: number): Grant {
-    const key = `${group}:${resource}`
-    let g = this.#grants.get(key)
-    if (g === undefined) this.#grants.set(key, g = { most: GRANT_FIRST, out: 0, line: [] })
+    let groups = this.#grants.get(resource)
+    if (groups === undefined) this.#grants.set(resource, groups = new Map())
+    let g = groups.get(group)
+    if (g === undefined) groups.set(group, g = { most: GRANT_FIRST, out: 0, line: [] })
     return g
+  }
+
+  /**
+   * `resource` ended at its last handle: its grants go with it, so an open of it again starts at
+   * `GRANT_FIRST`, but while a write of it is out or waits for its grant (`open.6` off), which
+   * keeps them all.
+   */
+  ended(resource: string): void {
+    const groups = this.#grants.get(resource)
+    if (groups !== undefined && [...groups.values()].every((g) => g.out === 0 && g.line.length === 0)) this.#grants.delete(resource)
   }
 
   /**

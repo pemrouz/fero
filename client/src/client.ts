@@ -579,6 +579,7 @@ export class Client {
     if (res.destroyed) return false
     this.reads.destroyed(res)
     this.#opens.end(res)
+    this.#attempts.ended(res.name)
     return true
   }
 
