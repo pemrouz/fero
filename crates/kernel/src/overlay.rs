@@ -269,11 +269,8 @@ impl Overlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::v;
     use alloc::vec;
-
-    fn v(seq: u64) -> Version {
-        Version::new(0, seq).unwrap()
-    }
 
     fn keys(o: &Overlay) -> Vec<Vec<u8>> {
         let mut out = Vec::new();

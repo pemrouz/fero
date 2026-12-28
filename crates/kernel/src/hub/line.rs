@@ -228,10 +228,7 @@ impl Line {
     /// A life's line, with `NodeOpts.ids`, the id files the dir held.
     #[must_use]
     pub fn new(ids: &[crate::found::Known<'_>]) -> Line {
-        let held = ids.iter().rev().filter_map(|k| match k.dir {
-            crate::found::Dir::Id(id) => Some((String::from(k.name), id)),
-            _ => None,
-        });
+        let held = ids.iter().rev().filter_map(|k| Some((String::from(k.name), k.dir.id()?)));
         Line { held: held.collect(), ..Line::default() }
     }
 

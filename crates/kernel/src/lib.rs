@@ -32,6 +32,12 @@
 
 extern crate alloc;
 
+/// A version of epoch 0 at sequence `seq`: the in-crate tests' shorthand.
+#[cfg(test)]
+fn v(seq: u64) -> wire::Version {
+    wire::Version::new(0, seq).unwrap()
+}
+
 /// Counts one touch of a table in `$t`'s [`tally::Touched`], and the bytes
 /// it wrote outside the batch, when the tally is built (CP9). Off, it is
 /// nothing, and its bytes are never worked out.

@@ -932,7 +932,7 @@ mod tests {
     use wire::value::{put_value, Value};
     use wire::{Keys, Reader, Version};
 
-    use crate::streams::Side;
+    use crate::{streams::Side, v};
     use crate::{Chunks, Effects, Entry, Group, GroupOpts, Input, Notice, Span};
 
     const OPTS: GroupOpts =
@@ -956,10 +956,6 @@ mod tests {
         let count = u32::try_from(recs.len()).unwrap();
         seal(&mut out, &Head { resource: OPTS.resource, group: 0, term: 1, base, time: 0 }, count).unwrap();
         out
-    }
-
-    fn v(seq: u64) -> Version {
-        Version::new(0, seq).unwrap()
     }
 
     /// A batch at `base` of term 1: one change on row `"r"`, then a

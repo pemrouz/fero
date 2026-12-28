@@ -577,17 +577,14 @@ impl Router {
         let Some(o) = number.and_then(|n| self.open.get(n)) else { return FRONT };
         let home = o.threads[0];
         let slot = match (a.kind, a.parts()) {
-            (AskKind::Hint, _) => return home,
-            (AskKind::Call, _) => match a.rows.slot(SLOT_MASK) {
-                Some(slot) => slot,
-                None => return home,
-            },
+            (AskKind::Call, _) => a.rows.slot(SLOT_MASK),
+            (AskKind::Hint, _) | (_, None) => None,
             (_, Some(p)) => match &p.item {
-                Item::Write(w) => w.change.slot(SLOT_MASK),
-                Item::Mark(slot) => *slot,
+                Item::Write(w) => Some(w.change.slot(SLOT_MASK)),
+                Item::Mark(slot) => Some(*slot),
             },
-            (_, None) => return home,
         };
+        let Some(slot) = slot else { return home };
         o.threads[ix(u32::from(slot_group(slot)))]
     }
 

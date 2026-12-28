@@ -85,6 +85,18 @@ pub enum Dir {
     Id([u8; 16]),
 }
 
+impl Dir {
+    /// The resource's id, at state 2.
+    #[must_use]
+    pub const fn id(self) -> Option<[u8; 16]> {
+        if let Dir::Id(id) = self {
+            Some(id)
+        } else {
+            None
+        }
+    }
+}
+
 /// What the journal holds of one group, as Node reads it from the
 /// group's restored log (HEAL 2.3, "What the journal holds of a group"),
 /// and SHAPES 6.1's `<home>`.

@@ -121,13 +121,7 @@ impl Opens {
     pub(crate) fn new(ids: &[Known<'_>], one_box: bool, checks: bool) -> Opens {
         let known: BTreeMap<String, (Dir, Held)> =
             ids.iter().rev().map(|k| (String::from(k.name), (k.dir, k.home))).collect();
-        let held = known
-            .iter()
-            .filter_map(|(n, d)| match d.0 {
-                Dir::Id(id) if checks => Some((n.clone(), id)),
-                _ => None,
-            })
-            .collect();
+        let held = known.iter().filter(|_| checks).filter_map(|(n, d)| Some((n.clone(), d.0.id()?))).collect();
         Opens { known, held, one_box, ..Opens::default() }
     }
 
@@ -200,7 +194,7 @@ impl Node {
         out: &mut NodeOut,
     ) -> Option<([u8; 16], bool)> {
         let (dir, home) = self.opens.known.get(name).copied().unwrap_or((Dir::Nothing, Held::Nothing));
-        if let Dir::Id(id) = dir {
+        if let Some(id) = dir.id() {
             return Some((id, false));
         }
         let fits = self.founding(options, |f| found::check(f, &Seed::none()));

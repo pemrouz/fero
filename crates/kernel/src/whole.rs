@@ -296,31 +296,13 @@ impl Group {
             }
         }
         self.whole.on = false;
-        match (self.whole.fail, refused) {
-            (Some(f), Some(one)) => {
-                self.undo_batch(c, undo);
-                self.refuse_item(c, ask, &one, seat, f, fx);
-            }
-            _ => {
-                // Taken: one note, the last write's kept answer, and one
-                // answer, on the last tail row, with each write's version
-                // and an op's result (pick 2).
-                if let Some(&(sid, floor, kept)) = self.whole.notes.last() {
-                    self.streams.note(sid, Side::End, floor, kept, true);
-                }
-                let last = self.whole.taken.last().map_or(Version::ZERO, |t| t.version);
-                let list = self.whole.make_list();
-                if self.tail.pushed() > undo.tail.pushed() {
-                    self.tail.reply_last(ask.reply, p.copy, list, fx);
-                } else {
-                    // No record (a remove of nothing with its record's rule
-                    // off): the answer rests on the log end, as alone.
-                    let a = Answer { version: Some(last), ..ask.answer(DONE) };
-                    self.tail.rest(a, self.open.count, false, fx);
-                }
-                judged(fx, Verdict::Taken(last), Some(last), p.number);
-            }
-        }
+        // Taken, its answer with each write's version and an op's result
+        // (pick 2).
+        let (Some(f), Some(one)) = (self.whole.fail, refused) else {
+            return self.taken_whole(ask, &undo, true, fx);
+        };
+        self.undo_batch(c, undo);
+        self.refuse_item(c, ask, &one, seat, f, fx);
     }
 
     /// A room write (`room-write.1`, `.2`; spec/SURFACE.md 5.9): `room.set
@@ -461,7 +443,7 @@ impl Group {
             self.nothing(ask, w, seat, Spot::None, v, None, fx);
             return false;
         }
-        self.taken_whole(ask, &undo, fx);
+        self.taken_whole(ask, &undo, false, fx);
         false
     }
 
@@ -619,22 +601,27 @@ impl Group {
             self.refuse_item(c, ask, w, seat, f, fx);
             return;
         }
-        self.taken_whole(ask, &undo, fx);
+        self.taken_whole(ask, &undo, false, fx);
     }
 
-    /// The end of a merge or a room write taken (spec/SURFACE.md 5.9): its
-    /// stream noted once, its kept answer its last record's, and one
-    /// answer, done with that record's version and no value, on its last
-    /// tail row, given at the commit. `undo` is where the group stood
-    /// before its first record.
-    fn taken_whole(&mut self, ask: &Ask<'_>, undo: &Undo, fx: &mut Effects) {
+    /// The end of a batch, a merge or a room write taken (spec/SURFACE.md
+    /// 5.9): its stream noted once, its kept answer its last record's, and
+    /// one answer on its last tail row, given at the commit: with `listed`
+    /// a batch's list of its writes, else done with the last record's
+    /// version and no value. `undo` is where the group stood before its
+    /// first record.
+    fn taken_whole(&mut self, ask: &Ask<'_>, undo: &Undo, listed: bool, fx: &mut Effects) {
         let p = &ask.parts;
         if let Some(&(sid, floor, kept)) = self.whole.notes.last() {
             self.streams.note(sid, Side::End, floor, kept, true);
         }
         let last = self.whole.taken.last().map_or(Version::ZERO, |t| t.version);
         if self.tail.pushed() > undo.tail.pushed() {
-            self.tail.reply_plain(ask.reply, p.copy, fx);
+            if listed {
+                self.tail.reply_last(ask.reply, p.copy, self.whole.make_list(), fx);
+            } else {
+                self.tail.reply_plain(ask.reply, p.copy, fx);
+            }
         } else {
             // No record (a remove of nothing with its record's rule off):
             // the answer rests on the log end, as alone.

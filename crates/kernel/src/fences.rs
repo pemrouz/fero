@@ -362,12 +362,9 @@ impl Fences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::v;
     use alloc::format;
     use alloc::string::{String, ToString};
-
-    fn v(seq: u64) -> Version {
-        Version::new(0, seq).unwrap()
-    }
 
     #[test]
     fn a_fence_keeps_its_number_as_the_index_grows() {

@@ -668,13 +668,9 @@ mod tests {
     use wire::Version;
 
     use super::{Then, Window, LET_GO};
-    use crate::big::Big;
     use crate::chunks::{Chunks, Share};
     use crate::effect::{Effects, Notice, Span};
-
-    fn v(seq: u64) -> Version {
-        Version::new(0, seq).unwrap()
-    }
+    use crate::{big::Big, v};
 
     /// A place in `c` given to `key`, a whole-row set of `value` at `v`:
     /// its row number.
