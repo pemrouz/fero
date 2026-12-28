@@ -867,9 +867,9 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 ### 5.19 Credits and pacing
 
-**Built**, A5's first part of three: the bytes, picks 3 and 4's kernel half, 7 to 12. **Not built yet**: picks 1, 2, 5 and 6, io's half of 4, the world's patch. **Outstanding** means sent and not yet answered.
+**Built**, A5's parts 1 and 2: the bytes, picks 2 to 5 and 7 to 12, `load --credit`. **Not built yet**: the client's reads (picks 1, 5 and 6), the world's patch. **Outstanding** means sent and not yet answered.
 
-**What each rule needs.** Picks 1 to 6 hold `subscribe.33`, `.17`, `.19` and `.34`'s state half; 7 and 8 `admission-credits.1`. Built: `.1` at `attempts.ts`'s `#paces`, `.2` its deadline, `.3` in `consensus/grant.rs`, `.4` `Queue.over`, `write-surface.12`, `srchi-marks.13` at issue. Waiting on A6, since no log reader reads over a link yet: `.34`'s log half and `srchi-marks.13`'s reader, each a second site of its marker. On A8: the `timeout` option.
+**What each rule needs.** Picks 1 to 6 hold `subscribe.33`, `.17`, `.19` and `.34`'s state half; 7 and 8 `admission-credits.1`. Built: `subscribe.33` in `flow`'s seal and `io`'s `credit.rs`, `.34` in `flow`'s `keep`; `admission-credits.1` at `attempts.ts`'s `#paces`, `.2` its deadline, `.3` in `consensus/grant.rs`, `.4` `Queue.over`, `write-surface.12`, `srchi-marks.13` at issue. Waiting on A6, since no log reader reads over a link yet: `.34`'s log half and `srchi-marks.13`'s reader, each a second site of its marker. On A8: the `timeout` option.
 
 **The picks.**
 
@@ -877,14 +877,14 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 1. **`CREDIT` keeps its two fields** (SHAPES 7.6, open), so no byte changes. Sub number 0 names the link, and any other does not decode (`links.3`) until A6 frames a log reader's own credit. The client numbers its `SUB`s from 1; a server still takes a `SUB` 0, since that field is fixed.
    - The count is bytes. A link's first `CREDIT`, sent before its first `SUB`, is its **window**, W; each later one frees bytes. W is 2 MiB, the most of `flow`'s messages a frame holds (`FRAME_BUDGET`), so a frame always fits an empty window. It bounds memory: fixed (V5-93). API.md's 1 MB is a log reader's own `credit` (A6).
    - **What counts** is each of `flow`'s messages (`SNAP`, `DELTA`, `END`), verb to end, so a frame joined from two threads' counts the same on both sides.
-   - A link with no `CREDIT`, as `load`'s watchers, keeps the 8 MiB cap and cut (`subscribe.31`).
-2. **The link thread keeps the count**, one a link under every thread setting: `out`, the bytes it gave the socket and the client has not freed. A frame of `flow`'s goes if `out` plus its bytes fit W. One that does not waits, with each later one, but for the messages that fit, cut at a message's end (a copy, paid by a window smaller than a frame); at `out` 0 one message goes alone, so a grant admits a record, and nothing else passes W. A free sends what fits; one past `out` sets it to 0. Node passes over a `CREDIT`.
-   - A frame is `flow`'s if its first message is (pick 3); a piece cut is a frame of its version, and `Sent` counts its share of Node's frame. An answer that passes a held frame is counted in its place, so Node may count `flow`'s bytes gone early, by at most what waits, which a paused thread does not grow. At the kernel's close what waits goes, past W, so the client reads its `END`s.
+   - A link with no `CREDIT` keeps the 8 MiB cap and cut (`subscribe.31`).
+2. **The link thread keeps the count**, one a link under every thread setting: `out`, the bytes it gave the socket and the client has not freed. A frame of `flow`'s goes if `out` plus its bytes fit W. One that does not waits, with each later one, but for the messages that fit, cut at a message's end; at `out` 0 one message goes alone, so a grant admits a record, and nothing else passes W. A free sends what fits; one past `out` sets it to 0. Node passes over a `CREDIT`.
+   - A frame is `flow`'s if its first message is; a piece cut is a frame of its version, and `Sent` counts its share of Node's frame. An answer that passes a held frame is counted in its place, so Node may count `flow`'s bytes gone early, by at most what waits. At the kernel's close what waits goes past W, so the client reads its `END`s.
 3. **Node seals `flow`'s messages in frames of their own**, so no answer waits for a reader's credit. An answer may then pass a held `DELTA` of an earlier commit; a `get()` still reads at the floor the answer raised (`positions.2`).
-4. **Forms 13 and 14** (SHAPES 10.4, reserved; the link `u32`). When the link thread first holds a frame of a link, it sends form 13 to each kernel thread with a sub on it (handed a `SUB` of it), and to one that gets a sub later; once nothing is held, form 14. Under `one`, thread 0 takes both. Each is an input on its thread's tape: the recorder writes it, a replay and the debugger step it, and the world's stand-in (`full_threads.rs`) makes it as form 9. No other tape byte is added. Built: Node's half, each to `flow` (P3); io sends none yet.
-5. **A paused thread** (`flow`, between the two) frames nothing for that link. Its runs wait in the ring, and form 14 goes on from there with `DELTA`s. When the ring drops a batch a paused state sub is owed, the sub **skips**: its owed runs go, and at form 14 it takes a fresh picture on the same sub, where today the batch moves into its queue. Only a sub owed a run of it skips, and only its runs go; a paused link past its cap still sends its `END`s.
+4. **Forms 13 and 14** (SHAPES 10.4; the link `u32`). When the link thread first holds a frame of a link, it sends form 13 to each kernel thread with a sub on it (handed a `SUB` of it), and to one that gets a sub later; once nothing is held, form 14. Under `one`, thread 0 takes both. Each is an input on its thread's tape, replayed and stepped; the world's stand-in (`full_threads.rs`) makes it as form 9. No other tape byte is added.
+5. **A paused thread** (`flow`, between the two) frames nothing for that link. Its runs wait in the ring, and form 14 goes on from there with `DELTA`s. When the ring drops a batch a paused state sub is owed, the sub **skips**: its owed runs go, and at form 14 it takes a fresh picture on the same sub. Only a sub owed a run of it skips, and only its runs go; a paused link past its cap still sends its `END`s.
    - The picture is what already merges by row: Node's `Hold` walk and `flow`'s parts (`snap.rs`) give each row once, at its newest, and the client's fold (`picture.ts`) puts only rows whose version differs and drops those gone. So the app sees one change a row, once the client takes a `SNAP` on a live sub.
-   - A picture under way is kept: what its sub is owed past it, and its saved rows, count in its queue as today, so a reader too slow for one picture is still cut `backpressure` at 8 MiB.
+   - A picture under way is kept: what its sub is owed past it, and its saved rows, count in its queue, so a reader too slow for one picture is still cut `backpressure` at 8 MiB.
 6. **The client frees** a message's bytes once its frame's fold has returned, sinks included, so a slow sink paces its link (`subscribe.17`). It sends a `CREDIT` once a quarter of W, or all it was sent, is freed. **At a retry** (`subscribe.19`), a sub that leaves a server leaves no credit there: its late messages are freed as they are dropped. A link that ends takes its credit with it; a new link starts with the whole W.
 
 *The grant for writes:*
@@ -916,9 +916,10 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 - **PERF-09, PERF-11 and P4** by `perf/pins/turns.sh` against a kept base of v5 (e4f83a78): each middle no worse than the base's worst, three runs. PERF-11 also with credits on (`load --credit`), its middle no worse than the same build's worst without, in one sitting.
 - **`kernel-vs-best`**: every line as before, PK1 and PK2 over, as accepted.
 - **A plain write's count**: within 5 instructions of the base (V5-70 item 3, V5-73), as 5.13 counts it, V5-97's field too. Met *(counted)*: −0.06 to +0.25; at Node's door the field costs 44.2 a write (`Node::run`).
+- **A link with no `CREDIT` costs what it did** (callgrind, the crates' `tests/count.rs`, against c33c1c3c). Met *(counted)*: a batch's `step` 34,800 to 34,811, `seal` 11,640 to 11,615; a link thread's frame out 3,921 to 3,890, in 4,903–4,923 to 4,905; a credited one 8,875 to 9,078.
 - **Recorded, not bars**: a reader that stops for 1, 10 and 60 s under PERF-11's writer: its time to catch up, whether it skipped, its picture's bytes, and the most memory the server holds for it.
 
-**The build**, smallest first, about 2,300 lines with tests *(a guess)*: 1 to 3, `wire`, the client's writes and the kernel, built; 4, `flow`, pick 5 (400); 5, `io`, picks 2 and 4, `load --credit` (550); 6, the client's reads, picks 1, 5 and 6 (450); 7, the world's patch (450), then the lines.
+**The build**: 1 to 5 built (`wire`, the client's writes, the kernel, `flow`, `io` and `load --credit`); 6, the client's reads, picks 1, 5 and 6 (450, *a guess*); 7, the world's patch (450), then the lines.
 
 ## 6. Order of work
 
@@ -934,7 +935,7 @@ Each step has a short code, which comments, tests and other pages use.
 - A3, all but the row below: rooms (5.9); ttl, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17); streams (5.18).
 - A8, all but the row below: `too-large`, the root, `set(fn)`, the write queue's limit, and `methods-only` on a client (5.10).
 - One notice a row a take (5.15).
-- A5's first part: 5.19's bytes, picks 3, 7 to 12, and 4's kernel half.
+- A5's parts 1 and 2: 5.19's bytes, picks 2 to 5 and 7 to 12.
 - AD, in `data` 5 (2.15), all but the schedule version's raise: the lens, paths found by key, two levels, bytes a row, owned views, the commit object and versions in the diff, three fixes and the build id. fero pins it in [tools/data.mjs](../tools/data.mjs).
 
 **Not built yet:**
@@ -947,7 +948,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A2 | `shape-rule.1` (7.2 item 13); a merge as a batch's item (7.2 item 17); `op.max` and `op.min` on texts, `op.push` and `op.now` (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
 | A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
-| A5 | 5.19's picks 1, 2, 5 and 6, io's half of 4 | `pace`, with `credit` and `skip`; 5.19's tests and lines | |
+| A5 | 5.19's client reads, picks 1, 5 and 6 | `pace`, with `credit` and `skip`; 5.19's tests and lines | |
 | A6 | the log over a link, positions, `changes()` with a remove's `reason`, the commit object (2.4) | `log`; `log-exact` | A5 |
 | A7 | reads, but for the versions of 5.5 (2.5) | the client's tables; `fresh` at a leader | A6, AD; slice 2's settings record for `open.5` |
 | A8 | `methods-only` by the server that receives the write (7.2 item 22); a row past 64 MiB refused where it is issued (`write-surface.4`'s row half, 5.10); a write's `timeout` option (2.6) | the client's and the server's tables | A9's method table |
