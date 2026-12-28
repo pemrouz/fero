@@ -69,6 +69,30 @@ test('A2\'s C1: an op\'s ack.value is its answer\'s result; a plain write\'s ack
   assert.equal((await p).value, undefined, 'value is an op\'s alone')
 })
 
+test('an op\'s ack.value is its answer\'s result with a ttl or a tie on the write too (spec/SURFACE.md 5.6 pick 8, 5.13 pick 6; SHAPES 7.5 field 14)', async () => {
+  // A client that holds its lease, so a write may tie its row.
+  const s = new Script({ lease: true, sessionMs: 3_000 })
+  const f = await opened(s)
+  s.pump()
+  s.auto.writes = false
+  const k = keyIn(1)
+  // The more-flags bytes 0x20, 0x21, 0x22 and 0x23: each has bit 5, the op's.
+  for (const [i, opts] of [{}, { ttl: '30s' }, { while: 'session' }, { ttl: '30s', while: 'session' }].entries()) {
+    const h = f.set([k], op.incr(1), opts)
+    await settle()
+    assert.deepEqual(lastWrite(s).write.op, { kind: 'add' })
+    s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 4 + i }, result: { value: 6 + i } })
+    s.flush()
+    assert.equal((await h).value, 6 + i, JSON.stringify(opts))
+  }
+  // A set with a ttl has no op, so its ack has no value.
+  const p = f.set([k], 3, { ttl: '30s' })
+  await settle()
+  s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 9 }, result: { value: 9 } })
+  s.flush()
+  assert.equal((await p).value, undefined, 'value is an op\'s alone')
+})
+
 test('A2\'s C1: an op A2 does not build, or one given what it does not take, is bad-arg at issue and nothing goes (spec/SURFACE.md 5.6 held back 6 and 7, pick 12)', async () => {
   const s = new Script()
   const f = await opened(s)

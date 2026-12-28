@@ -275,10 +275,10 @@ export const encodeWrite = (resource: string, w: Item, marked: boolean, tally: T
 }
 
 /**
- * Whether a write's encoded item carries an op: its kind byte's bit 7 and a more-flags byte of
- * bit 5. A room write sets bit 7 too, with bit 6 (spec/SURFACE.md 5.9): it carries none.
+ * Whether a write's encoded item carries an op: its kind byte's bit 7, and bit 5 of the more-flags
+ * byte after it, alone or beside a ttl's and a tie's bits (SHAPES 7.5 field 14).
  */
-const carriesOp = (body: AskBody): boolean => body.kind === 'item' && ((body.bytes[0] ?? 0) & HAS_MORE) !== 0 && body.bytes[1] === MORE_OP
+const carriesOp = (body: AskBody): boolean => body.kind === 'item' && ((body.bytes[0] ?? 0) & HAS_MORE) !== 0 && ((body.bytes[1] ?? 0) & MORE_OP) !== 0
 
 /** The text of a version an answer brought, or undefined for none. */
 const versionOf = (v: Parts | null): string | undefined => (v === null ? undefined : versionText(v.epoch, v.seq))
