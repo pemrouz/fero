@@ -65,7 +65,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::batch::Checked;
 use wire::change::STEP_TEXT;
-use wire::num::{ix, len32, len64};
+use wire::num::{ix, ix64, len32, len64};
 use wire::record::Body;
 use wire::slot::{slot_of, SLOT_MASK};
 use wire::snapshot::{Answer, Read, Row, Stream, HAS_CURRENT, HAS_VERSION};
@@ -340,11 +340,13 @@ const PASSED: u32 = u32::MAX;
 
 /// A place's row as of the cut's index, saved before its first edit: its
 /// version, whether it was there, and its value's bytes in `Cut::values`.
+/// `at` is 64 bits: a group's values can pass 4 GiB, and while a cut is
+/// open each may be edited.
 #[derive(Clone, Copy, Debug)]
 struct Saved {
     version: Version,
     here: bool,
-    at: u32,
+    at: u64,
     len: u32,
 }
 
@@ -676,7 +678,7 @@ impl Cut {
                     }
                     s => {
                         let s = saved[ix(s - 1)];
-                        out.bytes.extend_from_slice(&values[ix(s.at)..ix(s.at) + ix(s.len)]);
+                        out.bytes.extend_from_slice(&values[ix64(s.at)..ix64(s.at) + ix(s.len)]);
                         s.len
                     }
                 };
@@ -819,7 +821,7 @@ impl Cut {
                 continue;
             }
             let Some(p) = g.share.row(k).map(|r| c.place(r)) else { continue };
-            let at = len32(&self.values).expect("kernel: a cut's saved values are under 4 GiB");
+            let at = len64(&self.values);
             p.copy_value(&g.big, &mut self.values);
             self.saved.push(Saved { version: p.applied(), here: p.here_applied(), at, len: p.value_len() });
             self.state[ix(k)] = len32(&self.saved).expect("kernel: fewer saved copies than places");
