@@ -61,6 +61,12 @@ impl Machine {
         if let Ok(f) = fs::File::options().write(true).open(self.dir.join("lock")) {
             let _ = f.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600));
         }
+        self.next()
+    }
+
+    /// The next process of the machine, the ones before it left as they
+    /// are.
+    pub fn next(&mut self) -> Arc<FaultDisk> {
         let pid = 5000 + u32::try_from(self.pids.len()).unwrap();
         self.pids.push(pid);
         let d = match self.disks.last() {

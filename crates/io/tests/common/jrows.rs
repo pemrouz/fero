@@ -39,6 +39,7 @@ pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
     ("segment_is_named_only_at_full_size", segment_is_named_only_at_full_size),
     ("a_clean_stop_leaves_no_spare", a_clean_stop_leaves_no_spare),
     ("a_mark_needs_the_lock", a_mark_needs_the_lock),
+    ("a_live_holder_judged_dead_answers_for_no_row_after_it", a_live_holder_judged_dead_answers_for_no_row_after_it),
     (
         "an_empty_buffer_asking_a_flush_flushes_what_came_before",
         an_empty_buffer_asking_a_flush_flushes_what_came_before,
@@ -614,6 +615,48 @@ fn a_mark_needs_the_lock() -> Result<(), String> {
     let (marks, stop) = until(&j, rows.last().unwrap().chain);
     check!(marks.is_empty(), "a mark after the takeover: {marks:?}");
     check!(matches!(&stop, Some(Stop::Held(h)) if h.name == "dir-held"), "the stop: {stop:?}");
+    Ok(())
+}
+
+/// The look when a live holder is judged dead (`dir-lease.8`): its pid's
+/// `/proc` entry reads as gone while it runs, and its touches land an hour
+/// behind, so a second life takes the dir over at once. The first life
+/// then writes and flushes a round: it posts no mark, so it answers no ask,
+/// and its journal stops `dir-held`. A segment is reserved whole
+/// (`journal.18`), so the second life may read rows of that round, as rows
+/// flushed and never answered before a crash: each row it reads past the
+/// rows before its open is one that no mark covers.
+fn a_live_holder_judged_dead_answers_for_no_row_after_it() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d1, o1, j1, mut r1) = first(&mut m)?;
+    let before = r1.entries(GA, 4, 200);
+    write_all(&j1, &before, 2)?;
+    d1.touches_behind(OLD);
+    let lock = m.path("lock");
+    let end = Instant::now() + Duration::from_secs(2);
+    while fs::metadata(&lock).and_then(|x| x.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() < OLD / 2) {
+        check!(Instant::now() < end, "the first life never touched its lock");
+        thread::sleep(Duration::from_millis(1));
+    }
+    m.world.kill(o1.life.lease().record().who.pid);
+    let d2 = m.next();
+    let o2 = super::open(&d2, &m.dir).map_err(|e| format!("the second life: {e}"))?;
+    let held = fs::read_to_string(&lock).unwrap_or_default();
+    check!(held == o2.life.lease().record_line(), "the lock holds {held:?}");
+    let after = r1.entries(GA, 3, 200);
+    send(&j1, after.clone(), true)?;
+    let (marks, stop) = until(&j1, after.last().unwrap().chain);
+    check!(marks.is_empty(), "a mark after the takeover: {marks:?}");
+    check!(matches!(&stop, Some(Stop::Held(h)) if h.name == "dir-held"), "the stop: {stop:?}");
+    let got = rows_of(&booted(&o2)?);
+    let past = got.get(before.len()..).unwrap_or_default();
+    check!(
+        got.starts_with(&before) && after.starts_with(past),
+        "the second life read chains {:?}, not {:?} and some of {:?}",
+        chains(&got),
+        chains(&before),
+        chains(&after)
+    );
     Ok(())
 }
 
