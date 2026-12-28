@@ -20,7 +20,9 @@
 //! `pub(crate)` items.
 
 mod common;
+mod paper;
 mod raft_a;
 mod raft_b;
 mod raft_c;
 mod raft_d;
+mod rawnode;
