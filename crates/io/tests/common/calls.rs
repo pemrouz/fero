@@ -212,6 +212,19 @@ fn stats(s: &Server) -> Vec<Arc<Stats>> {
     s.views().into_iter().map(|v| v.stats).collect()
 }
 
+/// Waits until each thread has stepped two more ticks: what it published
+/// then is no older than this call, and what it had in hand is posted.
+fn two_ticks(s: &Server) -> Result<(), String> {
+    let ticks = |st: &Arc<Stats>| st.ticks.load(Ordering::Acquire);
+    let from: Vec<u64> = stats(s).iter().map(ticks).collect();
+    let end = Instant::now() + Duration::from_secs(10);
+    while stats(s).iter().zip(&from).any(|(st, from)| ticks(st) < from + 2) {
+        check!(Instant::now() < end, "a thread steps no tick");
+        thread::sleep(Duration::from_millis(1));
+    }
+    Ok(())
+}
+
 fn an_answer_names_both_groups_leaders_after_one_changes() -> Result<(), String> {
     let hosts = ports(3);
     let halts: Halts = Arc::default();
@@ -600,6 +613,12 @@ fn a_take_of_two_threads_is_one_list_in_any_room() -> Result<(), String> {
         // read again (kind 8), since nothing listened when the window
         // before them opened.
         let applied = |g: usize| s.stats().applied[g].load(Ordering::Acquire);
+        // Nothing older is left: a thread makes no take ahead while one of
+        // its own waits.
+        two_ticks(&s)?;
+        while !take(&s, &mut room).is_empty() {
+            two_ticks(&s)?;
+        }
         let from = [applied(0), applied(1)];
         let mut entries = Vec::new();
         for g in 0..2u16 {
@@ -615,7 +634,7 @@ fn a_take_of_two_threads_is_one_list_in_any_room() -> Result<(), String> {
             check!(Instant::now() < end, "round {round}: the writes are applied");
             thread::sleep(Duration::from_millis(1));
         }
-        thread::sleep(Duration::from_millis(100));
+        two_ticks(&s)?;
         let mut got = Vec::new();
         let mut lent = Room::new(size);
         let mut n = 0;
