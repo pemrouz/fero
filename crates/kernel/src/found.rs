@@ -49,33 +49,7 @@ use wire::{Reader, Refused};
 use crate::batch::ROOM_MOST;
 use crate::home::Home;
 
-/// What the dir's resource id file holds for the name (SHAPES 6.10's
-/// state).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dir {
-    /// No file: the dir holds nothing for the name.
-    Nothing,
-    /// State 1: a candidate this dir drew and has not yet seen stored.
-    Candidate([u8; 16]),
-    /// State 2: the resource's id, founded or adopted.
-    Id([u8; 16]),
-}
-
-/// What the journal holds of one group, as Node reads it from the
-/// group's restored log (HEAL 2.3, "What the journal holds of a group").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Held {
-    /// No copy of the group.
-    Nothing,
-    /// A copy whose log holds no batch: made, and perhaps its leader's
-    /// empty entry or a config entry flushed, but not its first entry.
-    Copy,
-    /// A copy whose log or snapshot holds an entry with a batch,
-    /// committed or not: the group's first entry (the home group's first
-    /// entry, or another group's opening), since its leader proposes
-    /// nothing before it.
-    First,
-}
+pub use wire::ids::{Dir, Held};
 
 /// One resource id file the dir held at boot, as `io` reads it
 /// (`NodeOpts.ids`; SHAPES 6.1's node settings): the name, what the file

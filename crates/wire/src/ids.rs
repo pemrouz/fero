@@ -18,6 +18,8 @@
 //! well here, and its caller, who knows the name and the project it asked
 //! for, refuses it.
 
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::crc::crc32;
@@ -69,6 +71,95 @@ impl State {
             State::Id => 2,
         }
     }
+}
+
+/// What the dir's resource id file holds for the name (SHAPES 6.10's
+/// state).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dir {
+    /// No file: the dir holds nothing for the name.
+    Nothing,
+    /// State 1: a candidate this dir drew and has not yet seen stored.
+    Candidate([u8; 16]),
+    /// State 2: the resource's id, founded or adopted.
+    Id([u8; 16]),
+}
+
+/// What the journal holds of one group, as Node reads it from the
+/// group's restored log (HEAL 2.3, "What the journal holds of a group"),
+/// and SHAPES 6.1's `<home>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// 0: no copy of the group.
+    Nothing,
+    /// 1: a copy whose log holds no batch: made, and perhaps its leader's
+    /// empty entry or a config entry flushed, but not its first entry.
+    Copy,
+    /// 2: a copy whose log or snapshot holds an entry with a batch,
+    /// committed or not: the group's first entry (the home group's first
+    /// entry, or another group's opening), since its leader proposes
+    /// nothing before it.
+    First,
+}
+
+/// SHAPES 6.1's `ids` field, onto `out`: each id file a dir held at boot,
+/// in the order given (rising by name), `<name in hex>:<state>:<id in 32
+/// hex digits>:<home>`, a comma between; `-` for none. A name the dir
+/// holds no file of is no file, so it is left out.
+pub fn put_ids<'a>(out: &mut String, ids: impl IntoIterator<Item = (&'a str, Dir, Held)>) {
+    let start = out.len();
+    let hex = |out: &mut String, bytes: &[u8]| bytes.iter().for_each(|b| out.push_str(&format!("{b:02x}")));
+    for (name, dir, home) in ids {
+        let (state, id) = match dir {
+            Dir::Nothing => continue,
+            Dir::Candidate(id) => ('1', id),
+            Dir::Id(id) => ('2', id),
+        };
+        if out.len() > start {
+            out.push(',');
+        }
+        hex(out, name.as_bytes());
+        out.extend([':', state, ':']);
+        hex(out, &id);
+        out.extend([':', char::from(b'0' + home as u8)]);
+    }
+    if out.len() == start {
+        out.push('-');
+    }
+}
+
+/// [`put_ids`]'s field read back; none for a field that does not read: a
+/// name empty or not rising, a state or a home not listed, an id not of
+/// 16 bytes.
+#[must_use]
+pub fn read_ids(text: &str) -> Option<Vec<(String, Dir, Held)>> {
+    let unhex = |h: &str| -> Option<Vec<u8>> {
+        h.len().is_multiple_of(2).then_some(())?;
+        (0..h.len()).step_by(2).map(|i| u8::from_str_radix(h.get(i..i + 2)?, 16).ok()).collect()
+    };
+    let mut ids: Vec<(String, Dir, Held)> = Vec::new();
+    for one in text.split(',').filter(|_| text != "-") {
+        let mut part = one.split(':');
+        let name = String::from_utf8(unhex(part.next()?)?).ok()?;
+        let state = part.next()?;
+        let id: [u8; 16] = unhex(part.next()?)?.try_into().ok()?;
+        let dir = match state {
+            "1" => Dir::Candidate(id),
+            "2" => Dir::Id(id),
+            _ => return None,
+        };
+        let home = match part.next()? {
+            "0" => Held::Nothing,
+            "1" => Held::Copy,
+            "2" => Held::First,
+            _ => return None,
+        };
+        if name.is_empty() || part.next().is_some() || ids.last().is_some_and(|l| l.0 >= name) {
+            return None;
+        }
+        ids.push((name, dir, home));
+    }
+    Some(ids)
 }
 
 /// A resource id file (SHAPES 6.10), its name a slice of the bytes read.

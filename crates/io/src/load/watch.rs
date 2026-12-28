@@ -347,7 +347,7 @@ fn sub_ix(sub: u64) -> Option<usize> {
 
 /// The length of the whole frame at the start of `bytes`, by its head, if
 /// it is all there.
-fn whole(bytes: &[u8]) -> Option<usize> {
+pub(super) fn whole(bytes: &[u8]) -> Option<usize> {
     let len = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?);
     let end = 12usize.checked_add(usize::try_from(len).ok()?)?;
     (bytes.len() >= end).then_some(end)

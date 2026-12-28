@@ -551,18 +551,11 @@ impl Load {
                 return Ok(());
             }
         }
-        loop {
-            if self.inb.len() < 12 {
-                return Ok(());
-            }
-            let len = u32::from_le_bytes([self.inb[4], self.inb[5], self.inb[6], self.inb[7]]);
-            let end = 12 + usize::try_from(len).unwrap_or(usize::MAX);
-            if self.inb.len() < end {
-                return Ok(());
-            }
+        while let Some(end) = watch::whole(&self.inb) {
             let f: Vec<u8> = self.inb.drain(..end).collect();
             self.frame(&f)?;
         }
+        Ok(())
     }
 
     fn frame(&mut self, f: &[u8]) -> Result<(), String> {

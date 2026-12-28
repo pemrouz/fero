@@ -725,24 +725,8 @@ impl Made {
         let transfer = r.transfer.map_or_else(|| "none".to_string(), |(g, s)| format!("{g}:{s}"));
         let cores = self.threads.most().map_or_else(String::new, |t| format!(" cores={t}"));
         let disks: Vec<String> = self.disks.iter().map(|d| d.as_ref().map_or_else(|| "-".into(), |d| hex(d))).collect();
-        let ids = if self.ids.is_empty() {
-            "-".to_string()
-        } else {
-            let one = |i: &Id| {
-                let (state, id) = match i.dir {
-                    Dir::Nothing => (0, [0; 16]),
-                    Dir::Candidate(c) => (1, c),
-                    Dir::Id(id) => (2, id),
-                };
-                let home = match i.home {
-                    Held::Nothing => 0,
-                    Held::Copy => 1,
-                    Held::First => 2,
-                };
-                format!("{}:{state}:{}:{home}", hex(i.name.as_bytes()), hex(&id))
-            };
-            self.ids.iter().map(one).collect::<Vec<_>>().join(",")
-        };
+        let mut ids = String::new();
+        wire::ids::put_ids(&mut ids, self.ids.iter().map(|i| (i.name.as_str(), i.dir, i.home)));
         format!(
             "{MADE_HEAD} every={} me={} hosts={} disks={} seed={} key={} held={} box={} ids={ids} thread={} group={} threads={}{cores} first={} \
              tick-ms={} committed={} inflight={} uncommitted={} memory={} ping-ms={} ping-most-ms={} \
@@ -832,39 +816,9 @@ impl Made {
         let key: [u8; 16] = key.try_into().map_err(|_| "node settings: a key not of 16 bytes".to_string())?;
         let held = flag("held", next("held")?)?;
         let one_box = flag("box", next("box")?)?;
-        let id_of = |v: &str| -> Result<Id, String> {
-            let bad = || format!("node settings: an id file `{v}`");
-            let mut parts = v.split(':');
-            let mut part = || parts.next().ok_or_else(bad);
-            let name = String::from_utf8(unhex("ids", part()?)?).map_err(|_| bad())?;
-            if name.is_empty() {
-                return Err(bad());
-            }
-            let state = part()?;
-            let id: [u8; 16] = unhex("ids", part()?)?.try_into().map_err(|_| bad())?;
-            let dir = match state {
-                "1" => Dir::Candidate(id),
-                "2" => Dir::Id(id),
-                _ => return Err(bad()),
-            };
-            let home = match part()? {
-                "0" => Held::Nothing,
-                "1" => Held::Copy,
-                "2" => Held::First,
-                _ => return Err(bad()),
-            };
-            if parts.next().is_some() {
-                return Err(bad());
-            }
-            Ok(Id { name, dir, home })
-        };
-        let ids = match next("ids")? {
-            "-" => Vec::new(),
-            v => v.split(',').map(id_of).collect::<Result<Vec<Id>, String>>()?,
-        };
-        if !ids.is_sorted_by(|a, b| a.name < b.name) {
-            return Err("node settings: `ids` not rising by name".into());
-        }
+        let ids = next("ids")?;
+        let ids = wire::ids::read_ids(ids).ok_or_else(|| format!("node settings: `ids={ids}`"))?;
+        let ids = ids.into_iter().map(|(name, dir, home)| Id { name, dir, home }).collect();
         let thread = num("thread", next("thread")?)?;
         let group = next("group")?.to_string();
         let threads = match next("threads")? {

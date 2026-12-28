@@ -118,46 +118,14 @@ pub(crate) fn known(ids: &[(String, Dir, Held)]) -> Vec<kernel::Known<'_>> {
     ids.iter().map(|(name, dir, home)| kernel::Known { name, dir: *dir, home: *home }).collect()
 }
 
-/// A life's id files as text, as SHAPES 6.1's `ids` field writes them:
-/// `-` for none, else each `<name in hex>:<state>:<id in 32 hex
-/// digits>:<home>`, a comma between. A trace keeps it beside each life's
-/// tapes (spec/RECORDER.md 5.1), so a replay makes the life's front with
-/// them.
+/// A life's id files as text, SHAPES 6.1's `ids` field
+/// (`wire::ids::put_ids`). A trace keeps it beside each life's tapes
+/// (spec/RECORDER.md 5.1), so a replay makes the life's front with them.
 #[must_use]
 pub fn ids_text(ids: &[(String, Dir, Held)]) -> String {
-    use core::fmt::Write;
     let mut t = String::new();
-    for (name, dir, home) in ids {
-        let (state, id) = match dir {
-            Dir::Candidate(id) => (1, id),
-            Dir::Id(id) => (2, id),
-            Dir::Nothing => unreachable!("an id file holds an id"),
-        };
-        if !t.is_empty() {
-            t.push(',');
-        }
-        for b in name.bytes() {
-            let _ = write!(t, "{b:02x}");
-        }
-        let _ = write!(t, ":{state}:");
-        for b in id {
-            let _ = write!(t, "{b:02x}");
-        }
-        let _ = write!(t, ":{}", home_digit(*home));
-    }
-    if t.is_empty() {
-        t.push('-');
-    }
+    wire::ids::put_ids(&mut t, ids.iter().map(|(name, dir, home)| (name.as_str(), *dir, *home)));
     t
-}
-
-/// SHAPES 6.1's `<home>`: 0 nothing, 1 a copy, 2 the first entry.
-const fn home_digit(home: Held) -> u8 {
-    match home {
-        Held::Nothing => 0,
-        Held::Copy => 1,
-        Held::First => 2,
-    }
 }
 
 /// [`ids_text`] read back.
@@ -165,36 +133,5 @@ const fn home_digit(home: Held) -> u8 {
 /// # Errors
 /// What does not read, in words.
 pub fn read_ids(text: &str) -> Result<Vec<(String, Dir, Held)>, String> {
-    let bad = || alloc::format!("the ids `{text}` do not read");
-    let unhex = |h: &str| -> Option<Vec<u8>> {
-        h.len().is_multiple_of(2).then_some(())?;
-        (0..h.len()).step_by(2).map(|i| u8::from_str_radix(h.get(i..i + 2)?, 16).ok()).collect()
-    };
-    if text == "-" {
-        return Ok(Vec::new());
-    }
-    let mut ids = Vec::new();
-    for one in text.split(',') {
-        let mut part = one.split(':');
-        let mut next = || part.next().ok_or_else(bad);
-        let name = String::from_utf8(unhex(next()?).ok_or_else(bad)?).map_err(|_| bad())?;
-        let state = next()?;
-        let id: [u8; 16] = unhex(next()?).and_then(|b| b.try_into().ok()).ok_or_else(bad)?;
-        let dir = match state {
-            "1" => Dir::Candidate(id),
-            "2" => Dir::Id(id),
-            _ => return Err(bad()),
-        };
-        let home = match next()? {
-            "0" => Held::Nothing,
-            "1" => Held::Copy,
-            "2" => Held::First,
-            _ => return Err(bad()),
-        };
-        if part.next().is_some() || ids.last().is_some_and(|l: &(String, Dir, Held)| l.0 >= name) {
-            return Err(bad());
-        }
-        ids.push((name, dir, home));
-    }
-    Ok(ids)
+    wire::ids::read_ids(text).ok_or_else(|| alloc::format!("the ids `{text}` do not read"))
 }
