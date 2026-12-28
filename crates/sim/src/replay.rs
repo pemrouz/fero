@@ -936,14 +936,11 @@ mod tests {
         }
     }
 
+    /// A replay's end, or its panic's words, and where it stopped.
+    type Replayed = (Result<Result<u64, String>, String>, At);
+
     /// The lives from `first` replayed, each its tape and its ids.
-    fn replay(
-        o: &Opts,
-        first: u32,
-        tapes: &[Vec<u8>],
-        ids: &[String],
-        journal: &[u8],
-    ) -> (Result<Result<u64, String>, String>, At) {
+    fn replay(o: &Opts, first: u32, tapes: &[Vec<u8>], ids: &[String], journal: &[u8]) -> Replayed {
         let mut at: At = [0; 4];
         let t: Vec<Vec<&[u8]>> = tapes.iter().map(|tape| vec![&tape[..]]).collect();
         let ids: Vec<&str> = ids.iter().map(String::as_str).collect();

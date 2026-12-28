@@ -33,27 +33,19 @@ pub(crate) struct Objects {
 impl Objects {
     /// Empty, for a seed of `machines`.
     pub(crate) fn reset(&mut self, machines: u32) {
-        self.stored.clear();
-        self.files.clear();
-        self.files.resize_with(ix(machines), BTreeMap::new);
-        self.opened.clear();
+        *self = Objects { files: (0..machines).map(|_| BTreeMap::new()).collect(), ..Objects::default() };
     }
 
     /// One ask of `machine`'s Node, done whole: the id its answer names.
     fn ask(&mut self, machine: u32, a: &StoreAsk) -> [u8; 16] {
-        let files = &mut self.files[ix(machine)];
-        match a.form {
-            WRITE => {
-                files.insert(a.name.clone(), Dir::Candidate(a.id));
-                a.id
-            }
-            CREATE => *self.stored.entry(a.name.clone()).or_insert(a.id),
-            KEEP => {
-                files.insert(a.name.clone(), Dir::Id(a.id));
-                a.id
-            }
+        let file = match a.form {
+            WRITE => Dir::Candidate(a.id),
+            KEEP => Dir::Id(a.id),
+            CREATE => return *self.stored.entry(a.name.clone()).or_insert(a.id),
             form => panic!("monitor: one-id: a store ask of form {form}"),
-        }
+        };
+        self.files[ix(machine)].insert(a.name.clone(), file);
+        a.id
     }
 
     /// The id the store holds for `name`, once one is created.
