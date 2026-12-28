@@ -610,7 +610,7 @@ The addon's wake is a Node-API threadsafe function with an unbounded queue, so n
 
 #### One environment owns the server
 
-The server belongs to the Node.js environment that started it, the main thread's or a worker's. `step`, `room()` and `stop()` from any other are refused with a plain `Error` before they touch the server, and so is a second start. A cleanup hook stops the server and lets the wake go when that environment is torn down; without it, a worker that ends would leave the kernel threads calling a function Node.js has freed. The hook is added after the wake is made, because Node.js runs hooks newest first.
+The server belongs to the Node.js environment that started it, the main thread's or a worker's. `step`, `room()` and `stop()` from any other, and any second start, are refused with a plain `Error` before they touch the server. A cleanup hook stops the server and lets the wake go when that environment is torn down, or the kernel threads would call a function Node.js has freed. It is added after the wake, since Node.js runs hooks newest first.
 
 #### `unsafe` in the addon
 
@@ -620,7 +620,7 @@ The server belongs to the Node.js environment that started it, the main thread's
 
 Only `server/line.ts` loads native code, and `tools/pack.mjs` fails a build with a loader anywhere else. Off Linux x64 it refuses `no-server-here` (126) before any load. On it, it opens the file `FERO_ADDON` names, else the packed `native/linux-x64/fero.node`, else the repo's `target/release/libfero_node.so`.
 
-`startLine` starts the addon and puts the line in place. It refuses under a test world, whose runner alone may call `installLine`. If `room()` throws, the start is undone, so no server runs without a line.
+`startLine` starts the addon and puts the line in place. It refuses under a test world, whose runner alone may call `installLine`. If `room()` throws, the start is undone: no server runs without a line.
 
 #### The live main thread
 
@@ -628,13 +628,13 @@ Only `server/line.ts` loads native code, and `tools/pack.mjs` fails a build with
 
 - at a wake: `begin()`, `turn()`, then `finish()` after one macrotask, so app code's reactions to the turn run first;
 - every `DUE_MS` (10 ms), once `due()` has passed: a step with no turn;
-- soon after a write made, or a handler settled, outside a step (`poke`): a step with no turn, or what it made would wait for the next wake.
+- soon after a write, or a method's end, made outside a step (`poke`): a step with no turn, not left to the next wake.
 
-One step runs at a time, and what comes during a step is taken by the next. A throw from a step stops the process. The start opens `#sessions` itself, a stand-in allowed until founding through the store ([HEAL.md](HEAL.md) 2.3; V5-61).
+One step runs at a time; what comes during one is taken by the next. A throw from a step, or one nothing catches, stops the process; at its `exit` the shell first stops the server cleanly (2.9). The start opens `#sessions` itself, a stand-in until founding through the store ([HEAL.md](HEAL.md) 2.3; V5-61).
 
 A live `Founding` holds the hosts, each a voter. So an open with `copies` unlike their count, or `listen: false` on more than one host, is refused `config`.
 
-On the line a copy has no other server to go to. An own ask refused `retry`, `no-leader` or `moved`, or a write told `unknown`, goes again after `LINE_WAIT_MS` (50 ms), or at once when this main thread takes a change of leader (kind 3). A leader change on another server's copy reaches it only by the wait.
+An own ask has no other server to go to. One refused `retry`, `no-leader` or `moved`, or a write told `unknown`, goes again after `LINE_WAIT_MS` (50 ms), or at once when this main thread takes a change of leader (kind 3). A leader change on another server reaches it only by the wait.
 
 #### Health
 
@@ -680,7 +680,7 @@ A replay must make the same Node. So each kernel thread's record `node-<epoch>-<
 
 | The end | What the tape holds |
 |---|---|
-| a clean stop | everything, with a last digest. The thread first empties its journal outbox, so the tape names no row the journal never got, then waits for the writer; each wait is at most `wait_ns` |
+| a clean stop, or the process's `exit` (2.8) | everything, with a last digest. The thread first empties its journal outbox, so the tape names no row the journal never got, then waits for the writer; each wait is at most `wait_ns` |
 | a kernel fault | everything, the faulting input last, with no digest after it |
 | any other halt | not the buffer in hand nor the outbox, since the disk may be full or the dir no longer ours. Their bytes are counted lost before the halt |
 | a hard kill | not what was unwritten: the buffer in hand, the outbox and the writer's queue |

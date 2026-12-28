@@ -168,8 +168,6 @@ export class Main {
   #client: Client | null = null
   /** Whether the server this life ran on has stopped. */
   #ended = false
-  /** Whether a step runs: its finish() is to come. */
-  #stepping = false
   /** Whether the client asked for a drain. */
   #drain = false
   /** The shell's maker of backed sources, or null (2.8). */
@@ -206,8 +204,12 @@ export class Main {
   /** One line for the deriver's prints; the shell's, else the error stream. */
   readonly say: (line: string) => void
 
-  /** The live shell's ask for a step when the life's client, or a run, has something to hand down outside one; none in a world. */
+  /** The live shell's ask for a step when the life's client wants a drain, or a run made something, outside one; none in a world. */
   readonly #poke: (() => void) | null
+  /** Whether a step runs, from its begin() to its finish()'s end: what a run makes then is that finish()'s. */
+  #stepping = false
+  /** A run's ask for a step, outside one (spec/SHELL.md 2.8): its write or end waits for none inside one. */
+  readonly #runPoke = (): void => { if (!this.#stepping) this.#poke?.() }
 
   constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, data?: MakeData, say?: (line: string) => void, room?: Uint8Array | null, poke?: () => void }) {
     if (!Number.isInteger(o.founding.voters) || o.founding.voters < 1) throw new Error('fero: a founding of no voter')
@@ -311,7 +313,6 @@ export class Main {
    * left own asks; the main thread then waits for its wake.
    */
   finish(): void {
-    this.#stepping = false
     // Each run's entries first, in the order the runs started; the own asks after.
     let entries = 0
     for (const [k, run] of this.#runs) {
@@ -348,6 +349,7 @@ export class Main {
     // Off, a poll after the hand-in: a take the kernel never woke it for (J13).
     if (rule('main-wake.1', () => false, true)) this.#takeAll()
     this.#reacting = false
+    this.#stepping = false
   }
 
   /** Whether the step settled a promise, so app code may have a reaction to run before finish(). */
@@ -594,7 +596,7 @@ export class Main {
       term = lead.term
     }
     const name = r.name
-    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), poke: () => { if (!this.#stepping) this.#poke?.() } }
+    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), poke: this.#runPoke }
     const handler = r.methods === null ? undefined : r.methods[call.method]
     this.counts.calls++
     this.#reacting = true

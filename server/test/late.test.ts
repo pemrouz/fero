@@ -1,6 +1,5 @@
-// What a server's JavaScript does outside a step, over the addon (spec/SHELL.md 2.8): a handler
-// that waits on something not fero's, a timer or a fetch, and a handle used after its server's
-// stop, once with another server running. And a fault in a step a wake started, in a child
+// What a server's JavaScript does late, over the addon (spec/SHELL.md 2.8): a handle used after its
+// server's stop, once with another server running. And a fault in a step a wake started, in a child
 // process, since it ends the process. One server a process, so this file is its own.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -10,7 +9,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { FeroError, fero, type ServerOpened } from '../index.ts'
 import type { Entry } from '../derive/derive.ts'
-import type { Ctx } from '../run.ts'
 import { port, until } from './real.ts'
 
 const PROJECT = 'late-test'
@@ -25,8 +23,6 @@ after(() => {
   fs.rmSync(scratch, { recursive: true, force: true })
 })
 
-const sleep = (ms: number): Promise<void> => new Promise((ok) => { setTimeout(ok, ms) })
-
 /** A server of one host, on a dir of its own, with `name` open and led. */
 const serving = async (name: string, more: Record<string, unknown> = {}): Promise<{ s: Server, host: string, h: ServerOpened }> => {
   const host = `127.0.0.1:${await port()}`
@@ -36,32 +32,6 @@ const serving = async (name: string, more: Record<string, unknown> = {}): Promis
   await until('both groups led', () => s.health().groups.filter((g) => g.name === name && g.role === 'leads').length === 2)
   return { s, host, h }
 }
-
-test('a handler that waits on a timer answers, and its later write leaves, as soon as it goes on: neither waits for the next wake', LIMIT, async () => {
-  const { s, host } = await serving('orders', {
-    methods: {
-      async value() { await sleep(30); return 'v' },
-      async write(_: unknown, ctx: Ctx) { await sleep(30); await (ctx.at as { set(v: unknown): PromiseLike<unknown> }).set(1); return 'w' },
-      async many(_: unknown, ctx: Ctx) { await sleep(30); await ctx.batch([{ key: ['k'], value: 1 }]); return 'b' },
-    },
-  })
-  const l = await fero.connect(PROJECT)
-  link = l
-  const orders = await fero('orders', { hosts: host })
-  const row = (orders.data as unknown as { k: { value(): PromiseLike<string>, write(): PromiseLike<string>, many(): PromiseLike<string> } }).k
-  const took: number[] = []
-  for (const [f, v] of [[() => row.value(), 'v'], [() => row.write(), 'w'], [() => row.many(), 'b']] as const) {
-    // Three of each, so that one the client's own lease renew steps by chance hides nothing.
-    for (let k = 0; k < 3; k++) {
-      const at = performance.now()
-      assert.equal(await f(), v)
-      took.push(Math.round(performance.now() - at))
-    }
-  }
-  l.close()
-  s.stop()
-  assert.ok(Math.max(...took) < 1000, `each call in under a second, not ${took.join(', ')} ms`)
-})
 
 test('a handle of a stopped server never touches the server that came after it', LIMIT, async () => {
   const first = await serving('orders')

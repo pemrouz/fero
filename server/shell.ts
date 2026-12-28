@@ -10,8 +10,10 @@
 // client asks for a drain outside a step, since a live server's app code runs at any time (an
 // own write made after an await). One step at a time: a wake or an ask that comes during a
 // step is taken by the next. A throw from a step is the product's fault, and stops the
-// process, as a kernel fault does. stopShell() stops the timer, the server and the line. The
-// stepping itself is stepper(), given its macrotask wait, so a test holds its order.
+// process, as a kernel fault does; so does a throw nothing catches. On the process's `exit` the
+// shell stops the server cleanly first, so its tape is whole. stopShell() stops the timer, the
+// server and the line. The stepping itself is stepper(), given its macrotask wait, so a test
+// holds its order.
 // watchSteps(w) lets a timed run see each step's start and end (spec/SHELL.md 5.5, "The rows on
 // the addon"); the shell reads no clock for it, the watcher does.
 import { type Settings, line, lineRoom, startLine, stopLine } from './line.ts'
@@ -138,9 +140,16 @@ export const startShell = (settings: Settings): Main => {
     const due = m.due()
     if (due !== null && due <= mono()) s.step()
   })
+  // A process can end with no stop: on a throw nothing catches, or app code's process.exit().
+  // Node.js then runs its `exit` listeners and no more, and every kernel thread's tape buffer in
+  // hand would die with it, the last calls among them (spec/SHELL.md 2.9, "How a tape ends"). So
+  // the server stops cleanly there, as it ends.
+  const exiting = (): void => { if (shell?.main === m) stopShell() }
+  process.on('exit', exiting)
   shell = {
     main: m,
     stop: () => {
+      process.off('exit', exiting)
       s.stop()
       timer()
       useMain(null)
