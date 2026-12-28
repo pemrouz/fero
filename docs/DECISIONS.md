@@ -1146,3 +1146,11 @@ Decision:
 Consequences:
 - The config reader reads keys of several words: dotted in a flag or a file, `_` in a variable, objects in a file or a call. A key's first word is no name's rung.
 - Config has a page of its own, spec/CONFIG.md, which was SURFACE 5.7, with its picks under the same numbers.
+
+## V5-94 — The three tuning keys keep their names (2026-12-28; the owner's yes)
+
+Context: V5-93 point 3 left the names of its three keys to the owner, with the builder's standing until then.
+
+Decision: `deliver.wait.ms`, `link.threads` and `spin.us` are the keys' names.
+
+Consequences: none in the code; V5-93's open point is closed.
