@@ -67,8 +67,10 @@
 //! ahead (spec/ROWSTORE.md part 2) keeps the window it closes, copies and
 //! count, until `Taken`: a place first edited in the open window that the
 //! closed one also edited or made notes its closed copy in `older`, so a
-//! read is as of the take before until then. A plain take is taken in its
-//! own step, so at most one window waits closed.
+//! read is as of the take before until then. A listener that comes while
+//! a lean take waits frees them at once, since the main thread passes that
+//! take over. A plain take is taken in its own step, so at most one window
+//! waits closed.
 
 use alloc::vec::Vec;
 
@@ -146,6 +148,9 @@ pub(crate) struct Window {
     /// a place the closed window edited or made too, rising by the copy's
     /// number, that window's copy, or none for a place made there.
     closed: u64,
+    /// Whether the closed window's take was lean: nothing listened, and it
+    /// read nothing again.
+    lean: bool,
     closed_saved: Vec<Saved>,
     closed_bytes: Vec<u8>,
     older: Vec<(u32, Option<u32>)>,
@@ -177,6 +182,7 @@ impl Window {
             saved: Vec::new(),
             bytes: Vec::new(),
             closed: 0,
+            lean: false,
             closed_saved: Vec::new(),
             closed_bytes: Vec::new(),
             older: Vec::new(),
@@ -403,7 +409,8 @@ impl Window {
         assert!(self.closed == 0, "row-store.3: a take while the last one waits for Taken");
         let on = self.next.unwrap_or(self.listening);
         // Off, the take gives the window's notices.
-        if rule!("row-store.4", on && (self.off || !self.listening), off = false) {
+        let again = rule!("row-store.4", on && (self.off || !self.listening), off = false);
+        if again {
             self.again(c, fx);
         } else {
             if self.listening {
@@ -425,6 +432,7 @@ impl Window {
         }
         self.dropped = 0;
         fx.listened = self.listening;
+        self.lean = !again && !self.listening;
         if let Some(on) = self.next.take() {
             self.listening = on;
         }
@@ -521,6 +529,15 @@ impl Window {
     /// E13: a listener comes or goes, from the next take. A switch off is
     /// noted until the next take, whatever comes after it.
     pub(crate) fn listen(&mut self, on: bool) {
+        // A listener that comes while a lean take made ahead waits for
+        // `Taken` reads as of that take, which the main thread passes over
+        // (spec/ROWSTORE.md part 2): as of the take before, its first state
+        // would miss that take's rows for good.
+        rule!("row-store.3", {
+            if on && self.closed != 0 && self.lean {
+                self.taken();
+            }
+        });
         self.next = Some(on);
         if !on {
             self.off = true;
