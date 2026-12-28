@@ -199,7 +199,7 @@ impl Node {
         loop {
             self.step_judged(number, group, Input::Asks(&asks[from..]), open);
             let full = self.fx.full;
-            self.answers(number, group, out);
+            self.answers(number, group, None, out);
             let Some(at) = full else { break };
             from += ix(at);
             self.seal_full(number, group, out);
@@ -370,7 +370,7 @@ impl Node {
                 &mut self.fx,
             );
             let full = self.fx.full;
-            self.answers(number, group, out);
+            self.answers(number, group, None, out);
             if full.is_none() {
                 break;
             }
@@ -390,11 +390,10 @@ impl Node {
     }
 
     /// What the copies said, stepped as the door's facts while the drive
-    /// is out, each with its group's grant read first, for its answers.
+    /// is out: handed down, for its grant, to the answers they give.
     pub(crate) fn said_all(&mut self, d: &Drive, said: &[(Key, crate::consensus::Said)], out: &mut NodeOut) {
         for &(key, ref s) in said {
-            self.grant = (key, d.grant(key));
-            self.said(&key.0, key.1, s, out);
+            self.said(Some(d), &key.0, key.1, s, out);
         }
     }
 
@@ -402,17 +401,17 @@ impl Node {
     /// each on its reply's link; a handed-in write's up as a kind 9 item
     /// with its number in the run, and a call's end with its value or its
     /// reason.
-    pub(crate) fn answers(&mut self, number: u64, group: u16, out: &mut NodeOut) {
+    pub(crate) fn answers(&mut self, number: u64, group: u16, d: Option<&Drive>, out: &mut NodeOut) {
         if self.fx.answers.is_empty() {
             return;
         }
         let mut answers = core::mem::take(&mut self.fx.answers);
-        // One grant for the step's answers to writes, read from the
-        // group's Raft as it stands (`admission-credits.3`), or with the
-        // drive out as `said_all` read it, for that group alone.
-        let key = answers.iter().any(|a| a.reply.tag & WRITE != 0).then(|| (self.resources[&number].id, group));
-        let kept = self.grant;
-        let grant = key.and_then(|k| self.drive.as_ref().map_or(kept.1.filter(|_| kept.0 == k), |d| d.grant(k)));
+        // One grant for the step's answers to writes, read once, from the
+        // group's Raft as it stands (`admission-credits.3`): Node's, or,
+        // while it is out, the one handed down.
+        let write = answers.iter().any(|a| a.reply.tag & WRITE != 0);
+        let grant =
+            d.or(self.drive.as_ref()).filter(|_| write).and_then(|d| d.grant((self.resources[&number].id, group)));
         let hands = core::mem::take(&mut self.fx.hands);
         let ends = core::mem::take(&mut self.fx.ends);
         let results = core::mem::take(&mut self.fx.results);

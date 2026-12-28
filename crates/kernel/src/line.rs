@@ -320,7 +320,7 @@ impl Node {
             let now = rest.as_deref().unwrap_or(bytes);
             self.step_judged(number, group, Input::HandIn(now), "kernel: an id names an open resource");
             let full = self.fx.full;
-            self.answers(number, group, out);
+            self.answers(number, group, None, out);
             let Some(at) = full else { break };
             let next = (at > 0).then(|| self.writes_from(now, at));
             self.seal_full(number, group, out);

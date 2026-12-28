@@ -366,7 +366,7 @@ impl Node {
                 break;
             }
             self.lapse.applying = true;
-            self.fact_marked(&id, group, &Fact::Apply { entry }, mark, out);
+            self.fact_marked(None, &id, group, &Fact::Apply { entry }, mark, out);
             self.lapse.applying = false;
             if first {
                 let mut s = Vec::new();
