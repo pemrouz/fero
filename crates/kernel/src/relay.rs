@@ -17,7 +17,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::answer::{answer as read_answer, Answer as Said};
+use wire::answer::{granted, Answer as Said};
 use wire::ask::{ask as read_ask, begin_ask, put_call, put_item, Ask, AskHead, AskKind, NO_PATH};
 use wire::frame::end_message;
 use wire::num::ix64;
@@ -164,7 +164,8 @@ impl Node {
     pub(crate) fn relayed(&mut self, k: KeptMessage, bytes: &[u8], out: &mut NodeOut) {
         let body = &bytes[ix64(k.from)..ix64(k.to)];
         let mut keys = core::mem::take(&mut self.keys);
-        let said = read_answer(k.flags, body, &mut keys).expect("kernel: an answer kept reads, as it did at the frame");
+        let (said, grant) =
+            granted(k.flags, body, &mut keys).expect("kernel: an answer kept reads, as it did at the frame");
         self.keys = keys;
         let Some(e) = self.relays.entries.remove(&(k.link, said.ask)) else { return };
         if !self.resources.contains_key(&e.resource) {
@@ -187,7 +188,8 @@ impl Node {
         // (N2).
         let moved_to = if said.code == MOVED { rule!("route-forward.2", said.moved_to, off = Some("")) } else { None };
         let back = Said { ask: e.ask, moved_to, check: None, ..said };
-        self.answer_with(e.origin, &back, e.owed.then_some(e.resource), out);
+        // The leader's grant goes back with its answer (spec/SURFACE.md 5.19 pick 11).
+        self.answer_with(e.origin, &back, e.owed.then_some(e.resource), grant, out);
     }
 
     /// N4's off form: forwards `e`'s copy again, to the leader known, or on

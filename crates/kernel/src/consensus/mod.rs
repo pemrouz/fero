@@ -15,6 +15,7 @@
 //! - a `MsgStorageApply` gives its entries to apply, and its answer steps
 //!   back in once Node has applied them.
 
+mod grant;
 pub(crate) mod hush;
 pub(crate) mod log;
 mod peers;
@@ -49,6 +50,9 @@ pub struct Dials {
     pub inflight_bytes: u64,
     /// The most bytes of entries not yet committed.
     pub uncommitted: u64,
+    /// The most writes a leader grants a client of a group at a time
+    /// (spec/SURFACE.md 5.19 pick 11): the server key `write.grant`.
+    pub grant: u64,
     /// The most bytes of batches a copy keeps in memory above its floor:
     /// past it the floor rises above the slowest voter's match, never
     /// above the applied index.
@@ -97,6 +101,7 @@ impl Default for Dials {
             committed_per_ready: 64 << 10,
             inflight_bytes: 8 << 20,
             uncommitted: 16 << 20,
+            grant: 256,
             memory_cap: 64 << 20,
             ping_ms: 100,
             ping_most_ms: 1_000,

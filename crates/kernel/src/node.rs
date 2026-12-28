@@ -627,6 +627,8 @@ pub struct Node {
     /// step's end steps what the copies said ([`Node::settle`],
     /// [`Node::seal_full`]), so every other reader finds it ([`IN`]).
     pub(crate) drive: Option<Drive>,
+    /// With the drive out, the grant of the group whose fact steps (`admission-credits.3`).
+    pub(crate) grant: (crate::consensus::Key, Option<u64>),
     /// Each member's last clock reading.
     pub(crate) readings: Readings,
     /// `#sessions`' leader half: the lease tables, the lapse writer and
@@ -733,6 +735,7 @@ impl Node {
             ended: Vec::new(),
             fresh_ms: o.fresh_ms,
             drive,
+            grant: (([0; 16], 0), None),
             readings: Readings::new(count),
             sessions: Sessions::new(&o.seed, o.session_ms, o.election_ms),
             gauge: crate::space::Gauge::default(),
@@ -1238,7 +1241,7 @@ impl Node {
             }
             _ => {}
         }
-        self.answers(number, out);
+        self.answers(number, group, out);
         // A lapse applied in `#sessions` is fed to every other group once
         // the apply's answers have gone.
         for session in lapsed {
@@ -1319,9 +1322,7 @@ impl Node {
         said.extend(d.said.drain(before..));
         #[cfg(feature = "tally")]
         d.taken(&said);
-        for ((resource, group), s) in &said {
-            self.said(resource, *group, s, out);
-        }
+        self.said_all(&d, &said, out);
         said.clear();
         d.heard = said;
         self.drive = Some(d);
@@ -1356,9 +1357,7 @@ impl Node {
             #[cfg(feature = "tally")]
             d.taken(&said);
             let quiet = said.is_empty() && !d.applied();
-            for ((resource, group), s) in &said {
-                self.said(resource, *group, s, out);
-            }
+            self.said_all(&d, &said, out);
             said.clear();
             d.heard = said;
             if quiet {
@@ -1392,7 +1391,7 @@ impl Node {
     }
 
     /// What a copy said, stepped as the door's fact.
-    fn said(&mut self, resource: &[u8; 16], group: u16, s: &Said, out: &mut NodeOut) {
+    pub(crate) fn said(&mut self, resource: &[u8; 16], group: u16, s: &Said, out: &mut NodeOut) {
         let entry = crate::consensus::Owned::entry;
         let tail = crate::consensus::Owned::tail;
         match s {

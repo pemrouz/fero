@@ -10,6 +10,13 @@
 //! - P3, pick 4: forms 13 and 14 reach `flow`, under `one` and on a
 //!   thread of `group`, each on the tape as it came, and a replay of the
 //!   tape makes the same `flow` and the same tape.
+//! - P5, pick 11 (`admission-credits.3`): each answer to a write carries
+//!   its group's grant, the most while the leader's uncommitted bytes are
+//!   at most a quarter of Raft's cap, then down in a line to 1 at the cap,
+//!   and back as the commit catches up; an answer to a bare mark carries none.
+//!   Each is read when the judge answers a write `gap`, at once, so the
+//!   bytes appended and not committed are the harness's to count. Red with
+//!   the rule off: a grant not shrunk under load.
 
 extern crate alloc;
 
@@ -19,7 +26,7 @@ use common::peers::{self, framed, hello, part, Peers, Raft};
 use flow::LinkId;
 use kernel::{resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, Threads};
 use wire::answer::Member;
-use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
+use wire::ask::{begin_ask, put_ask_mark, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::frame::{self, end_message, ANSWER, DELTA, END, SNAP};
 use wire::link::Role;
@@ -38,7 +45,7 @@ const ORDERS: &str = "orders";
 /// The client link every row's asks come on.
 const LINK: u32 = 1;
 
-fn opts(threads: Threads) -> NodeOpts<'static> {
+fn opts(threads: Threads, consensus: kernel::Dials) -> NodeOpts<'static> {
     NodeOpts {
         project: "shop",
         member: [1; 16],
@@ -51,7 +58,7 @@ fn opts(threads: Threads) -> NodeOpts<'static> {
         fresh_ms: 20,
         session_ms: 1_500,
         election_ms: 10,
-        consensus: peers::DIALS,
+        consensus,
         threads,
         held: &[],
     }
@@ -65,6 +72,8 @@ struct T {
     out: NodeOut,
     peers: Peers,
     frames: Vec<Vec<u8>>,
+    /// Each answer on `LINK`: its ask number, its code and its grant.
+    said: Vec<(u64, u8, Option<u64>)>,
     /// The next ask number on `LINK`.
     ask: u64,
 }
@@ -90,27 +99,38 @@ impl Raft for T {
 impl T {
     /// A Node of `threads`, a client up on `LINK`.
     fn new(threads: Threads) -> T {
-        let mut t = T::bare(threads);
+        T::dialed(threads, peers::DIALS)
+    }
+
+    /// As [`T::new`], with Raft's dials `consensus`.
+    fn dialed(threads: Threads, consensus: kernel::Dials) -> T {
+        let mut t = T::bare(threads, consensus);
         t.step(NodeIn::LinkUp { link: LINK, hello: &hello(Role::Client, [0; 16]) });
         t
     }
 
     /// A Node of `threads`, no link up.
-    fn bare(threads: Threads) -> T {
+    fn bare(threads: Threads, consensus: kernel::Dials) -> T {
         common::arm();
         T {
-            node: Node::new(&opts(threads)),
+            node: Node::new(&opts(threads, consensus)),
             tape: Tape::new(&Header { epoch: 1, member: [1; 16] }, 1),
             out: NodeOut::default(),
             peers: Peers::new("shop", &MEMBERS, [1; 16], [7; 16]),
             frames: Vec::new(),
+            said: Vec::new(),
             ask: 0,
         }
     }
 
     /// As [`T::new`] under `one`, `ORDERS` open and group 0 led by this copy.
     fn led() -> T {
-        let mut t = T::new(Threads::One);
+        T::led_with(peers::DIALS)
+    }
+
+    /// As [`T::led`], with Raft's dials `consensus`.
+    fn led_with(consensus: kernel::Dials) -> T {
+        let mut t = T::dialed(Threads::One, consensus);
         t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: &[8, 0] }));
         assert_eq!(t.out.line, 1);
         t.gain(ORDERS, 0);
@@ -126,6 +146,10 @@ impl T {
             if *link == LINK {
                 let read = frame::read(f, frame::CAP).unwrap();
                 self.frames.push(read.messages().map(|m| m.verb).collect());
+                for m in read.messages().filter(|m| m.verb == ANSWER) {
+                    let (a, grant) = wire::answer::granted(m.flags, m.body, &mut wire::Keys::new()).unwrap();
+                    self.said.push((a.ask, a.code, grant));
+                }
             }
         }
     }
@@ -143,29 +167,44 @@ impl T {
     /// A write of 1 to `ORDERS`'s row `row` of group 0's partition, the
     /// `n`-th of stream 5, under the next ask number.
     fn write(&mut self, row: &str, n: u64) -> Vec<u8> {
+        self.write_of(row, &Value::Int(1), 5, n, n - 1)
+    }
+
+    /// A write of `value` to `row`, number `n` of `stream` after `before`.
+    fn write_of(&mut self, row: &str, value: &Value, stream: u64, n: u64, before: u64) -> Vec<u8> {
+        let p = part(0);
+        let mut v = Vec::new();
+        put_value(&mut v, value);
+        let rows = [Step::Text(&p), Step::Text(row)];
+        self.ask_of(AskKind::Write, stream, n, before, |m| {
+            put_ask_write(m, Type::Update, &rows, &[], None, Some(&v), Guard::None);
+        })
+    }
+
+    /// An ask of `kind` to `ORDERS` under the next ask number, number `n`
+    /// of `stream` after `before`, its items put by `items`.
+    fn ask_of(&mut self, kind: AskKind, stream: u64, n: u64, before: u64, items: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+        let write = kind == AskKind::Write;
         let head = AskHead {
             ask: self.ask,
-            kind: AskKind::Write,
+            kind,
             resource: resource_id("shop", ORDERS),
             check: None,
-            stream: 5,
+            stream,
             number: n,
             floor: 0,
             copy: 0,
-            call_id: 1,
+            call_id: u64::from(write),
             time_left: 1000,
-            before: n - 1,
+            before,
             stage: 0,
             path: NO_PATH,
-            count: 1,
+            count: u64::from(write),
         };
         self.ask += 1;
         let mut m = Vec::new();
         let at = begin_ask(&mut m, &head);
-        let p = part(0);
-        let mut v = Vec::new();
-        put_value(&mut v, &Value::Int(1));
-        put_ask_write(&mut m, Type::Update, &[Step::Text(&p), Step::Text(row)], &[], None, Some(&v), Guard::None);
+        items(&mut m);
         end_message(&mut m, at, 0).unwrap();
         m
     }
@@ -253,7 +292,7 @@ fn forms_13_and_14_reach_flow_and_replay() {
         let hands: Vec<Hand<'_>> =
             events.iter().filter_map(|e| if let Event::Hand(h) = e { Some(*h) } else { None }).collect();
         assert_eq!(hands, forms, "{threads:?}: the forms on the tape");
-        let mut r = T::bare(threads);
+        let mut r = T::bare(threads, peers::DIALS);
         let mut again = Vec::new();
         for e in &events {
             match *e {
@@ -268,4 +307,96 @@ fn forms_13_and_14_reach_flow_and_replay() {
         assert_eq!(again, states, "{threads:?}: the replay's flow");
         assert_eq!(r.tape.buf, t.tape.buf, "{threads:?}: the replay's tape");
     }
+}
+
+/// Raft's cap on uncommitted bytes in P5's rows, and a grant's most.
+const CAP: u64 = 64 << 10;
+
+/// The grant pick 11 draws, worked out here: the most up to a quarter of
+/// the cap, 1 at the cap and past it, a line between.
+fn line(most: u64, used: u64) -> u64 {
+    if used <= CAP / 4 {
+        most
+    } else if used >= CAP {
+        1
+    } else {
+        1 + (most - 1) * (CAP - used) / (CAP - CAP / 4)
+    }
+}
+
+impl T {
+    /// The bytes of group 0's batches appended and not committed.
+    fn uncommitted(&self) -> u64 {
+        let key = peers::key_of(ORDERS, 0);
+        self.peers.pending(key).map(|p| u64::try_from(p.2.len()).unwrap()).sum()
+    }
+
+    /// A write the judge answers `gap` at once, stream 9's number 2 with 1
+    /// never written: its answer's grant.
+    fn probe(&mut self) -> Option<u64> {
+        let m = self.write_of("probe", &Value::Int(1), 9, 2, 1);
+        self.send(&m);
+        let &(_, code, grant) = self.said.last().expect("the probe's answer");
+        assert_eq!(code, wire::code::GAP, "the probe is answered gap");
+        grant
+    }
+
+    /// A bare mark of marked stream 9's number 2 with 1 never written,
+    /// answered `gap` at once: its answer carries no grant, as a mark is
+    /// not a write.
+    fn mark_has_no_grant(&mut self) {
+        let slot = wire::slot::slot_of(part(0).as_bytes(), wire::slot::SLOT_MASK);
+        let mark = self.ask_of(AskKind::Write, 9 | 1 << 63, 2, 1, |m| put_ask_mark(m, slot));
+        self.send(&mark);
+        assert_eq!(self.said.last().map(|s| (s.1, s.2)), Some((wire::code::GAP, None)), "{:?}", self.said);
+    }
+}
+
+/// P5 (`admission-credits.3`): at each uncommitted size the grant is the
+/// line's, down to 1 and back up as the commit catches up, for a most of
+/// 256, 512 and 1; an answer at commit carries one too, and a bare mark's none.
+#[test]
+fn the_grant_follows_the_uncommitted_bytes_down_to_1_and_back() {
+    for most in [256, 512, 1] {
+        let mut t = T::led_with(kernel::Dials { uncommitted: CAP, grant: most, ..peers::DIALS });
+        assert_eq!(t.probe(), Some(most), "at rest");
+        t.mark_has_no_grant();
+        let mut seen = vec![most];
+        // Rows of an eighth of the cap each: the grant falls past a quarter.
+        for n in 1..=7 {
+            let row = Value::Bytes(vec![7; usize::try_from(CAP / 8).unwrap()]);
+            let m = t.write_of(&format!("big{n}"), &row, 5, n, n - 1);
+            t.send(&m);
+            let used = t.uncommitted();
+            assert!(used >= n * CAP / 8, "{used} bytes appended and not committed");
+            let g = t.probe().unwrap();
+            assert_eq!(g, line(most, used), "most {most}, {used} bytes uncommitted");
+            seen.push(g);
+        }
+        // Every write's answer at the commit carries one, as Raft counts
+        // the bytes then: its own leave the count once their apply is
+        // told, after the answers. The next answer has the most back.
+        t.commit(ORDERS, 0);
+        let done: Vec<Option<u64>> = t.said.iter().filter(|s| s.1 == wire::code::DONE).map(|s| s.2).collect();
+        assert_eq!(done, [seen.last().copied(); 7], "the answers at the commit: {:?}", t.said);
+        assert_eq!(t.probe(), Some(most), "after the commit");
+        let falls = seen.windows(2).all(|w| w[1] <= w[0]);
+        assert!(falls && (most == 1 || seen.last() < seen.first()), "most {most}: {seen:?}");
+        // A single batch past the cap, appended alone: 1.
+        let huge = Value::Bytes(vec![7; usize::try_from(CAP + 1024).unwrap()]);
+        let m = t.write_of("huge", &huge, 5, 8, 7);
+        t.send(&m);
+        assert!(t.uncommitted() > CAP);
+        assert_eq!(t.probe(), Some(1), "most {most}, past the cap");
+        t.commit(ORDERS, 0);
+        assert_eq!(t.probe(), Some(most), "most {most}, after the commit");
+    }
+}
+
+/// P5's plant: with `admission-credits.3` off the grant is the most under
+/// any load, a grant not shrunk.
+#[cfg(feature = "switch")]
+#[test]
+fn p5_admission_credits_3_switched_off_bites() {
+    rule::copy::bites("admission-credits.3", "the_grant_follows_the_uncommitted_bytes_down_to_1_and_back");
 }

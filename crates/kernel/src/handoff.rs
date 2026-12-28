@@ -226,8 +226,7 @@ impl Node {
                 self.drop_sub(link, sub);
                 hand(&mut self.handing, HandTo::Io, h);
             }
-            Hand::Paused { link } => self.paused(link, true),
-            Hand::Go { link } => self.paused(link, false),
+            Hand::Paused { link } | Hand::Go { link } => self.paused(link, matches!(h, Hand::Paused { .. })),
             Hand::Open { resource, group, name, options } => self.open_group(resource, group, name, options, out),
             Hand::Close { resource } => {
                 if self.resources.contains_key(&resource) {
