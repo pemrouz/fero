@@ -243,8 +243,8 @@ impl T {
             assert!(ms < 40 * dials.tick_ms, "no pre-vote in 40 ticks");
         }
         t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, true));
-        t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, false));
         t.durable(1);
+        t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, false));
         assert_eq!(t.rows(), (vec![entry(2, 1, 1)], true));
         (t, ms)
     }
@@ -496,10 +496,11 @@ fn until_sent(t: &mut T, from: u64) -> Vec<(u32, V)> {
 }
 
 /// D5: a pre-vote, then a vote whose hard state needs a flush; the
-/// candidate counts its own vote only once the mark reaches that row, and
-/// the leader its own entry only once the mark reaches the entry's.
+/// candidate asks and counts its own vote only once the mark reaches that
+/// row (`raft-term-vote.1`: a crash that lost it could let it lead twice in
+/// a term), and the leader its own entry only once it reaches the entry's.
 #[test]
-fn d5_a_leader_counts_its_own_vote_and_entry_only_once_flushed() {
+fn d5_a_candidate_asks_and_a_leader_counts_only_once_flushed() {
     let mut t = T::usual();
     t.tick(0);
     let s = until_sent(&mut t, 1);
@@ -508,13 +509,10 @@ fn d5_a_leader_counts_its_own_vote_and_entry_only_once_flushed() {
     // The pre-vote's own answer needs no row.
     assert_eq!(t.rows(), (vec![], false));
     let real = |to| V::Vote { from: ME_ID, to, term: 1, last: (0, 0), pre: false };
-    assert_eq!(
-        t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, true)),
-        [(TO_PEER, real(PEER_ID)), (TO_OTHER, real(OTHER_ID))]
-    );
+    assert_eq!(t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, true)), []);
     assert_eq!(t.rows(), (vec![hard(1, 1, ME_ID, 0)], true));
-    // One vote of three: its own waits for the flush.
-    assert_eq!(t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, false)), []);
+    assert_eq!(t.durable(0), []);
+    assert_eq!(t.durable(1), [(TO_PEER, real(PEER_ID)), (TO_OTHER, real(OTHER_ID))]);
     let first = |to| V::Append {
         from: ME_ID,
         to,
@@ -524,7 +522,9 @@ fn d5_a_leader_counts_its_own_vote_and_entry_only_once_flushed() {
         kind: Kind::Entries,
         entries: vec![(1, 1)],
     };
-    assert_eq!(t.durable(1), [(TO_PEER, first(PEER_ID)), (TO_OTHER, first(OTHER_ID))]);
+    // Its own vote and one more are two of three.
+    let led = t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, false));
+    assert_eq!(led, [(TO_PEER, first(PEER_ID)), (TO_OTHER, first(OTHER_ID))]);
     assert_eq!(t.rows(), (vec![entry(2, 1, 1)], true));
     // The peer holds the entry, but the leader's own copy is not on disk.
     assert_eq!(t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1)), []);
