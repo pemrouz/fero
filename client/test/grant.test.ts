@@ -5,9 +5,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { GRANT_FIRST, WRITE_MS } from '../src/attempts.ts'
+import { GAP } from '../src/codec/code.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { FeroError } from '../src/error.ts'
+import { SESSIONS } from '../src/opens.ts'
 import { fails, granted, keyIn, opened, Script, settle, settled, type Any } from './script.ts'
 
 const done = (seq: number): { code: number, version: { epoch: number, seq: number } } => ({ code: 0, version: { epoch: 0, seq } })
@@ -120,4 +122,67 @@ test('C7: a write that waits for its grant past 10 s ends timeout, refused, neve
   const sent = s.kind('write').slice(n).filter((g) => g.ask.numbers.number !== 1)
   assert.deepEqual(sent.map((g) => [g.ask.numbers.number, g.ask.numbers.before]), [[3, 1]], 'b never sent; c names a before it')
   assert.equal(await settled(c), false)
+})
+
+test('C5: a higher grant on an answer that ends nothing lets the waiting go at once: a gap keeps its write out, and two writes waiting go (admission-credits.1)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  await granted(s, f, 0, 1)
+  const n = s.kind('write').length
+  void f.set([keyIn(0)], 'a')
+  void f.set([keyIn(0, 1)], 'b')
+  void f.set([keyIn(0, 2)], 'c')
+  await settle()
+  assert.equal(s.kind('write').length - n, 1, 'a out, b and c wait')
+  s.reply(s.kind('write')[n]!, { code: GAP, grant: 3 })
+  s.flush()
+  await settle()
+  assert.deepEqual(s.kind('write').slice(n + 1).map((g) => g.ask.item?.kind === 'write' && g.ask.item.write.change.rows[0]), [keyIn(0, 1), keyIn(0, 2)], 'b and c go with the answer, a still out')
+})
+
+test('C5: the lease\'s writes are fero\'s own and take no place: a renew goes while a write to #sessions holds the one place its group grants (admission-credits.1)', async () => {
+  const s = new Script({ lease: true, sessionMs: 3_000 })
+  s.auto.writes = false
+  await opened(s)
+  const id = s.idOf(SESSIONS)
+  const lease = (): typeof s.got => s.kind('write').filter((g) => g.ask.resource.every((b, i) => b === id[i]))
+  const [register] = lease()
+  assert.ok(register !== undefined, 'the register')
+  s.reply(register, { code: 0, version: { epoch: 0, seq: 1 }, grant: 1 })
+  s.flush()
+  await settle()
+  const item = register.ask.item
+  assert.ok(item?.kind === 'write')
+  const key = item.write.change.rows[0] as string
+  assert.ok(!(s.client.write(s.client.resource(SESSIONS, []), [key], 'update', 9, undefined) instanceof FeroError))
+  await settle()
+  assert.equal(lease().length, 2, 'the write to #sessions goes')
+  s.tick(1_000)
+  await settle()
+  assert.equal(lease().length, 3, 'the renew goes, waiting for no grant')
+})
+
+test('C6: behind a write that waits for its grant, an attempt of its stream in another slot goes, though its number there is higher (admission-credits.1)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  await granted(s, f, 0, 1)
+  const data = f.data as Any
+  const [a, b] = [keyIn(0), keyIn(0, 1)]
+  // b's slot reaches number 3, each write answered in turn.
+  for (let i = 1; i <= 3; i++) {
+    void f.set([b], i)
+    await settle()
+    s.reply(s.last(), done(i + 1))
+    s.flush()
+    await settle()
+  }
+  void f.set([a], 1)
+  void f.set([a], 2)
+  await settle()
+  const calls = s.kind('call').length
+  const c = data[b].m(1)
+  await settle()
+  assert.equal(s.kind('call').length - calls, 1, 'the call in b\'s slot goes: a\'s waiting write is of another slot')
+  assert.equal(s.kind('call').at(-1)!.ask.numbers.number, 4)
+  assert.equal(await settled(c), true)
 })

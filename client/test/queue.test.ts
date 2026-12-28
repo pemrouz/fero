@@ -262,3 +262,21 @@ test('C8: a marked write in line ends timeout at its deadline, unsent, and the l
   const sent = s.kind('write').slice(n).filter((g) => typeof g.ask.numbers.number === 'bigint')
   assert.deepEqual(sent.map((g) => [g.ask.numbers.number, g.ask.numbers.before]), [[7n, 0n]], 'number 5 was never kept: 7 names none before it')
 })
+
+test('C8: while the line holds a marked write, a set(fn) is backpressure at issue though it fits: fn is never called and no read is sent (srchi-marks.13)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const big = await nearFull(s, f, k)
+  const res = s.client.resource('orders', [])
+  const marked = s.client.write(res, [k], 'update', big, undefined, { stream: s.client.stream(MARK_STREAM | 0x31n), number: 5n })
+  assert.ok(!(marked instanceof FeroError))
+  await settle()
+  assert.equal(s.client.short, false, 'the marked write waits in line')
+  const subs = s.subs.length
+  let calls = 0
+  const e = await fails(f.set([keyIn(0, 1)], () => { calls++; return 1 }))
+  assert.deepEqual([e.code, e.retryAfter], ['backpressure', NOT_NOW_MS])
+  await settle()
+  assert.deepEqual([calls, s.subs.length - subs], [0, 0], 'fn never called, no read sent')
+})
