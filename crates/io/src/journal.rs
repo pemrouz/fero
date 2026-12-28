@@ -546,30 +546,18 @@ impl Journal {
     }
 
     /// Stops both threads, once every row given is written (spec/SHELL.md
-    /// 2.15).
-    pub fn stop(mut self) {
-        self.halt();
-    }
-
-    fn halt(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        self.tx = None;
-        self.spare = None;
-        self.joins = None;
-        if let Some(t) = self.thread.take() {
-            t.thread().unpark();
-            // A journal thread that panicked has nothing left to stop.
-            let _ = t.join();
-        }
-        if let Some(m) = self.maker.take() {
-            m.stop();
-        }
-    }
+    /// 2.15), as a drop does.
+    pub fn stop(self) {}
 }
 
 impl Drop for Journal {
     fn drop(&mut self) {
-        self.halt();
+        self.stop.store(true, Ordering::Release);
+        self.tx = None;
+        self.spare = None;
+        self.joins = None;
+        crate::port::finish(self.thread.take());
+        self.maker = None;
     }
 }
 

@@ -715,17 +715,23 @@ impl Server {
     /// # Panics
     /// When the kernel thread has stopped.
     pub fn post(&self, call: Call) {
+        if self.lined(call) {
+            self.bell.ring();
+        }
+    }
+
+    /// Puts a call on the line, true; or, under `group`, has the hub run
+    /// it inside it, its answer waiting for [`Server::answer`], false.
+    fn lined(&self, call: Call) -> bool {
         if let Some(h) = &self.hub {
-            // Under `group` the hub runs the call inside it; the answer
-            // waits for [`Server::answer`].
             let a = self.through(h, call);
             *self.stash() = Some(a);
-            return;
+            return false;
         }
         self.line
             .send(Lined::Call(Posted { call, from: Some(thread::current()) }))
             .expect("io: the kernel thread has stopped");
-        self.bell.ring();
+        true
     }
 
     /// The counted block's plant (SHELL 5.5): a line call counted with no
@@ -735,14 +741,9 @@ impl Server {
     /// # Panics
     /// When the kernel thread has stopped.
     pub fn post_unwoken(&self, call: Call) {
-        if self.hub.is_some() {
-            self.post(call);
-            return;
+        if self.lined(call) {
+            self.bell.count();
         }
-        self.line
-            .send(Lined::Call(Posted { call, from: Some(thread::current()) }))
-            .expect("io: the kernel thread has stopped");
-        self.bell.count();
     }
 
     /// The wake a [`Server::post_unwoken`] left out.
@@ -878,15 +879,10 @@ impl Server {
             }
             let _ = d.join();
         }
-        if let Some(r) = self.reader.take() {
-            r.stop();
-        }
-        if let Some(j) = self.journal.take() {
-            j.stop();
-        }
-        if let Some(t) = self.tape.take() {
-            t.stop();
-        }
+        // Each stops as it drops, in this order.
+        self.reader = None;
+        self.journal = None;
+        self.tape = None;
     }
 }
 

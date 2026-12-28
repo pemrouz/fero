@@ -35,7 +35,7 @@ use wire::ids::{put_resource_id, put_store_id, read_resource_id, read_store_id, 
 
 use crate::boot::read_whole;
 use crate::dir::{Files, Retired};
-use crate::disk::Disk;
+use crate::disk::{found, Disk};
 use crate::journal::Offsets;
 use crate::kthread::Halt;
 use crate::lease::Look;
@@ -180,7 +180,7 @@ impl Store {
         };
         // The side name goes whatever the answer; the off form of `.1`
         // moved it already.
-        remove_if_there(d, &side)?;
+        found(d.remove_file(&side))?;
         d.sync_dir(&self.objects)?;
         answer
     }
@@ -292,13 +292,6 @@ fn side_of(name: &str, own: &str) -> Option<u64> {
     let mut parts = name.strip_prefix("id-")?.split('.');
     let (_, member, epoch, n) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
     (member == own && parts.next().is_none() && n.parse::<u64>().is_ok()).then(|| epoch.parse().ok()).flatten()
-}
-
-fn remove_if_there(d: &dyn Disk, path: &Path) -> io::Result<()> {
-    match d.remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
 }
 
 /// Makes `path` and each folder above it that is not there.

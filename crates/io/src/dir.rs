@@ -34,7 +34,7 @@ use wire::file::Header;
 use wire::{journal, Reader};
 
 use crate::clock;
-use crate::disk::{Disk, Handle};
+use crate::disk::{found, Disk, Handle};
 use crate::lease::{self, Dials, Error, Lease, Look, Me, OnLost};
 use crate::Refused;
 
@@ -105,10 +105,8 @@ fn sizes(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Vec<(String, u64)
         if !carries(&name, k) {
             continue;
         }
-        match disk.size_of(&folder.join(&name)) {
-            Ok(n) => out.push((name, n)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
+        if let Some(n) = found(disk.size_of(&folder.join(&name)))? {
+            out.push((name, n));
         }
     }
     Ok(out)
@@ -117,22 +115,14 @@ fn sizes(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Vec<(String, u64)
 /// The boot record of the folder of epoch `k`, if it has one that reads:
 /// its header, its retired folder and bound, and its project.
 fn boot_in(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Option<(Header, u64, u64, String)>> {
-    let bytes = match read_file(disk, &folder.join(format!("boot-{k}"))) {
-        Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
+    let Some(bytes) = found(read_file(disk, &folder.join(format!("boot-{k}"))))? else { return Ok(None) };
     Ok(boot::read(&bytes).ok().map(|b| (b.header, b.retired, b.end, b.project.to_string())))
 }
 
 /// The project the dir's `project` file names, if it has one that reads:
 /// the name's bytes in hex, one line (SHAPES 6.1).
 fn project_file(disk: &dyn Disk, dir: &Path) -> io::Result<Option<String>> {
-    let bytes = match read_file(disk, &dir.join("project")) {
-        Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
+    let Some(bytes) = found(read_file(disk, &dir.join("project")))? else { return Ok(None) };
     let Some(hex) = bytes.strip_suffix(b"\n").filter(|h| h.len().is_multiple_of(2)) else { return Ok(None) };
     let name: Option<Vec<u8>> =
         hex.chunks(2).map(|d| core::str::from_utf8(d).ok().and_then(|d| u8::from_str_radix(d, 16).ok())).collect();
@@ -143,10 +133,7 @@ fn project_file(disk: &dyn Disk, dir: &Path) -> io::Result<Option<String>> {
 /// file there that does not read is left by a cut write, and goes first.
 fn put_project(disk: &dyn Disk, dir: &Path, project: &str) -> io::Result<()> {
     let path = dir.join("project");
-    match disk.remove_file(&path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
+    found(disk.remove_file(&path))?;
     let mut line: String = project.bytes().map(|b| format!("{b:02x}")).collect();
     line.push('\n');
     let h = disk.create_new(&path)?;

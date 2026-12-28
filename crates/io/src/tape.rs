@@ -203,26 +203,17 @@ impl TapeWriter {
         &self.counts
     }
 
-    /// Stops the thread once it has written every buffer it was given.
-    pub fn stop(mut self) {
-        self.halt();
-    }
-
-    fn halt(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        self.tx = None;
-        self.joins = None;
-        if let Some(t) = self.thread.take() {
-            t.thread().unpark();
-            // A writer that panicked has nothing left to stop.
-            let _ = t.join();
-        }
-    }
+    /// Stops the thread once it has written every buffer it was given, as
+    /// a drop does.
+    pub fn stop(self) {}
 }
 
 impl Drop for TapeWriter {
     fn drop(&mut self) {
-        self.halt();
+        self.stop.store(true, Ordering::Release);
+        self.tx = None;
+        self.joins = None;
+        crate::port::finish(self.thread.take());
     }
 }
 

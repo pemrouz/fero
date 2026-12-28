@@ -201,6 +201,15 @@ pub trait Disk: Send + Sync + fmt::Debug {
     fn free(&self, h: &Handle) -> io::Result<u64>;
 }
 
+/// A call's result with "no such file" as `None`.
+pub(crate) fn found<T>(r: io::Result<T>) -> io::Result<Option<T>> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// The disk itself: each call is the system's own.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RealDisk;
