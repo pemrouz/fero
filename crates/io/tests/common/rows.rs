@@ -844,14 +844,24 @@ fn epoch_is_one_past_a_markers_claim() -> Result<(), String> {
 /// by `end`. The start that wakes must take a higher epoch than that life
 /// had, and be handed its folder: with a lower one it would neither rename
 /// nor read it, and every row and vote of that life would be forgotten.
+/// Paused before its side file, whose name counts too, it has the very epoch
+/// that life takes.
 fn paused_before_its_link(end: fn(&World, Opened) -> Result<(), String>) -> Result<(), String> {
+    for (op, name) in [(Op::HardLink, "lock"), (Op::CreateNew, "lock.*")] {
+        paused_before(op, name, end).map_err(|e| format!("paused at {op:?}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// One such pause, at the start's call `op` on `name`.
+fn paused_before(op: Op, name: &str, end: fn(&World, Opened) -> Result<(), String>) -> Result<(), String> {
     let dir = Arc::new(Scratch::new());
     let w = World::new();
     let a = process(&w, who(ME));
-    let link = a.pause(&[Op::HardLink], "lock");
+    let link = a.pause(&[op], name);
     let (a2, d2) = (Arc::clone(&a), Arc::clone(&dir));
     let first = thread::spawn(move || open(&a2, &d2));
-    check!(link.arrived(), "the first start never came to its link");
+    check!(link.arrived(), "the first start never came to its pause");
     let b = process(&w, who(OTHER));
     let o = open(&b, &dir).map_err(|e| format!("the second start: {e}"))?;
     let (epoch, member) = (o.life.epoch(), o.life.member());
