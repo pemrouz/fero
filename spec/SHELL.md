@@ -996,7 +996,7 @@ Under `one` there is no front, hub, hand-off, frame in part or join, and each st
 #### Not built yet
 
 - **A resource with more groups than threads** (slice 3). Its groups would then share threads, at most ⌈G/T⌉ on one. That needs row numbers of G'p + g, for a G' fixed at the open, and a Node that holds several groups of one resource.
-- **A link's credits** (slice 4, [SURFACE.md](SURFACE.md) 2.3). A link's credit is one, but each thread has its own `flow` and ask inbox. Form 13, a link paused, and form 14, a link that may go on, are to go from the link thread to each thread with a sub on it.
+- **A link's credits** (slice 4, [SURFACE.md](SURFACE.md) 5.19). A link's credit is one, but each thread has its own `flow` and ask inbox. Form 13, a link paused, and form 14, a link that may go on, are to go from the link thread to each thread with a sub on it, under `one` too.
 - **Counts across a process's groups** (slice 2, [HEAL.md](HEAL.md) 2.5, 2.6, 2.8): how many snapshots load and how many groups pull back at once, and the watchdog's verdict. Each is kept on the front and handed out by forms 15 on.
 
 #### Open points and risks
