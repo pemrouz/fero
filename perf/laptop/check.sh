@@ -305,7 +305,7 @@ while read -r r v p _; do
   case $v in code) sw="50 wake 500" q=0.4$r h=0.15 ;; none) sw="0 wake 0" q=0.3$r h=0.15 ;; *) sw="500 wake 500" q=0.2$r h=0.45 ;; esac
   {
     for i in 0 1 2; do
-      echo "server $i: dials threads 2 ready 65536 spin $sw hold 16 wait 0"
+      echo "server $i: dials threads 2 ready 65536 spin $sw hold 16 wait 5000"
       [ "$p" = p4-real ] || echo "server $i: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0"
     done
     case $p in

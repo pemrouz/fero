@@ -89,8 +89,8 @@ pub struct Dials {
     /// The most bytes one link reads in a pass.
     pub pass: usize,
     /// How long a client link's deliveries may wait after its last write,
-    /// in nanoseconds; 0, none (client DESIGN 2.10, "The wait before a
-    /// frame").
+    /// in nanoseconds; 0, none. 5 ms (V5-92; client DESIGN 2.10, "The
+    /// wait before a frame").
     pub wait_ns: u64,
 }
 
@@ -106,7 +106,7 @@ impl Default for Dials {
             member_cap: 64 << 20,
             read: 64 << 10,
             pass: 1 << 20,
-            wait_ns: 0,
+            wait_ns: 5_000_000,
         }
     }
 }
