@@ -35,7 +35,7 @@
 //! whose queued bytes pass `member_cap` is closed and dialled again.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
@@ -703,8 +703,21 @@ enum State {
     /// The kernel closed it: its queue is written, then it is shut, by
     /// this time at the latest.
     Closing(u64),
+    /// The kernel closed it and its queue is written: the write side is
+    /// shut, its held items still go up, and what the peer sends is read
+    /// and dropped until the peer ends or this time. A socket closed with
+    /// bytes unread resets the link, and the peer may lose what was
+    /// written to it.
+    Ending(u64),
     /// Shut; its held items still go up.
     Shut,
+}
+
+impl State {
+    /// Whether frames may still be written.
+    const fn writes(self) -> bool {
+        matches!(self, State::Open | State::Closing(_))
+    }
 }
 
 /// One link.
@@ -891,11 +904,11 @@ impl Worker {
                 }
             }
             match out {
-                Out::Frame { frame, .. } if c.state != State::Shut => {
+                Out::Frame { frame, .. } if c.state.writes() => {
                     c.queued += frame.len();
                     c.queue.push_back(Queued { frame, own: false, from: 0, owners: Vec::new() });
                 }
-                Out::Sealed { thread, frame, .. } if c.state != State::Shut => {
+                Out::Sealed { thread, frame, .. } if c.state.writes() => {
                     if c.up == Some(Role::Client) {
                         join_onto(c, thread, frame);
                     } else {
@@ -1089,6 +1102,11 @@ impl Worker {
         let Some(mut c) = self.conns.remove(&link) else { return Ok(()) };
         let mut end = None;
         self.lift(&mut c)?;
+        if let State::Ending(until) = c.state {
+            if now >= until || self.drained(&mut c) {
+                self.shut(&mut c);
+            }
+        }
         if c.state == State::Open && !c.connected && c.writable {
             match c.stream.tcp().take_error() {
                 Ok(None) => match c.stream.tcp().peer_addr() {
@@ -1107,7 +1125,7 @@ impl Worker {
         if end.is_none() && c.state == State::Open && c.connected && !greeting(&c) && !self.quiet {
             end = self.read(link, &mut c, now)?;
         }
-        if end.is_none() && c.state != State::Shut && c.connected && c.writable && !self.holds(&c) {
+        if end.is_none() && c.state.writes() && c.connected && c.writable && !self.holds(&c) {
             end = write(&mut c, self.asks.as_deref());
         }
         match c.state {
@@ -1127,7 +1145,12 @@ impl Worker {
                 // What waits for the others goes up before it: they did not
                 // close the link, and one may hold a frame's other part
                 // (spec/SHELL.md 2.15).
-                self.shut(&mut c);
+                if c.queue.is_empty() && end.is_none() && now < until {
+                    let _ = c.stream.tcp().shutdown(Shutdown::Write);
+                    c.state = State::Ending(until);
+                } else {
+                    self.shut(&mut c);
+                }
                 self.post_sent(link, &mut c)?;
                 end = None;
                 if self.routing.is_none() {
@@ -1148,17 +1171,36 @@ impl Worker {
             }
             self.lift(&mut c)?;
         }
-        if c.state == State::Shut && c.held.is_empty() {
-            if let Some(k) = c.slot {
+        if !c.state.writes() && c.held.is_empty() {
+            if let Some(k) = c.slot.take() {
                 self.slots[k].link = None;
                 self.slots[k].at = now + self.dials.redial_ms;
                 self.ended(k);
             }
-            self.counts.links[self.ix()].fetch_sub(1, Ordering::Relaxed);
-            return Ok(());
+            if c.state == State::Shut {
+                self.counts.links[self.ix()].fetch_sub(1, Ordering::Relaxed);
+                return Ok(());
+            }
         }
         self.conns.insert(link, c);
         Ok(())
+    }
+
+    /// Reads and drops what the peer of an ending link sent, at most `pass`
+    /// bytes. Whether the peer ended.
+    fn drained(&self, c: &mut Conn) -> bool {
+        let mut room = [0; 4096];
+        let mut budget = self.dials.pass;
+        while c.readable && budget > 0 {
+            match c.stream.read(&mut room) {
+                Ok(0) => return true,
+                Ok(n) => budget = budget.saturating_sub(n),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => c.readable = false,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return true,
+            }
+        }
+        false
     }
 
     /// Shuts a link: no more reads or writes.
@@ -1356,6 +1398,7 @@ impl Worker {
                     }
                 }
                 State::Closing(until) => at(until),
+                State::Ending(until) => at(if c.readable { now } else { until }),
                 State::Shut => {}
             }
         }

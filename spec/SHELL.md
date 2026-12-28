@@ -542,7 +542,7 @@ A link's queued frames go out in vectored writes of up to 64 pieces. A frame may
 
 - **Silence.** There is no TCP keepalive. A member link that has read no byte for 10 x `ping_ms` closes, and so does any link whose peer's `HELLO` has not come in that time. Node's pings keep a quiet member link up (`link-pings.1`). A client link is never closed for silence, since a client sends no `PING`.
 - **A newer link from the same member wins** (`links.1`). Node closes the older with `ended` (102); the link thread passes both up like any other.
-- **A close from the kernel** writes what is queued first and reads nothing more. What is not out within 10 x `ping_ms` is dropped. With several kernel threads the link's down goes to all of them, since only one asked for the close.
+- **A close from the kernel** writes what is queued first and shuts the write side. What the peer sends from then on is dropped, unread by any kernel thread, until the peer ends: a socket closed with bytes unread is reset, and the peer may lose the last frame. What is not out within 10 x `ping_ms` is dropped. With several kernel threads the link's down goes to all of them, since only one asked for the close.
 - **A close by the link thread** sends the link's down after its frames, if its up went.
 
 A member link that ends is dialled again after `redial_ms`, with a new number.

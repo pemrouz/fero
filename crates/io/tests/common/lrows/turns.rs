@@ -12,6 +12,7 @@ use super::*;
 pub const TURN_ROWS: &[(&str, Row)] = &[
     ("a_link_that_waits_again_and_again_is_not_read_ahead", a_link_that_waits_again_and_again_is_not_read_ahead),
     ("frames_behind_a_wait_go_up_though_the_peer_has_left", frames_behind_a_wait_go_up_though_the_peer_has_left),
+    ("a_kernel_close_reaches_a_slow_client_that_still_sends", a_kernel_close_reaches_a_slow_client_that_still_sends),
 ];
 
 /// The resource the routed rows open.
@@ -113,5 +114,26 @@ fn frames_behind_a_wait_go_up_though_the_peer_has_left() -> Result<(), String> {
         got.iter().any(|x| matches!(x, Arrived::Frame { frame, .. } if *frame == last)),
         "the last frame never went up: {got:?}"
     );
+    side.stop()
+}
+
+/// A close from the kernel writes what is queued first (SHELL 2.7), so a
+/// slow client reads its last frame, an `END backpressure` say
+/// (`subscribe.31`), whole. The client here sends on while it reads
+/// nothing, before the close and after it.
+fn a_kernel_close_reaches_a_slow_client_that_still_sends() -> Result<(), String> {
+    let mut side = Side::start(&ports(1), 0, Dials { ping_ms: 500, ..DIALS }, 64)?;
+    let (mut c, link) = client_up(&mut side)?;
+    let big = frame_of(&(0..80_000).map(ping).collect::<Vec<_>>());
+    side.send(Out::Frame { link, frame: Outgoing::whole(big.clone()) });
+    side.send(Out::Close { link, code: 13 });
+    for k in 0..20 {
+        // The link may be gone already; what it wrote must still be read.
+        let _ = c.write_all(&frame_of(&[ping(k)]));
+        thread::sleep(Duration::from_millis(5));
+    }
+    let got = read_frame(&mut c);
+    check!(got.as_ref().ok() == Some(&big), "the last frame was lost: {:?}", got.err());
+    check!(matches!(c.read(&mut [0; 1]), Ok(0)), "no clean end after the last frame");
     side.stop()
 }
