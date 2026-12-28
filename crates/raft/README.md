@@ -68,7 +68,7 @@ count an entry's encoded size.
 | `confchange` | [src/confchange](src/confchange) | done; etcd's 9 files pass |
 | `raftpb` | [src/raftpb](src/raftpb) | types, getters, conf change helpers, the encoding Raft needs |
 | `logger.go`, `types.go` | [src/logger.rs](src/logger.rs), [src/types.rs](src/types.rs) | done |
-| `log_unstable.go`, `log.go` | [src/log_unstable.rs](src/log_unstable.rs), [src/log.rs](src/log.rs) | done; 5 of Go's log tests ported and passing |
+| `log_unstable.go`, `log.go` | [src/log_unstable.rs](src/log_unstable.rs), [src/log.rs](src/log.rs) | done |
 | `storage.go` | [src/storage.rs](src/storage.rs) | done |
 | `read_only.go` | [src/read_only.rs](src/read_only.rs) | done |
 | `util.go` | [src/util.rs](src/util.rs) | done |
@@ -85,7 +85,8 @@ splitmix64 behind the port's `Rand`, and a `Config` that holds it, so a
 host that replays a run draws the same timeouts. etcd draws from Go's
 global source. Its state is an `AtomicU64`, since `Rand` takes `&self`
 and must be `Send + Sync`; it is the crate's one atomic, which the rules
-test holds. The port's Go-matching tests do not touch it.
+test holds. etcd's datadriven files do not touch it; the ported unit tests
+draw from it.
 [src/raftpb/data.rs](src/raftpb/data.rs) holds `Data`, an entry's data
 (spec/SHELL.md 2.6): an `Rc` of a
 value the host made, which gives the bytes (the trait `Payload`) and may
@@ -114,6 +115,10 @@ as Go's `RawNode` does.
   shares the `Inflights`).
 
 ## Tests
+
+Go's unit tests are ported under [tests/go](tests/go), one Rust test per Go
+test with Go's name; `common.rs` there holds the helpers they share. They
+are compiled into the crate, so `cargo test --release -p raft` runs them.
 
 etcd's 41 datadriven files are under [testdata](testdata), unchanged
 ([PROVENANCE.md](testdata/PROVENANCE.md)). Run them all with:

@@ -99,7 +99,7 @@ pub fn booted(o: &Opened) -> Result<Booted, String> {
 pub fn refused(o: &Opened) -> Result<Refusal, String> {
     match boot_of(o) {
         Err(BootError::Refused(r)) => Ok(r),
-        Err(BootError::Disk(e)) => Err(format!("boot failed on the disk: {e}")),
+        Err(BootError::Disk(e) | BootError::Flush(e)) => Err(format!("boot failed on the disk: {e}")),
         Ok(b) => Err(format!("boot gave rows to chain {}", b.start.next - 1)),
     }
 }

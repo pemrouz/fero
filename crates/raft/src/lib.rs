@@ -28,10 +28,11 @@ extern crate alloc;
 
 mod bootstrap;
 pub mod confchange;
+#[cfg(test)]
+#[path = "../tests/go/mod.rs"]
+mod go_tests;
 pub mod gostd;
 mod log;
-#[cfg(test)]
-mod log_test;
 mod log_unstable;
 pub mod logger;
 mod node;

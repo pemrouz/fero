@@ -1,8 +1,8 @@
 // Licensed under the Apache License, Version 2.0.
 //
 // Mutation run on the Rust port of etcd raft: how many one-rule changes of the
-// core do etcd's 41 datadriven files catch, and how many more do the Go-filled
-// fuzz corpora catch?
+// core do etcd's 41 datadriven files catch, how many more do the Go-filled fuzz
+// corpora catch, and how many more the two crates' own tests?
 //
 // A mutant is the core with one rule changed. The operators are mechanical:
 //   rel    each < <= > >= flipped to its partner (< to <=, <= to <, > to >=, >= to >)
@@ -26,13 +26,13 @@
 // Environment:
 //   WORK    scratch directory (copies, build output, results). Default ./target/work/raft-mutate.
 //   CORPUS  directory with seed2/, seed5/, seed7/ (each with in/ and out/), made by
-//           diff/run_diff.sh corpus. Without it, survivors of the 41 files are not run further.
+//           diff/run_diff.sh corpus. Without it, survivors of the 41 files skip these.
 //   JOBS    workers, each with its own copy and build directory. Default 2.
 //   HEAVY   optional command put in front of each build and test (for example a lock wrapper).
 //   SAMPLE, SAMPLE_SEED  run only a seeded random sample of SAMPLE mutants.
 //   ONLY    run only mutants whose key starts with this text (for a quick check).
 
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, cpSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, cpSync, readdirSync, rmSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -214,10 +214,13 @@ async function runAll() {
   const base = join(WORK, 'base')
   rmSync(base, { recursive: true, force: true })
   mkdirSync(join(base, 'crates'), { recursive: true })
-  for (const f of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml']) cpSync(join(ROOT, f), join(base, f))
-  for (const c of ['raft', 'raft-harness']) cpSync(join(ROOT, 'crates', c), join(base, 'crates', c), { recursive: true })
+  for (const f of ['Cargo.lock', 'rust-toolchain.toml']) cpSync(join(ROOT, f), join(base, f))
+  // A workspace of the port, its harness and what the harness's tests read source with.
+  const crates = ['raft', 'raft-harness', 'scan']
+  for (const c of crates) cpSync(join(ROOT, 'crates', c), join(base, 'crates', c), { recursive: true })
+  const toml = readFileSync(join(ROOT, 'Cargo.toml'), 'utf8').replace(/members = \[[^\]]*\]/, `members = [${crates.map(c => `"crates/${c}"`).join(', ')}]`)
   // The copy gets a faster build profile. Overflow checks stay on, as in the release profile.
-  appendFileSync(join(base, 'Cargo.toml'), '\n[profile.mut]\ninherits = "release"\nopt-level = 1\nincremental = true\ncodegen-units = 64\n')
+  writeFileSync(join(base, 'Cargo.toml'), toml + '\n[profile.mut]\ninherits = "release"\nopt-level = 1\nincremental = true\ncodegen-units = 64\n')
 
   let todo = allMutants(base)
   const total = todo.length
@@ -230,6 +233,8 @@ async function runAll() {
   const corpus = process.env.CORPUS ? resolve(process.env.CORPUS) : null
   const env = { ...process.env, RUSTFLAGS: '--cap-lints warn' } // a lint is not a compile error here
   const jobs = Number(process.env.JOBS ?? 2)
+  // Every test of the two crates but the one that reads the source's text.
+  const testFiles = readdirSync(join(base, 'crates', 'raft-harness', 'tests')).filter(f => f.endsWith('.rs') && f !== 'rules.rs').map(f => f.slice(0, -3))
   let next = 0, done = 0
   const t0 = Date.now()
 
@@ -241,6 +246,8 @@ async function runAll() {
       const r = await run(...capped(bin('raft-diff'), [join(corpus, s, 'out'), join(corpus, s, 'in')]), { cwd: dir }, 120000)
       if (r.code !== 0) return { by: s, note: r.code === 124 ? 'timeout' : (r.text.match(/FAIL raft-diff: \d+ of \d+/) ?? ['exit ' + r.code])[0] }
     }
+    const t = await run('cargo', ['test', '-q', '-j2', '--offline', '--profile', 'mut', '-p', 'raft', '-p', 'raft-harness', '--lib', ...testFiles.flatMap(n => ['--test', n])], { cwd: dir, env }, 300000)
+    if (t.code !== 0) return { by: 'tests', note: t.code === 124 ? 'timeout' : (t.text.match(/^    \S+$/m) ?? ['exit ' + t.code])[0].trim() }
     return { by: 'survived', note: '' }
   }
   const build = dir => run('cargo', ['build', '-q', '-j2', '--offline', '--profile', 'mut', '-p', 'raft-harness', '--bins'], { cwd: dir, env }, 600000)
@@ -291,14 +298,14 @@ function report() {
   const row = (name, s) => {
     const n = k => s.filter(r => r.by === k).length
     const built = s.length - n('nobuild')
-    return `| ${name} | ${s.length} | ${n('nobuild')} | ${built} | ${n('files')} (${pct(n('files'), built)}) | ${n('seed2')} | ${n('seed5')} | ${n('seed7')} | ${n('survived')} |`
+    return `| ${name} | ${s.length} | ${n('nobuild')} | ${built} | ${n('files')} (${pct(n('files'), built)}) | ${n('seed2')} | ${n('seed5')} | ${n('seed7')} | ${n('tests')} | ${n('survived')} |`
   }
-  console.log('| Operator | Made | Do not compile | Mutants | Caught by the 41 files | + fuzz seed 2 | + seed 5 (read-index) | + seed 7 (restart) | Survived |')
-  console.log('|---|---:|---:|---:|---:|---:|---:|---:|---:|')
+  console.log('| Operator | Made | Do not compile | Mutants | Caught by the 41 files | + fuzz seed 2 | + seed 5 (read-index) | + seed 7 (restart) | + own tests | Survived |')
+  console.log('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
   for (const op of OPS) console.log(row(op, rs.filter(r => r.op === op)))
   console.log(row('**all**', rs))
-  console.log('\n| File | Made | Do not compile | Mutants | Caught by the 41 files | + fuzz seed 2 | + seed 5 | + seed 7 | Survived |')
-  console.log('|---|---:|---:|---:|---:|---:|---:|---:|---:|')
+  console.log('\n| File | Made | Do not compile | Mutants | Caught by the 41 files | + fuzz seed 2 | + seed 5 | + seed 7 | + own tests | Survived |')
+  console.log('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
   for (const f of FILES) console.log(row(f, rs.filter(r => r.file === f)))
   const timeouts = rs.filter(r => r.note === 'timeout').length
   console.log(`\ncaught by a timeout (a mutant that never ends): ${timeouts}`)

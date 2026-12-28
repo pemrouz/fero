@@ -262,6 +262,23 @@ test('connect gives a handle whose close ends the link: twice is nothing, and a 
   c.close()
 })
 
+test('close() ends what is in flight at once, as the last destroy() does: a write, a call, an open and a read are told destroyed (error-shape.3)', { timeout: 30_000 }, async () => {
+  const srv = await notNowServer(NO_LEADER)
+  const link = await connect('p')
+  const f = await open('orders', { hosts: srv.address })
+  const told = async (p: PromiseLike<unknown>): Promise<unknown> => await p.then(() => 'done', (e: unknown) => (e as { code: string }).code)
+  const ends = [
+    told(f.set(['a', 'b'], 1)),
+    told((f.data as { k: { add(): PromiseLike<unknown> } }).k.add()),
+    told(open('later', { hosts: srv.address })),
+    told((f.data as { a: { b: { get(): PromiseLike<unknown> } } }).a.b.get()),
+  ]
+  link.close()
+  assert.deepEqual(await Promise.all(ends), ['destroyed', 'destroyed', 'destroyed', 'destroyed'])
+  assert.equal(await told(f.set(['a', 'b'], 2)), 'destroyed', 'a later write on the old handle')
+  srv.close()
+})
+
 test('under a world connect rejects, as startClient threw', async () => {
   install({ now: () => 0, fill: seeded(1n), binds: () => true })
   try {

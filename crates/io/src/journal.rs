@@ -632,6 +632,8 @@ struct Writer {
     owed: bool,
     /// The next segment is asked for.
     asked: bool,
+    /// The maker's answer to that ask, when it came before the switch.
+    ready: Option<Made>,
     queue: VecDeque<Queued>,
     offsets: Offsets,
     /// The spares' room (`segment.rs`).
@@ -680,6 +682,7 @@ impl Writer {
             marked: next - 1,
             owed: false,
             asked: false,
+            ready: None,
             queue: VecDeque::new(),
             offsets: start.offsets,
             spares: Arc::default(),
@@ -700,6 +703,10 @@ impl Writer {
             // Read before the queue is: what was given before the stop is
             // written.
             let stopping = self.stop.load(Ordering::Acquire);
+            if let Err(stop) = self.hear_maker() {
+                self.give(Said::Stop(stop));
+                return;
+            }
             let up = self.take_queued();
             if self.queue.is_empty() {
                 if self.owed {
@@ -1052,11 +1059,32 @@ impl Writer {
         Ok(())
     }
 
+    /// Takes what the maker gave ahead of a switch: a segment named is kept
+    /// for it, and a spare or a reserve that failed stops the journal now
+    /// (`.12`).
+    fn hear_maker(&mut self) -> Result<(), Stop> {
+        while let Ok(m) = self.ends.made.try_recv() {
+            match m {
+                Made::Failed(e) => return Err(self.unmade(&e)),
+                m => self.ready = Some(m),
+            }
+        }
+        Ok(())
+    }
+
+    /// The stop for a segment that could not be made.
+    fn unmade(&self, e: &io::Error) -> Stop {
+        self.condemn(&format!("the next journal segment could not be made: {e}"))
+    }
+
     /// Takes the segment the maker named, waiting for it if it is not
     /// there yet (counted).
     fn switch(&mut self) -> Result<(), Stop> {
         let mut waited = false;
         let made = loop {
+            if let Some(m) = self.ready.take() {
+                break m;
+            }
             match self.ends.made.try_recv() {
                 Ok(m) => break m,
                 // Through a stop too: the maker stops after this thread.
@@ -1085,7 +1113,7 @@ impl Writer {
                 let why = format!("no room for the next journal segment in {}: {e}", self.files.folder().display());
                 Err(Stop::Full(Refused::disk_full(why)))
             }
-            Made::Failed(e) => Err(self.condemn(&format!("the next journal segment could not be made: {e}"))),
+            Made::Failed(e) => Err(self.unmade(&e)),
         }
     }
 
