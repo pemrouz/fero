@@ -93,10 +93,23 @@ impl<'a> Peers<'a> {
         PeerIter(Reader::new(self.bytes))
     }
 
-    /// Whether it holds `peer`.
+    /// Whether no peer is in both lists. Each rises strictly, so one walk
+    /// of the two side by side says it, at the cost of reading them.
     #[must_use]
-    pub fn holds(&self, peer: u64) -> bool {
-        self.iter().any(|p| p == peer)
+    pub fn apart(&self, other: &Peers<'_>) -> bool {
+        let (mut a, mut b) = (self.iter(), other.iter());
+        let (mut x, mut y) = (a.next(), b.next());
+        while let (Some(p), Some(q)) = (x, y) {
+            if p == q {
+                return false;
+            }
+            if p < q {
+                x = a.next();
+            } else {
+                y = b.next();
+            }
+        }
+        true
     }
 }
 
@@ -440,7 +453,7 @@ fn chunk<'a>(r: &mut Reader<'a>, flags: u8, most: u64) -> Result<Snapshot<'a>, R
         let term = bounded(r.u64()?, most)?;
         let voters = r.peers()?;
         let learners = r.peers()?;
-        if voters.iter().any(|p| learners.holds(p)) {
+        if !voters.apart(&learners) {
             return Err(Refused::BadList);
         }
         Some(SnapshotHead { index, term, voters, learners, size: r.u64()? })
