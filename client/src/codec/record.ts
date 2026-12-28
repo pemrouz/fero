@@ -335,7 +335,7 @@ export const putRecordLoose = (w: Writer, rec: LogRecord): boolean => {
       // An expiry: the remove of a whole row, on a plain stream, with no more flags.
       reason = REASONS.indexOf(rec.reason) + 1
       if (reason === 0) throw new Refused('BadOutcome', `a reason of ${String(rec.reason)}`)
-      if (body.kind !== 'change' || body.change.type !== 'remove' || body.change.at !== null || rec.more.length > 0) throw new Refused('BadKind', 'an expiry that is not the remove of a row')
+      if (body.kind !== 'change' || body.change.type !== 'remove' || body.change.at !== null || body.numbers.mark === true || rec.more.length > 0) throw new Refused('BadKind', 'an expiry that is not the remove of a row')
       if (body.change.path.length !== 0) throw new Refused('BadOutcome', 'an expiry with a field path')
       kind = EXPIRY_KIND
     } else if (body.kind === 'change') kind = changeBits(body.change)

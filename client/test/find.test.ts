@@ -16,7 +16,7 @@ import { putLookup, readListing } from '../src/codec/heal.ts'
 import { type CheckAnswer } from '../src/codec/answer.ts'
 import { GOLDEN, parse } from './golden.ts'
 import { Script, keyIn, layout, settled } from './script.ts'
-import { hex } from './bytes.ts'
+import { bytes, hex, refuses } from './bytes.ts'
 
 /** A golden file's message: its whole bytes, and its body past the six bytes of its head. */
 const golden = (name: string): { bytes: Uint8Array, body: Uint8Array, meaning: Record<string, unknown> } => {
@@ -50,6 +50,14 @@ test('LOOKUP and LISTING are wire\'s golden bytes; a listing of machines, of ano
     assert.throws(() => readListing(g.body), (e: unknown) => e instanceof Refused && e.why === why, name)
   }
   assert.ok(new Reader(lookup.body).varint() === 300)
+})
+
+test('a LISTING is refused by wire\'s name, in wire\'s order: a number past 2^53 last, a text\'s own fault before a count past the bytes', () => {
+  const wide = 'ffffffffffffff7f'
+  for (const [body, why] of [
+    [`${wide}0100`, 'UnsafeNumber'], [`${wide}0900`, 'BadCode'], [`${wide}010000`, 'Trailing'], [`${wide}010161`, 'PastEnd'],
+    ['01010901ff', 'NotUtf8'], ['0101098000', 'LongVarint'],
+  ] as const) refuses(() => readListing(bytes(body)), why, body)
 })
 
 test('with no hosts the open asks the default rendezvous with role 3, opens at the listed address, and the directory link closes once no lookup waits', async () => {

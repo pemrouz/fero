@@ -10,7 +10,7 @@
 // The writer puts a whole message, its head and its length included, and leaves the writer as it
 // was when it refuses. The reader takes a message's flags and body as the frame's walk gave them,
 // and must take the whole body (Trailing).
-import { Reader, Refused, type Writer } from './num.ts'
+import { Reader, Refused, SAFE_END, type Writer } from './num.ts'
 import { putText, readText } from './text.ts'
 import { LOOKUP, beginMessage, endMessage } from './frame.ts'
 
@@ -40,14 +40,15 @@ export const putLookup = (w: Writer, number: number, name: string): void => {
 /** A LISTING's body, read strictly. It has no flag: the frame's walk refused any. */
 export const readListing = (body: Uint8Array): Listing => {
   const r = new Reader(body)
-  const number = r.varint()
+  const number = r.varintOrBig()
   const kind = r.u8()
   if (kind === MACHINES) throw new Refused('BadKind', 'a listing of machines, which a client never asks')
   if (kind !== RESOURCE) throw new Refused('BadCode', `a listing of kind ${kind}`)
   const count = r.varintOrBig()
-  if (count > r.left()) throw new Refused('PastEnd')
   const addresses: string[] = []
+  // Each address takes a byte at least, so a count past the bytes left ends in PastEnd.
   for (let i = 0; i < count; i++) addresses.push(readText(r))
   if (!r.done()) throw new Refused('Trailing')
+  if (!(number < SAFE_END)) throw new Refused('UnsafeNumber', 'a lookup number of 2^53 or more')
   return { number, addresses }
 }

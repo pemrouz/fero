@@ -10,7 +10,7 @@ import { type LogRecord, type Outcome, putRecord, readRecord, readOutputSlot, ex
 import { putPosition } from '../src/codec/version.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
 import { putText } from '../src/codec/text.ts'
-import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
+import { hex, bytes, putRefuses, refuses, readRefuses, write } from './bytes.ts'
 
 test('changes: the writer refuses what the read would refuse, and keeps its bytes', () => {
   const c = (over: Partial<Change>): Change => ({ type: 'update', rows: ['u1'], path: [], at: null, value: 1, ...over })
@@ -458,6 +458,14 @@ test('records: an expiry (kind 3) reads as the remove of a whole row with its re
   const upd = expiry('ttl')
   refuses(() => putRecord(new Writer(), { ...upd, body: { kind: 'change', numbers, change: { type: 'update', rows: ['l'], path: [], at: null, value: 1 } } }), 'BadKind')
   refuses(() => putRecord(new Writer(), { ...upd, body: { kind: 'change', numbers, change: { type: 'remove', rows: ['l'], path: ['a'], at: null, value: undefined } } }), 'BadOutcome')
+})
+
+test('records: the writer refuses an expiry on a deriver\'s stream, whose kind byte the read refuses', () => {
+  const rec: LogRecord = {
+    seq: 8, more: new Uint8Array(0), tail: new Uint8Array(0), reason: 'ttl',
+    body: { kind: 'change', numbers: { mark: true, stream: 1n << 63n, number: 8n, floor: 8n }, change: { type: 'remove', rows: ['l'], path: [], at: null, value: undefined } },
+  }
+  putRefuses(putRecord, rec, 'BadKind')
 })
 
 test('records: a whole-row set\'s row end (field 12) and its length (field 15) ride in the tail, behind more-flags bit 0', () => {
