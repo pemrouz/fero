@@ -30,7 +30,7 @@ use wire::line::item;
 use wire::tape::Event;
 use wire::version::Version;
 
-use common::bare::{boot_dir, cluster_up, logs, tokens, until, Draw, Proc, LEASE, PROJECT};
+use common::bare::{boot_dir, cluster_up, logs, tokens, until, Draw, Proc, PROJECT};
 use common::client::{call_under, head, int, part, sealed, write_under, Client};
 use common::grows::{opts, red_rows};
 use common::replay::{replay_dir, Replayed};
@@ -593,8 +593,7 @@ fn three_servers_of_different_widths_serve_one_cluster_through_kills() {
     let dirs: Vec<Scratch> = Scratch::cluster(3);
     let paths: Vec<&Path> = dirs.iter().map(Scratch::path).collect();
     let env = |i: usize| {
-        let mut e = LEASE.to_vec();
-        e.extend([("FERO_BARE_THREADS", "shared"), ("FERO_BARE_CORES", ["2", "3", "4"][i])]);
+        let mut e = vec![("FERO_BARE_THREADS", "shared"), ("FERO_BARE_CORES", ["2", "3", "4"][i])];
         e.extend([("FERO_BARE_MORE", "stock,users"), ("FERO_BARE_METER", "1")]);
         e
     };

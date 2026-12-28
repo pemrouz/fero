@@ -18,7 +18,7 @@ const list = async (asJson: boolean): Promise<number> => {
   const names = up.map((r) => short(r.project))
   // Two folders of one name are told apart by their whole names.
   const nameOf = ({ project }: { readonly project: string }): string => (names.filter((n) => n === short(project)).length > 1 ? project : short(project))
-  for (const r of up) if (r.home === null) note(`${nameOf(r)} is up and does not answer. One started after the last was killed can need about 10 s.`)
+  for (const r of up) if (r.home === null) note(`${nameOf(r)} is up and does not answer. A server waits about 10 s for the rows of one killed before a reboot or in another container.`)
   const all = up.filter((r) => r.home !== null)
   if (asJson) { say(json(all)); return 0 }
   if (all.length === 0) { if (up.length === 0) note(NONE); return 0 }

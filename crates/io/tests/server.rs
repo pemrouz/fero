@@ -1308,10 +1308,10 @@ fn a_start_that_fails_on_the_system_is_refused_config() {
 /// second life's start refuses.
 #[test]
 fn a_real_process_on_a_condemned_dir_exits_1_with_the_name_and_129_in_its_sentence() {
-    use common::bare::{until, Proc, LEASE};
+    use common::bare::{until, Proc};
     let dir = Scratch::new();
     let hosts = ports(1);
-    let first = Proc::start_up(dir.path(), &hosts, 0, LEASE);
+    let first = Proc::start_up(dir.path(), &hosts, 0, &[]);
     first.stop();
     let lives: Vec<u64> = std::fs::read_dir(dir.path())
         .unwrap()
@@ -1320,7 +1320,7 @@ fn a_real_process_on_a_condemned_dir_exits_1_with_the_name_and_129_in_its_senten
     assert_eq!(lives.len(), 1, "one life's folder: {lives:?}");
     let epoch = lives[0];
     std::fs::write(dir.path().join(format!("e{epoch}/condemned-{epoch}")), b"").unwrap();
-    let mut second = Proc::start(dir.path(), &hosts, 0, LEASE);
+    let mut second = Proc::start(dir.path(), &hosts, 0, &[]);
     let end = Instant::now() + Duration::from_secs(30);
     let status = loop {
         if let Some(status) = second.child.try_wait().unwrap() {
@@ -1342,11 +1342,11 @@ fn a_real_process_on_a_condemned_dir_exits_1_with_the_name_and_129_in_its_senten
 /// a dir a live first one holds writes `dir-held (122): ...` and exits 1.
 #[test]
 fn a_real_process_on_a_held_dir_exits_1_with_dir_held_in_its_sentence() {
-    use common::bare::{until, Proc, LEASE};
+    use common::bare::{until, Proc};
     let dir = Scratch::new();
     let hosts = ports(1);
-    let first = Proc::start_up(dir.path(), &hosts, 0, LEASE);
-    let mut second = Proc::start(dir.path(), &hosts, 0, LEASE);
+    let first = Proc::start_up(dir.path(), &hosts, 0, &[]);
+    let mut second = Proc::start(dir.path(), &hosts, 0, &[]);
     let end = Instant::now() + Duration::from_secs(60);
     let status = loop {
         if let Some(status) = second.child.try_wait().unwrap() {

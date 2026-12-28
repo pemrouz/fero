@@ -1,7 +1,7 @@
 // fero.spawn (`spawn.1`; spec/SHELL.md 2.12) over real processes: the reader's other terminal,
 // from code. Copied from v4's api/spawn.test.ts with its four rows; the first runs a plain child
 // with its own clean stop, since v5 has no v4 cluster member, and the fifth is v5's: a stop sent
-// while a child's JavaScript thread is held as long as a restart's lease wait. Every child here
+// while a child's JavaScript thread is held as long as a start's lease wait. Every child here
 // is a whole script written to a scratch folder: what a reader's `node server.ts` or `node
 // check.ts` is.
 import { test, after } from 'node:test'
@@ -147,9 +147,10 @@ console.log('stdin closed')
   }
 })
 
-test('a Ctrl-C sent while the child\'s JavaScript thread is held as long as a restart\'s lease wait (about 10.5 s) is read after it, and the clean stop still ends with exit code 0', LIMIT, async () => {
+test('a Ctrl-C sent while the child\'s JavaScript thread is held as long as a start\'s lease wait (about 10.5 s) is read after it, and the clean stop still ends with exit code 0', LIMIT, async () => {
   // The child takes its Ctrl-C handler, says so, then holds its thread 10.5 s, as a server's
-  // start on a dir after a SIGKILL does (SHELL 7.2). With v4's 5 s grace this stop was a SIGKILL.
+  // start does on a dir whose holder is judged by its lease (SHELL 2.4). With v4's 5 s grace
+  // this stop was a SIGKILL.
   const held = script('held.ts', `process.on('SIGINT', () => { console.log('stopped cleanly'); process.exit(0) })
 console.log('holding')
 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_500)

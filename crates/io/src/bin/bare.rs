@@ -23,9 +23,6 @@
 //! `FERO_BARE_FLUSH_MS=<ms>`, a disk whose every flush takes that long;
 //! `FERO_BARE_FREE=<bytes>`, a disk whose free count is that, fixed, so
 //! another process's writes post no thread (spec/HEAL.md 2.11);
-//! `FERO_BARE_LEASE_MS=<ms>`, a lease that long, touched each twentieth of
-//! it (a restart after a kill waits out the rest of the dead holder's
-//! lease, `dir-lease.6`: up to 10 s with the shell's dials);
 //! `FERO_BARE_LISTEN=1`, the listen call on, whole rows;
 //! `FERO_BARE_FAULT=<path>`, R11's plant (2.9):
 //! once that file is there, the main thread makes a fresh point of
@@ -114,7 +111,7 @@ mod linux {
     use ::io::room::Room;
     use ::io::server::{self, Opts, Server};
     use ::io::timing::AskTimes;
-    use ::io::{lease, sock, tape};
+    use ::io::{sock, tape};
 
     /// A test switch's value from the environment.
     fn switch(name: &str) -> Option<String> {
@@ -224,10 +221,6 @@ mod linux {
         say(&Dials::of(&opts.links, &opts.raft, &opts.run).said());
         opts.raft.transfer =
             switch("FERO_BARE_LEAD").and_then(|v| v.parse::<u32>().ok()).map(|k| (kernel::Dials::EVERY_GROUP, k));
-        if let Some(ms) = switch("FERO_BARE_LEASE_MS").and_then(|v| v.parse::<u64>().ok()) {
-            let lease_ns = ms * 1_000_000;
-            opts.lease = lease::Dials { lease_ns, touch_ns: lease_ns / 20, poll_ns: lease_ns / 60 };
-        }
         let s = match Server::start(opts) {
             Ok(s) => s,
             Err(r) => r.stop(),

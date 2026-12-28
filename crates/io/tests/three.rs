@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use ::io::load::{self, Load};
 use common::bare::{
-    boot_dir, cluster_up, cluster_up_on, group0, load_on, logs, tokens, until, Draw, Proc, LEASE, NAME, PROJECT, WAIT,
+    boot_dir, cluster_up, cluster_up_on, group0, load_on, logs, tokens, until, Draw, Proc, NAME, PROJECT, WAIT,
 };
 use common::server::ports;
 use common::Scratch;
@@ -54,7 +54,7 @@ fn three_servers_keep_counting_through_twenty_kills() {
     let seed: u64 = std::env::var("IO_THREE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
     let mut draw = Draw::new(seed);
     let dirs: Vec<Scratch> = Scratch::cluster(3);
-    let (hosts, mut procs) = cluster_up(&paths(&dirs), |_| LEASE.to_vec());
+    let (hosts, mut procs) = cluster_up(&paths(&dirs), |_| Vec::new());
     let l = load_on(&hosts, 8, 0x7e57_0000 + seed, true);
     for round in 0..20 {
         let base = l.answered();
@@ -82,7 +82,7 @@ fn three_servers_keep_counting_through_twenty_kills() {
             }),
             "seed {seed} round {round}: no commit read"
         );
-        procs[k] = Proc::start_up(dirs[k].path(), &hosts, k, LEASE);
+        procs[k] = Proc::start_up(dirs[k].path(), &hosts, k, &[]);
         assert!(
             until(|| procs[k].at()[0] >= commit),
             "seed {seed} round {round}: server {k} applied {} of {commit}",
@@ -301,7 +301,7 @@ fn a_start_on_a_taken_port_is_tried_again_on_fresh_ports() {
     let tries = std::cell::Cell::new(0);
     let (hosts, procs) = cluster_up_on(
         &paths(&dirs),
-        |_| LEASE.to_vec(),
+        |_| Vec::new(),
         |n| {
             tries.set(tries.get() + 1);
             let mut hosts = ports(n);
@@ -329,7 +329,7 @@ fn a_restart_that_meets_a_taken_port_is_tried_until_it_is_free() {
         thread::sleep(free);
         drop(held);
     });
-    let p = Proc::start_up(dir.path(), &hosts, 0, LEASE);
+    let p = Proc::start_up(dir.path(), &hosts, 0, &[]);
     assert!(start.elapsed() >= free, "it came up on a port that was taken");
     holder.join().unwrap();
     p.stop();
@@ -338,14 +338,14 @@ fn a_restart_that_meets_a_taken_port_is_tried_until_it_is_free() {
 #[test]
 fn two_servers_restarted_with_the_third_down_elect() {
     let dirs: Vec<Scratch> = Scratch::cluster(3);
-    let (hosts, mut procs) = cluster_up(&paths(&dirs), |_| LEASE.to_vec());
+    let (hosts, mut procs) = cluster_up(&paths(&dirs), |_| Vec::new());
     assert!(until(|| procs.iter().any(|p| p.leads0().is_some())), "a leader of group 0");
     assert!(until(|| procs.iter().all(|p| p.at()[1] > 0)), "each copy of group 0 hears its leader");
     thread::sleep(Duration::from_secs(1));
     for p in &mut procs {
         p.kill();
     }
-    let two: Vec<Proc> = (0..2).map(|i| Proc::start_up(dirs[i].path(), &hosts, i, LEASE)).collect();
+    let two: Vec<Proc> = (0..2).map(|i| Proc::start_up(dirs[i].path(), &hosts, i, &[])).collect();
     assert!(until(|| two.iter().any(|p| p.leads0().is_some())), "the two elect no leader of group 0");
     for (i, d) in dirs.iter().take(2).enumerate() {
         let nodes = files_under(d.path(), "node-2-0");
