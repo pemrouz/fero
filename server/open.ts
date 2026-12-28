@@ -177,6 +177,8 @@ const serve = (name: string, o: Readonly<Record<string, unknown>>): Promise<Serv
     return Promise.reject(refused('config', name, { detail: `rows: ${String(rows)}, where its first open in this life gave rows: ${String(first)}` }))
   }
   const opened = m.open(name, rows)
+  // Held from here: another handle's `destroy()` before this open resolves is not the last.
+  m.hold(name)
   if (table !== null) m.giveMethods(name, table)
   // Off, the open resolves at call 8, before its groups are held and applied.
   const ready = rule('open.2', () => opened, Promise.resolve())
@@ -196,9 +198,8 @@ export const serverName = (h: unknown, m: Main): string | null => {
   return x !== undefined && x.main === m && x.live() ? x.name : null
 }
 
-/** A server's handle of `name` on main thread `m`. */
+/** A server's handle of `name` on main thread `m`, which its open holds. */
 const handleOf = (m: Main, name: string): ServerOpened => {
-  m.hold(name)
   let gone = false
   /** The handle's holder in the life's client, made at its first write. */
   let holder: Holder | null = null

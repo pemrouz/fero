@@ -81,6 +81,23 @@ test('destroy() ends one handle; the last closes the resource (open.6)', async (
   })
 })
 
+test('destroy() while another open of the name waits is not the last: the resource stays open (open.6)', async () => {
+  await aroundMain({}, async (line, m) => {
+    const p = fero('orders', { server: true })
+    line.takes.push(take([OPENED, opened(1)]))
+    m.turn()
+    const a = await outcome(p) as ServerOpened
+    line.calls.length = 0
+    const q = fero('orders', { server: true })
+    assert.equal(await a.destroy(), true)
+    const b = await outcome(q) as ServerOpened
+    assert.equal(b.name, 'orders')
+    assert.deepEqual(line.calls, [])
+    assert.equal(await b.destroy(), true)
+    assert.deepEqual(line.calls, [{ call: 'close', res: 1 }])
+  })
+})
+
 test('listen: false is one voter: it opens in a world of one, and is refused in a world of three (open.8)', async () => {
   await aroundMain({ founding: { voters: 1 } }, async (line, m) => {
     const p = fero('orders', { server: true, listen: false })
