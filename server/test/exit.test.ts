@@ -39,8 +39,10 @@ console.log('up')
 
 for (const how of ['throw', 'exit'] as const) {
   test(`a handler's ${how === 'throw' ? 'throw that nothing catches' : 'process.exit()'}, from a timer, ends its server's process, and the tape it leaves holds that call and its write`, { timeout: 120_000 }, async () => {
-    const dir = path.join(scratch, how)
-    fs.mkdirSync(dir)
+    // A folder of its own each, so a store of its own (beside the dir, HEAL 2.3): the other row's
+    // store holds `orders`, and a dir of that store would adopt its id and wait for its copies.
+    const dir = path.join(scratch, how, 'dir')
+    fs.mkdirSync(dir, { recursive: true })
     const host = `127.0.0.1:${await port()}`
     const child = fero.spawn(SERVER, [dir, host])
     let link: { close(): void } | null = null

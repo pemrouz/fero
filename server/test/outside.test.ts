@@ -37,7 +37,11 @@ const at = (ctx: Ctx): At => ctx.at as At
 
 test('a handler that awaits a 20 ms timer, then writes, batches or ends, is answered within 200 ms on a quiet server (spec/SHELL.md 2.8)', { timeout: 120_000 }, async (t) => {
   const host = `127.0.0.1:${await port()}`
-  const s = await fero.server({ project: 'outside-test', hosts: [host], me: 0, dir: scratch })
+  // Inside the scratch folder, so its store (beside the dir, HEAL 2.3) goes with the folder: a
+  // store a run leaves behind holds the names, and the next run's dir would adopt their ids.
+  const dir = path.join(scratch, 'outside', 'm0')
+  fs.mkdirSync(dir, { recursive: true })
+  const s = await fero.server({ project: 'outside-test', hosts: [host], me: 0, dir })
   stop = () => { s.stop() }
   await fero('orders', {
     server: true,
