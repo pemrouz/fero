@@ -867,9 +867,9 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 ### 5.19 Credits and pacing
 
-**Built**, A5's parts 1 and 2: the bytes, picks 2 to 5 and 7 to 12, `load --credit`. **Not built yet**: the client's reads (picks 1, 5 and 6), the world's patch. **Outstanding** means sent and not yet answered.
+**Built**, A5's three parts: the bytes, every pick, `load --credit`. **Not built yet**: the world's patch. **Outstanding** means sent and not yet answered.
 
-**What each rule needs.** Picks 1 to 6 hold `subscribe.33`, `.17`, `.19` and `.34`'s state half; 7 and 8 `admission-credits.1`. Built: `subscribe.33` in `flow`'s seal and `io`'s `credit.rs`, `.34` in `flow`'s `keep`; `admission-credits.1` at `attempts.ts`'s `#paces`, `.2` its deadline, `.3` in `consensus/grant.rs`, `.4` `Queue.over`, `write-surface.12`, `srchi-marks.13` at issue. Waiting on A6, since no log reader reads over a link yet: `.34`'s log half and `srchi-marks.13`'s reader, each a second site of its marker. On A8: the `timeout` option.
+**What each rule needs.** Picks 1 to 6 hold `subscribe.33`, `.17`, `.19` and `.34`'s state half; 7 and 8 `admission-credits.1`. Built: `subscribe.33` in `flow`'s seal, `io`'s `credit.rs` and the client's `subs.ts`, `.34` in `flow`'s `keep` and `reads.ts`, `.17` and `.19` in `client.ts`; `admission-credits.1` at `attempts.ts`'s `#paces`, `.2` its deadline, `.3` in `consensus/grant.rs`, `.4` `Queue.over`, `write-surface.12`, `srchi-marks.13` at issue. Waiting on A6, since no log reader reads over a link yet: `.34`'s log half and `srchi-marks.13`'s reader, each a second site of its marker. On A8: the `timeout` option.
 
 **The picks.**
 
@@ -883,9 +883,9 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 3. **Node seals `flow`'s messages in frames of their own**, so no answer waits for a reader's credit. An answer may then pass a held `DELTA` of an earlier commit; a `get()` still reads at the floor the answer raised (`positions.2`).
 4. **Forms 13 and 14** (SHAPES 10.4; the link `u32`). When the link thread first holds a frame of a link, it sends form 13 to each kernel thread with a sub on it (handed a `SUB` of it), and to one that gets a sub later; once nothing is held, form 14. Under `one`, thread 0 takes both. Each is an input on its thread's tape, replayed and stepped; the world's stand-in (`full_threads.rs`) makes it as form 9. No other tape byte is added.
 5. **A paused thread** (`flow`, between the two) frames nothing for that link. Its runs wait in the ring, and form 14 goes on from there with `DELTA`s. When the ring drops a batch a paused state sub is owed, the sub **skips**: its owed runs go, and at form 14 it takes a fresh picture on the same sub. Only a sub owed a run of it skips, and only its runs go; a paused link past its cap still sends its `END`s.
-   - The picture is what already merges by row: Node's `Hold` walk and `flow`'s parts (`snap.rs`) give each row once, at its newest, and the client's fold (`picture.ts`) puts only rows whose version differs and drops those gone. So the app sees one change a row, once the client takes a `SNAP` on a live sub.
+   - The picture is what already merges by row: Node's `Hold` walk and `flow`'s parts (`snap.rs`) give each row once, at its newest, and the client's fold (`reads.ts`) puts only rows whose version differs and drops those gone, so the app sees one change a row.
    - A picture under way is kept: what its sub is owed past it, and its saved rows, count in its queue, so a reader too slow for one picture is still cut `backpressure` at 8 MiB.
-6. **The client frees** a message's bytes once its frame's fold has returned, sinks included, so a slow sink paces its link (`subscribe.17`). It sends a `CREDIT` once a quarter of W, or all it was sent, is freed. **At a retry** (`subscribe.19`), a sub that leaves a server leaves no credit there: its late messages are freed as they are dropped. A link that ends takes its credit with it; a new link starts with the whole W.
+6. **The client frees** a message's bytes once its frame's fold has returned, sinks included, so a slow sink paces its link (`subscribe.17`). It sends a `CREDIT` once a quarter of W, or all it was sent, is freed: between frames all is, so a turn that freed bytes sends one; the quarter binds a drain from a sink. **At a retry** (`subscribe.19`), a sub that leaves a server leaves no credit there: its late messages are freed as they are dropped. A link that ends takes its credit with it; a new link starts with the whole W.
 
 *The grant for writes:*
 
@@ -919,7 +919,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 - **A link with no `CREDIT` costs what it did** (callgrind, the crates' `tests/count.rs`, against c33c1c3c). Met *(counted)*: a batch's `step` 34,800 to 34,811, `seal` 11,640 to 11,615; a link thread's frame out 3,921 to 3,890, in 4,903–4,923 to 4,905; a credited one 8,875 to 9,078.
 - **Recorded, not bars**: a reader that stops for 1, 10 and 60 s under PERF-11's writer: its time to catch up, whether it skipped, its picture's bytes, and the most memory the server holds for it.
 
-**The build**: 1 to 5 built (`wire`, the client's writes, the kernel, `flow`, `io` and `load --credit`); 6, the client's reads, picks 1, 5 and 6 (450, *a guess*); 7, the world's patch (450), then the lines.
+**The build**: 1 to 6 built; 7, the world's patch (450, *a guess*), then the lines.
 
 ## 6. Order of work
 

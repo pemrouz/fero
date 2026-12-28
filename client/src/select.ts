@@ -77,13 +77,14 @@ export class Selections {
   /** The drain's part. */
   send(): void { this.#subs.send() }
 
-  /** A `SNAP`, `DELTA` or `END` on `link`. A throw closes the link. */
-  message(link: Link, m: Message): void {
+  /** A `SNAP`, `DELTA` or `END` on `link`; false for a late one, dropped. A throw closes the link. */
+  message(link: Link, m: Message): boolean {
     const s = this.#subs.find(link, m)
-    if (s === null) return
+    if (s === null) return false
     s.sel.reads.frame(s, m)
     // An END to send, or a subscription to send again at once, asks for a drain.
     if (this.#subs.due()) this.#net.poke()
+    return true
   }
 
   /** A link is lost: each subscription on it, or waiting on it, goes elsewhere. */

@@ -8,8 +8,12 @@
 // it, so no copy waits on a link: one that would outlive its attempt could leave after the
 // attempt ended. The messages of one turn leave in one frame, or in more only past the frame
 // cap (`write-surface.13`). The live link's `SUB`s and `END`s go the same way, each `SUB`
-// numbered by the link from 0 (SHAPES 7.6 field 1). A frame the codec refuses, by its checksum or any read, closes the
-// link (`links.3`); client.ts closes it.
+// numbered by the link from 1, since sub 0 names the link (SHAPES 7.6 field 1). A frame the codec
+// refuses, by its checksum or any read, closes the link (`links.3`); client.ts closes it.
+//
+// **Its credit** (spec/SURFACE.md 5.19 picks 1 and 6). Before its first `SUB` a link sends its
+// window, a `CREDIT` of W bytes, and then a `CREDIT` of the bytes of `flow`'s messages freed since
+// its last; client.ts frees them. A link that ends takes its count with it.
 //
 // A directory link (spec/HEAL.md 2.13, "Finding") is one to a `rendezvous` address, apart from the
 // servers' links: its HELLO has role 3, and it carries only the client's LOOKUPs and the
@@ -20,6 +24,7 @@ import { Writer } from './codec/num.ts'
 import { CAP, HEAD, VERSION, beginFrame, endMessage, readFrame, sealFrame, type Message } from './codec/frame.ts'
 import { crc32, crcUpdate } from './codec/crc.ts'
 import { type Hello, type Role, putHello } from './codec/link.ts'
+import { putCredit } from './codec/flow.ts'
 import { type AskBody, type AskHead, beginAsk, putAskBody } from './codec/ask.ts'
 import { type Hint } from './opens.ts'
 import { type Attempt } from './attempt.ts'
@@ -35,6 +40,14 @@ export type Sent = SentCopy | { attempt: null, copy: number, left: boolean, hint
 export type LinkState = 'dialing' | 'up' | 'closed'
 
 export const ZERO16 = new Uint8Array(16)
+
+/**
+ * A link's window, W (spec/SURFACE.md 5.19 pick 1): 2 MiB, `flow`'s `FRAME_BUDGET`, the most of its
+ * messages a frame holds, so a frame always fits an empty window. Fixed, with no key (V5-93).
+ */
+export const WINDOW = 2 * 1024 * 1024
+/** A free of this many bytes goes even while a frame of its link is in its fold (pick 6). */
+const QUARTER = WINDOW / 4
 
 /** One link to one server, or to a directory. */
 export class Link {
@@ -53,8 +66,12 @@ export class Link {
   readonly checked = new Set<string>()
   /** The resources whose check was answered here: a `SUB` goes only on such a link (2.2, 2.8). */
   readonly known = new Set<string>()
-  /** The next subscription number (SHAPES 7.6 field 1): from 0, and none is named twice. */
-  nextSub = 0
+  /** The next subscription number (SHAPES 7.6 field 1): from 1, sub 0 being the link's, and none is named twice. */
+  nextSub = 1
+  /** Whether its window went (`subscribe.33`). */
+  #windowed = false
+  /** The bytes of `flow`'s messages freed since its last `CREDIT` (`subscribe.17`). */
+  freed = 0
   /**
    * The subscriptions this link names now, by number, and a subscription's number before its
    * present one while a late frame for it may still come (subs.ts). An ended subscription's
@@ -101,6 +118,29 @@ export class Link {
   message(put: (w: Writer) => void): void {
     if (this.state !== 'up') throw new Error(`fero: a message put on link ${this.id}, which is not up`)
     put(this.#out)
+    this.#ends.push(this.#out.n)
+  }
+
+  /** Puts its window, once, before its first `SUB` (`subscribe.33`). Only on a link that is up. */
+  putWindow(): void {
+    if (this.#windowed) return
+    this.#windowed = true
+    this.#credit(WINDOW)
+  }
+
+  /**
+   * Puts a `CREDIT` of what it freed, once a quarter of W is, or all it was sent (pick 6): all,
+   * but while a frame of it is in its fold (`folding`). Only on a link that is up.
+   */
+  credit(folding: boolean): void {
+    if (this.freed === 0 || (folding && this.freed < QUARTER)) return
+    this.#credit(this.freed)
+    this.freed = 0
+  }
+
+  /** One `CREDIT`, written in place among the turn's messages. */
+  #credit(bytes: number): void {
+    putCredit(this.#out, bytes)
     this.#ends.push(this.#out.n)
   }
 
@@ -266,13 +306,18 @@ export class Links {
     }
   }
 
-  /** The turn's output: each link that is up seals its messages into its frame. */
-  drain(): Drained {
+  /**
+   * The turn's output: each link that is up puts the `CREDIT` of what it freed, then seals its
+   * messages into its frame. `folding` is a link whose frame is in its fold, if any.
+   */
+  drain(folding: Link | null): Drained {
     const out: Drained = { dial: this.#dial, frames: [], close: this.#close }
     this.#dial = []
     this.#close = []
     for (const link of this.#all.values()) {
-      if (link.state !== 'up' || !link.waiting()) continue
+      if (link.state !== 'up') continue
+      link.credit(link === folding)
+      if (!link.waiting()) continue
       for (const bytes of link.seal()) out.frames.push({ link: link.id, bytes })
     }
     return out

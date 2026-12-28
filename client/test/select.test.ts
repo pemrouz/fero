@@ -19,7 +19,7 @@ test('a whole resource is one SUB per group, selector 1, state mode, an empty cu
   await settle()
   assert.deepEqual(s.subs.map((x) => [x.sub.selector, x.sub.mode, x.sub.group, x.sub.cursor.length, x.sub.key]), [[WHOLE, STATE, 0, 0, null], [WHOLE, STATE, 1, 0, null]])
   assert.deepEqual([...s.subs[0]!.sub.resource], [...s.idOf('orders')], 'the resource id from its check')
-  assert.deepEqual(s.subs.map((x) => x.sub.sub), [0, 1], 'a link counts its subscriptions from 0')
+  assert.deepEqual(s.subs.map((x) => x.sub.sub), [1, 2], 'a link counts its subscriptions from 1: sub 0 is the link\'s')
   s.answer(whole(s, 0))
   await go(s)
   assert.throws(() => h.value, (e: unknown) => e instanceof FeroError && e.code === 'not-ready', 'one group\'s picture is not the whole')
@@ -550,7 +550,7 @@ test('the last disconnect sends END on each subscription at once, and the rows n
   b.disconnect()
   b.disconnect()
   await settle()
-  assert.deepEqual(s.ends.map((e) => [e.end.sub, e.end.code]).sort(), [[0, END_CODE], [1, END_CODE]])
+  assert.deepEqual(s.ends.map((e) => [e.end.sub, e.end.code]).sort(), [[1, END_CODE], [2, END_CODE]])
   assert.deepEqual(s.client.reads.held('orders'), [])
   assert.equal(s.client.reads.live, 0)
   await a.closed
