@@ -111,6 +111,11 @@ test('dial: one the other side never answers is a link down after DIAL_MS, so it
   // It listens for one, and never runs again to take any: the system leaves what comes past that waiting.
   const c = spawn(process.execPath, ['-e', 'const s = require(\'net\').createServer(); s.listen(0, \'127.0.0.1\', 1, () => { require(\'fs\').writeSync(1, String(s.address().port)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0) })'], { stdio: ['ignore', 'pipe', 'inherit'] })
   const links: Dialed[] = []
+  // One that is answered is no link down, however long it is up.
+  const s = net.createServer((x) => { x.on('error', () => {}) })
+  await new Promise<void>((ok) => { s.listen(0, '127.0.0.1', ok) })
+  const said: string[] = []
+  links.push(dial(`127.0.0.1:${(s.address() as net.AddressInfo).port}`, { up: () => { said.push('up') }, data: () => {}, down: () => { said.push('down') } }))
   try {
     const port = await new Promise<string>((ok) => { c.stdout.once('data', (b: Buffer) => { ok(b.toString()) }) })
     const t0 = performance.now()
@@ -119,8 +124,11 @@ test('dial: one the other side never answers is a link down after DIAL_MS, so it
     const took = performance.now() - t0
     assert.ok(ups < 5, 'one was left waiting')
     assert.ok(took > DIAL_MS - 100 && took < DIAL_MS + 2000, `it went down after ${Math.round(took)} ms`)
+    await new Promise((ok) => { setTimeout(ok, 200) })
+    assert.deepEqual(said, ['up'])
   } finally {
     for (const l of links) l.close()
+    s.close()
     c.kill('SIGKILL')
   }
 })
@@ -450,7 +458,7 @@ const freePort = async (): Promise<number> => {
 
 /**
  * A child Node process that starts the live client, opens `orders` on `address`, prints `opened`
- * once the open resolves, and, with `close`, then closes its link. `opened` settles at that line, or
+ * once the open resolves, and then closes its link, or with no `close` makes a write. `opened` settles at that line, or
  * once the child ends without it. `exited` gives its output, its exit code and how long it ran, or
  * `null` for the code if it had not exited within `ms`.
  */
@@ -462,9 +470,9 @@ const client = (address: string, close: boolean, ms: number): { opened: Promise<
     `import { startClient, stopClient } from ${src('live.ts')}`,
     `import { open } from ${src('index.ts')}`,
     'startClient(\'p\')',
-    `await open('orders', { hosts: ${JSON.stringify(address)} })`,
+    `const orders = await open('orders', { hosts: ${JSON.stringify(address)} })`,
     'console.log(\'opened\')',
-    close ? 'stopClient()' : '',
+    close ? 'stopClient()' : 'await orders.set([\'k\'], 1)',
   ].join('\n'))
   const t0 = performance.now()
   const c = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -501,7 +509,7 @@ test('a client started with no server up waits, dialing, and its open settles on
   }
 })
 
-test('an idle client holds no process: its open resolved and nothing waiting, it exits by itself with its server up', { timeout: 30_000 }, async () => {
+test('an idle client holds no process: its open and a write resolved and nothing waiting, it exits by itself with its server up', { timeout: 30_000 }, async () => {
   const port = await freePort()
   const srv = await doneServer(port)
   const c = client(`127.0.0.1:${port}`, false, 10_000)
@@ -512,7 +520,8 @@ test('an idle client holds no process: its open resolved and nothing waiting, it
     assert.equal(r.code, 0, `the child exits 0 by itself: code ${r.code} after ${Math.round(r.ms)} ms, its output: ${r.out}`)
     assert.match(r.out, /^opened$/m, 'the open resolved')
     const took = Math.round(performance.now() - opened)
-    assert.ok(took < 5000, `within 5 s of its open: ${took} ms`)
+    // Well under the lease's next renew, a third of its 10 s, which would let it go too.
+    assert.ok(took < 2000, `within 2 s of its open: ${took} ms`)
   } finally {
     c.kill()
     srv.close()

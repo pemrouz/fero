@@ -12,6 +12,7 @@ import path from 'node:path'
 import { fero, type ServerOpened, type Spawned } from '../index.ts'
 import { slotOfText } from '../../client/src/codec/slot.ts'
 import { stopShell } from '../shell.ts'
+import { liveClient, stopClient } from '../../client/src/live.ts'
 import { endAll, port, until } from './real.ts'
 
 /** The lens as app code holds it, untyped. */
@@ -60,9 +61,11 @@ test('a check before the app\'s open is answered retry, and the open resolves on
 })
 
 test('a name the app opened and closed in this life is wrong-cluster', { timeout: 60_000 }, async () => {
+  stopClient()
   const items = await fero('items', { server: true }) as ServerOpened
   assert.equal(await items.close(), true, 'the last handle closes the name')
   await assert.rejects(fero('items', { hosts: host }), (e: unknown) => (e as { code?: string }).code === 'wrong-cluster')
+  assert.equal(liveClient(), null, 'the client of an only open that was refused has ended')
 })
 
 test('with two hosts, one holding the name and never opening it, the open resolves at the other', { timeout: 60_000 }, async () => {

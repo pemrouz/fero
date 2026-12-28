@@ -11,11 +11,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { FeroError, fero, op, type ServerOpened } from '../index.ts'
-import { currentMain } from '../main.ts'
+import { Main, currentMain } from '../main.ts'
 import { health, settingsNow } from '../shell.ts'
 import { liveClient } from '../../client/src/live.ts'
 import { endAll, port, until } from './real.ts'
 
+// What this machine's variables say is no part of these tests.
+for (const k of ['FERO_HOSTS', 'FERO_PROJECT', 'FERO_RENDEZVOUS', 'FERO_RUN']) Reflect.deleteProperty(process.env, k)
 const LIMIT = { timeout: 60_000 }
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-live-'))
 after(() => {
@@ -35,10 +37,13 @@ const led = (name: string): Promise<void> => until('both groups led here', () =>
 test('a server and a client in one process: each starts at its first open, a client\'s write is seen by both, and each ends at its own last close', LIMIT, async () => {
   const at = await place()
   assert.equal(settingsNow(), null)
+  const listeners = (): number => process.listenerCount('SIGINT')
+  const before = listeners()
   const served = await fero('orders', { server: true, ...at }) as ServerOpened
   await led('orders')
   const h = health()
   assert.ok(h.durable !== null, 'the journal\'s durable mark')
+  assert.equal(listeners(), before + 1)
   assert.deepEqual(h.groups.filter((g) => g.name === 'orders').map((g) => g.group).sort(), [0, 1], 'both groups of orders, named')
   assert.ok(h.groups.every((g) => /^[0-9a-f]{32}$/.test(g.id)), 'each id in hex')
 
@@ -63,6 +68,7 @@ test('a server and a client in one process: each starts at its first open, a cli
   assert.ok(settingsNow() !== null, 'the server runs on')
   assert.equal(await served.close(), true)
   assert.equal(settingsNow(), null, 'and ended with its last')
+  assert.equal(listeners(), before, 'Ctrl-C is Node\'s own again')
   assert.throws(() => health(), /no server runs/)
   // The rows are there for the next.
   const again = await fero('orders', { server: true, ...at }) as ServerOpened
@@ -110,6 +116,11 @@ test('an open that is refused, and a start that fails, leave no server, and the 
   // The system's words are in the message (V5-61).
   await no({ dir: path.join(scratch, 'no', 'such', 'dir') }, /the server did not start: .*No such file or directory/)
   assert.equal(settingsNow(), null)
+  // A fault of the line's is thrown as it was, and holds no process.
+  const { open } = Main.prototype
+  Main.prototype.open = () => { throw new Error('the line refused') }
+  try { assert.throws(() => { void fero('orders', { server: true, ...at }) }, /the line refused/) } finally { Main.prototype.open = open }
+  await until('the server ended', () => settingsNow() === null)
   await (await fero('orders', { server: true, ...at })).close()
 })
 
