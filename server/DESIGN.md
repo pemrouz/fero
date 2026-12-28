@@ -367,7 +367,7 @@ Any other line call, a close too, may come between turns. It is the next input.
 - It is made at the first read of a handle's `data`, over both groups. The handles of one name share one read-only source, keyed by text. A system resource has none.
 - Every source of a life commits on one `data` Runtime, made for that life. A world runs three servers in one heap, and `data`'s own default Runtime would join them.
 - If the app disposes the source, the next read of `data` makes a fresh one over the same backing. The old source and its views stay disposed. A source that broke is kept, so its fault reaches the app. Whether a handle's type offers `dispose` at all is an owner's point (7.3).
-- `#groups` has keys of two steps, so it is not backed (`data-store.6`, slice 4); the deriver reads it by call 6.
+- `#groups` has keys of two steps, so it is not backed: `data`'s two levels are at the pin (`data-store.6`), and the server's backing gives no pairs yet (slice 4). The deriver reads it by call 6.
 
 #### What each `data` ask becomes
 
