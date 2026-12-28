@@ -405,6 +405,8 @@ export class Main {
   #item(it: Item): void {
     // A resource's take is told at the first item that is not its notices (pick 8).
     if (it.kind !== NOTICES && it.kind !== AGAIN) this.#tell()
+    // A sink of that take may have stopped the server: no handler starts after it.
+    if (this.#ended) return
     switch (it.kind) {
       case LEADERSHIP: {
         // A loss, or a gain in a later term, ends the group's runs (2.9 step 7); its own asks

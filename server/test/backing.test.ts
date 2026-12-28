@@ -465,6 +465,28 @@ test('a take split over three calls 2 is told once, the middle call\'s notices a
   })
 })
 
+test('a sink that stops the server as a take is told: no call of that take starts a handler after the stop', async () => {
+  await withData(async ({ line, m, rows }) => {
+    rows.put('p0', 1)
+    let ran = 0
+    void fero('orders', { server: true, methods: { go() { ran++ } } })
+    line.takes.push(take([LEADERSHIP, leadership(0, true, 1)], [LEADERSHIP, leadership(1, true, 1)], [OPENED, opened(1)]))
+    m.turn()
+    await settle()
+    let n = 0
+    m.data('orders').connect({}, () => { if (n++ > 0) m.end() })
+    const told = rows.take([['p0', 2]], 'listened')
+    const call = take([CALL, callItem(9, 1, 'go', null, ['p0'])])
+    const both = new Uint8Array(told.length + call.length)
+    both.set(told)
+    both.set(call, told.length)
+    line.takes.push(both)
+    m.turn()
+    assert.equal(m.ended, true)
+    assert.equal(ran, 0)
+  })
+})
+
 test('an item that does not read throws before begin; a notice data refuses aborts the take, and the source stays broken', async () => {
   await withData(({ line, m, rows }) => {
     rows.put('p0', 1)
