@@ -126,7 +126,7 @@ A write is checked in full before it takes a number (`write-surface.3`). One tha
 3. The value's one encode: `unencodable`, `too-large`.
 4. The queue: `backpressure`.
 
-**The key.** A row's key is one step (two only in `#groups`, `record-key.1`), and its first step names its partition and slot. A number step becomes its text (`write-surface.1`). `invalid-key`: an empty step, one of the twelve names every object inherits (`INHERITED`), a number of 2^53 or more in size, and a step `String` cannot read. The names are refused here so that a user meets one code; the kernel's `bad-key` is for clients that do not check. A write on the root is `bad-path`, and its hint names the ways that work (`write-surface.5`).
+**The key.** A row's key is one step (`record-key.1`), and its first step names its partition and slot. A number step becomes its text (`write-surface.1`). `invalid-key`: an empty step, one of the twelve names every object inherits (`INHERITED`), a number of 2^53 or more in size, and a step `String` cannot read. The names are refused here so that a user meets one code; the kernel's `bad-key` is for clients that do not check. A write on the root is `bad-path`, and its hint names the ways that work (`write-surface.5`).
 
 **The value** is `unencodable` when the codec has no form for it (a bigint, a function, a lens, a `Date`, a `Map`) or when it nests past 60, its path counted. A `Proxy` cannot be told from the plain object it shows, so it is written as that object.
 
@@ -173,7 +173,7 @@ A session is 8 random bytes with bit 63 clear, new at each process life (`client
 
 Each copy works out afresh, at its send:
 
-- **the number before it**: the highest lower number that is not a hole, else 0, and 0 at a life's first ask to a slot (`stream-numbers.2`, `stream-numbers.3`);
+- **the number before it**: the highest lower number that is not a hole (on a deriver's stream, hole or not), else 0, and 0 at a life's first ask to a slot (`stream-numbers.2`, `stream-numbers.3`);
 - **the floor**: the lowest number still open, below which the server may forget (`stream-numbers.9`);
 - its copy number, and its time left: a call's deadline less now, or a write's resend span, drawn once a client from 1,000 to 2,000 ms so that clients do not resend together.
 
@@ -222,13 +222,15 @@ A write told `unknown` waits the same 50 ms and goes again with the same number:
 
 A hole is a number the server will never have, so the next copy's "number before" passes over it. These make one:
 
-- a refusal of copy 0 (`client-sessions.7`, the writer's half). Not a marked write's `conflict`, `absent-row`, `bad-shape`, `bad-key` or `sparse-hole`: the leader logs those on every copy (`srchi-marks.6`);
+- a refusal of copy 0 (`client-sessions.7`, the writer's half);
 - a not-now code (70 to 89) or `wrong-cluster`, on any copy: the leader gives it before it reads the stream's table, and logs nothing;
 - a call's `too-large`, on any copy: no batch can hold its record, so the leader logs none ([SHELL](../spec/SHELL.md) 2.6);
 - a call's `unknown`, its deadline or its lost link;
 - an attempt that never left, and one answered `closed`.
 
 A hole that turns out to be in the log does no harm: it only lowers the next ask's number before.
+
+A deriver's stream passes over none. A write of its that left no record will be made again, by the next life, under the same number; a later one that landed first would raise the mark over it, and the write made again would read as a repeat and be lost. So the later ones name it, meet `gap`, and end with the life.
 
 #### Routing
 
@@ -381,9 +383,9 @@ Then it joins. In state mode a one-time read, an empty cursor, or a cursor below
 
 #### Reading the log below the ring
 
-Only the local link does this, for a deriver. `NeedLog` names `to`, the ring's first entry. Node gives `LogFrom` (the log's first kept index and each slot's position at the cut), then `Past` for every index up to `to`, empty entries too.
+Only the local link does this, for a deriver. `NeedLog` names `to`, the ring's first entry. Node gives `LogFrom` (the log's first kept index and each slot's last change below it), then `Past` for every index up to `to`, empty entries too.
 
-- A cursor below the cut, or a log that starts past `to`: `END expired`, with the earliest positions still held.
+- A cursor below a change that was cut: `END expired`, with those places. An outcome or a bare mark under the cut is no change, so a reader past the changes goes on: from the log's start, or from the ring when the log starts past `to`.
 - From the first batch with a record past the cursor, each goes up whole and in order (`subscribe.6`).
 - An index already fed is passed over, and so is a repeated `LogFrom` that starts at or below the next index. An index past the next, or a `Past` before `LogFrom`: `retry`. An entry that does not read: `retry` and a `Fault`, and the group is served on.
 - When the ring drops a batch meanwhile, `to` rises and `NeedLog` comes again. At `to` the reader joins the ring.

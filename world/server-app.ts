@@ -29,10 +29,9 @@
 // hand-in's is.
 //
 // The deriver's (server/derive/DESIGN.md 5.1), in a configuration with a deriver and
-// the TypeScript clients: each life opens `#groups` as it opens `#sessions`, and once its opens
-// of `orders` resolve writes its own rows there, `r<n>.<life>` set to the life, `x<n>.<life>` set
-// to 1, then `r<n>.<life>` removed, each to end `done`; a deriving server's life calls
-// `derive(orders, totals, fn)` once both opens resolve.
+// the TypeScript clients: each life, once its opens of `orders` resolve, writes its own rows there,
+// `r<n>.<life>` set to the life, `x<n>.<life>` set to 1, then `r<n>.<life>` removed, each to end
+// `done`; a deriving server's life calls `derive(orders, totals, fn)` once both opens resolve.
 //
 // Its pick 3, in `behind`, `cut` and `cut-one`: each life of server 0, once its `fn`
 // has run 4 records, stops its deriver and writes 64 rows of `orders` one at a time, `b<n>.<life>.<k>`
@@ -64,7 +63,7 @@ import { EXTRA, PARTS } from './wasm.ts'
 import { derive } from '../server/derive/index.ts'
 import type { Keep } from './app.ts'
 import { type Entry, type Runner } from '../server/derive/derive.ts'
-import { type Derivation, GROUPS, NAME, SOURCE, TARGET } from './derive.ts'
+import { type Derivation, NAME, SOURCE, TARGET } from './derive.ts'
 import { type Pause } from './wasm.ts'
 import { mono } from '../client/src/world.ts'
 
@@ -321,7 +320,6 @@ export class ServerApp {
         else this.fault ??= `monitor: world: server ${this.at}: ${UNBOUND} refused with ${e instanceof FeroError ? e.code : String(e)}, not unbound`
       })
     if (this.#sessions) this.#main.system('#sessions')
-    if (this.#derivation !== null) this.#main.system(GROUPS)
   }
 
   #open(name: string): void {

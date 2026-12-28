@@ -377,9 +377,8 @@ for (const threads of ['group', 'shared4'] as const) test(`what a life's threads
   red(with1(0, 1, 2, { tape: took }), /^view base-1: a hand-off of form 1: server 0 life 1 thread 1 sent it to thread 2 at input \d+, which never took it and took a later one$/, 'a hand-off passed over')
   // One passed over after others were taken is red too, not the first alone.
   const known = records(whole.servers[0]?.[0]?.views().sent[1] as Uint8Array).filter((x) => x.kind === 6 && x.bytes[20] === 1).map((x) => Buffer.from(x.bytes.subarray(20)))
-  assert.ok(known.length >= 3, `three hand-offs of form 1 from one thread: ${known.length}`)
-  const second = known[1] as Buffer
-  assert.equal(known.filter((x) => x.equals(second)).length, 1, 'a hand-off with bytes of its own')
+  const second = known.slice(1, -1).find((x) => known.filter((y) => y.equals(x)).length === 1)
+  assert.ok(second !== undefined, 'a hand-off with bytes of its own, not the first and not the last')
   red(with1(0, 1, 2, { tape: (evs) => bytes(evs.filter((ev) => ev.kind !== HAND || !second.equals(ev.body))) }), /^view base-1: a hand-off of form 1: server 0 life 1 thread 1 sent it to thread 2 at input \d+, which never took it and took a later one$/, 'a later hand-off passed over')
   // Each form a thread alone sends (spec/SHELL.md 2.15) needs its sender.
   for (const form of [1, 2, 5, 6, 8]) red(with1(0, 1, 1, { tape: (evs) => [...bytes(evs), Uint8Array.from([HAND, 22, form, 1, ...new Array<number>(20).fill(0)])] }), new RegExp(`^view base-1: a hand-off of form ${form}: server 0 life 1 thread 1 took it at input \\d+, and no thread sent it$`), `form ${form} that no thread sent`)
@@ -479,7 +478,7 @@ test('a real run\'s folder says how its groups sat on their threads, or is refus
 
 // What a hard kill's lost tape ends excuse on a real run (spec/SHELL.md 2.15; spec/DEBUGGER.md 4,
 // rule 1): what the ends of the tapes that lost them can hold, and no more. The runs are a seed's,
-// read as a real run's, each tape ended as a clean stop ends it or cut: seed 1, whose runs hold
+// read as a real run's, each tape ended as a clean stop ends it or cut: seed 10, whose runs hold
 // every case under both settings.
 for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tape ends excuse what they can hold alone: an ask, a hand-off and a seal, under ${threads}`, async (t) => {
   const r = runner(t, threads)
@@ -487,11 +486,11 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
   let trace: SeedTrace
   try {
     await r.load()
-    ;({ trace } = await seedTrace(r, sim, 'base', 1))
+    ;({ trace } = await seedTrace(r, sim, 'base', 10))
   } finally {
     r.close()
   }
-  const src = worldSource(sim, 'base-1', trace)
+  const src = worldSource(sim, 'base-10', trace)
   const { frame: FRAME, part: PART, hand: HAND, digest: DIGEST } = TAPE
   /** A link's down (SHAPES 11.10), its own number here: the viewer reads it by `TAPE`'s. */
   const LINK_DOWN = 10
@@ -516,7 +515,7 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
    * down comes last, whether its one digest is the clean stop's own, and its sent view.
    */
   interface Change { readonly keep?: (e: number) => boolean, readonly bare?: number, readonly lost?: boolean, readonly down?: number, readonly short?: boolean, readonly sent?: (x: ReturnType<typeof records>[number], i: number) => boolean }
-  const real = (s: number, l: number, change: Record<number, Change>): Trace => new Trace('base-1', {
+  const real = (s: number, l: number, change: Record<number, Change>): Trace => new Trace('base-10', {
     run: null,
     history: undefined,
     servers: lives.map((ls, i) => ls.map(({ x, views, evs }) => {

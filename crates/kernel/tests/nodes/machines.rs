@@ -169,6 +169,7 @@ fn n_machines_a_copy_follows_and_votes_before_each_host_is_known() {
     // It never stands while OTHER is unheard, not even when told to.
     let now = peers::timeout_now(key, peer, 30, 2);
     assert_eq!(t.frame(5, &framed(&now, 1)), []);
+    t.durable();
     assert!(!verbs_on(&t, 5).iter().any(|m| m.0 == frame::VOTE), "it stood with no voters");
     // OTHER's HELLO: each host has a row, and the copy's voters are theirs,
     // which moves what its floor reads, so the next tick looks at it.
@@ -177,6 +178,7 @@ fn n_machines_a_copy_follows_and_votes_before_each_host_is_known() {
     assert_eq!(t.step(NodeIn::LinkUp { link: 6, hello: &hello_on(OTHER, [3; 16]) }), []);
     t.tick(3);
     assert_eq!(t.frame(5, &framed(&now, 1)), []);
+    t.durable();
     for link in [5, 6] {
         assert!(verbs_on(&t, link).iter().any(|m| m.0 == frame::VOTE), "no vote asked on {link}");
     }

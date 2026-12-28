@@ -7,8 +7,8 @@
 //! heal's end, the new machine, a voter of no copy, behind.
 //!
 //! The soft directory's worlds, beside them: `directory` green, and red by
-//! `directory` (3) with `soft-directory.1` or `.5` off on every seed, and
-//! with `.3` off only where the host's table ended; `dirhost` red at its end
+//! `directory` (3) with `soft-directory.1` off on every seed, with `.5` off
+//! on nearly every one, and with `.3` off only where the host's table ended; `dirhost` red at its end
 //! by `voters` (2) alone, and by (3) with `.3` or `.6` off.
 
 use core::panic::AssertUnwindSafe;
@@ -72,26 +72,31 @@ fn three(red: Option<&String>) -> bool {
 }
 
 /// `directory` (spec/HEAL.md 5.1): green on seeds 1 to 20; `.1` off (no
-/// announcement at an open) and `.5` off (no withdrawal at a close, of the
-/// life's `extra` at least) red by (3) on each. `.3` off (no announcement
-/// on a new link) is red by (3) only where a crash ended the host's table,
-/// and on some seed; a seed whose servers all opened again after the last
-/// take-over announces everything by `.1`, so it stays green.
+/// announcement at an open) red by (3) on each. `.5` off (no withdrawal at
+/// a close, of the life's `extra` at least) is green only where the host's
+/// table ended after the last `extra` closed: no one tells the new table of
+/// it. `.3` off (no announcement on a new link) is red by (3) only where a
+/// crash ended the host's table, and on some seed; a seed whose servers all
+/// opened again after the last take-over announces everything by `.1`, so
+/// it stays green.
 fn directory_is_green_and_red_by_three_with_a_marker_off(setting: Setting) {
-    let mut red3 = 0;
+    let (mut red3, mut red5) = (0, 0);
     for seed in 1..=20 {
         let (_, red) = run(FullConfig::DIRECTORY, setting, seed, None);
         assert_eq!(red, None, "seed {seed}");
-        for plant in ["soft-directory.1", "soft-directory.5"] {
-            let (_, red) = run(FullConfig::DIRECTORY, setting, seed, Some(plant));
-            assert!(three(red.as_ref()), "seed {seed} {plant}: {red:?}");
-        }
+        let (_, red) = run(FullConfig::DIRECTORY, setting, seed, Some("soft-directory.1"));
+        assert!(three(red.as_ref()), "seed {seed}: {red:?}");
+        let (e, red) = run(FullConfig::DIRECTORY, setting, seed, Some("soft-directory.5"));
+        let ended = red.is_none() && e.world().counters.host_ends > 0;
+        assert!(ended || three(red.as_ref()), "seed {seed}: {red:?}");
+        red5 += u32::from(red.is_some());
         let (e, red) = run(FullConfig::DIRECTORY, setting, seed, Some("soft-directory.3"));
         assert!(red.is_none() || three(red.as_ref()), "seed {seed}: {red:?}");
         assert!(red.is_none() || e.world().counters.host_ends > 0, "seed {seed}: no table ended, and {red:?}");
         red3 += u32::from(red.is_some());
     }
     assert!(red3 > 0, "{setting:?}: soft-directory.3 off is red on no seed");
+    assert!(red5 >= 18, "{setting:?}: soft-directory.5 off is red on {red5} seeds of 20");
 }
 
 /// `dirhost`: red at its end by `voters` (2) on seeds 1 to 20, for the
