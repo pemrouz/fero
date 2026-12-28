@@ -1,7 +1,8 @@
-// A link's credit, the client's half (spec/SURFACE.md 5.19 picks 1 and 6; `subscribe.17`, `.19`,
-// `.33`): its window before its first `SUB`, the bytes of `flow`'s messages freed once their
-// frame's fold has returned, sinks included, a left subscription's late messages freed as they
-// are dropped, and a new link at the whole window. C1 to C3.
+// A link's credit, the client's half (spec/SURFACE.md 5.19 picks 1, 5 and 6; `subscribe.17`,
+// `.19`, `.33`, `.34`): its window before its first `SUB`, the bytes of `flow`'s messages freed
+// once their frame's fold has returned, sinks included, a left subscription's late messages freed
+// as they are dropped, a new link at the whole window, and a picture on a live subscription folded
+// as one change a row. C1 to C4.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type Drained, WINDOW } from '../src/link.ts'
@@ -9,8 +10,9 @@ import { AGAIN_MS } from '../src/net.ts'
 import { CREDIT, DELTA, END, MESSAGE_HEAD, SNAP, readFrame } from '../src/codec/frame.ts'
 import { END_CODE } from '../src/codec/code.ts'
 import { readCredit } from '../src/codec/flow.ts'
-import { Script, settle, type Any, type ServerSub } from './script.ts'
-import { J, K, change, deltaOn, go, slot, start, whole } from './reading.ts'
+import { versionText } from '../src/codec/version.ts'
+import { Script, keyIn, settle, type Any, type ServerSub } from './script.ts'
+import { J, K, M, X, change, deltaOn, go, keeper, placeOf, slot, start, whole } from './reading.ts'
 
 /** The CREDITs a drain the test made itself put on `link`, read back. */
 const creditsIn = (d: Drained, link: number): number[] =>
@@ -166,4 +168,61 @@ test('C3: a link that ends takes its credit with it; a new link, to another memb
   const last = whole(s, 0)
   assert.ok(!gone.includes(last.link) && gone.some((l) => s.address(l) === last.address), 'the last link goes to an address a lost link went to')
   assert.deepEqual(s.faults, [])
+})
+
+// ---- C4: a picture on a live subscription ----
+
+test('C4: a picture on a live subscription, a skip\'s, is folded as one change a row: rows whose version differs are put, those gone removed, the rest kept; then DELTAs go on from its place (subscribe.34)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [J]: { n: 2 } })
+  s.put({ [M]: { n: 3 } })
+  s.put({ [X]: { n: 4 } })
+  const k = keeper()
+  const h = f.data.connect(k.fn)
+  await h.ready
+  await settle()
+  s.put({ [K]: { n: 5 } })
+  await settle()
+  const ss = whole(s, 0)
+  const j = h.value[J]
+  const before = k.got.length
+  const book = s.book()
+  const N = keyIn(0, 3)
+  s.auto.deltas = false
+  // The fresh picture, in two parts on the same number: K at a newer version, J as it was, N new, M gone.
+  s.snap(ss.link, { sub: ss.sub.sub, first: true, last: false, place: null, rows: [{ key: [K], version: { epoch: 0, seq: 9 }, value: { n: 9 } }, { key: [J], version: book.rows.get(J)!.version, value: { n: 2 } }] })
+  await go(s)
+  assert.equal(k.got.length, before, 'nothing before the last part')
+  const place = placeOf(s, 0, { [slot(K)]: 9, [slot(N)]: 1, [slot(M)]: (book.seq.get(slot(M)) ?? 0) + 1 })
+  s.snap(ss.link, { sub: ss.sub.sub, first: false, last: true, place, rows: [{ key: [N], version: { epoch: 0, seq: 1 }, value: { n: 6 } }] })
+  await go(s)
+  assert.deepEqual(s.faults, [])
+  assert.equal(k.got.length, before + 1, 'one change')
+  const c = k.got.at(-1)!.c
+  assert.deepEqual(c.diff.map((e: Any) => [e.type, e.key]).sort(), [['add', N], ['remove', M], ['update', K]].sort(), 'one entry a row that changed')
+  assert.deepEqual(h.value[K], { n: 9 }, 'the newer version, not the one held')
+  assert.equal((await f.data[K].get({ version: true })).version, versionText(0, 9))
+  assert.equal(h.value[J], j, 'an unchanged row keeps its object')
+  assert.deepEqual(Object.keys(h.value).sort(), [J, K, N, X].sort())
+  // A DELTA at the picture's place is dropped; the next is taken.
+  deltaOn(s, ss, [[slot(K), 9]], [change(K, 9, { n: 'old' })])
+  await go(s)
+  deltaOn(s, ss, [[slot(K), 10]], [change(K, 10, { n: 10 })])
+  await go(s)
+  assert.deepEqual(h.value[K], { n: 10 })
+  assert.equal(k.got.length, before + 2)
+  assert.deepEqual(s.faults, [])
+})
+
+test('C4: a DELTA inside a live subscription\'s picture closes the link, as one before a first picture does', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  f.data.connect()
+  await settle()
+  const ss = whole(s, 0)
+  s.snap(ss.link, { sub: ss.sub.sub, first: true, last: false, place: null, rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
+  deltaOn(s, ss, [[slot(K), 2]], [change(K, 2, 2)])
+  await go(s)
+  assert.ok(s.closed.includes(ss.link))
 })

@@ -521,7 +521,9 @@ export class Reads {
   // ---- A picture ----
 
   #snap(s: Sub, snap: Snap): void {
-    if (s.state !== 'out') fault('a picture for a subscription that has its picture')
+    // A live subscription takes a fresh picture on its own number, a skip's (spec/SURFACE.md
+    // 5.19 pick 5), folded as any: one change a row. Off, only one that waits for its first.
+    if (s.state !== 'out' && !(s.state === 'live' && rule('subscribe.34', () => true, false))) fault('a picture for a subscription that has its picture')
     if (snap.first) {
       if (s.picture !== null) fault('a picture\'s first part inside a picture')
       s.picture = new Picture()
@@ -649,11 +651,9 @@ export class Reads {
   #delta(s: Sub, d: Delta): void {
     const { sel } = s
     if (sel.kind === 'read') return fault('a DELTA on a one-time read')
-    if (s.state === 'out') {
-      if (s.awaiting || s.picture !== null) fault('a DELTA before its subscription\'s picture')
-      // A subscription that went with a cursor is resumed with no picture.
-      s.state = 'live'
-    }
+    if (s.picture !== null || (s.state === 'out' && s.awaiting)) fault('a DELTA before its subscription\'s picture')
+    // A subscription that went with a cursor is resumed with no picture.
+    if (s.state === 'out') s.state = 'live'
     if (s.state !== 'live') fault('a DELTA on a subscription that is not live')
     const listed = new Map<number, Parts>()
     for (const t of d.touched) {
