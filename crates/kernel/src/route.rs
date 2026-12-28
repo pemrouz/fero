@@ -46,7 +46,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::answer::{put_answer, put_check_answer, put_granted, Answer as Said, Group as CheckGroup, Member, Run};
 use wire::answer::{DONE, NO_LEADER_HINT, WRONG_CLUSTER};
-use wire::ask::{ask as read_ask, Ask, AskKind, Item};
+use wire::ask::{ask as read_ask, Ask, AskKind, AskParts, Item};
 use wire::code::RETRY;
 use wire::frame::{self, ANSWER, ASK, CAP, END, HEAD, SUB};
 use wire::line::call::OPEN;
@@ -245,17 +245,19 @@ impl Node {
         // 3. A bare mark goes by the output slot it carries, as a write by
         // its partition's slot. A call goes by its path's slot, its row
         // key's first step; a root call, with no row step, is taken here at
-        // once.
+        // once. A write is told apart here too: its answer carries its
+        // group's grant, a mark's and a call's none.
         let parts = a.parts();
-        let slot = match (a.kind, &parts) {
+        let (slot, write) = match (a.kind, &parts) {
             (AskKind::Call, _) => match a.rows.slot(SLOT_MASK) {
-                Some(slot) => slot,
+                Some(slot) => (slot, false),
                 None => {
                     self.take_root(number, link, flags, body, a.ask, owed);
                     return;
                 }
             },
-            (_, Some(p)) => p.item.slot(SLOT_MASK),
+            (_, Some(AskParts { item: Item::Write(w), .. })) => (w.change.slot(SLOT_MASK), true),
+            (_, Some(AskParts { item: Item::Mark(slot), .. })) => (*slot, false),
             (_, None) => return,
         };
         // 4. The slot and its group.
@@ -295,7 +297,6 @@ impl Node {
                 self.answer_code(link, a.ask, RETRY, owed.then_some(number), out);
                 return;
             }
-            let write = parts.as_ref().is_some_and(|p| matches!(p.item, Item::Write(_)));
             let reply =
                 Reply { link, tag: OWED * u32::from(owed) + WRITE * u32::from(write), ask: a.ask, session: a.stream };
             match parts {
