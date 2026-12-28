@@ -35,7 +35,8 @@
 #                  between them, against 3,000,000 a core-second. Not a pass
 #                  if the writer answered under 19,000 a second, an END came,
 #                  a link broke, or server 2's `flow` line says more parts
-#                  than batches or is missing.
+#                  than batches or is missing. The deliveries' ages from
+#                  second 3 on (`load --late`) are recorded.
 #   tls            TLS both ways (spec/SHELL.md 2.11): PERF-08's and
 #   PERF-11's runs as above on the
 #                  plain build, then on a build with `io`'s feature
@@ -477,7 +478,7 @@ perf11_run() {
   # The subscribers first, so their pictures are taken before any write:
   # empty, and every row comes to be in a DELTA.
   # shellcheck disable=SC2154
-  "$bin/load" "$h2" $secs11 --watch $links11 --every --cpu "$bare2" $tlsarg >"$work/watch" 2>"$work/watch-err" &
+  "$bin/load" "$h2" $secs11 --watch $links11 --every --cpu "$bare2" --late $from11 $tlsarg >"$work/watch" 2>"$work/watch-err" &
   wp=$!
   pids="$pids $wp"
   wait_for "$work/watch" "pictured" 60 "the watcher" $wp
@@ -523,6 +524,10 @@ perf11_run() {
   ratio=${4:-}
   [ "$1" = - ] || meter_report "$1:delivery"
   echo "$name writer: $wrote a second over seconds $from11 to $to11, at most $rate11"
+  # How old a delivery is as read, from second $from11 on: what a wait
+  # before a frame costs (client DESIGN 2.10, "The wait before a frame").
+  age=$(sed -n 's/^age from [0-9]*: //p' "$work/watch" | tail -1)
+  echo "$name age: ${age:-unread} (recorded)"
   echo "$name ends: ${ended:-unread}; links broken: $broke"
   echo "$name ${flow:-flow: none from server 2}"
   # Stricter than the frame, never looser: these make a ratio within the

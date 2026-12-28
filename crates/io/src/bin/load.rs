@@ -32,8 +32,10 @@
 //! `at <s> delivered <n> ended <k>`, with ` cpu <ticks>` after it when
 //! `--cpu <pid>` names a process: its user and system time in clock ticks,
 //! read just after the count. It ends `seconds` after the first delivery
-//! and prints `delivered <n> ended <k> rows <n>`; it exits 1 if a link
-//! broke. An `END` before every picture is whole, or before the first
+//! and prints `age from <s>: p50 <ms> p99 <ms> most <ms> of <n> deliveries`,
+//! the deliveries' ages from second `s` on (`--late <s>`, 0 if not named;
+//! `none` for no delivery then), then `delivered <n> ended <k> rows <n>`; it
+//! exits 1 if a link broke. An `END` before every picture is whole, or before the first
 //! delivery, makes it print `cut` and end at once, status 1, as no picture
 //! or delivery may follow it (5.5, "The rows on the addon", the pictures).
 //!
@@ -72,7 +74,7 @@ mod linux {
 
     fn usage() -> ! {
         let _ =
-            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--number] [--one] [--watch <n> [--cpu <pid>]] [--tls <dir>]");
+            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--number] [--one] [--watch <n> [--cpu <pid>] [--late <s>]] [--tls <dir>]");
         std::process::exit(2)
     }
 
@@ -89,6 +91,7 @@ mod linux {
         one: bool,
         watch: usize,
         cpu: u32,
+        late: u64,
         tls: Option<sock::Keys>,
     }
 
@@ -117,6 +120,7 @@ mod linux {
                 "--one" => n.one = true,
                 "--watch" => n.watch = usize::try_from(value()).unwrap_or_else(|_| usage()),
                 "--cpu" => n.cpu = u32::try_from(value()).unwrap_or_else(|_| usage()),
+                "--late" => n.late = value(),
                 _ if a.starts_with("--") => usage(),
                 _ => args.push(a),
             }
@@ -149,7 +153,17 @@ mod linux {
         // An `END` before the pictures are whole or before the first
         // delivery: the waits below would never end.
         let cut = || w.ended.load(Ordering::Acquire) > 0;
-        let quit = |code: i32| -> ! {
+        // The ages' counts at second `late`: those from then on are said.
+        let mut base = (named.late == 0).then(|| vec![0; watch::MOST_AGE + 1]);
+        let quit = |code: i32, base: Option<&[u64]>| -> ! {
+            let ages = base.map_or_else(
+                || "none".into(),
+                |b| {
+                    let now: Vec<u64> = w.ages.counts().iter().zip(b).map(|(n, b)| n - b).collect();
+                    watch::ages_said(&now)
+                },
+            );
+            say(&format!("age from {}: {ages}", named.late));
             say(&format!(
                 "delivered {} ended {} rows {}",
                 w.delivered.load(Ordering::Acquire),
@@ -160,30 +174,34 @@ mod linux {
         };
         while w.pictured.load(Ordering::Acquire) < links {
             if broken() {
-                quit(1);
+                quit(1, base.as_deref());
             }
             if cut() {
                 say("cut");
-                quit(1);
+                quit(1, base.as_deref());
             }
             thread::park_timeout(Duration::from_millis(1));
         }
         say("pictured");
         while w.first.load(Ordering::Acquire) == 0 {
             if broken() {
-                quit(1);
+                quit(1, base.as_deref());
             }
             if cut() {
                 say("cut");
-                quit(1);
+                quit(1, base.as_deref());
             }
             thread::park_timeout(Duration::from_millis(1));
         }
         let start = w.first.load(Ordering::Acquire);
         let end = start.saturating_add(seconds.saturating_mul(1_000_000_000));
+        let late = start.saturating_add(named.late.saturating_mul(1_000_000_000));
         let mut next = 1;
         loop {
             let now = clock::steady_ns();
+            if base.is_none() && now >= late {
+                base = Some(w.ages.counts());
+            }
             if named.every && now >= start.saturating_add(next * 1_000_000_000) {
                 let delivered = w.delivered.load(Ordering::Acquire);
                 let ended = w.ended.load(Ordering::Acquire);
@@ -198,10 +216,13 @@ mod linux {
             if now >= end {
                 break;
             }
-            let wake = if named.every { end.min(start.saturating_add(next * 1_000_000_000)) } else { end };
+            let mut wake = if named.every { end.min(start.saturating_add(next * 1_000_000_000)) } else { end };
+            if base.is_none() {
+                wake = wake.min(late);
+            }
             thread::park_timeout(Duration::from_nanos(wake.saturating_sub(now)));
         }
-        quit(i32::from(broken()))
+        quit(i32::from(broken()), base.as_deref())
     }
 
     pub fn main() {

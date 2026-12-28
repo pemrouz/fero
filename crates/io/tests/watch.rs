@@ -120,11 +120,15 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
         before = (n, t);
     }
     assert!(before.0 > 0, "deliveries counted");
-    let last: Vec<&str> = lines[4].split(' ').collect();
-    assert_eq!((last[0], last[2], last[3], last[4]), ("delivered", "ended", "0", "rows"), "{}", lines[4]);
+    // How old the deliveries were, from server 0, before the last line.
+    let age: Vec<&str> = lines[4].split(' ').collect();
+    assert_eq!((age[0], age[1], age[2], age[3]), ("age", "from", "0:", "p50"), "{}", lines[4]);
+    assert_eq!(age.last(), Some(&"deliveries"), "{}", lines[4]);
+    let last: Vec<&str> = lines[5].split(' ').collect();
+    assert_eq!((last[0], last[2], last[3], last[4]), ("delivered", "ended", "0", "rows"), "{}", lines[5]);
     assert!(last[1].parse::<u64>().unwrap() >= before.0);
     assert_eq!(last[5], "200", "both links' pictures: the hundred rows each");
-    assert_eq!(lines.len(), 5);
+    assert_eq!(lines.len(), 6);
     let out2 = Arc::clone(&procs[2].lines);
     for p in procs {
         assert!(p.stop(), "a clean stop");
@@ -182,6 +186,6 @@ fn an_end_before_the_picture_ends_the_watcher() {
         status.unwrap_or_else(|| panic!("the watcher still waits 10 s after the END; out {out:?}, err {err:?}"));
     assert_eq!(status.code(), Some(1), "out {out:?}, err {err:?}");
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines, ["cut", "delivered 0 ended 1 rows 0"], "err {err:?}");
+    assert_eq!(lines, ["cut", "age from 0: none", "delivered 0 ended 1 rows 0"], "err {err:?}");
     assert!(err.contains("END of sub 1 code 72"), "err {err:?}");
 }

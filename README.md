@@ -1,6 +1,6 @@
 # fero v5
 
-**Being built.** Three servers and their clients run on real sockets and disks today: start with [the first example](examples/01/README.md). Healing, moving data between servers and the full API are not finished. fero v4, the current release, is on [`main`](https://github.com/pemrouz/fero/tree/main).
+**Being built.** Three servers and their clients run on real sockets and disks today: start with [the examples](examples/README.md). Healing, moving data between servers and the full API are not finished. fero v4, the current release, is on [`main`](https://github.com/pemrouz/fero/tree/main).
 
 fero is distributed, replicated, reactive data for apps. You name a resource, and every server and client that opens it sees the same rows, kept in step as they change. v5 is a rewrite. Its core is in Rust: the disk, the log, agreement between servers, the links between them, a server's rows and the checks on each write, and sending changes out. Above that line [`data`](https://github.com/pemrouz/data) runs the views, in JavaScript, and holds a client's rows, and the app talks to fero through a TypeScript surface.
 

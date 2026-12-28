@@ -11,7 +11,9 @@ time inside takes, lower is better; PERF-09's writes a second and PERF-11's deli
 core-second, higher is better), and whether each of the form's runs beats each of the base's
 (the dials' rule's one row, 5.5's "The dials"). On PERF-08 and P4's plain case, also the form's
 middle p50 against the highest of the base's (a cut round's guard, 5.5's "What is owed"). A void
-run in either form leaves that comparison not judged. For P4's batch line, each form's runs of a
+run in either form leaves that comparison not judged. With TURNS_CHAIN=1, each form is held
+against the form of its kind before it in the list instead: a round's steps, each against the one
+before. For P4's batch line, each form's runs of a
 case pooled, as one runner pools its three, against its bar of 0.3 ms. With `one+meter` and `group+meter` or `shared+meter`, (a) to (c) by `look.py split`.
 """
 import os
@@ -158,10 +160,14 @@ def main(argv):
         unit, lower = rule[1], rule[2]
         for (form, case), vs in sorted(got.items()):
             print('turns %s%s: middle %s %s, of %s' % (form, ' ' + case if case else '', num(middle(vs)), unit, ', '.join(num(v) for v in vs)))
-        for form in forms:
+        chain = os.environ.get('TURNS_CHAIN') == '1'
+        for i, form in enumerate(forms):
             f, kind = parts(form)
             base = 'base' + kind
-            if f == 'base' or base not in forms:
+            if chain:
+                before = [g for g in forms[:i] if parts(g)[1] == kind]
+                base = before[-1] if before else form
+            if f == 'base' or base == form or base not in forms:
                 continue
             for (f2, case), vs in sorted(got.items()):
                 if f2 != form:

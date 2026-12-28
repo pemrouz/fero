@@ -117,7 +117,10 @@ pub(super) fn write(c: &mut Conn, times: Option<&AskTimes>) -> Option<Close> {
         }
         match c.stream.write_vectored(&slices[..k]) {
             Ok(0) => return Some(Close::Ended),
-            Ok(n) => took(c, n, times),
+            Ok(n) => {
+                c.wrote_ns = clock::steady_ns();
+                took(c, n, times);
+            }
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
                 c.writable = false;
                 return None;
@@ -126,6 +129,7 @@ pub(super) fn write(c: &mut Conn, times: Option<&AskTimes>) -> Option<Close> {
             Err(_) => return Some(Close::Ended),
         }
     }
+    c.prompt = false;
     // Under TLS the connection may still hold records the socket has not
     // taken; they go now, on this writable pass. A plain socket holds none.
     match c.stream.push() {
@@ -136,6 +140,49 @@ pub(super) fn write(c: &mut Conn, times: Option<&AskTimes>) -> Option<Close> {
         }
         Err(_) => Some(Close::Ended),
     }
+}
+
+/// Whether a frame Node made holds deliveries alone, each message a
+/// `DELTA`, read by the messages' heads across its shared parts: a client
+/// link may hold such a frame a while (client DESIGN 2.10, "The wait before
+/// a frame").
+pub(super) fn deliveries(f: &Outgoing) -> bool {
+    let len = u64::try_from(f.len()).unwrap_or(u64::MAX);
+    let mut at = u64::from(frame::HEAD);
+    if at >= len {
+        return false;
+    }
+    while at < len {
+        let mut head = [0u8; 6];
+        for (k, b) in head.iter_mut().enumerate() {
+            match byte_at(f, at + k as u64) {
+                Some(v) => *b = v,
+                None => return false,
+            }
+        }
+        if head[0] != frame::DELTA {
+            return false;
+        }
+        at += u64::from(frame::MESSAGE_HEAD) + u64::from(u32::from_le_bytes([head[2], head[3], head[4], head[5]]));
+    }
+    at == len
+}
+
+/// The byte at `at` of a frame as written, its shared parts in their places.
+fn byte_at(f: &Outgoing, at: u64) -> Option<u8> {
+    let mut before = 0u64;
+    for p in &f.parts {
+        let start = p.at + before;
+        if at < start {
+            break;
+        }
+        let n = p.bytes.len() as u64;
+        if at < start + n {
+            return p.bytes.get(usize::try_from(at - start).ok()?).copied();
+        }
+        before += n;
+    }
+    f.bytes.get(usize::try_from(at - before).ok()?).copied()
 }
 
 /// Thread `t`'s `n` bytes more on a link's count since its last `Sent`.

@@ -1,6 +1,6 @@
 target/
 node_modules/
-examples/01/data/
+examples/*/data/
 __pycache__/
 # Made by the models' own scripts (models/call-stream/configs.py, each run.sh and mutate.py).
 models/call-stream/*.cfg

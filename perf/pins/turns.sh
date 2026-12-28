@@ -6,7 +6,8 @@
 #
 # <pin> is one of perf/pins/run.sh's pins, or `addon:<row>` for one of
 # perf/addon/run.sh's rows. Each <form> is `base` (the kept build
-# TURNS_BASE names, made by perf/pins/keep.sh), `one`, `group` or `shared`
+# TURNS_BASE names, made by perf/pins/keep.sh), `kept-<c>` (the kept build
+# in the folder of that name in TURNS_KEPT), `one`, `group` or `shared`
 # (the kernel threads asked: PINS_THREADS, or ADDON_THREADS for the addon) or
 # `tree` (the tree's own, nothing asked), with at most one of `+meter`, a
 # run with the meter on (perf09 and perf09-writer only), its kept files in a
@@ -19,8 +20,9 @@
 # form's readings side by side, each against the base of its own kind
 # (`base`, `base+meter`, `base+own`) when it ran, and, with `one+meter` and
 # `group+meter` or `shared+meter`, (a) to (c) by `look.py split`; that goes
-# to the standard output and to <out>/turns.txt. It never runs into a
-# folder that holds a turns.txt.
+# to the standard output and to <out>/turns.txt. With TURNS_CHAIN=1 each
+# form is judged against the form before it instead, so the forms in order
+# are a round's steps. It never runs into a folder that holds a turns.txt.
 #
 # A run whose file ends with its `status` line is done and is not run
 # again, so a series that stopped goes on where it stopped. TURNS_TIMING,
@@ -52,6 +54,9 @@ for form in $forms; do
   case $f in
   base)
     if [ -z "$base" ]; then echo "FAIL turns: base needs TURNS_BASE, a folder perf/pins/keep.sh made" && exit 2; fi
+    ;;
+  kept-*)
+    if [ ! -d "${TURNS_KEPT:-}/$f" ]; then echo "FAIL turns: $f needs TURNS_KEPT, a folder holding $f" && exit 2; fi
     ;;
   one | group | shared | tree) ;;
   *) echo "FAIL turns: no form $form" && exit 2 ;;
@@ -106,6 +111,8 @@ while [ "$r" -le "$rounds" ]; do
     fi
     case $runner:$f in
     pins:base) set -- "$@" PINS_BUILD="$base" ;;
+    pins:kept-*) set -- "$@" PINS_BUILD="$(cd "$TURNS_KEPT/$f" && pwd)" ;;
+    addon:kept-*) set -- "$@" ADDON_BUILD="$(cd "$TURNS_KEPT/$f" && pwd)" ;;
     pins:one | pins:group | pins:shared) set -- "$@" PINS_THREADS="$f" ;;
     addon:base) set -- "$@" ADDON_BUILD="$base" ;;
     addon:one | addon:group | addon:shared) set -- "$@" ADDON_THREADS="$f" ;;

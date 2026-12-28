@@ -45,7 +45,7 @@ Slice 2 is "groups that look after themselves" (BUILD 3.5; [slices.json](slices.
 17. **A copy is born from a leader's first frame.** A server makes a copy of a group it does not hold only when a leader it has a link to sends that group an append or a snapshot; the copy starts with no config and takes its config from what the leader sends (2.5).
 18. **Founding is on one box, joining on any.** An opener founds only when its settings name one box; on several, it finds the resource through the directory and adopts its id from a resource check, and while none is found it waits and never founds (2.3).
 19. **The world grows**: spares, a machine that joins late, a machine that dies for good, a wiped dir, gone and lead hints, a drain, a leave and a roll; monitors for each written before the code (5.1).
-20. **The healing example**: `examples/02`, four servers and a client. `node examples/02/check.ts` names each step in plain words as it happens: a server dies for good and the spare takes its place, the dead one returns and leadership is handed back, then a fourth server joins; it ends `ok`. Its README runs the same in terminals by hand, as slices.json's "the owner sees" says (2.18).
+20. **The healing example**: `examples/21-heal`, four servers and a client. `node examples/21-heal/check.ts` names each step in plain words as it happens: a server dies for good and the spare takes its place, the dead one returns and leadership is handed back, then a fourth server joins; it ends `ok`. Its README runs the same in terminals by hand, as slices.json's "the owner sees" says (2.18).
 
 ## 1. Where it sits
 
@@ -89,7 +89,7 @@ No new outside crate. One new crate, `directory`. Each other change lands in a c
 | `node` | No new `unsafe`. Its calls gain the line's new calls (section 3.6). |
 | `sim` | The world's machines become a set that changes: spares, joins, deaths for good, wiped dirs, hints, drains, rolls; the snapshot thread's and the store's stand-ins; the directory host; new monitors (5.1). |
 | TypeScript | `server/`: founding's open (2.3), the drain on Ctrl-C (`open.7`), `recover` on a server's handle (2.15), health in full (2.17), the read-again item (2.16). `client/`: finding a resource through the directory and the resource check (2.13), `busy` (`error-shape.4`). `world/`: the new configurations and monitors (5.1). |
-| `examples/02` | The healing example (2.18). |
+| `examples/21-heal` | The healing example (2.18). |
 
 ### 1.3 Processes and files
 
@@ -805,9 +805,9 @@ OPS-02: this is the first slice where things fail, so every wait shows its reaso
 
 ### 2.18 The healing example
 
-What the owner sees, as slices.json has it: a server dies, a spare is promoted, the dead one returns and leadership is handed back, each step named in plain words; then the same in terminals with a fourth server joining. The name is set here, at the slice's start: `examples/02`, run by `node examples/02/check.ts`.
+What the owner sees, as slices.json has it: a server dies, a spare is promoted, the dead one returns and leadership is handed back, each step named in plain words; then the same in terminals with a fourth server joining. It is run by `node examples/21-heal/check.ts`.
 
-`examples/02`: four servers on loopback and one client, each a terminal. `check.ts` starts three servers and the client, founds `orders` from the first open, and starts a fourth server as a spare. Then, printing one plain line as each step happens ("server 2 died", "server 4 is taking its place in group 0", "server 4 is a voter of every group", "server 2 is back", "server 2 leads group 1 again"):
+`examples/21-heal`: four servers on loopback and one client, each a terminal. `check.ts` starts three servers and the client, founds `orders` from the first open, and starts a fourth server as a spare. Then, printing one plain line as each step happens ("server 2 died", "server 4 is taking its place in group 0", "server 4 is a voter of every group", "server 2 is back", "server 2 leads group 1 again"):
 1. it kills one of the three for good, its dir wiped, and checks that the spare takes its place in every group, the client's total never slipping;
 2. it starts the dead one again, as a new machine since its dir was wiped, and then kills a leader with its dir kept, starts it again, and checks that its leadership is handed back after `settle.ms`;
 3. it stops a server under `FERO_SUPERVISED` (a drain) and starts it again, with no failed call;
@@ -1156,7 +1156,7 @@ The twelve gates of the project's instructions run as before, on every change. S
 | G13 | A bad batch and repair (2.12); the full disk's follower (2.11) | `repair`, `full`; `bad-batch`; model 7 | 1,000 | G2, G4, G8 |
 | G14 | The recover command and the incarnation in Raft frames (2.15) | its table; `recover`; `incarnation`; model 9; F-12's frame | 800 | G8 |
 | G15 | Health in full (2.17) | a health test per failure | 800 | G8 to G14 |
-| G16 | The healing example, and the TypeScript (founding's open, finding, Ctrl-C, `busy`) | `node examples/02/check.ts` ends `ok`; a server test: a signal runs the clean stop (`open.7`); a client test: a call answered `busy` when every server it tried is stalled (`error-shape.4`) | 1,000 | G15 |
+| G16 | The healing example, and the TypeScript (founding's open, finding, Ctrl-C, `busy`) | `node examples/21-heal/check.ts` ends `ok`; a server test: a signal runs the clean stop (`open.7`); a client test: a call answered `busy` when every server it tried is stalled (`error-shape.4`) | 1,000 | G15 |
 | G17 | The slice's end: stand-ins at 0, T4, the map, the simplify review, the pins on the laptop, every earlier pin again | BUILD 3.2's "a slice is done" | pages | all |
 
 **Where the slice stands.** Done: step HT (SHELL 2.15), G0 (SHAPES holds section 3's bytes as slice 2's draft), GC, GM (5.2's models), the first half of GW (every shape of section 3 that slice 1 never writes or sends, in `wire`; `crates/wire/README.md`, "Slice 2's shapes"), and of G7 the `directory` crate, in a running server the host, its take-over and the announcements, the TypeScript client's finding, and the world's `directory`, whose clients find through it. The kernel's halves of G2 to G5 and G8 to G14 are built as pure state, each file with its rows, a plants test that switches each of its markers off, a room test and a timed reading (`crates/kernel/README.md`, "Groups that heal"). Node calls none of them yet but the table of machines (`members.rs`). G1, 5.1's frame, is built; its speed miss is accepted (V5-80). G1's configurations are red on seeds 1 to 20 under both thread settings as 5.1 plants them, `wipe`'s with `raft-config.15` off; with it on, `wipe` is red at the heal's end, machine 3 behind (2.1); `OWED` in `world/wasm.ts` holds them out of a bare run and the sweep until G5 and G8. What each still needs is below, by who owes it; the outputs Node carries out are each section's "What Node does" paragraph (2.1 to 2.3, 2.5 to 2.12, 2.14, 2.15).
