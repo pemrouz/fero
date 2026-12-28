@@ -585,6 +585,12 @@ export class Reads {
       rule('subscribe.13', () => { for (const x of place) sel.places.set(x.slot, x.at) })
       s.state = 'live'
       s.fresh = false
+      // Before any callback: one may disconnect or connect a partition of the group, and the whole
+      // holds the group's rows from here on (`selection.4`).
+      if (sel.kind === 'whole') {
+        sel.has.add(s.group)
+        sel.stopped.delete(s.group)
+      }
       // A whole not ready yet waits in each slot where the picture is behind the floor.
       if (sel.kind === 'whole' && !sel.ready) {
         for (const x of place) {
@@ -599,8 +605,6 @@ export class Reads {
     if (sel.done) return
     if (place !== null) {
       if (sel.kind === 'whole') {
-        sel.has.add(s.group)
-        sel.stopped.delete(s.group)
         this.#readyWhole(sel)
         this.#coverAll(s.group)
       } else {

@@ -720,6 +720,36 @@ test('destroy() inside a callback, with a second DELTA for the same subscription
   assert.equal(s.client.reads.live, 0)
 })
 
+test('a partition\'s callback that disconnects as the whole\'s first picture goes in takes only its own hold: the whole keeps every row of the group (hold.1)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: 1, [J]: 2 })
+  const p = f.data[K].connect((_v: unknown, c: Any) => { if (!c.first) p.disconnect() })
+  await p.ready
+  await settle()
+  s.auto.deltas = false
+  s.put({ [K]: 3 })
+  // The whole's picture brings K at 2, so the partition's callback runs as the picture goes in.
+  const w = f.data.connect()
+  await w.ready
+  assert.deepEqual(plain(w.value), { [K]: 3, [J]: 2 })
+  assert.equal(await f.data[J].get(), 2)
+  assert.equal(s.faults.length, 0)
+})
+
+test('a callback that connects a partition as the whole\'s first picture goes in: the partition reads the whole\'s rows and sends no SUB (selection.4)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: 1, [J]: 2 })
+  let j: Any = null
+  f.data[K].connect((_v: unknown, c: Any) => { if (!c.first) j = f.data[J].connect() })
+  await settle()
+  s.auto.deltas = false
+  s.put({ [K]: 3 })
+  await f.data.connect().ready
+  await j.ready
+  assert.equal(j.value, 2)
+  assert.deepEqual(s.live().map((x) => x.sub.selector), [WHOLE, WHOLE])
+})
+
 // ---- What holds a live process (spec/SHELL.md 2.12) ----
 
 test('waits(): a get() with no answer holds, and lets go once it is answered; a write\'s done parked for a selection holds, and lets go once the selection has its version', async () => {
