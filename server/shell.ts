@@ -143,7 +143,7 @@ export const startShell = (settings: Settings): Main => {
   // hand would die with it, the last calls among them (spec/SHELL.md 2.9, "How a tape ends"). So
   // the server stops cleanly there, as it ends.
   const exiting = (): void => { if (shell?.main === m) stopShell() }
-  process.once('exit', exiting)
+  process.on('exit', exiting)
   shell = {
     main: m,
     stop: () => {
