@@ -742,7 +742,8 @@ export class Main {
    */
   point(name: string): Promise<boolean> {
     const r = this.#byName.get(name)
-    if (r === undefined) throw new Error(`fero: a fresh point of ${name}, which this life has not opened`)
+    // Before kind 10 the resource is not open: under several threads the hub still holds it.
+    if (r === undefined || !r.ready) throw new Error(`fero: a fresh point of ${name}, which this life has not opened`)
     const point = line().fresh(r.number)
     if (point !== this.#pointsMade + 1) throw new Error(`fero: fresh point ${point} after ${this.#pointsMade}`)
     this.#pointsMade = point
