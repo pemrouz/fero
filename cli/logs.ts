@@ -91,10 +91,10 @@ const dead = (pid: number): boolean => { try { process.kill(pid, 0); return fals
 /** The folder of the run a command names, and the run's process while it is up. */
 const placeOf = async (ask: Ask): Promise<{ folder: string, pid: number | null }> => {
   const c = settings()
-  const all = await runs()
+  const up = await runs()
   const [word] = ask.names
   const as = ask.flags['as']
-  const r = word === undefined ? runHere(all, c, as) : runCalled(all, word, runNamed(c, as))
+  const r = word === undefined ? runHere(up, c, as) : runCalled(up, word, runNamed(c, as))
   if (r !== undefined) {
     if (r.servers.some((s) => s.pid === r.pid)) throw new Asked('this server was started by node alone, and prints in its own terminal', 'Start it with fero run to keep a log.')
     return { folder: r.dir, pid: r.pid }

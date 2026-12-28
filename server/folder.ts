@@ -220,15 +220,11 @@ const held = (file: string): Promise<boolean> => new Promise((resolve) => {
   c.on('connect', () => { c.destroy(); resolve(true) })
 })
 
-/** The state of the run whose door is `file`; null when nobody answers there. */
-export const askRun = (file: string): Promise<RunState | null> => new Promise((resolve) => {
+/** The state of the run whose door is `file`; `silent` when it is up and gives none, null when no run is. */
+export const askRun = (file: string): Promise<RunState | 'silent' | null> => new Promise((resolve) => {
   let text = ''
   const c = knock(file, () => { resolve(null) })
-  const late = later(WAIT_MS, () => {
-    console.error(`fero: the run ${decodeURIComponent(path.basename(file, '.sock'))} does not answer`)
-    c.destroy()
-    resolve(null)
-  })
+  const late = later(WAIT_MS, () => { c.destroy(); resolve('silent') })
   c.setEncoding('utf8')
   c.on('data', (d: string) => { text += d })
   c.on('end', () => {
@@ -299,7 +295,7 @@ const takeRun = async (w: Wanted, name: string): Promise<{ run: string, door: Do
     if (door !== null) return { run, door }
     // A folder and its copy, one of them moved since, or two that FERO_PROJECT gives one name.
     const other = await askRun(fileOf(project))
-    if (other !== null && other.home !== w.home.folder) throw config(name, `this folder's project, ${w.project}, runs from ${other.home}`, 'Stop that one first, or start this one with no .fero folder and a project of its own.')
+    if (other !== null && other !== 'silent' && other.home !== w.home.folder) throw config(name, `this folder's project, ${w.project}, runs from ${other.home}`, 'Stop that one first, or start this one with no .fero folder and a project of its own.')
     if (w.run !== undefined) throw config(name, `the run ${w.run} of this folder is up already`, `Stop it first, or give this one another name: fero run --as <name>, or ${RUN_VAR}=<name> node <file>.`)
   }
 }

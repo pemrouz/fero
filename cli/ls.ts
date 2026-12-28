@@ -10,11 +10,14 @@ import { settings, short } from './place.ts'
 /** A server's state, `silent` for one that is up and does not answer. */
 const stateOf = (s: ServerState): ServerState['state'] | 'silent' => (s.state === 'up' && s.health === null ? 'silent' : s.state)
 
+const NONE = 'no folder\'s server runs on this computer. Start your server file with node, or with fero run. One started with hosts, me and dir of its own is not listed.'
+
 /** Every run, one a line. */
 const list = async (asJson: boolean): Promise<number> => {
-  const all = await runs()
+  const { all, silent } = await runs()
+  for (const p of silent) note(`${short(p)} is up and does not answer. One started after the last was killed can need about 10 s.`)
   if (asJson) { say(json(all)); return 0 }
-  if (all.length === 0) { note('nothing runs here. Start your server file with node, or with fero run.'); return 0 }
+  if (all.length === 0) { if (silent.length === 0) note(NONE); return 0 }
   const names = all.map((r) => short(r.project))
   const rows = all.map((r, i) => [
     // Two folders of one name are told apart by their whole names.

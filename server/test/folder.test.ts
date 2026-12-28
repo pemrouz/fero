@@ -104,6 +104,7 @@ test('a server of its folder\'s own answers at its door, and takes no place amon
   assert.ok(fs.statSync(at.settings.dir).isDirectory())
   at.up(() => null)
   const s = await askRun(path.join(doors(), `${SHOP}.sock`))
+  assert.ok(s !== 'silent')
   assert.deepEqual([s?.home, s?.pid, s?.servers.map((x) => [x.server, x.address, x.state])], [d, process.pid, [[1, at.settings.hosts[0], 'starting']]])
   at.end()
   const three = scratch()
