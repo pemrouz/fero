@@ -182,10 +182,14 @@ export const startClient = (project: string): Client => {
   return client
 }
 
-/** Closes the live client's links, stops its tick and lets the process go; the process's client is named no more. */
+/**
+ * Ends the live client: what is in flight on it is told `destroyed`, its links close, its tick stops,
+ * and the process may go. The process's client is named no more.
+ */
 export const stopClient = (): void => {
   const l = live
   if (l === null) return
+  l.client.end()
   live = null
   l.stop()
   useClient(null)
@@ -193,7 +197,7 @@ export const stopClient = (): void => {
 
 /** What `fero.connect` resolves to (spec/SHELL.md 2.12): the link's end. */
 export interface LinkHandle {
-  /** Closes the live client's links and stops its tick. Twice, or after another link began, does nothing. */
+  /** Ends the live client: what is in flight is told `destroyed`. Twice, or after another link began, does nothing. */
   close(): void
 }
 

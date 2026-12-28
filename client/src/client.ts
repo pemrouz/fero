@@ -541,9 +541,13 @@ export class Client {
    */
   answerDestroyed(h: Holder): void {
     if (h.closed) return
-    const last = h.res.handles <= 1
-    this.#attempts.drop((a) => a.holder === h || (last && a.resource === h.res.name), 'destroyed', 'destroy() while it was in flight')
-    this.#behind.stop(h, last)
+    this.#gone(h.res.name, h.res.handles <= 1 ? null : h, 'destroy()')
+  }
+
+  /** What is in flight of handle `h`, or, with none, of the whole of `res`, is told `destroyed`: `what` ended it. */
+  #gone(res: string, h: Holder | null, what: string): void {
+    this.#attempts.drop((a) => h === null ? a.resource === res : a.holder === h, 'destroyed', `${what} while it was in flight`)
+    this.#behind.stop(res, h, what)
   }
 
   /**
@@ -569,6 +573,17 @@ export class Client {
     this.reads.destroyed(res)
     this.#opens.end(res)
     return true
+  }
+
+  /**
+   * The link's end (`close()`, live.ts): each resource ends as at the `destroy()` of its last handle,
+   * since no answer comes any more and no tick ends a wait (`error-shape.3`).
+   */
+  end(): void {
+    for (const res of this.#opens.apps()) {
+      this.#gone(res.name, null, 'close()')
+      this.destroy(res)
+    }
   }
 
   /**

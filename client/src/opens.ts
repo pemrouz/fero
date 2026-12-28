@@ -97,6 +97,9 @@ export class Opens {
 
   get(name: string): Resource | undefined { return this.#resources.get(name) }
 
+  /** Every app's resource, `#sessions` left out. */
+  apps(): Resource[] { return [...this.#resources.values()].filter((r) => r.name !== SESSIONS) }
+
   /** Opens `name` on its `hosts`, or, with none, through `rendezvous`: its hint goes at the next drain. */
   add(name: string, hosts: readonly string[], rendezvous: readonly string[]): Resource {
     const seeds = new Seeds(name, hosts, rendezvous, this.#net.now)
@@ -319,7 +322,7 @@ export class Opens {
    * first did, maybe at other `hosts` (2.2, "The handle").
    */
   #last(): void {
-    for (const name of this.#resources.keys()) if (name !== SESSIONS) return
+    if (this.apps().length > 0) return
     this.#resources.clear()
     this.#finder.clear()
     for (const h of this.#hints) h.state = 'done'
