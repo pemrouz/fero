@@ -259,10 +259,13 @@ export class Main {
 
   /**
    * The life's end (`stop()`, shell.ts): no step runs any more, so what waits on one ends
-   * `destroyed`, as at a client's `close()`: its own asks in flight, and its opens not opened yet.
+   * `destroyed`, as at a client's `close()`: its own asks in flight, its runs' writes, and its
+   * opens not opened yet.
    */
   end(): void {
     this.#ended = true
+    for (const run of this.#runs.values()) run.closed('destroyed', 'stop() while it was in flight')
+    this.#runs.clear()
     this.#client?.end('stop()')
     for (const r of this.#byNumber.values()) if (!r.ready) r.fail(refused('destroyed', r.name, { detail: 'stop() while it was opening' }))
   }
@@ -722,7 +725,8 @@ export class Main {
 
   /** Closes local reader `sub` (call 3, an `END` of code `end`, as the client's own close); anything that still names it is dropped. */
   unsub(sub: number): void {
-    if (!this.#readers.delete(sub)) return
+    // A stopped server has closed all it held.
+    if (!this.#readers.delete(sub) || this.#ended) return
     this.#closed.set(sub, this.#loops + 1)
     const w = new Writer(16)
     putEnd(w, { sub, code: END_CODE, where: null, earliest: null })

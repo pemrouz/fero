@@ -497,29 +497,29 @@ export class Run {
 
   /**
    * A loss of the run's group, or a close of its resource: nothing more goes down, and each write
-   * waiting ends `unknown`, refused, since it never left, a batch with no key. A write handed in
+   * waiting ends `code`, refused, since it never left, a batch with no key. A write handed in
    * waits for its kind 9.
    */
-  lose(): void {
+  lose(code: 'unknown' | 'destroyed' = 'unknown', detail = 'the call\'s server lost its group before the write left'): void {
     if (this.#over) return
     this.#over = true
     for (const m of this.#take()) {
-      const detail = 'the call\'s server lost its group before the write left'
-      if (m.whole === null) m.handle.end(false, refused('unknown', this.place.name, { key: m.key, detail, hint: 'Call again: this write never left.' }))
-      else m.whole.handle.end(false, refused('unknown', this.place.name, { detail, hint: 'Call again: this batch never left.' }))
+      if (m.whole === null) m.handle.end(false, refused(code, this.place.name, { key: m.key, detail, hint: 'Call again: this write never left.' }))
+      else m.whole.handle.end(false, refused(code, this.place.name, { detail, hint: 'Call again: this batch never left.' }))
     }
   }
 
   /**
-   * A close of the resource: lost, and each write handed in ends `unknown`, since its group goes
-   * with the close and no kind 9 comes for it.
+   * A close of the resource, its writes ending `unknown`, or the server's stop, `destroyed`: lost,
+   * and each write handed in ends too, since no kind 9 comes for it.
    */
-  closed(): void {
-    this.lose()
+  closed(code: 'unknown' | 'destroyed' = 'unknown', detail = 'the resource closed before its answer'): void {
+    if (code === 'unknown') this.lose()
+    else this.lose(code, detail)
     for (const m of this.#sent.values()) {
-      const detail = 'the resource closed before its answer'
-      if (m.whole === null) m.handle.end(false, fromWire(UNKNOWN, { outcome: 'unknown', resource: this.place.name, key: m.key, detail }))
-      else m.whole.handle.end(false, fromWire(UNKNOWN, { outcome: 'unknown', resource: this.place.name, detail }))
+      const why = { outcome: 'unknown', resource: this.place.name, detail } as const
+      if (m.whole === null) m.handle.end(false, fromWire(codeNumber(code), { ...why, key: m.key }))
+      else m.whole.handle.end(false, fromWire(codeNumber(code), why))
     }
     this.#sent.clear()
     this.#absorb.clear()
