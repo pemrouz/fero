@@ -13,11 +13,11 @@ import { fileURLToPath } from 'node:url'
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 /** The configurations. `lapse` and `text-key` have no world of their own: each runs `base`'s (`rustIndex`). */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe', 'short', 'quiet', 'directory', 'dirhost'] as const
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe', 'short', 'quiet', 'directory', 'dirhost', 'pace'] as const
 export type ConfigName = typeof CONFIGS[number]
 
 /** The module's worlds, by their index: crates/sim's `FullConfig::ALL` (test/dash.test.ts holds the two equal). */
-export const MODULE_WORLDS: readonly ConfigName[] = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'grow', 'heal', 'wipe', 'short', 'quiet', 'directory', 'dirhost']
+export const MODULE_WORLDS: readonly ConfigName[] = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'grow', 'heal', 'wipe', 'short', 'quiet', 'directory', 'dirhost', 'pace']
 
 /** One seed in this many rests (server/DESIGN.md 2.5). */
 const REST_EVERY = 4n
@@ -88,6 +88,10 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   // killed for good. Each server life also opens `extra` and closes it (`directs`).
   directory: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   dirhost: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
+  // spec/SURFACE.md 5.1: `base`'s world whose client links hold back what their clients have not
+  // read, with `flow`'s dials made small and a storm that cuts every client's links at one tick
+  // (crates/sim/src/full_credit.rs).
+  pace: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
 }
 
 /** Whether a configuration runs the soft directory: a server life opens `EXTRA` too, and closes it at the tick the world drew. */
@@ -107,10 +111,10 @@ export const OWED: readonly ConfigName[] = ['grow', 'heal', 'wipe', 'dirhost']
 
 /**
  * The configurations a bare run and the sweep take: all but `still`, whose seed is 10,000 sets
- * (RECORDER 5.4), `short`, `quiet` and `directory`, until their 1,000 seeds are kept
+ * (RECORDER 5.4), `short`, `quiet`, `directory` and `pace`, until their 1,000 seeds are kept
  * (spec/HEAL.md 5.1), and those `OWED`.
  */
-export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => !['still', 'short', 'quiet', 'directory'].includes(c) && !OWED.includes(c))
+export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => !['still', 'short', 'quiet', 'directory', 'pace'].includes(c) && !OWED.includes(c))
 
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */
 export const rustIndex = (config: ConfigName): number => MODULE_WORLDS.indexOf(CONFIG[config].world ?? config)

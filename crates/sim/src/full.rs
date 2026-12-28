@@ -164,6 +164,9 @@ pub struct FullConfig {
     pub changes: Changes,
     /// Each Node's `ping.ms`, when not the shell's (`quiet`, HEAL 5.1).
     pub ping_ms: Option<u64>,
+    /// `pace`'s: client links' sockets bound, the storm, the Rust reader's
+    /// window and stop (`full_credit.rs`).
+    pub pace: bool,
 }
 
 impl FullConfig {
@@ -198,6 +201,7 @@ impl FullConfig {
         e01: false,
         changes: Changes::None,
         ping_ms: None,
+        pace: false,
     };
 
     /// `solo`: one server, one client, `orders`; crashes, no cut, no loss,
@@ -326,7 +330,7 @@ impl FullConfig {
     }
 
     /// The configurations, in the WASM build's order.
-    pub const ALL: [FullConfig; 19] = [
+    pub const ALL: [FullConfig; 20] = [
         Self::BASE,
         Self::SOLO,
         Self::DERIVE,
@@ -346,6 +350,7 @@ impl FullConfig {
         Self::QUIET,
         Self::DIRECTORY,
         Self::DIRHOST,
+        Self::PACE,
     ];
 
     /// A configuration by its name.
@@ -600,7 +605,7 @@ impl Srv {
 #[derive(Debug, Default)]
 pub(crate) struct Cli {
     pub(crate) inbox: VecDeque<ClientEvent>,
-    links: BTreeMap<u32, u32>,
+    pub(crate) links: BTreeMap<u32, u32>,
 }
 
 /// What a seed did, for the seed line and the tests.
@@ -653,7 +658,7 @@ pub struct Counters {
     pub hands: [u64; 26],
     /// Tables of the directory host its machine's crash ended.
     pub host_ends: u64,
-    /// The client links' credit (`full_credit.rs`).
+    /// The client links' credit and sockets (`full_credit.rs`).
     pub credit: crate::full_credit::CreditCounts,
 }
 
@@ -685,7 +690,7 @@ pub struct FullWorld {
     pub(crate) seed: u64,
     pub(crate) now: u32,
     pub(crate) servers: Vec<Srv>,
-    journals: Vec<Journal>,
+    pub(crate) journals: Vec<Journal>,
     /// Each server's disk: its flushes and its log views.
     pub(crate) store: Vec<Store>,
     /// `durable`'s plant: the disk posts the durable mark as it writes the
@@ -696,7 +701,7 @@ pub struct FullWorld {
     memory_cap: Option<u64>,
     /// For `durable`, each entry any copy applied this seed, by group and
     /// index: its term.
-    applied: BTreeMap<(([u8; 16], u16), u64), u64>,
+    pub(crate) applied: BTreeMap<(([u8; 16], u16), u64), u64>,
     /// The world's cuts of logs, by resource and group.
     cuts: BTreeMap<([u8; 16], u16), LogCut>,
     pub(crate) links: BTreeMap<u32, Link>,
@@ -748,7 +753,7 @@ pub struct FullWorld {
     pub(crate) dirs: crate::full_directory::Dirs,
     /// The store and each machine's id files (spec/HEAL.md 2.3).
     pub(crate) objects: crate::full_found::Objects,
-    /// The client links' credit.
+    /// The client links' credit and sockets, and `pace`'s draws.
     pub(crate) pacing: crate::full_credit::Pacing,
 }
 
@@ -1774,7 +1779,7 @@ impl FullWorld {
 
     /// Ends a link at once: each end still open is told, a Node's by a
     /// `LinkDown` in its queue, a client's by a down event.
-    fn break_link(&mut self, wl: u32) {
+    pub(crate) fn break_link(&mut self, wl: u32) {
         let Some(l) = self.links.remove(&wl) else { return };
         self.counters.links_broken += 1;
         for (e, gone) in l.ends.into_iter().zip(l.gone) {
@@ -2401,7 +2406,9 @@ impl FullWorld {
 
     /// The client's next event, if any.
     pub fn client_next(&mut self, client: u32) -> Option<ClientEvent> {
-        self.clients[ix(client - self.cfg.servers)].inbox.pop_front()
+        let e = self.clients[ix(client - self.cfg.servers)].inbox.pop_front();
+        self.read_frame(client, e.as_ref());
+        e
     }
 
     /// The client's next event in the WASM export `full_next`'s form: a
@@ -3041,7 +3048,7 @@ impl World for FullWorld {
         self.machines.reset(&self.cfg, seed);
         self.objects.reset(self.cfg.servers);
         self.directory_reset();
-        self.pacing = crate::full_credit::Pacing::default();
+        self.pacing.reset(&self.cfg, seed);
         let first: Vec<u32> = (0..self.cfg.servers).filter(|&s| self.machines.starts_at_once(s)).collect();
         for s in first {
             self.new_life(s, 0);
@@ -3085,6 +3092,8 @@ impl World for FullWorld {
         self.post_free(server);
         self.directory_tick(server, now, out);
         self.pump(server, out);
+        // What waited for its client's socket goes as the client has read.
+        self.sockets(server, out);
         // Each thread its `Sent`s and its `Tick`, the threads in an order
         // drawn (spec/SHELL.md 2.15).
         for thread in self.drawn_order(server) {
@@ -3105,6 +3114,10 @@ impl World for FullWorld {
             self.monitor.told(server, g, c.told, (c.term, c.leader));
         }
         self.dial_members(server, out);
+    }
+
+    fn tick_client(&mut self, _client: u32, out: &mut Out<'_, Msg>) {
+        self.storm(out.now);
     }
 
     fn deliver(&mut self, _from: u32, to: u32, msg: Msg, out: &mut Out<'_, Msg>) {

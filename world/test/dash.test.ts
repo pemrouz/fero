@@ -139,11 +139,11 @@ test('the box shows a typed seed\'s line, its words, its chaos and its commands'
 })
 
 /**
- * Reads the `FullConfig` consts of crates/sim/src/full.rs and full_machines.rs as values: the subset of Rust they are written in;
+ * Reads the `FullConfig` consts of crates/sim/src/full.rs, full_machines.rs and full_credit.rs as values: the subset of Rust they are written in;
  * and `FullConfig::names()`'s arms, how many fewer names than servers each kind of change runs under.
  */
 const rustConfigs = (): { all: string[], worlds: Record<string, unknown>, fewer: Record<string, number> } => {
-  const src = ['full.rs', 'full_machines.rs'].map((f) => readFileSync(path.join(ROOT, 'crates', 'sim', 'src', f), 'utf8')).join('\n').replace(/\/\/.*$/gm, '')
+  const src = ['full.rs', 'full_machines.rs', 'full_credit.rs'].map((f) => readFileSync(path.join(ROOT, 'crates', 'sim', 'src', f), 'utf8')).join('\n').replace(/\/\/.*$/gm, '')
   const flow = readFileSync(path.join(ROOT, 'crates', 'flow', 'src', 'lib.rs'), 'utf8')
   const num = (t: string): number => t.split('<<').map((x) => Number(x.trim().replace(/_/g, ''))).reduce((a, b) => a * 2 ** b)
   const consts: Record<string, Record<string, unknown>> = {}
@@ -198,7 +198,7 @@ const rustConfigs = (): { all: string[], worlds: Record<string, unknown>, fewer:
 
 test('the copy of FullConfig is full.rs\'s, field for field, as are the module\'s world index and the names; the heal is runner.ts\'s', () => {
   const rust = rustConfigs()
-  assert.equal(rust.all.length, 19)
+  assert.equal(rust.all.length, 20)
   assert.deepEqual(Object.keys(WORLDS), rust.all, 'the same worlds, in the same order')
   assert.deepEqual(MODULE_WORLDS, rust.all, 'the module\'s worlds, by index, are FullConfig::ALL')
   for (const name of rust.all) assert.deepEqual(WORLDS[name], rust.worlds[name], `world ${name}`)
