@@ -29,7 +29,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 ## Next
 
-1. **Slice 1's speed:** delivery's round ([client/DESIGN.md](client/DESIGN.md) 2.10, "What a delivery costs") is read: no window or spin on a kernel thread that leads no group is in, and one `DELTA` for a place is out, until card 0029. The wait before a delivery is built, off (V5-87); the laptop reads it at 0, 2 and 5 ms for the owner's pick. Then the journal, PERF-09's next limit ([spec/SHELL.md](spec/SHELL.md) 5.5, "What is owed").
+1. **Slice 1's speed:** delivery's round ([client/DESIGN.md](client/DESIGN.md) 2.10, "What a delivery costs") is read: no window or spin on a kernel thread that leads no group is in, and one `DELTA` for a place is out, until card 0029. The wait before a delivery is built, off (V5-87), and read on the laptop for the owner's pick. Then the journal, PERF-09's next limit ([spec/SHELL.md](spec/SHELL.md) 5.5, "What is owed").
 2. **Healing:** the kernel's pieces wired into Node, the shell and the test world, one example that kills a server and heals.
 3. **Full API:** app rules ([spec/SURFACE.md](spec/SURFACE.md) section 6), then credits, and methods that act alone (V5-69).
 4. **Clean-up:** the pages say what is true now; the code follows, a small step at a time. [tools/tidy.json](tools/tidy.json) names the files still over their cap.
@@ -45,7 +45,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 Each is written out, with a lean, in section 7.3 of its page, and is asked when its step is near.
 
-- **Speed** ([card 0029](spec/cards/0029-delivery-steps.md)): keep delivery's three steps, though the rule keeps one.
+- **Speed**: keep delivery's three steps, though the rule keeps one ([card 0029](spec/cards/0029-delivery-steps.md)); how long a busy follower waits before a delivery, by default ([card 0030](spec/cards/0030-delivery-wait-default.md)).
 
 - **Full API** ([spec/SURFACE.md](spec/SURFACE.md) 7.3): the words users read in hints and refusals, a room write's answer, which web pages may open a link, a live `ctx.now()`.
 - **Healing** ([spec/HEAL.md](spec/HEAL.md) 7.3): the recover call's words, the hint call, defaults users see, a power cut of a whole box.

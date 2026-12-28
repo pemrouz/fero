@@ -149,3 +149,23 @@ turns shared against kept-2bfafbb6: middle 837694 against the base's worst 75817
 turns shared against kept-2bfafbb6: each run beats each of the base's: yes
 ```
 
+## The wait before a delivery (after part 2)
+
+PERF-11 with server 2's link threads holding a client link's deliveries up to a wait after its last write (`wait=` in µs), each wait in turn, three rounds, each run after the idle check. A delivery's age is the watcher's clock less its writer time, from second 3 on, so up to a tick (5 ms) over the real one at every wait. Recorded for the owner's pick of a default, never judged.
+
+| Run | Wait | A core-second | Writes a batch | Age p50 | p99 | most | Says |
+|---|---|---|---|---|---|---|---|
+| 1 | 0 µs | 838394 | 23.15 | 7 | 12 | 18 | under its bar |
+| 2 | 0 µs | 842098 | 22.68 | 7 | 12 | 17 | under its bar |
+| 3 | 0 µs | 843073 | 23.07 | 8 | 13 | 23 | under its bar |
+| 1 | 2000 µs | 974989 | 22.24 | 9 | 14 | 19 | under its bar |
+| 2 | 2000 µs | 975749 | 22.28 | 8 | 13 | 19 | under its bar |
+| 3 | 2000 µs | 984613 | 22.18 | 8 | 13 | 19 | under its bar |
+| 1 | 5000 µs | 1158368 | 21.83 | 10 | 16 | 22 | under its bar |
+| 2 | 5000 µs | 1154120 | 20.87 | 10 | 16 | 22 | under its bar |
+| 3 | 5000 µs | 1140869 | 21.72 | 10 | 16 | 23 | under its bar |
+
+- 0 µs: middle 842098 a core-second; age p50 7 ms, p99 12 ms (each the middle of three)
+- 2000 µs: middle 975749 a core-second; age p50 8 ms, p99 13 ms (each the middle of three)
+- 5000 µs: middle 1154120 a core-second; age p50 10 ms, p99 16 ms (each the middle of three)
+
