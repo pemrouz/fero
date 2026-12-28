@@ -203,6 +203,21 @@ export class Attempts {
   }
 
   /**
+   * `a` ended while it waited for its register: what waited behind it alone, up to the next tied
+   * write of its slot, goes at the next drain (spec/SURFACE.md 5.17 pick 2).
+   */
+  #unheld(a: Attempt): void {
+    this.#held--
+    for (const b of this.#open) {
+      if (b.state !== 'lease' || b.stream !== a.stream || b.resource !== a.resource || b.slot !== a.slot) continue
+      if (tiedBody(b.body)) return
+      b.state = 'new'
+      this.#held--
+      this.#net.poke()
+    }
+  }
+
+  /**
    * The session moved on from `old` to `fresh` (2.7: a lapse, or a register that got no `done`).
    * Each tied write of `old` with no copy put on a link yet goes under `fresh` instead, with its
    * next number and call id, and waits for its register: under `old` it would only meet `lapsed`,
@@ -488,8 +503,9 @@ export class Attempts {
    */
   #end(a: Attempt, ok: boolean, value: unknown, hole: boolean, waits = false): void {
     if (a.state === 'done') return
-    if (a.state === 'lease') this.#held--
+    const held = a.state === 'lease'
     a.state = 'done'
+    if (held) this.#unheld(a)
     if (a.queued >= 0) {
       this.#queue.drop(a.queued)
       a.queued = -1
