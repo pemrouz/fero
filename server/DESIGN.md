@@ -515,7 +515,7 @@ A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, e
 
 - `call-ends`: each call ends. A `done` gives the right value, `boom` ends only `threw` with its reason, any other `threw` carries an `unknown`'s message, and none ends `no-such-method` or `bad-arg`.
 - `run-writes`: each write of a handler ends `done` and is in the log, or ends `unknown`, by the time the world has settled.
-- `turn`: a kind 2 comes only for a resource with methods, each kind 9 matches a write handed in, and no own ask is answered `retry` with no retry-after (`stream-numbers.15`, `.16`). A `retry` after 100 ms answers an ask whose resource check names a resource whose open still waits for its id ([HEAL 2.13](../spec/HEAL.md), "An open that comes too early"): that partition is not open yet, and the ask waited behind no call.
+- `turn`: a kind 2 comes only for a resource with methods, each kind 9 matches a write handed in, and no own ask is answered `retry` but with the early open's retry-after of 100 ms (`stream-numbers.15`, `.16`). Every `retry` carries a retry-after (SHAPES 7.5 field 6), 0 when the judge gives none. The 100 ms one answers an ask whose resource check names a resource whose open still waits for its id ([HEAL 2.13](../spec/HEAL.md), "An open that comes too early"): that partition is not open yet, and the ask waited behind no call.
 - `call-replay` (`world/calls.ts`): each call, run again alone, hands down the same bytes ([RECORDER 2.8](../spec/RECORDER.md)).
 
 `server/test/run.test.ts`, `server/test/hand.test.ts`, `server/test/outside.test.ts` (on a live server) and `crates/kernel/tests/nodes/call.rs` hold this section.
