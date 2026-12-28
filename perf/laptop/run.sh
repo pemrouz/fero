@@ -362,9 +362,10 @@ floor_c() { python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))[
 # by perf/pins/turns.sh, each run after `run.sh before`, each form against the base, side by side:
 # PERF-09 with all five forms, then PERF-08, PERF-11 and P4's batch line with the base, C and A.
 # Then the stand-in's reading (probes/disk/stand-in), after the same checks. Its runs and marks are
-# named by X (designs-<X>/). For a dry run the environment may name other commits and dials.
-DESIGNS_X=${DESIGNS_X:-}
-DESIGNS_Y=${DESIGNS_Y:-}
+# named by X (designs-<X>/). For a dry run the environment may name other commits and dials. The
+# sitting runs from a tree whose stand-in has its `on-top` form (Y's, or v5 once Y is in it).
+DESIGNS_X=${DESIGNS_X:-42460e72}
+DESIGNS_Y=${DESIGNS_Y:-8f555bb8}
 DIALS_C=${DIALS_C:-first=24}
 DIALS_REFILL=${DIALS_REFILL:-written=4,first=4}
 designs() {
@@ -373,9 +374,15 @@ designs() {
   sd=$OUT/$round
   bd=$SP/$round
   mkdir -p "$sd" "$bd"
-  # With C's dials each server writes 1.5 GiB of segments before it is up, three on one disk.
+  # With C's dials each server writes 1.5 GiB of segments before it is up, three on one disk: 15 GB,
+  # and the stand-in wants 40 GB more at its turn, so a short disk stops the sitting here.
+  want=14648437
+  if ! marked "$round.stand-in"; then
+    want=$((want + 39062500))
+    grep -q on-top "$ROOT/probes/disk/stand-in/run.sh" || die "this tree's stand-in has no on-top form: run the sitting from Y's tree"
+  fi
   free=$(df -Pk "$SP" | awk 'NR == 2 { print $4 }')
-  [ "$free" -ge 14648437 ] || die "$SP has $((free / 1024 / 1024)) GiB free, and the designs' runs want 15 GB"
+  [ "$free" -ge "$want" ] || die "$SP has $((free / 976562)) GB free, and the designs' runs want $((want / 976562))"
   data_pin
   say "the disk round's sitting: io's binaries and the addon's test build first, untimed; X at $DESIGNS_X and Y at $DESIGNS_Y once"
   cargo build -q --release -p io --bins
