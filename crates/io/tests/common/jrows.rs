@@ -89,7 +89,7 @@ pub fn first(m: &mut Machine) -> Result<(Arc<FaultDisk>, Opened, Journal, Rows),
 
 /// Sends `rows` in buffers of `per`, each marked flush, and waits for the
 /// last mark.
-fn write_all(j: &Journal, rows: &[Row], per: usize) -> Result<Vec<u64>, String> {
+pub fn write_all(j: &Journal, rows: &[Row], per: usize) -> Result<Vec<u64>, String> {
     for b in rows.chunks(per) {
         send(j, b.to_vec(), true)?;
     }
@@ -112,7 +112,7 @@ fn chains_in(path: &std::path::Path) -> Vec<u64> {
 }
 
 /// Waits until a segment file holds a row of chain `chain`.
-fn wait_row(path: &std::path::Path, chain: u64) -> Result<(), String> {
+pub fn wait_row(path: &std::path::Path, chain: u64) -> Result<(), String> {
     let end = Instant::now() + Duration::from_secs(3);
     while Instant::now() < end {
         if chains_in(path).contains(&chain) {
@@ -124,7 +124,7 @@ fn wait_row(path: &std::path::Path, chain: u64) -> Result<(), String> {
 }
 
 /// Where a row starts in a segment file, by its chain number.
-fn offset_of(path: &std::path::Path, chain: u64) -> Option<usize> {
+pub fn offset_of(path: &std::path::Path, chain: u64) -> Option<usize> {
     let bytes = fs::read(path).ok()?;
     let mut r = Reader::new(&bytes);
     r.journal_segment().ok()?;
@@ -138,14 +138,14 @@ fn offset_of(path: &std::path::Path, chain: u64) -> Option<usize> {
 }
 
 /// Flips one byte of a file.
-fn flip(path: &std::path::Path, at: usize) {
+pub fn flip(path: &std::path::Path, at: usize) {
     let mut b = fs::read(path).unwrap();
     b[at] ^= 0x5a;
     fs::write(path, b).unwrap();
 }
 
 /// Boot's rows must be `want`, and its next chain number one past them.
-fn reads_as(o: &Opened, want: &[Row]) -> Result<(), String> {
+pub fn reads_as(o: &Opened, want: &[Row]) -> Result<(), String> {
     let b = booted(o)?;
     let got = rows_of(&b);
     check!(

@@ -467,6 +467,12 @@ impl FaultDisk {
         self.plant_cut(op, name, When::After, keep);
     }
 
+    /// The process is killed: every later call of it fails, and what it
+    /// wrote stays in the system's cache.
+    pub fn kill(&self) {
+        self.crashed.store(true, Ordering::Release);
+    }
+
     /// Whether this process is down: crashed, or stopped by a power cut of
     /// its machine.
     pub fn down(&self) -> bool {

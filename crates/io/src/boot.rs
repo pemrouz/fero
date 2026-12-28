@@ -416,7 +416,11 @@ pub fn boot(retired: &[Retired], member: [u8; 16], piece: u64) -> Result<Booted,
             let has_row = head_ok && r.journal_row().is_ok_and(|row| row.chain == *n);
             found.push(Found { folder: *fi, name: name.clone(), n: *n, bytes, has_row });
         }
-        let Some(last) = found.iter().rposition(|s| s.has_row) else { continue };
+        // A folder whose end is named past its first chain number held rows
+        // an earlier boot read, so with no first row that reads it is damage
+        // (`.16`), never empty.
+        let named = folder_end.is_some_and(|e| found.first().is_some_and(|s| s.n <= e));
+        let Some(last) = found.iter().rposition(|s| s.has_row).or(named.then_some(0)) else { continue };
         for (k, seg) in found.iter().enumerate().take(last + 1) {
             let end = if k < last { found.get(k + 1).map(|s| s.n.saturating_sub(1)) } else { folder_end };
             let from = seg.n;
