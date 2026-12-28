@@ -32,7 +32,7 @@ the effects first.
 | `Loaded` | The fold holds every committed entry: the group's slots and each one's applied sequence. Nothing is served before it. |
 | `Sub` | A `SUB`'s checks, then where it joins (below). |
 | `End` | Drops the subscription and what waits on it (`subscribe.27`). |
-| `Applied` | Opens the batch with the kernel's read mark when Node passes one, or reads it once; notes each slot it touched and that slot's last sequence (`positions.1`), puts it in the group's ring, and gives it to every live subscription of the group (`subscribe.6`): on the local link at once, a remote one from the ring at a seal. Raft's empty entry is skipped, and so is an index at or below the last one applied. |
+| `Applied` | Opens the batch with the kernel's read mark when Node passes one, or reads it once; notes each slot it touched and that slot's last sequence (`positions.1`), puts it in the group's ring, and gives it to every live subscription of the group (`subscribe.6`): on the local link at once, a remote one from the ring at a seal. Raft's empty entry is skipped, and so is a batch of system records alone, the home group's first entry, which no reader sees (spec/HEAL.md 2.3), and an index at or below the last one applied. |
 | `Sent` | The network took this many bytes of flow's frames on the link: their pieces' bytes (`Effects::frame_len`), not Node's own messages beside them. |
 | `Down` | Drops the link's subscriptions and its queue. |
 | `LogFrom` | After `NeedLog`, at once: the log's first kept index and each slot's position at the cut below it. Ends the reader `expired` where the log no longer holds its place; else its feed starts there. |
@@ -85,7 +85,8 @@ cursor slot (0 for one it leaves out) is below its position at the cut,
 with the cut's positions, or when the log starts past `to`, with the
 ring's floors. Each `Past` from `first` on is read strictly; none goes up
 before the first with a record past the cursor, and from it on each batch
-goes up whole (`subscribe.6`); an empty entry goes nowhere. A replayed
+goes up whole (`subscribe.6`); an empty entry, or a batch of system
+records alone, goes nowhere. A replayed
 index is passed over; one past the next, or a `Past` before `LogFrom`,
 ends the reader `retry` (`subscribe.7`); one that does not read, or a
 `LogFrom` whose cut flow cannot read, ends it `retry` with a `Fault`.
