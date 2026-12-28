@@ -122,19 +122,25 @@ const encode = (v: unknown): Uint8Array | string => {
   }
 }
 
-/** A text's bytes, as SHAPES 4 holds it. */
-const text = (s: string): Uint8Array => encode(s) as Uint8Array
+/**
+ * A reason's bytes, always a value: a kernel stops on a hand-in it cannot read. Half a character,
+ * as a cut text ends in, has no bytes, so U+FFFD stands for it; a message app code set to what
+ * has no form is empty.
+ */
+const text = (s: unknown): Uint8Array => {
+  const b = encode(typeof s === 'string' ? s.replace(/\p{Surrogate}/gu, '\ufffd') : s)
+  return typeof b === 'string' ? encode('') as Uint8Array : b
+}
 
 /**
  * A throw's reason: the reason a FeroError carries, a nested call's callee's words as its answer
  * brought them (2.9, "A nested call's reason, kept one level up"); else an Error's message; else
- * the value as text.
+ * the value as text. Reading it may run app code, which may throw.
  */
 const reasonOf = (e: unknown): string => {
-  if (e instanceof FeroError && typeof e.reason === 'string') return e.reason
-  if (e instanceof Error) return e.message
   try {
-    return String(e)
+    if (e instanceof FeroError && typeof e.reason === 'string') return e.reason
+    return e instanceof Error ? e.message : String(e)
   } catch {
     return `(${typeof e})`
   }
@@ -178,13 +184,15 @@ export class Run {
     const at = rule('methods.2', () => lens(host, path.map(String)), root)
     const ctx: Ctx = Object.freeze({ at, data: root, batch: (writes: readonly unknown[], opts?: unknown) => this.#batch(writes, opts) })
     let got: unknown
+    let then: unknown
     try {
       got = handler(arg, ctx)
+      // Reading `then` may run app code too: a throw there is the run's (`fault.1`).
+      then = got !== null && (typeof got === 'object' || typeof got === 'function') ? (got as { then?: unknown }).then : undefined
     } catch (e) {
       this.#end = { kind: 'error', error: e }
       return
     }
-    const then = got !== null && (typeof got === 'object' || typeof got === 'function') ? (got as { then?: unknown }).then : undefined
     if (typeof then !== 'function') {
       this.#end = { kind: 'value', value: got }
       return
