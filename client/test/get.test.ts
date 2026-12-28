@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AGAIN_MS } from '../src/net.ts'
 import { BAD_CURSOR, EXPIRED, MOVED, RETRY, VIEW_TOO_BIG } from '../src/codec/code.ts'
+import { CAP } from '../src/codec/frame.ts'
 import { FeroError } from '../src/error.ts'
 import { Writer } from '../src/codec/num.ts'
 import { ONE_READ, PARTITION, STATE, putSnap } from '../src/codec/flow.ts'
@@ -381,5 +382,18 @@ test('a one-time read that stops with no wire code, a must-understand item in it
     assert.match(e.hint, /this client cannot read, so get\(\) cannot answer it/, `${bad}: its own hint, not the block's`)
     assert.equal(s.faults.length, 1, `${bad}: one named fault`)
     assert.equal(s.closed.length, 0, `${bad}: the link stays`)
+  }
+})
+
+test('a row key no SUB can hold, past one frame or with a lone surrogate, is refused where get(), connect() or set(fn) is called, a FeroError; the client goes on sending (error-shape.1)', async () => {
+  for (const [key, code] of [['x'.repeat(CAP), 'too-large'], ['\ud800', 'unencodable']] as const) {
+    const { s, f } = await start()
+    const isCode = (e: unknown): boolean => e instanceof FeroError && e.code === code && e.outcome === 'refused'
+    await assert.rejects(async () => { await f.data[key].get() }, isCode, `get(): ${code}`)
+    assert.throws(() => f.data[key].connect(), isCode, `connect(): ${code}`)
+    await assert.rejects(async () => { await f.data[key].set(() => 1) }, isCode, `set(fn): ${code}`)
+    assert.equal(s.subs.length, 0)
+    const ack = await f.set([K], 1)
+    assert.equal(ack.version, versionText(0, 1), 'a later write goes')
   }
 })
