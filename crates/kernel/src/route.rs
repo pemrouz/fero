@@ -211,7 +211,7 @@ impl Node {
             None => self.ids.get(&a.resource).copied(),
         };
         let Some(number) = found else {
-            if self.early(a) {
+            if self.early(link, a) {
                 let said = Said { retry_after: Some(EARLY_MS), ..said(a.ask, RETRY) };
                 self.answer_with(link, &said, None, out);
             } else {
@@ -464,11 +464,19 @@ impl Node {
     /// Whether `a`'s check, failed here, names a resource not open here
     /// whose id the journal held at boot, so its open comes too early
     /// (spec/HEAL.md 2.13): a check this server would pass once its app
-    /// opens the name, with field 3 zero or that id. A hash and a search,
-    /// with no allocation and no disk read.
-    fn early(&self, a: &Ask<'_>) -> bool {
-        let Some(c) = a.check.filter(|c| c.version == VERSION && c.incarnation == 0) else { return false };
+    /// opens the name, with field 3 zero or that id. A member's forward
+    /// carries no check (`relay.rs`), and its id alone will do: the server
+    /// that sent it has the name open. A client's id alone will not, since
+    /// the client may be of another cluster. A hash and a search, with no
+    /// allocation and no disk read.
+    fn early(&self, link: u32, a: &Ask<'_>) -> bool {
         if self.held.is_empty() {
+            return false;
+        }
+        let Some(c) = a.check else {
+            return self.links.role(link) == Some(Role::Member) && self.held.binary_search(&a.resource).is_ok();
+        };
+        if c.version != VERSION || c.incarnation != 0 {
             return false;
         }
         // A name open here has this id too, so its check failed by field 3 and fails here.

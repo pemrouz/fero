@@ -135,6 +135,28 @@ fn n_route_a_held_name_opened_and_closed_in_this_life_gets_wrong_cluster() {
 }
 
 #[test]
+fn n_route_a_forward_of_a_name_the_journal_held_but_not_open_gets_retry() {
+    // A forward carries no check (`relay.rs`). The leader that restarts, its
+    // links up before its app's open, answers it `retry` as it does a check
+    // (spec/HEAL.md 2.13): the server between passes the answer back, and
+    // `wrong-cluster` there would end the client's write for good.
+    let held = [id()];
+    let other = resource_id("shop", "other");
+    // The one Node, and the front of a thread a group.
+    for threads in [OPTS.threads, kernel::Threads::Group { thread: 0 }] {
+        let mut t = T::made(&NodeOpts { held: &held, threads, ..OPTS });
+        t.client(1);
+        t.member(2, PEER);
+        let early = A { retry: Some(kernel::EARLY_MS), ..a(2, 0, RETRY) };
+        assert_eq!(t.send(2, &[W { resource: id(), ..w(0, 0, 1).plain() }]), [early.sent()]);
+        // Another id is not held; and a client's id alone may be of another cluster.
+        assert_eq!(t.send(2, &[W { resource: other, ..w(1, 0, 1).plain() }]), [a(2, 1, WRONG_CLUSTER).sent()]);
+        assert_eq!(t.send(1, &[W { resource: id(), ..w(0, 0, 1).plain() }]), [a(1, 0, WRONG_CLUSTER).sent()]);
+        t.done();
+    }
+}
+
+#[test]
 fn n_route_a_write_at_the_leader_is_answered_at_its_commit() {
     let mut t = T::cluster();
     t.gain(0, 1);

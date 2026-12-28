@@ -202,7 +202,7 @@ Each group keeps the leader it would name to others.
 
 An ask comes from a client's link, from another server, or from the line (a server's own ask). It is routed in this order:
 
-1. **The resource.** It must be open here, under the id the ask names. An ask that names it by a check must give version 1, incarnation 0, and that id or none. If not: `wrong-cluster`.
+1. **The resource.** It must be open here, under the id the ask names. An ask that names it by a check must give version 1, incarnation 0, and that id or none. If not: `wrong-cluster`; but `retry` to a check of a name the dir holds and the app has not opened yet, and to another server's forward by its id ([HEAL](../spec/HEAL.md) 2.13).
 2. **A hint** is answered at once with the layout and the leaders (field 12, below).
 3. **The key.** A root call is taken at once by any server that has the resource open, and has no group. A call goes by its path's slot, a bare mark by the slot it carries, a write by its partition's slot.
 4. **The group** follows from the slot.
