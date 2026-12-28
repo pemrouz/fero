@@ -899,8 +899,8 @@ impl Node {
                 // written. Off, the frame stays whole.
                 if rule!("input-recorder.3", true, off = false) {
                     match &input {
-                        NodeIn::Part { list, bytes, .. } => tape.point_part(*link, list, bytes, &out.rows),
-                        NodeIn::Frame { bytes, .. } => tape.point(*link, bytes, &out.rows),
+                        NodeIn::Part { list, bytes, .. } => tape.point(*link, Some(list), bytes, &out.rows),
+                        NodeIn::Frame { bytes, .. } => tape.point(*link, None, bytes, &out.rows),
                         _ => {}
                     }
                 }

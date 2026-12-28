@@ -68,7 +68,7 @@ use wire::num::len32;
 use wire::record::{Body, Ending};
 use wire::Version;
 
-use crate::apply::{check_head, kept, parts, version};
+use crate::apply::{check_bare, check_head, kept, parts, version};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects};
 use crate::end::after;
@@ -341,12 +341,7 @@ impl Group {
                 // and its stream's mark are raised at the log end, and its
                 // tail row lets an entry this copy leads in apply it from
                 // the row (the deriver's design, 2.9).
-                assert!(
-                    u32::from(slot) < opts.bare_slots(),
-                    "srchi-marks.12: entry {}'s bare mark names slot {slot}, past this group's {}",
-                    e.index,
-                    opts.bare_slots()
-                );
+                check_bare(opts, e.index, slot);
                 seq.set_end(slot, seq.end(slot).max(rec.seq));
                 let sid = streams.find(slot, numbers.stream);
                 let k = kept(&rec.body, numbers.number, version(e.index, rec.seq), Version::ZERO, e.index);
