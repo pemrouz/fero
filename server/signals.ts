@@ -18,7 +18,8 @@ const onSignal = (sig: NodeJS.Signals): void => {
  */
 export const onStop = (stop: () => unknown = () => {}): (() => void) => {
   const mine = (): unknown => stop()
-  if (stops.size === 0) for (const s of SIGNALS) process.on(s, onSignal)
+  // First of all listeners: one of the app's given by `once` is off before it runs, and still counts.
+  if (stops.size === 0) for (const s of SIGNALS) process.prependListener(s, onSignal)
   stops.add(mine)
   return () => {
     if (stops.delete(mine) && stops.size === 0) for (const s of SIGNALS) process.off(s, onSignal)
