@@ -327,7 +327,6 @@ impl Server {
         if let Some(m) = &o.meter {
             journal.meter(Arc::clone(m));
         }
-        journal.wait_first();
         let jport = journal.port(o.run.outbox).ok_or_else(|| std::io::Error::other("the journal's port"))?;
         let said = journal.said_port().ok_or_else(|| std::io::Error::other("the journal's marks"))?;
         let reader = JournalReader::new(retired, &booted, life.files(), piece);

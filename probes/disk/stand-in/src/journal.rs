@@ -75,7 +75,7 @@ impl Place {
         // block, and a round is filled up to a whole one. The filling is not
         // counted as journal bytes.
         let (head, step) =
-            if form.past_cache() { (BLOCK, ROUND.next_multiple_of(BLOCK)) } else { (HEAD as u64, ROUND) };
+            if form == Form::Direct { (BLOCK, ROUND.next_multiple_of(BLOCK)) } else { (HEAD as u64, ROUND) };
         let (seg, _) = segs.next();
         Place { segs, seg, at: head, head, step, trimmed: 0 }
     }
@@ -111,7 +111,7 @@ pub fn run(plan: &Plan, segs: Segments, start: Instant) -> Meter {
     match plan.form {
         Form::Base | Form::Written => one_by_one(plan, place, start),
         Form::Early => early(plan, place, start),
-        Form::Direct | Form::Both | Form::Through => direct(plan, place, start),
+        Form::Direct => direct(plan, place, start),
     }
 }
 
@@ -225,8 +225,8 @@ struct Shared {
     meter: Meter,
 }
 
-/// `direct`, `both` and `through`: each thread takes the next round, writes
-/// it past the page cache and flushes it, but `through`'s write is its flush.
+/// `direct`: each thread takes the next round, writes it past the page cache
+/// and flushes it.
 fn direct(plan: &Plan, place: Place, start: Instant) -> Meter {
     let shared = Mutex::new(Shared { place, order: Order::default(), meter: Meter::default() });
     let ended = Condvar::new();
@@ -258,16 +258,8 @@ fn direct_thread(plan: &Plan, shared: &Mutex<Shared>, ended: &Condvar, start: In
         s.order.taken += 1;
         let (file, at) = s.place.take();
         drop(s);
-        let f = if plan.form == Form::Through {
-            // The write is down when it returns, and is the flush measured.
-            let from = start.elapsed();
-            write(&file, at, round);
-            let end = start.elapsed();
-            (end, end - from)
-        } else {
-            write(&file, at, round);
-            flush(&file, start)
-        };
+        write(&file, at, round);
+        let f = flush(&file, start);
         let mut s = lock();
         s.meter.flushes.push(f);
         // The clock is read under the lock, so it is never before the end of

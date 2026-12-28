@@ -217,11 +217,11 @@ Rows that come during a flush go into the next round: that is group commit. A ro
 
 #### Segments
 
-A segment is 64 MiB (`segment`), its blocks reserved and its size set by `fallocate` before it is named (`journal.18`), nothing written. One made beside a small flush adds about 50 µs to it (provisional). The dial `written`, 0 by default, keeps so many spares filled with zeros in small flushed steps, so a flush into one writes no file system log. An ask with none filled takes the next as it is. The dial `first` writes so many before the start ([probes/disk](../probes/disk/README.md)).
+A segment is 64 MiB (`segment`), reserved at full size before it is named (`journal.18`) with `fallocate`: the blocks reserved and the size set, nothing written. Writing zeros instead makes every small flush beside it wait and writes every byte twice. A segment made beside a small flush adds about 50 µs to it (provisional).
 
-The segment maker keeps a spare ahead: `spare-<epoch>-<n>`, reserved, flushed with its header, then its folder (`journal.11`). When a round leaves less than `margin` (5 MiB), the journal thread asks for the next, named by the next chain number, then makes its own flush. The maker writes the spare's head, flushes it, renames it `journal-<epoch>-<chain>`, flushes the folder and makes the next, beside the journal's flush; the journal waits if it is late. It keeps the reserve (`journal.13`, `.14`; HEAL 2.11).
+The segment maker keeps one spare ahead: `spare-<epoch>-<n>`, with its header, reserved, flushed, and its folder flushed (`journal.11`). When a round leaves less than `margin` (5 MiB) in the segment, the journal thread asks for the next one, named by the next chain number, and then makes its own flush. The maker fills in the spare's head, flushes it, renames it `journal-<epoch>-<chain>`, flushes the folder and makes the next spare, beside the journal's own flush; if it is late the journal thread waits. It keeps the reserve too, for when no spare can be made (`journal.13`, `.14`; HEAL 2.11).
 
-Before its first write into a new segment the journal thread flushes the rest of the old one. A row never crosses two segments: a round starts only with a margin left, which holds the round's cap and the largest row. A clean stop removes the spares and the reserve.
+Before its first write into a new segment the journal thread flushes what is left in the old one. A row never crosses two segments: a round starts only with a margin left, and a margin holds the round's cap and the largest row (an entry with a batch of 1 MiB). `Dials::check` refuses dials that break this. A clean stop removes the spare and the reserve.
 
 #### When the disk fails
 
@@ -638,7 +638,7 @@ An own ask has no other server to go to. One refused `retry`, `no-leader` or `mo
 
 #### Health
 
-Call 4 fills whole rows, in order, until one does not fit: the journal's durable mark, each group (role, term, the leader known, commit, applied), then each member link that is up. A server's handle reads it by `health()` (2.12): a leader is its place in `hosts` plus 1, or 0 for none known, and a row kind it does not know is passed over, since call 4 may grow (SHAPES 10.5). Nothing outside the process can read health, so the example's servers print it. Health in full is slice 2's (HEAL 2.17).
+Call 4 fills whole rows, in order, until one does not fit: the journal's durable mark, each group (role, term, the leader known, commit, applied), then each member link that is up. The shell reads it by `health()`: a leader is its place in `hosts` plus 1, or 0 for none known, and a row kind it does not know is passed over, since call 4 may grow (SHAPES 10.5). Health in full is slice 2's (HEAL 2.17).
 
 #### A main thread that falls behind
 
@@ -668,7 +668,7 @@ Each kernel thread has its own files, `tape-<epoch>-<thread>-<n>`, `n` the numbe
 
 After a roll the life's oldest files go, over all its threads, until they fit the window; never a file still written. A file that cannot be removed is tried at the next roll. Earlier lives' tapes stay, since a retired folder is never written (`dir-lease.14`, `.17`).
 
-A frame that carries batches is taped with pointers to the journal's rows in their place (`input-recorder.3`). A frame taken in part is taped in part (kind 25). A digest of the effects goes on the tape every 1,024 inputs (`DIGEST_EVERY`). `flow` runs in Node, not on the link threads, so each of its inputs is on the tape.
+A frame that carries batches is taped with pointers to the journal's rows in their place (`input-recorder.3`). A digest of the effects goes on the tape every 1,024 inputs (`DIGEST_EVERY`). `flow` runs in Node, not on the link threads, so each of its inputs is on the tape.
 
 **A tape write that fails** ends the life's tape for every thread. The writer lets later buffers go, counted, and still hands them back. The server goes on: the tape serves a replay, not safety, and the journal stops the process when the disk is bad.
 
@@ -735,23 +735,20 @@ Slice 1's links are plain TCP; TLS for users comes with slice 7's door. A test b
 
 ### 2.12 The examples, the entry and the live client
 
-[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. `fero run` keeps the servers, and `22-by-hand` shows them without it. Node 22.17 refuses a `.ts` file, 22.18 does not.
+[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. `node` alone runs one server, `fero run` three; `22-by-hand` does without. Node 22.17 refuses a `.ts` file, 22.18 does not.
 
 An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Its check may also import `../lib.ts`. Wall 5 (`tools/walls.mjs`) holds that, so the packed test (2.13) points one path at the package. It runs `20-kill-a-server`.
 
-#### The entry and its handles
+#### The entry, and what a process shares
 
-`server/index.ts` is the package's entry on Node. It gives `fero`, `FeroError` and `op`; on `fero` sit (V5-60):
+`server/index.ts` is the package's entry on Node. It gives `fero`, `FeroError` and `op`. `fero(name, opts)` opens a resource; on it sit **`fero.derive(source, target, fn, opts)`**, a deriver, and **`fero.spawn(file, args, opts)`**, a child process (below) (V5-95).
 
-- **`fero.server({ project, hosts, me, dir })`** starts this process's one server on its main thread. `me` is its place in `hosts`, from 0. It resolves to a handle with `stop()` and `health()` (2.8), while its groups may still be electing: an open waits for them.
-- **`fero.connect(project)`** makes this process's one live client. It resolves to a handle with `close()`.
-- **`fero.derive(source, target, fn, opts)`** runs a deriver, and **`fero.spawn(file, args, opts)`** a child process (below).
+A process has one server and one client at most, and an app names neither. `server/shared.ts` starts each at the first open that needs it, with that open's keys ([CONFIG.md](CONFIG.md)), and later opens share it:
 
-The first two take keys from the call or another config layer ([SURFACE.md](SURFACE.md) 5.7).
-
-- A start that cannot be made rejects; it never throws. A second start is refused: `config` when a key is unlike the running one's (`config-cascade.3`), else a plain error that says one already runs.
-- A handle belongs to the server or link that made it, and never touches a later one. `stop()` and `close()` finish before they return; what is in flight ends `destroyed`.
-- After a stop, `stop()` and `health()` throw `fero: no server runs`. A second `close()` does nothing.
+- **The start.** The open is checked first. A start that cannot be made rejects it, and the next open, or one that waited, tries again.
+- **The last close.** Once no resource is open, a deriver's hold counted, the server or the client ends and lets the process go: its timers, links, lines and listeners. `close()` resolves after that; what is in flight ends `closed`. An open made in the same step joins, and nothing ends.
+- **Both in one process** end apart. A client's open there uses a socket.
+- **Ctrl-C**, or `SIGTERM`, stops a server cleanly and ends its process with 0 (`open.7`), unless the app listens for that signal itself: then the app ends the process, and the server stops as it exits.
 - A start on a dir whose holder was killed holds the JavaScript thread for up to a whole lease, about 10.5 s (2.4).
 
 #### The live client
@@ -763,17 +760,17 @@ The client is a step object with no socket or timer ([client/DESIGN.md](../clien
 - A link's `down` is said once. An `up` or a frame from a link that is gone is dropped.
 - It ticks the client each `TICK_MS`, 10. Keep it from 1 to 50: a longer tick makes lease renews and call deadlines late.
 
-`client/src/node.ts` is Node's half: `dial` (TCP, Nagle's wait off), `child` and `hold`. It alone may name `node:net` and `node:child_process`, and only `live.ts` and `server/spawn.ts` import it. A browser loads `client/` alone, so wall 6 keeps the import cone of `client/src/index.ts` free of `node:` modules and of any top-level `await`. Under a test world each of the three throws.
+`client/src/node.ts` is Node's half: `dial` (TCP, Nagle's wait off), `child` and `hold`. Only `live.ts` and `server/` import it, and it alone may name `node:net` and `node:child_process`, but for `net` in `server/folder.ts` ([cli/DESIGN.md](../cli/DESIGN.md) 2.2). A browser loads `client/` alone, so wall 6 keeps the import cone of `client/src/index.ts` free of `node:` modules and of any top-level `await`. Under a test world each of the three throws.
 
 #### What keeps a client's process alive
 
 The client's timers hold nothing, and a refused dial leaves no socket, so Node.js would exit while the app still waits. `live.ts` reads `Client.waits()` after each drain and tick, and keeps the process with `hold()`, a message port no one writes to, while it is true.
 
-- **What holds:** an open not settled; a write, a call or a `set(fn)` not ended; a `done` waiting for a selection here to reach it (`subscribe.25`); a `get()` with no answer; and any `connect()` link on a resource, from the call until its `disconnect()`, its handle's `destroy()` or the client's close, also while its server is gone (V5-63).
-- **What does not:** the client's own lease in `#sessions`, so an idle client lets its process end.
+- **What holds:** an open not settled; a write, a call or a `set(fn)` not ended; a `done` waiting for a selection here to reach it (`subscribe.25`); a `get()` with no answer; and any `connect()` link on a resource, from the call until its `disconnect()`, its handle's `close()`, also while its server is gone (V5-63).
+- **What does not:** a socket, or the client's own lease in `#sessions`, so an idle client lets its process end with nothing closed.
 - **The cost, taken by the owner:** a script that forgets to end its `connect()` never exits.
 
-A failed dial goes to the next seed after `AGAIN_MS`, 200 ms. An open has no deadline. A write never sent ends `timeout` after `WRITE_MS`, and a call after `CALL_MS`, both 10 s.
+A failed dial, or one not up after `DIAL_MS`, 5 s, goes to the next seed after `AGAIN_MS`, 200 ms. An open has no deadline. A write never sent ends `timeout` after `WRITE_MS`, and a call after `CALL_MS`, both 10 s.
 
 A client that reaches a server before that server's app has opened the resource is answered `retry` after 100 ms when the dir holds its id, and `wrong-cluster` when not; the dir holds it, by HEAL 2.13's pick, when its journal held rows of it at boot and its app has not closed it since.
 
@@ -887,7 +884,7 @@ Each link thread has its own copy of the routing table (`kernel::hub::Router`), 
 | an `END` | the thread that holds the sub |
 
 - **A forward's ask number** carries its thread: thread × 2^40, plus a count from 1 on that link (`hub::tag`). An answer whose number names no thread of the table, or that comes on a client link, goes to the front.
-- **A frame in part.** A thread that takes every message of a frame gets the frame whole. Threads that share one get the same buffer with their places in it, and the parts the link thread read (`links.8`) (kind 25).
+- **A frame in part.** A thread that takes every message of a frame gets the frame whole. Threads that share one get the same buffer with their places in it (kind 25), and the parts the link thread read (`links.8`).
 - **Order.** What waits for room in an inbox stands in one queue a link, and the link is not read while anything waits. So each thread sees a link's items in the order they came, and its down last.
 - **Call numbers** must rise on a client link, over all its threads. On a member link they rise for each of the peer's threads apart, since those send side by side. The link thread checks this once, as it reads the frame (`links.3`), since no one kernel thread sees every number.
 - **A sub number used again** for a group on another thread would mix two subscriptions' frames. So the `SUB`, the rest of its frame and the link wait until form 9 has gone to the old thread and come back behind the last frames it sealed. The link thread remembers a link's last 64 ended subs for this (`ENDED_KEPT`). When a link ends meanwhile, the rest of the frame goes out before the downs.
@@ -967,7 +964,7 @@ If the wait in 1 runs out, a frame may be left in part. The viewer then says so.
 2.9 has the files. A thread's node file says how the life's groups sat: `threads=shared cores=<T>`, the thread, and whether it is the front.
 
 - Each thread replays alone. What the main thread was given is the hub run again over its threads' replays (`crates/sim/src/replay_hub.rs`), from the front's records.
-- A client frame for two threads is on two tapes, in part, and a line call is on the front's tape and on each thread's that took a part.
+- A client frame for two threads is on two tapes, and a line call is on the front's tape and on each thread's that took a part.
 - How the viewer and the debugger read several tapes a life is in [RECORDER.md](RECORDER.md) 2.10 and [DEBUGGER.md](DEBUGGER.md) 4.
 
 #### The two other settings
@@ -1038,7 +1035,7 @@ The bytes are in [SHAPES](SHAPES.md). This section says what the shell rests on 
 
 - **The durable mark** (kind 4) is the last row the flush covers, in the kernel thread's own numbers (2.15). A piece of rows read back (kind 6) is named by chain numbers. The rows stay in the journal.
 - **Raft's read-back** (kind 21, form 4) names each entry's row in a rising list, not by a first number and a count, since a group's rows sit among other groups' rows and hard-state rows.
-- **A member's frame** (kind 1, or kind 25's part of it) goes on the tape before its step (`input-recorder.1`, `.2`). If the step then wrote an entry row for every batch the thread took from it, in the frame's order, the event is put in its *pointer form* before the step's digest: bit 31 of the link set, a rising list that names those rows, their batches left out (`input-recorder.3`; `Tape::point`). If one batch got no row (Raft held it already, or refused the `APPEND`), the event stays as it is, so the list names only rows written. A received frame's link never has bit 31, so the bit tells the forms apart.
+- **A member's frame** (kind 1, or kind 25 when a thread takes it in part) goes on the tape whole before its step (`input-recorder.1`, `.2`). If the step then wrote an entry row for every batch the thread took from it, in the frame's order, the event is put in its *pointer form* before the step's digest: bit 31 of the link set, a rising list that names those rows, their batches left out (`input-recorder.3`; `Tape::point`, `Tape::point_part`). If one batch got no row (Raft held it already, or refused the `APPEND`), the event stays whole, so the list never names a row that was not written. A received frame's link never has bit 31, so the bit tells the forms apart.
 - **Kind 18** is retired. A tape that holds one is refused, and the number is not used again.
 
 ### 3.4 The line (SHAPES 10.1, 10.3, 10.7)
@@ -1151,7 +1148,7 @@ Not built yet: a nightly job (6).
 | Table | Rows | What they cover |
 |---|---|---|
 | lease | `rows.rs` | each state a lock or a marker can be in, against what a starting process does; the open's steps after the lock |
-| journal, boot | `jrows.rs`, `wrows.rs` | rounds, a segment's switch, short writes, failed flushes, a full disk; torn ends, bad rows, cut rows, other versions, zombie rows; a power cut at every disk call |
+| journal, boot | `jrows.rs` | rounds, a segment's switch, short writes, failed flushes, a full disk; torn ends, bad rows, cut rows, other versions, zombie rows; a power cut at every disk call |
 | links | `lrows.rs` | one link's bytes cut anywhere, caps, checksums, `HELLO`s, asks; on sockets, dials, closes, silence, back-pressure |
 | a server's threads | `srows.rs`, `grows.rs`, `calls.rs` | long steps, routing, late threads, clean stops, the line's calls, the lapse's two phases (2.15) |
 | the tape writer | `io/tests/tape.rs` | files, rolling, the window, a stalled or failed writer (2.9) |
@@ -1179,7 +1176,7 @@ A **pin** is a timed or counted reading in a fixed frame. Timed bars are judged 
 WSL2, Ubuntu 24.04, on mains power, nothing else open. Dirs and `fio`'s files sit on WSL2's own ext4 disk, never under `/mnt/`, which reaches Windows's disk through a file share. The owner runs `sh perf/laptop/run.sh setup`, then `part1`, then `part2`, or one step by name ([README](../perf/laptop/README.md)). `CLOUD=1` is a dry run elsewhere, never read as the laptop's.
 
 - **The full check**, before each timed run: twelve samples 5 s apart, WSL2's 1-minute load under 0.5 and Windows's processor time under 10 % in each, on mains power before and after. A busy sample starts the minute again; after ten minutes the step stops. WSL2's load does not see Windows, so both are read. P4's many short runs take a quicker check, since a busy laptop cannot turn P4's miss into a pass. The floors never do: a busy laptop raises C and so loosens PERF-08's bar.
-- **The clock.** The steady and wall clocks are read against `CLOCK_MONOTONIC_RAW` over each check and each whole step. Off by more than 0.1 % of the span, or 0.1 s when that is more, stops the step and nothing it wrote is read. WSL2's clock has run 10 % fast, and Windows's time service steps it back about 3.3 s about every nine hours; a step stopped so is run again.
+- **The clock.** The steady and wall clocks are read against `CLOCK_MONOTONIC_RAW` over each check, between a series' runs and over each step. Off by more than 0.1 % of the span, or 0.1 s when that is more, stops the step and nothing it wrote is read. WSL2's clock has run 10 % fast, and Windows's time service steps it back about 3.3 s about every nine hours; a step stopped so is run again.
 
 A finished step leaves a done mark and is skipped; remove the mark to read it again.
 
@@ -1215,7 +1212,7 @@ What the server pins share: three `bare` servers on loopback, both groups' leade
 | **PK3 to PK6** | The same script | 2.437, 4.278, 32.2 ns, 1.268 (V5-48) | the same | 2.80 and 1.39 over (PK3, PK6); 4.02 and 25.6 ns hold (PK4, PK5) |
 | RT2 | Three servers for 24 h at 1,000 writes a second, and 10 minutes at 50,000: the recorder's share of a core, its bytes a day | recorded | Not built yet | |
 
-The readings on shared threads, beside the build before them and one kernel thread, are in [2026-12-23](../perf/laptop/results/2026-12-23/README.md); the others in [2026-12-20](../perf/laptop/results/2026-12-20/README.md) and [2026-12-21](../perf/laptop/results/2026-12-21/README.md).
+The readings on shared threads, beside the build before them and one kernel thread, are in [2026-12-23](../perf/laptop/results/2026-12-23/README.md); [STATUS](../STATUS.md) lists the others.
 
 #### The server pins
 
@@ -1256,7 +1253,7 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 
 #### What is owed
 
-- **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 % but slows P4's plain case, and is kept by V5-82 ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)). The journal is its next limit, after delivery's design round.
+- **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 % but slows P4's plain case, and is kept by V5-82 ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)). The disk its servers share is its next limit ([probes/disk](../probes/disk/README.md)).
 - **PERF-11's round** (V5-63): every link gets a frame for every batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time. Two cuts at the work a frame read no better. Delivery's three steps ([client DESIGN](../client/DESIGN.md) 2.10) took PERF-11 from 611,556 to 837,694 on the laptop (V5-91), and a 5 ms wait before a delivery to 1,154,120 (V5-92; [2026-12-27](../perf/laptop/results/2026-12-27/README.md)).
 - **P4's round** (V5-63): takes filled 89 % of the main thread's windows, each waiting for its threads to be scheduled. Its cut, the take made ahead (2.15), read the plain case from 0.8235 to 0.3005 ms on the laptop, each run better, but PERF-11 5 % lower at smaller batches; V5-85 keeps it against the rule ([2026-12-25](../perf/laptop/results/2026-12-25/README.md)).
 - **Later** (V5-63): PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.

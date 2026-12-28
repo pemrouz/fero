@@ -20,8 +20,7 @@ use super::{open, who, Scratch};
 
 /// The tables' dials: segments of 64 KiB, a margin of 16 KiB, rounds of
 /// 4 KiB, rows of 8 KiB at most, pieces of 4 KiB.
-pub const JD: Dials =
-    Dials { segment: 64 << 10, margin: 16 << 10, cap: 4 << 10, row: 8 << 10, piece: 4 << 10, ..Dials::SHELL };
+pub const JD: Dials = Dials { segment: 64 << 10, margin: 16 << 10, cap: 4 << 10, row: 8 << 10, piece: 4 << 10 };
 
 /// Two groups of two resources.
 pub const GA: Group = Group { resource: [0xa; 16], group: 0 };
@@ -107,13 +106,8 @@ pub fn refused(o: &Opened) -> Result<Refusal, String> {
 
 /// The journal of this life, from where boot left it.
 pub fn journal(o: &Opened, start: Start) -> Result<Journal, String> {
-    journal_with(o, start, JD)
-}
-
-/// The journal of this life, with these dials.
-pub fn journal_with(o: &Opened, start: Start, dials: Dials) -> Result<Journal, String> {
     let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
-    Journal::start(o.life.files(), look, start, dials).map_err(|e| format!("the journal: {e}"))
+    Journal::start(o.life.files(), look, start, JD).map_err(|e| format!("the journal: {e}"))
 }
 
 /// Every row boot handed out, in order.

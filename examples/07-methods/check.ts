@@ -2,7 +2,7 @@
 import { check, same } from '../lib.ts'
 
 await check(import.meta, async (t) => {
-  await t.servers()
+  t.start('server')
   same('the first run', await t.run('client'), t.readme('client.ts'))
   same('the second run', await t.run('client'), t.readme('client.ts'))
 })

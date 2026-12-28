@@ -28,7 +28,7 @@ use wire::tape::{Group, Hand, Header};
 /// Dials small enough that a few dozen of Node's rows cross segment ends
 /// and fill several pieces: segments of 1 KiB, a margin of 384 bytes,
 /// rounds of 256, rows of 128 at most, pieces of 256.
-const TINY: JDials = JDials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256, ..JDials::SHELL };
+const TINY: JDials = JDials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256 };
 
 /// This server and its two peers, as the kernel's raft-door table has them.
 const ME: [u8; 16] = [1; 16];
@@ -496,8 +496,7 @@ fn a_read_back_gives_the_top_of_its_range_as_the_journal_holds_it() {
 #[test]
 fn a_read_back_past_a_mebibyte_gives_its_top_part() {
     use kernel::{Back, RowBody};
-    const BIG: JDials =
-        JDials { segment: 4 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20, ..JDials::SHELL };
+    const BIG: JDials = JDials { segment: 4 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20 };
     let mut m = Machine::new();
     let (_d, o) = m.life().unwrap();
     let b = booted(&o).unwrap();
@@ -531,8 +530,7 @@ fn a_read_back_past_a_mebibyte_gives_its_top_part() {
 #[test]
 fn a_read_back_of_a_long_range_opens_the_segments_of_its_top_part_alone() {
     use kernel::{Back, RowBody};
-    const BIG: JDials =
-        JDials { segment: 3 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20, ..JDials::SHELL };
+    const BIG: JDials = JDials { segment: 3 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20 };
     let mut m = Machine::new();
     let (_d, o) = m.life().unwrap();
     let b = booted(&o).unwrap();

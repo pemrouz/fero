@@ -4,7 +4,7 @@ A row is any plain value: a number, a text, or objects and arrays inside each ot
 all of it, or any part.
 
 ```sh
-fero run            # terminal 1
+node server.ts      # terminal 1
 node client.ts      # terminal 2
 ```
 

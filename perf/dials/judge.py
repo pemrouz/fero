@@ -40,7 +40,7 @@ ROWS = {
     'p4-real': ('ms, the p99 of a window with the wake at server 1', True),
 }
 
-DIALS_LINE = re.compile(r'^server (\d): dials threads (\d+) ready (\d+)(?: spin (\d+) wake (\d+))?(?: hold (\d+))?(?: wait (\d+))?(?: written (\d+) first (\d+))?$', re.M)
+DIALS_LINE = re.compile(r'^server (\d): dials threads (\d+) ready (\d+)(?: spin (\d+) wake (\d+))?(?: hold (\d+))?(?: wait (\d+))?$', re.M)
 STOPPED = re.compile(r'^server (\d): stopped (\S+) blocks (\S+) pauses (\S+) tape-lost (\S+)$', re.M)
 P08 = re.compile(r'^perf08: \d+ writes timed at server 1; p50 (\d+) us, p99 (\d+) us, max \d+ us;', re.M)
 P09 = re.compile(r'^perf09: answered \d+ over seconds 3 to 13, (\d+) a second, from (\d+) of (\d+) sessions$', re.M)

@@ -50,7 +50,7 @@ export class Selections {
   }
 
   /** The resource ended. */
-  destroyed(res: Resource): void {
+  closed(res: Resource): void {
     const reads = this.#reads.get(res.name)
     if (reads === undefined || reads.res !== res) return
     reads.end()

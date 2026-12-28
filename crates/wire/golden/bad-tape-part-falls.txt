@@ -1,11 +1,12 @@
 = {"form":"tape-event","refused":"Part"}
 19                       # SHAPES 10.4 field 1 kind: 25, a frame received in part (11.10)
-20                       # SHAPES 10.4 field 2 length: varint, 32 bytes of body
+1f                       # SHAPES 10.4 field 2 length: varint, 31 bytes of body
 07 00 00 00              # SHAPES 10.4 body: link u32, 7
-02 01 00                 # SHAPES 10.4 body: the list: a varint count, 2, places 1 and 0: not rising; refused
-03                       # SHAPES 10.4 body: the frame's count of messages: varint, 3
-f5 01 00 00              # SHAPES 10.4 body: the part, SHAPES 7.1 fields 1 to 3: magic, protocol version 1, reserved
-12 00 00 00              # SHAPES 10.4 body: the part, SHAPES 7.1 field 4: the whole frame's body length u32, 18
-aa bb cc dd              # SHAPES 10.4 body: the part, SHAPES 7.1 field 5: the whole frame's checksum (not checked here)
-03 00 00 00 00 00        # SHAPES 10.4 body: the part: message 1, SHAPES 7.2: a PING, verb 0x03, no body
-03 00 00 00 00 00        # SHAPES 10.4 body: the part: message 0, SHAPES 7.2: a PING, verb 0x03, no body
+02                       # SHAPES 10.4 body: the list: a varint count, 2
+01                       # SHAPES 10.4 body: a place varint, 1
+00                       # SHAPES 10.4 body: a place varint, 0: not rising; refused
+f5 01 00 00              # SHAPES 10.4 body: the frame, SHAPES 7.1 fields 1 to 3: magic, protocol version 1, reserved
+0c 00 00 00              # SHAPES 10.4 body: the frame, SHAPES 7.1 field 4: body length u32, 12
+aa bb cc dd              # SHAPES 10.4 body: the frame, SHAPES 7.1 field 5: header checksum (not checked here)
+03 00 00 00 00 00        # SHAPES 10.4 body: the frame: message 0, SHAPES 7.2: a PING, verb 0x03, no body
+03 00 00 00 00 00        # SHAPES 10.4 body: the frame: message 1, SHAPES 7.2: a PING, verb 0x03, no body

@@ -15,8 +15,7 @@
 //! boots: every row up to the last mark printed is read back with the
 //! bytes written, the rows read are the first rows written, in order, with
 //! no hole, and a second life's rows follow on and read back after them.
-//! 20 seeds, and 20 with two spares kept written (`IO_CRASH_WRITTEN`), so
-//! a kill may fall in a fill or on a segment taken in the middle of one.
+//! 20 seeds.
 
 mod common;
 
@@ -38,8 +37,7 @@ use kernel::Row;
 
 /// Segments of 256 KiB, a margin of 64 KiB, rounds of 16 KiB, rows of
 /// 16 KiB at most, pieces of 64 KiB.
-const D: Dials =
-    Dials { segment: 256 << 10, margin: 64 << 10, cap: 16 << 10, row: 16 << 10, piece: 64 << 10, ..Dials::SHELL };
+const D: Dials = Dials { segment: 256 << 10, margin: 64 << 10, cap: 16 << 10, row: 16 << 10, piece: 64 << 10 };
 
 /// The buffers a seed draws.
 const BUFFERS: usize = 300;
@@ -117,9 +115,7 @@ fn child() {
     let seed: u64 = std::env::var("IO_CRASH_SEED").unwrap().parse().unwrap();
     let o = dir::open(Arc::new(RealDisk), Path::new(&at), &opts(), stop_process()).unwrap();
     let b = boot::boot(&o.retired, o.life.member(), D.piece).unwrap();
-    let written = std::env::var("IO_CRASH_WRITTEN").unwrap().parse().unwrap();
-    let dials = Dials { written, ..D };
-    let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start, dials).unwrap();
+    let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start, D).unwrap();
     let mut out = std::io::stdout();
     let said = |j: &Journal, out: &mut std::io::Stdout| {
         while let Some(s) = j.said() {
@@ -149,14 +145,12 @@ fn child() {
 }
 
 /// Runs a child on `dir` with `seed` and kills it once a mark reaches
-/// `at`, or once it is done, its journal keeping `written` spares written.
-/// The last mark it printed.
-fn crash(dir: &Scratch, seed: u64, at: u64, written: u32) -> u64 {
+/// `at`, or once it is done. The last mark it printed.
+fn crash(dir: &Scratch, seed: u64, at: u64) -> u64 {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["child", "--exact", "--nocapture", "--test-threads", "1"])
         .env("IO_CRASH_CHILD", dir.path())
         .env("IO_CRASH_SEED", seed.to_string())
-        .env("IO_CRASH_WRITTEN", written.to_string())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -195,22 +189,12 @@ fn boot_here(o: &Opened) -> Vec<Row> {
 
 #[test]
 fn a_killed_life_loses_no_marked_row_and_the_next_follows_on() {
-    killed(0);
-}
-
-#[test]
-fn a_life_killed_with_written_spares_loses_no_marked_row() {
-    killed(2);
-}
-
-/// Each seed's kill, of a child that keeps `written` spares written.
-fn killed(written: u32) {
     let mut most = 0;
     for seed in 1..=20u64 {
         let want = rows_of_script(seed);
         let at = 1 + Draw::new(seed ^ 0xc0ffee).below(u64::try_from(want.len()).unwrap());
         let dir = Scratch::new();
-        let marked = crash(&dir, seed, at, written);
+        let marked = crash(&dir, seed, at);
 
         let o = open_here(&dir);
         let read = boot_here(&o);

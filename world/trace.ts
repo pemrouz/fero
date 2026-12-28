@@ -193,7 +193,11 @@ interface LifeOf {
   readonly lost: ReadonlySet<number>
   /** The thread each group's open went to (form 10), by `<resource number>/<group>`. */
   readonly route: Map<string, number>
-  /** The highest number of the asks each thread took of a link and a peer's thread (`askKey`), and the lowest. */
+  /** The same by the resource's name, `<name>/<group>`, and the numbers its opens had and those closed. */
+  readonly named: Map<string, number>
+  readonly numbers: Map<string, number[]>
+  readonly closed: Set<number>
+  /** The highest number of the asks each thread took of a link and a peer's thread (`askKey`), and the lowest of a resource's among them, by its name or id. */
   readonly highest: Map<string, number>
   readonly lowest: Map<string, number>
   /** Each link whose end a thread took, by `<thread>/<link>`. */
@@ -203,10 +207,8 @@ interface LifeOf {
   readonly first: Map<number, At>
   readonly sent: { at: At, to: number, resource: number, group: number, body: Uint8Array }[]
   readonly took: { at: At, body: Uint8Array }[]
-  /** Each frame a thread took in part, by what makes it that frame: its count of messages, the ask numbers known at its places, and the places on each thread's lists. */
-  readonly parts: Map<string, { link: number, of: number, asks: Map<number, number>, took: Map<number, Set<number>[]> }>
-  /** How often each thread took a frame whole, by the same key: a thread that takes every message of a frame another takes in part. */
-  readonly whole: Map<string, Map<number, number>>
+  /** Each frame with an ask that a thread took in part, by what makes it that frame: the asks of its places, and the places on each thread's lists. */
+  readonly parts: Map<string, { link: number, asks: Map<number, Ask>, took: Map<number, Set<number>[]> }>
 }
 /** What `Trace.threads` found: the first thing red, or null, and what it paired. */
 export interface Threads { readonly red: string | null, readonly hands: number, readonly parts: number }
@@ -300,7 +302,7 @@ export class Trace {
         threads: threads.map((t) => t.k),
         shared: x.shared,
         lost: this.real ? cutEnds(threads) : new Set(),
-        route: new Map(), highest: new Map(), lowest: new Map(), downs: new Set(), ticks: new Map(), first: new Map(), sent: [], took: [], parts: new Map(), whole: new Map(),
+        route: new Map(), named: new Map(), numbers: new Map(), closed: new Set(), highest: new Map(), lowest: new Map(), downs: new Set(), ticks: new Map(), first: new Map(), sent: [], took: [], parts: new Map(),
       }))
       this.#lives.push(...of)
       for (const [i, { threads }] of lives.entries()) for (const t of threads) this.#life(of[i] as LifeOf, t.k, t.evs, raw)
@@ -369,38 +371,41 @@ export class Trace {
           if (h.role === 'member') this.members.set(`${s}/${l}/${link}`, hex(h.member))
         } else if (ev.kind === TAPE.linkDown) of.downs.add(`${k}/${r.u32()}`)
         else if (ev.kind === TAPE.frame || ev.kind === TAPE.part) {
-          const { link, frame, pointed, part } = frameEvent(ev.body, ev.kind === TAPE.part)
+          const { link, frame, pointed, list } = frameEvent(ev.body, ev.kind === TAPE.part)
           const via = roles.get(link) === 'client' ? 'client' : 'member'
-          const asks: { place: number, ask: number }[] = []
-          for (const m of messagesOf(frame, pointed, part?.list)) {
+          const asks: { place: number, a: Ask, mine: boolean }[] = []
+          for (const m of messagesOf(frame, pointed, list)) {
             if (m.verb === ASK) {
               const a = readAsk(m.flags, m.body)
-              asks.push({ place: m.place, ask: a.ask })
-              this.#ask(at, link, via, a, raw)
-              if (this.real) tookAsk(of, k, link, a.ask)
-            } else if (m.verb === SUB) {
+              asks.push({ place: m.place, a, mine: m.mine })
+              if (m.mine) {
+                this.#ask(at, link, via, a, raw)
+                if (this.real) tookAsk(of, k, link, a)
+              }
+            } else if (m.verb === SUB && m.mine) {
               const sb = readSub(m.body)
               const key = sb.key?.[0]
               push(this.subs, subKey(at, link, sb.sub), { ...at, link, sub: sb.sub, resource: hex(sb.resource), selector: sb.selector, group: sb.group, slot: key === undefined ? null : slotOfStep(key), part: key === undefined ? null : rowName([key]) })
             }
           }
-          if (part !== null) partOf(of, k, link, frame, asks, part)
-          else if (of.threads.length > 1) wholeOf(of, k, link, frame)
+          if (list !== null && asks.length > 0) partOf(of, k, link, frame, asks, list)
         } else if (ev.kind === TAPE.handIn) {
           for (const x of entriesOf(ev.body)) if (x.verb === ASK) this.#ask(at, x.link + LOCAL, 'hand-in', readAsk(x.flags, x.body), raw)
         } else {
           of.took.push({ at, body: ev.body })
-          // A group's open (form 10, 1) names the thread its group is on.
+          // A group's open (form 10, 1) names the thread its group is on; a close (2) its resource's number.
           if (r.u8() === 10) {
             const opens = r.u8() === 1
             const number = r.varint()
             if (opens) {
-              if (!of.first.has(k)) of.first.set(k, at)
               const group = r.u16()
               const name = readText(r)
+              if (!of.first.has(k)) of.first.set(k, at)
               of.route.set(`${number}/${group}`, k)
+              of.named.set(`${name}/${group}`, k)
+              push(of.numbers, name, number)
               if ((readValue(r) as { rows?: unknown }).rows === false) this.streams.add(name)
-            }
+            } else of.closed.add(number)
           }
         }
       } catch {
@@ -727,13 +732,12 @@ export class Trace {
   }
 
   /**
-   * What several kernel threads of a life had between them (spec/SHELL.md 2.15). Each message of a
-   * client's or a member's frame taken in part is on a thread's list, and each ask on exactly one.
-   * Each hand-off a
+   * What several kernel threads of a life had between them (spec/SHELL.md 2.15). Each ask of a
+   * client's or a member's frame taken in part is on exactly one thread's list. Each hand-off a
    * thread took from another is one that thread sent: the n-th of a form and body at a thread with
    * the n-th of them sent to it; and none sent to a group's thread was passed over, never taken
    * with a later one of the same sender's taken there. A tape's end lost to a hard kill may hold
-   * the other side: such a message, or a hand-off with no sender, passes only when a thread it can
+   * the other side: such an ask, or a hand-off with no sender, passes only when a thread it can
    * have been on lost its tape's end, and nothing later of the same order is on that tape
    * (`#pastEnd`, `senders`).
    */
@@ -743,21 +747,18 @@ export class Trace {
     const found = (what: string): void => { red ??= what }
     for (const of of this.#lives) {
       const where = (k: number): string => whereOf({ s: of.s, l: of.l, k })
-      for (const [key, { link, of: count, asks, took: listed }] of of.parts) {
-        const took = new Map(listed)
-        const every = new Set(Array(count).keys())
-        for (const [k, times] of of.whole.get(key) ?? []) took.set(k, [...took.get(k) ?? [], ...Array<Set<number>>(times).fill(every)])
+      for (const { link, asks, took } of of.parts.values()) {
         for (let n = 0; n < Math.max(...[...took.values()].map((x) => x.length)); n++) {
           parts++
-          for (let place = 0; place < count; place++) {
-            const ask = asks.get(place)
+          for (const [place, a] of asks) {
+            const { ask } = a
             const on = [...took].filter(([, lists]) => lists[n]?.has(place) === true).map(([k]) => k)
             if (on.length === 0) {
-              const past = pastEnd(of, link, asks.values().next().value, (k) => took.get(k)?.[n] !== undefined)
+              const past = this.#pastEnd(of, link, a, (k) => took.get(k)?.[n] !== undefined)
               const why = this.real && past.length > 0 ? `; ${where(past[0] as number)}'s tape holds nothing of the link after it: a clean stop whose wait ran out can leave the thread's part unread` : ''
-              if (!past.some((k) => of.lost.has(k))) found(`a frame taken in part: the message at place ${place} on link ${link} of server ${of.s} life ${of.l} is on no thread's list${why}`)
+              if (!past.some((k) => of.lost.has(k))) found(`a frame taken in part: ask ${ask} on link ${link} of server ${of.s} life ${of.l} is on no thread's list${why}`)
             }
-            if (ask !== undefined && on.length > 1) found(`a frame taken in part: ask ${ask} on link ${link} of server ${of.s} life ${of.l} is on the lists of threads ${on.join(' and ')}`)
+            if (on.length > 1) found(`a frame taken in part: ask ${ask} on link ${link} of server ${of.s} life ${of.l} is on the lists of threads ${on.join(' and ')}`)
           }
         }
       }
@@ -855,6 +856,24 @@ export class Trace {
     return first !== undefined && this.#past(of, from, this.#next(of, first), at.n)
   }
 
+  /**
+   * The threads a link's ask that is on no thread's list can have been on whose tapes hold nothing
+   * of the link after it: the ask is past their ends, or was dropped. Its threads are its group's
+   * (form 10 names it), and the front, which takes an ask for a resource not open: not once an ask with a
+   * lower number for the same open was on the group's thread. A link's ask numbers rise, for each of
+   * a member's threads, and each thread takes a link's frames in order and its end last, so a tape
+   * with a higher one, with its own part of the same frame (`holds`) or with the link's down is past it.
+   */
+  #pastEnd(of: LifeOf, link: number, a: Ask, holds: (k: number) => boolean): number[] {
+    const name = a.check?.name ?? this.names.get(hex(a.resource))
+    const mine = name === undefined ? undefined : of.named.get(`${name}/${groupOf(a)}`)
+    const ends = (k: number): boolean => !holds(k) && !of.downs.has(`${k}/${link}`) && (of.highest.get(askKey(k, link, a.ask)) ?? -1) < a.ask
+    if (name === undefined || mine === undefined) return of.threads.filter(ends)
+    const before = [name, hex(a.resource)].some((x) => (of.lowest.get(`${askKey(mine, link, a.ask)}/${x}`) ?? Infinity) < a.ask)
+    const open = before && (of.numbers.get(name) ?? []).every((n) => !of.closed.has(n))
+    return (open || mine === 0 ? [mine] : [mine, 0]).filter(ends)
+  }
+
   /** Whether the tape of a server life's thread lost its end to a hard kill. */
   lostEnd(a: { readonly s: number, readonly l: number, readonly k: number }): boolean {
     return this.#lives.some((of) => of.s === a.s && of.l === a.l && of.lost.has(a.k))
@@ -911,53 +930,35 @@ const placeOf = (s: number, l: number, k: number, n: number, inputs: readonly In
 }
 /** A hand-off at the thread it goes to: the thread and the hand-off's bytes. */
 const handKey = (k: number, body: Uint8Array): string => `${k}|${Buffer.from(body.buffer, body.byteOffset, body.length).toString('latin1')}`
-/** What makes a frame of a link that frame: its head, its length and checksum among it (SHAPES 10.4, "A frame in part"). */
-const frameKey = (link: number, frame: Uint8Array): string => `${link}|${hex(frame.subarray(0, HEAD))}`
-/** A frame a thread took whole, counted for `Trace.threads`. */
-const wholeOf = (of: LifeOf, k: number, link: number, frame: Uint8Array): void => {
-  const key = frameKey(link, frame)
-  let on = of.whole.get(key)
-  if (on === undefined) of.whole.set(key, on = new Map())
-  on.set(k, (on.get(k) ?? 0) + 1)
-}
 /**
- * One thread's part of a frame, kept with the other threads' parts of it. A `SUB` inside it
- * whose number another thread holds cuts the frame there (form 9 goes first), so one thread may
- * take it in two parts, the second's places all past the first's; a frame sent again starts at its
- * own first.
+ * One thread's part of a frame with asks, kept with the other threads' parts of it. They are one
+ * frame when the head (its length and checksum among it) and the asks are the same: a pointer form
+ * leaves out other batches on each thread, so the rest may differ. A `SUB` inside it whose number
+ * another thread holds cuts the frame there (form 9 goes first), so one thread may take it in
+ * two parts, the second's places all past the first's; a frame sent again starts at its own first.
  */
-const partOf = (of: LifeOf, k: number, link: number, frame: Uint8Array, asks: readonly { place: number, ask: number }[], part: { readonly list: readonly number[], readonly of: number }): void => {
-  const key = frameKey(link, frame)
+const partOf = (of: LifeOf, k: number, link: number, frame: Uint8Array, asks: readonly { place: number, a: Ask }[], list: ReadonlySet<number>): void => {
+  const key = `${link}|${hex(frame.subarray(0, HEAD))}|${asks.map((x) => x.a.ask).join()}`
   let p = of.parts.get(key)
-  if (p === undefined) of.parts.set(key, p = { link, of: part.of, asks: new Map(), took: new Map() })
-  for (const x of asks) p.asks.set(x.place, x.ask)
-  const { list } = part
+  if (p === undefined) of.parts.set(key, p = { link, asks: new Map(asks.map((x) => [x.place, x.a])), took: new Map() })
   const last = p.took.get(k)?.at(-1)
-  if (last !== undefined && last.size > 0 && list.length > 0 && Math.min(...list) > Math.max(...last)) for (const x of list) last.add(x)
+  if (last !== undefined && last.size > 0 && list.size > 0 && Math.min(...list) > Math.max(...last)) for (const x of list) last.add(x)
   else push(p.took, k, new Set(list))
 }
 /** One order of ask numbers a thread sees: a link's, for each thread of the peer its numbers carry in their high bits (spec/SHELL.md 2.15; a client's carry 0). */
 const askKey = (k: number, link: number, ask: number): string => `${k}/${link}/${Math.floor(ask / 2 ** 40)}`
-/** An ask a thread took, kept for `pastEnd`. */
-const tookAsk = (of: LifeOf, k: number, link: number, ask: number): void => {
-  const key = askKey(k, link, ask)
-  of.highest.set(key, Math.max(of.highest.get(key) ?? ask, ask))
-  of.lowest.set(key, Math.min(of.lowest.get(key) ?? ask, ask))
+/** An ask on its thread's list, kept for `#pastEnd`. */
+const tookAsk = (of: LifeOf, k: number, link: number, a: Ask): void => {
+  const key = askKey(k, link, a.ask)
+  if ((of.highest.get(key) ?? -1) < a.ask) of.highest.set(key, a.ask)
+  const low = `${key}/${a.check?.name ?? hex(a.resource)}`
+  if ((of.lowest.get(low) ?? Infinity) > a.ask) of.lowest.set(low, a.ask)
 }
-/**
- * The threads a message on no thread's list can have been on whose tapes hold nothing of the link
- * after its frame: the message is past their ends, or was dropped. It is on no tape, so what it was
- * is not known, only what was beside it: `ask`, a number of the same frame that a thread took. A
- * link's ask numbers rise, for each of a member's threads, and each thread takes a link's frames in
- * order and its end last, so a tape with a higher one, with its own part of the same frame
- * (`holds`) or with the link's down is past it. Of the rest, those that took an ask of the link
- * before are the likelier: with any, the others are not named.
- */
-const pastEnd = (of: LifeOf, link: number, ask: number | undefined, holds: (k: number) => boolean): number[] => {
-  const at = (m: ReadonlyMap<string, number>, k: number): number | undefined => (ask === undefined ? undefined : m.get(askKey(k, link, ask)))
-  const ends = of.threads.filter((k) => !holds(k) && !of.downs.has(`${k}/${link}`) && (at(of.highest, k) ?? -1) < (ask ?? 0))
-  const before = ends.filter((k) => (at(of.lowest, k) ?? Infinity) < (ask ?? 0))
-  return before.length > 0 ? before : ends
+/** The group whose thread an ask goes to, as the router sends it: its slot's, and a resource's first with none (a hint, a root call). */
+const groupOf = (a: Ask): number => {
+  const step = a.item?.kind === 'write' ? a.item.write.change.rows[0] : a.kind === 'call' ? a.rows[0] : undefined
+  const slot = a.item?.kind === 'mark' ? a.item.slot : step === undefined ? 0 : slotOfStep(step as string | number)
+  return slot >= SPLIT ? 1 : 0
 }
 /**
  * The threads that can have sent a hand-off (spec/SHELL.md 2.15): a leader known (form 1), the

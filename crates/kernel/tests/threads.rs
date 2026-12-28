@@ -42,7 +42,6 @@
 
 mod ahead;
 mod common;
-mod in_part;
 mod lapses;
 
 extern crate alloc;
@@ -1007,8 +1006,8 @@ fn input_recorder_6_off_at_kind_24_bites() {
 
 /// Kind 25: one client frame with a write for each group goes whole to
 /// both threads, each with the list of its own message, and each judges
-/// only its own; the tape keeps the list, the frame's header and that
-/// message, and no byte of the other's (`input-recorder.2`).
+/// only its own; the tape keeps the list beside the whole frame
+/// (`input-recorder.2`).
 #[test]
 fn kind_25_each_thread_takes_only_its_listed_messages() {
     let (mut a, mut b) = two();
@@ -1018,12 +1017,9 @@ fn kind_25_each_thread_takes_only_its_listed_messages() {
     b.client(LINK);
     let (p0, p1) = (part(0), part(1));
     let mut m = write(1, ORDERS, &[&p1, "r"], 6, 1);
-    let first = m.len();
     m.extend_from_slice(&write(2, ORDERS, &[&p0, "r"], 5, 1));
     let f = framed(&m);
-    for (t, place, g, mine, other) in
-        [(&mut a, 1u64, 0u16, &m[first..], &m[..first]), (&mut b, 0, 1, &m[..first], &m[first..])]
-    {
+    for (t, place, g) in [(&mut a, 1u64, 0u16), (&mut b, 0, 1)] {
         let mut list = Vec::new();
         tape::put_rising(&mut list, &[place]);
         t.step(NodeIn::Part { link: LINK, list: &list, bytes: &f });
@@ -1036,17 +1032,76 @@ fn kind_25_each_thread_takes_only_its_listed_messages() {
             .events()
             .into_iter()
             .filter_map(|e| match e {
-                tape::Event::Part { link, list, of, part } => {
-                    Some((link, tape::rising(list).collect::<Vec<u64>>(), of, part.to_vec()))
+                tape::Event::Part { link, list, frame } => {
+                    Some((link, tape::rising(list).collect::<Vec<u64>>(), frame.to_vec()))
                 }
                 _ => None,
             })
             .collect();
-        let part = [&f[..12], mine].concat();
-        assert_eq!(parts, [(LINK, vec![place], 2, part)], "kind 25: the list and its message under the frame's header");
-        assert!(in_part::has(&t.tape.buf, mine) && !in_part::has(&t.tape.buf, other), "no byte of the other message");
+        assert_eq!(parts, [(LINK, vec![place], f.clone())], "kind 25: the list and the whole frame");
         t.done();
     }
+}
+
+/// A frame taken in part with the link
+/// thread's parts (`Node::step_part`) is walked by them, and Node reads no
+/// frame itself. Lent the good frame's parts beside a frame whose checksum
+/// is broken, each thread takes its own listed write and proposes its
+/// batch, which only a Node that reads no frame does; the tape keeps the
+/// frame as it came with the list, and the parts come back as they went.
+/// Stepped as kind 25 with no parts, Node reads the broken frame itself
+/// and closes the link `bad-shape`.
+#[test]
+fn kind_25_with_the_link_thread_s_parts_reads_no_frame() {
+    use wire::parts::{Limits, Parts};
+    let limits =
+        Limits { version: frame::VERSION, frame: frame::CAP, batch: 1 << 20, bound: wire::raft::MOST, again: true };
+    let (mut a, mut b) = two();
+    a.gain(ORDERS, 0);
+    b.gain(ORDERS, 1);
+    a.client(LINK);
+    b.client(LINK);
+    let (p0, p1) = (part(0), part(1));
+    let mut m = write(1, ORDERS, &[&p1, "r"], 6, 1);
+    m.extend_from_slice(&write(2, ORDERS, &[&p0, "r"], 5, 1));
+    let f = framed(&m);
+    let mut good = Parts::default();
+    wire::parts::read(&f, Role::Client, &limits, &mut Keys::new(), &mut Vec::new(), &mut good).unwrap();
+    let mut broken = f.clone();
+    broken[9] ^= 0xff;
+    assert!(frame::read(&broken, frame::CAP).is_err(), "the planted frame does not read");
+    for (t, place, g) in [(&mut a, 1u64, 0u16), (&mut b, 0, 1)] {
+        let mut list = Vec::new();
+        tape::put_rising(&mut list, &[place]);
+        let mut parts = good.clone();
+        t.node.step_part(LINK, &list, &broken, &mut parts, &mut t.tape, &mut t.out);
+        assert_eq!(parts, good, "the parts come back as they went");
+        assert_eq!(t.out.closed, [], "the lent parts were walked: no frame read");
+        let own = t.out.rows.iter().filter(|r| r.group.group == g);
+        let batches = own.filter(|r| matches!(&r.body, RowBody::Entry { batch, .. } if !batch.is_empty())).count();
+        assert_eq!(batches, 1, "one batch, of its own group");
+        let parts: Vec<_> = t
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                tape::Event::Part { link, list, frame } => {
+                    Some((link, tape::rising(list).collect::<Vec<u64>>(), frame.to_vec()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(parts, [(LINK, vec![place], broken.clone())], "kind 25: the list and the frame as it came");
+        t.done();
+    }
+    // With no parts, Node reads the frame itself: the broken one closes
+    // the link.
+    let (mut c, _) = two();
+    c.gain(ORDERS, 0);
+    c.client(LINK);
+    let mut list = Vec::new();
+    tape::put_rising(&mut list, &[1]);
+    c.step(NodeIn::Part { link: LINK, list: &list, bytes: &broken });
+    assert_eq!(c.out.closed, [(LINK, 5)], "read by Node itself, closed bad-shape");
 }
 
 #[cfg(feature = "switch")]
@@ -1986,8 +2041,8 @@ fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
 
 /// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15): two follower threads take one leader frame in part, each
 /// the `APPEND` of its own group. Each tape puts the frame in its pointer form: the list, its own row of its batch by
-/// its own number, and its `APPEND` with that batch left out, which `wire` puts back from the rows, and no byte of the
-/// other group's batch. Each tape then replays. Red with the other message on the tape, and with `input-recorder.3` off.
+/// its own number, and the frame with that batch left out and the other group's batch still in, which `wire` puts back
+/// whole from the rows. Red with the other messages' batches left out too, and with `input-recorder.3` off.
 #[test]
 fn kind_25_s_pointer_form_names_its_own_rows_alone() {
     // Two batches, one a group, as two leader threads made them.
@@ -2028,25 +2083,21 @@ fn kind_25_s_pointer_form_names_its_own_rows_alone() {
             .events()
             .into_iter()
             .filter_map(|e| match e {
-                tape::Event::PartPointed { link, list, of, count, rows, part } => {
-                    Some((link, tape::rising(list).collect::<Vec<u64>>(), of, count, rows.to_vec(), part.to_vec()))
+                tape::Event::PartPointed { link, list, count, rows, frame } => {
+                    Some((link, tape::rising(list).collect::<Vec<u64>>(), count, rows.to_vec(), frame.to_vec()))
                 }
                 _ => None,
             })
             .collect();
         assert_eq!(pointed.len(), 1, "the frame in its pointer form");
-        let (l, places, of, count, rows, left) = &pointed[0];
-        assert_eq!((*l, places.as_slice(), *of, *count), (link, [place].as_slice(), 2, 1));
+        let (l, places, count, rows, left) = &pointed[0];
+        assert_eq!((*l, places.as_slice(), *count), (link, [place].as_slice(), 1));
         assert_eq!(tape::chains(rows).collect::<Vec<u64>>(), [own], "its own row, by its own number");
-        let mut part = Vec::new();
-        assert_eq!(tape::part_of(&f, &list, &mut part), Some(2));
-        assert_eq!(left.len(), part.len() - batches[g].len(), "its own batch left out");
-        assert!(batches.iter().all(|b| !in_part::has(&t.tape.buf, b)), "neither group's batch on the tape");
+        assert_eq!(left.len(), f.len() - batches[g].len(), "its own batch left out, the other's still in");
         let mut whole = Vec::new();
         let got = |c: u64| (c == own).then_some(batches[g].as_slice());
-        tape::put_back(left, rows, got, &mut whole).unwrap();
-        assert_eq!(whole, part, "put back as it was taken");
-        in_part::replays(t, place + 1, &[(own, batches[g].clone())]);
+        tape::put_back_listed(left, &list, rows, got, &mut whole).unwrap();
+        assert_eq!(whole, f, "put back whole");
         t.done();
     }
 }

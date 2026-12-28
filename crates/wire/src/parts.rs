@@ -38,7 +38,7 @@ use alloc::vec::Vec;
 use crate::ask::{ask, AskKind};
 use crate::frame::{self, ANSWER, ASK, END, HEAD, LISTING, MESSAGE_HEAD, PING, QUIET, SUB};
 use crate::link::Role;
-use crate::num::{ix, len64, Reader};
+use crate::num::{len64, Reader};
 use crate::raft;
 use crate::raft_heal;
 use crate::{Keys, Refused};
@@ -127,25 +127,6 @@ impl Parts {
     }
 }
 
-/// Reads the messages behind the header of `part`, the part of a frame a
-/// tape holds (SHAPES 10.4, kind 25), into `out`, as [`read`] reads a
-/// frame's. The header is not checked: it is the whole frame's, whose other
-/// messages are not there, and the frame read before its part was cut.
-///
-/// # Errors
-/// As [`read`], but for the header's.
-pub fn read_part(
-    part: &[u8],
-    role: Role,
-    limits: &Limits,
-    keys: &mut Keys,
-    room: &mut Vec<u8>,
-    out: &mut Parts,
-) -> Result<(), Refused> {
-    out.clear();
-    messages(part.get(ix(HEAD)..).ok_or(Refused::PastEnd)?, role, limits, keys, room, out)
-}
-
 /// Reads `bytes`, one whole frame from a peer of kind `role`, into `out`,
 /// which it clears first; `keys` is the room the strict reads keep a wide
 /// object's keys in, and `room` the one an ask written again goes through.
@@ -170,23 +151,10 @@ pub fn read(
     if f.head.version != limits.version {
         return Err(Refused::BadCode);
     }
-    messages(f.body, role, limits, keys, room, out)
-}
-
-/// The messages of a frame, `body` the bytes behind its header, each read
-/// by its verb's reader into `out`.
-fn messages(
-    body: &[u8],
-    role: Role,
-    limits: &Limits,
-    keys: &mut Keys,
-    room: &mut Vec<u8>,
-    out: &mut Parts,
-) -> Result<(), Refused> {
     let member = role == Role::Member;
     let directory = role == Role::Directory;
-    let size = len64(body);
-    let mut r = Reader::new(body);
+    let size = len64(f.body);
+    let mut r = Reader::new(f.body);
     while !r.is_done() {
         // The body's first byte: the frame's header, the messages before
         // and this message's head.

@@ -239,7 +239,7 @@ export class Loop implements Runner {
     })
   }
 
-  #stopped(): FeroError { return refused('destroyed', this.#o.target.name, { detail: 'the deriver stopped' }) }
+  #stopped(): FeroError { return refused('closed', this.#o.target.name, { detail: 'the deriver stopped' }) }
 
   /** The pause before the next life: until a tick at or past its end, or `stop()`. */
   #sleep(): Promise<void> {

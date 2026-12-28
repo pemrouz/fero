@@ -3,11 +3,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { FIRST } from '../server/config.ts'
+import { folderOf } from '../server/folder.ts'
 import { type Ask, Asked, type Command } from './ask.ts'
 import { runs } from './door.ts'
 import { AS, runCalled, runHere } from './find.ts'
 import { json, note, say } from './out.ts'
-import { folderOf, homeOf, runNamed, settings } from './place.ts'
+import { homeOf, runNamed, settings } from './place.ts'
 
 /** The most a log holds before a new one is begun, in bytes; the one before it is kept as `log.1`. */
 const FULL = 10_000_000
@@ -90,15 +91,18 @@ const dead = (pid: number): boolean => { try { process.kill(pid, 0); return fals
 /** The folder of the run a command names, and the run's process while it is up. */
 const placeOf = async (ask: Ask): Promise<{ folder: string, pid: number | null }> => {
   const c = settings()
-  const all = await runs()
+  const up = await runs()
   const [word] = ask.names
   const as = ask.flags['as']
-  const r = word === undefined ? runHere(all, c, as) : runCalled(all, word, runNamed(c, as))
-  if (r !== undefined) return { folder: r.dir, pid: r.pid }
+  const r = word === undefined ? runHere(up, c, as) : runCalled(up, word, runNamed(c, as))
+  if (r !== undefined) {
+    if (r.servers.some((s) => s.pid === r.pid)) throw new Asked('this server was started by node alone, and prints in its own terminal', 'Start it with fero run to keep a log.')
+    return { folder: r.dir, pid: r.pid }
+  }
   if (word !== undefined) throw new Asked(`nothing called ${word} runs here`, 'See what runs with fero ls. To read the log of a run that ended, go to its project\'s folder.')
   const run = runNamed(c, as) ?? FIRST
   const folder = folderOf(homeOf(c).folder, run)
-  if (!fs.existsSync(fileOf(folder))) throw new Asked(run === FIRST ? 'nothing has run in this folder yet' : `this folder has had no run ${run}`, `Start one with fero run${run === FIRST ? '' : ` --as ${run}`}.`)
+  if (!fs.existsSync(fileOf(folder))) throw new Asked(fs.existsSync(folder) ? 'node alone ran here, which keeps no log' : run === FIRST ? 'nothing has run in this folder yet' : `this folder has had no run ${run}`, `Start one with fero run${run === FIRST ? '' : ` --as ${run}`}.`)
   return { folder, pid: null }
 }
 

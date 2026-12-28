@@ -17,8 +17,8 @@ import { putAnswer } from '../../client/src/codec/answer.ts'
 import { type Ask, type AskItem, putAsk } from '../../client/src/codec/ask.ts'
 import { putBatch } from '../../client/src/codec/batch.ts'
 import { PARTITION, STATE, type SnapOut, WHOLE, putDelta, putSnap, putSub } from '../../client/src/codec/flow.ts'
-import { HEAD, MESSAGE_HEAD, beginFrame, readFrame, sealFrame } from '../../client/src/codec/frame.ts'
-import { putHello, putPing } from '../../client/src/codec/link.ts'
+import { beginFrame, readFrame, sealFrame } from '../../client/src/codec/frame.ts'
+import { putHello } from '../../client/src/codec/link.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { type Body, type LogRecord } from '../../client/src/codec/record.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
@@ -153,18 +153,14 @@ const frame = (...ms: ((w: Writer) => void)[]): Uint8Array => written((w) => {
   sealFrame(w)
 })
 const whole = (link: number, bytes: Uint8Array): Step => ({ kind: FRAME, body: [...u(4, link), ...bytes] })
-/** The messages at `places` of a frame, as the tape of a thread that took them alone holds them (kind 25): under the frame's head, behind its count of messages. */
-const part = (places: readonly number[], bytes: Uint8Array): Step => {
-  const all = readFrame(bytes).messages.map((m) => bytes.subarray(m.body.byteOffset - bytes.byteOffset - MESSAGE_HEAD, m.body.byteOffset - bytes.byteOffset + m.body.length))
-  return { kind: PART, body: [...u(4, LINK), places.length, ...places, all.length, ...bytes.subarray(0, HEAD), ...places.flatMap((k) => [...all[k] as Uint8Array])] }
-}
+const part = (places: readonly number[], bytes: Uint8Array): Step => ({ kind: PART, body: [...u(4, LINK), places.length, ...places, ...bytes] })
 
 test('an ask of a frame taken in part, beside another resource\'s asks on the same thread and link', () => {
   // Ask 7 of `stock` goes to thread 1, ask 8 of `orders` to thread 2.
   const cut = frame(ask(7, 'stock', 0), ask(8, 'orders', 1))
   const two = [...start(2), part([1], cut), ...ticks(40, 60)]
   const one = (...steps: Step[]): Step[] => [...start(1), ...steps, ...ticks(40, 60)]
-  const said = /^a frame taken in part: the message at place 0 on link 5 of server 0 life 1 is on no thread's list; server 0 life 1( thread 1)?'s tape holds nothing of the link after it: a clean stop whose wait ran out can leave the thread's part unread$/
+  const said = /^a frame taken in part: ask 7 on link 5 of server 0 life 1 is on no thread's list; server 0 life 1( thread 1)?'s tape holds nothing of the link after it: a clean stop whose wait ran out can leave the thread's part unread$/
   const [before, after] = [whole(LINK, frame(ask(6, 'orders', 0))), whole(LINK, frame(ask(9, 'orders', 0)))]
   // `stock` is opened on the threads after the frame came, so the front took its ask.
   const late: Step[] = [tick(0), open(1, 0, 'orders'), before, after, ...ticks(10, 30), open(2, 0, 'stock'), ...ticks(40, 60)]
@@ -182,7 +178,7 @@ test('one frame a thread took in two parts, and a frame sent again', () => {
   // A `SUB` between them, whose number another thread holds, cuts a frame there: form 9 goes first.
   const cut = frame(ask(7, 'orders', 0), ask(8, 'orders', 1), ask(9, 'orders', 0))
   const of = (one: readonly (readonly number[])[], two: readonly (readonly number[])[]): Trace => life([FRONT, [...start(1), ...one.map((x) => part(x, cut)), ...ticks(40, 60)], [...start(2), ...two.map((x) => part(x, cut)), ...ticks(40, 60)]])
-  const none = (place: number): RegExp => new RegExp(`^a frame taken in part: the message at place ${place} on link 5 of server 0 life 1 is on no thread's list`)
+  const none = (n: number): RegExp => new RegExp(`^a frame taken in part: ask ${n} on link 5 of server 0 life 1 is on no thread's list`)
   assert.equal(of([[0], [2]], [[1]]).threads().parts, 1)
   assert.equal(of([[0], [2], [0], [2]], [[1], [1]]).threads().parts, 2)
   rows([
@@ -190,22 +186,9 @@ test('one frame a thread took in two parts, and a frame sent again', () => {
     ['in two', of([[0], [2]], [[1]]), null],
     ['in two, and sent again so', of([[0], [2], [0], [2]], [[1], [1]]), null],
     ['in one, and sent again', of([[0, 2], [0, 2]], [[1], [1]]), null],
-    ['its second part lost', of([[0]], [[1]]), none(2)],
-    ['sent again, its second part lost', of([[0], [2], [0]], [[1], [1]]), none(2)],
-    ['sent again, the other thread\'s lost', of([[0], [2], [0], [2]], [[1]]), none(1)],
-  ])
-})
-
-test('a frame one thread took whole and another in part, by its PING', () => {
-  // A `PING` goes to every thread: thread 1 takes every message, so its event is a whole frame's (kind 1).
-  const both = frame((w) => putPing(w, { clock: 5, draining: false, retiring: false }), ask(7, 'orders', 0))
-  const of = (one: readonly Step[], more: { lost?: readonly number[] } = {}): Trace => life([[...FRONT, part([0], both)], [...start(1), ...one, ...ticks(40, 60)], [...start(2), part([0], both), ...ticks(40, 60)]], more)
-  const none = /^a frame taken in part: the message at place 1 on link 5 of server 0 life 1 is on no thread's list/
-  assert.equal(of([whole(LINK, both)]).threads().parts, 1)
-  rows([
-    ['whole on its thread', of([whole(LINK, both)]), null],
-    ['on no thread', of([]), none],
-    ['the same frame whole on another link', of([whole(OTHER, both)]), none],
+    ['its second part lost', of([[0]], [[1]]), none(9)],
+    ['sent again, its second part lost', of([[0], [2], [0]], [[1], [1]]), none(9)],
+    ['sent again, the other thread\'s lost', of([[0], [2], [0], [2]], [[1]]), none(8)],
   ])
 })
 

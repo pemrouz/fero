@@ -335,7 +335,7 @@ test('after a stop nothing more is issued and the hook refuses; a write already 
   assert.deepEqual(l.ends, [], 'a stop from the loop is not reported back to it')
 })
 
-test('the client\'s own refusals of a write never sent, timeout and destroyed, end the life: its number is a hole (derive-loop.9)', async () => {
+test('the client\'s own refusals of a write never sent, timeout and closed, end the life: its number is a hole (derive-loop.9)', async () => {
   // Every link down and never up again: the write is never sent, and times out.
   const l = await life({ manual: true })
   for (const a of MEMBERS) {
@@ -350,14 +350,14 @@ test('the client\'s own refusals of a write never sent, timeout and destroyed, e
   assert.deepEqual([(await fails(a)).code, (await fails(a)).outcome], ['timeout', 'refused'])
   assert.equal((l.ends[0] as FeroError | undefined)?.code, 'timeout', 'the life ends')
   assert.deepEqual(l.said, [])
-  // The resource destroyed before a copy left.
+  // The resource closed before a copy left.
   const d = await life({ manual: true })
   const b = d.t.set([K0], 1, { from: hookOf(d, 1, 3) })
   b.then(undefined, () => undefined)
-  await d.t.destroy()
+  await d.t.close()
   await go(d.s)
-  assert.equal((await fails(b)).code, 'destroyed')
-  assert.equal((d.ends[0] as FeroError | undefined)?.code, 'destroyed', 'the life ends')
+  assert.equal((await fails(b)).code, 'closed')
+  assert.equal((d.ends[0] as FeroError | undefined)?.code, 'closed', 'the life ends')
   assert.deepEqual(d.said, [])
 })
 

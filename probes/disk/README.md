@@ -63,46 +63,6 @@ On the laptop, 28 December 2026 (an SK hynix PC711 NVMe disk of 1 TB, ext4 in a 
 - A tape at 140 MB/s makes the slowest flushes 10 to 20 times longer (p99), in every form. So the tape costs the slow answers most.
 - These are the disk's numbers, not fero's: a server's writes a second also rest on Raft, the threads and the link.
 
-### D on top of C, read before it is built
-
-D alone gave no more than C, and slower flushes. But the two were read apart, and D has most to win over blocks written before: its write then changes nothing but the data. So a second sitting reads D on top of C, before any of it is built. Two forms, each against `written`:
-
-- `both`: past the page cache, two rounds under way, each followed by its own `fdatasync`, over written blocks.
-- `through`: the same, but each write itself is flushed (`O_DSYNC`) and no flush is called. Where the disk can write one piece through its own cache, the round no longer waits for the tape's bytes in that cache. `box.txt` says if the system thinks the disk can.
-
-A rate of 70 and of 140 MB a second, three rounds, every form and rate once a round, about 15 minutes with the writing before: `sh probes/disk/stand-in/run.sh <folder on the disk> <out folder> on-top`.
-
-**The rule:** a form passes when each of its three readings beats each of `written`'s three, at the rate the tape has once A is judged: 70 if A is kept, 140 if not. If both pass, the one with the higher middle is built. If none does, D is not built.
-
-## Design C in the shell
-
-[SHELL 2.3](../../spec/SHELL.md), "Segments", has the form; `crates/io/src/segment.rs` holds it. It is two of the journal's dials:
-
-- `written=<n>` keeps n spares written, 0 by default. A spare is made as ever, then filled with zeros a quarter of a round's cap (1 MiB) at a time, each step flushed. The maker hears a stop or an ask between two steps. When the journal takes a spare, the maker makes the next beside it.
-- `first=<n>` writes n spares once, before the start: the server says it is up only then. They stand in for segments used again, so no zeros are written beside the journal. It is 0 by default, and is for the pins alone: n spares are n times 64 MiB of writes, and a server that comes back should serve as soon as it can, since until then its groups run one copy short. With `written` alone the life's first segment is not written, and flushes as with `written=0`.
-
-An ask that finds no filled spare takes the next one as far as it is filled. So a journal faster than the fill falls back to reserved blocks and never waits for zeros.
-
-**For the pins**, against the same command with no `PINS_DIALS`:
-
-- **C:** `PINS_DIALS=first=24 sh perf/pins/run.sh perf09`. Each server's `dials` line then ends `written 0 first 24`. Each writes 1.5 GiB before it says `up`, and the runner waits 60 s for that. PERF-09 lasts about 14 s, so 24 segments last to its end at up to 110 MB/s; a run that took more says less than C can do, not more.
-- **C with a refill:** `PINS_DIALS=written=4,first=4`. The maker fills beside the journal, so each segment taken costs the disk a second one's bytes. This is what C gives before segments are used again. It is read for that, and judged by the same rule.
-
-**What it costs.**
-
-- A life that dies leaves its spares in its retired folder, as it leaves its one spare with `written=0`, and nothing removes them yet.
-- The free space the "disk-full" judge sees counts each spare's room (HEAL 2.11). Rows can take that room but a snapshot cannot, so with a large n the judge refuses data later than a snapshot needs.
-- A power cut in the middle of a flush can leave more behind *(reasoned, not measured)*. Into reserved blocks the file system shows new bytes only once its log notes them, so a round cut short mostly reads as zeros. In a written block, whatever reached the disk shows. If the disk wrote the round out of order, that is a hole with whole rows after it, which boot cannot tell from damage: it taints (SHELL 2.5, "A torn end, or a bad row"). Nothing promised is lost, but the server does not start until slice 2 can repair its group. Settle this before the dial is on in a real server.
-
-### A segment used again
-
-Later a retired segment is to be taken instead of a new one, its old rows still in it. `crates/io/tests/common/wrows.rs` tries that with whole old rows of lower chain numbers, of the same groups and of others: after a clean stop, a kill, and a power cut that loses the last round or tears its end, and with a power cut at every call of a life. Boot finds the right end each time and taints nothing, as long as no new row's head meets an old batch. Four things must hold before it is built. The first three have a row that shows what boot does without them.
-
-1. **Boot checks that a batch is its row's own.** A row's checksum does not cover its batch (SHAPES 6.3). If old and new rows lie in step and the tear falls between a row's head and its batch, the new head and the old batch both read whole, and boot gives a row nobody wrote. The batch names its group, its term and its base offset, so boot can compare them with the row's group, the entry's term and the group's last offset plus one. No byte shape changes. The sweep over old rows in step is red without that check and green with it.
-2. **Only a segment of this life is used again.** A file an earlier life left may hold rows a paused holder wrote past the folder's end, with chain numbers this life has yet to give, and boot would read them on. That holder may still have the file open, too. A life's own segments hold only lower numbers.
-3. **A hole in the last round is settled.** It taints, as over zeros. It may also taint the group of an old row that shows through, unless boot takes a bad row's group only when its chain number is the one due. A rule that knows a hole by its zeros does not know this one; with such a rule a segment is filled with zeros again before it is used.
-4. **No reader holds the file.** The journal's reader opens segments by its own handles, so a segment is used again only once none of them is open.
-
 ## The pins
 
 - A design is timed only when its safety rows are green: `journal.1`, `.2`, `.3`, `.5`, `.6`, `.12` and `.18` as the ledger has them, and a crash row for each new way it could lose or misorder a round, seen red with that mistake planted.
@@ -111,3 +71,30 @@ Later a retired segment is to be taken instead of a new one, its old rows still 
 - No design may use `unsafe`, a new dependency, or change a rule's text. The tape's bytes are a draft shape, so A may change them: the tape's format version rises, and the pages say the new form.
 
 Numbers from any box but the laptop are advice (V5-41).
+
+## What the pins read
+
+On the laptop, 28 December 2026, every run whole ([the sitting](../../perf/laptop/results/2026-12-28/README.md)). Each figure is the middle of three.
+
+| | PERF-09, writes a second | PERF-08, p99 µs | PERF-11, a core-second | P4's plain case, ms |
+|---|---|---|---|---|
+| the base | 401,046 | 1,916 (worst 4,074) | 1,132,720 | 0.2485 |
+| **A** | **445,096**, each run beats each of the base's | 4,228: **worse** | 1,137,041 | 0.252 |
+| **C** | 414,147, not each run | 3,057 | 726,005: **worse** | 0.1655 |
+| C, written beside the journal | 400,934 | | | |
+| A and C | 443,888, not each run | | | |
+
+**No design passes every rule.** A passes on its own row and misses one other, so it is the owner's to keep or not ([card 0031](../../spec/cards/0031-smaller-tape.md)). C fails twice and is not kept. D was read on top of C, in the stand-in: neither of its forms beat C alone, at 70 or at 140 MB a second, so it is not built. B lifted least in the stand-in and was not built.
+
+**Why A missed PERF-08** (counted on a cloud box, both builds):
+
+- PERF-08 has one write in flight, so each timed frame holds one ask and goes whole to one thread. A changes only a frame taken in part. None was on any server's tape in the timed part, in twelve runs. The tape and the journal took the same bytes a write.
+- The runs of the base and of A fall in two groups by their fill, which comes before the timed part. The three with a fill of 6 or 7 s read 4,074 to 4,389 µs, one of the base and two of A. The three with a fill of 1 or 2 s read 1,898 to 1,985.
+- In each round A ran straight after C, which writes 4.5 GiB first. That may be why A met a slow disk more often *(not tested)*. A sitting of designs should turn the order from round to round.
+- The rule is strict on a design that changes nothing: the middle of three equal runs is past the worst of three others one time in five.
+
+**Why C lost PERF-11.** A follower applies only what it has flushed itself. The pin writes at a fixed rate, so a faster flush there makes more and smaller steps, and each step frames its rows for all 64 links before the delivery wait holds anything. Server 2 spent 17.6 s of processor time against 11.3 for the same deliveries, which came about 4 ms younger. On a cloud box the base build with only its flush made faster loses as much, and C with its flush held to the base's time loses nothing. About 60 % of the added time is for the watchers; the rest a follower with none spends too. At 200 writes a second none was seen.
+
+**What C does.** It cuts the floor of a flush, not the cost of its bytes. PERF-09's fill, small flushes, took 9 s against 19 to 28. PERF-09's own flushes are few and large, so little of that shows. And the stand-in gave each of its three processes a tape at the full rate, where the pin has one, the leader's. So its 2.4 times did not carry over.
+
+**What limits PERF-09 now** *(a fit to three metered readings, not a proof)*. A flush takes about 3 µs for each KiB that all three servers write to the shared disk, tapes among them, and no less than about 2.5 ms. That puts the base near its limit, and A moves it, since the leader's tape was 2.5 times its journal. What holds A at 445,000 is not known. A run of A with the meter on would tell.

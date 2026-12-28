@@ -505,7 +505,7 @@ export class Run {
    * waiting ends `code`, refused, since it never left, a batch with no key. A write handed in
    * waits for its kind 9.
    */
-  lose(code: 'unknown' | 'destroyed' = 'unknown', detail = 'the call\'s server lost its group before the write left'): void {
+  lose(code: 'unknown' | 'closed' = 'unknown', detail = 'the call\'s server lost its group before the write left'): void {
     if (this.#over) return
     this.#over = true
     for (const m of this.#take()) {
@@ -515,10 +515,10 @@ export class Run {
   }
 
   /**
-   * A close of the resource, its writes ending `unknown`, or the server's stop, `destroyed`: lost,
+   * A close of the resource, its writes ending `unknown`, or the server's stop, `closed`: lost,
    * and each write handed in ends too, since no kind 9 comes for it.
    */
-  closed(code: 'unknown' | 'destroyed' = 'unknown', detail = 'the resource closed before its answer'): void {
+  closed(code: 'unknown' | 'closed' = 'unknown', detail = 'the resource closed before its answer'): void {
     if (code === 'unknown') this.lose()
     else this.lose(code, detail)
     for (const m of this.#sent.values()) {

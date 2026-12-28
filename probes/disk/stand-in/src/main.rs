@@ -31,14 +31,10 @@ pub enum Form {
     Early,
     Written,
     Direct,
-    /// `direct` over blocks written before.
-    Both,
-    /// `both` with each write itself flushed (O_DSYNC), and no flush call.
-    Through,
 }
 
 impl Form {
-    pub const ALL: [Form; 6] = [Form::Base, Form::Early, Form::Written, Form::Direct, Form::Both, Form::Through];
+    pub const ALL: [Form; 4] = [Form::Base, Form::Early, Form::Written, Form::Direct];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -46,19 +42,7 @@ impl Form {
             Form::Early => "early",
             Form::Written => "written",
             Form::Direct => "direct",
-            Form::Both => "both",
-            Form::Through => "through",
         }
-    }
-
-    /// If the segments' blocks hold old bytes before the run.
-    pub fn over_old(self) -> bool {
-        matches!(self, Form::Written | Form::Both | Form::Through)
-    }
-
-    /// If its writes go past the page cache, two rounds under way at a time.
-    pub fn past_cache(self) -> bool {
-        matches!(self, Form::Direct | Form::Both | Form::Through)
     }
 
     fn of(name: &str) -> Option<Form> {
@@ -117,9 +101,7 @@ pub fn noise(len: usize) -> Vec<u8> {
 }
 
 fn usage() -> ! {
-    eprintln!(
-        "usage: stand-in read <base|early|written|direct|both|through> <tape MB/s> <warm-up s> <reading s> <folder>"
-    );
+    eprintln!("usage: stand-in read <base|early|written|direct> <tape MB/s> <warm-up s> <reading s> <folder>");
     eprintln!("       stand-in table <file of readings>");
     exit(2)
 }

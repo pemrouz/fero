@@ -82,28 +82,18 @@ pub struct Dials {
     /// A kind 6 piece's cap, in bytes of the rows' bodies; a piece holds
     /// one row at least.
     pub piece: u64,
-    /// The spares kept with their blocks written, so a flush moves data and
-    /// no note of the file system's (SHELL 2.3); 0 keeps one spare, its
-    /// blocks reserved alone.
-    pub written: u32,
-    /// The spares written once, before the start: the server says it is
-    /// ready, and writes its first row, only then. They stand in for
-    /// segments used again; 0 holds no start.
-    pub first: u32,
 }
 
 impl Dials {
     /// The shell's dials: segments of 64 MiB, a margin of 5 MiB, rounds of
-    /// 4 MiB, rows of an entry with a batch of SHAPES 1's cap (1 MiB),
-    /// pieces of 1 MiB, and no spare written.
+    /// 4 MiB, rows of an entry with a batch of SHAPES 1's cap (1 MiB), and
+    /// pieces of 1 MiB.
     pub const SHELL: Dials = Dials {
         segment: 64 << 20,
         margin: 5 << 20,
         cap: 4 << 20,
         row: ROW_HEAD as u64 + ENTRY_HEAD as u64 + (1 << 20),
         piece: 1 << 20,
-        written: 0,
-        first: 0,
     };
 
     /// Whether the dials hold together: a segment of at least its head and
@@ -409,7 +399,7 @@ impl Journal {
         let (ask_tx, ask_rx) = mpsc::channel();
         let (made_tx, made_rx) = mpsc::channel();
         let slot = Arc::new(OnceLock::new());
-        let maker = Maker::start(files.clone(), &dials, ask_rx, made_tx, Arc::clone(&slot), Arc::clone(&stop))?;
+        let maker = Maker::start(files.clone(), dials.segment, ask_rx, made_tx, Arc::clone(&slot))?;
         let ends = Ends { ask: ask_tx, maker: maker.thread(), made: made_rx };
         let room = maker.room();
         let (st, w, b, g) = (Arc::clone(&stop), Arc::clone(&waits), Arc::clone(&bell), Arc::clone(&gauge));
@@ -447,14 +437,6 @@ impl Journal {
             thread: Some(jt),
             maker: Some(maker),
         })
-    }
-
-    /// Waits until the spares written before the start are made
-    /// ([`Dials::first`]).
-    pub fn wait_first(&self) {
-        if let Some(m) = &self.maker {
-            m.wait_first();
-        }
     }
 
     /// Hands the journal a step's buffer, for the tables: a `try_send`
@@ -1203,8 +1185,7 @@ mod tests {
     #[test]
     fn dials_that_do_not_hold_together_are_refused() {
         assert!(Dials::SHELL.check().is_ok());
-        let small =
-            Dials { segment: 64 << 10, margin: 16 << 10, cap: 4 << 10, row: 8 << 10, piece: 4 << 10, ..Dials::SHELL };
+        let small = Dials { segment: 64 << 10, margin: 16 << 10, cap: 4 << 10, row: 8 << 10, piece: 4 << 10 };
         assert!(small.check().is_ok());
         for bad in [
             Dials { segment: 32 << 10, ..small },

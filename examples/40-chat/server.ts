@@ -1,7 +1,6 @@
 // The chat's server.
 import { fero, op } from '../../server/index.ts'
 
-await fero.server()
 const messages = await fero('messages', { server: true }) // <id>: { room, name, text, at }
 const counts = await fero('counts', { server: true })     // <room>: how many messages it has
 await fero('seen', { server: true })                      // <name>: { <room>: how many they were shown }

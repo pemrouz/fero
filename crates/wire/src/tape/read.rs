@@ -36,9 +36,8 @@
 
 use super::event::{call_kind, form, log, Event, Group, Pointer};
 use super::hands::hand_body;
-use super::lists::{chain_list, cut_list, rising_list};
-use super::part::fits;
-use super::pointed::{pointed, pointed_parts};
+use super::lists::{chain_list, cut_list, rising, rising_list};
+use super::pointed::{messages, pointed, pointed_messages, pointed_parts};
 use super::{kind, FILE_KIND, POINTED, VERSION};
 use crate::file::Header;
 use crate::frame::{loose_message, whole_len, END, SUB};
@@ -69,9 +68,7 @@ pub enum Bad {
     /// An event's body with bytes after its fields.
     Trailing,
     /// A frame event that is not one whole frame: shorter than a frame's
-    /// header, or not as long as the header's length says. Of a frame in
-    /// part, a part whose messages do not end with it, or past what the
-    /// header's length has room for.
+    /// header, or not as long as the header's length says.
     NotOneFrame,
     /// A journal pointer with a count of 0 outside a log read's entry, or
     /// one of count 0 with a first chain number other than 0.
@@ -108,9 +105,8 @@ pub enum Bad {
     /// take's threads that do not rise strictly.
     Call,
     /// A frame received in part (kind 25) whose list is empty, does not
-    /// rise strictly, names a place past the frame's messages or names
-    /// every one of them, or that holds more or fewer messages than its
-    /// list names.
+    /// rise strictly, names a place past the frame's messages, or names
+    /// every one of them.
     Part,
 }
 
@@ -402,16 +398,32 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
         }
         kind::PART => {
             let link = b.u32()?;
-            let list = rising_list(b, 1, None, Bad::Part)?;
-            let of = b.varint()?;
             if link & POINTED != 0 {
-                let (count, rows, part) = pointed_parts(b)?;
-                fits(list, of, part, true)?;
-                return Ok(Event::PartPointed { link: link & !POINTED, list, of, count, rows, part });
+                let list = rising_list(b, 1, None, Bad::Part)?;
+                let (count, rows, frame) = pointed_parts(b)?;
+                // The list is held to what the plain form's is (SHAPES 10.4):
+                // each place below the frame's count of messages, and not
+                // every message. The frame has its batches left out, so its
+                // messages are counted by walking it as it stands.
+                let n = pointed_messages(frame, list).ok_or(Bad::NotOneFrame)?;
+                let last = rising(list).last();
+                if last.is_none_or(|l| l >= n) || rising(list).count() as u64 == n {
+                    return Err(Bad::Part);
+                }
+                return Ok(Event::PartPointed { link: link & !POINTED, list, count, rows, frame });
             }
-            let part = b.take(b.left())?;
-            fits(list, of, part, false)?;
-            Event::Part { link, list, of, part }
+            let mut ahead = *b;
+            rising_list(&mut ahead, 1, None, Bad::Part)?;
+            let frame = ahead.take(ahead.left())?;
+            if whole_len(frame) != Some(len64(frame)) {
+                return Err(Bad::NotOneFrame);
+            }
+            let n = messages(frame);
+            let list = rising_list(b, 1, Some(n), Bad::Part)?;
+            if rising(list).count() as u64 == n {
+                return Err(Bad::Part);
+            }
+            Event::Part { link, list, frame: b.take(b.left())? }
         }
         kind::HELD => Event::Held,
         _ => return Err(Bad::Kind),

@@ -9,8 +9,8 @@
 // 2.10's "The seeded scenario", on `base` with the TypeScript clients: once its open
 // of `totals` resolves, the life writes its own row `["srv<n>"]` twice, `life × 100 + 1` then `+
 // 2`, on that handle; then it opens `totals` again, and when that handle comes writes
-// `["srv<n>x"]` on it and destroys it at once, in the same step. The two must end `done`, the
-// third `destroyed`, outcome `refused` (J7); a write that ends otherwise is red at once, and one
+// `["srv<n>x"]` on it and closes it at once, in the same step. The two must end `done`, the
+// third `closed`, outcome `refused` (J7); a write that ends otherwise is red at once, and one
 // not ended is red at the end. The `done` ones go to `finish`.
 //
 // 2.9's "The `methods` configuration": on `methods` each life opens `totals` with
@@ -43,7 +43,7 @@
 // one ended, until three are reached or eight asked. Each must end while the life lives.
 //
 // In a directory world (spec/HEAL.md 5.1), each life also opens `extra`, which no client asks,
-// and destroys its handle at the tick the world drew, so its Node withdraws it there.
+// and closes its handle at the tick the world drew, so its Node withdraws it there.
 //
 // The runner may give `opened` (2.8): called with each first open's handle once it
 // resolves, so on `text-key` the life builds its views over the handle's `data` (outputs.ts). A
@@ -96,7 +96,7 @@ interface OwnWrite {
   /** A remove, or a write a remove follows: `finish` has no row to read for it. */
   readonly remove: boolean
   readonly kind: 'write' | 'remove'
-  readonly want: 'done' | 'destroyed'
+  readonly want: 'done' | 'closed'
   answer: { done: true, version: string } | { done: false, code: string, outcome: string } | null
 }
 
@@ -206,7 +206,7 @@ export class ServerApp {
   readonly #points: boolean
   /** On `short`, whose disks run short: an own write may end `disk-full` (spec/HEAL.md 5.1). */
   readonly #short: boolean
-  /** In a directory world, the time at which the life destroys its handle of `extra`; null elsewhere; and whether a wake of its main thread is owed. */
+  /** In a directory world, the time at which the life closes its handle of `extra`; null elsewhere; and whether a wake of its main thread is owed. */
   readonly #extra: number | null
   readonly #owed: () => boolean
   readonly #asked = new Map<string, number>()
@@ -349,13 +349,13 @@ export class ServerApp {
   }
 
   /**
-   * Destroys `h`, the life's one handle of its name, after the takes of the first turn that
+   * Closes `h`, the life's one handle of its name, after the takes of the first turn that
    * gives bytes and leaves no wake owed once the world's time reaches `at` (spec/HEAL.md 5.1):
    * a close between a wake and its turn's takes may leave that turn nothing to take, which
    * the `turn` monitor calls red.
    */
   #closeAt(h: ServerOpened, at: number): void {
-    const close = (): void => { void this.#main.nextTake().then(() => { if (this.#owed()) close(); else void h.destroy() }) }
+    const close = (): void => { void this.#main.nextTake().then(() => { if (this.#owed()) close(); else void h.close() }) }
     if (mono() >= at) return close()
     const off = this.#main.ticker({
       tick: (now) => {
@@ -368,15 +368,15 @@ export class ServerApp {
     })
   }
 
-  /** The life's own writes: two on the handle the open gave, then one on a second handle destroyed at once. */
+  /** The life's own writes: two on the handle the open gave, then one on a second handle closed at once. */
   #write(h: ServerOpened): void {
     const row = `srv${this.at}`, v = this.#life * 100
     this.#track(row, 'done', h.set([row], v + 1))
     this.#track(row, 'done', h.set([row], v + 2))
     fero(OWN, { server: true }).then((b) => {
       const x = b as ServerOpened
-      this.#track(`${row}x`, 'destroyed', x.set([`${row}x`], v + 3))
-      void x.destroy()
+      this.#track(`${row}x`, 'closed', x.set([`${row}x`], v + 3))
+      void x.close()
     }, (e: unknown) => {
       this.fault ??= `monitor: open: server ${this.at}: its second open of ${OWN} refused: ${e instanceof Error ? e.message : String(e)}`
     })
@@ -454,7 +454,7 @@ export class ServerApp {
         return
       }
       w.answer = { done: true, version: ack.version }
-      if (want !== 'done') this.fault ??= `${where} ended done, not ${want}: a write in flight at destroy() went on`
+      if (want !== 'done') this.fault ??= `${where} ended done, not ${want}: a write in flight at close() went on`
     }, (e: unknown) => {
       const code = e instanceof FeroError ? e.code : String(e)
       const outcome = e instanceof FeroError ? e.outcome : '?'
@@ -464,7 +464,7 @@ export class ServerApp {
       if (code === 'lapsed' && outcome === 'refused') return
       // On `short`, `disk-full`: `unknown` when an earlier copy may have been taken (spec/HEAL.md 5.1).
       if (this.#short && code === 'disk-full' && (outcome === 'refused' || outcome === 'unknown')) return
-      if (want !== 'destroyed' || code !== 'destroyed' || outcome !== 'refused') this.fault ??= `${where} ended ${code}, outcome ${outcome}, not ${want === 'done' ? 'done' : 'destroyed, refused'}`
+      if (want !== 'closed' || code !== 'closed' || outcome !== 'refused') this.fault ??= `${where} ended ${code}, outcome ${outcome}, not ${want === 'done' ? 'done' : 'closed, refused'}`
     })
   }
 

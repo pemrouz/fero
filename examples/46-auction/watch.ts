@@ -1,7 +1,6 @@
 // Shows every lot's price live, and who won it: node watch.ts.
 import { fero } from '../../server/index.ts'
 
-await fero.connect()
 const board: any = await fero('board')
 
 board.data.connect((rows: any, c: any) => {

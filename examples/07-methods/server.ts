@@ -1,7 +1,6 @@
 // The shop's server, with one method: how a sale is made is decided here, not by each client.
 import { fero, op } from '../../server/index.ts'
 
-await fero.server()
 await fero('shop', {
   server: true,
   methods: {

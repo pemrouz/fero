@@ -54,7 +54,7 @@ The loop takes its seams as values (the source, the feed, the reads, the client)
 
 #### The call
 
-`fero.derive(source, target, fn, opts)` (V5-60) runs only on a server's main thread, on two handles from `fero(name, { server: true })`. It gives `{ lag, stop() }`. `lag` is how many records are read and not yet given to `fn`, 0 between lives.
+`fero.derive(source, target, fn, opts)` (V5-95) runs only on a server's main thread, on two handles from `fero(name, { server: true })`. It gives `{ lag, stop() }`. `lag` is how many records are read and not yet given to `fn`, 0 between lives.
 
 `opts.name` is the reader name, the target's name unless given. `opts.from` may be only `'earliest'`, which is also the default.
 
@@ -68,7 +68,7 @@ Everything is checked before anything is opened or sent:
 
 One name runs once at a time on a main thread, because its streams are kept per client and name part (2.2). Two processes may derive under one name at once: they send the same numbers, and the target takes each once.
 
-The deriver holds the source and the target open while it runs, as a handle does. An app that destroys its handles does not end the deriver. It opens nothing of its own and keeps no rows about itself.
+The deriver holds the source and the target open while it runs, as a handle does. An app that closes its handles does not end the deriver. It opens nothing of its own and keeps no rows about itself.
 
 #### One life
 
@@ -188,7 +188,7 @@ So a caught-up deriver sends at most one done mark a record, and one that is beh
 | `done` that was `skipped`: a repeat whose answer the judge no longer keeps | the handle resolves, skipped |
 | `conflict`, `absent-row`, `bad-shape`, `bad-key`, `sparse-hole`: refused **on the row** | the handle rejects; if nobody ever awaited it, one line is printed (`derive-loop.3`); the loop goes on |
 | `gap`, `unknown`, `moved`, `retry`, `no-leader` | the client sends it again; the deriver sees nothing |
-| anything else, `timeout` and `destroyed` among them | the life ends (2.1) |
+| anything else, `timeout` and `closed` among them | the life ends (2.1) |
 
 The loop does not await its writes. A refusal on the row is final and counts as the record's effect. The kernel logs it on every copy with the write's number, so the mark rises past it, and a repeat gets the same answer (`srchi-marks.6`, 2.9). A refusal that left no mark would be judged again at the next life, against a row that has since changed.
 

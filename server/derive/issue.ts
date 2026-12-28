@@ -305,7 +305,7 @@ export class Issuer {
   /**
    * A marked write's failure (2.6). A refusal on the row is final and raised the mark: its handle
    * rejects, and if nobody awaited it, one line (`derive-loop.3`). Any other failure ends the life,
-   * the client's own `timeout` and `destroyed` too, whose numbers are holes.
+   * the client's own `timeout` and `closed` too, whose numbers are holes.
    */
   #refused(handle: Handle<Ack>, err: unknown): void {
     handle.end(false, err)

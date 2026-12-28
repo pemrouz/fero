@@ -2,16 +2,13 @@
 # The disk round's stand-in (../README.md): every form at every tape rate, in
 # turn, three rounds, one line a reading, then the table and the verdicts.
 #
-#   sh probes/disk/stand-in/run.sh <folder on the disk> <out folder> [on-top]
+#   sh probes/disk/stand-in/run.sh <folder on the disk> <out folder>
 #
-#   on-top    the second sitting: D on top of C, against C alone
 #   SHORT=1   readings of 2 s, to check this runner; its numbers say nothing
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-FORMS="base early written direct"; TAPES="0 70 140"
-if [ "${3:-}" = on-top ]; then FORMS="written both through"; TAPES="70 140"; fi
-if [ $# -lt 2 ] || [ $# -gt 3 ] || [ ! -d "$1" ] || [ "${3:-on-top}" != on-top ]; then
-  echo "usage: [SHORT=1] sh run.sh <folder on the disk> <out folder> [on-top]" >&2; exit 2
+if [ $# -ne 2 ] || [ ! -d "$1" ]; then
+  echo "usage: [SHORT=1] sh run.sh <folder on the disk> <out folder>" >&2; exit 2
 fi
 DISK=$(cd "$1" && pwd)
 mkdir -p "$2"; OUT=$(cd "$2" && pwd)
@@ -40,14 +37,13 @@ trap 'exit 143' TERM HUP
   echo "kernel: $(uname -r)"
   echo "file system: $(df -PT "$DISK" | awk 'NR == 2 { print $2 " on " $1 }'), $((FREE * 1024 / 1000000000)) GB free"
   if command -v findmnt > /dev/null; then echo "mounted: $(findmnt -no OPTIONS -T "$DISK")"; fi
-  echo "a flush within a write (fua): $(cat "/sys/class/block/$(basename "$(readlink -f "$(df -P "$DISK" | awk 'NR == 2 { print $1 }')")")/queue/fua" 2> /dev/null || echo "not known")"
   echo "a reading: $READ s after $WARM s of warm-up"
 } | tee "$OUT/box.txt"
 
 : > "$OUT/readings.txt"
 for round in 1 2 3; do
-  for tape in $TAPES; do
-    for form in $FORMS; do
+  for tape in 0 70 140; do
+    for form in base early written direct; do
       # What the reading before left to write must not land in this one.
       sync
       mkdir "$WORK/reading"

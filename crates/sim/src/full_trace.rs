@@ -292,11 +292,11 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
             }
             Event::Pointed { rows, frame, .. } => {
                 pointers += 1;
-                pointed(rows, frame, true, view).map_err(|w| format!("event {n}, a frame in its pointer form: {w}"))?;
+                pointed(None, rows, frame, view).map_err(|w| format!("event {n}, a frame in its pointer form: {w}"))?;
             }
-            Event::PartPointed { rows, part, .. } => {
+            Event::PartPointed { list, rows, frame, .. } => {
                 pointers += 1;
-                pointed(rows, part, false, view)
+                pointed(Some(list), rows, frame, view)
                     .map_err(|w| format!("event {n}, a frame in part in its pointer form: {w}"))?;
             }
             Event::Sub { link, message } => sub_or_end(n, link, message, &mut readers)?,
@@ -312,19 +312,23 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
 /// A frame in its pointer form (R12): put back whole from the rows its list
 /// names, it reads strictly, and each row holds an entry of the group, index
 /// and term of the type 1 entry it stands for, in the frame's order (the
-/// `journal` monitor's check, read again). A frame `entire` reads under its
-/// checksum; one taken in part lacks messages its checksum covers, and is
-/// held to its messages alone.
-fn pointed(rows: &[u8], frame: &[u8], entire: bool, view: &View<'_, '_>) -> Result<(), String> {
+/// `journal` monitor's check, read again). Of a frame taken in part it names
+/// the rows of the messages at the places `list` names alone.
+fn pointed(list: Option<&[u8]>, rows: &[u8], frame: &[u8], view: &View<'_, '_>) -> Result<(), String> {
     let batch =
         |c: u64| view.mine(c).filter(|h| h.kind == wire::journal::kind::ENTRY && !h.batch.is_empty()).map(|h| h.batch);
     let mut whole = Vec::new();
-    tape::put_back(frame, rows, batch, &mut whole).map_err(|b| format!("it does not put back whole: {b:?}"))?;
-    if entire {
-        wire::frame::read(&whole, wire::frame::CAP).map_err(|e| format!("put back, it does not read: {e:?}"))?;
+    match list {
+        None => tape::put_back(frame, rows, batch, &mut whole),
+        Some(l) => tape::put_back_listed(frame, l, rows, batch, &mut whole),
     }
+    .map_err(|b| format!("it does not put back whole: {b:?}"))?;
+    let f = wire::frame::read(&whole, wire::frame::CAP).map_err(|e| format!("put back, it does not read: {e:?}"))?;
     let mut chains = tape::chains(rows);
-    for m in wire::frame::messages(&whole).filter(|m| m.verb == wire::frame::APPEND) {
+    let taken: Option<Vec<u64>> = list.map(|l| tape::rising(l).collect());
+    let mine = |place: u64| taken.as_ref().is_none_or(|t| t.contains(&place));
+    let listed = (0u64..).zip(f.messages()).filter(|(place, _)| mine(*place)).map(|(_, m)| m);
+    for m in listed.filter(|m| m.verb == wire::frame::APPEND) {
         let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) else {
             return Err(String::from("an APPEND that does not read"));
         };

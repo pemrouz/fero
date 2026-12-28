@@ -344,7 +344,7 @@ impl Settings {
         };
         self.tuning.set(&mut opts);
         if let Some(d) = pins.dials {
-            d.set(&mut opts.journal, &mut opts.links, &mut opts.raft, &mut opts.run);
+            d.set(&mut opts.links, &mut opts.raft, &mut opts.run);
         }
         opts.raft.transfer = pins.lead.map(|k| (kernel::Dials::EVERY_GROUP, k));
         opts
@@ -425,7 +425,7 @@ impl Shell {
         let take = Held::take()?;
         let pins = Pins::read()?;
         let opts = settings.opts(wake, pins, threads);
-        let dials = Dials::of(&opts.journal, &opts.links, &opts.raft, &opts.run);
+        let dials = Dials::of(&opts.links, &opts.raft, &opts.run);
         let server = Server::start(opts)?;
         Ok(Shell { server, take, read: Room::new(0), pins, dials })
     }

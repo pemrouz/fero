@@ -3,7 +3,6 @@ import readline from 'node:readline'
 import { fero } from '../../server/index.ts'
 
 const who = process.argv[2] ?? 'ann'
-await fero.connect()
 const shows: any = await fero('shows')
 const holds: any = await fero('holds')
 

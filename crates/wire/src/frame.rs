@@ -318,14 +318,6 @@ impl<'a> Frame<'a> {
     }
 }
 
-/// The messages of a frame read before, or of a part of one a tape holds
-/// (SHAPES 10.4, kind 25), its header not read again: none of bytes shorter
-/// than a header.
-#[must_use]
-pub fn messages(bytes: &[u8]) -> Messages<'_> {
-    Messages { r: Reader::new(bytes.get(ix(HEAD)..).unwrap_or(&[])) }
-}
-
 /// The messages of a frame read, in order.
 #[derive(Clone, Copy, Debug)]
 pub struct Messages<'a> {

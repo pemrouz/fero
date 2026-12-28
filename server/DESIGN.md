@@ -34,7 +34,7 @@ The same server code runs in two places. **In the test world** one Node process 
 | `crates/kernel/src/` | `node.rs`, Node's step; `route.rs`, an ask's way; `relay.rs`, forwards; `link.rs`, links and frames; `line.rs`, the line's calls; `live.rs`, `flow`; `fresh.rs`, fresh points; `sessions.rs`, leases; `handoff.rs` and `hub.rs`, several threads; `consensus/`, Raft |
 | `crates/sim/src/` | `exec.rs`, the executive; `full*.rs`, the world, its disk, threads, stand-in clients and monitors; `replay*.rs`, replays |
 | `crates/wasm/src/` | the world as WASM: `full.rs`, `replay.rs`, `views.rs` |
-| `server/` | `line.ts` and `calls.ts`, the line; `main.ts`, the turn; `items.ts`, a take's reader; `open.ts`, `fero()`; `run.ts` and `hand.ts`, method runs; `backing.ts`, the seam to `data`; `shell.ts`, the live main thread; `config.ts`; `index.ts`, the package's entry; `derive/` |
+| `server/` | `line.ts` and `calls.ts`, the line; `main.ts`, the turn; `items.ts`, a take's reader; `open.ts`, `fero()`; `run.ts` and `hand.ts`, method runs; `backing.ts`, the seam to `data`; `shell.ts`, the live main thread; `shared.ts`, what a process shares among its opens; `folder.ts`, a server's place in its project's folder; `signals.ts`, Ctrl-C; `config.ts`; `index.ts`, the package's entry; `derive/` |
 | `world/` | test code, never shipped: the runner, the line over WASM, the client endpoints, the apps, the monitors |
 
 #### Walls
@@ -519,7 +519,7 @@ A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, e
 
 `server/test/run.test.ts`, `server/test/hand.test.ts`, `server/test/outside.test.ts` (on a live server) and `crates/kernel/tests/nodes/call.rs` hold this section.
 
-### 2.10 Open, destroy, spawn
+### 2.10 Open, close, spawn
 
 #### `fero(name, opts)` on Node
 
@@ -527,28 +527,29 @@ An open passes these in order:
 
 1. `opts` must be an object, else `config`.
 2. Under a world, a name the world has not bound is `unbound`, before any call or frame (`world.1`).
-3. The settings are read (`openConfig`; under a world, the call's alone).
-4. The role (`open.1`): `server: true`, or any key only a server has (`SERVER_KEYS`), makes it a server's open, and `server: false` a client's. The client is loaded only then, by a dynamic import.
-5. A process setting unlike the running server's is `config` (`config-cascade.3`).
+3. The config is read (`openConfig`; under a world, the call's alone).
+4. The role (`open.1`): `server: true`, or any key only a server has (`SERVER_KEYS`), makes it a server's open, and `server: false` a client's.
+5. A process key unlike what this process runs with is `config` (`config-cascade.3`).
 6. An empty name, or one that starts with `#`, is `bad-name`.
-7. The options must be ones this build takes: `server`, `listen`, `dir`, `copies`, `standbys`, `methods`, `rows`. `copies` must equal the founding's count of voters, `standbys` must be 0, and `listen: false` needs a founding of one voter. `rows` is `false`, a stream (SURFACE 5.18), or `true`, as if left out, and `rows: false` takes no `methods`. Anything else is `config`.
-8. Call 8, once a name, its options `{ rows: false }` for a stream, else `{}`. A second open of the name joins the first; one in the same life with another `rows`, after a close too, is `config`, naming both. A stream's handle throws `no-rows` on `data` (`stream-rows.2`).
+7. The options must be ones this build takes: `server`, `listen`, `copies`, `standbys`, `methods`, `rows`, and the process's keys ([CONFIG.md](../spec/CONFIG.md)). `copies` must equal the founding's count of voters, `standbys` must be 0, and `listen: false` needs a founding of one voter. `rows` is `false`, a stream (SURFACE 5.18), or `true`, as if left out, and `rows: false` takes no `methods`. Anything else is `config`.
+8. With no server in this process yet, one starts, with the founding the checks above took from its settings.
+9. Call 8, once a name, its options `{ rows: false }` for a stream, else `{}`. A second open of the name joins the first; one in the same life with another `rows`, after a close too, is `config`, naming both. A stream's handle throws `no-rows` on `data` (`stream-rows.2`).
 
 It resolves at kind 10, when this copy holds the resource and can read it (`open.2`).
 
-`dir` is taken and not read here. The shell opens `#sessions` itself through `Main.system(name)`, with no handle, a stand-in until founding through the store (V5-61, `system-resources.1`).
+Under a world the process's keys are taken and not read: the runner has made the server. The shell opens `#sessions` itself through `Main.system(name)`, with no handle, a stand-in until founding through the store (V5-61, `system-resources.1`).
 
 **Not built yet:** `listen: false` as a node with no socket (`open.8`). A live server always listens on its address in `hosts`, so the option only checks that there is one voter.
 
-A client's open inside a server process uses the client the process has named, else it throws a plain error. Which it should use, the line or a socket, is open (7.2).
+A client's open inside a server's process goes by a socket, as any client's. Whether it should take the line is open (7.2).
 
 #### The handle
 
-`{ name, data, set, remove, destroy }`. A write takes its path as an array, and is an own ask. `data` is 2.8's source.
+`{ name, data, set, remove, close }`. A write takes its path as an array, and is an own ask. `data` is 2.8's source.
 
-`destroy()` gives `true` the first time and `false` after. This handle's writes in flight end `destroyed`: outcome `refused` when no copy of the write has left, else `unknown`. After it, or after the server's stop, a write or a read of `data` is `destroyed`. The last handle of a name closes the resource on this server.
+`close()` gives `true` the first time and `false` after. This handle's writes in flight end `closed`: outcome `refused` when no copy of the write has left, else `unknown`. After it, or after the server's stop, a write or a read of `data` is `closed`. The last handle of a name closes the resource on this server.
 
-**Not built yet:** the last handle of a resource starts the server's clean stop, which hands its groups' lead away first (`open.6`; slice 2, [HEAL 2.7](../spec/HEAL.md)). Today a close hands nothing away: another copy wins a new election.
+**Not built yet:** a clean stop hands its groups' lead away first (slice 2, [HEAL 2.7](../spec/HEAL.md)). Today it hands nothing away: another copy wins a new election.
 
 #### Own asks
 
@@ -560,11 +561,11 @@ A server's own writes go through one client step object a life, the product's ow
 - The codec writes an ask's one legal form, so Node does not encode it again. A hand-in that does not read is the caller's fault: a panic after the record.
 - An own ask answered `retry`, `no-leader` or `moved`, or a write told `unknown`, goes again: at once in a world, after `LINE_WAIT_MS` (50 ms) live. A leadership item ends the wait early, but a change of leader between two other servers gives this main thread no such item.
 
-#### `fero.server` and `fero.connect`
+#### The server the opens share
 
-`fero.server(opts)` starts the process's one server and gives `{ stop, health }`. `fero.connect(project)` starts its one client (V5-60). Both keep their settings until the stop, the close or a start that fails, and hold later opens to them.
+The first open that needs it starts the process's one server, and the close of the last resource ends it; [SHELL 2.12](../spec/SHELL.md) says how, for a client too. `Main` counts the handles of each resource, and a deriver's hold as one. When no app's resource is left it tells the shell, which stops a macrotask later if that still holds. So a handler or a deriver that closes the last handle in the middle of a step ends its step first, and an open made meanwhile keeps the server. A test world gives `Main` no such call: its runner ends each life.
 
-`server/config.ts` alone reads flags, `FERO_` variables and `fero.opt.ts` files (`config-cascade.1`, `.2`; [SURFACE 5.7](../spec/SURFACE.md) has the order, the refusals and the client pin).
+`server/config.ts` alone reads flags, `FERO_` variables and `fero.opt.ts` files (`config-cascade.1`, `.2`; [CONFIG.md](../spec/CONFIG.md) has the order, the refusals and the client pin).
 
 #### `fero.spawn`, clocks and ids
 
@@ -572,9 +573,9 @@ A server's own writes go through one client step object a life, the product's ow
 
 #### What the world opens
 
-On `base`, each server life opens both resources, and tries the name `nowhere`, which must be `unbound`. It writes one row of `totals` twice, each to end `done`, then opens `totals` again, writes and destroys at once: that write must end `destroyed`, outcome `refused`. The `open` monitor (5.2) reads them.
+On `base`, each server life opens both resources, and tries the name `nowhere`, which must be `unbound`. It writes one row of `totals` twice, each to end `done`, then opens `totals` again, writes and closes at once: that write must end `closed`, outcome `refused`. The `open` monitor (5.2) reads them.
 
-`server/test/` holds this section: `open.test.ts`, `own.test.ts`, `config.test.ts`, `live.test.ts` and `spawn.test.ts`; Node's rows are in `crates/kernel/tests/node.rs`.
+`server/test/` holds this section: `open.test.ts`, `own.test.ts`, `config.test.ts`, `live.test.ts`, `alone.test.ts` and `spawn.test.ts`; Node's rows are in `crates/kernel/tests/node.rs`.
 
 ### 2.11 Links, frames and `flow`
 
@@ -802,7 +803,7 @@ Every seed runs all that apply, and a red line names its monitor. The client's, 
 | `node-asks` | each ask Node reads gets one answer, a forwarded one by its deadline; each own ask and each write of a run gets one kind 9 |
 | `world` | another project's `HELLO` is closed, each `Sent` is the bytes handed out, `Past`s are paced, no unbound resource is opened |
 | `turn` | a turn takes only after a wake, and each wake gets its turn by the next tick; one turn a server a tick; a woken turn's first take gives an item, or lets go rows made and removed since the wake (SURFACE 5.15); each take is in 2.5's order; at most one hand-in; a turn that throws is red |
-| `open` | an open resolves only after kind 10 for its number; none is refused or waiting at the end; an own write ends `done`, `destroyed` or `lapsed` |
+| `open` | an open resolves only after kind 10 for its number; none is refused or waiting at the end; an own write ends `done`, `closed` or `lapsed` |
 | `flow` | `Node::faults()` is empty; a local reader gets each batch once, in order |
 | `fresh` | at a reached point each group has applied, and the main thread can read, at least the highest commit any copy held at the call; every point ends |
 | `outputs` | a server's kept views equal fresh ones, any server's on the same rows, and the log's fold |
@@ -843,7 +844,7 @@ What this page designs is built, but for:
 - `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()` (7.2), with methods in full (SURFACE 2.7) and a method that acts alone (V5-69; SURFACE 2.17);
 - in a handler, reads, `touch`, `set(fn)` and a write to a room of the handler's own group, each refused `bad-arg` until then (SURFACE 2.7);
 - the scripted configurations, and the model bound that 2.5 owes (7.2);
-- founding through the store, in place of the fixed layout (HEAL 2.1, 2.3), and the clean stop that the last handle starts (HEAL 2.7);
+- founding through the store, in place of the fixed layout (HEAL 2.1, 2.3), and a clean stop that hands its groups' lead away (HEAL 2.7);
 - a server with no socket under `listen: false`, and `methods-only` where a server takes a client's write (2.9, 2.10; SURFACE 5.10);
 - a bound on notices the main thread has not taken, and notices cut to the listeners' fields (2.8);
 - the log fed to a live reader below the ring (2.11);
@@ -862,7 +863,7 @@ What this page designs is built, but for:
 #### The product
 
 - **Time and ids.** `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()` are not built, so `world.5` has no site and J12 is not run. `world.2`'s one file (`client/src/world.ts`) is where they go. An id's text form is not picked. Closed by SURFACE's step A9; what a live `ctx.now()` means is an owner's point there (SURFACE 7.3 item 8).
-- **A client-role open in a server's process.** It runs on the process's client, over sockets (`links.1`), and throws when no client was started. Should it use the line instead when the process is itself a server of that cluster? Closed when one of the two is picked and tested.
+- **A client-role open in a server's process.** It runs on the process's client, over sockets (`links.1`). Should it use the line instead when the process is itself a server of that cluster? Closed when one of the two is picked and tested.
 - **An item larger than the take's room.** A take cuts only kinds 7 and 8 into parts. Any other item that does not fit `TAKE_ROOM` (1 MiB) stops the server: a batch near its own 1 MiB cap makes such a kind 1 item, and one listened row past it such an entry. Closed when a take can say that its room is too small, or can cut the item (SHAPES question 27).
 - **Streams with no lease.** A run's stream and a slot leader's own stream 0 belong to no session, so no lapse ends them (2.12). Which lease binds them, if any? The draft is the lease of the server life that runs them.
 - **A run stream's id is never let go.** The life's client keeps each run's stream id (`#ids`), so a server that runs many calls grows. Closed by a call that ends a stream, with SURFACE's step A9.

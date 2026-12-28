@@ -50,9 +50,9 @@ const add = (m: Map<string, Tot>, k: string, bytes: number): void => {
 }
 
 /** Which of its kind's three a frame event counts as: it holds an `ASK`, else it is in its pointer form, else the rest. */
-const frameSort = (body: Uint8Array, inPart: boolean): 'ask' | 'pointed' | 'other' => {
-  const { frame, pointed, part } = frameEvent(body, inPart)
-  return messagesOf(frame, pointed, part?.list).some((m) => m.verb === ASK) ? 'ask' : pointed ? 'pointed' : 'other'
+const frameSort = (body: Uint8Array, part: boolean): 'ask' | 'pointed' | 'other' => {
+  const { frame, pointed, list } = frameEvent(body, part)
+  return messagesOf(frame, pointed, list).some((m) => m.verb === ASK) ? 'ask' : pointed ? 'pointed' : 'other'
 }
 
 /** The journal's rows: each row's head is 40 bytes and the body's length is the `u32` at its byte 4 (SHAPES 6.3). */

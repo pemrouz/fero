@@ -11,7 +11,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { fero, type ServerOpened, type Spawned } from '../index.ts'
 import { slotOfText } from '../../client/src/codec/slot.ts'
-import { port, until } from './real.ts'
+import { stopShell } from '../shell.ts'
+import { liveClient, stopClient } from '../../client/src/live.ts'
+import { endAll, port, until } from './real.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -20,13 +22,9 @@ const PROJECT = 'early-test'
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-early-'))
 const dir = path.join(scratch, 'a')
 fs.mkdirSync(dir)
-type Server = Awaited<ReturnType<typeof fero.server>>
-let server: Server | undefined
-let link: Awaited<ReturnType<typeof fero.connect>> | undefined
 let child: Spawned | undefined
 after(async () => {
-  try { link?.close() } catch { /* none */ }
-  try { server?.stop() } catch { /* none */ }
+  endAll()
   if (child !== undefined) await child.stop()
   fs.rmSync(scratch, { recursive: true, force: true })
 })
@@ -40,18 +38,18 @@ const waits = async (p: Promise<unknown>, ms: number): Promise<boolean> => {
 }
 
 let host = ''
+/** Starts this process's server, by a resource of its own that no test reads. */
+const serve = (): Promise<unknown> => fero('mine', { server: true, project: PROJECT, hosts: [host], me: 0, dir })
 
 test('a second life\'s journal holds the names the first wrote', { timeout: 60_000 }, async () => {
   host = `127.0.0.1:${await port()}`
-  const first = await fero.server({ project: PROJECT, hosts: [host], me: 0, dir })
-  server = first
+  await serve()
   for (const name of ['orders', 'items', 'later']) {
     const r = await fero(name, { server: true }) as ServerOpened
     await r.set(['k'], 1)
   }
-  first.stop()
-  server = await fero.server({ project: PROJECT, hosts: [host], me: 0, dir })
-  link = await fero.connect(PROJECT)
+  stopShell()
+  await serve()
 })
 
 test('a check before the app\'s open is answered retry, and the open resolves once the app opens the name', { timeout: 60_000 }, async () => {
@@ -63,9 +61,11 @@ test('a check before the app\'s open is answered retry, and the open resolves on
 })
 
 test('a name the app opened and closed in this life is wrong-cluster', { timeout: 60_000 }, async () => {
+  stopClient()
   const items = await fero('items', { server: true }) as ServerOpened
-  assert.equal(await items.destroy(), true, 'the last handle closes the name')
+  assert.equal(await items.close(), true, 'the last handle closes the name')
   await assert.rejects(fero('items', { hosts: host }), (e: unknown) => (e as { code?: string }).code === 'wrong-cluster')
+  assert.equal(liveClient(), null, 'the client of an only open that was refused has ended')
 })
 
 test('with two hosts, one holding the name and never opening it, the open resolves at the other', { timeout: 60_000 }, async () => {
@@ -74,10 +74,8 @@ test('with two hosts, one holding the name and never opening it, the open resolv
   fs.mkdirSync(otherDir)
   const file = path.join(scratch, 'other.ts')
   fs.writeFileSync(file, `import { fero } from ${JSON.stringify(path.join(import.meta.dirname, '..', 'index.ts'))}
-await fero.server({ project: ${JSON.stringify(PROJECT)}, hosts: [${JSON.stringify(other)}], me: 0, dir: ${JSON.stringify(otherDir)} })
-await fero('later', { server: true })
+await fero('later', { server: true, project: ${JSON.stringify(PROJECT)}, hosts: [${JSON.stringify(other)}], me: 0, dir: ${JSON.stringify(otherDir)} })
 console.log('open')
-setInterval(() => {}, 1000)
 `)
   const c = fero.spawn(file)
   child = c
@@ -88,8 +86,8 @@ setInterval(() => {}, 1000)
 
 test('writes made in one turn to a server started again, before its app opens the name, all wait and land', { timeout: 60_000 }, async () => {
   const orders = await fero('orders', { hosts: host })
-  server?.stop()
-  server = await fero.server({ project: PROJECT, hosts: [host], me: 0, dir })
+  stopShell()
+  await serve()
   // Only the first of them carries the resource's check on the new link (client DESIGN 2.2).
   const writes = Promise.allSettled([1, 2, 3].map((n) => orders.set([`turn-${n}`], n)))
   await waits(writes, 600)
@@ -100,8 +98,8 @@ test('writes made in one turn to a server started again, before its app opens th
 
 test('a call with a path past a batch, refused too-large on its second copy, holds back no later write of its slot', { timeout: 60_000 }, async () => {
   const orders = await fero('orders', { hosts: host }) as Any
-  server?.stop()
-  server = await fero.server({ project: PROJECT, hosts: [host], me: 0, dir })
+  stopShell()
+  await serve()
   // The old link is seen lost first: a call out on it would end unknown.
   await waits(new Promise(() => {}), 500)
   // Its first copy comes before the app's open, so it is told retry; the leader logs no copy of it (spec/SHELL.md 2.6).

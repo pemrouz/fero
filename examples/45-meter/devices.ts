@@ -4,7 +4,6 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fero } from '../../server/index.ts'
 
 const names = ['oven', 'heater', ...Array.from({ length: 18 }, (_, i) => `lamp-${i + 1}`)]
-const link = await fero.connect()
 const readings: any = await fero('readings')
 
 let answered = 0, failed = 0, stopping = false
@@ -34,5 +33,4 @@ while (!stopping) {
 clearInterval(telling)
 for (const key of Object.keys(sent).sort()) console.log(`sent ${key}: ${sent[key]}`)
 console.log(`the end: answered ${answered}, failed ${failed}`)
-link.close()
 process.exit(0)
