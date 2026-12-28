@@ -321,10 +321,10 @@ The full-stack world ([server](../DESIGN.md) 5.1) runs a deriver named `world` f
 | `crash` | `derive`, with server crashes three times as likely |
 | `two` | derivers of one name on servers 0 and 1 |
 | `behind` | `derive`, with an 8 KB ring that the deriver falls below |
-| `cut` | derivers on servers 0 and 1, the same ring, and `orders`' log cut |
-| `cut-one` | server 0's deriver alone, the same ring and cut, and `crash`'s crash rate |
+| `cut` | derivers on servers 0 and 1, a 1 KB ring, and `orders`' log cut |
+| `cut-one` | server 0's deriver alone, `behind`'s ring, `cut`'s cut, and `crash`'s crash rate |
 
-In the last three, each life of server 0 stops its deriver after `fn` ran some records (`PAUSE_AFTER`: 16 on `behind` and `cut-one`, 4 on `cut`), writes 64 rows of its own to `orders`, in the cut rows asks the world to cut the log, and derives again at once. The missing wait is on purpose: on `cut` it lets server 1's marks pass the cut between two reads, which is how a jump comes about.
+In the last three, each life of server 0 stops its deriver after `fn` ran some records (`PAUSE_AFTER`: 16 on `behind` and `cut-one`, 4 on `cut`), writes 64 rows of its own to `orders`, in the cut rows asks the world to cut the log, and derives again at once. The missing wait is on purpose: on `cut` it lets server 1's marks pass the cut between two reads, which is how a jump comes about. Its ring holds about two batches, since the few records server 1's marks leave to read must be past it.
 
 A cut goes to the lowest index applied by the copies that are up, and never moves down. It is the log as a reader sees it: Raft's own log and the disks keep their entries.
 
@@ -370,7 +370,7 @@ Each run prints `reach <config>: ...` on the error stream. On five rows (`crash`
 | (h) a stop with `expired` | `cut-one` |
 | (i) a reader fed from the log below the ring, in a seed with no stop | `behind` |
 
-(g) is the thin one: 38 jumps in `cut`'s 1,000 kept seeds. A jump needs the twin's done mark to pass the cut between two reads, so `derive-loop.6` and `.7`, which only a jump reaches, are red in no seed of the first 20.
+(g) is the thin one: 23 jumps in `cut`'s 1,000 kept seeds. A jump needs the twin's done mark to pass the cut between two reads, so `derive-loop.6` and `.7`, which only a jump reaches, are red in no seed of the first 20.
 
 ### 5.4 Event tables
 
