@@ -80,7 +80,24 @@ pub const SERVER_ROWS: &[(&str, Row)] = &[
         "a_short_disk_refuses_writes_on_every_group_thread_until_freed",
         a_short_disk_refuses_writes_on_every_group_thread_until_freed,
     ),
+    ("a_start_that_fails_after_its_open_lets_the_dir_go", a_start_that_fails_after_its_open_lets_the_dir_go),
 ];
+
+/// A start refused once it holds the dir, its port taken by another
+/// socket, in a process that lives on. The dir is let go: the same start
+/// goes through once the port is free, not refused `dir-held` by the very
+/// process that asks.
+fn a_start_that_fails_after_its_open_lets_the_dir_go() -> Result<(), String> {
+    let (dir, halts) = (Scratch::new(), Halts::default());
+    let taken = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let hosts = [taken.local_addr().map_err(|e| e.to_string())?.to_string()];
+    let start = || Server::start(Opts { lease: DIALS, ..server::opts(&dir, &hosts, 0, &halts) });
+    check!(start().is_err(), "a server started on a port another socket holds");
+    drop(taken);
+    let s = start().map_err(|e| format!("the port is free, and the start: {e}"))?;
+    check!(s.stop(), "the server stopped with a panic, or its lock was not its own");
+    Ok(())
+}
 
 /// The writes the first life makes: about half a second of `Boot` step on
 /// the cloud box, past the lease's 300 ms.
