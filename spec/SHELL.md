@@ -1212,7 +1212,7 @@ What the server pins share: three `bare` servers on loopback, both groups' leade
 | **PK3 to PK6** | The same script | 2.437, 4.278, 32.2 ns, 1.268 (V5-48) | the same | 2.80 and 1.39 over (PK3, PK6); 4.02 and 25.6 ns hold (PK4, PK5) |
 | RT2 | Three servers for 24 h at 1,000 writes a second, and 10 minutes at 50,000: the recorder's share of a core, its bytes a day | recorded | Not built yet | |
 
-The readings on shared threads, beside the build before them and one kernel thread, are in [2026-12-23](../perf/laptop/results/2026-12-23/README.md); the others in [2026-12-20](../perf/laptop/results/2026-12-20/README.md) and [2026-12-21](../perf/laptop/results/2026-12-21/README.md).
+The readings on shared threads, beside the build before them and one kernel thread, are in [2026-12-23](../perf/laptop/results/2026-12-23/README.md); [STATUS](../STATUS.md) lists the others.
 
 #### The server pins
 
