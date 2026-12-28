@@ -72,11 +72,15 @@ export interface Item {
   reached?: boolean
 }
 
+/** The early open's retry-after, in ms (HEAL 2.13, "An open that comes too early"; `route::EARLY_MS`). */
+export const EARLY_MS = 100
+
 /**
  * The `turn` monitor's retry check on `methods` (server/DESIGN.md 2.9): an own ask answered `retry`
- * waited behind a call of its own writer (`stream-numbers.15`).
+ * but the early open's waited behind a call of its own writer (`stream-numbers.15`). Every `retry`
+ * carries a retry-after, 0 when the judge gives none.
  */
-export const waitedBehind = (it: Item): boolean => it.kind === ANSWERS && it.run === 0 && it.code === RETRY && it.after === null
+export const waitedBehind = (it: Item): boolean => it.kind === ANSWERS && it.run === 0 && it.code === RETRY && it.after !== EARLY_MS
 
 export const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
 
