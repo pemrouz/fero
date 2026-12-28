@@ -16,7 +16,8 @@
 # hold a file `dials`: its one line goes to that form's runs as PINS_DIALS
 # (ADDON_DIALS for the addon), so one build runs under several dials, a
 # folder each (a copy of the build, its files linked). It runs TURNS_ROUNDS rounds (3), the forms in the
-# order given in each, one run at a time: each run's output in
+# order given, each round starting one form later than the last (the second round at the second
+# form), so no form always runs after the same one; one run at a time: each run's output in
 # <out>/<form>-<round>.txt (<form>-meter-<round>.txt or
 # <form>-own-<round>.txt, and a metered run's kept files in
 # <out>/<form>-meter-<round>/). Then perf/pins/turns.py reads them: each
@@ -98,7 +99,10 @@ rounds=${TURNS_ROUNDS:-3}
 echo "turns: $pin, $rounds rounds of: $forms; started $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 r=1
 while [ "$r" -le "$rounds" ]; do
-  for form in $forms; do
+  # A form after one that left the disk busy meets it every round unless the order turns (5.5).
+  # shellcheck disable=SC2086
+  order=$(echo $forms | awk -v k="$r" '{ for (i = 0; i < NF; i++) printf "%s ", $((i + k - 1) % NF + 1) }')
+  for form in $order; do
     f=${form%+meter}
     f=${f%+own}
     name=$f-$r
