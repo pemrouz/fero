@@ -283,14 +283,14 @@ export class Loop implements Runner {
       waiter = null
       w?.()
     }
-    /** `p`'s value or error, or null once the life has ended. */
+    /**
+     * `p`'s value or error, or null once the life has ended. `p` is heard either way: a rejection
+     * nobody hears ends the server's process.
+     */
     const wait = <T>(p: PromiseLike<T>): Promise<{ v: T } | { e: unknown } | null> => new Promise((done) => {
-      if (ended !== null) {
-        done(null)
-        return
-      }
       const me = (): void => { done(null) }
-      waiter = me
+      if (ended === null) waiter = me
+      else me()
       p.then((v) => {
         if (waiter === me) waiter = null
         done({ v })
@@ -328,7 +328,8 @@ export class Loop implements Runner {
     this.#reader = reader
     while (ended === null && reader !== null) {
       const next = await wait(reader.next())
-      if (next === null || 'e' in next) break
+      // The life may end between the reader's answer and here: then the record does not run.
+      if (ended !== null || next === null || 'e' in next) break
       const x = next.v
       // A stop: the reader has ended the life already.
       if (!('s' in x)) break

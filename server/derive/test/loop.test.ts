@@ -555,6 +555,47 @@ test('stop() settles while a start waits on a take or a life on a join, and writ
   assert.deepEqual(j.src.live(), [])
 })
 
+/** What rejected with no handler while `run` went, which ends a live server's process. */
+const unhandled = async (run: () => Promise<void>): Promise<unknown[]> => {
+  const out: unknown[] = []
+  const hear = (e: unknown): void => { out.push(e) }
+  process.on('unhandledRejection', hear)
+  try {
+    await run()
+    // Node tells of a rejection once the microtasks are done.
+    await new Promise<void>((ok) => { soon(ok) })
+  } finally {
+    process.off('unhandledRejection', hear)
+  }
+  return out
+}
+
+test('fn that stops its deriver and then rejects leaves no rejection unhandled (derive-loop.9)', async () => {
+  const w = await world(async (_e, x) => {
+    void x.loop.stop()
+    throw new Error('fn threw')
+  }, { before: (b) => { b.src.commit(0, [set(A0, 1)]) } })
+  assert.deepEqual(await unhandled(() => go(w, 8)), [])
+  assert.ok(await settled(w.loop.done))
+})
+
+test('no record runs once its life has ended, whichever microtask the end comes in', async () => {
+  for (let n = 0; n < 12; n++) {
+    let stopped = false
+    let after = 0
+    const w = await world(() => { if (stopped) after++ })
+    await go(w, 8)
+    w.src.commit(0, [set(A0, 1), set(A0, 2), set(A0, 3)])
+    w.src.serve()
+    for (let i = 0; i < n; i++) await Promise.resolve()
+    stopped = true
+    const done = w.loop.stop()
+    await go(w, 2)
+    assert.ok(await settled(done))
+    assert.equal(after, 0, `stopped ${n} microtasks after the batch`)
+  }
+})
+
 test('a SUB that throws closes the life\'s SUBs already open before the throw goes on', async () => {
   const { SourceReader } = await import('../reader.ts')
   const closed: number[] = []
