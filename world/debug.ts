@@ -23,12 +23,12 @@ import { spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import os from 'node:os'
 import path from 'node:path'
-import { readBatch } from '../client/src/codec/batch.ts'
 import { type LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { versionText } from '../client/src/codec/version.ts'
 import { codeName } from '../client/src/codec/code.ts'
 import { type Path, follow } from './follow.ts'
+import { readEntry } from './log.ts'
 import { type Arrival, type At, type Write, LOCAL, Trace, ZERO, idOf, joins, pos, readReal, realLives, whereOf, worldSource } from './trace.ts'
 import { sealLost } from './view.ts'
 import { type SeedTrace, events, isInput, layout, readTrace, replayed } from './tape.ts'
@@ -245,7 +245,7 @@ export const logOf = (tr: Trace): Log => {
     const first = bs[0]
     if (first === undefined) continue
     const split = bs.some((b) => b.key !== first.key)
-    const batch = readBatch(new Uint8Array(Buffer.from(first.key, 'base64')))
+    const batch = readEntry(new Uint8Array(Buffer.from(first.key, 'base64')))
     for (const [k, rec] of batch.records.entries()) {
       const line = recordLine(pl.resource, pl.name, rec)
       if (line.id !== null) logged.add(line.id)

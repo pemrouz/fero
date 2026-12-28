@@ -24,11 +24,10 @@ import { homeSlot } from '../server/derive/marks.ts'
 import { type Main } from '../server/main.ts'
 import { type ServerOpened } from '../server/open.ts'
 import { FeroError } from '../client/src/error.ts'
-import { readBatch } from '../client/src/codec/batch.ts'
 import { slotOfStep, slotOfText } from '../client/src/codec/slot.ts'
 import { readVersionText } from '../client/src/codec/version.ts'
 import { MARK_STREAM } from '../client/src/codec/record.ts'
-import { type Fold, type Rec } from './log.ts'
+import { type Fold, type Rec, readEntry } from './log.ts'
 import { type Cut } from './wasm.ts'
 
 /** The deriver's name, its source and its target. */
@@ -376,7 +375,7 @@ export class Derivation {
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     for (let at = 0; at < bytes.length;) {
       const len = dv.getUint32(at, true)
-      const b = readBatch(bytes.subarray(at, at + len))
+      const b = readEntry(bytes.subarray(at, at + len))
       at += len
       for (const r of b.records) {
         const body = r.body
@@ -436,7 +435,7 @@ export class Derivation {
       const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
       for (let at = 0; at < bytes.length;) {
         const len = dv.getUint32(at, true)
-        const b = readBatch(bytes.subarray(at, at + len))
+        const b = readEntry(bytes.subarray(at, at + len))
         for (const r of b.records) {
           if (r.body.kind !== 'change') continue
           const [p, row] = r.body.change.rows

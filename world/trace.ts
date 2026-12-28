@@ -17,7 +17,6 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { type Answer, readAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
-import { readBatch } from '../client/src/codec/batch.ts'
 import { readDelta, readSnap, readSub } from '../client/src/codec/flow.ts'
 import { ANSWER, ASK, DELTA, HEAD, SNAP, SUB } from '../client/src/codec/frame.ts'
 import { readHello } from '../client/src/codec/link.ts'
@@ -27,6 +26,7 @@ import { slotOfStep } from '../client/src/codec/slot.ts'
 import { readText } from '../client/src/codec/text.ts'
 import type { Parts } from '../client/src/codec/version.ts'
 import { frameEvent, messagesOf } from './frames.ts'
+import { readEntry } from './log.ts'
 import { type SeedTrace, TAPE, entriesOf, events, isInput, layout, lineView, readTrace, replayed } from './tape.ts'
 import { type RunInfo, type Sim, START_MS } from './wasm.ts'
 
@@ -447,7 +447,7 @@ export class Trace {
     const key = base64(bytes)
     const had = this.#batches.get(key)
     if (had !== undefined) return had
-    const b = readBatch(bytes)
+    const b = readEntry(bytes)
     const resource = hex(b.head.resource)
     // A client's batch, a merge or a room write is one write of several records, each with its number.
     const writes = new Map<string, { id: string, slot: number, seq: number, seqs: number[], nothing: boolean, twice: string | null, rows: string[], part: string | null, first: LogRecord, names: Set<string> | null }>()
