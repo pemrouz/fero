@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 use super::kind;
 use super::lists::rising;
 use super::read::Bad;
+use crate::batch::EMPTY;
 use crate::frame::{loose_message, whole_len, APPEND, HEAD, MESSAGE_HEAD};
 use crate::num::{ix, len64, put_u32, put_varint, varint_len};
 use crate::raft::{past_entry_head, past_fields};
@@ -110,13 +111,19 @@ fn walk(part: &[u8], pointed: bool) -> Option<(u64, u64)> {
         let flags = r.u8().ok()?;
         let len = u64::from(r.u32().ok()?);
         if pointed && verb == APPEND {
+            let (start, mut batches) = (r, 0);
             past_fields(&mut r).ok()?;
             for _ in 0..r.varint().ok()? {
-                past_entry_head(&mut r).ok()?;
+                batches += u64::from(past_entry_head(&mut r).ok()? == 1);
             }
             if flags & crate::raft::CONTEXT != 0 {
                 let c = r.varint().ok()?;
                 r.take(c).ok()?;
+            }
+            // The length it gives covers what is here and the batches left
+            // out, each at least an empty one (SHAPES 10.4).
+            if len64(r.since(start)) + batches * u64::from(EMPTY) > len {
+                return None;
             }
         } else {
             r.take(len).ok()?;
