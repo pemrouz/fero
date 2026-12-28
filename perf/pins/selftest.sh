@@ -155,6 +155,28 @@ want turns.txt "turns one against base: middle 250000 against the base's worst 2
 want turns.txt "turns tree against base: middle 200000 against the base's worst 250000 writes a second, higher is better: worse"
 want turns.txt 'turns group against base: not judged, a void run (group round 2: a session held)'
 want turns.txt "turns group round 2: 300000; build: the tree's; kernel threads group; void: a session held"
+# turns.py: a form's dials, as its run said them, in its round's line.
+mkdir -p "$fake/d"
+for form in base kept-c; do
+  for r in 1 2 3; do
+    d=
+    if [ $form = kept-c ]; then d='dials: first=24
+'; fi
+    printf 'pin perf09\nbuild: the tree%ss\n%sthe recorder: tape lost 0 bytes on all three\nno lock, no wait: blocks 0 on all three (judged)\nperf09: answered 2500000 over seconds 3 to 13, 250000 a second, from 64 of 64 sessions\nheld: none; each session reached 256 in flight each second\nstatus 0\n' \
+      "'" "$d" >"$fake/d/$form-$r.txt"
+  done
+done
+python3 -I "$here/turns.py" "$fake/d" perf09 3 base kept-c >"$fake/dials.txt"
+want dials.txt "turns kept-c round 1: 250000; build: the tree's; dials first=24; kernel threads unsaid"
+want dials.txt "turns base round 1: 250000; build: the tree's; kernel threads unsaid"
+# turns.sh: a build's dials file of more than one line is refused before any run.
+mkdir -p "$fake/b"
+printf 'first=24\nwritten=4\n' >"$fake/b/dials"
+if TURNS_BASE="$fake/b" sh "$here/turns.sh" "$fake/bo" perf09 base >"$fake/badd.txt" 2>&1; then
+  echo "FAIL pins selftest: turns.sh ran a build whose dials file has two lines"
+  exit 1
+fi
+want badd.txt "FAIL turns: base's dials file holds one line of dials, name=value,... with no space"
 # turns.py: a form on half the processors against the base so placed, with the writes a batch beside.
 mkdir -p "$fake/o"
 for form in base shared base-own shared-own; do

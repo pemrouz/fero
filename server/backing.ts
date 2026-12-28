@@ -302,23 +302,21 @@ export class Backing implements RowBacking {
   }
 
   /**
-   * Reads every item whole into `#ops` (pick 10): true for a listened take, false for a lean one.
-   * Items not all listened or all lean are Node's fault (pick 9).
+   * Reads every item whole (pick 10), the listened ones into `#ops`: true when any is listened. A
+   * lean item beside a listened one is a group whose thread made its take before it heard `data`
+   * listen, and is passed over (server/DESIGN.md 2.8). A lean item's notice with a row before is
+   * Node's fault (pick 9).
    */
   #items(bytes: Uint8Array, items: readonly ToldItem[]): boolean {
     const ops = this.#ops
     ops.length = 0
-    let listened: boolean | null = null
-    const agree = (l: boolean): void => {
-      if (listened !== null && listened !== l) throw new Error(`fero: a take of ${this.#name} with listened and lean items`)
-      listened = l
-    }
+    let any = false
     for (const it of items) {
       const from = it.body.byteOffset - bytes.byteOffset
       if (it.body.buffer !== bytes.buffer || from < 0 || from + it.body.length > bytes.length) throw new Error('fero: a told item outside its take\'s bytes')
       const r = new Reader(bytes, from, from + it.body.length)
       if (it.kind === AGAIN) {
-        agree(true)
+        any = true
         let last = -1
         while (!r.done()) {
           const num = r.varint()
@@ -339,22 +337,21 @@ export class Backing implements RowBacking {
         }
         continue
       }
-      let first = true
+      // An item is listened when its first notice carries the row before (SHAPES 10.6).
+      const listened = !r.done() && ((r.b[r.at] ?? 0) & BEFORE) !== 0
+      any ||= listened
       while (!r.done()) {
         const flags = r.u8()
-        // A take is listened when its first notice carries the row before (SHAPES 10.6).
-        if (first) agree((flags & BEFORE) !== 0)
-        first = false
         const num = r.varint()
         const ver = versionOf(r)
         let at = -1, len = 0, pat = -1, plen = 0
-        if (listened === true && (flags & (SAME | OUT)) === 0) {
+        if (listened && (flags & (SAME | OUT)) === 0) {
           at = r.at
           skipValue(r)
           len = r.at - at
         }
         if ((flags & BEFORE) !== 0) {
-          if (listened !== true) throw new Error('fero: a lean take with a row before')
+          if (!listened) throw new Error('fero: a lean take with a row before')
           pat = r.at
           if (r.b[r.at] === 0) r.at++
           else {
@@ -362,10 +359,10 @@ export class Backing implements RowBacking {
             plen = r.at - pat
           }
         }
-        ops.push(flags, num, ver, at, len, pat, plen)
+        if (listened) ops.push(flags, num, ver, at, len, pat, plen)
       }
     }
-    return listened === true
+    return any
   }
 
   tell(bytes: Uint8Array, items: readonly ToldItem[]): Telling {
@@ -373,7 +370,8 @@ export class Backing implements RowBacking {
     const t = this.#teller
     if (t === null) throw new Error(`fero: ${this.#name}'s backing is not bound`)
     if (!this.#on || items.length === 0) return 'none'
-    // A lean take was gathered before `data` listened: its reads already show it (pick 9).
+    // A lean take was made before its thread heard `data` listen: reads show it, or its rows come
+    // again at a later take (server/DESIGN.md 2.8).
     if (!this.#items(bytes, items)) return 'none'
     const ops = this.#ops
     try {

@@ -12,7 +12,10 @@
 # `tree` (the tree's own, nothing asked), with at most one of `+meter`, a
 # run with the meter on (perf09 and perf09-writer only), its kept files in a
 # folder, and `+own`, the measured server alone on half the processors
-# (PINS_OWN or ADDON_OWN). It runs TURNS_ROUNDS rounds (3), the forms in the
+# (PINS_OWN or ADDON_OWN). A build's folder, `base`'s or a `kept-<c>`, may
+# hold a file `dials`: its one line goes to that form's runs as PINS_DIALS
+# (ADDON_DIALS for the addon), so one build runs under several dials, a
+# folder each (a copy of the build, its files linked). It runs TURNS_ROUNDS rounds (3), the forms in the
 # order given in each, one run at a time: each run's output in
 # <out>/<form>-<round>.txt (<form>-meter-<round>.txt or
 # <form>-own-<round>.txt, and a metered run's kept files in
@@ -54,13 +57,18 @@ for form in $forms; do
   case $f in
   base)
     if [ -z "$base" ]; then echo "FAIL turns: base needs TURNS_BASE, a folder perf/pins/keep.sh made" && exit 2; fi
+    built=$base
     ;;
   kept-*)
     if [ ! -d "${TURNS_KEPT:-}/$f" ]; then echo "FAIL turns: $f needs TURNS_KEPT, a folder holding $f" && exit 2; fi
+    built=$TURNS_KEPT/$f
     ;;
-  one | group | shared | tree) ;;
+  one | group | shared | tree) built= ;;
   *) echo "FAIL turns: no form $form" && exit 2 ;;
   esac
+  if [ -n "$built" ] && [ -e "$built/dials" ] && ! awk 'END { exit !(NR == 1 && $0 != "" && $0 !~ /[[:space:]]/) }' "$built/dials"; then
+    echo "FAIL turns: $f's dials file holds one line of dials, name=value,... with no space" && exit 2
+  fi
   case $form in
   "$f" | "$f+own") ;;
   "$f+meter")
@@ -85,7 +93,7 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 if [ -n "$base" ]; then base=$(cd "$base" && pwd); fi
 # Only each run's own form sets these.
-unset PINS_THREADS PINS_BUILD PINS_METER PINS_KEEP PINS_OWN ADDON_THREADS ADDON_BUILD ADDON_OWN
+unset PINS_THREADS PINS_BUILD PINS_METER PINS_KEEP PINS_OWN PINS_DIALS ADDON_THREADS ADDON_BUILD ADDON_OWN ADDON_DIALS
 rounds=${TURNS_ROUNDS:-3}
 echo "turns: $pin, $rounds rounds of: $forms; started $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 r=1
@@ -109,14 +117,18 @@ while [ "$r" -le "$rounds" ]; do
       echo "turns: $name ran already"
       continue
     fi
+    built=
     case $runner:$f in
-    pins:base) set -- "$@" PINS_BUILD="$base" ;;
-    pins:kept-*) set -- "$@" PINS_BUILD="$(cd "$TURNS_KEPT/$f" && pwd)" ;;
-    addon:kept-*) set -- "$@" ADDON_BUILD="$(cd "$TURNS_KEPT/$f" && pwd)" ;;
+    pins:base) built=$base && set -- "$@" PINS_BUILD="$built" ;;
+    pins:kept-*) built=$(cd "$TURNS_KEPT/$f" && pwd) && set -- "$@" PINS_BUILD="$built" ;;
+    addon:kept-*) built=$(cd "$TURNS_KEPT/$f" && pwd) && set -- "$@" ADDON_BUILD="$built" ;;
     pins:one | pins:group | pins:shared) set -- "$@" PINS_THREADS="$f" ;;
-    addon:base) set -- "$@" ADDON_BUILD="$base" ;;
+    addon:base) built=$base && set -- "$@" ADDON_BUILD="$built" ;;
     addon:one | addon:group | addon:shared) set -- "$@" ADDON_THREADS="$f" ;;
     esac
+    if [ -n "$built" ] && [ -e "$built/dials" ]; then
+      if [ $runner = pins ]; then set -- "$@" PINS_DIALS="$(cat "$built/dials")"; else set -- "$@" ADDON_DIALS="$(cat "$built/dials")"; fi
+    fi
     if [ $runner = pins ]; then
       set -- "$@" sh perf/pins/run.sh "$pin"
     else

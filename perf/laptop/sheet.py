@@ -424,6 +424,24 @@ def sitting(d, warn):
     return out
 
 
+def designs(d, warn):
+    """The disk round's sitting (probes/disk/README.md, "The pins"), a section for each folder `designs-<X>`: each series as `turns.py` read it, then the stand-in's table."""
+    out = []
+    for f in sorted(os.listdir(d)):
+        if not (f.startswith('designs-') and os.path.isdir(os.path.join(d, f))):
+            continue
+        out += ['## The disk round against %s, its base (after part 2)' % f[8:], warn,
+                'Each series by `perf/pins/turns.sh`: three rounds of the base and each design\'s form in turn (C and C with refill as the base\'s dials, '
+                'A as its own build, A and C as A\'s with C\'s dials), each run after the idle check, each against the base. A design is kept by the round\'s rule. '
+                'Recorded beside each pin\'s own bar.', '']
+        for name, title in SERIES:
+            t = read(os.path.join(d, f, name, 'turns.txt'))
+            out += ['### ' + title, '', '```', (t or '(not run)').strip(), '```', '']
+        t = read(os.path.join(d, f, 'stand-in', 'table.md'))
+        out += ['### The stand-in', '', (t or '(not run)').strip(), '']
+    return out
+
+
 def addon(d):
     """The rows on the addon (5.5, "The rows on the addon"): each row's reading lines, as its run wrote them."""
     out = []
@@ -536,6 +554,7 @@ def main(d):
         out += dials(os.path.join(d, 'dials'), warn)
         out += look(os.path.join(d, 'meter'), warn)
         out += sitting(d, warn)
+        out += designs(d, warn)
         out += ['## Part 2\'s rows that wait', warn, '| Row | Waits on |', '|---|---|'] + ['| %s | %s |' % w for w in WAITING] + ['']
 
     rows = wincpu(d)

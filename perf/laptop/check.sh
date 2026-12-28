@@ -342,6 +342,15 @@ for want in '## The cut round against 0123abcd, the commit before it (after part
   '### PERF-09' '(not run)'; do
   grep -qxF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sitting's section lacks: $want"; exit 1; }
 done
+# The disk round's section: each series' turns, then the stand-in's table, one not run said so.
+mkdir -p "$fake/designs-4567cdef/perf09"
+echo "turns kept-c against base: middle 3 against the base's worst 2 writes a second, higher is better: not worse" > "$fake/designs-4567cdef/perf09/turns.txt"
+python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
+for want in '## The disk round against 4567cdef, its base (after part 2)' '### PERF-09' \
+  "turns kept-c against base: middle 3 against the base's worst 2 writes a second, higher is better: not worse" \
+  '### The stand-in' '(not run)'; do
+  grep -qxF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the disk round's section lacks: $want"; exit 1; }
+done
 # A function named twice in run.sh: the later one wins, silently.
 twice=$(sed -n 's/^\([a-z_0-9]*\)() .*/\1/p' "$LAP/run.sh" | sort | uniq -d)
 [ -z "$twice" ] || { echo "FAIL laptop-check: run.sh names a function twice: $twice"; exit 1; }
@@ -426,4 +435,4 @@ sh "$ROOT/perf/pins/selftest.sh" | tail -1 | grep -qx 'ok pins selftest' || { ec
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done
-echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways, the dials, PERF-09's look, the cut round's sitting and perf/pins's readers"
+echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways, the dials, PERF-09's look, the cut round's sitting, the disk round's and perf/pins's readers"
