@@ -126,7 +126,7 @@ A write is checked in full before it takes a number (`write-surface.3`). One tha
 3. The value's one encode: `unencodable`, `too-large`.
 4. The queue: `backpressure`.
 
-**The key.** A row's key is one step (two only in `#groups`, `record-key.1`), and its first step names its partition and slot. A number step becomes its text (`write-surface.1`). `invalid-key`: an empty step, one of the twelve names every object inherits (`INHERITED`), a number of 2^53 or more in size, and a step `String` cannot read. The names are refused here so that a user meets one code; the kernel's `bad-key` is for clients that do not check. A write on the root is `bad-path`, and its hint names the ways that work (`write-surface.5`).
+**The key.** A row's key is one step (`record-key.1`), and its first step names its partition and slot. A number step becomes its text (`write-surface.1`). `invalid-key`: an empty step, one of the twelve names every object inherits (`INHERITED`), a number of 2^53 or more in size, and a step `String` cannot read. The names are refused here so that a user meets one code; the kernel's `bad-key` is for clients that do not check. A write on the root is `bad-path`, and its hint names the ways that work (`write-surface.5`).
 
 **The value** is `unencodable` when the codec has no form for it (a bigint, a function, a lens, a `Date`, a `Map`) or when it nests past 60, its path counted. A `Proxy` cannot be told from the plain object it shows, so it is written as that object.
 

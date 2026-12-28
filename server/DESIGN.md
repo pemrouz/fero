@@ -147,7 +147,7 @@ One group alone is held by the runs beside a plain model and by the event tables
 
 A resource is two groups, split at slot 2,048 of 4,096. A partition's slot is the low 12 bits of its FNV-1a 64 hash. The layout is fixed at the open, so the same options give the same layout on every server with no message.
 
-Every server of the cluster holds both groups of each resource it opens, and votes in them. `NodeOpts.members` is the cluster, and a server's number is its place in it. The list must name this server, and no member id or peer id twice, else `Node::new` panics. A live server makes it from its `hosts` setting. With `listen: false` the one server is the only voter (`open.8`). `#sessions` and `#groups` open through the same code (`system-resources.1`).
+Every server of the cluster holds both groups of each resource it opens, and votes in them. `NodeOpts.members` is the cluster, and a server's number is its place in it. The list must name this server, and no member id or peer id twice, else `Node::new` panics. A live server makes it from its `hosts` setting. With `listen: false` the one server is the only voter (`open.8`). `#sessions` opens through the same code (`system-resources.1`).
 
 `GroupOpts.held` names the run of slots a group holds. The judge answers a write to any other slot `moved`, with no record and no server named (`slot-table.1`). Node routes by slot, so none reaches it today.
 
@@ -367,7 +367,6 @@ Any other line call, a close too, may come between turns. It is the next input.
 - It is made at the first read of a handle's `data`, over both groups. The handles of one name share one read-only source, keyed by text. A system resource has none.
 - Every source of a life commits on one `data` Runtime, made for that life. A world runs three servers in one heap, and `data`'s own default Runtime would join them.
 - If the app disposes the source, the next read of `data` makes a fresh one over the same backing. The old source and its views stay disposed. A source that broke is kept, so its fault reaches the app. Whether a handle's type offers `dispose` at all is an owner's point (7.3).
-- `#groups` has keys of two steps, so it is not backed: `data`'s two levels are at the pin (`data-store.6`), and the server's backing gives no pairs yet (slice 4). The deriver reads it by call 6.
 
 #### What each `data` ask becomes
 
@@ -761,10 +760,10 @@ N17's and N18's ids have sites in `flow` too, and a switch turns off both, so ea
 | [the kernel's](../crates/kernel/DESIGN.md) | 42 | 34 | 34 |
 | this one | 30 | 26 | 25 |
 | [the client's](../client/DESIGN.md) | 67 | 56 | 56 |
-| [the deriver's](derive/DESIGN.md) | 17 | 17 | 17 |
+| [the deriver's](derive/DESIGN.md) | 14 | 14 | 14 |
 | [the recorder's](../spec/RECORDER.md) | 5 | 5 | 5 |
 
-The bar is 85 % of all 138 (118) and of each page's own. 137 are caught, 99 by seeds alone; `world.5` is not. The slice's other ids are held elsewhere: `data`'s 11 by its suite, the shell's 36 by SHELL 4, the Raft port's 70 by etcd's tests.
+The bar is 85 % of all 135 (115) and of each page's own. 134 are caught, 98 by seeds alone; `world.5` is not. The slice's other ids are held elsewhere: `data`'s 11 by its suite, the shell's 36 by SHELL 4, the Raft port's 70 by etcd's tests.
 
 ## 5. Tests
 

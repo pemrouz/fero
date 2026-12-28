@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError, streamHex } from '../src/error.ts'
 import { type Ack, type Handle } from '../src/handle.ts'
-import { GROUPS } from '../src/key.ts'
+import { DEEP } from '../src/key.ts'
 import { FROM, type Issued } from '../src/write.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { slotOfText } from '../src/codec/slot.ts'
@@ -170,9 +170,10 @@ test('a handle says whether it was awaited: its promise is made at the first the
   assert.deepEqual([a.settled, a.awaited], [true, false], 'a refusal nobody awaited stays unawaited')
 })
 
-test('#groups is held at depth 2: a key\'s first two steps are its row, routed by the first (2.15)', async () => {
+test('a name held at depth 2: a key\'s first two steps are its row, routed by the first (record-key.1)', async () => {
+  DEEP.add('deep')
   const { s } = await manual()
-  const g = s.client.resource(GROUPS, ['a'])
+  const g = s.client.resource('deep', ['a'])
   s.client.listen(g, () => undefined)
   await settle()
   const part = 'totals/1f'
@@ -190,7 +191,7 @@ test('#groups is held at depth 2: a key\'s first two steps are its row, routed b
   await settle()
   const v = s.last().ask.item
   assert.deepEqual(v?.kind === 'write' ? [v.write.change.rows, v.write.change.path] : null, [[part, 'j:3:5'], ['o']])
-  // One step is no row of #groups; a user resource stays at depth 1.
+  // One step is no row there; every other resource stays at depth 1.
   const one = s.client.write(g, [part], 'update', 1, undefined)
   assert.ok(one instanceof FeroError)
   assert.equal(one.code, 'bad-path')
