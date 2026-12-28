@@ -13,7 +13,7 @@ import { type LogRecord } from '../src/codec/record.ts'
 import { type Change } from '../src/codec/change.ts'
 import { versionText } from '../src/codec/version.ts'
 import { EPOCH_MS, opened, Script, settle, settled, type Any, type ServerSub } from './script.ts'
-import { J, K, NONE, X, slot } from './reading.ts'
+import { start, J, K, NONE, X, slot } from './reading.ts'
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src')
 
@@ -135,6 +135,19 @@ test('time: a subscription\'s first run\'s step is milliseconds since 1970, each
   r.s.now = 1234
   await r.f.set([K], 1)
   assert.equal(t.got.at(-1)!.c.time, EPOCH_MS + 1234)
+})
+
+test('ready comes after the first call, so what waited for it finds what the callback wrote and may end the link (connect.3)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  // Once as the picture comes, once on a selection ready already.
+  for (const lens of [f.data[K], f.data[K]]) {
+    const got: unknown[] = []
+    const h = lens.connect((v: unknown) => { got.push(v) })
+    await h.ready
+    h.disconnect()
+    assert.deepEqual(got, [{ n: 1 }])
+  }
 })
 
 test('the first call: a microtask after connect() returns, its own commit with the rows held as adds; it may end its own link (link-ends.4)', async () => {

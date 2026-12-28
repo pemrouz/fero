@@ -101,18 +101,16 @@ export class LiveLink {
   /** Its value now. */
   value(): unknown { return this.#source.value(this.path) }
 
-  /** The selection is ready: the first call is queued, and `ready` resolves. */
+  /** The selection is ready: the first call is queued, and `ready` resolves behind it. */
   due(): void {
     if (this.first !== 'wait') return
-    this.first = 'queued'
-    this.#ready?.ok(this.handle)
-    if (this.fn === null) {
-      this.first = 'done'
-      return
+    this.first = this.fn === null ? 'done' : 'queued'
+    if (this.fn !== null) {
+      // Off, the first call is made at once: before connect() returns, when the selection is ready.
+      if (rule('link-ends.4', () => true, false)) queueMicrotask(() => this.#call())
+      else this.#call()
     }
-    // Off, the first call is made at once: before connect() returns, when the selection is ready.
-    if (rule('link-ends.4', () => true, false)) queueMicrotask(() => this.#call())
-    else this.#call()
+    this.#ready?.ok(this.handle)
   }
 
   /** The first call: the link's own commit, the rows it holds as adds. */
