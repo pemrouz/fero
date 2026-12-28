@@ -546,7 +546,7 @@ A client's open inside a server process uses the client the process has named, e
 
 `{ name, data, set, remove, destroy }`. A write takes its path as an array, and is an own ask. `data` is 2.8's source.
 
-`destroy()` gives `true` the first time and `false` after. This handle's writes in flight end `destroyed`: outcome `refused` when no copy of the write has left, else `unknown`. After it, a write or a read of `data` is `destroyed`. The last handle of a name closes the resource on this server.
+`destroy()` gives `true` the first time and `false` after. This handle's writes in flight end `destroyed`: outcome `refused` when no copy of the write has left, else `unknown`. After it, or after the server's stop, a write or a read of `data` is `destroyed`. The last handle of a name closes the resource on this server.
 
 **Not built yet:** the last handle of a resource starts the server's clean stop, which hands its groups' lead away first (`open.6`; slice 2, [HEAL 2.7](../spec/HEAL.md)). Today a close hands nothing away: another copy wins a new election.
 

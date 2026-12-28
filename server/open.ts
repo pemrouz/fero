@@ -215,7 +215,7 @@ const handleOf = (m: Main, name: string): ServerOpened => {
   const h: ServerOpened = {
     name,
     get data(): Data {
-      if (gone) throw refused('destroyed', name, { detail: 'data on a destroyed handle' })
+      if (gone || m.ended) throw refused('destroyed', name, { detail: gone ? 'data on a destroyed handle' : 'data on a handle of a stopped server' })
       // A stream keeps no rows to read (`stream-rows.2`). Off, its `data` is made as any
       // resource's, and reads none.
       if (rule('stream-rows.2', () => m.keepsRows(name) === false, false)) throw refused('no-rows', name, { detail: 'data on a resource opened with rows: false', hint: NO_DATA })

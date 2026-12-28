@@ -34,7 +34,7 @@
 // The backing (2.8): the shell gives a maker of backed sources, one `data` Runtime a life
 // (server/backing.ts, the one file that loads `data`); a resource's source is made at the first
 // read of a handle's `data`. This file names only its types.
-import { line } from './line.ts'
+import { type Line, line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, readItems } from './items.ts'
 import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
 import { type Handler, type Own, Run } from './run.ts'
@@ -166,6 +166,7 @@ export class Main {
   /** The life's client for own asks, made at its first own write, and its maker. */
   readonly #maker: MakeClient | null
   #client: Client | null = null
+  /** Whether the server this life ran on has stopped. */
   #ended = false
   /** Whether the client asked for a drain. */
   #drain = false
@@ -242,8 +243,17 @@ export class Main {
     return this.#client
   }
 
-  /** Whether this life has ended: its handles take no more writes. */
+  /** Whether this life has ended: its handles take no more writes, and give no `data`. */
   get ended(): boolean { return this.#ended }
+
+  /**
+   * The line, while this life's server runs. The line is the process's, and the next server's
+   * after the stop: a handle kept from this life must not reach it (spec/SHELL.md 2.12).
+   */
+  #line(): Line {
+    if (this.#ended) throw new Error('fero: no server runs')
+    return line()
+  }
 
   /**
    * The life's end (`stop()`, shell.ts): no step runs any more, so what waits on one ends
@@ -320,7 +330,7 @@ export class Main {
       }
     }
     if (this.#out.n > 0) {
-      const took = line().handIn(this.#out.b, this.#out.n)
+      const took = this.#line().handIn(this.#out.b, this.#out.n)
       if (took !== this.#asks + entries) throw new Error(`fero: Node took ${took} entries of the ${this.#asks + entries} handed in`)
       this.counts.handIns++
       this.counts.asks += this.#asks
@@ -351,7 +361,8 @@ export class Main {
   }
 
   #takeAll(): void {
-    const l = line()
+    if (this.#ended) return
+    const l = this.#line()
     const loop = ++this.#loops
     let took = false
     // A take without kind 13 left nothing behind: no take after it (SHAPES 10.3, 10.7).
@@ -363,6 +374,8 @@ export class Main {
       for (const it of readItems(this.#room, n)) {
         if (it.kind === MORE) more = true
         else this.#item(it)
+        // App code in the item stopped the server: nothing is left to take, or to tell.
+        if (this.#ended) return
       }
       // Items not yet told are copied: the next call 2 fills the room again (pick 8).
       const p = this.#pending
@@ -628,7 +641,7 @@ export class Main {
   }
 
   #make(name: string, system = false, rows = true): Res {
-    const number = line().open(name, rows ? NO_OPTIONS : NO_ROWS)
+    const number = this.#line().open(name, rows ? NO_OPTIONS : NO_ROWS)
     if (this.#byNumber.has(number)) throw new Error(`fero: Node gave ${name} the number of an open resource, ${number}`)
     let done: () => void = () => {}
     let fail: (e: Error) => void = () => {}
@@ -684,8 +697,8 @@ export class Main {
       if (make === null) throw new Error('fero: no `data` in this process: the shell gave its main thread no maker of backed sources')
       const number = r.number
       r.backed = make(name, {
-        read: (q, buf) => line().read(number, q, buf),
-        listen: (on, fields) => { line().listen(number, on, fields) },
+        read: (q, buf) => this.#line().read(number, q, buf),
+        listen: (on, fields) => { this.#line().listen(number, on, fields) },
       })
     }
     return r.backed.data
@@ -709,7 +722,7 @@ export class Main {
     this.#closed.set(sub, this.#loops + 1)
     const w = new Writer(16)
     putEnd(w, { sub, code: END_CODE, where: null, earliest: null })
-    line().sub(w.copy())
+    this.#line().sub(w.copy())
   }
 
   /** A handle of `name` given out. */
@@ -730,7 +743,8 @@ export class Main {
   /** Closes `name` (call 8's close): its copies go. */
   close(name: string): void {
     const r = this.#byName.get(name)
-    if (r === undefined) return
+    // A stopped server has closed all it held.
+    if (r === undefined || this.#ended) return
     this.#byName.delete(name)
     this.#byNumber.delete(r.number)
     this.#closedNames.add(name)
@@ -748,7 +762,7 @@ export class Main {
         this.#runs.delete(k)
         this.#runsClosed.set(k, this.#loops + 1)
       }
-      line().close(r.number)
+      this.#line().close(r.number)
       // Its fresh points end with no item: each settles not reached (2.13).
       for (const [n, p] of this.#points) {
         if (p.name !== name) continue
@@ -767,7 +781,7 @@ export class Main {
   point(name: string): Promise<boolean> {
     const r = this.#byName.get(name)
     if (r === undefined) throw new Error(`fero: a fresh point of ${name}, which this life has not opened`)
-    const point = line().fresh(r.number)
+    const point = this.#line().fresh(r.number)
     if (point !== this.#pointsMade + 1) throw new Error(`fero: fresh point ${point} after ${this.#pointsMade}`)
     this.#pointsMade = point
     return new Promise<boolean>((settle) => { this.#points.set(point, { name, settle }) })
@@ -781,7 +795,7 @@ export class Main {
     if (message[0] !== SUB || message.length < MESSAGE_HEAD) throw new Error('fero: a local reader takes one SUB message')
     const s = readSub(message.subarray(MESSAGE_HEAD))
     if (this.#readers.has(s.sub)) throw new Error(`fero: sub ${s.sub} is already a reader's`)
-    line().sub(message)
+    this.#line().sub(message)
     this.#readers.set(s.sub, { reader, resource: s.resource, group: s.group })
     if (s.sub > this.#lastSub) this.#lastSub = s.sub
     return s.sub
