@@ -46,7 +46,7 @@ const HINTS: Readonly<Record<string, string>> = {
   'timeout': 'Look at the row to learn whether the attempt committed; fero did not send it again.',
   'unknown': 'Look at the row to learn whether the attempt committed; fero did not send it again.',
   'closed': 'Open the resource again to write: this handle is closed.',
-  'config': 'Fix the open\'s options: a client takes hosts and server: false.',
+  'config': 'Fix the open\'s options.',
   'dir-held': 'Stop the server that holds the dir, or give this one a dir of its own.',
   'wrong-cluster': 'Check the name and the hosts: the server holds another resource of that name, or none.',
   'wrong-project': 'Check the project and the hosts: the server serves another project.',

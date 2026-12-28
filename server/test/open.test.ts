@@ -186,6 +186,7 @@ test('a server\'s name is refused bad-name when empty or fero\'s own, and refuse
   await aroundMain({}, async (line) => {
     assert.equal(code(await outcome(fero('', { server: true }))), 'bad-name')
     assert.equal(code(await outcome(fero('#sessions', { server: true }))), 'bad-name')
+    assert.equal(code(await outcome(fero('a\ud800', { server: true }))), 'bad-name', 'half a letter')
     assert.deepEqual(line.calls, [])
     useMain(null)
     assert.match(code(await outcome(fero('orders', { server: true }))), /no server's main thread runs/)

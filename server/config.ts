@@ -504,6 +504,12 @@ const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
   const v = typeof f.value === 'string' && f.from !== 'call' ? f.value.trim() : f.value
   // The text forms (`true`, `1`, digits, a list at commas) are a flag's and a variable's alone,
   // which can carry nothing but text: a file's and the call's values are what they are (5.7
+/** Whether `s` is `ip:port`, an IPv6 address in brackets. */
+const isIpPort = (s: string): boolean => {
+  const [, v4, port] = /^(?:(\d{1,3}(?:\.\d{1,3}){3})|\[[0-9A-Fa-f:.]+\]):(\d{1,5})$/.exec(s) ?? []
+  return Number(port) <= 65_535 && (v4 === undefined || v4.split('.').every((n) => Number(n) <= 255))
+}
+
   // pick 7).
   const text = f.from === 'flag' || f.from === 'env'
   // A flag given more than once gives a list: `hosts` takes it, every other key one value.
@@ -515,7 +521,7 @@ const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
     case 'run':
       return typeof v === 'string' && RUN_NAME.test(v) ? { ok: v } : { why: 'it must be letters, digits, dots and dashes' }
     case 'rendezvous':
-      return typeof v === 'string' && /^(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+\]):\d{1,5}$/.test(v) ? { ok: v } : { why: 'it must be one address, ip:port' }
+      return typeof v === 'string' && isIpPort(v) ? { ok: v } : { why: 'it must be one address, ip:port' }
     case 'hosts': {
       if (typeof v === 'string' && f.from === 'file') return { why: 'in a file it must be a list of addresses, as text only in a flag or a variable' }
       const split = (x: unknown): unknown[] => (typeof x === 'string' ? x.split(',').map((y) => y.trim()).filter((y) => y !== '') : [x])
@@ -565,9 +571,10 @@ const HOW: Readonly<Record<string, string>> = {
   'spin.us': 'how long a kernel thread spins before it parks, in whole microseconds: 0 for none, at most 1000',
 }
 
-/** A key no layer gave: where it may come from. */
-const missing = (key: string, resource: string): FeroError =>
-  config(resource, `no ${key}`, `Give ${key} in ${carriers(rowOf(key))}: --fero.${key}, FERO_${key.toUpperCase().replaceAll('.', '_')}.`)
+/** Nothing gave a project, a folder included. */
+const noProject = (read: Read | null, resource: string): FeroError => (read === null
+  ? config(resource, 'no project', `Give project in the call: ${SWITCH}=off reads nothing else.`)
+  : config(resource, 'no project, and no package.json here or above', 'Start in your project\'s folder, or give project in the call, --fero.project or FERO_PROJECT.'))
 
 /** The reader's own switch (V4-10): `off` is the call alone, `on` or nothing the layers. */
 const SWITCH = 'FERO_CONFIG'
@@ -634,7 +641,7 @@ const settingsOf = (s: Sources | null, read: Read | null, call: Readonly<Record<
     if (run instanceof FeroError) return run
     return { ...got, project, run, home: { folder: s.real(read.own.folder), project: read.own.project() } }
   }
-  const project = running ?? projectOn(read, call, resource) ?? missing('project', resource)
+  const project = running ?? projectOn(read, call, resource) ?? noProject(read, resource)
   if (project instanceof FeroError) return project
   const hosts = got['hosts'] as readonly string[]
   const me = got['me'] as number
@@ -798,7 +805,7 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
       }
       return out
     },
-    project: () => projectOn(read, call, resource) ?? missing('project', resource),
+    project: () => projectOn(read, call, resource) ?? noProject(read, resource),
     settings: (running) => settingsOf(s, read, call, resource, running),
   }
 }

@@ -24,7 +24,6 @@ import { FeroError, refused } from './error.ts'
 import { type Ack, type Handle, asHandle, ended } from './handle.ts'
 import { depthOf, pathOf } from './key.ts'
 import { SERVER_KEYS, badName, serverKey } from './opening.ts'
-import { pastCap } from './size.ts'
 import { RENDEZVOUS } from './find.ts'
 
 /** What a client's open takes: its seeds, or the directories that find them (spec/HEAL.md 2.13). */
@@ -104,10 +103,6 @@ const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: st
 export const open = (name: string, opts?: OpenOptions, client: Client | (() => Client) | null = current): Promise<Opened> => {
   const bad = badName(name)
   if (bad !== null) return Promise.reject(bad)
-  // A name whose hint could not fit one frame, or that has no UTF-8 form, could never be sent.
-  if (pastCap(name, 2, 0)) {
-    return Promise.reject(refused('bad-name', name.slice(0, 64), { detail: 'a name too long for a frame, or with no UTF-8 form', hint: 'Name the resource with a shorter name of whole UTF-8 letters.' }))
-  }
   const seeds = seedsOf(name, opts)
   if (seeds instanceof FeroError) return Promise.reject(seeds)
   if (client === null) return Promise.reject(noClient())

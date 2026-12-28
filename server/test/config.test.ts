@@ -375,7 +375,7 @@ test('T4: a server reads rendezvous, one ip:port, from any layer; none is no dir
   const file = { files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt({ rendezvous: r }) } }
   assert.deepEqual(notError(settings(BASE, sources(file))), { ...BASE, rendezvous: r })
   assert.equal('rendezvous' in notError(settings(BASE, sources())), false)
-  for (const bad of ['localhost:3376', '127.0.0.1', '', 3376]) {
+  for (const bad of ['localhost:3376', '127.0.0.1', '', 3376, '127.0.0.1:99999', '999.1.1.1:7']) {
     isConfig(settings({ ...BASE, rendezvous: bad }, sources()), /rendezvous .* from the call: it must be one address, ip:port/)
   }
   isConfig(openConfig('orders', {}, false, sources({ argv: ['--fero.orders.rendezvous=127.0.0.1:1'] })), /rendezvous/)
