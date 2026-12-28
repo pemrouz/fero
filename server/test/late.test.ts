@@ -42,14 +42,15 @@ test('a handler that waits on a timer answers, and its later write leaves, as so
     methods: {
       async value() { await sleep(30); return 'v' },
       async write(_: unknown, ctx: Ctx) { await sleep(30); await (ctx.at as { set(v: unknown): PromiseLike<unknown> }).set(1); return 'w' },
+      async many(_: unknown, ctx: Ctx) { await sleep(30); await ctx.batch([{ key: ['k'], value: 1 }]); return 'b' },
     },
   })
   const l = await fero.connect(PROJECT)
   link = l
   const orders = await fero('orders', { hosts: host })
-  const row = (orders.data as unknown as { k: { value(): PromiseLike<string>, write(): PromiseLike<string> } }).k
+  const row = (orders.data as unknown as { k: { value(): PromiseLike<string>, write(): PromiseLike<string>, many(): PromiseLike<string> } }).k
   const took: number[] = []
-  for (const [f, v] of [[() => row.value(), 'v'], [() => row.write(), 'w']] as const) {
+  for (const [f, v] of [[() => row.value(), 'v'], [() => row.write(), 'w'], [() => row.many(), 'b']] as const) {
     // Three of each, so that one the client's own lease renew steps by chance hides nothing.
     for (let k = 0; k < 3; k++) {
       const at = performance.now()

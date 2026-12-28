@@ -782,6 +782,66 @@ test('a partition that ends ahead of the whole leaves its row: the whole\'s call
   assert.equal(s.faults.length, 0)
 })
 
+test('a partition that ends ahead of a whole not ready yet: a second picture from behind it, and the records up to where it ended, put no old row back (positions.2)', async () => {
+  const { s, f } = await start()
+  s.auto.subs = false
+  s.auto.deltas = false
+  s.put({ [K]: 1 })
+  s.put({ [K]: 2 })
+  const p = f.data[K].connect()
+  await settle()
+  s.answer(subOf(s, PARTITION, K))
+  await go(s)
+  const w = f.data.connect()
+  await settle()
+  const late = (): void => {
+    const x = whole(s, 0)
+    s.snap(x.link, { sub: x.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: 1 }] })
+  }
+  late()
+  await go(s)
+  p.disconnect()
+  // The copy ends the subscription, and the next one, behind too, gives a picture again.
+  const first = whole(s, 0)
+  s.end(first.link, { sub: first.sub.sub, code: RETRY, where: null, earliest: null })
+  first.ended = true
+  await go(s)
+  s.tick(AGAIN_MS)
+  await settle()
+  assert.notEqual(whole(s, 0), first)
+  late()
+  deltaOn(s, whole(s, 0), [[slot(K), 2]], [change(K, 2, 2)], EPOCH_MS)
+  s.answer(whole(s, 1))
+  await go(s)
+  await w.ready
+  assert.equal(w.value[K], 2)
+  assert.equal(s.faults.length, 0)
+})
+
+test('a partition that ends before the whole\'s picture is in takes its row with it: the picture\'s row, from behind it, goes in and is brought up to date (hold.1)', async () => {
+  const { s, f } = await start()
+  s.auto.subs = false
+  s.auto.deltas = false
+  s.put({ [K]: 1 })
+  s.put({ [K]: 2 })
+  const p = f.data[K].connect()
+  await settle()
+  s.answer(subOf(s, PARTITION, K))
+  await go(s)
+  const w = f.data.connect()
+  await settle()
+  p.disconnect()
+  await settle()
+  const x = whole(s, 0)
+  s.snap(x.link, { sub: x.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: 1 }] })
+  deltaOn(s, x, [[slot(K), 2]], [change(K, 2, 2)], EPOCH_MS)
+  s.answer(whole(s, 1))
+  await go(s)
+  await w.ready
+  assert.equal(w.value[K], 2)
+  assert.equal(s.faults.length, 0)
+})
+
 // ---- What holds a live process (spec/SHELL.md 2.12) ----
 
 test('waits(): a get() with no answer holds, and lets go once it is answered; a write\'s done parked for a selection holds, and lets go once the selection has its version', async () => {
