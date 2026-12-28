@@ -283,7 +283,7 @@ A known gap (V5-61): a holder judged by its lease that pauses past it and wakes 
 5. Make `e<epoch>/` and write `boot-<epoch>`: the project, the folder just renamed (0 for none), the bound (that folder's segment sizes laid end to end) and the member id. Flush it, its folder and the dir (`.16`).
 6. Only then hand out the retired folders, read only, each segment of a named folder within its share of the bound in chain order (`.17`). A folder no boot record names is still bounded by the sizes of step 3.
 
-A step that fails releases the lock, as does a later one of the start (2.5).
+A step that fails releases the lock, as does a later one of the start (2.5). One that fails at the links removes its empty segment.
 
 The life's own files go through `Files`, which refuses any name that does not carry the epoch before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`). Every file and folder `io` makes is its owner's alone (0600, 0700): they hold the rows and the server's secrets (2.9).
 

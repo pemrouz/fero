@@ -356,7 +356,22 @@ impl Server {
             rendezvous: o.rendezvous.into_iter().collect(),
             watch: watch.clone(),
         };
-        let (links, to_links) = if grouped { Links::start_routed(lopts, ups) } else { Links::start(lopts, ups) }?;
+        let started = if grouped { Links::start_routed(lopts, ups) } else { Links::start(lopts, ups) };
+        // Often a port in use, and an app may try again until it is free: the
+        // segment this life named, with no row in it, must not stay behind
+        // each try. A folder with no segment is passed over (spec/SHELL.md
+        // 2.5).
+        let (links, to_links) = match started {
+            Ok(l) => l,
+            Err(r) => {
+                journal.stop();
+                let files = life.files();
+                if files.remove(&format!("journal-{}-{first_chain}", life.epoch())).is_ok() {
+                    let _ = files.sync();
+                }
+                return Err(r);
+            }
+        };
         // Under `group` each thread's own rows are numbered from 1 each
         // life, the front's too.
         let own_first = if grouped { 1 } else { first_chain };
