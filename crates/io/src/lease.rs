@@ -12,9 +12,9 @@
 //!
 //! **Judging a holder.** From another machine: never taken (`.3`). In this
 //! boot and this pid namespace: live while its pid lives with its start
-//! time (`.4`). Else, by its lease alone (`.5`). Before a holder is called
-//! stale, its touch time is watched for the rest of its lease (`.6`), and a
-//! holder judged by its lease for at least two touches and a poll.
+//! time, else stale at once (`.4`). Else, by its lease alone (`.5`): its
+//! touch time is watched before it is called stale, for the rest of its
+//! lease and at least two touches and a poll (`.6`).
 //!
 //! **A takeover** runs under the marker (`.9`), looks at `lock` again under
 //! it (`.10`), moves a stale marker by a rename and a look (`.11`), and
@@ -542,8 +542,9 @@ impl Taker<'_> {
     }
 
     /// Judges the record `kind`'s name holds, touched at `touched`. A lock
-    /// is watched before it is called stale (`.6`); a marker is not, since
-    /// nothing touches a marker.
+    /// whose holder is judged by its lease is watched before it is called
+    /// stale (`.6`). A dead pid of this boot and namespace is stale at once
+    /// (`.4`), and so is a marker, since nothing touches a marker.
     fn judge(&self, kind: Kind, r: &Record, line: &[u8], touched: u64) -> io::Result<Verdict> {
         let pid = r.who.pid;
         let dir = self.dir.display();
@@ -572,7 +573,7 @@ impl Taker<'_> {
             };
             return Ok(Verdict::Live(Refused::dir_held(why)));
         }
-        if kind == Kind::Marker {
+        if kind == Kind::Marker || rule!("dir-lease.4", way == Way::Pid, off = false) {
             return Ok(Verdict::Stale);
         }
         // The rest of its lease; a holder judged by its lease never less
@@ -1113,7 +1114,7 @@ mod tests {
         let no_thread = |_| Err(io::Error::other("no thread"));
         let r = Lease::start_with(Arc::new(d), &dir, held, Dials::SHELL, Box::new(|_| {}), no_thread);
         assert_eq!(r.err().map(|e| e.to_string()), Some("no thread".to_string()));
-        assert!(!dir.join("lock").exists(), "the lock waits out its lease");
+        assert!(!dir.join("lock").exists(), "the lock stays, held by a process that lives");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
