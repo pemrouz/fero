@@ -22,15 +22,14 @@ const PLANTS: [(&str, &str, &str); 10] = [
     // N4: a copy forwarded again, caught by `frames`' forwarded-once
     // check (before it, by `node-asks`' deadline).
     ("client-sessions.14", "frames", "a copy it forwarded before"),
-    // The kernel's site: a leader's answers go before their commit. A write told `done` and then lost
-    // leaves its stream a gap no later write fills: each copy after it is
-    // told `gap`, and the client's write is still open at the heal's last
-    // calm tick, before `finish` would read the lost write. The heal's one
-    // check says so in two ways: the client's newest copy still in a Node
-    // (`node-asks`), or in none and the write not ended (`finish`). Which
-    // one a seed shows is where that copy is when the heal ends; seed 1
-    // shows the first.
-    ("writer-judging.10", "node-asks", "with no answer after"),
+    // The kernel's site: a leader's answers go before their commit. A
+    // write told `done` and then lost is read by `finish` at the seed's end,
+    // as on seed 3. Its stream keeps a gap no later write fills, so a seed
+    // may show the plant before that read, by the heal's one check: the
+    // client's newest copy still in a Node (`node-asks`), or in none and the
+    // write not settled (`finish`). Which form a seed shows is where that
+    // copy is when the heal ends.
+    ("writer-judging.10", "finish", "a write told `done`"),
     // An opener that founds on any answer of the store: a second server
     // founds the name with its own candidate (spec/HEAL.md 2.3).
     ("genesis-conditional-create.3", "one-id", "another copy with"),
