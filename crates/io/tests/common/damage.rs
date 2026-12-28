@@ -39,6 +39,7 @@ pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
     ("a_second_torn_batch_is_not_looked_in", a_second_torn_batch_is_not_looked_in),
     ("a_disk_out_of_quota_is_a_full_disk", a_disk_out_of_quota_is_a_full_disk),
     ("no_room_for_the_hosts_file_is_a_full_disk", no_room_for_the_hosts_file_is_a_full_disk),
+    ("a_maker_paused_through_a_takeover_stops_dir_held", a_maker_paused_through_a_takeover_stops_dir_held),
     ("no_damage_loses_a_row_in_silence", no_damage_loses_a_row_in_silence),
     ("a_second_power_cut_loses_no_row_boot_gave", a_second_power_cut_loses_no_row_boot_gave),
     ("the_reader_keeps_up_with_the_segments", the_reader_keeps_up_with_the_segments),
@@ -294,6 +295,34 @@ fn no_room_for_the_hosts_file_is_a_full_disk() -> Result<(), String> {
         halted && stop.iter().all(|h| h.contains("disk-full")) && next.is_ok(),
         "the server stopped {stop:?}, and its next start gave {next:?}"
     );
+    Ok(())
+}
+
+/// `dir-lease.8` and `journal.12`: a process paused while its maker makes
+/// a segment wakes after another took the dir and renamed its folder. The
+/// make fails since the folder is gone, not since the disk is bad: the
+/// journal stops `dir-held`.
+fn a_maker_paused_through_a_takeover_stops_dir_held() -> Result<(), String> {
+    for file in ["reserve-1", "spare-1-2"] {
+        let mut m = Machine::new();
+        let (d, o) = m.life()?;
+        let pause = d.pause(&[Call::CreateNew], file);
+        let j = journal(&o, booted(&o)?.start)?;
+        let mut r = Rows::from(1);
+        let all = r.entries(GA, 3, 100);
+        write_all(&j, &all, 3)?;
+        check!(pause.arrived(), "{file} was never made");
+        let (_d2, o2) = m.life()?;
+        reads_as(&o2, &all)?;
+        pause.go();
+        // A journal the make's failure does not stop looks at the lock at
+        // its next flush.
+        let stop = stopped(&j).or_else(|_| {
+            send(&j, r.entries(GA, 1, 100), true)?;
+            stopped(&j)
+        });
+        check!(matches!(stop, Ok((_, Stop::Held(_)))), "{file}: the paused holder's stop: {stop:?}");
+    }
     Ok(())
 }
 
