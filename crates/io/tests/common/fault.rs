@@ -196,6 +196,9 @@ pub enum Tear {
     /// A zeroed hole: all of them reached it but their middle third, which
     /// reads as last flushed (zeros, in a segment never written there).
     Hole,
+    /// Their middle third: it reached the disk, the rest reads as last
+    /// flushed, as pages written back in another order leave it.
+    Middle,
 }
 
 /// A file's bytes after a cut, from its bytes as last flushed and now.
@@ -210,6 +213,15 @@ fn torn(flushed: &[u8], now: &[u8], tear: Tear) -> Vec<u8> {
             let p = (a + (b - a) / 2).min(now.len());
             let mut out = now.get(..p).unwrap_or_default().to_vec();
             out.extend_from_slice(flushed.get(p..).unwrap_or_default());
+            out
+        }
+        Tear::Middle => {
+            let (from, to) = (a + (b - a) / 3, (a + 2 * (b - a) / 3).min(now.len()));
+            let mut out = flushed.to_vec();
+            out.resize(n, 0);
+            if let (Some(x), Some(y)) = (out.get_mut(from..to), now.get(from..to)) {
+                x.copy_from_slice(y);
+            }
             out
         }
         Tear::Hole => {
@@ -465,6 +477,12 @@ impl FaultDisk {
     /// has run; the call then fails, as every later one.
     pub fn cut_after(&self, op: Op, name: &str, keep: Keep) {
         self.plant_cut(op, name, When::After, keep);
+    }
+
+    /// The process is killed: every later call of it fails, and what it
+    /// wrote stays in the system's cache.
+    pub fn kill(&self) {
+        self.crashed.store(true, Ordering::Release);
     }
 
     /// Whether this process is down: crashed, or stopped by a power cut of

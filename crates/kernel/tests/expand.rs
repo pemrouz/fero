@@ -27,7 +27,7 @@
 //! Every ask is in stream 1, numbered from 1 by the bench, with the
 //! number before it 0, so no gap is ever met.
 
-use kernel::judge::{BAD_KEY, BAD_SHAPE, CONFLICT, ROOM_TOO_LARGE, TOO_LARGE, UNENCODABLE};
+use kernel::judge::{BAD_KEY, BAD_SHAPE, CONFLICT, LEFT_OUT, ROOM_TOO_LARGE, TOO_LARGE, UNENCODABLE};
 #[cfg(feature = "switch")]
 use rule::copy::{bites, bites_each};
 use wire::change::{Step, Steps};
@@ -188,6 +188,21 @@ fn m1_a_merge_is_all_or_none() {
     let n = j.ask(set("o", &["b"], Value::Int(9)));
     assert_eq!(j.records(), vec![field(3, "o", "b", &Value::Int(9))]);
     assert_eq!(j.answer(n), done(n, 3));
+}
+
+/// `shape-rule.2`: a key a value inherits is refused on a row not there as
+/// on one there: `__proto__` `bad-key`, another left out. Such a merge is a
+/// whole-row set, and its row would hold the name.
+#[test]
+fn m1_a_merge_names_no_inherited_key_on_a_row_not_there() {
+    let mut j = ready();
+    for row in ["o", "m"] {
+        for (name, code) in [("__proto__", BAD_KEY), ("toString", LEFT_OUT)] {
+            let n = j.ask(merge(row, obj(&[("b", Value::Int(2)), (name, Value::Int(3))])));
+            assert_eq!(j.answer(n), refused(n, code), "{name} on {row}");
+            assert!(j.records().is_empty(), "{name} on {row}: nothing logged");
+        }
+    }
 }
 
 /// M1: a merge is reckoned by the records it makes, a key at a time, so

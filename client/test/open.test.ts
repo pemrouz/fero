@@ -396,3 +396,24 @@ test('under a world, a name the world does not bind reads as unbound (world.1)',
   }
   assert.equal(binds('other'), true, 'live, every name is bound')
 })
+
+test('a refused open with no other resource leaves nothing: its links close, the lease stops, and the next open, at another host, starts as the first did (2.2)', async () => {
+  for (const both of [false, true]) {
+    const what = both ? 'both checks refused' : 'only its own check refused'
+    const s = new Script({ lease: true, sessionMs: 3_000 })
+    if (both) s.wrongAt.add('a')
+    else s.wrongCluster.add('orders')
+    const p = open('orders', { hosts: 'a' }, s.client)
+    s.pump()
+    assert.equal(await codeOf(p), 'wrong-cluster')
+    assert.deepEqual(s.closed.map((l) => s.address(l)), ['a'], `${what}: its link closes`)
+    const n = s.got.length
+    s.tick(5_000)
+    assert.equal(s.got.length, n, `${what}: no lease goes on`)
+    s.wrongCluster.clear()
+    s.check = layout(1, 1)
+    await opened(s, 'orders', { hosts: 'b' })
+    assert.deepEqual(s.got.slice(n).map((g) => [g.address, g.ask.kind]), [['b', 'hint'], ['b', 'hint'], ['b', 'write']],
+      `${what}: the open's hint, #sessions' and one register go to the new host`)
+  }
+})
