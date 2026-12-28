@@ -639,9 +639,7 @@ fn three_servers_of_different_widths_serve_one_cluster_through_kills() {
         }),
         "the three do not settle: {held:?} change records"
     );
-    for (i, p) in procs.into_iter().enumerate() {
-        assert!(p.stop(), "server {i} did not stop cleanly");
-    }
+    procs.into_iter().for_each(Proc::stop);
     for d in &dirs {
         assert_same(d.path(), true);
     }
@@ -732,7 +730,7 @@ fn bare_shares_as_many_threads_as_it_is_told() {
         })
         .collect();
     assert_eq!(groups, [0, 2, 2, 2], "each thread's groups");
-    assert!(p.stop(), "a clean stop");
+    p.stop();
     assert_same(dir.path(), false);
 }
 

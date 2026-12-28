@@ -1307,7 +1307,7 @@ fn a_real_process_on_a_condemned_dir_exits_1_with_the_name_and_129_in_its_senten
     let hosts = ports(1);
     let first = Proc::start(dir.path(), &hosts, 0, LEASE);
     assert!(until(|| first.up()), "the first life did not come up");
-    assert!(first.stop(), "the first life did not stop cleanly");
+    first.stop();
     let lives: Vec<u64> = std::fs::read_dir(dir.path())
         .unwrap()
         .filter_map(|e| e.ok()?.file_name().to_str()?.strip_prefix('e')?.parse().ok())
@@ -1353,7 +1353,7 @@ fn a_real_process_on_a_held_dir_exits_1_with_dir_held_in_its_sentence() {
     };
     assert_eq!(status.code(), Some(1), "the exit status");
     assert!(until(|| second.errs().iter().any(|l| l.starts_with("dir-held (122): "))), "{:?}", second.errs());
-    assert!(first.stop(), "the first life did not stop cleanly");
+    first.stop();
 }
 
 /// spec/HEAL.md 2.11 at the process: a disk that runs short refuses data

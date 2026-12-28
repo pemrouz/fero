@@ -131,7 +131,7 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     assert_eq!(lines.len(), 6);
     let out2 = Arc::clone(&procs[2].lines);
     for p in procs {
-        assert!(p.stop(), "a clean stop");
+        p.stop();
     }
     // Server 2's `flow` line, before its `stopped` line: each batch's
     // records made into one part, shared by every link.

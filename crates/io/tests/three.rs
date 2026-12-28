@@ -101,9 +101,7 @@ fn three_servers_keep_counting_through_twenty_kills() {
         "seed {seed}: the three do not settle: {:?}",
         procs.iter().map(Proc::at).collect::<Vec<_>>()
     );
-    for (i, p) in procs.into_iter().enumerate() {
-        assert!(p.stop(), "seed {seed}: server {i} did not stop cleanly");
-    }
+    procs.into_iter().for_each(Proc::stop);
     let logs: Vec<_> = (0..3).map(|i| logs(&boot_dir(dirs[i].path(), &hosts, i))).collect();
     for (g, (_, _)) in &logs[0] {
         let lowest = logs.iter().map(|l| l.get(g).map_or(0, |x| x.1)).min().unwrap();
@@ -205,7 +203,7 @@ fn both_leaders_go_to_the_server_the_switch_names() {
         let calm = said(&procs) == before;
         let outs: Vec<_> = procs.iter().map(|p| Arc::clone(&p.lines)).collect();
         for p in procs {
-            assert!(p.stop(), "a clean stop");
+            p.stop();
         }
         let out = |i: usize| outs[i].lock().unwrap_or_else(PoisonError::into_inner).clone();
         let at = |lines: &[String], head: &str| lines.iter().position(|l| l.starts_with(head));
@@ -254,7 +252,7 @@ fn bare_reads_input_with_no_line_end_in_little_room() {
         .and_then(|v| v.trim().trim_end_matches(" kB").trim().parse().ok())
         .unwrap();
     assert!(rss < 128 << 10, "bare holds {rss} kB after 256 MiB of input");
-    assert!(p.stop(), "a clean stop");
+    p.stop();
 }
 
 /// RT1's switch on `bare` (spec/SHELL.md 5.5): `FERO_BARE_TAPE=off` runs
@@ -274,7 +272,7 @@ fn bare_runs_with_its_tape_off_and_refuses_another_value() {
     let mut l = Load::new(load::Opts::new(PROJECT, &hosts, NAME, 0x7470));
     l.run(20, &AtomicBool::new(false), true).unwrap();
     assert_eq!(l.done().len(), 20, "each write answered");
-    assert!(p.stop(), "a clean stop");
+    p.stop();
     let mut events = 0;
     let mut files = 0;
     let mut folders = vec![dir.path().to_path_buf()];
@@ -449,6 +447,6 @@ fn bare_s_threads_switch_picks_where_the_groups_run_and_meters_each() {
             let text = std::fs::read_to_string(path).unwrap();
             assert!(text.lines().next().is_some_and(|f| f.contains(&want)), "{name}: {text}");
         }
-        assert!(p.stop(), "a clean stop");
+        p.stop();
     }
 }

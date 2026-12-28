@@ -600,9 +600,7 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
         "the three do not settle: {:?}",
         procs.iter().map(Proc::at).collect::<Vec<_>>()
     );
-    for (i, p) in procs.into_iter().enumerate() {
-        assert!(p.stop(), "server {i} did not stop cleanly");
-    }
+    procs.into_iter().for_each(Proc::stop);
 
     // Every life of every dir, replayed from the dir alone, some steps
     // with their seal held (kind 27, spec/SHELL.md 2.2).
@@ -774,6 +772,6 @@ fn bare_s_listen_leaves_a_tape_that_replays() {
     let p = Proc::start(dir.path(), &hosts, 0, &[("FERO_BARE_LISTEN", "1")]);
     assert!(until(|| p.up()), "the server is up");
     assert!(until(|| p.leads0().is_some()), "the server leads");
-    assert!(p.stop(), "the server stops cleanly");
+    p.stop();
     all_same(&dir, 1);
 }

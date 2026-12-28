@@ -140,21 +140,25 @@ impl Proc {
         let _ = self.child.wait();
     }
 
-    /// The clean stop: the standard input ends; whether it ended well,
-    /// released its record and counted no block.
-    pub fn stop(mut self) -> bool {
+    /// The clean stop: the standard input ends, and the process ends well,
+    /// its record released and no block counted (5.5).
+    ///
+    /// # Panics
+    /// With what it said last, when it does not.
+    pub fn stop(mut self) {
         drop(self.stdin.take());
         let end = Instant::now() + WAIT;
-        while Instant::now() < end {
-            if let Ok(Some(status)) = self.child.try_wait() {
-                thread::sleep(Duration::from_millis(50));
-                // A clean stop that released its record, with no block
-                // counted (5.5).
-                return status.success() && self.lines().iter().any(|l| l.starts_with("stopped true blocks 0 "));
-            }
+        let mut status = None;
+        while status.is_none() && Instant::now() < end {
             thread::sleep(Duration::from_millis(10));
+            status = self.child.try_wait().ok().flatten();
         }
-        false
+        // Its last lines may still be on their way here.
+        thread::sleep(Duration::from_millis(50));
+        let lines = self.lines();
+        let clean = lines.iter().any(|l| l.starts_with("stopped true blocks 0 "));
+        let last = &lines[lines.len().saturating_sub(4)..];
+        assert!(clean && status.is_some_and(|s| s.success()), "no clean stop: {status:?}, after {last:#?}");
     }
 }
 
