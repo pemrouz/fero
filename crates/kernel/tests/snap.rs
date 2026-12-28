@@ -6,8 +6,8 @@
 //! markers and `sim-run kernel-events --off` turns no table red for
 //! them: these rows are their bites.
 //!
-//! Beside the rows, drawn runs of a cut and a load (`snaps/drawn.rs`), and
-//! a cut whose saved copies pass 4 GiB, which wants about 10 GB of memory:
+//! Beside the rows, a cut whose saved copies pass 4 GiB, which wants about
+//! 10 GB of memory:
 //!
 //!     cargo test --release -p kernel --test snap -- --ignored
 
@@ -61,15 +61,6 @@ fn every_row_is_green_and_each_marker_bites() {
         ..Plants::NONE
     };
     plants.check();
-}
-
-/// A copy loaded from a cut answers and logs as one that applied the log
-/// (`judging-state.1`), on drawn runs.
-#[test]
-fn a_loaded_copy_goes_on_as_a_follower_does_on_drawn_runs() {
-    for seed in 1..=150 {
-        snaps::drawn::run(seed).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
-    }
 }
 
 /// While a cut is open each row it holds is edited once, so the cut saves

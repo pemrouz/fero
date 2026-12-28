@@ -136,8 +136,14 @@ fn same_state(what: &str, x: &Copy, y: &Copy) -> Result<(), String> {
     same(&format!("{what}: the tables"), x.table(), y.table())
 }
 
+/// `judging-state.1`: a copy loaded from a cut answers and logs as one that
+/// applied the log, on 150 drawn runs.
+pub fn runs() -> Result<(), String> {
+    (1..=150).try_for_each(|seed| run(seed).map_err(|e| format!("seed {seed}: {e}")))
+}
+
 /// One drawn run.
-pub fn run(seed: u64) -> Result<(), String> {
+fn run(seed: u64) -> Result<(), String> {
     let mut d = Seeded(seed);
     let o = match d.below(4) {
         0 => GroupOpts { held: (0, 2048), ..OPTS },

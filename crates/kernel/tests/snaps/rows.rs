@@ -76,6 +76,7 @@ pub const ROWS: Table = &[
     ("the_history_windows_snapshot_stays", the_history_windows_snapshot_stays),
     ("a_snapshot_a_pin_names_stays", a_snapshot_a_pin_names_stays),
     ("an_older_snapshot_goes", an_older_snapshot_goes),
+    ("a_loaded_copy_goes_on_as_a_follower_does_on_drawn_runs", drawn::runs),
 ];
 
 /// A leader's history and a follower that applied all of it.
