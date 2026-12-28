@@ -9,6 +9,7 @@ import { rule } from './rule.ts'
 import { type ChangeType, type Step } from './codec/change.ts'
 import { DEPTH_MAX } from './codec/value.ts'
 import { FeroError, refused } from './error.ts'
+import { nameBytes, pastCap } from './size.ts'
 
 /** `Object.prototype`'s own names, as `wire`'s INHERITED lists them: a key the fold cannot take. */
 // 'constructor' is not first: the clock lint reads a quoted 'constructor' just after [ as an index.
@@ -131,6 +132,11 @@ export const textKey = (resource: string, steps: readonly unknown[], ask: WriteA
   const key = keyAtIssue(resource, steps, ask)
   if (key instanceof FeroError) return key
   if (![...key.rows, ...key.path].every((s) => typeof s === 'string')) return refused('invalid-key', resource, { key: key.text, detail: `a number step in ${where}` })
+  // The row goes out in a SUB: one that could not be put there is refused here, never in a drain,
+  // where its throw would keep every later message of the client from leaving.
+  const bytes = nameBytes(key.rows[0] as string)
+  if (bytes === null) return refused('unencodable', resource, { key: key.text, detail: `a row key with no UTF-8 form in ${where}`, hint: 'Give a key of whole letters: this one holds half of a pair, as when text is cut inside an emoji.' })
+  if (pastCap(resource, bytes, 0)) return refused('too-large', resource, { key: key.text, detail: `a row key past one frame in ${where}`, hint: 'Name the row with a shorter key: it must fit one frame.' })
   return key as { rows: string[], path: string[], text: string[] }
 }
 

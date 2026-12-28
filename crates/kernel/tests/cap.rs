@@ -26,13 +26,14 @@
 //!   its record.
 
 use kernel::Input;
-use wire::code::{RETRY, TOO_LARGE};
+use wire::answer::LAPSED;
+use wire::code::{BAD_KEY, CROSS_PARTITION, FIELD_TTL, NO_ROWS, RETRY, ROOM_TOO_LARGE, TOO_LARGE};
 use wire::hand::Outcome;
 use wire::value::Value;
 use wire::{Keys, Reader};
 
 mod common;
-use common::ask::{add, ask, enc, set, Ask, What};
+use common::ask::{add, ask, batch, enc, room, set, Ask, What};
 use common::bench::{hand_in, head, refused, Bench, Said};
 
 /// A sealed batch's cap.
@@ -266,6 +267,76 @@ fn a_too_large_refusal_whose_row_steps_could_never_fit_is_never_logged() {
     assert_eq!(t.count(), 0);
     assert_eq!(t.judge(&call(1, 4096)), [], "a call that fits is taken");
     assert_eq!(t.count(), 1);
+}
+
+/// Every other final refusal of a resend is held to the same edge
+/// (`links.4`): one whose row steps alone could never fit a batch is
+/// answered and never logged, whatever its code, so no sealed batch passes
+/// the cap. A follower closes the link on a longer one (spec/SHELL.md 2.7).
+#[test]
+fn a_resends_refusal_whose_row_steps_could_never_fit_is_never_logged_whatever_its_code() {
+    let long = "r".repeat(CAP);
+    let one = || Value::Int(1);
+    let asks = [
+        (set(&long, &["__proto__"], one()), BAD_KEY),
+        (set(&long, &["a"], one()).ttl(9), FIELD_TTL),
+        (batch(&[set("a", &[], one()).part(&*long), set("a", &[], one())]), CROSS_PARTITION),
+        (room(None).part(&*long), ROOM_TOO_LARGE),
+    ];
+    for (a, code) in asks {
+        let mut t = lead();
+        let a = a.again(1, 1);
+        assert_eq!(t.judge(&a), [a.refused(code)], "answered at once");
+        assert_eq!(t.count(), 0, "code {code}: never logged");
+    }
+    // The same in a group that keeps no rows.
+    let mut t = lead();
+    t.g.keep_rows(false);
+    let a = ask(&long, &[], What::Remove).again(1, 1);
+    assert_eq!(t.judge(&a), [a.refused(NO_ROWS)], "answered at once");
+    assert_eq!(t.count(), 0, "never logged");
+}
+
+/// A lapsed session's attempt whose row steps alone could never fit a
+/// batch, a write or a call, does not end the session: its end's record
+/// would pass the cap (`links.4`). It is `too-large`, as from any session,
+/// and the next attempt that fits ends it (`client-sessions.5`).
+#[test]
+fn a_lapsed_sessions_attempt_whose_row_steps_could_never_fit_logs_no_end() {
+    for large in [write(1, &"r".repeat(CAP), 9), call(1, CAP).stream(5)] {
+        let mut t = lead();
+        t.step(Input::Lapsed { session: 5 });
+        assert_eq!(t.judge(&large), [large.refused(TOO_LARGE)], "answered at once");
+        assert_eq!(t.count(), 0, "never logged");
+        assert_eq!(t.judge(&write(2, "a", 9)), [], "the end waits for its commit");
+        assert_eq!(t.waiting(), [refused(2, LAPSED)]);
+        t.sealed();
+        // With a batch ahead that waits for its commit, so does its answer.
+        let mut t = lead();
+        t.step(Input::Lapsed { session: 5 });
+        assert_eq!(t.judge(&write(1, "b", 9).stream(6)), []);
+        t.sealed();
+        t.place();
+        assert_eq!(t.judge(&large), [], "it rests on the log end");
+        assert!(t.waiting().contains(&large.refused(TOO_LARGE)));
+        assert_eq!(t.count(), 0, "never logged");
+    }
+}
+
+/// A deriver's marked write's refusal is logged on a first send too
+/// (`srchi-marks.6`), and is held to the same edge (`links.4`).
+#[test]
+fn a_marked_writes_refusal_whose_row_steps_could_never_fit_is_never_logged() {
+    for (row, records) in [("r".repeat(CAP), 0), ("r".into(), 1)] {
+        let mut t = lead();
+        let a = set(&row, &["__proto__"], Value::Int(1)).derived(1);
+        let now = t.judge(&a);
+        assert_eq!(t.count(), records, "a row key of {} bytes", row.len());
+        assert_eq!(now, if records == 0 { vec![a.refused(BAD_KEY)] } else { vec![] });
+        if records != 0 {
+            t.sealed();
+        }
+    }
 }
 
 #[test]

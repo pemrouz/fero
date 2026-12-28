@@ -125,8 +125,11 @@ impl Entry {
         let mut added = 0u64;
         {
             let mut parts = self.parts.borrow_mut();
+            // Only the parts kept before are in order, so a part is looked
+            // for among them alone; `all` holds each partition once.
+            let had = parts.len();
             for (k, (records, count, slot)) in all {
-                if parts.binary_search_by(|p| p.key.as_slice().cmp(k)).is_err() {
+                if parts[..had].binary_search_by(|p| p.key.as_slice().cmp(k)).is_err() {
                     if let Some(p) = Part::new(k, records, count, slot, &self.touched, self.time) {
                         added += p.cost();
                         parts.push(p);

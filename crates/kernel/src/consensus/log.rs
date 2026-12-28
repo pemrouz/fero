@@ -58,8 +58,9 @@ impl Sizes {
 /// The batches a copy's log holds whole, as the door gives them to the
 /// judge ([`crate::input::Held`]): the entry at an index from its first
 /// index held whole on. Its floor never rises past the applied index, so
-/// every entry sealed and not yet applied is there; index 0 is never one
-/// (Node places a batch in the step that seals it).
+/// every entry sealed and not yet applied is there, but those Node keeps
+/// for a lapse (`handoff.rs`), which Raft counts as applied; index 0 is
+/// never one (Node places a batch in the step that seals it).
 pub(crate) struct View<'a> {
     first: u64,
     sizes: Ref<'a, Sizes>,

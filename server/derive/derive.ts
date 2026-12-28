@@ -214,10 +214,10 @@ export class Loop implements Runner {
   async #start(): Promise<Restart | Again> {
     try {
       const { client, groups, target, name } = this.#o
-      // A stop ends the wait, and the start's next take rejects (6.2's amendment), so it writes
-      // nothing more; a home row already sent is harmless.
-      const local = this.#localOf()
-      return await this.#orStop(restart({ client, groups, target: target.name, name, h: this.#h, local }))
+      // A stop ends the wait, and the start's next write or take fails, so it writes nothing
+      // more; a home row or a claim already sent is harmless.
+      const going = (): void => { if (this.#stopping) throw this.#stopped() }
+      return await this.#orStop(restart({ client, groups, target: target.name, name, h: this.#h, local: this.#localOf(), going }))
     } catch (e) {
       if (this.#stopping) return 'stopped'
       // Another name holds the name part: this name never derives here.
@@ -246,7 +246,9 @@ export class Loop implements Runner {
     })
   }
 
-  /** The local reads, with a take that rejects once `stop()` is called. */
+  #stopped(): FeroError { return refused('destroyed', this.#o.target.name, { detail: 'the deriver stopped' }) }
+
+  /** The local reads, with a take that fails once `stop()` is called. */
   #localOf(): Local {
     const local = this.#o.local
     return {
@@ -254,7 +256,7 @@ export class Loop implements Runner {
       row: (p, row) => local.row(p, row),
       rows: (p) => local.rows(p),
       taken: () => this.#orStop(local.taken()).then((x) => {
-        if (x === 'stopped') throw refused('destroyed', this.#o.target.name, { detail: 'the deriver stopped' })
+        if (x === 'stopped') throw this.#stopped()
       }),
       point: () => local.point(),
     }
@@ -283,14 +285,14 @@ export class Loop implements Runner {
       waiter = null
       w?.()
     }
-    /** `p`'s value or error, or null once the life has ended. */
+    /**
+     * `p`'s value or error, or null once the life has ended. `p` is heard either way: a rejection
+     * nobody hears ends the server's process.
+     */
     const wait = <T>(p: PromiseLike<T>): Promise<{ v: T } | { e: unknown } | null> => new Promise((done) => {
-      if (ended !== null) {
-        done(null)
-        return
-      }
       const me = (): void => { done(null) }
-      waiter = me
+      if (ended === null) waiter = me
+      else me()
       p.then((v) => {
         if (waiter === me) waiter = null
         done({ v })
@@ -305,6 +307,11 @@ export class Loop implements Runner {
       client: o.client, target: o.target, groups: o.groups, name: o.name, streams: this.#streams,
       joined: r.joined, home: r.home, end: (e) => { finish({ kind: 'fail', error: e }) }, say: this.#say,
     })
+    // A stop ends the issuer in the same turn, so a write fn makes right after it is not sent (2.1).
+    this.#over = (x) => {
+      finish(x)
+      if (x.kind === 'stop') iss.stop(this.#stopped())
+    }
     let reader: SourceReader | null = null
     try {
       // The reader's first end ends the life at once, even while fn runs.
@@ -328,7 +335,8 @@ export class Loop implements Runner {
     this.#reader = reader
     while (ended === null && reader !== null) {
       const next = await wait(reader.next())
-      if (next === null || 'e' in next) break
+      // The life may end between the reader's answer and here: then the record does not run.
+      if (ended !== null || next === null || 'e' in next) break
       const x = next.v
       // A stop: the reader has ended the life already.
       if (!('s' in x)) break
@@ -359,7 +367,7 @@ export class Loop implements Runner {
     reader?.close()
     if (reader !== null) this.#lastRead = reader.place()
     iss.stop(why.kind === 'fail' ? why.error : why.kind === 'stop'
-      ? refused('destroyed', o.target.name, { detail: 'the deriver stopped' })
+      ? this.#stopped()
       : refused('expired', o.source.name, { detail: 'the source no longer keeps records the deriver has not read' }))
     this.#over = null
     this.#reader = null
@@ -447,5 +455,10 @@ export const options = (source: unknown, target: { readonly name: string }, fn: 
   }
   const name = o['name'] ?? target.name
   if (typeof name !== 'string' || name === '') return refused('bad-arg', target.name, { detail: 'a reader name that is not a string, or is empty' })
+  try {
+    namePart(name)
+  } catch {
+    return refused('bad-arg', target.name, { detail: 'a reader name with no UTF-8 form' })
+  }
   return { name }
 }

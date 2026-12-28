@@ -324,12 +324,7 @@ impl Group {
                 // A bare mark changes no row: its slot's sequence and its
                 // stream are noted, as from tail rows, and it makes no
                 // notice (the deriver's design, 2.9).
-                assert!(
-                    u32::from(slot) < opts.bare_slots(),
-                    "srchi-marks.12: entry {}'s bare mark names slot {slot}, past this group's {}",
-                    e.index,
-                    opts.bare_slots()
-                );
+                check_bare(opts, e.index, slot);
                 seq.apply(slot, rec.seq);
                 let sid = streams.find(slot, numbers.stream);
                 touch!(self.tally, seqs, 8);
@@ -778,6 +773,20 @@ pub(crate) fn check_head(opts: &GroupOpts, e: Entry<'_>, head: &Head, base: u64,
         "kernel: entry {}'s batch starts at offset {}, and the next record {what} has offset {base}",
         e.index,
         head.base
+    );
+}
+
+/// `srchi-marks.12`: the slot entry `index`'s bare mark names is one of the
+/// slots this group's bare marks may name.
+///
+/// # Panics
+/// When it is not: a kernel fault, as in [`check_head`].
+#[inline]
+pub(crate) fn check_bare(opts: &GroupOpts, index: u64, slot: u16) {
+    let most = opts.bare_slots();
+    assert!(
+        u32::from(slot) < most,
+        "srchi-marks.12: entry {index}'s bare mark names slot {slot}, past this group's {most}"
     );
 }
 

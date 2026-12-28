@@ -51,6 +51,7 @@ pub const LINK_ROWS: &[(&str, Row)] = &[
     ("raft_numbers_past_the_bound_close_bad_shape", raft_numbers_past_the_bound_close_bad_shape),
     ("outside_writes_and_calls_in_stream_0_are_marked", outside_writes_and_calls_in_stream_0_are_marked),
     ("a_client_may_not_send_what_only_a_member_sends", a_client_may_not_send_what_only_a_member_sends),
+    ("a_first_frame_that_does_not_read_gives_no_up", a_first_frame_that_does_not_read_gives_no_up),
 ];
 
 /// The rows on real sockets.
@@ -491,6 +492,23 @@ fn outside_writes_and_calls_in_stream_0_are_marked() -> Result<(), String> {
     Ok(())
 }
 
+/// `links.3`: a first frame whose `HELLO` passes and whose later message
+/// does not read closes its link, and none of it goes on, the up included.
+fn a_first_frame_that_does_not_read_gives_no_up() -> Result<(), String> {
+    let c = three();
+    let bad: [(&str, Vec<u8>); 3] = [
+        ("a second HELLO", client_hello()),
+        ("a member's verb", msg(frame::ANSWER, 0, &[1])),
+        ("a PING cut short", msg(frame::PING, 0, &[1])),
+    ];
+    for (what, m) in bad {
+        let (got, end) = feed(&c, Came::Taken, &frame_of(&[client_hello(), m]), &[]);
+        check!(end == Some(Why::Shape), "{what}: closed {end:?}");
+        check!(got.is_empty(), "{what}: {} things went on before the close: {got:?}", got.len());
+    }
+    Ok(())
+}
+
 fn a_client_may_not_send_what_only_a_member_sends() -> Result<(), String> {
     let append = frame_of(&[an_append(&a_batch(64))]);
     let (_, end) = as_member(std::slice::from_ref(&append));
@@ -543,16 +561,18 @@ struct Side {
 
 impl Side {
     fn start(hosts: &[String], me: usize, dials: Dials, inbox: usize) -> Result<Side, String> {
-        Side::start_with(hosts, me, dials, inbox, None)
+        Side::start_with(hosts, me, dials, inbox, None, false)
     }
 
-    /// A side whose links run under the test feature's `keys`, if given.
+    /// A side whose links run under the test feature's `keys`, if given,
+    /// and route by the table when `routed` (spec/SHELL.md 2.15).
     fn start_with(
         hosts: &[String],
         me: usize,
         dials: Dials,
         inbox: usize,
         keys: Option<::io::sock::Keys>,
+        routed: bool,
     ) -> Result<Side, String> {
         let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
         let cluster = Cluster::new(PROJECT, &hosts, me).map_err(|e| format!("{e:?}"))?;
@@ -571,7 +591,8 @@ impl Side {
             rendezvous: Vec::new(),
             watch: None,
         };
-        let (links, to) = Links::start(opts, ups).map_err(|e| format!("{e:?}"))?;
+        let start = if routed { Links::start_routed } else { Links::start };
+        let (links, to) = start(opts, ups).map_err(|e| format!("{e:?}"))?;
         Ok(Side { links: Some(links), to, members, asks, returns, m: Vec::new(), a: Vec::new(), sent: BTreeMap::new() })
     }
 
@@ -693,7 +714,7 @@ fn two_members(keys: Option<::io::sock::Keys>) -> Result<(), String> {
     // dial finds a listener: a dial refused is made again, and counted.
     let mut sides = [None, None];
     for me in [1 - lo, lo] {
-        sides[me] = Some(Side::start_with(&hosts, me, QUIET, 64, keys.clone())?);
+        sides[me] = Some(Side::start_with(&hosts, me, QUIET, 64, keys.clone(), false)?);
     }
     let [Some(mut a), Some(mut b)] = sides else { return Err("a side did not start".into()) };
     let both = a.until(WAIT_MS, |s| !s.m.is_empty()) && b.until(WAIT_MS, |s| !s.m.is_empty());
@@ -1359,6 +1380,21 @@ fn bound_bell() -> Bell {
     b
 }
 
+/// Every handle this process may open but one, which a dial after takes.
+pub fn every_handle_but_one() -> Result<Vec<std::fs::File>, String> {
+    let mut held = Vec::new();
+    loop {
+        match std::fs::File::open("/dev/null") {
+            Ok(f) => held.push(f),
+            Err(e) if e.raw_os_error() == Some(nix::errno::Errno::EMFILE as i32) => break,
+            Err(e) => return Err(format!("a handle that did not open for its own reason: {e}")),
+        }
+        check!(held.len() < 1 << 22, "no limit on a process's handles");
+    }
+    drop(held.pop());
+    Ok(held)
+}
+
 /// The row that runs a process out of handles (SHELL 7.2): every handle
 /// but one opened, one link dialled with it, so the listener's accept
 /// fails with `EMFILE`; once the handles are let go, the link must come up
@@ -1369,17 +1405,7 @@ pub fn an_accept_out_of_handles_is_tried_again() -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, QUIET, 64)?;
     let addr = side.links().local_addr();
-    let mut held = Vec::new();
-    loop {
-        match std::fs::File::open("/dev/null") {
-            Ok(f) => held.push(f),
-            Err(e) if e.raw_os_error() == Some(nix::errno::Errno::EMFILE as i32) => break,
-            Err(e) => return Err(format!("a handle that did not open for its own reason: {e}")),
-        }
-        check!(held.len() < 1 << 22, "no limit on a process's handles");
-    }
-    // The last handle, for the link's own socket.
-    drop(held.pop());
+    let held = every_handle_but_one()?;
     let mut c = TcpStream::connect(addr).map_err(|e| format!("the dial: {e}"))?;
     c.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
     let mut buf = [0; 64];
@@ -1401,3 +1427,6 @@ pub fn an_accept_out_of_handles_is_tried_again() -> Result<(), String> {
 /// The rows under the test feature `tls-timing` (spec/SHELL.md 2.11).
 #[cfg(feature = "tls-timing")]
 pub mod tls;
+
+/// The rows on a link that waits, is closed or comes again.
+pub mod turns;

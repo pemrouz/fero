@@ -44,8 +44,8 @@ pub fn asked(w: &W, leaver: u8, age: u64) -> Built {
 }
 
 /// Machine `x`'s number in `machines`, as Node gives a group's leader and
-/// voters to `stop::free`, `carried` and `keeps`: row 0 is this server,
-/// and a machine with no row is `u32::MAX`.
+/// voters to `stop::free`, `carried` and `keeps`; a machine with no row is
+/// `u32::MAX`.
 #[must_use]
 pub fn row(machines: &Machines, x: u8) -> u32 {
     machines.server(peer(x)).unwrap_or(u32::MAX)

@@ -114,7 +114,7 @@ test('S1: a stream\'s handle throws no-rows on data, refused, with its detail an
     assert.deepEqual([e.code, e.outcome, e.resource], ['no-rows', 'refused', 'ticks'])
     assert.match(e.message, /: data on a resource opened with rows: false$/)
     assert.match(e.hint, /^Publish with set\(\)/)
-    assert.equal(typeof o.data, 'object', 'a resource that keeps rows gives its data')
+    assert.equal(typeof o.data, 'function', 'a resource that keeps rows gives its data (a lens of data\'s, which is a function)')
     // A second handle of the stream throws the same; a destroyed one throws destroyed first.
     const again = await outcome(fero('ticks', { server: true, rows: false })) as ServerOpened
     assert.throws(() => again.data, (x: unknown) => x instanceof FeroError && x.code === 'no-rows')

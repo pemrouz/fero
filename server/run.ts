@@ -129,19 +129,25 @@ const encode = (v: unknown): Uint8Array | string => {
   }
 }
 
-/** A text's bytes, as SHAPES 4 holds it. */
-const text = (s: string): Uint8Array => encode(s) as Uint8Array
+/**
+ * A reason's bytes, always a value: a kernel stops on a hand-in it cannot read. Half a character,
+ * as a cut text ends in, has no bytes, so U+FFFD stands for it; a message app code set to what
+ * has no form is empty.
+ */
+const text = (s: unknown): Uint8Array => {
+  const b = encode(typeof s === 'string' ? s.replace(/\p{Surrogate}/gu, '\ufffd') : s)
+  return typeof b === 'string' ? encode('') as Uint8Array : b
+}
 
 /**
  * A throw's reason: the reason a FeroError carries, a nested call's callee's words as its answer
  * brought them (2.9, "A nested call's reason, kept one level up"); else an Error's message; else
- * the value as text.
+ * the value as text. Reading it may run app code, which may throw.
  */
 const reasonOf = (e: unknown): string => {
-  if (e instanceof FeroError && typeof e.reason === 'string') return e.reason
-  if (e instanceof Error) return e.message
   try {
-    return String(e)
+    if (e instanceof FeroError && typeof e.reason === 'string') return e.reason
+    return e instanceof Error ? e.message : String(e)
   } catch {
     return `(${typeof e})`
   }
@@ -185,13 +191,15 @@ export class Run {
     const at = rule('methods.2', () => lens(host, path.map(String)), root)
     const ctx: Ctx = Object.freeze({ at, data: root, batch: (writes: readonly unknown[], opts?: unknown) => this.#batch(writes, opts) })
     let got: unknown
+    let then: unknown
     try {
       got = handler(arg, ctx)
+      // Reading `then` may run app code too: a throw there is the run's (`fault.1`).
+      then = got !== null && (typeof got === 'object' || typeof got === 'function') ? (got as { then?: unknown }).then : undefined
     } catch (e) {
       this.#end = { kind: 'error', error: e }
       return
     }
-    const then = got !== null && (typeof got === 'object' || typeof got === 'function') ? (got as { then?: unknown }).then : undefined
     if (typeof then !== 'function') {
       this.#end = { kind: 'value', value: got }
       return
@@ -494,29 +502,29 @@ export class Run {
 
   /**
    * A loss of the run's group, or a close of its resource: nothing more goes down, and each write
-   * waiting ends `unknown`, refused, since it never left, a batch with no key. A write handed in
+   * waiting ends `code`, refused, since it never left, a batch with no key. A write handed in
    * waits for its kind 9.
    */
-  lose(): void {
+  lose(code: 'unknown' | 'destroyed' = 'unknown', detail = 'the call\'s server lost its group before the write left'): void {
     if (this.#over) return
     this.#over = true
     for (const m of this.#take()) {
-      const detail = 'the call\'s server lost its group before the write left'
-      if (m.whole === null) m.handle.end(false, refused('unknown', this.place.name, { key: m.key, detail, hint: 'Call again: this write never left.' }))
-      else m.whole.handle.end(false, refused('unknown', this.place.name, { detail, hint: 'Call again: this batch never left.' }))
+      if (m.whole === null) m.handle.end(false, refused(code, this.place.name, { key: m.key, detail, hint: 'Call again: this write never left.' }))
+      else m.whole.handle.end(false, refused(code, this.place.name, { detail, hint: 'Call again: this batch never left.' }))
     }
   }
 
   /**
-   * A close of the resource: lost, and each write handed in ends `unknown`, since its group goes
-   * with the close and no kind 9 comes for it.
+   * A close of the resource, its writes ending `unknown`, or the server's stop, `destroyed`: lost,
+   * and each write handed in ends too, since no kind 9 comes for it.
    */
-  closed(): void {
-    this.lose()
+  closed(code: 'unknown' | 'destroyed' = 'unknown', detail = 'the resource closed before its answer'): void {
+    if (code === 'unknown') this.lose()
+    else this.lose(code, detail)
     for (const m of this.#sent.values()) {
-      const detail = 'the resource closed before its answer'
-      if (m.whole === null) m.handle.end(false, fromWire(UNKNOWN, { outcome: 'unknown', resource: this.place.name, key: m.key, detail }))
-      else m.whole.handle.end(false, fromWire(UNKNOWN, { outcome: 'unknown', resource: this.place.name, detail }))
+      const why = { outcome: 'unknown', resource: this.place.name, detail } as const
+      if (m.whole === null) m.handle.end(false, fromWire(codeNumber(code), { ...why, key: m.key }))
+      else m.whole.handle.end(false, fromWire(codeNumber(code), why))
     }
     this.#sent.clear()
     this.#absorb.clear()

@@ -4,16 +4,10 @@
 //
 // The first to die leads `sales/0`, and comes back. The second is another one, so from then on
 // a majority needs the one that came back: it must have caught up.
-import { check, same, type Terminal, until } from '../lib.ts'
+import { check, same, type Server, until } from '../lib.ts'
 
 await check(import.meta, async (t) => {
-  const servers = new Map<number, Terminal>()
-  const start = (n: number) => servers.set(n, t.server(n))
-  for (const n of [1, 2, 3]) start(n)
-  for (const [n, s] of servers) await s.sees(new RegExp(`^server ${n} is up`))
-  /** The server that said last that it leads `group`. */
-  const leader = (group: string) => until(`a leader of ${group}`, () =>
-    [...servers].find(([, s]) => s.lines.findLast((l) => l.includes(' leads '))?.includes(group))?.[0])
+  const servers = await t.servers(3)
 
   const till = t.start('till')
   /** What the till said last. */
@@ -23,19 +17,17 @@ await check(import.meta, async (t) => {
   }
   await until('20 teas sold', () => day().sold >= 20 && day().total >= 20)
 
-  const crash = async (n: number) => {
+  const kill = async (s: Server) => {
     const at = day()
-    await servers.get(n)?.crash()
-    servers.delete(n)
-    await until(`20 more teas sold after server ${n} died`, () => day().sold >= at.sold + 20 && day().total >= at.total + 20, 10)
+    await servers.kill(s)
+    await until(`20 more teas sold after server ${s.server} died`, () => day().sold >= at.sold + 20 && day().total >= at.total + 20, 10)
   }
 
-  const first = await leader('sales/0')
-  await crash(first)
-  start(first)
-  await servers.get(first)?.sees(new RegExp(`^server ${first} is up`))
-  const now = await leader('sales/0')
-  await crash(now === first ? first % 3 + 1 : now)
+  const first = await servers.leader('sales/0')
+  await kill(first)
+  await servers.back(first)
+  const others = (await servers.ls('sales')).filter((s) => s.server !== first.server)
+  await kill(others.find((s) => s.leads.includes(0)) ?? others[0]!)
 
   till.type('stop')
   const end = /^the day: sold (\d+), failed (\d+), on the books (\d+), total (\d+), lost (\d+)$/.exec(await till.sees(/^the day/))

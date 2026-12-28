@@ -11,7 +11,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fero, type ServerOpened, type Spawned } from '../index.ts'
+import { slotOfText } from '../../client/src/codec/slot.ts'
 import { port, until } from './real.ts'
+
+/** The lens as app code holds it, untyped. */
+type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const PROJECT = 'early-test'
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-early-'))
@@ -83,4 +87,36 @@ setInterval(() => {}, 1000)
   await until('the other server opens the name', () => c.out.includes('open'), 30_000)
   const later = await fero('later', { hosts: [host, other] })
   assert.equal(typeof (await later.set(['k3'], 3)).version, 'string', 'a write through the other server')
+})
+
+test('writes made in one turn to a server started again, before its app opens the name, all wait and land', { timeout: 60_000 }, async () => {
+  const orders = await fero('orders', { hosts: host })
+  server?.stop()
+  server = await fero.server({ project: PROJECT, hosts: [host], me: 0, dir })
+  // Only the first of them carries the resource's check on the new link (client DESIGN 2.2).
+  const writes = Promise.allSettled([1, 2, 3].map((n) => orders.set([`turn-${n}`], n)))
+  await waits(writes, 600)
+  await fero('orders', { server: true })
+  const ends = (await writes).map((w) => (w.status === 'fulfilled' ? 'done' : (w.reason as { code?: string }).code))
+  assert.deepEqual(ends, ['done', 'done', 'done'])
+})
+
+test('a call with a path past a batch, refused too-large on its second copy, holds back no later write of its slot', { timeout: 60_000 }, async () => {
+  const orders = await fero('orders', { hosts: host }) as Any
+  server?.stop()
+  server = await fero.server({ project: PROJECT, hosts: [host], me: 0, dir })
+  // The old link is seen lost first: a call out on it would end unknown.
+  await waits(new Promise(() => {}), 500)
+  // Its first copy comes before the app's open, so it is told retry; the leader logs no copy of it (spec/SHELL.md 2.6).
+  const long = 'x'.repeat(1_100_000)
+  const call = orders.data[long].m(1).then(() => 'done', (e: { code?: string }) => e.code)
+  await waits(call, 600)
+  await fero('orders', { server: true })
+  assert.equal(await call, 'too-large')
+  const slot = slotOfText(long)
+  let k = 0
+  while (slotOfText(`k${k}`) !== slot) k++
+  const write = orders.set([`k${k}`], 1)
+  assert.equal(await waits(write, 3_000), false, 'the next write of the slot is answered gap for ever')
+  assert.equal(typeof (await write).version, 'string')
 })

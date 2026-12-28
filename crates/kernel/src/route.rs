@@ -60,6 +60,7 @@ use wire::value::TEXT;
 use wire::Reader;
 
 use crate::effect::Reply;
+use crate::handoff::HeldAhead;
 use crate::input::{Ask as Judged, CallAsk, Input};
 use crate::judge::LEFT_OUT;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
@@ -76,7 +77,40 @@ const OWED: u32 = 1;
 /// (spec/HEAL.md 2.13, "An open that comes too early").
 pub const EARLY_MS: u64 = 100;
 
+/// How long, in milliseconds, the ends and ties a dropped batch put back
+/// wait for a commit before they are sealed again without one. A commit
+/// makes room under Raft's cap, from the next step on; a transfer given up
+/// brings none.
+pub(crate) const DROPPED_MS: u64 = 1_000;
+
+impl Held {
+    /// Whether a group may seal: this copy leads it and no sealed batch
+    /// waits for its place. One whose batch Raft dropped seals only for
+    /// asks judged since, until the step after a commit or [`DROPPED_MS`].
+    /// The ends and ties the drop put back would make the same batch,
+    /// dropped again without end (`writer-judging.11`), and each drop folds
+    /// the whole uncommitted log again, so not each step may try.
+    pub(crate) fn again(&self) -> bool {
+        self.term.is_some() && !self.waits && (self.dropped.is_none() || self.g.open.count > 0)
+    }
+}
+
 impl Node {
+    /// The step's end lets its touched resources go, but those with a batch
+    /// dropped. Once the wait after the drop is over, the next step seals
+    /// what the drop put back ([`Held::again`]).
+    pub(crate) fn touched_end(&mut self) {
+        let Node { touched, resources, now, .. } = self;
+        touched.retain(|n| {
+            let mut dropped = false;
+            for h in resources.get_mut(n).into_iter().flat_map(|r| r.groups.iter_mut().flatten()) {
+                dropped |= h.dropped.is_some();
+                h.dropped = h.dropped.filter(|at| *now < *at);
+            }
+            dropped
+        });
+    }
+
     /// Routes the last frame's asks, takes its answers to the relays and
     /// its `SUB`s and `END`s to `flow`, in the order they came; then each
     /// group with asks judges them.
@@ -114,7 +148,8 @@ impl Node {
     /// door is given the batches the group's copy holds whole in Raft's
     /// log, sealed and not yet applied, which the judge reads for the value
     /// at the log end (DESIGN 2.5, and every value check, spec/SURFACE.md
-    /// 5.6): a handle to each, no byte copied. First the group's W is set
+    /// 5.6): a handle to each, no byte copied; on `#sessions`, those of the
+    /// entries kept for a lapse too. First the group's W is set
     /// to the step's writer time (`Group::clocked`), which a ttl, a touch
     /// and an `expired` guard count from.
     pub(crate) fn step_judged(&mut self, number: u64, group: u16, input: Input<'_>, open: &str) {
@@ -124,7 +159,11 @@ impl Node {
         let g = &mut r.groups[ix(u32::from(group))].as_mut().expect(crate::node::HELD).g;
         g.clocked(clock);
         match self.drive.as_ref().and_then(|d| d.held((r.id, group))) {
-            Some(held) => g.step_held(&mut r.chunks, input, &held, &mut self.fx),
+            Some(log) if self.sessions.is(number) => {
+                let held = HeldAhead { kept: self.lapse.kept_in(group), log };
+                g.step_held(&mut r.chunks, input, &held, &mut self.fx);
+            }
+            Some(log) => g.step_held(&mut r.chunks, input, &log, &mut self.fx),
             None => g.step(&mut r.chunks, input, &mut self.fx),
         }
     }
@@ -184,7 +223,7 @@ impl Node {
             None => self.ids.get(&a.resource).copied(),
         };
         let Some(number) = found else {
-            if self.early(a) {
+            if self.early(link, a) {
                 let said = Said { retry_after: Some(EARLY_MS), ..said(a.ask, RETRY) };
                 self.answer_with(link, &said, None, out);
             } else {
@@ -437,11 +476,16 @@ impl Node {
     /// Whether `a`'s check, failed here, names a name not open here whose
     /// id the dir held at boot, or whose open waits for its id, so its open
     /// comes too early (spec/HEAL.md 2.13): a check this server would pass
-    /// once the name opens, with field 3 zero or that id. A search, with no
+    /// once the name opens, with field 3 zero or that id. A member's
+    /// forward carries no check (`relay.rs`), and its id alone will do: the
+    /// server that sent it has the name open. A client's id alone will
+    /// not, since the client may be of another cluster. A search, with no
     /// allocation and no disk read.
-    fn early(&self, a: &Ask<'_>) -> bool {
-        let Some(c) = a.check.filter(|c| c.version == VERSION && c.incarnation == 0) else { return false };
-        self.opens.early(c.name, &a.resource)
+    fn early(&self, link: u32, a: &Ask<'_>) -> bool {
+        let Some(c) = a.check else {
+            return self.links.role(link) == Some(Role::Member) && self.opens.held.values().any(|h| *h == a.resource);
+        };
+        c.version == VERSION && c.incarnation == 0 && self.opens.early(c.name, &a.resource)
     }
 
     /// The front's record of line call `call` (tape kind 24): an open or

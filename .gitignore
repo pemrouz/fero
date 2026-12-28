@@ -1,5 +1,6 @@
 target/
 node_modules/
+examples/*/.fero/
 examples/*/data/
 __pycache__/
 # Made by the models' own scripts (models/call-stream/configs.py, each run.sh and mutate.py).

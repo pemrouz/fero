@@ -3,7 +3,7 @@
 Every client sees every change, as it happens. Nobody asks again, and nobody refreshes.
 
 ```sh
-node server.ts      # terminal 1
+fero run            # terminal 1
 node board.ts       # terminal 2
 node board.ts       # terminal 3
 ```

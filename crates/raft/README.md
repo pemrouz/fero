@@ -120,6 +120,11 @@ Go's unit tests are ported under [tests/go](tests/go), one Rust test per Go
 test with Go's name; `common.rs` there holds the helpers they share. They
 are compiled into the crate, so `cargo test --release -p raft` runs them.
 
+The port's own tests are under [tests/own](tests/own/mod.rs): mistakes that no
+test of Go's sees, and a row each for `raft-snapshot.2`, `.3`, `.9` and
+`raft-term-vote.3`, `.9`. The crate has no `rule!` markers, so a rule is
+switched off there by hand.
+
 etcd's 41 datadriven files are under [testdata](testdata), unchanged
 ([PROVENANCE.md](testdata/PROVENANCE.md)). Run them all with:
 

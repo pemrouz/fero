@@ -4,7 +4,7 @@ A **method** is your code, running on the server. Clients call it and get its an
 lives in one place and not in every client.
 
 ```sh
-node server.ts      # terminal 1
+fero run            # terminal 1
 node client.ts      # terminal 2
 ```
 

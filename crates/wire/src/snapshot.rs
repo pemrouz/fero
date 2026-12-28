@@ -606,7 +606,7 @@ pub fn read(bytes: &[u8]) -> Result<Read<'_>, Bad> {
     let term = r.u64()?;
     let voters = r.peers()?;
     let learners = r.peers()?;
-    if voters.iter().any(|p| learners.holds(p)) {
+    if !voters.apart(&learners) {
         return Err(Bad::Field(Refused::BadList));
     }
     let cursor = r.slots(Empty::Refused)?;

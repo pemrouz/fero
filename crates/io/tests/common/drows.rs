@@ -11,8 +11,11 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ::io::dirhost::{self, Watch};
 use ::io::kthread::Call;
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
@@ -304,6 +307,66 @@ fn two_links_hellos_share_no_nonce_bytes() -> Result<(), String> {
     check!(x[8..12] != [0; 4] && x[12..] != [0; 4], "a nonce holds zeros where a link number would go: {x:?}");
     check!(s.stop(), "the server stopped with a panic");
     Ok(())
+}
+
+/// The row that runs a process out of handles, as the links' has it (SHELL
+/// 7.2): every handle but one opened, one caller dials the host with it, so
+/// the host's accept fails with `EMFILE`; once the handles are let go, the
+/// caller must be answered with no other link to bring an event. Run only
+/// in a child process of its own (`tests/dirhost.rs`).
+pub fn a_caller_met_out_of_handles_is_taken_after() -> Result<(), String> {
+    let halts = Halts::default();
+    let dir = Scratch::new();
+    let (hosts, rendezvous) = (ports(1), free());
+    let s = Server::start(opts(&dir, "shop", &hosts, rendezvous, &halts)).map_err(|e| format!("{e}"))?;
+    check!(host_links(&[&s], &s, 1, 5_000), "the server's own link to its host is up");
+    let held = super::lrows::every_handle_but_one()?;
+    let mut t = met_out_of_handles(rendezvous)?;
+    drop(held);
+    let _ = t.set_read_timeout(Some(Duration::from_secs(2)));
+    check!(read_frame(&mut t).is_some(), "no HELLO within 2 s of the handles let go: the accept was not tried again");
+    check!(s.stop(), "the server stopped with a panic");
+    Ok(())
+}
+
+/// The same with no link at the host, as for its first caller: no beat
+/// wakes the host's thread then, so only the wait it sets itself brings it
+/// back to the caller. The host runs alone here, since a server's own link
+/// there beats. Run only in a child process of its own
+/// (`tests/dirhost.rs`).
+pub fn a_first_caller_met_out_of_handles_is_taken_after() -> Result<(), String> {
+    let (rendezvous, dials) = (free(), ::io::links::Dials::default());
+    let (watch, stop) = (Arc::new(Watch::default()), Arc::new(AtomicBool::new(false)));
+    let o = dirhost::Opts { rendezvous, beat_ms: 100, seed: [1; 16], key: [2; 16], dials };
+    let host = dirhost::start(o, watch.clone(), stop.clone()).map_err(|e| format!("the host: {e}"))?;
+    let end = Instant::now() + Duration::from_secs(2);
+    while !watch.hosting() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    check!(watch.hosting(), "the host is up");
+    let held = super::lrows::every_handle_but_one()?;
+    let mut t = met_out_of_handles(rendezvous)?;
+    drop(held);
+    let _ = t.set_read_timeout(Some(Duration::from_secs(2)));
+    check!(read_frame(&mut t).is_some(), "no HELLO within 2 s of the handles let go: the accept was not tried again");
+    stop.store(true, Ordering::Relaxed);
+    watch.wake();
+    check!(host.join().is_ok(), "the host's thread panicked");
+    Ok(())
+}
+
+/// A caller that dials `at` with the process's last handle and sends its
+/// `HELLO`: not taken while no handle is left for the host.
+fn met_out_of_handles(at: SocketAddr) -> Result<TcpStream, String> {
+    let mut t = TcpStream::connect(at).map_err(|e| format!("the dial: {e}"))?;
+    let mut f = Vec::new();
+    frame::begin(&mut f);
+    put_hello(&mut f, &Hello::caller("shop", 1, [0; 16], [0; 16], [7; 16])).map_err(|e| format!("{e:?}"))?;
+    frame::seal(&mut f, 1, &[]).map_err(|e| format!("{e:?}"))?;
+    t.write_all(&f).map_err(|e| format!("{e}"))?;
+    let _ = t.set_read_timeout(Some(Duration::from_millis(100)));
+    check!(read_frame(&mut t).is_none(), "the caller was taken with no handle left");
+    Ok(t)
 }
 
 /// `soft-directory.5` under `threads`: a resource opened is listed, and

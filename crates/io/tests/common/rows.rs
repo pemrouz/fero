@@ -6,12 +6,13 @@
 
 use std::fs;
 use std::io::Read;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use ::io::dir::Opened;
-use ::io::disk::Disk;
+use ::io::disk::{Disk, Hooked, RealDisk};
 use wire::boot;
 
 use super::fault::{Keep, Op, Who, World};
@@ -50,6 +51,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("heir_paused_before_its_marker_gives_way", heir_paused_before_its_marker_gives_way),
     ("stale_marker_race_one_holds", stale_marker_race_one_holds),
     ("three_heirs_and_a_stale_marker_one_holds", three_heirs_and_a_stale_marker_one_holds),
+    ("heir_gives_way_to_a_touch_after_its_watch", heir_gives_way_to_a_touch_after_its_watch),
+    ("marker_touched_ahead_of_the_clock_is_moved", marker_touched_ahead_of_the_clock_is_moved),
     ("release_during_a_takeover_leaves_the_lock", release_during_a_takeover_leaves_the_lock),
     ("release_removes_its_own_record", release_removes_its_own_record),
     ("release_leaves_a_record_not_its_own", release_leaves_a_record_not_its_own),
@@ -58,6 +61,10 @@ pub const ROWS: &[(&str, Row)] = &[
     ("lease_thread_stops_when_the_lock_is_gone", lease_thread_stops_when_the_lock_is_gone),
     ("epoch_is_one_past_every_name", epoch_is_one_past_every_name),
     ("epoch_is_one_past_a_markers_claim", epoch_is_one_past_a_markers_claim),
+    ("a_paused_start_takes_no_epoch_behind_a_life_that_ended", a_paused_start_takes_no_epoch_behind_a_life_that_ended),
+    ("a_paused_heir_takes_no_epoch_behind_a_life_that_died", a_paused_heir_takes_no_epoch_behind_a_life_that_died),
+    ("a_paused_heir_takes_no_epoch_behind_the_lock_it_takes", a_paused_heir_takes_no_epoch_behind_the_lock_it_takes),
+    ("a_failed_open_leaves_the_dir_free", a_failed_open_leaves_the_dir_free),
     ("only_own_epoch_names_are_made", only_own_epoch_names_are_made),
     ("old_folder_is_renamed_before_any_read", old_folder_is_renamed_before_any_read),
     ("rename_is_on_disk_before_the_folder_is_read", rename_is_on_disk_before_the_folder_is_read),
@@ -634,6 +641,55 @@ fn three_heirs_and_a_stale_marker_one_holds() -> Result<(), String> {
     Ok(())
 }
 
+/// `.5`, `.10`: a holder judged by its lease pauses past it, and wakes and
+/// touches its lock after the heir's watch and before the heir's marker.
+/// Under the marker the heir sees the touch: the holder lives, and the heir
+/// gives way.
+fn heir_gives_way_to_a_touch_after_its_watch() -> Result<(), String> {
+    let dir = Arc::new(Scratch::new());
+    let w = World::new();
+    let p = process(&w, who_ns2(4103));
+    let (held, lost) = open_with(&p, &dir).map_err(|e| format!("the holder: {e}"))?;
+    let asleep = p.pause(&[Op::ReadSmall], "lock");
+    check!(asleep.arrived(), "the holder's lease thread never came to its touch");
+    let h = process(&w, who(ME));
+    let marker = h.pause(&[Op::CreateNew], "takeover*");
+    let (h2, d2) = (Arc::clone(&h), Arc::clone(&dir));
+    let heir = thread::spawn(move || open(&h2, &d2));
+    check!(marker.arrived(), "the heir never came to its marker");
+    let before = touched(&dir.join("lock"));
+    asleep.go();
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while touched(&dir.join("lock")) == before {
+        check!(std::time::Instant::now() < until, "the holder never touched its lock");
+        thread::sleep(Duration::from_millis(1));
+    }
+    marker.go();
+    let heir = joined(heir, "the heir")?;
+    check!(held_off(&heir), "the heir of a holder that touches: {}", shown(&heir));
+    check!(lost_of(&lost).is_none(), "the holder lost its lease");
+    check!(lock_now(&dir) == held.life.lease().record_line(), "the lock changed");
+    Ok(())
+}
+
+/// `.5`: a marker left by an earlier boot whose touch lies ahead of this
+/// boot's clock, which stepped back, is stale: no process holds its file,
+/// and nothing touches a marker, so no wait would tell more.
+fn marker_touched_ahead_of_the_clock_is_moved() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let before = Who { boot: "boot-0".into(), ..who(ME) };
+    plant(&dir, "lock", &lock_line(&before, 3), OLD);
+    plant(&dir, "takeover", &marker_line(&before, 4), OLD);
+    let ahead = SystemTime::now() + OLD;
+    fs::File::options().write(true).open(dir.join("takeover")).unwrap().set_modified(ahead).unwrap();
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(r.is_ok(), "not taken: {}", shown(&r));
+    check!(!dir.join("takeover").exists(), "a marker is left");
+    Ok(())
+}
+
 /// `.12`: a holder judged by its lease stops touching (it paused); an heir
 /// judges it stale, claims the marker, looks again and pauses before it
 /// removes the lock. The holder wakes and releases, and a new starter
@@ -783,6 +839,136 @@ fn epoch_is_one_past_a_markers_claim() -> Result<(), String> {
     let a = process(&w, who(ME));
     let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
     check!(o.life.epoch() == 10, "epoch {}", o.life.epoch());
+    Ok(())
+}
+
+/// `.13`, `.15`: a start names its epoch and pauses before it links its
+/// lock. Another life opens the dir meanwhile, writes a segment and ends,
+/// by `end`. The start that wakes must take a higher epoch than that life
+/// had, and be handed its folder: with a lower one it would neither rename
+/// nor read it, and every row and vote of that life would be forgotten.
+/// Paused before its side file, whose name counts too, it has the very epoch
+/// that life takes.
+fn paused_before_its_link(end: fn(&World, Opened) -> Result<(), String>) -> Result<(), String> {
+    for (op, name) in [(Op::HardLink, "lock"), (Op::CreateNew, "lock.*")] {
+        paused_before(op, name, end).map_err(|e| format!("paused at {op:?}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// One such pause, at the start's call `op` on `name`.
+fn paused_before(op: Op, name: &str, end: fn(&World, Opened) -> Result<(), String>) -> Result<(), String> {
+    let dir = Arc::new(Scratch::new());
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let link = a.pause(&[op], name);
+    let (a2, d2) = (Arc::clone(&a), Arc::clone(&dir));
+    let first = thread::spawn(move || open(&a2, &d2));
+    check!(link.arrived(), "the first start never came to its pause");
+    let b = process(&w, who(OTHER));
+    let o = open(&b, &dir).map_err(|e| format!("the second start: {e}"))?;
+    let (epoch, member) = (o.life.epoch(), o.life.member());
+    drop(o.life.create(&format!("journal-{epoch}-1")).map_err(|e| format!("{e}"))?);
+    grow(&o.life.folder().join(format!("journal-{epoch}-1")), 100);
+    end(&w, o)?;
+    link.go();
+    let o = joined(first, "the first start")?.map_err(|e| format!("the first start: {e}"))?;
+    let mine = o.life.epoch();
+    check!(mine > epoch, "it took epoch {mine} after a life of epoch {epoch}, and was given {:?}", retired_of(&o));
+    let n = read_in(&o, epoch, &format!("journal-{epoch}-1"), 0)?;
+    check!(n == 100 && o.life.member() == member, "it read {n} of 100 of the life before it");
+    Ok(())
+}
+
+fn a_paused_start_takes_no_epoch_behind_a_life_that_ended() -> Result<(), String> {
+    paused_before_its_link(|_, o| o.life.release().map(|_| ()).map_err(|e| format!("release: {e}")))
+}
+
+fn a_paused_heir_takes_no_epoch_behind_a_life_that_died() -> Result<(), String> {
+    paused_before_its_link(|w, o| {
+        w.kill(OTHER);
+        drop(o);
+        Ok(())
+    })
+}
+
+/// `.13`: the life that came meanwhile stopped before it made its folder.
+/// A holder judged by its lease may wake there, and it renames each live
+/// folder of a lower epoch than its own: the heir's, if the heir took one.
+fn a_paused_heir_takes_no_epoch_behind_the_lock_it_takes() -> Result<(), String> {
+    let dir = Arc::new(Scratch::new());
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let link = a.pause(&[Op::HardLink], "lock");
+    let (a2, d2) = (Arc::clone(&a), Arc::clone(&dir));
+    let heir = thread::spawn(move || open(&a2, &d2));
+    check!(link.arrived(), "the start never came to its link");
+    let b = process(&w, who_ns2(4103));
+    let after = b.pause(&[Op::CreateDir], "e*");
+    let (b2, d3) = (Arc::clone(&b), Arc::clone(&dir));
+    let holder = thread::spawn(move || open(&b2, &d3));
+    check!(after.arrived(), "the second start never came to its folder");
+    let epoch = lock_epoch(&dir)?;
+    b.quiet_touches();
+    link.go();
+    let o = joined(heir, "the heir")?.map_err(|e| format!("the heir: {e}"))?;
+    let mine = o.life.epoch();
+    after.go();
+    let _ = joined(holder, "the second start")?;
+    check!(mine > epoch, "it took epoch {mine} after a lock of epoch {epoch}");
+    check!(o.life.folder().is_dir(), "the heir's folder was renamed");
+    Ok(())
+}
+
+/// The epoch `lock` carries now.
+fn lock_epoch(dir: &Scratch) -> Result<u64, String> {
+    let line = lock_now(dir);
+    let k = line.split(" epoch=").nth(1).and_then(|r| r.split(' ').next()?.parse().ok());
+    k.ok_or_else(|| format!("the lock holds {line:?}"))
+}
+
+/// SHELL 2.4: an open that fails lets the lock go. Each disk call of an
+/// open of an empty dir, and of a takeover, fails once in turn, with the
+/// process living on: the next open must take the dir, not find it held by
+/// the very process that failed, and must be given the old folder.
+fn a_failed_open_leaves_the_dir_free() -> Result<(), String> {
+    let me = ::io::lease::Me::read(&RealDisk).map_err(|e| format!("me: {e}"))?;
+    let gone = Who { pid: 4_194_311, start: 1, boot: me.boot, ns: me.ns, host: Some(me.host) };
+    let mut left = Vec::new();
+    for heir in [false, true] {
+        for n in 0.. {
+            let dir = Scratch::new();
+            if heir {
+                life_folder(&dir, "e3", 3, M3, &[(1, 100)]);
+                plant(&dir, "lock", &lock_line(&gone, 3), OLD);
+                plant(&dir, "takeover", &marker_line(&gone, 4), OLD);
+            }
+            let failed = Arc::new(Mutex::new(None));
+            let (f2, opener, calls) = (Arc::clone(&failed), thread::current().id(), AtomicU64::new(0));
+            let hook = move |op, path: &Path| {
+                if thread::current().id() != opener || calls.fetch_add(1, Ordering::Relaxed) != n {
+                    return Ok(());
+                }
+                *f2.lock().unwrap() = Some(format!("{op:?} {}", path.display()));
+                Err(std::io::Error::from_raw_os_error(nix::errno::Errno::EIO as i32))
+            };
+            let first = dir::open(Arc::new(Hooked { hook, free: None }), dir.path(), &opts(), super::hook().0);
+            let Some(failed) = failed.lock().unwrap().take() else { break };
+            if first.is_ok() {
+                continue;
+            }
+            let next = dir::open(Arc::new(RealDisk), dir.path(), &opts(), super::hook().0);
+            match &next {
+                Err(e) => left.push(format!("heir {heir}, call {n}, {failed}: {e}")),
+                Ok(o) if heir => {
+                    let read = read_in(o, 3, "journal-3-1", 0)?;
+                    check!(read == 100 && o.life.member() == M3, "heir, call {n}, {failed}: read {read} of 100");
+                }
+                Ok(_) => {}
+            }
+        }
+    }
+    check!(left.is_empty(), "{} failed calls leave the dir held, the first: {}", left.len(), left[0]);
     Ok(())
 }
 

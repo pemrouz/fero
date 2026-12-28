@@ -518,7 +518,7 @@ impl<'a> Reader<'a> {
         let incarnation = r.varint()?;
         let voters = r.peers()?;
         let learners = r.peers()?;
-        if voters.iter().any(|p| learners.holds(p)) {
+        if !voters.apart(&learners) {
             return Err(Refused::BadList);
         }
         let leader = r.u64()?;

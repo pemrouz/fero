@@ -4,21 +4,21 @@ Three servers keep the shop together. Every sale is copied to all three, and it 
 them have it on disk. So any one can die, and the shop stays open.
 
 ```sh
-node server.ts 1      # terminal 1
-node server.ts 2      # terminal 2
-node server.ts 3      # terminal 3
-node till.ts          # terminal 4: sells a tea every 50 ms
+fero run --copies 3      # terminal 1: three servers
+node till.ts             # terminal 2: sells a tea every 50 ms
 ```
 
-Each server prints its pid, and what it leads. It says so again whenever that changes:
+Ask in a third terminal how the servers of `sales` are doing:
 
-```text a server
-server 1 is up, pid 4242
-server 1 leads nothing
-server 1 leads sales/0, sales/1, totals/0
+```text fero ls sales
+server  pid   state  leads    behind
+1       4242  up     sales/0  nothing
+2       4243  up     -        nothing
+3       4249  up     sales/1  nothing
+fine: a write needs 2 of 3 servers, and 3 are up
 ```
 
-Now kill the server whose last line names `sales/0`, the hard way, as a crash would:
+Now kill the one that leads `sales/0`, the hard way, as a crash would:
 
 ```sh
 kill -9 4242
@@ -33,8 +33,8 @@ sold 212, failed 0, total 212
 sold 240, failed 0, total 240
 ```
 
-Start the dead server again with the same command. It catches up from the other two by itself. Then
-you can kill another one.
+`fero run` starts the dead server again. It takes a while to come up, to be sure that the old process
+is gone, and then it catches up from the other two by itself. Then you can kill another one.
 
 Type `stop` in the till's terminal to end the day. It compares its own list of sales with what the
 servers kept:
@@ -47,16 +47,13 @@ The books keep the earlier days too, so on a second day they hold more than you 
 
 ## What to look at
 
-- `hosts` names all three servers, in the same order everywhere, and `me` is a server's own place
-  in that list, from 0. A client gets the whole list too, and finds its way when one is gone.
+- `server.ts` says nothing of three servers. All three run the same file, and the till finds its way
+  when one is gone.
 - The rows of a resource are kept in two **groups**, `sales/0` and `sales/1`, and a server **leads**
   each: it decides the order of writes there. When it dies, another takes over.
 - A sale not yet answered when the leader died may end `failed`, with the code `unknown`: it may
   be on the books or not. Read the row to know.
 - The total counts each sale once, though the server that was adding it up has died.
-- A server started again after a crash waits up to 10 seconds before it is `up`, to be sure the old
-  process is gone.
 - With two of three servers dead nothing can be written, since no majority is left. Writing goes on
   when one is back.
-- **Never delete one server's folder while the others run.** To start from nothing, stop all three
-  and delete `data/`.
+- To start from nothing, stop `fero run` and delete `.fero/`, never one server's folder in it alone.

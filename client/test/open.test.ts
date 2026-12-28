@@ -5,14 +5,16 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { SESSIONS } from '../src/opens.ts'
 import { AGAIN_MS } from '../src/net.ts'
-import { GAP, MOVED } from '../src/codec/code.ts'
+import { CONFLICT, GAP, MOVED } from '../src/codec/code.ts'
 import { FeroError, streamHex } from '../src/error.ts'
 import { open, useClient } from '../src/index.ts'
 import { binds, install, seeded, uninstall } from '../src/world.ts'
 import { readFrame, HELLO, ASK } from '../src/codec/frame.ts'
 import { readHello } from '../src/codec/link.ts'
 import { readAsk } from '../src/codec/ask.ts'
-import { Script, keyIn, layout, opened, settle, settled } from './script.ts'
+import { type Ack } from '../src/handle.ts'
+import { versionText } from '../src/codec/version.ts'
+import { Script, type Any, answer, keyIn, layout, opened, settle, settled } from './script.ts'
 
 /** A rejection's FeroError code, or the error itself when it is not one. */
 const codeOf = async (p: PromiseLike<unknown>): Promise<unknown> => {
@@ -416,4 +418,53 @@ test('a refused open with no other resource leaves nothing: its links close, the
     assert.deepEqual(s.got.slice(n).map((g) => [g.address, g.ask.kind]), [['b', 'hint'], ['b', 'hint'], ['b', 'write']],
       `${what}: the open's hint, #sessions' and one register go to the new host`)
   }
+})
+
+test('destroy() of a resource\'s last handle ends nothing of another resource: its write in flight, and its set(fn) that waits to read again, go on (open.6)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const stock = await opened(s, 'stock')
+  const [k, k2] = [keyIn(0), keyIn(1)]
+  s.put({ [k]: 1 }, 'stock')
+  const row = (stock.data as Any)[k]
+  row.connect()
+  s.pump()
+  await settle()
+  s.auto.writes = false
+  const fn = stock.set([k], (now: unknown) => Number(now) + 1)
+  await settle()
+  // A conflict past what the selection holds: it waits for the row's next version.
+  await answer(s, s.last(), { code: CONFLICT, current: { epoch: 0, seq: 2 } })
+  const w = stock.set([k2], 7)
+  await settle()
+  const out = s.last()
+  await f.destroy()
+  await settle()
+  assert.equal(await settled(fn), false, 'the set(fn) waits on')
+  assert.equal(await settled(w), false, 'the write is still out')
+  await answer(s, out, { version: { epoch: 0, seq: 1 } })
+  assert.equal((await w).version, versionText(0, 1))
+  s.put({ [k]: 10 }, 'stock')
+  await settle()
+  await answer(s, s.last(), { version: { epoch: 0, seq: 3 } })
+  s.put({ [k]: 11 }, 'stock')
+  await settle()
+  assert.equal((await fn as Ack).version, versionText(0, 3), 'read again, and written')
+})
+
+test('once the last resource has ended or was refused, the client asks for no tick: no lease and no lookup is due (2.2)', async () => {
+  const refused = new Script({ lease: true })
+  refused.wrongCluster.add('orders')
+  const p = open('orders', { hosts: 'a' }, refused.client)
+  refused.pump()
+  assert.equal(await codeOf(p), 'wrong-cluster')
+  assert.equal(refused.client.due(), null)
+  // A directory that lists nothing: the lookups of the open and of `#sessions` go on until it ends.
+  const s = new Script({ lease: true })
+  const q = open('orders', {}, s.client)
+  s.pump()
+  assert.equal(s.client.finding(), true)
+  s.client.end()
+  assert.equal(await codeOf(q), 'destroyed')
+  assert.deepEqual([s.client.finding(), s.client.due()], [false, null])
 })

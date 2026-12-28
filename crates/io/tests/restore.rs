@@ -529,6 +529,39 @@ fn a_read_back_past_a_mebibyte_gives_its_top_part() {
     j.stop();
 }
 
+/// A voter far behind is asked for the top of its gap again and again
+/// (spec/SHELL.md 2.6, "Read-backs"), so each part opens the segments that
+/// hold it, and the newest, not every one its range runs over.
+#[test]
+fn a_read_back_of_a_long_range_opens_the_segments_of_its_top_part_alone() {
+    use kernel::{Back, RowBody};
+    const BIG: JDials = JDials { segment: 3 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20 };
+    let mut m = Machine::new();
+    let (_d, o) = m.life().unwrap();
+    let b = booted(&o).unwrap();
+    let Opened { life, retired } = o;
+    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), BIG).unwrap();
+    let mut reader = JournalReader::new(retired, &b, life.files(), BIG.piece);
+    for index in 1..=40u64 {
+        let batch = common::jr::batch(GA, 3 * index, 3, 300 << 10, u8::try_from(index).unwrap());
+        let row = Row { chain: index, group: GA, body: RowBody::Entry { index, term: 1, batch } };
+        send(&j, vec![row], true).unwrap();
+        mark(&j, index).unwrap();
+    }
+    let all = u64::try_from(firsts(life.folder(), 1).len()).unwrap();
+    assert!(all >= 5, "{all} segments");
+    // As Node asks: from the voter's place up to a floor that each part lowers.
+    let (mut last, mut parts) = (40, 0);
+    while last > 1 {
+        let read = reader.back(&Back { group: GA, voter: 1, first: 1, last }, 40).unwrap().unwrap();
+        assert_eq!(read.chains, (read.first..=last).collect::<Vec<_>>());
+        (last, parts) = (read.first, parts + 1);
+    }
+    let opened = reader.opened();
+    assert!(opened <= 3 * parts, "{parts} parts of {all} segments opened {opened}");
+    j.stop();
+}
+
 /// SHELL 2.14's `journal-unreadable` (132, since V5-59): a read the
 /// journal cannot answer comes back from the reader's thread as that
 /// named stop, which the kernel thread halts on, so the process exits with

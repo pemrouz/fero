@@ -172,10 +172,11 @@ test('the main thread keeps each id, gives fresh sub numbers above app code\'s, 
     line.takes.push(take([BATCH, batch(4, 0, 1)], [ENDED, ended(4, 142)]))
     m.turn()
     assert.deepEqual([batches, ends], [0, 0], 'dropped')
-    // Still dropped in the next loop, which may hold what Node gathered before the END.
-    line.takes.push(take([BATCH, batch(4, 0, 2)]))
+    // However late: the group's thread gathers by itself, so turns with others' items may pass first.
+    for (let i = 0; i < 3; i++) m.turn()
+    line.takes.push(take([BATCH, batch(4, 0, 2)], [ENDED, ended(4, 142)]))
     m.turn()
-    assert.equal(batches, 0)
+    assert.deepEqual([batches, ends], [0, 0], 'dropped, however late')
     m.unsub(9)
     assert.equal(line.calls.filter((c) => c.call === 'sub').length, 4, 'a sub never made sends nothing')
   })
@@ -445,5 +446,19 @@ test('derive() refuses a name that already derives on the main thread, until its
     await again.stop()
     await other.stop()
     await settle()
+  })
+})
+
+test('derive() refuses a name with no UTF-8 form bad-arg before it opens or holds anything (2.1)', async () => {
+  await withMain(async (line, m) => {
+    const orders = await handle(line, m, 'orders', 1)
+    const totals = await handle(line, m, 'totals', 2)
+    for (let i = 0; i < 2; i++) {
+      assert.throws(() => derive(orders, totals, () => undefined, { name: 'by-\ud800' }), (e: unknown) => e instanceof FeroError && e.code === 'bad-arg' && !/already runs/.test(e.message))
+    }
+    assert.equal(line.calls.filter((c) => c.call === 'open' && c.name === GROUPS).length, 0, 'nothing opened for a refusal')
+    await orders.destroy()
+    await totals.destroy()
+    assert.deepEqual(line.calls.filter((c) => c.call === 'close').map((c) => (c as { res: number }).res), [1, 2], 'nothing held: the app\'s destroy closes both')
   })
 })

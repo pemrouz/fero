@@ -9,15 +9,13 @@ import { type Opened } from '../../../client/src/index.ts'
 import { GROUPS } from '../../../client/src/key.ts'
 import { EXPIRED, RETRY } from '../../../client/src/codec/code.ts'
 import { FeroError } from '../../../client/src/error.ts'
-import { Writer } from '../../../client/src/codec/num.ts'
-import { putBatch } from '../../../client/src/codec/batch.ts'
 import { type Change } from '../../../client/src/codec/change.ts'
-import { type LogRecord } from '../../../client/src/codec/record.ts'
-import { type End, type Sub, readSub } from '../../../client/src/codec/flow.ts'
-import { MESSAGE_HEAD } from '../../../client/src/codec/frame.ts'
+import { type Sub } from '../../../client/src/codec/flow.ts'
+import { soon } from '../../../client/src/world.ts'
 import { versionText } from '../../../client/src/codec/version.ts'
 import { slotOfText } from '../../../client/src/codec/slot.ts'
 import { type Groups, server } from './groups.ts'
+import { SRC, Source, field, set } from './source.ts'
 import { hid, namePart, partitionOf, sid } from '../issue.ts'
 import { claimRow, homeSlot } from '../marks.ts'
 import { type Entry, type Loop, options, start } from '../derive.ts'
@@ -28,8 +26,6 @@ const NAME = 'by-day'
 const H = namePart(NAME)
 const HOME = homeSlot(NAME)
 const SOURCE = 'orders'
-const SRC = new Uint8Array(16).fill(7)
-const NONE = new Uint8Array(0)
 
 /** Source keys: two of group 0 in distinct slots, one of group 1. */
 const keysIn = (group: number, n: number): string[] => {
@@ -54,66 +50,6 @@ const SA1 = slotOfText(A1)
 const OUT = ((): string => {
   for (let i = 0; ; i++) if (slotOfText(`o${i}`) !== HOME) return `o${i}`
 })()
-
-/** A whole-row write, a field write or a remove of source row `k`. */
-const set = (k: string, value: unknown): Change => ({ type: 'update', rows: [k], path: [], at: null, value })
-const field = (k: string, f: string, value: unknown): Change => ({ type: 'update', rows: [k], path: [f], at: null, value })
-
-/** The source behind a stub of call 3: its batches, served to each SUB from its start, as flow's log read does. */
-class Source implements Feed {
-  readonly subs: { sub: Sub, fed: Fed, closed: boolean, served: number }[] = []
-  readonly batches: { group: number, bytes: Uint8Array }[] = []
-  readonly #seq = new Map<number, number>()
-  #n = 100
-  #base = [1, 1]
-  time = 1_700_000_000_000
-
-  nextSub(): number { return ++this.#n }
-  sub(message: Uint8Array, fed: Fed): void {
-    this.subs.push({ sub: readSub(message.subarray(MESSAGE_HEAD)), fed, closed: false, served: 0 })
-  }
-  close(sub: number): void {
-    const x = this.subs.find((y) => y.sub.sub === sub)
-    if (x === undefined) throw new Error(`closed sub ${sub}, which was never made`)
-    x.closed = true
-  }
-
-  /** The subscriptions open now. */
-  live(): { sub: Sub, fed: Fed, closed: boolean, served: number }[] { return this.subs.filter((x) => !x.closed) }
-
-  /** A batch of group `group`: each change takes its slot's next sequence, or each record is as given. */
-  commit(group: number, recs: readonly (Change | { outcome: string } | LogRecord)[]): void {
-    const records = recs.map((r): LogRecord => {
-      if ('seq' in r) return r
-      const k = 'outcome' in r ? r.outcome : r.rows[0] as string
-      const s = slotOfText(k)
-      const seq = (this.#seq.get(s) ?? 0) + 1
-      this.#seq.set(s, seq)
-      if ('outcome' in r) return { seq, more: NONE, body: { kind: 'outcome', numbers: { stream: 1n, number: seq, floor: 0 }, rows: [k], outcome: { kind: 'refusal', code: 50 } }, tail: NONE }
-      return { seq, more: NONE, body: { kind: 'change', numbers: { stream: 1n, number: seq, floor: 0 }, change: r }, tail: NONE }
-    })
-    const w = new Writer(256)
-    putBatch(w, { resource: SRC, group, term: 1, base: this.#base[group] as number, time: this.time }, records)
-    this.#base[group] = (this.#base[group] as number) + records.length
-    this.batches.push({ group, bytes: w.copy() })
-  }
-
-  /** Each open SUB gets the batches of its group it has not had, as a take hands them on. */
-  serve(): void {
-    for (const x of this.live()) {
-      const mine = this.batches.filter((b) => b.group === x.sub.group)
-      for (; x.served < mine.length; x.served++) x.fed.batch({ id: SRC, group: x.sub.group }, (mine[x.served] as { bytes: Uint8Array }).bytes)
-    }
-  }
-
-  /** The server ends the open SUB of `group`. */
-  end(group: number, e: Omit<End, 'sub'>): void {
-    const x = this.live().find((y) => y.sub.group === group)
-    if (x === undefined) throw new Error(`no open SUB of group ${group}`)
-    x.closed = true
-    x.fed.end({ ...e, sub: x.sub.sub })
-  }
-}
 
 interface World {
   s: Script
@@ -617,6 +553,97 @@ test('stop() settles while a start waits on a take or a life on a join, and writ
   assert.ok(await settled(halted))
   assert.equal(j.loop.lag, 0)
   assert.deepEqual(j.src.live(), [])
+})
+
+/** What rejected with no handler while `run` went, which ends a live server's process. */
+const unhandled = async (run: () => Promise<void>): Promise<unknown[]> => {
+  const out: unknown[] = []
+  const hear = (e: unknown): void => { out.push(e) }
+  process.on('unhandledRejection', hear)
+  try {
+    await run()
+    // Node tells of a rejection once the microtasks are done.
+    await new Promise<void>((ok) => { soon(ok) })
+  } finally {
+    process.off('unhandledRejection', hear)
+  }
+  return out
+}
+
+test('fn that stops its deriver and then rejects leaves no rejection unhandled (derive-loop.9)', async () => {
+  const w = await world(async (_e, x) => {
+    void x.loop.stop()
+    throw new Error('fn threw')
+  }, { before: (b) => { b.src.commit(0, [set(A0, 1)]) } })
+  assert.deepEqual(await unhandled(() => go(w, 8)), [])
+  assert.ok(await settled(w.loop.done))
+})
+
+test('no record runs once its life has ended, whichever microtask the end comes in', async () => {
+  for (let n = 0; n < 12; n++) {
+    let stopped = false
+    let after = 0
+    const w = await world(() => { if (stopped) after++ })
+    await go(w, 8)
+    w.src.commit(0, [set(A0, 1), set(A0, 2), set(A0, 3)])
+    w.src.serve()
+    for (let i = 0; i < n; i++) await Promise.resolve()
+    stopped = true
+    const done = w.loop.stop()
+    await go(w, 2)
+    assert.ok(await settled(done))
+    assert.equal(after, 0, `stopped ${n} microtasks after the batch`)
+  }
+})
+
+test('stop() while the home row is under way: its answer comes with the row applied, and no claim follows (2.1)', async () => {
+  const w = await world(() => undefined, { before: (b) => { b.hold.groups = true } })
+  await go(w, 4)
+  assert.ok(await settled(w.loop.stop()))
+  // One take brings the row and the answer, as on the server that leads `#groups`.
+  w.g.answer()
+  w.g.take()
+  w.hold.groups = false
+  await go(w, 8)
+  assert.ok(w.g.log.some((x) => x.startsWith('write home:')), 'the home row was already sent')
+  assert.ok(!w.g.log.includes(`write ${claimRow(H)}`), 'nothing is written after the stop')
+})
+
+test('fn that stops its deriver and then writes sends nothing: the write is refused (2.1)', async () => {
+  const said: unknown[] = []
+  const w = await world((e, x) => {
+    if (e.value === 2) void x.loop.stop()
+    x.t.set([OUT], e.value, { from: e }).then(() => { said.push(e.value) }, () => { said.push('refused') })
+  })
+  await go(w, 8)
+  // Record 1 joins the slot, so record 2's write has nothing to wait for.
+  for (const v of [1, 2]) {
+    w.src.commit(0, [set(A0, v)])
+    await go(w, 8)
+  }
+  assert.ok(await settled(w.loop.done))
+  const sent = w.s.got.map((x) => x.ask.item).filter((i) => i?.kind === 'write' && i.write.change.rows[0] === OUT)
+  assert.equal(sent.length, 1, 'the write made after the stop was sent')
+  assert.deepEqual(said, [1, 'refused'])
+})
+
+test('stop() while the claim is under way: another process of the name wins it, and no home row is written again (2.1)', async () => {
+  const w = await world(() => undefined)
+  const claims = (): boolean => w.s.got.some((x) => x.ask.item?.kind === 'write' && x.ask.item.write.change.rows[1] === claimRow(H))
+  for (let i = 0; i < 20 && !claims(); i++) {
+    w.g.answer()
+    w.g.take()
+    await settle()
+    w.s.pump()
+  }
+  assert.ok(claims(), 'the claim is sent')
+  // The other process's claim commits first, and the stop comes before this one's answer.
+  w.g.put(partitionOf(TARGET, H), claimRow(H), { name: NAME })
+  assert.ok(await settled(w.loop.stop()))
+  const at = w.g.log.length
+  await go(w, 8)
+  const after = w.g.log.slice(at).filter((x) => x.startsWith('write '))
+  assert.deepEqual(after, [`write ${claimRow(H)}`], 'nothing but the claim already sent is written after the stop')
 })
 
 test('a SUB that throws closes the life\'s SUBs already open before the throw goes on', async () => {

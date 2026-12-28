@@ -77,7 +77,7 @@ fn a_clients_link_under_tls() -> Result<(), String> {
     let dir = Scratch::new();
     let k = keys(&dir, "fero test authority", true)?;
     let hosts = ports(1);
-    let mut side = Side::start_with(&hosts, 0, DIALS, 64, Some(k.clone()))?;
+    let mut side = Side::start_with(&hosts, 0, DIALS, 64, Some(k.clone()), false)?;
     let addr = side.links().local_addr();
     let mut c = ClientLink::new(connect(addr), Some(&k), addr.ip()).map_err(|e| format!("the handshake: {e}"))?;
     check!(their_hello(&mut c)? == lower_than_none(&hosts), "the server's HELLO names another member");
@@ -114,7 +114,7 @@ fn a_slow_clients_frames_come_whole() -> Result<(), String> {
     let dir = Scratch::new();
     let k = keys(&dir, "fero test authority", true)?;
     let hosts = ports(1);
-    let mut side = Side::start_with(&hosts, 0, DIALS, 64, Some(k.clone()))?;
+    let mut side = Side::start_with(&hosts, 0, DIALS, 64, Some(k.clone()), false)?;
     let addr = side.links().local_addr();
     let mut c = ClientLink::new(connect(addr), Some(&k), addr.ip()).map_err(|e| format!("the handshake: {e}"))?;
     their_hello(&mut c)?;
@@ -146,7 +146,7 @@ fn a_client_of_another_authority_is_refused() -> Result<(), String> {
     let k = keys(&dir, "fero test authority", true)?;
     let other = keys(&dir, "another authority", false)?;
     let hosts = ports(1);
-    let mut side = Side::start_with(&hosts, 0, QUIET, 64, Some(k))?;
+    let mut side = Side::start_with(&hosts, 0, QUIET, 64, Some(k), false)?;
     let addr = side.links().local_addr();
     let made = ClientLink::new(connect(addr), Some(&other), addr.ip());
     check!(made.is_err(), "a client that trusts another authority ended its handshake");

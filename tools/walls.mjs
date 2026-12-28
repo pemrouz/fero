@@ -29,8 +29,8 @@
 //      each by one plain string, and names no loader. So the packed test can strip an example and
 //      point that one path at the package. A check.ts may import `../lib.ts` too, what the checks
 //      share. Every file under examples/ is .ts, .json or .md, none
-//      a link, hidden or in node_modules; an example's own `data/` folder, where its servers keep
-//      their dirs and which git leaves out, is not read.
+//      a link, hidden or in node_modules; an example's own `.fero/` and `data/` folders, where its
+//      servers keep their rows and which git leaves out, are not read.
 //   6. A browser loads client/ alone (BUILD 2.1), so the import cone of client/src/index.ts, each
 //      import and import() by a path (an `import type` is taken away by a strip, and left out),
 //      names no `node:` module or Node built-in, and no module of it has an `await` at its top
@@ -74,6 +74,8 @@ const LINE_FILE = 'server/line.ts'
 const OPEN_FILE = 'server/open.ts'
 const BACKING = 'server/backing.ts'
 const EXAMPLES = 'examples'
+/** Where an example's servers keep their rows: under `fero run`, and started by hand. */
+const ROWS = ['.fero', 'data']
 const EXAMPLES_LIB = `${EXAMPLES}/lib.ts`
 const ENTRY = 'server/index.ts'
 const BROWSER_ENTRY = 'client/src/index.ts'
@@ -381,9 +383,10 @@ export function walls(root) {
       const r = `${rel}/${name}`
       const st = fs.lstatSync(path.join(root, r))
       if (st.isSymbolicLink()) say(5, r, 1, 'a link: the walls follow no link')
+      else if (depth === 1 && st.isDirectory() && ROWS.includes(name)) continue
       else if (name.startsWith('.')) say(5, r, 1, 'a hidden file or folder')
       else if (name === 'node_modules') say(5, r, 1, 'a node_modules folder')
-      else if (st.isDirectory()) { if (!(depth === 1 && name === 'data')) walkExamples(r, depth + 1) }
+      else if (st.isDirectory()) walkExamples(r, depth + 1)
       else if (name.endsWith('.ts') && !/\.[cm]ts$/.test(name)) shown.push(r)
       else if (!KEPT.test(name)) say(5, r, 1, 'a file that is not .ts, .json or .md')
     }
@@ -680,7 +683,7 @@ const LET_IN = [
   ['the world reaching anything', { 'world/x.ts': "import { r } from './run.ts'\nexport const n = import(String(r))" }],
   ['Node\'s half outside the browser\'s cone', { 'client/src/node.ts': "import net from 'node:net'\nexport const n = await Promise.resolve(net.connect)", 'client/src/live.ts': "import { n } from './node.ts'\nexport const l = n" }],
   ['a type of Node\'s half, an async function and an async arrow in the browser\'s cone', { 'client/src/node.ts': "import net from 'node:net'\nexport type Half = typeof net.connect", 'client/src/lens.ts': "import type { Half } from './node.ts'\nexport const s: Half | null = null\nexport async function f() { await 1 }\nexport const g = async () => await 2\nexport const h = { await: 1, s: 'await 3' }\nexport const i = `await ${1}`\n// await 4" }],
-  ['an example\'s own imports, and its servers\' dirs', { 'examples/01/a.ts': "import fs from 'node:fs'\nimport { fero } from '../../server/index.ts'\nimport { b } from './b.ts'\nexport const a = [fs, fero, b, process.argv]", 'examples/01/b.ts': 'export const b = 1', 'examples/01/check.ts': "import { c } from '../lib.ts'\nexport const d = c", 'examples/lib.ts': "import { fero } from '../server/index.ts'\nexport const c = fero", 'examples/01/README.md': '# 01', 'examples/package.json': '{}', 'examples/01/data/1/journal.bin': 'x' }],
+  ['an example\'s own imports, and its servers\' dirs', { 'examples/01/a.ts': "import fs from 'node:fs'\nimport { fero } from '../../server/index.ts'\nimport { b } from './b.ts'\nexport const a = [fs, fero, b, process.argv]", 'examples/01/b.ts': 'export const b = 1', 'examples/01/check.ts': "import { c } from '../lib.ts'\nexport const d = c", 'examples/lib.ts': "import { fero } from '../server/index.ts'\nexport const c = fero", 'examples/01/README.md': '# 01', 'examples/package.json': '{}', 'examples/01/data/1/journal.bin': 'x', 'examples/01/.fero/1/log': 'x' }],
 ]
 
 function plantTree(dir, extra) {

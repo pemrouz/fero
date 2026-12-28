@@ -5,13 +5,21 @@
 //! Node does not call `snap.rs` yet (HEAL 6), so no world reaches its
 //! markers and `sim-run kernel-events --off` turns no table red for
 //! them: these rows are their bites.
+//!
+//! Beside the rows, a cut whose saved copies pass 4 GiB, which wants about
+//! 10 GB of memory:
+//!
+//!     cargo test --release -p kernel --test snap -- --ignored
 
 extern crate alloc;
 
 mod common;
 mod snaps;
 
+use kernel::snap::{Cut, Piece, PIECE};
 use rule::plants::Plants;
+use snaps::{enc, key, Copy, Op, OPTS, W, WRITERS};
+use wire::value::Value;
 
 /// Each id with a marker in `snap.rs`, and a row its off form must turn
 /// red; an id listed twice must turn both red. HEAL 4's tests, the
@@ -53,4 +61,52 @@ fn every_row_is_green_and_each_marker_bites() {
         ..Plants::NONE
     };
     plants.check();
+}
+
+/// While a cut is open each row it holds is edited once, so the cut saves
+/// every row's value: more than 4 GiB of them. The cut hands each out as
+/// it stood at its index.
+#[test]
+#[ignore = "wants about 10 GB of memory: run it alone, in release"]
+fn a_cut_whose_saved_values_pass_4_gib_ends_right() {
+    // A batch takes at most 1 MiB in.
+    const ROWS: u32 = 4_400;
+    const SIZE: usize = 1_000_000;
+    let write = |k: u32, op: Op, number: u64, before: u64| W {
+        part: "a".into(),
+        row: format!("r{k:05}"),
+        op,
+        stream: WRITERS[0],
+        number,
+        before,
+        copy: 0,
+    };
+    let mut l = Copy::leader(&OPTS);
+    let put = |l: &mut Copy, k: u32, op: Op, cut: Option<&mut Cut>| {
+        let at = l.last();
+        l.write(&[write(k, op, at + 1, at)], 1_000 + at, cut).expect("a batch");
+        // The log goes, or it would hold every row once more.
+        l.base = (at + 1, 1);
+        l.log.clear();
+    };
+    let old = Value::Object(vec![("b".into(), Value::Bytes(vec![7; SIZE])), ("f".into(), Value::Int(1))]);
+    for k in 0..ROWS {
+        put(&mut l, k, Op::Set(old.clone()), None);
+    }
+    let bytes = enc(&old);
+    let mut cut = Cut::open(&l.g);
+    for k in 0..ROWS {
+        put(&mut l, k, Op::Field("f", Value::Int(2)), Some(&mut cut));
+    }
+    let (mut piece, mut rows) = (Piece::new(), 0);
+    while !cut.done() {
+        piece.clear();
+        cut.piece(&l.g, &l.c, PIECE, &mut piece);
+        for r in piece.rows() {
+            assert_eq!(r.key, key("a", &format!("r{rows:05}")), "row {rows}'s key");
+            assert!(r.bytes == bytes, "row {rows}'s value is not the one at the cut's index");
+            rows += 1;
+        }
+    }
+    assert_eq!(rows, ROWS, "the rows cut");
 }

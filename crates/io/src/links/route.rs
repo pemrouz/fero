@@ -15,7 +15,7 @@ use wire::link::Role;
 use wire::parts::Parts;
 use wire::tape::{put_rising, Hand};
 
-use super::{Arrived, Conn, State, Ups, Worker};
+use super::{Arrived, Conn, Ups, Worker};
 
 /// What the hub tells each link thread under `group` (pick 7), each
 /// answered on `back`, the hub's thread unparked after.
@@ -99,7 +99,7 @@ impl Worker {
             match t.ctl {
                 Ctl::Thread { thread, ups } => {
                     for (&link, c) in &self.conns {
-                        if c.state == State::Shut {
+                        if !c.state.writes() {
                             continue;
                         }
                         if let Some(hello) = &c.hello {

@@ -109,7 +109,7 @@ A failed open is forgotten, so the next open of the name starts again.
 
 **Config.** The one reader of flags, variables and files is `server/config.ts`, never `client/`: a browser's cone names no Node module, so a browser reads its call alone. On Node `hosts` and `server` come from the first of a flag, the call, a variable, then a `fero.opt.ts` file, and in each layer but the call the resource's own name comes first (`--fero.orders.hosts`, `FERO_ORDERS_HOSTS`). A `false` for `server` on any rung keeps the resource a client, and a `true` above it is refused `config`. `FERO_CONFIG=off` gives the call alone. `fero.connect(project)` reads its project the same way; one process keeps one project until `close()`, and another is refused `config` (`config-cascade.3`).
 
-**Finding** (`find.ts`, [HEAL](../spec/HEAL.md) 2.13). With no `hosts`, a resource's seeds come from a directory: its `rendezvous` addresses (`127.0.0.1:3376` unless given) are dialed in turn as role directory, each link's `HELLO` must name the role directory and no project, and one `LOOKUP` asks for the name. The `LISTING`'s addresses are the seeds, in order. The first lookup goes at once; after a listing of none or a lost link, the next waits 100 ms, then twice the last, at most 5 s, and never gives up (`soft-directory.10`). A link to a directory closes once no lookup waits on it. A check answered `wrong-cluster`, or naming another id than the first check gave (`soft-directory.13`), drops its address; once every listed one is dropped, the client looks up again. Once a check is answered, the members it names are the seeds, and a lookup goes again only when each has failed since, while they are still tried (`soft-directory.9`). An attempt's answer whose check names another id is a fault of its link.
+**Finding** (`find.ts`, [HEAL](../spec/HEAL.md) 2.13). With no `hosts`, a resource's seeds come from a directory: its `rendezvous` addresses (`127.0.0.1:3376` unless given) are dialed in turn as role directory, each link's `HELLO` must name the role directory and no project, and one `LOOKUP` asks for the name. The `LISTING`'s addresses are the seeds, in order. The first lookup goes at once; after a listing of none or a lost link, as one that gave no listing in 5 s is taken to be, the next waits 100 ms, then twice the last, at most 5 s, and never gives up (`soft-directory.10`). A link to a directory closes once no lookup waits on it. A check answered `wrong-cluster`, or naming another id than the first check gave (`soft-directory.13`), drops its address; once every listed one is dropped, the client looks up again. Once a check is answered, the members it names are the seeds, and a lookup goes again only when each has failed since, while they are still tried (`soft-directory.9`). With `hosts`, a hint goes to those then, after 200 ms, if one of them is no member it knows: a server just started names itself alone, and its group may have other members by the time it dies. An attempt's answer whose check names another id is a fault of its link.
 
 Not built yet: a group's incarnation read from an answer, and a link again after `wrong-cluster` (HEAL 2.15); on Node a client's `rendezvous` comes from the call alone, not from a flag, a variable or a file. `connect.wait` (API 3.1) is not built either.
 
@@ -224,6 +224,7 @@ A hole is a number the server will never have, so the next copy's "number before
 
 - a refusal of copy 0 (`client-sessions.7`, the writer's half). Not a marked write's `conflict`, `absent-row`, `bad-shape`, `bad-key` or `sparse-hole`: the leader logs those on every copy (`srchi-marks.6`);
 - a not-now code (70 to 89) or `wrong-cluster`, on any copy: the leader gives it before it reads the stream's table, and logs nothing;
+- a call's `too-large`, on any copy: no batch can hold its record, so the leader logs none ([SHELL](../spec/SHELL.md) 2.6);
 - a call's `unknown`, its deadline or its lost link;
 - an attempt that never left, and one answered `destroyed`.
 
@@ -231,7 +232,7 @@ A hole that turns out to be in the log does no harm: it only lowers the next ask
 
 #### Routing
 
-A slot's group comes from the hint's layout. Its leader comes from the check in the hint, then from later checks and from `moved`; with none known, the members in turn. A root call goes to any link that is up, else to the seeds in turn.
+A slot's group comes from the hint's layout. Its leader comes from the check in the hint, then from later checks and from `moved`; with none known, the members in turn. A root call goes to any link that is up to a server that answered the resource's check, else to a member's, else to the seeds in turn.
 
 ### 2.5 Writer time
 
@@ -312,12 +313,12 @@ A cursor is each slot's position as the server gave it, never a count of what ca
 A partition and the whole of its resource never hold a row twice (`selection.4`, `selection.5`).
 
 - The whole's picture is at or past the partition's cursor: the partition sends `END` and reads the whole's rows.
-- It is behind: the partition keeps its own `SUB` until the whole reaches it.
+- It is behind: the partition keeps its own `SUB` until the whole reaches it. One that ends before leaves its row, and the whole passes over that row's records up to where it ended.
 - The whole ends or stops: a ready partition that it covered subscribes from the whole's place; one not ready takes a fresh picture.
 
 ### 2.9 The fold, the commit object, the callback and `get()`
 
-A client has one `data` Runtime and one store a resource (`whole-hold.1`), which only `fold.ts` writes. Rows are read by reference (`data-store.5`) and versions from the version column (`data-store.2`). `data.ts` reads a row with `rowOf(target, key)`, never through a child handle, which `data` keeps for the source's life. A row is frozen deeply when it is first handed out, but a byte array in it cannot be (7.2 item 15). Rows that no selection holds go as one change. `tools/data.mjs` links `data` at its pin.
+A client has one `data` Runtime and one store a resource (`whole-hold.1`), which only `fold.ts` writes. Rows are read by reference (`data-store.5`) and versions from the version column (`data-store.2`). `data.ts` reads a row with `rowOf(target, key)`, which makes no lens and no node. A row is frozen deeply when it is first handed out, but a byte array in it cannot be (7.2 item 15). Rows that no selection holds go as one change. `tools/data.mjs` links `data` at its pin.
 
 **The fold.** Each run is one `lane()` call, with its versions as numbers, epoch × 2^47 + sequence (`data-lane.2`): exact below epoch 64, and one past 2^53 stops the subscription. A throw from `data` goes to the fault printer and the fold goes on (`fold-all.1`, `fold-all.4`). A run that changes no row makes no commit.
 
@@ -328,7 +329,7 @@ A client has one `data` Runtime and one store a resource (`whole-hold.1`), which
 The handle has:
 
 - `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is one live view. A handle kept after its end still says the place it ended at.
-- `ready`, and `closed`, which resolves when the link ends by its own `disconnect` or its resource's `destroy`. Each promise is made when first read.
+- `ready`, which resolves behind the callback's first call, so code that waited for it finds what the callback wrote; and `closed`, which resolves when the link ends by its own `disconnect` or its resource's `destroy`. Each promise is made when first read.
 - a bound `disconnect`, safe twice.
 - no `then` (`connect.5`).
 
@@ -427,7 +428,7 @@ A large picture is walked while its link has room, over many steps, and is still
 - **At the start** Node holds a place in the group's rows, and `flow` notes each slot's sequence and the ring's end.
 - **Rows as they stood.** Before an entry applies, Node saves a copy of each row it changes that the walk has not passed. The walk reads a copy where there is one. A leader change does not matter: only applied rows are read.
 - **After the last part** come the batches since the start, each once, as `DELTA`s. A batch that the ring drops meanwhile is kept for the picture.
-- **Room.** A row is taken only when what the link holds, the part being written, the row, two parts' heads and the place stay within the queue cap, or when the link has nothing on its way, so a picture always moves. Two pictures that together pass the cap take turns.
+- **Room.** A row is taken only when what the link holds, the parts its pictures are writing, the row, two parts' heads and the place stay within the queue cap, or when the link has nothing on its way and writes no part, so a picture always moves. Two pictures that together pass the cap take turns.
 - **What counts.** The kept batches and the copies (each row's bytes and 128 more, `COPY`) count against the cap, apart from the bytes on their way. A picture that waits while many rows change can so end its link `backpressure`.
 - **A step's bound**: 4,096 places (`WALK_PLACES`) and 64 KiB of rows (`WALK_BYTES`) over all pictures, which take turns. Both are guesses. A walk stopped at the bound makes `Node::walk_owed` true, and the shell steps a `Tick` at once.
 - A hold goes when its walk ends, or when `flow` no longer waits for it: an `END`, a link gone, `backpressure`, a fault.
@@ -590,7 +591,7 @@ A row past its end is removed by the leader's own record (kind 3), which a reade
 
 - **The oracle is `wire`'s golden files.** `golden.test.ts` writes each good file's meaning, compares the bytes and reads them back; each `bad-` file must be refused by the name it gives. A file of a form the client does not build (the tape, the journal) is counted, not failed; raise `BUILT_AT_LEAST` with each form added. `codec-mutate.test.ts` changes every good link file byte by byte: each change is refused by name or reads in its one legal form.
 - **Refusals** carry `wire`'s names, found in `wire`'s order. Three names are the client's own: `UnsafeNumber`, `Unencodable` and `BadVersionText`.
-- **Numbers.** A field of 8 fixed bytes (a stream, a member's peer id) is a bigint. So are a mark's number, its floor and its number before: past source sequence 2^45 a mark passes 2^53, and a derived record must read on every client however long its source has run. Every other whole number is a JavaScript number, refused `UnsafeNumber` from 2^53 on, but only once every check `wire` makes has passed, so bytes that `wire` refuses get `wire`'s name.
+- **Numbers.** A field of 8 fixed bytes (a stream, a member's peer id) is a bigint. So are a mark's number, its floor and its number before: past source sequence 2^45 a mark passes 2^53, and a derived record must read on every client however long its source has run. A plain stream's number and floor in a record are numbers, and bigints from 2^53 on: a client of another make may write one, and it must keep no client off its group. Every other whole number is a JavaScript number, refused `UnsafeNumber` from 2^53 on, but only once every check `wire` makes has passed, so bytes that `wire` refuses get `wire`'s name.
 - **Writers** refuse what the reads refuse, and are stricter than `wire`'s: a field given without the code or flag that carries it is `Unencodable`. A refused write leaves the writer as it was.
 - **Encoded once** (`write-surface.2`). A write's items, or a call's method and argument, are encoded where they are issued, and each copy puts a fresh head before those bytes (`beginAsk`, then `putAskBody`). The head checks its stream against the mark bit the bytes carry, never against a second copy of it. `HEAD_MOST` (104 bytes, [size.ts](src/size.ts)) bounds a head: a field added to the head must raise it.
 - **No shared parts.** For a server's fan-out `wire` seals frames over shared parts and joins their checksums (`crc::combine`). The client leaves both out: a spliced frame's bytes are a whole one's.
@@ -790,6 +791,7 @@ What this page designs is built, but for: `slow`, a world link that holds back w
 19. `flow` reads an index past the next as a fault of the whole group. A copy that installs a snapshot skips indexes, so `flow` needs an input that gives each slot's sequence at the snapshot and starts its ring and floors again there. Closes with slice 2's snapshots ([HEAL](../spec/HEAL.md) 2.10).
 23. E-62 misses its bar at a raised epoch: 55 to 61 ns on the laptop, against 50 (5.5). Every epoch in use today is 0. Closes with a cut judged by 5.5's rule on a quieter box, or with a laptop reading of the code as it is that holds 50 ns.
 24. The client model's lapse part ([models/client](../models/client/README.md)) catches 16 of its 20 planted mistakes, below its bar of 17. It misses a renew's answer matched to the wrong ask (two mistakes), every waiting answer of `#sessions` sent at one commit, and the last renew sent again. The owner took 16 for slice 1, and the bar stays, as missed (V5-56, V5-57; [card 0016](../spec/cards/0016-lapse-plants-bar.md)). Closes when a step that widens the model reads it again and catches 17 or more.
+25. A client learns a group's members again only when a link is new or each member it knows has failed (`soft-directory.9` says when they change). One that learned a single member from a server just started (2.2, "Finding"), and stays linked to it while that server is cut from the others, sends its writes there and nowhere else until the cut heals. Closes when a client hears of a change, with slice 2's member changes.
 
 ### 7.3 Owner points
 

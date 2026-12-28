@@ -1,7 +1,7 @@
 {
   "name": "fero-examples",
   "private": true,
-  "description": "fero's examples, each run with plain node",
+  "description": "fero's examples, one folder and one lesson each",
   "type": "module",
   "engines": { "node": ">=22.18" },
   "scripts": { "check": "node all.ts" }

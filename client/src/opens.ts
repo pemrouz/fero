@@ -111,17 +111,18 @@ export class Opens {
   }
 
   /**
-   * A listing named addresses for `res`: its hints that waited for seeds go. Once its open has
-   * resolved, a hint goes with the check, to learn the resource from its new seeds (`soft-directory.9`).
+   * `res` has seeds to ask, a listing's or its `hosts` once each member failed: its hints that waited
+   * for seeds go. Once its open has resolved, a hint goes with the check after `ms`, to learn the
+   * resource from them (`soft-directory.9`).
    */
-  found(res: Resource): void {
+  found(res: Resource, ms: number): void {
     let waits = false
     for (const h of this.#hints) {
       if (h.res !== res || h.fixed !== null || h.state === 'done') continue
       waits = true
       if (h.state === 'find') this.#again(h, 0)
     }
-    if (!waits && res.learned) this.#hint(res, null)
+    if (!waits && res.learned) this.#again(this.#hint(res, null), ms)
     this.#net.poke()
   }
 
@@ -132,8 +133,10 @@ export class Opens {
     this.#net.poke()
   }
 
-  #hint(res: Resource, fixed: Link | null): void {
-    this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#net.now, wait: null, to: null, fixed })
+  #hint(res: Resource, fixed: Link | null): Hint {
+    const h: Hint = { res, turn: 0, copies: 0, state: 'new', at: this.#net.now, wait: null, to: null, fixed }
+    this.#hints.push(h)
+    return h
   }
 
   /** `fn` is told as the open's hints are answered: at once, if its open has resolved. */
@@ -231,6 +234,9 @@ export class Opens {
       if (this.#reads.due()) this.#net.poke()
       return
     }
+    // The check did not pass here, so the next copy on this link carries it (2.2, "A check on every
+    // link"): an id alone would be told `wrong-cluster` for ever, with no verdict.
+    link.checked.delete(res.name)
     if (hasRetry(ans.code)) {
       // A moved names who answers the check: the hint goes there next. A retry's goes to the next
       // seed, and comes back round to this one in turn (spec/HEAL.md 2.13, V5-84).

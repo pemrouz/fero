@@ -19,8 +19,13 @@
 //!
 //! One JSON line a seed's start, a batch, a red and the end. Test code,
 //! never shipped.
+//!
+//!     codec-guard link
+//!
+//! reads link messages instead, and prints what each read says (`link.rs`).
 
 mod draw;
+mod link;
 
 use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
@@ -292,6 +297,9 @@ fn list<K: core::fmt::Display>(l: &[(K, u64)]) -> String {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "link") {
+        return if link::names().is_ok() { ExitCode::SUCCESS } else { ExitCode::from(1) };
+    }
     let num = |i: usize| args.get(i).and_then(|a| a.parse::<u64>().ok());
     let (Some(first), Some(n)) = (num(0), num(1)) else {
         let _ = writeln!(io::stderr(), "usage: codec-guard <first seed> <count> [--off <rule id>]");

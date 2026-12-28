@@ -1,8 +1,8 @@
 // The ways to write a row, whole or in part.
 import { fero, FeroError, op } from '../../server/index.ts'
 
-const link = await fero.connect('market')
-const shop: any = await fero('shop', { hosts: ['127.0.0.1:26031'] })
+const link = await fero.connect()
+const shop: any = await fero('shop')
 const tea = shop.data.tea
 
 await tea.set({ price: 3, from: { country: 'Kenya' } })

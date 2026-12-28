@@ -225,7 +225,7 @@ Before its first write into a new segment the journal thread flushes what is lef
 
 #### When the disk fails
 
-- **Full,** or a quota used up. It shows only when a spare is made, so it tears no row; the journal opens the reserve; with neither, the process stops `disk-full` (71). Data writes are refused `disk-full` first, while space is short (`journal.15`; HEAL 2.11).
+- **Full,** or a quota used up. It shows only when a spare is made or named, so it tears no row; the journal opens the reserve; with neither, the process stops `disk-full` (71). Data writes are refused `disk-full` first, while space is short (`journal.15`; HEAL 2.11).
 - **A failed write or flush** condemns the dir (`journal.12`), and so does a segment that cannot be made or named for another reason. The journal posts no mark and takes no more rows, writes `condemned-<epoch>` if it can, and the process stops `dir-condemned` (129). A flush is never tried again: Linux may drop the bytes and then report success. Boot refuses a dir with such a file in any retired folder, until slice 2's healing can bring its copies back as new ones.
 
 #### The reader
@@ -262,8 +262,8 @@ Before a holder is called stale its touch is watched for the rest of its lease (
 #### A takeover
 
 1. Claim `takeover` as the lock is claimed (`.9`). The claimer holds its marker's file by `flock` from before the link until the marker is gone.
-2. A marker already there is judged at once, with no watch, since nothing touches a marker. A live one, or one whose file another process holds, refuses `dir-held`. A stale one is moved only by a process that has the hold on the very file it judged, while the name still names it: a rename and a look at what came (`.11`). Then the claim is tried again.
-3. Under the marker look at `lock` again (`.10`). If it is not the record judged stale, start again, at most 8 times, and then refuse `dir-held`.
+2. A marker there is judged at once: nothing touches it. One touched ahead of the clock is stale. A live one, or one whose file another process holds, refuses `dir-held`. A stale one is moved only by a process that has the hold on the very file it judged, while the name still names it: a rename and a look at what came (`.11`). Then claim again.
+3. Under the marker look at `lock` again (`.10`). If it is not the record judged stale, or was touched since, start again, at most 8 times, then refuse `dir-held`.
 4. Remove `lock`, link the own record, drop the marker.
 
 Two things here must not be undone. **The hold**: Linux cannot remove a name only while it names one file, and a bare "rename, look, put back" leaves the name empty for a moment, in which a third process can claim it. **Only the marker's holder removes `lock`**: a release (`.12`) claims the marker too, and removes `lock` only if it still names its own file. A release that meets a live marker tries 8 times, a poll apart, and then leaves the lock, which a later start takes as a dead pid's.
@@ -276,14 +276,14 @@ A known gap (V5-61): a holder judged by its lease that pauses past it and wakes 
 
 #### The open, in order
 
-1. Take the lock with a new epoch, one more than any name in the dir, the lock or the marker carries (`.13`), and start the lease thread (`.2`).
+1. Take the lock with a new epoch, one more than any name in the dir, the lock or the marker carries (`.13`), and start the lease thread (`.2`). If a folder of that epoch or later came since, start again.
 2. Rename each `e<k>/` to `retired-<k>/` and flush the dir (`.15`).
 3. Take the size of each file in the retired folders, once. Every read of them in this life stops there, so what a paused holder adds later is never read.
 4. Read the member id (the disk incarnation, SHAPES 6.2 field 6): from the newest boot record that reads, else from the newest segment's header, else 16 random bytes, since then no row was ever written.
 5. Make `e<epoch>/` and write `boot-<epoch>`: the project, the folder just renamed (0 for none), the bound (that folder's segment sizes laid end to end) and the member id. Flush it, its folder and the dir (`.16`).
 6. Only then hand out the retired folders, read only, each segment of a named folder within its share of the bound in chain order (`.17`). A folder no boot record names is still bounded by the sizes of step 3.
 
-A step that fails releases the lock.
+A step that fails releases the lock, as does a later one of the start (2.5). One that fails at the links removes its empty segment.
 
 The life's own files go through `Files`, which refuses any name that does not carry the epoch before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`). Every file and folder `io` makes is its owner's alone (0600, 0700): they hold the rows and the server's secrets (2.9).
 
@@ -380,18 +380,18 @@ A `Tick` gives each copy one Raft tick for each whole `tick_ms` of steady time, 
 
 #### A step's end
 
-`Node::settle` hands the copies the batches sealed and the read indexes asked, then drains each copy it touched, `Ready` by `Ready`. What a copy says is stepped into its group, which may seal again, and so on until no copy has more to say. Then Raft's messages leave as verbs ([SHAPES 7.4](SHAPES.md)) in this step's frame to each member, and the rows go out in `NodeOut.rows`. A message to a member with no link up is dropped: Raft sends again by its own timers.
+`Node::settle` hands the copies the batches sealed and the read indexes asked, then drains each copy it touched, `Ready` by `Ready`, each word stepped into its group, which may seal again, until no copy has more to say. A group whose batch Raft dropped seals again only for asks judged since; the ends and ties the drop put back wait for its next commit, or a second, since each drop folds the uncommitted log again. Then Raft's messages leave as verbs ([SHAPES 7.4](SHAPES.md)) in this step's frame to each member, and the rows go out in `NodeOut.rows`. A message to a member with no link up is dropped: Raft sends again by its own timers.
 
 A `Ready` is told in this order: the lead lost, the lead gained (with the log's tail past the applied index), the leader known, the messages in Raft's order, the commit index, the entries to apply, the read states. Read states come after the applies, so a fresh point already applied is reached at once. A read index's context is the first 8 bytes of the life's seed and the point's number, and an answer that names another life is dropped.
 
 #### What waits for the disk
 
-With async storage writes the leader sends its entries to the followers while its own flush runs. So a commit costs about one flush and one round trip, not two flushes. PERF-08's bar rests on that. The mode has its own rules:
+With async storage writes the leader sends its entries to the followers while its own flush runs, so a commit costs about one flush and one round trip (PERF-08's bar). The rules:
 
-- **Node never calls `advance`**, which panics in this mode. It takes entries, the hard state and committed entries only from the two local messages, `MsgStorageAppend` and `MsgStorageApply`; the `Ready`'s own fields repeat them, and would be written twice.
-- **A storage append** gives its rows in order: a cut row first when its entries replace a tail (`journal.7`), one row an entry (Raft's own empty one too), then a hard-state row if it has one. The copy's log takes them in the same step. The step asks a flush when the port's `must_sync` says so.
-- **Its answers wait**: the votes, the append answers, and the answer to Raft itself. They wait until the durable mark reaches the last row needing a flush that Node has handed out so far, this append's or an earlier one's. An append with no rows of its own waits too: the port asks that every earlier append be on disk first, and that the answers keep their order. Then an answer to Raft itself steps back in, and each other to its peer. So nothing leaves before the term, vote or entry it rests on is flushed (`raft-term-vote.1`, `raft-log.8`), and the leader counts its own copy only once its flush has landed (`raft-commit.4`).
-- **A vote ask waits the same way**, for the row of its term and vote; a pre-vote ask, resting on no row, goes at once. Three voters elect on two peers' votes, so a candidate whose ask went first could lead a term its disk then loses, and after a crash lead it again with other entries (`raft-term-vote.1`).
+- **Node never calls `advance`**, which panics in this mode. It takes entries, the hard state and committed entries only from the two local messages, `MsgStorageAppend` and `MsgStorageApply`. The `Ready`'s own fields repeat them.
+- **A storage append** gives its rows in order: a cut row first when its entries replace a tail (`journal.7`), one row an entry (Raft's own empty one too), then a hard-state row if it has one. The copy's log takes them in the same step. It asks a flush when `must_sync` says so.
+- **Its answers wait**, the votes, the append answers and the answer to Raft itself, until the durable mark reaches the last row needing a flush that Node has handed out, this append's or an earlier one's. An append with no rows waits too: the port asks that every earlier append be on disk first and the answers keep their order. Then the answer to Raft steps back in, and each other goes to its peer. So nothing leaves before the term, vote or entry it rests on is on disk (`raft-term-vote.1`, `raft-log.8`), and the leader counts its own copy only once its flush has landed (`raft-commit.4`).
+- **A vote ask waits too**, for its term and vote's row; a pre-vote ask, on no row, goes at once. Else, as two peers' votes elect one of three, a candidate could lead a term its disk loses, and after a crash lead it again with other entries (`raft-term-vote.1`).
 - **A storage apply** runs in the step, and its answer steps back in at once: an apply need not be on disk.
 
 A mark that falls, or that names a row not handed out, is a panic. The shell's one duty is to step `Durable` only after the flush (2.2).
@@ -485,7 +485,7 @@ A server's links, to members and to clients, live on the link threads. `links.rs
 
 The start refuses `config` (120), naming `hosts`, for an entry that does not read, a place past the list, or two entries with one name; a dir's open refuses a peer id of 0 (2.4).
 
-Not built yet: slice 2's form ([HEAL.md](HEAL.md) 2.1, 2.5, 2.13), where a server links to the machines it learns of.
+Not built yet: links to the machines a server learns of ([HEAL.md](HEAL.md) 2.1, 2.5, 2.13).
 
 #### One port
 
@@ -493,7 +493,7 @@ Members and clients dial the same port, and `HELLO`'s role says which they are (
 
 #### The link threads
 
-Thread 0 holds the listener and gives each link it accepts to the thread with the fewest. Each member this server dials has a slot on one thread, which makes its first dial and every later one. Link thread `t` of `n` numbers its links `t + 1`, `t + 1 + n` and so on, so a link's thread is `(link - 1) mod n`. A life never uses a number twice, and numbers stay below 2^30: bit 30 marks a directory link, bit 31 a local one.
+Thread 0 listens and gives each link to the thread with the fewest. Each member this server dials has a slot on one thread, which makes every dial. Link thread `t` of `n` numbers a link `t + 1 + k * n`, `k` the links accepted or dialed before it, so a link's thread is `(link - 1) mod n` and a newer link has the higher number (`links.1`). A number is used once a life and stays below 2^30: bit 30 marks a directory link, bit 31 a local one.
 
 The loop is edge-triggered. So an accept that fails for any reason but `WouldBlock` (no file handles left) is tried again within `retry_ms`: no new event would come for it.
 
@@ -543,7 +543,7 @@ A link's queued frames go out in vectored writes of up to 64 pieces. A frame may
 
 - **Silence.** There is no TCP keepalive. A member link that has read no byte for 10 x `ping_ms` closes, and so does any link whose peer's `HELLO` has not come in that time. Node's pings keep a quiet member link up (`link-pings.1`). A client link is never closed for silence, since a client sends no `PING`.
 - **A newer link from the same member wins** (`links.1`). Node closes the older with `ended` (102); the link thread passes both up like any other.
-- **A close from the kernel** writes what is queued first and reads nothing more. What is not out within 10 x `ping_ms` is dropped. With several kernel threads the link's down goes to all of them, since only one asked for the close.
+- **A close from the kernel** writes what is queued first and shuts the write side. It drops what the peer still sends until the peer ends: a socket closed with bytes unread is reset, and the last frame may be lost. What is not out within 10 x `ping_ms` is dropped. With several kernel threads the link's down goes to all of them, since only one asked for the close.
 - **A close by the link thread** sends the link's down after its frames, if its up went.
 
 A member link that ends is dialled again after `redial_ms`, with a new number.
@@ -611,7 +611,7 @@ The addon's wake is a Node-API threadsafe function with an unbounded queue, so n
 
 #### One environment owns the server
 
-The server belongs to the Node.js environment that started it, the main thread's or a worker's. `step`, `room()` and `stop()` from any other are refused with a plain `Error` before they touch the server, and so is a second start. A cleanup hook stops the server and lets the wake go when that environment is torn down; without it, a worker that ends would leave the kernel threads calling a function Node.js has freed. The hook is added after the wake is made, because Node.js runs hooks newest first.
+The server belongs to the Node.js environment that started it, the main thread's or a worker's. `step`, `room()` and `stop()` from any other, and any second start, are refused with a plain `Error` before they touch the server. A cleanup hook stops the server and lets the wake go when that environment is torn down, or the kernel threads would call a function Node.js has freed. It is added after the wake, since Node.js runs hooks newest first.
 
 #### `unsafe` in the addon
 
@@ -621,7 +621,7 @@ The server belongs to the Node.js environment that started it, the main thread's
 
 Only `server/line.ts` loads native code, and `tools/pack.mjs` fails a build with a loader anywhere else. Off Linux x64 it refuses `no-server-here` (126) before any load. On it, it opens the file `FERO_ADDON` names, else the packed `native/linux-x64/fero.node`, else the repo's `target/release/libfero_node.so`.
 
-`startLine` starts the addon and puts the line in place. It refuses under a test world, whose runner alone may call `installLine`. If `room()` throws, the start is undone, so no server runs without a line.
+`startLine` starts the addon and puts the line in place. It refuses under a test world, whose runner alone may call `installLine`. If `room()` throws, the start is undone: no server runs without a line.
 
 #### The live main thread
 
@@ -629,13 +629,13 @@ Only `server/line.ts` loads native code, and `tools/pack.mjs` fails a build with
 
 - at a wake: `begin()`, `turn()`, then `finish()` after one macrotask, so app code's reactions to the turn run first;
 - every `DUE_MS` (10 ms), once `due()` has passed: a step with no turn;
-- soon after a write, or a method's end, made outside a step (`poke`): a step with no turn, or it would wait for the next wake.
+- soon after a write, or a method's end, made outside a step (`poke`): a step with no turn, not left to the next wake.
 
-One step runs at a time, and what comes during a step is taken by the next. A throw from a step, or one nothing catches, stops the process; at its `exit` the shell first stops the server cleanly (2.9). The start opens `#sessions` itself, a stand-in allowed until founding through the store ([HEAL.md](HEAL.md) 2.3; V5-61).
+One step runs at a time; what comes during one is taken by the next. A throw from a step, or one nothing catches, stops the process; at its `exit` the shell first stops the server cleanly (2.9). The start opens `#sessions` itself, a stand-in until founding through the store ([HEAL.md](HEAL.md) 2.3; V5-61).
 
 A live `Founding` holds the hosts, each a voter. So an open with `copies` unlike their count, or `listen: false` on more than one host, is refused `config`.
 
-On the line a copy has no other server to go to. An own ask refused `retry`, `no-leader` or `moved`, or a write told `unknown`, goes again after `LINE_WAIT_MS` (50 ms), or at once when this main thread takes a change of leader (kind 3). A leader change on another server's copy reaches it only by the wait.
+An own ask has no other server to go to. One refused `retry`, `no-leader` or `moved`, or a write told `unknown`, goes again after `LINE_WAIT_MS` (50 ms), or at once when this main thread takes a change of leader (kind 3). A leader change on another server reaches it only by the wait.
 
 #### Health
 
@@ -643,7 +643,7 @@ Call 4 fills whole rows, in order, until one does not fit: the journal's durable
 
 #### A main thread that falls behind
 
-Not built yet: a bound on the notices the main thread has not taken. `row-store.8` (slice 2, HEAL 2.16) drops a group's notices past a set size and gives one read-again item in their place. The stand-in allowed until then (V5-61), a wait that holds the group's applies, is not in the code either. So today they grow with no limit, and a take of more than 4 GiB of one group's is a kernel fault ([SURFACE.md](SURFACE.md) 7.2 item 30).
+Not built yet: a bound on the notices the main thread has not taken. `row-store.8` (slice 2, HEAL 2.16) drops a group's notices past a set size and gives one read-again item in their place. Until then (V5-61) they grow with no limit, and a take of more than 4 GiB of one group's is a kernel fault ([SURFACE.md](SURFACE.md) 7.2 item 30).
 
 `crates/io/tests/line.rs`, `crates/node/tests/rules.rs` and `server/test/addon.test.ts` hold this section.
 
@@ -695,7 +695,7 @@ A killed life has no last digest, so the digests prove nothing about it past its
 A panic on a kernel thread is a kernel fault (`input-recorder.5`). Node is stepped inside `catch_unwind` and never again after a fault. The thread hands over the buffer that holds the faulting input, behind every buffer before it, and waits for the writer and for every other kernel thread, which hands its tape too. Then the process writes `kernel fault: <text>` on its error stream and aborts, a status no other stop gives.
 
 - The loop outside a step, and a line call inside the hub, are caught the same way. A panic while Node is made is a fault with no tape to hand over.
-- It is a catch and not a panic hook, because earlier buffers may still wait in the outbox or the writer's queue: a hook that wrote only the last one would leave a hole.
+- It is a catch and not a panic hook: earlier buffers may still wait in the outbox or the writer's queue, and a hook would leave a hole.
 - A panic on any other thread aborts at once, with no tape write. The binary puts that hook in (`io::server::panic_hook`, from the addon's start and `bare`), never the server, since a test's process has panics of its own.
 
 #### A real dir replayed
@@ -736,22 +736,22 @@ Slice 1's links are plain TCP; TLS for users comes with slice 7's door. A test b
 
 ### 2.12 The examples, the entry and the live client
 
-[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. They run with plain `node`, 22.18 or later: 22.17 refuses a `.ts` file.
+[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. `fero run` keeps the servers, and `22-by-hand` shows them without it.
 
-An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Its check may also import `../lib.ts`, what the checks share. Wall 5 (`tools/walls.mjs`) holds that, so the packed test need only point one path at the package (2.13). The packed test runs `20-kill-a-server`, three servers and a till.
+An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Its check may also import `../lib.ts`. Wall 5 (`tools/walls.mjs`) holds that, so the packed test (2.13) points one path at the package. It runs `20-kill-a-server`.
 
 #### The entry and its handles
 
-`server/index.ts` is the package's entry on Node. It gives `fero`, `FeroError` and `op`. On `fero` sit (V5-60):
+`server/index.ts` is the package's entry on Node. It gives `fero`, `FeroError` and `op`; on `fero` sit (V5-60):
 
 - **`fero.server({ project, hosts, me, dir })`** starts this process's one server on its main thread. `me` is its place in `hosts`, from 0. It resolves to a handle with `stop()` and `health()` (2.8), while its groups may still be electing: an open waits for them.
 - **`fero.connect(project)`** makes this process's one live client. It resolves to a handle with `close()`.
 - **`fero.derive(source, target, fn, opts)`** runs a deriver, and **`fero.spawn(file, args, opts)`** a child process (below).
 
-The first two take their keys from the call or another config layer ([SURFACE.md](SURFACE.md) 5.7).
+The first two take keys from the call or another config layer ([SURFACE.md](SURFACE.md) 5.7).
 
 - A start that cannot be made rejects; it never throws. A second start is refused: `config` when a key is unlike the running one's (`config-cascade.3`), else a plain error that says one already runs.
-- A handle belongs to the server or link that made it, and never touches a later one. `stop()` and `close()` finish before they return.
+- A handle belongs to the server or link that made it, and never touches a later one. `stop()` and `close()` finish before they return; what is in flight ends `destroyed`.
 - After a stop, `stop()` and `health()` throw `fero: no server runs`. A second `close()` does nothing.
 - A start on a dir whose holder was killed holds the JavaScript thread for up to a whole lease, about 10.5 s (2.4).
 
@@ -789,7 +789,7 @@ A client that reaches a server before that server's app has opened the resource 
 
 #### What the check proves
 
-`20-kill-a-server`'s kills the leader of `sales/0` with `SIGKILL`, starts it again on its dir, and then kills another server, so that every later write needs the first one's copy. After each kill the till must sell on within 10 s. At the end every sale answered `done` must be there, the derived total must be the number of sales kept, and all must stop on Ctrl-C. A sale that failed `unknown` or `timeout` may be there too. A failure keeps the dirs. Only last totals are compared: a wrong one in between is unseen.
+`20-kill-a-server`'s kills the leader of `sales/0` with `SIGKILL`, waits until it is up again, and then kills another server, so that every later write needs the first one's copy. After each kill the till must sell on within 10 s. At the end every sale answered `done` must be there, the derived total must be the number of sales kept, and all must stop on Ctrl-C. A sale that failed `unknown` or `timeout` may be there too. A failure keeps the dirs. Only last totals are compared: a wrong one in between is unseen.
 
 ### 2.13 The packed install
 
@@ -810,7 +810,7 @@ What a slice leaves out is a named refusal, never a stand-in (BUILD 3.2). The na
 | A server off Linux, or the addon off Linux x64 | start | `no-server-here` (126) |
 | Listening past loopback, without the test setting (`links.6`) | start | `config` (120), saying it is not built yet |
 | A start that fails on the system: no such dir, a disk or system call that fails | start | `config` (120), `the server did not start: ` and the system's words (V5-61) |
-| A full disk, the reserve too (`journal.13`, `.14`) | the next segment | `disk-full` (71); the process stops |
+| A full disk, the reserve too (`journal.13`, `.14`) | the next segment, or a peer's first `HELLO` (HEAL 2.1) | `disk-full` (71); the process stops |
 | A failed write or flush (`journal.12`), or a file of another dir (SHAPES 6.2 field 6) | the journal thread, and each boot on that dir after | `dir-condemned` (129) |
 | A bad row with whole rows after it (`journal.16`) | boot | `group-tainted` (130) |
 | A file whose kind or version boot cannot read (`journal.17`) | boot | `dir-version` (131) |
@@ -1138,7 +1138,7 @@ On real temporary dirs and loopback sockets, no time judged:
 |---|---|
 | `io/tests/three.rs` | three `bare` servers and `load`: the leader killed by `SIGKILL` at 20 seeded moments; the group goes on, the killed server catches up, the logs are equal and hold every answered write exactly once; and the one duty's plant (4) |
 | `io/tests/crash.rs` | a child writing the journal, killed at seeded moments: boot loses no row a mark covered |
-| `io/tests/procs.rs` | the dir's lock: a killed holder, a zombie, races for a stale lock |
+| `io/tests/procs.rs`, `races.rs` | the dir's lock: a killed holder, a zombie, races for a stale lock |
 | `io/tests/recorder.rs`, `lines.rs` | real tapes replay the same, after a kernel fault too (2.9) |
 | `io/tests/shared.rs` | servers of different thread counts in one cluster (2.15) |
 | `server/test/addon.test.ts`, `live.test.ts`; `examples/all.ts` | the addon, a live client, the examples (2.8, 2.12) |
@@ -1245,7 +1245,7 @@ On the laptop it named server 1's one kernel thread, at 3.6 to 3.9 µs a write, 
 
 #### Turns of builds and thread settings
 
-`sh perf/pins/turns.sh <out> <pin> <form>...` runs a pin, or `addon:<row>`, in rounds: `base` (a build `perf/pins/keep.sh` kept, of this tree or a commit, named by `TURNS_BASE`), `kept-<c>` (another, in `TURNS_KEPT`), `one`, `group`, `shared` or `tree`, each with `+meter` if wanted, or `+own`, the measured server alone on half the processors. Only the server differs, never `load`, the TypeScript or the cargo profile (release). A form holds against its kind's base (with `TURNS_CHAIN=1`, the form before it, so one sitting judges each step of a round) when its middle is no worse than the base's worst; a void run, as `turns.py` calls one, leaves its form unjudged on that row, and no run replaces it. Each pin's own bar is read too, P4's over a form's runs pooled. A run whose servers' `node-<E>-<k>` files name a thread setting other than the one asked ends `FAIL`.
+`sh perf/pins/turns.sh <out> <pin> <form>...` runs a pin, or `addon:<row>`, in rounds: `base` (a build `perf/pins/keep.sh` kept, of this tree or a commit, named by `TURNS_BASE`), `kept-<c>` (another, in `TURNS_KEPT`), `one`, `group`, `shared` or `tree`, each with `+meter` if wanted, or `+own`, the measured server alone on half the processors. Only the server or its dials differ, never `load`, the TypeScript or the cargo profile (release). A build's folder may hold `dials`, one line: that form's `PINS_DIALS` (the addon's `ADDON_DIALS`). A form holds against its kind's base (with `TURNS_CHAIN=1`, the form before it, so one sitting judges each step of a round) when its middle is no worse than the base's worst; a void run, as `turns.py` calls one, leaves its form unjudged on that row, and no run replaces it. Each pin's own bar is read too, P4's over a form's runs pooled. A run whose servers' `node-<E>-<k>` files name another thread setting than the one asked ends `FAIL`.
 
 With `one+meter` and `group+meter` or `shared+meter` it also says whether the work split, on each server: (a) each of the pin's two group threads (under `shared`, those `bare`'s `seats` line names) applies 35 to 65 % of the records; (b) the busiest kernel thread's work a write is at most 60 % of `one`'s; (c) the kernel threads' summed work, empty ones too, is at most 1.3 times `one`'s. The comparison behind V5-71 is in [perf/threads](../perf/threads/RESULTS.md).
 
@@ -1253,12 +1253,12 @@ With `one+meter` and `group+meter` or `shared+meter` it also says whether the wo
 
 The dials' values stand where they act (2.1 to 2.9). Each keeps its first value, provisional. No row has reached a cap, so the caps cost no time and only bound memory or disk. The ticks, pings, redial and lease set how fast a failure is found, not speed; a shorter lease would make a paused holder's takeover likelier.
 
-Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|spin` reads them: the link threads (2 in the code, then 1 and 4) on PERF-09 and PERF-11; `committed_per_ready` (64 KiB, then 16 KiB and 1 MiB) on PERF-09; the kernel thread's spin and the wake's window, `spin=` and `wake=` in µs (`FERO_BARE_DIALS`, the addon's `FERO_PINS_DIALS`; 50 and 500, then 0 and 0, then 500 and 500) on P4's plain case, PERF-08 and PERF-11. Three rounds, each value once a round. **The rule:** a value replaces the code's only if, on one row, each of its runs beats each of the code's, and on the other rows its middle is no worse than the code's worst. On P4 and PERF-08 lower is better, and a value's middle p50 must be no higher than the code's highest. Of two that pass, the higher PERF-09 wins; for the spin, the lower P4. One run that is no pass voids the dial's reading; the code's value stands. None has moved: on shared threads `threads` read void, and the spin's other values lost by the rule ([2026-12-23](../perf/laptop/results/2026-12-23/README.md)). PERF-11's ratio rises with the writes a batch, so a gain there may be larger batches, not cheaper delivery; the judge shows both.
+Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|spin` reads them: the link threads (2 in the code, then 1 and 4) on PERF-09 and PERF-11; `committed_per_ready` (64 KiB, then 16 KiB and 1 MiB) on PERF-09; the kernel thread's spin and the wake's window, `spin=` and `wake=` in µs (`FERO_BARE_DIALS`, the addon's `FERO_PINS_DIALS`; 50 and 500, then 0 and 0, then 500 and 500) on P4's plain case, PERF-08 and PERF-11. Three rounds, each value once a round. **The rule:** a value replaces the code's only if, on one row, each of its runs beats each of the code's, and on the other rows its middle is no worse than the code's worst. On P4 and PERF-08 lower is better, and a value's middle p50 must be no higher than the code's highest. Of two that pass, the higher PERF-09 wins; for the spin, the lower P4. One run that is no pass voids the dial's reading; the code's value stands. None has moved: on shared threads `threads` read void, and the spin's other values lost by the rule ([2026-12-23](../perf/laptop/results/2026-12-23/README.md)). A gain on PERF-11 may be larger batches, not cheaper delivery, so the judge shows them beside it.
 
 #### What is owed
 
 - **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 % but slows P4's plain case, and is kept by V5-82 ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)). The journal is its next limit, after delivery's design round.
-- **PERF-11's round** (V5-63): a look on the cloud box found the shape the cause. Every link gets a frame a batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time, its kernel threads half. Two cuts at a frame's work read no better. The design round (V5-85; [client DESIGN](../client/DESIGN.md) 2.10, "What a delivery costs") found a quarter of the follower's time is spin. Its three steps took PERF-11 from 611,556 to 837,694 on the laptop (V5-91), and a 5 ms wait before a delivery to 1,154,120 (V5-92; [2026-12-27](../perf/laptop/results/2026-12-27/README.md)).
+- **PERF-11's round** (V5-63): every link gets a frame a batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time. Two cuts at a frame's work read no better. Delivery's three steps ([client DESIGN](../client/DESIGN.md) 2.10) took PERF-11 from 611,556 to 837,694 on the laptop (V5-91), and a 5 ms wait before a delivery to 1,154,120 (V5-92; [2026-12-27](../perf/laptop/results/2026-12-27/README.md)).
 - **P4's round** (V5-63): takes filled 89 % of the main thread's windows, each waiting for its threads to be scheduled. Its cut, the take made ahead (2.15), read the plain case from 0.8235 to 0.3005 ms on the laptop, each run better, but PERF-11 5 % lower at smaller batches; V5-85 keeps it against the rule ([2026-12-25](../perf/laptop/results/2026-12-25/README.md)).
 - **Later** (V5-63): PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
 

@@ -53,7 +53,7 @@ use wire::{Keys, Version};
 
 /// The names these rows open, each founded in an earlier life, so each
 /// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
-const KNOWN: &[kernel::Known<'static>] = &[kept("orders"), kept("other"), kept("totals")];
+const KNOWN: &[kernel::Known<'static>] = &[kept("#sessions"), kept("orders"), kept("other"), kept("totals")];
 
 /// The id file of `name`, kept, its id the name's hash.
 const fn kept(name: &'static str) -> kernel::Known<'static> {

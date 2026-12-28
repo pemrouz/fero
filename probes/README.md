@@ -34,7 +34,7 @@ What still binds:
 - **`raft-commit.6` and `raft-snapshot.7` rest on one test.** The first says that a leader counts only entries of its own term, the second that a follower ignores a snapshot at or below its commit index. Neither etcd's files nor the random scripts go red without them. Only the edge value check does (`crates/raft-harness/tests/edge_values.rs`), so keep that test.
 - **Raft's safety rests on P1, not on the simulator.** P2's world cannot see some Raft mistakes ([its page](p2/README.md)).
 
-Still owed, both in [STATUS](../STATUS.md)'s open bugs: the edge value check covers one node and four messages, and about 100 mistakes still live. `raft-snapshot.2`, `raft-snapshot.3` and `raft-term-vote.3` have no test that fails without them, and `raft-snapshot.9` has one only for the kernel's half. Each closes with a test of its own, or with Go's unit tests ported.
+Still owed, in [STATUS](../STATUS.md)'s open bugs: the edge value check covers one node and four messages. The planted mistakes that no test noticed are [listed one by one](../crates/raft-harness/mutate/CLASSIFICATION.md), each with its test or why it changes nothing.
 
 The code is in use. Its pages: [crates/raft](../crates/raft/README.md), [the harness](../crates/raft-harness/README.md), [the comparison with Go](../crates/raft-harness/diff/README.md), [the planted mistakes](../crates/raft-harness/mutate/RESULTS.md). `node tools/gates.mjs --only raft` runs the 41 files again.
 

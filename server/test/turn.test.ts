@@ -138,7 +138,7 @@ test('a batch or an end handed to a local reader says started(): its reader may 
   }
 })
 
-test('a sub number ends with its reader: an item for it is refused, and a new reader may take it', () => {
+test('a sub number ends with its reader: an item for it is dropped, and a new reader may take it', () => {
   const { line, done } = scripted()
   try {
     const m = new Main({ founding: { voters: 3 }, print: quiet() })
@@ -146,13 +146,10 @@ test('a sub number ends with its reader: an item for it is refused, and a new re
     m.sub(subMessage(5), { batch: () => got.push('old batch'), end: () => got.push('old end') })
     line.takes.push(take([ENDED, ended(5, RETRY)]))
     m.turn()
-    // The ended reader is gone: a late batch or end for its number is Node's fault.
-    line.takes.push(take([BATCH, batch(5, 0, 1)]))
-    assert.throws(() => m.turn(), /a batch for sub 5/)
-    line.takes.length = 0
-    line.takes.push(take([ENDED, ended(5, RETRY)]))
-    assert.throws(() => m.turn(), /an end for sub 5/)
-    line.takes.length = 0
+    // The ended reader is gone: a late batch or end for its number is dropped.
+    line.takes.push(take([BATCH, batch(5, 0, 1)], [ENDED, ended(5, RETRY)]))
+    m.turn()
+    assert.deepEqual(got, ['old end'])
     // The number is free again: the next reader takes it, and gets what comes for it.
     m.sub(subMessage(5), { batch: () => got.push('new batch'), end: () => got.push('new end') })
     line.takes.push(take([BATCH, batch(5, 0, 2)], [ENDED, ended(5, RETRY)]))

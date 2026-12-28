@@ -6,11 +6,12 @@ import { FeroError } from '../src/error.ts'
 import { FIELD_MORE, HEAD_MOST, OP_MORE, RECORD_MOST, ROOM_MOST, TIE_MORE, TTL_MORE, changeBytes } from '../src/size.ts'
 import { op, open } from '../src/index.ts'
 import { CAP } from '../src/codec/frame.ts'
+import { RETRY, TOO_LARGE } from '../src/codec/code.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type Change, putSteps } from '../src/codec/change.ts'
 import { Writer, varintLen } from '../src/codec/num.ts'
 import { slotOfText } from '../src/codec/slot.ts'
-import { fails, groupOfSlot, itemBytes, keyIn, lastWrite, opened, Script, settle, settled, type Any } from './script.ts'
+import { answer, fails, groupOfSlot, itemBytes, keyIn, lastWrite, manual, notNow, opened, Script, settle, settled, type Any } from './script.ts'
 
 // ---- The frame ----
 
@@ -50,6 +51,26 @@ test('too-large counts a call\'s path, which rides its head; the client goes on 
   const w = f.set([keyIn(0)], 1)
   assert.doesNotThrow(() => s.pump())
   assert.equal(await settled(w), true, 'a later write goes and is answered')
+})
+
+test('a call too-large at the leader on a later copy leaves a hole: no log holds its number, so the next write of its slot does not name it (client DESIGN 2.4, "Holes")', async () => {
+  const { s, f } = await manual()
+  // A path past a batch and under a frame: the leader refuses the call on every copy and never logs it (spec/SHELL.md 2.6).
+  const path = 'x'.repeat(1_100_000)
+  const c = (f.data as Any)[path].m(1)
+  await settle()
+  await notNow(s, s.last(), RETRY)
+  assert.equal(s.last().ask.copy, 1, 'its second copy')
+  await answer(s, s.last(), { code: TOO_LARGE })
+  assert.equal((await fails(c)).code, 'too-large')
+  const slot = slotOfText(path)
+  let k = 0
+  while (slotOfText(`k${k}`) !== slot) k++
+  const w = f.set([`k${k}`], 1)
+  await settle()
+  assert.equal(s.last().ask.numbers.before, 0, 'a number before the leader never takes is answered gap for ever')
+  await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
+  assert.equal(await settled(w), true)
 })
 
 test('a name whose hint would not fit one frame is refused bad-name at open', async () => {

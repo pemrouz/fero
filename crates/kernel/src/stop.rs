@@ -227,11 +227,11 @@ pub fn refusal(me: u64, leader: u64, target: u64) -> Refusal {
 /// `voters`, may go in a drain (`clean-stop.7`). The leader and the voters
 /// are their numbers in the table of machines, as Node keeps them at each
 /// config change (a row's number never changes), so it looks up no peer
-/// id: row 0 is this server, `leader` is `None` while none is known, and
+/// id: this server's own is [`Machines::me`], `leader` is `None` while none is known, and
 /// a voter with no row is given as `u32::MAX`, past any row.
 #[must_use]
 pub fn free(leader: Option<u32>, voters: &[u32], machines: &Machines) -> bool {
-    let Some(lm) = leader.filter(|&l| l != 0).and_then(|l| machines.get(l)) else { return true };
+    let Some(lm) = leader.filter(|&l| l != machines.me()).and_then(|l| machines.get(l)) else { return true };
     if lm.says & DRAINED != 0 || lm.link.is_none() || lm.gone {
         return true;
     }
@@ -243,7 +243,8 @@ pub fn free(leader: Option<u32>, voters: &[u32], machines: &Machines) -> bool {
     rule!(
         "clean-stop.7",
         {
-            let stays = |n: u32| n != 0 && machines.get(n).is_some_and(|m| !m.gone && m.says & DRAINING == 0);
+            let stays =
+                |n: u32| n != machines.me() && machines.get(n).is_some_and(|m| !m.gone && m.says & DRAINING == 0);
             let stay = voters.iter().filter(|&&n| stays(n)).fold(0u64, |k, _| k + 1);
             stay * 2 > len64(voters)
         },
@@ -260,7 +261,7 @@ pub fn free(leader: Option<u32>, voters: &[u32], machines: &Machines) -> bool {
 pub fn carried(voters: &[u32], machines: &Machines) -> bool {
     let (mut heard, mut stays) = (0u64, false);
     for &n in voters {
-        if n == 0 {
+        if n == machines.me() {
             heard += 1;
         } else if let Some(m) = machines.get(n).filter(|m| m.link.is_some() && !m.gone) {
             heard += 1;
@@ -278,7 +279,7 @@ pub fn carried(voters: &[u32], machines: &Machines) -> bool {
 /// of. A thread counts these in its report.
 #[must_use]
 pub fn keeps(voters: &[u32], machines: &Machines) -> bool {
-    !voters.contains(&0) || carried(voters, machines)
+    !voters.contains(&machines.me()) || carried(voters, machines)
 }
 
 /// Whether a leader `me` whose last appended config has voters `voters`

@@ -1,21 +1,26 @@
 // What every example's check shares: it starts the example's files as you would in terminals,
 // waits for what they print, and ends with `ok`. Only a check.ts imports it. The files an
 // example teaches stand on their own.
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { fero, type Spawned } from '../server/index.ts'
+
+/** The command `fero`. The packed test points this one path at the installed package. */
+const FERO = path.join(import.meta.dirname, '../cli/index.ts')
+/** The run a check starts, beside one of your own: `fero run --as check`. */
+const RUN = 'check'
 
 export const sleep = (ms: number): Promise<void> => new Promise((ok) => { setTimeout(ok, ms) })
 
 class Failed extends Error {}
 
 /** Waits until `f` gives something other than undefined or false, and gives that. */
-export const until = async <T>(what: string, f: () => T | undefined | false, seconds = 15): Promise<T> => {
+export const until = async <T>(what: string, f: () => T | undefined | false | Promise<T | undefined | false>, seconds = 15): Promise<T> => {
   const end = performance.now() + seconds * 1000
   for (;;) {
-    const v = f()
+    const v = await f()
     if (v !== undefined && v !== false) return v
     if (performance.now() > end) throw new Failed(`${what}: not within ${seconds} s`)
     await sleep(10)
@@ -80,10 +85,37 @@ export class Terminal {
   }
 }
 
-/** What a check is given. */
+/** One server, as `fero ls <resource>` shows it. */
+export interface Server { readonly server: number, readonly pid: number, readonly state: string, readonly leads: readonly number[] }
+
+/** The example's servers, kept by `fero run`: it starts one that died again after a second. */
+export class Servers extends Terminal {
+  /** What `fero ls <resource>` says of each. */
+  async ls(resource: string): Promise<readonly Server[]> {
+    const said = await new Promise<string>((ok) => { execFile(process.execPath, [FERO, 'ls', resource, '--json', '--as', RUN], (_, out) => { ok(out) }) })
+    return said === '' ? [] : (JSON.parse(said) as { servers: Server[] }).servers
+  }
+
+  /** The server that leads a group, such as `sales/0`. */
+  leader(group: string): Promise<Server> {
+    const [resource = '', number] = group.split('/')
+    return until(`a leader of ${group}`, async () => (await this.ls(resource)).find((s) => s.leads.includes(Number(number))))
+  }
+
+  /** `kill -9`: it dies at once, as in a crash. */
+  async kill(s: Server): Promise<void> {
+    process.kill(s.pid, 'SIGKILL')
+    await this.sees(new RegExp(`^${s.server} +ended`))
+  }
+
+  /** Waits until a server that died is up again. */
+  async back(s: Server): Promise<void> { await this.sees(new RegExp(`^${s.server} +up again`), 30) }
+}
+
+/** What a check has to work with. */
 export interface Stage {
-  /** Starts `server.ts`, or its server `n`, on a folder of the check's own; again, on the same one. */
-  server(n?: number): Terminal
+  /** Starts the example's servers with `fero run`, and waits until all are up. After a stop: again, on the same rows. */
+  servers(copies?: 1 | 3): Promise<Servers>
   /** Starts `<file>.ts` of the example, as `node <file>.ts <args>` in a terminal of its own. */
   start(file: string, ...args: string[]): Terminal
   /** Starts it, waits for it to end by itself, and gives its lines. */
@@ -93,40 +125,42 @@ export interface Stage {
 }
 
 /** Runs one example's check: prints `ok`, or `FAIL <example>: <why>` and exits with 1. */
-export const check = async (meta: ImportMeta, run: (t: Stage) => Promise<void>): Promise<void> => {
+export const check = async (meta: ImportMeta, play: (t: Stage) => Promise<void>): Promise<void> => {
   const example = path.basename(meta.dirname)
   // The files beside this check, by its own ending: .ts here, .js in the packed install.
   const ext = path.extname(meta.filename)
-  const data = fs.mkdtempSync(path.join(os.tmpdir(), `fero-${example}-`))
+  // Everything runs from the example's folder, as its README says, and joins the check's own run.
+  process.chdir(meta.dirname)
+  process.env['FERO_RUN'] = RUN
+  const rows = path.join('.fero', RUN)
+  fs.rmSync(rows, { recursive: true, force: true })
   const open: Terminal[] = []
-  const start = (file: string, ...args: string[]): Terminal => {
-    const t = new Terminal([file, ...args.filter((a) => !a.startsWith('--'))].join(' '), fero.spawn(path.join(meta.dirname, file + ext), args, { stdin: 'pipe' }))
-    open.push(t)
-    return t
-  }
+  const opened = <T extends Terminal>(t: T): T => { open.push(t); return t }
+  const start = (file: string, ...args: string[]): Terminal => opened(new Terminal([file, ...args].join(' '), fero.spawn(file + ext, args, { stdin: 'pipe' })))
   try {
-    await run({
-      server: (n) => {
-        const dir = path.join(data, String(n ?? 1))
-        fs.mkdirSync(dir, { recursive: true })
-        return start('server', ...(n === undefined ? [] : [String(n)]), `--fero.dir=${dir}`)
+    await play({
+      servers: async (copies = 1) => {
+        const s = opened(new Servers('fero run', fero.spawn(FERO, ['run', `server${ext}`, '--copies', String(copies), '--as', RUN])))
+        await s.sees(/^ready/)
+        return s
       },
       start,
       run: (file, ...args) => start(file, ...args).ends(),
       readme: (title) => {
-        const text = fs.readFileSync(path.join(meta.dirname, 'README.md'), 'utf8')
+        const text = fs.readFileSync('README.md', 'utf8')
         const block = text.split('```text ' + title + '\n')[1]?.split('\n```')[0]
         if (block === undefined) throw new Failed(`its README has no block for ${title}`)
         return block.split('\n')
       },
     })
     for (const t of open.reverse()) await t.stop()
-    fs.rmSync(data, { recursive: true, force: true })
+    fs.rmSync(rows, { recursive: true, force: true })
     console.log('ok')
   } catch (e) {
     await Promise.allSettled(open.map((t) => t.stop()))
-    console.log(`the servers' data is kept in ${data}`)
+    console.log(`the servers' rows are kept in ${path.resolve(rows)}`)
     console.log(`FAIL ${example}: ${e instanceof Failed ? e.message : String((e as Error)?.stack ?? e)}`)
-    process.exitCode = 1
+    // A link the check opened itself would keep it from ending.
+    process.exit(1)
   }
 }

@@ -621,7 +621,7 @@ impl Table {
 
     /// The addresses of `name` in link `l`'s project, in the order
     /// announced, and how many.
-    pub(crate) fn addresses<'a>(&'a self, l: u32, name: &str) -> (u32, impl Iterator<Item = &'a str> + 'a) {
+    pub(crate) fn addresses<'a>(&'a self, l: u32, name: &str) -> (u32, impl Iterator<Item = &'a str> + Clone + 'a) {
         let p = self.links[ix(l)].project;
         let chain = self.name_of(p, name).map_or(NO_CHAIN, |n| self.names[ix(n)].entries);
         (chain.len, self.walk(chain.head).map(|e| e.address.as_str()))
@@ -629,14 +629,14 @@ impl Table {
 
     /// The machines of link `l`'s project, in the order announced, and how
     /// many.
-    pub(crate) fn machines(&self, l: u32) -> (u32, impl Iterator<Item = Machine<'_>>) {
+    pub(crate) fn machines(&self, l: u32) -> (u32, impl Iterator<Item = Machine<'_>> + Clone) {
         let p = self.links[ix(l)].project;
         let chain = self.projects[ix(p)].machines;
         (chain.len, self.walk(chain.head).map(machine_of))
     }
 
     /// The entries of a chain from `head`.
-    fn walk(&self, head: u32) -> impl Iterator<Item = &Entry> {
+    fn walk(&self, head: u32) -> impl Iterator<Item = &Entry> + Clone {
         let mut e = head;
         core::iter::from_fn(move || {
             if !is(e) {

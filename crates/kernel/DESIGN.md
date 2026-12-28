@@ -287,7 +287,7 @@ Two ways not to go back to:
 The record sets the op's **result** as a plain value, so no copy of the group works an op again (`judged-writes.2`). The result is worked out on JavaScript's doubles (`wire::op`).
 - A missing field, `undefined`, or a row not there starts from the op's identity (`judged-writes.3`). A field op on a row not there was `absent-row` already.
 - A bound crossed, or a value there that is not a number, is `conflict` (the second is the owner's to confirm: SURFACE 7.3 item 11). A step below a text, or at an array's `length`, is refused `bad-shape` before the op reads anything.
-- `writer-judging.8`: a record past 1 MiB, or a row past 64 MiB after the op, a plain field write or a merge, is `too-large`. The row is made and measured only when a cheap bound could pass 64 MiB; for a plain field write it is one compare of the row read and the change with `ROW_NEAR`, made as the row is read, so a whole-row write pays nothing, and past it the guard is judged first, so a failed one is still `conflict` (SURFACE 5.16 pick 5). A write or a remove that may spread bytes into an object's keys (3.6) counts the row read 11 times over, the most that makes of it. A merge's bound adds its operand and a step a key to the row read; past it the row after all its keys is made in one pass (`set_each`), and told once each key's name is judged, so `bad-key` still comes first.
+- `writer-judging.8`: a record past 1 MiB, or a row past 64 MiB after the op, a plain field write or a merge, is `too-large`. The row is made and measured only when a cheap bound could pass 64 MiB; for a plain field write it is one compare of the row read and the change with `ROW_NEAR`, made as the row is read, so a whole-row write pays nothing, and past it the guard is judged first, so a failed one is still `conflict` (SURFACE 5.16 pick 5). A write or a remove that may spread bytes into an object's keys (3.6) counts 10 bytes more for each byte of the row read, for 1 MiB of them at the most: one value spreads, and it came in one record. A merge's bound adds its operand and a step a key to the row read; past it the row after all its keys is made in one pass (`set_each`), and told once each key's name is judged, so `bad-key` still comes first.
 - The result, at most 9 bytes, waits in the tail and goes out with the answer at the commit. An op's ask is reckoned at `OP_MORE`, 8 bytes, more than its change.
 
 #### Rows with an end
@@ -367,7 +367,7 @@ A write, a call or a bare mark from outside that names stream 0 is `forbidden`, 
 #### Sessions that lapsed
 
 Once `#sessions` commits a lapse, Node feeds the session's id to each group of every other open resource (`Input::Lapsed`); a resource opened later is fed the whole set. Every copy keeps it. Stream 0 and a deriver's stream have no lease: feeding one panics. With no session fed the check costs a plain write one load and one branch.
-- The first attempt of a fed session past its repeats **ends** the session in this group's log: a refusal record, code 60, on a first send too. A later attempt is `lapsed` with no record, resting on the log end, so it never goes before the end commits (`client-sessions.5`, `.9`).
+- The first attempt of a fed session past its repeats **ends** the session in this group's log: a refusal record, code 60, on a first send too. A later attempt is `lapsed` with no record, resting on the log end, so it never goes before the end commits (`client-sessions.5`, `.9`). An attempt whose row steps alone could never fit a batch is `too-large` and ends nothing ([SHELL.md](../../spec/SHELL.md) 2.6).
 - The end raises no mark and keeps no answer. Were the mark raised, an earlier attempt lost on its way would later read as a repeat and be told done, never having landed.
 - The check sits before `gap`, so an old session's numbers never meet `gap`. An attempt taken before the end keeps its answer.
 - Ended sessions have two layers, applied and log end, as streams do. A loss forgets an end that never committed.
@@ -437,7 +437,7 @@ A drop is 2.7's.
 
 Two cuts that read the name only when the ask's own stream has a live run were built, counted and taken out. The first cost a plain write more with link-time optimisation. The second saved 158 to 284 instructions an ask at 1 to 64 running calls and cost 226 more at 256; 5.6's rule cannot keep it, since PK1's frame runs no call. Whether to take it is 7.3 item 17.
 
-This section is held by `tests/judge.rs`, `calls.rs`, `hand.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by the runs of `crates/sim/src/beside.rs`.
+This section is held by `tests/judge.rs`, `calls.rs`, `hand.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by the runs of `crates/sim/src/beside.rs`. `mix.rs` and `mix_calls.rs` hold it to a plain model of their own, `tests/mixes/`.
 
 ### 2.6 The tail
 
@@ -537,7 +537,7 @@ A server folds a field edit into bytes, and a client folds the same record throu
 The version moves even when the value does not (`row-version.1`).
 
 **Where the laws are not enough**, the judge refuses the write before it reaches the fold (`shape-rule.2`, `.3`; 2.5, "Shape rules"). One of its refusals, `sparse-hole`, stands where `data` 5 throws.
-- Two edges are taken and copied from `data` 5. A write to an index inside an array, or at its end, keeps the array. A write below bytes at an index or `length` spreads the bytes into keys `0`, `1`, and on, with their numbers; so does a remove of one of the numbers, for those left. The keys nest one deeper than the bytes did, so where that passes 60 the remove is left out, as a write past 60 is: no copy could read a record of that row.
+- Two edges are taken and copied from `data` 5. A write to an index inside an array, or at its end, keeps the array. A write below bytes at an index or `length` spreads the bytes into keys `0`, `1`, and on, with their numbers; so does a remove of one of the numbers, for those left. The keys nest one deeper than the bytes did, so where that passes 60 the remove is `bad-shape`, logged on a resend: no copy could read a record of that row, and a client sends such a remove, since the row alone shows it.
 - A step by one of the other eleven names of `Object.prototype` is left out, with the internal code (7.3 item 11). It is not copied, because `data` 5 reads a step as a JavaScript property: an inherited name reads what the prototype holds, so the two sides would split, and engines differ in it. `wire`'s edits refuse those names themselves too (`Refused::Inherited`).
 
 ### 3.7 The CRC

@@ -11,6 +11,7 @@
 
 #![allow(dead_code)]
 
+pub mod drawn;
 pub mod rows;
 
 use alloc::collections::BTreeMap;
@@ -21,6 +22,7 @@ use kernel::{Answer, Ask, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Inp
 pub use rule::plants::{hold, same, Table};
 use wire::ask::{AskParts, Item};
 use wire::file::Header;
+use wire::num::ix;
 use wire::slot::{slot_of, SLOT_MASK};
 use wire::snapshot::{put_snapshot, read, Row, Snapshot};
 use wire::tape;

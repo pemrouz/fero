@@ -14,8 +14,8 @@
 //! subscription, counted in its link's queue.
 //!
 //! A picture takes a row only while its link has room for it: what the
-//! link holds, queued and framed but not yet taken, the part being
-//! written, the row, two parts' heads and the place stay within the
+//! link holds, queued and framed but not yet taken, the parts its pictures
+//! are writing, the row, two parts' heads and the place stay within the
 //! queue's cap (`subscribe.31`), or the link holds nothing at all, so a
 //! picture always moves. A row it has no room for is not taken
 //! ([`Took::Wait`]), and Node gives it again at a later step; the picture
@@ -135,6 +135,11 @@ impl Pic {
     pub(crate) fn kept(&self) -> u64 {
         self.owed_cost().saturating_add(self.copies)
     }
+
+    /// The bytes of rows in the part being written.
+    pub(crate) fn writing(&self) -> u64 {
+        len64(&self.rows)
+    }
 }
 
 /// A picture being written, from Node's walk of a group's rows.
@@ -221,6 +226,10 @@ impl Links {
         }
         let pic = s.pic.take()?;
         let group = s.group;
+        // The writer counts its own part itself.
+        if let Some(l) = self.links.get_mut(&link) {
+            l.writing = l.writing.saturating_sub(pic.writing());
+        }
         Some(Picture {
             links: self,
             link,
@@ -232,6 +241,17 @@ impl Links {
             paused: false,
             step: Vec::new(),
         })
+    }
+
+    /// Sends the part that one of `link`'s walking pictures is writing, as
+    /// it is; one whose walk is done sends its last at a seal.
+    fn other_part(&mut self, link: LinkId) {
+        let writes = |s: &crate::Sub| s.pic.as_ref().is_some_and(|p| !p.walked && p.writing() > 0);
+        let sub = self.subs.range((link, 0)..=(link, u64::MAX)).find(|(_, s)| writes(s)).map(|(at, _)| at.1);
+        if let Some(mut p) = sub.and_then(|sub| self.writer(link, sub, false)) {
+            p.part(false, false);
+            p.paused = true;
+        }
     }
 
     /// At a seal: each picture whose last part waits for room sends it, if
@@ -398,15 +418,17 @@ impl Picture<'_> {
 
     /// Whether the link has room for `more` bytes of rows beside the part
     /// being written: what it holds, queued and framed but not yet taken,
-    /// the part, them, the heads of the part and of one more (of the last
-    /// part alone with `last`) and the place stay within its cap. A link
-    /// with nothing on its way has room for the last part, and for a row
-    /// when no part is being written either, so a picture always moves:
+    /// the parts its other pictures are writing, the part, them, the heads
+    /// of the part and of one more (of the last part alone with `last`) and
+    /// the place stay within its cap. A link with nothing on its way has
+    /// room for the last part, and for a row when no picture of it is
+    /// writing a part either, so a picture always moves:
     /// the bytes kept for pictures that wait count against the cap, but no
     /// seal frames them, so they would never make room.
     fn room(&self, more: u64, last: bool) -> bool {
-        let (held, going) = self.links.links.get(&self.link).map_or((0, 0), |l| (l.held(), l.going()));
-        let rows = len64(&self.pic.rows);
+        let l = self.links.links.get(&self.link);
+        let (held, going, others) = l.map_or((0, 0, 0), |l| (l.held(), l.going(), l.writing));
+        let rows = others.saturating_add(self.pic.writing());
         let free = going == 0 && (last || rows == 0);
         let heads = if last { PART_HEAD } else { 2 * PART_HEAD };
         let past =
@@ -418,11 +440,16 @@ impl Picture<'_> {
     }
 
     /// The link has no room for what comes next: when nothing is on its
-    /// way, the part being written goes as it is, since nothing else would
-    /// make room. The first wait of a picture is counted.
+    /// way, the part being written goes as it is, or, when this picture has
+    /// none, another's of the link, since nothing else would make room. The
+    /// first wait of a picture is counted.
     fn wait(&mut self) -> Took {
-        if !self.pic.rows.is_empty() && self.links.links.get(&self.link).map_or(0, Link::going) == 0 {
-            self.part(false, false);
+        if self.links.links.get(&self.link).map_or(0, Link::going) == 0 {
+            if self.pic.rows.is_empty() {
+                self.links.other_part(self.link);
+            } else {
+                self.part(false, false);
+            }
         }
         if !self.pic.waited {
             self.pic.waited = true;
@@ -540,6 +567,15 @@ impl Drop for Picture<'_> {
             self.finish();
         }
         if self.open() {
+            if let Some(l) = self.links.links.get_mut(&self.link) {
+                l.writing = l.writing.saturating_add(self.pic.writing());
+            }
+            // A part sent leaves its buffer's room, up to a part cap, which
+            // no count holds: a picture that waits keeps room for twice its
+            // rows at the most, as they grow, so many cannot keep far more
+            // than their link's cap (`subscribe.31`).
+            let keep = self.pic.rows.len().saturating_mul(2);
+            self.pic.rows.shrink_to(keep);
             if let Some(s) = self.links.subs.get_mut(&(self.link, self.sub)) {
                 s.pic = Some(core::mem::take(&mut self.pic));
             }

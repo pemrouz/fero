@@ -24,6 +24,9 @@ mod confchange_quick;
 mod confchange_restore;
 mod log;
 mod log_unstable;
+// Not Go's: the port's own, which use the helpers of `common`.
+#[path = "../own/mod.rs"]
+mod own;
 mod paper;
 mod quorum_majority;
 mod quorum_quick;

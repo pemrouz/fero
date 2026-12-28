@@ -1,8 +1,8 @@
 // Sells tea by calling the server's method.
 import { fero, FeroError } from '../../server/index.ts'
 
-const link = await fero.connect('market')
-const shop: any = await fero('shop', { hosts: ['127.0.0.1:26071'] })
+const link = await fero.connect()
+const shop: any = await fero('shop')
 const tea = shop.data.tea
 
 await tea.set({ stock: 5, sold: 0 })

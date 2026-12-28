@@ -15,10 +15,11 @@ use std::time::{Duration, Instant};
 use ::io::boot::Refusal;
 use ::io::dir::{self, Opened};
 use ::io::disk::{Disk, Hooked, Op as Call};
-use ::io::journal::{Buffer, Dials, Journal, Stop};
+use ::io::journal::{Buffer, Dials, Journal, Said, Stop};
 use ::io::reader::JournalReader;
 use ::io::segment::HEAD;
 use ::io::server::Server;
+use kernel::full::{Level, Space};
 use kernel::{Back, Restore, Row, RowBody};
 use wire::Reader;
 
@@ -36,7 +37,15 @@ pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
     ("a_spare_or_reserve_flush_that_fails_condemns", a_spare_or_reserve_flush_that_fails_condemns),
     ("a_row_torn_in_its_batch_is_no_row_past_a_hole", a_row_torn_in_its_batch_is_no_row_past_a_hole),
     ("bytes_inside_a_torn_batch_are_no_row", bytes_inside_a_torn_batch_are_no_row),
+    ("a_second_torn_batch_is_not_looked_in", a_second_torn_batch_is_not_looked_in),
     ("a_disk_out_of_quota_is_a_full_disk", a_disk_out_of_quota_is_a_full_disk),
+    ("data_is_refused_before_a_quota_stops_the_journal", data_is_refused_before_a_quota_stops_the_journal),
+    ("no_room_to_name_a_segment_is_a_full_disk", no_room_to_name_a_segment_is_a_full_disk),
+    ("no_room_for_the_hosts_file_is_a_full_disk", no_room_for_the_hosts_file_is_a_full_disk),
+    ("a_maker_paused_through_a_takeover_stops_dir_held", a_maker_paused_through_a_takeover_stops_dir_held),
+    ("a_failing_make_during_a_takeover_stops_dir_held", a_failing_make_during_a_takeover_stops_dir_held),
+    ("a_first_hello_after_a_takeover_stops_dir_held", a_first_hello_after_a_takeover_stops_dir_held),
+    ("a_disk_that_is_gone_at_a_make_condemns", a_disk_that_is_gone_at_a_make_condemns),
     ("no_damage_loses_a_row_in_silence", no_damage_loses_a_row_in_silence),
     ("a_second_power_cut_loses_no_row_boot_gave", a_second_power_cut_loses_no_row_boot_gave),
     ("the_reader_keeps_up_with_the_segments", the_reader_keeps_up_with_the_segments),
@@ -64,24 +73,25 @@ where
 /// `.16`: the first row of an older folder does not read. A later life
 /// named its first segment past it, so the row was read and flushed once:
 /// it is damage. Boot taints, and never takes the folder as empty, whether
-/// the later life wrote a row or none.
+/// the later life wrote a row or none, and when the bad row was the
+/// folder's only one.
 fn an_older_folder_whose_first_row_is_bad_taints() -> Result<(), String> {
-    for later in [0, 1] {
+    for (rows, later) in [(10, 0), (10, 1), (1, 0), (1, 1)] {
         let mut m = Machine::new();
         let (_d, _o, j, mut r) = first(&mut m)?;
-        let all = r.entries(GA, 10, 200);
+        let all = r.entries(GA, rows, 200);
         write_all(&j, &all, 5)?;
         j.stop();
         let (_d2, o2) = m.life()?;
         let j2 = journal(&o2, booted(&o2)?.start)?;
         if later > 0 {
-            write_all(&j2, &[r.hard(GA, 10)], 1)?;
+            write_all(&j2, &[r.hard(GA, 1)], 1)?;
         }
         j2.stop();
         let seg = m.path("retired-1/journal-1-1");
         flip(&seg, offset_of(&seg, 1).ok_or("row 1 is not there")? + 42);
         let (_d3, o3) = m.life()?;
-        let refusal = refused(&o3).map_err(|e| format!("{later} rows in the later life: {e}, of 10 flushed"))?;
+        let refusal = refused(&o3).map_err(|e| format!("{later} rows in the later life: {e}, of {rows} flushed"))?;
         let want = vec![(GA.resource, GA.group)];
         check!(matches!(&refusal, Refusal::Tainted { groups, .. } if *groups == want), "boot: {refusal:?}");
     }
@@ -175,8 +185,20 @@ fn bytes_inside_a_torn_batch_are_no_row() -> Result<(), String> {
     let (d, _o, j, mut r) = first(&mut m)?;
     let all = r.entries(GA, 3, 300);
     write_all(&j, &all, 3)?;
+    send(&j, vec![with_a_row_inside(4)?], false)?;
+    wait_row(&m.path("e1/journal-1-1"), 4)?;
+    j.stop();
+    d.tear(Tear::Prefix);
+    d.power_cut_now(Keep::Nothing);
+    let (_d2, o2) = m.life()?;
+    reads_as(&o2, &all)
+}
+
+/// Entry `chain` of group A, whose batch holds in its first half, as a
+/// value a user wrote, the bytes of a whole row numbered one higher.
+fn with_a_row_inside(chain: u64) -> Result<Row, String> {
     let mut inside = Vec::new();
-    ::io::journal::put(&mut inside, &Rows::from(5).hard(GB, 1), &mut ::io::journal::Offsets::default());
+    ::io::journal::put(&mut inside, &Rows::from(chain + 1).hard(GB, 1), &mut ::io::journal::Offsets::default());
     let mut batch = Vec::new();
     wire::batch::begin(&mut batch);
     batch.resize(100, 7);
@@ -184,11 +206,22 @@ fn bytes_inside_a_torn_batch_are_no_row() -> Result<(), String> {
     batch.resize(600, 7);
     let head = wire::batch::Head { resource: GA.resource, group: GA.group, term: 1, base: 10, time: 1 };
     wire::batch::seal(&mut batch, &head, 1).map_err(|e| format!("the batch: {e:?}"))?;
-    let torn = Row { chain: 4, group: GA, body: RowBody::Entry { index: 4, term: 1, batch } };
-    send(&j, vec![torn], false)?;
-    wait_row(&m.path("e1/journal-1-1"), 4)?;
+    Ok(Row { chain, group: GA, body: RowBody::Entry { index: chain, term: 1, batch } })
+}
+
+/// `.5`: two rows no flush covered, each torn inside its batch with its
+/// head on the disk. The second starts right where the first one's length
+/// ends, so it is known for a row, and a row's bytes inside its batch are a
+/// user's value as they are in the first: boot cuts the torn end.
+fn a_second_torn_batch_is_not_looked_in() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, _o, j, mut r) = first(&mut m)?;
+    let all = r.entries(GA, 3, 300);
+    write_all(&j, &all, 3)?;
+    send(&j, vec![with_a_row_inside(4)?, with_a_row_inside(5)?], false)?;
+    wait_row(&m.path("e1/journal-1-1"), 5)?;
     j.stop();
-    d.tear(Tear::Prefix);
+    d.tear(Tear::Quarters);
     d.power_cut_now(Keep::Nothing);
     let (_d2, o2) = m.life()?;
     reads_as(&o2, &all)
@@ -198,15 +231,99 @@ fn bytes_inside_a_torn_batch_are_no_row() -> Result<(), String> {
 /// next spare. The journal opens the reserve and then stops `disk-full`,
 /// and the next boot reads every row: the dir is not condemned.
 fn a_disk_out_of_quota_is_a_full_disk() -> Result<(), String> {
-    let dir = Scratch::new();
     let made = AtomicU32::new(0);
-    let o = open_hooked(&dir, move |op, _| {
-        // The first segment, the reserve and one spare fit.
-        if op == Call::Reserve && made.fetch_add(1, Ordering::AcqRel) >= 3 {
-            return Err(io::Error::from_raw_os_error(nix::errno::Errno::EDQUOT as i32));
+    // The first segment, the reserve and one spare fit.
+    let stop = written_until_a_stop(move |op, _| op == Call::Reserve && made.fetch_add(1, Ordering::AcqRel) >= 3)?;
+    check!(matches!(&stop, Some(Stop::Full(f)) if f.code == 71), "the stop: {stop:?}");
+    Ok(())
+}
+
+/// `.15`: a quota with room for three segments, on a disk whose free count
+/// says a tebibyte. Data is refused before the journal stops `disk-full`,
+/// and taken again once the quota has room: a `Space` fed the journal's
+/// posts, as Node holds it, leaves its room level and comes back to it. So
+/// it goes for a quota of bytes, which a segment's blocks meet, and for one
+/// of files, which its name does.
+fn data_is_refused_before_a_quota_stops_the_journal() -> Result<(), String> {
+    for call in [Call::Reserve, Call::CreateNew] {
+        refused_before_a_quota_stops(call).map_err(|e| format!("a quota met at {call:?}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// One quota, met at each make's `call`.
+fn refused_before_a_quota_stops(call: Call) -> Result<(), String> {
+    let (dir, made, over) = (Scratch::new(), AtomicU32::new(0), Arc::new(AtomicBool::new(true)));
+    let used = Arc::clone(&over);
+    let before = move |op, path: &Path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let make = op == call && ["spare-", "reserve-"].iter().any(|n| name.starts_with(n));
+        let fits = !make || made.fetch_add(1, Ordering::AcqRel) < 3 || !used.load(Ordering::Acquire);
+        fits.then_some(()).ok_or_else(no_quota)
+    };
+    let disk: Arc<dyn Disk> = Arc::new(Hooked { hook: before, free: Some(1 << 40) });
+    let o = dir::open(disk, dir.path(), &opts(), hook().0).map_err(|e| format!("the open: {e}"))?;
+    let j = journal(&o, booted(&o)?.start)?;
+    let (mut r, mut space, mut wrote, mut marked) = (Rows::from(1), Space::new(), 0, 0);
+    let end = Instant::now() + Duration::from_secs(20);
+    for refused in [true, false] {
+        while (space.level() != Level::Room) != refused {
+            check!(Instant::now() < end, "20 s on, data is refused: {}, after {wrote} bytes of it", !refused);
+            // A row at a time, and none while data is refused.
+            if refused && marked == r.next - 1 {
+                let rows = r.entries(GA, 1, 900);
+                space.spent(rows[0].bytes());
+                wrote += rows[0].bytes();
+                send(&j, rows, true)?;
+            }
+            match j.said() {
+                Some(Said::Free(f)) => _ = space.told(f.free, f.written, f.reserve, f.threads, f.room),
+                Some(Said::Mark(m)) => marked = m.chain,
+                Some(Said::Stop(s)) => return Err(format!("none refused in {wrote} bytes of data, and then {s:?}")),
+                None => thread::sleep(Duration::from_millis(1)),
+            }
         }
-        Ok(())
-    })?;
+        over.store(false, Ordering::Release);
+    }
+    j.stop();
+    Ok(())
+}
+
+/// `.13`: a name takes room in its folder, and a disk that copies on a
+/// write takes some for the segment's head. With none for a spare's the
+/// journal goes on in the reserve; with none for the reserve's too it stops
+/// `disk-full`. The next boot reads every row.
+fn no_room_to_name_a_segment_is_a_full_disk() -> Result<(), String> {
+    for call in [Call::Rename, Call::WriteAllAt] {
+        for both in [false, true] {
+            // A segment's first write is its make's, the second its naming's.
+            let headed = [AtomicBool::new(false), AtomicBool::new(false)];
+            let stop = written_until_a_stop(move |op, path| {
+                let which = ["spare-1-2", "reserve-1"].iter().position(|n| path.ends_with(n));
+                let Some(k) = which.filter(|&k| op == call && (k == 0 || both)) else { return false };
+                op == Call::Rename || headed[k].swap(true, Ordering::AcqRel)
+            })?;
+            let full = matches!(&stop, Some(Stop::Full(f)) if f.code == 71);
+            check!(if both { full } else { stop.is_none() }, "{call:?}, the reserve's too: {both}: the stop: {stop:?}");
+        }
+    }
+    Ok(())
+}
+
+/// The error of a user's quota used up.
+fn no_quota() -> io::Error {
+    io::Error::from_raw_os_error(nix::errno::Errno::EDQUOT as i32)
+}
+
+/// Up to 100 rows written across segments, on a disk whose quota is used up
+/// at each call `over` names. The next boot must read every row. Gives the
+/// journal's stop, if one came.
+fn written_until_a_stop<F>(over: F) -> Result<Option<Stop>, String>
+where
+    F: Fn(Call, &Path) -> bool + Send + Sync + 'static,
+{
+    let dir = Scratch::new();
+    let o = open_hooked(&dir, move |op, path| if over(op, path) { Err(no_quota()) } else { Ok(()) })?;
     let j = small(&o, &booted(&o)?)?;
     let (mut r, mut sent, mut stop) = (Rows::from(1), Vec::new(), None);
     while stop.is_none() && sent.len() < 100 {
@@ -219,11 +336,152 @@ fn a_disk_out_of_quota_is_a_full_disk() -> Result<(), String> {
         stop = until(&j, r.next - 1).1;
     }
     j.stop();
-    check!(matches!(&stop, Some(Stop::Full(f)) if f.code == 71), "the stop: {stop:?}");
     o.life.release().map_err(|e| format!("the release: {e}"))?;
     let o2 = open_hooked(&dir, |_, _| Ok(()))?;
-    let got = rows_of(&booted(&o2)?);
+    let got = match boot_of(&o2) {
+        Ok(b) => rows_of(&b),
+        Err(e) => return Err(format!("the stop {stop:?}, then the next boot: {e:?}")),
+    };
     check!(got.len() + 1 >= sent.len() && got[..] == sent[..got.len()], "boot read {:?}", chains(&got));
+    Ok(stop)
+}
+
+/// HEAL 2.1's hosts file, on a disk with no room for it: a peer's first
+/// `HELLO` stops the server `disk-full`, and once there is room the dir
+/// starts again. No room says nothing bad of the disk.
+fn no_room_for_the_hosts_file_is_a_full_disk() -> Result<(), String> {
+    let (dir, other) = (Scratch::new(), Scratch::new());
+    let hosts = ports(2);
+    let (halts, others): (Halts, Halts) = Default::default();
+    let mut o = server_opts(&dir, &hosts, 0, &halts);
+    let hook = |op, path: &Path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if op == Call::WriteAllAt && name.starts_with("hosts-") {
+            Err(no_quota())
+        } else {
+            Ok(())
+        }
+    };
+    o.disk = Arc::new(Hooked { hook, free: None });
+    let s = Server::start(o).map_err(|e| format!("the start: {e}"))?;
+    let peer = Server::start(server_opts(&other, &hosts, 1, &others)).map_err(|e| format!("the peer: {e}"))?;
+    let halted = super::server::turn_until(&s, 10_000, |_| !super::server::halted(&halts).is_empty());
+    let _ = (s.stop(), peer.stop());
+    let stop = super::server::halted(&halts);
+    let next = Server::start(server_opts(&dir, &hosts, 0, &halts)).map(Server::stop).map_err(|e| e.to_string());
+    check!(
+        halted && stop.iter().all(|h| h.contains("disk-full")) && next.is_ok(),
+        "the server stopped {stop:?}, and its next start gave {next:?}"
+    );
+    Ok(())
+}
+
+/// `dir-lease.8` and `journal.12`: a process paused while its maker makes
+/// a segment wakes after another took the dir and renamed its folder. The
+/// make fails since the folder is gone, not since the disk is bad: the
+/// journal stops `dir-held`.
+fn a_maker_paused_through_a_takeover_stops_dir_held() -> Result<(), String> {
+    for file in ["reserve-1", "spare-1-2"] {
+        let mut m = Machine::new();
+        let (d, o) = m.life()?;
+        let pause = d.pause(&[Call::CreateNew], file);
+        let j = journal(&o, booted(&o)?.start)?;
+        let mut r = Rows::from(1);
+        let all = r.entries(GA, 3, 100);
+        write_all(&j, &all, 3)?;
+        check!(pause.arrived(), "{file} was never made");
+        let (_d2, o2) = m.life()?;
+        reads_as(&o2, &all)?;
+        pause.go();
+        // A journal the make's failure does not stop looks at the lock at
+        // its next flush.
+        let stop = stopped(&j).or_else(|_| {
+            send(&j, r.entries(GA, 1, 100), true)?;
+            stopped(&j)
+        });
+        check!(matches!(stop, Ok((_, Stop::Held(_)))), "{file}: the paused holder's stop: {stop:?}");
+    }
+    Ok(())
+}
+
+/// `dir-lease.8` and `journal.12`: a process paused with its maker in a
+/// make and its journal in the write that asks for the next segment. When it
+/// wakes after a takeover the maker may fail and end before the ask: the
+/// lock is lost, and the disk is not bad.
+fn a_failing_make_during_a_takeover_stops_dir_held() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, o) = m.life()?;
+    let make = d.pause(&[Call::CreateNew], "spare-1-2");
+    let j = journal(&o, booted(&o)?.start)?;
+    let mut r = Rows::from(1);
+    check!(make.arrived(), "the second spare was never made");
+    let mut end = HEAD;
+    loop {
+        let row = r.entries(GA, 1, 4000);
+        end += row[0].bytes();
+        if JD.segment - end < JD.margin {
+            let write = d.pause(&[Call::WriteAt], SEG);
+            send(&j, row, true)?;
+            check!(write.arrived(), "the last row was never written");
+            let (_d2, _o2) = m.life()?;
+            make.go();
+            // The maker's end is no call of the disk's: it needs a moment.
+            thread::sleep(Duration::from_millis(100));
+            write.go();
+            break;
+        }
+        write_all(&j, &row, 1)?;
+    }
+    let stop = stopped(&j);
+    check!(matches!(stop, Ok((_, Stop::Held(_)))), "the paused holder's stop: {stop:?}");
+    Ok(())
+}
+
+/// `dir-lease.8` and `journal.12`: a process paused as it keeps a peer's
+/// first `HELLO` wakes after another took the dir and renamed its folder.
+/// The hosts file fails since the folder is gone: the server stops
+/// `dir-held`, and calls no disk bad.
+fn a_first_hello_after_a_takeover_stops_dir_held() -> Result<(), String> {
+    let (mut m, other) = (Machine::new(), Scratch::new());
+    let hosts = ports(2);
+    let (halts, others): (Halts, Halts) = Default::default();
+    let d = m.process();
+    let kept = d.pause(&[Call::CreateNew], "hosts-*");
+    let mut o = server_opts(&m.dir, &hosts, 0, &halts);
+    o.disk = Arc::<FaultDisk>::clone(&d);
+    let s = Server::start(o).map_err(|e| format!("the start: {e}"))?;
+    let peer = Server::start(server_opts(&other, &hosts, 1, &others)).map_err(|e| format!("the peer: {e}"))?;
+    let came = (0..5).any(|_| kept.arrived());
+    // The whole process is paused, its lease thread too.
+    let lease = d.pause(&[Call::ReadSmall], "lock");
+    let taken = m.life().map(|_| ());
+    kept.go();
+    let halted = super::server::turn_until(&s, 10_000, |_| !super::server::halted(&halts).is_empty());
+    let stop = super::server::halted(&halts);
+    drop(lease);
+    let _ = (s.stop(), peer.stop());
+    check!(came && taken.is_ok(), "the hosts file: {came}, the takeover: {taken:?}");
+    check!(halted && stop[0].contains("dir-held"), "the paused holder stopped {stop:?}");
+    Ok(())
+}
+
+/// `.12`: a disk that is gone, so every call on it fails, the look at the
+/// lock too. The make that finds it stops the journal `dir-condemned` with
+/// the disk's own words: nobody took the dir over.
+fn a_disk_that_is_gone_at_a_make_condemns() -> Result<(), String> {
+    let (dir, gone) = (Scratch::new(), AtomicBool::new(false));
+    let o = open_hooked(&dir, move |op, path| {
+        if op == Call::CreateNew && path.ends_with("spare-1-2") {
+            gone.store(true, Ordering::Release);
+        }
+        match gone.load(Ordering::Acquire) {
+            true => Err(io::Error::from_raw_os_error(nix::errno::Errno::EIO as i32)),
+            false => Ok(()),
+        }
+    })?;
+    let j = small(&o, &booted(&o)?)?;
+    let stop = stopped(&j);
+    check!(matches!(&stop, Ok((_, Stop::Condemned(_)))), "the disk is gone, and the journal's stop: {stop:?}");
     Ok(())
 }
 

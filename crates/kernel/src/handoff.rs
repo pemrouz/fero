@@ -43,9 +43,11 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::batch::Checked;
+use wire::num::ix64;
 use wire::tape::{put_hand, sessions, Hand};
 
-use crate::input::Entry;
+use crate::consensus::log::View;
+use crate::input::{Entry, Held};
 use crate::node::{Fact, HandTo, Node, NodeOut};
 use crate::route::LAYOUT;
 
@@ -99,6 +101,24 @@ pub(crate) fn ahead<'a>(kept: &'a [KeptEntry], tail: Vec<Entry<'a>>) -> Vec<Entr
     all
 }
 
+/// The batches a judge may read (DESIGN 2.5) while entries are `kept` for
+/// a lapse: those of the kept entries, then those `log` holds, whose floor
+/// may be past the kept ones, since Raft counts them as applied.
+pub(crate) struct HeldAhead<'a> {
+    pub(crate) kept: &'a [KeptEntry],
+    pub(crate) log: View<'a>,
+}
+
+impl Held for HeldAhead<'_> {
+    fn batch(&self, index: u64) -> Option<&[u8]> {
+        let at = self.kept.first().and_then(|k| index.checked_sub(k.index));
+        match at.and_then(|at| self.kept.get(ix64(at))) {
+            Some(k) => Some(&k.data),
+            None => self.log.batch(index),
+        }
+    }
+}
+
 /// An entry of `#sessions` kept unapplied while its lapse waits: its
 /// group, index, term, bytes and the mark of its strict read.
 #[derive(Debug)]
@@ -115,6 +135,15 @@ impl Lapse {
     /// marker covers the hold; off, none is.
     pub(crate) fn holds(&self, session: u64) -> bool {
         rule!("client-sessions.5", self.waiting.contains_key(&session), off = false)
+    }
+
+    /// The entries of group `group` of `#sessions` kept unapplied.
+    pub(crate) fn kept_in(&self, group: u16) -> &[KeptEntry] {
+        if self.kept.first().is_some_and(|k| k.group == group) {
+            &self.kept
+        } else {
+            &[]
+        }
     }
 }
 

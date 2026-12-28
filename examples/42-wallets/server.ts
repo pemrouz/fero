@@ -1,0 +1,30 @@
+// The bank's server.
+import { fero, FeroError, op } from '../../server/index.ts'
+
+await fero.server()
+const bank = await fero('bank', {
+  server: true,
+  methods: {
+    // The same `id` moves the money once, however often it is called.
+    async send({ id, from, to, amount, at }: any, ctx: any) {
+      if (!Number.isSafeInteger(amount) || amount < 1) throw new Error('send a whole number, 1 or more')
+      if (from === to) throw new Error('send it to someone else')
+      const send = { from, to, amount, at }
+      try {
+        await ctx.batch([
+          { key: ['all', 'sends', id], value: send, if: { absent: true } },
+          { key: ['all', 'money', from], value: op.incr(-amount, { min: 0 }) },
+          { key: ['all', 'money', to], value: op.incr(amount), if: { present: true } },
+        ])
+      } catch (e) {
+        if (!(e instanceof FeroError) || e.code !== 'conflict') throw e
+        // Which one said no? If this very send is there, an earlier try did it. If not, this is a conflict too.
+        await ctx.at.sends[id].set(send, { if: { equals: send } })
+      }
+    },
+  },
+})
+
+// The first server to come here opens the wallets.
+await bank.set(['all'], { money: { ann: 100, ben: 100, cat: 100 }, sends: {} }, { if: { absent: true } })
+  .catch((e: any) => { if (e.code !== 'conflict') throw e })

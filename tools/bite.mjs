@@ -25,8 +25,11 @@ const PARTS = {
   server: { code: 'server', tests: 'server/test', not: [], also: ['world.2', 'field-records.2', 'write-surface.4'] },
   derive: { code: 'server/derive', tests: 'server/derive/test', not: [] },
 }
-/** Files that start real processes or servers. */
-const SLOW = new Set(['addon.test.ts', 'live.test.ts', 'spawn.test.ts'])
+/**
+ * Files that start real processes or servers: they are slow, and `gates.mjs` runs this beside
+ * cargo, which may be building the addon they load.
+ */
+const real = (name, text) => name === 'spawn.test.ts' || text.includes("from './real.ts'")
 
 const partOf = (file) => file.startsWith('server/derive/') ? 'derive' : file.split('/')[0]
 const idsOf = (part) => {
@@ -36,7 +39,9 @@ const idsOf = (part) => {
 }
 const testsOf = (part) => {
   const dir = path.join(root, PARTS[part].tests)
-  return fs.readdirSync(dir).filter((f) => f.endsWith('.test.ts') && !SLOW.has(f)).map((f) => ({ name: f, file: path.join(dir, f), text: fs.readFileSync(path.join(dir, f), 'utf8') }))
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.test.ts'))
+    .map((f) => ({ name: f, file: path.join(dir, f), text: fs.readFileSync(path.join(dir, f), 'utf8') }))
+    .filter((t) => !real(t.name, t.text))
 }
 
 /** One file's run: null when green, else what went red. */

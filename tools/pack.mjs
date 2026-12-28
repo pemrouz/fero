@@ -75,6 +75,10 @@ const MUST = {
 /** The example the test runs in the installed folder, and its files. */
 const EXAMPLE = 'examples/20-kill-a-server'
 const EXAMPLE_FILES = ['examples/lib.ts', ...['server.ts', 'till.ts', 'check.ts'].map((f) => `${EXAMPLE}/${f}`)]
+/** What makes the example's folder a project of its own. */
+const EXAMPLE_HOME = `${EXAMPLE}/package.json`
+/** The command as the checks' lib.ts names it, and as the installed package has it. */
+const COMMAND = ['../cli/index.ts', '../node_modules/fero/cli/index.js']
 const ENTRY = 'server/index.ts'
 /** A test version: publishing, and the version it carries, are the owner's (BUILD 4.4). */
 const VERSION = '0.0.0-test'
@@ -207,8 +211,13 @@ for (const rel of EXAMPLE_FILES) {
     if (to !== ENTRY && !EXAMPLE_FILES.includes(to)) fail(`the example's ${rel} imports ${spec}: an example imports only node: built-ins, ${ENTRY}, its own files and, in its check, lib.ts`)
     js = js.replace(quoted(spec), (_, q) => `${q}${to === ENTRY ? 'fero' : `${spec.slice(0, -3)}.js`}${q}`)
   }
+  if (rel === EXAMPLE_FILES[0]) {
+    if (!quoted(COMMAND[0]).test(js)) fail(`${rel} does not name the command as ${COMMAND[0]}`)
+    js = js.replace(quoted(COMMAND[0]), (_, q) => `${q}${COMMAND[1]}${q}`)
+  }
   fs.writeFileSync(path.join(out, rel.replace(/\.ts$/, '.js')), js)
 }
+fs.copyFileSync(path.join(root, EXAMPLE_HOME), path.join(out, EXAMPLE_HOME))
 
 // data's own build and its own pack, unpacked as the bundled copy. They run on a copy of the pin's
 // files: the checkout's dist/ is what the tests that may run beside this one load.
@@ -425,7 +434,7 @@ function selftest () {
     ['an example importing a package', "import _y from 'lodash'", "the example's examples/20-kill-a-server/check.ts imports lodash", `${EXAMPLE}/check.ts`],
   ]
   const copy = scratchDir('fero-pack-self-')
-  for (const d of ['server', path.join('client', 'src'), 'cli', ...EXAMPLE_FILES]) fs.cpSync(path.join(root, d), path.join(copy, d), { recursive: true })
+  for (const d of ['server', path.join('client', 'src'), 'cli', ...EXAMPLE_FILES, EXAMPLE_HOME]) fs.cpSync(path.join(root, d), path.join(copy, d), { recursive: true })
   fs.mkdirSync(path.join(copy, 'tools'))
   for (const f of ['pack.mjs', 'data.mjs']) fs.copyFileSync(path.join(root, 'tools', f), path.join(copy, 'tools', f))
   fs.mkdirSync(path.join(copy, 'world'))

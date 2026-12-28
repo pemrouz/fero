@@ -2,8 +2,8 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fero, FeroError, op } from '../../server/index.ts'
 
-const link = await fero.connect('market')
-const shop: any = await fero('shop', { hosts: ['127.0.0.1:26051'] })
+const link = await fero.connect()
+const shop: any = await fero('shop')
 
 let bought = 0
 try {

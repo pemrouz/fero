@@ -227,15 +227,17 @@ test('DELTA: the read refuses by wire\'s names, and a number past 2^53 only at i
   })
   // The second run's record is a kind 7, must-understand: wire's name wins over the first's 2^53.
   refuses(() => readDelta(wideSeq), 'MustUnderstand')
-  // A sub number, a record's slot sequence, its number and its floor of 2^53, each alone:
-  // UnsafeNumber, but only once a byte after the runs is named Trailing.
+  // A sub number and a record's slot sequence of 2^53, each alone: UnsafeNumber, but only once a
+  // byte after the runs is named Trailing. A record's number or floor, which a client of another
+  // make may write, reads.
   const W53 = '8080808080808010'
   const one = (f: { sub?: string, seq?: string, number?: string, floor?: string }, tail = ''): Uint8Array => {
     const inner = bytes('00' + (f.seq ?? '05') + '0900000000000000' + (f.number ?? '03') + (f.floor ?? '02') + '0101027531' + '00' + '01')
     return bytes((f.sub ?? '01') + '01' + '0300' + '0007' + '01' + '00' + '01' + hex(Uint8Array.of(inner.length)) + hex(inner) + tail)
   }
   assert.equal(readDelta(one({})).runs[0]?.records[0]?.seq, 5)
-  for (const f of [{ sub: W53 }, { seq: W53 }, { number: W53 }, { floor: W53 }]) {
+  for (const f of [{ number: W53 }, { floor: W53 }]) assert.equal(readDelta(one(f)).runs[0]?.records[0]?.seq, 5)
+  for (const f of [{ sub: W53 }, { seq: W53 }]) {
     refuses(() => readDelta(one(f)), 'UnsafeNumber', JSON.stringify(f))
     refuses(() => readDelta(one(f, '00')), 'Trailing', JSON.stringify(f))
   }

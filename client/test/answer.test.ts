@@ -9,7 +9,8 @@ import { NOT_NOW_MS } from '../src/route.ts'
 import { FeroError } from '../src/error.ts'
 import { type Ack, type Handle } from '../src/handle.ts'
 import { versionText } from '../src/codec/version.ts'
-import { answer, codeOf, keyIn, layout, manual, notNow, rejection, sent, settle, settled, slotOfAsk, type Any } from './script.ts'
+import { open } from '../src/index.ts'
+import { answer, codeOf, keyIn, layout, manual, notNow, rejection, Script, sent, settle, settled, slotOfAsk, type Any } from './script.ts'
 
 // ---- Done ----
 
@@ -346,6 +347,64 @@ test('a copy answered not taken clears only itself: after it, a lost copy and a 
   assert.equal(g2.ask.copy, 2)
   await answer(s, g2, { code: 124 })
   assert.deepEqual(await codeOf(h), ['wrong-cluster', 'unknown'], 'copy 1 left with no answer, so it may have been taken')
+})
+
+test('a wrong-cluster to an ask with no check, before one passed, goes again only after the not-now wait, and with the check; refused then, it was never taken (2.2, 2.4)', async () => {
+  const { s, f } = await manual()
+  const from = s.got.length
+  // The leader of group 1, whose link is new: one frame, and only the first ask carries the check.
+  const writes = [f.set([keyIn(1)], 1), f.set([keyIn(1, 1)], 2)]
+  await settle()
+  assert.deepEqual(s.got.slice(from).map((g) => g.ask.check !== null), [true, false])
+  for (const g of s.got.slice(from)) s.reply(g, { code: 124 })
+  s.flush()
+  await settle()
+  assert.deepEqual(await codeOf(writes[0] as Handle<Ack>), ['wrong-cluster', 'refused'])
+  s.tick(NOT_NOW_MS - 1)
+  await settle()
+  assert.equal(s.got.length, from + 2, 'no copy goes before the wait is over')
+  s.tick(1)
+  await settle()
+  assert.equal(s.got.length, from + 3)
+  assert.notEqual(s.last().ask.check, null)
+  await answer(s, s.last(), { code: 124 })
+  assert.deepEqual(await codeOf(writes[1] as Handle<Ack>), ['wrong-cluster', 'refused'])
+})
+
+test('a hint whose check did not pass at a server leaves the check to the first write there: told wrong-cluster it is final, and told retry it goes again with the check (2.2)', async () => {
+  for (const code of [124, 142]) {
+    const s = new Script()
+    s.auto.hints = false
+    const p = open('orders', { hosts: ['a', 'b'] }, s.client)
+    // The first host, the leader of group 0, refuses the open's check, and the next takes it.
+    for (let i = 0; i < 10 && !(await settled(p)); i++) {
+      s.pump()
+      for (const g of s.got.filter((x) => !x.answered)) {
+        s.reply(g, g.address === 'b' || g.ask.check?.name !== 'orders' ? {} : code === 124 ? { code } : { code, retryAfter: 100, check: null })
+      }
+      s.flush()
+      s.tick(100)
+      await settle()
+    }
+    const f = await p
+    s.auto.writes = false
+    const from = s.got.length
+    const w = f.set([keyIn(0)], 1)
+    await settle()
+    // As crates/kernel/src/route.rs answers a check, and an id alone, of a name not open there.
+    for (let i = 0; i < 20 && !(await settled(w)); i++) {
+      for (const g of s.got.slice(from).filter((x) => !x.answered)) {
+        assert.equal(g.address, 'a')
+        s.reply(g, g.ask.check === null || code === 124 ? { code: 124 } : { code, retryAfter: 100, check: null })
+      }
+      s.flush()
+      s.tick(100)
+      await settle()
+    }
+    assert.ok(s.got.slice(from).every((g) => g.ask.check !== null), `after a hint told ${code}, each copy carries the check`)
+    if (code === 124) assert.deepEqual(await codeOf(w), ['wrong-cluster', 'refused'])
+    else assert.equal(await settled(w), false, 'it waits for the app\'s open')
+  }
 })
 
 test('a check answered retry did not pass, so the next copy carries it again, and a wrong-cluster to an ask with no check before one passed is not final: a write to a server whose app opens late ends done (2.2; spec/HEAL.md 2.13)', async () => {

@@ -390,7 +390,8 @@ export class Backing implements RowBacking {
     const t = this.#teller
     if (t === null) throw new Error(`fero: ${this.#name}'s backing is not bound`)
     if (!this.#on || items.length === 0) return 'none'
-    // A lean take was gathered before `data` listened: its reads already show it (pick 9).
+    // A lean take was made before its thread heard `data` listen: reads show it, or its rows come
+    // again at a later take (server/DESIGN.md 2.8).
     if (!this.#items(bytes, items)) return 'none'
     const ops = this.#ops
     try {

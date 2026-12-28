@@ -34,13 +34,14 @@
 // The backing (2.8): the shell gives a maker of backed sources, one `data` Runtime a life
 // (server/backing.ts, the one file that loads `data`); a resource's source is made at the first
 // read of a handle's `data`. This file names only its types.
-import { line } from './line.ts'
+import { type Line, line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, WAITS, readItems } from './items.ts'
 import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
 import { type Handler, type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'
 import { mono } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
+import { refused } from '../client/src/error.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { END_CODE } from '../client/src/codec/code.ts'
@@ -104,9 +105,10 @@ export interface LocalReader {
 interface Res {
   readonly name: string
   readonly number: number
-  /** Settles once kind 10 names its number. */
+  /** Settles once kind 10 names its number; rejects when the life ends first. */
   readonly opened: Promise<void>
   readonly done: () => void
+  readonly fail: (e: Error) => void
   ready: boolean
   /** Handles given out and not destroyed. */
   handles: number
@@ -178,14 +180,18 @@ export class Main {
   /** The life's client for own asks, made at its first own write, and its maker. */
   readonly #maker: MakeClient | null
   #client: Client | null = null
+  /** Whether the server this life ran on has stopped. */
+  #ended = false
   /** Whether the client asked for a drain. */
   #drain = false
   /** The shell's maker of backed sources, or null (2.8). */
   readonly #dataMaker: MakeData | null
-  /** One resource's kind 7 and kind 8 items not yet told, in take order; copied once their call 2 has ended. */
-  #pending: { res: Res, items: ToldItem[], copied: boolean } | null = null
+  /** One resource's kind 7 and kind 8 items not yet told, in take order; the first `copied` of them copied, their call 2 having ended. */
+  #pending: { res: Res, items: ToldItem[], copied: number } | null = null
   /** The runs, by their call's link and ask, in the order they started. */
   readonly #runs = new Map<string, Run>()
+  /** The runs a resource's close ended, by the same key, for the life: a kind 9 gathered before the close may come many turns later (2.7). */
+  readonly #runsClosed = new Set<string>()
   /**
    * Own asks handed in and kind 9 items taken for them in this life, for the counted pins
    * (5.4); also the calls run, the runs' entries handed in and their writes' kind 9 items.
@@ -195,11 +201,8 @@ export class Main {
   told = 0
   /** Whether the step may have left app code a promise reaction to run. */
   #reacting = false
-  /** The highest sub number made in this life, and the subs closed since the last whole turn (the deriver page's 5.1). */
+  /** The highest sub number made in this life. One up to it that no reader holds has ended or was closed. */
   #lastSub = 0
-  /** Each closed sub, with the count of take loops begun when it closed. */
-  readonly #closed = new Map<number, number>()
-  #loops = 0
   /** Each fresh point open, by number: its resource's name and its promise's settle; the last number. */
   readonly #points = new Map<number, { name: string, settle: (reached: boolean) => void }>()
   #pointsMade = 0
@@ -256,6 +259,31 @@ export class Main {
       print: this.#print,
     })
     return this.#client
+  }
+
+  /** Whether this life has ended: its handles take no more writes, and give no `data`. */
+  get ended(): boolean { return this.#ended }
+
+  /**
+   * The line, while this life's server runs. The line is the process's, and the next server's
+   * after the stop: a handle kept from this life must not reach it (spec/SHELL.md 2.12).
+   */
+  #line(): Line {
+    if (this.#ended) throw new Error('fero: no server runs')
+    return line()
+  }
+
+  /**
+   * The life's end (`stop()`, shell.ts): no step runs any more, so what waits on one ends
+   * `destroyed`, as at a client's `close()`: its own asks in flight, its runs' writes, and its
+   * opens not opened yet.
+   */
+  end(): void {
+    this.#ended = true
+    for (const run of this.#runs.values()) run.closed('destroyed', 'stop() while it was in flight')
+    this.#runs.clear()
+    this.#client?.end('stop()')
+    for (const r of this.#byNumber.values()) if (!r.ready) r.fail(refused('destroyed', r.name, { detail: 'stop() while it was opening' }))
   }
 
   /** The turn: only from a wake. */
@@ -324,7 +352,7 @@ export class Main {
       }
     }
     if (this.#out.n > 0) {
-      const took = line().handIn(this.#out.b, this.#out.n)
+      const took = this.#line().handIn(this.#out.b, this.#out.n)
       if (took !== this.#asks + entries) throw new Error(`fero: Node took ${took} entries of the ${this.#asks + entries} handed in`)
       this.counts.handIns++
       this.counts.asks += this.#asks
@@ -356,8 +384,8 @@ export class Main {
   }
 
   #takeAll(): void {
-    const l = line()
-    const loop = ++this.#loops
+    if (this.#ended) return
+    const l = this.#line()
     let took = false
     // A take without kind 13 left nothing behind: no take after it (SHAPES 10.3, 10.7).
     for (let more = true; more;) {
@@ -368,17 +396,17 @@ export class Main {
       for (const it of readItems(this.#room, n)) {
         if (it.kind === MORE) more = true
         else this.#item(it)
+        // App code in the item stopped the server: nothing is left to take, or to tell.
+        if (this.#ended) return
       }
       // Items not yet told are copied: the next call 2 fills the room again (pick 8).
       const p = this.#pending
-      if (p !== null && !p.copied) {
-        p.items = p.items.map((i) => ({ kind: i.kind, group: i.group, body: i.body.slice() }))
-        p.copied = true
+      if (p !== null) for (; p.copied < p.items.length; p.copied++) {
+        const i = p.items[p.copied]!
+        p.items[p.copied] = { kind: i.kind, group: i.group, body: i.body.slice() }
       }
     }
     this.#tell()
-    // A sub closed before this loop began: whatever Node held for it has come by now.
-    for (const [sub, at] of this.#closed) if (at < loop) this.#closed.delete(sub)
     if (!took || this.#takers.length === 0) return
     const t = this.#takers
     this.#takers = []
@@ -389,6 +417,8 @@ export class Main {
   #item(it: Item): void {
     // A resource's take is told at the first item that is not its notices (pick 8).
     if (it.kind !== NOTICES && it.kind !== AGAIN) this.#tell()
+    // A sink of that take may have stopped the server: no handler starts after it.
+    if (this.#ended) return
     switch (it.kind) {
       case LEADERSHIP: {
         // A loss, or a gain in a later term, ends the group's runs (2.9 step 7); its own asks
@@ -418,6 +448,7 @@ export class Main {
           // A run's write: its handle ends (2.9).
           const k = runKey(it.link, it.ask)
           const run = this.#runs.get(k)
+          if (run === undefined && this.#runsClosed.has(k)) return
           if (run === undefined || !run.answered(it.number, it.said)) {
             throw new Error(`fero: an answer to write ${it.number} of the call ${it.ask} on link ${it.link}, which no run of this life holds`)
           }
@@ -441,10 +472,8 @@ export class Main {
         return
       }
       case BATCH: {
-        // A sub this life closed: a take made before its close may still name it.
-        if (this.#closed.has(it.sub)) return
-        const held = this.#readers.get(it.sub)
-        if (held === undefined) throw new Error(`fero: a batch for sub ${it.sub}, which this main thread never made`)
+        const held = this.#readerOf(it.sub, 'a batch')
+        if (held === undefined) return
         // A local reader serves one group: a batch of another is Node's fault (2.10).
         if (it.group.group !== held.group || !sameId(it.group.id, held.resource)) {
           throw new Error(`fero: a batch of group ${it.group.group} for sub ${it.sub}, a reader of group ${held.group} or of another resource`)
@@ -455,9 +484,8 @@ export class Main {
         return
       }
       case ENDED: {
-        if (this.#closed.has(it.sub)) return
-        const held = this.#readers.get(it.sub)
-        if (held === undefined) throw new Error(`fero: an end for sub ${it.sub}, which this main thread never made`)
+        const held = this.#readerOf(it.sub, 'an end')
+        if (held === undefined) return
         this.#readers.delete(it.sub)
         this.#guard('local reader', () => held.reader.end(it.end))
         this.#reacting = true
@@ -507,7 +535,7 @@ export class Main {
     const p = this.#pending
     if (p !== null && p.res !== res) this.#tell()
     if (res === undefined || res.backed === null) return
-    if (this.#pending === null) this.#pending = { res, items: [], copied: false }
+    if (this.#pending === null) this.#pending = { res, items: [], copied: 0 }
     this.#pending.items.push(told)
   }
 
@@ -524,7 +552,7 @@ export class Main {
     if (b === null) return
     let bytes: Uint8Array = this.#room
     let items: readonly ToldItem[] = p.items
-    if (p.copied) {
+    if (p.copied > 0) {
       const w = new Writer(p.items.reduce((n, i) => n + i.body.length, 0))
       for (const i of p.items) w.raw(i.body)
       bytes = w.copy()
@@ -639,11 +667,14 @@ export class Main {
   }
 
   #make(name: string, system = false, rows = true): Res {
-    const number = line().open(name, rows ? NO_OPTIONS : NO_ROWS)
+    const number = this.#line().open(name, rows ? NO_OPTIONS : NO_ROWS)
     if (this.#byNumber.has(number)) throw new Error(`fero: Node gave ${name} the number of an open resource, ${number}`)
     let done: () => void = () => {}
-    const opened = new Promise<void>((ok) => { done = ok })
-    const r: Res = { name, number, opened, done, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null, holder: null }
+    let fail: (e: Error) => void = () => {}
+    const opened = new Promise<void>((ok, no) => { done = ok; fail = no })
+    // A system resource's open has no one waiting on it.
+    opened.catch(() => {})
+    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null, holder: null }
     if (!this.#rows.has(name)) this.#rows.set(name, rows)
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
@@ -697,8 +728,8 @@ export class Main {
       if (make === null) throw new Error('fero: no `data` in this process: the shell gave its main thread no maker of backed sources')
       const number = r.number
       r.backed = make(name, {
-        read: (q, buf) => line().read(number, q, buf),
-        listen: (on, fields) => { line().listen(number, on, fields) },
+        read: (q, buf) => this.#line().read(number, q, buf),
+        listen: (on, fields) => { this.#line().listen(number, on, fields) },
       })
     }
     return r.backed.data
@@ -716,13 +747,20 @@ export class Main {
   /** A sub number no subscription of this life holds: one above the highest made, from 2^31 up, so app code may number its own below. */
   nextSub(): number { return Math.max(this.#lastSub, SUB_BASE) + 1 }
 
+  /** Local reader `sub`, or none when this life closed it: its group's thread may have gathered `what` before it heard (2.7). */
+  #readerOf(sub: number, what: string): { reader: LocalReader, resource: Uint8Array, group: number } | undefined {
+    const held = this.#readers.get(sub)
+    if (held === undefined && sub > this.#lastSub) throw new Error(`fero: ${what} for sub ${sub}, which this main thread never made`)
+    return held
+  }
+
   /** Closes local reader `sub` (call 3, an `END` of code `end`, as the client's own close); anything that still names it is dropped. */
   unsub(sub: number): void {
-    if (!this.#readers.delete(sub)) return
-    this.#closed.set(sub, this.#loops + 1)
+    // A stopped server has closed all it held.
+    if (!this.#readers.delete(sub) || this.#ended) return
     const w = new Writer(16)
     putEnd(w, { sub, code: END_CODE, where: null, earliest: null })
-    line().sub(w.copy())
+    this.#line().sub(w.copy())
   }
 
   /** A handle of `name` given out. */
@@ -743,7 +781,8 @@ export class Main {
   /** Closes `name` (call 8's close): its copies go. */
   close(name: string): void {
     const r = this.#byName.get(name)
-    if (r === undefined) return
+    // A stopped server has closed all it held.
+    if (r === undefined || this.#ended) return
     this.#byName.delete(name)
     this.#byNumber.delete(r.number)
     this.#closedNames.add(name)
@@ -759,8 +798,9 @@ export class Main {
         if (run.place.name !== name) continue
         run.closed()
         this.#runs.delete(k)
+        this.#runsClosed.add(k)
       }
-      line().close(r.number)
+      this.#line().close(r.number)
       // Its fresh points end with no item: each settles not reached (2.13).
       for (const [n, p] of this.#points) {
         if (p.name !== name) continue
@@ -780,7 +820,7 @@ export class Main {
     const r = this.#byName.get(name)
     // Before kind 10 the resource is not open: under several threads the hub still holds it.
     if (r === undefined || !r.ready) throw new Error(`fero: a fresh point of ${name}, which this life has not opened`)
-    const point = line().fresh(r.number)
+    const point = this.#line().fresh(r.number)
     if (point !== this.#pointsMade + 1) throw new Error(`fero: fresh point ${point} after ${this.#pointsMade}`)
     this.#pointsMade = point
     return new Promise<boolean>((settle) => { this.#points.set(point, { name, settle }) })
@@ -794,7 +834,7 @@ export class Main {
     if (message[0] !== SUB || message.length < MESSAGE_HEAD) throw new Error('fero: a local reader takes one SUB message')
     const s = readSub(message.subarray(MESSAGE_HEAD))
     if (this.#readers.has(s.sub)) throw new Error(`fero: sub ${s.sub} is already a reader's`)
-    line().sub(message)
+    this.#line().sub(message)
     this.#readers.set(s.sub, { reader, resource: s.resource, group: s.group })
     if (s.sub > this.#lastSub) this.#lastSub = s.sub
     return s.sub

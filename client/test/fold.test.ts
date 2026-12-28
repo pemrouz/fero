@@ -13,7 +13,7 @@ import { type LogRecord } from '../src/codec/record.ts'
 import { type Change } from '../src/codec/change.ts'
 import { versionText } from '../src/codec/version.ts'
 import { EPOCH_MS, opened, Script, settle, settled, type Any, type ServerSub } from './script.ts'
-import { J, K, NONE, X, slot } from './reading.ts'
+import { start, J, K, NONE, X, slot } from './reading.ts'
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src')
 
@@ -137,6 +137,19 @@ test('time: a subscription\'s first run\'s step is milliseconds since 1970, each
   assert.equal(t.got.at(-1)!.c.time, EPOCH_MS + 1234)
 })
 
+test('ready comes after the first call, so what waited for it finds what the callback wrote and may end the link (connect.3)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  // Once as the picture comes, once on a selection ready already.
+  for (const lens of [f.data[K], f.data[K]]) {
+    const got: unknown[] = []
+    const h = lens.connect((v: unknown) => { got.push(v) })
+    await h.ready
+    h.disconnect()
+    assert.deepEqual(got, [{ n: 1 }])
+  }
+})
+
 test('the first call: a microtask after connect() returns, its own commit with the rows held as adds; it may end its own link (link-ends.4)', async () => {
   const { s, f } = await ready()
   await f.set([K], { n: 1 })
@@ -199,6 +212,34 @@ test('a throwing callback is one printer line; the link and the fold go on (faul
   assert.equal(s.faults.length, 0)
   assert.equal(s.closed.length, 0)
   assert.equal(h.value[K], 2)
+})
+
+test('an async callback that throws is one printer line, its promise\'s rejection never left unhandled to stop the process (fault.1)', async () => {
+  const unhandled: unknown[] = []
+  const count = (e: unknown): void => { unhandled.push(e) }
+  process.on('unhandledRejection', count)
+  try {
+    const later = new Error('app code threw')
+    const { s, f, h } = await ready(async () => { throw later })
+    await f.set([K], 1)
+    // Node says a rejection is unhandled once the microtasks are done.
+    await new Promise((resolve) => { setImmediate(resolve) })
+    assert.deepEqual(unhandled, [])
+    assert.deepEqual(s.printed, [later, later], 'the first call\'s and the commit\'s')
+    assert.equal(h.value[K], 1)
+  } finally {
+    process.off('unhandledRejection', count)
+  }
+})
+
+test('Object.freeze on the root\'s value is refused and changes nothing: every link shares the view, and its rows can still be listed (connect.1)', async () => {
+  const { s, f, h } = await ready()
+  await f.set([K], 1)
+  assert.throws(() => Object.freeze(h.value), TypeError)
+  await f.set([J], 2)
+  assert.deepEqual({ ...h.value }, { [K]: 1, [J]: 2 })
+  assert.deepEqual({ ...f.data.connect().value }, { [K]: 1, [J]: 2 }, 'another link\'s too')
+  assert.equal(s.faults.length, 0)
 })
 
 test('a record data refuses goes to the fault sink and the rest of the run folds (fold-all.4)', async () => {

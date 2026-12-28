@@ -199,6 +199,9 @@ pub enum Tear {
     /// Their middle third: it reached the disk, the rest reads as last
     /// flushed, as pages written back in another order leave it.
     Middle,
+    /// Their first and third quarters: two holes, the second and the last
+    /// quarter, read as last flushed.
+    Quarters,
 }
 
 /// A file's bytes after a cut, from its bytes as last flushed and now.
@@ -221,6 +224,14 @@ fn torn(flushed: &[u8], now: &[u8], tear: Tear) -> Vec<u8> {
             out.resize(n, 0);
             if let (Some(x), Some(y)) = (out.get_mut(from..to), now.get(from..to)) {
                 x.copy_from_slice(y);
+            }
+            out
+        }
+        Tear::Quarters => {
+            let mut out = now.to_vec();
+            out.resize(n, 0);
+            for i in (a..b).filter(|i| (i - a) * 4 / (b - a) % 2 == 1) {
+                out[i] = flushed.get(i).copied().unwrap_or(0);
             }
             out
         }

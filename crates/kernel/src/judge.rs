@@ -360,7 +360,16 @@ impl Group {
     /// answer. Its answer, `lapsed`, waits for the record's
     /// commit, as a logged refusal's does; a call's waits as an answer to
     /// a copy of a call.
+    ///
+    /// An attempt whose row steps alone could never fit an empty batch ends
+    /// nothing, since the end's record holds them (`links.4`): it is
+    /// `too-large`, and a later attempt ends the session.
     fn end_session(&mut self, rows: &Steps<'_>, s: &Sent, slot: u16, sid: u32, mark: u64, fx: &mut Effects) {
+        if !outcome_fits(rows) {
+            self.tail.rest(s.answer(TOO_LARGE), self.open.count, s.call, fx);
+            judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
+            return;
+        }
         let n = Numbers { stream: s.stream, number: s.number, floor: s.floor };
         let w = self.open.put(&mut self.seq, slot, &n, Put::Outcome(rows, Outcome::Refusal(LAPSED)));
         touch!(self.tally, seqs, 8);
@@ -620,10 +629,6 @@ impl Group {
             count!(self, compares_given_back);
         }
         if let Some(code) = read.refusal {
-            if code == LEFT_OUT {
-                self.out::<B>(ask, mark, fx);
-                return;
-            }
             self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx);
             return;
         }
@@ -951,11 +956,12 @@ impl Group {
     /// could pass 64 MiB together ([`ROW_NEAR`]), which the judge judges as
     /// it reads the row (`writer-judging.8`; spec/SURFACE.md 5.16 pick 5):
     /// refused `too-large` when the row after it passes 64 MiB. A remove
-    /// that would spread bytes into an object nested past 60 is left out, as
-    /// a write past 60 is: no copy could read a record of that row. A
-    /// refusal of the read comes first, and a guard that fails or waits does
-    /// too, so the write is still `conflict` or `retry` (steps 6 and 7
-    /// before 9).
+    /// that would spread bytes into an object nested past 60 is refused
+    /// `bad-shape`: no copy could read a record of that row. It is never
+    /// left out, since it rests on the row and a client sends it: a resend
+    /// is told of it (`client-sessions.7`). A refusal of the read comes
+    /// first, and a guard that fails or waits does too, so the write is
+    /// still `conflict` or `retry` (steps 6 and 7 before 9).
     #[cold]
     fn plain_past(&mut self, c: &Chunks, w: &Write<'_>, end: &End, read: EndRead, held: &dyn Held) -> EndRead {
         if read.refusal.is_some() || self.fails(c, w, end, &read, false) != Some(false) {
@@ -964,7 +970,7 @@ impl Group {
         let ch = &w.change;
         let deep = ch.value().is_none() && ch.path().left() > u64::from(DEPTH_MAX);
         if deep && self.row_after(c, ch.path(), None, end.at, held).1 {
-            return EndRead { refusal: Some(LEFT_OUT), ..read };
+            return EndRead { refusal: Some(BAD_SHAPE), ..read };
         }
         if self.too_big(c, ch, Sets::Value, end.at, read.row, held) {
             return EndRead { refusal: Some(TOO_LARGE), ..read };
@@ -1159,9 +1165,13 @@ impl Group {
         // write refused `fenced` is logged on no copy, a resend's included,
         // so its mark does not rise and the lock holder's copy of the same
         // number lands (spec/SURFACE.md 5.16 pick 3; V5-20 item 16).
+        // One whose row steps alone could never fit an empty batch is logged
+        // on no copy either (`links.4`; spec/SHELL.md 2.6): each resend is
+        // refused again.
         let logged = !(w.marked && code == FENCED)
             && (rule!("srchi-marks.6", w.marked, off = false)
-                || rule!("client-sessions.7", ask.parts.copy != 0, off = true));
+                || rule!("client-sessions.7", ask.parts.copy != 0, off = true))
+            && outcome_fits(&w.change.rows());
         if !logged {
             self.rest(Answer { current, ..ask.answer(code) }, fx);
             judged(fx, verdict, None, seat.mark);
@@ -1185,16 +1195,9 @@ impl Group {
 
     /// A write more than any batch takes in, `ask`'s `w`: refused
     /// `too-large` as any final refusal is, its resend's record the row
-    /// steps alone. One whose row steps alone could never fit an empty
-    /// batch either is not logged, on a resend too: it is answered as a
-    /// first send's is, and a resend is refused again (spec/SHELL.md 2.6).
+    /// steps alone.
     #[cold]
     pub(crate) fn too_large(&mut self, ask: &Ask<'_>, w: &Write<'_>, seat: Seat, spot: Spot, fx: &mut Effects) {
-        if !self.whole.on && RECORD_MOST + len64(w.change.rows().bytes()) > ROOM_MOST {
-            self.rest(ask.answer(TOO_LARGE), fx);
-            judged(fx, Verdict::Refused(TOO_LARGE), None, seat.mark);
-            return;
-        }
         self.refuse(ask, w, seat, spot, TOO_LARGE, Version::ZERO, fx);
     }
 
@@ -1346,6 +1349,12 @@ impl Group {
     fn rest(&mut self, a: Answer, fx: &mut Effects) {
         self.tail.rest(a, self.open.count, false, fx);
     }
+}
+
+/// Whether an outcome's record on the row of these steps, which are its
+/// body, fits an empty batch (`links.4`).
+fn outcome_fits(rows: &Steps<'_>) -> bool {
+    RECORD_MOST + len64(rows.bytes()) <= ROOM_MOST
 }
 
 /// Where a record's key sits for its tail row.

@@ -39,7 +39,10 @@ export const call = (l: LiveLink, v: unknown, c: Commit, print: Printer): void =
   // Off, the throw goes up into the link's step.
   if (rule('fault.1', () => true, false)) {
     try {
-      fn(v, c)
+      // An async callback throws as a promise's rejection. No one else reads the promise, and a
+      // rejection left unhandled would stop the process.
+      const p: unknown = fn(v, c)
+      if (p instanceof Promise) p.then(undefined, (e: unknown) => { print('connect callback', e) })
     } catch (e) {
       print('connect callback', e)
     }
@@ -98,18 +101,16 @@ export class LiveLink {
   /** Its value now. */
   value(): unknown { return this.#source.value(this.path) }
 
-  /** The selection is ready: the first call is queued, and `ready` resolves. */
+  /** The selection is ready: the first call is queued, and `ready` resolves behind it. */
   due(): void {
     if (this.first !== 'wait') return
-    this.first = 'queued'
-    this.#ready?.ok(this.handle)
-    if (this.fn === null) {
-      this.first = 'done'
-      return
+    this.first = this.fn === null ? 'done' : 'queued'
+    if (this.fn !== null) {
+      // Off, the first call is made at once: before connect() returns, when the selection is ready.
+      if (rule('link-ends.4', () => true, false)) queueMicrotask(() => this.#call())
+      else this.#call()
     }
-    // Off, the first call is made at once: before connect() returns, when the selection is ready.
-    if (rule('link-ends.4', () => true, false)) queueMicrotask(() => this.#call())
-    else this.#call()
+    this.#ready?.ok(this.handle)
   }
 
   /** The first call: the link's own commit, the rows it holds as adds. */

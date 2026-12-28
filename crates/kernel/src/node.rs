@@ -417,6 +417,9 @@ pub(crate) struct Held {
     pub(crate) term: Option<u64>,
     /// Whether a sealed batch waits for its `Appended`.
     pub(crate) waits: bool,
+    /// Raft dropped a batch: when the wait of what it put back ends, in
+    /// steady milliseconds ([`Held::again`]).
+    pub(crate) dropped: Option<u64>,
     /// The last commit index Raft gave.
     pub(crate) commit: Option<u64>,
     /// Whether the group's window owes the next take a notice or a
@@ -908,8 +911,8 @@ impl Node {
                 // written. Off, the frame stays whole.
                 if rule!("input-recorder.3", true, off = false) {
                     match &input {
-                        NodeIn::Part { list, bytes, .. } => tape.point_part(*link, list, bytes, &out.rows),
-                        NodeIn::Frame { bytes, .. } => tape.point(*link, bytes, &out.rows),
+                        NodeIn::Part { list, bytes, .. } => tape.point(*link, Some(list), bytes, &out.rows),
+                        NodeIn::Frame { bytes, .. } => tape.point(*link, None, bytes, &out.rows),
                         _ => {}
                     }
                 }
@@ -1039,7 +1042,7 @@ impl Node {
         #[cfg(feature = "tally")]
         self.none_missed(clock);
         if !held {
-            self.touched.clear();
+            self.touched_end();
         }
     }
 
@@ -1151,10 +1154,8 @@ impl Node {
         // Under `Threads::Group`, an entry of `#sessions` that lapses
         // sessions waits for every other thread to hold their attempts
         // (`crate::handoff`).
-        if let Fact::Apply { entry } = *fact {
-            if self.keep_for_lapse(number, group, entry, mark) {
-                return;
-            }
+        if matches!(*fact, Fact::Apply { entry } if self.keep_for_lapse(number, group, entry, mark)) {
+            return;
         }
         // A picture of the group held: the rows the entry changes are saved
         // first, and the entry is read once here (`live.rs`).
@@ -1175,6 +1176,7 @@ impl Node {
             Fact::Committed { index } => {
                 h.g.step(&mut r.chunks, Input::Committed { index }, fx);
                 h.commit = Some(index);
+                h.dropped = h.dropped.map(|_| 0);
                 h.loads.get_or_insert(index);
             }
             Fact::Apply { entry, .. } => {
@@ -1196,9 +1198,8 @@ impl Node {
                 self.leads.push(Lead { resource: number, group, gained: true, term });
             }
             Fact::Lost => {
-                let term = h.term.unwrap_or(0);
+                let term = h.term.take().unwrap_or(0);
                 h.g.step(&mut r.chunks, Input::Lost, fx);
-                h.term = None;
                 h.waits = false;
                 h.leader = h.target.take();
                 self.leads.push(Lead { resource: number, group, gained: false, term });
@@ -1209,9 +1210,8 @@ impl Node {
             Fact::Dropped { target, tail, .. } => {
                 if h.term.is_some() {
                     h.g.step(&mut r.chunks, Input::Dropped { target, tail }, fx);
-                    if target.is_some() {
-                        h.target = target;
-                    }
+                    h.target = target.or(h.target);
+                    h.dropped = Some(self.now.saturating_add(crate::route::DROPPED_MS));
                 }
                 h.waits = false;
             }
@@ -1266,16 +1266,15 @@ impl Node {
         self.readings.median(self.wall, self.now)
     }
 
-    /// At the step's end, each group this copy leads whose sealed batch
-    /// does not wait for its place seals its open batch, stamped with
-    /// `clock`, the writer time ([`Node::writer_clock`]); a batch goes to
-    /// Raft. Only a group the step touched can have one to seal: any other
-    /// sealed at the end of the step that wrote it, or still waits.
+    /// At the step's end, each touched group this copy leads that may seal
+    /// ([`Held::again`]) seals its open batch, stamped with `clock`, the
+    /// writer time ([`Node::writer_clock`]); a batch goes to Raft. Any other
+    /// group sealed at the end of the step that wrote it, or still waits.
     fn seal(&mut self, clock: u64, out: &mut NodeOut) {
         for number in &self.touched {
             let Some(r) = self.resources.get_mut(number) else { continue };
             for h in r.groups.iter_mut().flatten() {
-                if h.term.is_none() || h.waits {
+                if !h.again() {
                     continue;
                 }
                 h.g.step(&mut r.chunks, Input::Seal { clock }, &mut self.fx);
@@ -1719,6 +1718,7 @@ pub(crate) fn made(id: [u8; 16], group: u16, key: &Key) -> Held {
         g: Group::new(&o),
         term: None,
         waits: false,
+        dropped: None,
         commit: None,
         owes: false,
         leader: None,

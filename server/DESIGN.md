@@ -202,7 +202,7 @@ Each group keeps the leader it would name to others.
 
 An ask comes from a client's link, from another server, or from the line (a server's own ask). It is routed in this order:
 
-1. **The resource.** It must be open here, under the id the ask names. An ask that names it by a check must give version 1, incarnation 0, and that id or none. If not: `wrong-cluster`.
+1. **The resource.** It must be open here, under the id the ask names. An ask that names it by a check must give version 1, incarnation 0, and that id or none. If not: `wrong-cluster`; but `retry` to a check of a name the dir holds and the app has not opened yet, and to another server's forward by its id ([HEAL](../spec/HEAL.md) 2.13).
 2. **A hint** is answered at once with the layout and the leaders (field 12, below).
 3. **The key.** A root call is taken at once by any server that has the resource open, and has no group. A call goes by its path's slot, a bare mark by the slot it carries, a write by its partition's slot.
 4. **The group** follows from the slot.
@@ -339,7 +339,7 @@ Each item, in the order 2.5 gives ("Call 2, a take"):
 | 10 | a resource is open | the open that waits |
 | 2 | a method call | a new run (2.9) |
 
-An item for a reader, a point or a resource this life has closed is dropped. A closed reader's number is remembered until the next whole turn has ended, since its last items may still come.
+An item for a reader, a point, a run or a resource this life has closed is dropped. However late: each group's thread gathers by itself, so what it gathered before it heard of a close may come many turns later. Sub numbers only grow, so one that no reader holds, at or below the highest made, was closed. The runs a resource's close ended are remembered for the life: those in flight then, so few.
 
 A client's plain write makes no line call. With nothing listening, all it costs this thread is a few bytes passed over.
 
@@ -367,7 +367,7 @@ Any other line call, a close too, may come between turns. It is the next input.
 - It is made at the first read of a handle's `data`, over both groups. The handles of one name share one read-only source, keyed by text. A system resource has none.
 - Every source of a life commits on one `data` Runtime, made for that life. A world runs three servers in one heap, and `data`'s own default Runtime would join them.
 - If the app disposes the source, the next read of `data` makes a fresh one over the same backing. The old source and its views stay disposed. A source that broke is kept, so its fault reaches the app. Whether a handle's type offers `dispose` at all is an owner's point (7.3).
-- `#groups` has keys of two steps, so it is not backed (`data-store.6`, slice 4); the deriver reads it by call 6.
+- `#groups` has keys of two steps, so it is not backed: `data`'s two levels are at the pin (`data-store.6`), and the server's backing gives no pairs yet (slice 4). The deriver reads it by call 6.
 
 #### What each `data` ask becomes
 
@@ -547,7 +547,7 @@ A client's open inside a server process uses the client the process has named, e
 
 `{ name, data, set, remove, destroy }`. A write takes its path as an array, and is an own ask. `data` is 2.8's source.
 
-`destroy()` gives `true` the first time and `false` after. This handle's writes in flight end `destroyed`: outcome `refused` when no copy of the write has left, else `unknown`. After it, a write or a read of `data` is `destroyed`. The last handle of a name closes the resource on this server.
+`destroy()` gives `true` the first time and `false` after. This handle's writes in flight end `destroyed`: outcome `refused` when no copy of the write has left, else `unknown`. After it, or after the server's stop, a write or a read of `data` is `destroyed`. The last handle of a name closes the resource on this server.
 
 **Not built yet:** the last handle of a resource starts the server's clean stop, which hands its groups' lead away first (`open.6`; slice 2, [HEAL 2.7](../spec/HEAL.md)). Today a close hands nothing away: another copy wins a new election.
 

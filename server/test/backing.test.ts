@@ -451,6 +451,42 @@ test('a take split over two calls 2 is told once, from a copy', async () => {
   })
 })
 
+test('a take split over three calls 2 is told once, the middle call\'s notices as they were', async () => {
+  await withData(({ line, m, rows }) => {
+    for (const k of ['p0', 'p1', 'p2']) rows.put(k, 1)
+    open(line, m)
+    const { sets, obj } = mirror()
+    m.data('orders').connect(obj, 'v')
+    // Each call 2 fills the same room, so the third lies over the bytes of the second.
+    line.takes.push(rows.take([['p0', 2]], 'listened'), rows.take([['p1', 'three']], 'listened'), rows.take([['p2', 4]], 'listened'))
+    m.turn()
+    assert.equal(m.told, 1)
+    assert.deepEqual(sets, [{ p0: 1, p1: 1, p2: 1 }, { p0: 2, p1: 'three', p2: 4 }])
+  })
+})
+
+test('a sink that stops the server as a take is told: no call of that take starts a handler after the stop', async () => {
+  await withData(async ({ line, m, rows }) => {
+    rows.put('p0', 1)
+    let ran = 0
+    void fero('orders', { server: true, methods: { go() { ran++ } } })
+    line.takes.push(take([LEADERSHIP, leadership(0, true, 1)], [LEADERSHIP, leadership(1, true, 1)], [OPENED, opened(1)]))
+    m.turn()
+    await settle()
+    let n = 0
+    m.data('orders').connect(() => { if (n++ > 0) m.end() })
+    const told = rows.take([['p0', 2]], 'listened')
+    const call = take([CALL, callItem(9, 1, 'go', null, ['p0'])])
+    const both = new Uint8Array(told.length + call.length)
+    both.set(told)
+    both.set(call, told.length)
+    line.takes.push(both)
+    m.turn()
+    assert.equal(m.ended, true)
+    assert.equal(ran, 0)
+  })
+})
+
 test('an item that does not read throws before begin; a notice data refuses aborts the take, and the source stays broken', async () => {
   await withData(({ line, m, rows }) => {
     rows.put('p0', 1)
@@ -480,7 +516,7 @@ test('a sink\'s throw in a take\'s commit is one fault line; a source that broke
     open(line, m)
     const d = m.data('orders')
     let n = 0
-    d.connect({}, () => { if (n++ > 0) throw new Error('a sink throws') })
+    d.connect(() => { if (n++ > 0) throw new Error('a sink throws') })
     line.takes.push(rows.take([['p0', 2]], 'listened'))
     m.turn()
     assert.equal(m.told, 1)
@@ -634,6 +670,22 @@ test('a take with a listened item and a lean one of one group is Node\'s fault',
   const bytes = w.copy()
   assert.throws(() => k.tell(bytes, [{ kind: NOTICES, group: 0, body: bytes.subarray(0, at) }, { kind: NOTICES, group: 0, body: bytes.subarray(at) }]), /listened and lean items/)
   assert.deepEqual(log, [], 'nothing was told: the items are read whole first')
+  // Of two groups, the lean one is passed over, in either order, and only the listened row is told.
+  const listened = { kind: NOTICES, group: 0, body: bytes.subarray(0, at) } as const
+  const lean = { kind: NOTICES, group: 1, body: bytes.subarray(at) } as const
+  for (const items of [[listened, lean], [lean, listened]]) {
+    const rows: number[] = []
+    const two = withTeller({ notice: ((_f: number, num: number) => { rows.push(num) }) as never })
+    two.k.tell(bytes, items)
+    assert.deepEqual(two.log, ['begin', 'end'])
+    assert.deepEqual(rows, [0], 'only the listened item\'s row is told')
+  }
+  // One item's notices agree too.
+  const one = new Writer(32)
+  one.u8(0); one.varint(1024); putPosition(one, 0, 10)
+  one.u8(4); one.varint(1025); putPosition(one, 0, 11); putValue(one, 3); one.u8(0)
+  const bad = one.copy()
+  assert.throws(() => withTeller().k.tell(bad, [{ kind: NOTICES, group: 0, body: bad }]), /a lean take with a row before/)
 })
 
 test('a lean group\'s items beside a listened group\'s are passed over, and the listened group\'s told as the commit', () => {
@@ -679,9 +731,9 @@ test('listening off is call 7 off, and the next take is passed over unread', asy
     rows.put('p0', 1)
     open(line, m)
     const d = m.data('orders')
-    const h = d.connect({}, 'v') as unknown as { dispose(): void }
+    const h = d.connect({}, 'v')
     assert.deepEqual(line.calls.filter((c) => c.call === 'listen').map((c) => c.on), [true])
-    h.dispose()
+    h.disconnect()
     assert.deepEqual(line.calls.filter((c) => c.call === 'listen').map((c) => c.on), [true, false], 'call 7 off, in the same turn')
     const before = m.told
     line.takes.push(take([NOTICES, Uint8Array.from([...ID, 0, 0, 0xff])]))

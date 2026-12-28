@@ -4,7 +4,7 @@ Three buyers take tea from one shelf at the same time. No count is lost, and nob
 is not there.
 
 ```sh
-node server.ts      # terminal 1: puts 60 teas on the shelf
+fero run            # terminal 1: puts 60 teas on the shelf
 node buyer.ts       # terminals 2, 3 and 4
 ```
 

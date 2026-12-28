@@ -2,8 +2,7 @@
 import { check } from '../lib.ts'
 
 await check(import.meta, async (t) => {
-  const server = t.server()
-  await server.sees('shop is open')
+  const server = await t.servers()
   const [one, two] = [t.start('till'), t.start('till')]
   await one.sees('sold: nothing yet')
   await two.sees('sold: nothing yet')
@@ -16,7 +15,7 @@ await check(import.meta, async (t) => {
   await two.sees('sold: 1 cake, 3 tea')
 
   await server.stop()
-  await t.server().sees('shop is open')
+  await t.servers()
   two.type('tea 1')
   await one.sees('sold: 1 cake, 4 tea')
 })

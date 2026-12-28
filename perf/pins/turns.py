@@ -131,6 +131,7 @@ def main(argv):
             if why:
                 void.setdefault(form, []).append('round %d: %s' % (r, ', '.join(why)))
             built = re.search(r'^build: (.*)$', text, re.M)
+            dials = re.search(r'^dials: (.*)$', text, re.M)
             ran = sorted(set(re.findall(r'^server \d: kernel threads: (.*)$', text, re.M)))
             cpus = sorted(set(re.findall(r'^server (\d): processors (\S+)$', text, re.M) or re.findall(r'^\S+ \w+ run \d+: server (1)\'s processors (\S+)$', text, re.M)))
             values = []
@@ -150,10 +151,10 @@ def main(argv):
                 for kv in b.split():
                     i, n = kv.split(':')
                     c[0][int(i)] = c[0].get(int(i), 0) + int(n)
-            print('turns %s round %d: %s%s; build: %s; kernel threads %s%s%s' % (
+            print('turns %s round %d: %s%s; build: %s%s; kernel threads %s%s%s' % (
                 form, r, ', '.join('%s%s' % (c + ' ' if c else '', num(v)) for c, v in values) or 'no reading',
                 ' (beside: %s)' % ', '.join(beside) if beside else '',
-                built.group(1) if built else 'unsaid', ' and '.join(ran) or 'unsaid',
+                built.group(1) if built else 'unsaid', '; dials ' + dials.group(1) if dials else '', ' and '.join(ran) or 'unsaid',
                 '; processors ' + ', '.join('server %s %s' % c for c in cpus) if cpus else '',
                 '; void: ' + ', '.join(why) if why else ''))
     if rule:

@@ -48,6 +48,9 @@ export class Routes {
   /** A group's members' addresses, in the layout's order. */
   members(group: number): readonly string[] { return this.#groups.get(group)?.members ?? [] }
 
+  /** Every group's members' addresses. */
+  all(): string[] { return this.groups().flatMap((g) => this.members(g)) }
+
   /**
    * `moved`: the server it names leads the group now (a `moved` with no row, `writer-judging.11`).
    * Gives whether that is a new leader.

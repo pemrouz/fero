@@ -29,7 +29,7 @@ Words used throughout:
 | `init` | writes a small project into this folder | the preview |
 | `run [file] [--copies n] [--as name]` | runs the file as n servers, again when a file changes (2.2) | the preview |
 | `exec [--as name] <program> [word...]` | starts a program as a client of one run (2.2) | the preview |
-| `ls [resource]` | what runs here; or one resource's servers and who is behind | the preview |
+| `ls [resource]` | what runs here; or one resource's servers: each one's process id, what it leads and how far behind it is | the preview |
 | `logs [project] [--as name] [--last n]` | what a run printed, and each new line (2.6) | the preview |
 | `get <resource> [row] [field...]` | reads all rows, a row or a field | the preview |
 | `set <resource> <row> [field...] <value>` | writes a row or a field | the preview |

@@ -198,11 +198,14 @@ fn run(o: Opts, watch: &Watch, stop: &AtomicBool, mut poll: Poll) {
         let c = h.dir.counts();
         watch.links.store(u64::try_from(h.conns.len()).unwrap_or(u64::MAX), Ordering::Relaxed);
         watch.entries.store(c.resources + c.machines, Ordering::Relaxed);
-        // A link read to its budget has more, read again at once; else the
-        // thread waits for a link's bytes or its next beat, and with no
-        // link, for one.
+        // A link read to its budget has more, read again at once, and a
+        // listener whose accept failed is tried again soon; else the thread
+        // waits for a link's bytes or its next beat, and with no link, for
+        // one.
         wait = if h.conns.values().any(|c| c.readable) {
             Some(Duration::ZERO)
+        } else if h.waiting {
+            Some(Duration::from_millis(o.dials.retry_ms))
         } else {
             (!h.conns.is_empty()).then(|| Duration::from_millis(beat.next.saturating_sub(now)))
         };
@@ -307,7 +310,10 @@ impl Host {
         }
     }
 
-    /// Takes every link waiting at the listener.
+    /// Takes every link waiting at the listener. An accept that fails but
+    /// with `WouldBlock` (no handle left) leaves the rest waiting, and the
+    /// poll brings no new event for them, so the listener is tried again
+    /// within `retry_ms`, as the link threads' is (SHELL 2.7).
     fn accept(&mut self, poll: &Poll, now: u64) {
         while self.waiting {
             match self.listener.accept() {
@@ -322,7 +328,8 @@ impl Host {
                     }
                 }
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(_) => self.waiting = false,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => self.waiting = false,
+                Err(_) => return,
             }
         }
     }

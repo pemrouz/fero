@@ -10,13 +10,13 @@ import { FeroError } from '../src/error.ts'
 import { open } from '../src/index.ts'
 import { LOOK_MOST_MS, LOOK_MS, RENDEZVOUS } from '../src/find.ts'
 import { AGAIN_MS } from '../src/net.ts'
-import { RETRY } from '../src/codec/code.ts'
+import { RETRY, WRONG_CLUSTER } from '../src/codec/code.ts'
 import { Reader, Refused, Writer } from '../src/codec/num.ts'
 import { putLookup, readListing } from '../src/codec/heal.ts'
 import { type CheckAnswer } from '../src/codec/answer.ts'
 import { GOLDEN, parse } from './golden.ts'
-import { Script, keyIn, layout, settled } from './script.ts'
-import { hex } from './bytes.ts'
+import { type Any, type Got, Script, keyIn, layout, opened, settled } from './script.ts'
+import { bytes, hex, refuses } from './bytes.ts'
 
 /** A golden file's message: its whole bytes, and its body past the six bytes of its head. */
 const golden = (name: string): { bytes: Uint8Array, body: Uint8Array, meaning: Record<string, unknown> } => {
@@ -50,6 +50,14 @@ test('LOOKUP and LISTING are wire\'s golden bytes; a listing of machines, of ano
     assert.throws(() => readListing(g.body), (e: unknown) => e instanceof Refused && e.why === why, name)
   }
   assert.ok(new Reader(lookup.body).varint() === 300)
+})
+
+test('a LISTING is refused by wire\'s name, in wire\'s order: a number past 2^53 last, a text\'s own fault before a count past the bytes', () => {
+  const wide = 'ffffffffffffff7f'
+  for (const [body, why] of [
+    [`${wide}0100`, 'UnsafeNumber'], [`${wide}0900`, 'BadCode'], [`${wide}010000`, 'Trailing'], [`${wide}010161`, 'PastEnd'],
+    ['01010901ff', 'NotUtf8'], ['0101098000', 'LongVarint'],
+  ] as const) refuses(() => readListing(bytes(body)), why, body)
 })
 
 test('with no hosts the open asks the default rendezvous with role 3, opens at the listed address, and the directory link closes once no lookup waits', async () => {
@@ -195,6 +203,32 @@ test('once a check is answered its members are the seeds; once each failed the n
   assert.equal(s.client.resource('orders', []).id[0], 0x5e, 'the id of the first check is kept')
 })
 
+test('a client with hosts that learned one member asks its hosts again once that one fails: its live view and its writes go on there (soft-directory.9)', async () => {
+  const s = new Script()
+  // A server that has met no other yet names itself alone.
+  s.check = at('a')
+  const p = open('orders', { hosts: ['a', 'b', 'c'] }, s.client)
+  s.pump()
+  const f: Any = await p
+  const h = f.data.connect()
+  s.pump()
+  await h.ready
+  assert.ok(s.live().every((x) => x.address === 'a'))
+  assert.deepEqual(hinted(s), ['a'])
+  // The group has grown since, and that server dies.
+  s.check = layout()
+  s.refuse.add('a')
+  s.drop(s.linkTo('a'))
+  const w = f.set([keyIn(0)], 1)
+  s.pump()
+  for (let i = 0; i < 20 && !(await settled(w)); i++) s.tick(AGAIN_MS)
+  assert.equal((await w).key[0], keyIn(0))
+  assert.deepEqual(hinted(s), ['a', 'b'], 'one hint, to the first host that takes it')
+  assert.ok(s.live().filter((x) => x.address !== 'a').length >= layout().groups.length, 'each group is read elsewhere')
+  assert.equal(h.value[keyIn(0)], 1)
+  assert.deepEqual(s.faults, [])
+})
+
 test('a listed address whose dial fails has failed; once each listed address has, the name is looked up again after the wait (HEAL 2.13)', async () => {
   const s = new Script()
   s.refuse.add('x')
@@ -275,4 +309,178 @@ test('an attempt\'s check of another id than the first closes its link as a faul
   assert.equal(s.client.resource('orders', []).id[0], 0x5e)
   assert.ok(s.kind('write').some((g) => g.address !== 'b' && g.answered))
   await w
+})
+
+test('once each address a directory listed is dropped or has failed, the next lookup goes to the next rendezvous address (soft-directory.10; HEAL 2.13)', async () => {
+  for (const why of ['refused', 'wrong'] as const) {
+    const s = new Script()
+    s.auto.listings = false
+    s.directories.add('d1').add('d2')
+    // d1 lists an address this client cannot use, for as long as it is asked; d2 lists a server.
+    ;(why === 'refused' ? s.refuse : s.wrongAt).add('x')
+    const p = open('orders', { rendezvous: ['d1', 'd2'] }, s.client)
+    s.pump()
+    let answered = 0
+    for (let i = 0; i < 300 && !(await settled(p)); i++) {
+      for (; answered < s.lookups.length; answered++) {
+        const l = s.lookups[answered] as Script['lookups'][number]
+        s.listing(l.link, l.number, l.address === 'd1' && l.name === 'orders' ? ['x'] : ['a'])
+      }
+      s.flush()
+      s.pump()
+      s.tick(100)
+    }
+    assert.ok(s.lookups.some((l) => l.address === 'd2' && l.name === 'orders'), `${why}: 30 s on, d2 was never asked: ${s.lookups.length} lookups, each at d1`)
+    assert.equal((await p).name, 'orders')
+  }
+})
+
+test('a check answered while a lookup is out starts the wait again too: the next empty listing is asked again after 100 ms (HEAL 2.13)', async () => {
+  const s = new Script()
+  s.listed.set('orders', ['x']).set('#sessions', ['x'])
+  const p = open('orders', {}, s.client)
+  s.pump()
+  const f = await p
+  const lookups = (): number => asked(s).filter((n) => n === 'orders').length
+  const until = async (done: () => boolean | Promise<boolean>, what: string): Promise<void> => {
+    for (let i = 0; i < 400 && !(await done()); i++) s.tick(50)
+    assert.ok(await done(), what)
+  }
+  // Each member fails and the directory lists nothing, until the wait is long.
+  s.listed.delete('orders')
+  s.refuse.add('a').add('b').add('c')
+  const w = f.set([keyIn(0)], 1)
+  s.pump()
+  await until(() => lookups() >= 6, 'lookups while every member has failed')
+  // A member answers a check while a lookup is out; then the listing comes, naming nothing.
+  s.auto.listings = false
+  const before = lookups()
+  await until(() => lookups() > before, 'a lookup left out')
+  const out = s.lookups.at(-1) as Script['lookups'][number]
+  s.refuse.clear()
+  await until(() => settled(w), 'the write went to a member')
+  s.listing(out.link, out.number, [])
+  s.flush()
+  s.pump()
+  // Each member fails once more: a lookup goes at once, and the one after it 100 ms on.
+  s.auto.listings = true
+  const again = lookups()
+  s.refuse.add('a').add('b').add('c')
+  for (const m of ['a', 'b', 'c']) s.drop(s.linkTo(m))
+  const v = f.set([keyIn(0)], 2)
+  s.pump()
+  await until(() => lookups() > again, 'a lookup once each member failed again')
+  const at = s.now
+  await until(() => lookups() > again + 1, 'a second lookup')
+  assert.ok(s.now - at <= LOOK_MS, `the second lookup went ${s.now - at} ms after the first, not ${LOOK_MS}`)
+  s.refuse.clear()
+  await until(() => settled(v), 'the second write')
+})
+
+test('a root call goes to a server of its resource, never to one whose check was refused or that holds another resource alone (soft-directory.8)', async () => {
+  for (const x of ['refused', 'apart'] as const) {
+    const s = new Script()
+    s.auto.calls = false
+    // x's link is the first made and stays up: it refused the check of orders, or was never asked it.
+    if (x === 'refused') s.wrongAt.add('x')
+    else {
+      const items = open('items', { hosts: ['x'] }, s.client)
+      s.pump()
+      await items
+    }
+    const p = open('orders', { hosts: x === 'refused' ? ['x', 'a'] : ['a'] }, s.client)
+    s.pump()
+    const f = await p
+    const c = (f.data as { total: (n: number) => PromiseLike<unknown> }).total(1)
+    s.pump()
+    const [g] = s.kind('call')
+    assert.ok(g !== undefined, `${x}: the call went out`)
+    assert.equal(g.address, 'a', `${x}: the root call went to ${g.address}`)
+    s.reply(g, { code: 0, result: { value: 'ok' } })
+    s.flush()
+    assert.equal(await c, 'ok')
+  }
+})
+
+test('a directory whose link is lost with a lookup out turns the next lookup to the next address, a check answered since or not (HEAL 2.13)', async () => {
+  const s = new Script()
+  s.listed.set('orders', ['a']).set('#sessions', ['a'])
+  s.directories.add('d1').add('d2')
+  const p = open('orders', { rendezvous: ['d1', 'd2'] }, s.client)
+  s.pump()
+  const f = await p
+  const fail = (): void => {
+    s.refuse.add('a').add('b').add('c')
+    for (const m of ['a', 'b', 'c']) if (s.linkTo(m) >= 0) s.drop(s.linkTo(m))
+    s.pump()
+  }
+  const settles = async (w: PromiseLike<unknown>): Promise<void> => {
+    for (let i = 0; i < 100 && !(await settled(w)); i++) s.tick(50)
+    assert.ok(await settled(w), 'the write went to a member')
+  }
+  const all = (): Script['lookups'] => s.lookups.filter((l) => l.name === 'orders')
+  const lookups = async (more: number): Promise<Script['lookups'][number]> => {
+    for (let i = 0; i < 100 && all().length < more; i++) s.tick(50)
+    return all()[more - 1] as Script['lookups'][number]
+  }
+  // Each member fails, so a lookup goes; a member answers a check while it is out.
+  s.auto.listings = false
+  const n = all().length
+  fail()
+  const w = f.set([keyIn(0)], 1)
+  const out = await lookups(n + 1)
+  s.refuse.clear()
+  await settles(w)
+  s.drop(out.link)
+  fail()
+  const v = f.set([keyIn(0)], 2)
+  const next = await lookups(n + 2)
+  assert.deepEqual([out.address, next?.address], ['d1', 'd2'], 'the directory whose link was lost is asked again')
+  s.refuse.clear()
+  await settles(v)
+})
+
+test('a directory that takes the dial and never answers does not hold the open: the next rendezvous address is asked (soft-directory.10)', async () => {
+  const s = new Script()
+  s.auto.listings = false
+  // d1 is a paused process: its box takes the link, and no answer comes. d2 lists a server.
+  s.directories.add('d1').add('d2')
+  const p = open('orders', { rendezvous: ['d1', 'd2'] }, s.client)
+  s.pump()
+  let answered = 0
+  for (let i = 0; i < 600 && !(await settled(p)); i++) {
+    for (; answered < s.lookups.length; answered++) {
+      const l = s.lookups[answered] as Script['lookups'][number]
+      if (l.address === 'd2') s.listing(l.link, l.number, ['a'])
+    }
+    s.flush()
+    s.pump()
+    s.tick(100)
+  }
+  assert.ok(s.lookups.some((l) => l.address === 'd2'), `${s.now / 1000} s on, d2 was never asked: ${s.lookups.length} lookups, each at d1`)
+  assert.equal((await p).name, 'orders')
+})
+
+test('a root call passes over a member whose check was refused while a server that answered it is linked (soft-directory.8)', async () => {
+  const s = new Script()
+  s.auto.calls = false
+  const f = await opened(s)
+  // Every link drops, and a comes back as a server of another cluster at its old address.
+  s.auto.writes = false
+  s.wrongAt.add('a')
+  for (const m of ['a', 'b']) if (s.linkTo(m) >= 0) s.drop(s.linkTo(m))
+  const w = [f.set([keyIn(0)], 1), f.set([keyIn(1)], 1)]
+  s.pump()
+  for (const g of s.kind('write')) s.reply(g, g.address === 'a' ? { code: WRONG_CLUSTER } : { code: 0, version: { epoch: 0, seq: 1 } })
+  s.flush()
+  await assert.rejects(Promise.resolve(w[0]), (e: unknown) => e instanceof FeroError && e.code === 'wrong-cluster')
+  await w[1]
+  // a's link is the first made and stays up; b answered the check.
+  const c = (f.data as unknown as { total: (n: number) => PromiseLike<unknown> }).total(1)
+  s.pump()
+  const [g] = s.kind('call')
+  assert.equal(g?.address, 'b', `the root call went to ${g?.address}`)
+  s.reply(g as Got, { code: 0, result: { value: 'ok' } })
+  s.flush()
+  assert.equal(await c, 'ok')
 })

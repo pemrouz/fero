@@ -315,9 +315,9 @@ pub fn take(
 pub fn joins(words: &Words, n: u32, home: &Home, own: &Own) -> bool {
     let v = home.version().max(own.version().map_or(0, |(x, _)| x));
     // `cluster-version.3`: a server that cannot speak the resource's
-    // version is refused as a copy. Off, any is taken. Row 0 is this
-    // server, whose own build the resource check holds.
-    rule!("cluster-version.3", n == 0 || words.speaks(n, v), off = true)
+    // version is refused as a copy. Off, any is taken. This server is not
+    // asked about here: the resource check holds its own build.
+    rule!("cluster-version.3", words.speaks(n, v), off = true)
 }
 
 /// Why a build is refused at the resource check.

@@ -36,7 +36,7 @@ use wire::record::Body;
 use wire::value::{part, Part, BYTES};
 use wire::Version;
 
-use crate::apply::{kept, note, parts, slot_of_row, system, version};
+use crate::apply::{check_bare, kept, note, parts, slot_of_row, system, version};
 use crate::batch::Put;
 use crate::chunks::Chunks;
 use crate::effect::{Effects, Verdict};
@@ -173,12 +173,7 @@ impl Group {
         for rec in batch.records() {
             let (slot, numbers) = match (rec.body, parts(&rec.body)) {
                 (Body::Mark { numbers, slot }, _) => {
-                    assert!(
-                        u32::from(slot) < opts.bare_slots(),
-                        "srchi-marks.12: entry {}'s bare mark names slot {slot}, past this group's {}",
-                        e.index,
-                        opts.bare_slots()
-                    );
+                    check_bare(opts, e.index, slot);
                     (slot, numbers)
                 }
                 (_, Some((row, numbers, _))) => (slot_of_row(&row, mask), numbers),

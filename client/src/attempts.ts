@@ -283,8 +283,8 @@ export class Attempts {
     const routes = res?.routes ?? null
     if (res === undefined || routes === null) return
     const group = a.slot === null ? null : routes.groupOf(a.slot)
-    // Any server: a link that is up, else the resource's seeds, by turn, else its first member.
-    const any = (): string => this.#links.anyUp() ?? res.seeds.pick(a.turn) ?? routes.target(0)
+    // Any server of the resource: one whose link is up, else its seeds, by turn, else its first member.
+    const any = (): string => this.#links.anyOf(res.name, routes.all()) ?? res.seeds.pick(a.turn) ?? routes.target(0)
     const address = a.kind === 'call'
       ? callTarget(group !== null, () => routes.target(group as number), any)
       : routes.target(group as number)

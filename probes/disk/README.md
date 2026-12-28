@@ -39,6 +39,30 @@ It wants 40 GB free, and a box with nothing else to do. It keeps its files under
 
 The out folder gets `box.txt` (kernel, file system), `readings.txt` (one line a reading) and `table.md` (the table, then pass or fail for A to D). Two columns tell if a reading was a full one. **Tape written** is what the first process's tape reached; under its rate, the disk did not keep up. **Segments trimmed** counts segments dropped, or in `written` used again, to stay under 20 GB; at 140 MB/s that starts when a journal keeps up about 100 MB/s.
 
+### What it read
+
+On the laptop, 28 December 2026 (an SK hynix PC711 NVMe disk of 1 TB, ext4 in a WSL2 disk image, kernel 6.18). All 36 readings, about 18 minutes. **A, B, C and D all pass.**
+
+| Form | Tape MB/s | Journal MB/s, each round | Flush p50 ms | Flush p99 ms |
+|---|---|---|---|---|
+| base | 0 | 63.8, 35.9, 37.5 | 3.3, 10.1, 10.0 | 16, 17, 15 |
+| base | 70 | 31.3, 30.3, 27.2 | 10.3, 10.7, 10.9 | 17, 18, 38 |
+| base | 140 | 22.4, 21.8, 18.8 | 10.5, 9.7, 9.9 | 214, 324, 368 |
+| early (B) | 0 | 45.3, 45.2, 43.5 | 6.4, 8.1, 9.0 | 20, 20, 20 |
+| early (B) | 70 | 35.6, 37.0, 36.2 | 8.6, 8.6, 8.2 | 22, 21, 22 |
+| early (B) | 140 | 29.0, 26.8, 30.4 | 8.5, 8.4, 8.0 | 140, 218, 205 |
+| written (C) | 0 | 70.3, 66.7, 61.1 | 5.1, 5.8, 6.3 | 9, 8, 10 |
+| written (C) | 70 | 65.5, 45.9, 49.7 | 4.8, 7.5, 6.4 | 10, 12, 12 |
+| written (C) | 140 | 51.9, 56.2, 40.6 | 6.0, 3.9, 5.6 | 62, 70, 136 |
+| direct (D) | 0 | 51.0, 54.2, 47.9 | 13.9, 13.2, 13.9 | 19, 18, 21 |
+| direct (D) | 70 | 40.2, 47.9, 39.1 | 12.8, 11.6, 12.3 | 88, 119, 128 |
+| direct (D) | 140 | 51.6, 47.6, 29.7 | 11.0, 11.4, 13.4 | 96, 138, 343 |
+
+- **C lifts most:** about 2.4 times the base at the tape's real rate, and the only one that cuts the flush's time at every rate. **A** (base at 70 against 140) lifts about 1.4 times, and it adds to any other.
+- The disk has two speeds. After about a minute of work the base falls from about 64 MB/s to about 36 and stays there. The first round's base at tape 0 is the fast one. The bars above read 140 MB/s, where every reading is a slow one.
+- A tape at 140 MB/s makes the slowest flushes 10 to 20 times longer (p99), in every form. So the tape costs the slow answers most.
+- These are the disk's numbers, not fero's: a server's writes a second also rest on Raft, the threads and the link.
+
 ## The pins
 
 - A design is timed only when its safety rows are green: `journal.1`, `.2`, `.3`, `.5`, `.6`, `.12` and `.18` as the ledger has them, and a crash row for each new way it could lose or misorder a round, seen red with that mistake planted.

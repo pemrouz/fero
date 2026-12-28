@@ -13,8 +13,9 @@
 //! (spec/HEAL.md 2.13); its ends and its up are counted for the directory
 //! host ([`crate::dirhost::Watch`]).
 //!
-//! Link thread `t` of `n` numbers its links `t + 1`, `t + 1 + n` and so on,
-//! so a link's thread is `(link - 1) mod n` ([`thread_of`]). On every link
+//! Link thread `t` of `n` numbers a link `t + 1 + k * n`, `k` the links the
+//! server opened before it, so a link's thread is `(link - 1) mod n`
+//! ([`thread_of`]) and a newer link has the higher number. On every link
 //! it writes this server's `HELLO` first. Each link's bytes go through its
 //! [`Inbound`] (`link.rs`): whole frames cut by length, the peer's `HELLO`
 //! checked, each later frame read into its parts. The link's up, its frames
@@ -35,7 +36,7 @@
 //! whose queued bytes pass `member_cap` is closed and dialled again.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
@@ -373,6 +374,9 @@ struct Counts {
     closes: [AtomicU64; CLOSES],
     /// The links each thread holds.
     links: Vec<AtomicUsize>,
+    /// The link numbers taken, over all the threads, so a link opened later
+    /// has the higher number whichever threads hold the two (`links.1`).
+    taken: AtomicU64,
     /// The dials made.
     dials: AtomicU64,
     /// Outside asks marked `forbidden`: a write or a call in stream 0.
@@ -485,6 +489,7 @@ impl Links {
         let counts = Arc::new(Counts {
             closes: Default::default(),
             links: (0..threads).map(|_| AtomicUsize::new(0)).collect(),
+            taken: AtomicU64::new(0),
             dials: AtomicU64::new(0),
             forbidden: AtomicU64::new(0),
             hold: AtomicBool::new(false),
@@ -503,7 +508,7 @@ impl Links {
             .registry()
             .register(&mut listener, LISTENER, Interest::READABLE)
             .map_err(|e| system("the listener", e))?;
-        let (hand_tx, hand_rx): (Vec<_>, Vec<_>) = (0..threads).map(|_| mpsc::channel::<TcpStream>()).unzip();
+        let (hand_tx, hand_rx): (Vec<_>, Vec<_>) = (0..threads).map(|_| mpsc::channel::<(TcpStream, u64)>()).unzip();
         let peers: Vec<Peer> =
             hand_tx.into_iter().zip(&wakers).map(|(tx, w)| Peer { tx, waker: Arc::clone(w) }).collect();
         let mut outs = Vec::with_capacity(threads);
@@ -543,7 +548,6 @@ impl Links {
                 dials: d,
                 counts: Arc::clone(&counts),
                 stop: Arc::clone(&stop),
-                taken: 0,
                 conns: BTreeMap::new(),
                 slots,
                 woke: false,
@@ -669,10 +673,10 @@ fn now_ms() -> u64 {
     clock::steady_ns() / 1_000_000
 }
 
-/// Another thread, for a link handed over.
+/// Another thread, for a link handed over with its place.
 #[derive(Clone, Debug)]
 struct Peer {
-    tx: Sender<TcpStream>,
+    tx: Sender<(TcpStream, u64)>,
     waker: Arc<Waker>,
 }
 
@@ -703,8 +707,21 @@ enum State {
     /// The kernel closed it: its queue is written, then it is shut, by
     /// this time at the latest.
     Closing(u64),
+    /// The kernel closed it and its queue is written: the write side is
+    /// shut, its held items still go up, and what the peer sends is read
+    /// and dropped until the peer ends or this time. A socket closed with
+    /// bytes unread resets the link, and the peer may lose what was
+    /// written to it.
+    Ending(u64),
     /// Shut; its held items still go up.
     Shut,
+}
+
+impl State {
+    /// Whether frames may still be written.
+    const fn writes(self) -> bool {
+        matches!(self, State::Open | State::Closing(_))
+    }
 }
 
 /// One link.
@@ -764,7 +781,7 @@ struct Worker {
     poll: Poll,
     listener: Option<TcpListener>,
     peers: Vec<Peer>,
-    handed: Receiver<TcpStream>,
+    handed: Receiver<(TcpStream, u64)>,
     from_kernel: Receiver<Out>,
     ups: Ups,
     cluster: Arc<Cluster>,
@@ -773,8 +790,6 @@ struct Worker {
     dials: Dials,
     counts: Arc<Counts>,
     stop: Arc<AtomicBool>,
-    /// The link numbers taken so far.
-    taken: u64,
     conns: BTreeMap<u32, Conn>,
     slots: Vec<Slot>,
     /// Something went up this pass: the kernel threads are unparked.
@@ -845,9 +860,9 @@ impl Worker {
         self.take_told();
         self.take_kernels(now)?;
         if !self.quiet {
-            while let Ok(s) = self.handed.try_recv() {
+            while let Ok((s, place)) = self.handed.try_recv() {
                 // Counted by the thread that took it.
-                self.adopt(s, now, true);
+                self.adopt(s, place, now, true);
             }
             if accept || self.accept_again {
                 self.accept(now);
@@ -891,11 +906,11 @@ impl Worker {
                 }
             }
             match out {
-                Out::Frame { frame, .. } if c.state != State::Shut => {
+                Out::Frame { frame, .. } if c.state.writes() => {
                     c.queued += frame.len();
                     c.queue.push_back(Queued { frame, own: false, from: 0, owners: Vec::new() });
                 }
-                Out::Sealed { thread, frame, .. } if c.state != State::Shut => {
+                Out::Sealed { thread, frame, .. } if c.state.writes() => {
                     if c.up == Some(Role::Client) {
                         join_onto(c, thread, frame);
                     } else {
@@ -945,13 +960,16 @@ impl Worker {
         }
     }
 
-    /// The next link number, if one is left below 2^30, under Node's
-    /// `DIRECTORY` and local bits.
-    fn number(&mut self) -> Option<u32> {
-        let link = u64::from(self.t) + 1 + self.taken * u64::from(self.n);
-        let link = u32::try_from(link).ok().filter(|l| l & (LOCAL | kernel::DIRECTORY) == 0)?;
-        self.taken += 1;
-        Some(link)
+    /// A new link's place among the life's links.
+    fn place(&self) -> u64 {
+        self.counts.taken.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// The number of the link at `place`, on this thread, if it is below
+    /// 2^30, under Node's `DIRECTORY` and local bits.
+    fn number(&self, place: u64) -> Option<u32> {
+        let link = u64::from(self.t) + 1 + place * u64::from(self.n);
+        u32::try_from(link).ok().filter(|l| l & (LOCAL | kernel::DIRECTORY) == 0)
     }
 
     /// Takes every link waiting at the listener, each to the thread with
@@ -979,15 +997,18 @@ impl Worker {
             }
         }
         for s in taken {
+            // Its place is taken here, in the listener's order: the thread it
+            // goes to may open it after a later link is open (`links.1`).
+            let place = self.place();
             let fewest =
                 (0..self.peers.len()).min_by_key(|&t| self.counts.links[t].load(Ordering::Relaxed)).unwrap_or(0);
             if fewest == self.ix() {
-                self.adopt(s, now, false);
+                self.adopt(s, place, now, false);
             } else {
                 let p = &self.peers[fewest];
                 // Taken by the other thread when it adopts it.
                 self.counts.links[fewest].fetch_add(1, Ordering::Relaxed);
-                if p.tx.send(s).is_ok() {
+                if p.tx.send((s, place)).is_ok() {
                     let _ = p.waker.wake();
                 } else {
                     self.counts.links[fewest].fetch_sub(1, Ordering::Relaxed);
@@ -996,13 +1017,13 @@ impl Worker {
         }
     }
 
-    /// A link taken, on this thread; `counted` when the thread that took
-    /// it counted it here.
-    fn adopt(&mut self, s: TcpStream, now: u64, counted: bool) {
+    /// A link taken, on this thread, at its `place`; `counted` when the
+    /// thread that took it counted it here.
+    fn adopt(&mut self, s: TcpStream, place: u64, now: u64, counted: bool) {
         if !counted {
             self.counts.links[self.ix()].fetch_add(1, Ordering::Relaxed);
         }
-        if self.open(s, Came::Taken, None, now).is_none() {
+        if self.open(s, place, Came::Taken, None, now).is_none() {
             self.counts.links[self.ix()].fetch_sub(1, Ordering::Relaxed);
         }
     }
@@ -1025,7 +1046,7 @@ impl Worker {
                 continue;
             };
             self.counts.links[self.ix()].fetch_add(1, Ordering::Relaxed);
-            match self.open(s, came, Some(k), now) {
+            match self.open(s, self.place(), came, Some(k), now) {
                 Some(link) => self.slots[k].link = Some(link),
                 None => {
                     self.counts.links[self.ix()].fetch_sub(1, Ordering::Relaxed);
@@ -1039,7 +1060,7 @@ impl Worker {
     /// `HELLO` queued first. Under the test feature's keys, a link taken
     /// answers as a TLS server and a member dialled is a TLS client that
     /// names the member by its address.
-    fn open(&mut self, s: TcpStream, came: Came, slot: Option<usize>, now: u64) -> Option<u32> {
+    fn open(&mut self, s: TcpStream, place: u64, came: Came, slot: Option<usize>, now: u64) -> Option<u32> {
         let _ = s.set_nodelay(true);
         let keys = self.keys.as_ref();
         let mut s = match slot.map(|k| self.address(k).ip()) {
@@ -1047,7 +1068,7 @@ impl Worker {
             Some(ip) => Sock::dialled(s, keys, ip),
         }
         .ok()?;
-        let link = self.number()? | if came == Came::Directory { kernel::DIRECTORY } else { 0 };
+        let link = self.number(place)? | if came == Came::Directory { kernel::DIRECTORY } else { 0 };
         self.poll.registry().register(s.tcp_mut(), token(link), Interest::READABLE | Interest::WRITABLE).ok()?;
         let mut hello = Vec::new();
         crate::link::hello(&self.cluster, self.disk, &self.seed, link, &mut hello);
@@ -1089,6 +1110,11 @@ impl Worker {
         let Some(mut c) = self.conns.remove(&link) else { return Ok(()) };
         let mut end = None;
         self.lift(&mut c)?;
+        if let State::Ending(until) = c.state {
+            if now >= until || self.drained(&mut c) {
+                self.shut(&mut c);
+            }
+        }
         if c.state == State::Open && !c.connected && c.writable {
             match c.stream.tcp().take_error() {
                 Ok(None) => match c.stream.tcp().peer_addr() {
@@ -1107,7 +1133,7 @@ impl Worker {
         if end.is_none() && c.state == State::Open && c.connected && !greeting(&c) && !self.quiet {
             end = self.read(link, &mut c, now)?;
         }
-        if end.is_none() && c.state != State::Shut && c.connected && c.writable && !self.holds(&c) {
+        if end.is_none() && c.state.writes() && c.connected && c.writable && !self.holds(&c) {
             end = write(&mut c, self.asks.as_deref());
         }
         match c.state {
@@ -1127,7 +1153,12 @@ impl Worker {
                 // What waits for the others goes up before it: they did not
                 // close the link, and one may hold a frame's other part
                 // (spec/SHELL.md 2.15).
-                self.shut(&mut c);
+                if c.queue.is_empty() && end.is_none() && now < until {
+                    let _ = c.stream.tcp().shutdown(Shutdown::Write);
+                    c.state = State::Ending(until);
+                } else {
+                    self.shut(&mut c);
+                }
                 self.post_sent(link, &mut c)?;
                 end = None;
                 if self.routing.is_none() {
@@ -1148,17 +1179,36 @@ impl Worker {
             }
             self.lift(&mut c)?;
         }
-        if c.state == State::Shut && c.held.is_empty() {
-            if let Some(k) = c.slot {
+        if !c.state.writes() && c.held.is_empty() {
+            if let Some(k) = c.slot.take() {
                 self.slots[k].link = None;
                 self.slots[k].at = now + self.dials.redial_ms;
                 self.ended(k);
             }
-            self.counts.links[self.ix()].fetch_sub(1, Ordering::Relaxed);
-            return Ok(());
+            if c.state == State::Shut {
+                self.counts.links[self.ix()].fetch_sub(1, Ordering::Relaxed);
+                return Ok(());
+            }
         }
         self.conns.insert(link, c);
         Ok(())
+    }
+
+    /// Reads and drops what the peer of an ending link sent, at most `pass`
+    /// bytes. Whether the peer ended.
+    fn drained(&self, c: &mut Conn) -> bool {
+        let mut room = [0; 4096];
+        let mut budget = self.dials.pass;
+        while c.readable && budget > 0 {
+            match c.stream.read(&mut room) {
+                Ok(0) => return true,
+                Ok(n) => budget = budget.saturating_sub(n),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => c.readable = false,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return true,
+            }
+        }
+        false
     }
 
     /// Shuts a link: no more reads or writes.
@@ -1171,11 +1221,21 @@ impl Worker {
     }
 
     /// Reads the link, at most `pass` bytes, while nothing of it waits for
-    /// its inbox, and cuts what came into frames. Gives why it ends, if it
-    /// does.
+    /// its inbox or at a `SUB`, and cuts what came into frames. The bytes
+    /// here are cut before more are read, since a wait leaves whole frames
+    /// behind it: a link that waits often must not be read ahead of them,
+    /// nor its peer's end lose them. Gives why it ends, if it does.
     fn read(&mut self, link: u32, c: &mut Conn, now: u64) -> Result<Option<Close>, Halt> {
         let mut budget = self.dials.pass;
-        while c.readable && c.held.is_empty() && c.waiting.is_none() && budget > 0 {
+        while c.held.is_empty() && c.waiting.is_none() {
+            let end = self.cut(link, c);
+            self.lift(c)?;
+            if end.is_some() {
+                return Ok(end);
+            }
+            if !c.readable || budget == 0 || !c.held.is_empty() || c.waiting.is_some() {
+                break;
+            }
             let most = self.dials.read.min(budget);
             match c.inbound.read_from(&mut c.stream, most) {
                 Ok(0) => return Ok(Some(Close::Ended)),
@@ -1187,61 +1247,56 @@ impl Worker {
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(_) => return Ok(Some(Close::Ended)),
             }
-            loop {
-                match c.inbound.next(&self.cluster) {
-                    Ok(None) => break,
-                    Ok(Some(Got::Up { hello, role })) => {
-                        c.up = Some(role);
-                        if role == Role::Directory {
-                            if let Some(w) = &self.watch {
-                                w.up();
-                            }
-                        }
-                        match self.routing.as_mut() {
-                            None => c.held.push_back((0, Arrived::Up { link, hello })),
-                            Some(r) => {
-                                r.router.up(link, role == Role::Member);
-                                for &t in r.threads.keys() {
-                                    c.held.push_back((t, Arrived::Up { link, hello: hello.clone() }));
-                                }
-                                c.hello = Some(hello);
-                            }
-                        }
-                    }
-                    Ok(Some(Got::Frame { frame, parts, forbidden })) => {
-                        if c.up == Some(Role::Client) && self.asks.as_deref().is_some_and(AskTimes::on) {
-                            let at = clock::steady_ns();
-                            for p in parts.messages.iter().filter(|p| p.ask.is_some()) {
-                                c.asked.insert(p.number, at);
-                            }
-                        }
-                        let marked = u64::try_from(forbidden.len()).unwrap_or(u64::MAX);
-                        self.counts.forbidden.fetch_add(marked, Ordering::Relaxed);
-                        if self.routing.is_none() {
-                            c.held.push_back((0, Arrived::Frame { link, frame, parts }));
-                        } else {
-                            if rule!("links.3", !calls_rise(c, &parts), off = false) {
-                                self.lift(c)?;
-                                return Ok(Some(Close::Shape));
-                            }
-                            self.route(link, c, frame, parts, 0);
-                            if c.waiting.is_some() {
-                                // Frames behind it may be here already, so
-                                // the link is read again after the wait.
-                                c.readable = true;
-                                break;
-                            }
-                        }
-                    }
-                    Err(why) => {
-                        self.lift(c)?;
-                        return Ok(Some(why.into()));
-                    }
-                }
-            }
-            self.lift(c)?;
         }
         Ok(None)
+    }
+
+    /// Cuts the bytes a link has into frames, up to one that waits at a
+    /// `SUB`. Gives why the link ends, if a frame ends it.
+    fn cut(&mut self, link: u32, c: &mut Conn) -> Option<Close> {
+        while c.waiting.is_none() {
+            match c.inbound.next(&self.cluster) {
+                Ok(None) => return None,
+                Ok(Some(Got::Up { hello, role })) => {
+                    c.up = Some(role);
+                    if role == Role::Directory {
+                        if let Some(w) = &self.watch {
+                            w.up();
+                        }
+                    }
+                    match self.routing.as_mut() {
+                        None => c.held.push_back((0, Arrived::Up { link, hello })),
+                        Some(r) => {
+                            r.router.up(link, role == Role::Member);
+                            for &t in r.threads.keys() {
+                                c.held.push_back((t, Arrived::Up { link, hello: hello.clone() }));
+                            }
+                            c.hello = Some(hello);
+                        }
+                    }
+                }
+                Ok(Some(Got::Frame { frame, parts, forbidden })) => {
+                    if c.up == Some(Role::Client) && self.asks.as_deref().is_some_and(AskTimes::on) {
+                        let at = clock::steady_ns();
+                        for p in parts.messages.iter().filter(|p| p.ask.is_some()) {
+                            c.asked.insert(p.number, at);
+                        }
+                    }
+                    let marked = u64::try_from(forbidden.len()).unwrap_or(u64::MAX);
+                    self.counts.forbidden.fetch_add(marked, Ordering::Relaxed);
+                    if self.routing.is_none() {
+                        c.held.push_back((0, Arrived::Frame { link, frame, parts }));
+                    } else {
+                        if rule!("links.3", !calls_rise(c, &parts), off = false) {
+                            return Some(Close::Shape);
+                        }
+                        self.route(link, c, frame, parts, 0);
+                    }
+                }
+                Err(why) => return Some(why.into()),
+            }
+        }
+        None
     }
 
     /// Puts a link's held items on its inbox, in order, until one does not
@@ -1351,6 +1406,7 @@ impl Worker {
                     }
                 }
                 State::Closing(until) => at(until),
+                State::Ending(until) => at(if c.readable { now } else { until }),
                 State::Shut => {}
             }
         }

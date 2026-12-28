@@ -34,7 +34,7 @@ use wire::tape::{Event, Header};
 
 use crate::boot::{self, Error as BootError};
 use crate::clock;
-use crate::dir::{self, Life};
+use crate::dir::{self, Life, Retired};
 use crate::disk::{Disk, RealDisk};
 use crate::hosts::Kept;
 use crate::hub::{Env, Halter, Hub, Kt, Template, Ticks, View};
@@ -281,22 +281,40 @@ impl Server {
     /// A named refusal (among them boot's three: `dir-condemned`,
     /// `group-tainted`, `dir-version`), or, for the disk's or the system's
     /// error, `config` with the system's words.
-    pub fn start(o: Opts) -> Result<Server, Refused> {
+    pub fn start(mut o: Opts) -> Result<Server, Refused> {
         if o.threads.most().is_some_and(|t| t < 2) {
             let why = "at least 2 kernel threads share the groups: a resource's two are never on one";
             return Err(Refused::config(why.into()));
         }
-        // A piece of a restore is one step, which a shared thread's other
-        // groups wait behind (spec/SHELL.md 2.15).
-        let piece = if o.threads.most().is_some() { o.journal.piece.min(SHARED_PIECE) } else { o.journal.piece };
         let refs: Vec<&str> = o.hosts.iter().map(String::as_str).collect();
         let cluster = Cluster::new(&o.project, &refs, o.me)?;
         let dopts = dir::Opts { project: o.project.clone(), name: cluster.mine().name, dials: o.lease };
-        let opened = dir::open(Arc::clone(&o.disk), &o.dir, &dopts, o.on_lost).map_err(|e| match e {
+        let on_lost = std::mem::replace(&mut o.on_lost, Box::new(|_| {}));
+        let opened = dir::open(Arc::clone(&o.disk), &o.dir, &dopts, on_lost).map_err(|e| match e {
             LeaseError::Refused(r) => r,
             LeaseError::Disk(e) => Refused::from(e),
         })?;
-        let (life, retired) = (opened.life, opened.retired);
+        let life = opened.life;
+        match Server::start_in(o, cluster, &life, opened.retired) {
+            Ok(mut s) => {
+                s.life = Some(life);
+                Ok(s)
+            }
+            Err(r) => {
+                // The process may live on and start again, so the lock goes
+                // with the start that failed (spec/SHELL.md 2.4).
+                let _ = life.release();
+                Err(r)
+            }
+        }
+    }
+
+    /// The start's steps after the dir is open. The server it gives has no
+    /// `life` yet.
+    fn start_in(o: Opts, cluster: Cluster, life: &Life, retired: Vec<Retired>) -> Result<Server, Refused> {
+        // A piece of a restore is one step, which a shared thread's other
+        // groups wait behind (spec/SHELL.md 2.15).
+        let piece = if o.threads.most().is_some() { o.journal.piece.min(SHARED_PIECE) } else { o.journal.piece };
         let booted = match boot::boot(&retired, life.member(), piece) {
             Ok(b) => b,
             Err(BootError::Refused(r)) => return Err(r.named()),
@@ -306,7 +324,7 @@ impl Server {
                 return Err(Refused::dir_condemned(life.files().condemn(&why)));
             }
         };
-        let kept = Arc::new(Kept::open(&retired, &cluster, life.files())?);
+        let kept = Arc::new(Kept::open(&retired, &cluster, life.files(), life.look()?)?);
         let first_chain = booted.start.next;
         // The id files the dir holds, each with what the journal holds of
         // its home group (spec/HEAL.md 2.3, "Wired in Node and `io`").
@@ -348,7 +366,22 @@ impl Server {
             rendezvous: o.rendezvous.into_iter().collect(),
             watch: watch.clone(),
         };
-        let (links, to_links) = if grouped { Links::start_routed(lopts, ups) } else { Links::start(lopts, ups) }?;
+        let started = if grouped { Links::start_routed(lopts, ups) } else { Links::start(lopts, ups) };
+        // Often a port in use, and an app may try again until it is free: the
+        // segment this life named, with no row in it, must not stay behind
+        // each try. A folder with no segment is passed over (spec/SHELL.md
+        // 2.5).
+        let (links, to_links) = match started {
+            Ok(l) => l,
+            Err(r) => {
+                journal.stop();
+                let files = life.files();
+                if files.remove(&format!("journal-{}-{first_chain}", life.epoch())).is_ok() {
+                    let _ = files.sync();
+                }
+                return Err(r);
+            }
+        };
         // Under `group` each thread's own rows are numbered from 1 each
         // life, the front's too.
         let own_first = if grouped { 1 } else { first_chain };
@@ -543,7 +576,7 @@ impl Server {
             folder: life.folder().to_path_buf(),
             epoch: life.epoch(),
             member: life.member(),
-            life: Some(life),
+            life: None,
             first_chain,
             seen: AtomicU64::new(0),
             opened: Mutex::default(),

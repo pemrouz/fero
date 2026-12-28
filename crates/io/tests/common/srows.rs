@@ -80,7 +80,49 @@ pub const SERVER_ROWS: &[(&str, Row)] = &[
         "a_short_disk_refuses_writes_on_every_group_thread_until_freed",
         a_short_disk_refuses_writes_on_every_group_thread_until_freed,
     ),
+    ("a_start_that_fails_after_its_open_lets_the_dir_go", a_start_that_fails_after_its_open_lets_the_dir_go),
+    ("starts_on_a_taken_port_leave_no_segment", starts_on_a_taken_port_leave_no_segment),
 ];
+
+/// A start refused once it holds the dir, its port taken by another
+/// socket, in a process that lives on. The dir is let go: the same start
+/// goes through once the port is free, not refused `dir-held` by the very
+/// process that asks.
+fn a_start_that_fails_after_its_open_lets_the_dir_go() -> Result<(), String> {
+    let (dir, halts) = (Scratch::new(), Halts::default());
+    let taken = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let hosts = [taken.local_addr().map_err(|e| e.to_string())?.to_string()];
+    let start = || Server::start(Opts { lease: DIALS, ..server::opts(&dir, &hosts, 0, &halts) });
+    check!(start().is_err(), "a server started on a port another socket holds");
+    drop(taken);
+    let s = start().map_err(|e| format!("the port is free, and the start: {e}"))?;
+    check!(s.stop(), "the server stopped with a panic, or its lock was not its own");
+    Ok(())
+}
+
+/// An app that tries its start again until the port is free: each try is a
+/// life of its own, and none leaves its first segment behind, 64 MiB of the
+/// disk a try.
+fn starts_on_a_taken_port_leave_no_segment() -> Result<(), String> {
+    let (dir, halts) = (Scratch::new(), Halts::default());
+    let taken = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let hosts = [taken.local_addr().map_err(|e| e.to_string())?.to_string()];
+    for _ in 0..3 {
+        let r = Server::start(Opts { lease: DIALS, ..server::opts(&dir, &hosts, 0, &halts) });
+        check!(r.is_err_and(|e| e.to_string().contains("in use")), "a start on a port another socket holds");
+    }
+    let mut left = Vec::new();
+    for life in std::fs::read_dir(dir.path()).map_err(|e| e.to_string())?.flatten().filter(|e| e.path().is_dir()) {
+        for f in std::fs::read_dir(life.path()).map_err(|e| e.to_string())?.flatten() {
+            let bytes = f.metadata().map_err(|e| e.to_string())?.len();
+            if bytes > 1 << 20 {
+                left.push((f.file_name(), bytes));
+            }
+        }
+    }
+    check!(left.is_empty(), "3 starts that failed left {left:?}");
+    Ok(())
+}
 
 /// The writes the first life makes: about half a second of `Boot` step on
 /// the cloud box, past the lease's 300 ms.

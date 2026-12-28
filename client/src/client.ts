@@ -23,7 +23,7 @@ import { type Answer, readAnswer } from './codec/answer.ts'
 import { ANSWER, DELTA, END, HELLO, LISTING, PING, SNAP, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
 import { readListing } from './codec/heal.ts'
-import { Finder } from './find.ts'
+import { Finder, type Seeds } from './find.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
 import { type Drained, type Link, LinkFault, Links } from './link.ts'
 import { Behind } from './behind.ts'
@@ -38,7 +38,7 @@ import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
 import { isFn } from './lens.ts'
-import { type Net } from './net.ts'
+import { AGAIN_MS, type Net } from './net.ts'
 import { Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
@@ -537,11 +537,12 @@ export class Client {
   /**
    * Answers the writes and calls in flight of handle `h` `destroyed` (2.2, "The handle"): outcome
    * `unknown` once a copy left, `refused` before; each number is a hole. At the resource's last
-   * handle, every attempt of the resource still in flight, any handle's or none's.
+   * handle, every attempt of the resource still in flight, any handle's or none's. `last`: a
+   * server says so itself, since it also counts what holds the name and has made no write.
    */
-  answerDestroyed(h: Holder): void {
+  answerDestroyed(h: Holder, last = h.res.handles <= 1): void {
     if (h.closed) return
-    this.#gone(h.res.name, h.res.handles <= 1 ? null : h, 'destroy()')
+    this.#gone(h.res.name, last ? null : h, 'destroy()')
   }
 
   /** What is in flight of handle `h`, or, with none, of the whole of `res`, is told `destroyed`: `what` ended it. */
@@ -552,13 +553,13 @@ export class Client {
 
   /**
    * Closes handle `h` alone: a later write on it is refused `destroyed` at issue. The resource
-   * ends at its last handle (`open.6`). Gives whether `h` was open.
+   * ends at its last handle (`open.6`), `last` as `answerDestroyed` has it. Gives whether `h` was open.
    */
-  release(h: Holder): boolean {
+  release(h: Holder, last = h.res.handles <= 1): boolean {
     if (h.closed) return false
     h.closed = true
     h.res.handles--
-    if (h.res.handles <= 0) this.destroy(h.res)
+    if (last) this.destroy(h.res)
     return true
   }
 
@@ -576,12 +577,12 @@ export class Client {
   }
 
   /**
-   * The link's end (`close()`, live.ts): each resource ends as at the `destroy()` of its last handle,
+   * The link's end (`close()`, live.ts; a server's `stop()`): each resource ends as at the `destroy()` of its last handle,
    * since no answer comes any more and no tick ends a wait (`error-shape.3`).
    */
-  end(): void {
+  end(what = 'close()'): void {
     for (const res of this.#opens.apps()) {
-      this.#gone(res.name, null, 'close()')
+      this.#gone(res.name, null, what)
       this.destroy(res)
     }
   }
@@ -750,9 +751,15 @@ export class Client {
     if (m.verb !== LISTING) throw new LinkFault(`a message of verb ${m.verb} on a directory link`)
     if (link.peer === null) throw new LinkFault('a LISTING before the directory\'s HELLO')
     const s = this.#finder.listing(link, readListing(m.body), this.#now)
-    const res = s === null ? undefined : this.#opens.get(s.name)
-    if (res !== undefined && res.seeds === s && s.pick(0) !== null && s.at === null) this.#opens.found(res)
-    else if (this.#due()) this.#poke()
+    if ((s === null || !this.#found(s, 0)) && this.#due()) this.#poke()
+  }
+
+  /** `s` has seeds to ask: its resource's hints may go to them after `ms`, unless a check was answered since. Gives whether they may. */
+  #found(s: Seeds, ms: number): boolean {
+    const res = this.#opens.get(s.name)
+    if (res === undefined || res.seeds !== s || s.pick(0) === null || s.at !== null) return false
+    this.#opens.found(res, ms)
+    return true
   }
 
   /** One answer, by 2.4's table. Only the latest copy's counts (`client-sessions.1`). */
@@ -778,8 +785,9 @@ export class Client {
       this.#finder.lost(link, this.#now)
       return
     }
-    this.#finder.failed(link.address, this.#now)
+    const again = this.#finder.failed(link.address, this.#now)
     this.#opens.lost(link)
+    for (const s of again) this.#found(s, AGAIN_MS)
     this.#attempts.lost(link)
     link.asks.clear()
     this.reads.lost(link)

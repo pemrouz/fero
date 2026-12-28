@@ -64,7 +64,7 @@ use crate::disk::Handle;
 use crate::lease::Look;
 use crate::meter::{self, Meter};
 use crate::port::{Bell, Gone, PortIn, PortOut, Taker, Weigh};
-use crate::segment::{self, Made, Maker};
+use crate::segment::{self, Made, Maker, Room};
 use crate::Refused;
 
 /// The journal's dials (SHELL 2.3).
@@ -416,7 +416,7 @@ impl Journal {
         let slot = Arc::new(OnceLock::new());
         let maker = Maker::start(files.clone(), dials.segment, ask_rx, made_tx, Arc::clone(&slot))?;
         let ends = Ends { ask: ask_tx, maker: maker.thread(), made: made_rx };
-        let spares = maker.spare_room();
+        let room = maker.room();
         let (st, w, b, g) = (Arc::clone(&stop), Arc::clone(&waits), Arc::clone(&bell), Arc::clone(&gauge));
         let (jtx, jrx) = mpsc::channel();
         let spawned = thread::Builder::new().name("fero-journal".into()).spawn(move || {
@@ -425,7 +425,7 @@ impl Journal {
             w.meter = g;
             w.durable = d;
             w.joins = Some(jrx);
-            w.spares = spares;
+            w.disk = room;
             w.run();
         });
         let jt = match spawned {
@@ -651,8 +651,8 @@ struct Writer {
     ready: Option<Made>,
     queue: VecDeque<Queued>,
     offsets: Offsets,
-    /// The spares' room (`segment.rs`).
-    spares: Arc<AtomicU64>,
+    /// The disk's room, as the maker sees it.
+    disk: Arc<Room>,
     /// Each thread's last post: the free space then, the count of
     /// threads and the disk's snapshot room.
     posted: BTreeMap<u64, (u64, u32, u64)>,
@@ -700,7 +700,7 @@ impl Writer {
             ready: None,
             queue: VecDeque::new(),
             offsets: start.offsets,
-            spares: Arc::default(),
+            disk: Arc::default(),
             posted: BTreeMap::new(),
             rooms: BTreeMap::new(),
             targets: Vec::new(),
@@ -822,12 +822,17 @@ impl Writer {
 
     /// The disk's free space for a post: what the system gives a user, the
     /// room unwritten in the segment unless it came from the reserve, and
-    /// the spares' room. None when the disk does not answer: no post then.
+    /// the spares' room. What the system gives counts as none while the
+    /// maker finds no room there, under a quota. None when the disk does not
+    /// answer: no post then.
     fn free(&self) -> Option<u64> {
         let seg = self.seg.as_ref()?;
-        let free = self.files.disk().free(&seg.handle).ok()?;
+        let free = match self.disk.quota.load(Ordering::Acquire) {
+            true => 0,
+            false => self.files.disk().free(&seg.handle).ok()?,
+        };
         let room = if seg.reserve { 0 } else { self.room() };
-        Some(free.saturating_add(room).saturating_add(self.spares.load(Ordering::Acquire)))
+        Some(free.saturating_add(room).saturating_add(self.disk.spares.load(Ordering::Acquire)))
     }
 
     /// Takes every buffer queued now. False when the sender hung up.
@@ -1021,11 +1026,7 @@ impl Writer {
             return Err(self.condemn(&format!("a journal flush failed: {e}")));
         }
         if !self.look.holds() {
-            let why = format!(
-                "the dir of {} was taken over: its lock no longer names this life's file, so no mark is posted",
-                self.files.folder().display()
-            );
-            return Err(Stop::Held(Refused::dir_held(why)));
+            return Err(Stop::Held(self.files.taken("no mark is posted")));
         }
         let (mark, owns) = rule!("journal.2", (self.written, self.written_owns()), off = self.queued_last());
         self.marked = mark;
@@ -1069,7 +1070,11 @@ impl Writer {
     /// Asks the maker to name the next segment `n`.
     fn ask_for(&mut self, n: u64) -> Result<(), Stop> {
         self.asked = true;
-        self.ends.ask.send(n).map_err(|_| self.condemn("the segment maker stopped"))?;
+        if self.ends.ask.send(n).is_err() {
+            // It ends once a make failed, and said so first.
+            self.hear_maker()?;
+            return Err(self.condemn("the segment maker stopped"));
+        }
         self.ends.maker.unpark();
         Ok(())
     }
@@ -1087,9 +1092,16 @@ impl Writer {
         Ok(())
     }
 
-    /// The stop for a segment that could not be made.
+    /// The stop for a segment that could not be made. Once another process
+    /// took the dir, this life's folder has another name and every make
+    /// fails: that is the lock lost (`dir-lease.8`), not a bad disk.
     fn unmade(&self, e: &io::Error) -> Stop {
-        self.condemn(&format!("the next journal segment could not be made: {e}"))
+        let stop = self.condemn(&format!("the next journal segment could not be made: {e}"));
+        if self.look.lost() {
+            Stop::Held(self.files.taken("no segment is made"))
+        } else {
+            stop
+        }
     }
 
     /// Takes the segment the maker named, waiting for it if it is not
@@ -1119,7 +1131,7 @@ impl Writer {
                 // A spare's room counts as the segment's from here.
                 if !reserve {
                     let less = |r: u64| Some(r.saturating_sub(self.dials.segment - segment::HEAD));
-                    let _ = self.spares.fetch_update(Ordering::AcqRel, Ordering::Acquire, less);
+                    let _ = self.disk.spares.fetch_update(Ordering::AcqRel, Ordering::Acquire, less);
                 }
                 self.seg = Some(Open { handle, end: segment::HEAD, reserve });
                 Ok(())

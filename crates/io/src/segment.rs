@@ -14,9 +14,9 @@
 //! The reserve (`.13`; spec/HEAL.md 2.11) is made as a spare is, as
 //! `reserve-<E>`, after the first spare. Asked for a segment when its
 //! spare could not be made for want of space, the maker tries once more,
-//! since space may have been freed; only when that fails too does it name
-//! the reserve, field 3 set to 1 (`.14`). With neither, the ask is answered
-//! [`Made::Full`]. A make that fails for want of space removes its file
+//! since space may have been freed; only when that fails too, or there is no
+//! room to name the spare, does it name the reserve, field 3 set to 1
+//! (`.14`). With neither, the ask is answered [`Made::Full`]. A make that fails for want of space removes its file
 //! and waits for the next ask; one that fails for another reason ends the
 //! maker, and the journal is told at once and condemns the dir (`.12`).
 //! At a clean stop the maker removes the spare and the reserve it holds and
@@ -25,7 +25,7 @@
 //! them.
 //!
 //! The room of each spare made, its size less its head, is counted in
-//! [`Maker::spare_room`] from when its blocks are taken until the journal
+//! [`Room::spares`] from when its blocks are taken until the journal
 //! opens it, so the journal's read of free space ([`crate::journal`])
 //! does not fall when a spare is made.
 
@@ -34,6 +34,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle, Thread};
+use std::time::Duration;
 
 use rule::rule;
 use wire::file::{put_header, Header, HEADER};
@@ -59,12 +60,25 @@ pub enum Made {
     Failed(io::Error),
 }
 
+/// The disk's room as the maker sees it, for the journal's read of free
+/// space.
+#[derive(Debug, Default)]
+pub struct Room {
+    /// The room of the spares made and not yet opened, in bytes: the
+    /// journal takes a spare's off as it opens it.
+    pub spares: AtomicU64,
+    /// Whether a make found no room where the disk's free count said there
+    /// was, as a user's quota that is used up does: the count says nothing
+    /// then.
+    pub quota: AtomicBool,
+}
+
 /// The segment maker's thread.
 #[derive(Debug)]
 pub struct Maker {
     thread: Option<JoinHandle<()>>,
     stop: Arc<AtomicBool>,
-    room: Arc<AtomicU64>,
+    room: Arc<Room>,
 }
 
 impl Maker {
@@ -82,7 +96,7 @@ impl Maker {
         journal: Arc<OnceLock<Thread>>,
     ) -> io::Result<Maker> {
         let stop = Arc::new(AtomicBool::new(false));
-        let room = Arc::new(AtomicU64::new(0));
+        let room = Arc::new(Room::default());
         let (st, r) = (Arc::clone(&stop), Arc::clone(&room));
         let thread = thread::Builder::new().name("fero-segments".into()).spawn(move || {
             Making { files, size, spare: 0, room: r }.run(&ask, &made, &journal, &st);
@@ -90,10 +104,9 @@ impl Maker {
         Ok(Maker { thread: Some(thread), stop, room })
     }
 
-    /// The room of the spares made and not yet opened, in bytes: the
-    /// journal takes a spare's off as it opens it.
+    /// The disk's room, as the maker sees it.
     #[must_use]
-    pub fn spare_room(&self) -> Arc<AtomicU64> {
+    pub fn room(&self) -> Arc<Room> {
         Arc::clone(&self.room)
     }
 
@@ -125,21 +138,29 @@ impl Drop for Maker {
 }
 
 /// The maker's state: this life's folder, the segments' size, the last
-/// spare's number, and the spares' room.
+/// spare's number, and the disk's room.
 struct Making {
     files: Files,
     size: u64,
     spare: u64,
-    room: Arc<AtomicU64>,
+    room: Arc<Room>,
 }
+
+/// How long the maker waits, under a quota, before it tries a make again.
+const AGAIN: Duration = Duration::from_secs(1);
 
 /// A segment made and not yet named: its open file and its name.
 type Spare = io::Result<(Handle, String)>;
 
 /// Whether `e` is the system's "no space", a user's quota among them: both
 /// end once files are removed, and neither says the disk is bad.
-fn full(e: &io::Error) -> bool {
+pub(crate) fn full(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
+}
+
+/// A make that found no room is dropped, to be tried again.
+fn again(made: &mut Option<Spare>) -> bool {
+    made.take_if(|s| s.as_ref().is_err_and(full)).is_some()
 }
 
 /// Why a make failed, when it was not for want of space.
@@ -178,15 +199,17 @@ impl Making {
                     if matches!(&spare, Some(Err(e)) if full(e)) {
                         spare = Some(self.spare());
                     }
-                    let answer = match spare.take() {
+                    let mut answer = match spare.take() {
                         Some(Ok((h, name))) => self.named(h, &name, n, false),
-                        Some(Err(e)) if full(&e) => match reserve.take() {
-                            Some(Ok((h, name))) => self.named(h, &name, n, rule!("journal.14", true, off = false)),
-                            _ => Made::Full(e),
-                        },
+                        Some(Err(e)) if full(&e) => Made::Full(e),
                         Some(Err(e)) => Made::Failed(e),
                         None => Made::Failed(io::Error::other("no spare")),
                     };
+                    if matches!(answer, Made::Full(_)) {
+                        if let Some(Ok((h, name))) = reserve.take() {
+                            answer = self.named(h, &name, n, rule!("journal.14", true, off = false));
+                        }
+                    }
                     // A reserve that could not be made is tried again after
                     // the next ask.
                     if matches!(reserve, Some(Err(_))) {
@@ -198,6 +221,13 @@ impl Making {
                     if let Some(t) = journal.get() {
                         t.unpark();
                     }
+                }
+                // Nothing tells when a quota has room again, so what is
+                // missing is tried again until a wait finds nothing missing.
+                Err(TryRecvError::Empty) if self.room.quota.load(Ordering::Acquire) => {
+                    thread::park_timeout(AGAIN);
+                    let none = again(&mut spare) | again(&mut reserve);
+                    self.room.quota.store(none, Ordering::Release);
                 }
                 Err(TryRecvError::Empty) => thread::park(),
                 Err(TryRecvError::Disconnected) => return self.leave([spare, reserve]),
@@ -240,14 +270,23 @@ impl Making {
     /// its folder (`.11`). One that fails is removed, its room no longer
     /// counted, so a failed make for want of space leaves no file.
     fn make(&self, name: &str, counted: bool) -> io::Result<Handle> {
-        let h = self.files.create(name)?;
+        // No room for the name alone: the disk's count of free bytes says
+        // nothing of a quota of files (`journal.15`).
+        let h = self.files.create(name).inspect_err(|e| {
+            if full(e) {
+                self.room.quota.store(true, Ordering::Release);
+            }
+        })?;
         let mut taken = false;
         let made = self.whole(&h, &mut taken, counted);
         match made {
             Ok(()) => Ok(h),
             Err(e) => {
                 if taken {
-                    self.room.fetch_sub(self.size - HEAD, Ordering::AcqRel);
+                    self.room.spares.fetch_sub(self.size - HEAD, Ordering::AcqRel);
+                }
+                if full(&e) && self.files.disk().free(&h).is_ok_and(|free| free >= self.size) {
+                    self.room.quota.store(true, Ordering::Release);
                 }
                 drop(h);
                 let _ = self.files.remove(name);
@@ -268,36 +307,48 @@ impl Making {
             d.reserve(h, self.size)?;
         });
         if counted {
-            self.room.fetch_add(self.size - HEAD, Ordering::AcqRel);
+            self.room.spares.fetch_add(self.size - HEAD, Ordering::AcqRel);
             *taken = true;
         }
         d.sync_all(h)?;
         self.sync_folder()
     }
 
-    /// The answer for a segment `from` named `n`.
+    /// The answer for a segment `from` named `n`. One with no room for its
+    /// head or its name is removed, as one that cannot be made is.
     fn named(&self, h: Handle, from: &str, n: u64, reserve: bool) -> Made {
         match self.name(&h, from, n, reserve) {
             Ok(()) => Made::Named(h, reserve),
-            Err(e) => Made::Failed(e),
+            Err(Made::Full(e)) => {
+                if !reserve {
+                    self.room.spares.fetch_sub(self.size - HEAD, Ordering::AcqRel);
+                }
+                drop(h);
+                let _ = self.files.remove(from);
+                Made::Full(e)
+            }
+            Err(failed) => failed,
         }
     }
 
     /// Names a spare, or the reserve, `journal-<E>-<n>`: the head's fields
     /// 2 and 3, flushed, then the rename, flushed (`.11`), at a site of its
     /// own: the next spare's make flushes the folder a moment later, but a
-    /// power cut in between would lose the name (SHELL 2.5).
-    fn name(&self, h: &Handle, from: &str, n: u64, reserve: bool) -> io::Result<()> {
+    /// power cut in between would lose the name (SHELL 2.5). A write or a
+    /// rename with no room is a full disk; a flush that fails never is
+    /// (`.12`).
+    fn name(&self, h: &Handle, from: &str, n: u64, reserve: bool) -> Result<(), Made> {
+        let unmade = |e: io::Error| if full(&e) { Made::Full(e) } else { Made::Failed(e) };
         let d = self.files.disk();
         let header = Header { epoch: self.files.epoch(), member: self.files.member() };
         let mut head = Vec::new();
         put_segment(&mut head, &Segment { header, first: n, reserve });
         let rest = head.get(usize::try_from(HEADER).unwrap_or(36)..).unwrap_or_default();
-        d.write_all_at(h, u64::from(HEADER), rest)?;
-        d.sync_data(h)?;
-        self.files.rename(from, &format!("journal-{}-{n}", self.files.epoch()))?;
+        d.write_all_at(h, u64::from(HEADER), rest).map_err(unmade)?;
+        d.sync_data(h).map_err(Made::Failed)?;
+        self.files.rename(from, &format!("journal-{}-{n}", self.files.epoch())).map_err(unmade)?;
         rule!("journal.11", {
-            self.files.sync()?;
+            self.files.sync().map_err(Made::Failed)?;
         });
         Ok(())
     }

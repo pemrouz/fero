@@ -138,54 +138,35 @@ impl Tape {
         }
     }
 
-    /// R12's pointer form (SHAPES 10.4, kind 1; spec/SHELL.md 5.1): the
-    /// frame `bytes` on member link `link`, put on whole at this step's
-    /// start, goes in its pointer form in its place when the step handed
-    /// out an entry row for each type 1 entry of its `APPEND`s, of that
-    /// group, index, term and batch, in the frame's order, so with rising
-    /// chain numbers. A frame with a batch the step did not write stays
-    /// whole, so the list names only rows written.
-    pub(crate) fn point(&mut self, link: u32, bytes: &[u8], rows: &[Row]) {
+    /// R12's pointer form (SHAPES 10.4, kinds 1 and 25; spec/SHELL.md 5.1,
+    /// 2.15): the frame `bytes` on member link `link`, put on at this
+    /// step's start, goes in its pointer form in its place when the step
+    /// handed out an entry row for each type 1 entry of its `APPEND`s, of
+    /// that group, index, term and batch, in the frame's order, so with
+    /// rising chain numbers. A frame with a batch the step did not write
+    /// stays whole, so the list names only rows written. Of a frame taken
+    /// in part, by the places `places`, only the messages on that list
+    /// count: the rows are named by this thread's own numbers, and the
+    /// batches of the other messages stay in the frame, unnamed.
+    pub(crate) fn point(&mut self, link: u32, places: Option<&[u8]>, bytes: &[u8], rows: &[Row]) {
         let Some(at) = self.whole.take() else { return };
         if !self.on {
             return;
         }
         let mut list = core::mem::take(&mut self.list);
         list.clear();
-        let count = crate::consensus::rows_of_frame(bytes, rows, None, &mut list);
+        let count = crate::consensus::rows_of_frame(bytes, rows, places, &mut list);
         if count > 0 {
             let mut left = core::mem::take(&mut self.left);
             left.clear();
-            wire::tape::leave_out(bytes, &mut left);
+            let e = if let Some(list_of) = places {
+                wire::tape::leave_out_listed(bytes, list_of, &mut left);
+                Event::PartPointed { link, list: list_of, count, rows: &list, frame: &left }
+            } else {
+                wire::tape::leave_out(bytes, &mut left);
+                Event::Pointed { link, count, rows: &list, frame: &left }
+            };
             self.buf.truncate(ix64(at));
-            put_event(&mut self.buf, &Event::Pointed { link, count, rows: &list, frame: &left });
-            self.left = left;
-        }
-        self.list = list;
-    }
-
-    /// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15): the frame
-    /// `bytes` on member link `link`, taken in part by the places `places`
-    /// and put on as kind 25 at this step's start, goes in its pointer form
-    /// in its place when the step handed out a row for each type 1 entry of
-    /// the `APPEND`s among the messages on its list, as [`Tape::point`]
-    /// does for a whole frame. The rows are named by this thread's own
-    /// numbers; the batches of the messages not on the list stay in the
-    /// frame, unnamed.
-    pub(crate) fn point_part(&mut self, link: u32, places: &[u8], bytes: &[u8], rows: &[Row]) {
-        let Some(at) = self.whole.take() else { return };
-        if !self.on {
-            return;
-        }
-        let mut list = core::mem::take(&mut self.list);
-        list.clear();
-        let count = crate::consensus::rows_of_frame(bytes, rows, Some(places), &mut list);
-        if count > 0 {
-            let mut left = core::mem::take(&mut self.left);
-            left.clear();
-            wire::tape::leave_out_listed(bytes, places, &mut left);
-            self.buf.truncate(ix64(at));
-            let e = Event::PartPointed { link, list: places, count, rows: &list, frame: &left };
             put_event(&mut self.buf, &e);
             self.left = left;
         }

@@ -720,6 +720,128 @@ test('destroy() inside a callback, with a second DELTA for the same subscription
   assert.equal(s.client.reads.live, 0)
 })
 
+test('a partition\'s callback that disconnects as the whole\'s first picture goes in takes only its own hold: the whole keeps every row of the group (hold.1)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: 1, [J]: 2 })
+  const p = f.data[K].connect((_v: unknown, c: Any) => { if (!c.first) p.disconnect() })
+  await p.ready
+  await settle()
+  s.auto.deltas = false
+  s.put({ [K]: 3 })
+  // The whole's picture brings K at 2, so the partition's callback runs as the picture goes in.
+  const w = f.data.connect()
+  await w.ready
+  assert.deepEqual(plain(w.value), { [K]: 3, [J]: 2 })
+  assert.equal(await f.data[J].get(), 2)
+  assert.equal(s.faults.length, 0)
+})
+
+test('a callback that connects a partition as the whole\'s first picture goes in: the partition reads the whole\'s rows and sends no SUB (selection.4)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: 1, [J]: 2 })
+  let j: Any = null
+  f.data[K].connect((_v: unknown, c: Any) => { if (!c.first) j = f.data[J].connect() })
+  await settle()
+  s.auto.deltas = false
+  s.put({ [K]: 3 })
+  await f.data.connect().ready
+  await j.ready
+  assert.equal(j.value, 2)
+  assert.deepEqual(s.live().map((x) => x.sub.selector), [WHOLE, WHOLE])
+})
+
+test('a partition that ends ahead of the whole leaves its row: the whole\'s callback never sees the row go back (positions.2)', async () => {
+  const { s, f } = await start()
+  s.auto.subs = false
+  s.auto.deltas = false
+  s.put({ [K]: 1 })
+  s.put({ [K]: 2 })
+  const p = f.data[K].connect()
+  await settle()
+  const ps = subOf(s, PARTITION, K)
+  s.answer(ps)
+  await go(s)
+  const got: unknown[] = []
+  const w = f.data.connect((v: Any) => { got.push(v[K]) })
+  await settle()
+  s.answer(whole(s, 1))
+  const w0 = whole(s, 0)
+  // The whole's picture comes from a copy at 1; the partition is at 2, then goes on to 4.
+  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: 1 }] })
+  deltaOn(s, ps, [[slot(K), 4]], [change(K, 3, 3), change(K, 4, 4)], EPOCH_MS)
+  await go(s)
+  assert.equal(p.value, 4)
+  deltaOn(s, w0, [[slot(K), 2]], [change(K, 2, 2)], EPOCH_MS)
+  await go(s)
+  p.disconnect()
+  deltaOn(s, w0, [[slot(K), 3]], [change(K, 3, 3)])
+  deltaOn(s, w0, [[slot(K), 4]], [change(K, 4, 4)])
+  await go(s)
+  await w.ready
+  assert.deepEqual(got, [4], 'one call, the row as the partition left it')
+  assert.equal(s.faults.length, 0)
+})
+
+test('a partition that ends ahead of a whole not ready yet: a second picture from behind it, and the records up to where it ended, put no old row back (positions.2)', async () => {
+  const { s, f } = await start()
+  s.auto.subs = false
+  s.auto.deltas = false
+  s.put({ [K]: 1 })
+  s.put({ [K]: 2 })
+  const p = f.data[K].connect()
+  await settle()
+  s.answer(subOf(s, PARTITION, K))
+  await go(s)
+  const w = f.data.connect()
+  await settle()
+  const late = (): void => {
+    const x = whole(s, 0)
+    s.snap(x.link, { sub: x.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: 1 }] })
+  }
+  late()
+  await go(s)
+  p.disconnect()
+  // The copy ends the subscription, and the next one, behind too, gives a picture again.
+  const first = whole(s, 0)
+  s.end(first.link, { sub: first.sub.sub, code: RETRY, where: null, earliest: null })
+  first.ended = true
+  await go(s)
+  s.tick(AGAIN_MS)
+  await settle()
+  assert.notEqual(whole(s, 0), first)
+  late()
+  deltaOn(s, whole(s, 0), [[slot(K), 2]], [change(K, 2, 2)], EPOCH_MS)
+  s.answer(whole(s, 1))
+  await go(s)
+  await w.ready
+  assert.equal(w.value[K], 2)
+  assert.equal(s.faults.length, 0)
+})
+
+test('a partition that ends before the whole\'s picture is in takes its row with it: the picture\'s row, from behind it, goes in and is brought up to date (hold.1)', async () => {
+  const { s, f } = await start()
+  s.auto.subs = false
+  s.auto.deltas = false
+  s.put({ [K]: 1 })
+  s.put({ [K]: 2 })
+  const p = f.data[K].connect()
+  await settle()
+  s.answer(subOf(s, PARTITION, K))
+  await go(s)
+  const w = f.data.connect()
+  await settle()
+  p.disconnect()
+  await settle()
+  const x = whole(s, 0)
+  s.snap(x.link, { sub: x.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: 1 }] })
+  deltaOn(s, x, [[slot(K), 2]], [change(K, 2, 2)], EPOCH_MS)
+  s.answer(whole(s, 1))
+  await go(s)
+  await w.ready
+  assert.equal(w.value[K], 2)
+  assert.equal(s.faults.length, 0)
+})
+
 // ---- What holds a live process (spec/SHELL.md 2.12) ----
 
 test('waits(): a get() with no answer holds, and lets go once it is answered; a write\'s done parked for a selection holds, and lets go once the selection has its version', async () => {

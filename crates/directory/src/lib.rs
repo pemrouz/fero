@@ -38,7 +38,7 @@ mod takeover;
 
 use alloc::vec::Vec;
 
-use wire::frame::{ANNOUNCE, LOOKUP, PING, WITHDRAW};
+use wire::frame::{ANNOUNCE, CAP, LOOKUP, PING, WITHDRAW};
 use wire::link_heal::{self, Link, Machine};
 use wire::num::{ix, ix64, len64};
 use wire::Refused;
@@ -138,6 +138,13 @@ pub const MAX_ENTRIES: u32 = 4096;
 const FEW: u32 = 8;
 const MORE: u32 = 64;
 
+/// The bytes a listing's items may take: a frame's cap (`links.4`) less
+/// the message's head, the lookup's number, the kind and the count.
+const LISTING_ROOM: u64 = CAP as u64 - 32;
+/// The bytes a listed machine takes beside its address and its hashes, and
+/// more than an address takes beside its text.
+const BESIDE: u64 = 40;
+
 /// What the table holds, for health.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -235,6 +242,7 @@ impl Directory {
     /// again).
     fn lookup(&self, link: LinkNo, l: u32, number: u64, name: &str, fx: &mut Effects) {
         let (n, addresses) = self.t.addresses(l, name);
+        let addresses = fitting(addresses, |a| len64(a.as_bytes()));
         let at = len64(&fx.bytes);
         let put = gathered(n, addresses, "", |list| link_heal::put_listing_addresses(&mut fx.bytes, number, list));
         sent(fx, link, at, put);
@@ -245,6 +253,7 @@ impl Directory {
     fn lookup_machines(&self, link: LinkNo, l: u32, number: u64, fx: &mut Effects) {
         const BLANK: Machine<'_> = Machine { peer: 0, address: "", copies: 0, room: 0, hashes: &[] };
         let (n, machines) = self.t.machines(l);
+        let machines = fitting(machines, |m| len64(m.address.as_bytes()) + len64(m.hashes));
         let at = len64(&fx.bytes);
         let put = gathered(n, machines, BLANK, |list| link_heal::put_listing_machines(&mut fx.bytes, number, list));
         sent(fx, link, at, put);
@@ -285,8 +294,40 @@ fn gathered<T: Copy, R>(n: u32, items: impl Iterator<Item = T>, blank: T, put: i
     }
 }
 
-/// Notes a message written at `at` as sent on `link`. A listing past a
-/// message's 4 GiB, which `wire` refuses, is not sent.
+/// `items` but those their listing has no room for, each of `size` bytes,
+/// the longest left out first. A listing goes in a frame of its own, and
+/// its asker refuses one past the cap; and a long address that took the
+/// room would hide each one announced after it.
+fn fitting<T>(items: impl Iterator<Item = T> + Clone, size: impl Fn(&T) -> u64) -> impl Iterator<Item = T> {
+    let takes = move |item: &T| size(item) + BESIDE;
+    // The size from which not every item fits, and the room those of that
+    // size have, the shorter ones placed.
+    let (mut most, mut room) = (u64::MAX, LISTING_ROOM);
+    if items.clone().map(|item| takes(&item)).sum::<u64>() > LISTING_ROOM {
+        let mut sizes: Vec<u64> = items.clone().map(|item| takes(&item)).collect();
+        sizes.sort_unstable();
+        let mut left = LISTING_ROOM;
+        for s in sizes {
+            if s != most {
+                (most, room) = (s, left);
+            }
+            let Some(l) = left.checked_sub(s) else { break };
+            left = l;
+        }
+    }
+    items.filter(move |item| {
+        let s = takes(item);
+        if s != most {
+            return s < most;
+        }
+        let left = room.checked_sub(s);
+        room = left.unwrap_or(room);
+        left.is_some()
+    })
+}
+
+/// Notes a message written at `at` as sent on `link`. `wire` refuses only
+/// a message past 4 GiB, which no listing is.
 fn sent(fx: &mut Effects, link: LinkNo, at: u64, put: Result<(), Refused>) {
     match put {
         Ok(()) => fx.list.push(Effect::Send { link, bytes: Span { at, len: len64(&fx.bytes) - at } }),
