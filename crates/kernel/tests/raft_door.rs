@@ -495,11 +495,9 @@ fn until_sent(t: &mut T, from: u64) -> Vec<(u32, V)> {
     panic!("Node sent nothing in 40 ticks");
 }
 
-/// D5: a pre-vote ask goes at once, as it rests on no row; a vote ask
-/// waits for the flush of the term and vote it asks for
-/// (`raft-term-vote.1`), and the candidate counts its own vote only then;
-/// the leader counts its own entry only once the mark reaches the entry's
-/// row.
+/// D5: a pre-vote ask goes at once; a vote ask waits for the flush of the
+/// term and vote it asks for (`raft-term-vote.1`), as the candidate's own
+/// vote does; the leader counts its own entry only once that is flushed.
 #[test]
 fn d5_vote_asks_and_a_leader_s_own_vote_and_entry_wait_for_their_flush() {
     let mut t = T::usual();
@@ -524,10 +522,8 @@ fn d5_vote_asks_and_a_leader_s_own_vote_and_entry_wait_for_their_flush() {
         kind: Kind::Entries,
         entries: vec![(1, 1)],
     };
-    assert_eq!(
-        t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, false)),
-        [(TO_PEER, first(PEER_ID)), (TO_OTHER, first(OTHER_ID))]
-    );
+    let won = t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, false));
+    assert_eq!(won, [(TO_PEER, first(PEER_ID)), (TO_OTHER, first(OTHER_ID))]);
     assert_eq!(t.rows(), (vec![entry(2, 1, 1)], true));
     // The peer holds the entry, but the leader's own copy is not on disk.
     assert_eq!(t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1)), []);
