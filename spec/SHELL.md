@@ -380,7 +380,7 @@ A `Tick` gives each copy one Raft tick for each whole `tick_ms` of steady time, 
 
 #### A step's end
 
-`Node::settle` hands the copies the batches sealed and the read indexes asked, then drains each copy it touched, `Ready` by `Ready`. What a copy says is stepped into its group, which may seal again, and so on until no copy has more to say. A group whose batch Raft dropped seals again in the step only for asks judged since; rows past their end that the drop put back go in the next step. Then Raft's messages leave as verbs ([SHAPES 7.4](SHAPES.md)) in this step's frame to each member, and the rows go out in `NodeOut.rows`. A message to a member with no link up is dropped: Raft sends again by its own timers.
+`Node::settle` hands the copies the batches sealed and the read indexes asked, then drains each copy it touched, `Ready` by `Ready`. What a copy says is stepped into its group, which may seal again, and so on until no copy has more to say. A group whose batch Raft dropped seals again in the step only for asks judged since. Then Raft's messages leave as verbs ([SHAPES 7.4](SHAPES.md)) in this step's frame to each member, and the rows go out in `NodeOut.rows`. A message to a member with no link up is dropped: Raft sends again by its own timers.
 
 A `Ready` is told in this order: the lead lost, the lead gained (with the log's tail past the applied index), the leader known, the messages in Raft's order, the commit index, the entries to apply, the read states. Read states come after the applies, so a fresh point already applied is reached at once. A read index's context is the first 8 bytes of the life's seed and the point's number, and an answer that names another life is dropped.
 
@@ -542,7 +542,7 @@ A link's queued frames go out in vectored writes of up to 64 pieces. A frame may
 
 - **Silence.** There is no TCP keepalive. A member link that has read no byte for 10 x `ping_ms` closes, and so does any link whose peer's `HELLO` has not come in that time. Node's pings keep a quiet member link up (`link-pings.1`). A client link is never closed for silence, since a client sends no `PING`.
 - **A newer link from the same member wins** (`links.1`). Node closes the older with `ended` (102); the link thread passes both up like any other.
-- **A close from the kernel** writes what is queued first and shuts the write side. What the peer sends from then on is dropped, unread by any kernel thread, until the peer ends: a socket closed with bytes unread is reset, and the peer may lose the last frame. What is not out within 10 x `ping_ms` is dropped. With several kernel threads the link's down goes to all of them, since only one asked for the close.
+- **A close from the kernel** writes what is queued first and shuts the write side. It drops what the peer still sends until the peer ends: a socket closed with bytes unread is reset, and the last frame may be lost. What is not out within 10 x `ping_ms` is dropped. With several kernel threads the link's down goes to all of them, since only one asked for the close.
 - **A close by the link thread** sends the link's down after its frames, if its up went.
 
 A member link that ends is dialled again after `redial_ms`, with a new number.
