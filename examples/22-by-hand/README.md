@@ -1,7 +1,7 @@
 # 22: servers by hand
 
 `fero run` gives each server its address, its place among the others and its folder. Here you give
-them yourself. You need this when something else than `fero run` starts your servers.
+them yourself. You need this when something else than `fero run` starts several servers.
 
 ```sh
 node server.ts 1      # terminal 1
@@ -25,10 +25,10 @@ server again with the same command. Nothing does that for you now.
 - `project` is the name your servers and clients share. Write the same one on both sides: a client
   with a wrong one waits, for now, and is not told why.
 - The client gets the whole list too, and finds its way when a server is gone.
-- On Ctrl-C a server should call `stop()`, as here. After a crash it needs longer to start, since it
-  must be sure that the old process is gone.
+- On Ctrl-C a server stops cleanly by itself. After a crash it needs longer to start, since it must
+  be sure that the old process is gone.
 - Each of these can also be a flag or a variable, such as `--fero.dir=/srv/shop`. That is how
   `fero run` gives them to a server file that has none of them.
-- `fero ls` shows only what `fero run` started.
+- `fero ls` does not show these servers: it knows those whose folder `fero` picked.
 - **Never delete one server's folder while the others run.** To start from nothing, stop all three
   and delete `data/`.

@@ -578,7 +578,7 @@ test('a kept handle\'s cursor says the place it ended at: a partition that read 
   assert.equal(w.cursor, whole)
 })
 
-test('destroy ends the selections with their ENDs, settles their handles\' closed and refuses a read in flight destroyed', async () => {
+test('close ends the selections with their ENDs, settles their handles\' closed and refuses a read in flight closed', async () => {
   const { s, f } = await start()
   // A second resource keeps the links up.
   await opened(s, 'items')
@@ -587,11 +587,11 @@ test('destroy ends the selections with their ENDs, settles their handles\' close
   s.auto.subs = false
   const g = f.data[X].n.get()
   await settle()
-  await f.destroy()
+  await f.close()
   await settle()
   await h.closed
   const e = await Promise.resolve(g).then(() => null, (x: unknown) => x)
-  assert.ok(e instanceof FeroError && e.code === 'destroyed' && e.outcome === 'refused', String(e))
+  assert.ok(e instanceof FeroError && e.code === 'closed' && e.outcome === 'refused', String(e))
   assert.equal(s.client.reads.live, 0)
   assert.deepEqual(s.ends.map((x) => x.end.sub).sort(), s.subs.map((x) => x.sub.sub).sort(), 'an END for each SUB')
 })
@@ -702,12 +702,12 @@ test('a whole that its own callback disconnects, after a partition behind it han
   assert.equal(s.faults.length, 0)
 })
 
-test('destroy() inside a callback, with a second DELTA for the same subscription in the frame: it is dropped, with no fault', async () => {
+test('close() inside a callback, with a second DELTA for the same subscription in the frame: it is dropped, with no fault', async () => {
   const { s, f } = await start()
   // A second resource keeps the links up.
   await opened(s, 'items')
   let n = 0
-  const h = f.data.connect((_v: unknown, c: Any) => { if (!c.first && ++n === 1) f.destroy() })
+  const h = f.data.connect((_v: unknown, c: Any) => { if (!c.first && ++n === 1) f.close() })
   await h.ready
   await settle()
   const w0 = whole(s, 0)

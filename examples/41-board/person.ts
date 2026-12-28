@@ -3,9 +3,8 @@ import readline from 'node:readline'
 import { fero, op } from '../../server/index.ts'
 
 const who = process.argv[2] ?? 'someone'
-const link = await fero.connect()
-const { data: list }: any = await fero('lists')
-const { data: card }: any = await fero('cards')
+const both: any[] = [await fero('lists'), await fero('cards')]
+const [list, card] = both.map(({ data }) => data)
 
 // The board as it is now: fero calls back with every row at each change.
 let lists: any, cards: any
@@ -70,4 +69,4 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     console.log(`not done: ${line}: ${(e as Error).message}`)
   }
 }
-link.close()
+await Promise.all(both.map((resource) => resource.close()))

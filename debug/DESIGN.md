@@ -199,7 +199,6 @@ Nothing asks for a change in the kernel now.
 
 | What | Whose page | When |
 |---|---|---|
-| A server stopped by an error nothing catches hands its recording over first, so the call that did it is kept | server, SURFACE 2.14 | with the methods in full |
 | A run's own stream id is drawn from its call, so a replay finds it without a guess | SURFACE 2.7, pick 9 | with the methods in full |
 | A step's reads and hand-ins stay in the order of the line's calls, each hand-in naming its call and each check what it read | SURFACE 2.17 | with methods that act alone |
 | Each life's folder names the code it ran | HEAL 2.14 | healing |

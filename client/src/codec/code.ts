@@ -10,7 +10,7 @@ const NAMES: Readonly<Record<number, string>> = {
   50: 'conflict', 51: 'fenced', 52: 'rule', 53: 'rule-threw', 54: 'rule-timeout', 55: 'call-diverged', 56: 'threw',
   57: 'locked', 58: 'limited', 59: 'no-answerer', 60: 'lapsed',
   70: 'read-only', 71: 'disk-full', 72: 'backpressure', 73: 'too-many-views', 74: 'too-many-keys', 75: 'busy',
-  90: 'timeout', 91: 'unknown', 92: 'destroyed', 93: 'restored',
+  90: 'timeout', 91: 'unknown', 92: 'closed', 93: 'restored',
   100: 'not-held', 101: 'not-ready', 102: 'ended', 103: 'aborted', 104: 'expired', 105: 'bad-cursor', 106: 'redeployed',
   107: 'view-too-big', 108: 'scan-lost', 109: 'schema-changed',
   120: 'config', 121: 'config-differs', 122: 'dir-held', 123: 'wrong-project', 124: 'wrong-cluster', 125: 'bucket-collision',

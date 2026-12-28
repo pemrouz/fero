@@ -126,6 +126,8 @@ export class Client {
   readonly #lease: Lease | null
   /** The lease's writes issued, its register and renews: attempts no app made, for the world's CL2. */
   #leaseWrites = 0
+  /** Each resource it had has ended, and none was opened since. */
+  #ended = false
   /** The session whose register went last: a register names a session never registered before. */
   #leaseSession: bigint | null = null
 
@@ -200,6 +202,7 @@ export class Client {
   resource(name: string, hosts: readonly string[], rendezvous: readonly string[] = []): Resource {
     const had = this.#opens.get(name)
     if (had !== undefined) return had
+    this.#ended = false
     const res = this.#opens.add(name, hosts, rendezvous)
     if (hosts.length === 0) this.#finds = true
     if (this.#opens.get(SESSIONS) === undefined) {
@@ -217,12 +220,12 @@ export class Client {
   // ---- What app code issues (2.3, 2.6, 2.9) ----
 
   /**
-   * The resource an issue names and the handle it came from, or why it takes none: `destroyed`,
+   * The resource an issue names and the handle it came from, or why it takes none: `closed`,
    * then, for a plain write or a bare mark (`plain`), `methods-only`.
    */
   #to(at: Resource | Holder, what: string, plain: 'write' | 'mark' | null): To | FeroError {
     const to: To = 'res' in at ? { res: at.res, holder: at } : { res: at, holder: null }
-    if (to.res.destroyed || to.holder?.closed === true) return refused('destroyed', to.res.name, { detail: `${what} on a destroyed handle` })
+    if (to.res.closed || to.holder?.closed === true) return refused('closed', to.res.name, { detail: `${what} on a closed handle` })
     return (plain === null ? null : this.#methodsOnly(to.res, plain)) ?? to
   }
 
@@ -319,7 +322,7 @@ export class Client {
     this.#setFns++
     runSetFn(name, text, path.length > 0, fn, {
       read: () => {
-        if (res.destroyed || holder?.closed === true) return Promise.reject(refused('destroyed', name, { key: text, detail: 'set(fn) on a destroyed handle' }))
+        if (res.closed || holder?.closed === true) return Promise.reject(refused('closed', name, { key: text, detail: 'set(fn) on a closed handle' }))
         return this.reads.get(res, rows, path, true)
       },
       wait: (current, go, stop) => this.#behind.add({ res: name, slot: slotOfStep(row), row, at: current, go, fn: { holder, stop } }),
@@ -461,7 +464,7 @@ export class Client {
 
   /**
    * The lease starts again: its register, of a session never registered before, so a session
-   * this client registered once is never written alive again after it may have lapsed: a destroy
+   * this client registered once is never written alive again after it may have lapsed: a close
    * and a new first open, or a register that got no `done`, take a new one.
    */
   #leaseRegister(): void {
@@ -479,7 +482,7 @@ export class Client {
   /**
    * Writes the lease row of the session now in `#sessions`: the register, a plain write, or a
    * renew, guarded by the version of the last `done` (2.7). One is out at a time, and it ends
-   * before the lease writes again: a lapse comes at its own end, and a destroy ends it.
+   * before the lease writes again: a lapse comes at its own end, and a close ends it.
    */
   #leaseWrite(w: LeaseWrite): void {
     const lease = this.#lease as Lease
@@ -526,7 +529,7 @@ export class Client {
     this.#moved(old)
   }
 
-  // ---- Handles and destroy (`open.6`'s half) ----
+  // ---- Handles and close (`open.6`'s half) ----
 
   /** A new handle of `res`, as an open gives one. */
   hold(res: Resource): Holder {
@@ -535,66 +538,68 @@ export class Client {
   }
 
   /**
-   * Answers the writes and calls in flight of handle `h` `destroyed` (2.2, "The handle"): outcome
+   * Answers the writes and calls in flight of handle `h` `closed` (2.2, "The handle"): outcome
    * `unknown` once a copy left, `refused` before; each number is a hole. At the resource's last
    * handle, every attempt of the resource still in flight, any handle's or none's. `last`: a
    * server says so itself, since it also counts what holds the name and has made no write.
    */
-  answerDestroyed(h: Holder, last = h.res.handles <= 1): void {
+  answerClosed(h: Holder, last = h.res.handles <= 1): void {
     if (h.closed) return
-    this.#gone(h.res.name, last ? null : h, 'destroy()')
+    this.#gone(h.res.name, last ? null : h, 'close()')
   }
 
-  /** What is in flight of handle `h`, or, with none, of the whole of `res`, is told `destroyed`: `what` ended it. */
+  /** What is in flight of handle `h`, or, with none, of the whole of `res`, is told `closed`: `what` ended it. */
   #gone(res: string, h: Holder | null, what: string): void {
-    this.#attempts.drop((a) => h === null ? a.resource === res : a.holder === h, 'destroyed', `${what} while it was in flight`)
+    this.#attempts.drop((a) => h === null ? a.resource === res : a.holder === h, 'closed', `${what} while it was in flight`)
     this.#behind.stop(res, h, what)
   }
 
   /**
-   * Closes handle `h` alone: a later write on it is refused `destroyed` at issue. The resource
-   * ends at its last handle (`open.6`), `last` as `answerDestroyed` has it. Gives whether `h` was open.
+   * Closes handle `h` alone: a later write on it is refused `closed` at issue. The resource
+   * ends at its last handle (`open.6`), `last` as `answerClosed` has it. Gives whether `h` was open.
    */
   release(h: Holder, last = h.res.handles <= 1): boolean {
     if (h.closed) return false
     h.closed = true
     h.res.handles--
-    if (last) this.destroy(h.res)
+    if (last) this.close(h.res)
     return true
   }
 
   /**
-   * Ends a resource: a later write on it is refused `destroyed` at issue. A link is shared
+   * Ends a resource: a later write on it is refused `closed` at issue. A link is shared
    * (`links.1`), so the links close only when the last resource ends; then `#sessions` is
    * forgotten too, and the next open starts again as the first did (2.2, "The handle"). Gives whether
    * it was open.
    */
-  destroy(res: Resource): boolean {
-    if (res.destroyed) return false
-    this.reads.destroyed(res)
+  close(res: Resource): boolean {
+    if (res.closed) return false
+    this.reads.closed(res)
     this.#opens.end(res)
     return true
   }
 
   /**
-   * The link's end (`close()`, live.ts; a server's `stop()`): each resource ends as at the `destroy()` of its last handle,
-   * since no answer comes any more and no tick ends a wait (`error-shape.3`).
+   * The client's end (`stopClient`, live.ts; a server's stop): each resource ends as at the
+   * `close()` of its last handle, since no answer comes any more and no tick ends a wait
+   * (`error-shape.3`).
    */
   end(what = 'close()'): void {
     for (const res of this.#opens.apps()) {
       this.#gone(res.name, null, what)
-      this.destroy(res)
+      this.close(res)
     }
   }
 
   /**
-   * No resource is left, the last destroyed or its open refused. The lease stops with `#sessions`
+   * No resource is left, the last closed or its open refused. The lease stops with `#sessions`
    * (2.7); the next first open starts it again, for a new session. A lease write still out ends
-   * `destroyed`, as an app's does at its resource's last handle, since its links go now.
+   * `closed`, as an app's does at its resource's last handle, since its links go now.
    */
   #over(): void {
+    this.#ended = true
     this.#lease?.stop()
-    this.#attempts.drop((a) => a.resource === SESSIONS, 'destroyed', 'destroy() while it was in flight')
+    this.#attempts.drop((a) => a.resource === SESSIONS, 'closed', 'close() while it was in flight')
     this.#links.closeAll()
     this.#poke()
   }
@@ -643,6 +648,9 @@ export class Client {
     if (this.#opens.waiting() || this.#attempts.waiting()) return true
     return this.#behind.any || this.#setFns > 0 || this.reads.waiting() || this.reads.watching()
   }
+
+  /** Whether no resource is left of those it had: a live process's client ends then (live.ts). False before the first. */
+  get over(): boolean { return this.#ended }
 
   /**
    * When the client next needs a tick, or null: its lease's next renew. A shell that ticks the

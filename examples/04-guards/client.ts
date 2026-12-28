@@ -1,7 +1,6 @@
 // Two clerks change one price. A guard lets a write land only if the row is as the writer thinks.
 import { fero, FeroError } from '../../server/index.ts'
 
-const link = await fero.connect()
 const shop: any = await fero('shop')
 const tea = shop.data.tea
 
@@ -34,4 +33,4 @@ await say('ann sets 5, from 4', tea.price.set(5, { if: { equals: 4 } }))
 await Promise.all([1, 2, 3].map(() => tea.price.set((price: number) => price * 2)))
 console.log('doubled three times:', await tea.price.get())
 
-link.close()
+await shop.close()

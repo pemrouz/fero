@@ -4,7 +4,6 @@ import { fero, op } from '../../server/index.ts'
 
 const [name = 'ann', room = 'tea'] = process.argv.slice(2)
 const me = `${room}/${name}`
-const link = await fero.connect()
 const [messages, counts, seen, here, typing] = await Promise.all(
   ['messages', 'counts', 'seen', 'here', 'typing'].map(async (what) => (await fero(what) as any).data))
 
@@ -80,7 +79,6 @@ const leave = async () => {
   leaving = true
   await Promise.allSettled(waiting)
   await here[me].remove().catch(() => {})
-  link.close()
   process.exit(0)
 }
 process.once('SIGINT', leave)

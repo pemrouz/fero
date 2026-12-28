@@ -37,7 +37,7 @@ import { PerformanceObserver, performance } from 'node:perf_hooks'
 import { fero, type ServerOpened } from '../../server/index.ts'
 import { currentMain } from '../../server/main.ts'
 import { line } from '../../server/line.ts'
-import { watchSteps } from '../../server/shell.ts'
+import { health, settingsNow, stopShell, watchSteps } from '../../server/shell.ts'
 import { Backing } from '../../server/backing.ts'
 import { NOTICES, AGAIN, MORE } from '../../server/items.ts'
 import { Reader } from '../../client/src/codec/num.ts'
@@ -67,13 +67,13 @@ const say = (s: string): void => { process.stdout.write(`${s}\n`) }
 
 // ---- the server ----
 const started = performance.now()
-const server = await fero.server({ project: 'shop', hosts, me: n, dir })
-const main = currentMain()
-if (main === null) throw new Error('perf: no main thread after the server started')
-say(`up ${Math.round(performance.now() - started)} ms pid ${process.pid}`)
-
 interface At { set(v: unknown): unknown }
-const orders = await fero('orders', { server: true, methods: { m: (v: unknown, ctx: { at: unknown }) => { (ctx.at as At).set(v) } } }) as ServerOpened
+// The server starts within the call, and the open resolves once its groups are led.
+const opened = fero('orders', { server: true, project: 'shop', hosts, me: n, dir, methods: { m: (v: unknown, ctx: { at: unknown }) => { (ctx.at as At).set(v) } } })
+const main = currentMain()
+if (main === null) { await opened; throw new Error('perf: no main thread after the server started') }
+say(`up ${Math.round(performance.now() - started)} ms pid ${process.pid}`)
+const orders = await opened as ServerOpened
 say('open')
 
 // ---- 0.5 us buckets, as the addon's Hop ----
@@ -225,7 +225,7 @@ let rowsSaid = -1
 let sumSaid = Number.NaN
 setInterval(() => {
   if (timing) return
-  for (const g of server.health().groups) {
+  for (const g of health().groups) {
     if (g.name !== 'orders') continue
     const s = `${g.role === 'leads' ? 'leads' : 'not'} orders/${g.group}`
     if (seen.get(`${g.group}`) !== s) {
@@ -326,7 +326,8 @@ const stop = (): void => {
   stopping = true
   timing = false
   watchSteps(null)
-  server.stop()
+  // On a signal the server has stopped already (server/signals.ts).
+  if (settingsNow() !== null) stopShell()
   say('stopped')
   process.exit(0)
 }

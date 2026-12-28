@@ -361,7 +361,7 @@ pub const CODES: [(u8, &str); 77] = [
     // 90 to 99: it may have committed.
     (90, "timeout"),
     (91, "unknown"),
-    (92, "destroyed"),
+    (92, "closed"),
     (93, "restored"),
     // 100 to 119: a read threw, or a link ended.
     (100, "not-held"),

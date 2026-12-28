@@ -216,7 +216,7 @@ test('derive() refuses what is not a server handle, and a life with no client; i
     const orders = await handle(line, m, 'orders', 1)
     const totals = await handle(line, m, 'totals', 2)
     const fn = (): void => undefined
-    const fake = { name: 'orders', set: () => {}, remove: () => {}, destroy: () => {} }
+    const fake = { name: 'orders', set: () => {}, remove: () => {}, close: () => {} }
     for (const [s, t] of [[orders, {}], [{}, totals], [orders, { name: 'totals' }], [fake, totals]] as const) {
       assert.throws(() => derive(s, t, fn), (e: unknown) => e instanceof FeroError && e.code === 'bad-arg')
     }
@@ -242,11 +242,11 @@ test('derive() refuses what is not a server handle, and a life with no client; i
     assert.throws(() => derive(orders, totals, () => undefined), (e: unknown) => e instanceof FeroError && e.code === 'config')
   }, false)
   assert.throws(() => derive({ name: 'a' }, { name: 'b' }, () => undefined), (e: unknown) => e instanceof FeroError && e.code === 'config', 'no main thread')
-  // A destroyed handle is no handle.
+  // A closed handle is no handle.
   await withMain(async (line, m) => {
     const orders = await handle(line, m, 'orders', 1)
     const totals = await handle(line, m, 'totals', 2)
-    await orders.destroy()
+    await orders.close()
     assert.throws(() => derive(orders, totals, () => undefined), (e: unknown) => e instanceof FeroError && e.code === 'bad-arg')
   })
 })
@@ -407,8 +407,8 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     assert.equal(m.ticking, 0, 'its ticker is gone')
     assert.equal(line.calls.filter((c) => c.call === 'close').length, 0, 'the app\'s handles still hold both')
     inStep = true
-    await orders.destroy()
-    await totals.destroy()
+    await orders.close()
+    await totals.close()
     inStep = false
     assert.deepEqual(line.calls.filter((c) => c.call === 'close').map((c) => (c as { res: number }).res), [1, 2])
     assert.deepEqual(outside, [])
@@ -418,13 +418,13 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
   }
 })
 
-test('the deriver holds the source and the target: an app that destroys its handles leaves them open until the deriver stops', async () => {
+test('the deriver holds the source and the target: an app that closes its handles leaves them open until the deriver stops', async () => {
   await withMain(async (line, m) => {
     const orders = await handle(line, m, 'orders', 1)
     const totals = await handle(line, m, 'totals', 2)
     const run = derive(orders, totals, () => undefined, { name: 'n' })
-    await orders.destroy()
-    await totals.destroy()
+    await orders.close()
+    await totals.close()
     assert.equal(line.calls.filter((c) => c.call === 'close').length, 0)
     await run.stop()
     await settle()
@@ -457,8 +457,8 @@ test('derive() refuses a name with no UTF-8 form bad-arg before it opens or hold
       assert.throws(() => derive(orders, totals, () => undefined, { name: 'by-\ud800' }), (e: unknown) => e instanceof FeroError && e.code === 'bad-arg' && !/already runs/.test(e.message))
     }
     assert.equal(line.calls.filter((c) => c.call === 'open' && c.name === GROUPS).length, 0, 'nothing opened for a refusal')
-    await orders.destroy()
-    await totals.destroy()
-    assert.deepEqual(line.calls.filter((c) => c.call === 'close').map((c) => (c as { res: number }).res), [1, 2], 'nothing held: the app\'s destroy closes both')
+    await orders.close()
+    await totals.close()
+    assert.deepEqual(line.calls.filter((c) => c.call === 'close').map((c) => (c as { res: number }).res), [1, 2], 'nothing held: the app\'s close closes both')
   })
 })

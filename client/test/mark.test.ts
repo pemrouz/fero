@@ -176,11 +176,11 @@ test('a write the hook took is encoded once, at the hook: it sends what fn hande
   const item = s.last().ask.item
   assert.deepEqual(item?.kind === 'write' ? item.write.change.value : null, { n: 1, inner: { m: [1] } })
   assert.equal(s.client.tally.encodes - before, 1, 'one encode, at the hook')
-  // The destroyed resource's refusal comes at issue.
-  await f.destroy()
+  // The closed resource's refusal comes at issue.
+  await f.close()
   const late = s.client.writeGiven(res, took as unknown as Issued, { stream: s.client.stream(MARK_STREAM | 0xan), number: 512n })
   assert.ok(late instanceof FeroError)
-  assert.equal(late.code, 'destroyed')
+  assert.equal(late.code, 'closed')
   void h
 })
 

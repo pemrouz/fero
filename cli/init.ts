@@ -5,10 +5,9 @@ import { slug } from '../server/config.ts'
 import { Asked, type Command } from './ask.ts'
 import { json, note, say } from './out.ts'
 
-const SERVER = `// Serves the resource \`orders\`. Start it with: npx fero run
+const SERVER = `// Serves the resource \`orders\`. Start it with: node server.ts
 import { fero } from 'fero'
 
-await fero.server()
 await fero('orders', { server: true })
 console.log('orders is open')
 `
@@ -16,13 +15,10 @@ console.log('orders is open')
 const CLIENT = `// Writes an order, and reads it back. Start it beside a running server with: node client.ts
 import { fero } from 'fero'
 
-const link = await fero.connect()
 const orders: any = await fero('orders')
 
 await orders.data['o-1'].set({ item: 'tea', qty: 2 })
 console.log(await orders.data['o-1'].get())
-
-link.close()
 `
 
 /** The version this command is, for the project's package.json. */
@@ -42,7 +38,7 @@ export const init: Command = {
       ['package.json', `${JSON.stringify(pkg, null, 2)}\n`], ['server.ts', SERVER], ['client.ts', CLIENT], ['.gitignore', 'node_modules/\n'],
     ]
     const there = files.filter(([f]) => fs.existsSync(path.join(here, f))).map(([f]) => f)
-    if (there.includes('server.ts')) throw new Asked('this folder has a server.ts already', 'Run it with fero run, or start a project in an empty folder.')
+    if (there.includes('server.ts')) throw new Asked('this folder has a server.ts already', 'Run it with node server.ts, or start a project in an empty folder.')
     for (const [f, text] of files) {
       if (there.includes(f)) continue
       fs.writeFileSync(path.join(here, f), text, { flag: 'wx' })
@@ -50,7 +46,7 @@ export const init: Command = {
     }
     if (ask.json) { say(json({ wrote: files.map(([f]) => f).filter((f) => !there.includes(f)), kept: there })); return Promise.resolve(0) }
     if (there.includes('package.json')) note('kept   package.json: give it "type": "module", "main": "server.ts" and the dependency fero')
-    say('next   npm install, then npx fero run')
+    say('next   npm install, then node server.ts')
     return Promise.resolve(0)
   },
 }

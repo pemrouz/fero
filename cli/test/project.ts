@@ -3,26 +3,26 @@
 import type test from 'node:test'
 import { type ChildProcess, spawn } from 'node:child_process'
 import fs from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
-import type { RunState } from '../door.ts'
+import type { RunState } from '../../server/folder.ts'
 import { port, repo } from '../../server/test/real.ts'
 
 export const FERO = path.join(repo, 'cli', 'index.ts')
-const ENTRY = JSON.stringify(path.join(repo, 'server', 'index.ts'))
+/** The product, as a test's program imports it. */
+export const ENTRY = JSON.stringify(path.join(repo, 'server', 'index.ts'))
 
 export const server = (version: string): string => `import { fero } from ${ENTRY}
 import { word } from './word.ts'
-await fero.server()
 await fero('orders', { server: true })
 console.log(word, '${version}')
 `
 const CLIENT = `import { fero } from ${ENTRY}
-const link = await fero.connect()
-const orders: any = await fero('orders', { rendezvous: process.env.FERO_RENDEZVOUS })
+const orders: any = await fero('orders')
 console.log(JSON.stringify(await orders.data['o-1'].get()))
-link.close()
+await orders.close()
 `
 
 /** A project named \`shop\` in a folder of its own, and what runs commands in it. */
@@ -65,7 +65,23 @@ export const project = async (t: test.TestContext) => {
     return { ...c, events, saw: (event: string, from = 0): number => events().slice(from).filter((e) => e['event'] === event).length }
   }
   const state = async (): Promise<RunState | undefined> => (JSON.parse((await fero('ls', '--json')).out) as RunState[])[0]
-  return { top, dir, rendezvous: env.FERO_RENDEZVOUS, write, start, fero, run, state }
+  /** Has a door open for a run that is none of these processes: `say` is what it tells its callers, if it tells them. */
+  const door = async (project: string, say: (c: net.Socket) => void): Promise<void> => {
+    const at = path.join(top, '.fero', 'run', `${project}.d`)
+    fs.mkdirSync(at, { recursive: true })
+    const s = net.createServer(say)
+    await new Promise<void>((resolve) => { s.listen(path.join(at, 'x'), resolve) })
+    t.after(() => { s.close() })
+  }
+  /** A run that is up and does not answer. */
+  const silent = (project: string): Promise<void> => door(project, () => {})
+  /** A run that is up and answers that its one server holds `resource`. */
+  const answering = (r: Pick<RunState, 'project' | 'run' | 'home'>, resource: string): Promise<void> => {
+    const groups = [{ name: resource, group: 1, role: 'leads', commit: 1, applied: 1 }]
+    const state = { ...r, dir: '', file: '', pid: 1, since: 0, servers: [{ server: 1, address: '', dir: '', state: 'up', since: 0, pid: 2, health: { groups } }] }
+    return door(r.project, (c) => { c.end(`${JSON.stringify(state)}\n`) })
+  }
+  return { top, dir, silent, answering, rendezvous: env.FERO_RENDEZVOUS, write, start, fero, run, state }
 }
 
 /** Whether a process lives. */
