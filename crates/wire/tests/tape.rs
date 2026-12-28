@@ -1104,6 +1104,49 @@ fn a_frame_in_its_pointer_form_is_put_back_whole_from_its_rows() {
     assert_eq!(ping, PING);
 }
 
+/// A part in its pointer form is walked past an `APPEND`'s context, which
+/// comes after its entries (SHAPES 7.4), and its frame's length has room
+/// for what is left out (SHAPES 10.4, "What a reader checks"): the batches
+/// of each `APPEND`, at least 55 bytes each, and 6 bytes for a message not
+/// taken, whatever the `APPEND` says of its own length.
+#[test]
+fn a_part_in_its_pointer_form_has_room_for_its_batches_and_the_messages_left_out() {
+    use wire::raft::{self, AppendHead, Data, Head, Kind};
+    let head = Head { group: Group { resource: MEMBER, group: 1 }, incarnation: 0, from: 2, to: 1, term: 5 };
+    let entries = AppendHead { head, prev_term: 5, prev_index: 9, commit: 9, kind: Kind::Entries, context: None };
+    let mut batch = 55u32.to_le_bytes().to_vec();
+    batch.resize(55, 7);
+    let mut f = Vec::new();
+    wire::frame::begin(&mut f);
+    let at = raft::begin_append(&mut f, &entries, 1);
+    raft::put_entry(&mut f, 5, Data::Batch(&batch));
+    raft::end_append(&mut f, at, &entries).unwrap();
+    let beat = AppendHead { kind: Kind::Heartbeat, context: Some(&[9; 16]), ..entries };
+    let at = raft::begin_append(&mut f, &beat, 0);
+    raft::end_append(&mut f, at, &beat).unwrap();
+    // The message not taken, the least one there can be: its head alone.
+    f.extend_from_slice(&[0x03, 0, 0, 0, 0, 0]);
+    let said = u32::try_from(f.len() - 12).unwrap();
+    f[4..8].copy_from_slice(&said.to_le_bytes());
+    let (mut part, mut left) = (Vec::new(), Vec::new());
+    assert_eq!(tape::part_of(&f, &[2, 0, 1], &mut part), Some(3));
+    assert_eq!(tape::leave_out(&part, &mut left), 1);
+    let rows = [40, 0, 0, 0, 0, 0, 0, 0];
+    let written = |part: &[u8]| {
+        let mut out = Vec::new();
+        put_event(&mut out, &Event::PartPointed { link: 4, list: &[2, 0, 1], of: 3, count: 1, rows: &rows, part });
+        Reader::new(&out).tape_event().map(|_| ())
+    };
+    assert_eq!(written(&left), Ok(()), "the frame's length to the byte, a context in the part");
+    let mut short = left.clone();
+    short[4..8].copy_from_slice(&(said - 1).to_le_bytes());
+    assert_eq!(written(&short), Err(Bad::NotOneFrame), "a frame one byte too short for the message left out");
+    // The same frame, whose first `APPEND` (its length at bytes 14 to 17)
+    // says less than its entries and an empty batch take.
+    short[14] ^= 4;
+    assert_eq!(written(&short), Err(Bad::NotOneFrame), "the frame is as short, whatever its APPEND says");
+}
+
 /// Kind 25 (SHAPES 10.4, "A frame in part"): the event holds the frame's
 /// header and the messages on the list, each whole, and no byte of the
 /// others, in the plain form and in the pointer form, where the batches

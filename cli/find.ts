@@ -14,7 +14,7 @@ type Up = RunState | Silent
 
 /** The run a command is to ask: one that does not answer is refused. */
 const answering = (r: Up | undefined): RunState | undefined => {
-  if (r?.home === null) throw new Failed(`${short(r.project)} is up and does not answer`, 'Ask again in a moment: a server started after the last was killed can need about 10 s.')
+  if (r?.home === null) throw new Failed(`${short(r.project)} is up and does not answer`, 'Ask again in a moment: a server waits about 10 s for the rows of one killed before a reboot or in another container.')
   return r
 }
 

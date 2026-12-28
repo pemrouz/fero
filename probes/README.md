@@ -16,7 +16,7 @@ Five probes passed. P4 was killed, and v5 is built on what its fallback found. P
 | **P6** [the markers](p6/README.md) | Can each rule be switched off, one at a time, every night? | Passed: 21 to 28 minutes against 30, and 85.4 % of rules against 80 % (V5-32) | The nightly pass that fills the ledger |
 | **P7** the commit path on real disks | Is a commit fast on three separate disks, with no JavaScript in the path? | Not run | All of it, [below](#p7-the-commit-path-on-real-disks) |
 
-After slice 0: [the disk round](disk/README.md) asks which of four designs lets the journal write most. None passed every rule. One lifts PERF-09 by 11 %, and the owner kept it (V5-97).
+After slice 0: [the disk round](disk/README.md) asks which of four designs lets the journal write most. None passed every rule. One lifts PERF-09 by 11 %, and the owner kept it (V5-98).
 
 The decisions cite this sheet by question number. Questions 1 and 2 are P1's (V5-28, V5-29), 3 and 4 are P5's (V5-30), 5 is P2's (V5-31), 6 and 7 are P6's (V5-32).
 

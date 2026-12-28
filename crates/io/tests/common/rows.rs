@@ -35,12 +35,12 @@ pub const ROWS: &[(&str, Row)] = &[
     ("unknown_machine_after_another_boot_is_foreign", unknown_machine_after_another_boot_is_foreign),
     ("two_machines_with_no_id_are_never_one", two_machines_with_no_id_are_never_one),
     ("this_machine_after_a_reboot_is_judged_by_lease", this_machine_after_a_reboot_is_judged_by_lease),
-    ("dead_pid_is_taken_after_the_rest_of_its_lease", dead_pid_is_taken_after_the_rest_of_its_lease),
+    ("dead_pid_is_taken_at_once", dead_pid_is_taken_at_once),
     ("pid_reused_is_stale", pid_reused_is_stale),
     ("zombie_is_stale", zombie_is_stale),
     ("dead_state_is_stale", dead_state_is_stale),
     ("pid_ending_during_the_read_is_dead", pid_ending_during_the_read_is_dead),
-    ("dead_by_pid_but_touched_gives_way", dead_by_pid_but_touched_gives_way),
+    ("dead_by_pid_but_touched_is_taken", dead_by_pid_but_touched_is_taken),
     ("other_namespace_touching_holder_refuses", other_namespace_touching_holder_refuses),
     ("other_namespace_quiet_lease_is_taken_whatever_its_pid", other_namespace_quiet_lease_is_taken_whatever_its_pid),
     ("forward_clock_step_still_watches_a_lease_holder", forward_clock_step_still_watches_a_lease_holder),
@@ -308,27 +308,33 @@ fn this_machine_after_a_reboot_is_judged_by_lease() -> Result<(), String> {
 
 // ---- stale by pid ----
 
-/// `.4` and `.6`: a holder of this namespace whose pid is gone, touched
-/// just now, is taken once the rest of its lease passes untouched.
-fn dead_pid_is_taken_after_the_rest_of_its_lease() -> Result<(), String> {
+/// `.4`: a holder of this namespace whose pid is gone, touched just now, is
+/// taken at once, with no watch for the rest of its lease: under the
+/// shell's dials, well within a quarter of a touch (1 s).
+fn dead_pid_is_taken_at_once() -> Result<(), String> {
     let dir = Scratch::new();
     let w = World::new();
     life_folder(&dir, "e3", 3, M3, &[]);
     plant(&dir, "lock", &lock_line(&who(OTHER), 3), NOW);
     let a = process(&w, who(ME));
-    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    let d: Arc<dyn Disk> = Arc::clone(&a) as Arc<dyn Disk>;
+    let t0 = std::time::Instant::now();
+    let o = dir::open(d, dir.path(), &Opts { dials: Dials::SHELL, ..opts() }, hook().0);
+    let took = t0.elapsed();
+    let o = o.map_err(|e| format!("not taken: {e}"))?;
+    check!(took < Duration::from_nanos(Dials::SHELL.touch_ns / 4), "taken after {took:?}");
     check!(o.life.epoch() == 4, "epoch {}", o.life.epoch());
     check!(retired_of(&o) == [(3, Some(0))], "retired {:?}", retired_of(&o));
     Ok(())
 }
 
 /// `.4`: a pid that runs with another start time is another process: the
-/// holder is gone.
+/// holder is gone, judged by its pid alone, though touched just now.
 fn pid_reused_is_stale() -> Result<(), String> {
     let dir = Scratch::new();
     let w = World::new();
     w.run(OTHER, 99_999);
-    plant(&dir, "lock", &lock_line(&who(OTHER), 3), OLD);
+    plant(&dir, "lock", &lock_line(&who(OTHER), 3), NOW);
     let a = process(&w, who(ME));
     let r = open(&a, &dir);
     check!(r.is_ok(), "not taken: {}", shown(&r));
@@ -373,9 +379,10 @@ fn pid_ending_during_the_read_is_dead() -> Result<(), String> {
     Ok(())
 }
 
-/// `.6`: a holder judged dead by its pid that touches its lock while it is
-/// watched is live: the start gives way.
-fn dead_by_pid_but_touched_gives_way() -> Result<(), String> {
+/// `.4`: a holder judged dead by its pid is not watched, so a touch of its
+/// lock after the start began saves it no more than its pid does: the
+/// start takes the dir.
+fn dead_by_pid_but_touched_is_taken() -> Result<(), String> {
     let dir = Scratch::new();
     let w = World::new();
     let l = lock_line(&who(OTHER), 3);
@@ -388,8 +395,8 @@ fn dead_by_pid_but_touched_gives_way() -> Result<(), String> {
     let a = process(&w, who(ME));
     let r = open(&a, &dir);
     let _ = toucher.join();
-    check!(held_off(&r), "not refused: {}", shown(&r));
-    check!(lock_now(&dir) == l, "the lock changed");
+    let o = r.map_err(|e| format!("not taken: {e}"))?;
+    check!(lock_now(&dir) == o.life.lease().record_line(), "the lock holds {:?}", lock_now(&dir));
     Ok(())
 }
 

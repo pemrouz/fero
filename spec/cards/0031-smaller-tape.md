@@ -24,6 +24,6 @@ PERF-08 sends one write at a time, and the design changes nothing about such a w
 
 ## Answer
 
-2026-12-28: A, recorded as V5-97 (docs/DECISIONS.md). The smaller tape goes in, an exception to the rule fixed before the run, taken with PERF-08's miss known.
+2026-12-28: A, recorded as V5-98 (docs/DECISIONS.md). The smaller tape goes in, an exception to the rule fixed before the run, taken with PERF-08's miss known.
 
 The card counts it as the third cut kept against the rule. It is the fourth time: V5-91 kept two of delivery's steps so.

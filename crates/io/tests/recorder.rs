@@ -54,7 +54,7 @@ use ::io::load;
 use ::io::server::{Opts, Server};
 use ::io::tape::Trace;
 use ::io::{journal, tape};
-use common::bare::{boot_dir, cluster_up, group0, load_on, logs, tokens, until, Proc, LEASE};
+use common::bare::{boot_dir, cluster_up, group0, load_on, logs, tokens, until, Proc};
 use common::client::{answer_to, hello, root_call, sealed, write};
 use common::grows;
 use common::replay::{replay_dir, replay_life, Replayed};
@@ -541,11 +541,7 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
     let plants = Scratch::new();
     let fault: Vec<String> =
         (0..3).map(|i| plants.join(&format!("fault-{i}")).to_string_lossy().into_owned()).collect();
-    let env = |i: usize| -> Vec<(&str, &str)> {
-        let mut e = LEASE.to_vec();
-        e.push(("FERO_BARE_FAULT", fault[i].as_str()));
-        e
-    };
+    let env = |i: usize| -> Vec<(&str, &str)> { vec![("FERO_BARE_FAULT", fault[i].as_str())] };
     let paths: Vec<&Path> = dirs.iter().map(Scratch::path).collect();
     let (hosts, mut procs) = cluster_up(&paths, env);
     let l = load_on(&hosts, 8, 0x5ab0_7a9e, true);

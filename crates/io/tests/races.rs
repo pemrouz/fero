@@ -5,21 +5,19 @@
 //! than every life's before it (`dir-lease.13`), the open is handed each
 //! earlier life's folder with the segment that life wrote (`.15`, `.17`)
 //! and the first life's member id, and no other life holds the dir. Once
-//! every process is gone, a last start takes the dir.
-//!
-//! A holder's touches look an hour old, and so does a lock whose process
-//! died before its first touch, so a dead one is taken with no wait.
+//! every process is gone, a last start takes the dir. Each starter is of
+//! this boot and pid namespace, so a dead one's lock is taken at once
+//! (`dir-lease.4`).
 
 mod common;
 
-use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use ::io::dir::Opened;
 use common::fault::{Op, World};
-use common::{process, who, Scratch, OLD};
+use common::{process, who, Scratch};
 
 /// SplitMix64: this file's draws, from a fixed seed.
 struct Draw(u64);
@@ -76,7 +74,6 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: 
     ];
     let mut draw = Draw(seed.wrapping_mul(1009) + u64::from(pid));
     let d = process(w, who(pid));
-    d.touches_behind(OLD);
     thread::sleep(Duration::from_micros(draw.below(4000)));
     let op = OPS[usize::try_from(draw.below(12)).unwrap()];
     let name = ["*", "lock*", "takeover*"][usize::try_from(draw.below(3)).unwrap()];
@@ -120,14 +117,6 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: 
         }
     }
     w.kill(pid);
-    // Through the handle of the file read, so another's lock is not touched.
-    if let Ok(mut f) = std::fs::File::options().read(true).write(true).open(dir.join("lock")) {
-        let mut line = String::new();
-        f.read_to_string(&mut line).unwrap();
-        if line.starts_with(&format!("fero-lock 1 pid={pid} ")) {
-            f.set_modified(SystemTime::now() - OLD).unwrap();
-        }
-    }
 }
 
 #[test]
