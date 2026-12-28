@@ -973,16 +973,20 @@ export class Runner {
     if (this.#o.still.listen === 'late' && this.pins?.second == null) throw new Red(`tick ${this.#tick}`, 'monitor: still: the late listener did not make both its views')
   }
 
-  /** The `open` monitor: an app's fault is red, and each open resolved only after kind 10 named its number. */
+  /**
+   * The `open` monitor: each open resolved only after kind 10 named its number, and an app's fault
+   * is red. The app's fault is read after: an open resolved too soon (open.2 off) makes its fresh
+   * point throw, and the open monitor names the cause.
+   */
   #checkServer(s: Server): void {
     const app = s.app
     if (app === null) return
-    if (app.fault !== null) throw new Red(`tick ${this.#tick}`, app.fault)
     for (const name of app.resolved()) {
       const n = s.numbers.get(name)
       if (n === undefined) throw new Red(`tick ${this.#tick}`, `monitor: open: server ${s.at}: ${name} resolved with no call 8 for it: not a server's open`)
       if (!s.opened.has(n)) throw new Red(`tick ${this.#tick}`, `monitor: open: server ${s.at}: ${name} resolved before the world read kind 10 for resource ${n}`)
     }
+    if (app.fault !== null) throw new Red(`tick ${this.#tick}`, app.fault)
     const fault = this.#derivation?.fault ?? null
     if (fault !== null) throw new Red(`tick ${this.#tick}`, fault)
   }
