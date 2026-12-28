@@ -274,12 +274,15 @@ fn o2_an_id_the_store_names_is_kept_and_its_home_copy_stands_only_once_its_log_h
     let key = (x, 0);
     // The founder leads in term 1: a hand-over asks no vote of a copy
     // whose log holds no batch.
+    // A vote ask waits for the flush of its term and vote (SHELL 2.6).
     t.heartbeat(key, 1, 1);
     t.by_peer(1, &timeout_now(key, 10, 30, 1));
+    t.durable();
     assert!(!asked(&t, key, 1), "its log holds no batch: it may not stand");
     // The founder's empty entry, then the first entry, flushed.
     t.feed(key, 1, &[&[], &first], true);
     t.by_peer(1, &timeout_now(key, 10, 30, 1));
+    t.durable();
     assert!(asked(&t, key, 1), "its log holds the first entry, flushed: it stands");
     t.done();
 }

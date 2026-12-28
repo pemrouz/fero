@@ -1328,10 +1328,13 @@ impl Drive {
         }
         // A copy awake here stays so through its messages: a send only wakes.
         let hushed = !c.quiet.ticks();
-        // The founder's copy, until its first entry applies, sends an append
-        // only once the rows it carries are flushed (HEAL 2.3, "The first
-        // entry"): its rows go first, so the mark is known.
+        // A vote ask waits for the flush of the term and vote it asks for
+        // (`raft-term-vote.1`; spec/SHELL.md 2.6), and the founder's copy,
+        // until its first entry applies, sends an append only once the rows
+        // it carries are flushed (HEAL 2.3, "The first entry"). The rows go
+        // first, so the mark is known.
         let hold = !c.batched && self.founding.contains(&key);
+        let waits = |t| t == pb::MsgVote || (hold && t == pb::MsgApp);
         if let Some(at) = rd.messages.iter().position(|m| m.get_type() == pb::MsgStorageAppend) {
             let m = rd.messages.remove(at);
             self.append(key, m, rd.must_sync);
@@ -1340,7 +1343,7 @@ impl Drive {
         for m in rd.messages.drain(..) {
             match m.get_type() {
                 pb::MsgStorageApply => apply = Some(m),
-                pb::MsgApp if hold => self.held.push_back(Held { mark: self.needs, key, m }),
+                t if waits(t) => self.held.push_back(Held { mark: self.needs, key, m }),
                 _ => self.send(key, &m, hushed),
             }
         }
