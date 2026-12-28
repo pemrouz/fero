@@ -324,6 +324,50 @@ fn n_route_a_row_s_end_wakes_a_copy_that_leads_again() {
     t.done();
 }
 
+/// An expiry whose batch Raft drops ends its step (`writer-judging.11`;
+/// spec/SHELL.md 2.6, "A step's end"): the drop builds the log end again
+/// with the row still past its end, and a seal in the same step would make
+/// the same batch, dropped again without end. The row goes once Raft takes
+/// a batch again. It runs on a thread of its own, so a step that never
+/// ends fails the row.
+#[test]
+fn n_route_a_dropped_expiry_ends_its_step_and_goes_later() {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // A leader whose uncommitted bytes are at their cap takes no batch.
+        let consensus = kernel::Dials { uncommitted: 1, ..peers::DIALS };
+        let mut t = T::made(&NodeOpts { consensus, ..OPTS });
+        t.open(NAME);
+        t.tick(10);
+        t.gain(0, 1);
+        t.client(1);
+        assert_eq!(t.send(1, &[W { ttl: 1_000, ..w(0, 0, 1) }]), []);
+        assert_eq!(t.commits(0), [a(1, 0, DONE).version(1).hints(ME_0).sent()]);
+        assert_eq!(t.send(1, &[W { row: "s", ..w(1, 0, 2).plain() }]), []);
+        assert_eq!(t.proposed().len(), 1, "a batch not committed yet");
+        for ms in [1_100, 1_200] {
+            t.tick(ms);
+            assert_eq!(t.proposed(), [], "the expiry's batch is dropped at {ms} ms");
+        }
+        tell.send(()).unwrap();
+        assert_eq!(t.commits(0), [a(1, 1, DONE).version(2).sent()]);
+        let mut p = t.proposed();
+        if p.is_empty() {
+            t.tick(1_300);
+            p = t.proposed();
+        }
+        assert_eq!(expiries(&p[0].1), [Some(wire::record::Reason::Ttl)], "the row goes once a batch is taken");
+        t.commits(0);
+        t.tick(1_400);
+        assert_eq!(t.proposed(), [], "nothing is left to go");
+        t.done();
+        tell.send(()).unwrap();
+    });
+    for _ in 0..2 {
+        told.recv_timeout(core::time::Duration::from_secs(10)).expect("each step ends");
+    }
+}
+
 /// The wakes over two groups, a row written again with no ttl, and the
 /// heap made again (spec/SURFACE.md 5.13, "A quiet group"): each group's
 /// rows go at the first tick past their end, a wake whose end went makes

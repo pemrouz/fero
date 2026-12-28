@@ -76,7 +76,28 @@ const OWED: u32 = 1;
 /// (spec/HEAL.md 2.13, "An open that comes too early").
 pub const EARLY_MS: u64 = 100;
 
+impl Held {
+    /// Whether a group may seal: this copy leads it and no sealed batch
+    /// waits for its place. One whose batch Raft dropped in this step
+    /// seals again in it only for asks judged since. The ends and ties the
+    /// drop put back would make the same batch, dropped again without end;
+    /// the next step seals them (`writer-judging.11`).
+    pub(crate) fn again(&self) -> bool {
+        self.term.is_some() && !self.waits && (!self.dropped || self.g.open.count > 0)
+    }
+}
+
 impl Node {
+    /// The step's end lets its touched resources go, but those with a batch
+    /// dropped: the next step seals what the drop put back ([`Held::again`]).
+    pub(crate) fn touched_end(&mut self) {
+        let Node { touched, resources, .. } = self;
+        touched.retain(|n| {
+            let groups = resources.get_mut(n).into_iter().flat_map(|r| r.groups.iter_mut().flatten());
+            groups.filter_map(|h| core::mem::take(&mut h.dropped).then_some(())).count() > 0
+        });
+    }
+
     /// Routes the last frame's asks, takes its answers to the relays and
     /// its `SUB`s and `END`s to `flow`, in the order they came; then each
     /// group with asks judges them.

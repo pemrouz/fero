@@ -380,7 +380,7 @@ A `Tick` gives each copy one Raft tick for each whole `tick_ms` of steady time, 
 
 #### A step's end
 
-`Node::settle` hands the copies the batches sealed and the read indexes asked, then drains each copy it touched, `Ready` by `Ready`. What a copy says is stepped into its group, which may seal again, and so on until no copy has more to say. Then Raft's messages leave as verbs ([SHAPES 7.4](SHAPES.md)) in this step's frame to each member, and the rows go out in `NodeOut.rows`. A message to a member with no link up is dropped: Raft sends again by its own timers.
+`Node::settle` hands the copies the batches sealed and the read indexes asked, then drains each copy it touched, `Ready` by `Ready`. What a copy says is stepped into its group, which may seal again, and so on until no copy has more to say. A group whose batch Raft dropped seals again in the step only for asks judged since; rows past their end that the drop put back go in the next step. Then Raft's messages leave as verbs ([SHAPES 7.4](SHAPES.md)) in this step's frame to each member, and the rows go out in `NodeOut.rows`. A message to a member with no link up is dropped: Raft sends again by its own timers.
 
 A `Ready` is told in this order: the lead lost, the lead gained (with the log's tail past the applied index), the leader known, the messages in Raft's order, the commit index, the entries to apply, the read states. Read states come after the applies, so a fresh point already applied is reached at once. A read index's context is the first 8 bytes of the life's seed and the point's number, and an answer that names another life is dropped.
 

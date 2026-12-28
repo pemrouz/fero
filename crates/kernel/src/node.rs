@@ -408,6 +408,8 @@ pub(crate) struct Held {
     pub(crate) term: Option<u64>,
     /// Whether a sealed batch waits for its `Appended`.
     pub(crate) waits: bool,
+    /// Whether Raft dropped a batch of this step ([`Held::again`]).
+    pub(crate) dropped: bool,
     /// The last commit index Raft gave.
     pub(crate) commit: Option<u64>,
     /// Whether the group's window owes the next take a notice or a
@@ -1026,7 +1028,7 @@ impl Node {
         #[cfg(feature = "tally")]
         self.none_missed(clock);
         if !held {
-            self.touched.clear();
+            self.touched_end();
         }
     }
 
@@ -1199,6 +1201,7 @@ impl Node {
                     if target.is_some() {
                         h.target = target;
                     }
+                    h.dropped = true;
                 }
                 h.waits = false;
             }
@@ -1252,16 +1255,15 @@ impl Node {
         self.readings.median(self.wall, self.now)
     }
 
-    /// At the step's end, each group this copy leads whose sealed batch
-    /// does not wait for its place seals its open batch, stamped with
-    /// `clock`, the writer time ([`Node::writer_clock`]); a batch goes to
-    /// Raft. Only a group the step touched can have one to seal: any other
-    /// sealed at the end of the step that wrote it, or still waits.
+    /// At the step's end, each touched group this copy leads that may seal
+    /// ([`Held::again`]) seals its open batch, stamped with `clock`, the
+    /// writer time ([`Node::writer_clock`]); a batch goes to Raft. Any other
+    /// group sealed at the end of the step that wrote it, or still waits.
     fn seal(&mut self, clock: u64, out: &mut NodeOut) {
         for number in &self.touched {
             let Some(r) = self.resources.get_mut(number) else { continue };
             for h in r.groups.iter_mut().flatten() {
-                if h.term.is_none() || h.waits {
+                if !h.again() {
                     continue;
                 }
                 h.g.step(&mut r.chunks, Input::Seal { clock }, &mut self.fx);
@@ -1707,6 +1709,7 @@ pub(crate) fn made(id: [u8; 16], group: u16, key: &Key) -> Held {
         g: Group::new(&o),
         term: None,
         waits: false,
+        dropped: false,
         commit: None,
         owes: false,
         leader: None,
