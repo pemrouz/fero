@@ -201,6 +201,24 @@ test('a throwing callback is one printer line; the link and the fold go on (faul
   assert.equal(h.value[K], 2)
 })
 
+test('an async callback that throws is one printer line, its promise\'s rejection never left unhandled to stop the process (fault.1)', async () => {
+  const unhandled: unknown[] = []
+  const count = (e: unknown): void => { unhandled.push(e) }
+  process.on('unhandledRejection', count)
+  try {
+    const later = new Error('app code threw')
+    const { s, f, h } = await ready(async () => { throw later })
+    await f.set([K], 1)
+    // Node says a rejection is unhandled once the microtasks are done.
+    await new Promise((resolve) => { setImmediate(resolve) })
+    assert.deepEqual(unhandled, [])
+    assert.deepEqual(s.printed, [later, later], 'the first call\'s and the commit\'s')
+    assert.equal(h.value[K], 1)
+  } finally {
+    process.off('unhandledRejection', count)
+  }
+})
+
 test('a record data refuses goes to the fault sink and the rest of the run folds (fold-all.4)', async () => {
   const { s, h } = await ready()
   await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], type: 'insert', path: ['x'], value: 1 }), rec(1, { rows: [J], value: 'j' })] }])

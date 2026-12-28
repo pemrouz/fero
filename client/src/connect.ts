@@ -39,7 +39,10 @@ export const call = (l: LiveLink, v: unknown, c: Commit, print: Printer): void =
   // Off, the throw goes up into the link's step.
   if (rule('fault.1', () => true, false)) {
     try {
-      fn(v, c)
+      // An async callback throws as a promise's rejection. No one else reads the promise, and a
+      // rejection left unhandled would stop the process.
+      const p: unknown = fn(v, c)
+      if (p instanceof Promise) p.then(undefined, (e: unknown) => { print('connect callback', e) })
     } catch (e) {
       print('connect callback', e)
     }
