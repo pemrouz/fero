@@ -1154,3 +1154,16 @@ Context: V5-93 point 3 left the names of its three keys to the owner, with the b
 Decision: `deliver.wait.ms`, `link.threads` and `spin.us` are the keys' names.
 
 Consequences: none in the code; V5-93's open point is closed.
+
+## V5-95 — A write's answer carries the group's grant (2026-12-28; the owner's answer to SURFACE 7.3 item 31, the lean)
+
+Context: `admission-credits.3` has the server hand each client its grant for writes and shrink it under load. `ANSWER` had no field for it (SHAPES 7.5), and a field is a fixed byte shape. The ways were: a `varint` on each answer to a write; the grant once, in the resource check's answer, which can never shrink under load; or no byte, a fixed grant on the client, with the rule changed by a card.
+
+Decision:
+1. Each answer to a write carries its group's grant, a `varint` after the answer's last field, behind the next free flag bit: about 2 bytes an answer.
+2. A group's leader sets it from its own state, as SURFACE 5.19 pick 11 says: its most while the group's uncommitted bytes are at most a quarter of Raft's cap, then down in a line to 1 at the cap, and back as the commit catches up. No clock and no tape byte.
+3. Its most is a server key, `write.grant`: 256 by default, 1 to 512.
+
+Consequences:
+- The client keeps at most the last grant it was handed outstanding to a group, and 256 until a server hands one (5.19 picks 7 and 8).
+- The plain write's speed line holds with the field: within 5 instructions of the base (5.19, "The lines").
