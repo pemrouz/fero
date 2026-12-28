@@ -230,13 +230,19 @@ export class Links {
   isUp(address: string): boolean { return this.#byAddress.get(address)?.state === 'up' }
 
   /**
-   * The address of the first link made that is up and leads to a server of resource `name`: its
-   * check was answered there, or it is one of `members`. Null with none. A server that refused the
-   * check, or holds other resources alone, may have its link up too (`soft-directory.8`).
+   * The address of the first link made that is up and leads to a server of resource `name`: one
+   * whose check was answered there, else one of `members`. Null with none. A server that refused
+   * the check, a member among them, or holds other resources alone, may have its link up too
+   * (`soft-directory.8`).
    */
   anyOf(name: string, members: readonly string[]): string | null {
-    for (const link of this.#all.values()) if (link.state === 'up' && (link.known.has(name) || members.includes(link.address))) return link.address
-    return null
+    let member: string | null = null
+    for (const link of this.#all.values()) {
+      if (link.state !== 'up') continue
+      if (link.known.has(name)) return link.address
+      if (member === null && members.includes(link.address)) member = link.address
+    }
+    return member
   }
 
   /** `link` is gone, and what it had not sent with it. */

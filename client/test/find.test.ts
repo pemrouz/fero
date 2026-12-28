@@ -10,12 +10,12 @@ import { FeroError } from '../src/error.ts'
 import { open } from '../src/index.ts'
 import { LOOK_MOST_MS, LOOK_MS, RENDEZVOUS } from '../src/find.ts'
 import { AGAIN_MS } from '../src/net.ts'
-import { RETRY } from '../src/codec/code.ts'
+import { RETRY, WRONG_CLUSTER } from '../src/codec/code.ts'
 import { Reader, Refused, Writer } from '../src/codec/num.ts'
 import { putLookup, readListing } from '../src/codec/heal.ts'
 import { type CheckAnswer } from '../src/codec/answer.ts'
 import { GOLDEN, parse } from './golden.ts'
-import { Script, keyIn, layout, settled } from './script.ts'
+import { type Got, Script, keyIn, layout, opened, settled } from './script.ts'
 import { bytes, hex, refuses } from './bytes.ts'
 
 /** A golden file's message: its whole bytes, and its body past the six bytes of its head. */
@@ -374,4 +374,28 @@ test('a root call goes to a server of its resource, never to one whose check was
     s.flush()
     assert.equal(await c, 'ok')
   }
+})
+
+test('a root call passes over a member whose check was refused while a server that answered it is linked (soft-directory.8)', async () => {
+  const s = new Script()
+  s.auto.calls = false
+  const f = await opened(s)
+  // Every link drops, and a comes back as a server of another cluster at its old address.
+  s.auto.writes = false
+  s.wrongAt.add('a')
+  for (const m of ['a', 'b']) if (s.linkTo(m) >= 0) s.drop(s.linkTo(m))
+  const w = [f.set([keyIn(0)], 1), f.set([keyIn(1)], 1)]
+  s.pump()
+  for (const g of s.kind('write')) s.reply(g, g.address === 'a' ? { code: WRONG_CLUSTER } : { code: 0, version: { epoch: 0, seq: 1 } })
+  s.flush()
+  await assert.rejects(Promise.resolve(w[0]), (e: unknown) => e instanceof FeroError && e.code === 'wrong-cluster')
+  await w[1]
+  // a's link is the first made and stays up; b answered the check.
+  const c = (f.data as unknown as { total: (n: number) => PromiseLike<unknown> }).total(1)
+  s.pump()
+  const [g] = s.kind('call')
+  assert.equal(g?.address, 'b', `the root call went to ${g?.address}`)
+  s.reply(g as Got, { code: 0, result: { value: 'ok' } })
+  s.flush()
+  assert.equal(await c, 'ok')
 })
