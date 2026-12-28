@@ -38,7 +38,7 @@ fn every_row_is_green_and_each_marker_bites() {
     let plants = Plants {
         src: concat!(env!("CARGO_MANIFEST_DIR"), "/src"),
         plants: PLANTS,
-        tables: &[common::rows::ROWS],
+        tables: &[common::rows::ROWS, common::churn::ROWS],
         ..Plants::NONE
     };
     plants.check();

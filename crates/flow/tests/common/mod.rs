@@ -10,6 +10,7 @@
 
 #![allow(dead_code)]
 
+pub mod churn;
 pub mod cut;
 pub mod held;
 pub mod log;
