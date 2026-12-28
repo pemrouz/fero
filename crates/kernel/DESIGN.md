@@ -537,7 +537,7 @@ A server folds a field edit into bytes, and a client folds the same record throu
 The version moves even when the value does not (`row-version.1`).
 
 **Where the laws are not enough**, the judge refuses the write before it reaches the fold (`shape-rule.2`, `.3`; 2.5, "Shape rules"). One of its refusals, `sparse-hole`, stands where `data` 5 throws.
-- Two edges are taken and copied from `data` 5. A write to an index inside an array, or at its end, keeps the array. A write below bytes at an index or `length` spreads the bytes into keys `0`, `1`, and on, with their numbers; so does a remove of one of the numbers, for those left. The keys nest one deeper than the bytes did, so where that passes 60 the remove is left out, as a write past 60 is: no copy could read a record of that row.
+- Two edges are taken and copied from `data` 5. A write to an index inside an array, or at its end, keeps the array. A write below bytes at an index or `length` spreads the bytes into keys `0`, `1`, and on, with their numbers; so does a remove of one of the numbers, for those left. The keys nest one deeper than the bytes did, so where that passes 60 the remove is `bad-shape`, logged on a resend: no copy could read a record of that row, and a client sends such a remove, since the row alone shows it.
 - A step by one of the other eleven names of `Object.prototype` is left out, with the internal code (7.3 item 11). It is not copied, because `data` 5 reads a step as a JavaScript property: an inherited name reads what the prototype holds, so the two sides would split, and engines differ in it. `wire`'s edits refuse those names themselves too (`Refused::Inherited`).
 
 ### 3.7 The CRC

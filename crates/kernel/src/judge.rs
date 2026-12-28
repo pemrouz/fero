@@ -620,10 +620,6 @@ impl Group {
             count!(self, compares_given_back);
         }
         if let Some(code) = read.refusal {
-            if code == LEFT_OUT {
-                self.out::<B>(ask, mark, fx);
-                return;
-            }
             self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx);
             return;
         }
@@ -951,11 +947,12 @@ impl Group {
     /// could pass 64 MiB together ([`ROW_NEAR`]), which the judge judges as
     /// it reads the row (`writer-judging.8`; spec/SURFACE.md 5.16 pick 5):
     /// refused `too-large` when the row after it passes 64 MiB. A remove
-    /// that would spread bytes into an object nested past 60 is left out, as
-    /// a write past 60 is: no copy could read a record of that row. A
-    /// refusal of the read comes first, and a guard that fails or waits does
-    /// too, so the write is still `conflict` or `retry` (steps 6 and 7
-    /// before 9).
+    /// that would spread bytes into an object nested past 60 is refused
+    /// `bad-shape`: no copy could read a record of that row. It is never
+    /// left out, since it rests on the row and a client sends it: a resend
+    /// is told of it (`client-sessions.7`). A refusal of the read comes
+    /// first, and a guard that fails or waits does too, so the write is
+    /// still `conflict` or `retry` (steps 6 and 7 before 9).
     #[cold]
     fn plain_past(&mut self, c: &Chunks, w: &Write<'_>, end: &End, read: EndRead, held: &dyn Held) -> EndRead {
         if read.refusal.is_some() || self.fails(c, w, end, &read, false) != Some(false) {
@@ -964,7 +961,7 @@ impl Group {
         let ch = &w.change;
         let deep = ch.value().is_none() && ch.path().left() > u64::from(DEPTH_MAX);
         if deep && self.row_after(c, ch.path(), None, end.at, held).1 {
-            return EndRead { refusal: Some(LEFT_OUT), ..read };
+            return EndRead { refusal: Some(BAD_SHAPE), ..read };
         }
         if self.too_big(c, ch, Sets::Value, end.at, read.row, held) {
             return EndRead { refusal: Some(TOO_LARGE), ..read };
