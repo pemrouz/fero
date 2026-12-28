@@ -1379,6 +1379,21 @@ fn bound_bell() -> Bell {
     b
 }
 
+/// Every handle this process may open but one, which a dial after takes.
+pub fn every_handle_but_one() -> Result<Vec<std::fs::File>, String> {
+    let mut held = Vec::new();
+    loop {
+        match std::fs::File::open("/dev/null") {
+            Ok(f) => held.push(f),
+            Err(e) if e.raw_os_error() == Some(nix::errno::Errno::EMFILE as i32) => break,
+            Err(e) => return Err(format!("a handle that did not open for its own reason: {e}")),
+        }
+        check!(held.len() < 1 << 22, "no limit on a process's handles");
+    }
+    drop(held.pop());
+    Ok(held)
+}
+
 /// The row that runs a process out of handles (SHELL 7.2): every handle
 /// but one opened, one link dialled with it, so the listener's accept
 /// fails with `EMFILE`; once the handles are let go, the link must come up
@@ -1389,17 +1404,7 @@ pub fn an_accept_out_of_handles_is_tried_again() -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, QUIET, 64)?;
     let addr = side.links().local_addr();
-    let mut held = Vec::new();
-    loop {
-        match std::fs::File::open("/dev/null") {
-            Ok(f) => held.push(f),
-            Err(e) if e.raw_os_error() == Some(nix::errno::Errno::EMFILE as i32) => break,
-            Err(e) => return Err(format!("a handle that did not open for its own reason: {e}")),
-        }
-        check!(held.len() < 1 << 22, "no limit on a process's handles");
-    }
-    // The last handle, for the link's own socket.
-    drop(held.pop());
+    let held = every_handle_but_one()?;
     let mut c = TcpStream::connect(addr).map_err(|e| format!("the dial: {e}"))?;
     c.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
     let mut buf = [0; 64];

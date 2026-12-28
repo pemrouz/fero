@@ -48,6 +48,21 @@ fn two_links_hellos_share_no_nonce_bytes() {
     row("two_links_hellos_share_no_nonce_bytes");
 }
 
+/// The row that runs a process out of handles (SHELL 7.2), in a child
+/// process of this binary, named by `IO_DIRHOST_HANDLES`.
+#[test]
+fn a_caller_met_out_of_handles_is_taken_after() {
+    const ROW: &str = "a_caller_met_out_of_handles_is_taken_after";
+    if std::env::var_os("IO_DIRHOST_HANDLES").is_some() {
+        if let Err(e) = drows::a_caller_met_out_of_handles_is_taken_after() {
+            panic!("{ROW}: {e}");
+        }
+        return;
+    }
+    let (passed, text) = rule::copy::again(&[ROW], &[("IO_DIRHOST_HANDLES", "1")]);
+    assert!(passed, "the child:\n{text}");
+}
+
 #[test]
 fn a_closed_copy_is_withdrawn() {
     for name in [

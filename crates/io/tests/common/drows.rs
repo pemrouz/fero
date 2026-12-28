@@ -306,6 +306,33 @@ fn two_links_hellos_share_no_nonce_bytes() -> Result<(), String> {
     Ok(())
 }
 
+/// The row that runs a process out of handles, as the links' has it (SHELL
+/// 7.2): every handle but one opened, one caller dials the host with it, so
+/// the host's accept fails with `EMFILE`; once the handles are let go, the
+/// caller must be answered with no other link to bring an event. Run only
+/// in a child process of its own (`tests/dirhost.rs`).
+pub fn a_caller_met_out_of_handles_is_taken_after() -> Result<(), String> {
+    let halts = Halts::default();
+    let dir = Scratch::new();
+    let (hosts, rendezvous) = (ports(1), free());
+    let s = Server::start(opts(&dir, "shop", &hosts, rendezvous, &halts)).map_err(|e| format!("{e}"))?;
+    check!(host_links(&[&s], &s, 1, 5_000), "the server's own link to its host is up");
+    let held = super::lrows::every_handle_but_one()?;
+    let mut t = TcpStream::connect(rendezvous).map_err(|e| format!("the dial: {e}"))?;
+    let mut f = Vec::new();
+    frame::begin(&mut f);
+    put_hello(&mut f, &Hello::caller("shop", 1, [0; 16], [0; 16], [7; 16])).map_err(|e| format!("{e:?}"))?;
+    frame::seal(&mut f, 1, &[]).map_err(|e| format!("{e:?}"))?;
+    t.write_all(&f).map_err(|e| format!("{e}"))?;
+    let _ = t.set_read_timeout(Some(Duration::from_millis(100)));
+    check!(read_frame(&mut t).is_none(), "the caller was taken with no handle left");
+    drop(held);
+    let _ = t.set_read_timeout(Some(Duration::from_secs(2)));
+    check!(read_frame(&mut t).is_some(), "no HELLO within 2 s of the handles let go: the accept was not tried again");
+    check!(s.stop(), "the server stopped with a panic");
+    Ok(())
+}
+
 /// `soft-directory.5` under `threads`: a resource opened is listed, and
 /// once the server closes it, it is listed no more, though its link to the
 /// host stays up.
