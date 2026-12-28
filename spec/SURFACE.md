@@ -4,8 +4,8 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
-- **Built**, each with its picks and tests: a row's version on every read, and a row's `absent` and `present` guards (5.5); the leader's read at the log end, a field's guards, ops (5.6); config (5.7); batches (5.8); merges and rooms (5.9); size limits, `set(fn)`, the limit on waiting writes (5.10); `equals` (5.11); `ttl`, `touch` and expiry (5.13); one notice for each changed row in a take (5.15); locks and fences (5.16); rows tied to a session (5.17). 5.12 and 5.14 hold the speed of merges and of a client's streams.
-- **Not built yet**: the rest of the judge (2.1), app rules (2.2), credits (2.3; 5.19), the log over a link (2.4), most read options (2.5), methods in full (2.7) and methods that act alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Built**, each with its picks and tests: a row's version on every read, and a row's `absent` and `present` guards (5.5); the leader's read at the log end, a field's guards, ops (5.6); config (5.7); batches (5.8); merges and rooms (5.9); size limits, `set(fn)`, the limit on waiting writes (5.10); `equals` (5.11); `ttl`, `touch` and expiry (5.13); one notice for each changed row in a take (5.15); locks and fences (5.16); rows tied to a session (5.17); credits, but for the test world's part (5.19). 5.12 and 5.14 hold the speed of merges and of a client's streams.
+- **Not built yet**: the rest of the judge (2.1), app rules (2.2), the log over a link (2.4), most read options (2.5), methods in full (2.7) and methods that act alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -60,8 +60,8 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 ### 1.2 Crates and files
 
 Slice 4 adds no crate. Each 5.x section names the files of what is built. Still to come:
-- *Rust:* `CREDIT` in the link threads and its pause in `flow` (5.19); selector 4 in `flow`; the WebSocket listener in `io` (`ws.rs`, beside `links.rs`); the export that replays a real dir in `crates/wasm` (2.14).
-- *TypeScript:* the client's `credit.ts`, `log.ts` (the log reader), `past.ts` and `cluster.ts`; the server's `rules.ts` and `memory.ts`.
+- *Rust:* selector 4 in `flow`; the WebSocket listener in `io` (`ws.rs`, beside `links.rs`); the export that replays a real dir in `crates/wasm` (2.14).
+- *TypeScript:* the client's `log.ts` (the log reader), `past.ts` and `cluster.ts`; the server's `rules.ts` and `memory.ts`.
 - *`debug/`*, a new folder that the package takes (SHELL 2.13). `world/` is not shipped, so the parts of its viewer that the debugger needs move into `debug/`, and `world/` imports them from there. The walls (`tools/walls.mjs`) gain one: `debug/` imports nothing from `world/`, and no browser's build has any of it.
 
 ### 1.3 What slice 4 needs from slices 2 and 3
@@ -128,7 +128,7 @@ The fold version is to be `data`'s build digest (`fold-version.2`, `data-contrac
 
 ### 2.3 Credits and pacing
 
-**Not built yet**, but for the client's limit on waiting writes; 5.19 is the frame. What bounds a slow side now:
+**Built** but for the test world's part (5.19). What bounds a slow side:
 - a client link that falls 8 MiB behind in `flow`'s queue ends `backpressure` (`subscribe.31`);
 - a kernel thread whose outbox is past 8 MiB takes no ask until down to half (SHELL 2.1, "Back-pressure");
 - a client with 512 writes or 64 MiB unanswered refuses the next plain write `backpressure` (`write-surface.12`; 5.10).
@@ -296,7 +296,7 @@ What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any
 2. **An ask's more flags** (7.5 field 14). A ttl is built (5.13); a lock rides its guard (5.16); a session tie is bit 1, with no field (5.17).
 3. **An expiry and a remove that fero made.** Built (5.13): record kind 3 with a reason byte, `ttl`, `max`, `where` or `session`. An entry of `changes()` is to show the reason.
 4. **A room write's `ASK`.** Built (5.9).
-5. **`CREDIT`** (7.6). Not drawn. Its fields stay: sub number 0 is the link, and the count is bytes (5.19 pick 1). A write's answer is to carry its group's grant (V5-97).
+5. **`CREDIT`** (7.6). Built (5.19 pick 1): its fields stay, sub number 0 the link and the count bytes. A write's answer carries its group's grant (V5-97).
 6. **Mode 2 over a link and selector 4** (7.6 field 4, 11.8). Not drawn: the start as a version, a cursor, a count back or a time; the end place. And for `get({ fresh: true })`, a flag on a selector 3 `SUB` that makes the copy wait for a read index first.
 7. **The method table** (7.5 field 12 part 4, and field 11). Not drawn: the names, each with its declared place and kind, and the table's version.
 8. **A drop.** Not drawn: an ask kind of its own; a system body code in SHAPES 8 for the drop entry and the last home entry; `END` code `end` on each subscription of a dropped group, one of the codes a client acts on by itself (11.7); and code 92, `closed`, on an `ANSWER`. No byte in the dir: a copy that was down asks the store.
@@ -867,47 +867,47 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 ### 5.19 Credits and pacing
 
-**Built**, A5's three parts: the bytes, every pick, `load --credit`. **Not built yet**: the world's patch. **Outstanding** means sent and not yet answered.
+**Built**: every pick, and `load --credit`. **Not built yet**: the world's patch. **Outstanding** means sent and not yet answered.
 
-**What each rule needs.** Picks 1 to 6 hold `subscribe.33`, `.17`, `.19` and `.34`'s state half; 7 and 8 `admission-credits.1`. Built: `subscribe.33` in `flow`'s seal, `io`'s `credit.rs` and the client's `subs.ts`, `.34` in `flow`'s `keep` and `reads.ts`, `.17` and `.19` in `client.ts`; `admission-credits.1` at `attempts.ts`'s `#paces`, `.2` its deadline, `.3` in `consensus/grant.rs`, `.4` `Queue.over`, `write-surface.12`, `srchi-marks.13` at issue. Waiting on A6, since no log reader reads over a link yet: `.34`'s log half and `srchi-marks.13`'s reader, each a second site of its marker. On A8: the `timeout` option.
+**What each rule needs.** Picks 1 to 6 hold `subscribe.33`, `.17`, `.19` and `.34`'s state half; 7 and 8 `admission-credits.1`. Built: `subscribe.33` in `flow`'s seal, `io`'s `credit.rs` and the client's `subs.ts`, `.34` in `flow`'s `keep` and `reads.ts`, `.17` and `.19` in `client.ts`; `admission-credits.1` at `attempts.ts`'s `#paces`, `.2` its deadline, `.3` in `consensus/grant.rs`, `.4` `Queue.over`, `write-surface.12`, `srchi-marks.13` at issue. Waiting on A6: `.34`'s log half and `srchi-marks.13`'s reader, each a second site of its marker. On A8: the `timeout` option.
 
 **The picks.**
 
 *A link's credit:*
-1. **`CREDIT` keeps its two fields** (SHAPES 7.6, open), so no byte changes. Sub number 0 names the link, and any other does not decode (`links.3`) until A6 frames a log reader's own credit. The client numbers its `SUB`s from 1; a server still takes a `SUB` 0, since that field is fixed.
+1. **`CREDIT` keeps its two fields** (SHAPES 7.6): no byte changes. Sub number 0 names the link, and any other does not decode (`links.3`) until A6 frames a log reader's own credit. The client numbers its `SUB`s from 1; a server still takes a `SUB` 0, since that field is fixed.
    - The count is bytes. A link's first `CREDIT`, sent before its first `SUB`, is its **window**, W; each later one frees bytes. W is 2 MiB, the most of `flow`'s messages a frame holds (`FRAME_BUDGET`), so a frame always fits an empty window. It bounds memory: fixed (V5-93). API.md's 1 MB is a log reader's own `credit` (A6).
    - **What counts** is each of `flow`'s messages (`SNAP`, `DELTA`, `END`), verb to end, so a frame joined from two threads' counts the same on both sides.
    - A link with no `CREDIT` keeps the 8 MiB cap and cut (`subscribe.31`).
-2. **The link thread keeps the count**, one a link under every thread setting: `out`, the bytes it gave the socket and the client has not freed. A frame of `flow`'s goes if `out` plus its bytes fit W. One that does not waits, with each later one, but for the messages that fit, cut at a message's end; at `out` 0 one message goes alone, so a grant admits a record, and nothing else passes W. A free sends what fits; one past `out` sets it to 0. Node passes over a `CREDIT`.
-   - A frame is `flow`'s if its first message is; a piece cut is a frame of its version, and `Sent` counts its share of Node's frame. An answer that passes a held frame is counted in its place, so Node may count `flow`'s bytes gone early, by at most what waits. At the kernel's close what waits goes past W, so the client reads its `END`s.
+2. **The link thread keeps the count**, one a link under every thread setting: `out`, the bytes it gave the socket and the client has not freed. A frame of `flow`'s goes if `out` plus its bytes fit W. One that does not waits, with each later one, but for the messages that fit, cut at a message's end; at `out` 0 one message goes alone, so a grant admits a record, and nothing else passes W. A free sends what fits; one past `out` sets it to 0. Node passes over a `CREDIT`; a frame of them alone stops at the link thread.
+   - A frame is `flow`'s if its first message is; a piece cut is a frame of its version, and `Sent` counts its share of Node's frame. An answer that passes a held frame is counted in its place, so Node may count `flow`'s bytes gone early, by at most what waits. From the kernel's close on, of `flow`'s frames only the `END`s go, past W: each that can follow a dropped message (`retry`, `backpressure`, a one-time read's `end` before its picture), as a lost link, sends its sub elsewhere with its cursor.
 3. **Node seals `flow`'s messages in frames of their own**, so no answer waits for a reader's credit. An answer may then pass a held `DELTA` of an earlier commit; a `get()` still reads at the floor the answer raised (`positions.2`).
-4. **Forms 13 and 14** (SHAPES 10.4; the link `u32`). When the link thread first holds a frame of a link, it sends form 13 to each kernel thread with a sub on it (handed a `SUB` of it), and to one that gets a sub later; once nothing is held, form 14. Under `one`, thread 0 takes both. Each is an input on its thread's tape, replayed and stepped; the world's stand-in (`full_threads.rs`) makes it as form 9. No other tape byte is added.
+4. **Forms 13 and 14** (SHAPES 10.4; the link `u32`). When the link thread first holds a frame of a link, it sends form 13 to each kernel thread with a sub on it (handed its `SUB` and not its `END`), and to one that gets a sub later; once nothing is held, form 14. Under `one`, thread 0 takes both. Each is an input on its thread's tape, replayed and stepped; the world's stand-in (`full_threads.rs`) makes it as form 9. No other tape byte is added.
 5. **A paused thread** (`flow`, between the two) frames nothing for that link. Its runs wait in the ring, and form 14 goes on from there with `DELTA`s. When the ring drops a batch a paused state sub is owed, the sub **skips**: its owed runs go, and at form 14 it takes a fresh picture on the same sub. Only a sub owed a run of it skips, and only its runs go; a paused link past its cap still sends its `END`s.
    - The picture is what already merges by row: Node's `Hold` walk and `flow`'s parts (`snap.rs`) give each row once, at its newest, and the client's fold (`reads.ts`) puts only rows whose version differs and drops those gone, so the app sees one change a row.
-   - A picture under way is kept: what its sub is owed past it, and its saved rows, count in its queue, so a reader too slow for one picture is still cut `backpressure` at 8 MiB.
-6. **The client frees** a message's bytes once its frame's fold has returned, sinks included, so a slow sink paces its link (`subscribe.17`). It sends a `CREDIT` once a quarter of W, or all it was sent, is freed: between frames all is, so a turn that freed bytes sends one; the quarter binds a drain from a sink. **At a retry** (`subscribe.19`), a sub that leaves a server leaves no credit there: its late messages are freed as they are dropped. A link that ends takes its credit with it; a new link starts with the whole W.
+   - A picture under way is kept: what its sub is owed past it, and its saved rows, count in its queue. So flow's 8 MiB cap bounds the picture a paused reader can take: one near it is cut `backpressure`, and again at each retry.
+6. **The client frees** a message's bytes once its frame's fold has returned, sinks included, so a slow sink paces its link (`subscribe.17`). It sends a `CREDIT` at each drain that freed bytes. **At a retry** (`subscribe.19`), a sub that leaves a server leaves no credit there: its late messages are freed as they are dropped. A link that ends takes its credit with it; a new link starts with the whole W.
 
 *The grant for writes:*
 
 7. **A write's answer carries its group's grant** (V5-97): a `varint` after its last field, behind the next free flag bit (SHAPES 7.5 field 14). A refusal before judging carries none, nor does a relayed answer sent `unknown` for its length. The client holds a **grant** of 256 writes a group until a server hands one, half the queue, so a write can wait where its deadline still ends it unsent; then the last it was handed.
 8. **At most the grant outstanding to a group** (`attempts.ts`), counting an app's write and a marked one, not a call, a bare mark or the lease's. Past it a write waits in the state `grant`, as for a lease: each later attempt of its stream, resource and slot waits behind it, so none meets `gap`. Each end frees a place for the group's oldest waiting write.
-9. **The queue stays one count for the whole client**: 512 app writes unanswered, those waiting for a grant too, and 64 MiB. Whether API.md's 512 counts the writes out is 7.3 item 32. `admission-credits.4`'s marker moves to this check.
-10. **The deadline.** Built: a write that has not left within 10 s (`WRITE_MS`) ends `timeout`, outcome `refused`, never sent (client DESIGN 2.4), and so does one waiting for its grant or in line.
-11. **The server's half** (`admission-credits.3`; V5-97). A group's leader puts its grant in each answer to a write, from its own state, with no clock or tape byte: the most while its uncommitted bytes are at most a quarter of Raft's cap (16 MiB, SHELL 2.6), then down in a line to 1 at the cap, and back as the commit catches up. The ask inbox's pause is `io`'s, which no kernel sees. The most is the key `write.grant` (V5-93: a wrong one costs only speed or delay): 256 unset, 1 to 512 (past it the queue binds).
+9. **The queue stays one count for the whole client**: 512 app writes unanswered, those waiting for a grant too, and 64 MiB. Whether API.md's 512 counts the writes out is 7.3 item 32.
+10. **The deadline.** A write that has not left within 10 s (`WRITE_MS`) ends `timeout`, outcome `refused`, never sent (client DESIGN 2.4), and so does one waiting for its grant or in line.
+11. **The server's half** (`admission-credits.3`; V5-97). A group's leader puts its grant in each answer to a write, from its own state, with no clock or tape byte: the most while its uncommitted bytes are at most a quarter of Raft's cap (16 MiB, SHELL 2.6), then down in a line to 1 at the cap, and back as the commit catches up. The most is the key `write.grant` (V5-93: a wrong one costs only speed or delay): 256 unset, 1 to 512 (past it the queue binds).
 
 *Marked writes* (`srchi-marks.13`):
 
 12. **A marked write is never refused `backpressure`.** It counts as a plain write does, and past the limit **waits in line**, unsent, in the order made: a given number is checked then and kept as it leaves, a drawn one drawn then. A freed place goes to the line first; a plain write made while the line holds one is refused. A bare mark, not counted, waits behind a marked write of its stream. **The line is short** when it holds none (the client's `short`, `whenShort()`); only then does the `changes()` reader a waiting write's `e` came from yield (A6).
-    - Today only a deriver, with no limit, writes a `from`; a client first meets the line with A6's `changes()`.
-    - **The deriver's half** is another lane's (`server/derive`): its loop starts no record while 512 of its marked writes wait for an answer. The seam is each marked write's handle, which ends once; the deriver counts those not ended.
+    - Only a deriver, with no limit, writes a `from` until A6's `changes()`.
+    - **The deriver's half** is another lane's (`server/derive`): its loop starts no record while 512 of its marked writes, counted by their handles, wait for an answer.
 13. **What users see: nothing new.** No code (`backpressure` and `timeout` exist), hint, option or health field; a paused link is not ended. 7.3 item 33 has the other ways.
 
 **The tests**, written before the code. Each plant turns its test red; each new marker bites switched off.
 - **P1** (`crates/wire/tests`): `CREDIT`, sub 0 alone; forms 13 and 14, exactly a `u32`, in the tape reader and golden files.
-- **P2** (`crates/io/tests/credit.rs`): a frame past W waits, one goes at `out` 0, a free sends what fits, another sub closes `bad-shape`, a link with no `CREDIT` is cut at 8 MiB; forms 13 and 14 to each thread with a sub, under `one`, `group` and `shared`. Plants: a frame sent past W while one is out; a frame held at `out` 0; form 13 to one thread of two; an uncredited link never cut.
-- **P3** (`crates/kernel/tests/credit.rs`): no client frame holds an `ANSWER` and a `flow` message; forms 13 and 14 reach `flow`, and replay. Plant: today's `flush`, an answer behind a paused link.
-- **P4** (`crates/flow/tests`): a paused link frames nothing; form 14 goes on from the ring; a drop while paused skips and frees the owed runs; a picture under way is cut at the cap. Plants: a paused link still framed; a drop moved into the queue; the picture taken at form 13's place, losing a row's newest change.
-- **C1 to C4** (`client/test/credit.test.ts`): `CREDIT` first, `SUB`s from 1; a free after the fold and its sinks, by quarters; a left sub's late messages freed, a new link at the whole W; a `SNAP` on a live sub, one change a row. Plants: a credit freed before the fold; a retry that keeps the old link's credit; late messages never freed; a fold that keeps a row's older version.
+- **P2** (`crates/io/tests/credit.rs`, `e2e_credit.rs`): a frame past W waits, and each after it; one goes at `out` 0; a free sends what fits; another sub closes `bad-shape`; a link with no `CREDIT` is cut at 8 MiB; forms 13 and 14 to each thread with a sub, the window after a `SUB` too, under `one`, `group` and `shared`; at the close the `END`s alone, and a cut reader's retry loses no row; a slow reader of a real server is paced and skips. Plants: a frame sent past W while one is out, or past one held; a frame held at `out` 0; form 13 to one thread of two; an uncredited link never cut; the close's `END`s lost, or all it holds sent.
+- **P3** (`crates/kernel/tests/credit.rs`): no client frame holds an `ANSWER` and a `flow` message; forms 13 and 14 reach `flow`, and replay. Plant: an answer behind a paused link.
+- **P4** (`crates/flow/tests`): a paused link frames nothing; form 14 goes on from the ring; a drop while paused skips and frees the owed runs, a sub owed a run of it alone; a picture under way is cut at the cap. Plants: a paused link still framed; a drop moved into the queue; the picture taken at the skip; a skip on a link not paused, or of a batch of another partition.
+- **C1 to C4** (`client/test/credit.test.ts`): `CREDIT` first, `SUB`s from 1; a free after the fold and its sinks, at each drain; a left sub's late messages freed, a new link at the whole W; a `SNAP` on a live sub, one change a row. Plants: a credit freed before the fold; a retry that keeps the old link's credit; late messages never freed; a fold that keeps a row's older version.
 - **C5 to C8** (`client/test/grant.test.ts`, `queue.test.ts`): the grant per group, others' writes going; the order behind a waiting write; its `timeout`, unsent; the line, and its signal. Plants: a send past the grant; a write that passes a waiting one; a waiting write sent after its deadline; a marked write refused `backpressure`; a plain write that passes the line.
 - **P5**, with V5-97's field (`crates/kernel/tests/credit.rs`): the grant at each uncommitted size, down to 1 and back. Plant: a grant not shrunk under load.
 - **The world**, another lane's, as a patch to `world/` and `crates/sim`: the stand-in's count and forms; the `slow` link (client DESIGN 7.2 item 1); 5.1's `pace`, W drawn from 0 to 64 KiB. Monitors: `credit` (5.1); `skip`, a reader's rows after a skip are the server's at its picture's place. Seeds 1 to 200 twice, the same lines; each plant it can make turns a seed red.
@@ -935,7 +935,7 @@ Each step has a short code, which comments, tests and other pages use.
 - A3, all but the row below: rooms (5.9); ttl, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17); streams (5.18).
 - A8, all but the row below: `too-large`, the root, `set(fn)`, the write queue's limit, and `methods-only` on a client (5.10).
 - One notice a row a take (5.15).
-- A5's parts 1 and 2: 5.19's bytes, picks 2 to 5 and 7 to 12.
+- A5, but for the test world's part: credits and pacing (5.19).
 - AD, in `data` 5 (2.15), all but the schedule version's raise: the lens, paths found by key, two levels, bytes a row, owned views, the commit object and versions in the diff, three fixes and the build id. fero pins it in [tools/data.mjs](../tools/data.mjs).
 
 **Not built yet:**
@@ -948,7 +948,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A2 | `shape-rule.1` (7.2 item 13); a merge as a batch's item (7.2 item 17); `op.max` and `op.min` on texts, `op.push` and `op.now` (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
 | A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
-| A5 | 5.19's client reads, picks 1, 5 and 6 | `pace`, with `credit` and `skip`; 5.19's tests and lines | |
+| A5 | 5.19's test world part | `pace`, with `credit` and `skip`; 5.19's lines | |
 | A6 | the log over a link, positions, `changes()` with a remove's `reason`, the commit object (2.4) | `log`; `log-exact` | A5 |
 | A7 | reads, but for the versions of 5.5 (2.5) | the client's tables; `fresh` at a leader | A6, AD; slice 2's settings record for `open.5` |
 | A8 | `methods-only` by the server that receives the write (7.2 item 22); a row past 64 MiB refused where it is issued (`write-surface.4`'s row half, 5.10); a write's `timeout` option (2.6) | the client's and the server's tables | A9's method table |
