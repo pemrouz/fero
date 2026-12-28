@@ -311,6 +311,31 @@ fn a_lapsed_sessions_attempt_whose_row_steps_could_never_fit_logs_no_end() {
         assert_eq!(t.judge(&write(2, "a", 9)), [], "the end waits for its commit");
         assert_eq!(t.waiting(), [refused(2, LAPSED)]);
         t.sealed();
+        // With a batch ahead that waits for its commit, so does its answer.
+        let mut t = lead();
+        t.step(Input::Lapsed { session: 5 });
+        assert_eq!(t.judge(&write(1, "b", 9).stream(6)), []);
+        t.sealed();
+        t.place();
+        assert_eq!(t.judge(&large), [], "it rests on the log end");
+        assert!(t.waiting().contains(&large.refused(TOO_LARGE)));
+        assert_eq!(t.count(), 0, "never logged");
+    }
+}
+
+/// A deriver's marked write's refusal is logged on a first send too
+/// (`srchi-marks.6`), and is held to the same edge (`links.4`).
+#[test]
+fn a_marked_writes_refusal_whose_row_steps_could_never_fit_is_never_logged() {
+    for (row, records) in [("r".repeat(CAP), 0), ("r".into(), 1)] {
+        let mut t = lead();
+        let a = set(&row, &["__proto__"], Value::Int(1)).derived(1);
+        let now = t.judge(&a);
+        assert_eq!(t.count(), records, "a row key of {} bytes", row.len());
+        assert_eq!(now, if records == 0 { vec![a.refused(BAD_KEY)] } else { vec![] });
+        if records != 0 {
+            t.sealed();
+        }
     }
 }
 

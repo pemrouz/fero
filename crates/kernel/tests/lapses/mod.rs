@@ -65,3 +65,25 @@ fn a_judge_reads_the_entries_kept_for_a_lapse() {
         t.done();
     }
 }
+
+/// The same judge reads the batches sealed after the entries kept, which
+/// wait for their commit in Raft's log alone: with an entry kept, a field
+/// write to a row a later batch set is judged, and answered at its commit.
+#[test]
+fn a_judge_reads_the_batches_after_the_entries_kept_for_a_lapse() {
+    let mut w = lapse_world();
+    let s = session(0, 1);
+    lapse_proposed(&mut w, s);
+    w.ts[1].commit(SESSIONS, 0);
+    let held = w.carry();
+    let other = session(0, s + 1);
+    let row = lease(other);
+    w.ts[1].send(LINK, &write(1, SESSIONS, &[&row], other, 1));
+    w.ts[1].send(LINK, &field_write(2, &row, other + 1));
+    w.ts[1].hand(&held[0]);
+    w.ts[1].commit(SESSIONS, 0);
+    assert_eq!(w.ts[1].said(), [(LINK, 1, DONE), (LINK, 2, BAD_SHAPE)], "a field of an int");
+    for t in &w.ts {
+        t.done();
+    }
+}
