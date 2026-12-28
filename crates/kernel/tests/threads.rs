@@ -171,20 +171,26 @@ fn call_of(ask: u64, g: u16, stream: u64) -> Vec<u8> {
     let p = part(g);
     let mut path = Vec::new();
     wire::change::put_key(&mut path, &[Step::Text(&p), Step::Text("r")], &[]);
+    call_at(ask, stream, 1, &path)
+}
+
+/// Call `m` of `ORDERS` with the value 7, ask `ask`, with a check that
+/// passes: in stream `stream`, its number `number`, at `path`.
+fn call_at(ask: u64, stream: u64, number: u64, path: &[u8]) -> Vec<u8> {
     let head = AskHead {
         ask,
         kind: AskKind::Call,
         resource: [0; 16],
         check: Some(Check { name: ORDERS, version: 1, incarnation: 0 }),
         stream,
-        number: 1,
+        number,
         floor: 0,
         copy: 0,
         call_id: 1,
         time_left: 1000,
         before: 0,
         stage: 0,
-        path: &path,
+        path,
         count: 0,
     };
     let mut m = Vec::new();
@@ -469,6 +475,11 @@ struct World {
 }
 
 impl World {
+    /// Each thread's [`T::done`].
+    fn done(&self) {
+        self.ts.iter().for_each(T::done);
+    }
+
     /// Every hand-off made and not yet carried, carried to the threads it
     /// names, again until none is left: what went to `io` itself.
     fn carry(&mut self) -> Vec<Vec<u8>> {
@@ -781,9 +792,7 @@ fn row_10_one_kind_10_a_resource_with_both_halves_and_no_kind_2_before_it() {
     }
     assert_eq!(r.varint().unwrap(), 2 + 3, "kind 10's rows: group 0's two and group 1's three");
     assert!(r.is_done());
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 // Form 1, and a form of an open not held.
@@ -815,9 +824,7 @@ fn form_1_field_12_names_the_other_group_s_leader() {
     let g = tape::Group { resource: id(ORDERS), group: 0 };
     w.ts[1].form(&Hand::Leader { resource: 9, group: g, term: 7, leader: 1 });
     assert_eq!(w.ts[1].hints(), [NONE, 0], "resource 9 is no open here");
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 // Forms 6 and 11: a fresh point.
@@ -882,9 +889,7 @@ fn forms_6_and_11_a_fresh_point_s_halves_and_one_kind_12() {
     assert_eq!(w.ts[0].fresh_ended(), [], "group 1's half has not come");
     w.carry();
     assert_eq!(w.ts[0].fresh_ended(), [(2, false)], "one half ended first: not reached");
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// The home thread keeps a fresh point's halves with its resource's
@@ -1311,9 +1316,7 @@ fn forms_2_3_4_and_7_a_lapse_in_two_phases() {
     w.ts[3].send(LINK, &write(5, ORDERS, &[&p, "r"], s, 3));
     w.ts[3].commit(ORDERS, 0);
     assert_eq!(w.ts[3].said(), [(LINK, 5, LAPSED)]);
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// A call is an attempt too (`client-sessions.5`): one of a session whose
@@ -1336,9 +1339,7 @@ fn a_call_of_a_session_whose_lapse_is_coming_is_held() {
     assert_eq!(w.ts[3].said(), [(LINK, 1, LAPSED)]);
     let (up, _) = w.ts[3].gather();
     assert!(!kinds(&up).contains(&CALL), "the call goes up to no handler");
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// Form 7 with 0: a lapse never applied in this life lets each held
@@ -1367,9 +1368,7 @@ fn form_7_never_applied_releases_the_holds_and_form_4_feeds() {
     late.commit(ITEMS, 0);
     assert_eq!(late.said(), [(LINK, 2, LAPSED)]);
     late.done();
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// A lost lead: a thread whose copy stops leading lets that resource's
@@ -1503,37 +1502,13 @@ fn a_stale_form_3_or_7_of_a_closed_sessions_open_does_nothing_on_its_reopen() {
     w.carry();
     w.ts[3].commit(ORDERS, 0);
     assert_eq!(w.ts[3].said(), [(LINK, 1, LAPSED)]);
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// A root call of `ORDERS`, ask `ask`, with a check that passes: a call
 /// with no row key.
 fn root_call(ask: u64) -> Vec<u8> {
-    let head = AskHead {
-        ask,
-        kind: AskKind::Call,
-        resource: [0; 16],
-        check: Some(Check { name: ORDERS, version: 1, incarnation: 0 }),
-        stream: 5,
-        number: 0,
-        floor: 0,
-        copy: 0,
-        call_id: 1,
-        time_left: 1000,
-        before: 0,
-        stage: 0,
-        path: NO_PATH,
-        count: 0,
-    };
-    let mut m = Vec::new();
-    let at = begin_ask(&mut m, &head);
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(7));
-    put_call(&mut m, "m", &v);
-    end_message(&mut m, at, 0).unwrap();
-    m
+    call_at(ask, 5, 0, NO_PATH)
 }
 
 /// Call 1's buffer: one hand-in of group "none", the end of root call
@@ -1611,9 +1586,7 @@ fn a_lead_lost_and_gained_while_a_lapse_entry_is_kept_folds_it_ahead() {
     w.ts[1].send(LINK, &write(2, SESSIONS, &[&lease(third)], third, 1));
     w.ts[1].commit(SESSIONS, 0);
     assert_eq!(w.ts[1].said(), [(LINK, 2, DONE)]);
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// Its twin at a drop: the copy keeps K, appends K + 1, and Raft drops
@@ -1642,9 +1615,7 @@ fn a_batch_dropped_while_a_lapse_entry_is_kept_folds_it_ahead() {
     assert_eq!(w.ts[1].handed().iter().filter(|h| h.1[0] == 7).count(), 1, "form 7, once");
     w.ts[1].commit(SESSIONS, 0);
     assert_eq!(w.ts[1].said(), [(LINK, 1, DONE)]);
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 #[cfg(feature = "switch")]
@@ -1807,9 +1778,7 @@ fn s5_a_lapse_reaches_every_resource_a_shared_thread_holds() {
         t.commit(name, 0);
         assert_eq!(t.said(), [(LINK, 6, LAPSED)]);
     }
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// S6, the kernel's half: a thread that holds two groups numbers both
