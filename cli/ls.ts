@@ -24,7 +24,7 @@ const list = async (asJson: boolean): Promise<number> => {
   return 0
 }
 
-/** One resource's servers: which are up, what each leads and how far behind it is. */
+/** One resource's servers: each one's process, which are up, what each leads and how far behind it is. */
 const one = (r: RunState, resource: string, asJson: boolean): number => {
   const now = Date.now()
   const groupsOf = (s: RunState['servers'][number]): GroupHealth[] => (s.health?.groups ?? []).filter((g) => g.name === resource)
@@ -36,14 +36,14 @@ const one = (r: RunState, resource: string, asJson: boolean): number => {
     const mine = groupsOf(s)
     const leads = mine.filter((g) => g.role === 'leads').map((g) => g.group)
     const behind = mine.every((g) => last.has(g.group)) ? mine.reduce((n, g) => n + Math.max(0, (last.get(g.group) ?? 0) - g.applied), 0) : null
-    return { server: s.server, address: s.address, state: stateOf(s), since: s.since, holds: mine.length > 0, leads, behind: mine.length > 0 ? behind : null }
+    return { server: s.server, address: s.address, pid: s.pid, state: stateOf(s), since: s.since, holds: mine.length > 0, leads, behind: mine.length > 0 ? behind : null }
   })
   const up = rows.filter((s) => s.holds).length
   const need = Math.floor(r.servers.length / 2) + 1
   const state = up < need ? 'stopped' : last.size < seen.size ? 'choosing' : 'fine'
   if (asJson) { say(json({ project: r.project, resource, state, up, need, servers: rows })); return state === 'fine' ? 0 : 1 }
-  const lines = table(['server', 'state', 'leads', 'behind'], rows.map((s) => [
-    s.server, s.state === 'up' ? 'up' : s.state === 'silent' ? 'does not answer' : `${s.state} ${span(now - s.since)}`,
+  const lines = table(['server', 'pid', 'state', 'leads', 'behind'], rows.map((s) => [
+    s.server, s.pid ?? '-', s.state === 'up' ? 'up' : s.state === 'silent' ? 'does not answer' : `${s.state} ${span(now - s.since)}`,
     s.leads.length === 0 ? '-' : s.leads.map((g) => `${resource}/${g}`).join(', '),
     s.behind === null ? '-' : s.behind === 0 ? 'nothing' : `${s.behind} writes`,
   ]))
