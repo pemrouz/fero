@@ -1166,4 +1166,4 @@ Decision:
 
 Consequences:
 - The client keeps at most the last grant it was handed outstanding to a group, and 256 until a server hands one (5.19 picks 7 and 8).
-- The plain write's speed line holds with the field: within 5 instructions of the base (5.19, "The lines").
+- The plain write's speed line holds with the field, counted as 5.13 counts (`Group::step`): within 5 instructions of the base (5.19, "The lines"). At Node's door the field costs 44.2 instructions a write (`tieds/time.rs`).
