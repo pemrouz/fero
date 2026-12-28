@@ -9,51 +9,45 @@ import os from 'node:os'
 import path from 'node:path'
 import { FeroError, fero, type ServerOpened } from '../index.ts'
 import type { Entry } from '../derive/derive.ts'
-import { port, until } from './real.ts'
+import { health, stopShell } from '../shell.ts'
+import { endAll, port, until } from './real.ts'
 
 const PROJECT = 'late-test'
 const LIMIT = { timeout: 60_000 }
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-late-'))
-type Server = Awaited<ReturnType<typeof fero.server>>
-let server: Server | undefined
-let link: Awaited<ReturnType<typeof fero.connect>> | undefined
 after(() => {
-  try { link?.close() } catch { /* none */ }
-  try { server?.stop() } catch { /* none */ }
+  endAll()
   fs.rmSync(scratch, { recursive: true, force: true })
 })
 
 /** A server of one host, on a dir of its own, with `name` open and led. */
-const serving = async (name: string, more: Record<string, unknown> = {}): Promise<{ s: Server, host: string, h: ServerOpened }> => {
-  const host = `127.0.0.1:${await port()}`
-  const s = await fero.server({ project: PROJECT, hosts: [host], me: 0, dir: fs.mkdtempSync(path.join(scratch, 'd-')) })
-  server = s
-  const h = await fero(name, { server: true, ...more }) as ServerOpened
-  await until('both groups led', () => s.health().groups.filter((g) => g.name === name && g.role === 'leads').length === 2)
-  return { s, host, h }
+const serving = async (name: string): Promise<ServerOpened> => {
+  const h = await fero(name, { server: true, project: PROJECT, hosts: [`127.0.0.1:${await port()}`], me: 0, dir: fs.mkdtempSync(path.join(scratch, 'd-')) }) as ServerOpened
+  await until('both groups led', () => health().groups.filter((g) => g.name === name && g.role === 'leads').length === 2)
+  return h
 }
 
 test('a handle of a stopped server never touches the server that came after it', LIMIT, async () => {
   const first = await serving('orders')
-  await first.h.set(['k'], 'mine')
-  const data = first.h.data
-  first.s.stop()
-  const { s, h } = await serving('items')
+  await first.set(['k'], 'mine')
+  const data = first.data
+  stopShell()
+  const h = await serving('items')
   await h.set(['k'], 'theirs')
   const destroyed = (e: unknown): boolean => e instanceof FeroError && e.code === 'destroyed' && e.outcome === 'refused'
-  assert.throws(() => first.h.data, destroyed, 'data')
+  assert.throws(() => first.data, destroyed, 'data')
   assert.throws(() => data.get(), /no server runs/, 'data read before the stop')
-  await assert.rejects(Promise.resolve(first.h.set(['k'], 2)), destroyed, 'a write')
-  assert.equal(await first.h.destroy(), true)
-  assert.equal(await first.h.destroy(), false)
-  assert.equal(s.health().groups.filter((g) => g.name === 'items').length, 2, 'items is still open')
+  await assert.rejects(Promise.resolve(first.set(['k'], 2)), destroyed, 'a write')
+  assert.equal(await first.destroy(), true)
+  assert.equal(await first.destroy(), false)
+  assert.equal(health().groups.filter((g) => g.name === 'items').length, 2, 'items is still open')
   assert.equal(typeof (await h.set(['k'], 3)).version, 'string')
-  s.stop()
+  stopShell()
   assert.equal(await h.destroy(), true, 'with no server running')
 })
 
 test('a handle that writes and is destroyed takes nothing from a deriver into the resource, nor from the handle it writes through (open.6)', LIMIT, async () => {
-  const { s, h: orders } = await serving('orders')
+  const orders = await serving('orders')
   const totals = await fero('totals', { server: true }) as ServerOpened
   const ends: string[] = []
   const run = fero.derive(orders, totals, async (e: Entry) => {
@@ -67,7 +61,7 @@ test('a handle that writes and is destroyed takes nothing from a deriver into th
   await until('the deriver\'s write ends', () => ends.length > 0)
   assert.equal(ends[0], 'done')
   await run.stop()
-  s.stop()
+  stopShell()
 })
 
 test('a fault in a step that a wake started stops the process, as one in any other step', LIMIT, async () => {
@@ -76,8 +70,7 @@ test('a fault in a step that a wake started stops the process, as one in any oth
   const src = `
     import { fero } from ${at('../index.ts')}
     import { Main } from ${at('../main.ts')}
-    await fero.server({ project: 'late-test', hosts: ['127.0.0.1:${await port()}'], me: 0, dir: ${JSON.stringify(fs.mkdtempSync(path.join(scratch, 'd-')))} })
-    const h = await fero('orders', { server: true })
+    const h = await fero('orders', { server: true, project: 'late-test', hosts: ['127.0.0.1:${await port()}'], me: 0, dir: ${JSON.stringify(fs.mkdtempSync(path.join(scratch, 'd-')))} })
     await h.set(['k'], 1)
     setTimeout(() => {
       Main.prototype.turn = () => { throw new Error('a planted fault') }

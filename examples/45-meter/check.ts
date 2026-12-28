@@ -16,7 +16,6 @@ await check(import.meta, async (t) => {
   const servers = await t.servers(3)
   const board = t.start('board')
   const gateways = [t.start('devices'), t.start('devices')]
-  const link = await fero.connect()
   const [readings, usage]: any[] = await Promise.all(['readings', 'usage'].map((name) => fero(name)))
   let sums: Record<string, number> = {}
   usage.data.connect((rows: any) => { sums = rows })
@@ -63,5 +62,5 @@ await check(import.meta, async (t) => {
   same('the alerts that do not name the first sum past the limit', alerts().filter((a) =>
     a.limit !== limits[a.key.split(' ')[0] ?? ''] || a.units <= a.limit || a.units > a.limit + most), [])
   same('a reading, read back', await readings.data.oven.get(), undefined)
-  link.close()
+  await Promise.all([readings.destroy(), usage.destroy()])
 })

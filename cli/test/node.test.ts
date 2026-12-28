@@ -1,0 +1,77 @@
+// A server that `node` alone starts, with nothing set (cli/DESIGN.md 2.2): its folder's own, which
+// every command and a client find as they find `fero run`'s, over the same rows.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { until } from '../../server/test/real.ts'
+import { lives, project } from './project.ts'
+
+type Project = Awaited<ReturnType<typeof project>>
+/** Starts the project's server file by `node` alone, and waits until its open is done. */
+const node = async (p: Project, ...flags: string[]) => {
+  const s = p.start(['server.ts', ...flags])
+  await until('it is up', () => s.out.length > 0 || s.child.exitCode !== null)
+  return s
+}
+
+test('node alone: a client and each command find it, a second is a run of its own, and fero run goes on with its rows', { timeout: 60_000 }, async (t) => {
+  const p = await project(t)
+  const a = await node(p)
+  assert.deepEqual(a.out, ['hello v1'])
+  assert.match(a.err.join('\n'), /^fero: this folder's server; its rows are kept in .*$/)
+  assert.equal((await p.fero('set', 'orders', 'o-1', '{"qty":2}')).code, 0)
+  const own = p.start(['client.ts'])
+  assert.equal(await own.code, 0, own.err.join('\n'))
+  assert.deepEqual(own.out, ['{"qty":2}'])
+  const s = await p.state()
+  assert.deepEqual([s?.run, s?.pid, s?.file, s?.servers.map((v) => [v.pid, v.state])], ['1', a.child.pid, path.join(p.dir, 'server.ts'), [[a.child.pid, 'up']]])
+  assert.match((await p.fero('ls')).out, /^shop {2,}1 of 1 {2,}orders /m)
+  assert.match((await p.fero('logs')).err, /node/)
+
+  // A second start is the folder's next run, with rows of its own.
+  const b = await node(p)
+  assert.match(b.err.join('\n'), /^fero: run 2 of this folder, which FERO_RUN=2 joins; its rows are kept in .*$/)
+  assert.equal((await p.fero('get', 'orders', 'o-1', '--as', '2')).code, 1)
+  const joined = p.start(['client.ts', '--fero.run=2'])
+  assert.equal(await joined.code, 0, joined.err.join('\n'))
+  assert.deepEqual(joined.out, ['undefined'])
+
+  // Ctrl-C on one, a kill of the other: each starts again on its rows, by either way.
+  b.child.kill('SIGINT')
+  assert.equal(await b.code, 0)
+  a.child.kill('SIGKILL')
+  await a.code
+  assert.deepEqual(JSON.parse((await p.fero('ls', '--json')).out), [])
+  const r = p.run()
+  await until('ready', () => r.saw('ready') === 1 || r.child.exitCode !== null)
+  assert.equal(r.err.join('\n'), '')
+  assert.equal((await p.fero('get', 'orders', 'o-1')).out, '{ "qty": 2 }')
+  assert.equal((await p.fero('set', 'orders', 'o-2', '1')).code, 0)
+  r.child.kill('SIGINT')
+  assert.equal(await r.code, 0)
+  const again = await node(p)
+  assert.equal((await p.fero('get', 'orders', '--json')).out, '{"o-1":{"qty":2},"o-2":1}')
+  again.child.kill('SIGTERM')
+  assert.equal(await again.code, 0)
+  assert.ok(!lives(again.child.pid ?? 0))
+})
+
+test('node alone where it can not be the folder\'s own is refused, and says what to do', { timeout: 60_000 }, async (t) => {
+  const p = await project(t)
+  const half = await node(p, '--fero.me=0')
+  assert.equal(await half.code, 1)
+  assert.match(half.err.join('\n'), /fero: config \(refused\): no hosts and no dir, beside me from --fero\.me/)
+  const r = p.run('--copies', '3')
+  await until('three have their place', () => r.saw('start') === 1)
+  r.child.kill('SIGINT')
+  await r.code
+  const one = await node(p)
+  assert.equal(await one.code, 1)
+  assert.match(one.err.join('\n'), /the rows in .* are of 3 servers, and this is one/)
+  assert.deepEqual(JSON.parse((await p.fero('ls', '--json')).out), [])
+  // With a name of its own it starts beside them.
+  const beside = await node(p, '--fero.run=b')
+  assert.match(beside.err.join('\n'), /run b of this folder/)
+  beside.child.kill('SIGINT')
+  assert.equal(await beside.code, 0)
+})

@@ -3,8 +3,7 @@
 // folded in), changed only where v5's walls and timings ask:
 //   - the child process comes from client/src/node.ts, the one file that names it, and the timer
 //     from client/src/world.ts (the clock lint); both are refused under a world;
-//   - one SIGINT and one SIGTERM listener, kept here: put in place by the first live child and
-//     taken away by the last, so a process with no child keeps Node's default;
+//   - the signals' listeners are signals.ts's, which this process's server shares;
 //   - a stop waits GRACE, 15 s, not v4's 5 s: a server started again after a SIGKILL holds its
 //     JavaScript thread for up to a whole lease (about 10.5 s, SHELL 7.2), and reads a Ctrl-C
 //     sent meanwhile only after it.
@@ -23,6 +22,7 @@
 import path from 'node:path'
 import { child as start, type Child } from '../client/src/node.ts'
 import { later } from '../client/src/world.ts'
+import { onStop } from './signals.ts'
 
 /** What `fero.spawn` takes: whether the child's standard input is kept open for `write`. */
 export interface SpawnOpts { stdin?: 'pipe' | 'ignore' }
@@ -48,24 +48,6 @@ export const GRACE = 15_000
 
 const children = new Set<Child>()
 let hooked = false
-
-/** The live children's stops; the signal listeners are in place while any is live. */
-const live = new Set<() => Promise<unknown>>()
-const SIGNALS = ['SIGINT', 'SIGTERM'] as const
-let listening = false
-const onSignal = (sig: NodeJS.Signals): void => {
-  const others = process.listenerCount(sig) - 1
-  void Promise.allSettled([...live].map((f) => f())).then(() => { if (others === 0) process.exit(0) })
-}
-const track = (f: () => Promise<unknown>): void => {
-  live.add(f)
-  if (!listening) { listening = true; for (const s of SIGNALS) process.on(s, onSignal) }
-}
-const untrack = (f: () => Promise<unknown>): void => {
-  if (!live.delete(f) || live.size > 0) return
-  listening = false
-  for (const s of SIGNALS) process.off(s, onSignal)
-}
 
 /** Runs `file` with `args` as a child process of this Node.js (`spawn.1`). */
 export const spawn = (file: string, args: string[] = [], opts: SpawnOpts = {}): Spawned => {
@@ -105,9 +87,8 @@ export const spawn = (file: string, args: string[] = [], opts: SpawnOpts = {}): 
       child.stdin.write(`${line}\n`)
     },
   }
-  const entry = handle.stop
-  track(entry)
-  void exited.then(() => { children.delete(child); untrack(entry) })
+  const untrack = onStop(handle.stop)
+  void exited.then(() => { children.delete(child); untrack() })
   for (const [stream, print] of [[child.stdout, console.log], [child.stderr, console.error]] as const) {
     if (!stream) continue // a spawn that failed before its pipes existed (EMFILE): 'error' tells the story
     let buf = ''

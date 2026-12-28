@@ -2,7 +2,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fero, FeroError } from '../../server/index.ts'
 
-const link = await fero.connect()
 const shop: any = await fero('shop')
 const hold = shop.data['hold-tea']
 
@@ -31,4 +30,4 @@ await sleep(1000)
 console.log('4 seconds in, the hold is', await hold.get())
 await take('bob')
 
-link.close()
+await shop.destroy()

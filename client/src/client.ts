@@ -126,6 +126,8 @@ export class Client {
   readonly #lease: Lease | null
   /** The lease's writes issued, its register and renews: attempts no app made, for the world's CL2. */
   #leaseWrites = 0
+  /** Each resource it had has ended, and none was opened since. */
+  #ended = false
   /** The session whose register went last: a register names a session never registered before. */
   #leaseSession: bigint | null = null
 
@@ -200,6 +202,7 @@ export class Client {
   resource(name: string, hosts: readonly string[], rendezvous: readonly string[] = []): Resource {
     const had = this.#opens.get(name)
     if (had !== undefined) return had
+    this.#ended = false
     const res = this.#opens.add(name, hosts, rendezvous)
     if (hosts.length === 0) this.#finds = true
     if (this.#opens.get(SESSIONS) === undefined) {
@@ -593,6 +596,7 @@ export class Client {
    * `destroyed`, as an app's does at its resource's last handle, since its links go now.
    */
   #over(): void {
+    this.#ended = true
     this.#lease?.stop()
     this.#attempts.drop((a) => a.resource === SESSIONS, 'destroyed', 'destroy() while it was in flight')
     this.#links.closeAll()
@@ -643,6 +647,9 @@ export class Client {
     if (this.#opens.waiting() || this.#attempts.waiting()) return true
     return this.#behind.any || this.#setFns > 0 || this.reads.waiting() || this.reads.watching()
   }
+
+  /** Whether no resource is left of those it had: a live process's client ends then (live.ts). False before the first. */
+  get over(): boolean { return this.#ended }
 
   /**
    * When the client next needs a tick, or null: its lease's next renew. A shell that ticks the

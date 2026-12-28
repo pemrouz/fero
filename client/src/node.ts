@@ -7,7 +7,7 @@
 // Under a world each call throws, by `onlyLive`.
 import net from 'node:net'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { onlyLive } from './world.ts'
+import { later, onlyLive } from './world.ts'
 
 /** What a link's owner gives `dial`: the link is up, bytes came, the link is down (once). */
 export interface Ends {
@@ -23,9 +23,15 @@ export interface Dialed {
 }
 
 /**
+ * How long a dial may take, in ms: a host that is off or behind a wall answers nothing, and the
+ * system would wait for minutes, before the next address is tried and while the process ends.
+ */
+export const DIAL_MS = 5000
+
+/**
  * Dials `address` (`host:port`, a host in brackets for IPv6) over TCP with Nagle's wait off, a
  * client's live link. `ends.down` is called once, when the link ends for any reason, a failed
- * dial and `close` included. Under a world it throws: the runner links each process, and a
+ * dial and `close` included. The socket never keeps the process: only `hold` does. Under a world it throws: the runner links each process, and a
  * browser's link is a later slice's.
  */
 export const dial = (address: string, ends: Ends): Dialed => {
@@ -33,11 +39,13 @@ export const dial = (address: string, ends: Ends): Dialed => {
   const at = address.lastIndexOf(':')
   const host = address.slice(0, at).replace(/^\[(.*)\]$/, '$1')
   const s = net.createConnection({ host, port: Number(address.slice(at + 1)), noDelay: true })
-  s.on('connect', () => ends.up())
+  s.unref()
+  const late = later(DIAL_MS, () => { s.destroy() })
+  s.on('connect', () => { late(); ends.up() })
   s.on('data', (b: Uint8Array) => ends.data(b))
   // An error is followed by 'close', which says the link is down.
   s.on('error', () => {})
-  s.on('close', () => ends.down())
+  s.on('close', () => { late(); ends.down() })
   return {
     write: (bytes) => { if (!s.destroyed) s.write(bytes) },
     close: () => { s.destroy() },

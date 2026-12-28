@@ -15,7 +15,7 @@
 // `f.data.connect()` read through the lens (reads.ts).
 //
 // The open runs on a client: the one `useClient` names for the process, or the one its third
-// argument names. A live process makes its client in live.ts; the test world makes its own.
+// argument gives. A live process's is made by its first open (live.ts); the test world makes its own.
 import { rule } from './rule.ts'
 import { type Client } from './client.ts'
 import { type OpenEvent, type Resource } from './opens.ts'
@@ -54,6 +54,9 @@ let current: Client | null = null
  * given another; null takes it away. The world's runner and tests call it; app code never does.
  */
 export const useClient = (client: Client | null): void => { current = client }
+
+/** The process's one client, or null. */
+export const theClient = (): Client | null => current
 
 /** The fault an open meets with no client to run on. */
 const noClient = (): Error => new Error('fero: no client runs in this process yet: pass one to open() or name it with useClient()')
@@ -94,10 +97,11 @@ const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: st
   return { hosts, rendezvous }
 }
 
-/** Opens `name` as a client, on `client` or the process's client. */
-export const open = (name: string, opts?: OpenOptions, client?: Client): Promise<Opened> => {
-  const c = client ?? current
-  if (c === null) return Promise.reject(noClient())
+/**
+ * Opens `name` as a client, on `client` or the process's client. A function gives the client once
+ * the open's words are checked, so that a refused open starts none.
+ */
+export const open = (name: string, opts?: OpenOptions, client: Client | (() => Client) | null = current): Promise<Opened> => {
   const bad = badName(name)
   if (bad !== null) return Promise.reject(bad)
   // A name whose hint could not fit one frame, or that has no UTF-8 form, could never be sent.
@@ -106,7 +110,9 @@ export const open = (name: string, opts?: OpenOptions, client?: Client): Promise
   }
   const seeds = seedsOf(name, opts)
   if (seeds instanceof FeroError) return Promise.reject(seeds)
+  if (client === null) return Promise.reject(noClient())
   return new Promise<Opened>((resolve, reject) => {
+    const c = typeof client === 'function' ? client() : client
     const res = c.resource(name, seeds.hosts, seeds.rendezvous)
     c.listen(res, (e: OpenEvent) => {
       if (e.kind === 'failed') reject(e.error)

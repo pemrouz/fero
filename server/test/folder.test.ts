@@ -1,0 +1,88 @@
+// A run's place in its project's folder (server/folder.ts), each folder, and the home folder its
+// door is in, one of this file's own.
+import { after, test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { FeroError } from '../../client/src/error.ts'
+import { type Home, type Place, type Wanted, askRun, doors, inFolder, takePlace } from '../folder.ts'
+
+const top = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-folder-'))
+process.env['HOME'] = top
+after(() => { fs.rmSync(top, { recursive: true, force: true }) })
+
+const SHOP = 'shop-0a1b2c3d'
+const scratch = (): string => fs.mkdtempSync(path.join(top, 'd-'))
+const home = (folder: string, project = SHOP): Home => ({ folder, project })
+/** Takes the place of a run of `folder`, and lets it go. */
+const took = async (folder: string, more: Partial<Wanted> = {}): Promise<Place> => {
+  const p = await takePlace({ home: home(folder), project: SHOP, run: undefined, ...more }, 'orders')
+  p.door?.close()
+  return p
+}
+const isConfig = (re: RegExp) => (e: unknown): boolean => e instanceof FeroError && e.code === 'config' && re.test(e.message)
+
+test('a run keeps its ports, and how many they are', async () => {
+  const d = scratch()
+  const a = await took(d, { copies: 3 })
+  assert.deepEqual([a.run, a.project, path.relative(d, a.folder).split(path.sep)[0]], ['1', SHOP, '.fero'])
+  assert.equal(new Set(a.hosts).size, 3)
+  for (const h of a.hosts) assert.match(h, /^127\.0\.0\.1:(2[1-9]|3[01])\d{3}$/)
+  assert.deepEqual((await took(d)).hosts, a.hosts, 'the same run again')
+  assert.deepEqual((await took(d, { copies: 3 })).hosts, a.hosts)
+  await assert.rejects(took(d, { copies: 5 }), isConfig(/this run was started with 3 servers, and their number can't change yet/))
+  const b = await took(d, { run: 'b' })
+  assert.deepEqual([b.project, b.hosts.length], [`${SHOP}@b`, 1], 'one server when nothing is said')
+  assert.deepEqual(fs.readdirSync(doors()), [], 'a place let go, or refused, leaves no door')
+})
+
+test('a port another program took is named', async () => {
+  const d = scratch()
+  const { hosts: [h = ''] } = await took(d)
+  const s = net.createServer()
+  await new Promise<void>((resolve) => { s.listen(Number(h.split(':')[1]), '127.0.0.1', resolve) })
+  await assert.rejects(took(d), new RegExp(`another program listens on ${h}`))
+  s.close()
+})
+
+test('a folder keeps its rows\' project, is never committed, and refuses rows that were copied', async () => {
+  const d = scratch()
+  const file = path.join(d, '.fero', 'project.json')
+  const kept = (): unknown => JSON.parse(fs.readFileSync(file, 'utf8'))
+  await took(d)
+  assert.deepEqual(kept(), { project: SHOP, folder: d })
+  assert.equal(fs.readFileSync(path.join(d, '.fero', '.gitignore'), 'utf8'), '*\n')
+  assert.equal(fs.statSync(path.join(d, '.fero')).mode & 0o777, 0o700, 'its owner\'s alone')
+  fs.writeFileSync(file, JSON.stringify({ project: SHOP, folder: '/old' }))
+  await took(d)
+  assert.deepEqual(kept(), { project: SHOP, folder: d }, 'it moved')
+  await assert.rejects(took(d, { home: home(d, 'shop-99999999') }), isConfig(/the rows in .* were copied from/))
+})
+
+test('the first run that is not up is taken; one that is up, or another folder\'s, is refused by its name', async () => {
+  const d = scratch()
+  const one = await takePlace({ home: home(d), project: SHOP, run: undefined }, 'orders')
+  one.door?.answer(() => ({ project: SHOP, run: '1', home: d, dir: one.folder, file: 'server.ts', pid: 1, since: 0, servers: [] }))
+  assert.equal((await took(d)).run, '2')
+  await assert.rejects(took(d, { run: '1' }), isConfig(/the run 1 of this folder is up already/))
+  await assert.rejects(took(scratch()), isConfig(/this folder's project, shop-0a1b2c3d, runs from /))
+  one.door?.close()
+  assert.equal((await took(d)).run, '1')
+})
+
+test('a server of its folder\'s own answers at its door, and takes no place among three', async () => {
+  const d = scratch()
+  const at = await inFolder({ home: home(d), project: SHOP, run: undefined }, 'orders')
+  assert.deepEqual([at.run, at.settings.project, at.settings.me], ['1', SHOP, 0])
+  assert.ok(fs.statSync(at.settings.dir).isDirectory())
+  at.up(() => null)
+  const s = await askRun(path.join(doors(), `${SHOP}.sock`))
+  assert.deepEqual([s?.home, s?.pid, s?.servers.map((x) => [x.server, x.address, x.state])], [d, process.pid, [[1, at.settings.hosts[0], 'starting']]])
+  at.end()
+  const three = scratch()
+  await took(three, { copies: 3 })
+  await assert.rejects(inFolder({ home: home(three), project: SHOP, run: undefined }, 'orders'), isConfig(/the rows in .* are of 3 servers, and this is one/))
+  assert.deepEqual(fs.readdirSync(doors()), [])
+})

@@ -70,7 +70,7 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
   const ended = (): void => {
     mine.delete(picked.name)
     untick()
-    for (const name of [from, into]) if (m.release(name)) m.close(name)
+    for (const name of [from, into]) if (m.release(name)) void m.close(name)
   }
   run.done.then(ended, (e: unknown) => {
     ended()

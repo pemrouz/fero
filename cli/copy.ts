@@ -4,8 +4,7 @@
 // server and never keeps it alive.
 import { registerHooks } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { serverProject } from '../server/config.ts'
-import { type Health, health, stopShell } from '../server/shell.ts'
+import { type Health, health, settingsNow } from '../server/shell.ts'
 import { GRACE } from '../server/spawn.ts'
 
 /** What the run asks. */
@@ -21,19 +20,15 @@ const now = (): Health | null => {
   try { return health() } catch { return null }
 }
 
-/** The user's own Ctrl-C when the file has one, else the server's stop. */
-const stop = (): void => {
-  if (process.emit('SIGINT', 'SIGINT')) return
-  try { stopShell() } catch { /* not started */ }
-  process.exit(0)
-}
+/** What Ctrl-C does here: the user's own handler, or the server's (`open.7`); with neither yet, the process ends. */
+const stop = (): void => { if (!process.emit('SIGINT', 'SIGINT')) process.exit(0) }
 
 if (process.channel !== undefined) {
   // A program the user's file forks is given this process's own flags, and is no server of the run.
   const at = process.execArgv.indexOf(import.meta.url)
   if (at > 0) process.execArgv.splice(at - 1, 2)
   process.on('message', (m: Ask) => {
-    if (m.ask === 'health') tell({ tell: 'health', id: m.id, health: now(), project: serverProject() })
+    if (m.ask === 'health') tell({ tell: 'health', id: m.id, health: now(), project: settingsNow()?.project })
     else if (m.ask === 'stop') stop()
   })
   // The run is gone, killed hard: a server of its own must not outlive it.

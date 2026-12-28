@@ -2,7 +2,6 @@
 import readline from 'node:readline'
 import { fero } from '../../server/index.ts'
 
-await fero.connect()
 const sales: any = await fero('sales')
 const totals: any = await fero('totals')
 

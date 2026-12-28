@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
-import type { RunState } from '../door.ts'
+import type { RunState } from '../../server/folder.ts'
 import { port, repo } from '../../server/test/real.ts'
 
 export const FERO = path.join(repo, 'cli', 'index.ts')
@@ -14,15 +14,13 @@ const ENTRY = JSON.stringify(path.join(repo, 'server', 'index.ts'))
 
 export const server = (version: string): string => `import { fero } from ${ENTRY}
 import { word } from './word.ts'
-await fero.server()
 await fero('orders', { server: true })
 console.log(word, '${version}')
 `
 const CLIENT = `import { fero } from ${ENTRY}
-const link = await fero.connect()
 const orders: any = await fero('orders')
 console.log(JSON.stringify(await orders.data['o-1'].get()))
-link.close()
+await orders.destroy()
 `
 
 /** A project named \`shop\` in a folder of its own, and what runs commands in it. */

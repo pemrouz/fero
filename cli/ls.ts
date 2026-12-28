@@ -1,10 +1,11 @@
 // `fero ls` (cli/DESIGN.md 1.2, 2.4): what runs on this computer, or how one resource is.
+import { type RunState, type ServerState, servers } from '../server/folder.ts'
 import type { GroupHealth } from '../server/shell.ts'
 import { Asked, type Command } from './ask.ts'
-import { type RunState, type ServerState, resourcesOf, runs } from './door.ts'
+import { resourcesOf, runs } from './door.ts'
 import { AS, find } from './find.ts'
 import { json, note, say, span, table } from './out.ts'
-import { servers, settings, short } from './place.ts'
+import { settings, short } from './place.ts'
 
 /** A server's state, `silent` for one that is up and does not answer. */
 const stateOf = (s: ServerState): ServerState['state'] | 'silent' => (s.state === 'up' && s.health === null ? 'silent' : s.state)
@@ -13,7 +14,7 @@ const stateOf = (s: ServerState): ServerState['state'] | 'silent' => (s.state ==
 const list = async (asJson: boolean): Promise<number> => {
   const all = await runs()
   if (asJson) { say(json(all)); return 0 }
-  if (all.length === 0) { note('nothing runs here. Start your project with fero run.'); return 0 }
+  if (all.length === 0) { note('nothing runs here. Start your server file with node, or with fero run.'); return 0 }
   const names = all.map((r) => short(r.project))
   const rows = all.map((r, i) => [
     // Two folders of one name are told apart by their whole names.
@@ -67,7 +68,7 @@ export const ls: Command = {
     const word = ask.names[0]
     if (word === undefined) return list(ask.json)
     const t = await find(word, settings(), ask.flags['as'])
-    if (t.run === null) throw new Asked(`no fero run has ${word}`, 'See what runs here with fero ls.')
+    if (t.run === null) throw new Asked(`nothing here runs ${word}`, 'See what runs here with fero ls.')
     return one(t.run, t.resource, ask.json)
   },
 }

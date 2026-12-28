@@ -1,7 +1,8 @@
 // Which run and which resource a command is about (cli/DESIGN.md 1.1, 2.4).
 import { type CommandConfig, FIRST, inRun } from '../server/config.ts'
+import type { RunState } from '../server/folder.ts'
 import { Asked, Failed, type Flag } from './ask.ts'
-import { type RunState, resourcesOf, runs } from './door.ts'
+import { resourcesOf, runs } from './door.ts'
 import { runNamed, short } from './place.ts'
 
 /** How long a run has to open its resources before a name it lacks is refused, in ms. */

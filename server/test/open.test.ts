@@ -25,7 +25,9 @@ test('a server marker opens a server by call 8; a bare name or server: false is 
     line.calls.length = 0
     // The client's open, with no client in this process: refused there, with no call 8.
     assert.match(code(await outcome(fero('totals'))), /no client runs in this process/)
-    assert.match(code(await outcome(fero('totals', { server: false, listen: false }))), /no client runs in this process/)
+    assert.match(code(await outcome(fero('totals', { server: false }))), /no client runs in this process/)
+    // server: false keeps it a client whatever else is given, and a client takes no option of a server's.
+    assert.match(String(await outcome(fero('totals', { server: false, listen: false }))), /a server's option on a client's open/)
     assert.deepEqual(line.calls, [])
     void p
   })
@@ -157,15 +159,14 @@ test('a server\'s options unlike the founding, or not taken, are refused config'
     await refusedFor({ server: true, copies: 1 }, /copies asks for 1 voter, and this world has 3/)
     await refusedFor({ server: true, copies: 2 }, /copies 2/)
     await refusedFor({ server: true, standbys: 1 }, /standbys 1/)
-    await refusedFor({ server: true, data: { a: 1 } }, /a data seed/)
-    await refusedFor({ server: true, hosts: 's0' }, /the option hosts/)
+    await refusedFor({ server: true, data: { a: 1 } }, /the option data/)
     await refusedFor({ server: true, validation: {} }, /the option validation/)
     await refusedFor({ server: 'yes', listen: true }, /server that is not true/)
     await refusedFor({ server: true, listen: 'no' }, /listen that is not true or false/)
     await refusedFor({ server: true, listen: false, copies: 3 }, /copies 3 with listen: false/)
     assert.deepEqual(line.calls, [])
-    // As the world is founded, dir and methods are taken.
-    void fero('orders', { server: true, copies: 3, standbys: 0, dir: '/d', methods: {} })
+    // As the world is founded, methods are taken, and the process's keys are the runner's: passed over.
+    void fero('orders', { server: true, copies: 3, standbys: 0, project: 'p', hosts: ['h:1'], me: 0, dir: '/d', methods: {} })
     assert.deepEqual(line.names(), ['open'])
   })
 })
@@ -180,7 +181,7 @@ test('options that are not an object are refused config, an array too, with no c
   })
 })
 
-test('a server\'s name is refused bad-name when empty or fero\'s own; outside a world or with no main thread, refused', async () => {
+test('a server\'s name is refused bad-name when empty or fero\'s own, and refused in a world with no main thread', async () => {
   await aroundMain({}, async (line) => {
     assert.equal(code(await outcome(fero('', { server: true }))), 'bad-name')
     assert.equal(code(await outcome(fero('#sessions', { server: true }))), 'bad-name')
@@ -188,8 +189,6 @@ test('a server\'s name is refused bad-name when empty or fero\'s own; outside a 
     useMain(null)
     assert.match(code(await outcome(fero('orders', { server: true }))), /no server's main thread runs/)
   })
-  // Outside a world the open asks no more: it needs a running main thread, as under one.
-  assert.match(code(await outcome(fero('orders', { server: true }))), /no server's main thread runs/)
 })
 
 test('a system resource opens with no handle, and its kind 10 is the main thread\'s own', async () => {

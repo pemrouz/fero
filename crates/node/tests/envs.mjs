@@ -70,9 +70,8 @@ await sleep(500)
 say('the worker ended, and its server with it')
 
 // 5. The main thread's own server on the same dir, with no take room: every take copied.
-const server = await fero.server(settings)
+const orders = await fero('orders', { server: true, ...settings })
 assert.ok(lineRoom() === null, 'the worker had the room\'s one view')
-const orders = await fero('orders', { server: true })
 const sets = []
 const obj = {}
 Object.defineProperty(obj, 'v', { set: (x) => { sets.push(JSON.stringify(x)) }, enumerable: true })
@@ -85,6 +84,7 @@ while (sets.at(-1) !== want) {
   if (Date.now() > end) throw new Error(`envs: the rows through data: ${sets.at(-1)}`)
   await sleep(5)
 }
+// The last close ends the server.
 await orders.destroy()
-server.stop()
+assert.throws(() => a.stop(), /stop\(\) before start\(\)/)
 say('ok')

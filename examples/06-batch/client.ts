@@ -1,7 +1,6 @@
 // Moves tea from the shelf to the window: both counts change, or neither does.
 import { fero, FeroError, op } from '../../server/index.ts'
 
-const link = await fero.connect()
 const shop: any = await fero('shop')
 const tea = shop.data.tea
 
@@ -22,4 +21,4 @@ await tea.set({ shelf: 10, window: 0 })
 await move(4)
 await move(7)
 
-link.close()
+await shop.destroy()

@@ -3,7 +3,6 @@ import readline from 'node:readline'
 import { fero } from '../../server/index.ts'
 
 const me = process.argv[2] ?? 'ann'
-const link = await fero.connect()
 const bank: any = await fero('bank')
 const all = bank.data.all
 
@@ -40,4 +39,4 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     console.log(`not sent: ${e.code === 'conflict' ? 'too little money, or no such wallet' : e.reason ?? e.message}`)
   }
 }
-link.close()
+await bank.destroy()

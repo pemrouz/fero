@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { port } from '../../server/test/real.ts'
-import { fero, type Opened } from '../../server/index.ts'
+import { fero, type Opened, type ServerOpened } from '../../server/index.ts'
 import { readReal } from '../trace.ts'
 import { checkTrace } from '../view.ts'
 import { ROOT } from '../wasm.ts'
@@ -19,18 +19,16 @@ test('TEST-08 on a real run: a picture of a resource with rows: false holds no r
   const dir = path.join(at, 's0'), views = path.join(at, 'views')
   mkdirSync(dir)
   const hosts = [`127.0.0.1:${await port()}`]
-  const server = await fero.server({ project: 'view', hosts, me: 0, dir })
-  await fero('visits', { server: true, rows: false })
-  const writer = await fero.connect('view')
-  await (await fero('visits', { hosts, server: false }) as Opened).set(['v0'], { page: 'home' })
-  writer.close()
-  const reader = await fero.connect('view')
+  const served = await fero('visits', { server: true, rows: false, project: 'view', hosts, me: 0, dir }) as ServerOpened
+  const writer = await fero('visits', { hosts, server: false }) as Opened
+  await writer.set(['v0'], { page: 'home' })
+  await writer.destroy()
   const visits = await fero('visits', { hosts, server: false }) as Opened
   const live = (visits.data as { connect(): { ready: Promise<unknown>, value: object } }).connect()
   await live.ready
   assert.deepEqual(Object.keys(live.value), [], 'the picture has no row')
-  reader.close()
-  server.stop()
+  await visits.destroy()
+  await served.destroy()
   const built = spawnSync('cargo', ['run', '-q', '--release', '-p', 'io', '--example', 'trace', '--', '--out', views, dir], { cwd: ROOT, encoding: 'utf8' })
   assert.equal(built.status, 0, built.stdout + built.stderr)
   assert.equal(checkTrace(readReal(views)).red, null)

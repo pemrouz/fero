@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
-import { Cutter, Sockets, TICK_MS, connect, startClient, stopClient, type SocketSink } from '../src/live.ts'
+import { Cutter, Sockets, TICK_MS, liveClient, startClient, stopClient, type SocketSink } from '../src/live.ts'
 import { open } from '../src/index.ts'
 import { ASK, CAP, HEAD, HELLO, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
 import { Writer } from '../src/codec/num.ts'
@@ -20,7 +20,7 @@ import { readAsk } from '../src/codec/ask.ts'
 import { type CheckAnswer, NO_LEADER_HINT, putAnswer } from '../src/codec/answer.ts'
 import { slotOfStep } from '../src/codec/slot.ts'
 import { DONE, NO_LEADER, RETRY } from '../src/codec/code.ts'
-import { child, dial, hold, type Dialed, type Ends } from '../src/node.ts'
+import { DIAL_MS, child, dial, hold, type Dialed, type Ends } from '../src/node.ts'
 import { install, later, seeded, uninstall } from '../src/world.ts'
 
 /** A frame's bytes as the cutter reads them: a header whose bytes 4 to 8 hold `len`, then `len` bytes of `fill`. */
@@ -107,6 +107,24 @@ test('dial: a refused dial is a link down, with no up', async () => {
   assert.deepEqual(said, ['down'])
 })
 
+test('dial: one the other side never answers is a link down after DIAL_MS, so it holds no process for minutes', { timeout: 30_000 }, async () => {
+  // It listens for one, and never runs again to take any: the system leaves what comes past that waiting.
+  const c = spawn(process.execPath, ['-e', 'const s = require(\'net\').createServer(); s.listen(0, \'127.0.0.1\', 1, () => { require(\'fs\').writeSync(1, String(s.address().port)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0) })'], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const links: Dialed[] = []
+  try {
+    const port = await new Promise<string>((ok) => { c.stdout.once('data', (b: Buffer) => { ok(b.toString()) }) })
+    const t0 = performance.now()
+    let ups = 0
+    await new Promise<void>((ok) => { for (let i = 0; i < 5; i++) links.push(dial(`127.0.0.1:${port}`, { up: () => { ups++ }, data: () => {}, down: ok })) })
+    const took = performance.now() - t0
+    assert.ok(ups < 5, 'one was left waiting')
+    assert.ok(took > DIAL_MS - 100 && took < DIAL_MS + 2000, `it went down after ${Math.round(took)} ms`)
+  } finally {
+    for (const l of links) l.close()
+    c.kill('SIGKILL')
+  }
+})
+
 test('later runs once; what it gives back stops it', async () => {
   let n = 0
   const stop = later(1, () => { n++ })
@@ -123,7 +141,7 @@ test('under a world no socket is dialed, no timer set, no child started, no proc
     assert.throws(() => later(1, () => {}), /no timer is set under a world/)
     assert.throws(() => child('x.ts', [], 'ignore'), /no child process is started under a world/)
     assert.throws(() => hold(), /no process is held under a world/)
-    assert.throws(() => startClient('p'), /no timer is set under a world/)
+    assert.throws(() => startClient('p'), /no client runs in this process; its runner gives it one/)
   } finally {
     uninstall()
   }
@@ -249,22 +267,35 @@ test('the live client closes a link its reader refuses: a socket that sends a ba
   }
 })
 
-test('connect gives a handle whose close ends the link: twice is nothing, and a stale handle leaves a later link alone', async () => {
-  const a = await connect('p')
-  await assert.rejects(connect('p'), /already runs/)
-  a.close()
-  a.close()
-  const b = await connect('p')
-  a.close()
-  await assert.rejects(connect('p'), /already runs/, 'the stale close left b running')
-  b.close()
-  const c = await connect('p')
-  c.close()
+test('the last resource closed ends the live client, and not one before it; an open in the same step keeps it', { timeout: 30_000 }, async () => {
+  const port = await freePort()
+  const srv = await doneServer(port)
+  const at = { hosts: `127.0.0.1:${port}` }
+  try {
+    const a = startClient('p')
+    const f = await open('orders', at), g = await open('orders', at), h = await open('totals', at)
+    await f.destroy()
+    await g.destroy()
+    assert.equal(liveClient(), a, 'totals is open still')
+    const closed = h.destroy()
+    const again = open('orders', at)
+    await closed
+    assert.equal(liveClient(), a, 'the open came in the same step')
+    await (await again).destroy()
+    assert.equal(liveClient(), null)
+    const b = startClient('p')
+    assert.notEqual(b, a, 'another starts')
+    await (await open('orders', at)).destroy()
+    assert.equal(liveClient(), null)
+  } finally {
+    stopClient()
+    srv.close()
+  }
 })
 
-test('close() ends what is in flight at once, as the last destroy() does: a write, a call, an open and a read are told destroyed (error-shape.3)', { timeout: 30_000 }, async () => {
+test('a stop ends what is in flight at once, as the last destroy() does: a write, a call, an open and a read are told destroyed (error-shape.3)', { timeout: 30_000 }, async () => {
   const srv = await notNowServer(NO_LEADER)
-  const link = await connect('p')
+  startClient('p')
   const f = await open('orders', { hosts: srv.address })
   const told = async (p: PromiseLike<unknown>): Promise<unknown> => await p.then(() => 'done', (e: unknown) => (e as { code: string }).code)
   const ends = [
@@ -273,19 +304,10 @@ test('close() ends what is in flight at once, as the last destroy() does: a writ
     told(open('later', { hosts: srv.address })),
     told((f.data as { a: { b: { get(): PromiseLike<unknown> } } }).a.b.get()),
   ]
-  link.close()
+  stopClient()
   assert.deepEqual(await Promise.all(ends), ['destroyed', 'destroyed', 'destroyed', 'destroyed'])
   assert.equal(await told(f.set(['a', 'b'], 2)), 'destroyed', 'a later write on the old handle')
   srv.close()
-})
-
-test('under a world connect rejects, as startClient threw', async () => {
-  install({ now: () => 0, fill: seeded(1n), binds: () => true })
-  try {
-    await assert.rejects(connect('p'), /no timer is set under a world/)
-  } finally {
-    uninstall()
-  }
 })
 
 test('the tick is fine enough for the lease\'s renews and a call\'s deadline: 1 to 50 ms', () => {
@@ -479,19 +501,18 @@ test('a client started with no server up waits, dialing, and its open settles on
   }
 })
 
-test('an idle client holds no process: its open resolved and nothing waiting, it exits by itself once its server is gone', { timeout: 30_000 }, async () => {
+test('an idle client holds no process: its open resolved and nothing waiting, it exits by itself with its server up', { timeout: 30_000 }, async () => {
   const port = await freePort()
   const srv = await doneServer(port)
   const c = client(`127.0.0.1:${port}`, false, 10_000)
   try {
     await c.opened
-    const closed = performance.now()
-    srv.close()
+    const opened = performance.now()
     const r = await c.exited
-    assert.equal(r.code, 0, `the child exits 0 by itself once its link is gone: code ${r.code} after ${Math.round(r.ms)} ms, its output: ${r.out}`)
+    assert.equal(r.code, 0, `the child exits 0 by itself: code ${r.code} after ${Math.round(r.ms)} ms, its output: ${r.out}`)
     assert.match(r.out, /^opened$/m, 'the open resolved')
-    const took = Math.round(performance.now() - closed)
-    assert.ok(took < 5000, `within 5 s of the server's close: ${took} ms`)
+    const took = Math.round(performance.now() - opened)
+    assert.ok(took < 5000, `within 5 s of its open: ${took} ms`)
   } finally {
     c.kill()
     srv.close()
@@ -688,14 +709,13 @@ test('a client that only watches, its one server killed by SIGKILL and started a
   }
 })
 
-test('a watch ended by disconnect() lets the process exit once its server is gone (2.12; green on the code before too: the open watch only adds a hold)', { timeout: 40_000 }, async () => {
+test('a watch ended by disconnect() lets the process exit, its server up (2.12)', { timeout: 40_000 }, async () => {
   const port = await freePort()
   const srv = await serverProc(port, false, true)
   const w = watcher(`127.0.0.1:${port}`, 'disconnect')
   try {
-    await w.saw(/^value \{"k":7\}$/m)
-    srv.kill('SIGKILL')
     const r = await w.exited
+    assert.match(r.out, /^value \{"k":7\}$/m)
     assert.equal(r.code, 0, `the child exits 0 by itself: code ${r.code} after ${Math.round(r.ms)} ms, its output: ${r.out}`)
   } finally {
     w.kill()

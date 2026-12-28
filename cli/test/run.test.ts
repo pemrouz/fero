@@ -80,7 +80,7 @@ test('three servers: rows from other terminals, a server killed, new code, and a
   assert.equal(r.events().at(-1)?.['event'], 'stopped')
   assert.deepEqual(pids.filter((x) => x === null || lives(x)), [])
   assert.deepEqual(fs.readdirSync(path.join(p.top, '.fero', 'run')), [])
-  assert.deepEqual(await p.fero('ls'), { code: 0, out: '', err: 'nothing runs here. Start your project with fero run.' })
+  assert.deepEqual(await p.fero('ls'), { code: 0, out: '', err: 'nothing runs here. Start your server file with node, or with fero run.' })
   const five = await p.fero('run', '--copies', '5')
   assert.equal(five.code, 2)
   assert.match(five.err, /this run was started with 3 servers/)

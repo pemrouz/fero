@@ -1,7 +1,6 @@
 // Sells tea by calling the server's method.
 import { fero, FeroError } from '../../server/index.ts'
 
-const link = await fero.connect()
 const shop: any = await fero('shop')
 const tea = shop.data.tea
 
@@ -17,4 +16,4 @@ for (const n of [2, 4, 0.5]) {
 }
 
 console.log('the row:', await tea.get())
-link.close()
+await shop.destroy()

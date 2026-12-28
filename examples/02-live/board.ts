@@ -2,7 +2,6 @@
 import readline from 'node:readline'
 import { fero } from '../../server/index.ts'
 
-await fero.connect()
 const shop: any = await fero('shop')
 
 shop.data.connect((rows: any) => {

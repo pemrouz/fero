@@ -10,15 +10,13 @@
 // key no row holds, or a bad value is refused `config`, naming the key and the layer
 // (`config-cascade.2`); so is a `server: true` above a `false` that any rung of the resource
 // holds, since `server: false` keeps it a client from any layer (V4-10's sticky pin, which
-// open.ts also holds against a server's key in the call). A process key unlike one this
-// process already runs with is refused `config` too (`config-cascade.3`): this file keeps the
-// keys a started server or client runs with.
+// open.ts also holds against a server's key in the call). A process key in the call unlike what
+// this process already runs with is refused `config` too (`config-cascade.3`, `unlike`).
 //
-// Three entries read it: `fero.server(opts)` and `fero.connect(project)` through index.ts, and
-// `fero(name, opts)` through open.ts, which under a test world gives it the call alone (5.7
-// pick 5), so a seed never reads the machine's variables or files. A browser loads the
-// client's open alone, which reads its call alone: this file names Node's modules, so it is
-// the server folder's (wall 6).
+// `fero(name, opts)` reads it through open.ts at each open, which under a test world gives it
+// the call alone (pick 5), so a seed never reads the machine's variables or files; and the
+// command line reads through it. A browser loads the client's open alone, which reads its call
+// alone: this file names Node's modules, so it is the server folder's (wall 6).
 //
 // A `fero.opt.ts` file is read as data and never run (opt-file.ts; the owner's, 7.3 item 13).
 import fs from 'node:fs'
@@ -43,22 +41,6 @@ export interface Sources {
   readonly read: (file: string) => string | null
   /** A folder's one true path, its links followed. */
   readonly real: (folder: string) => string
-}
-
-/** What `fero.server` takes. */
-export interface ServerOpts {
-  readonly project?: string
-  readonly hosts?: readonly string[]
-  readonly me?: number
-  readonly dir?: string
-  /** The box's directory, `ip:port` (5.7). */
-  readonly rendezvous?: string
-  /** `deliver.wait.ms`: how long a busy client link holds its deliveries, in whole ms (5.7). */
-  readonly deliver?: { readonly wait?: { readonly ms?: number } }
-  /** `link.threads`: the threads that carry its sockets, 1, 2 or 4 (5.7). */
-  readonly link?: { readonly threads?: number }
-  /** `spin.us`: how long a kernel thread that leads a group spins before it parks, in whole µs (5.7). */
-  readonly spin?: { readonly us?: number }
 }
 
 /** The process's own sources. */
@@ -610,58 +592,64 @@ const layers = (s: Sources | null, rung: string | null, resource: string): Read 
     return bad ?? read
   }, null)
 
-// ── The entries ─────────────────────────────────────────────────────────────────────────────
+// ── The opens ───────────────────────────────────────────────────────────────────────────────
 
-/** `fero.server(opts)`'s settings (5.7 pick 8): project, hosts, me and dir, read and checked. */
-export const serverSettings = (opts: unknown, sources?: Sources): Settings | FeroError => {
-  if (opts !== undefined && !isPlain(opts)) return config('', 'options that are not an object', 'Give fero.server an object: { project, hosts, me, dir }.')
-  const call = (opts ?? {}) as Readonly<Record<string, unknown>>
-  // The call of fero.server takes its four keys, `rendezvous` and the keys that tune it alone.
-  const extra = rule('config-cascade.2', () => outside(call, SERVER_CALL), undefined)
-  if (extra !== undefined) return config('', `the option ${extra} on fero.server`, `Give fero.server ${SERVER_CALL.join(', ')} alone.`)
-  const read = layers(sources ?? sourcesFor(false), null, '')
-  if (read instanceof FeroError) return read
-  const project = projectOn(read, call) ?? missing('project', '')
-  if (project instanceof FeroError) return project
+/** The keys that tune a server ("When a number is a key"): the line hands each to the addon by its name. */
+export const TUNING = ['deliver.wait.ms', 'link.threads', 'spin.us'] as const
+
+/** The keys this process's server is started with, which any server's open may give (pick 9). */
+export const PROCESS_KEYS: readonly string[] = ['project', 'hosts', 'me', 'dir', 'rendezvous', ...TUNING]
+
+/** What a server starts with when nothing set its `hosts`, `me` or `dir`: the folder that gives them (pick 18; folder.ts). */
+export interface FolderSettings extends Omit<Settings, 'hosts' | 'me' | 'dir'> {
+  /** The project's folder, its true path, and the project its rows are of. */
+  readonly home: { readonly folder: string, readonly project: string }
+  /** The run `FERO_RUN` or a flag names; undefined for the folder's next. */
+  readonly run: string | undefined
+}
+
+/** The three keys that say where a server lives: set together, or not at all (pick 18). */
+const PLACE = ['hosts', 'me', 'dir'] as const
+
+/** What a server started by this open runs with, read and checked. */
+const settingsOf = (s: Sources | null, read: Read | null, call: Readonly<Record<string, unknown>>, resource: string): Settings | FolderSettings | FeroError => {
   const got: Record<string, unknown> = {}
   const from: Record<string, string> = {}
-  for (const key of ['hosts', 'me', 'dir']) {
+  for (const key of [...PLACE, 'rendezvous', ...TUNING]) {
     const f = take(read, call, key, null)
-    if (f === undefined) return missing(key, '')
-    const v = checked(key, f, '')
+    if (f === undefined) continue
+    const v = checked(key, f, resource)
     if (v instanceof FeroError) return v
     got[key] = v
     from[key] = f.said
   }
+  const none = PLACE.filter((k) => from[k] === undefined)
+  if (none.length > 0) {
+    if (none.length < PLACE.length) return config(resource, `no ${none.join(' and no ')}, beside ${PLACE.filter((k) => !none.includes(k)).map((k) => `${k} from ${from[k]}`).join(' and ')}`, 'Give hosts, me and dir, all three; or none of them, and the server is its folder\'s own.')
+    if (s === null || read === null) return config(resource, 'no hosts, no me and no dir', `Give all three in the call: ${SWITCH}=off reads nothing else.`)
+    if (read.own === null) return config(resource, 'no hosts, me or dir, and no package.json here or above', 'Start the server in your project\'s folder, or give it all three.')
+    const project = named('project', read, call, resource) as string | FeroError
+    if (project instanceof FeroError) return project
+    const run = named('run', read, {}, resource) as string | undefined | FeroError
+    if (run instanceof FeroError) return run
+    return { ...got, project, run, home: { folder: s.real(read.own.folder), project: read.own.project() } }
+  }
+  const project = projectOn(read, call, resource) ?? missing('project', resource)
+  if (project instanceof FeroError) return project
   const hosts = got['hosts'] as readonly string[]
   const me = got['me'] as number
   if (Array.isArray(hosts) && Number.isSafeInteger(me) && me >= hosts.length) {
-    const bad = rule('config-cascade.2', () => config('', `me ${me} from ${from['me']}: it must be a place among the ${hosts.length} of hosts`, 'Give me as this server\'s place in hosts, from 0.'), null)
+    const bad = rule('config-cascade.2', () => config(resource, `me ${me} from ${from['me']}: it must be a place among the ${hosts.length} of hosts`, 'Give me as this server\'s place in hosts, from 0.'), null)
     if (bad !== null) return bad
   }
-  // With no `rendezvous`, no directory (5.7's pick); with no key that tunes it, the shell's own.
-  const more: Record<string, unknown> = {}
-  for (const key of ['rendezvous', ...TUNING]) {
-    const f = take(read, call, key, null)
-    if (f === undefined) continue
-    const v = checked(key, f, '')
-    if (v instanceof FeroError) return v
-    more[key] = v
-  }
-  return { project, hosts, me, dir: got['dir'] as string, ...more } as Settings
+  return { project, ...got } as unknown as Settings
 }
-
-/** The keys that tune a server (5.7, "When a number is a key"): the line hands each to the addon by its name. */
-export const TUNING = ['deliver.wait.ms', 'link.threads', 'spin.us'] as const
-
-/** The keys fero.server's call takes. */
-const SERVER_CALL: readonly string[] = ['project', 'hosts', 'me', 'dir', 'rendezvous', ...TUNING]
 
 /**
  * The first name a call gives that is none of `keys`, or undefined: a key of several words is
  * looked for under its words' objects, or dotted (5.7 pick 3).
  */
-const outside = (call: Readonly<Record<string, unknown>>, keys: readonly string[]): string | undefined => {
+export const outside = (call: Readonly<Record<string, unknown>>, keys: readonly string[]): string | undefined => {
   const walk = (node: Readonly<Record<string, unknown>>, at: readonly string[]): string | undefined => {
     for (const k of Object.keys(node)) {
       if (node[k] === undefined) continue
@@ -680,23 +668,28 @@ const outside = (call: Readonly<Record<string, unknown>>, keys: readonly string[
   return walk(call, [])
 }
 
+/** A key's value, checked, or undefined when no layer holds it. */
+const named = (key: string, read: Read | null, call: Readonly<Record<string, unknown>>, resource: string): unknown => {
+  const f = take(read, call, key, null)
+  return f === undefined ? undefined : checked(key, f, resource)
+}
+
 /**
  * The project a process runs with: `project`, and its `run` after an `@`, so that a run beside
  * the first meets it nowhere (cli/DESIGN.md 2.2). Undefined when no layer names a project.
  */
-const projectOn = (read: Read | null, call: Readonly<Record<string, unknown>>): string | undefined | FeroError => {
-  const f = take(read, call, 'project', null)
-  if (f === undefined) return undefined
-  const project = checked('project', f, '')
-  return project instanceof FeroError ? project : inThis(read, project as string)
+const projectOn = (read: Read | null, call: Readonly<Record<string, unknown>>, resource: string): string | undefined | FeroError => {
+  const project = named('project', read, call, resource) as string | undefined | FeroError
+  if (project === undefined || project instanceof FeroError) return project
+  const run = named('run', read, {}, resource) as string | undefined | FeroError
+  return run instanceof FeroError ? run : inRun(project, run)
 }
 
-/** A project's name in this process's run. */
-const inThis = (read: Read | null, project: string): string | FeroError => {
-  const f = take(read, {}, 'run', null)
-  const run = f === undefined ? undefined : checked('run', f, '')
-  return run instanceof FeroError ? run : inRun(project, run as string | undefined)
-}
+/** The variable that names a run, for a hint. */
+export const RUN_VAR = 'FERO_RUN'
+
+/** The script this process was started with. */
+export const script = (): string => process.argv[1] ?? ''
 
 /** The first run of a folder. */
 export const FIRST = '1'
@@ -726,37 +719,31 @@ export const commandConfig = (sources?: Sources): CommandConfig | FeroError => {
     got['home'] = { folder: s.real(read.own.folder), project: read.own.project(), main: typeof main === 'string' && main.trim() !== '' ? main.trim() : null }
   }
   for (const key of ['project', 'run', 'hosts', 'rendezvous']) {
-    const f = take(read, {}, key, null)
-    const v = f === undefined ? undefined : checked(key, f, '')
+    const v = named(key, read, {}, '')
     if (v instanceof FeroError) return v
     if (v !== undefined) got[key] = v
   }
   return got as unknown as CommandConfig
 }
 
-/** `fero.connect(project)`'s project, read and checked. */
-export const connectProject = (project: unknown, sources?: Sources): string | FeroError => {
-  const read = layers(sources ?? sourcesFor(false), null, '')
-  if (read instanceof FeroError) return read
-  return projectOn(read, project === undefined ? {} : { project }) ?? missing('project', '')
-}
-
-/** What the cascade gives an open (5.7 pick 8): `server`, and a client's seeds, each when a layer but the call gave it. */
+/** What the cascade gives an open (pick 8): each part is read when it is asked for. */
 export interface OpenConfig {
   /** `server` from a flag, a variable or a file; undefined when the call gives it, or nothing. */
   readonly server: boolean | undefined
   /** Where `server` came from, as it is written there, when a layer but the call gave it. */
   readonly from: string | undefined
-  /** The call's `project` as this process runs it, in its run. */
-  readonly project: unknown
   /**
    * Where a client looks, from a flag, a variable or a file: `hosts`, or with none anywhere
    * `rendezvous`; undefined when the call gives it, or nothing.
    */
   seeds(): { readonly hosts: readonly string[] } | { readonly rendezvous: string } | undefined | FeroError
+  /** Those of the process's `keys` the call gives, each as the layers settle it (pick 9). */
+  given(keys: readonly string[]): Given | FeroError
+  /** The project of a client this open starts. */
+  project(): string | FeroError
+  /** What a server this open starts runs with. */
+  settings(): Settings | FolderSettings | FeroError
 }
-
-const CALL_ALONE = { server: undefined, from: undefined, seeds: () => undefined }
 
 /** The words of the client pin's refusals (V4-10): `server: false` keeps a resource a client. */
 export const PIN_HINT = 'server: false keeps a resource a client from any layer: drop one of the two.'
@@ -772,21 +759,13 @@ const readsFalse = (f: Found): boolean => {
 export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>>, world: boolean, sources?: Sources): OpenConfig | FeroError => {
   const resource = typeof name === 'string' ? name : String(name)
   const rung = rungOf(name)
-  const read = layers(sources ?? sourcesFor(world), rung, resource)
+  const s = sources ?? sourcesFor(world)
+  const read = layers(s, rung, resource)
   if (read instanceof FeroError) return read
-  const project = typeof call['project'] === 'string' ? inThis(read, call['project']) : call['project']
-  if (project instanceof FeroError) return project
-  if (read === null) return { ...CALL_ALONE, project }
-  const seeds: OpenConfig['seeds'] = () => {
-    const hosts = take(read, call, 'hosts', rung)
-    const [key, f] = hosts === undefined ? ['rendezvous', take(read, call, 'rendezvous', null)] as const : ['hosts', hosts] as const
-    if (f === undefined || f.from === 'call') return undefined
-    const v = checked(key, f, resource)
-    return v instanceof FeroError ? v : { [key]: v } as { hosts: readonly string[] } | { rendezvous: string }
-  }
-  const all = holders(read, call, 'server', rung)
+  const all = read === null ? [] : holders(read, call, 'server', rung)
   const top = all[0]
-  const server = top === undefined ? undefined : top.from === 'call' ? top.value : checked('server', top, resource)
+  const said = top === undefined || top.from === 'call' ? undefined : top
+  const server = said === undefined ? top?.value : checked('server', said, resource)
   if (server instanceof FeroError) return server
   // The client pin is sticky (V4-10): `server: true` over a `false` that any rung of this
   // resource holds is refused, naming both. Off, the higher rung's true is read, as the order says.
@@ -794,8 +773,29 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
     const pin = rule('config-cascade.2', () => all.find((f) => f !== top && readsFalse(f)), undefined)
     if (pin !== undefined) return config(resource, `server true from ${top?.said}, while server false from ${pin.said} keeps it a client`, PIN_HINT)
   }
-  if (top === undefined || top.from === 'call') return { server: undefined, from: undefined, project, seeds }
-  return { server: server as boolean, from: top.said, project, seeds }
+  return {
+    server: said === undefined ? undefined : server as boolean,
+    from: said?.said,
+    seeds: () => {
+      const hosts = take(read, call, 'hosts', rung)
+      const [key, f] = hosts === undefined ? ['rendezvous', take(read, call, 'rendezvous', null)] as const : ['hosts', hosts] as const
+      if (f === undefined || f.from === 'call') return undefined
+      const v = checked(key, f, resource)
+      return v instanceof FeroError ? v : { [key]: v } as { hosts: readonly string[] } | { rendezvous: string }
+    },
+    given: (keys) => {
+      const out: Record<string, unknown> = {}
+      for (const key of keys) {
+        if (inCall(call, key) === undefined) continue
+        const v = key === 'project' ? projectOn(read, call, resource) : named(key, read, call, resource)
+        if (v instanceof FeroError) return v
+        out[key] = v
+      }
+      return out
+    },
+    project: () => projectOn(read, call, resource) ?? missing('project', resource),
+    settings: () => settingsOf(s, read, call, resource),
+  }
 }
 
 /** The addon's file a variable names (`FERO_ADDON`, SHELL 2.13), for server/line.ts; undefined for none. */
@@ -804,68 +804,27 @@ export const addonNamed = (sources?: Sources): string | undefined => {
   return v === undefined || v === '' ? undefined : v
 }
 
-// ── The process's keys (`config-cascade.3`) ─────────────────────────────────────────
+// ── The process's keys (`config-cascade.3`) ─────────────────────────────────────────────────
 
-/** The keys this process runs with. */
-interface Keys { readonly project?: string, readonly hosts?: readonly string[], readonly me?: number, readonly dir?: string, readonly listen?: boolean }
+/** Keys of the process's, as a call gives them or a server runs with them. */
+export type Given = Readonly<Record<string, unknown>>
 
-/** One entry's keys, kept: whether its start or link still lives, and what was kept before it. */
-interface Held { readonly keys: Keys, live: boolean, readonly before: Held | null }
+/** What this process runs with now: its server's settings and its client's project, each null for none. */
+export interface Runs { readonly server: Given | null, readonly client: { readonly project: string } | null }
 
-/** What `keepServer` and `keepClient` give back: `drop()`, at a start that rejected, a stop or a close. */
-export interface Kept { drop(): void }
-
-/** The server's keys and the client's, each the latest kept that lives. */
-const slots: { server: Held | null, client: Held | null } = { server: null, client: null }
+const same = (a: unknown, b: unknown): boolean =>
+  Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((v, i) => v === b[i]) : Object.is(a, b)
 
 /**
- * Keeps `keys` in `slot` from now, before the start or link is made, so another entry in the
- * same tick meets them (`config-cascade.3`). Its drop puts back the latest entry kept before
- * it that still lives: a start that rejects "already started" leaves the running server's keys.
- */
-const keep = (slot: 'server' | 'client', keys: Keys): Kept => {
-  const mine: Held = { keys, live: true, before: slots[slot] }
-  slots[slot] = mine
-  return {
-    drop: () => {
-      mine.live = false
-      if (slots[slot] !== mine) return
-      let e = mine.before
-      while (e !== null && !e.live) e = e.before
-      slots[slot] = e
-    },
-  }
-}
-
-/** A server about to start with `s`: its keys are kept until the drop. */
-export const keepServer = (s: Settings): Kept => keep('server', { project: s.project, hosts: [...s.hosts], me: s.me, dir: s.dir, listen: true })
-
-/** A client about to link to `project`: its key is kept until the drop. */
-export const keepClient = (project: string): Kept => keep('client', { project })
-
-/** The project this process's server runs with; undefined while none does. */
-export const serverProject = (): string | undefined => slots.server?.keys.project
-
-const same = (a: unknown, b: unknown): boolean => {
-  const x = typeof a === 'string' && Array.isArray(b) ? [a] : a
-  return Array.isArray(x) && Array.isArray(b) ? x.length === b.length && x.every((v, i) => v === b[i]) : Object.is(x, b)
-}
-
-/** The process keys an entry or an open gives. */
-export type Given = Readonly<Partial<Record<'project' | 'hosts' | 'me' | 'dir' | 'listen', unknown>>>
-
-/**
- * The first process key in `given` unlike one this process runs with, refused `config`
+ * The first key of `given` unlike what this process runs with, refused `config`
  * (`config-cascade.3`; off, none is compared), or null.
  */
-export const unlike = (given: Given, resource: string): FeroError | null =>
+export const unlike = (given: Given, runs: Runs, resource: string): FeroError | null =>
   rule('config-cascade.3', () => {
-    for (const key of ['project', 'hosts', 'me', 'dir', 'listen'] as const) {
-      if (!Object.hasOwn(given, key) || given[key] === undefined) continue
-      for (const runs of [slots.server, slots.client]) {
-        const has = runs?.keys[key]
-        if (has === undefined || same(given[key], has)) continue
-        return config(resource, `${key} ${show(given[key])}, while this process runs with ${key} ${show(has)}`, `This process runs with one ${key}: give that one, or leave ${key} out.`)
+    for (const key of Object.keys(given)) {
+      for (const has of [runs.server, key === 'project' ? runs.client : null] as (Given | null)[]) {
+        if (has === null || same(given[key], has[key])) continue
+        return config(resource, `${key} ${show(given[key])}, while this process runs with ${has[key] === undefined ? `no ${key}` : `${key} ${show(has[key])}`}`, `This process runs with one ${key}: give that one, or leave ${key} out.`)
       }
     }
     return null

@@ -3,19 +3,20 @@
 // comes back. Under a world the runner drives it; here, Node's sockets do, through node.ts, the
 // one file that names a socket.
 //
-// `startClient(project)` makes the process's one `Client` and names it with `useClient`, so an
-// open with no client of its own runs on it. After each wake it is drained once, in a microtask;
-// each link it asks for is dialed, each socket's bytes are cut into frames by the length in
-// their header, and it is ticked every 10 ms on the steady clock (its lease's renews and its
-// deadlines). The tick holds nothing; while app code waits on the client (an open, a write, a
-// call, a held `done`, a `get()`) or a `connect()` link is open, the client holds the process with `hold()`, read after each
-// drain and each tick, and lets go once nothing waits (spec/SHELL.md 2.12). `stopClient()`
-// closes every link, stops the tick and lets go.
+// `startClient(project)` makes the process's one `Client` and names it with `useClient`, so each
+// open of the process runs on it. The first open calls it, and once the last resource opened on
+// it has ended it stops by itself, so the next open may start another. After each wake it is
+// drained once, in a microtask; each link it asks for is dialed, each socket's bytes are cut into
+// frames by the length in their header, and it is ticked every 10 ms on the steady clock (its
+// lease's renews and its deadlines). A tick and a socket hold nothing. While app code waits on
+// the client (an open, a write, a call, a held `done`, a `get()`) or a `connect()` link is open,
+// the client holds the process with `hold()`, read after each drain and each tick, and lets go
+// once nothing waits (spec/SHELL.md 2.12). `stopClient()` closes every link, stops the tick and lets go.
 import { Client } from './client.ts'
 import { CAP, HEAD } from './codec/frame.ts'
 import { useClient } from './index.ts'
 import { dial, hold, type Dialed } from './node.ts'
-import { every, mono } from './world.ts'
+import { every, mono, onlyLive } from './world.ts'
 
 /** How often the live client is ticked, in milliseconds. */
 export const TICK_MS = 10
@@ -138,10 +139,11 @@ interface Live {
 let live: Live | null = null
 
 /**
- * Makes this process's client for `project` and drives it on Node's sockets. Throws if one is
- * already running, under a world, and off Node.
+ * Makes this process's client for `project` and drives it on Node's sockets, until the last
+ * resource opened on it ends. Throws if one is already running, under a world, and off Node.
  */
 export const startClient = (project: string): Client => {
+  onlyLive('no client runs in this process; its runner gives it one')
   if (live !== null) throw new Error('fero: a live client already runs in this process')
   let queued = false
   const wake = (): void => {
@@ -164,7 +166,8 @@ export const startClient = (project: string): Client => {
     for (const x of d.dial) sockets.open(x.link, x.address)
     for (const f of d.frames) sockets.write(f.link, f.bytes)
     for (const x of d.close) sockets.close(x.link)
-    sync()
+    if (client.over) stopClient()
+    else sync()
   }
   const untick = every(TICK_MS, () => {
     client.tick(mono())
@@ -195,18 +198,5 @@ export const stopClient = (): void => {
   useClient(null)
 }
 
-/** What `fero.connect` resolves to (spec/SHELL.md 2.12): the link's end. */
-export interface LinkHandle {
-  /** Ends the live client: what is in flight is told `destroyed`. Twice, or after another link began, does nothing. */
-  close(): void
-}
-
-/**
- * `fero.connect(project)`: links this process's client to `project` and resolves to its handle.
- * What `startClient` threw rejects. The handle belongs to this link: once it is closed, or
- * another began, it never touches the other.
- */
-export const connect = async (project: string): Promise<LinkHandle> => {
-  const mine = startClient(project)
-  return { close: () => { if (live !== null && live.client === mine) stopClient() } }
-}
+/** The live client, or null while none runs. */
+export const liveClient = (): Client | null => live?.client ?? null
