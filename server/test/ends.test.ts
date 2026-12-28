@@ -57,3 +57,23 @@ test('whatever a handler throws or returns, its call ends in a hand-in the kerne
     })
   }
 })
+
+test('a kind 9 gathered before a close, for a write of a run the close ended, is passed over; one more after two whole turns is Node\'s fault', async () => {
+  await aroundMain({}, async (line, m) => {
+    let w: PromiseLike<unknown> | null = null
+    const o = await open(line, m, {
+      hold(_: unknown, ctx: Ctx) {
+        w = (ctx.at as { set(v: unknown): PromiseLike<unknown> }).set(1)
+        return new Promise(() => {})
+      },
+    })
+    await step(line, m, [CALL, callItem(9, 1, 'hold', null, [ROW])])
+    assert.equal(line.hands().length, 1)
+    assert.equal(await o.destroy(), true)
+    assert.match(String(await outcome(w!)), /unknown/)
+    const said: [number, Uint8Array] = [ANSWERS, answerItem(9, answer(1, DONE, { version: { epoch: 0, seq: 1 } }), 1, 1)]
+    await step(line, m, said)
+    m.turn()
+    await assert.rejects(step(line, m, said), /which no run of this life holds/)
+  })
+})

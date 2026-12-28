@@ -175,6 +175,8 @@ export class Main {
   #pending: { res: Res, items: ToldItem[], copied: number } | null = null
   /** The runs, by their call's link and ask, in the order they started. */
   readonly #runs = new Map<string, Run>()
+  /** The runs a close ended, by the same key, with the count of take loops begun then: a kind 9 gathered before the close may still come. */
+  readonly #runsClosed = new Map<string, number>()
   /**
    * Own asks handed in and kind 9 items taken for them in this life, for the counted pins
    * (5.4); also the calls run, the runs' entries handed in and their writes' kind 9 items.
@@ -372,6 +374,7 @@ export class Main {
     this.#tell()
     // A sub closed before this loop began: whatever Node held for it has come by now.
     for (const [sub, at] of this.#closed) if (at < loop) this.#closed.delete(sub)
+    for (const [k, at] of this.#runsClosed) if (at < loop) this.#runsClosed.delete(k)
     if (!took || this.#takers.length === 0) return
     const t = this.#takers
     this.#takers = []
@@ -411,6 +414,7 @@ export class Main {
           // A run's write: its handle ends (2.9).
           const k = runKey(it.link, it.ask)
           const run = this.#runs.get(k)
+          if (run === undefined && this.#runsClosed.has(k)) return
           if (run === undefined || !run.answered(it.number, it.said)) {
             throw new Error(`fero: an answer to write ${it.number} of the call ${it.ask} on link ${it.link}, which no run of this life holds`)
           }
@@ -742,6 +746,7 @@ export class Main {
         if (run.place.name !== name) continue
         run.closed()
         this.#runs.delete(k)
+        this.#runsClosed.set(k, this.#loops + 1)
       }
       line().close(r.number)
       // Its fresh points end with no item: each settles not reached (2.13).
