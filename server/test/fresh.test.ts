@@ -71,6 +71,16 @@ test('a fresh point of a resource the life has not opened throws', async () => {
   })
 })
 
+test('a fresh point of a resource whose kind 10 has not come throws, and makes no call 9', async () => {
+  // Under several threads the hub holds an open until its id is named (spec/HEAL.md 2.3), so
+  // call 9 then names a resource not open, the caller's fault.
+  await aroundMain({}, (line, m) => {
+    void m.open('orders')
+    assert.throws(() => m.point('orders'), /has not opened/)
+    assert.deepEqual(line.calls.filter((c) => c.call === 'fresh'), [])
+  })
+})
+
 test('the take reader reads kind 12 strictly', () => {
   const item = (bytes: number[]): Uint8Array => take([FRESH, Uint8Array.from(bytes)])
   assert.deepEqual(readItems(item([3, 0]), 7), [{ kind: FRESH, point: 3, reached: true }])
