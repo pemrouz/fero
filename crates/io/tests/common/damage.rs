@@ -15,10 +15,11 @@ use std::time::{Duration, Instant};
 use ::io::boot::Refusal;
 use ::io::dir::{self, Opened};
 use ::io::disk::{Disk, Hooked, Op as Call};
-use ::io::journal::{Buffer, Dials, Journal, Stop};
+use ::io::journal::{Buffer, Dials, Journal, Said, Stop};
 use ::io::reader::JournalReader;
 use ::io::segment::HEAD;
 use ::io::server::Server;
+use kernel::full::{Level, Space};
 use kernel::{Back, Restore, Row, RowBody};
 use wire::Reader;
 
@@ -38,6 +39,7 @@ pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
     ("bytes_inside_a_torn_batch_are_no_row", bytes_inside_a_torn_batch_are_no_row),
     ("a_second_torn_batch_is_not_looked_in", a_second_torn_batch_is_not_looked_in),
     ("a_disk_out_of_quota_is_a_full_disk", a_disk_out_of_quota_is_a_full_disk),
+    ("data_is_refused_before_a_quota_stops_the_journal", data_is_refused_before_a_quota_stops_the_journal),
     ("no_room_to_name_a_segment_is_a_full_disk", no_room_to_name_a_segment_is_a_full_disk),
     ("no_room_for_the_hosts_file_is_a_full_disk", no_room_for_the_hosts_file_is_a_full_disk),
     ("a_maker_paused_through_a_takeover_stops_dir_held", a_maker_paused_through_a_takeover_stops_dir_held),
@@ -230,6 +232,45 @@ fn a_disk_out_of_quota_is_a_full_disk() -> Result<(), String> {
     // The first segment, the reserve and one spare fit.
     let stop = written_until_a_stop(move |op, _| op == Call::Reserve && made.fetch_add(1, Ordering::AcqRel) >= 3)?;
     check!(matches!(&stop, Some(Stop::Full(f)) if f.code == 71), "the stop: {stop:?}");
+    Ok(())
+}
+
+/// `.15`: a quota with room for three segments, on a disk whose free count
+/// says a tebibyte. Data is refused before the journal stops `disk-full`,
+/// and taken again once the quota has room: a `Space` fed the journal's
+/// posts, as Node holds it, leaves its room level and comes back to it.
+fn data_is_refused_before_a_quota_stops_the_journal() -> Result<(), String> {
+    let (dir, made, over) = (Scratch::new(), AtomicU32::new(0), Arc::new(AtomicBool::new(true)));
+    let used = Arc::clone(&over);
+    let before = move |op, _: &Path| {
+        let fits = op != Call::Reserve || made.fetch_add(1, Ordering::AcqRel) < 3 || !used.load(Ordering::Acquire);
+        fits.then_some(()).ok_or_else(no_quota)
+    };
+    let disk: Arc<dyn Disk> = Arc::new(Hooked { hook: before, free: Some(1 << 40) });
+    let o = dir::open(disk, dir.path(), &opts(), hook().0).map_err(|e| format!("the open: {e}"))?;
+    let j = journal(&o, booted(&o)?.start)?;
+    let (mut r, mut space, mut wrote, mut marked) = (Rows::from(1), Space::new(), 0, 0);
+    let end = Instant::now() + Duration::from_secs(20);
+    for refused in [true, false] {
+        while (space.level() != Level::Room) != refused {
+            check!(Instant::now() < end, "20 s on, data is refused: {}, after {wrote} bytes of it", !refused);
+            // A row at a time, and none while data is refused.
+            if refused && marked == r.next - 1 {
+                let rows = r.entries(GA, 1, 900);
+                space.spent(rows[0].bytes());
+                wrote += rows[0].bytes();
+                send(&j, rows, true)?;
+            }
+            match j.said() {
+                Some(Said::Free(f)) => _ = space.told(f.free, f.written, f.reserve, f.threads, f.room),
+                Some(Said::Mark(m)) => marked = m.chain,
+                Some(Said::Stop(s)) => return Err(format!("none refused in {wrote} bytes of data, and then {s:?}")),
+                None => thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        over.store(false, Ordering::Release);
+    }
+    j.stop();
     Ok(())
 }
 
