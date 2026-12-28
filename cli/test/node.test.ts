@@ -56,6 +56,7 @@ await fero('orders', { server: true })
   const late = p.start(['late.ts'])
   assert.equal(await late.code, 1)
   assert.match(late.err.join('\n'), /the run 1 of this folder is up already/)
+  assert.match(late.err.join('\n'), /--fero\.run=<name> after its file/)
 
   // Ctrl-C on one, a kill of the other: each starts again on its rows, by either way.
   b.child.kill('SIGINT')

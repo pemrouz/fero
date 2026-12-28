@@ -325,7 +325,7 @@ const takeRun = async (w: Wanted, name: string): Promise<{ run: string, door: Do
     // A folder and its copy, one of them moved since, or two that FERO_PROJECT gives one name.
     const other = await askRun(project)
     if (other !== null && other !== 'silent' && other.home !== w.home.folder) throw config(name, `this folder's project, ${w.project}, runs from ${other.home}`, 'Stop that one first, or start this one with no .fero folder and a project of its own.')
-    if (w.run !== undefined) throw config(name, `the run ${w.run} of this folder is up already`, `Stop it first, or give this one another name: fero run --as <name>, or ${RUN_VAR}=<name> node <file>.`)
+    if (w.run !== undefined) throw config(name, `the run ${w.run} of this folder is up already`, 'Stop it first, or give this one another name: fero run --as <name>, or --fero.run=<name> after its file.')
   }
 }
 
