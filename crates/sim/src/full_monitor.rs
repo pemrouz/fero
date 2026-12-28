@@ -116,6 +116,8 @@ struct Of {
     /// Bytes of `out.frames` handed out on each link the world knows, since
     /// the last `Sent` the world owes for it.
     handed: BTreeMap<u32, u64>,
+    /// Of those, the bytes a client link's credit or socket holds back.
+    held: BTreeMap<u32, u64>,
     /// Bytes each link's next `Sent` must give, from the world's last count
     /// ([`Monitor::sents`]); a link closed since may get its `Sent` or not.
     due: BTreeMap<u32, (u64, bool)>,
@@ -128,6 +130,7 @@ impl Of {
     fn link_gone(&mut self, link: u32) {
         self.members.remove(&link);
         self.handed.remove(&link);
+        self.held.remove(&link);
         if let Some(d) = self.due.get_mut(&link) {
             d.1 = true;
         }
@@ -393,6 +396,18 @@ impl Monitor {
                 of.due.entry(link).or_insert((0, false)).0 += n;
             }
         }
+    }
+
+    /// Bytes a thread handed out on client link `link` that its credit or
+    /// socket holds back (`full_credit.rs`): owed no `Sent` while `held`,
+    /// and owed by the thread's next once they went. Only bytes handed and
+    /// not yet owed move, so a link that went in the step moves none.
+    pub fn hold(&mut self, server: u32, thread: u32, link: u32, n: u64, held: bool) {
+        let of = self.lives.entry(server).or_default().threads.entry(thread).or_default();
+        let (from, to) = if held { (&mut of.handed, &mut of.held) } else { (&mut of.held, &mut of.handed) };
+        let m = from.get(&link).map_or(0, |f| n.min(*f));
+        *from.entry(link).or_insert(0) -= m;
+        *to.entry(link).or_insert(0) += m;
     }
 
     /// An answer that carried a refusal, `code`; one that says `done` is
