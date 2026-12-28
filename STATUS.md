@@ -9,7 +9,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 | Slice | State |
 |---|---|
 | 0, ground | Done. Its verdicts are on [one sheet](probes/README.md). Owed: P7, the commit path on three separate disks, before the first release. |
-| 1, one write | Built, and [three servers](examples/20-kill-a-server/README.md) run: two killed in turn, no write lost. A server's groups share a fixed set of kernel threads (V5-71). Left: its speed. PERF-09 and PERF-11 miss on shared threads, and P4 with calls. Two cuts the rule did not keep, the owner kept: one seal over several inputs (V5-82), and the take made ahead, which brings P4's plain case within its bar (V5-85). |
+| 1, one write | Built, and [three servers](examples/20-kill-a-server/README.md) run: two killed in turn, no write lost. A server's groups share a fixed set of kernel threads (V5-71). Left: its speed. PERF-09 and PERF-11 miss on shared threads, and P4 with calls. Three cuts the rule did not keep, the owner kept: one seal over several inputs (V5-82), the take made ahead, which brings P4's plain case within its bar (V5-85), and a smaller tape (V5-97). |
 | 2, groups that heal | Under way ([spec/HEAL.md](spec/HEAL.md) 6). The kernel's half of G2 to G5 and G8 to G14 is built as pure state. Of it, a full disk works in a running server: data writes are refused `disk-full` while the disk is short and taken again once space is freed, and the test world's `short` is green on 200 seeds under both thread settings; and idle groups go quiet, stop ticking and let their kernel threads park, and the test world's `quiet` is green on 200 seeds under both thread settings; and each server keeps a table of the machines it knows, by a peer id made from the member name and the disk id, so a wiped dir comes back as a new peer and a member silent for 10 minutes is gone in health; a dir keeps each other host's disk id once it has heard it, so a host wiped after that is a new peer no copy gives a vote, and two servers that restart while the third is down elect; the test world in `io`'s form is green on `base`, `crash` and `quiet`, and on `wipe` but its end (`finish`), 200 seeds under both thread settings; nothing else is called yet. A server given a `rendezvous` address hosts its box's soft directory, or takes the host's place when it stops, and announces there each resource it holds; the TypeScript client given no `hosts` finds each resource there; a server asked for a name its dir holds but has not opened yet answers `retry` (V5-84); and the test world's `directory`, whose clients find through it, is green on 200 seeds under both thread settings. G1 is built: the test world's machines start late, die for good or come back wiped, and its `grow`, `heal` and `wipe` stay red until Node heals. G1's speed reading by HEAL 5.1's method missed, 4.6 % slower against a 2 % bar (the method's spread between rounds is about 3.5 %, and callgrind counts 0.66 % more instructions); the owner accepted the miss after the run (V5-80). |
 | 3, slot move | Not started. Two models hold ([models/slot-move](models/slot-move/README.md)). |
 | 4, full API | Under way ([spec/SURFACE.md](spec/SURFACE.md) 6). Built: config, versions on reads, ops and guards, batches, merges, rooms, `set(fn)`, `ttl` and `touch` (with no ttl too, V5-81), one notice a row a take (V5-72), locks and fences, rows tied to a session, resources that keep no rows (`rows: false`). |
@@ -21,15 +21,15 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 | Bar | Asked | Last read there |
 |---|---|---|
-| PERF-09, writes a second for each server | 500,000 | 412,000 on shared threads with delivery's three steps |
-| PERF-11, deliveries a second for each core | 3,000,000 | 1,154,000 on shared threads with delivery's three steps and a 5 ms wait |
-| P4's batch line in a live server, p99 | 0.3 ms | plain holds, 0.268 ms pooled; 0.94 ms with calls; on shared threads with delivery's three steps |
+| PERF-09, writes a second for each server | 500,000 | 445,000 with the smaller tape |
+| PERF-11, deliveries a second for each core | 3,000,000 | 1,137,000 |
+| P4's batch line in a live server, p99 | 0.3 ms | plain holds, 0.25 ms pooled; 1.02 ms with calls |
 | PK1 to PK3 and PK6, the kernel beside the best probe | [kernel DESIGN](crates/kernel/DESIGN.md) 5.6 | missed; owed by the first release (V5-63) |
 | E-62, a version's text | 50 ns | 55 to 61 ns |
 
 ## Next
 
-1. **Slice 1's speed:** delivery's round ([client/DESIGN.md](client/DESIGN.md) 2.10, "What a delivery costs") is done: its three steps and a 5 ms wait before a delivery took PERF-11 from 611,556 to 1,154,120 on the laptop (V5-91, V5-92). The disk round is read ([probes/disk](probes/disk/README.md)): of four designs one lifts PERF-09, by 11 %, and waits on the owner.
+1. **Slice 1's speed:** delivery's round ([client/DESIGN.md](client/DESIGN.md) 2.10, "What a delivery costs") is done: its three steps and a 5 ms wait before a delivery took PERF-11 from 611,556 to 1,154,120 on the laptop (V5-91, V5-92). The disk round is done too ([probes/disk](probes/disk/README.md)): of four designs one is in, a smaller tape, which took PERF-09 from 401,046 to 445,096 (V5-97).
 2. **Healing:** the kernel's pieces wired into Node, the shell and the test world, one example that kills a server and heals.
 3. **Full API:** app rules ([spec/SURFACE.md](spec/SURFACE.md) section 6), then credits, and methods that act alone (V5-69).
 4. **Clean-up:** the pages say what is true now; the code follows, a small step at a time. [tools/tidy.json](tools/tidy.json) names the files still over their cap.
@@ -44,6 +44,5 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 Each is written out, with a lean, in section 7.3 of its page, and is asked when its step is near.
 
-- **The smaller tape** ([card 0031](spec/cards/0031-smaller-tape.md)): 11 % more writes a second, kept though PERF-08 read worse?
 - **Full API** ([spec/SURFACE.md](spec/SURFACE.md) 7.3): the words users read in hints and refusals, a room write's answer, which web pages may open a link, a live `ctx.now()`, whether a throw nothing catches ends the server.
 - **Healing** ([spec/HEAL.md](spec/HEAL.md) 7.3): the recover call's words, the hint call, defaults users see, a power cut of a whole box.
