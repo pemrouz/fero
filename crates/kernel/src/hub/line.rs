@@ -355,7 +355,9 @@ impl Line {
             for (g, _) in got.iter_mut().zip(&threads).filter(|(_, &t)| t == FRONT) {
                 take_named(&mut g.items, &mut named);
             }
-            for (_, body) in got.iter().flat_map(|g| each(&g.items)).filter(|i| i.0 == wire::line::item::OPENED) {
+            // Only while an open founded here waits for its keep.
+            let look = if self.founding.is_empty() { &got[..0] } else { &got[..] };
+            for (_, body) in look.iter().flat_map(|g| each(&g.items)).filter(|i| i.0 == wire::line::item::OPENED) {
                 let mut r = Reader::new(body);
                 let bad = "kernel: a kind 10 item reads (SHAPES 10.3)";
                 if let Some(name) = self.founding.remove(&r.varint().expect(bad)) {
@@ -626,8 +628,7 @@ impl Line {
 /// Takes the front's kind 14 items, last in its gather, out of `items`:
 /// each open's number, its id and whether this server founds it.
 fn take_named(items: &mut Vec<u8>, named: &mut Vec<(u64, [u8; 16], bool)>) {
-    let bad = "kernel: the front's kind 14 item reads (SHAPES 10.3)";
-    let mut cut = items.len();
+    let (bad, mut cut) = ("kernel: the front's kind 14 item reads (SHAPES 10.3)", items.len());
     for (_, body) in each(items).filter(|i| i.0 == wire::line::item::NAMED) {
         cut -= 5 + body.len();
         let mut r = Reader::new(body);
