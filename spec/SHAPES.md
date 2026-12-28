@@ -835,6 +835,7 @@ Each item is a `u8` kind, a `u32` length and a body.
 | 12 a fresh point ended | call 9's point: its number `varint`, then `u8` 0 when this server's copy of every group of the resource has applied the read index Raft gave for it, or 1 when the point ended first, since some group knew no leader at the call or the point passed its deadline (server/DESIGN.md 2.13). A close of the resource ends its points with no item | N |
 | 13 more | no body: the last item of a take that stopped because the next item did not fit the caller's buffer. A take with no kind 13 left nothing behind. A take puts an item in only while kind 13's 5 bytes still fit after it, unless it is the last item, so kind 13 never comes alone. A first item too long for the buffer is the caller's fault, but kind 7 or 8 is given in parts, each with whole entries, kind 13 after each but the last (SHELL 2.8, "A take that does not fit") | N |
 | 14 an id named | *Slice 2's draft (HEAL 2.3):* the front's, last in its gather, for the hub alone: call 8's resource number `varint`, the id `id16`, then `u8` 1 when this server founds it, else 0. The hub takes it out, then hands form 10 | N |
+| 15 an open waits for a holder | *Slice 2's draft (HEAL 2.3, "Wired"):* the home group's Node's, once an open, when its home copy may not stand and has heard of no leader for 10 s from its open: call 8's resource number `varint`, then the wall time of the open, milliseconds `varint` | N |
 
 ### 10.4 The recorder's tape
 

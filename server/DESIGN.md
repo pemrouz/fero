@@ -260,7 +260,7 @@ The order in a gather:
 | 3 | 9, answers to own asks | |
 | 4 | 12, fresh points | the changes up to the point are told before it |
 | 5 | 1 and 11, a local reader's batches and end | |
-| 6 | 10, an open done | |
+| 6 | 10, an open done; 15, an open that waits for a holder | |
 | 7 | 2, a call | only once its resource's kind 10 has gone, which gives the resource's id and layout |
 
 A resource's changes that do not fit the caller's buffer are given in parts, cut between entries. Any other item, or a single entry, that does not fit an empty buffer is the caller's fault, and Node panics.
@@ -564,6 +564,8 @@ A server's own writes go through one client step object a life, the product's ow
 #### `fero.server` and `fero.connect`
 
 `fero.server(opts)` starts the process's one server and gives `{ stop, health }`. `fero.connect(project)` starts its one client (V5-60). Both keep their settings until the stop, the close or a start that fails, and hold later opens to them.
+
+An open whose home copy has heard of no leader for 10 s while it may not stand (kind 15, HEAL 2.3) is said once in the server's log, as one line that names the store's file for the name (`objects` beside the dir, SHAPES 6.1's name hash): its words are `holderLine`'s in `server/main.ts`, the one place they are made. Until a leader of that group is known, `health()` lists the open under `waits`: its name, the state `waits for a holder`, since when, and that file.
 
 `server/config.ts` alone reads flags, `FERO_` variables and `fero.opt.ts` files (`config-cascade.1`, `.2`; [SURFACE 5.7](../spec/SURFACE.md) has the order, the refusals and the client pin).
 
