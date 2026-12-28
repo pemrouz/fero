@@ -36,6 +36,7 @@ pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
     ("a_spare_or_reserve_flush_that_fails_condemns", a_spare_or_reserve_flush_that_fails_condemns),
     ("a_row_torn_in_its_batch_is_no_row_past_a_hole", a_row_torn_in_its_batch_is_no_row_past_a_hole),
     ("bytes_inside_a_torn_batch_are_no_row", bytes_inside_a_torn_batch_are_no_row),
+    ("a_second_torn_batch_is_not_looked_in", a_second_torn_batch_is_not_looked_in),
     ("a_disk_out_of_quota_is_a_full_disk", a_disk_out_of_quota_is_a_full_disk),
     ("no_damage_loses_a_row_in_silence", no_damage_loses_a_row_in_silence),
     ("a_second_power_cut_loses_no_row_boot_gave", a_second_power_cut_loses_no_row_boot_gave),
@@ -64,24 +65,25 @@ where
 /// `.16`: the first row of an older folder does not read. A later life
 /// named its first segment past it, so the row was read and flushed once:
 /// it is damage. Boot taints, and never takes the folder as empty, whether
-/// the later life wrote a row or none.
+/// the later life wrote a row or none, and when the bad row was the
+/// folder's only one.
 fn an_older_folder_whose_first_row_is_bad_taints() -> Result<(), String> {
-    for later in [0, 1] {
+    for (rows, later) in [(10, 0), (10, 1), (1, 0), (1, 1)] {
         let mut m = Machine::new();
         let (_d, _o, j, mut r) = first(&mut m)?;
-        let all = r.entries(GA, 10, 200);
+        let all = r.entries(GA, rows, 200);
         write_all(&j, &all, 5)?;
         j.stop();
         let (_d2, o2) = m.life()?;
         let j2 = journal(&o2, booted(&o2)?.start)?;
         if later > 0 {
-            write_all(&j2, &[r.hard(GA, 10)], 1)?;
+            write_all(&j2, &[r.hard(GA, 1)], 1)?;
         }
         j2.stop();
         let seg = m.path("retired-1/journal-1-1");
         flip(&seg, offset_of(&seg, 1).ok_or("row 1 is not there")? + 42);
         let (_d3, o3) = m.life()?;
-        let refusal = refused(&o3).map_err(|e| format!("{later} rows in the later life: {e}, of 10 flushed"))?;
+        let refusal = refused(&o3).map_err(|e| format!("{later} rows in the later life: {e}, of {rows} flushed"))?;
         let want = vec![(GA.resource, GA.group)];
         check!(matches!(&refusal, Refusal::Tainted { groups, .. } if *groups == want), "boot: {refusal:?}");
     }
@@ -175,8 +177,20 @@ fn bytes_inside_a_torn_batch_are_no_row() -> Result<(), String> {
     let (d, _o, j, mut r) = first(&mut m)?;
     let all = r.entries(GA, 3, 300);
     write_all(&j, &all, 3)?;
+    send(&j, vec![with_a_row_inside(4)?], false)?;
+    wait_row(&m.path("e1/journal-1-1"), 4)?;
+    j.stop();
+    d.tear(Tear::Prefix);
+    d.power_cut_now(Keep::Nothing);
+    let (_d2, o2) = m.life()?;
+    reads_as(&o2, &all)
+}
+
+/// Entry `chain` of group A, whose batch holds in its first half, as a
+/// value a user wrote, the bytes of a whole row numbered one higher.
+fn with_a_row_inside(chain: u64) -> Result<Row, String> {
     let mut inside = Vec::new();
-    ::io::journal::put(&mut inside, &Rows::from(5).hard(GB, 1), &mut ::io::journal::Offsets::default());
+    ::io::journal::put(&mut inside, &Rows::from(chain + 1).hard(GB, 1), &mut ::io::journal::Offsets::default());
     let mut batch = Vec::new();
     wire::batch::begin(&mut batch);
     batch.resize(100, 7);
@@ -184,11 +198,22 @@ fn bytes_inside_a_torn_batch_are_no_row() -> Result<(), String> {
     batch.resize(600, 7);
     let head = wire::batch::Head { resource: GA.resource, group: GA.group, term: 1, base: 10, time: 1 };
     wire::batch::seal(&mut batch, &head, 1).map_err(|e| format!("the batch: {e:?}"))?;
-    let torn = Row { chain: 4, group: GA, body: RowBody::Entry { index: 4, term: 1, batch } };
-    send(&j, vec![torn], false)?;
-    wait_row(&m.path("e1/journal-1-1"), 4)?;
+    Ok(Row { chain, group: GA, body: RowBody::Entry { index: chain, term: 1, batch } })
+}
+
+/// `.5`: two rows no flush covered, each torn inside its batch with its
+/// head on the disk. The second starts right where the first one's length
+/// ends, so it is known for a row, and a row's bytes inside its batch are a
+/// user's value as they are in the first: boot cuts the torn end.
+fn a_second_torn_batch_is_not_looked_in() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, _o, j, mut r) = first(&mut m)?;
+    let all = r.entries(GA, 3, 300);
+    write_all(&j, &all, 3)?;
+    send(&j, vec![with_a_row_inside(4)?, with_a_row_inside(5)?], false)?;
+    wait_row(&m.path("e1/journal-1-1"), 5)?;
     j.stop();
-    d.tear(Tear::Prefix);
+    d.tear(Tear::Quarters);
     d.power_cut_now(Keep::Nothing);
     let (_d2, o2) = m.life()?;
     reads_as(&o2, &all)
@@ -198,15 +223,27 @@ fn bytes_inside_a_torn_batch_are_no_row() -> Result<(), String> {
 /// next spare. The journal opens the reserve and then stops `disk-full`,
 /// and the next boot reads every row: the dir is not condemned.
 fn a_disk_out_of_quota_is_a_full_disk() -> Result<(), String> {
-    let dir = Scratch::new();
     let made = AtomicU32::new(0);
-    let o = open_hooked(&dir, move |op, _| {
-        // The first segment, the reserve and one spare fit.
-        if op == Call::Reserve && made.fetch_add(1, Ordering::AcqRel) >= 3 {
-            return Err(io::Error::from_raw_os_error(nix::errno::Errno::EDQUOT as i32));
-        }
-        Ok(())
-    })?;
+    // The first segment, the reserve and one spare fit.
+    let stop = written_until_a_stop(move |op, _| op == Call::Reserve && made.fetch_add(1, Ordering::AcqRel) >= 3)?;
+    check!(matches!(&stop, Some(Stop::Full(f)) if f.code == 71), "the stop: {stop:?}");
+    Ok(())
+}
+
+/// The error of a user's quota used up.
+fn no_quota() -> io::Error {
+    io::Error::from_raw_os_error(nix::errno::Errno::EDQUOT as i32)
+}
+
+/// Up to 100 rows written across segments, on a disk whose quota is used up
+/// at each call `over` names. The next boot must read every row. Gives the
+/// journal's stop, if one came.
+fn written_until_a_stop<F>(over: F) -> Result<Option<Stop>, String>
+where
+    F: Fn(Call, &Path) -> bool + Send + Sync + 'static,
+{
+    let dir = Scratch::new();
+    let o = open_hooked(&dir, move |op, path| if over(op, path) { Err(no_quota()) } else { Ok(()) })?;
     let j = small(&o, &booted(&o)?)?;
     let (mut r, mut sent, mut stop) = (Rows::from(1), Vec::new(), None);
     while stop.is_none() && sent.len() < 100 {
@@ -219,12 +256,14 @@ fn a_disk_out_of_quota_is_a_full_disk() -> Result<(), String> {
         stop = until(&j, r.next - 1).1;
     }
     j.stop();
-    check!(matches!(&stop, Some(Stop::Full(f)) if f.code == 71), "the stop: {stop:?}");
     o.life.release().map_err(|e| format!("the release: {e}"))?;
     let o2 = open_hooked(&dir, |_, _| Ok(()))?;
-    let got = rows_of(&booted(&o2)?);
+    let got = match boot_of(&o2) {
+        Ok(b) => rows_of(&b),
+        Err(e) => return Err(format!("the stop {stop:?}, then the next boot: {e:?}")),
+    };
     check!(got.len() + 1 >= sent.len() && got[..] == sent[..got.len()], "boot read {:?}", chains(&got));
-    Ok(())
+    Ok(stop)
 }
 
 /// Where each row of a segment file starts, and where the last one ends.

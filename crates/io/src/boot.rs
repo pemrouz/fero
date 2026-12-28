@@ -252,14 +252,20 @@ const LEAST: u64 = ROW_HEAD as u64 + 16;
 /// could reach in the bytes between; in a later segment, from its first
 /// chain number. When the bad row's head reads, only its batch is torn, and
 /// the look starts past its length: a user's value inside the batch may hold
-/// a row's bytes. None found: a torn end.
+/// a row's bytes. So it does past each row torn the same way that follows on
+/// it, since that one starts where a row must. None found: a torn end.
 fn rows_past(rest: &[u8], bad: u64, later: &[Found]) -> Vec<([u8; 16], u16)> {
     let mut groups = BTreeSet::new();
     let mut r = Reader::new(rest);
-    let start = match r.journal_row() {
-        Ok(row) if row.chain == bad => rest.len() - usize::try_from(r.left()).unwrap_or(0),
-        _ => 1,
-    };
+    let mut start = 1;
+    for chain in bad.. {
+        match r.journal_row() {
+            Ok(row) if row.chain == chain && !whole(&row) => {
+                start = rest.len() - usize::try_from(r.left()).unwrap_or(0);
+            }
+            _ => break,
+        }
+    }
     look(rest, start, (bad + 1, bad), &mut groups);
     for seg in later {
         let rows = seg.bytes.get(usize::try_from(HEAD).unwrap_or(45)..).unwrap_or_default();
