@@ -96,7 +96,7 @@ test('pay takes one tea', () => again('./pay-o12.case', { orders }))
 
 ```
 $ fero debug orders                            # running on this computer
-$ fero debug .fero/shop/m1 .fero/shop/m2       # the folders of stopped servers
+$ fero debug .fero/1/m1 .fero/1/m2             # the folders of stopped servers
 $ fero debug pay-o12.case                      # one saved call
 $ fero debug orders --at shop.example.com      # another machine: the network stage
 > watch refused                                # new lines as they come, until enter
