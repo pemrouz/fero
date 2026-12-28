@@ -409,11 +409,11 @@ fn row_5_a_call_number_used_again_across_the_groups_closes_the_link() {
         let of = s.events(0, t, |e| match e {
             Event::Frame { frame: f, .. } | Event::Part { frame: f, .. } => {
                 let f = frame::read(f, frame::CAP).ok()?;
-                Some(f.messages().filter(|m| m.verb == frame::ASK).count())
+                Some(u32::try_from(f.messages().filter(|m| m.verb == frame::ASK).count()).expect("a frame's asks"))
             }
             _ => None,
         });
-        taken += of.iter().sum::<usize>();
+        taken += of.iter().sum::<u32>();
         assert!(s.w().servers[0].threads[ix(t)].links.is_empty(), "thread {t} was told the link is down");
     }
     assert_eq!(taken, 1, "the first call alone is on a tape");

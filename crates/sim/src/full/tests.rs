@@ -390,7 +390,7 @@ fn a_cut_sits_below_every_copy_up_and_never_moves_down() {
         let mut at = BTreeMap::new();
         let (mut keys, mut rest) = (wire::value::Keys::default(), &out[..]);
         while !rest.is_empty() {
-            let len = usize::try_from(u32::from_le_bytes(rest[..4].try_into().expect("4 bytes"))).expect("a length");
+            let len = ix(u32::from_le_bytes(rest[..4].try_into().expect("4 bytes")));
             let b = wire::batch::read(&rest[..len], &mut keys).expect("a batch reads");
             for r in b.records() {
                 if let Some(slot) = record_slot(&r) {
