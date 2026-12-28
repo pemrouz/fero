@@ -326,7 +326,6 @@ export class Issuer {
 
   /** Record `q` of source slot `s` has run: `fn` settled. Its done mark, or an older one, may be due (2.5). */
   ran(s: number, q: number, caughtUp: boolean): void {
-    if (this.#stopped !== null) return
     const src = this.#srcOf(s, q)
     src.ran = q
     this.#caughtUp = caughtUp
