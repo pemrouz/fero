@@ -363,10 +363,10 @@ impl Line {
 
     /// Call 4: every thread's rows as one server's (SHAPES 10.5): the
     /// journal row with the journal thread's mark, each open group's row by
-    /// resource id and group, the front's link rows; whole rows, until the
-    /// first that does not fit. A group no thread gives a row of has no
-    /// copy yet (opened again, its journal being read), and is left out as
-    /// one thread leaves it out. Each thread is lent [`HEALTH_PAST`] bytes
+    /// resource id and group, the front's link rows, then its machine rows;
+    /// whole rows, until the first that does not fit. A group no thread
+    /// gives a row of has no copy yet (opened again, its journal being
+    /// read), and is left out as one thread leaves it out. Each thread is lent [`HEALTH_PAST`] bytes
     /// more than the caller's room, so a row it left out for want of room
     /// would start past that room here too, where no row goes.
     fn health(&mut self, buf: &mut [u8], door: &mut impl Door) -> u64 {
@@ -382,9 +382,10 @@ impl Line {
         out.extend_from_slice(&mark);
         let bad = "kernel: a thread's health rows read";
         // Each group's row by its body's first 18 bytes, and the front's
-        // link rows, as they came.
+        // link and machine rows, as they came: every thread's table holds
+        // the same machines.
         let mut groups: Vec<(&[u8], &[u8])> = Vec::new();
-        let mut links: Vec<&[u8]> = Vec::new();
+        let mut fronts: Vec<&[u8]> = Vec::new();
         for (&thread, g) in threads.iter().zip(&got) {
             let mut rd = Reader::new(&g.filled);
             while !rd.is_done() {
@@ -394,7 +395,7 @@ impl Line {
                 let body = rd.take(len).expect(bad);
                 match kind {
                     health::GROUP => groups.push((&body[..18], rd.since(from))),
-                    health::LINK if thread == FRONT => links.push(rd.since(from)),
+                    health::LINK | health::MACHINE if thread == FRONT => fronts.push(rd.since(from)),
                     _ => {}
                 }
             }
@@ -405,7 +406,7 @@ impl Line {
                 groups.iter().find(|(k, _)| k[..16] == id && k[16..] == group.to_le_bytes()).map(|(_, row)| *row),
             );
         }
-        rows.append(&mut links);
+        rows.append(&mut fronts);
         if len64(&out) > room {
             return 0;
         }

@@ -2612,8 +2612,8 @@ fn the_hub_s_marks_are_every_one_or_none() {
 }
 
 /// Call 4 through the hub: one journal row with the journal thread's mark,
-/// both groups' rows by group, the front's link rows alone; whole rows in
-/// every room, the same ones a longer room starts with.
+/// both groups' rows by group, the front's link and machine rows alone;
+/// whole rows in every room, the same ones a longer room starts with.
 #[test]
 fn the_hub_s_health_is_one_server_s_rows() {
     let (mut line, mut door) = hubbed(1);
@@ -2636,7 +2636,7 @@ fn the_hub_s_health_is_one_server_s_rows() {
         let len = r.varint().unwrap();
         rows.push((kind, r.take(len).unwrap().to_vec()));
     }
-    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), [3, 1, 1, 2]);
+    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), [3, 1, 1, 2, 5, 5]);
     assert_eq!(rows[0].1, [0xac, 0x02], "the journal thread's mark, 300");
     assert_eq!(rows[1].1[16..18], [0, 0]);
     assert_eq!(rows[2].1[16..18], [1, 0]);
@@ -2650,6 +2650,35 @@ fn the_hub_s_health_is_one_server_s_rows() {
         let end = *ends.iter().rev().find(|&&e| e <= room).unwrap();
         assert_eq!(read(room), whole[..end], "health in {room} bytes");
     }
+}
+
+/// Call 4 through the hub gives the machine rows one thread gives (SHAPES
+/// 10.5; HEAL 2.1, "Health"): one for each other machine, not one a
+/// thread, as the front's table holds it.
+#[test]
+fn the_hub_s_health_names_each_other_machine_once() {
+    let (mut line, mut door) = hubbed(1);
+    for t in &mut door.w.ts {
+        t.step(NodeIn::LinkUp { link: 7, hello: &hello(Role::Member, PEER) });
+    }
+    let machines = |bytes: &[u8]| {
+        let (mut r, mut rows) = (wire::Reader::new(bytes), Vec::new());
+        while !r.is_done() {
+            let kind = r.u8().unwrap();
+            let len = r.varint().unwrap();
+            let body = r.take(len).unwrap().to_vec();
+            rows.extend((kind == wire::line::health::MACHINE).then_some(body));
+        }
+        rows
+    };
+    let mut one = vec![0; 1 << 10];
+    door.w.ts[0].step(NodeIn::Line(LineCall::Health(&mut one)));
+    one.truncate(usize::try_from(door.w.ts[0].out.line).unwrap());
+    let mut all = vec![0; 1 << 10];
+    let n = line.call(4, &room(&all), &mut all, &mut door);
+    all.truncate(usize::try_from(n).unwrap());
+    assert!(!machines(&one).is_empty(), "the front knows another machine");
+    assert_eq!(machines(&all), machines(&one), "each other machine's row");
 }
 
 /// Call 4 while a resource opened again waits for its journal: a group no
@@ -2688,7 +2717,7 @@ fn a_group_being_restored_leaves_the_other_rows_of_the_hub_s_health() {
         }
         rows
     };
-    assert_eq!(kinds(&mut line, &mut door), [(3, 0), (2, 0)], "no copy on either thread");
+    assert_eq!(kinds(&mut line, &mut door), [(3, 0), (2, 0), (5, 0), (5, 0)], "no copy on either thread");
     // Group 1's journal first, then group 0's.
     let boot = |door: &mut Hubbed, t: usize| {
         let t = &mut door.w.ts[t];
@@ -2697,9 +2726,13 @@ fn a_group_being_restored_leaves_the_other_rows_of_the_hub_s_health() {
         t.step(NodeIn::Boot { first, last, end: true, rows: &rows });
     };
     boot(&mut door, 2);
-    assert_eq!(kinds(&mut line, &mut door), [(3, 0), (1, 1), (2, 0)], "group 1's row, with group 0 being restored");
+    assert_eq!(
+        kinds(&mut line, &mut door),
+        [(3, 0), (1, 1), (2, 0), (5, 0), (5, 0)],
+        "group 1's row, with group 0 being restored"
+    );
     boot(&mut door, 1);
-    assert_eq!(kinds(&mut line, &mut door), [(3, 0), (1, 0), (1, 1), (2, 0)]);
+    assert_eq!(kinds(&mut line, &mut door), [(3, 0), (1, 0), (1, 1), (2, 0), (5, 0), (5, 0)]);
 }
 
 /// The line's other calls through the hub: a name open already keeps its
