@@ -21,6 +21,10 @@
 //! and when flow learns that the fold took records of the slot that flow
 //! never saw (a gap in the slot's sequences, or a `Loaded` past them), as
 //! at a restart whose replay starts after the log's first entry.
+//!
+//! **A slot's last change dropped** rises with the floor, but passes over an
+//! outcome and a bare mark: a log reader past it has missed nothing. A state
+//! reader is held to the floor, since its place counts every record.
 
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;
@@ -30,6 +34,7 @@ use core::cell::{Cell, RefCell};
 use wire::batch::Checked;
 use wire::crc::crc32;
 use wire::num::ix;
+use wire::record::Body;
 
 use crate::delta::slot_of;
 use crate::effect::slice;
@@ -55,6 +60,9 @@ pub(crate) struct Entry {
     pub(crate) records_len: u64,
     /// SHAPES 5.3 field 8: how many records.
     pub(crate) count: u32,
+    /// Whether some record of it is no change, so `touched` may name a place
+    /// past a slot's last change.
+    pub(crate) bare: bool,
     /// SHAPES 5.3 field 6: its writer time, milliseconds since 1970.
     pub(crate) time: u64,
     /// The slots it touched, rising, each with the last sequence it gave
@@ -153,6 +161,25 @@ impl Entry {
     pub(crate) fn find(&self, key: &[u8]) -> Option<Rc<Part>> {
         let parts = self.parts.borrow();
         parts.binary_search_by(|p| p.key.as_slice().cmp(key)).ok().and_then(|k| parts.get(k)).cloned()
+    }
+
+    /// Raises each slot's place in `lost` to its last change in the batch. The
+    /// batch is walked again only where some record is no change.
+    pub(crate) fn lose(&self, mask: u16, lost: &mut [u64]) {
+        let mut raise = |slot: u16, seq: u64| {
+            if let Some(p) = lost.get_mut(ix(u32::from(slot))) {
+                *p = (*p).max(seq);
+            }
+        };
+        if !self.bare {
+            self.touched.iter().for_each(|&(slot, seq)| raise(slot, seq));
+        } else if let Ok(b) = wire::batch::open(&self.batch, self.checked) {
+            for rec in b.records() {
+                if let Body::Change { change, .. } = rec.body {
+                    raise(change.slot(mask), rec.seq);
+                }
+            }
+        }
     }
 
     /// Whether the batch holds a record past `cursor` in any slot it
