@@ -508,8 +508,8 @@ const show = (v: unknown): string => {
 
 /** Whether `s` is `ip:port`, an IPv6 address in brackets. */
 const isIpPort = (s: string): boolean => {
-  const [, v4, port] = /^(?:(\d{1,3}(?:\.\d{1,3}){3})|\[[0-9A-Fa-f:.]+\]):(\d{1,5})$/.exec(s) ?? []
-  return Number(port) <= 65_535 && (v4 === undefined || v4.split('.').every((n) => Number(n) <= 255))
+  const [, v4, v6, port] = /^(?:(\d{1,3}(?:\.\d{1,3}){3})|(\[[0-9A-Fa-f:.]+\])):(\d{1,5})$/.exec(s) ?? []
+  return Number(port) <= 65_535 && (v4 === undefined ? URL.canParse(`http://${v6}`) : v4.split('.').every((n) => Number(n) <= 255 && String(Number(n)) === n))
 }
 
 /** A key's value checked against its row (pick 7): the value, or why it is bad. */
