@@ -326,3 +326,23 @@ test('T3: what waited behind a tied write that ended goes at once, for its sessi
   for (const x of writes(s)) await answer(s, x, { version: { epoch: 0, seq: Number(x.ask.numbers.number) } })
   await Promise.all([behind, last])
 })
+
+test('T3: a tied write that ended frees only its own slot of its own resource: what waits behind another tied write waits on (5.17 pick 2)', async () => {
+  const { s, f } = await leased(true)
+  const g = await opened(s)
+  const stock = await opened(s, 'stock')
+  const [k, other] = [keyIn(0), keyIn(0, 1)]
+  const left = [f.set([other], 1, { while: 'session' }), stock.set([k], 2, { while: 'session' })]
+  const tied = g.set([k], 3, { while: 'session' })
+  left.push(f.set([other], 4), stock.set([k], 5))
+  const behind = f.set([k], 6)
+  s.pump()
+  assert.equal(writes(s).length, 0, 'each waits behind a tied write')
+  await g.destroy()
+  await settle()
+  assert.equal((await fails(tied)).code, 'destroyed')
+  assert.deepEqual(writes(s).map((x) => writeOf(x).change.value), [6])
+  await answer(s, writes(s)[0] as Got, { version: { epoch: 0, seq: 1 } })
+  await behind
+  for (const w of left) assert.equal(await settled(w), false)
+})
