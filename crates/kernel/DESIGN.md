@@ -437,7 +437,7 @@ A drop is 2.7's.
 
 Two cuts that read the name only when the ask's own stream has a live run were built, counted and taken out. The first cost a plain write more with link-time optimisation. The second saved 158 to 284 instructions an ask at 1 to 64 running calls and cost 226 more at 256; 5.6's rule cannot keep it, since PK1's frame runs no call. Whether to take it is 7.3 item 17.
 
-This section is held by `tests/judge.rs`, `calls.rs`, `hand.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by the runs of `crates/sim/src/beside.rs`.
+This section is held by `tests/judge.rs`, `calls.rs`, `hand.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by the runs of `crates/sim/src/beside.rs`. `mix.rs` and `mix_calls.rs` hold it to a plain model of their own, `tests/mixes/`.
 
 ### 2.6 The tail
 
