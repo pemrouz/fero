@@ -15,7 +15,7 @@
 //! - a `MsgStorageApply` gives its entries to apply, and its answer steps
 //!   back in once Node has applied them.
 
-mod grant;
+pub(crate) mod grant;
 pub(crate) mod hush;
 pub(crate) mod log;
 mod peers;

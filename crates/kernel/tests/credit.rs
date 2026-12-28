@@ -23,6 +23,8 @@
 //!   answer its own group's, of two groups in one step. Red on: the relay
 //!   passing none; a call tagged as a write; the local link given one; a
 //!   copy that does not lead giving one; one group's grant read for both.
+//! - The line itself (`kernel::grant_line`), at its edges and against the
+//!   line as first worked out. Red on the quarter moved by a byte.
 
 extern crate alloc;
 
@@ -416,6 +418,60 @@ fn the_grant_follows_the_uncommitted_bytes_down_to_1_and_back() {
 #[test]
 fn p5_admission_credits_3_switched_off_bites() {
     rule::copy::bites("admission-credits.3", "the_grant_follows_the_uncommitted_bytes_down_to_1_and_back");
+}
+
+/// The line alone (`kernel::grant_line`) at its edges: a most of 256, 512,
+/// 1 and 0 under a 16 MiB cap, at the quarter and a byte past it, at the
+/// cap, a byte short of it and past it; a cap of 0, which is none; and
+/// `u64::MAX` as the most, the cap and the bytes. Then, at every size of
+/// each cap up to 64 bytes, the line as it was first worked out: 1 plus
+/// the most less one's share of the cap's room left. Red on the quarter
+/// moved by a byte either way.
+#[test]
+fn the_line_at_its_edges() {
+    use kernel::grant_line as line;
+    const M: u64 = u64::MAX;
+    let cap: u64 = 16 << 20;
+    let (q, half) = (cap / 4, (cap - cap / 4) / 2);
+    let rows = [
+        (256, 0, 256),
+        (256, q, 256),
+        (256, q + 1, 255),
+        (256, q + half, 128),
+        (256, cap - 1, 1),
+        (256, cap, 1),
+        (256, cap + 1, 1),
+        (256, M, 1),
+        (512, q, 512),
+        (512, q + 1, 511),
+        (512, q + half, 256),
+        (512, cap, 1),
+        (1, 0, 1),
+        (1, q + 1, 1),
+        (1, cap, 1),
+        (0, 0, 1),
+        (0, cap, 1),
+    ];
+    for (most, used, want) in rows {
+        assert_eq!(line(most, cap, used), want, "most {most}, {used} bytes of {cap}");
+    }
+    for used in [0, 1, cap, M] {
+        assert_eq!(line(256, 0, used), 256, "{used} bytes under no cap");
+    }
+    assert_eq!(line(M, M, M / 4), M);
+    assert_eq!(line(M, M, M / 4 + 1), M - 2);
+    assert_eq!(line(M, M, M / 2), 12_297_829_382_473_034_410);
+    assert_eq!(line(M, M, M), 1);
+    assert_eq!(line(256, M, M / 4 + 1), 255);
+    for cap in 1..=64u64 {
+        let (q, span) = (cap / 4, cap - cap / 4);
+        for most in [1, 2, 3, 256, 512] {
+            for used in 0..=cap + 2 {
+                let first = 1 + (most - 1) * (span - (used.clamp(q, cap) - q)) / span;
+                assert_eq!(line(most, cap, used), first, "most {most}, {used} bytes of {cap}");
+            }
+        }
+    }
 }
 
 /// What the frame of a write's grant puts on its answers (spec/SURFACE.md

@@ -461,8 +461,7 @@ impl Node {
                 Some(n) => self.hand_answer(number, a.reply.link, a.reply.ask, n, &said),
                 None => {
                     let owed = (a.reply.tag & OWED != 0).then_some(number);
-                    let grant = grant.filter(|_| a.reply.tag & WRITE != 0);
-                    self.answer_with(a.reply.link, &said, owed, grant, out);
+                    self.answer_with(a.reply.link, &said, owed, grant.filter(|_| a.reply.tag & WRITE != 0), out);
                 }
             }
         }
