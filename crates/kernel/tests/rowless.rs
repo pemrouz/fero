@@ -19,6 +19,7 @@
 //! test at the end).
 
 mod common;
+use common::kept;
 
 use common::ask::{add, ask, batch, obj, op, remove, room, set, touch, v, Ask, What, DERIVER, G, O};
 use common::bench::{refused, Bench, Said};
@@ -37,11 +38,6 @@ use wire::{Keys, Reader};
 /// The names these rows open, each founded in an earlier life, so each
 /// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
 const KNOWN: &[kernel::Known<'static>] = &[kept("orders")];
-
-/// The id file of `name`, kept, its id the name's hash.
-const fn kept(name: &'static str) -> kernel::Known<'static> {
-    kernel::Known::kept(name, kernel::name_hash("shop", name))
-}
 
 /// A copy of a group that keeps no rows, told so as Node tells it at the
 /// open, before anything else.

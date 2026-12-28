@@ -10,6 +10,7 @@
 extern crate alloc;
 
 mod common;
+use common::kept;
 
 use common::peers::{self, hello_to};
 use kernel::{
@@ -25,11 +26,6 @@ use wire::tape::Header;
 /// The names these rows open, each founded in an earlier life, so each
 /// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
 const KNOWN: &[kernel::Known<'static>] = &[kept("orders"), kept("items"), kept("gone")];
-
-/// The id file of `name`, kept, its id the name's hash.
-const fn kept(name: &'static str) -> kernel::Known<'static> {
-    kernel::Known::kept(name, name_hash("shop", name))
-}
 
 /// Each id marked in `announce.rs`, and a row its off form must turn red.
 /// HEAL 4's tests: `.1`, "a live copy not found"; `.3`, "a new host's

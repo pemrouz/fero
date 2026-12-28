@@ -27,6 +27,7 @@
 //! binary, which must fail (RP1 to RP4; the kernel's DESIGN 5.4, gate 10).
 
 mod common;
+use common::kept;
 
 use common::golden::{golden, hex};
 use common::peers::{self, framed, hello, hello_to, Peers, Raft};
@@ -44,11 +45,6 @@ use wire::tape::{self, Event, Header};
 /// The names these rows open, each founded in an earlier life, so each
 /// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
 const KNOWN: &[kernel::Known<'static>] = &[kept("orders")];
-
-/// The id file of `name`, kept, its id the name's hash.
-const fn kept(name: &'static str) -> kernel::Known<'static> {
-    kernel::Known::kept(name, name_hash("shop", name))
-}
 
 /// The header of `tape-header.txt`.
 const HEADER: Header = Header { epoch: 3, member: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] };

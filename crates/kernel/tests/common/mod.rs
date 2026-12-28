@@ -24,6 +24,28 @@ pub mod notices;
 pub mod peers;
 pub mod writer;
 
+/// The names `raft_door.rs` and `threads.rs` open, each founded in an
+/// earlier life, so each opens at once (spec/HEAL.md 2.3, "Wired in Node
+/// and `io`").
+pub const KNOWN: &[kernel::Known<'static>] = &[
+    kept("#sessions"),
+    kept("orders"),
+    kept("totals"),
+    kept("items"),
+    kept("carts"),
+    kept("late"),
+    kept("later"),
+    kept("a"),
+    kept("b"),
+    kept("c"),
+    kept("d"),
+];
+
+/// The id file of `name`, kept, its id the name's hash.
+pub const fn kept(name: &'static str) -> kernel::Known<'static> {
+    kernel::Known::kept(name, kernel::name_hash("shop", name))
+}
+
 /// A new group. In a copy run with a rule off, that rule goes off first.
 pub fn group(o: &GroupOpts) -> Group {
     arm();

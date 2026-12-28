@@ -44,15 +44,6 @@ use std::path::Path;
 
 use scan::heap::{Source, MAKES};
 
-/// The names these rows open, each founded in an earlier life, so each
-/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
-const KNOWN: &[kernel::Known<'static>] = &[kept("orders")];
-
-/// The id file of `name`, kept, its id the name's hash.
-const fn kept(name: &'static str) -> kernel::Known<'static> {
-    kernel::Known::kept(name, kernel::name_hash("shop", name))
-}
-
 /// The files a record runs through: the door, the judge and its walk of
 /// the log end, a call's take and the calls that run, a hand-in, a batch
 /// judged whole, the open batch and the seal, the tail, the apply and the
@@ -179,6 +170,11 @@ fn a_record_runs_through_no_word_that_makes_a_heap_block() {
 
 #[cfg(feature = "tally")]
 mod common;
+
+/// The names these rows open, each founded in an earlier life, so each
+/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
+#[cfg(feature = "tally")]
+const KNOWN: &[kernel::Known<'static>] = &[common::kept("orders")];
 
 /// With the `tally` feature: the room of every buffer through steady
 /// records.
@@ -1117,7 +1113,7 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
     files.sort();
     assert_eq!(
         files,
-        ["hush.rs", "log.rs", "mod.rs", "peers.rs", "ping.rs", "verbs.rs"],
+        ["dials.rs", "hush.rs", "log.rs", "mod.rs", "peers.rs", "ping.rs", "verbs.rs"],
         "a new file of src/consensus/ joins the list"
     );
     let mut found: Vec<(String, &str, u32)> = Vec::new();

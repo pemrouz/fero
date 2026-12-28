@@ -42,6 +42,7 @@
 
 mod ahead;
 mod common;
+use common::KNOWN;
 
 extern crate alloc;
 
@@ -63,26 +64,6 @@ use wire::raft::Kind;
 use wire::tape::{self, put_sessions, read_hand, Hand, Header};
 use wire::value::{put_value, Value};
 use wire::Keys;
-
-/// The names these rows open, each founded in an earlier life, so each
-/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
-const KNOWN: &[kernel::Known<'static>] = &[
-    kept("#sessions"),
-    kept("orders"),
-    kept("items"),
-    kept("carts"),
-    kept("late"),
-    kept("later"),
-    kept("a"),
-    kept("b"),
-    kept("c"),
-    kept("d"),
-];
-
-/// The id file of `name`, kept, its id the name's hash.
-const fn kept(name: &'static str) -> kernel::Known<'static> {
-    kernel::Known::kept(name, name_hash("shop", name))
-}
 
 /// The cluster: this server is number 0, third by peer id.
 const MEMBERS: [Member<'static>; 3] = [

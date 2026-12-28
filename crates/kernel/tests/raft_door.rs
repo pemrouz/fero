@@ -33,15 +33,7 @@ use wire::{Keys, Refused};
 mod common;
 use common::golden::{golden_names, golden_said};
 use common::peers::{framed, hello};
-
-/// The names these rows open, each founded in an earlier life, so each
-/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
-const KNOWN: &[kernel::Known<'static>] = &[kept("orders"), kept("totals")];
-
-/// The id file of `name`, kept, its id the name's hash.
-const fn kept(name: &'static str) -> kernel::Known<'static> {
-    kernel::Known::kept(name, name_hash("shop", name))
-}
+use common::KNOWN;
 
 /// This server, number 0, and its two peers, numbers 1 and 2.
 const ME: [u8; 16] = [1; 16];
@@ -65,7 +57,7 @@ const TO_OTHER: u32 = 3;
 
 const NAME: &str = "orders";
 
-fn id() -> [u8; 16] {
+const fn id() -> [u8; 16] {
     name_hash("shop", NAME)
 }
 
@@ -219,8 +211,7 @@ struct T {
 }
 
 impl T {
-    /// This server with the dials `raft`, `NAME` open, its two peers' member
-    /// links up.
+    /// This server with the dials `raft`, `NAME` open, its two peers' member links up.
     fn new(raft: Dials) -> T {
         common::arm();
         let mut t = T {
@@ -310,8 +301,7 @@ impl T {
         self.out.closed.clone()
     }
 
-    /// One frame of `messages` from a member, which closes nothing; what
-    /// Node sent.
+    /// One frame of `messages` from a member, which closes nothing; what Node sent.
     fn heard(&mut self, link: u32, messages: &[u8]) -> Vec<(u32, V)> {
         assert_eq!(self.frame(link, messages), []);
         self.sent()
