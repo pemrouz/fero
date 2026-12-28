@@ -308,3 +308,45 @@ test('once each address a directory listed is dropped or has failed, the next lo
     assert.equal((await p).name, 'orders')
   }
 })
+
+test('a check answered while a lookup is out starts the wait again too: the next empty listing is asked again after 100 ms (HEAL 2.13)', async () => {
+  const s = new Script()
+  s.listed.set('orders', ['x']).set('#sessions', ['x'])
+  const p = open('orders', {}, s.client)
+  s.pump()
+  const f = await p
+  const lookups = (): number => asked(s).filter((n) => n === 'orders').length
+  const until = async (done: () => boolean | Promise<boolean>, what: string): Promise<void> => {
+    for (let i = 0; i < 400 && !(await done()); i++) s.tick(50)
+    assert.ok(await done(), what)
+  }
+  // Each member fails and the directory lists nothing, until the wait is long.
+  s.listed.delete('orders')
+  s.refuse.add('a').add('b').add('c')
+  const w = f.set([keyIn(0)], 1)
+  s.pump()
+  await until(() => lookups() >= 6, 'lookups while every member has failed')
+  // A member answers a check while a lookup is out; then the listing comes, naming nothing.
+  s.auto.listings = false
+  const before = lookups()
+  await until(() => lookups() > before, 'a lookup left out')
+  const out = s.lookups.at(-1) as Script['lookups'][number]
+  s.refuse.clear()
+  await until(() => settled(w), 'the write went to a member')
+  s.listing(out.link, out.number, [])
+  s.flush()
+  s.pump()
+  // Each member fails once more: a lookup goes at once, and the one after it 100 ms on.
+  s.auto.listings = true
+  const again = lookups()
+  s.refuse.add('a').add('b').add('c')
+  for (const m of ['a', 'b', 'c']) s.drop(s.linkTo(m))
+  const v = f.set([keyIn(0)], 2)
+  s.pump()
+  await until(() => lookups() > again, 'a lookup once each member failed again')
+  const at = s.now
+  await until(() => lookups() > again + 1, 'a second lookup')
+  assert.ok(s.now - at <= LOOK_MS, `the second lookup went ${s.now - at} ms after the first, not ${LOOK_MS}`)
+  s.refuse.clear()
+  await until(() => settled(v), 'the second write')
+})

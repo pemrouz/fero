@@ -94,10 +94,9 @@ export class Seeds {
    */
   answered(check: CheckAnswer): void {
     if (!this.finds) return
-    if (this.on === null) {
-      this.at = null
-      this.wait = 0
-    } else this.#stale = true
+    this.wait = 0
+    if (this.on === null) this.at = null
+    else this.#stale = true
     rule('soft-directory.9', () => {
       const members: string[] = []
       for (const g of check.groups) for (const m of g.members) if (!members.includes(m.address)) members.push(m.address)
