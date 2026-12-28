@@ -625,15 +625,27 @@ test('a kind 8 item\'s rows must rise (SHAPES 10.3 kind 8)', () => {
   assert.throws(() => k.tell(twice, [{ kind: AGAIN, body: twice }]), /names row 1 after row 1/)
 })
 
-test('a take with a listened item and a lean one is Node\'s fault', () => {
-  const { k, log } = withTeller()
+test('a lean item beside a listened one is passed over: its group\'s thread made its take before it heard data listen (DESIGN 2.8)', () => {
   const w = new Writer(32)
   w.u8(4); w.varint(0); putPosition(w, 0, 9); putValue(w, 3); w.u8(0)
   const at = w.n
   w.u8(0); w.varint(1024); putPosition(w, 0, 10)
   const bytes = w.copy()
-  assert.throws(() => k.tell(bytes, [{ kind: NOTICES, body: bytes.subarray(0, at) }, { kind: NOTICES, body: bytes.subarray(at) }]), /listened and lean items/)
-  assert.deepEqual(log, [], 'nothing was told: the items are read whole first')
+  const listened = { kind: NOTICES, body: bytes.subarray(0, at) } as const
+  const lean = { kind: NOTICES, body: bytes.subarray(at) } as const
+  for (const items of [[listened, lean], [lean, listened]]) {
+    const rows: number[] = []
+    const { k, log } = withTeller({ notice: ((_f: number, num: number) => { rows.push(num) }) as never })
+    k.tell(bytes, items)
+    assert.deepEqual(log, ['begin', 'end'])
+    assert.deepEqual(rows, [0], 'only the listened item\'s row is told')
+  }
+  const two = new Writer(32)
+  two.u8(0); two.varint(1024); putPosition(two, 0, 10)
+  two.u8(4); two.varint(1025); putPosition(two, 0, 11); putValue(two, 3); two.u8(0)
+  const bad = two.copy()
+  const { k } = withTeller()
+  assert.throws(() => k.tell(bad, [{ kind: NOTICES, body: bad }]), /a lean take with a row before/, 'one item\'s notices still agree')
 })
 
 test('a pass whose cursor does not rise is refused, not made again for ever', () => {
