@@ -512,6 +512,9 @@ impl Node {
             let stamp = clock.max(h.g.time.end);
             let s = &self.sessions;
             let table = &s.groups[g];
+            // The sessions with a remove out, in order: thousands may be, and
+            // each lease that has lapsed is looked up.
+            let leaving: BTreeSet<u64> = s.out.values().map(|o| o.session).collect();
             let mut due: Vec<(u64, Version)> = Vec::new();
             for &(time, session) in &table.ends {
                 // A lease ends at its writer time and the span. Off (N16),
@@ -519,7 +522,7 @@ impl Node {
                 if !rule!("writer-time.6", stamp > time.saturating_add(s.session_ms), off = false) {
                     break;
                 }
-                if !s.out.values().any(|o| o.session == session) {
+                if !leaving.contains(&session) {
                     due.push((session, table.rows[&session].version));
                 }
             }
@@ -548,8 +551,9 @@ impl Node {
     }
 
     /// The removes of the leases `due` in group `group` of `#sessions`,
-    /// each guarded at the version held, judged by the group in one step;
-    /// then their answers.
+    /// each guarded at the version held, judged by the group in one step,
+    /// or in more when one batch does not hold them all (`links.4`); then
+    /// their answers.
     fn write_lapses(&mut self, number: u64, group: u16, due: &[(u64, Version)], out: &mut NodeOut) {
         let s = &mut self.sessions;
         let mut bytes: Vec<Vec<u8>> = Vec::with_capacity(due.len());
@@ -582,8 +586,7 @@ impl Node {
                 Ask { reply: Reply { link: LAPSE_LINK, tag: 0, ask, session: stream }, parts }
             })
             .collect();
-        self.step_judged(number, group, Input::Asks(&asks), "kernel: #sessions is open");
-        self.answers(number, out);
+        self.judge_group(number, group, &asks, "kernel: #sessions is open", out);
     }
 
     /// An answer to one of the writer's removes: `done` raises its slot's

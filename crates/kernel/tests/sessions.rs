@@ -11,7 +11,7 @@
 //! - A remove answered but `done` or `conflict` is made again with a new
 //!   number.
 //! - A lease ends by the members' clocks, a leader's own wall clock wrong or
-//!   not.
+//!   not; and more leases than one batch holds the removes of all lapse.
 //! - Seeded runs of leases, lapses, tied rows and ttls, with late commits,
 //!   lost leads and a wrong wall clock, against the log read as a model.
 //! - The feed: every other group, at the remove's apply and not before,
@@ -621,6 +621,39 @@ fn a_lease_ends_by_the_members_clocks_not_the_leaders_own() {
         assert_eq!(t.proposed(SESSIONS, 0), [lapse(7, s, 1)], "own clock {own}: past its end");
         t.done();
     }
+}
+
+/// More leases than one batch holds the removes of (`links.4`) lapse at one
+/// tick: each gets its remove, over as many batches as they need, and
+/// each session ends.
+#[test]
+fn more_leases_than_one_batch_lapse_at_one_tick() {
+    const LEASES: usize = 45_000;
+    let mut t = T::new(7);
+    t.gain(SESSIONS, 0);
+    let sessions: Vec<u64> = (1..).filter(|&s| group_of(&lease(s)) == 0).take(LEASES).collect();
+    for some in sessions.chunks(5_000) {
+        let mut m = Vec::new();
+        for &s in some {
+            m.extend(t.message(&set(SESSIONS, &[&lease(s)], s, 1)));
+        }
+        t.step(NodeIn::Frame { link: LINK, bytes: &framed(&m) });
+        t.commit(SESSIONS, 0);
+    }
+    assert_eq!(t.said().iter().filter(|a| a.1 == DONE).count(), LEASES, "every lease registered");
+    // One tick past their end, one while the removes wait, and a few more:
+    // each lease has one remove.
+    let mut gone = Vec::new();
+    for k in 0..3 {
+        t.tick(2 + SESSION_MS + k);
+        t.tick(2 + SESSION_MS + k);
+        gone.extend(t.proposed(SESSIONS, 0).into_iter().flat_map(|r| r.rows));
+        t.commit(SESSIONS, 0);
+    }
+    gone.sort_unstable();
+    let want: Vec<String> = sessions.iter().map(|&s| lease(s)).collect();
+    assert!(gone == want, "{} of {LEASES} leases past their end were removed", gone.len());
+    t.done();
 }
 
 /// The log of a seeded run, read batch by batch in the order committed, as
