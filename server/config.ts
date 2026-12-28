@@ -75,10 +75,12 @@ export const fileText = (file: string): string | null => {
   }
 }
 
-/** The run this process took in its folder (folder.ts), kept for its life as if `FERO_RUN` had named it. */
-let taken: string | undefined
-export const joinRun = (run: string): void => { taken = run }
-export const runTaken = (): string | undefined => taken
+/** The run this process is in, and the project it is of: the one its last server took in its folder (folder.ts). */
+let taken: { readonly project: string, readonly run: string } | undefined
+export const joinRun = (project: string, run: string): void => { taken = { project, run } }
+/** A server set by hand runs as `project`: it is in no run, unless it started beside a client that is. */
+export const leaveRun = (project: string): void => { if (taken !== undefined && project !== inRun(taken.project, taken.run)) taken = undefined }
+export const runTaken = (): string | undefined => taken?.run
 
 let seam: Sources | null = null
 
@@ -642,10 +644,10 @@ const settingsOf = (s: Sources | null, read: Read | null, call: Readonly<Record<
     if (read.own === null) return config(resource, 'no hosts, me or dir, and no package.json here or above', 'Start the server in your project\'s folder, or give it all three.')
     const project = named('project', read, call, resource) as string | FeroError
     if (project instanceof FeroError) return project
-    const run = runNamed(read, resource)
+    const run = named('run', read, {}, resource) as string | undefined | FeroError
     if (run instanceof FeroError) return run
-    // A process whose client runs already is in that client's run: the first, when none is named.
-    const at = running === undefined ? { project, run } : outOfRun(running, run)
+    // A process whose client runs already is in that client's run.
+    const at = running === undefined ? { project, run: run ?? takenOf(project) } : outOfRun(running, run)
     return { ...got, ...at, home: { folder: s.real(read.own.folder), project: read.own.project() } }
   }
   const project = running ?? projectOn(read, call, resource) ?? noProject(read, resource)
@@ -688,20 +690,20 @@ const named = (key: string, read: Read | null, call: Readonly<Record<string, unk
   return f === undefined ? undefined : checked(key, f, resource)
 }
 
+/** The run of `project` this process took. */
+const takenOf = (project: string): string | undefined => (taken?.project === project ? taken.run : undefined)
+
 /**
  * The project a process runs with: `project`, and its `run` after an `@`, so that a run beside
- * the first meets it nowhere (cli/DESIGN.md 2.2). Undefined when no layer names a project.
+ * the first meets it nowhere (cli/DESIGN.md 2.2). With no run named it is the one `took` gives.
+ * Undefined when no layer names a project.
  */
-const projectOn = (read: Read | null, call: Readonly<Record<string, unknown>>, resource: string): string | undefined | FeroError => {
+const projectOn = (read: Read | null, call: Readonly<Record<string, unknown>>, resource: string, took?: typeof takenOf): string | undefined | FeroError => {
   const project = named('project', read, call, resource) as string | undefined | FeroError
   if (project === undefined || project instanceof FeroError) return project
-  const run = runNamed(read, resource)
-  return run instanceof FeroError ? run : inRun(project, run)
+  const run = named('run', read, {}, resource) as string | undefined | FeroError
+  return run instanceof FeroError ? run : inRun(project, run ?? took?.(project))
 }
-
-/** The run this process is in: the one a flag or a variable names, else the one it took. */
-const runNamed = (read: Read | null, resource: string): string | undefined | FeroError =>
-  (named('run', read, {}, resource) as string | undefined | FeroError) ?? taken
 
 /** The variable that names a run, for a hint. */
 export const RUN_VAR = 'FERO_RUN'
@@ -718,9 +720,11 @@ export const FIRST = '1'
 /** A project's name in one of its runs: in the first it is the project's own. */
 export const inRun = (project: string, run: string = FIRST): string => (run === FIRST ? project : `${project}@${run}`)
 
-/** `inRun` the other way: the project and the run of a name it made for `run`. */
-const outOfRun = (whole: string, run: string = FIRST): { readonly project: string, readonly run: string } =>
-  ({ project: run === FIRST ? whole : whole.slice(0, -run.length - 1), run })
+/** `inRun` the other way: the project and the run of a client's name, `run` being the one that is named. */
+const outOfRun = (whole: string, run?: string): { readonly project: string, readonly run: string } => {
+  if (run === undefined && taken !== undefined && whole === inRun(taken.project, taken.run)) return taken
+  return run === undefined || run === FIRST ? { project: whole, run: FIRST } : { project: whole.slice(0, -run.length - 1), run }
+}
 
 /** What the command line reads of the config (cli/DESIGN.md 2.2, 2.5). */
 export interface CommandConfig {
@@ -814,13 +818,13 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
       const out: Record<string, unknown> = {}
       for (const key of keys) {
         if (inCall(call, key) === undefined) continue
-        const v = key === 'project' ? projectOn(read, call, resource) : named(key, read, call, resource)
+        const v = key === 'project' ? projectOn(read, call, resource, takenOf) : named(key, read, call, resource)
         if (v instanceof FeroError) return v
         out[key] = v
       }
       return out
     },
-    project: () => projectOn(read, call, resource) ?? noProject(read, resource),
+    project: () => projectOn(read, call, resource, takenOf) ?? noProject(read, resource),
     settings: (running) => settingsOf(s, read, call, resource, running),
   }
 }

@@ -1,6 +1,6 @@
 // A server of its folder's own (cli/DESIGN.md 2.2; spec/CONFIG.md pick 18), started in this process
-// with nothing set: the run it took is the process's for life, its client's too, and a start that
-// fails gives its place back. A process has one run, so this file of its own; the working folder,
+// with nothing set: the process is in the run it took from then on, its client too, and a start that
+// fails gives its place back. That lasts, so this file is a process of its own; the working folder,
 // the home folder and the directory's port are the test's. By `node` alone: cli/test/node.test.ts.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -36,7 +36,7 @@ const goTo = (name: string): string => {
 const client = (name: string, more = {}): Promise<{ data: Record<string, { get(): Promise<unknown> }>, set(at: string[], value: unknown): PromiseLike<unknown>, close(): Promise<boolean> }> =>
   fero(name, more) as never
 
-test('beside a run that is up, a process is in the next one for its life: its client, and each server it starts again', LIMIT, async () => {
+test('beside a run that is up, a process is in the next one from then on: its client, and each server it starts again', LIMIT, async () => {
   const d = goTo('shop')
   // Another process has the first run.
   const one = await inFolder({ home: { folder: d, project: 'shop' }, project: 'shop', run: undefined }, 'orders')
@@ -60,14 +60,24 @@ test('beside a run that is up, a process is in the next one for its life: its cl
   assert.equal(await (await reads).data['k']?.get(), 1)
   await (await reads).close()
   await again.close()
+
+  // One set by hand is not: its rows are of one project, whichever run the process took before.
+  fs.mkdirSync(path.join(d, 'hand'))
+  const hand = await fero('orders', { server: true, ...project, hosts: [`127.0.0.1:${await port()}`], me: 0, dir: path.join(d, 'hand') }) as ServerOpened
+  assert.equal(settingsNow()?.project, 'shop')
+  await (await client('orders', project)).close()
+  await hand.close()
+  const last = await fero('orders', { server: true, ...project })
+  assert.equal(settingsNow()?.project, 'shop@2')
+  await last.close()
   one.end()
 })
 
-test('a server started beside a client is of the client\'s project, and its rows are the folder\'s', LIMIT, async () => {
+test('a client of another project is in none of its process\'s runs, and a server beside it is of its project, its rows the folder\'s', LIMIT, async () => {
   const d = goTo('beside')
   const reads = client('orders', { project: 'market' })
   const served = await fero('orders', { server: true }) as ServerOpened
-  assert.deepEqual([settingsNow()?.project, settingsNow()?.dir], ['market@2', path.join(folderOf(d, '2'), 'm1')])
+  assert.deepEqual([settingsNow()?.project, settingsNow()?.dir], ['market', path.join(folderOf(d, '1'), 'm1')])
   await (await reads).close()
   await served.close()
 })
@@ -81,9 +91,9 @@ test('a start that fails has said where the rows are, gives its place back, and 
   } finally {
     hostSeam(null)
   }
-  assert.deepEqual(said.mock.calls.map((c) => c.arguments), [[`fero: run 2 of this folder, which FERO_RUN=2 joins; its rows are kept in ${folderOf(d, '2')}`]])
+  assert.deepEqual(said.mock.calls.map((c) => c.arguments), [[`fero: this folder's server; its rows are kept in ${folderOf(d, '1')}`]])
   assert.deepEqual(fs.readdirSync(doors()), [])
-  const door = await openDoor('fails@2')
+  const door = await openDoor('fails')
   door?.close()
   await (await fero('orders', { server: true, project: 'fails' })).close()
 })

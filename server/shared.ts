@@ -10,7 +10,7 @@ import { codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import { theClient } from '../client/src/index.ts'
 import { liveClient, startClient } from '../client/src/live.ts'
-import { type FolderSettings, type OpenConfig, type Runs, joinRun } from './config.ts'
+import { type FolderSettings, type OpenConfig, type Runs, joinRun, leaveRun } from './config.ts'
 import { BESIDE, inFolder } from './folder.ts'
 import type { Settings } from './line.ts'
 import type { Main } from './main.ts'
@@ -42,7 +42,11 @@ const start = (s: Settings, name: string, ended?: () => void): Main => {
 /** Starts this process's server, or joins the start under way. A start that fails throws or rejects, and leaves nothing. */
 export const startServer = (s: Settings | FolderSettings, name: string): Main | Promise<Main> => {
   if (starting !== null) return starting
-  if (!('home' in s)) return start(s, name)
+  if (!('home' in s)) {
+    const m = start(s, name)
+    leaveRun(s.project)
+    return m
+  }
   starting = startInFolder(s, name).finally(() => { starting = null })
   return starting
 }
@@ -52,7 +56,7 @@ const startInFolder = async (s: FolderSettings, name: string): Promise<Main> => 
   try {
     const m = start(at.settings, name, at.end)
     // Its next server goes on with the same rows, and its client and children are of that run.
-    joinRun(at.run)
+    joinRun(s.project, at.run)
     at.up((): Health | null => { try { return health() } catch { return null } })
     return m
   } catch (e) {
