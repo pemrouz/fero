@@ -231,6 +231,9 @@ export class Opens {
       if (this.#reads.due()) this.#net.poke()
       return
     }
+    // The check did not pass here, so the next copy on this link carries it (2.2, "A check on every
+    // link"): an id alone would be told `wrong-cluster` for ever, with no verdict.
+    link.checked.delete(res.name)
     if (hasRetry(ans.code)) {
       // A moved names who answers the check: the hint goes there next. A retry's goes to the next
       // seed, and comes back round to this one in turn (spec/HEAL.md 2.13, V5-84).
