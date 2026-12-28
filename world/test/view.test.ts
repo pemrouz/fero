@@ -378,8 +378,9 @@ for (const threads of ['group', 'shared4'] as const) test(`what a life's threads
   // One passed over after others were taken is red too, not the first alone.
   const known = records(whole.servers[0]?.[0]?.views().sent[1] as Uint8Array).filter((x) => x.kind === 6 && x.bytes[20] === 1).map((x) => Buffer.from(x.bytes.subarray(20)))
   assert.ok(known.length >= 3, `three hand-offs of form 1 from one thread: ${known.length}`)
-  const second = known[1] as Buffer
-  assert.equal(known.filter((x) => x.equals(second)).length, 1, 'a hand-off with bytes of its own')
+  // The first after the first whose bytes are its own, so the tape's arrival of it is found.
+  const second = known.slice(1).find((x) => known.filter((y) => y.equals(x)).length === 1)
+  assert.ok(second !== undefined, 'a hand-off after the first with bytes of its own')
   red(with1(0, 1, 2, { tape: (evs) => bytes(evs.filter((ev) => ev.kind !== HAND || !second.equals(ev.body))) }), /^view base-1: a hand-off of form 1: server 0 life 1 thread 1 sent it to thread 2 at input \d+, which never took it and took a later one$/, 'a later hand-off passed over')
   // Each form a thread alone sends (spec/SHELL.md 2.15) needs its sender.
   for (const form of [1, 2, 5, 6, 8]) red(with1(0, 1, 1, { tape: (evs) => [...bytes(evs), Uint8Array.from([HAND, 22, form, 1, ...new Array<number>(20).fill(0)])] }), new RegExp(`^view base-1: a hand-off of form ${form}: server 0 life 1 thread 1 took it at input \\d+, and no thread sent it$`), `form ${form} that no thread sent`)
@@ -461,7 +462,7 @@ test('a real run\'s folder says how its groups sat on their threads, or is refus
   const u64 = (n: number): number[] => [...new Uint8Array(BigUint64Array.of(BigInt(n)).buffer)]
   const ev = (kind: number, body: number[]): number[] => [kind, body.length, ...body]
   const tick = (ms: number): number[] => ev(3, [...u64(ms * 1e6), ...u64(1e6 + ms)])
-  const open = (group: number): number[] => ev(23, [10, 1, 1, group, 0, 1, 111])
+  const open = (group: number): number[] => ev(23, [10, 1, 1, group, 0, ...new Array<number>(16).fill(7), 1, 111])
   const lapse = [2, 1, 1, ...u64(9)], end = ev(17, [...u64(63), ...u64(0)]), head = new Array<number>(HEADER).fill(0)
   const files: Record<string, number[]> = {
     '1-0.tape': [...head, ...tick(0), ...end],

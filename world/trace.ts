@@ -390,12 +390,14 @@ export class Trace {
           for (const x of entriesOf(ev.body)) if (x.verb === ASK) this.#ask(at, x.link + LOCAL, 'hand-in', readAsk(x.flags, x.body), raw)
         } else {
           of.took.push({ at, body: ev.body })
-          // A group's open (form 10, 1) names the thread its group is on; a close (2) its resource's number.
+          // A group's open (form 10, 1, or 3 where this server founds the name) names the thread its
+          // group is on, after the resource's id; a close (2) its resource's number (SHAPES 10.4).
           if (r.u8() === 10) {
-            const opens = r.u8() === 1
+            const flag = r.u8()
             const number = r.varint()
-            if (opens) {
+            if (flag === 1 || flag === 3) {
               const group = r.u16()
+              r.take(16)
               const name = readText(r)
               if (!of.first.has(k)) of.first.set(k, at)
               of.route.set(`${number}/${group}`, k)
