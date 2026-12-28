@@ -89,8 +89,8 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   directory: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   dirhost: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   // spec/SURFACE.md 5.1: `base`'s world whose client links hold back what their clients have not
-  // read, with `flow`'s dials made small and a storm that cuts every client's links at one tick
-  // (crates/sim/src/full_credit.rs).
+  // read, with `flow`'s dials made small, a storm that cuts every client's links at one tick, and
+  // clients that stop reading once (endpoint.ts, `Pause`; crates/sim/src/full_credit.rs).
   pace: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
 }
 

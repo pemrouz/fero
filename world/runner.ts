@@ -629,6 +629,8 @@ export class Runner {
     if (this.#rests && this.sim.count(0) < REST_TICKS) return false
     // On `lapse` and a resting seed, not while client 0 is stopped: what the world filed for it waits for its stop's end.
     if (this.#endpoints.some((p) => p.stop !== null && this.#tick < p.stop.to)) return false
+    // On `pace`, nor while a client's pause lasts: what the world filed for it waits for the pause's end.
+    if (this.#endpoints.some((p) => p.pause !== null && this.#tick < p.pause.to)) return false
     // Nor while its stop is owed: a lease ask out past the world's calm holds the stop back (the
     // 1,000-seed reading: `lapse` seed 903, a register with no answer for 2 s).
     if (this.#endpoints.some((p) => p.stopOwed)) return false
