@@ -314,7 +314,12 @@ impl Node {
                     for rec in records(&fx.system) {
                         let bad = "kernel: a system record a log holds reads (spec/HEAL.md 2.2)";
                         if group == 0 {
-                            homes.home.apply(entry.index, rec).expect(bad);
+                            let a = homes.home.apply(entry.index, rec).expect(bad);
+                            assert!(
+                                a != crate::home::Applied::Again,
+                                "kernel: a home log holds one first entry, so a founding record past it is Node's fault \
+                                 (spec/HEAL.md 2.2)"
+                            );
                         }
                         homes.own[ix64(u64::from(group & 1))].apply(entry.index, rec).expect(bad);
                     }
