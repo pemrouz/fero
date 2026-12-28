@@ -312,7 +312,7 @@ A cursor is each slot's position as the server gave it, never a count of what ca
 A partition and the whole of its resource never hold a row twice (`selection.4`, `selection.5`).
 
 - The whole's picture is at or past the partition's cursor: the partition sends `END` and reads the whole's rows.
-- It is behind: the partition keeps its own `SUB` until the whole reaches it.
+- It is behind: the partition keeps its own `SUB` until the whole reaches it. One that ends before leaves its row, and the whole passes over that row's records up to where it ended.
 - The whole ends or stops: a ready partition that it covered subscribes from the whole's place; one not ready takes a fresh picture.
 
 ### 2.9 The fold, the commit object, the callback and `get()`

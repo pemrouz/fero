@@ -750,6 +750,38 @@ test('a callback that connects a partition as the whole\'s first picture goes in
   assert.deepEqual(s.live().map((x) => x.sub.selector), [WHOLE, WHOLE])
 })
 
+test('a partition that ends ahead of the whole leaves its row: the whole\'s callback never sees the row go back (positions.2)', async () => {
+  const { s, f } = await start()
+  s.auto.subs = false
+  s.auto.deltas = false
+  s.put({ [K]: 1 })
+  s.put({ [K]: 2 })
+  const p = f.data[K].connect()
+  await settle()
+  const ps = subOf(s, PARTITION, K)
+  s.answer(ps)
+  await go(s)
+  const got: unknown[] = []
+  const w = f.data.connect((v: Any) => { got.push(v[K]) })
+  await settle()
+  s.answer(whole(s, 1))
+  const w0 = whole(s, 0)
+  // The whole's picture comes from a copy at 1; the partition is at 2, then goes on to 4.
+  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: 1 }] })
+  deltaOn(s, ps, [[slot(K), 4]], [change(K, 3, 3), change(K, 4, 4)], EPOCH_MS)
+  await go(s)
+  assert.equal(p.value, 4)
+  deltaOn(s, w0, [[slot(K), 2]], [change(K, 2, 2)], EPOCH_MS)
+  await go(s)
+  p.disconnect()
+  deltaOn(s, w0, [[slot(K), 3]], [change(K, 3, 3)])
+  deltaOn(s, w0, [[slot(K), 4]], [change(K, 4, 4)])
+  await go(s)
+  await w.ready
+  assert.deepEqual(got, [4], 'one call, the row as the partition left it')
+  assert.equal(s.faults.length, 0)
+})
+
 // ---- What holds a live process (spec/SHELL.md 2.12) ----
 
 test('waits(): a get() with no answer holds, and lets go once it is answered; a write\'s done parked for a selection holds, and lets go once the selection has its version', async () => {
