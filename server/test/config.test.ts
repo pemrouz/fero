@@ -139,8 +139,20 @@ test('T1: the open\'s server and a client\'s hosts, each rung beaten by the one 
   for (let top = 0; top <= ORDER.length; top++) {
     const { s, call } = rungs('hosts', lists, top, {})
     const c = notError(openConfig('orders', call, false, s)) as OpenConfig
-    assert.deepEqual(c.seeds(), hosts[top], `hosts from ${ORDER[top] ?? 'nothing'}`)
+    assert.deepEqual(c.seeds(), hosts[top] && { hosts: hosts[top] }, `hosts from ${ORDER[top] ?? 'nothing'}`)
   }
+})
+
+test('T1: a client\'s rendezvous comes from every layer too, and hosts from any go before it (config-cascade.1)', () => {
+  const at = (m: Made, call: Readonly<Record<string, unknown>> = {}): unknown => notError(openConfig('orders', call, false, sources(m))).seeds()
+  const file = (o: Record<string, unknown>): Made => ({ files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt(o) } })
+  assert.deepEqual(at({ argv: ['--fero.rendezvous=127.0.0.1:1'], env: { FERO_RENDEZVOUS: '127.0.0.1:2' } }), { rendezvous: '127.0.0.1:1' })
+  assert.deepEqual(at({ env: { FERO_RENDEZVOUS: '127.0.0.1:2' } }), { rendezvous: '127.0.0.1:2' })
+  assert.deepEqual(at(file({ rendezvous: '127.0.0.1:3' })), { rendezvous: '127.0.0.1:3' })
+  assert.equal(at({ env: { FERO_RENDEZVOUS: '127.0.0.1:2' } }, { rendezvous: ['127.0.0.1:4', '127.0.0.1:5'] }), undefined, 'the call\'s own, a list')
+  assert.deepEqual(at({ argv: ['--fero.rendezvous=127.0.0.1:1'], ...file({ hosts: ['h:1'] }) }), { hosts: ['h:1'] })
+  assert.equal(at({ env: { FERO_RENDEZVOUS: '127.0.0.1:2' } }, { hosts: 'h:1' }), undefined, 'the call\'s hosts')
+  isConfig(at({ env: { FERO_RENDEZVOUS: 'd' } }), /rendezvous "d" from FERO_RENDEZVOUS/)
 })
 
 test('T1: a flag is read as --fero.k=v, --fero.k v or bare, and none after -- (config-cascade.1)', () => {
@@ -167,13 +179,13 @@ test('T2: orders\' rung beats the global one in every layer; another name\'s run
   for (const m of layers) {
     const c = notError(openConfig('orders', {}, false, sources(m)))
     assert.equal(c.server, false, JSON.stringify(m))
-    assert.deepEqual(c.seeds(), ['o:1'], JSON.stringify(m))
+    assert.deepEqual(c.seeds(), { hosts: ['o:1'] }, JSON.stringify(m))
     // The rung is read lowercased, as the name is.
     assert.equal(notError(openConfig('Orders', {}, false, sources(m))).server, false)
     // At another name, orders' rung is not read: the global one is.
     const t = notError(openConfig('totals', {}, false, sources(m)))
     assert.equal(t.server, true, JSON.stringify(m))
-    assert.deepEqual(t.seeds(), ['g:1'])
+    assert.deepEqual(t.seeds(), { hosts: ['g:1'] })
   }
   // The layer comes first, then the rung inside it: a global flag beats a variable's rung.
   const mixed = sources({ argv: ['--fero.server=false'], env: { FERO_ORDERS_SERVER: 'true' } })
@@ -222,7 +234,7 @@ test('T2: a name that can have no rung reads the global rung alone (config-casca
   }
   const c = notError(openConfig('orders-2', {}, false, sources(m)))
   assert.equal(c.server, true)
-  assert.deepEqual(c.seeds(), ['g:1'])
+  assert.deepEqual(c.seeds(), { hosts: ['g:1'] })
 })
 
 test('T2: a name has a rung when, lowercased, it is letters and digits alone and no key\'s first word (rungOf; config-cascade.1)', () => {
@@ -313,7 +325,7 @@ test('T4: a file\'s text is no flag\'s: server must be true or false and hosts a
   // The same texts from a flag or a variable, and true, false and a list in a file, are read.
   assert.equal(notError(openConfig('orders', {}, false, sources({ argv: ['--fero.server=1'] }))).server, true)
   assert.equal(notError(openConfig('orders', {}, false, sources(file({ server: false })))).server, false)
-  assert.deepEqual((notError(openConfig('orders', {}, false, sources(file({ hosts: ['a:1', 'b:2'] })))) as OpenConfig).seeds(), ['a:1', 'b:2'])
+  assert.deepEqual((notError(openConfig('orders', {}, false, sources(file({ hosts: ['a:1', 'b:2'] })))) as OpenConfig).seeds(), { hosts: ['a:1', 'b:2'] })
 })
 
 test('T4: an empty text is no value, and the look goes on down (config-cascade.2)', () => {
@@ -417,7 +429,7 @@ test('T5: a flag is read in any case of its prefix and words, and a repeated fla
   // A repeated flag: hosts flattens it, at commas too.
   const hosts = ['--fero.hosts', 'a:1', '--fero.hosts=b:2,c:3', '--FERO.HOSTS=d:4']
   assert.deepEqual(notError(serverSettings({ project: 'shop', me: 0, dir: '/d' }, sources({ argv: hosts }))).hosts, ['a:1', 'b:2', 'c:3', 'd:4'])
-  assert.deepEqual((notError(openConfig('orders', {}, false, sources({ argv: ['--fero.orders.hosts=o:1', '--fero.orders.hosts=o:2'] }))) as OpenConfig).seeds(), ['o:1', 'o:2'])
+  assert.deepEqual((notError(openConfig('orders', {}, false, sources({ argv: ['--fero.orders.hosts=o:1', '--fero.orders.hosts=o:2'] }))) as OpenConfig).seeds(), { hosts: ['o:1', 'o:2'] })
   // Any other key takes one value: a list from a repeated flag is a bad value, naming it.
   isConfig(serverSettings(BASE, sources({ argv: ['--fero.dir=/a', '--fero.dir=/b'] })), /dir \["\/a","\/b"\] from --fero\.dir: a flag given more than once gives a list, and dir takes one value/)
   isConfig(serverSettings(BASE, sources({ argv: ['--fero.dir=/a', '--fero.DIR=/b'] })), /dir \["\/a","\/b"\] from --fero\.dir: a flag given more than once/)
@@ -442,7 +454,7 @@ test('T5: the variables that are not config go by their exact names, so a resour
   // FERO_BARE_SERVER and FERO_PINS_HOSTS are no switch: they are bare's and pins' rungs.
   assert.equal(notError(openConfig('bare', {}, false, sources({ env: { FERO_BARE_SERVER: 'false', FERO_SERVER: 'false' } }))).server, false)
   assert.equal(notError(openConfig('bare', {}, false, sources({ env: { FERO_BARE_SERVER: 'true' } }))).server, true)
-  assert.deepEqual((notError(openConfig('pins', {}, false, sources({ env: { FERO_PINS_HOSTS: 'p:1' } }))) as OpenConfig).seeds(), ['p:1'])
+  assert.deepEqual((notError(openConfig('pins', {}, false, sources({ env: { FERO_PINS_HOSTS: 'p:1' } }))) as OpenConfig).seeds(), { hosts: ['p:1'] })
   // At the open of the resource a switch's first word names, the switch is that resource's rung,
   // judged as any other: FERO_SPEC_DIR is spec's dir, and FERO_BARE_LEAD bare's unknown key.
   isConfig(openConfig('spec', {}, false, sources({ env: { FERO_SPEC_DIR: '/s' } })), /dir from FERO_SPEC_DIR, a name's rung/)

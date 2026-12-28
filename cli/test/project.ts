@@ -20,7 +20,7 @@ console.log(word, '${version}')
 `
 const CLIENT = `import { fero } from ${ENTRY}
 const link = await fero.connect()
-const orders: any = await fero('orders', { rendezvous: process.env.FERO_RENDEZVOUS })
+const orders: any = await fero('orders')
 console.log(JSON.stringify(await orders.data['o-1'].get()))
 link.close()
 `

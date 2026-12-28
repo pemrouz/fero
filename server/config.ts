@@ -749,8 +749,11 @@ export interface OpenConfig {
   readonly from: string | undefined
   /** The call's `project` as this process runs it, in its run. */
   readonly project: unknown
-  /** A client's `hosts` from a flag, a variable or a file; undefined when the call gives them, or nothing. */
-  seeds(): readonly string[] | undefined | FeroError
+  /**
+   * Where a client looks, from a flag, a variable or a file: `hosts`, or with none anywhere
+   * `rendezvous`; undefined when the call gives it, or nothing.
+   */
+  seeds(): { readonly hosts: readonly string[] } | { readonly rendezvous: string } | undefined | FeroError
 }
 
 const CALL_ALONE = { server: undefined, from: undefined, seeds: () => undefined }
@@ -774,9 +777,12 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
   const project = typeof call['project'] === 'string' ? inThis(read, call['project']) : call['project']
   if (project instanceof FeroError) return project
   if (read === null) return { ...CALL_ALONE, project }
-  const one = (key: string): unknown => {
-    const f = take(read, call, key, rung)
-    return f === undefined || f.from === 'call' ? undefined : checked(key, f, resource)
+  const seeds: OpenConfig['seeds'] = () => {
+    const hosts = take(read, call, 'hosts', rung)
+    const [key, f] = hosts === undefined ? ['rendezvous', take(read, call, 'rendezvous', null)] as const : ['hosts', hosts] as const
+    if (f === undefined || f.from === 'call') return undefined
+    const v = checked(key, f, resource)
+    return v instanceof FeroError ? v : { [key]: v } as { hosts: readonly string[] } | { rendezvous: string }
   }
   const all = holders(read, call, 'server', rung)
   const top = all[0]
@@ -788,8 +794,8 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
     const pin = rule('config-cascade.2', () => all.find((f) => f !== top && readsFalse(f)), undefined)
     if (pin !== undefined) return config(resource, `server true from ${top?.said}, while server false from ${pin.said} keeps it a client`, PIN_HINT)
   }
-  if (top === undefined || top.from === 'call') return { server: undefined, from: undefined, project, seeds: () => one('hosts') as readonly string[] | undefined | FeroError }
-  return { server: server as boolean, from: top.said, project, seeds: () => one('hosts') as readonly string[] | undefined | FeroError }
+  if (top === undefined || top.from === 'call') return { server: undefined, from: undefined, project, seeds }
+  return { server: server as boolean, from: top.said, project, seeds }
 }
 
 /** The addon's file a variable names (`FERO_ADDON`, SHELL 2.13), for server/line.ts; undefined for none. */
