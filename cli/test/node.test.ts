@@ -106,7 +106,7 @@ test('node alone where it can not be the folder\'s own is refused, and says what
   const mine = await node(p, '--fero.run=own')
   const other = await node(p, '--fero.run=own', '--fero.project=other')
   assert.equal(await other.code, 1)
-  assert.match(other.err.join('\n'), /is taken, by another program or by a server of another project in this folder/)
+  assert.match(other.err.join('\n'), /is taken: by a server of this folder that fero can not ask, by one of another project, or by another program/)
   mine.child.kill('SIGINT')
   assert.equal(await mine.code, 0)
   const later = await node(p, '--fero.run=own', '--fero.project=other')

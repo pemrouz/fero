@@ -23,8 +23,7 @@
 import path from 'node:path'
 import { child as start, type Child } from '../client/src/node.ts'
 import { later } from '../client/src/world.ts'
-import { joining } from './config.ts'
-import { runNow } from './shared.ts'
+import { joining, runTaken } from './config.ts'
 import { onStop } from './signals.ts'
 
 /** What `fero.spawn` takes: whether the child's standard input is kept open for `write`. */
@@ -58,7 +57,7 @@ export const spawn = (file: string, args: string[] = [], opts: SpawnOpts = {}): 
     hooked = true
     process.on('exit', () => { for (const c of children) if (c.exitCode === null && c.signalCode === null) c.kill('SIGKILL') })
   }
-  const run = runNow()
+  const run = runTaken()
   const child = start(file, args, opts.stdin ?? 'ignore', run === undefined ? undefined : joining(run))
   children.add(child)
   const tag = `[${path.basename(file, path.extname(file))} ${child.pid ?? '?'}]`

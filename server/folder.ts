@@ -102,7 +102,7 @@ const hostsOf = async (own: string, copies: number | undefined, name: string): P
   const end = mono() + LET_GO_MS
   for (const h of hosts) {
     while (!await free(Number(h.slice(h.lastIndexOf(':') + 1)))) {
-      if (mono() > end) throw config(name, `${h}, the address of the run in ${own}, is taken, by another program or by a server of another project in this folder`, `Stop that one first, or ${BESIDE}, or fero run --as <name>.`)
+      if (mono() > end) throw config(name, `${h}, the address of the run in ${own}, is taken: by a server of this folder that fero can not ask, by one of another project, or by another program`, `Stop that one first, or ${BESIDE}, or fero run --as <name>.`)
       await wait(50)
     }
   }
@@ -319,13 +319,14 @@ export const inFolder = async (s: FolderSettings, name: string): Promise<Alone> 
   }
   const dir = dirOf(folder, 1)
   const since = now()
+  // Said before the start, which can hold this thread for seconds (spec/SHELL.md 2.12).
+  console.error(`fero: ${place.run === FIRST ? 'this folder\'s server' : `run ${place.run} of this folder, which ${RUN_VAR}=${place.run} joins`}; its rows are kept in ${folder}`)
   let upSince = since
   let wasUp = false
   return {
     run: place.run,
     settings: { rendezvous: RENDEZVOUS, ...rest, project: place.project, hosts, me: 0, dir },
     up: (health) => {
-      console.error(`fero: ${place.run === FIRST ? 'this folder\'s server' : `run ${place.run} of this folder, which ${RUN_VAR}=${place.run} joins`}; its rows are kept in ${folder}`)
       door?.answer(() => {
         const h = health()
         if (isUp(h) !== wasUp) { wasUp = !wasUp; upSince = now() }

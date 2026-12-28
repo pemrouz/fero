@@ -75,6 +75,11 @@ export const fileText = (file: string): string | null => {
   }
 }
 
+/** The run this process took in its folder (folder.ts), kept for its life as if `FERO_RUN` had named it. */
+let taken: string | undefined
+export const joinRun = (run: string): void => { taken = run }
+export const runTaken = (): string | undefined => taken
+
 let seam: Sources | null = null
 
 /**
@@ -499,17 +504,17 @@ const show = (v: unknown): string => {
   return s.length > 64 ? `${s.slice(0, 61)}...` : s
 }
 
-/** A key's value checked against its row (pick 7): the value, or why it is bad. */
-const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
-  const v = typeof f.value === 'string' && f.from !== 'call' ? f.value.trim() : f.value
-  // The text forms (`true`, `1`, digits, a list at commas) are a flag's and a variable's alone,
-  // which can carry nothing but text: a file's and the call's values are what they are (5.7
 /** Whether `s` is `ip:port`, an IPv6 address in brackets. */
 const isIpPort = (s: string): boolean => {
   const [, v4, port] = /^(?:(\d{1,3}(?:\.\d{1,3}){3})|\[[0-9A-Fa-f:.]+\]):(\d{1,5})$/.exec(s) ?? []
   return Number(port) <= 65_535 && (v4 === undefined || v4.split('.').every((n) => Number(n) <= 255))
 }
 
+/** A key's value checked against its row (pick 7): the value, or why it is bad. */
+const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
+  const v = typeof f.value === 'string' && f.from !== 'call' ? f.value.trim() : f.value
+  // The text forms (`true`, `1`, digits, a list at commas) are a flag's and a variable's alone,
+  // which can carry nothing but text: a file's and the call's values are what they are (5.7
   // pick 7).
   const text = f.from === 'flag' || f.from === 'env'
   // A flag given more than once gives a list: `hosts` takes it, every other key one value.
@@ -611,7 +616,7 @@ export const PROCESS_KEYS: readonly string[] = ['project', 'hosts', 'me', 'dir',
 export interface FolderSettings extends Omit<Settings, 'hosts' | 'me' | 'dir'> {
   /** The project's folder, its true path, and the project its rows are of. */
   readonly home: { readonly folder: string, readonly project: string }
-  /** The run `FERO_RUN` or a flag names; undefined for the folder's next. */
+  /** The run this process is in already; undefined for the folder's next. */
   readonly run: string | undefined
 }
 
@@ -637,9 +642,11 @@ const settingsOf = (s: Sources | null, read: Read | null, call: Readonly<Record<
     if (read.own === null) return config(resource, 'no hosts, me or dir, and no package.json here or above', 'Start the server in your project\'s folder, or give it all three.')
     const project = named('project', read, call, resource) as string | FeroError
     if (project instanceof FeroError) return project
-    const run = named('run', read, {}, resource) as string | undefined | FeroError
+    const run = runNamed(read, resource)
     if (run instanceof FeroError) return run
-    return { ...got, project, run, home: { folder: s.real(read.own.folder), project: read.own.project() } }
+    // A process whose client runs already is in that client's run: the first, when none is named.
+    const at = running === undefined ? { project, run } : outOfRun(running, run)
+    return { ...got, ...at, home: { folder: s.real(read.own.folder), project: read.own.project() } }
   }
   const project = running ?? projectOn(read, call, resource) ?? noProject(read, resource)
   if (project instanceof FeroError) return project
@@ -688,9 +695,13 @@ const named = (key: string, read: Read | null, call: Readonly<Record<string, unk
 const projectOn = (read: Read | null, call: Readonly<Record<string, unknown>>, resource: string): string | undefined | FeroError => {
   const project = named('project', read, call, resource) as string | undefined | FeroError
   if (project === undefined || project instanceof FeroError) return project
-  const run = named('run', read, {}, resource) as string | undefined | FeroError
+  const run = runNamed(read, resource)
   return run instanceof FeroError ? run : inRun(project, run)
 }
+
+/** The run this process is in: the one a flag or a variable names, else the one it took. */
+const runNamed = (read: Read | null, resource: string): string | undefined | FeroError =>
+  (named('run', read, {}, resource) as string | undefined | FeroError) ?? taken
 
 /** The variable that names a run, for a hint. */
 export const RUN_VAR = 'FERO_RUN'
@@ -706,6 +717,10 @@ export const FIRST = '1'
 
 /** A project's name in one of its runs: in the first it is the project's own. */
 export const inRun = (project: string, run: string = FIRST): string => (run === FIRST ? project : `${project}@${run}`)
+
+/** `inRun` the other way: the project and the run of a name it made for `run`. */
+const outOfRun = (whole: string, run: string = FIRST): { readonly project: string, readonly run: string } =>
+  ({ project: run === FIRST ? whole : whole.slice(0, -run.length - 1), run })
 
 /** What the command line reads of the config (cli/DESIGN.md 2.2, 2.5). */
 export interface CommandConfig {
