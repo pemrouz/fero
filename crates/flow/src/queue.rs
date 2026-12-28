@@ -84,6 +84,10 @@ pub(crate) struct Link {
     /// so they are not on their way (client DESIGN 2.10, "A picture across
     /// steps").
     pub(crate) kept: u64,
+    /// The bytes of rows in the parts its pictures that wait are writing: in
+    /// no queue yet, but a picture takes a row only while they fit beside
+    /// it (`subscribe.31`).
+    pub(crate) writing: u64,
     /// Past its cap: it closes after its next frame.
     pub(crate) closing: bool,
     /// The last subscription that went in its last frame: the next frame

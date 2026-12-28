@@ -763,6 +763,7 @@ impl Links {
             let kept = s.pic.as_ref().map_or(0, snap::Pic::kept);
             l.queued = l.queued.saturating_sub(s.queue.iter().map(Item::cost).sum::<u64>() + kept);
             l.kept = l.kept.saturating_sub(kept);
+            l.writing = l.writing.saturating_sub(s.pic.as_ref().map_or(0, snap::Pic::writing));
         }
     }
 

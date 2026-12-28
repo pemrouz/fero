@@ -14,6 +14,7 @@ pub mod churn;
 pub mod cut;
 pub mod held;
 pub mod log;
+pub mod model;
 pub mod rows;
 
 use std::sync::Mutex;

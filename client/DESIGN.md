@@ -427,7 +427,7 @@ A large picture is walked while its link has room, over many steps, and is still
 - **At the start** Node holds a place in the group's rows, and `flow` notes each slot's sequence and the ring's end.
 - **Rows as they stood.** Before an entry applies, Node saves a copy of each row it changes that the walk has not passed. The walk reads a copy where there is one. A leader change does not matter: only applied rows are read.
 - **After the last part** come the batches since the start, each once, as `DELTA`s. A batch that the ring drops meanwhile is kept for the picture.
-- **Room.** A row is taken only when what the link holds, the part being written, the row, two parts' heads and the place stay within the queue cap, or when the link has nothing on its way, so a picture always moves. Two pictures that together pass the cap take turns.
+- **Room.** A row is taken only when what the link holds, the parts its pictures are writing, the row, two parts' heads and the place stay within the queue cap, or when the link has nothing on its way and writes no part, so a picture always moves. Two pictures that together pass the cap take turns.
 - **What counts.** The kept batches and the copies (each row's bytes and 128 more, `COPY`) count against the cap, apart from the bytes on their way. A picture that waits while many rows change can so end its link `backpressure`.
 - **A step's bound**: 4,096 places (`WALK_PLACES`) and 64 KiB of rows (`WALK_BYTES`) over all pictures, which take turns. Both are guesses. A walk stopped at the bound makes `Node::walk_owed` true, and the shell steps a `Tick` at once.
 - A hold goes when its walk ends, or when `flow` no longer waits for it: an `END`, a link gone, `backpressure`, a fault.
