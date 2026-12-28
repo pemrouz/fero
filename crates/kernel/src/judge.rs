@@ -103,7 +103,7 @@ use crate::streams::{committed, Kept, Side};
 use crate::tail::{Kind, Made, Row, Spot, BATCH};
 #[cfg(feature = "tally")]
 use crate::tally::size;
-use crate::whole::{Fact, Fail, Given, Taken};
+use crate::whole::{inherits, Fact, Fail, Given, Taken};
 
 pub use wire::code::{
     ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, FORBIDDEN, GAP, NO_ROWS,
@@ -722,6 +722,15 @@ impl Group {
                             return;
                         }
                     }
+                } else if let Some(code) = inherits(ch.value(), shape) {
+                    // Its keys are held to a field path's names here too
+                    // (`shape-rule.2`), as each is on a row there.
+                    if code == LEFT_OUT {
+                        self.out::<B>(ask, mark, fx);
+                    } else {
+                        self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx);
+                    }
+                    return;
                 }
                 None
             }

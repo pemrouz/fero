@@ -23,6 +23,7 @@ use rule::rule;
 use wire::ask::{check_mark, AskParts, Guard, Item, Write};
 use wire::change::{put_step, Step, Type};
 use wire::code::{DONE, TOO_LARGE};
+use wire::edit::{names_inherited_but_proto, names_proto};
 use wire::num::{ix64, len64, put_varint, Reader};
 use wire::record::Ending;
 use wire::text::put_bytes;
@@ -40,7 +41,8 @@ use crate::group::Group;
 use crate::index::Id;
 use crate::input::{Ask, Held};
 use crate::judge::{
-    judged, leave_out, retry, spot_of, version_of, Seat, CROSS_PARTITION, FENCED, ROOM_TOO_LARGE, UNENCODABLE,
+    judged, leave_out, retry, spot_of, version_of, Seat, BAD_KEY, CROSS_PARTITION, FENCED, LEFT_OUT, ROOM_TOO_LARGE,
+    UNENCODABLE,
 };
 use crate::place::KeyWords;
 use crate::streams::{Kept, Side};
@@ -208,6 +210,24 @@ pub(crate) struct Given<'a> {
     pub(crate) bytes: bool,
     /// A merge's first key's: the probe of its merge's lock test.
     pub(crate) fence: Option<Probe>,
+}
+
+/// What a merge on a row not there is refused by for a key of its operand
+/// `value`: the first that names what a value inherits, `__proto__` as
+/// `bad-key` while `shape` is on, another of the names as left out
+/// (`shape-rule.2`; spec/SURFACE.md 5.9, merges, item 2). On a row there,
+/// the judge of each key's field set gives the same.
+#[cold]
+pub(crate) fn inherits(value: Option<&[u8]>, shape: bool) -> Option<u8> {
+    let Some(Ok(Part::Object(fields))) = value.map(part) else { return None };
+    fields.map_while(Result::ok).find_map(|(key, _)| {
+        let path = [Step::Text(key)];
+        if shape && names_proto(&path[..]) {
+            Some(BAD_KEY)
+        } else {
+            names_inherited_but_proto(&path[..]).then_some(LEFT_OUT)
+        }
+    })
 }
 
 impl Group {
