@@ -33,11 +33,11 @@ sweep two: seeds 1..1000, 1000 green, 0 red, 0 not run; 1413.5 ms a seed (provis
   handoffs: 1 467727, 2 34692, 3 4956, 4 85632, 5 42308, 6 0, 7 34692, 8 42008, 9 0, 10 85632, 11 0, 12 2092989, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 2083155; at 0: 6, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
   lapse: removed 1694, ended 411, told lapsed 709
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 217; at 0: renewed late, answered late
-sweep methods: seeds 1..1000, 1000 green, 0 red, 0 not run; 1165.2 ms a seed (provisional)
-  client reach: a 128, b 128, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 4813, threw 3994, unknown 17404, no-leader 855943, moved 86749, retry 4603, gap 59182, lapsed 949
-  handoffs: 1 348186, 2 24600, 3 4920, 4 63480, 5 31354, 6 0, 7 24600, 8 31117, 9 0, 10 63480, 11 0, 12 1059385, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 1055048; at 0: 6, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
-  lapse: removed 1665, ended 438, told lapsed 699
+sweep methods: seeds 1..1000, 1000 green, 0 red, 0 not run; 1203.2 ms a seed (provisional)
+  client reach: a 130, b 130, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 4803, threw 4007, unknown 17488, no-leader 857610, moved 87594, retry 4590, gap 59090, lapsed 958
+  handoffs: 1 348899, 2 24705, 3 4941, 4 63720, 5 31457, 6 0, 7 24705, 8 31210, 9 0, 10 63720, 11 0, 12 1060620, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 1056264; at 0: 6, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+  lapse: removed 1671, ended 443, told lapsed 707
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 227; at 0: renewed late, answered late
 sweep behind: seeds 1..1000, 1000 green, 0 red, 0 not run; 2615.8 ms a seed (provisional)
   reach: a 594, b 4431, c 26534, d 2470, e 14990, f 905, g 0, h 0, i 61123; at 0: g, h
