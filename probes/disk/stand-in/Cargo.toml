@@ -1,0 +1,24 @@
+[package]
+name = "stand-in"
+version = "0.0.0"
+description = "The disk round's stand-in: a journal and a tape on one disk, four ways, with no fero code."
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.97"
+publish = false
+
+# `fallocate`, `posix_fadvise` and O_DIRECT's flag, each a safe call. The
+# version is crates/io's.
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "=0.32.0", default-features = false, features = ["fs"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[profile.release]
+opt-level = 3
+
+# Not a member of the repo's workspace: a probe adds nothing to the build
+# that ships.
+[workspace]

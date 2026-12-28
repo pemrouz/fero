@@ -31,6 +31,14 @@ Each is built alone, on one base commit.
 - **A passes** when each of `base`'s three readings at 70 MB a second beats each of its three at 140.
 - Only a design that passes on the laptop goes to the pins. If none does, the journal stays as it is, and the miss goes to the owner with these numbers.
 
+### How to run it
+
+    sh probes/disk/stand-in/run.sh <folder on the disk> <out folder>
+
+It wants 40 GB free, and a box with nothing else to do. It keeps its files under 20 GB, in a folder of its own that it removes. The readings alone take 15 minutes; writing the blocks of `written` beforehand comes on top. `SHORT=1` in front makes each reading 2 s: that checks the runner, and its numbers say nothing.
+
+The out folder gets `box.txt` (kernel, file system), `readings.txt` (one line a reading) and `table.md` (the table, then pass or fail for A to D). Two columns tell if a reading was a full one. **Tape written** is what the first process's tape reached; under its rate, the disk did not keep up. **Segments trimmed** counts segments dropped, or in `written` used again, to stay under 20 GB; at 140 MB/s that starts when a journal keeps up about 100 MB/s.
+
 ## The pins
 
 - A design is timed only when its safety rows are green: `journal.1`, `.2`, `.3`, `.5`, `.6`, `.12` and `.18` as the ledger has them, and a crash row for each new way it could lose or misorder a round, seen red with that mistake planted.
