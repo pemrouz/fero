@@ -38,6 +38,7 @@ pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
     ("bytes_inside_a_torn_batch_are_no_row", bytes_inside_a_torn_batch_are_no_row),
     ("a_second_torn_batch_is_not_looked_in", a_second_torn_batch_is_not_looked_in),
     ("a_disk_out_of_quota_is_a_full_disk", a_disk_out_of_quota_is_a_full_disk),
+    ("no_room_to_name_a_segment_is_a_full_disk", no_room_to_name_a_segment_is_a_full_disk),
     ("no_room_for_the_hosts_file_is_a_full_disk", no_room_for_the_hosts_file_is_a_full_disk),
     ("a_maker_paused_through_a_takeover_stops_dir_held", a_maker_paused_through_a_takeover_stops_dir_held),
     ("no_damage_loses_a_row_in_silence", no_damage_loses_a_row_in_silence),
@@ -229,6 +230,27 @@ fn a_disk_out_of_quota_is_a_full_disk() -> Result<(), String> {
     // The first segment, the reserve and one spare fit.
     let stop = written_until_a_stop(move |op, _| op == Call::Reserve && made.fetch_add(1, Ordering::AcqRel) >= 3)?;
     check!(matches!(&stop, Some(Stop::Full(f)) if f.code == 71), "the stop: {stop:?}");
+    Ok(())
+}
+
+/// `.13`: a name takes room in its folder, and a disk that copies on a
+/// write takes some for the segment's head. With none for a spare's the
+/// journal goes on in the reserve; with none for the reserve's too it stops
+/// `disk-full`. The next boot reads every row.
+fn no_room_to_name_a_segment_is_a_full_disk() -> Result<(), String> {
+    for call in [Call::Rename, Call::WriteAllAt] {
+        for both in [false, true] {
+            // A segment's first write is its make's, the second its naming's.
+            let headed = [AtomicBool::new(false), AtomicBool::new(false)];
+            let stop = written_until_a_stop(move |op, path| {
+                let which = ["spare-1-2", "reserve-1"].iter().position(|n| path.ends_with(n));
+                let Some(k) = which.filter(|&k| op == call && (k == 0 || both)) else { return false };
+                op == Call::Rename || headed[k].swap(true, Ordering::AcqRel)
+            })?;
+            let full = matches!(&stop, Some(Stop::Full(f)) if f.code == 71);
+            check!(if both { full } else { stop.is_none() }, "{call:?}, the reserve's too: {both}: the stop: {stop:?}");
+        }
+    }
     Ok(())
 }
 

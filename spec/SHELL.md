@@ -225,7 +225,7 @@ Before its first write into a new segment the journal thread flushes what is lef
 
 #### When the disk fails
 
-- **Full,** or a quota used up. It shows only when a spare is made, so it tears no row; the journal opens the reserve; with neither, the process stops `disk-full` (71). Data writes are refused `disk-full` first, while space is short (`journal.15`; HEAL 2.11).
+- **Full,** or a quota used up. It shows only when a spare is made or named, so it tears no row; the journal opens the reserve; with neither, the process stops `disk-full` (71). Data writes are refused `disk-full` first, while space is short (`journal.15`; HEAL 2.11).
 - **A failed write or flush** condemns the dir (`journal.12`), and so does a segment that cannot be made or named for another reason. The journal posts no mark and takes no more rows, writes `condemned-<epoch>` if it can, and the process stops `dir-condemned` (129). A flush is never tried again: Linux may drop the bytes and then report success. Boot refuses a dir with such a file in any retired folder, until slice 2's healing can bring its copies back as new ones.
 
 #### The reader
@@ -642,7 +642,7 @@ Call 4 fills whole rows, in order, until one does not fit: the journal's durable
 
 #### A main thread that falls behind
 
-Not built yet: a bound on the notices the main thread has not taken. `row-store.8` (slice 2, HEAL 2.16) drops a group's notices past a set size and gives one read-again item in their place. The stand-in allowed until then (V5-61), a wait that holds the group's applies, is not in the code either. So today they grow with no limit, and a take of more than 4 GiB of one group's is a kernel fault ([SURFACE.md](SURFACE.md) 7.2 item 30).
+Not built yet: a bound on the notices the main thread has not taken. `row-store.8` (slice 2, HEAL 2.16) drops a group's notices past a set size and gives one read-again item in their place. Until then (V5-61) they grow with no limit, and a take of more than 4 GiB of one group's is a kernel fault ([SURFACE.md](SURFACE.md) 7.2 item 30).
 
 `crates/io/tests/line.rs`, `crates/node/tests/rules.rs` and `server/test/addon.test.ts` hold this section.
 

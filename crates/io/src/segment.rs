@@ -14,8 +14,8 @@
 //! The reserve (`.13`; spec/HEAL.md 2.11) is made as a spare is, as
 //! `reserve-<E>`, after the first spare. Asked for a segment when its
 //! spare could not be made for want of space, the maker tries once more,
-//! since space may have been freed; only when that fails too does it name
-//! the reserve, field 3 set to 1 (`.14`). With neither, the ask is answered
+//! since space may have been freed; only when that fails too, or there is no
+//! room to name the spare, does it name the reserve, field 3 set to 1 (`.14`). With neither, the ask is answered
 //! [`Made::Full`]. A make that fails for want of space removes its file
 //! and waits for the next ask; one that fails for another reason ends the
 //! maker, and the journal is told at once and condemns the dir (`.12`).
@@ -178,15 +178,17 @@ impl Making {
                     if matches!(&spare, Some(Err(e)) if full(e)) {
                         spare = Some(self.spare());
                     }
-                    let answer = match spare.take() {
+                    let mut answer = match spare.take() {
                         Some(Ok((h, name))) => self.named(h, &name, n, false),
-                        Some(Err(e)) if full(&e) => match reserve.take() {
-                            Some(Ok((h, name))) => self.named(h, &name, n, rule!("journal.14", true, off = false)),
-                            _ => Made::Full(e),
-                        },
+                        Some(Err(e)) if full(&e) => Made::Full(e),
                         Some(Err(e)) => Made::Failed(e),
                         None => Made::Failed(io::Error::other("no spare")),
                     };
+                    if matches!(answer, Made::Full(_)) {
+                        if let Some(Ok((h, name))) = reserve.take() {
+                            answer = self.named(h, &name, n, rule!("journal.14", true, off = false));
+                        }
+                    }
                     // A reserve that could not be made is tried again after
                     // the next ask.
                     if matches!(reserve, Some(Err(_))) {
@@ -275,29 +277,41 @@ impl Making {
         self.sync_folder()
     }
 
-    /// The answer for a segment `from` named `n`.
+    /// The answer for a segment `from` named `n`. One with no room for its
+    /// head or its name is removed, as one that cannot be made is.
     fn named(&self, h: Handle, from: &str, n: u64, reserve: bool) -> Made {
         match self.name(&h, from, n, reserve) {
             Ok(()) => Made::Named(h, reserve),
-            Err(e) => Made::Failed(e),
+            Err(Made::Full(e)) => {
+                if !reserve {
+                    self.room.fetch_sub(self.size - HEAD, Ordering::AcqRel);
+                }
+                drop(h);
+                let _ = self.files.remove(from);
+                Made::Full(e)
+            }
+            Err(failed) => failed,
         }
     }
 
     /// Names a spare, or the reserve, `journal-<E>-<n>`: the head's fields
     /// 2 and 3, flushed, then the rename, flushed (`.11`), at a site of its
     /// own: the next spare's make flushes the folder a moment later, but a
-    /// power cut in between would lose the name (SHELL 2.5).
-    fn name(&self, h: &Handle, from: &str, n: u64, reserve: bool) -> io::Result<()> {
+    /// power cut in between would lose the name (SHELL 2.5). A write or a
+    /// rename with no room is a full disk; a flush that fails never is
+    /// (`.12`).
+    fn name(&self, h: &Handle, from: &str, n: u64, reserve: bool) -> Result<(), Made> {
+        let unmade = |e: io::Error| if full(&e) { Made::Full(e) } else { Made::Failed(e) };
         let d = self.files.disk();
         let header = Header { epoch: self.files.epoch(), member: self.files.member() };
         let mut head = Vec::new();
         put_segment(&mut head, &Segment { header, first: n, reserve });
         let rest = head.get(usize::try_from(HEADER).unwrap_or(36)..).unwrap_or_default();
-        d.write_all_at(h, u64::from(HEADER), rest)?;
-        d.sync_data(h)?;
-        self.files.rename(from, &format!("journal-{}-{n}", self.files.epoch()))?;
+        d.write_all_at(h, u64::from(HEADER), rest).map_err(unmade)?;
+        d.sync_data(h).map_err(Made::Failed)?;
+        self.files.rename(from, &format!("journal-{}-{n}", self.files.epoch())).map_err(unmade)?;
         rule!("journal.11", {
-            self.files.sync()?;
+            self.files.sync().map_err(Made::Failed)?;
         });
         Ok(())
     }
