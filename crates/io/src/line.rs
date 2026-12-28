@@ -237,8 +237,24 @@ pub struct Settings {
     pub me: usize,
     /// The dir.
     pub dir: PathBuf,
-    /// The box's directory (spec/SURFACE.md 5.7); none, no directory.
+    /// The box's directory (spec/CONFIG.md); none, no directory.
     pub rendezvous: Option<SocketAddr>,
+    /// The keys that tune the server (spec/CONFIG.md, "When a number is a
+    /// key"), each none for the shell's own: `deliver.wait.ms`,
+    /// `link.threads` and `spin.us`.
+    pub tuning: Tuning,
+}
+
+/// The keys that tune a server, as the config reader checked them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tuning {
+    /// How long a busy client link holds its deliveries, in ms: 0 to 1000.
+    pub wait_ms: Option<u64>,
+    /// The link threads: 1, 2 or 4.
+    pub link_threads: Option<u32>,
+    /// The spin before a park, in µs: 0 to 1000; 0 is no wake's window
+    /// either.
+    pub spin_us: Option<u64>,
 }
 
 impl Settings {
@@ -246,9 +262,10 @@ impl Settings {
     ///
     /// # Errors
     /// `config` when the bytes are not one object of exactly the four keys,
-    /// each of its type, and `rendezvous` or not: `project` and `dir`
-    /// texts, `hosts` an array of texts, at least one, `me` an int that is
-    /// a place in it, and `rendezvous` a text that is one `ip:port`.
+    /// each of its type, and `rendezvous` and the tuning keys or not:
+    /// `project` and `dir` texts, `hosts` an array of texts, at least one,
+    /// `me` an int that is a place in it, `rendezvous` a text that is one
+    /// `ip:port`, and each tuning key an int in its range.
     pub fn read(bytes: &[u8]) -> Result<Settings, Refused> {
         let bad = |why: &str| Refused::config(format!("the server's settings: {why}"));
         let mut r = Reader::new(bytes);
@@ -258,12 +275,31 @@ impl Settings {
         }
         let Value::Object(fields) = v else { return Err(bad("not an object")) };
         let (mut project, mut hosts, mut me, mut dir, mut rendezvous) = (None, None, None, None, None);
+        let mut tuning = Tuning::default();
+        let within = |k: &str, n: i32, most: u64| match u64::try_from(n) {
+            Ok(v) if v <= most => Ok(v),
+            _ => Err(bad(&format!("{k} {n}, not from 0 to {most}"))),
+        };
         for (k, v) in fields {
             match (k.as_str(), v) {
                 ("project", Value::Text(t)) if project.is_none() => project = Some(t),
                 ("dir", Value::Text(t)) if dir.is_none() => dir = Some(PathBuf::from(t)),
                 ("rendezvous", Value::Text(t)) if rendezvous.is_none() => {
                     rendezvous = Some(t.parse().map_err(|_| bad(&format!("rendezvous {t}, not one ip:port")))?);
+                }
+                ("deliver.wait.ms", Value::Int(n)) if tuning.wait_ms.is_none() => {
+                    tuning.wait_ms = Some(within(&k, n, 1000)?);
+                }
+                ("spin.us", Value::Int(n)) if tuning.spin_us.is_none() => {
+                    tuning.spin_us = Some(within(&k, n, 1000)?);
+                }
+                ("link.threads", Value::Int(n)) if tuning.link_threads.is_none() => {
+                    tuning.link_threads = Some(match n {
+                        1 => 1,
+                        2 => 2,
+                        4 => 4,
+                        _ => return Err(bad(&format!("link.threads {n}, not 1, 2 or 4"))),
+                    });
                 }
                 ("me", Value::Int(n)) if me.is_none() => {
                     me = Some(usize::try_from(n).map_err(|_| bad("me below 0"))?);
@@ -278,7 +314,7 @@ impl Settings {
                 }
                 (k, _) => {
                     return Err(bad(&format!(
-                        "the key {k}, of the wrong type, twice, or not one of project, hosts, me, dir and rendezvous"
+                        "the key {k}, of the wrong type, twice, or not one of project, hosts, me, dir, rendezvous, deliver.wait.ms, link.threads and spin.us"
                     )))
                 }
             }
@@ -292,11 +328,12 @@ impl Settings {
         if me >= hosts.len() {
             return Err(bad(&format!("me {me}, not a place among {} hosts", hosts.len())));
         }
-        Ok(Settings { project, hosts, me, dir, rendezvous })
+        Ok(Settings { project, hosts, me, dir, rendezvous, tuning })
     }
 
-    /// The server's options: these settings and the shell's dials, with
-    /// the product's stops (pick 6), and a test build's switches.
+    /// The server's options: these settings and the shell's dials, those
+    /// the tuning keys name set from them, with the product's stops (pick
+    /// 6), and a test build's switches over all.
     fn opts(self, wake: Wake, pins: Pins, threads: Threads) -> Opts {
         let mut opts = Opts {
             wake: Some(wake),
@@ -305,11 +342,31 @@ impl Settings {
             rendezvous: self.rendezvous,
             ..Opts::new(self.project, self.hosts, self.me, self.dir)
         };
+        self.tuning.set(&mut opts);
         if let Some(d) = pins.dials {
             d.set(&mut opts.links, &mut opts.raft, &mut opts.run);
         }
         opts.raft.transfer = pins.lead.map(|k| (kernel::Dials::EVERY_GROUP, k));
         opts
+    }
+}
+
+impl Tuning {
+    /// The dials these keys name, set in a server's options (spec/CONFIG.md).
+    pub fn set(self, opts: &mut Opts) {
+        if let Some(ms) = self.wait_ms {
+            opts.links.wait_ns = ms * 1_000_000;
+        }
+        if let Some(n) = self.link_threads {
+            opts.links.threads = n;
+        }
+        if let Some(us) = self.spin_us {
+            opts.run.spin_ns = us * 1_000;
+            // A wake's window is a spin too, so no spin is none (SHELL 2.2).
+            if us == 0 {
+                opts.run.after_wake_ns = 0;
+            }
+        }
     }
 }
 
