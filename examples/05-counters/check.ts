@@ -2,7 +2,7 @@
 import { check, same } from '../lib.ts'
 
 await check(import.meta, async (t) => {
-  await t.servers()
+  t.start('server')
   const buyers = await Promise.all([1, 2, 3].map(() => t.run('buyer')))
   const bought = buyers.map((lines) => Number(/^none left: I bought (\d+)$/.exec(lines.at(-1) as string)?.[1]))
   same('what they bought together', bought.reduce((a, b) => a + b), 60)
