@@ -5,7 +5,7 @@ import { type Opened, open } from '../client/src/index.ts'
 import type { Commit } from '../client/src/fold.ts'
 import { type Ask, Asked, type Command, Failed } from './ask.ts'
 import { AS, find } from './find.ts'
-import { change, json, note, rowsTable, say, shown } from './out.ts'
+import { change, json, note, rowsTable, say, sayAll, shown } from './out.ts'
 import { settings } from './place.ts'
 
 /** How long an open, a read or a write waits while nothing comes, in ms. */
@@ -55,9 +55,9 @@ interface Lens {
 /** A row's lens; undefined for the few names a lens never steps to (`lens.3`), read from the whole. */
 const rowOf = (o: Opened, row: string): Lens | undefined => (o.data as Readonly<Record<string, Lens | undefined>>)[row]
 
-/** Every row, read once, for as long as they keep coming. */
+/** Every row, read once, for as long as they keep coming: the first commit's, since the live view looks up each. */
 const allRows = (o: Opened): Promise<Readonly<Record<string, unknown>>> =>
-  within(new Promise((resolve) => { (o.data as Lens).connect((rows) => { resolve(rows) }) }), `reading ${o.name}`, seeHow(o.name), () => liveClient()?.folds.parts ?? 0)
+  within(new Promise((resolve) => { (o.data as Lens).connect((_, c) => { resolve(Object.fromEntries(c.diff.map((e) => [e.key, e.row]))) }) }), `reading ${o.name}`, seeHow(o.name), () => liveClient()?.folds.parts ?? 0)
 
 /** What to do about a write with no answer: it may have landed. */
 const LOOK = 'It may have landed: read the row before you write it again.'
@@ -96,7 +96,7 @@ export const get: Command = {
       const rows = await allRows(o)
       if (ask.json) say(json(rows))
       else if (Object.keys(rows).length === 0) note(`${o.name} has no rows`)
-      else for (const l of rowsTable(rows, process.stdout.columns)) say(l)
+      else sayAll(rowsTable(rows, process.stdout.columns))
       return 0
     }
     const lens = rowOf(o, row)
