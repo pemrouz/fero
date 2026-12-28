@@ -1424,9 +1424,8 @@ mod tests {
         let mut taken = 0;
         for t in 0..s.w().threads(0, 1) {
             let of = s.events(0, t, |e| match e {
-                Event::Frame { frame: f, .. } | Event::Part { frame: f, .. } => {
-                    let f = frame::read(f, frame::CAP).ok()?;
-                    Some(f.messages().filter(|m| m.verb == frame::ASK).count())
+                Event::Frame { frame: f, .. } | Event::Part { part: f, .. } => {
+                    Some(frame::messages(f).filter(|m| m.verb == frame::ASK).count())
                 }
                 _ => None,
             });
@@ -1462,15 +1461,9 @@ mod tests {
         let mut tags: Vec<(u32, u64)> = Vec::new();
         for t in 0..s.w().threads(lead, 1) {
             tags.extend(s.events(lead, t, |e| {
-                let (link, f, list) = match e {
-                    Event::Frame { link, frame: f } => (link, f, None),
-                    Event::Part { link, list, frame: f } => (link, f, Some(tape::rising(list).collect::<Vec<u64>>())),
-                    _ => return None,
-                };
-                let f = frame::read(f, frame::CAP).ok()?;
-                let mine = |k: &u64| list.as_ref().is_none_or(|l| l.contains(k));
-                let mut asks = (0u64..).zip(f.messages()).filter(|(k, m)| m.verb == frame::ASK && mine(k));
-                asks.next().map(|(_, m)| (link, wire::num::Reader::new(m.body).varint().expect("an ASK's number")))
+                let (Event::Frame { link, frame: f } | Event::Part { link, part: f, .. }) = e else { return None };
+                let mut asks = frame::messages(f).filter(|m| m.verb == frame::ASK);
+                asks.next().map(|m| (link, wire::num::Reader::new(m.body).varint().expect("an ASK's number")))
             }));
         }
         assert_eq!(tags.len(), 2, "{tags:?}");
@@ -1501,12 +1494,8 @@ mod tests {
         s.open(0, "later");
         let pinged = |s: &Small, t: u32| {
             let on = s.events(0, t, |e| {
-                let (link, f) = match e {
-                    Event::Frame { link, frame: f } | Event::Part { link, frame: f, .. } => (link, f),
-                    _ => return None,
-                };
-                let f = frame::read(f, frame::CAP).ok()?;
-                f.messages().any(|m| m.verb == PING).then_some(link)
+                let (Event::Frame { link, frame: f } | Event::Part { link, part: f, .. }) = e else { return None };
+                frame::messages(f).any(|m| m.verb == PING).then_some(link)
             });
             on
         };
