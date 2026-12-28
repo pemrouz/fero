@@ -56,7 +56,7 @@ Each file's head says how it works.
 | `members.rs` | the table of machines: who is known, who is gone | 2.1 |
 | `home.rs` | the home table, and a group's own records | 2.2 |
 | `found.rs` | founding a resource, and whether a leader's frame may make a copy | 2.3, 2.5 |
-| `opens.rs` | Node's openers: each open's store asks and answers (tape kind 5), the ids held, the first entry and the keep | 2.3 |
+| `opens.rs` | Node's openers: each open's store asks and answers (tape kind 5), the ids held, the first entry and the keep, and each open that waits for a holder (kind 15) | 2.3 |
 | `heal/` | growth, healing, the hand-back and lead hints: the leader's step (`mod.rs`), each machine's word (`words.rs`), the preferred member's ask (`pull.rs`), the front's count of places (`cap.rs`) | 2.4 to 2.6 |
 | `stop.rs` | a clean stop, a drain and a leave | 2.7 |
 | `watch.rs` | the watchdog: is the main thread stalled | 2.8 |
