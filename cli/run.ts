@@ -126,7 +126,6 @@ const keep = async (s: Start): Promise<number> => {
   const start = (v: Server): void => {
     if (stopping) return
     if (v.again !== null) { clearTimeout(v.again); v.again = null }
-    fs.mkdirSync(v.dir, { recursive: true })
     const set = { hosts: s.hosts.join(','), me: v.n - 1, dir: v.dir, ...(s.rendezvous === null ? {} : { rendezvous: s.rendezvous }) }
     const own = Object.entries(set).map(([k, x]) => `--fero.${k}=${x}`)
     // The config reads no flag after a `--`, so the run's come before the user's own.

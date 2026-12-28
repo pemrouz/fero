@@ -10,8 +10,8 @@ import { codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import { theClient } from '../client/src/index.ts'
 import { liveClient, startClient } from '../client/src/live.ts'
-import { type FolderSettings, type OpenConfig, type Runs, inRun, unlike } from './config.ts'
-import { inFolder } from './folder.ts'
+import { type FolderSettings, type OpenConfig, type Runs, FIRST, inRun, unlike } from './config.ts'
+import { BESIDE, inFolder } from './folder.ts'
 import type { Settings } from './line.ts'
 import type { Main } from './main.ts'
 import { type Health, health, settingsNow, startShell } from './shell.ts'
@@ -39,13 +39,13 @@ export const runsNow = (): Runs => {
 }
 
 /** Starts the shell. What the addon refuses is a FeroError (`error-shape.1`): its error names the code and says why. */
-const start = (s: Settings, name: string, ended?: () => void): Main => {
+const start = (s: Settings, name: string, hint: string, ended?: () => void): Main => {
   try {
     return startShell(s, ended)
   } catch (e) {
     const { code } = e as { code?: unknown }
     if (!(e instanceof Error) || typeof code !== 'string' || codeNumber(code) === 0) throw e
-    throw refused(code, name, { detail: e.message.replace(/^fero: [\w-]+ \(\d+\): /, ''), ...(code === 'config' ? { hint: 'Check the server\'s hosts, me and dir.' } : {}) })
+    throw refused(code, name, { detail: e.message.replace(/^fero: [\w-]+ \(\d+\): /, ''), ...(code === 'config' ? { hint } : {}) })
   }
 }
 
@@ -60,10 +60,7 @@ export const startServer = (s: Settings | FolderSettings, name: string): Main | 
 const startInFolder = async (s: FolderSettings, name: string): Promise<Main> => {
   const at = await inFolder({ ...s, run: s.run ?? mine?.run }, name)
   try {
-    // Its run may be another than the one this process's client joined.
-    const other = unlike({ project: at.settings.project }, { server: null, client: liveClient() }, name)
-    if (other !== null) throw other
-    const m = start(at.settings, name, at.end)
+    const m = start(at.settings, name, `If the run's rows are another project's, ${BESIDE}.`, at.end)
     mine = { run: at.run, said: inRun(s.project, s.run), project: at.settings.project }
     at.up((): Health | null => { try { return health() } catch { return null } })
     return m

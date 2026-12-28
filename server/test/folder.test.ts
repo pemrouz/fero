@@ -2,12 +2,13 @@
 // door is in, one of this file's own.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { FeroError } from '../../client/src/error.ts'
-import { type Home, type Place, type Wanted, askRun, doors, inFolder, takePlace } from '../folder.ts'
+import { type Home, type Place, type Wanted, askRun, doors, inFolder, openDoor, takePlace } from '../folder.ts'
 
 const top = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-folder-'))
 process.env['HOME'] = top
@@ -43,8 +44,32 @@ test('a port another program took is named', async () => {
   const { hosts: [h = ''] } = await took(d)
   const s = net.createServer()
   await new Promise<void>((resolve) => { s.listen(Number(h.split(':')[1]), '127.0.0.1', resolve) })
-  await assert.rejects(took(d), new RegExp(`another program listens on ${h}`))
+  await assert.rejects(took(d), isConfig(new RegExp(`${h}, the address of the run in .*, is taken`)))
   s.close()
+})
+
+test('what stops a place being taken is a config error, and leaves no door', async () => {
+  const d = scratch()
+  const { folder } = await took(d)
+  fs.rmSync(path.join(folder, 'm1'), { recursive: true })
+  fs.writeFileSync(path.join(folder, 'm1'), '')
+  await assert.rejects(took(d), isConfig(/no run could start in .*EEXIST/))
+  fs.writeFileSync(path.join(folder, 'run.json'), '{ "hos')
+  await assert.rejects(took(d), isConfig(/run\.json names no hosts/))
+  const file = scratch()
+  fs.writeFileSync(path.join(file, '.fero'), '')
+  await assert.rejects(took(file), isConfig(/no run could start in /))
+  assert.deepEqual(fs.readdirSync(doors()), [])
+})
+
+test('of two that start at once after a hard kill, one has the door', async () => {
+  const file = path.join(doors(), `${SHOP}.sock`)
+  spawnSync(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(file)}, () => process.kill(process.pid, 'SIGKILL'))`])
+  assert.ok(fs.existsSync(file), 'the dead one left its file')
+  const both = await Promise.all([openDoor(SHOP), openDoor(SHOP)])
+  const [door, ...more] = both.filter((x) => x !== null)
+  assert.deepEqual([more, fs.readdirSync(doors())], [[], [path.basename(file)]])
+  door?.close()
 })
 
 test('a folder keeps its rows\' project, is never committed, and refuses rows that were copied', async () => {

@@ -8,7 +8,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { later, mono, now, randomBytes } from '../client/src/world.ts'
-import { type FeroError, refused } from '../client/src/error.ts'
+import { FeroError, refused } from '../client/src/error.ts'
 import { RENDEZVOUS } from '../client/src/find.ts'
 import { hold } from '../client/src/node.ts'
 import { FIRST, type FolderSettings, KEEPS, RUN_VAR, inRun, jsonOf, script } from './config.ts'
@@ -68,8 +68,18 @@ const keepRows = (home: Home, name: string): void => {
   if (folder === home.folder) return
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   fs.writeFileSync(path.join(path.dirname(file), '.gitignore'), '*\n')
-  fs.writeFileSync(file, `${JSON.stringify({ project: home.project, folder: home.folder }, null, 2)}\n`)
+  save(file, { project: home.project, folder: home.folder })
 }
+
+/** Writes a file whole or not at all: a kill midway leaves what was there. */
+const save = (file: string, value: unknown): void => {
+  const made = `${file}.${process.pid}`
+  fs.writeFileSync(made, `${JSON.stringify(value, null, 2)}\n`)
+  fs.renameSync(made, file)
+}
+
+/** How a server is started beside a run of its folder, for a hint. */
+export const BESIDE = `start this one beside it, with rows of its own: ${RUN_VAR}=<name> node <file>`
 
 /** `1 server`, `3 servers`. */
 export const servers = (n: number): string => `${n} server${n === 1 ? '' : 's'}`
@@ -80,10 +90,11 @@ const hostsOf = async (own: string, copies: number | undefined, name: string): P
   if (!fs.existsSync(file)) {
     fs.mkdirSync(own, { recursive: true })
     const hosts = await pick(copies ?? 1)
-    fs.writeFileSync(file, `${JSON.stringify({ hosts }, null, 2)}\n`)
+    save(file, { hosts })
     return hosts
   }
-  const { hosts } = JSON.parse(fs.readFileSync(file, 'utf8')) as { hosts: string[] }
+  const { hosts } = jsonOf(fs.readFileSync(file, 'utf8')) as { hosts?: readonly string[] }
+  if (hosts === undefined) throw config(name, `${file} names no hosts, the addresses its rows were made with`, `Put it back as it was; or delete ${own}, and the run starts with no rows.`)
   if (copies !== undefined && copies !== hosts.length) {
     throw config(name, `this run was started with ${servers(hosts.length)}, and their number can't change yet`, `Start it with fero run and no --copies, or start another run beside it: fero run --as <name> --copies ${copies}.`)
   }
@@ -91,7 +102,7 @@ const hostsOf = async (own: string, copies: number | undefined, name: string): P
   const end = mono() + LET_GO_MS
   for (const h of hosts) {
     while (!await free(Number(h.slice(h.lastIndexOf(':') + 1)))) {
-      if (mono() > end) throw new Error(`another program listens on ${h}, which is this run's`)
+      if (mono() > end) throw config(name, `${h}, the address of the run in ${own}, is taken, by another program or by a server of another project in this folder`, `Stop that one first, or ${BESIDE}, or fero run --as <name>.`)
       await wait(50)
     }
   }
@@ -177,19 +188,42 @@ export const openDoor = async (project: string): Promise<Door | null> => {
   }
 }
 
-/** Deletes a door's file when nobody listens there: its run is dead. */
-const tidy = (file: string, e: NodeJS.ErrnoException): void => { if (e.code === 'ECONNREFUSED') fs.rmSync(file, { force: true }) }
+/** Which file is at `file` now; undefined for none. */
+const which = (file: string): string | undefined => {
+  const s = fs.statSync(file, { bigint: true, throwIfNoEntry: false })
+  return s === undefined ? undefined : `${s.ino} ${s.mtimeNs}`
+}
+
+/**
+ * Deletes the door's file `dead`, where nobody listens. Another process may have done so and
+ * opened its own there since, so the file is moved away before it is looked at, and a live one
+ * is put back.
+ */
+const tidy = (file: string, dead: string | undefined): void => {
+  const away = `${file}.${process.pid}`
+  try { fs.renameSync(file, away) } catch { return }
+  if (which(away) === dead) fs.rmSync(away)
+  else fs.renameSync(away, file)
+}
+
+/** Connects to a door; `none` is told when nobody is there. The door of a dead run is deleted. */
+const knock = (file: string, none: () => void): net.Socket => {
+  const seen = which(file)
+  const c = net.createConnection(file)
+  c.on('error', (e: NodeJS.ErrnoException) => { if (e.code === 'ECONNREFUSED') tidy(file, seen); none() })
+  return c
+}
 
 /** Whether a process listens on a door's file. */
 const held = (file: string): Promise<boolean> => new Promise((resolve) => {
-  const c = net.createConnection(file, () => { c.destroy(); resolve(true) })
-  c.on('error', (e) => { tidy(file, e); resolve(false) })
+  const c = knock(file, () => { resolve(false) })
+  c.on('connect', () => { c.destroy(); resolve(true) })
 })
 
 /** The state of the run whose door is `file`; null when nobody answers there. */
 export const askRun = (file: string): Promise<RunState | null> => new Promise((resolve) => {
   let text = ''
-  const c = net.createConnection(file)
+  const c = knock(file, () => { resolve(null) })
   const late = later(WAIT_MS, () => {
     console.error(`fero: the run ${decodeURIComponent(path.basename(file, '.sock'))} does not answer`)
     c.destroy()
@@ -197,7 +231,6 @@ export const askRun = (file: string): Promise<RunState | null> => new Promise((r
   })
   c.setEncoding('utf8')
   c.on('data', (d: string) => { text += d })
-  c.on('error', (e) => { tidy(file, e); resolve(null) })
   c.on('end', () => {
     try { resolve(JSON.parse(text) as RunState) } catch { resolve(null) }
   })
@@ -232,17 +265,22 @@ export interface Wanted {
 
 /**
  * Takes the place of a run of `home`. Its door is open from here on, which keeps any other
- * process from being that run. `name` is what a refusal is about.
+ * process from being that run, and its servers' folders are made. `name` is what a refusal is
+ * about: whatever stops it is a FeroError (`error-shape.1`), and leaves no door.
  */
 export const takePlace = async (w: Wanted, name: string): Promise<Place> => {
-  keepRows(w.home, name)
-  const { run, door } = await takeRun(w, name)
+  let door: Door | null = null
   try {
-    const folder = folderOf(w.home.folder, run)
-    return { run, project: inRun(w.project, run), folder, hosts: await hostsOf(folder, w.copies, name), door }
+    keepRows(w.home, name)
+    const took = await takeRun(w, name)
+    door = took.door
+    const folder = folderOf(w.home.folder, took.run)
+    const hosts = await hostsOf(folder, w.copies, name)
+    hosts.forEach((_, i) => { fs.mkdirSync(dirOf(folder, i + 1), { recursive: true }) })
+    return { run: took.run, project: inRun(w.project, took.run), folder, hosts, door }
   } catch (e) {
     door?.close()
-    throw e
+    throw e instanceof FeroError ? e : config(name, `no run could start in ${w.home.folder}: ${why(e)}`, 'Its .fero folder holds the rows: this user must be able to read it and write in it.')
   }
 }
 
@@ -262,7 +300,7 @@ const takeRun = async (w: Wanted, name: string): Promise<{ run: string, door: Do
     // A folder and its copy, one of them moved since, or two that FERO_PROJECT gives one name.
     const other = await askRun(fileOf(project))
     if (other !== null && other.home !== w.home.folder) throw config(name, `this folder's project, ${w.project}, runs from ${other.home}`, 'Stop that one first, or start this one with no .fero folder and a project of its own.')
-    if (w.run !== undefined) throw config(name, `the run ${w.run} of this folder is up already`, 'Stop it first, or give this one another name.')
+    if (w.run !== undefined) throw config(name, `the run ${w.run} of this folder is up already`, `Stop it first, or give this one another name: fero run --as <name>, or ${RUN_VAR}=<name> node <file>.`)
   }
 }
 
@@ -281,10 +319,9 @@ export const inFolder = async (s: FolderSettings, name: string): Promise<Alone> 
   const [address] = hosts
   if (address === undefined || hosts.length > 1) {
     end()
-    throw config(name, `the rows in ${folder} are of ${servers(hosts.length)}, and this is one`, `Start them with fero run, or start this one beside them, with rows of its own: ${RUN_VAR}=<name> node <file>.`)
+    throw config(name, `the rows in ${folder} are of ${servers(hosts.length)}, and this is one`, `Start that run with fero run, or ${BESIDE}.`)
   }
   const dir = dirOf(folder, 1)
-  fs.mkdirSync(dir, { recursive: true })
   const since = now()
   let upSince = since
   let wasUp = false
