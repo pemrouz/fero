@@ -160,7 +160,7 @@ export class Subs {
     const cursor = this.#cursor(s)
     // The link's window goes before its first SUB (spec/SURFACE.md 5.19 pick 1). Off, none: the
     // server holds the link to its byte cap alone (`subscribe.31`).
-    rule('subscribe.33', () => { link.window() })
+    rule('subscribe.33', () => { link.putWindow() })
     const no = link.nextSub++
     link.subs.set(no, s)
     const selector = sel.kind === 'whole' ? WHOLE : sel.kind === 'part' ? PARTITION : ONE_READ

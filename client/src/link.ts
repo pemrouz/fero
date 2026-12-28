@@ -122,7 +122,7 @@ export class Link {
   }
 
   /** Puts its window, once, before its first `SUB` (`subscribe.33`). Only on a link that is up. */
-  window(): void {
+  putWindow(): void {
     if (this.#windowed) return
     this.#windowed = true
     this.#credit(WINDOW)
