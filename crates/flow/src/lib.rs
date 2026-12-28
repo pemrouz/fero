@@ -453,8 +453,9 @@ pub struct Links {
     pub(crate) ends: Vec<(LinkId, u64)>,
     /// The room a batch's read keeps a wide object's keys in.
     pub(crate) keys: Keys,
-    /// Scratch: slots and sequences, for a walk or a merge.
-    pub(crate) scratch: Vec<(u16, u64)>,
+    /// Scratch: a walk's records, each its slot, its sequence and whether it
+    /// is a change.
+    pub(crate) scratch: Vec<(u16, u64, bool)>,
     /// Scratch: a cursor's sequence for each slot.
     pub(crate) cursor: Vec<u64>,
     /// The places' `DELTA`s the seal under way keeps.

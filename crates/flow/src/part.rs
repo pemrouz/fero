@@ -32,7 +32,7 @@ use wire::crc::crc32;
 use wire::num::{len64, Reader};
 use wire::record::{Body, Record};
 
-use crate::ring::Entry;
+use crate::ring::{Entry, Touched};
 use crate::{Group, Sub, PART_COST};
 
 /// One partition's records of one batch.
@@ -45,7 +45,7 @@ pub(crate) struct Part {
     /// How many.
     pub(crate) count: u32,
     /// The partition's slot, at the batch's last sequence in that slot.
-    pub(crate) touched: [(u16, u64); 1],
+    pub(crate) touched: [Touched; 1],
     /// The batch's writer time.
     pub(crate) time: u64,
     /// The records' CRC, worked out the first time a run shares them.
@@ -61,7 +61,7 @@ impl Part {
         mut records: Vec<u8>,
         count: u32,
         slot: u16,
-        touched: &[(u16, u64)],
+        touched: &[Touched],
         time: u64,
     ) -> Option<Rc<Part>> {
         if count == 0 {
@@ -69,8 +69,8 @@ impl Part {
         }
         records.shrink_to_fit();
         // The batch holds a record of the partition, so it touched its slot.
-        let seq = touched.iter().find(|&&(s, _)| s == slot).map_or(0, |&(_, q)| q);
-        Some(Rc::new(Part { key: key.to_vec(), records, count, touched: [(slot, seq)], time, crc: Cell::new(None) }))
+        let touched = [touched.iter().find(|t| t.slot == slot).copied().unwrap_or(Touched::new(slot, 0, false))];
+        Some(Rc::new(Part { key: key.to_vec(), records, count, touched, time, crc: Cell::new(None) }))
     }
 
     /// What the ring's cap counts for it: its records' and its key's bytes,
@@ -159,7 +159,7 @@ impl Run {
 
     /// The slots it touched, rising, each at the batch's last sequence in
     /// it: the batch's, or a part's one slot.
-    pub(crate) fn touched(&self) -> &[(u16, u64)] {
+    pub(crate) fn touched(&self) -> &[Touched] {
         match self {
             Run::Whole(e) => &e.touched,
             Run::Part(p) => &p.touched,
