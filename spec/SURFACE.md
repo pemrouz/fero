@@ -867,9 +867,9 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 ### 5.19 Credits and pacing
 
-**Built**, A5's first part of three: the bytes, picks 3 and 4's kernel half, 7 to 12. **Not built yet**: picks 1, 2, 5 and 6, io's half of 4, the world's patch. **Outstanding** means sent and not yet answered.
+**Built**: the bytes, picks 3 and 4's kernel half, 7 to 12, the client's half of 1, 5 and 6. **Not built yet**: pick 2, `flow`'s half of 5, io's half of 4, the world's patch. **Outstanding** means sent and not yet answered.
 
-**What each rule needs.** Picks 1 to 6 hold `subscribe.33`, `.17`, `.19` and `.34`'s state half; 7 and 8 `admission-credits.1`. Built: `.1` at `attempts.ts`'s `#paces`, `.2` its deadline, `.3` in `consensus/grant.rs`, `.4` `Queue.over`, `write-surface.12`, `srchi-marks.13` at issue. Waiting on A6, since no log reader reads over a link yet: `.34`'s log half and `srchi-marks.13`'s reader, each a second site of its marker. On A8: the `timeout` option.
+**What each rule needs.** Picks 1 to 6 hold `subscribe.33`, `.17`, `.19` and `.34`'s state half; 7 and 8 `admission-credits.1`. Built: `.1` at `attempts.ts`'s `#paces`, `.2` its deadline, `.3` in `consensus/grant.rs`, `.4` `Queue.over`, `write-surface.12`, `srchi-marks.13` at issue; the client's `subscribe.33` in `subs.ts`, `.17` and `.19` in `client.ts`, `.34` in `reads.ts`. Waiting on A6, since no log reader reads over a link yet: `.34`'s log half and `srchi-marks.13`'s reader, each a second site of its marker. On A8: the `timeout` option.
 
 **The picks.**
 
@@ -882,9 +882,9 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 3. **Node seals `flow`'s messages in frames of their own** (`live.rs`'s `flush`). So no answer waits for a reader's credit. An answer may then pass a held `DELTA` of an earlier commit; a `get()` still reads at the floor the answer raised (`positions.2`).
 4. **Forms 13 and 14** (SHAPES 10.4, reserved; the link `u32`). When the link thread first holds a frame of a link, it sends form 13 to each kernel thread with a sub on it, and to one that gets a sub later; once nothing is held, form 14. Under `one`, thread 0 takes both. Each is an input on its thread's tape: the recorder writes it, a replay and the debugger step it, and the world's stand-in (`full_threads.rs`) makes it as form 9. No other tape byte is added. Built: Node's half, each to `flow` (P3); io sends none yet.
 5. **A paused thread** (`flow`, between the two) frames nothing for that link. Its runs wait in the ring, and form 14 goes on from there with `DELTA`s. When the ring drops a batch a paused state sub is owed, the sub **skips**: its owed runs go, and at form 14 it takes a fresh picture on the same sub, where today the batch moves into its queue.
-   - The picture is what already merges by row: Node's `Hold` walk and `flow`'s parts (`snap.rs`) give each row once, at its newest, and the client's fold (`picture.ts`) puts only rows whose version differs and drops those gone. So the app sees one change a row, once the client takes a `SNAP` on a live sub.
+   - The picture is what already merges by row: Node's `Hold` walk and `flow`'s parts (`snap.rs`) give each row once, at its newest, and the client's fold (`reads.ts`) puts only rows whose version differs and drops those gone, so the app sees one change a row.
    - A picture under way is kept: what its sub is owed past it, and its saved rows, count in its queue as today, so a reader too slow for one picture is still cut `backpressure` at 8 MiB.
-6. **The client frees** a message's bytes once its frame's fold has returned, sinks included, so a slow sink paces its link (`subscribe.17`). It sends a `CREDIT` once a quarter of W, or all it was sent, is freed. **At a retry** (`subscribe.19`), a sub that leaves a server leaves no credit there: its late messages are freed as they are dropped. A link that ends takes its credit with it; a new link starts with the whole W.
+6. **The client frees** a message's bytes once its frame's fold has returned, sinks included, so a slow sink paces its link (`subscribe.17`). It sends a `CREDIT` once a quarter of W, or all it was sent, is freed: between frames all is, so a turn that freed bytes sends one; the quarter binds a drain from a sink. **At a retry** (`subscribe.19`), a sub that leaves a server leaves no credit there: its late messages are freed as they are dropped. A link that ends takes its credit with it; a new link starts with the whole W.
 
 *The grant for writes:*
 
@@ -917,7 +917,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 - **A plain write's count**: within 5 instructions of the base (V5-70 item 3, V5-73), counted as 5.13's on the ship build: an ask in `Group::step` and a record, at 1 and 64 writers, a million rows and PK2's, and a follower's record. With V5-97's field, the same 5. Met *(counted)* as 5.13 counts (`Group::step`): −0.06 to +0.25. At Node's door the field costs 44.2 a write (`tieds/time.rs`, `Node::run`).
 - **Recorded, not bars**: a reader that stops for 1, 10 and 60 s under PERF-11's writer: its time to catch up, whether it skipped, its picture's bytes, and the most memory the server holds for it.
 
-**The build**, smallest first, about 2,300 lines with tests *(a guess)*: 1, `wire` (150); 2, the client's writes, picks 7 to 10 and 12 (350); 3, the kernel, picks 3 and 4 (250), with an equal cut, since `crates/kernel/src` has 1 line of its cap left; 4, `flow`, pick 5 (400; 228 lines of room); 5, `io`, picks 2 and 4, `load --credit` (550; 250 of room); 6, the client's reads, picks 1, 5 and 6 (450); 7, the world's patch (450), then the lines. Steps 4 and 5 touch `flow` and `io`'s link threads, which another lane times, so they may come as patches.
+**The build**, smallest first, about 2,300 lines with tests *(a guess)*: 1 to 3 and 6 are built; 4, `flow`, pick 5 (400; 228 lines of room); 5, `io`, picks 2 and 4, `load --credit` (550; 250 of room); 7, the world's patch (450), then the lines. Steps 4 and 5 touch `flow` and `io`'s link threads, which another lane times, so they may come as patches.
 
 ## 6. Order of work
 
