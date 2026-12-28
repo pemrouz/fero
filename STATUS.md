@@ -27,6 +27,8 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 | PK1 to PK3 and PK6, the kernel beside the best probe | [kernel DESIGN](crates/kernel/DESIGN.md) 5.6 | missed; owed by the first release (V5-63) |
 | E-62, a version's text | 50 ns | 55 to 61 ns |
 
+**A rise to look into** (kernel DESIGN 5.6): on the cloud box at credits' first part, as built, the middle of three runs of PK2 reads 3.086, 3.833 and 4.951 times best's, each above the highest kept (3.041, 3.826, 4.900), and PK4 4.444 against its bar of 4.278 (4.36 before). The same build's counts moved −2.51 to +0.80 instructions a record, so its code costs what it did; one form's runs spread by up to 10 %. Not run with link-time optimisation.
+
 ## Next
 
 1. **Slice 1's speed:** delivery's round ([client/DESIGN.md](client/DESIGN.md) 2.10, "What a delivery costs") is done: its three steps and a 5 ms wait before a delivery took PERF-11 from 611,556 to 1,154,120 on the laptop (V5-91, V5-92). Next the journal, PERF-09's next limit ([spec/SHELL.md](spec/SHELL.md) 5.5, "What is owed").
