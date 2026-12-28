@@ -636,6 +636,23 @@ test('a take with a listened item and a lean one is Node\'s fault', () => {
   assert.deepEqual(log, [], 'nothing was told: the items are read whole first')
 })
 
+test('a lean group\'s items beside a listened group\'s are passed over, and the listened group\'s told as the commit', () => {
+  // Under `group` one thread's lean take made ahead before call 7 comes in the gather beside the
+  // other group's first listened take, its read-again (server/DESIGN.md 2.8, "Telling data").
+  const { k, log } = withTeller()
+  const w = new Writer(32)
+  w.u8(0); w.varint(0); putPosition(w, 0, 9)
+  const at = w.n
+  w.varint(1024); w.u8(0)
+  const bytes = w.copy()
+  assert.equal(k.tell(bytes, [{ kind: NOTICES, group: 0, body: bytes.subarray(0, at) }, { kind: AGAIN, group: 1, body: bytes.subarray(at) }]), 'told')
+  assert.deepEqual(log, ['begin', 'again', 'end'])
+  // A lean group alone is passed over, as a lean take is.
+  const lean = withTeller()
+  assert.equal(lean.k.tell(bytes, [{ kind: NOTICES, group: 0, body: bytes.subarray(0, at) }]), 'none')
+  assert.deepEqual(lean.log, [])
+})
+
 test('a pass whose cursor does not rise is refused, not made again for ever', () => {
   let n = 0
   const io2: ResLine = {
