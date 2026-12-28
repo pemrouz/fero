@@ -83,7 +83,7 @@ pub(crate) struct EndRead {
     pub(crate) found: Found,
     /// The row's value's length at the log end, 0 when it was not read; or
     /// where a change may spread bytes into an object's keys, the most that
-    /// makes of it ([`SPREAD_MOST`]).
+    /// makes of it ([`SPREAD_MORE`]).
     pub(crate) row: u64,
     /// Whether an `equals` guard's operand is what the path holds.
     pub(crate) equal: bool,
@@ -207,7 +207,7 @@ impl Group {
         // sits at the path no parent is bytes.
         if bytes && !matches!(leaf, Some(Ok(Leaf::Value(_)))) {
             let deep = path.step_count() > u64::from(DEPTH_MAX);
-            read.row = if deep { ROW_CAP + 1 } else { read.row * SPREAD_MOST };
+            read.row = if deep { ROW_CAP + 1 } else { read.row + read.row.min(CAP) * SPREAD_MORE };
         }
         // The field is there when JavaScript reads a value but
         // `undefined`, or a part of a text or of bytes. A name below bytes
@@ -417,11 +417,13 @@ const COMPARED_KEPT: u64 = 64 << 10;
 /// count's varint growing (at most 5).
 const STEP_MORE: u64 = 16;
 
-/// The most bytes one byte of a bytes value takes once they are spread into
-/// an object's keys: its key's length, the 7 digits of a place below 2^20
-/// (a value comes in one record, of at most 1 MiB), a number's tag, and a
-/// number to 255 as a `varint` of 2.
-const SPREAD_MOST: u64 = 1 + 7 + 1 + 2;
+/// The most bytes one byte of a bytes value adds to its row once they are
+/// spread into an object's keys: its key's length, the 7 digits of a place
+/// below 2^20, a number's tag, and a number to 255 as a `varint` of 2, less
+/// the byte it was. A write spreads one value, which came in one record, so
+/// at most [`CAP`] bytes: a row far from its cap is never made to measure
+/// it.
+const SPREAD_MORE: u64 = 1 + 7 + 1 + 2 - 1;
 
 /// The most a plain field write's row at the log end and its change may
 /// hold together and keep the row after it within 64 MiB, whatever the

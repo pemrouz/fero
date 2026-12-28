@@ -42,6 +42,48 @@ fn a_write_that_spreads_bytes_keeps_the_row_under_its_cap() {
     assert!(len64(&j.value("big").unwrap()) < ROW_CAP);
 }
 
+/// `writer-judging.8`, at its edge: 1 MB of bytes that spread add 8,888,890
+/// bytes to their row, so a row of 58.3 MB would pass the cap by 81 kB and
+/// one of 58 MB stays under it.
+#[test]
+fn bytes_that_spread_are_measured_at_the_cap_s_edge() {
+    let mut j = Bench::lead(1);
+    for (row, last, code) in [("over", 300_000, TOO_LARGE), ("under", 1_000, 0)] {
+        j.ask(set(row, &[], obj(&[])));
+        for k in 0..59 {
+            let size = if k == 58 { last } else { 1_000_000 };
+            j.ask(set(row, &[&format!("f{k}")], Value::Bytes(vec![200; size])));
+            j.through();
+        }
+        let n = j.ask(remove(row, &["f0", "0"]));
+        assert_eq!(j.answer(n).code, code, "{row}");
+        if code == 0 {
+            j.through();
+        }
+        assert!(len64(&j.value(row).unwrap()) <= ROW_CAP, "{row}");
+    }
+}
+
+/// CP1: a write or a remove beside bytes spreads none, and a row far from
+/// its cap cannot pass it, so the judge makes no copy of the row to measure
+/// it, and its room stays as it was.
+#[cfg(feature = "tally")]
+#[test]
+fn a_write_beside_bytes_copies_no_row_far_from_its_cap() {
+    let mut j = Bench::lead(1);
+    j.ask(set("r", &[], obj(&[("n", Value::Int(1))])));
+    for k in 0..12 {
+        j.ask(set("r", &[&format!("f{k}")], Value::Bytes(vec![200; 1_000_000])));
+        j.through();
+    }
+    for w in [remove("r", &["n"]), set("r", &["new"], Value::Int(1))] {
+        j.ask(w);
+        j.through();
+    }
+    let kept = j.g.room().warm;
+    assert!(kept < 1_000, "the judge made a row of 12 MB to measure it, and keeps {kept} bytes of room");
+}
+
 /// `shape-rule.2`: bytes at the deepest place a value may have. A remove of
 /// one of them would nest the others' keys one deeper, past what a record
 /// can hold: `bad-shape`. One place higher the remove is taken, and a copy that replays the log reads the row.
