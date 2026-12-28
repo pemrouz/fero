@@ -447,3 +447,17 @@ test('derive() refuses a name that already derives on the main thread, until its
     await settle()
   })
 })
+
+test('derive() refuses a name with no UTF-8 form bad-arg before it opens or holds anything (2.1)', async () => {
+  await withMain(async (line, m) => {
+    const orders = await handle(line, m, 'orders', 1)
+    const totals = await handle(line, m, 'totals', 2)
+    for (let i = 0; i < 2; i++) {
+      assert.throws(() => derive(orders, totals, () => undefined, { name: 'by-\ud800' }), (e: unknown) => e instanceof FeroError && e.code === 'bad-arg' && !/already runs/.test(e.message))
+    }
+    assert.equal(line.calls.filter((c) => c.call === 'open' && c.name === GROUPS).length, 0, 'nothing opened for a refusal')
+    await orders.destroy()
+    await totals.destroy()
+    assert.deepEqual(line.calls.filter((c) => c.call === 'close').map((c) => (c as { res: number }).res), [1, 2], 'nothing held: the app\'s destroy closes both')
+  })
+})

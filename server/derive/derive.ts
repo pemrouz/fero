@@ -452,5 +452,10 @@ export const options = (source: unknown, target: { readonly name: string }, fn: 
   }
   const name = o['name'] ?? target.name
   if (typeof name !== 'string' || name === '') return refused('bad-arg', target.name, { detail: 'a reader name that is not a string, or is empty' })
+  try {
+    namePart(name)
+  } catch {
+    return refused('bad-arg', target.name, { detail: 'a reader name with no UTF-8 form' })
+  }
   return { name }
 }
