@@ -35,8 +35,12 @@ test('three servers: rows from other terminals, a server killed, new code, and a
   assert.equal(await own.code, 0, own.err.join('\n'))
   assert.deepEqual(own.out, ['{"item":"tea","qty":3}'])
 
-  // The leader killed: the others take writes, and it comes back.
-  const leader = (await p.state())?.servers.find((s) => s.health?.groups.some((g) => g.name === 'orders' && g.role === 'leads'))
+  // The leader killed, by the process id a person reads: the others take writes, and it comes back.
+  const servers = (await p.state())?.servers ?? []
+  const lines = (await p.fero('ls', 'orders')).out.split('\n').map((l) => l.split(/ {2,}/))
+  assert.deepEqual(lines[0], ['server', 'pid', 'state', 'leads', 'behind'])
+  assert.deepEqual(lines.slice(1, 4).map((l) => l.slice(0, 3)), servers.map((v) => [String(v.server), String(v.pid), 'up']))
+  const leader = servers.find((v) => v.health?.groups.some((g) => g.name === 'orders' && g.role === 'leads'))
   assert.ok(leader?.pid)
   process.kill(leader.pid, 'SIGKILL')
   await until('the end is seen', () => r.saw('ended') === 1)
