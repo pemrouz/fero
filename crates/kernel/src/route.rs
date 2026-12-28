@@ -235,7 +235,7 @@ impl Node {
             // `#sessions` itself never is: a lapse is fed to every other
             // resource's groups, and a thread may hold both (spec/SHELL.md
             // 2.15).
-            if parts.is_some() && self.lapse.holds(a.stream) && !self.sessions.is(number) {
+            if self.lapse.holds(a.stream) && !self.sessions.is(number) {
                 self.lapse.held.push((number, link, flags, body.to_vec()));
                 return;
             }
