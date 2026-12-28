@@ -1,0 +1,206 @@
+//! A client link's credit (spec/SURFACE.md 5.19 picks 2 and 4): `out`,
+//! the bytes of `flow`'s messages the socket was given and the client has
+//! not freed; the frames of `flow`'s that wait for room in the window, W;
+//! and forms 13 and 14 to each kernel thread with a sub on the link.
+//!
+//! A link has a credit from its first `CREDIT`, its window; each later
+//! one frees bytes. A link with none holds nothing back, and `flow`'s cap
+//! and cut alone bound it (`subscribe.31`). What counts is each of
+//! `flow`'s messages, verb to end: a frame's bytes past its header.
+
+use std::collections::VecDeque;
+
+use rule::rule;
+use wire::frame::{self, DELTA, END, SNAP};
+use wire::tape::{put_hand, Hand};
+
+use super::write::{byte_at, Outgoing, Queued};
+use super::{Arrived, Conn, State};
+
+/// A frame's header, as a count.
+const HEAD: u64 = frame::HEAD as u64;
+
+/// A link's credit.
+#[derive(Debug, Default)]
+pub(super) struct Credit {
+    /// W: the link's first `CREDIT`.
+    window: u64,
+    /// The bytes of `flow`'s messages given to the socket and not freed.
+    out: u64,
+    /// `flow`'s frames that wait, in order: each with its kernel thread
+    /// and the bytes of its messages gone already.
+    waits: VecDeque<(Outgoing, u64, u64)>,
+    /// Form 13 went to the threads, and 14 not yet.
+    paused: bool,
+    /// The kernel threads handed a `SUB` of the link. With none, as under
+    /// `one`, thread 0 takes the forms.
+    subs: Vec<u64>,
+}
+
+/// A frame Node made for link `link`, from kernel thread `from`: given
+/// back to go on the socket's queue as before, unless it is `flow`'s, on
+/// an open link with a credit, and either a frame waits already or `out`
+/// and its bytes pass W. Then it waits, but for the messages that fit.
+pub(super) fn offer(c: &mut Conn, link: u32, from: u64, f: Outgoing) -> Option<Outgoing> {
+    let Some(cr) = c.credit.as_mut() else { return Some(f) };
+    if c.state != State::Open || !matches!(byte_at(&f, HEAD), Some(SNAP | DELTA | END)) {
+        return Some(f);
+    }
+    let n = body(&f);
+    // Off, a frame goes past the window.
+    if cr.waits.is_empty() && rule!("subscribe.33", cr.out.saturating_add(n) <= cr.window, off = true) {
+        cr.out += n;
+        return Some(f);
+    }
+    cr.waits.push_back((f, from, 0));
+    if cr.waits.len() == 1 {
+        drain(c, link);
+    }
+    None
+}
+
+/// A `CREDIT` read on the link: the first is its window; each later one
+/// frees bytes, one past `out` setting it to 0, and what then fits goes.
+pub(super) fn told(c: &mut Conn, link: u32, bytes: u64) {
+    match c.credit.as_mut() {
+        None => c.credit = Some(Credit { window: bytes, ..Credit::default() }),
+        Some(cr) => {
+            cr.out = cr.out.saturating_sub(bytes);
+            drain(c, link);
+        }
+    }
+}
+
+/// Under `group`, kernel thread `t` handed a `SUB` of the link: from now
+/// it takes the forms, and form 13 at once while a frame waits. The form
+/// goes on before the `SUB`, which the caller hands on after.
+pub(super) fn subbed(c: &mut Conn, link: u32, t: u64) {
+    let Some(cr) = c.credit.as_mut() else { return };
+    if !cr.subs.contains(&t) {
+        cr.subs.push(t);
+        if cr.paused {
+            c.held.push_back((t, form(link, true)));
+        }
+    }
+}
+
+/// The kernel closed the link: what waits goes on the socket's queue,
+/// past W, before the close, so the client reads its `END`s.
+pub(super) fn closing(c: &mut Conn) {
+    let Some(cr) = c.credit.as_mut() else { return };
+    while let Some((f, from, at)) = cr.waits.pop_front() {
+        let total = body(&f);
+        let q = if at == 0 { whole(f, from) } else { piece(&f, from, (at, total)) };
+        c.queued += q.frame.len();
+        c.queue.push_back(q);
+    }
+}
+
+/// What fits of the frames that wait goes, the last cut at a message's
+/// end; at `out` 0 one message goes alone, so a grant admits a record.
+/// Form 13 to each thread with a sub once a frame is left waiting, form
+/// 14 once none is.
+fn drain(c: &mut Conn, link: u32) {
+    let Some(cr) = c.credit.as_mut() else { return };
+    while let Some((f, from, at)) = cr.waits.front_mut() {
+        let (from, at, total) = (*from, *at, body(f));
+        let to = fits(f, at, cr.window.saturating_sub(cr.out), cr.out == 0);
+        if to == at {
+            break;
+        }
+        cr.out += to - at;
+        let q = if at == 0 && to == total {
+            let Some((f, ..)) = cr.waits.pop_front() else { break };
+            whole(f, from)
+        } else {
+            let q = piece(f, from, (at, to));
+            if to == total {
+                cr.waits.pop_front();
+            } else if let Some(w) = cr.waits.front_mut() {
+                w.2 = to;
+            }
+            q
+        };
+        c.queued += q.frame.len();
+        c.queue.push_back(q);
+        if to < total {
+            break;
+        }
+    }
+    let waits = !cr.waits.is_empty();
+    if waits != cr.paused {
+        cr.paused = waits;
+        let one = [0];
+        let to = if cr.subs.is_empty() { &one[..] } else { &cr.subs[..] };
+        for &t in to {
+            c.held.push_back((t, form(link, waits)));
+        }
+    }
+}
+
+/// The bytes of a frame's messages.
+fn body(f: &Outgoing) -> u64 {
+    u64::try_from(f.len()).unwrap_or(u64::MAX).saturating_sub(HEAD)
+}
+
+/// Where in a frame's messages the ones from `at` that fit `room` end;
+/// with `alone`, at least one goes.
+fn fits(f: &Outgoing, at: u64, room: u64, alone: bool) -> u64 {
+    let total = body(f);
+    let mut to = at;
+    while to < total {
+        let len = message_len(f, to).unwrap_or(total - to);
+        if to + len - at > room {
+            if to == at && alone {
+                to += len;
+            }
+            break;
+        }
+        to += len;
+    }
+    to.min(total)
+}
+
+/// The length of the message at `at` of a frame's messages, its head too.
+fn message_len(f: &Outgoing, at: u64) -> Option<u64> {
+    let mut len = [0u8; 4];
+    for (k, b) in len.iter_mut().enumerate() {
+        *b = byte_at(f, HEAD + at + 2 + k as u64)?;
+    }
+    Some(u64::from(frame::MESSAGE_HEAD) + u64::from(u32::from_le_bytes(len)))
+}
+
+/// A frame that waited, whole: its `Sent` as any frame's.
+fn whole(f: Outgoing, from: u64) -> Queued {
+    Queued { frame: f, own: false, from, owners: Vec::new() }
+}
+
+/// Bytes `at` to `to` of a frame's messages as a frame of their own, of
+/// the frame's version: a copy, which counts its share of the frame's
+/// `Sent` once written, the first share with the header, so the shares
+/// sum to what Node handed.
+fn piece(f: &Outgoing, from: u64, (at, to): (u64, u64)) -> Queued {
+    let (start, end) = (usize::try_from(HEAD + at).unwrap_or(usize::MAX), usize::try_from(HEAD + to).unwrap_or(0));
+    let mut bytes = Vec::with_capacity(end.saturating_sub(start) + frame::HEAD as usize);
+    frame::begin(&mut bytes);
+    let mut place = 0;
+    f.pieces(|p| {
+        let (s, e) = (place, place + p.len());
+        if e > start && s < end {
+            bytes.extend_from_slice(&p[start.max(s) - s..end.min(e) - s]);
+        }
+        place = e;
+        place < end
+    });
+    let _ = frame::seal(&mut bytes, f.bytes.get(1).copied().unwrap_or(frame::VERSION), &[]);
+    let share = to - at + if at == 0 { HEAD } else { 0 };
+    Queued { frame: Outgoing::whole(bytes), own: false, from, owners: vec![(from, share)] }
+}
+
+/// Form 13 for `link` when `paused`, else form 14, as a thread's inbox
+/// takes it.
+fn form(link: u32, paused: bool) -> Arrived {
+    let mut b = Vec::new();
+    put_hand(&mut b, &if paused { Hand::Paused { link } } else { Hand::Go { link } });
+    Arrived::Hand(b)
+}

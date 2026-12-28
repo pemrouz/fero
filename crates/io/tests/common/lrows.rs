@@ -1429,3 +1429,6 @@ pub mod tls;
 
 /// The rows on a link that waits, is closed or comes again.
 pub mod turns;
+
+/// P2's rows on the link threads alone: a link's credit, forms 13 and 14.
+pub mod credit;

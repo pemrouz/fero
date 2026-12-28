@@ -57,7 +57,7 @@ impl Outgoing {
 
     /// Each piece of the frame in order: its own bytes cut at each part's
     /// place, the part between.
-    fn pieces<'a>(&'a self, mut each: impl FnMut(&'a [u8]) -> bool) {
+    pub(super) fn pieces<'a>(&'a self, mut each: impl FnMut(&'a [u8]) -> bool) {
         let mut from = 0;
         for p in &self.parts {
             let at = usize::try_from(p.at).unwrap_or(usize::MAX).clamp(from, self.bytes.len());
@@ -169,7 +169,7 @@ pub(super) fn deliveries(f: &Outgoing) -> bool {
 }
 
 /// The byte at `at` of a frame as written, its shared parts in their places.
-fn byte_at(f: &Outgoing, at: u64) -> Option<u8> {
+pub(super) fn byte_at(f: &Outgoing, at: u64) -> Option<u8> {
     let mut before = 0u64;
     for p in &f.parts {
         let start = p.at + before;

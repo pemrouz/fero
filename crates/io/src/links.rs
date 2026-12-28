@@ -59,6 +59,7 @@ use crate::sock::{self, Sock};
 use crate::timing::AskTimes;
 use crate::Refused;
 
+mod credit;
 mod route;
 mod write;
 
@@ -771,6 +772,9 @@ struct Conn {
     /// Whether a frame queued since the queue was last empty may not wait:
     /// one that holds anything but `DELTA`s.
     prompt: bool,
+    /// A client link's credit, from its first `CREDIT` (spec/SURFACE.md
+    /// 5.19 pick 2).
+    credit: Option<credit::Credit>,
 }
 
 /// One link thread.
@@ -907,18 +911,23 @@ impl Worker {
             }
             match out {
                 Out::Frame { frame, .. } if c.state.writes() => {
-                    c.queued += frame.len();
-                    c.queue.push_back(Queued { frame, own: false, from: 0, owners: Vec::new() });
+                    if let Some(frame) = credit::offer(c, link, 0, frame) {
+                        c.queued += frame.len();
+                        c.queue.push_back(Queued { frame, own: false, from: 0, owners: Vec::new() });
+                    }
                 }
                 Out::Sealed { thread, frame, .. } if c.state.writes() => {
                     if c.up == Some(Role::Client) {
-                        join_onto(c, thread, frame);
+                        if let Some(frame) = credit::offer(c, link, thread, frame) {
+                            join_onto(c, thread, frame);
+                        }
                     } else {
                         c.queued += frame.len();
                         c.queue.push_back(Queued { frame, own: false, from: thread, owners: Vec::new() });
                     }
                 }
                 Out::Close { .. } if c.state == State::Open => {
+                    credit::closing(c);
                     c.state = State::Closing(now + silence);
                     self.counts.closes[Close::Kernel.ix()].fetch_add(1, Ordering::Relaxed);
                 }
@@ -1098,6 +1107,7 @@ impl Worker {
             asked: BTreeMap::new(),
             wrote_ns: 0,
             prompt: true,
+            credit: None,
         };
         self.conns.insert(link, c);
         Some(link)
@@ -1218,6 +1228,7 @@ impl Worker {
         c.state = State::Shut;
         c.queue.clear();
         c.queued = 0;
+        c.credit = None;
     }
 
     /// Reads the link, at most `pass` bytes, while nothing of it waits for
@@ -1280,6 +1291,11 @@ impl Worker {
                         let at = clock::steady_ns();
                         for p in parts.messages.iter().filter(|p| p.ask.is_some()) {
                             c.asked.insert(p.number, at);
+                        }
+                    }
+                    if c.up == Some(Role::Client) {
+                        for p in parts.messages.iter().filter(|p| p.verb == wire::frame::CREDIT) {
+                            credit::told(c, link, wire::flow::credit(parts.body(&frame, p)).unwrap_or(0));
                         }
                     }
                     let marked = u64::try_from(forbidden.len()).unwrap_or(u64::MAX);

@@ -1,0 +1,179 @@
+//! P2's rows on the link threads alone (spec/SURFACE.md 5.19 picks 2 and
+//! 4), the kernel's side played by the test: a client link's window and
+//! count, and forms 13 and 14. `tests/credit.rs` runs them with P2's rows
+//! on whole servers; `tests/plants.rs` with the other links rows.
+//!
+//! - `a_frame_past_the_window_waits_and_one_goes_at_out_0`: under `one`,
+//!   W of 100. A frame that fits goes; the next goes but for the message
+//!   that does not fit, cut at its end, and the rest waits, form 13 to
+//!   thread 0 with it; a frame of Node's own passes it; a free sends what
+//!   then fits, and form 14 goes. At `out` 0 a message past W goes alone.
+//!   `Sent` sums to what was handed. Red with `subscribe.33` off: the
+//!   frame sent past W whole.
+//! - `a_credit_of_another_sub_closes_bad_shape`: sub 1 does not decode
+//!   (`links.3`).
+//! - `forms_go_to_each_thread_with_a_sub`: under `group`, a sub on thread
+//!   1: form 13 to it alone; a sub on thread 2 while a frame waits: form
+//!   13 to thread 2 before its `SUB`; form 14 to both. Thread 0, which
+//!   takes the `CREDIT`, takes no form.
+
+use std::sync::mpsc::Receiver;
+
+use ::io::links::Ctl;
+use wire::frame::DELTA;
+use wire::tape::{read_hand, Hand};
+
+use super::*;
+
+/// The rows, on real sockets.
+pub const CREDIT_ROWS: &[(&str, Row)] = &[
+    ("a_frame_past_the_window_waits_and_one_goes_at_out_0", a_frame_past_the_window_waits_and_one_goes_at_out_0),
+    ("a_credit_of_another_sub_closes_bad_shape", a_credit_of_another_sub_closes_bad_shape),
+    ("forms_go_to_each_thread_with_a_sub", forms_go_to_each_thread_with_a_sub),
+];
+
+/// The resource the routed row opens.
+const ID: [u8; 16] = [7; 16];
+
+/// A `CREDIT` of `bytes` on sub `sub`, framed alone.
+fn credit(sub: u64, bytes: u64) -> Vec<u8> {
+    let mut m = Vec::new();
+    wire::flow::put_credit(&mut m, sub, bytes).unwrap();
+    frame_of(&[m])
+}
+
+/// A `DELTA` message of `bytes` bytes, verb to end, each body byte `k`.
+fn delta(k: u8, bytes: usize) -> Vec<u8> {
+    msg(DELTA, 0, &vec![k; bytes - 6])
+}
+
+/// Whether the client reads nothing for `ms`.
+fn quiet(c: &mut TcpStream, ms: u64) -> bool {
+    c.set_read_timeout(Some(Duration::from_millis(ms))).unwrap();
+    let got = c.read(&mut [0u8; 1]);
+    c.set_read_timeout(Some(Duration::from_millis(WAIT_MS))).unwrap();
+    matches!(got, Err(ref e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut))
+}
+
+/// The forms of `items` (13 true, 14 false), each for `link`.
+fn forms(items: &[Arrived], link: u32) -> Vec<bool> {
+    let mut keys = wire::Keys::new();
+    items
+        .iter()
+        .filter_map(|x| match x {
+            Arrived::Hand(b) => match read_hand(b, &mut keys).ok()? {
+                Hand::Paused { link: l } if l == link => Some(true),
+                Hand::Go { link: l } if l == link => Some(false),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+fn a_frame_past_the_window_waits_and_one_goes_at_out_0() -> Result<(), String> {
+    let mut side = Side::start(&ports(1), 0, QUIET, 64)?;
+    let (mut c, link) = client_up(&mut side)?;
+    c.write_all(&credit(0, 100)).unwrap();
+    check!(side.until(WAIT_MS, |s| s.a.len() == 2), "the CREDIT did not go up");
+    let read = |c: &mut TcpStream| read_frame(c).map_err(|e| format!("no frame: {e}"));
+    let mut handed = 0;
+    let mut send = |side: &mut Side, f: Vec<u8>| {
+        handed += u64::try_from(f.len()).unwrap();
+        side.send(Out::Frame { link, frame: Outgoing::whole(f) });
+    };
+    // 60 of 100: it goes.
+    send(&mut side, frame_of(&[delta(1, 60)]));
+    check!(read(&mut c)? == frame_of(&[delta(1, 60)]), "a frame that fits did not go");
+    // 60 more: 30 fit and go, cut at the message's end; 30 wait.
+    send(&mut side, frame_of(&[delta(2, 30), delta(3, 30)]));
+    check!(read(&mut c)? == frame_of(&[delta(2, 30)]), "not the message that fits alone");
+    check!(quiet(&mut c, 100), "a message past W went");
+    check!(side.until(WAIT_MS, |s| forms(&s.a, link) == [true]), "no form 13: {:?}", forms(&side.a, link));
+    // A frame of Node's own passes what waits.
+    send(&mut side, frame_of(&[ping(9)]));
+    check!(read(&mut c)? == frame_of(&[ping(9)]), "Node's frame waited");
+    // A free of 60: the 30 that waited go, and form 14.
+    c.write_all(&credit(0, 60)).unwrap();
+    check!(read(&mut c)? == frame_of(&[delta(3, 30)]), "a free sent nothing");
+    check!(side.until(WAIT_MS, |s| forms(&s.a, link) == [true, false]), "no form 14: {:?}", forms(&side.a, link));
+    // A free past `out` sets it to 0, and at 0 a message past W goes alone.
+    c.write_all(&credit(0, 1000)).unwrap();
+    check!(side.until(WAIT_MS, |s| s.a.len() == 6), "the frees did not go up");
+    send(&mut side, frame_of(&[delta(4, 200), delta(5, 10)]));
+    check!(read(&mut c)? == frame_of(&[delta(4, 200)]), "at out 0 the message past W did not go");
+    check!(quiet(&mut c, 100), "a message went past W at 200 out");
+    c.write_all(&credit(0, 200)).unwrap();
+    check!(read(&mut c)? == frame_of(&[delta(5, 10)]), "the last message did not go");
+    check!(side.until(WAIT_MS, |s| forms(&s.a, link).len() == 4), "forms: {:?}", forms(&side.a, link));
+    check!(forms(&side.a, link) == [true, false, true, false], "forms: {:?}", forms(&side.a, link));
+    check!(side.until(WAIT_MS, |s| s.sent.get(&link) == Some(&handed)), "Sent {:?} of {handed}", side.sent.get(&link));
+    side.stop()
+}
+
+fn a_credit_of_another_sub_closes_bad_shape() -> Result<(), String> {
+    let mut side = Side::start(&ports(1), 0, QUIET, 64)?;
+    let (mut c, _) = client_up(&mut side)?;
+    c.write_all(&credit(1, 100)).unwrap();
+    check!(ended_within(&mut c, WAIT_MS), "the link stayed up");
+    check!(side.links().closes(Close::Shape) == 1, "closed {} times bad-shape", side.links().closes(Close::Shape));
+    side.stop()
+}
+
+/// Links that route by a table of [`ID`], groups 0 and 1 on kernel threads
+/// 1 and 2, and each thread's ask inbox.
+fn routed() -> Result<(Side, [Receiver<Arrived>; 2]), String> {
+    let side = Side::start_with(&ports(1), 0, QUIET, 1024, None, true)?;
+    let inbox = |thread: u64| {
+        let (members, _) = sync_channel(1024);
+        let (asks, rx) = sync_channel(1024);
+        let ups = Ups { members, asks, returns: channel().0, kernel: None };
+        side.links().tell(|| Ctl::Thread { thread, ups: ups.clone() }).ok_or("a link thread stopped")?;
+        Ok::<_, String>(rx)
+    };
+    let threads = [inbox(1)?, inbox(2)?];
+    let open = || Ctl::Open { number: 1, id: ID, name: "orders".into(), threads: [1, 2] };
+    side.links().tell(open).ok_or("a link thread stopped")?;
+    Ok((side, threads))
+}
+
+/// A frame of one `SUB`, numbered `sub`, of group `group`.
+fn a_sub(sub: u64, group: u16) -> Vec<u8> {
+    let mut m = Vec::new();
+    wire::flow::put_sub(&mut m, sub, &ID, wire::flow::WHOLE, wire::flow::STATE, group, &[], None).unwrap();
+    frame_of(&[m])
+}
+
+fn forms_go_to_each_thread_with_a_sub() -> Result<(), String> {
+    let (mut side, threads) = routed()?;
+    let (mut c, link) = client_up(&mut side)?;
+    let mut got: [Vec<Arrived>; 2] = [Vec::new(), Vec::new()];
+    let until = |got: &mut [Vec<Arrived>; 2], done: &dyn Fn(&[Vec<Arrived>; 2]) -> bool| {
+        let end = Instant::now() + Duration::from_millis(WAIT_MS);
+        while !done(got) && Instant::now() < end {
+            for (k, t) in threads.iter().enumerate() {
+                got[k].extend(t.try_iter());
+            }
+            thread::yield_now();
+        }
+        done(got)
+    };
+    let a_frame = |x: &Arrived| matches!(x, Arrived::Frame { .. } | Arrived::Part { .. });
+    c.write_all(&[credit(0, 100), a_sub(5, 0)].concat()).unwrap();
+    check!(until(&mut got, &|g| g[0].iter().any(a_frame)), "thread 1 took no SUB");
+    side.send(Out::Sealed { thread: 1, link, frame: Outgoing::whole(frame_of(&[delta(1, 60), delta(2, 60)])) });
+    check!(read_frame(&mut c).ok() == Some(frame_of(&[delta(1, 60)])), "the message that fits did not go");
+    check!(until(&mut got, &|g| forms(&g[0], link) == [true]), "no form 13 on thread 1");
+    // A sub on thread 2 while a frame waits: form 13 first.
+    c.write_all(&a_sub(6, 1)).unwrap();
+    check!(until(&mut got, &|g| g[1].iter().any(a_frame)), "thread 2 took no SUB");
+    let hand = got[1].iter().position(|x| matches!(x, Arrived::Hand(_)));
+    check!(hand.is_some_and(|h| h < got[1].iter().position(a_frame).unwrap()), "form 13 not before thread 2's SUB");
+    c.write_all(&credit(0, 60)).unwrap();
+    check!(read_frame(&mut c).ok() == Some(frame_of(&[delta(2, 60)])), "a free sent nothing");
+    let both = |g: &[Vec<Arrived>; 2]| g.iter().all(|t| forms(t, link) == [true, false]);
+    check!(until(&mut got, &both), "forms on threads 1 and 2: {:?}", got.each_ref().map(|t| forms(t, link)));
+    side.take();
+    check!(forms(&side.a, link).is_empty(), "thread 0 took a form");
+    side.stop()
+}

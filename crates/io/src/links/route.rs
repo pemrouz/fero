@@ -172,7 +172,13 @@ impl Worker {
             let place = u64::try_from(i).unwrap_or(u64::MAX);
             let body = parts.body(&frame, p);
             match r.router.route(link, p.verb, p.flags, body) {
-                Routed::To(t) => to.entry(if r.threads.contains_key(&t) { t } else { FRONT }).or_default().push(place),
+                Routed::To(t) => {
+                    let t = if r.threads.contains_key(&t) { t } else { FRONT };
+                    if p.verb == frame::SUB {
+                        super::credit::subbed(c, link, t);
+                    }
+                    to.entry(t).or_default().push(place);
+                }
                 Routed::Every => {
                     for &t in r.threads.keys() {
                         to.entry(t).or_default().push(place);
