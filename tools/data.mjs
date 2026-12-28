@@ -2,6 +2,7 @@
 // Puts `data` 5 where fero's TypeScript finds it before data 5 is on npm (client DESIGN 2.9).
 // Run: node tools/data.mjs            check the checkout, build it, link it, check the link
 //      node tools/data.mjs --check    check only: the link, the checkout at the pin, its build
+//      node tools/data.mjs --get      where there is no checkout yet, clone one at the pin first
 //
 // The build is checked by `data`'s build id (BUILD_ID, `data-contract.1`), since dist/ is not
 // tracked and so a dist/ built at another commit would pass every other check: the checkout's
@@ -39,7 +40,11 @@ const fail = (why) => {
 }
 const git = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
 
-if (!fs.existsSync(path.join(dir, '.git'))) fail(`no git checkout of data at ${dir}: set DATA_DIR`)
+if (!fs.existsSync(path.join(dir, '.git'))) {
+  if (!process.argv.includes('--get')) fail(`no git checkout of data at ${dir}: run it with --get, or set DATA_DIR`)
+  execFileSync('git', ['clone', '-q', 'https://github.com/pemrouz/data', dir], { stdio: 'inherit' })
+  git('checkout', '-q', PIN)
+}
 let head = ''
 try { head = git('rev-parse', 'HEAD') } catch { fail(`git cannot read the checkout at ${dir}`) }
 if (head !== PIN) fail(`the checkout is at ${head.slice(0, 12)}, not the pin ${PIN.slice(0, 12)}: check out the pin`)
