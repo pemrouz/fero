@@ -2,7 +2,7 @@
 
 This page is the design of `fero`, the command a person types. It holds the whole set of commands, for every stage, so that the first ones need no change when the later ones come. Code cites it by section, as "cli/DESIGN.md 2.2".
 
-What sits beside it has its own page: the config's layers are [SURFACE.md](../spec/SURFACE.md) 5.7, a live server [SHELL.md](../spec/SHELL.md) 2.12, finding a resource [HEAL.md](../spec/HEAL.md) 2.13, recover HEAL 2.15, what a host needs [HOSTED.md](../spec/HOSTED.md).
+What sits beside it has its own page: the config's layers are [SURFACE.md](../spec/SURFACE.md) 5.7, a live server [SHELL.md](../spec/SHELL.md) 2.12, finding a resource [HEAL.md](../spec/HEAL.md) 2.13, what a host needs [HOSTED.md](../spec/HOSTED.md).
 
 Words used throughout:
 
@@ -36,7 +36,6 @@ Words used throughout:
 | `remove <resource> <row> [field...]` | removes a row or a field | the preview |
 | `watch <resource> [row]` | prints each change as it happens | the preview |
 | `help [command]` | every command, or one | the preview |
-| `recover <resource>` | brings a resource back when most of its servers are gone for good (HEAL 2.15); shown by the resource's own trouble, not in `help` | healing |
 | `call <resource> <method> [row] [value]` | runs a method | the full API |
 | `get --at <time>`, `watch --since <time>` | the row as it was, the changes from then | the full API |
 | `drop <resource>` | deletes a resource (SURFACE 2.13) | the full API |
@@ -46,7 +45,7 @@ Words used throughout:
 | `deploy`, `versions`, `rollback`, `scale`, `env`, `login`, `open`, `bill`, `delete` | the hosted version (HOSTED) | hosting |
 | `change`, `new`, `test`, `fix`, `refactor`, `review`, `approve`, `decline` | the agent platform | the agent platform |
 
-**Servers stop, die and are added with no command.** A server that ends is healed around, one that is started joins, and a clean stop hands its work over first (HEAL 2.7). So no command drains a server or takes one out. `recover` alone is a person's to say, since only a person knows that the servers which held the last writes are never coming back.
+**Servers stop, die and are added with no command.** A server that ends is healed around, one that is started joins, and a clean stop hands its work over first (HEAL 2.7). So no command drains a server or takes one out. Servers that are down with their disks whole are started again and go on from the log, however many went down. One case needs a person: most of a resource's disks are lost for good. The servers left cannot tell a destroyed one from one they cannot reach, and going on may drop the last answered writes (HEAL 2.15). It has no command either. On one computer it cannot happen, as the servers share a disk; for servers on other machines see 7.3.
 
 A command of a later stage is not in `help` until it is built. A word that is no command is answered with the nearest one.
 
@@ -129,6 +128,7 @@ Each file of `cli/test/` runs alone, and at the same time as the others.
 - `ask.test.ts`, `out.test.ts`, `place.test.ts`, `logs.test.ts`: the words, the printing, the folders and ports, the log's file, with no server.
 - `run.test.ts`: three real servers, each command a process of its own, in a project and a home folder of the test's own. Rows set, read, watched and removed; the user's own client by plain `node`; the leader killed, writes taken by the others, and it is back; a file changed, and every server on the new code; a file broken, and two servers left on the old; Ctrl-C, and no process and no socket left. The watcher must have seen each change once.
 - `runs.test.ts`: code broken from the start and mended; a file that starts no server; a file made after its import, and a folder replaced; what the user's file forks and starts; a setting given to the run; two runs of one folder with rows of their own, a client that joins the second, and its log followed to its end; a run killed hard, and no server left; a folder moved with its rows, and its copy refused.
+- `restart.test.ts`: three servers and the run killed at once with writes on their way, and `fero run` again: every answered write is there.
 - `tools/pack.mjs --test --addon`: the installed package, as a new user has it: `fero init`, `fero run`, the starter's client, `fero get`.
 
 ## 7. Open
@@ -144,4 +144,5 @@ Each file of `cli/test/` runs alone, and at the same time as the others.
 
 ### 7.3 The owner's
 
-1. The words of each later stage (1.2), one stage at a time, before it is built. Next: `recover`, with healing.
+1. The words of each later stage (1.2), one stage at a time, before it is built. None is waiting.
+2. How a person says that a resource's disks are lost for good, once servers run on several machines. The one to try first: `fero run --join` asks it, when a server is started in place of a lost one. It calls the server's own `recover` (HEAL 2.15).

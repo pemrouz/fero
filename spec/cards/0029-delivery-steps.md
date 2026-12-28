@@ -1,6 +1,6 @@
 # Question 29. Keep all three of delivery's steps, though the rule keeps one?
 
-**Open from 2026-12-28.** Yours under V5-40: a looser reading of a rule fixed before its run. V5-85 owed a round at PERF-11, each step kept only by the rule against the build before it (spec/SHELL.md 5.5, "What is owed"). The numbers are the laptop's, of three steps judged in one sitting ([perf/laptop/results/2026-12-27](../../perf/laptop/results/2026-12-27/README.md)).
+**Answered 2026-12-28 (see the end); open from 2026-12-28.** Yours under V5-40: a looser reading of a rule fixed before its run. V5-85 owed a round at PERF-11, each step kept only by the rule against the build before it (spec/SHELL.md 5.5, "What is owed"). The numbers are the laptop's, of three steps judged in one sitting ([perf/laptop/results/2026-12-27](../../perf/laptop/results/2026-12-27/README.md)).
 
 When it is due, and what waits: at once. Until the answer, the third step's code is out of the tree, as the rule says. The other two stay in, since the rule keeps the second, and the second is built on the first. The journal's round, PERF-09's next limit, goes on meanwhile.
 
@@ -24,3 +24,7 @@ So the rule keeps step 2. It cannot keep step 1, because one comparison has no r
 **B: keep steps 1 and 2 only.** PERF-11 gains 24 %, to 758,380, and step 3 stays out. The case for it: no row reads worse. The case against: step 1 is still kept past a missing comparison, and the round's largest single gain is lost.
 
 **C: read steps 1 and 3 again in another sitting.** About 3 hours on the laptop: the base against step 1, and step 2 against step 3, all four pins, judged by the same rule. The case for it: the rule decides with nothing missing. The case against: a void run is not made again under the rule, so a second reading is itself a looser rule. The laptop is now shared with other work, and the readings that slipped are likely noise.
+
+## Answer
+
+2026-12-28: A, recorded as V5-91 (docs/DECISIONS.md). All three steps are kept, as a looser reading than the rule, taken knowingly; the third step's code comes back.

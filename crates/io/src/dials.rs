@@ -197,6 +197,6 @@ mod tests {
         let (mut l, mut r, mut run) = (links::Dials::default(), kernel::Dials::default(), Loop::SHELL);
         Dials::shell().set(&mut l, &mut r, &mut run);
         assert_eq!((l, r, run), (links::Dials::default(), kernel::Dials::default(), Loop::SHELL));
-        assert_eq!(Dials::shell().said(), "dials threads 2 ready 65536 spin 50 wake 500 hold 16 wait 0");
+        assert_eq!(Dials::shell().said(), "dials threads 2 ready 65536 spin 50 wake 500 hold 16 wait 5000");
     }
 }

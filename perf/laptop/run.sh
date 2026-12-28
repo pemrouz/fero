@@ -20,8 +20,6 @@
 #                                   the commit before the round
 #   sh perf/laptop/run.sh meter     PERF-09's look, alone, after part 2: PERF-09 plain and metered in
 #                                   turn, its per-writer half metered, then the kernel step again
-#   sh perf/laptop/run.sh wait      the wait before a delivery, alone, after part 2: PERF-11 at a
-#                                   wait of 0, 2 and 5 ms in turn, three rounds, for the owner's pick
 #   sh perf/laptop/run.sh status    the steps done so far
 #
 # SP (default ~/fero-laptop) holds the tools, the scratch files and the sheet ($SP/sheet).
@@ -353,29 +351,6 @@ sitting() {
   for s in p4-real perf08 perf09 perf11; do series "$s" $builds shared; done
 }
 
-# The wait before a delivery (client DESIGN 2.10, "The wait before a frame"; V5-87): PERF-11 at each
-# wait in turn (WAITS, in µs), three rounds, the wait on server 2 alone, each run after the idle
-# check. Recorded side by side for the owner's pick of a default, never judged.
-WAITS="0 2000 5000"
-wait_step() {
-  wd=$OUT/wait
-  mkdir -p "$wd"
-  say "the wait: io's binaries first, untimed"
-  cargo build -q --release -p io --bins
-  for r in 1 2 3; do
-    for w in $WAITS; do
-      run=perf11-wait$w-$r
-      marked "wait.$run" && continue
-      rm -rf "$SP/pins-work"
-      timed "wait-$run" "$wd/$run.txt" env PINS_DIR="$SP/pins-work" PINS_DIALS_MEASURED="wait=$w" sh "$ROOT/perf/pins/run.sh" perf11
-      rm -rf "$SP/pins-work"
-      tail -n 1 "$wd/$run.txt.part" | grep -q '^ended ' || die "the wait's run $run did not end (exit $rc): see $wd/$run.txt.part"
-      mv "$wd/$run.txt.part" "$wd/$run.txt"
-      mark "wait.$run"
-    done
-  done
-}
-
 # The runs a series made since it started, moved to <folder>.void when the clock stopped it: a step
 # on a clock that was off has nothing it wrote read (5.5, "The clock"), and turns.sh would keep a
 # run whose file ends with its status. Runs from an earlier start, stopped otherwise, stay.
@@ -657,7 +632,6 @@ step() {
     dials) dials "$OUT/dials" dials threads ready ;;
     meter) look ;;
     cut) sitting ;;
-    wait) wait_step ;;
     *) die "no step $1" ;;
   esac
 }
@@ -687,7 +661,7 @@ case "${1:-}" in
     step "$1" ;;
   no-lock)
     step "$1" ;;
-  disk | dials | meter | cut | wait)
+  disk | dials | meter | cut)
     ready
     rm -f "$OUT/stopped"
     step env
@@ -701,5 +675,5 @@ case "${1:-}" in
     stopped ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
-  *) sed -n '2,25p' "$0"; exit 2 ;;
+  *) sed -n '2,23p' "$0"; exit 2 ;;
 esac
