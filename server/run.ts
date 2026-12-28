@@ -14,7 +14,8 @@
 // (V5-55), in outcome 2, `threw`, with the writes waiting, which stay (`methods.10`). A FeroError
 // let through ends with the reason it carries, when it carries one, so a nested call's `threw`
 // keeps its callee's reason one level up; else with its message. Each write's handle ends at its
-// kind 9 item. A loss of the run's group ends the run: its writes waiting end `unknown` as never
+// kind 9 item. What the run makes after an await that left the step, a write or its end, pokes
+// the shell for a step (spec/SHELL.md 2.8). A loss of the run's group ends the run: its writes waiting end `unknown` as never
 // sent. A close of its resource also ends those handed in `unknown`, since no answer comes for them.
 //
 // A run also makes own asks (2.9): a write to a row of the other group, every write of a root
@@ -87,6 +88,12 @@ export interface Place {
   readonly groupOf: (slot: number) => number
   /** Where its own asks go; null when the shell gave the life no client. */
   readonly own: () => Own | null
+  /**
+   * Told when the run makes a write or a batch, or its end settles: the live shell steps soon if no
+   * step runs, else it waits for the next wake (spec/SHELL.md 2.8). None in a world or a replay,
+   * whose runner steps.
+   */
+  readonly poke?: () => void
 }
 
 /** Group "none"'s 16 bytes of resource id: a root call's end (SHAPES 10.2). */
@@ -196,7 +203,9 @@ export class Run {
   }
 
   #settle(end: End): void {
-    if (this.#end === null && !this.#over) this.#end = end
+    if (this.#end !== null || this.#over) return
+    this.#end = end
+    this.place.poke?.()
   }
 
   #host(): LensHost {
@@ -306,6 +315,7 @@ export class Run {
     if (body instanceof FeroError) return body
     const handle = new Handle<Ack>(name)
     this.#waiting.push({ number: this.#next++, body, handle, key: w.key.text, whole: null })
+    this.place.poke?.()
     return handle
   }
 
@@ -337,6 +347,7 @@ export class Run {
       whole.items.push(m)
       this.#waiting.push(m)
     })
+    this.place.poke?.()
     return whole.handle
   }
 

@@ -1152,3 +1152,30 @@ test('C5 (spec/SURFACE.md 5.13 pick 12): a handler\'s set and batch item take a 
     assert.match(got[0] as string, /touch\(\) out of the handler: it is not built there yet/)
   })
 })
+
+test('a write, a batch or an end a run makes after an await that left the step pokes the shell once each; one made in a step pokes none (spec/SHELL.md 2.8)', async () => {
+  let pokes = 0
+  await aroundMain({ client: (o) => new Client({ ...o, project: 'shop', lease: false }), poke: () => { pokes++ } }, async (line, m) => {
+    let go: () => void = () => {}
+    const outside = new Promise<void>((ok) => { go = ok })
+    const never = new Promise<void>(() => {})
+    const set = (ctx: Ctx, v: unknown): void => { void (ctx.at as { set(v: unknown): PromiseLike<Ack> }).set(v) }
+    await open(line, m, {
+      write: async (_: unknown, ctx: Ctx) => { set(ctx, 1); await outside; set(ctx, 2); await never },
+      bulk: async (_: unknown, ctx: Ctx) => { await outside; void (ctx.batch as Batch)([{ key: [P0, 'a'], value: 3 }]); await never },
+      end: async () => { await outside; return 'end' },
+    })
+    m.begin()
+    await call(line, m, 5, 'write', null)
+    await call(line, m, 6, 'bulk', null)
+    await call(line, m, 7, 'end', null)
+    assert.deepEqual(finish(line, m).map(brief), [['goes', [[1, [P0], [], 1]]]], 'the write made in the step goes at its finish')
+    assert.equal(pokes, 0, 'what a run makes in a step pokes nothing')
+    go()
+    await settle()
+    assert.equal(pokes, 3, 'the write, the batch and the end made outside a step poke once each')
+    m.begin()
+    assert.deepEqual(finish(line, m).map(brief), [['goes', [[2, [P0], [], 2]]], ['goes', [[1, [P0], ['a'], 3]]], [['ended', 'end'], []]], 'the step the pokes ask for hands each down')
+    assert.equal(pokes, 3)
+  })
+})
