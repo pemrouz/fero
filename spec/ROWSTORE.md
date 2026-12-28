@@ -44,6 +44,7 @@ With several kernel threads, each thread makes its take when it passes on the ma
 - **Two windows.** A thread takes again only after form 25, so at most one closed window waits, and a place has at most two saved copies: the closed window's and the open one's.
 - **A read** whose place has the closed window's mark reads that window's copy, or no row for a place made there. One with the open window's mark reads the open window's copy, unless the closed window edited or made the place too: then it reads as the closed window would. The open window's first edit of such a place notes the closed window's copy, so no read walks.
 - **Form 25** frees the closed window's copies, and the count of rows moves on to its take.
+- **A listener that comes across a lean take.** A take made ahead while nothing listened may reach the main thread after `data` began to listen, and `data`'s reads in between were as of the take before. So the thread keeps a lean take's row numbers until form 25. If a switch on waits then, each of those rows joins the open window with the closed window's copy as its own, and the count stays as of the take before. Reads stay as `data` was last told, and the next take reads those rows again (kind 8). That take is owed, so the main thread is woken for it (`row-store.3`).
 - **Under `one`** the take is the main thread's own call, so its window's copies go in the same step.
 
 ### Another thread that reads the store: not built
