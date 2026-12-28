@@ -199,8 +199,9 @@ fn count(entries: &[u8]) -> u64 {
 #[derive(Debug, Default)]
 pub struct Line {
     /// The names whose id the dir holds, rising, each with its id: held at
-    /// boot, or named by the front in the life. Each opens at once
-    /// (spec/HEAL.md 2.3).
+    /// boot, or named by the front in the life with an id its opener
+    /// kept, not one founded here. Each opens at once (spec/HEAL.md 2.3,
+    /// "The wait").
     held: Vec<(String, [u8; 16])>,
     /// The opens that wait for the front's opener to name their id, by
     /// number: each name and its options.
@@ -371,7 +372,7 @@ impl Line {
             for (number, id, founds) in named {
                 if let Some((name, options)) = self.waiting.remove(&number) {
                     self.open_id(number, (id, founds), &name, &options, door);
-                    if let Err(i) = self.held.binary_search_by(|h| h.0.cmp(&name)) {
+                    if let (false, Err(i)) = (founds, self.held.binary_search_by(|h| h.0.cmp(&name))) {
                         self.held.insert(i, (name, id));
                     }
                 }

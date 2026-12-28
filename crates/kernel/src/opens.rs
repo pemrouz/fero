@@ -84,7 +84,8 @@ struct Waiting {
 /// The ids the dir held, the opens waiting, and the front's ids named.
 #[derive(Debug, Default)]
 pub(crate) struct Opens {
-    /// `NodeOpts.ids`, rising by name.
+    /// What the dir holds of each name, rising by name: `NodeOpts.ids`,
+    /// then each candidate the life asked to write and each id it kept.
     known: Vec<(String, Dir, Held)>,
     /// The names whose id this server holds and has not opened, rising by
     /// name, each with its id: a check of one is early (HEAL 2.13). A
@@ -98,8 +99,9 @@ pub(crate) struct Opens {
     /// numbers them; and the kind 14 items not yet gathered.
     numbered: BTreeMap<u64, String>,
     named: Vec<u8>,
-    /// The number and id of each kind 14 item not yet gathered.
-    naming: Vec<(u64, [u8; 16])>,
+    /// The number and id of each kind 14 item not yet gathered, and
+    /// whether this server founds it.
+    naming: Vec<(u64, [u8; 16], bool)>,
 }
 
 impl Opens {
@@ -119,20 +121,20 @@ impl Opens {
         Opens { known, held, one_box, ..Opens::default() }
     }
 
-    /// What the dir holds of `name`: what it held at boot, or the id an
-    /// open in this life kept.
+    /// What the dir holds of `name`, as the life's asks leave it.
     pub(crate) fn known(&self, name: &str) -> Option<(Dir, Held)> {
         let i = self.known.binary_search_by(|k| k.0.as_str().cmp(name)).ok()?;
         self.known.get(i).map(|k| (k.1, k.2))
     }
 
-    /// An open of `name` in this life holds `id`, kept in the dir: a
-    /// reopen in the life opens with it at once (HEAL 2.3, "Wired in Node
-    /// and `io`"). What the journal holds stays as boot said.
-    fn kept(&mut self, name: &str, id: [u8; 16]) {
+    /// The dir holds `dir` for `name` once the asks made land: the store
+    /// thread does each in order and drops none, so a reopen's opener
+    /// reads it (HEAL 2.3, "The wait"). What the journal holds stays as
+    /// boot said.
+    fn holds(&mut self, name: &str, dir: Dir) {
         match self.known.binary_search_by(|k| k.0.as_str().cmp(name)) {
-            Ok(i) => self.known[i].1 = Dir::Id(id),
-            Err(i) => self.known.insert(i, (String::from(name), Dir::Id(id), Held::Nothing)),
+            Ok(i) => self.known[i].1 = dir,
+            Err(i) => self.known.insert(i, (String::from(name), dir, Held::Nothing)),
         }
     }
 
@@ -174,13 +176,14 @@ impl Opens {
     }
 
     /// At a gather, the front's kind 14 items, last in its list: the hub
-    /// takes each, so a name still open holds its id for a reopen, as the
-    /// hub's line does.
+    /// takes each, so a name still open whose id was kept opens again at
+    /// once, as the hub's line does. One this server founds is held as
+    /// its candidate: its keep is the home group's thread's.
     pub(crate) fn gather(&mut self, items: &mut Vec<u8>) {
         items.append(&mut self.named);
-        for (number, id) in core::mem::take(&mut self.naming) {
-            if let Some(name) = self.numbered.get(&number).cloned() {
-                self.kept(&name, id);
+        for (number, id, founds) in core::mem::take(&mut self.naming) {
+            if let Some(name) = self.numbered.get(&number).filter(|_| !founds).cloned() {
+                self.holds(&name, Dir::Id(id));
             }
         }
     }
@@ -271,10 +274,12 @@ impl Node {
             return;
         }
         // The home group's Node kept the id it founded: the open may
-        // answer.
+        // answer, and a reopen opens at once.
         if let Some(r) = self.resources.get_mut(&number).filter(|r| form == KEEP && r.id == id) {
             if r.founds == Founds::Keep {
                 r.founds = Founds::No;
+                let name = r.name.clone();
+                self.opens.holds(&name, Dir::Id(id));
                 self.touch(number);
             }
         }
@@ -340,22 +345,28 @@ impl Node {
             Out::Lookup | Out::Check | Out::Refuse(_) | Out::Nothing => return Came::Wait,
         };
         let name = self.opens.waiting.get(&number).map(|w| w.name.clone()).expect(IN);
+        if form.0 == WRITE {
+            self.opens.holds(&name, Dir::Candidate(form.1));
+        }
         out.stores.push(StoreAsk { resource: number, form: form.0, name, id: form.1 });
         Came::Wait
     }
 
     /// Open `number`'s id is held, founded here when `founds`: under
     /// `one` the resource opens with it; at the front its name is held,
-    /// and the hub is told (kind 14).
+    /// and the hub is told (kind 14). An id the opener kept opens a reopen
+    /// at once; a founded one is kept once its first entry applies.
     fn opened_id(&mut self, number: u64, id: [u8; 16], founds: bool, out: &mut NodeOut) {
         let w = self.opens.waiting.remove(&number).expect(IN);
         if self.thread.is_none() {
-            self.opens.kept(&w.name, id);
+            if !founds {
+                self.opens.holds(&w.name, Dir::Id(id));
+            }
             self.open_with(number, id, &w.name, &w.options, founds, out);
             return;
         }
         self.opens.hold(&w.name, id);
-        self.opens.naming.push((number, id));
+        self.opens.naming.push((number, id, founds));
         item(&mut self.opens.named, wire::line::item::NAMED, |b| {
             put_varint(b, number);
             b.extend_from_slice(&id);
