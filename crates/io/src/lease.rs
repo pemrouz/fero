@@ -547,7 +547,8 @@ impl Taker<'_> {
     fn judge(&self, kind: Kind, r: &Record, line: &[u8], touched: u64) -> io::Result<Verdict> {
         let pid = r.who.pid;
         let dir = self.dir.display();
-        let age = clock::wall_ns().saturating_sub(touched);
+        let now = clock::wall_ns();
+        let age = now.saturating_sub(touched);
         let what = match kind {
             Kind::Lock => format!("the dir {dir} is held by process {pid}"),
             Kind::Marker => format!("the dir {dir} is being taken over by process {pid}"),
@@ -560,7 +561,9 @@ impl Taker<'_> {
                 return Ok(Verdict::Live(Refused::dir_held(why)));
             }
             Way::Pid => self.alive(pid, r.who.start)?,
-            Way::Lease => kind == Kind::Marker && age < self.dials.lease_ns,
+            // A touch ahead of a clock that stepped back would look fresh
+            // until the clock passes it. The hold guards a live heir's.
+            Way::Lease => kind == Kind::Marker && touched <= now && age < self.dials.lease_ns,
         };
         if live {
             let why = match way {

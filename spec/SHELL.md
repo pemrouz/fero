@@ -262,8 +262,8 @@ Before a holder is called stale its touch is watched for the rest of its lease (
 #### A takeover
 
 1. Claim `takeover` as the lock is claimed (`.9`). The claimer holds its marker's file by `flock` from before the link until the marker is gone.
-2. A marker already there is judged at once, with no watch, since nothing touches a marker. A live one, or one whose file another process holds, refuses `dir-held`. A stale one is moved only by a process that has the hold on the very file it judged, while the name still names it: a rename and a look at what came (`.11`). Then the claim is tried again.
-3. Under the marker look at `lock` again (`.10`). If it is not the record judged stale, start again, at most 8 times, and then refuse `dir-held`.
+2. A marker there is judged at once: nothing touches it. One touched ahead of the clock is stale. A live one, or one whose file another process holds, refuses `dir-held`. A stale one is moved only by a process that has the hold on the very file it judged, while the name still names it: a rename and a look at what came (`.11`). Then claim again.
+3. Under the marker look at `lock` again (`.10`). If it is not the record judged stale, or was touched since, start again, at most 8 times, then refuse `dir-held`.
 4. Remove `lock`, link the own record, drop the marker.
 
 Two things here must not be undone. **The hold**: Linux cannot remove a name only while it names one file, and a bare "rename, look, put back" leaves the name empty for a moment, in which a third process can claim it. **Only the marker's holder removes `lock`**: a release (`.12`) claims the marker too, and removes `lock` only if it still names its own file. A release that meets a live marker tries 8 times, a poll apart, and then leaves the lock, which a later start takes as a dead pid's.

@@ -52,6 +52,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("stale_marker_race_one_holds", stale_marker_race_one_holds),
     ("three_heirs_and_a_stale_marker_one_holds", three_heirs_and_a_stale_marker_one_holds),
     ("heir_gives_way_to_a_touch_after_its_watch", heir_gives_way_to_a_touch_after_its_watch),
+    ("marker_touched_ahead_of_the_clock_is_moved", marker_touched_ahead_of_the_clock_is_moved),
     ("release_during_a_takeover_leaves_the_lock", release_during_a_takeover_leaves_the_lock),
     ("release_removes_its_own_record", release_removes_its_own_record),
     ("release_leaves_a_record_not_its_own", release_leaves_a_record_not_its_own),
@@ -665,6 +666,24 @@ fn heir_gives_way_to_a_touch_after_its_watch() -> Result<(), String> {
     check!(held_off(&heir), "the heir of a holder that touches: {}", shown(&heir));
     check!(lost_of(&lost).is_none(), "the holder lost its lease");
     check!(lock_now(&dir) == held.life.lease().record_line(), "the lock changed");
+    Ok(())
+}
+
+/// `.5`: a marker left by an earlier boot whose touch lies ahead of this
+/// boot's clock, which stepped back, is stale: no process holds its file,
+/// and nothing touches a marker, so no wait would tell more.
+fn marker_touched_ahead_of_the_clock_is_moved() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let before = Who { boot: "boot-0".into(), ..who(ME) };
+    plant(&dir, "lock", &lock_line(&before, 3), OLD);
+    plant(&dir, "takeover", &marker_line(&before, 4), OLD);
+    let ahead = SystemTime::now() + OLD;
+    fs::File::options().write(true).open(dir.join("takeover")).unwrap().set_modified(ahead).unwrap();
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(r.is_ok(), "not taken: {}", shown(&r));
+    check!(!dir.join("takeover").exists(), "a marker is left");
     Ok(())
 }
 
