@@ -127,6 +127,7 @@ export const check = async (meta: ImportMeta, run: (t: Stage) => Promise<void>):
     await Promise.allSettled(open.map((t) => t.stop()))
     console.log(`the servers' data is kept in ${data}`)
     console.log(`FAIL ${example}: ${e instanceof Failed ? e.message : String((e as Error)?.stack ?? e)}`)
-    process.exitCode = 1
+    // A link the check opened itself would keep it from ending.
+    process.exit(1)
   }
 }
