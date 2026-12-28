@@ -628,7 +628,7 @@ A partition's picture and a one-time read walk the whole group, and `flow` keeps
 
 When a local reader's cursor is below the ring, Node keeps a **feed** for it, shown by `Node::feeds()`. Whoever steps Node answers with `NodeIn::Log`:
 
-1. a `LogFrom` when one is owed: the log's first kept index, and each slot's position at the cut;
+1. a `LogFrom` when one is owed: the log's first kept index, and each slot's last change below it;
 2. then each `Past`, up to the feed's `to`. At most `Dials::past_cap` (1 MiB) goes in a row while other inputs wait.
 
 A new ask of `flow`'s raises `to` and owes a `LogFrom` again. A feed ends when it reaches `to`, at its reader's end, at a `SUB` or `END` of its number, and at its resource's close. A place the log no longer holds ends the reader `expired`.

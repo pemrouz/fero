@@ -7,13 +7,15 @@
 //! applied when the ring holds none, 0 when none was), and Node feeds the
 //! group's committed entries below it from its log: first
 //! [`crate::Input::LogFrom`], the log's first kept index and each slot's
-//! position at the cut below it, then each entry from that index up as
+//! last change below it, then each entry from that index up as
 //! [`crate::Input::Past`], a few a step under [`crate::Dials::past_cap`].
 //!
 //! - **Expired**: a slot whose cursor (0 for a slot it leaves out) is
-//!   below its position at the cut ends the reader `expired`, with the
-//!   cut's positions; so does a log whose first kept index is past `to`,
-//!   with the ring's floors, as a `SUB` below the floor did at F1.
+//!   below its last change under the cut ends the reader `expired`, with
+//!   the cut's places. An outcome or a bare mark under the cut is no
+//!   change, so a reader past the changes has missed nothing. A log that
+//!   starts past `to` and names no place ends it too, with the ring's
+//!   floors.
 //! - **The feed** is read as the ring's entries are: none goes up before
 //!   the first with a record past the cursor, and from it on each batch
 //!   goes up whole, in index order, as [`Effect::Past`] (`subscribe.6`);
@@ -95,8 +97,8 @@ impl Links {
         fx.list.push(Effect::NeedLog { link, sub, group: no, to });
     }
 
-    /// Node's `LogFrom`: the log's first kept index, and each slot's
-    /// position at the cut below it.
+    /// Node's `LogFrom`: the log's first kept index, and each slot's last
+    /// change below it.
     pub(crate) fn log_from(
         &mut self,
         link: LinkId,
@@ -109,7 +111,7 @@ impl Links {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let no = s.group;
         let (State::Log, Some(f)) = (s.state, s.feed.as_mut()) else { return };
-        // The cut's positions, each a place a version can name, one for each
+        // The cut's places, each one a version can name, one for each
         // slot; else flow cannot read them, and the reader ends `retry`.
         let cut: Result<Vec<(u16, Version)>, Refused> = if slots.len() == seqs.len() {
             slots.iter().zip(seqs).map(|(&slot, &seq)| Version::new(EPOCH, seq).map(|v| (slot, v))).collect()
@@ -137,7 +139,9 @@ impl Links {
                 }
                 return;
             }
-            if first > f.to {
+            // Past the cut's changes, a reader misses nothing that a log cut
+            // above `to` lacks: the ring holds every entry from `to` on.
+            if first > f.to && cut.is_empty() {
                 self.log_expired(link, sub, no, fx);
                 return;
             }

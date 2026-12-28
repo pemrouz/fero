@@ -383,9 +383,9 @@ Then it joins. In state mode a one-time read, an empty cursor, or a cursor below
 
 #### Reading the log below the ring
 
-Only the local link does this, for a deriver. `NeedLog` names `to`, the ring's first entry. Node gives `LogFrom` (the log's first kept index and each slot's position at the cut), then `Past` for every index up to `to`, empty entries too.
+Only the local link does this, for a deriver. `NeedLog` names `to`, the ring's first entry. Node gives `LogFrom` (the log's first kept index and each slot's last change below it), then `Past` for every index up to `to`, empty entries too.
 
-- A cursor below the cut, or a log that starts past `to`: `END expired`, with the earliest positions still held.
+- A cursor below a change that was cut: `END expired`, with those places. An outcome or a bare mark under the cut is no change, so a reader past the changes goes on: from the log's start, or from the ring when the log starts past `to`.
 - From the first batch with a record past the cursor, each goes up whole and in order (`subscribe.6`).
 - An index already fed is passed over, and so is a repeated `LogFrom` that starts at or below the next index. An index past the next, or a `Past` before `LogFrom`: `retry`. An entry that does not read: `retry` and a `Fault`, and the group is served on.
 - When the ring drops a batch meanwhile, `to` rises and `NeedLog` comes again. At `to` the reader joins the ring.
