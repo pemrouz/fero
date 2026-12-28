@@ -571,7 +571,7 @@ const withTeller = (over: Parameters<typeof fakeTeller>[0] = {}, broken: boolean
 /** The kind 7 and kind 8 items of a take, as the backing is told them. */
 const told = (bytes: Uint8Array): { bytes: Uint8Array, items: ToldItem[] } => ({
   bytes,
-  items: readItems(bytes, bytes.length).flatMap((it): ToldItem[] => it.kind === NOTICES ? [{ kind: NOTICES, body: it.notices }] : it.kind === AGAIN ? [{ kind: AGAIN, body: it.rows }] : []),
+  items: readItems(bytes, bytes.length).flatMap((it): ToldItem[] => it.kind === NOTICES ? [{ kind: NOTICES, group: it.group.group, body: it.notices }] : it.kind === AGAIN ? [{ kind: AGAIN, group: it.group.group, body: it.rows }] : []),
 })
 
 test('a call after the notices in one take sees data told first (the flush at the first item that is not a notice)', async () => {
@@ -617,22 +617,22 @@ test('a kind 8 item\'s rows must rise (SHAPES 10.3 kind 8)', () => {
   w.varint(2); w.u8(0)
   w.varint(1); w.u8(0)
   const bytes = w.copy()
-  assert.throws(() => k.tell(bytes, [{ kind: AGAIN, body: bytes }]), /names row 1 after row 2/)
+  assert.throws(() => k.tell(bytes, [{ kind: AGAIN, group: 0, body: bytes }]), /names row 1 after row 2/)
   const same = new Writer(16)
   same.varint(1); same.u8(0)
   same.varint(1); same.u8(0)
   const twice = same.copy()
-  assert.throws(() => k.tell(twice, [{ kind: AGAIN, body: twice }]), /names row 1 after row 1/)
+  assert.throws(() => k.tell(twice, [{ kind: AGAIN, group: 0, body: twice }]), /names row 1 after row 1/)
 })
 
-test('a take with a listened item and a lean one is Node\'s fault', () => {
+test('a take with a listened item and a lean one of one group is Node\'s fault', () => {
   const { k, log } = withTeller()
   const w = new Writer(32)
   w.u8(4); w.varint(0); putPosition(w, 0, 9); putValue(w, 3); w.u8(0)
   const at = w.n
   w.u8(0); w.varint(1024); putPosition(w, 0, 10)
   const bytes = w.copy()
-  assert.throws(() => k.tell(bytes, [{ kind: NOTICES, body: bytes.subarray(0, at) }, { kind: NOTICES, body: bytes.subarray(at) }]), /listened and lean items/)
+  assert.throws(() => k.tell(bytes, [{ kind: NOTICES, group: 0, body: bytes.subarray(0, at) }, { kind: NOTICES, group: 0, body: bytes.subarray(at) }]), /listened and lean items/)
   assert.deepEqual(log, [], 'nothing was told: the items are read whole first')
 })
 
@@ -741,7 +741,7 @@ test('a version past epoch 63 is a plain error, not the codec\'s (pick 26)', () 
   const n = new Writer(32)
   n.u8(4); n.varint(0); putPosition(n, 64, 9); putValue(n, 3); n.u8(0)
   const bytes = n.copy()
-  assert.throws(() => l.tell(bytes, [{ kind: NOTICES, body: bytes }]), /past epoch 63.*data/)
+  assert.throws(() => l.tell(bytes, [{ kind: NOTICES, group: 0, body: bytes }]), /past epoch 63.*data/)
 })
 
 test('a read grows its room on 0 alone: any other answer that is not a count within the room is a fault', () => {

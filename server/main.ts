@@ -349,7 +349,7 @@ export class Main {
       // Items not yet told are copied: the next call 2 fills the room again (pick 8).
       const p = this.#pending
       if (p !== null && !p.copied) {
-        p.items = p.items.map((i) => ({ kind: i.kind, body: i.body.slice() }))
+        p.items = p.items.map((i) => ({ kind: i.kind, group: i.group, body: i.body.slice() }))
         p.copied = true
       }
     }
@@ -388,7 +388,7 @@ export class Main {
         return
       case NOTICES:
       case AGAIN:
-        this.#notices(it.group, { kind: it.kind, body: it.kind === NOTICES ? it.notices : it.rows })
+        this.#notices(it.group, { kind: it.kind, group: it.group.group, body: it.kind === NOTICES ? it.notices : it.rows })
         return
       case ANSWERS: {
         if (it.number > 0) {
@@ -501,7 +501,7 @@ export class Main {
       items = p.items.map((i) => {
         const body = bytes.subarray(at, at + i.body.length)
         at += i.body.length
-        return { kind: i.kind, body }
+        return { kind: i.kind, group: i.group, body }
       })
     }
     const said = b.tell(bytes, items)
