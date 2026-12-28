@@ -80,11 +80,11 @@ sweep lapse: seeds 1..1000, 1000 green, 0 red, 0 not run; 724.5 ms a seed (provi
   handoffs: 1 346877, 2 92415, 3 18483, 4 63394, 5 31359, 6 0, 7 92415, 8 30104, 9 0, 10 63394, 11 0, 12 915069, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 911450; at 0: 6, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
   lapse: removed 6287, ended 1608, told lapsed 2771
   lease: lapsed 1000, stopped 1000, renewed late 0, answered late 0, renews told conflict 844; at 0: renewed late, answered late
-sweep text-key: seeds 1..1000, 1000 green, 0 red, 0 not run; 511.8 ms a seed (provisional)
-  client reach: a 130, b 130, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 3643, unknown 10230, no-leader 780588, moved 65149, lapsed 766, retry 3
-  handoffs: 1 346962, 2 22950, 3 4590, 4 63892, 5 31617, 6 0, 7 22950, 8 30272, 9 0, 10 63892, 11 0, 12 879183, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 875291; at 0: 6, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
-  lapse: removed 1563, ended 433, told lapsed 766
-  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 230; at 0: renewed late, answered late
-  outputs: captures 177546, states compared across servers 94639, takes told 157205, kind 8 items 11863
+sweep text-key: seeds 1..1000, 1000 green, 0 red, 0 not run; 504.8 ms a seed (provisional)
+  client reach: a 131, b 131, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 3650, unknown 10255, no-leader 780641, moved 65415, lapsed 754, retry 3
+  handoffs: 1 347341, 2 23040, 3 4608, 4 63952, 5 31646, 6 0, 7 23040, 8 30305, 9 0, 10 63952, 11 0, 12 879837, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 875949; at 0: 6, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+  lapse: removed 1570, ended 427, told lapsed 754
+  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 229; at 0: renewed late, answered late
+  outputs: captures 177620, states compared across servers 94690, takes told 157256, kind 8 items 11880
 ok sweep: 13 configurations, 13000 seeds green
