@@ -180,11 +180,9 @@ export const senderOf = (tr: Trace, path: Path, f: Arrival): Arrival | null => {
   const s = id === undefined ? undefined : serversOf(tr).get(id)
   if (s === undefined) return null
   const thread = Math.floor(f.ask / 2 ** 40)
-  const mine = path.arrivals.filter((a) => a.via !== 'member' && a.s === s && a.k === thread && a.copy === f.copy)
-  if (mine.length <= 1) return mine[0] ?? null
   const begun = startsOf(tr)
   const ran = (l: number): boolean => (begun.get(`${s}/${l}`) ?? Infinity) <= f.t && !((begun.get(`${s}/${l + 1}`) ?? Infinity) <= f.t)
-  return mine.find((a) => ran(a.l)) ?? null
+  return path.arrivals.find((a) => a.via !== 'member' && a.s === s && a.k === thread && a.copy === f.copy && ran(a.l)) ?? null
 }
 
 /** A lost hop's words: the candidate lives, each with its thread when it is not thread 0, or none. */
