@@ -57,6 +57,8 @@ export interface Item {
   method?: string
   /** Kind 9: the ANSWER's code. */
   code?: number
+  /** Kind 9: the ANSWER's retry-after in ms, or null for none (SHAPES 7.5 field 6). */
+  after?: number | null
   /** Kinds 1, 3, 7 and 8: the group's resource id, as hex, and its number. */
   group?: { id: string, group: number }
   /** Kind 7: whether something listened, so its notices carry bytes. */
@@ -179,7 +181,7 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           if (len !== r.left()) fail(at, kind, `an ANSWER of ${len} bytes with ${r.left()} left in the item`)
           const said = readAnswer(flags, r.take(len))
           if (said.ask !== number) fail(at, kind, `ask ${number} with an ANSWER to ask ${said.ask}`)
-          items.push({ kind, number, link, run, code: said.code })
+          items.push({ kind, number, link, run, code: said.code, after: said.retryAfter })
           continue
         }
         case OPENED: {

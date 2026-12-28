@@ -292,10 +292,12 @@ export class Runner {
           if (methods === null) throw new Error(`a call of ${it.method} on ${this.#config}, where no life holds methods`)
           if (!methods.has(it.method as string)) throw new Error(`a call of ${it.method}, which the life's table does not hold`)
         }
-        // On `methods` no own ask is answered `retry`: no writer of a server's code asks of a
-        // partition while a call of its own runs there, so a `retry` is an ask that waited behind
-        // its own writer's call, which a run's own stream prevents (`stream-numbers.15`, J4).
-        if (it.kind === ANSWERS && it.run === 0 && this.#config === 'methods' && it.code === RETRY) {
+        // On `methods` no own ask is answered `retry` with no retry-after: no writer of a server's
+        // code asks of a partition while a call of its own runs there, so such a `retry` is an ask
+        // that waited behind its own writer's call, which a run's own stream prevents
+        // (`stream-numbers.15`, J4). A `retry` after 100 ms says the partition is not open yet
+        // (server/DESIGN.md 2.9, "The world's `methods`").
+        if (it.kind === ANSWERS && it.run === 0 && this.#config === 'methods' && it.code === RETRY && it.after === null) {
           throw new Error(`own ask ${it.number} answered retry: it waited behind a call of its own writer`)
         }
         // Kind 9 with a number: a write a run of the life handed in; 0, an own ask's, is node-asks'
