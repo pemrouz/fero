@@ -97,9 +97,9 @@ pub enum Bad {
     LogRead,
     /// A boot piece whose first chain number is past its last.
     Boot,
-    /// A hand-off (kind 23) of a form past 14 or of 0, a form 10 whose
-    /// first byte is not 1 or 2, a group number past 1, or a list of
-    /// sessions that does not read.
+    /// A hand-off (kind 23) of a form other than 1 to 14, 24 or 25, a form
+    /// 10 whose first byte is not 1 or 2, a group number past 1, or a list
+    /// of sessions that does not read.
     HandOff,
     /// A line call recorded (kind 24) whose number is not 1 to 9, or a
     /// take's threads that do not rise strictly.
