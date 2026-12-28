@@ -436,6 +436,9 @@ pub struct Links {
     pub(crate) groups: BTreeMap<GroupNo, Group>,
     pub(crate) subs: BTreeMap<(LinkId, u64), Sub>,
     pub(crate) links: BTreeMap<LinkId, Link>,
+    /// How many links are paused. While none is, a batch's steps look no
+    /// link up for it, so a link with no credit costs what it did.
+    pub(crate) pauses: u32,
     /// The subscriptions the next seal looks at: every one with something
     /// to frame, its last bytes to go before it does, or its link's close
     /// to follow, is listed, so a seal's work does not rise with the
@@ -475,6 +478,7 @@ impl Links {
             groups: BTreeMap::new(),
             subs: BTreeMap::new(),
             links: BTreeMap::new(),
+            pauses: 0,
             due: Vec::new(),
             ends: Vec::new(),
             keys: Keys::new(),
@@ -588,17 +592,32 @@ impl Links {
             Input::Down { link } => self.down(link),
             Input::LogFrom { link, sub, first, slots, seqs } => self.log_from(link, sub, first, slots, seqs, fx),
             Input::Past { link, sub, batch, applied } => self.past(link, sub, batch, applied, fx),
-            Input::Paused { link } => self.links.entry(link).or_default().paused = true,
-            Input::Go { link } => {
-                let Some(l) = self.links.get_mut(&link) else { return };
-                l.paused = false;
-                let at = (link, 0)..=(link, u64::MAX);
-                let skipped: Vec<u64> =
-                    self.subs.range(at).filter(|(_, s)| s.state == State::Skipped).map(|(&(_, s), _)| s).collect();
-                for sub in skipped {
-                    self.need_picture(link, sub, fx);
+            Input::Paused { link } => {
+                let l = self.links.entry(link).or_default();
+                if !l.paused {
+                    l.paused = true;
+                    self.pauses += 1;
                 }
             }
+            Input::Go { link } => self.go(link, fx),
+        }
+    }
+
+    /// Form 14: the link is framed again, and each subscription of it that
+    /// skipped takes a fresh picture. Out of line, so the steps a batch
+    /// takes are built as they were before pacing.
+    #[inline(never)]
+    fn go(&mut self, link: LinkId, fx: &mut Effects) {
+        let Some(l) = self.links.get_mut(&link) else { return };
+        if l.paused {
+            l.paused = false;
+            self.pauses -= 1;
+        }
+        let at = (link, 0)..=(link, u64::MAX);
+        let skipped: Vec<u64> =
+            self.subs.range(at).filter(|(_, s)| s.state == State::Skipped).map(|(&(_, s), _)| s).collect();
+        for sub in skipped {
+            self.need_picture(link, sub, fx);
         }
     }
 
@@ -809,7 +828,16 @@ impl Links {
         for sub in subs {
             self.drop_sub(link, sub);
         }
-        self.links.remove(&link);
+        self.unlink(link);
+    }
+
+    /// A link's entry goes, and its pause with it. Out of line, so a
+    /// frame is built as it was before pacing.
+    #[inline(never)]
+    pub(crate) fn unlink(&mut self, link: LinkId) {
+        if self.links.remove(&link).is_some_and(|l| l.paused) {
+            self.pauses -= 1;
+        }
     }
 }
 
@@ -819,5 +847,38 @@ fn step_bytes(list: &[u8]) -> &[u8] {
     match r.varint() {
         Ok(_) => r.rest(),
         Err(_) => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Effects, Input, LinkId, Links};
+
+    /// The count of paused links that lets a batch's steps skip the
+    /// lookup stays the links that are: a second form 13 counts once, a
+    /// form 14 for a link not paused takes nothing, and a link that goes
+    /// while paused, down or cut (both through `unlink`), takes its pause
+    /// with it.
+    #[test]
+    fn the_paused_links_are_counted() {
+        let (a, b) = (LinkId { no: 1, local: false }, LinkId { no: 2, local: false });
+        let mut l = Links::default();
+        let mut fx = Effects::new();
+        let count = |l: &Links| u32::try_from(l.links.values().filter(|k| k.paused).count()).unwrap();
+        for (input, now) in [
+            (Input::Paused { link: a }, 1),
+            (Input::Paused { link: a }, 1),
+            (Input::Go { link: b }, 1),
+            (Input::Paused { link: b }, 2),
+            (Input::Go { link: a }, 1),
+            (Input::Go { link: a }, 1),
+            (Input::Down { link: b }, 0),
+            (Input::Paused { link: a }, 1),
+        ] {
+            l.step(input, &mut fx);
+            assert_eq!((l.pauses, count(&l)), (now, now));
+        }
+        l.unlink(a);
+        assert_eq!(l.pauses, 0, "a link cut while paused");
     }
 }
