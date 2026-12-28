@@ -140,6 +140,22 @@ test('C5: a higher grant on an answer that ends nothing lets the waiting go at o
   assert.deepEqual(s.kind('write').slice(n + 1).map((g) => g.ask.item?.kind === 'write' && g.ask.item.write.change.rows[0]), [keyIn(0, 1), keyIn(0, 2)], 'b and c go with the answer, a still out')
 })
 
+test('C5: a write holds its place from its first copy: one waiting for its link holds none, and takes one as its copy goes (admission-credits.1)', async () => {
+  const s = new Script()
+  s.hold.add('b')
+  const f = await opened(s)
+  s.auto.writes = false
+  void f.set([keyIn(1)], 1)
+  await settle()
+  const [a] = s.client.open.filter((x) => x.resource === 'orders')
+  assert.deepEqual([a?.state, a?.place], ['wait', null], 'it waits for group 1\'s leader, with no place')
+  s.hold.delete('b')
+  s.up(s.linkTo('b'))
+  s.pump()
+  await settle()
+  assert.deepEqual([a?.state, a?.place?.out], ['out', 1], 'its copy went, holding the place')
+})
+
 test('C5: a resource ended at its last handle drops its grants: opened again, its groups start at 256 (admission-credits.1)', async () => {
   const s = new Script()
   const f = await opened(s)

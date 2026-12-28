@@ -343,7 +343,6 @@ export class Attempts {
     const routes = res?.routes ?? null
     if (res === undefined || routes === null) return
     const group = a.slot === null ? null : routes.groupOf(a.slot)
-    if (a.copies === 0 && group !== null && this.#paces(a, group)) return
     // Any server of the resource: one whose link is up, else its seeds, by turn, else its first member.
     const any = (): string => this.#links.anyOf(res.name, routes.all()) ?? res.seeds.pick(a.turn) ?? routes.target(0)
     const address = a.kind === 'call'
@@ -355,6 +354,8 @@ export class Attempts {
       a.wait = link.id
       return
     }
+    // Its first copy takes its place under the grant, or it waits for one.
+    if (a.copies === 0 && group !== null && this.#paces(a, group)) return
     // A copy before this one may have been taken unless its answer said it was not.
     if (a.copies > 0 && !a.clear) a.unsure = true
     a.clear = false
@@ -405,10 +406,10 @@ export class Attempts {
   }
 
   /**
-   * Whether `a`, with no copy put yet, waits in `grant` (`admission-credits.1`): a write whose
-   * group has its grant's writes out, each held from its first copy to its end; or any attempt
-   * behind one that waits in its stream, resource and slot, so none meets `gap`. Else a write
-   * takes a place. Off, every write goes.
+   * Whether `a`, its first copy about to go, waits in `grant` (`admission-credits.1`): a write
+   * whose group has its grant's writes out, each held from its first copy to its end; or any
+   * attempt behind one that waits in its stream, resource and slot, so none meets `gap`. Else a
+   * write takes a place. Off, every write goes.
    */
   #paces(a: Attempt, group: number): boolean {
     const paced = this.#paced(a)
@@ -438,7 +439,7 @@ export class Attempts {
 
   /**
    * A place under `g` freed, or its grant changed: what waits for it goes, oldest first, each
-   * write while a place is free, taking it, and an attempt behind one with it.
+   * write while a place is free, taking it as it leaves the wait, and an attempt behind one with it.
    */
   #freed(g: Grant): void {
     for (let b = g.line[0]; b !== undefined; b = g.line[0]) {
