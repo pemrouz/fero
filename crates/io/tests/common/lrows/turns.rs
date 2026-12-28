@@ -14,6 +14,7 @@ pub const TURN_ROWS: &[(&str, Row)] = &[
     ("frames_behind_a_wait_go_up_though_the_peer_has_left", frames_behind_a_wait_go_up_though_the_peer_has_left),
     ("a_kernel_close_reaches_a_slow_client_that_still_sends", a_kernel_close_reaches_a_slow_client_that_still_sends),
     ("a_members_newer_link_wins_on_any_link_thread", a_members_newer_link_wins_on_any_link_thread),
+    ("links_dropped_at_any_step_leave_nothing_behind", links_dropped_at_any_step_leave_nothing_behind),
 ];
 
 /// The resource the routed rows open.
@@ -171,5 +172,67 @@ fn a_members_newer_link_wins_on_any_link_thread() -> Result<(), String> {
     let ups = ups(&side.m);
     check!(!ended_within(&mut links[1], 300), "the newer link was closed, the older kept: links {ups:?}");
     check!(ended_within(&mut links[0], WAIT_MS), "the older link stayed open: links {ups:?}");
+    side.stop()
+}
+
+/// 400 client links, each dropped at a step a seed picks: before a byte,
+/// within its `HELLO`, after it, within a frame, after a frame, or by the
+/// kernel's close. Each link that came up has its frames and one down
+/// after them, or no down when the kernel closed it; no thread holds a link
+/// at the end, and no file stays open.
+fn links_dropped_at_any_step_leave_nothing_behind() -> Result<(), String> {
+    let mut side = Side::start(&ports(1), 0, QUIET, 8)?;
+    let addr = side.links().local_addr();
+    let files = || std::fs::read_dir("/proc/self/fd").map_or(0, Iterator::count);
+    let before = files();
+    let (hello, frame) = (frame_of(&[client_hello()]), frame_of(&[ping(1), ping(2)]));
+    // What each link that comes up brings: its frames, and whether a down.
+    let mut want = Vec::new();
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    for n in 0..400 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let cut = |f: &[u8]| 1 + usize::try_from(seed >> 32).unwrap() % (f.len() - 1);
+        let mut c = connect(addr);
+        let kernels = seed % 6 == 5;
+        let bytes = match seed % 6 {
+            0 => Vec::new(),
+            1 => hello[..cut(&hello)].to_vec(),
+            2 | 5 => hello.clone(),
+            3 => [&hello, &frame[..cut(&frame)]].concat(),
+            _ => [&hello[..], &frame].concat(),
+        };
+        c.write_all(&bytes).map_err(|e| format!("link {n}: {e}"))?;
+        if bytes.len() >= hello.len() {
+            want.push((usize::from(seed % 6 == 4), !kernels));
+        }
+        if kernels {
+            check!(side.until(WAIT_MS, |s| ups(&s.a).len() == want.len()), "link {n} did not come up");
+            let link = ups(&side.a)[want.len() - 1];
+            side.send(Out::Close { link, code: 102 });
+            check!(ended_within(&mut c, WAIT_MS), "link {n} stayed open");
+        }
+        // Half of them end with a reset: this server's `HELLO` unread.
+        if seed & (1 << 20) != 0 && !kernels {
+            their_hello(&mut c).map_err(|e| format!("link {n}: {e}"))?;
+        }
+        // The links come up in order, so that `want` tells which is which.
+        check!(side.until(WAIT_MS, |s| ups(&s.a).len() >= want.len()), "link {n} did not come up");
+    }
+    check!(side.until(WAIT_MS, |s| s.links().held() == [0, 0]), "held {:?}", side.links().held());
+    side.take();
+    for (link, (frames, down)) in ups(&side.a).into_iter().zip(want) {
+        let of: Vec<_> = (side.a.iter())
+            .filter_map(|x| match x {
+                Arrived::Frame { link: l, .. } if *l == link => Some('f'),
+                Arrived::Down { link: l } if *l == link => Some('d'),
+                _ => None,
+            })
+            .collect();
+        let whole: String = "f".repeat(frames) + if down { "d" } else { "" };
+        check!(of.iter().collect::<String>() == whole, "link {link}: {of:?}, not {whole}");
+    }
+    check!(files() <= before, "{} files open, {before} before", files());
     side.stop()
 }
