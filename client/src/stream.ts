@@ -106,8 +106,12 @@ export class Stream {
     return n
   }
 
-  /** A caller's number in resource `res`'s `slot`: it must rise past every number this life made there. */
-  give(res: string, slot: number, n: bigint): void {
+  /**
+   * A caller's number in resource `res`'s `slot`: it must rise past every number this life made
+   * there. Not `kept`, it is checked and none below it can be given, but it is not made yet: a
+   * write that waits in the queue's line keeps it as it leaves (spec/SURFACE.md 5.19 pick 12).
+   */
+  give(res: string, slot: number, n: bigint, kept = true): void {
     const s = this.#slot(res, slot)
     if (!(typeof n === 'bigint' && n > 0n && n < 1n << 64n)) throw new RangeError('fero: a caller\'s number is a bigint from 1 below 2^64')
     // A plain stream's numbers go out as JavaScript numbers (client DESIGN 3.3), so one at 2^53
@@ -115,6 +119,12 @@ export class Stream {
     if (!this.mark && n >= 1n << 53n) throw new RangeError('fero: a caller\'s number on a plain stream is below 2^53')
     if (n <= s.last) throw new RangeError(`fero: a caller's number must rise in its slot: ${n} after ${s.last}`)
     s.last = n
+    if (kept) this.keep(res, slot, n)
+  }
+
+  /** A number given before, made now. */
+  keep(res: string, slot: number, n: bigint): void {
+    const s = this.#slot(res, slot)
     add(s.open, n)
     add(s.made, n)
   }

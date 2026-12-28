@@ -190,6 +190,12 @@ export class Client {
   /** The attempts not ended, in the order made. */
   get open(): readonly Attempt[] { return this.#attempts.open }
 
+  /** Whether the queue's line is short (spec/SURFACE.md 5.19 pick 12): what a `changes()` reader waits for. */
+  get short(): boolean { return this.#attempts.short() }
+
+  /** Resolves once the queue's line is short. */
+  whenShort(): Promise<void> { return this.#attempts.whenShort() }
+
   // ---- The open (2.2) ----
 
   /**

@@ -21,12 +21,17 @@ import { Queue } from './queue.ts'
 import { NOT_NOW_MS, notNow } from './route.ts'
 import { AGAIN_MS, type Net } from './net.ts'
 import { type Selections } from './select.ts'
-import { type Attempt, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './attempt.ts'
+import { type Attempt, type Grant, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './attempt.ts'
 import { type Stream, type Streams } from './stream.ts'
 import { type Tally, ackOf, bodyOf, refusalOf } from './write.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4). */
 export const WRITE_MS = 10_000
+/**
+ * The writes a client keeps out to a group until a server hands it a grant (spec/SURFACE.md
+ * 5.19 pick 7): half the queue, so a write can wait where its deadline still ends it unsent.
+ */
+export const GRANT_FIRST = 256
 /**
  * After `gap`, the writes go again this long after: at the client's next tick, never in the
  * turn the answer came, so a server that answers `gap` at once meets one copy a tick.
@@ -91,6 +96,14 @@ export class Attempts {
   readonly #leased = new WeakSet<Stream>()
   /** How many attempts wait in `lease`: while none does, an untied issue looks no further. */
   #held = 0
+  /** Each group's grant, by its resource and number (spec/SURFACE.md 5.19 picks 7 and 8). */
+  readonly #grants = new Map<string, Grant>()
+  /** How many attempts wait in `grant`: while none does, a send that holds no place looks no further. */
+  #granting = 0
+  /** The queue's line: marked writes past its limit, and bare marks behind one of their stream, in the order made (5.19 pick 12). */
+  readonly #line: { a: Attempt, given: bigint | undefined }[] = []
+  /** Told once the line is short. */
+  #short: (() => void)[] = []
 
   constructor(net: Net, links: Links, opens: Opens, streams: Streams, reads: Selections, behind: Behind, tally: Tally, lineWait: number) {
     this.#net = net
@@ -117,18 +130,31 @@ export class Attempts {
 
   /** Why an app's write of `bytes` to `key` finds no room in the queue, or null. */
   full(res: Resource, key: readonly string[] | undefined, bytes: number): FeroError | null {
-    return this.#counts(res) ? this.#queue.full(res.name, key, bytes) : null
+    return this.#counts(res) ? this.#queue.full(res.name, key, bytes, this.#lined()) : null
   }
 
+  /** Whether the line holds a write, which no write may pass (5.19 pick 12). */
+  #lined(): boolean { return this.#line.length > 0 }
+
+  /** Whether the line is short: it holds no write, so the reader a marked write came from may go on (5.19 pick 12). */
+  short(): boolean { return this.#line.length === 0 }
+
+  /** Resolves once the line is short. */
+  whenShort(): Promise<void> { return this.short() ? Promise.resolve() : new Promise((go) => { this.#short.push(go) }) }
+
   /**
-   * An ask whose checks are made goes: the queue's limit, for an app's write (a marked one is a
-   * deriver's); its number, none on a root call; and its attempt. Gives its handle.
+   * An ask whose checks are made goes: the queue's limit, for an app's or a marked write; its
+   * number, none on a root call; and its attempt. Gives its handle. A marked write past the limit
+   * waits in line, and so does a bare mark behind one of its stream: its number is checked but
+   * not kept, and it is not sent, until it leaves the line (5.19 pick 12).
    */
   issue({ res, holder }: To, ask: Ask): Handle<unknown> | FeroError {
     const { kind, stream, given, told, key, items, body } = ask
-    const queued = kind === 'write' && !ask.marked && this.#counts(res) ? body.bytes.length : -1
-    const full = queued < 0 ? null : this.#queue.full(res.name, items === undefined ? key.text : undefined, queued)
-    if (full !== null) return full
+    const queued = kind === 'write' && this.#counts(res) ? body.bytes.length : -1
+    const full = queued < 0 ? null : this.#queue.full(res.name, items === undefined ? key.text : undefined, queued, this.#lined())
+    // A marked write is never refused `backpressure` (`srchi-marks.13`). Off, it is, so no line forms.
+    const lined = (full !== null && rule('srchi-marks.13', () => ask.marked, false)) || (kind === 'mark' && this.#line.some((l) => l.a.stream === stream))
+    if (full !== null && !lined) return full
     // Another client's stream keeps its ids apart from that client's alone, and its new life
     // would end none of this client's attempts: refused here, before any state changes.
     if (!this.#streams.has(stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
@@ -138,30 +164,63 @@ export class Attempts {
     if (stream.calls >= 2 ** 53 - 1) throw new RangeError('fero: a stream\'s call ids end below 2^53 in one life; a caller\'s stream takes a new life')
     let number = 0n
     if (slot !== null) {
-      if (given === undefined) number = stream.take(res.name, slot)
+      if (given === undefined) number = lined ? 0n : stream.take(res.name, slot)
       else {
-        stream.give(res.name, slot, given)
+        stream.give(res.name, slot, given, !lined)
         number = given
       }
     }
     const { now } = this.#net
     const handle = new Handle<unknown>(res.name)
     const call = ++stream.calls
-    const waits = this.#waitsLease(stream, res.name, slot, tiedBody(body))
-    if (waits) this.#held++
-    this.#open.push({
+    const a: Attempt = {
       kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body,
       rows: kind === 'call' ? key.rows : NONE, path: kind === 'call' ? key.path : NONE, key: key.text, items,
       name: { stream: stream.id, call },
-      resource: res.name, holder, made: now, queued, copies: 0, state: waits ? 'lease' : 'new', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
+      resource: res.name, holder, made: now, queued: -1, place: null, copies: 0, state: 'line', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
       end: (ok, value) => {
         handle.end(ok, value)
         told?.(ok, value)
       },
-    })
-    if (queued >= 0) this.#queue.add(queued)
+    }
+    this.#open.push(a)
+    if (lined) this.#line.push({ a, given })
+    else this.#goes(a, queued)
     this.#net.poke()
     return handle
+  }
+
+  /** `a` takes its place in the queue, of `queued` bytes (-1: none), and goes, or waits for its session's register. */
+  #goes(a: Attempt, queued: number): void {
+    const waits = this.#waitsLease(a.stream, a.resource, a.slot, tiedBody(a.body))
+    if (waits) this.#held++
+    a.state = waits ? 'lease' : 'new'
+    a.queued = queued
+    if (queued >= 0) this.#queue.add(queued)
+  }
+
+  /**
+   * A place in the queue freed, or the line's head ended: the line goes first, in order, each
+   * marked write while it finds room, and a bare mark at the head with no room of its own. Once
+   * the line is short, what waits on it is told.
+   */
+  #fromLine(): void {
+    for (let l = this.#line[0]; l !== undefined; l = this.#line[0]) {
+      const { a, given } = l
+      const bytes = a.kind === 'write' ? a.body.bytes.length : -1
+      if (bytes >= 0 && this.#queue.over(bytes)) return
+      this.#line.shift()
+      if (a.slot !== null) {
+        if (given === undefined) a.number = a.stream.take(a.resource, a.slot)
+        else a.stream.keep(a.resource, a.slot, given)
+      }
+      this.#goes(a, bytes)
+      this.#net.poke()
+    }
+    if (this.#short.length === 0) return
+    const told = this.#short
+    this.#short = []
+    for (const go of told) go()
   }
 
   // ---- The lease's wait (spec/SURFACE.md 5.17 pick 2) ----
@@ -233,12 +292,13 @@ export class Attempts {
     // Per resource, the slots where a tied write moved: from it on, each attempt there moves.
     const from = new Map<string, Set<number>>()
     for (const a of this.#open) {
-      if (a.state === 'done' || a.stream !== old || a.copies > 0 || a.slot === null) continue
+      if (a.state === 'done' || a.state === 'line' || a.stream !== old || a.copies > 0 || a.slot === null) continue
       let slots = from.get(a.resource)
       if (!tiedBody(a.body) && slots?.has(a.slot) !== true) continue
       if (slots === undefined) from.set(a.resource, slots = new Set())
       slots.add(a.slot)
       if (a.life === old.life) old.settle(a.resource, a.slot, a.number, true)
+      if (a.state === 'grant') this.#unwait(a)
       if (a.state !== 'lease') this.#held++
       a.stream = fresh
       a.number = fresh.take(a.resource, a.slot)
@@ -283,6 +343,7 @@ export class Attempts {
     const routes = res?.routes ?? null
     if (res === undefined || routes === null) return
     const group = a.slot === null ? null : routes.groupOf(a.slot)
+    if (a.copies === 0 && group !== null && this.#paces(a, group)) return
     // Any server of the resource: one whose link is up, else its seeds, by turn, else its first member.
     const any = (): string => this.#links.anyOf(res.name, routes.all()) ?? res.seeds.pick(a.turn) ?? routes.target(0)
     const address = a.kind === 'call'
@@ -319,16 +380,82 @@ export class Attempts {
     a.at = now + span
   }
 
+  // ---- The grant (spec/SURFACE.md 5.19 picks 7 and 8) ----
+
+  /** Whether `a` counts against its group's grant: an app's or a marked write, not the lease's, off the line. */
+  #paced(a: Attempt): boolean { return a.kind === 'write' && a.resource !== SESSIONS && this.#links.line === null }
+
+  /** The grant of `resource`'s `group`: `GRANT_FIRST` until a server hands one. */
+  #grantOf(resource: string, group: number): Grant {
+    const key = `${group}:${resource}`
+    let g = this.#grants.get(key)
+    if (g === undefined) this.#grants.set(key, g = { most: GRANT_FIRST, out: 0, line: [] })
+    return g
+  }
+
+  /**
+   * Whether `a`, with no copy put yet, waits in `grant` (`admission-credits.1`): a write whose
+   * group has its grant's writes out, each held from its first copy to its end; or any attempt
+   * behind one that waits in its stream, resource and slot, so none meets `gap`. Else a write
+   * takes a place. Off, every write goes.
+   */
+  #paces(a: Attempt, group: number): boolean {
+    const paced = this.#paced(a)
+    if ((!paced && this.#granting === 0) || a.place !== null) return false
+    const g = this.#grantOf(a.resource, group)
+    if (rule('admission-credits.1', () => (paced && g.out >= g.most) || g.line.some((b) => b.stream === a.stream && b.slot === a.slot && b.number < a.number), false)) {
+      a.state = 'grant'
+      a.place = g
+      g.line.push(a)
+      this.#granting++
+      return true
+    }
+    if (paced) {
+      g.out++
+      a.place = g
+    }
+    return false
+  }
+
+  /** `a` waits in `grant` no more: out of its group's line, holding no place. */
+  #unwait(a: Attempt): void {
+    const line = (a.place as Grant).line
+    line.splice(line.indexOf(a), 1)
+    a.place = null
+    this.#granting--
+  }
+
+  /**
+   * A place under `g` freed, or its grant changed: what waits for it goes, oldest first, each
+   * write while a place is free, taking it, and an attempt behind one with it.
+   */
+  #freed(g: Grant): void {
+    for (let b = g.line[0]; b !== undefined; b = g.line[0]) {
+      const paced = this.#paced(b)
+      if (paced && g.out >= g.most) return
+      g.line.shift()
+      this.#granting--
+      b.state = 'new'
+      if (paced) g.out++
+      else b.place = null
+      this.#net.poke()
+    }
+  }
+
   // ---- What moves them ----
 
-  /** The time moved: a call past its deadline ends, and so does a write that no copy of left in 10 s. */
+  /**
+   * The time moved: a call past its deadline ends, and so does a write that no copy of left in 10
+   * s, one waiting in line or for its grant too, which is then never sent (`admission-credits.2`;
+   * off, no write ends so).
+   */
   tick(): void {
     const { now } = this.#net
     for (const a of this.#open) {
       if (a.state === 'done') continue
       if (a.kind === 'call') {
         if (now - a.made >= CALL_MS) this.#end(a, false, pastDeadline(a), true)
-      } else if (!a.left && now - a.made >= WRITE_MS) {
+      } else if (!a.left && rule('admission-credits.2', () => now - a.made >= WRITE_MS, false)) {
         this.#end(a, false, refused('timeout', a.resource, { key: keyOf(a), attempt: a.name, hint: NEVER_LEFT, detail: 'never sent within 10 s' }), true)
       }
     }
@@ -409,10 +536,16 @@ export class Attempts {
     // slot or group: no position here (spec/SURFACE.md 5.16).
     const seen = ans.code === DONE ? ans.version : ans.code === FENCED ? null : ans.current
     if (seen !== null && res !== undefined && a.slot !== null) this.#reads.positions(res).see(a.slot, seen)
-    if (a.state === 'done' || !isLatest(copy, a)) return
-    a.last = ans.code
     const routes = res?.routes ?? null
     const group = a.slot === null || routes === null ? null : routes.groupOf(a.slot)
+    // A write's answer carries its group's grant, which holds until the next (5.19 pick 7).
+    if (ans.grant !== undefined && ans.grant !== null && group !== null) {
+      const g = this.#grantOf(a.resource, group)
+      g.most = ans.grant
+      this.#freed(g)
+    }
+    if (a.state === 'done' || !isLatest(copy, a)) return
+    a.last = ans.code
     const onLine = this.#links.line !== null
     switch (ans.code) {
       case DONE:
@@ -503,16 +636,25 @@ export class Attempts {
    */
   #end(a: Attempt, ok: boolean, value: unknown, hole: boolean, waits = false): void {
     if (a.state === 'done') return
-    const held = a.state === 'lease'
+    const { state, place } = a
+    if (state === 'grant') this.#unwait(a)
+    else if (place !== null) {
+      place.out--
+      a.place = null
+    }
     a.state = 'done'
-    if (held) this.#unheld(a)
+    if (state === 'lease') this.#unheld(a)
+    if (state === 'line') this.#line.splice(this.#line.findIndex((l) => l.a === a), 1)
     if (a.queued >= 0) {
       this.#queue.drop(a.queued)
       a.queued = -1
     }
-    // An old life's number is forgotten with its life: it settles nothing in the new one.
-    if (a.slot !== null && a.life === a.stream.life) a.stream.settle(a.resource, a.slot, a.number, hole)
+    // An old life's number is forgotten with its life: it settles nothing in the new one; and one
+    // in line was never kept.
+    if (a.slot !== null && a.life === a.stream.life && state !== 'line') a.stream.settle(a.resource, a.slot, a.number, hole)
+    if (place !== null) this.#freed(place)
     if (!waits) a.end(ok, value)
+    this.#fromLine()
   }
 
   /**

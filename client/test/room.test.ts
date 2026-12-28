@@ -12,7 +12,7 @@ import { NOT_NOW_MS } from '../src/route.ts'
 import { op } from '../src/index.ts'
 import { versionText } from '../src/codec/version.ts'
 import { CAP } from '../src/codec/frame.ts'
-import { fails, keyIn, lastWrite, opened, Script, settle, throwsCode, type Any } from './script.ts'
+import { fails, granted, keyIn, lastWrite, opened, Script, settle, throwsCode, type Any } from './script.ts'
 
 DEEP.add('orders')
 
@@ -197,7 +197,7 @@ test('C3: a room write waits in the queue as any app write does: with 512 unansw
   const f = await opened(s)
   const room = keyIn(0)
   const data = f.data as Any
-  s.auto.writes = false
+  await granted(s, f, 0, QUEUE_MOST)
   for (let i = 0; i < QUEUE_MOST - 1; i++) void f.set([room, 'u'], i)
   void data[room].set({ u: 1 })
   const n = s.kind('write').length

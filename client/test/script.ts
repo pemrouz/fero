@@ -656,6 +656,20 @@ export const opened = async (s: Script, name = 'orders', opts: OpenOptions = { h
   return p
 }
 
+/**
+ * Group `group`'s leader hands a grant of `most` (spec/SURFACE.md 5.19 pick 7) with its answer to
+ * one write, to `keyIn(group, 99)`'s field `grant`, which then ends; writes are answered by hand
+ * from here on.
+ */
+export const granted = async (s: Script, f: Opened, group: number, most: number): Promise<void> => {
+  s.auto.writes = false
+  const h = f.set([keyIn(group, 99), 'grant'], most)
+  await settle()
+  s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 1 }, grant: most })
+  s.flush()
+  await h
+}
+
 /** One sealed frame holding `messages`' bytes, as a server's link sends it. */
 export const frameOf = (...messages: Uint8Array[]): Uint8Array => {
   const fw = new Writer(64)
