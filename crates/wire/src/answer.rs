@@ -498,8 +498,12 @@ pub fn put_granted(out: &mut Vec<u8>, a: &Answer<'_>, grant: Option<u64>) -> Res
     if a.code == WRONG_CLUSTER {
         put_varint(out, a.home.unwrap_or(0));
     }
-    if let Some(g) = grant {
-        put_varint(out, g);
+    // A grant as fero sets it, 1 to 512, is its one byte or two, written
+    // here past `put_varint`'s buffer: each answer to a write carries one.
+    match grant {
+        Some(g @ 0x80..0x4000) => out.extend_from_slice(&[g.to_le_bytes()[0] | 0x80, (g >> 7).to_le_bytes()[0]]),
+        Some(g) => put_varint(out, g),
+        None => {}
     }
     end_message(out, at, 0)
 }
