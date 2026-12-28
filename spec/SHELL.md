@@ -694,7 +694,7 @@ A killed life has no last digest, so the digests prove nothing about it past its
 A panic on a kernel thread is a kernel fault (`input-recorder.5`). Node is stepped inside `catch_unwind` and never again after a fault. The thread hands over the buffer that holds the faulting input, behind every buffer before it, and waits for the writer and for every other kernel thread, which hands its tape too. Then the process writes `kernel fault: <text>` on its error stream and aborts, a status no other stop gives.
 
 - The loop outside a step, and a line call inside the hub, are caught the same way. A panic while Node is made is a fault with no tape to hand over.
-- It is a catch and not a panic hook, because earlier buffers may still wait in the outbox or the writer's queue: a hook that wrote only the last one would leave a hole.
+- It is a catch and not a panic hook: earlier buffers may still wait in the outbox or the writer's queue, and a hook would leave a hole.
 - A panic on any other thread aborts at once, with no tape write. The binary puts that hook in (`io::server::panic_hook`, from the addon's start and `bare`), never the server, since a test's process has panics of its own.
 
 #### A real dir replayed
@@ -809,7 +809,7 @@ What a slice leaves out is a named refusal, never a stand-in (BUILD 3.2). The na
 | A server off Linux, or the addon off Linux x64 | start | `no-server-here` (126) |
 | Listening past loopback, without the test setting (`links.6`) | start | `config` (120), saying it is not built yet |
 | A start that fails on the system: no such dir, a disk or system call that fails | start | `config` (120), `the server did not start: ` and the system's words (V5-61) |
-| A full disk, the reserve too (`journal.13`, `.14`) | the next segment | `disk-full` (71); the process stops |
+| A full disk, the reserve too (`journal.13`, `.14`) | the next segment, or a peer's first `HELLO` (HEAL 2.1) | `disk-full` (71); the process stops |
 | A failed write or flush (`journal.12`), or a file of another dir (SHAPES 6.2 field 6) | the journal thread, and each boot on that dir after | `dir-condemned` (129) |
 | A bad row with whole rows after it (`journal.16`) | boot | `group-tainted` (130) |
 | A file whose kind or version boot cannot read (`journal.17`) | boot | `dir-version` (131) |

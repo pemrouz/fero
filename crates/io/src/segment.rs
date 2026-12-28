@@ -138,7 +138,7 @@ type Spare = io::Result<(Handle, String)>;
 
 /// Whether `e` is the system's "no space", a user's quota among them: both
 /// end once files are removed, and neither says the disk is bad.
-fn full(e: &io::Error) -> bool {
+pub(crate) fn full(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
 }
 

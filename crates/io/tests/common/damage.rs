@@ -38,6 +38,7 @@ pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
     ("bytes_inside_a_torn_batch_are_no_row", bytes_inside_a_torn_batch_are_no_row),
     ("a_second_torn_batch_is_not_looked_in", a_second_torn_batch_is_not_looked_in),
     ("a_disk_out_of_quota_is_a_full_disk", a_disk_out_of_quota_is_a_full_disk),
+    ("no_room_for_the_hosts_file_is_a_full_disk", no_room_for_the_hosts_file_is_a_full_disk),
     ("no_damage_loses_a_row_in_silence", no_damage_loses_a_row_in_silence),
     ("a_second_power_cut_loses_no_row_boot_gave", a_second_power_cut_loses_no_row_boot_gave),
     ("the_reader_keeps_up_with_the_segments", the_reader_keeps_up_with_the_segments),
@@ -264,6 +265,36 @@ where
     };
     check!(got.len() + 1 >= sent.len() && got[..] == sent[..got.len()], "boot read {:?}", chains(&got));
     Ok(stop)
+}
+
+/// HEAL 2.1's hosts file, on a disk with no room for it: a peer's first
+/// `HELLO` stops the server `disk-full`, and once there is room the dir
+/// starts again. No room says nothing bad of the disk.
+fn no_room_for_the_hosts_file_is_a_full_disk() -> Result<(), String> {
+    let (dir, other) = (Scratch::new(), Scratch::new());
+    let hosts = ports(2);
+    let (halts, others): (Halts, Halts) = Default::default();
+    let mut o = server_opts(&dir, &hosts, 0, &halts);
+    let hook = |op, path: &Path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if op == Call::WriteAllAt && name.starts_with("hosts-") {
+            Err(no_quota())
+        } else {
+            Ok(())
+        }
+    };
+    o.disk = Arc::new(Hooked { hook, free: None });
+    let s = Server::start(o).map_err(|e| format!("the start: {e}"))?;
+    let peer = Server::start(server_opts(&other, &hosts, 1, &others)).map_err(|e| format!("the peer: {e}"))?;
+    let halted = super::server::turn_until(&s, 10_000, |_| !super::server::halted(&halts).is_empty());
+    let _ = (s.stop(), peer.stop());
+    let stop = super::server::halted(&halts);
+    let next = Server::start(server_opts(&dir, &hosts, 0, &halts)).map(Server::stop).map_err(|e| e.to_string());
+    check!(
+        halted && stop.iter().all(|h| h.contains("disk-full")) && next.is_ok(),
+        "the server stopped {stop:?}, and its next start gave {next:?}"
+    );
+    Ok(())
 }
 
 /// Where each row of a segment file starts, and where the last one ends.
