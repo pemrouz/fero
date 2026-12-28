@@ -50,7 +50,7 @@ test('beside a run that is up, a process is in the next one for its life: its cl
   await orders.close()
   await served.close()
   assert.deepEqual([settingsNow(), liveClient()], [null, null])
-  assert.deepEqual(fs.readdirSync(doors()), ['shop.sock'], 'its door is closed')
+  assert.deepEqual(fs.readdirSync(doors()), ['shop.d'], 'its door is closed')
 
   // A client alone is of that run still, and waits for its server.
   const reads = client('orders', project)

@@ -2,8 +2,6 @@
 // every command and a client find as they find `fero run`'s, over the same rows.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import net from 'node:net'
 import path from 'node:path'
 import { until } from '../../server/test/real.ts'
 import { ENTRY, lives, project } from './project.ts'
@@ -74,19 +72,17 @@ await fero('orders', { server: true })
   assert.equal(await r.code, 0)
   const again = await node(p)
   assert.deepEqual(JSON.parse((await p.fero('get', 'orders', '--json')).out), { 'o-1': { qty: 2 }, 'o-2': 1 })
-  const [door = ''] = fs.readdirSync(path.join(p.top, '.fero', 'run'))
+  const { project: whole = '' } = await p.state() ?? {}
   again.child.kill('SIGTERM')
   assert.equal(await again.code, 0)
   assert.ok(!lives(again.child.pid ?? 0))
 
   // One that holds its door and can not answer yet, as while it starts after a kill, is not told as none.
-  const held = net.createServer(() => {})
-  await new Promise<void>((ok) => { held.listen(path.join(p.top, '.fero', 'run', door), ok) })
+  await p.silent(whole)
   const [ls, get, exec, logs] = await Promise.all([p.fero('ls'), p.fero('get', 'orders'), p.fero('exec', 'node', 'client.ts'), p.fero('logs')])
   assert.match(ls.err, /^shop is up and does not answer\./)
   assert.doesNotMatch(ls.err, /no folder's server runs/)
   for (const c of [get, exec, logs]) assert.match(c.err, /shop is up and does not answer/)
-  held.close()
 })
 
 test('node alone where it can not be the folder\'s own is refused, and says what to do', { timeout: 60_000 }, async (t) => {

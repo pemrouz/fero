@@ -1,7 +1,5 @@
 // Asking every run on this computer how it is, by its door (cli/DESIGN.md 2.4; server/folder.ts).
-import fs from 'node:fs'
-import path from 'node:path'
-import { type RunState, askRun, doors } from '../server/folder.ts'
+import { type RunState, askRun, haveDoors } from '../server/folder.ts'
 
 /** Every run on this computer that is up, by project. */
 export interface Runs {
@@ -12,9 +10,7 @@ export interface Runs {
 
 /** Asks every run how it is. */
 export const runs = async (): Promise<Runs> => {
-  let files: string[]
-  try { files = fs.readdirSync(doors()) } catch { files = [] }
-  const asked = await Promise.all(files.filter((f) => f.endsWith('.sock')).sort().map(async (f) => ({ project: decodeURIComponent(path.basename(f, '.sock')), state: await askRun(path.join(doors(), f)) })))
+  const asked = await Promise.all(haveDoors().map(async (project) => ({ project, state: await askRun(project) })))
   return {
     all: asked.map((r) => r.state).filter((s) => s !== null && s !== 'silent').sort((a, b) => (a.project < b.project ? -1 : 1)),
     silent: asked.filter((r) => r.state === 'silent').map((r) => r.project),

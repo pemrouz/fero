@@ -1,5 +1,5 @@
 // A run's place in its project's folder (cli/DESIGN.md 2.2, 2.4): its own folder in `.fero/`,
-// with its servers' addresses, picked once and kept; and its door, the socket file it answers on
+// with its servers' addresses, picked once and kept; and its door, the socket it answers on
 // when it is asked how it is. `fero run` takes a place for the servers it starts. A server that
 // `node` alone started, with no `hosts`, `me` or `dir` set, takes one for itself (`inFolder`;
 // spec/CONFIG.md pick 18). A client finds a server through the box's directory, never by this.
@@ -148,24 +148,38 @@ const WAIT_MS = 2000
 /** The longest a socket's path can be, in bytes; a longer one is cut short, and made elsewhere. */
 const LONGEST = 103
 
-/** Where the doors of this computer's runs are, each ending in `.sock`. */
+/** Where the doors of this computer's runs are. */
 export const doors = (): string => path.join(os.homedir(), '.fero', 'run')
 
-/** The door's file of the run with this project: one a computer, as its servers' names are. */
-const fileOf = (project: string): string => path.join(doors(), `${encodeURIComponent(project)}.sock`)
+/** What a door's name ends in, which one on its way there lacks. */
+const DOOR = '.d'
+/**
+ * The door of the run with this project: a folder with the one socket it is asked by, in it since
+ * before it came here. The system moves a folder only to where there is none or an empty one, so
+ * no two processes have one door. A socket nobody listens on is a dead run's for good, and has a
+ * name no other has, so deleting it takes the door of no run that is up.
+ */
+const doorOf = (project: string): string => path.join(doors(), `${encodeURIComponent(project)}${DOOR}`)
+
+/** The projects that have a door on this computer, those of dead runs with them. */
+export const haveDoors = (): string[] => {
+  let all: string[]
+  try { all = fs.readdirSync(doors()) } catch { return [] }
+  return all.filter((f) => f.endsWith(DOOR)).map((f) => decodeURIComponent(path.basename(f, DOOR))).sort()
+}
 
 /** A door this process holds. */
 export interface Door {
   /** Gives callers what `state` gives; those who came before wait for it. */
   answer(state: () => RunState | Promise<RunState>): void
-  /** Closes it, and deletes its file. */
+  /** Closes it, and deletes it. */
   close(): void
 }
 
 /** Opens the door of the run with this project; null when another process has it open. */
 export const openDoor = async (project: string): Promise<Door | null> => {
-  fs.mkdirSync(doors(), { recursive: true, mode: 0o700 })
-  const file = fileOf(project)
+  const id = Buffer.from(randomBytes(3)).toString('hex')
+  const file = path.join(doorOf(project), id)
   if (Buffer.byteLength(file) > LONGEST) throw new Error(`${file} is too long a path for a socket`)
   let ready = (_: () => RunState | Promise<RunState>): void => {}
   const state = new Promise<() => RunState | Promise<RunState>>((resolve) => { ready = resolve })
@@ -173,65 +187,80 @@ export const openDoor = async (project: string): Promise<Door | null> => {
     c.on('error', () => {})
     state.then((f) => f()).then((v) => { c.end(`${JSON.stringify(v)}\n`) }, () => { c.destroy() })
   })
-  for (;;) {
-    const e = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
-      s.once('error', resolve)
-      s.listen(file, () => { s.off('error', resolve); resolve(null) })
-    })
-    if (e === null) {
-      // The servers behind it keep their process, not the door.
-      s.unref()
-      return { answer: ready, close: () => { s.close() } }
+  const made = path.join(doors(), id)
+  fs.mkdirSync(made, { recursive: true, mode: 0o700 })
+  try {
+    await new Promise<void>((resolve, reject) => { s.once('error', reject).listen(path.join(made, id), resolve) })
+    while (!moved(made, doorOf(project))) {
+      if (!await held(project)) continue
+      s.close()
+      return null
     }
-    if (e.code !== 'EADDRINUSE') throw e
-    if (await held(file)) return null
+  } catch (e) {
+    s.close()
+    throw e
+  } finally {
+    fs.rmSync(made, { recursive: true, force: true })
   }
+  // The servers behind it keep their process, not the door.
+  s.unref()
+  return { answer: ready, close: () => { s.close(); drop(file) } }
 }
 
-/** Which file is at `file` now; undefined for none. */
-const which = (file: string): string | undefined => {
-  const s = fs.statSync(file, { bigint: true, throwIfNoEntry: false })
-  return s === undefined ? undefined : `${s.ino} ${s.mtimeNs}`
+/** Moves the folder `from` to `to`, unless something is in a folder there. */
+const moved = (from: string, to: string): boolean => {
+  try { fs.renameSync(from, to) } catch (e) {
+    if (['ENOTEMPTY', 'EEXIST'].includes((e as NodeJS.ErrnoException).code ?? '')) return false
+    throw e
+  }
+  return true
 }
 
-/**
- * Deletes the door's file `dead`, where nobody listens. Another process may have done so and
- * opened its own there since, so the file is moved away before it is looked at, and a live one
- * is put back.
- */
-const tidy = (file: string, dead: string | undefined): void => {
-  const away = `${file}.${process.pid}`
-  try { fs.renameSync(file, away) } catch { return }
-  if (which(away) === dead) fs.rmSync(away)
-  else fs.renameSync(away, file)
+/** Deletes a door's socket, and the door unless another run's is there by now. */
+const drop = (file: string): void => {
+  fs.rmSync(file, { force: true })
+  try { fs.rmdirSync(path.dirname(file)) } catch { /* another run's */ }
 }
 
-/** Connects to a door; `none` is told when nobody is there. The door of a dead run is deleted. */
-const knock = (file: string, none: () => void): net.Socket => {
-  const seen = which(file)
-  const c = net.createConnection(file)
-  c.on('error', (e: NodeJS.ErrnoException) => { if (e.code === 'ECONNREFUSED') tidy(file, seen); none() })
-  return c
+/** Connects to the door of the run with this project; null when no run has it. A dead run's is deleted. */
+const knock = async (project: string): Promise<net.Socket | null> => {
+  const door = doorOf(project)
+  let ids: string[]
+  try { ids = fs.readdirSync(door) } catch { return null }
+  for (const id of ids) {
+    const c = net.createConnection(path.join(door, id))
+    // Any other error is of a run that is up, and has more callers than it can take.
+    const none = await new Promise<boolean>((resolve) => {
+      c.once('connect', () => { resolve(false) }).on('error', (e: NodeJS.ErrnoException) => { resolve(e.code === 'ECONNREFUSED' || e.code === 'ENOENT') })
+    })
+    if (!none) return c
+    drop(path.join(door, id))
+  }
+  return null
 }
 
-/** Whether a process listens on a door's file. */
-const held = (file: string): Promise<boolean> => new Promise((resolve) => {
-  const c = knock(file, () => { resolve(false) })
-  c.on('connect', () => { c.destroy(); resolve(true) })
-})
+/** Whether a process has the door of the run with this project. */
+const held = async (project: string): Promise<boolean> => {
+  const c = await knock(project)
+  c?.destroy()
+  return c !== null
+}
 
-/** The state of the run whose door is `file`; `silent` when it is up and gives none, null when no run is. */
-export const askRun = (file: string): Promise<RunState | 'silent' | null> => new Promise((resolve) => {
-  let text = ''
-  const c = knock(file, () => { resolve(null) })
-  const late = later(WAIT_MS, () => { c.destroy(); resolve('silent') })
-  c.setEncoding('utf8')
-  c.on('data', (d: string) => { text += d })
-  c.on('end', () => {
-    try { resolve(JSON.parse(text) as RunState) } catch { resolve(null) }
+/** The state of the run with this project; `silent` when it is up and gives none, null when it is not up. */
+export const askRun = async (project: string): Promise<RunState | 'silent' | null> => {
+  const c = await knock(project)
+  if (c === null) return null
+  return new Promise((resolve) => {
+    let text = ''
+    const late = later(WAIT_MS, () => { resolve('silent'); c.destroy() })
+    c.setEncoding('utf8')
+    c.on('data', (d: string) => { text += d })
+    c.on('close', () => {
+      late()
+      try { resolve(JSON.parse(text) as RunState) } catch { resolve(null) }
+    })
   })
-  c.on('close', late)
-})
+}
 
 // ── A place ─────────────────────────────────────────────────────────────────────────────────
 
@@ -294,7 +323,7 @@ const takeRun = async (w: Wanted, name: string): Promise<{ run: string, door: Do
     }
     if (door !== null) return { run, door }
     // A folder and its copy, one of them moved since, or two that FERO_PROJECT gives one name.
-    const other = await askRun(fileOf(project))
+    const other = await askRun(project)
     if (other !== null && other !== 'silent' && other.home !== w.home.folder) throw config(name, `this folder's project, ${w.project}, runs from ${other.home}`, 'Stop that one first, or start this one with no .fero folder and a project of its own.')
     if (w.run !== undefined) throw config(name, `the run ${w.run} of this folder is up already`, `Stop it first, or give this one another name: fero run --as <name>, or ${RUN_VAR}=<name> node <file>.`)
   }

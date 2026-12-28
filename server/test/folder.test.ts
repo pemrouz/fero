@@ -2,7 +2,7 @@
 // door is in, one of this file's own.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -62,14 +62,34 @@ test('what stops a place being taken is a config error, and leaves no door', asy
   assert.deepEqual(fs.readdirSync(doors()), [])
 })
 
-test('of two that start at once after a hard kill, one has the door', async () => {
-  const file = path.join(doors(), `${SHOP}.sock`)
-  spawnSync(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(file)}, () => process.kill(process.pid, 'SIGKILL'))`])
-  assert.ok(fs.existsSync(file), 'the dead one left its file')
-  const both = await Promise.all([openDoor(SHOP), openDoor(SHOP)])
-  const [door, ...more] = both.filter((x) => x !== null)
-  assert.deepEqual([more, fs.readdirSync(doors())], [[], [path.basename(file)]])
+/** A process that opens the door of the project it is told, `''` for none, and says whether it has it. */
+const OPENS = `
+const { openDoor } = await import(${JSON.stringify(new URL('../folder.ts', import.meta.url).href)})
+let door = null
+process.on('message', async (project) => {
   door?.close()
+  door = project === '' ? null : await openDoor(project)
+  process.send(door !== null)
+})
+`
+
+test('of three processes that start at once after a hard kill, one has the door', { timeout: 60_000 }, async (t) => {
+  const three = [1, 2, 3].map(() => spawn(process.execPath, ['--input-type=module', '-e', OPENS], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] }))
+  t.after(() => { for (const c of three) c.kill() })
+  const all = (project: string): Promise<unknown[]> => Promise.all(three.map((c) => new Promise((resolve) => { c.once('message', resolve).send(project) })))
+  const file = path.join(doors(), `${SHOP}.d`)
+  for (let n = 0; n < 200; n++) {
+    // What a run that was killed leaves: its door, and a socket in it where nobody listens.
+    const s = net.createServer()
+    fs.mkdirSync(file, { recursive: true })
+    await new Promise<void>((resolve) => { s.listen(path.join(top, 's'), resolve) })
+    fs.renameSync(path.join(top, 's'), path.join(file, 'dead'))
+    s.close()
+    assert.deepEqual((await all(SHOP)).sort(), [false, false, true], `round ${n}`)
+    assert.equal(await openDoor(SHOP), null, 'it is found there')
+    await all('')
+    assert.deepEqual(fs.readdirSync(doors()), [])
+  }
 })
 
 test('a folder keeps its rows\' project, is never committed, and refuses rows that were copied', async () => {
@@ -103,7 +123,7 @@ test('a server of its folder\'s own answers at its door, and takes no place amon
   assert.deepEqual([at.run, at.settings.project, at.settings.me], ['1', SHOP, 0])
   assert.ok(fs.statSync(at.settings.dir).isDirectory())
   at.up(() => null)
-  const s = await askRun(path.join(doors(), `${SHOP}.sock`))
+  const s = await askRun(SHOP)
   assert.ok(s !== 'silent')
   assert.deepEqual([s?.home, s?.pid, s?.servers.map((x) => [x.server, x.address, x.state])], [d, process.pid, [[1, at.settings.hosts[0], 'starting']]])
   at.end()
