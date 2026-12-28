@@ -423,6 +423,11 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     // Bounds: a run of no slot between two legal runs; a leader hint equal to the count of members.
     [{ ...base, check: { ...check, layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 0, group: 1 }, { first: 2048, len: 2048, group: 2 }], groups: [...check.groups, { number: 2, incarnation: 0, leader: 255, members: [] }] } }, 'BadLayout', 'a run of no slot between two runs'],
     [{ ...base, check: { ...check, groups: [{ ...(check.groups[0] as Group), leader: 2 }, check.groups[1] as Group] } }, 'BadCode', 'a leader hint equal to the count of members'],
+    // A grant (field 14): 1 or more, as the read takes it; its 0 named before a number past 2^53.
+    [{ ...base, grant: 0 }, 'BadCount', 'a grant of 0'],
+    [{ ...base, ask: 2 ** 53, grant: 0 }, 'BadCount', 'a grant of 0, with an ask number past 2^53'],
+    [{ ...base, grant: 2 ** 53 }, 'UnsafeNumber', 'a grant past 2^53'],
+    [{ ...base, grant: -1 }, 'Unencodable', 'a negative grant'],
   ]
   for (const [a, why, what] of cases) putRefuses(putAnswer, a, why, what)
 })
@@ -531,8 +536,17 @@ test('ANSWER: the read refuses by wire\'s names, in wire\'s order', () => {
   refuses(() => readAnswer(1, body('03' + '00' + '93' + '00')), 'BadCode')
   refuses(() => readAnswer(0, body('03' + '00' + 'ff' + '00')), 'BadCode')
   refuses(() => readAnswer(1, body('03' + '00' + '32' + '0050' + '00')), 'BadFlags')
-  refuses(() => readAnswer(16, body('03' + '00' + '00' + '00')), 'BadFlags')
+  refuses(() => readAnswer(32, body('03' + '00' + '00' + '00')), 'BadFlags')
   refuses(() => readAnswer(0, body('03' + '00' + '00' + '00' + '00')), 'Trailing')
+  // The grant (field 14, flag bit 4) is the last field: 1 or more, then nothing.
+  assert.equal(readAnswer(16, body('03' + '00' + '00' + '00' + '8004')).grant, 512)
+  assert.equal(readAnswer(0, body('03' + '00' + '00' + '00')).grant, undefined)
+  refuses(() => readAnswer(16, body('03' + '00' + '00' + '00' + '00')), 'BadCount')
+  refuses(() => readAnswer(16, body('03' + '00' + '00' + '00' + '00' + '00')), 'BadCount')
+  refuses(() => readAnswer(16, body('03' + '00' + '00' + '00')), 'PastEnd')
+  refuses(() => readAnswer(16, body('03' + '00' + '00' + '00' + '01' + '00')), 'Trailing')
+  refuses(() => readAnswer(16, body('03' + '00' + '00' + '00' + '8080808080808010')), 'UnsafeNumber')
+  refuses(() => readAnswer(16, body('03' + '00' + '00' + '00' + '8080808080808010' + '00')), 'Trailing')
   // A check's answer: resource, version 1, incarnation 0, no method, the layout, the groups.
   // A run: its first slot (u16), its length (varint), its group (u16), four zero bytes. A group:
   // its number (u16), its incarnation, its members, its leader hint.

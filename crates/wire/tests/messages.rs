@@ -11,7 +11,7 @@ mod link_common;
 
 use draw::Rng;
 use link_common::again;
-use wire::answer::{self, put_answer, put_check_answer, Answer, Group, Member, Run as LayoutRun};
+use wire::answer::{self, put_answer, put_check_answer, put_granted, Answer, Group, Member, Run as LayoutRun};
 use wire::ask::{
     self, begin_ask, put_ask_mark, put_ask_marked_write, put_ask_write, put_call, AskHead, AskKind, AskParts, Check,
     Guard, Item, NO_PATH,
@@ -19,10 +19,10 @@ use wire::ask::{
 use wire::change::{put_change, put_key, Step, Type};
 use wire::crc::crc32;
 use wire::flow::{
-    self, begin_delta, begin_part, begin_snap, end_snap, put_cut_row, put_end, put_piece, put_row, put_run, put_sub,
-    SnapPart,
+    self, begin_delta, begin_part, begin_snap, end_snap, put_credit, put_cut_row, put_end, put_piece, put_row, put_run,
+    put_sub, SnapPart,
 };
-use wire::frame::{self, begin, end_message, seal, ANSWER, ASK, CAP, DELTA, END, HELLO, PING, SNAP, SUB};
+use wire::frame::{self, begin, end_message, seal, ANSWER, ASK, CAP, CREDIT, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{put_hello, put_ping, Hello, Ping, Role};
 use wire::num::{put_u32, put_varint};
 use wire::raft::{self, AppendHead, Appended, Data, Head as RaftHead, Kind, TimeoutNow, Vote, Voted};
@@ -273,6 +273,39 @@ fn corpus() -> Vec<Vec<u8>> {
     all.extend(raft_corpus());
     // A disk short and a stop drained (SHAPES 7.3 field 2, bits 2 and 3).
     put_ping(&mut m, Ping { full: true, drained: true, ..Ping::at(2) }).unwrap();
+    all.push(core::mem::take(&mut m));
+    // A write's answers with their group's grant (SHAPES 7.5 field 14,
+    // V5-95): done at the most, a conflict at 1, a check's answer at 300.
+    let done = Answer {
+        ask: 9,
+        stage: 0,
+        code: 0,
+        version: Some(v(0, 12)),
+        skipped: false,
+        retry_after: None,
+        moved_to: None,
+        current: None,
+        reason: None,
+        result: None,
+        methods: 0,
+        check: None,
+        home: None,
+    };
+    put_granted(&mut m, &done, Some(512)).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_granted(&mut m, &Answer { version: None, code: 50, current: Some(v(0, 80)), ..done }, Some(1)).unwrap();
+    all.push(core::mem::take(&mut m));
+    let mut check = Vec::new();
+    put_check_answer(&mut check, &RES, 1, 0, &[LayoutRun { first: 0, len: 4096, group: 0 }], &groups[..1]);
+    let check = Reader::new(&check).check_answer().unwrap();
+    put_granted(&mut m, &Answer { version: None, check: Some(check), ..done }, Some(300)).unwrap();
+    all.push(core::mem::take(&mut m));
+    // A link's window, then a free of 0 bytes and one of many (SHAPES 7.6).
+    put_credit(&mut m, 0, 2 << 20).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_credit(&mut m, 0, 0).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_credit(&mut m, 0, u64::MAX).unwrap();
     all.push(core::mem::take(&mut m));
     all
 }
@@ -731,18 +764,19 @@ fn each_refusal_is_named() {
     // body past the end.
     cases.push((msg(0x09, 0, &[]), Refused::BadVerb));
     cases.push((msg(0x40, 0, &[]), Refused::BadVerb));
-    for verb in [0x02, 0x04, 0x14, 0x17, 0x18, 0x34] {
+    for verb in [0x02, 0x04, 0x14, 0x17, 0x18] {
         cases.push((msg(verb, 0, &[]), Refused::VerbNotYet));
     }
     for (verb, flags) in [
         (HELLO, 1),
         (PING, 0x10),
         (ASK, 2),
-        (ANSWER, 0x10),
+        (ANSWER, 0x20),
         (SUB, 1),
         (SNAP, 16),
         (DELTA, 1),
         (END, 0x80),
+        (CREDIT, 1),
         (frame::VOTE, 4),
         (frame::VOTED, 4),
         (frame::APPEND, 2),
@@ -902,6 +936,19 @@ fn each_refusal_is_named() {
     cases.push((ans(answer::HAS_RESULT, 50, &[0, 5, 1, 0]), Refused::BadFlags));
     cases.push((ans(answer::HAS_CHECK, answer::WRONG_CLUSTER, &[0]), Refused::BadFlags));
     cases.push((msg(ANSWER, 0, &[3, 3, 0, 0]), Refused::BadCode));
+    // A grant of 0 admits no write (field 14); one not there, a short read;
+    // a byte past it, trailing.
+    cases.push((ans(answer::HAS_GRANT, 0, &[0, 0]), Refused::BadCount));
+    cases.push((ans(answer::HAS_GRANT | answer::HAS_VERSION, 0, &[0, 5, 0, 0]), Refused::BadCount));
+    cases.push((ans(answer::HAS_GRANT, 50, &[0, 5, 0]), Refused::PastEnd));
+    cases.push((ans(answer::HAS_GRANT, 0, &[0, 1, 0]), Refused::Trailing));
+    assert!(again(&ans(answer::HAS_GRANT, 50, &[0, 5, 0, 1])).is_ok());
+    // CREDIT: sub 0 alone, the link's (`links.3`); its count, then nothing.
+    cases.push((msg(CREDIT, 0, &[1, 0]), Refused::NotZero));
+    cases.push((msg(CREDIT, 0, &[0x80, 0x01, 0]), Refused::NotZero));
+    cases.push((msg(CREDIT, 0, &[0]), Refused::PastEnd));
+    cases.push((msg(CREDIT, 0, &[0, 5, 0]), Refused::Trailing));
+    cases.push((msg(CREDIT, 0, &[0x80, 0, 5]), Refused::LongVarint));
     // A check's answer: methods, a slot version, a layout and a leader.
     // Each run is a first slot, a length, a group and a slot version; the
     // one group listed is group 0.

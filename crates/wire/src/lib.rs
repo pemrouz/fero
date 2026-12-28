@@ -193,7 +193,8 @@ pub enum Refused {
     /// disk id (7.3 `HELLO` fields 5 and 7), a
     /// hint's fields 3, 6, 7, 10 and 19, a write's or a hint's path, a root
     /// call's fields 6, 7 and 10, an ask's or an answer's stage of 1 or 2,
-    /// not built yet (7.5, 11.6), a resource check answer's method count,
+    /// not built yet (7.5, 11.6), a `CREDIT`'s sub number (7.6, `links.3`;
+    /// 0 is the link's), a resource check answer's method count,
     /// and a layout run's slot version (7.5 field 12), until the slices
     /// that give them their bytes. A hint's field 13, its count, is
     /// [`Refused::BadCount`].
@@ -206,7 +207,7 @@ pub enum Refused {
     /// (7.2).
     BadVerb,
     /// A message whose verb SHAPES 11.1 lists but this crate does not read
-    /// yet: `DOOR`, `DIAG`, `CREDIT` and those of a healing group.
+    /// yet: `DOOR`, `DIAG` and those of a healing group.
     VerbNotYet,
     /// A message with a flag bit its verb does not name (SHAPES 7.2 field
     /// 2, `links.3`), or flags that do not fit together: an `ANSWER`'s

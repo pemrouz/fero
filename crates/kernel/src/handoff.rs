@@ -224,6 +224,8 @@ impl Node {
                 self.drop_sub(link, sub);
                 hand(&mut self.handing, HandTo::Io, h);
             }
+            // A link paused or go: no sender yet (spec/SURFACE.md 5.19 pick 4).
+            Hand::Paused { .. } | Hand::Go { .. } => {}
             Hand::Open { resource, group, name, options } => self.open_group(resource, group, name, options, out),
             Hand::Close { resource } => {
                 if self.resources.contains_key(&resource) {

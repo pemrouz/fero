@@ -1,0 +1,6 @@
+= {"form":"credit","refused":"NotZero"}
+34           # SHAPES 7.2 field 1 verb: 0x34, CREDIT (11.1)
+00           # SHAPES 7.2 field 2 flags: none
+02 00 00 00  # SHAPES 7.2 field 3 length: u32, 2 bytes of body
+01           # SHAPES 7.6 CREDIT field 1 sub number: 1, not the link's; it does not decode (links.3); refused
+40           # SHAPES 7.6 CREDIT field 2 bytes: 64

@@ -1,0 +1,6 @@
+= {"form":"credit","sub":"0","bytes":"2097152"}
+34           # SHAPES 7.2 field 1 verb: 0x34, CREDIT (11.1)
+00           # SHAPES 7.2 field 2 flags: none
+05 00 00 00  # SHAPES 7.2 field 3 length: u32, 5 bytes of body
+00           # SHAPES 7.6 CREDIT field 1 sub number: 0, the link's
+80 80 80 01  # SHAPES 7.6 CREDIT field 2 bytes: varint, 2 MiB; a link's first CREDIT is its window (spec/SURFACE.md 5.19 pick 1)

@@ -1,0 +1,5 @@
+= {"form":"tape-event","event":{"kind":"hand","form":"go","link":"4294967295"}}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+05                       # SHAPES 10.4 field 2 length: varint, 5 bytes of body
+0e                       # SHAPES 10.4 body: form u8: 14, a link go
+ff ff ff ff              # SHAPES 10.4 body: the link u32, the last

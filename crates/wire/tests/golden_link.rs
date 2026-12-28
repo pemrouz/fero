@@ -231,6 +231,15 @@ const CASES: &[&str] = &[
     "bad-msg-answer-members-fall",
     "bad-msg-answer-member-twice",
     "bad-msg-answer-leader",
+    "msg-answer-granted",
+    "msg-answer-conflict-grant-1",
+    "bad-msg-answer-grant-0",
+    "bad-msg-answer-grant-short",
+    "msg-credit-window",
+    "msg-credit-free",
+    "bad-msg-credit-sub-1",
+    "bad-msg-credit-flag",
+    "bad-msg-credit-trailing",
     "msg-sub-cursor",
     "msg-sub-from-now",
     "msg-sub-one-read",
@@ -564,9 +573,11 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
             )
         }
         frame::ANSWER => {
-            let a = answer::answer(m.flags, m.body, &mut keys)?;
+            let (a, grant) = answer::granted(m.flags, m.body, &mut keys)?;
+            // A grant prints only when given, so a file of before reads as
+            // it did.
             format!(
-                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"methods\":{},\"check\":{},\"home\":{}}}",
+                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"methods\":{},\"check\":{},\"home\":{}{}}}",
                 num(a.ask),
                 num(a.stage),
                 num(a.code),
@@ -580,8 +591,10 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 num(a.methods),
                 opt(a.check, |c| check_answer(&c)),
                 opt(a.home, num),
+                grant.map_or_else(String::new, |g| format!(",\"grant\":{}", num(g))),
             )
         }
+        frame::CREDIT => format!("{{\"form\":\"credit\",\"sub\":\"0\",\"bytes\":{}}}", num(flow::credit(m.body)?)),
         frame::SUB => {
             let s = flow::sub(m.body)?;
             format!(
@@ -811,8 +824,22 @@ fn every_link_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
 /// what is wrong with it.
 fn check(name: &str, line: &str, bytes: &[u8]) -> Result<bool, String> {
     let (form, refused) = form_of(line);
-    if !["frame", "raft-frame", "raft", "cursor", "hello", "ping", "ask", "answer", "sub", "snap", "delta", "end"]
-        .contains(&form)
+    if ![
+        "frame",
+        "raft-frame",
+        "raft",
+        "cursor",
+        "hello",
+        "ping",
+        "ask",
+        "answer",
+        "sub",
+        "snap",
+        "delta",
+        "end",
+        "credit",
+    ]
+    .contains(&form)
     {
         return Err(format!("{name}: the form `{form}`"));
     }

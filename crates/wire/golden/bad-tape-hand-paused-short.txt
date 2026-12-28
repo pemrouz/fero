@@ -1,0 +1,5 @@
+= {"form":"tape-event","refused":"Field(PastEnd)"}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+04                       # SHAPES 10.4 field 2 length: varint, 4 bytes of body
+0d                       # SHAPES 10.4 body: form u8: 13, a link paused
+05 00 00                 # SHAPES 10.4 body: the link u32, three bytes of four; refused

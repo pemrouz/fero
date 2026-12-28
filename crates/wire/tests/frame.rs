@@ -168,13 +168,15 @@ fn the_walk_names_each_verb_s_flags() {
             VOTE | VOTED => Ok(0b11),
             SNAP => Ok(0b1111),
             ASK => Ok(1),
-            ANSWER => Ok(0b1111),
+            ANSWER => Ok(0b1_1111),
             // Bits 0, 3 and 4; and 0, 1, 3, 4 and 5 (SHAPES 7.4).
             APPEND => Ok(0x19),
             APPENDED => Ok(0x3b),
             // `QUIET` (spec/HEAL.md 2.9), and the directory's four (SHAPES 7.3).
             0x16 | 0x05..=0x08 => Ok(0),
-            0x02 | 0x04 | 0x14 | 0x17 | 0x18 | 0x34 => Err(Refused::VerbNotYet),
+            // `CREDIT` (SHAPES 7.6).
+            0x34 => Ok(0),
+            0x02 | 0x04 | 0x14 | 0x17 | 0x18 => Err(Refused::VerbNotYet),
             _ => Err(Refused::BadVerb),
         };
         assert_eq!(flags_named(verb), named, "verb {verb:#04x}");

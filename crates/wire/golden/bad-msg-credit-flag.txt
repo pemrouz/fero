@@ -1,0 +1,6 @@
+= {"form":"credit","refused":"BadFlags"}
+34           # SHAPES 7.2 field 1 verb: 0x34, CREDIT (11.1)
+01           # SHAPES 7.2 field 2 flags: bit 0, which CREDIT does not name; refused
+02 00 00 00  # SHAPES 7.2 field 3 length: u32, 2 bytes of body
+00           # SHAPES 7.6 CREDIT field 1 sub number: 0, the link's
+40           # SHAPES 7.6 CREDIT field 2 bytes: 64
