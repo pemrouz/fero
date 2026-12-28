@@ -172,10 +172,11 @@ test('the main thread keeps each id, gives fresh sub numbers above app code\'s, 
     line.takes.push(take([BATCH, batch(4, 0, 1)], [ENDED, ended(4, 142)]))
     m.turn()
     assert.deepEqual([batches, ends], [0, 0], 'dropped')
-    // Still dropped in the next loop, which may hold what Node gathered before the END.
-    line.takes.push(take([BATCH, batch(4, 0, 2)]))
+    // However late: the group's thread gathers by itself, so turns with others' items may pass first.
+    for (let i = 0; i < 3; i++) m.turn()
+    line.takes.push(take([BATCH, batch(4, 0, 2)], [ENDED, ended(4, 142)]))
     m.turn()
-    assert.equal(batches, 0)
+    assert.deepEqual([batches, ends], [0, 0], 'dropped, however late')
     m.unsub(9)
     assert.equal(line.calls.filter((c) => c.call === 'sub').length, 4, 'a sub never made sends nothing')
   })

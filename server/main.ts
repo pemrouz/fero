@@ -176,8 +176,8 @@ export class Main {
   #pending: { res: Res, items: ToldItem[], copied: number } | null = null
   /** The runs, by their call's link and ask, in the order they started. */
   readonly #runs = new Map<string, Run>()
-  /** The runs a close ended, by the same key, with the count of take loops begun then: a kind 9 gathered before the close may still come. */
-  readonly #runsClosed = new Map<string, number>()
+  /** The runs a resource's close ended, by the same key, for the life: a kind 9 gathered before the close may come many turns later (2.7). */
+  readonly #runsClosed = new Set<string>()
   /**
    * Own asks handed in and kind 9 items taken for them in this life, for the counted pins
    * (5.4); also the calls run, the runs' entries handed in and their writes' kind 9 items.
@@ -187,11 +187,8 @@ export class Main {
   told = 0
   /** Whether the step may have left app code a promise reaction to run. */
   #reacting = false
-  /** The highest sub number made in this life, and the subs closed since the last whole turn (the deriver page's 5.1). */
+  /** The highest sub number made in this life. One up to it that no reader holds has ended or was closed. */
   #lastSub = 0
-  /** Each closed sub, with the count of take loops begun when it closed. */
-  readonly #closed = new Map<number, number>()
-  #loops = 0
   /** Each fresh point open, by number: its resource's name and its promise's settle; the last number. */
   readonly #points = new Map<number, { name: string, settle: (reached: boolean) => void }>()
   #pointsMade = 0
@@ -372,7 +369,6 @@ export class Main {
   #takeAll(): void {
     if (this.#ended) return
     const l = this.#line()
-    const loop = ++this.#loops
     let took = false
     // A take without kind 13 left nothing behind: no take after it (SHAPES 10.3, 10.7).
     for (let more = true; more;) {
@@ -394,9 +390,6 @@ export class Main {
       }
     }
     this.#tell()
-    // A sub closed before this loop began: whatever Node held for it has come by now.
-    for (const [sub, at] of this.#closed) if (at < loop) this.#closed.delete(sub)
-    for (const [k, at] of this.#runsClosed) if (at < loop) this.#runsClosed.delete(k)
     if (!took || this.#takers.length === 0) return
     const t = this.#takers
     this.#takers = []
@@ -462,10 +455,8 @@ export class Main {
         return
       }
       case BATCH: {
-        // A sub this life closed: a take made before its close may still name it.
-        if (this.#closed.has(it.sub)) return
-        const held = this.#readers.get(it.sub)
-        if (held === undefined) throw new Error(`fero: a batch for sub ${it.sub}, which this main thread never made`)
+        const held = this.#readerOf(it.sub, 'a batch')
+        if (held === undefined) return
         // A local reader serves one group: a batch of another is Node's fault (2.10).
         if (it.group.group !== held.group || !sameId(it.group.id, held.resource)) {
           throw new Error(`fero: a batch of group ${it.group.group} for sub ${it.sub}, a reader of group ${held.group} or of another resource`)
@@ -476,9 +467,8 @@ export class Main {
         return
       }
       case ENDED: {
-        if (this.#closed.has(it.sub)) return
-        const held = this.#readers.get(it.sub)
-        if (held === undefined) throw new Error(`fero: an end for sub ${it.sub}, which this main thread never made`)
+        const held = this.#readerOf(it.sub, 'an end')
+        if (held === undefined) return
         this.#readers.delete(it.sub)
         this.#guard('local reader', () => held.reader.end(it.end))
         this.#reacting = true
@@ -727,11 +717,17 @@ export class Main {
   /** A sub number no subscription of this life holds: one above the highest made, from 2^31 up, so app code may number its own below. */
   nextSub(): number { return Math.max(this.#lastSub, SUB_BASE) + 1 }
 
+  /** Local reader `sub`, or none when this life closed it: its group's thread may have gathered `what` before it heard (2.7). */
+  #readerOf(sub: number, what: string): { reader: LocalReader, resource: Uint8Array, group: number } | undefined {
+    const held = this.#readers.get(sub)
+    if (held === undefined && sub > this.#lastSub) throw new Error(`fero: ${what} for sub ${sub}, which this main thread never made`)
+    return held
+  }
+
   /** Closes local reader `sub` (call 3, an `END` of code `end`, as the client's own close); anything that still names it is dropped. */
   unsub(sub: number): void {
     // A stopped server has closed all it held.
     if (!this.#readers.delete(sub) || this.#ended) return
-    this.#closed.set(sub, this.#loops + 1)
     const w = new Writer(16)
     putEnd(w, { sub, code: END_CODE, where: null, earliest: null })
     this.#line().sub(w.copy())
@@ -772,7 +768,7 @@ export class Main {
         if (run.place.name !== name) continue
         run.closed()
         this.#runs.delete(k)
-        this.#runsClosed.set(k, this.#loops + 1)
+        this.#runsClosed.add(k)
       }
       this.#line().close(r.number)
       // Its fresh points end with no item: each settles not reached (2.13).

@@ -339,7 +339,7 @@ Each item, in the order 2.5 gives ("Call 2, a take"):
 | 10 | a resource is open | the open that waits |
 | 2 | a method call | a new run (2.9) |
 
-An item for a reader, a point, a run or a resource this life has closed is dropped. The number of a closed reader, or of a run a close ended, is remembered until the next whole turn has ended, since its last items may still come.
+An item for a reader, a point, a run or a resource this life has closed is dropped. However late: each group's thread gathers by itself, so what it gathered before it heard of a close may come many turns later. Sub numbers only grow, so one that no reader holds, at or below the highest made, was closed. The runs a resource's close ended are remembered for the life: those in flight then, so few.
 
 A client's plain write makes no line call. With nothing listening, all it costs this thread is a few bytes passed over.
 
