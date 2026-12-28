@@ -1,7 +1,8 @@
 {
   "name": "fero-examples",
   "private": true,
-  "description": "fero v5's examples, each run with plain node (spec/SHELL.md 2.12)",
+  "description": "fero's examples, each run with plain node",
   "type": "module",
-  "engines": { "node": ">=22.18" }
+  "engines": { "node": ">=22.18" },
+  "scripts": { "check": "node all.ts" }
 }

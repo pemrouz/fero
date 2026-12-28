@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: a row's version on every read, and a row's `absent` and `present` guards (5.5); the leader's read at the log end, a field's guards, ops (5.6); config (5.7); batches (5.8); merges and rooms (5.9); size limits, `set(fn)`, the limit on waiting writes (5.10); `equals` (5.11); `ttl`, `touch` and expiry (5.13); one notice for each changed row in a take (5.15); locks and fences (5.16); rows tied to a session (5.17). 5.12 and 5.14 hold the speed of merges and of a client's streams.
-- **Not built yet**: the rest of the judge (2.1), app rules (2.2), credits (2.3), the log over a link (2.4), most read options (2.5), methods in full (2.7) and methods that act alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the second part of `data`'s work (2.15), the examples (2.16).
+- **Not built yet**: the rest of the judge (2.1), app rules (2.2), credits (2.3), the log over a link (2.4), most read options (2.5), methods in full (2.7) and methods that act alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the second part of `data`'s work (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -76,7 +76,7 @@ About three quarters of slice 4's steps read only slice 1's code *(a guess, by s
 
 - *Slice 5:* served views, pages and `lookup`.
 - *Slice 6:* `once` names and the libraries. Until then `once` on a write or a call is refused `bad-arg` where it is issued. It must not be dropped unread: a call named `once` would then run twice.
-- *Slice 7:* the door, TLS, tokens, `admin-only`, the live half of the debugger, and the command line but for `fero debug`. Until the door a browser on another machine is refused: with no TLS the listener binds loopback only (`links.6`).
+- *Slice 7:* the door, TLS, tokens, `admin-only`, the live half of the debugger, and `fero` on other machines ([cli](../cli/DESIGN.md)). Until the door a browser on another machine is refused: with no TLS the listener binds loopback only (`links.6`).
 - *Slice 8:* `scan()`, partials and the merger.
 - *The hosted stage:* `fero.erase`, and the store's bytes freed by a drop (V5-64).
 
@@ -271,15 +271,15 @@ Open: how a one-box store deletes only if equal, which needs a lock where its cr
 
 ### 2.14 The debugger's recordings half (OPS-04, V5-65)
 
-**Not shipped yet.** An early debugger runs from the repo, `world/debug.ts` ([DEBUGGER.md](DEBUGGER.md)). It lists every write of a run by its log position, follows one write through its servers, and steps and replays. Slice 4 ships it (pick 13), and adds what is below. Its log, follow and hop parts move with their tests into `debug/`, and stay a library that other programs can call.
+**Not shipped yet.** Its design, by example and for all its stages, is [debug/DESIGN.md](../debug/DESIGN.md). An early tool runs from the repo ([DEBUGGER.md](DEBUGGER.md)). Slice 4 ships what opens folders, of stopped and of running servers (pick 13):
 
-- **No cargo.** A real dir's lives replay through the WASM build of `sim`, which gains one export, `real_replay`. It takes a life's `node-<E>-<k>` files and each kernel thread's tape, replays each alone, and makes the line's view again from the front thread's record (SHELL 2.9, 2.15). So the package carries `debug/` and one `.wasm` file, and `fero debug <dir>...` runs from it. The command's name, and the words a user sees, are settled with the owner then.
-- **Calls on a real run.** The early tool replays only a simulated run's calls. A real server's tape must first show the main thread's turns, and `ctx`'s ids and times must be drawn as 2.7 says (DEBUGGER 6).
-- **A call tree.** Replaying a call replays the calls it made and the calls that made it. Each callee's new end is fed to its caller until nothing moves, with a cap on the passes that names what did not settle.
-- **Repeatable or not.** Before any comparison each call is replayed twice on the same code. One whose two replays differ is named "not repeatable", with the first item that differs and any clock or random read that was counted (2.10). The words are the owner's (7.3 item 5).
-- **A search by method name**, beside those by key, version and attempt id.
+- **No cargo.** The list, a write's steps and a call run again read the files alone. The proof that a recording is whole replays the kernel through the WASM build of `sim`, which gains one export, `real_replay`: a life's `node-<E>-<k>` files and each kernel thread's tape, each replayed alone, then the line's view made again from the front thread's record (SHELL 2.9, 2.15). So the package carries `debug/` and one `.wasm` file.
+- **Calls on a real run** need nothing new on the tape: each is held to its own order of events. They need the run's stream id drawn from the call (pick 9), and `ctx`'s ids and times as 2.7 has them.
+- **The last call.** An error nothing catches ends the server's process, and today the call that threw it is lost with the tape's last buffer. The server hands its tape over as the process exits.
+- **A call tree.** Running a call again runs the calls it made and those that made it. Each callee's new end is fed to its caller until nothing moves, with a cap on the passes that names what did not settle.
+- **Repeatable or not.** Each call is run twice first; the words are the owner's (7.3 item 5).
 
-Not in this half: attaching to a live server (slice 7), and trying new code's new writes against a judge (the hosted stage's forks). A cheaper way for the last, a replayed kernel that judges one ask without applying it, is weighed first (7.2 item 7).
+Not in this half: another machine (slice 7), and a judge for new code's new writes (the hosted stage's forks; a cheaper way is weighed first, 7.2 item 7).
 
 ### 2.15 `data` 5's part
 
@@ -291,7 +291,7 @@ The whole must pass `data`'s own pins before slice 4 closes. `data`'s STATUS, "O
 
 ### 2.16 The ladder and the tour
 
-**Not built yet**, but for rung 1, [examples/01](../examples/01/README.md). v4's ladder of examples comes over rung by rung. Each rung has a check that ends `ok`, and one npm script runs them all. The code of the API tour (API-TOUR.md, sections 1 to 2.14) runs as written; what a later slice brings is skipped by name. A rung is copied from `main` only when slice 4 needs it (V5-24 item 5).
+**Built, in part.** The ladder is [examples/](../examples/README.md): one lesson a rung, each with a check that ends `ok`, and one script that runs them all. Its page lists the rungs, and what each one not there yet waits on. **Not built yet:** the code of the API tour (API-TOUR.md, sections 1 to 2.14) run as written, what a later slice brings skipped by name.
 
 ### 2.17 A method acts alone (V5-69)
 
@@ -373,7 +373,7 @@ Not read yet. [slices.json](slices.json) lists them, and each gets a reading wri
 - **Fan-out over WebSocket**, at least 0.7 times TCP's.
 - **The browser client's size.** It has no bar yet (7.3 item 7).
 - **OPS-08**, as an API test of `f.cluster.value`.
-- **OPS-04's recordings half**: a check opens kept `methods` traces, and the dirs of a real run of a ladder rung that has a method (the first example has none), and replays every call `same`.
+- **OPS-04's recordings half**: a check opens kept `methods` traces, and the dirs of a real run of a ladder rung that has a method, and replays every call `same`.
 - **10,000 path lenses**, at no more than 1.3 times no lens. It is recorded, and it is not in slices.json.
 - **SC-13's drop clause** (V5-64), timed against `settle.ms`.
 
@@ -465,7 +465,8 @@ Config comes from several places, and one file reads them all: `server/config.ts
 
 | Key | Whose (API.md 9) | Read by | Layers | Name rung | Value |
 |---|---|---|---|---|---|
-| `project` | this process | `fero.server`, `fero.connect` | all | refused: one a process | text, not empty |
+| `project` | this process | `fero.server`, `fero.connect` | all, then the folder of the nearest `package.json` (pick 16) | refused: one a process | text, not empty |
+| `run` | this process | as `project` | flag, variable: whoever starts it says it | refused | letters, digits, `.` and `-` |
 | `hosts` | this process | `fero.server`; a client's open, as its seeds | all | a client's open only | a list of texts, none empty, at least one; in a flag or a variable, text split at commas |
 | `me` | not in API.md 9: this server's place in `hosts` (7.3 item 14) | `fero.server` | flag, call, variable; no file, since servers that share one would all get the same place | refused | a whole number from 0, below the count of `hosts` |
 | `dir` | this process | `fero.server` | all | refused: one a process | text, not empty |
@@ -477,27 +478,28 @@ Config comes from several places, and one file reads them all: `server/config.ts
 
 Not built yet:
 - every other key of API.md 9. Met in a flag, a variable or a file, it is unknown (pick 6); in an open's call, the open's own checks refuse it;
-- API.md 9's defaults for `project` (the nearest `package.json`'s name) and `dir` (`.fero/<project>/m<n>`): `fero.server` needs its four keys from some layer;
+- a default for `dir`: `fero.server` needs its keys from some layer;
 - `listen` as an address, and from the other layers: it comes with a process's own listen address;
 - `copies` and `standbys` from the other layers: they come with the founding that reads them (slice 2).
 
 **The picks.**
 
 1. **One file reads them** (`config-cascade.1`). `server/index.ts` calls it for `fero.server` and `fero.connect`, `server/open.ts` for `fero(name, opts)`, a client's open on Node too. It is the server folder's, since it names Node's modules and a browser may load none (wall 6 of `tools/walls.mjs`). A browser has no other layer: there an open reads its call alone.
-2. **The order**: a flag, the call, a variable, the project's file, the home file, then the default. In each layer but the call the name rung comes before the global one. The first that holds a key gives its value, and a list replaces whole. An empty text in a flag, a variable or a file is no value, and the look goes on down, so a templated `FERO_DIR=` is no refusal.
+2. **The order**: a flag, the call, a variable, the project's file, the home file, then the default. In each layer but the call the name rung comes before the global one. The first that holds a key gives its value, and a list replaces whole. An empty text in a flag, a variable or a file is no value, so a templated `FERO_DIR=` is no refusal.
 3. **The spellings.** A flag is `--fero.<key>=<value>`, `--fero.<key> <value>` (when the next word does not start with `-`) or bare, which is `true`; its rung is `--fero.<name>.<key>`; none is read after `--`. A flag given again makes a list, which `hosts` takes and every other key refuses. A variable is `FERO_<KEY>`, its rung `FERO_<NAME>_<KEY>`. In a file a rung is an object under the name. A flag's words and a file's keys are read in any case, and one object that holds a key in two cases is `config`. A name has a rung only when, lowercased, it is letters and digits alone and no key's name; any other reads the global rung alone. A longer name under a key (`FERO_DIR_OLD`) is `config`.
-4. **The files.** The project's file is `fero.opt.ts` beside the nearest `package.json` at or above the working folder, and there is none without a `package.json`; the home file is `fero.opt.ts` in the home folder. When both are one file it is read once, as the project's. A file is read as data and never run (`server/opt-file.ts`): comments aside, it is `export default` and one object literal of plain values, then an optional `;`. Anything else is `config`, naming the file and the line. Why data: a file in the home folder that ran code in every fero process would be a door nothing else opens, and the walls refuse a module loaded from a path made at run time. Every file of this form is also a module that gives the same object, so the owner's other answer would break none (7.3 item 13); that is why a key `__proto__`, or `\0` before a digit, is refused. `fero.opt.js` is not read, which is part of the same question. A file or a `package.json` that is there and cannot be read, or is no regular file, is `config` naming it; a FIFO is never read, since that read would not end.
+4. **The files.** The project's file is `fero.opt.ts` beside the nearest `package.json` at or above the working folder, and there is none without a `package.json`; the home file is `fero.opt.ts` in the home folder. When both are one file it is read once, as the project's. A file is read as data and never run (`server/opt-file.ts`): comments aside, it is `export default` and one object literal of plain values, then an optional `;`. Anything else is `config`, naming the file and the line. Why data: a file in the home folder that ran code in every fero process would be a door nothing else opens. Every file of this form is also a module that gives the same object, so the owner's other answer would break none (7.3 item 13); so a key `__proto__`, or `\0` before a digit, is refused. `fero.opt.js` is not read, which is part of the same question. A file or a `package.json` that is there and cannot be read, or is no regular file, is `config` naming it; a FIFO is never read, since that read would not end.
 5. **Under a test world, the call alone**, so a seed never reads the machine's variables or files (TEST-02).
 6. **Keys and layers** (`config-cascade.2`). A key in a layer its row does not name, a name rung of `project`, `me` or `dir`, and a key no row holds are each `config`. The message names the key and the layer as it is written there; an unknown key's hint names the nearest key. Every layer is checked whole before a value is taken, so a wrong key in a lower layer is refused even when a higher one holds the key. Another resource's rung is left to that resource's open.
 7. **Values** (`config-cascade.2`). A bad value is `config`, naming the key, the layer and why; so is a key `fero.server` needs and no layer holds, and a sixth key in `fero.server`'s call. The text forms (`'true'`, `'1'`, `'a:1,b:2'`) are a flag's and a variable's alone, which can hold nothing but text: in a file `server` is `true` or `false` and `hosts` a list. V4-10 also read them in a file, so this is part of the owner's question (7.3 item 13). What an open's call holds is checked by the open itself.
-8. **Which keys each entry reads.** `fero.server`: `project`, `hosts`, `me`, `dir` and `rendezvous`. `fero.connect(project)`: `project`, its argument being the call. The open: `server`, and for a client's open `hosts`, each with its name rung; the rest from its call. A process key found below an open's call is the process's, so the open passes it over. No key but `server` can make a bare open a server's from outside the call.
-9. **The process's keys** (`config-cascade.3`). `config.ts` keeps what this process runs with: a server's `project`, `hosts`, `me`, `dir`, and `listen` as `true`; a client's `project`. They are kept from before the start or the link, so two entries in one tick meet the check, until the handle's `stop()` or `close()`. A start or a link that fails puts back what was kept before it. Refused `config`, naming both values, before anything starts: a `fero.server` or `fero.connect` with a key unlike a kept one; an open whose call gives another `project`, `me` or `dir`; a server's open with another `hosts` or `listen`. The same values go on to the entry's own checks.
+8. **Which keys each entry reads.** `fero.server`: `project`, `run`, `hosts`, `me`, `dir` and `rendezvous`. `fero.connect(project)`: `project`, its argument being the call, and `run`. The open: `server`, and for a client's open `hosts`, each with its name rung; the rest from its call. No key but `server` can make a bare open a server's from outside the call.
+9. **The process's keys** (`config-cascade.3`). `config.ts` keeps what this process runs with: a server's `project`, `hosts`, `me`, `dir`, and `listen` as `true`; a client's `project`. They are kept from before the start or the link, so two entries in one tick meet the check, until the handle's `stop()` or `close()`. A start or a link that fails puts back what was kept before it. Refused `config`, naming both values, before anything starts: a `fero.server` or `fero.connect` with a key unlike a kept one; an open whose call gives another `project`, `me` or `dir`; a server's open with another `hosts` or `listen`.
 10. **Variables that are not config** are neither refused nor read as keys. `NOT_CONFIG` lists them by exact name: `FERO_ADDON`, and the switches of tests, tools and test builds. By name and not by prefix, so a resource named `bare` keeps `FERO_BARE_SERVER` as its rung. At the open of a resource named as such a variable's first word (`bare`, `pins`, `spec`), the variable is that resource's rung, judged as any other.
-11. **The addon's file** (`FERO_ADDON`, SHELL 2.13) is read here too, by `addonNamed()`, for `server/line.ts`. No reader is left outside this file: the scan's list of owed ones is empty (T9). `crates/io` reads `FERO_PINS_` switches only in the test feature `pins`, which `tools/pack.mjs` refuses to pack, and `FERO_BARE_` ones in `bare`, a test binary.
-12. **Reads that are not the product's**: `client/src/rule-env.ts` (the rule switch a test runner loads), the `test/` folders, `tools/`, `world/` and `perf/`. An example is app code and reads its own arguments. The scan reads `server/` and `client/src/`.
-13. **Errors.** Each refusal is a `FeroError` of code `config`, outcome `refused`, its `resource` the open's name, or `''` for `fero.server` and `fero.connect`. The entry's promise rejects with it; no entry throws, whatever the reader meets. No key here is a secret, so a refusal may show the value.
+11. **The addon's file** (`FERO_ADDON`, SHELL 2.13) is read here too, by `addonNamed()`, for `server/line.ts`. No reader is left outside this file (T9). `crates/io` reads `FERO_PINS_` switches only in the test feature `pins`, which `tools/pack.mjs` refuses to pack, and `FERO_BARE_` ones in `bare`, a test binary.
+12. **Reads that are not the product's**: `client/src/rule-env.ts` (the rule switch a test runner loads), the `test/` folders, `tools/`, `world/` and `perf/`. The scan reads `server/` and `client/src/`.
+13. **Errors.** Each refusal is a `FeroError` of code `config`, outcome `refused`, its `resource` the open's name, or `''` for `fero.server` and `fero.connect`. The entry's promise rejects with it; no entry throws. No key here is a secret, so a refusal may show the value.
 14. **The client pin** (V4-10; `config-cascade.2`). `server: false` on any rung of a resource keeps it a client. A `true` above it, or a server's key in the call beside it (`dir`, `methods`, `listen` and the rest), is `config`, naming both.
 15. **`FERO_CONFIG`**, the reader's own switch (V4-10): `off` reads the call alone, with no flag, file or other variable; `on`, empty or unset reads the layers; anything else is `config`.
+16. **A folder's project** ([cli/DESIGN.md](../cli/DESIGN.md) 2.2): its name and 8 characters of its path, as in `shop-3f9a2c1e`, or what its `.fero/project.json` keeps. In any run but the first, a project gets `@` and the run's name.
 16. **Every open reads the layers again**, so a file edited while a process runs changes later opens. No pin times it.
 
 **The tests** are in `server/test/config.test.ts`, which gives the reader its own sources; the entries on a real server are in `server/test/live.test.ts`. `node tools/bite.mjs server` switches each of the three rule ids off, and tests must go red.

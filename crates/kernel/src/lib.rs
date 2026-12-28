@@ -83,6 +83,7 @@ mod overlay;
 pub mod place;
 pub mod quiet;
 mod reckon;
+pub mod recover;
 mod relay;
 pub mod repair;
 mod route;

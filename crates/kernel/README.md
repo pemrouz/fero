@@ -64,6 +64,7 @@ Each file's head says how it works.
 | `full.rs` | a full disk: free space and its two levels, data writes and calls refused, a full follower, a short leader | 2.11 |
 | `repair.rs` | bad batches, and their repair from a peer | 2.12 |
 | `version.rs` | the write gate, and the checks on settings and versions | 2.14 |
+| `recover.rs` | the recover command: its asks of voters and learners, which log, the listing, the refusal, the restart; the incarnation fence and a copy's hold, the check, and the links to send the check on | 2.15 |
 
 ## Use it
 

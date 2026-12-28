@@ -285,7 +285,7 @@ A known gap (V5-61): a holder judged by its lease that pauses past it and wakes 
 
 A step that fails releases the lock.
 
-The life's own files go through `Files`, which refuses any name that does not carry the epoch before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`).
+The life's own files go through `Files`, which refuses any name that does not carry the epoch before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`). Every file and folder `io` makes is its owner's alone (0600, 0700): they hold the rows and the server's secrets (2.9).
 
 A dir of another project is refused `config`, naming both (`dir-lease.19`): by `project` before step 1, or by step 4's boot record in a dir with none, which step 5 writes.
 
@@ -733,19 +733,11 @@ Slice 1's links are plain TCP; TLS for users comes with slice 7's door. A test b
 
 `sh perf/pins/run.sh tls` runs the plain build, then the TLS build; 5.5 has the reading. It answers what TLS costs "encode once" (SHAPES question 28). `tests/links.rs` has TLS rows under the feature.
 
-### 2.12 The first example
+### 2.12 The examples, the entry and the live client
 
-`examples/01/` is three servers and a client on one machine.
+[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. They run with plain `node`, 22.18 or later: 22.17 refuses a `.ts` file.
 
-| File | What it is |
-|---|---|
-| `server.ts <n> [<root>]` | one of three servers, its dir `<root>/<n>` (`examples/01/data` unless named). It derives `totals` from `orders`: row `o:<k>` the amount, `s:<k>` the record's version. It prints its groups and its total |
-| `client.ts` | writes `orders`, one each 50 ms with a new key, and prints the live total over `totals`. A line `stop` on its input ends the writing and prints its record of answers and its rows |
-| `check.ts` | runs the four by itself, kills a leader, and ends `ok` or `FAIL example 01: <why>` |
-
-It runs with plain `node`, 22.18 or later: 22.17 refuses a `.ts` file. Never wipe one server's dir alone (7.1, risk 4).
-
-An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Wall 5 (`tools/walls.mjs`) holds that, so the packed test need only point that one path at the package (2.13).
+An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Its check may also import `../lib.ts`, what the checks share. Wall 5 (`tools/walls.mjs`) holds that, so the packed test need only point one path at the package (2.13). The packed test runs `20-kill-a-server`, three servers and a till.
 
 #### The entry and its handles
 
@@ -796,7 +788,7 @@ A client that reaches a server before that server's app has opened the resource 
 
 #### What the check proves
 
-It kills the leader of `orders/0` with `SIGKILL`: the server that says it leads in a term in which another says it follows it. Then the total must count again within 10 s, every write answered `done` must be in it exactly once, the killed server, started again on its dir, must agree, and all four must stop cleanly on Ctrl-C. A refused write leaves no row, but for `unknown` and `timeout`: those may have been applied. The file's head says how each is read. A failure keeps the dirs. Only last totals are compared: a wrong one in between is unseen.
+`20-kill-a-server`'s kills the leader of `sales/0` with `SIGKILL`, starts it again on its dir, and then kills another server, so that every later write needs the first one's copy. After each kill the till must sell on within 10 s. At the end every sale answered `done` must be there, the derived total must be the number of sales kept, and all must stop on Ctrl-C. A sale that failed `unknown` or `timeout` may be there too. A failure keeps the dirs. Only last totals are compared: a wrong one in between is unseen.
 
 ### 2.13 The packed install
 
@@ -1148,7 +1140,7 @@ On real temporary dirs and loopback sockets, no time judged:
 | `io/tests/procs.rs` | the dir's lock: a killed holder, a zombie, races for a stale lock |
 | `io/tests/recorder.rs`, `lines.rs` | real tapes replay the same, after a kernel fault too (2.9) |
 | `io/tests/shared.rs` | servers of different thread counts in one cluster (2.15) |
-| `server/test/addon.test.ts`, `live.test.ts`; `examples/01/check.ts` | the addon, a live client, the first example (2.8, 2.12) |
+| `server/test/addon.test.ts`, `live.test.ts`; `examples/all.ts` | the addon, a live client, the examples (2.8, 2.12) |
 
 Not built yet: a nightly job (6).
 
@@ -1201,7 +1193,7 @@ It ends before any part 2 pin starts.
 
 #### Part 2: the pins
 
-What the server pins share: three `bare` servers on loopback, both groups' leaders on server 1, the recorder on, whole-row sets of 100-byte values, each row in a partition of its own over both groups. Three runs; the middle one is the reading. A command with no path is a pin of `sh perf/pins/run.sh`, or for the addon's rows a row of `sh perf/addon/run.sh`. **PERF-08, PERF-09, PERF-11 and P4 are read on shared threads (V5-71) with the held seal (V5-82)**, at `99975852`, and PERF-08, PERF-11 and P4 with the take made ahead (V5-85) at `c9070e9c`; the per-writer half and the kernel step at `3cb44d19`; every other reading is of a server with one kernel thread.
+What the server pins share: three `bare` servers on loopback, both groups' leaders on server 1, the recorder on, whole-row sets of 100-byte values, each row in a partition of its own over both groups. Three runs; the middle one is the reading. A command with no path is a pin of `sh perf/pins/run.sh`, or for the addon's rows a row of `sh perf/addon/run.sh`. **PERF-08, PERF-09, PERF-11 and P4 are read on shared threads (V5-71) with the held seal (V5-82)**, at `99975852`, PERF-08, PERF-11 and P4 with the take made ahead (V5-85) at `c9070e9c`, and PERF-11 with no window or spin on a thread that leads no group at `2bfafbb6`; the per-writer half and the kernel step at `3cb44d19`; every other reading is of a server with one kernel thread.
 
 | Pin | Frame | Bar | Command | Laptop |
 |---|---|---|---|---|
@@ -1209,7 +1201,7 @@ What the server pins share: three `bare` servers on loopback, both groups' leade
 | Commit latency under load | PERF-08's rows and timing; 64 sessions, 782 writes a second each, up to 256 in flight | recorded | `perf08-load` | p50 6.3, p99 51.5 ms |
 | **PERF-09** | 64 sessions, each keeping 256 asks in flight, at most 64 a frame. 1,000,000 rows, written once first. 15 s; answered writes of seconds 3 to 13. If the wire holds a session under 256, connections are added until 16,384 are in flight | 500,000 a second (a SHOULD, held as the stop line) | `perf09` | 409,354: misses |
 | PERF-09, per writer | One session, 4,096 in flight, the same rows | 2M, recorded | `perf09-writer` | 277,002 |
-| **PERF-11** | 64 links to server 2, a follower, each a state-mode `SUB` of each group. One writer to server 1 at 20,000 a second over 100,000 rows, not filled. Deliveries of seconds 3 to 13 over the CPU seconds of all server 2's threads | 3M a core-second (REQUIREMENTS) | `perf11` | 614,795: misses |
+| **PERF-11** | 64 links to server 2, a follower, each a state-mode `SUB` of each group. One writer to server 1 at 20,000 a second over 100,000 rows, not filled. Deliveries of seconds 3 to 13 over the CPU seconds of all server 2's threads | 3M a core-second (REQUIREMENTS) | `perf11` | 758,380: misses |
 | **No lock, no wait** | Every run's `stopped` lines: a kernel thread's waits outside its one park (2.1), and its wakes more than 10 ms late; pauses recorded | 0 blocks | none of its own | 0 blocks, 0 pauses: holds |
 | RT1 | PERF-08 with the recorder on, off, on, off | recorded, no bar (V5-63) | `rt1` | on less off: p99 −0.59 ms, so no cost seen; the disk slowed during it |
 | TLS both ways | PERF-08 and PERF-11, plain and under `tls-timing` (2.11) | advice | `tls` | PERF-08 the same; PERF-11 about 5 % less |
@@ -1265,7 +1257,7 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 #### What is owed
 
 - **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 % but slows P4's plain case, and is kept by V5-82 ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)). The journal is its next limit, after delivery's design round.
-- **PERF-11's round** (V5-63): a look on the cloud box found the shape the cause. Every link gets a frame for every batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time, its kernel threads half. Two cuts at the work a frame read no better. The design round (V5-85; [client DESIGN](../client/DESIGN.md) 2.10, "What a delivery costs") found a quarter of the follower's time is spin. Its three steps, the window, the spin before a park and one `DELTA` for a place, wait for the laptop; then the wait before a delivery, a setting, off (V5-87), read at 0, 2 and 5 ms.
+- **PERF-11's round** (V5-63): a look on the cloud box found the shape the cause. Every link gets a frame for every batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time, its kernel threads half. Two cuts at the work a frame read no better. The design round (V5-85; [client DESIGN](../client/DESIGN.md) 2.10, "What a delivery costs") found a quarter of the follower's time is spin. Its three steps took PERF-11 from 611,556 to 837,694 on the laptop; the rule kept the spin before a park, and the window and one `DELTA` for a place go to the owner ([card 0029](cards/0029-delivery-steps.md), [2026-12-27](../perf/laptop/results/2026-12-27/README.md)). The wait before a delivery is a setting, off (V5-87); its default is [card 0030](cards/0030-delivery-wait-default.md).
 - **P4's round** (V5-63): takes filled 89 % of the main thread's windows, each waiting for its threads to be scheduled. Its cut, the take made ahead (2.15), read the plain case from 0.8235 to 0.3005 ms on the laptop, each run better, but PERF-11 5 % lower at smaller batches; V5-85 keeps it against the rule ([2026-12-25](../perf/laptop/results/2026-12-25/README.md)).
 - **Later** (V5-63): PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
 

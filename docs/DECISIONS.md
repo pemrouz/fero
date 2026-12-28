@@ -1079,3 +1079,31 @@ REJECTED: any depth (every key, view and page would handle keys of any length, f
 Consequences:
 - A resource has rows (the default), `rows: false` (a stream) or `rows: 'grouped'`. Which step builds the open's form, and where a browser learns it, stays SURFACE 7.3 item 22.
 - A view's function at two levels takes `(row, key, partition)`.
+
+## V5-89 — A small command line joins the first preview; each later stage adds its own commands (2026-12-28; the owner's yes)
+
+Context: the command line was slice 7's whole, after healing, the full API and the libraries (V5-65). A first preview for one machine has nothing to type before then: a user writes ports, folders and a stop by hand, and cannot see from outside which server leads or falls behind.
+
+Decision:
+1. The commands for one machine come with the first preview: start a project, run it as one or more servers, see how it is, read and write rows. It holds no AI and no hosting.
+2. The whole command line is designed now, for every stage, in [cli/DESIGN.md](../cli/DESIGN.md), so that no early command changes when the later ones come.
+3. What reaches other machines (addresses, tokens) stays slice 7's, `deploy` and its words the hosted stage's, `change` and its words the agent platform's.
+
+Consequences:
+- It adds no rule to the ledger and moves no slice's budget. `cli.1`, on placement hints, stays slice 7's.
+- It adds no message to the wire. The run that starts the servers asks each for its health, until a client can hear it (SURFACE 2.8).
+- The words a user types are the owner's, asked with cli/DESIGN.md 7.3.
+
+## V5-90 — A project is its folder, and a folder has any number of runs (2026-10-22, and again 2026-12-28; the owner's yes)
+
+Context: API.md 9 (on the `design` branch) gave `project` the name in the nearest `package.json` for its default. Two checkouts of one repo have the same name there, so on one computer a client of the one could reach the servers of the other. The owner had answered this in October, for v4's local cluster, and it was not carried over.
+
+Decision:
+1. A project named nowhere is the folder of the nearest `package.json`: the folder's name and 8 characters of its path. A person sees and types the short name.
+2. A folder that moves keeps the project its rows were made under. A copy is a project of its own.
+3. A second start in one folder is a run beside the first, with rows of its own, and is shown as one (`shop@2`). It is not refused, and never shares the first one's rows.
+4. A program joins a run by its name, given to whoever starts it.
+
+Consequences:
+- It replaces API.md 9's default for `project`. The names are built in [server/config.ts](../server/config.ts) and [cli/](../cli/DESIGN.md) (cli/DESIGN.md 2.2), before a release, since a later change would leave a user's rows under a name nothing asks for.
+- A run for each worker of a test runner follows the same rule, and comes with testing.
