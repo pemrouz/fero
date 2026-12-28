@@ -511,7 +511,7 @@ test('a fold whose fault throws past its commit leaves no version behind for a l
   // As a server's life's client: a fault throws (server/main.ts's maker).
   const fault = (e: unknown): never => { throw e }
   const st = store(runtime(), fault)
-  const f = { store: st, tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0 }, fault }
+  const f = { store: st, tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0 }, fault }
   const at = (seq: number, type: Change['type'], path: string[], value?: unknown): { change: Change, version: { epoch: number, seq: number } } =>
     ({ change: { type, rows: [K], path, at: null, value }, version: { epoch: 0, seq } })
   fold(f, runWrite([at(1, 'update', [], { n: 1 })]))

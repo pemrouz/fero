@@ -1184,3 +1184,18 @@ Decision:
 Consequences:
 - The examples with one server are started by `node server.ts`. `fero run` comes in with the first one that needs it.
 - A server with some of the three set and not all is refused, never completed by a guess ([CONFIG.md](../spec/CONFIG.md) pick 18).
+
+## V5-97 — The smaller tape is kept, though PERF-08 read worse (2026-12-28; the owner's answer to card 0031, the card's lean)
+
+Context: the disk round built designs side by side, each kept only by a rule fixed before the run: each run on PERF-09 better than each of the base's, and PERF-08, PERF-11 and P4's plain case no worse than the base's worst ([probes/disk](../probes/disk/README.md), "The pins"). In one of them each kernel thread's tape keeps only the messages it took of a frame that several threads share, where each kept the whole frame. The laptop's eighth sitting ([2026-12-28](../perf/laptop/results/2026-12-28/README.md)) read it at 445,096 writes a second on PERF-09 against 401,046, every run better. **It missed one row:** PERF-08's p99 read 4.23 ms, and the base's worst run 4.07 (its middle 1.92). So the rule did not keep it.
+
+Decision: **A.** The smaller tape goes in. This is the owner's exception to the rule fixed before the run, made after it, with the miss known.
+
+REJECTED: B, read PERF-08 once more, nine runs each, and let the rule decide; C, leave it out.
+
+Consequences:
+- PERF-08 is inside its bar (9.47 ms). The design changes nothing about its writes, by counts made on a cloud box; that its slow runs come from the disk is likely and not proved.
+- Two readings outside the rule were a little worse too: PERF-08's p50, 5 µs above the base's highest, and P4 with calls, 1.02 ms against a worst of 0.98.
+- PERF-09 still misses its bar of 500,000.
+- The tape's format version is 3, and a reader refuses an older tape. The shape is a draft one (SHAPES 10.4).
+- SHELL 5.5's rule is unchanged. This is the fourth looser reading of it (V5-82, V5-85, V5-91), each the owner's; none is an example a builder may follow.

@@ -87,11 +87,12 @@ export const storedAt = (store: Store, key: string): Parts | undefined => {
 /**
  * The selections' counts for CL3 and CL6 (5.5): `lane()` calls, and the runs folded, one for each
  * write with records; commit objects made; in `deliver`, the calls that called a link and the
- * objects they made; and each `get` that made a trip while its row was held. CL3 holds `lanes` to
+ * objects they made; each `get` that made a trip while its row was held; and the parts of
+ * pictures taken, by which one still on its way is told from silence (2.8). CL3 holds `lanes` to
  * `runs` and `made` to `delivered`, and CL6 `heldTrips` to 0.
  */
 export interface FoldTally {
-  lanes: number, runs: number, commits: number, delivered: number, made: number, heldTrips: number,
+  lanes: number, runs: number, commits: number, delivered: number, made: number, heldTrips: number, parts: number,
   /** The version texts commit objects made, each when its `c.version` was first read (`connect.9`; spec/SURFACE.md 5.5 test C4). */
   versions?: number,
 }

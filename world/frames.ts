@@ -13,8 +13,8 @@ const ANNOUNCE = 0x05, WITHDRAW = 0x06
 /** `PING`'s bits a member's ping alone sets (SHAPES 7.2 field 2): bit 2 its disk full, bit 3 its stop drained. */
 const MEMBER_PING = 0b1100
 
-/** A message of a frame received: whether the thread takes it, and its place in the frame. */
-export interface Taken extends Message { readonly mine: boolean, readonly place: number }
+/** A message of a frame received, and its place in the frame. */
+export interface Taken extends Message { readonly place: number }
 
 /**
  * A frame's messages, read strictly by the client's reader. That reader does not read what only a
@@ -23,18 +23,16 @@ export interface Taken extends Message { readonly mine: boolean, readonly place:
  * messages' heads, and gives each but the Raft ones. A frame in its pointer form
  * (`pointed`: R12, kind 1's form) has each `APPEND`'s batches left out, so an `APPEND` is walked by its entries,
  * each a term and a type and a member change's 9 bytes, and its context if it has one, since its length counts the batches. A
- * frame taken in part (`list`: kind 25, spec/SHELL.md 2.15) gives every message, each marked with
- * whether the thread takes it; its pointer form left out the batches of the `APPEND`s on its list
- * alone.
+ * frame taken in part (`list`: kind 25, SHAPES 10.4) holds the messages the thread took alone, the
+ * places they had in `list`; its checksum covers messages that are not there, so it is not read.
  */
-export const messagesOf = (frame: Uint8Array, pointed = false, list: ReadonlySet<number> | null = null): Taken[] => {
+export const messagesOf = (frame: Uint8Array, pointed = false, list?: readonly number[]): Taken[] => {
   const v = new DataView(frame.buffer, frame.byteOffset, frame.length)
   const out: Taken[] = []
-  let walked = pointed || list !== null
-  for (let at = HEAD, place = 0; at + MESSAGE_HEAD <= frame.length; place++) {
+  let walked = pointed || list !== undefined
+  for (let at = HEAD, n = 0; at + MESSAGE_HEAD <= frame.length; n++) {
     const verb = frame[at] as number, flags = frame[at + 1] as number, len = v.getUint32(at + 2, true)
-    const mine = list === null || list.has(place)
-    if (pointed && mine && verb === APPEND) {
+    if (pointed && verb === APPEND) {
       // The group, the incarnation, then from, to and term and the three u64s after them.
       const r = new Reader(frame, at + MESSAGE_HEAD)
       r.take(18)
@@ -51,7 +49,7 @@ export const messagesOf = (frame: Uint8Array, pointed = false, list: ReadonlySet
     if (verb >= VOTE && verb <= REPAIRED) walked = true
     else {
       if (verb === ANNOUNCE || verb === WITHDRAW || (verb === PING && (flags & MEMBER_PING) !== 0)) walked = true
-      out.push({ verb, flags, body: frame.subarray(at + MESSAGE_HEAD, at + MESSAGE_HEAD + len), mine, place })
+      out.push({ verb, flags, body: frame.subarray(at + MESSAGE_HEAD, at + MESSAGE_HEAD + len), place: list === undefined ? n : list[n] as number })
     }
     at += MESSAGE_HEAD + len
   }
@@ -63,22 +61,24 @@ export const messagesOf = (frame: Uint8Array, pointed = false, list: ReadonlySet
 /**
  * A frame event's body (SHAPES 10.4): its link and its frame. Kind 1, a frame taken whole; in its
  * pointer form (the link's bit 31 set), the link with the bit clear, and the frame after the list
- * of rows, its batches left out. Kind 25 (`part`), a frame taken in part: the list of its messages'
- * places comes after the link, before the list of rows.
+ * of rows, its batches left out. Kind 25 (`inPart`), a frame taken in part: the places of the
+ * messages the thread took and the frame's count of messages come after the link, and `frame` is
+ * the frame's header with those messages alone.
  */
-export const frameEvent = (body: Uint8Array, part: boolean): { link: number, frame: Uint8Array, pointed: boolean, list: ReadonlySet<number> | null } => {
+export const frameEvent = (body: Uint8Array, inPart: boolean): { link: number, frame: Uint8Array, pointed: boolean, part: { readonly list: readonly number[], readonly of: number } | null } => {
   const r = new Reader(body)
   const at = r.u32()
   const pointed = at >= POINTED
-  let list: Set<number> | null = null
-  if (part) {
-    list = new Set()
-    for (let k = r.varint(); k > 0; k--) list.add(r.varint())
+  let part: { list: number[], of: number } | null = null
+  if (inPart) {
+    const list: number[] = []
+    for (let k = r.varint(); k > 0; k--) list.push(r.varint())
+    part = { list, of: r.varint() }
   }
   if (pointed) {
     const count = r.varint()
     r.take(8)
     for (let k = 1; k < count; k++) r.varint()
   }
-  return { link: pointed ? at - POINTED : at, frame: body.subarray(r.at), pointed, list }
+  return { link: pointed ? at - POINTED : at, frame: body.subarray(r.at), pointed, part }
 }

@@ -94,7 +94,7 @@ The command is the project's own: `npx fero` runs the package the project instal
 
 **A server's states** are `starting`, `up`, `stopping` and `down`. It is up when its health answers and each group it holds knows its leader. One that ends after it was up is started again after a second. One that ends before it was up has a fault in its code, so it waits for a file to change. What a server started and left behind ends with it.
 
-**A changed file** restarts the servers one at a time: stop, start, wait until it is up and has every write its leaders had. Those that were not up go first and together, since they may need each other to choose a leader. If one does not come up, the rest keep the old code and the run says so. Only files a server loaded count, those of `node_modules` left out, and one it looked for and did not find. Each is looked at ten times a second and not followed by the system's events, which miss a folder that is replaced whole and never come from some disks.
+**A changed file** restarts the servers one at a time: stop, start, wait until it is up and has every write its leaders had. Those that were not up go first and together, since they may need each other to choose a leader. If one does not come up, the rest keep the old code and the run says so. Only files a server loaded count, those of `node_modules` left out, and one it looked for and did not find, once it is there. Each is looked at ten times a second and not followed by the system's events, which miss a folder that is replaced whole and never come from some disks.
 
 **Ctrl-C** asks each server for a clean stop and waits 15 s (`fero.spawn`'s grace); a second one kills them. The servers are not in the terminal's own group, so one Ctrl-C reaches the run alone. A run that is killed hard leaves no server behind: each sees its channel close, and stops.
 
@@ -116,7 +116,7 @@ This is the preview's way to see health from outside. A client that hears a reso
 
 ### 2.5 Reading and writing rows
 
-`get`, `set`, `remove` and `watch` are a client like any other: a live link, the open, one verb. The run gives the project and the addresses. With no run in this folder they come from the config, and the box's directory finds the servers (HEAL 2.13). One row is read by a `get()` of its own, never the whole resource. An open or an answer that takes over 5 s ends 1.
+`get`, `set`, `remove` and `watch` are a client like any other: a live link, the open, one verb. The run gives the project and the addresses. With no run in this folder they come from the config, and the box's directory finds the servers (HEAL 2.13). One row is read by a `get()` of its own, never the whole resource. An open or an answer of which nothing comes for 5 s ends 1. A whole resource comes in parts, so a `get` of a long one waits for as long as they keep coming.
 
 A name no server holds would wait for ever through the directory (V5-84), so a resource the run does not list is refused at once, naming those it has.
 
@@ -128,7 +128,7 @@ A run adds each line it prints to `.fero/<run>/log`: the time, a server's number
 
 Each file of `cli/test/` runs alone, and at the same time as the others.
 
-- `ask.test.ts`, `out.test.ts`, `place.test.ts`, `logs.test.ts`: the words, the printing, the folders and ports, the log's file, with no server.
+- `ask.test.ts`, `out.test.ts`, `place.test.ts`, `logs.test.ts`, `rows.test.ts`: the words, the printing, the folders and ports, the log's file, how long an answer is waited for, with no server.
 - `run.test.ts`: three real servers, each command a process of its own, in a project and a home folder of the test's own. Rows set, read, watched and removed; the user's own client by plain `node`; the leader killed, writes taken by the others, and it is back; a file changed, and every server on the new code; a file broken, and two servers left on the old; Ctrl-C, and no process and no socket left. The watcher must have seen each change once.
 - `runs.test.ts`: code broken from the start and mended; a file that starts no server; a file made after its import, and a folder replaced; what the user's file forks and starts; a setting given to the run; two runs of one folder with rows of their own, a client that joins the second, and its log followed to its end; a run killed hard, and no server left; a folder moved with its rows, and its copy refused.
 - `node.test.ts`: `node server.ts` with nothing set: `node client.ts` and each command find it, a second start beside it is another run, and after its stop `fero run` has its rows; Ctrl-C; a start with some of `hosts`, `me` and `dir`.

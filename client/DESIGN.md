@@ -282,7 +282,7 @@ A `SUB` goes to a member of the group, the members turned by the session id so t
 
 #### A picture
 
-Its parts are kept until the last, then go in as one change (`subscribe.10`, `subscribe.11`, `subscribe.12`, `subscribe.13`, `subscribe.37`): held rows of its slots that it lacks go, rows whose version differs are put, and each slot takes its place. A part out of order, or a slot or key that is not the subscription's, closes the link.
+Its parts are counted as they come, so that a long picture is told from silence, and kept until the last. Then they go in as one change (`subscribe.10`, `subscribe.11`, `subscribe.12`, `subscribe.13`, `subscribe.37`): held rows of its slots that it lacks go, rows whose version differs are put, and each slot takes its place. A part out of order, or a slot or key that is not the subscription's, closes the link.
 
 **Never behind.** The client keeps the highest position it has seen in each slot, its floor (`positions.2`), and never shows a picture behind it. A whole that is not ready takes such a picture and is ready only once `DELTA`s bring it to the floor. Any other subscription drops it and goes to another member.
 

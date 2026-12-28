@@ -20,8 +20,9 @@ test('code broken from the start is mended by a change, and a file that starts n
   p.write('server.ts', `import './lib/late.ts'\n${server('v1')}`)
   await until('each failed again', () => r.saw('failed') === 6)
   p.write('lib/late.ts', '')
-  await until('each is up', () => r.saw('up') === 3)
-  assert.equal(r.saw('ready'), 1)
+  await until('each is up', () => r.saw('ready') === 1)
+  assert.equal(r.saw('up'), 3)
+  assert.deepEqual(r.events().filter((e) => e['event'] === 'change').map((e) => e['files']), ['server.ts', 'server.ts', 'lib/late.ts'], 'no start again for a file that is not there yet')
   assert.equal(r.saw('kept'), 0, 'no server had old code to keep')
   // A folder replaced whole, as a checkout does it.
   fs.renameSync(path.join(p.dir, 'lib'), path.join(p.dir, 'old'))

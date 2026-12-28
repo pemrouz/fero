@@ -34,7 +34,6 @@ use core::cell::{Cell, RefCell};
 use wire::batch::Checked;
 use wire::crc::crc32;
 use wire::num::ix;
-use wire::record::Body;
 
 use crate::delta::slot_of;
 use crate::effect::slice;
@@ -42,6 +41,38 @@ use crate::part::{partition_of, Part};
 use crate::Group;
 #[cfg(doc)]
 use crate::{ENTRY_COST, TOUCHED_COST};
+
+/// A slot a batch touched, in the 16 bytes [`TOUCHED_COST`] counts for it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Touched {
+    pub(crate) slot: u16,
+    /// The last sequence the batch gave it.
+    pub(crate) seq: u64,
+    /// How many records the batch holds of the slot past its last change
+    /// there; [`Touched::NO_CHANGE`] when none is a change.
+    bare: u32,
+}
+
+impl Touched {
+    const NO_CHANGE: u32 = u32::MAX;
+
+    /// The slot at the batch's first record of it.
+    pub(crate) fn new(slot: u16, seq: u64, change: bool) -> Touched {
+        Touched { slot, seq, bare: if change { 0 } else { Touched::NO_CHANGE } }
+    }
+
+    /// Takes the batch's next record of the slot.
+    pub(crate) fn take(&mut self, seq: u64, change: bool) {
+        self.seq = seq;
+        self.bare = if change { 0 } else { self.bare.saturating_add(1) };
+    }
+
+    /// The slot's last change in the batch. A gap in its records raised the
+    /// place of each one before it (`Group::unseen`), so the count serves.
+    fn change(&self) -> Option<u64> {
+        (self.bare != Touched::NO_CHANGE).then(|| self.seq.saturating_sub(self.bare.into()))
+    }
+}
 
 /// One applied batch, held whole.
 #[derive(Debug)]
@@ -60,14 +91,10 @@ pub(crate) struct Entry {
     pub(crate) records_len: u64,
     /// SHAPES 5.3 field 8: how many records.
     pub(crate) count: u32,
-    /// Whether some record of it is no change, so `touched` may name a place
-    /// past a slot's last change.
-    pub(crate) bare: bool,
     /// SHAPES 5.3 field 6: its writer time, milliseconds since 1970.
     pub(crate) time: u64,
-    /// The slots it touched, rising, each with the last sequence it gave
-    /// the slot (`positions.1`).
-    pub(crate) touched: Vec<(u16, u64)>,
+    /// The slots it touched, rising (`positions.1`).
+    pub(crate) touched: Vec<Touched>,
     /// The records' CRC, worked out the first time a run shares them.
     pub(crate) crc: Cell<Option<u32>>,
     /// The parts a walk of it built, of the partitions held then, each
@@ -163,29 +190,10 @@ impl Entry {
         parts.binary_search_by(|p| p.key.as_slice().cmp(key)).ok().and_then(|k| parts.get(k)).cloned()
     }
 
-    /// Raises each slot's place in `lost` to its last change in the batch. The
-    /// batch is walked again only where some record is no change.
-    pub(crate) fn lose(&self, mask: u16, lost: &mut [u64]) {
-        let mut raise = |slot: u16, seq: u64| {
-            if let Some(p) = lost.get_mut(ix(u32::from(slot))) {
-                *p = (*p).max(seq);
-            }
-        };
-        if !self.bare {
-            self.touched.iter().for_each(|&(slot, seq)| raise(slot, seq));
-        } else if let Ok(b) = wire::batch::open(&self.batch, self.checked) {
-            for rec in b.records() {
-                if let Body::Change { change, .. } = rec.body {
-                    raise(change.slot(mask), rec.seq);
-                }
-            }
-        }
-    }
-
     /// Whether the batch holds a record past `cursor` in any slot it
     /// touched: `cursor` gives each slot's sequence, by slot.
     pub(crate) fn past(&self, cursor: &[u64]) -> bool {
-        self.touched.iter().any(|&(slot, seq)| cursor.get(ix(u32::from(slot))).is_none_or(|&c| seq > c))
+        self.touched.iter().any(|t| cursor.get(ix(u32::from(t.slot))).is_none_or(|&c| t.seq > c))
     }
 }
 
@@ -249,9 +257,17 @@ impl Ring {
     /// oldest entries while what the cap counts passes `cap`, never the
     /// newest.
     /// Each dropped entry raises the floor of each slot it touched to the
-    /// last sequence it gave the slot, and joins `dropped`, oldest first, so
-    /// a subscription still owed it can keep it.
-    pub(crate) fn push(&mut self, e: Entry, cap: u64, floor: &mut [u64], dropped: &mut Vec<Rc<Entry>>) -> Rc<Entry> {
+    /// last sequence it gave the slot, and the slot's place in `lost` to its
+    /// last change there, and joins `dropped`, oldest first, so a
+    /// subscription still owed it can keep it.
+    pub(crate) fn push(
+        &mut self,
+        e: Entry,
+        cap: u64,
+        floor: &mut [u64],
+        lost: &mut [u64],
+        dropped: &mut Vec<Rc<Entry>>,
+    ) -> Rc<Entry> {
         let e = Rc::new(e);
         self.charge(e.cost.get());
         self.next += 1;
@@ -259,9 +275,11 @@ impl Ring {
         while self.bytes.get() > cap && self.entries.len() > 1 {
             let Some(old) = self.entries.pop_front() else { break };
             self.bytes.set(self.bytes.get().saturating_sub(old.cost.get()));
-            for &(slot, seq) in &old.touched {
-                if let Some(f) = floor.get_mut(ix(u32::from(slot))) {
-                    *f = (*f).max(seq);
+            for t in &old.touched {
+                let at = ix(u32::from(t.slot));
+                if let (Some(f), Some(l)) = (floor.get_mut(at), lost.get_mut(at)) {
+                    *f = (*f).max(t.seq);
+                    *l = (*l).max(t.change().unwrap_or(0));
                 }
             }
             dropped.push(old);
@@ -288,7 +306,7 @@ impl Ring {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ENTRY_COST, PART_COST};
+    use crate::{ENTRY_COST, PART_COST, TOUCHED_COST};
 
     /// The fixed charges cover what a 64-bit build lays out:
     /// an entry with its `Rc`'s two counts and its place in the ring, which
@@ -307,6 +325,7 @@ mod tests {
         let part = size(size_of::<Part>()) + 16 + 8 + 3 * 16;
         assert!(entry <= ENTRY_COST, "an entry lays out {entry} bytes");
         assert!(part <= PART_COST, "a part lays out {part} bytes");
+        assert_eq!(size(size_of::<Touched>()), TOUCHED_COST);
         assert!(
             entry > ENTRY_COST / 2 && part > PART_COST / 2,
             "an entry {entry}, a part {part}: the charges are loose"

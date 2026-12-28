@@ -5,6 +5,11 @@ import type { Entry } from '../client/src/fold.ts'
 /** A line of a result. */
 export const say = (line: string): void => { process.stdout.write(`${line}\n`) }
 
+/** A long result's lines, many to a write: a write a line would cost more than the lines. */
+export const sayAll = (lines: readonly string[]): void => {
+  for (let i = 0; i < lines.length; i += 10_000) say(lines.slice(i, i + 10_000).join('\n'))
+}
+
 /** A line for the person alone: an error, a note, how a run goes. */
 export const note = (line: string): void => { process.stderr.write(`${line}\n`) }
 
@@ -34,14 +39,16 @@ export const shown = (v: unknown): string => {
 /** A cell of a table: text as it is, anything else as `shown`. */
 const cell = (v: unknown): string => (v === undefined ? '' : typeof v === 'string' ? v : shown(v))
 
+/** How many characters a text is: one past 16 bits is two units of a string. */
+const lengthOf = (s: string): number => (/[\ud800-\udfff]/.test(s) ? [...s].length : s.length)
+
 /** Lines in columns, each as wide as its longest cell; cut at `width` when it is given. */
 export const table = (head: readonly string[], rows: readonly (readonly unknown[])[], width = Infinity): string[] => {
   const all = [head, ...rows.map((r) => r.map(cell))]
-  const wide = head.map((_, i) => all.reduce((w, r) => Math.max(w, [...(r[i] ?? '')].length), 0))
+  const wide = head.map((_, i) => all.reduce((w, r) => Math.max(w, lengthOf(r[i] ?? '')), 0))
   return all.map((r) => {
-    const line = r.map((c, i) => c + ' '.repeat((wide[i] ?? 0) - [...c].length)).join('  ').trimEnd()
-    const marks = [...line]
-    return marks.length > width ? `${marks.slice(0, width - 1).join('')}…` : line
+    const line = r.map((c, i) => c + ' '.repeat((wide[i] ?? 0) - lengthOf(c))).join('  ').trimEnd()
+    return lengthOf(line) > width ? `${[...line].slice(0, width - 1).join('')}…` : line
   })
 }
 
