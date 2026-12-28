@@ -142,6 +142,7 @@ export const startShell = (settings: Settings): Main => {
       s.stop()
       timer()
       useMain(null)
+      m.end()
       stopLine()
     },
   }
@@ -160,7 +161,7 @@ export const stopShell = (): void => {
 
 /** What `fero.server` resolves to (spec/SHELL.md 2.12): one server's stop and health. */
 export interface ServerHandle {
-  /** Stops this server, its main thread's timer and its line. Throws when it is already stopped. */
+  /** Stops this server, its main thread's timer and its line. What its own handles have in flight is told `destroyed`. Throws when it is already stopped. */
   stop(): void
   /** This server's health (call 4), decoded. Throws when it is stopped. */
   health(): Health

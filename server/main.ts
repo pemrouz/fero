@@ -41,6 +41,7 @@ import { type Handler, type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'
 import { mono } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
+import { refused } from '../client/src/error.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { END_CODE } from '../client/src/codec/code.ts'
@@ -104,9 +105,10 @@ export interface LocalReader {
 interface Res {
   readonly name: string
   readonly number: number
-  /** Settles once kind 10 names its number. */
+  /** Settles once kind 10 names its number; rejects when the life ends first. */
   readonly opened: Promise<void>
   readonly done: () => void
+  readonly fail: (e: Error) => void
   ready: boolean
   /** Handles given out and not destroyed. */
   handles: number
@@ -164,6 +166,7 @@ export class Main {
   /** The life's client for own asks, made at its first own write, and its maker. */
   readonly #maker: MakeClient | null
   #client: Client | null = null
+  #ended = false
   /** Whether the client asked for a drain. */
   #drain = false
   /** The shell's maker of backed sources, or null (2.8). */
@@ -235,6 +238,19 @@ export class Main {
       print: this.#print,
     })
     return this.#client
+  }
+
+  /** Whether this life has ended: its handles take no more writes. */
+  get ended(): boolean { return this.#ended }
+
+  /**
+   * The life's end (`stop()`, shell.ts): no step runs any more, so what waits on one ends
+   * `destroyed`, as at a client's `close()`: its own asks in flight, and its opens not opened yet.
+   */
+  end(): void {
+    this.#ended = true
+    this.#client?.end('stop()')
+    for (const r of this.#byNumber.values()) if (!r.ready) r.fail(refused('destroyed', r.name, { detail: 'stop() while it was opening' }))
   }
 
   /** The turn: only from a wake. */
@@ -611,8 +627,11 @@ export class Main {
     const number = line().open(name, rows ? NO_OPTIONS : NO_ROWS)
     if (this.#byNumber.has(number)) throw new Error(`fero: Node gave ${name} the number of an open resource, ${number}`)
     let done: () => void = () => {}
-    const opened = new Promise<void>((ok) => { done = ok })
-    const r: Res = { name, number, opened, done, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null }
+    let fail: (e: Error) => void = () => {}
+    const opened = new Promise<void>((ok, no) => { done = ok; fail = no })
+    // A system resource's open has no one waiting on it.
+    opened.catch(() => {})
+    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null }
     if (!this.#rows.has(name)) this.#rows.set(name, rows)
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)

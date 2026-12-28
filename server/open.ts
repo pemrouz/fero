@@ -205,7 +205,7 @@ const handleOf = (m: Main, name: string): ServerOpened => {
   const write = (path: unknown, type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
     const steps = pathOf(name, path)
     if (steps instanceof FeroError) return ended(name, false, steps)
-    if (gone) return ended(name, false, refused('destroyed', name, { detail: 'a write on a destroyed handle' }))
+    if (gone || m.ended) return ended(name, false, refused('destroyed', name, { detail: gone ? 'a write on a destroyed handle' : 'a write after stop()' }))
     const c = m.client()
     if (c === null) return ended(name, false, new Error('fero: this server life has no client for its own writes: its shell gave none'))
     // The line client routes every address to the line: the seed names no server.

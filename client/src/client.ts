@@ -576,12 +576,12 @@ export class Client {
   }
 
   /**
-   * The link's end (`close()`, live.ts): each resource ends as at the `destroy()` of its last handle,
+   * The link's end (`close()`, live.ts; a server's `stop()`): each resource ends as at the `destroy()` of its last handle,
    * since no answer comes any more and no tick ends a wait (`error-shape.3`).
    */
-  end(): void {
+  end(what = 'close()'): void {
     for (const res of this.#opens.apps()) {
-      this.#gone(res.name, null, 'close()')
+      this.#gone(res.name, null, what)
       this.destroy(res)
     }
   }

@@ -737,20 +737,20 @@ Slice 1's links are plain TCP; TLS for users comes with slice 7's door. A test b
 
 [examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. They run with plain `node`, 22.18 or later: 22.17 refuses a `.ts` file.
 
-An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Its check may also import `../lib.ts`, what the checks share. Wall 5 (`tools/walls.mjs`) holds that, so the packed test need only point one path at the package (2.13). The packed test runs `20-kill-a-server`, three servers and a till.
+An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Its check may also import `../lib.ts`. Wall 5 (`tools/walls.mjs`) holds that, so the packed test need only point one path at the package (2.13). The packed test runs `20-kill-a-server`, three servers and a till.
 
 #### The entry and its handles
 
-`server/index.ts` is the package's entry on Node. It gives `fero`, `FeroError` and `op`. On `fero` sit (V5-60):
+`server/index.ts` is the package's entry on Node. It gives `fero`, `FeroError` and `op`; on `fero` sit (V5-60):
 
 - **`fero.server({ project, hosts, me, dir })`** starts this process's one server on its main thread. `me` is its place in `hosts`, from 0. It resolves to a handle with `stop()` and `health()` (2.8), while its groups may still be electing: an open waits for them.
 - **`fero.connect(project)`** makes this process's one live client. It resolves to a handle with `close()`.
 - **`fero.derive(source, target, fn, opts)`** runs a deriver, and **`fero.spawn(file, args, opts)`** a child process (below).
 
-The first two take their keys from the call or another config layer ([SURFACE.md](SURFACE.md) 5.7).
+The first two take keys from the call or another config layer ([SURFACE.md](SURFACE.md) 5.7).
 
 - A start that cannot be made rejects; it never throws. A second start is refused: `config` when a key is unlike the running one's (`config-cascade.3`), else a plain error that says one already runs.
-- A handle belongs to the server or link that made it, and never touches a later one. `stop()` and `close()` finish before they return.
+- A handle belongs to the server or link that made it, and never touches a later one. `stop()` and `close()` finish before they return; what is in flight ends `destroyed`.
 - After a stop, `stop()` and `health()` throw `fero: no server runs`. A second `close()` does nothing.
 - A start on a dir whose holder was killed holds the JavaScript thread for up to a whole lease, about 10.5 s (2.4).
 
