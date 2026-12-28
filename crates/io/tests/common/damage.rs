@@ -238,12 +238,24 @@ fn a_disk_out_of_quota_is_a_full_disk() -> Result<(), String> {
 /// `.15`: a quota with room for three segments, on a disk whose free count
 /// says a tebibyte. Data is refused before the journal stops `disk-full`,
 /// and taken again once the quota has room: a `Space` fed the journal's
-/// posts, as Node holds it, leaves its room level and comes back to it.
+/// posts, as Node holds it, leaves its room level and comes back to it. So
+/// it goes for a quota of bytes, which a segment's blocks meet, and for one
+/// of files, which its name does.
 fn data_is_refused_before_a_quota_stops_the_journal() -> Result<(), String> {
+    for call in [Call::Reserve, Call::CreateNew] {
+        refused_before_a_quota_stops(call).map_err(|e| format!("a quota met at {call:?}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// One quota, met at each make's `call`.
+fn refused_before_a_quota_stops(call: Call) -> Result<(), String> {
     let (dir, made, over) = (Scratch::new(), AtomicU32::new(0), Arc::new(AtomicBool::new(true)));
     let used = Arc::clone(&over);
-    let before = move |op, _: &Path| {
-        let fits = op != Call::Reserve || made.fetch_add(1, Ordering::AcqRel) < 3 || !used.load(Ordering::Acquire);
+    let before = move |op, path: &Path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let make = op == call && ["spare-", "reserve-"].iter().any(|n| name.starts_with(n));
+        let fits = !make || made.fetch_add(1, Ordering::AcqRel) < 3 || !used.load(Ordering::Acquire);
         fits.then_some(()).ok_or_else(no_quota)
     };
     let disk: Arc<dyn Disk> = Arc::new(Hooked { hook: before, free: Some(1 << 40) });

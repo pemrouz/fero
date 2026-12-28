@@ -270,7 +270,13 @@ impl Making {
     /// its folder (`.11`). One that fails is removed, its room no longer
     /// counted, so a failed make for want of space leaves no file.
     fn make(&self, name: &str, counted: bool) -> io::Result<Handle> {
-        let h = self.files.create(name)?;
+        // No room for the name alone: the disk's count of free bytes says
+        // nothing of a quota of files (`journal.15`).
+        let h = self.files.create(name).inspect_err(|e| {
+            if full(e) {
+                self.room.quota.store(true, Ordering::Release);
+            }
+        })?;
         let mut taken = false;
         let made = self.whole(&h, &mut taken, counted);
         match made {
