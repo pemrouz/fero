@@ -1079,3 +1079,17 @@ REJECTED: any depth (every key, view and page would handle keys of any length, f
 Consequences:
 - A resource has rows (the default), `rows: false` (a stream) or `rows: 'grouped'`. Which step builds the open's form, and where a browser learns it, stays SURFACE 7.3 item 22.
 - A view's function at two levels takes `(row, key, partition)`.
+
+## V5-89 — A small command line joins the first preview; each later stage adds its own commands (2026-12-28; the owner's yes)
+
+Context: the command line was slice 7's whole, after healing, the full API and the libraries (V5-65). A first preview for one machine has nothing to type before then: a user writes ports, folders and a stop by hand, and cannot see from outside which server leads or falls behind.
+
+Decision:
+1. The commands for one machine come with the first preview: start a project, run it as one or more servers, see how it is, read and write rows. It holds no AI and no hosting.
+2. The whole command line is designed now, for every stage, in [cli/DESIGN.md](../cli/DESIGN.md), so that no early command changes when the later ones come.
+3. What reaches other machines (addresses, tokens) stays slice 7's, `deploy` and its words the hosted stage's, `change` and its words the agent platform's.
+
+Consequences:
+- It adds no rule to the ledger and moves no slice's budget. `cli.1`, on placement hints, stays slice 7's.
+- It adds no message to the wire. The run that starts the servers asks each for its health, until a client can hear it (SURFACE 2.8).
+- The words a user types are the owner's, asked with cli/DESIGN.md 7.3.

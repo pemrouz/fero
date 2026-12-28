@@ -76,7 +76,7 @@ About three quarters of slice 4's steps read only slice 1's code *(a guess, by s
 
 - *Slice 5:* served views, pages and `lookup`.
 - *Slice 6:* `once` names and the libraries. Until then `once` on a write or a call is refused `bad-arg` where it is issued. It must not be dropped unread: a call named `once` would then run twice.
-- *Slice 7:* the door, TLS, tokens, `admin-only`, the live half of the debugger, and the command line but for `fero debug`. Until the door a browser on another machine is refused: with no TLS the listener binds loopback only (`links.6`).
+- *Slice 7:* the door, TLS, tokens, `admin-only`, the live half of the debugger, and `fero` on other machines ([cli](../cli/DESIGN.md)). Until the door a browser on another machine is refused: with no TLS the listener binds loopback only (`links.6`).
 - *Slice 8:* `scan()`, partials and the merger.
 - *The hosted stage:* `fero.erase`, and the store's bytes freed by a drop (V5-64).
 
@@ -465,7 +465,7 @@ Config comes from several places, and one file reads them all: `server/config.ts
 
 | Key | Whose (API.md 9) | Read by | Layers | Name rung | Value |
 |---|---|---|---|---|---|
-| `project` | this process | `fero.server`, `fero.connect` | all | refused: one a process | text, not empty |
+| `project` | this process | `fero.server`, `fero.connect` | all, then the nearest `package.json`'s `name` | refused: one a process | text, not empty |
 | `hosts` | this process | `fero.server`; a client's open, as its seeds | all | a client's open only | a list of texts, none empty, at least one; in a flag or a variable, text split at commas |
 | `me` | not in API.md 9: this server's place in `hosts` (7.3 item 14) | `fero.server` | flag, call, variable; no file, since servers that share one would all get the same place | refused | a whole number from 0, below the count of `hosts` |
 | `dir` | this process | `fero.server` | all | refused: one a process | text, not empty |
@@ -477,7 +477,7 @@ Config comes from several places, and one file reads them all: `server/config.ts
 
 Not built yet:
 - every other key of API.md 9. Met in a flag, a variable or a file, it is unknown (pick 6); in an open's call, the open's own checks refuse it;
-- API.md 9's defaults for `project` (the nearest `package.json`'s name) and `dir` (`.fero/<project>/m<n>`): `fero.server` needs its four keys from some layer;
+- API.md 9's default for `dir` (`.fero/<project>/m<n>`): `fero.server` needs its keys from some layer;
 - `listen` as an address, and from the other layers: it comes with a process's own listen address;
 - `copies` and `standbys` from the other layers: they come with the founding that reads them (slice 2).
 
