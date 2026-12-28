@@ -46,7 +46,8 @@ interface Step { readonly kind: number, readonly body: Iterable<number>, readonl
 
 const tick = (ms: number, hands: readonly Sent[] = []): Step => ({ kind: TICK, body: [...u(8, ms * 1e6), ...u(8, 1_000_000 + ms)], hands })
 const taken = (body: readonly number[]): Step => ({ kind: HAND, body })
-const open = (number: number, group: number, name: string): Step => taken([10, 1, number, ...u(2, group), name.length, ...Buffer.from(name)])
+/** A group's open, form 10: the resource number, the group, the id (SHAPES 10.4) and the name. */
+const open = (number: number, group: number, name: string): Step => taken([10, 1, number, ...u(2, group), ...new Array<number>(16).fill(number), name.length, ...Buffer.from(name)])
 /** A leader known, form 1: of a group, in a term. */
 const leader = (number: number, group: number, term: number): Sent => ({ to: ONE, resource: number, group: 1 - group, body: [1, number, ...new Array<number>(16).fill(number), ...u(2, group), term, 1] })
 /** A lapse of one session: coming (form 2), or applied (form 7). */
