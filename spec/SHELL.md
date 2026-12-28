@@ -733,19 +733,11 @@ Slice 1's links are plain TCP; TLS for users comes with slice 7's door. A test b
 
 `sh perf/pins/run.sh tls` runs the plain build, then the TLS build; 5.5 has the reading. It answers what TLS costs "encode once" (SHAPES question 28). `tests/links.rs` has TLS rows under the feature.
 
-### 2.12 The first example
+### 2.12 The examples, the entry and the live client
 
-`examples/01/` is three servers and a client on one machine.
+[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. They run with plain `node`, 22.18 or later: 22.17 refuses a `.ts` file.
 
-| File | What it is |
-|---|---|
-| `server.ts <n> [<root>]` | one of three servers, its dir `<root>/<n>` (`examples/01/data` unless named). It derives `totals` from `orders`: row `o:<k>` the amount, `s:<k>` the record's version. It prints its groups and its total |
-| `client.ts` | writes `orders`, one each 50 ms with a new key, and prints the live total over `totals`. A line `stop` on its input ends the writing and prints its record of answers and its rows |
-| `check.ts` | runs the four by itself, kills a leader, and ends `ok` or `FAIL example 01: <why>` |
-
-It runs with plain `node`, 22.18 or later: 22.17 refuses a `.ts` file. Never wipe one server's dir alone (7.1, risk 4).
-
-An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Wall 5 (`tools/walls.mjs`) holds that, so the packed test need only point that one path at the package (2.13).
+An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Its check may also import `../lib.ts`, what the checks share. Wall 5 (`tools/walls.mjs`) holds that, so the packed test need only point one path at the package (2.13). The packed test runs `20-kill-a-server`, three servers and a till.
 
 #### The entry and its handles
 
@@ -796,7 +788,7 @@ A client that reaches a server before that server's app has opened the resource 
 
 #### What the check proves
 
-It kills the leader of `orders/0` with `SIGKILL`: the server that says it leads in a term in which another says it follows it. Then the total must count again within 10 s, every write answered `done` must be in it exactly once, the killed server, started again on its dir, must agree, and all four must stop cleanly on Ctrl-C. A refused write leaves no row, but for `unknown` and `timeout`: those may have been applied. The file's head says how each is read. A failure keeps the dirs. Only last totals are compared: a wrong one in between is unseen.
+`20-kill-a-server`'s kills the leader of `sales/0` with `SIGKILL`, starts it again on its dir, and then kills another server, so that every later write needs the first one's copy. After each kill the till must sell on within 10 s. At the end every sale answered `done` must be there, the derived total must be the number of sales kept, and all must stop on Ctrl-C. A sale that failed `unknown` or `timeout` may be there too. A failure keeps the dirs. Only last totals are compared: a wrong one in between is unseen.
 
 ### 2.13 The packed install
 
@@ -1148,7 +1140,7 @@ On real temporary dirs and loopback sockets, no time judged:
 | `io/tests/procs.rs` | the dir's lock: a killed holder, a zombie, races for a stale lock |
 | `io/tests/recorder.rs`, `lines.rs` | real tapes replay the same, after a kernel fault too (2.9) |
 | `io/tests/shared.rs` | servers of different thread counts in one cluster (2.15) |
-| `server/test/addon.test.ts`, `live.test.ts`; `examples/01/check.ts` | the addon, a live client, the first example (2.8, 2.12) |
+| `server/test/addon.test.ts`, `live.test.ts`; `examples/all.ts` | the addon, a live client, the examples (2.8, 2.12) |
 
 Not built yet: a nightly job (6).
 

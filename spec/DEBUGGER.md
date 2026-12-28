@@ -1,6 +1,6 @@
 # The debugger: finding one write among many
 
-OPS-04 asks for a debugger that "opens captures and live clusters, with log positions, and replays any run". V5-65 meets it in two halves. This page is the first: a tool that opens a run's folders, simulated or real, lists every write by its log position, steps through it, and replays any run or any one call. The live half, an attach to a running cluster, is slice 7's.
+OPS-04 asks for a debugger that "opens captures and live clusters, with log positions, and replays any run". The one users get, for all its stages, is designed in [debug/DESIGN.md](../debug/DESIGN.md). This page is the early tool builders run: it opens a run's folders, simulated or real, lists every write by its log position, steps through it, and replays any run, or any one call of a simulated one. Its parts move into `debug/` with their tests.
 
 It is test code that builders use, beside the viewer. It stands on the recorder's tapes ([RECORDER.md](RECORDER.md) 2.6), the replay of a tape (2.7) and of one call (2.8), and the viewer (2.10; on real dirs [SHELL.md](SHELL.md) 2.9). It adds no rule, no byte shape and no product code, and changes nothing in what it reads. How a sketch led to it is in [SKETCHES.md](SKETCHES.md) 1.
 
@@ -10,8 +10,6 @@ It is test code that builders use, beside the viewer. It stands on the recorder'
 - **a world's kept trace**: a folder the runner's `--keep` writes (`run.txt`, tapes, journals, history). Each life is replayed by the WASM build, as the viewer does.
 - **a real run's trace**: a folder `io`'s example `trace` writes: a folder a server, `s<k>`; in it, for each life by its epoch `E` and each of its kernel threads `k`, `<E>-<k>.tape` and `<E>-<k>.sent`, or `<E>-<k>.gap` with why there is no sent view; and for the life, `<E>.lines`, or `<E>.gap` with why there is none, `<E>.end` with why it ends early, and `<E>.threads`, how its groups sat on its threads: `one`, `group`, or `shared` and the most threads that share ([SHELL.md](SHELL.md) 2.15).
 - **a real run's dirs**, with `--dirs <dir>... [--out <folder>]`: it runs `io`'s example `trace` on the dirs first, into `--out`, a new folder, or a fresh one of the system's temporary folder, then opens that. This needs the Rust toolchain; the other two need only Node.
-
-Slice 4 ships it: in the package, with a real dir's lives replayed by the WASM build, and calls replayed as a tree ([SURFACE.md](SURFACE.md) 2.14). The command's name, and any words a user sees in it, are settled with the owner then.
 
 ## 2. The log: every write by its log position
 
@@ -75,7 +73,7 @@ The leader's disk line reads the same, and so does the answer when none is found
 - `replay`: each server's lives replayed, one line a life, `server <k> life <l>: same (<n> inputs)`, or `same (<n> inputs on <t> threads)` where the life ran several (it is the same when every thread's tape is and its line view can be made), or where it differs or faults, in the replay's own words, the first thread that differs named. A world's trace is replayed by the WASM build (RECORDER 2.7). A real run's lives were replayed by `io`'s example when the folder was made; the line reads its result, `same` or the life's gap. It ends `ok debug replay: <l> lives same`, or `FAIL debug replay: <d> of <l> lives differ`.
 - `calls`: each method call of a world's `methods` trace, replayed alone, one a line: `<server>/<life>/<link>:<ask>  <method> on <path>`, then its result as `call` words it. A last line counts them.
 - `call <server>/<life>/<link>:<ask>`: that call's handler run again alone, fed by the replayed kernel (RECORDER 2.8). The life's calls are replayed side by side, since a call's own asks are told apart from its neighbours'; the line names this one's result: `same (<h> hand-ins, <a> own asks)` or its first difference.
-- On any other trace `calls` and `call` say why not. A real run's calls cannot be replayed yet: a real life's main thread steps in turns no tape shows (a deriver's pause, a reader's due), and a call's `ctx` ids are not built (server/DESIGN.md J12, `world.5`). Both come with the shipped form.
+- On any other trace `calls` and `call` say why not. This tool holds a call to its main thread's turns, which no real tape shows; the shipped form holds it to its own order of events, which every tape does ([debug/DESIGN.md](../debug/DESIGN.md) 2.4).
 
 ## 7. The page
 

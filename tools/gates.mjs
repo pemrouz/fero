@@ -83,7 +83,7 @@ const GATES = [
   { id: 'pack', set: 'full', cargo: true, run: 'node tools/pack.mjs --test', ends: 'ok pack' },
   ...['gate-selftest.mjs', ...['tidy', 'line-check', 'walls', 'clock-lint', 'crates-gate', 'pack'].map((t) => `${t}.mjs --selftest`)]
     .map((run) => ({ id: `${run.split('.')[0].replace('-selftest', '')}-selftest`, set: 'full', run: `node tools/${run}` })),
-  { id: 'example', set: 'full', cargo: true, run: 'cargo build -q --release -p node && node examples/01/check.ts', ends: /^ok$/m },
+  { id: 'examples', set: 'full', cargo: true, run: 'cargo build -q --release -p node && node examples/all.ts', ends: 'ok examples' },
   // The timed pins' own checks: their readers, and what ships only in a timed build.
   { id: 'laptop-check', set: 'full', run: 'sh perf/laptop/check.sh', ends: 'ok laptop-check' },
   { id: 'pins-selftest', set: 'full', run: 'sh perf/pins/selftest.sh', ends: 'ok pins selftest' },

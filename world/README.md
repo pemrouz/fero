@@ -83,10 +83,10 @@ node world/debug.ts target/world/keep/base-1 replay
 
 `list` prints a line a write: its number, its group and index in the log, its place (`slot:sequence`), its version, its key, who asked and how it ended. Words after `list` keep only the lines they match: part of a key, a version, a place, or an outcome (`list lost`). `list --html <file>` writes every write and its hops as one page with a search box. `show` takes a line's `#<n>` (or a place) and prints that write's hops, in order of cause rather than by clock. `step` walks the log a line at a time from your input: `n` and `p` for the next and last, `/<word>` to search, `q` to stop. `replay` runs every server life's tape again and says each is `same`. On a `methods` seed, `calls` replays each method call alone.
 
-It also reads a real run. `--dirs` takes the server dirs a run left (the first example's, say) and makes their trace first, which needs the Rust toolchain:
+It also reads a real run. `--dirs` takes the server dirs a run left (an example's, say) and makes their trace first, which needs the Rust toolchain:
 
 ```
-node world/debug.ts --dirs examples/01/data/1 examples/01/data/2 examples/01/data/3 list lost
+node world/debug.ts --dirs examples/20-kill-a-server/data/* list lost
 ```
 
 A server killed hard loses the last part of its tape. The debugger marks a write whose hops were in that part as lost with that server's tape, and names it, instead of stopping there.

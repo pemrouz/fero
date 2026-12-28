@@ -1,0 +1,28 @@
+# 07: methods
+
+A **method** is your code, running on the server. Clients call it and get its answer, so a rule
+lives in one place and not in every client.
+
+```sh
+node server.ts      # terminal 1
+node client.ts      # terminal 2
+```
+
+```text client.ts
+sell 2: { left: 3 }
+sell 4: conflict 
+sell 0.5: threw sell a whole number, 1 or more
+the row: { stock: 3, sold: 2 }
+```
+
+## What to look at
+
+- `methods: { sell(n, ctx) { ... } }` declares it, and `shop.data.tea.sell(2)` calls it on the row
+  `tea`. A method takes one value, then `ctx`. In the method, `ctx.at` is that row and `ctx.data` the whole table.
+- What the method returns is the caller's answer. It comes once the method's writes are safe.
+- What it throws reaches the caller as a `FeroError` with the code `threw`, and your words in
+  `reason`.
+- Always `await` a write in a method. Then, if it is refused, the caller gets its code, as the sale
+  of 4 does here. Without `await` nobody hears of it.
+- What a method wrote before it threw stays. So check first, and write after.
+- A method cannot read rows yet. It can write with a guard or an `op`, as `sell` does.
