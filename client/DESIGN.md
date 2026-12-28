@@ -173,7 +173,7 @@ A session is 8 random bytes with bit 63 clear, new at each process life (`client
 
 Each copy works out afresh, at its send:
 
-- **the number before it**: the highest lower number that is not a hole, else 0, and 0 at a life's first ask to a slot (`stream-numbers.2`, `stream-numbers.3`);
+- **the number before it**: the highest lower number that is not a hole (on a deriver's stream, hole or not), else 0, and 0 at a life's first ask to a slot (`stream-numbers.2`, `stream-numbers.3`);
 - **the floor**: the lowest number still open, below which the server may forget (`stream-numbers.9`);
 - its copy number, and its time left: a call's deadline less now, or a write's resend span, drawn once a client from 1,000 to 2,000 ms so that clients do not resend together.
 
@@ -222,13 +222,15 @@ A write told `unknown` waits the same 50 ms and goes again with the same number:
 
 A hole is a number the server will never have, so the next copy's "number before" passes over it. These make one:
 
-- a refusal of copy 0 (`client-sessions.7`, the writer's half). Not a marked write's `conflict`, `absent-row`, `bad-shape`, `bad-key` or `sparse-hole`: the leader logs those on every copy (`srchi-marks.6`);
+- a refusal of copy 0 (`client-sessions.7`, the writer's half);
 - a not-now code (70 to 89) or `wrong-cluster`, on any copy: the leader gives it before it reads the stream's table, and logs nothing;
 - a call's `too-large`, on any copy: no batch can hold its record, so the leader logs none ([SHELL](../spec/SHELL.md) 2.6);
 - a call's `unknown`, its deadline or its lost link;
 - an attempt that never left, and one answered `destroyed`.
 
 A hole that turns out to be in the log does no harm: it only lowers the next ask's number before.
+
+A deriver's stream passes over none. A write of its that left no record will be made again, by the next life, under the same number; a later one that landed first would raise the mark over it, and the write made again would read as a repeat and be lost. So the later ones name it, meet `gap`, and end with the life.
 
 #### Routing
 

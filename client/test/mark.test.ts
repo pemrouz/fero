@@ -13,53 +13,23 @@ import { answer, keyIn, manual, rejection, settle, settled, slotOfAsk, type Got 
 
 // ---- A marked write (srchi-marks.6) ----
 
-test('a deriver\'s marked write: its numbers are marks, and a conflict on copy 0 is logged, no hole (srchi-marks.6)', async () => {
-  const { s, res } = await manual()
-  const st = s.client.stream(MARK_STREAM | 3n)
-  const k = keyIn(0)
-  const big = (1n << 60n) + 1n
-  const h = s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: big }) as Handle<Ack>
-  await settle()
-  assert.deepEqual([s.last().ask.numbers.mark, s.last().ask.numbers.number], [true, big])
-  assert.equal((s.last().ask.item as { write: { marked: boolean } }).write.marked, true)
-  await answer(s, s.last(), { code: 50, current: { epoch: 0, seq: 1 } })
-  assert.equal((await rejection(h) as FeroError).code, 'conflict')
-  s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: big + 2n })
-  await settle()
-  assert.equal(s.last().ask.numbers.before, big, 'a marked write\'s conflict is in the log')
-  await answer(s, s.last(), { code: 19 })
-  s.client.write(res, [k], 'update', 3, undefined, { stream: st, number: big + 4n })
-  await settle()
-  assert.equal(s.last().ask.numbers.before, big, 'another refusal on copy 0 is a hole')
-})
-
-test('a deriver\'s marked write: a bad-shape on copy 0 is a refusal on the row, logged, no hole (srchi-marks.6; V5-50)', async () => {
-  const { s, res } = await manual()
-  const st = s.client.stream(MARK_STREAM | 5n)
-  const k = keyIn(0)
-  const big = (1n << 60n) + 1n
-  const h = s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: big }) as Handle<Ack>
-  await settle()
-  await answer(s, s.last(), { code: 5 })
-  assert.deepEqual([(await rejection(h) as FeroError).code, (await rejection(h) as FeroError).outcome], ['bad-shape', 'refused'])
-  s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: big + 2n })
-  await settle()
-  assert.equal(s.last().ask.numbers.before, big, 'a marked write\'s bad-shape is in the log')
-})
-
-test('a deriver\'s marked write: bad-key and sparse-hole on copy 0 are refusals on the row, logged, no hole (srchi-marks.6; shape-rule.2, V5-59)', async () => {
-  for (const [code, name, mark] of [[3, 'bad-key', 6n], [17, 'sparse-hole', 7n]] as const) {
+test('a deriver\'s marked write: its numbers are marks, and the next names it whatever its answer was (stream-numbers.2)', async () => {
+  // Refused on the row, which the leader logs on every copy (`srchi-marks.6`); `invalid`, which
+  // leaves no record; and a not-now code.
+  for (const [code, name] of [[50, 'conflict'], [5, 'bad-shape'], [3, 'bad-key'], [17, 'sparse-hole'], [19, 'invalid'], [71, 'disk-full']] as const) {
     const { s, res } = await manual()
-    const st = s.client.stream(MARK_STREAM | mark)
+    const st = s.client.stream(MARK_STREAM | 3n)
     const k = keyIn(0)
     const big = (1n << 60n) + 1n
     const h = s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: big }) as Handle<Ack>
     await settle()
-    await answer(s, s.last(), { code })
+    assert.deepEqual([s.last().ask.numbers.mark, s.last().ask.numbers.number], [true, big])
+    assert.equal((s.last().ask.item as { write: { marked: boolean } }).write.marked, true)
+    await answer(s, s.last(), code === 50 ? { code, current: { epoch: 0, seq: 1 } } : { code })
     assert.deepEqual([(await rejection(h) as FeroError).code, (await rejection(h) as FeroError).outcome], [name, 'refused'])
     s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: big + 2n })
     await settle()
-    assert.equal(s.last().ask.numbers.before, big, `a marked write's ${name} is in the log`)
+    assert.equal(s.last().ask.numbers.before, big, name)
   }
 })
 
