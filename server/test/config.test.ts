@@ -48,6 +48,7 @@ const sources = (m: Made = {}): Sources => {
       if (t === '<unreadable>') throw Object.assign(new Error(`EACCES: permission denied, open '${f}'`), { code: 'EACCES' })
       return t ?? null
     },
+    real: (f) => f,
   }
 }
 
@@ -434,6 +435,7 @@ test('T5: FERO_CONFIG=off reads the call alone, with no flag, variable or file r
     get argv(): string[] { throw new Error('planted: the flags were read') },
     env: new Proxy({ FERO_CONFIG: mode } as Record<string, string>, { ownKeys: () => { throw new Error('planted: the variables were listed') } }),
     cwd: '/w/app',
+    real: (f) => f,
     home: '/h',
     read: () => { throw new Error('planted: a file was read') },
   })
@@ -549,27 +551,61 @@ test('T6: the project\'s file is the one beside the nearest package.json, and no
   assert.equal(notError(serverSettings(without('dir'), same)).dir, '/p')
 })
 
-test('T6: project\'s default is the nearest package.json\'s name, below every layer (API.md 9)', () => {
-  const at = (pkg: string, more: Made = {}): Sources => sources({ ...more, cwd: '/w/app/src', files: { '/w/app/package.json': pkg, ...more.files } })
-  const shop = '{"name":" @acme/shop "}'
-  assert.equal(notError(serverSettings(without('project'), at(shop))).project, '@acme/shop')
-  assert.equal(notError(connectProject(undefined, at(shop))), '@acme/shop')
+/** A folder with a package.json, and what else is in it. */
+const folder = (at: string, more: Record<string, string> = {}): Record<string, string> => ({ [`${at}/package.json`]: '{"main":"server.ts"}', ...more })
+/** The file that keeps a folder's project, made when it was at `was`. */
+const keeps = (at: string, project: string, was: string): Record<string, string> => ({ [`${at}/.fero/project.json`]: JSON.stringify({ project, folder: was }) })
+
+test('T6: project\'s default is the folder of the nearest package.json, and no two folders share one (cli/DESIGN.md 2.2)', () => {
+  const at = (cwd: string, files: Record<string, string>, more: Made = {}): string => notError(connectProject(undefined, sources({ ...more, cwd, files: { ...files, ...more.files } })))
+  const shop = at('/w/shop', folder('/w/shop'))
+  assert.match(shop, /^shop-[0-9a-f]{8}$/)
+  assert.equal(at('/w/shop/src/deep', folder('/w/shop')), shop, 'from a folder below')
+  assert.equal(notError(serverSettings(without('project'), sources({ cwd: '/w/shop', files: folder('/w/shop') }))).project, shop)
+  assert.notEqual(at('/x/shop', folder('/x/shop')), shop, 'another checkout')
+  assert.match(at('/w/@My  App!', folder('/w/@My  App!')), /^my-app-[0-9a-f]{8}$/)
+  assert.match(at('/w/日本', folder('/w/日本')), /^app-[0-9a-f]{8}$/)
   // Each layer wins over it, the home folder's file too.
-  assert.equal(notError(connectProject('called', at(shop))), 'called')
-  assert.equal(notError(connectProject(undefined, at(shop, { env: { FERO_PROJECT: 'said' } }))), 'said')
-  assert.equal(notError(connectProject(undefined, at(shop, { files: { [HOME_FILE]: opt({ project: 'home' }) } }))), 'home')
-  // No name, no JSON, no package.json, and the call alone: there is no default.
-  for (const pkg of ['{}', '{"name":""}', '{"name":3}', '[]', 'null', '{']) isConfig(connectProject(undefined, at(pkg)), /no project/)
+  assert.equal(at('/w/shop', folder('/w/shop'), { env: { FERO_PROJECT: 'said' } }), 'said')
+  assert.equal(at('/w/shop', folder('/w/shop'), { files: { [HOME_FILE]: opt({ project: 'home' }) } }), 'home')
+  assert.equal(notError(connectProject('called', sources({ cwd: '/w/shop', files: folder('/w/shop') }))), 'called')
+  // No package.json, and the call alone: there is no default.
   isConfig(connectProject(undefined, sources({ files: {} })), /no project/)
-  isConfig(connectProject(undefined, at(shop, { env: { FERO_CONFIG: 'off' } })), /no project/)
+  isConfig(connectProject(undefined, sources({ cwd: '/w/shop', files: folder('/w/shop'), env: { FERO_CONFIG: 'off' } })), /no project/)
 })
 
-test('T6: commandConfig() gives the command line the project\'s keys and package.json, and refuses as the entries do (cli/DESIGN.md 2.2)', () => {
-  const files = { '/w/app/package.json': '{"name":"shop","main":"server.ts"}' }
-  assert.deepEqual(notError(commandConfig(sources({ files }))), { package: { folder: '/w/app', name: 'shop', main: 'server.ts' }, project: 'shop' })
-  assert.deepEqual(notError(commandConfig(sources({ files, argv: ['get', 'orders', '--fero.hosts=a:1,b:2'], env: { FERO_RENDEZVOUS: '127.0.0.1:9' } }))),
-    { package: { folder: '/w/app', name: 'shop', main: 'server.ts' }, project: 'shop', hosts: ['a:1', 'b:2'], rendezvous: '127.0.0.1:9' })
-  assert.deepEqual(notError(commandConfig(sources({ files: {} }))), { package: null })
+test('T6: a folder that moved keeps the project of its rows, and a copied one does not (cli/DESIGN.md 2.2)', () => {
+  const at = (files: Record<string, string>): string => notError(connectProject(undefined, sources({ cwd: '/w/new', files: { ...folder('/w/new'), ...files } })))
+  const own = at({})
+  assert.equal(at(keeps('/w/new', 'shop-1', '/w/new')), 'shop-1')
+  assert.equal(at(keeps('/w/new', 'shop-1', '/w/old')), 'shop-1', 'moved: nothing is left where it was')
+  assert.equal(at({ ...keeps('/w/new', 'shop-1', '/w/old'), ...keeps('/w/old', 'shop-2', '/w/old') }), 'shop-1', 'moved: another project is there now')
+  assert.equal(at({ ...keeps('/w/new', 'shop-1', '/w/old'), ...keeps('/w/old', 'shop-1', '/w/old') }), own, 'copied')
+  for (const bad of ['', '{', '[]', '{"project":3,"folder":"/w/new"}', '{"project":"x"}', '{"project":"../x","folder":"/w/new"}', '<unreadable>']) assert.equal(at({ '/w/new/.fero/project.json': bad }), own, bad)
+})
+
+test('T6: a run adds its name to the project, whatever layer that came from (cli/DESIGN.md 2.2)', () => {
+  const s = (m: Made = {}): Sources => sources({ ...m, env: { FERO_RUN: 'try-2', ...m.env } })
+  assert.equal(notError(connectProject('shop', s())), 'shop@try-2')
+  assert.equal(notError(connectProject(undefined, s({ env: { FERO_PROJECT: 'acme' } }))), 'acme@try-2')
+  assert.match(notError(connectProject(undefined, s())), /^app-[0-9a-f]{8}@try-2$/)
+  assert.equal(notError(serverSettings({ ...without('project'), project: 'shop' }, s())).project, 'shop@try-2')
+  assert.equal(notError(connectProject('shop', s({ argv: ['--fero.run=b'] }))), 'shop@b', 'a flag first')
+  assert.equal(notError(connectProject('shop', s({ env: { FERO_RUN: '' } }))), 'shop', 'an empty one is none')
+  for (const bad of ['a/b', '..', '.x', '-x']) isConfig(connectProject('shop', s({ env: { FERO_RUN: bad } })), /run "[^"]*" from .*letters, digits, dots and dashes/)
+  isConfig(connectProject('shop', sources({ files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt({ run: 'x' }) } })), /run from .*a layer that may not carry it/)
+  isConfig(serverSettings({ ...without('project'), project: 'shop', run: 'x' }, s()), /the option run on fero\.server/)
+})
+
+test('T6: commandConfig() gives the command line the project\'s keys and folder, and refuses as the entries do (cli/DESIGN.md 2.2)', () => {
+  const files = folder('/w/app')
+  const project = notError(connectProject(undefined, sources({ files })))
+  const home = { folder: '/w/app', project, main: 'server.ts' }
+  assert.deepEqual(notError(commandConfig(sources({ files }))), { home, project })
+  assert.deepEqual(notError(commandConfig(sources({ files, argv: ['get', 'orders', '--fero.hosts=a:1,b:2'], env: { FERO_RENDEZVOUS: '127.0.0.1:9', FERO_PROJECT: 'acme', FERO_RUN: 'b' } }))),
+    { home, project: 'acme', run: 'b', hosts: ['a:1', 'b:2'], rendezvous: '127.0.0.1:9' })
+  assert.deepEqual(notError(commandConfig(sources({ files: {} }))), { home: null })
+  for (const pkg of ['{}', '{"main":3}', '{', '[]']) assert.equal(notError(commandConfig(sources({ files: { '/w/app/package.json': pkg } }))).home?.main, null, pkg)
   isConfig(commandConfig(sources({ files, argv: ['--fero.projct=x'] })), /the unknown option --fero\.projct/)
   isConfig(commandConfig(sources({ files, env: { FERO_RENDEZVOUS: 'here' } })), /rendezvous "here"/)
 })
@@ -596,7 +632,7 @@ test('T6: a package.json that cannot be read is config naming it, at every entry
 test('T6: the process\'s own reader reads a regular file alone: a folder or a loop of links is config naming it, and a FIFO is config, never a wait', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'config-files-'))
   try {
-    const at = (cwd: string): Sources => ({ argv: [], env: {}, cwd, home: null, read: fileText })
+    const at = (cwd: string): Sources => ({ argv: [], env: {}, cwd, home: null, read: fileText, real: fs.realpathSync.native })
     // A good file is read, and a missing one is none.
     const good = path.join(tmp, 'good')
     fs.mkdirSync(good)
@@ -737,6 +773,17 @@ test('T7: an open whose call gives a process key unlike one this process runs wi
   }
 })
 
+test('T7: an open that names the project of the run it is in agrees with it (config-cascade.3)', async () => {
+  const kept = keepServer({ ...RUNS, project: 'shop@b' })
+  try {
+    sourcesSeam(sources({ env: { FERO_RUN: 'b' } }))
+    assert.match(String(await outcome(fero('orders', { hosts: 'a:1', project: 'shop' }))), /no client runs in this process/, 'the open goes on')
+    isConfig(await outcome(fero('orders', { hosts: 'a:1', project: 'other' })), /project "other@b", while this process runs with project "shop@b"/)
+  } finally {
+    kept.drop()
+  }
+})
+
 test('T7: an entry keeps its keys before its start, so another in the same tick meets them; a start that rejects puts back what was kept before (config-cascade.3)', async () => {
   sourcesSeam(sources())
   await aroundMain({}, async (line) => {
@@ -770,7 +817,7 @@ test('T7: an entry keeps its keys before its start, so another in the same tick 
 // ── T8, the entries ─────────────────────────────────────────────────────────────────────────
 
 test('T8: fero.server with nothing in any layer is config naming project, before any start', async () => {
-  sourcesSeam(sources())
+  sourcesSeam(sources({ files: {} }))
   await rejectsConfig(fero.server(), /no project/)
   await rejectsConfig(fero.server({ ...RUNS, listen: true } as never), /the option listen on fero\.server/)
   await rejectsConfig(fero.connect(), /no project/)

@@ -3,7 +3,7 @@
 //
 // A key's value comes from the first of six layers that holds it: a flag (`--fero.<key>`), the
 // call, a variable (`FERO_<KEY>`), the project's `fero.opt.ts`, the home folder's, then the
-// default (API.md 9, v4's order). Inside each layer but the call, this resource's name rung
+// default (v4's order). Inside each layer but the call, this resource's name rung
 // (`--fero.orders.server`, `FERO_ORDERS_SERVER`, `{ orders: { server } }`) comes before the
 // global one. `FERO_CONFIG=off`, v4's switch (V4-10), makes every entry read its call alone,
 // with no flag, other variable or file read. Each key names the layers that may carry it, and a key met in another layer, a
@@ -25,6 +25,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { rule } from '../client/src/rule.ts'
+import { crc32 } from '../client/src/codec/crc.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import type { Settings } from './line.ts'
 import { readOpt } from './opt-file.ts'
@@ -40,6 +41,8 @@ export interface Sources {
   readonly home: string | null
   /** A file's text, null when there is no such file; it throws when the file cannot be read, or is not a regular file. */
   readonly read: (file: string) => string | null
+  /** A folder's one true path, its links followed. */
+  readonly real: (folder: string) => string
 }
 
 /** What `fero.server` takes. */
@@ -58,7 +61,7 @@ const processSources = (): Sources => {
   try { cwd = process.cwd() } catch { cwd = null }
   let home: string | null
   try { home = os.homedir() || null } catch { home = null }
-  return { argv: process.argv.slice(2), env: process.env, cwd, home, read: fileText }
+  return { argv: process.argv.slice(2), env: process.env, cwd, home, read: fileText, real: fs.realpathSync.native }
 }
 
 /**
@@ -108,6 +111,7 @@ interface Row {
 
 const ROWS: Readonly<Record<string, Row>> = Object.assign(Object.create(null) as Record<string, Row>, {
   project: { layers: 'fcep', rung: false, why: 'this process runs with one project, whatever it opens' },
+  run: { layers: 'fe', rung: false, why: 'it tells one start of a project from another, so whoever starts it says it' },
   hosts: { layers: 'fcep', rung: true, why: '' },
   me: { layers: 'fce', rung: false, why: 'a file read by every server of a machine would give each the same place' },
   dir: { layers: 'fcep', rung: false, why: 'this process runs with one dir, whatever it opens' },
@@ -140,7 +144,7 @@ const CODE: Readonly<Record<Layer | 'call', string>> = { flag: 'f', call: 'c', e
 interface Entry { readonly words: readonly string[], readonly value: unknown, readonly said: string }
 
 /** The four layers but the call, each read; and the nearest package.json. */
-type Read = Readonly<Record<Layer, readonly Entry[]>> & { readonly own: Package | null }
+type Read = Readonly<Record<Layer, readonly Entry[]>> & { readonly own: Home | null }
 
 /**
  * The variables that are not config (5.7 pick 10), by their exact names: the switches tests,
@@ -212,11 +216,17 @@ const readEnv = (env: Readonly<Record<string, string | undefined>>, rung: string
 /** Why a read threw, in words. */
 const why = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-/** The nearest package.json at or above the working folder: its folder, and its `name` and `main` when they are text. */
-export interface Package { readonly folder: string, readonly name: string | null, readonly main: string | null }
+/** The folder of the nearest package.json at or above the working folder, which is the project. */
+interface Home {
+  readonly folder: string
+  /** Its package.json's text. */
+  readonly text: string
+  /** Its project's name, `project`'s default. */
+  readonly project: () => string
+}
 
-/** The nearest package.json, null for none, or `config` naming one that is there but cannot be read. */
-const packageOf = (s: Sources, resource: string): Package | null | FeroError => {
+/** That folder, null for none, or `config` naming a package.json that is there but cannot be read. */
+const homeOf = (s: Sources, resource: string): Home | null | FeroError => {
   if (s.cwd === null) return null
   let folder = path.resolve(s.cwd)
   for (;;) {
@@ -227,22 +237,43 @@ const packageOf = (s: Sources, resource: string): Package | null | FeroError => 
     } catch (e) {
       return config(resource, `the package.json at ${marker}, where the project's fero.opt.ts is looked for, could not be read: ${why(e)}`, 'Make the package.json a readable file, or take it away.')
     }
-    if (text !== null) return { folder, ...named(text) }
+    if (text !== null) return { folder, text, project: () => projectOf(s, folder) }
     const up = path.dirname(folder)
     if (up === folder) return null
     folder = up
   }
 }
 
-/** A package.json's `name`, `project`'s default (API.md 9), and its `main`; one that is no JSON gives neither. */
-const named = (text: string): { name: string | null, main: string | null } => {
+/** A JSON file's text as an object, empty when it is none. */
+export const jsonOf = (text: string | null): Readonly<Record<string, unknown>> => {
   let o: unknown
-  try { o = JSON.parse(text) } catch { o = null }
-  const word = (k: string): string | null => {
-    const v = isPlain(o) ? o[k] : undefined
-    return typeof v === 'string' && v.trim() !== '' ? v.trim() : null
+  try { o = JSON.parse(text ?? '') } catch { o = null }
+  return isPlain(o) ? o : {}
+}
+
+/** A folder's name as a project's or a package's: lowercase letters, digits and dashes. */
+export const slug = (folder: string): string =>
+  path.basename(folder).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/^-+|-+$/g, '') || 'app'
+
+/** A run's name: it is also its folder's. */
+export const RUN_NAME = /^\w[\w.-]*$/
+
+/** Where a folder keeps the project its rows were made under: `project`, and the `folder` it was then. */
+export const KEEPS = path.join('.fero', 'project.json')
+
+/**
+ * A folder's project: its name and 8 characters of its path, so that no two folders share one.
+ * A folder that moved keeps the project its rows have. One that was copied does not: the folder
+ * it was copied from is still there.
+ */
+const projectOf = (s: Sources, folder: string): string => {
+  const at = s.real(folder)
+  const kept = (f: string): Readonly<Record<string, unknown>> => {
+    try { return jsonOf(s.read(path.join(f, KEEPS))) } catch { return {} }
   }
-  return { name: word('name'), main: word('main') }
+  const { project, folder: was } = kept(folder)
+  if (typeof project === 'string' && /^[a-z0-9-]+$/.test(project) && typeof was === 'string' && (was === at || kept(was)['project'] !== project)) return project
+  return `${slug(at)}-${crc32(Buffer.from(at)).toString(16).padStart(8, '0')}`
 }
 
 /**
@@ -298,7 +329,7 @@ const readFile = (s: Sources, file: string | null, words: string, resource: stri
 /** Every layer but the call, read for `resource`, whose name rung is `rung`. */
 const readLayers = (s: Sources, resource: string, rung: string | null): Read | FeroError => {
   const flag = readFlags(s.argv)
-  const own = packageOf(s, resource)
+  const own = homeOf(s, resource)
   if (own instanceof FeroError) return own
   const projectAt = own === null ? null : path.join(own.folder, 'fero.opt.ts')
   const project = readFile(s, projectAt, 'the project\'s', resource)
@@ -317,7 +348,7 @@ const isPlain = (v: unknown): v is Readonly<Record<string, unknown>> =>
 
 /** The layers a key may come from, in words. */
 const carriers = (row: Row): string => {
-  const parts = [...(row.layers.includes('f') ? ['a flag'] : []), 'the call', ...(row.layers.includes('e') ? ['a variable'] : []), ...(row.layers.includes('p') ? ['a fero.opt.ts file'] : [])]
+  const parts = [...(row.layers.includes('f') ? ['a flag'] : []), ...(row.layers.includes('c') ? ['the call'] : []), ...(row.layers.includes('e') ? ['a variable'] : []), ...(row.layers.includes('p') ? ['a fero.opt.ts file'] : [])]
   const last = parts.pop() ?? ''
   return parts.length === 0 ? last : `${parts.join(', ')} or ${last}`
 }
@@ -416,7 +447,7 @@ const empty = (key: string, v: unknown): boolean =>
 /**
  * Every rung that holds `key`, first to last: the flag, the call, the variable, the project's
  * file, the home folder's, and inside each but the call this resource's name rung first; last,
- * `project`'s default, the nearest package.json's name.
+ * `project`'s default.
  */
 const holders = (read: Read | null, call: Readonly<Record<string, unknown>>, key: string, rung: string | null): Found[] => {
   const out: Found[] = []
@@ -432,7 +463,7 @@ const holders = (read: Read | null, call: Readonly<Record<string, unknown>>, key
   on('env')
   on('project')
   on('home')
-  if (key === 'project' && read !== null && read.own !== null && read.own.name !== null) out.push({ value: read.own.name, said: 'the nearest package.json\'s name', from: 'file' })
+  if (key === 'project' && out.length === 0 && read !== null && read.own !== null) out.push({ value: read.own.project(), said: 'this folder', from: 'file' })
   return out
 }
 
@@ -459,6 +490,8 @@ const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
     case 'project':
     case 'dir':
       return typeof v === 'string' && v !== '' ? { ok: v } : { why: 'it must be text, not empty' }
+    case 'run':
+      return typeof v === 'string' && RUN_NAME.test(v) ? { ok: v } : { why: 'it must be letters, digits, dots and dashes' }
     case 'rendezvous':
       return typeof v === 'string' && /^(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+\]):\d{1,5}$/.test(v) ? { ok: v } : { why: 'it must be one address, ip:port' }
     case 'hosts': {
@@ -490,6 +523,7 @@ const checked = (key: string, f: Found, resource: string): unknown => {
 
 const HOW: Readonly<Record<string, string>> = {
   project: 'the project\'s name',
+  run: 'the run\'s name',
   dir: 'the folder this server keeps its data in',
   hosts: 'the cluster\'s addresses, host:port each, as a list (in a flag or a variable, split by commas)',
   me: 'this server\'s place in hosts, from 0',
@@ -535,9 +569,11 @@ export const serverSettings = (opts: unknown, sources?: Sources): Settings | Fer
   if (extra !== undefined) return config('', `the option ${extra} on fero.server`, 'Give fero.server project, hosts, me, dir and rendezvous alone.')
   const read = layers(sources ?? sourcesFor(false), null, '')
   if (read instanceof FeroError) return read
+  const project = projectOn(read, call) ?? missing('project', '')
+  if (project instanceof FeroError) return project
   const got: Record<string, unknown> = {}
   const from: Record<string, string> = {}
-  for (const key of ['project', 'hosts', 'me', 'dir']) {
+  for (const key of ['hosts', 'me', 'dir']) {
     const f = take(read, call, key, null)
     if (f === undefined) return missing(key, '')
     const v = checked(key, f, '')
@@ -551,7 +587,7 @@ export const serverSettings = (opts: unknown, sources?: Sources): Settings | Fer
     const bad = rule('config-cascade.2', () => config('', `me ${me} from ${from['me']}: it must be a place among the ${hosts.length} of hosts`, 'Give me as this server\'s place in hosts, from 0.'), null)
     if (bad !== null) return bad
   }
-  const base = { project: got['project'] as string, hosts, me, dir: got['dir'] as string }
+  const base = { project, hosts, me, dir: got['dir'] as string }
   // With no `rendezvous`, no directory (5.7's pick).
   const r = take(read, call, 'rendezvous', null)
   if (r === undefined) return base
@@ -559,21 +595,52 @@ export const serverSettings = (opts: unknown, sources?: Sources): Settings | Fer
   return rendezvous instanceof FeroError ? rendezvous : { ...base, rendezvous: rendezvous as string }
 }
 
+/**
+ * The project a process runs with: `project`, and its `run` after an `@`, so that a run beside
+ * the first meets it nowhere (cli/DESIGN.md 2.2). Undefined when no layer names a project.
+ */
+const projectOn = (read: Read | null, call: Readonly<Record<string, unknown>>): string | undefined | FeroError => {
+  const f = take(read, call, 'project', null)
+  if (f === undefined) return undefined
+  const project = checked('project', f, '')
+  return project instanceof FeroError ? project : inThis(read, project as string)
+}
+
+/** A project's name in this process's run. */
+const inThis = (read: Read | null, project: string): string | FeroError => {
+  const f = take(read, {}, 'run', null)
+  const run = f === undefined ? undefined : checked('run', f, '')
+  return run instanceof FeroError ? run : inRun(project, run as string | undefined)
+}
+
+/** The first run of a folder. */
+export const FIRST = '1'
+
+/** A project's name in one of its runs: in the first it is the project's own. */
+export const inRun = (project: string, run: string = FIRST): string => (run === FIRST ? project : `${project}@${run}`)
+
 /** What the command line reads of the config (cli/DESIGN.md 2.2, 2.5). */
 export interface CommandConfig {
+  /** The project, without its run. */
   readonly project?: string
+  readonly run?: string
   readonly hosts?: readonly string[]
   readonly rendezvous?: string
-  /** The nearest package.json, null for none. */
-  readonly package: Package | null
+  /** The folder of the nearest package.json, null for none: its true path, its own project's name, and package.json's `main`. */
+  readonly home: { readonly folder: string, readonly project: string, readonly main: string | null } | null
 }
 
 /** The process keys a command needs, each read and checked when a layer holds it. */
 export const commandConfig = (sources?: Sources): CommandConfig | FeroError => {
-  const read = layers(sources ?? sourcesFor(false), null, '')
+  const s = sources ?? sourcesFor(false)
+  const read = layers(s, null, '')
   if (read instanceof FeroError) return read
-  const got: Record<string, unknown> = { package: read === null ? null : read.own }
-  for (const key of ['project', 'hosts', 'rendezvous']) {
+  const got: Record<string, unknown> = { home: null }
+  if (s !== null && read !== null && read.own !== null) {
+    const { main } = jsonOf(read.own.text)
+    got['home'] = { folder: s.real(read.own.folder), project: read.own.project(), main: typeof main === 'string' && main.trim() !== '' ? main.trim() : null }
+  }
+  for (const key of ['project', 'run', 'hosts', 'rendezvous']) {
     const f = take(read, {}, key, null)
     const v = f === undefined ? undefined : checked(key, f, '')
     if (v instanceof FeroError) return v
@@ -586,10 +653,7 @@ export const commandConfig = (sources?: Sources): CommandConfig | FeroError => {
 export const connectProject = (project: unknown, sources?: Sources): string | FeroError => {
   const read = layers(sources ?? sourcesFor(false), null, '')
   if (read instanceof FeroError) return read
-  const f = take(read, project === undefined ? {} : { project }, 'project', null)
-  if (f === undefined) return missing('project', '')
-  const v = checked('project', f, '')
-  return v instanceof FeroError ? v : v as string
+  return projectOn(read, project === undefined ? {} : { project }) ?? missing('project', '')
 }
 
 /** What the cascade gives an open (5.7 pick 8): `server`, and a client's seeds, each when a layer but the call gave it. */
@@ -598,11 +662,13 @@ export interface OpenConfig {
   readonly server: boolean | undefined
   /** Where `server` came from, as it is written there, when a layer but the call gave it. */
   readonly from: string | undefined
+  /** The call's `project` as this process runs it, in its run. */
+  readonly project: unknown
   /** A client's `hosts` from a flag, a variable or a file; undefined when the call gives them, or nothing. */
   seeds(): readonly string[] | undefined | FeroError
 }
 
-const CALL_ALONE: OpenConfig = { server: undefined, from: undefined, seeds: () => undefined }
+const CALL_ALONE = { server: undefined, from: undefined, seeds: () => undefined }
 
 /** The words of the client pin's refusals (V4-10): `server: false` keeps a resource a client. */
 export const PIN_HINT = 'server: false keeps a resource a client from any layer: drop one of the two.'
@@ -620,7 +686,9 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
   const rung = rungOf(name)
   const read = layers(sources ?? sourcesFor(world), rung, resource)
   if (read instanceof FeroError) return read
-  if (read === null) return CALL_ALONE
+  const project = typeof call['project'] === 'string' ? inThis(read, call['project']) : call['project']
+  if (project instanceof FeroError) return project
+  if (read === null) return { ...CALL_ALONE, project }
   const one = (key: string): unknown => {
     const f = take(read, call, key, rung)
     return f === undefined || f.from === 'call' ? undefined : checked(key, f, resource)
@@ -635,8 +703,8 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
     const pin = rule('config-cascade.2', () => all.find((f) => f !== top && readsFalse(f)), undefined)
     if (pin !== undefined) return config(resource, `server true from ${top?.said}, while server false from ${pin.said} keeps it a client`, PIN_HINT)
   }
-  if (top === undefined || top.from === 'call') return { server: undefined, from: undefined, seeds: () => one('hosts') as readonly string[] | undefined | FeroError }
-  return { server: server as boolean, from: top.said, seeds: () => one('hosts') as readonly string[] | undefined | FeroError }
+  if (top === undefined || top.from === 'call') return { server: undefined, from: undefined, project, seeds: () => one('hosts') as readonly string[] | undefined | FeroError }
+  return { server: server as boolean, from: top.said, project, seeds: () => one('hosts') as readonly string[] | undefined | FeroError }
 }
 
 /** The addon's file a variable names (`FERO_ADDON`, SHELL 2.13), for server/line.ts; undefined for none. */
@@ -683,6 +751,9 @@ export const keepServer = (s: Settings): Kept => keep('server', { project: s.pro
 
 /** A client about to link to `project`: its key is kept until the drop. */
 export const keepClient = (project: string): Kept => keep('client', { project })
+
+/** The project this process's server runs with; undefined while none does. */
+export const serverProject = (): string | undefined => slots.server?.keys.project
 
 const same = (a: unknown, b: unknown): boolean => {
   const x = typeof a === 'string' && Array.isArray(b) ? [a] : a
