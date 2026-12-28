@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline'
 import { RENDEZVOUS } from '../client/src/find.ts'
+import { joining } from '../server/config.ts'
 import { type Place, type RunState, type ServerState, dirOf, servers as count, takePlace } from '../server/folder.ts'
 import { type Health, isUp } from '../server/shell.ts'
 import { GRACE } from '../server/spawn.ts'
@@ -133,7 +134,7 @@ const keep = async (s: Start): Promise<number> => {
     const words = [...s.ask.rest.slice(0, cut), ...s.ask.settings, ...own, ...s.ask.rest.slice(cut)]
     // Each server leads a group of its own (`detached`), so a terminal's Ctrl-C reaches the run
     // alone, and what a server started can be ended with it.
-    const child = spawn(process.execPath, ['--import', HOOK, s.file, ...words], { env: { ...process.env, FERO_RUN: s.run }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], detached: true })
+    const child = spawn(process.execPath, ['--import', HOOK, s.file, ...words], { env: joining(s.run), stdio: ['ignore', 'pipe', 'pipe', 'ipc'], detached: true })
     v.child = child
     v.wasUp = false
     to(v, 'starting')

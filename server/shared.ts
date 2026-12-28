@@ -23,6 +23,9 @@ let starting: Promise<Main> | null = null
  */
 let mine: { readonly run: string, readonly said: string, readonly project: string } | null = null
 
+/** The run of its folder this process serves or served; undefined for none. */
+export const runNow = (): string | undefined => mine?.run
+
 /** A server's start under way, or null. */
 export const startsNow = (): Promise<Main> | null => starting
 

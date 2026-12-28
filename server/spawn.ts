@@ -15,13 +15,16 @@
 // A parent that dies on an error (a thrown assertion) takes its children with it on 'exit'
 // (SIGKILL: the loop is gone, nothing is left to wait with); a parent killed by SIGKILL runs
 // nothing and orphans them. The file resolves as the terminal would (against the working
-// folder); stdout and stderr are echoed prefixed `[name pid]` so two copies of one file tell
-// apart. stdin is closed unless asked for: `{ stdin: 'pipe' }` keeps it open and `write(line)`
-// types a line into it (the reader's keystrokes and Enter), so a check can drive a role's
-// readline the way the README's terminal does.
+// folder), and a child of a server that took a run in its folder joins that run. stdout and
+// stderr are echoed prefixed `[name pid]` so two copies of one file tell apart. stdin is closed
+// unless asked for: `{ stdin: 'pipe' }` keeps it open and `write(line)` types a line into it (the
+// reader's keystrokes and Enter), so a check can drive a role's readline the way the README's
+// terminal does.
 import path from 'node:path'
 import { child as start, type Child } from '../client/src/node.ts'
 import { later } from '../client/src/world.ts'
+import { joining } from './config.ts'
+import { runNow } from './shared.ts'
 import { onStop } from './signals.ts'
 
 /** What `fero.spawn` takes: whether the child's standard input is kept open for `write`. */
@@ -55,7 +58,8 @@ export const spawn = (file: string, args: string[] = [], opts: SpawnOpts = {}): 
     hooked = true
     process.on('exit', () => { for (const c of children) if (c.exitCode === null && c.signalCode === null) c.kill('SIGKILL') })
   }
-  const child = start(file, args, opts.stdin ?? 'ignore')
+  const run = runNow()
+  const child = start(file, args, opts.stdin ?? 'ignore', run === undefined ? undefined : joining(run))
   children.add(child)
   const tag = `[${path.basename(file, path.extname(file))} ${child.pid ?? '?'}]`
   // A late write (the child ended between a check's look and its write) comes as EPIPE on the

@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { until } from '../../server/test/real.ts'
-import { lives, project } from './project.ts'
+import { ENTRY, lives, project } from './project.ts'
 
 type Project = Awaited<ReturnType<typeof project>>
 /** Starts the project's server file by `node` alone, and waits until its open is done. */
@@ -35,6 +35,27 @@ test('node alone: a client and each command find it, a second is a run of its ow
   const joined = p.start(['client.ts', '--fero.run=2'])
   assert.equal(await joined.code, 0, joined.err.join('\n'))
   assert.deepEqual(joined.out, ['undefined'])
+
+  // What that server starts is in its run.
+  p.write('parent.ts', `import { fero } from ${ENTRY}
+const orders: any = await fero('orders', { server: true })
+await orders.set(['o-1'], 3)
+const child = fero.spawn('client.ts')
+await child.exited
+await orders.close()
+`)
+  const parent = p.start(['parent.ts'])
+  assert.equal(await parent.code, 0, parent.err.join('\n'))
+  assert.match(parent.err.join('\n'), /run 3 of this folder/)
+  assert.match(parent.out.join('\n'), /\] 3$/)
+  // A client's process is in the client's run, so it serves no other.
+  p.write('late.ts', `import { fero } from ${ENTRY}
+await fero('orders')
+await fero('orders', { server: true })
+`)
+  const late = p.start(['late.ts'])
+  assert.equal(await late.code, 1)
+  assert.match(late.err.join('\n'), /the run 1 of this folder is up already/)
 
   // Ctrl-C on one, a kill of the other: each starts again on its rows, by either way.
   b.child.kill('SIGINT')

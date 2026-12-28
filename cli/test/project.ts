@@ -10,7 +10,8 @@ import type { RunState } from '../../server/folder.ts'
 import { port, repo } from '../../server/test/real.ts'
 
 export const FERO = path.join(repo, 'cli', 'index.ts')
-const ENTRY = JSON.stringify(path.join(repo, 'server', 'index.ts'))
+/** The product, as a test's program imports it. */
+export const ENTRY = JSON.stringify(path.join(repo, 'server', 'index.ts'))
 
 export const server = (version: string): string => `import { fero } from ${ENTRY}
 import { word } from './word.ts'

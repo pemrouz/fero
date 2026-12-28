@@ -2,7 +2,7 @@
 // told the run by the variable FERO_RUN, which its opens read.
 import { spawn } from 'node:child_process'
 import os from 'node:os'
-import { FIRST } from '../server/config.ts'
+import { FIRST, joining } from '../server/config.ts'
 import { Asked, type Command, Failed } from './ask.ts'
 import { runs } from './door.ts'
 import { AS, runHere } from './find.ts'
@@ -23,7 +23,7 @@ export const exec: Command = {
       throw new Asked(name === FIRST ? 'nothing runs in this folder' : `this folder has no run ${name}`, name === FIRST ? 'Start its server first.' : `Start it with fero run --as ${name}.`)
     }
     const [program = '', ...words] = ask.names
-    const child = spawn(program, words, { stdio: 'inherit', env: { ...process.env, FERO_RUN: r.run } })
+    const child = spawn(program, words, { stdio: 'inherit', env: joining(r.run) })
     // A terminal gives its Ctrl-C to the program too, which says when it ends.
     process.on('SIGINT', () => {})
     for (const sig of ['SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { child.kill(sig) })

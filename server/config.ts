@@ -688,6 +688,9 @@ const projectOn = (read: Read | null, call: Readonly<Record<string, unknown>>, r
 /** The variable that names a run, for a hint. */
 export const RUN_VAR = 'FERO_RUN'
 
+/** The variables of a program that is to join the run `run`: this process's, and that name. */
+export const joining = (run: string): Readonly<Record<string, string | undefined>> => ({ ...process.env, [RUN_VAR]: run })
+
 /** The script this process was started with. */
 export const script = (): string => process.argv[1] ?? ''
 

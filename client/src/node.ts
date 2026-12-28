@@ -57,11 +57,12 @@ export type Child = ChildProcess
 
 /**
  * Starts `file` with `args` in a child process of this Node.js, its standard input as `stdin`
- * says and its output piped (`fero.spawn`, `spawn.1`). Under a world it throws.
+ * says, its output piped, and its variables `env`, this process's when undefined (`fero.spawn`,
+ * `spawn.1`). Under a world it throws.
  */
-export const child = (file: string, args: readonly string[], stdin: 'pipe' | 'ignore'): Child => {
+export const child = (file: string, args: readonly string[], stdin: 'pipe' | 'ignore', env?: Readonly<Record<string, string | undefined>>): Child => {
   onlyLive('no child process is started under a world')
-  return spawn(globalThis.process.execPath, [file, ...args], { stdio: [stdin, 'pipe', 'pipe'] })
+  return spawn(globalThis.process.execPath, [file, ...args], { stdio: [stdin, 'pipe', 'pipe'], env: env as NodeJS.ProcessEnv | undefined })
 }
 
 /**
