@@ -214,10 +214,10 @@ export class Loop implements Runner {
   async #start(): Promise<Restart | Again> {
     try {
       const { client, groups, target, name } = this.#o
-      // A stop ends the wait, and the start's next read of a row or take fails, so it writes
-      // nothing more; a home row already sent is harmless.
-      const local = this.#localOf()
-      return await this.#orStop(restart({ client, groups, target: target.name, name, h: this.#h, local }))
+      // A stop ends the wait, and the start's next write or take fails, so it writes nothing
+      // more; a home row or a claim already sent is harmless.
+      const going = (): void => { if (this.#stopping) throw this.#stopped() }
+      return await this.#orStop(restart({ client, groups, target: target.name, name, h: this.#h, local: this.#localOf(), going }))
     } catch (e) {
       if (this.#stopping) return 'stopped'
       // Another name holds the name part: this name never derives here.
@@ -246,19 +246,17 @@ export class Loop implements Runner {
     })
   }
 
-  /** The local reads, with a row and a take that fail once `stop()` is called: a start reads its home row before it claims. */
+  #stopped(): FeroError { return refused('destroyed', this.#o.target.name, { detail: 'the deriver stopped' }) }
+
+  /** The local reads, with a take that fails once `stop()` is called. */
   #localOf(): Local {
     const local = this.#o.local
-    const stopped = (): FeroError => refused('destroyed', this.#o.target.name, { detail: 'the deriver stopped' })
     return {
       marks: (h) => local.marks(h),
-      row: (p, row) => {
-        if (this.#stopping) throw stopped()
-        return local.row(p, row)
-      },
+      row: (p, row) => local.row(p, row),
       rows: (p) => local.rows(p),
       taken: () => this.#orStop(local.taken()).then((x) => {
-        if (x === 'stopped') throw stopped()
+        if (x === 'stopped') throw this.#stopped()
       }),
       point: () => local.point(),
     }
@@ -309,6 +307,11 @@ export class Loop implements Runner {
       client: o.client, target: o.target, groups: o.groups, name: o.name, streams: this.#streams,
       joined: r.joined, home: r.home, end: (e) => { finish({ kind: 'fail', error: e }) }, say: this.#say,
     })
+    // A stop ends the issuer in the same turn, so a write fn makes right after it is not sent (2.1).
+    this.#over = (x) => {
+      finish(x)
+      if (x.kind === 'stop') iss.stop(this.#stopped())
+    }
     let reader: SourceReader | null = null
     try {
       // The reader's first end ends the life at once, even while fn runs.
@@ -364,7 +367,7 @@ export class Loop implements Runner {
     reader?.close()
     if (reader !== null) this.#lastRead = reader.place()
     iss.stop(why.kind === 'fail' ? why.error : why.kind === 'stop'
-      ? refused('destroyed', o.target.name, { detail: 'the deriver stopped' })
+      ? this.#stopped()
       : refused('expired', o.source.name, { detail: 'the source no longer keeps records the deriver has not read' }))
     this.#over = null
     this.#reader = null

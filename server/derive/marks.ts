@@ -80,6 +80,8 @@ export interface RestartOpts {
   /** The name's name part (2.2). */
   h: bigint
   local: Local
+  /** Asked before each write: it throws once the deriver is stopped, which writes nothing after (2.1). */
+  going?: () => void
 }
 
 /** The home slot of a reader name: the slot of its text (2.3; `joined-slots.2`). */
@@ -197,6 +199,10 @@ const answered = async (h: unknown): Promise<Ack> => {
 export const restart = async (o: RestartOpts): Promise<Restart> => {
   const { client, groups, target, name, h, local } = o
   const partition = partitionOf(target, h)
+  const put = (row: string, value: unknown, opts?: unknown): Promise<Ack> => {
+    o.going?.()
+    return answered(client.write(groups, [partition, row], 'update', value, opts))
+  }
   // Off, the life has no home slot: no home row, no barrier, and no home in the lowest or in the
   // issuer's bare marks (joined-slots.2; 6.2 pick 3).
   const home = rule('joined-slots.2', () => homeSlot(name), null)
@@ -207,10 +213,9 @@ export const restart = async (o: RestartOpts): Promise<Restart> => {
   // 2. Home and the barrier.
   const barrier = async (): Promise<void> => {
     if (home === null) return
-    const write = (): Promise<Ack> => answered(client.write(groups, [partition, homeRow(name)], 'update', { slot: home }, undefined))
-    let ack = await write()
+    let ack = await put(homeRow(name), { slot: home })
     // A done that was skipped gives no version to wait for: the row is written again (6.2 pick 3).
-    while (ack.version === undefined) ack = await write()
+    while (ack.version === undefined) ack = await put(homeRow(name), { slot: home })
     const want = readVersionText(ack.version)
     for (;;) {
       const seen = local.row(partition, homeRow(name))
@@ -233,7 +238,7 @@ export const restart = async (o: RestartOpts): Promise<Restart> => {
     let won = false
     try {
       // A done that was skipped is no win: another copy's answer is gone, and it may have been a conflict.
-      won = (await answered(client.write(groups, [partition, claimRow(h)], 'update', { name }, { if: { version: NEVER } }))).version !== undefined
+      won = (await put(claimRow(h), { name }, { if: { version: NEVER } })).version !== undefined
     } catch (e) {
       if (!(e instanceof FeroError)) throw e
     }

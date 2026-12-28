@@ -609,6 +609,43 @@ test('stop() while the home row is under way: its answer comes with the row appl
   assert.ok(!w.g.log.includes(`write ${claimRow(H)}`), 'nothing is written after the stop')
 })
 
+test('fn that stops its deriver and then writes sends nothing: the write is refused (2.1)', async () => {
+  const said: unknown[] = []
+  const w = await world((e, x) => {
+    if (e.value === 2) void x.loop.stop()
+    x.t.set([OUT], e.value, { from: e }).then(() => { said.push(e.value) }, () => { said.push('refused') })
+  })
+  await go(w, 8)
+  // Record 1 joins the slot, so record 2's write has nothing to wait for.
+  for (const v of [1, 2]) {
+    w.src.commit(0, [set(A0, v)])
+    await go(w, 8)
+  }
+  assert.ok(await settled(w.loop.done))
+  const sent = w.s.got.map((x) => x.ask.item).filter((i) => i?.kind === 'write' && i.write.change.rows[0] === OUT)
+  assert.equal(sent.length, 1, 'the write made after the stop was sent')
+  assert.deepEqual(said, [1, 'refused'])
+})
+
+test('stop() while the claim is under way: another process of the name wins it, and no home row is written again (2.1)', async () => {
+  const w = await world(() => undefined)
+  const claims = (): boolean => w.s.got.some((x) => x.ask.item?.kind === 'write' && x.ask.item.write.change.rows[1] === claimRow(H))
+  for (let i = 0; i < 20 && !claims(); i++) {
+    w.g.answer()
+    w.g.take()
+    await settle()
+    w.s.pump()
+  }
+  assert.ok(claims(), 'the claim is sent')
+  // The other process's claim commits first, and the stop comes before this one's answer.
+  w.g.put(partitionOf(TARGET, H), claimRow(H), { name: NAME })
+  assert.ok(await settled(w.loop.stop()))
+  const at = w.g.log.length
+  await go(w, 8)
+  const after = w.g.log.slice(at).filter((x) => x.startsWith('write '))
+  assert.deepEqual(after, [`write ${claimRow(H)}`], 'nothing but the claim already sent is written after the stop')
+})
+
 test('a SUB that throws closes the life\'s SUBs already open before the throw goes on', async () => {
   const { SourceReader } = await import('../reader.ts')
   const closed: number[] = []
