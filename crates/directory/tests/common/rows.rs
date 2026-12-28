@@ -4,7 +4,7 @@
 //! what a server or a client does.
 
 use directory::{Counts, Directory, Effect, Effects, Input, Takeover, Why, MAX_ENTRIES};
-use wire::frame::{HELLO, HINT, LISTING};
+use wire::frame::{CAP, HELLO, HINT, LISTING};
 use wire::link_heal::Link;
 
 use super::*;
@@ -24,6 +24,7 @@ pub const ROWS: Table = &[
     ("withdraw_machine_takes_only_the_machine", withdraw_machine_takes_only_the_machine),
     ("withdraw_of_nothing_changes_nothing", withdraw_of_nothing_changes_nothing),
     ("listing_keeps_announce_order", listing_keeps_announce_order),
+    ("listing_leaves_out_what_would_pass_a_frame", listing_leaves_out_what_would_pass_a_frame),
     ("lookup_answers_on_the_asking_link_only", lookup_answers_on_the_asking_link_only),
     ("down_drops_every_entry_of_the_link", down_drops_every_entry_of_the_link),
     ("silent_link_is_dropped_after_20_beats", silent_link_is_dropped_after_20_beats),
@@ -607,6 +608,26 @@ fn link_holds_at_most_4096_entries() -> Result<(), String> {
     same("a beat's effects", t.tick(1), vec![])?;
     t.announce(L2, "past", ID, B)?;
     same("another link's entry", t.lookup(L3, "past")?, list(&[B]))
+}
+
+/// `links.4` at the directory: a listing fits a frame, whatever was
+/// announced. An address or a machine with no room left for it is left
+/// out, and those after it are still listed.
+fn listing_leaves_out_what_would_pass_a_frame() -> Result<(), String> {
+    let cap = usize::try_from(CAP).map_err(|e| format!("{e}"))?;
+    let (x, y) = ("x".repeat(cap / 2), "y".repeat(cap / 2));
+    let mut t = T::new();
+    for (l, a) in [(L1, x.as_str()), (L2, y.as_str()), (L3, A)] {
+        t.announce(l, "orders", ID, a)?;
+        t.machine(l, &mach(u64::from(l), a, 1, 9))?;
+    }
+    same("the addresses", t.lookup(L1, "orders")? == list(&[&x, A]), true)?;
+    same("the machines", t.machines(L1)?.len(), 2)?;
+    for m in [&Link::LookupResource { number: 1, name: "orders" }, &Link::LookupMachines { number: 2 }] {
+        t.send(L1, &msg(m));
+        same("within a frame", t.sent(L1)?.len() <= cap, true)?;
+    }
+    Ok(())
 }
 
 /// The cap counts a link's own entries: a full link takes over no other
