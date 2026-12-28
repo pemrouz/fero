@@ -32,7 +32,9 @@ export const project = async (t: test.TestContext) => {
   fs.mkdirSync(dir)
   const write = (f: string, text: string): void => {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true })
-    fs.writeFileSync(path.join(dir, f), text)
+    // Whole at once, so that a run never reads half of it.
+    fs.writeFileSync(path.join(dir, `${f}.new`), text)
+    fs.renameSync(path.join(dir, `${f}.new`), path.join(dir, f))
   }
   write('package.json', '{ "name": "shop", "type": "module", "main": "server.ts" }')
   write('word.ts', 'export const word = \'hello\'\n')
