@@ -316,7 +316,7 @@ impl Server {
                 return Err(Refused::dir_condemned(life.files().condemn(&why)));
             }
         };
-        let kept = Arc::new(Kept::open(&retired, &cluster, life.files())?);
+        let kept = Arc::new(Kept::open(&retired, &cluster, life.files(), life.look()?)?);
         let first_chain = booted.start.next;
         // The names this dir holds an id for, which the front answers
         // `retry` while its app has not opened them (spec/HEAL.md 2.13).

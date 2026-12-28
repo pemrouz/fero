@@ -895,6 +895,16 @@ impl Look {
     pub fn holds(&self) -> bool {
         self.disk.file_id_of(&self.lock).is_ok_and(|id| id == self.id)
     }
+
+    /// Whether another process took the dir: `lock` names another file or
+    /// none. A look that fails says no: a disk that is gone took nothing.
+    #[must_use]
+    pub fn lost(&self) -> bool {
+        match self.disk.file_id_of(&self.lock) {
+            Ok(id) => id != self.id,
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+        }
+    }
 }
 
 /// A held lock with its lease thread, which touches it (`.7`).

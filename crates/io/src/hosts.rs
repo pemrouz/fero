@@ -20,6 +20,7 @@ use wire::link::Role;
 
 use crate::boot::read_whole;
 use crate::dir::{Files, Retired};
+use crate::lease::Look;
 use crate::names::Cluster;
 use crate::segment::full;
 use crate::Refused;
@@ -31,6 +32,7 @@ const HEAD: &str = "fero-hosts 1";
 #[derive(Debug)]
 pub struct Kept {
     files: Files,
+    look: Look,
     names: Vec<[u8; 16]>,
     me: usize,
     held: Mutex<Held>,
@@ -48,7 +50,7 @@ impl Kept {
     ///
     /// # Errors
     /// `config` with the disk's words, for a file that cannot be read.
-    pub fn open(retired: &[Retired], cluster: &Cluster, files: Files) -> Result<Kept, Refused> {
+    pub fn open(retired: &[Retired], cluster: &Cluster, files: Files, look: Look) -> Result<Kept, Refused> {
         let names: Vec<[u8; 16]> = cluster.members.iter().map(|m| m.name).collect();
         let mut disks = vec![None; names.len()];
         'folders: for folder in retired.iter().rev() {
@@ -64,7 +66,7 @@ impl Kept {
                 }
             }
         }
-        Ok(Kept { files, names, me: cluster.me, held: Mutex::new(Held { disks, next: 0 }) })
+        Ok(Kept { files, look, names, me: cluster.me, held: Mutex::new(Held { disks, next: 0 }) })
     }
 
     /// Each host's disk id, where one is kept (`NodeOpts.disks`).
@@ -78,8 +80,9 @@ impl Kept {
     /// Node.
     ///
     /// # Errors
-    /// `disk-full`, when there is no room for the file; `dir-condemned`, when
-    /// it cannot be written for another reason or flushed.
+    /// `disk-full`, when there is no room for the file; `dir-held`, when it
+    /// fails since another process took the dir; `dir-condemned`, when it
+    /// cannot be written for another reason or flushed.
     pub fn hello(&self, body: &[u8]) -> Result<(), Refused> {
         let Ok(h) = wire::link::hello(body) else { return Ok(()) };
         let Some(k) = self.names.iter().position(|n| *n == h.member) else { return Ok(()) };
@@ -95,7 +98,12 @@ impl Kept {
         held.next += 1;
         let disk = self.files.disk();
         let why = |e: &io::Error| format!("the hosts file {name} could not be kept: {e}");
-        let bad = |e: io::Error| Refused::dir_condemned(self.files.condemn(&why(&e)));
+        // Once the dir is taken over this life's folder has another name and
+        // every make fails: the lock is lost (`dir-lease.8`), not the disk.
+        let bad = |e: io::Error| match self.look.lost() {
+            true => self.files.taken(&format!("the hosts file {name} is not kept")),
+            false => Refused::dir_condemned(self.files.condemn(&why(&e))),
+        };
         // A flush that fails is never a full disk (`journal.12`).
         let unmade = |e: io::Error| if full(&e) { Refused::disk_full(why(&e)) } else { bad(e) };
         let h = self.files.create(&name).map_err(unmade)?;

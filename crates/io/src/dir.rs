@@ -513,6 +513,16 @@ impl Files {
         format!("{why}; the dir {} is condemned", self.folder.display())
     }
 
+    /// The stop once the lock no longer names this life's file: `so` says
+    /// what is not done for it.
+    #[must_use]
+    pub fn taken(&self, so: &str) -> Refused {
+        let folder = self.folder.display();
+        Refused::dir_held(format!(
+            "the dir of {folder} was taken over: its lock no longer names this life's file, so {so}"
+        ))
+    }
+
     /// Flushes the folder's names.
     ///
     /// # Errors

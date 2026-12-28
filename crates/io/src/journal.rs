@@ -1011,7 +1011,7 @@ impl Writer {
             return Err(self.condemn(&format!("a journal flush failed: {e}")));
         }
         if !self.look.holds() {
-            return Err(self.taken("no mark is posted"));
+            return Err(Stop::Held(self.files.taken("no mark is posted")));
         }
         let (mark, owns) = rule!("journal.2", (self.written, self.written_owns()), off = self.queued_last());
         self.marked = mark;
@@ -1055,7 +1055,11 @@ impl Writer {
     /// Asks the maker to name the next segment `n`.
     fn ask_for(&mut self, n: u64) -> Result<(), Stop> {
         self.asked = true;
-        self.ends.ask.send(n).map_err(|_| self.condemn("the segment maker stopped"))?;
+        if self.ends.ask.send(n).is_err() {
+            // It ends once a make failed, and said so first.
+            self.hear_maker()?;
+            return Err(self.condemn("the segment maker stopped"));
+        }
         self.ends.maker.unpark();
         Ok(())
     }
@@ -1078,20 +1082,11 @@ impl Writer {
     /// fails: that is the lock lost (`dir-lease.8`), not a bad disk.
     fn unmade(&self, e: &io::Error) -> Stop {
         let stop = self.condemn(&format!("the next journal segment could not be made: {e}"));
-        if self.look.holds() {
-            stop
+        if self.look.lost() {
+            Stop::Held(self.files.taken("no segment is made"))
         } else {
-            self.taken("no segment is made")
+            stop
         }
-    }
-
-    /// The stop once the lock no longer names this life's file: `so` says
-    /// what is not done for it.
-    fn taken(&self, so: &str) -> Stop {
-        Stop::Held(Refused::dir_held(format!(
-            "the dir of {} was taken over: its lock no longer names this life's file, so {so}",
-            self.files.folder().display()
-        )))
     }
 
     /// Takes the segment the maker named, waiting for it if it is not

@@ -43,6 +43,9 @@ pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
     ("no_room_to_name_a_segment_is_a_full_disk", no_room_to_name_a_segment_is_a_full_disk),
     ("no_room_for_the_hosts_file_is_a_full_disk", no_room_for_the_hosts_file_is_a_full_disk),
     ("a_maker_paused_through_a_takeover_stops_dir_held", a_maker_paused_through_a_takeover_stops_dir_held),
+    ("a_failing_make_during_a_takeover_stops_dir_held", a_failing_make_during_a_takeover_stops_dir_held),
+    ("a_first_hello_after_a_takeover_stops_dir_held", a_first_hello_after_a_takeover_stops_dir_held),
+    ("a_disk_that_is_gone_at_a_make_condemns", a_disk_that_is_gone_at_a_make_condemns),
     ("no_damage_loses_a_row_in_silence", no_damage_loses_a_row_in_silence),
     ("a_second_power_cut_loses_no_row_boot_gave", a_second_power_cut_loses_no_row_boot_gave),
     ("the_reader_keeps_up_with_the_segments", the_reader_keeps_up_with_the_segments),
@@ -398,6 +401,87 @@ fn a_maker_paused_through_a_takeover_stops_dir_held() -> Result<(), String> {
         });
         check!(matches!(stop, Ok((_, Stop::Held(_)))), "{file}: the paused holder's stop: {stop:?}");
     }
+    Ok(())
+}
+
+/// `dir-lease.8` and `journal.12`: a process paused with its maker in a
+/// make and its journal in the write that asks for the next segment. When it
+/// wakes after a takeover the maker may fail and end before the ask: the
+/// lock is lost, and the disk is not bad.
+fn a_failing_make_during_a_takeover_stops_dir_held() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, o) = m.life()?;
+    let make = d.pause(&[Call::CreateNew], "spare-1-2");
+    let j = journal(&o, booted(&o)?.start)?;
+    let mut r = Rows::from(1);
+    check!(make.arrived(), "the second spare was never made");
+    let mut end = HEAD;
+    loop {
+        let row = r.entries(GA, 1, 4000);
+        end += row[0].bytes();
+        if JD.segment - end < JD.margin {
+            let write = d.pause(&[Call::WriteAt], SEG);
+            send(&j, row, true)?;
+            check!(write.arrived(), "the last row was never written");
+            let (_d2, _o2) = m.life()?;
+            make.go();
+            // The maker's end is no call of the disk's: it needs a moment.
+            thread::sleep(Duration::from_millis(100));
+            write.go();
+            break;
+        }
+        write_all(&j, &row, 1)?;
+    }
+    let stop = stopped(&j);
+    check!(matches!(stop, Ok((_, Stop::Held(_)))), "the paused holder's stop: {stop:?}");
+    Ok(())
+}
+
+/// `dir-lease.8` and `journal.12`: a process paused as it keeps a peer's
+/// first `HELLO` wakes after another took the dir and renamed its folder.
+/// The hosts file fails since the folder is gone: the server stops
+/// `dir-held`, and calls no disk bad.
+fn a_first_hello_after_a_takeover_stops_dir_held() -> Result<(), String> {
+    let (mut m, other) = (Machine::new(), Scratch::new());
+    let hosts = ports(2);
+    let (halts, others): (Halts, Halts) = Default::default();
+    let d = m.process();
+    let kept = d.pause(&[Call::CreateNew], "hosts-*");
+    let mut o = server_opts(&m.dir, &hosts, 0, &halts);
+    o.disk = Arc::<FaultDisk>::clone(&d);
+    let s = Server::start(o).map_err(|e| format!("the start: {e}"))?;
+    let peer = Server::start(server_opts(&other, &hosts, 1, &others)).map_err(|e| format!("the peer: {e}"))?;
+    let came = (0..5).any(|_| kept.arrived());
+    // The whole process is paused, its lease thread too.
+    let lease = d.pause(&[Call::ReadSmall], "lock");
+    let taken = m.life().map(|_| ());
+    kept.go();
+    let halted = super::server::turn_until(&s, 10_000, |_| !super::server::halted(&halts).is_empty());
+    let stop = super::server::halted(&halts);
+    drop(lease);
+    let _ = (s.stop(), peer.stop());
+    check!(came && taken.is_ok(), "the hosts file: {came}, the takeover: {taken:?}");
+    check!(halted && stop[0].contains("dir-held"), "the paused holder stopped {stop:?}");
+    Ok(())
+}
+
+/// `.12`: a disk that is gone, so every call on it fails, the look at the
+/// lock too. The make that finds it stops the journal `dir-condemned` with
+/// the disk's own words: nobody took the dir over.
+fn a_disk_that_is_gone_at_a_make_condemns() -> Result<(), String> {
+    let (dir, gone) = (Scratch::new(), AtomicBool::new(false));
+    let o = open_hooked(&dir, move |op, path| {
+        if op == Call::CreateNew && path.ends_with("spare-1-2") {
+            gone.store(true, Ordering::Release);
+        }
+        match gone.load(Ordering::Acquire) {
+            true => Err(io::Error::from_raw_os_error(nix::errno::Errno::EIO as i32)),
+            false => Ok(()),
+        }
+    })?;
+    let j = small(&o, &booted(&o)?)?;
+    let stop = stopped(&j);
+    check!(matches!(&stop, Ok((_, Stop::Condemned(_)))), "the disk is gone, and the journal's stop: {stop:?}");
     Ok(())
 }
 
