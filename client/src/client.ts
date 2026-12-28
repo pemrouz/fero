@@ -746,7 +746,7 @@ export class Client {
     const empty = ans.check?.groups.find((g) => g.members.length === 0)
     if (empty !== undefined) throw new LinkFault(`a check's answer whose group ${empty.number} has no member`)
     if (sent.attempt === null) this.#opens.answer(link, sent.hint, ans)
-    else this.#attempts.answer(link, sent.attempt, sent.copy, ans)
+    else this.#attempts.answer(link, sent, ans)
   }
 
   /**

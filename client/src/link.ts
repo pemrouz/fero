@@ -25,8 +25,11 @@ import { type Hint } from './opens.ts'
 import { type Attempt } from './attempt.ts'
 import { type Sub } from './subs.ts'
 
+/** A copy of an attempt on a link; `check`: it carried the resource check. */
+export interface SentCopy { attempt: Attempt, copy: number, left: boolean, hint: null, check: boolean }
+
 /** What one ask on a link is: a copy of an attempt, or an open's hint. */
-export type Sent = { attempt: Attempt, copy: number, left: boolean, hint: null } | { attempt: null, copy: number, left: boolean, hint: Hint }
+export type Sent = SentCopy | { attempt: null, copy: number, left: boolean, hint: Hint }
 
 /** A link's state: asked for and not up yet, up, or closed for good. */
 export type LinkState = 'dialing' | 'up' | 'closed'
@@ -46,7 +49,7 @@ export class Link {
   next = 0
   /** Each ask out on it with no answer yet, by ask number. */
   readonly asks = new Map<number, Sent>()
-  /** The resources whose check rode an ASK here (2.2, "A check on every link"). */
+  /** The resources whose check rode an ASK here and was not refused (2.2, "A check on every link"). */
   readonly checked = new Set<string>()
   /** The resources whose check was answered here: a `SUB` goes only on such a link (2.2, 2.8). */
   readonly known = new Set<string>()

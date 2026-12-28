@@ -103,7 +103,7 @@ The steps (`open.2`):
 
 A failed open is forgotten, so the next open of the name starts again.
 
-**A check on every link.** The first `ASK` for a resource on a new link carries the resource check. A `SUB` never carries one, and goes only on a link where the check was answered: a hint goes first. A check on a `SUB` would have nothing to answer it, since a resume gets no `SNAP`.
+**A check on every link.** The first `ASK` for a resource on a new link carries the resource check. A check that did not pass, as `retry` from a server whose app has not opened the resource yet, rides the next copy there again. Until one passes there, `wrong-cluster` to an ask with no check is no verdict: the attempt goes again after the not-now wait. A `SUB` never carries one, and goes only on a link where the check was answered: a hint goes first. A check on a `SUB` would have nothing to answer it, since a resume gets no `SNAP`.
 
 **The handle** is `{ name, data, set, remove, touch, batch, destroy }`, one an open. `destroy()` gives true the first time. It answers only this handle's writes and calls in flight, `destroyed`: outcome `unknown` once a copy left, else `refused`, and their numbers become holes (2.4). The resource ends with its last handle: its selections end, reads in flight reject `destroyed`, and a later write is `destroyed` at issue. Links close only with the client's last resource; then `#sessions` is forgotten and the lease stops, and the next open starts as the first did (`open.6`).
 

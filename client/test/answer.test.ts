@@ -347,3 +347,32 @@ test('a copy answered not taken clears only itself: after it, a lost copy and a 
   await answer(s, g2, { code: 124 })
   assert.deepEqual(await codeOf(h), ['wrong-cluster', 'unknown'], 'copy 1 left with no answer, so it may have been taken')
 })
+
+test('a check answered retry did not pass, so the next copy carries it again, and a wrong-cluster to an ask with no check before one passed is not final: a write to a server whose app opens late ends done (2.2; spec/HEAL.md 2.13)', async () => {
+  const { s, f } = await manual()
+  const from = s.got.length
+  // The leader of group 1, whose link is new.
+  const [k1, k2] = [keyIn(1), keyIn(1, 1)]
+  const writes = [f.set([k1], 1), f.set([k2], 2)]
+  /** The server before its app's open: `retry` to an ask with the check, and to an id alone `wrong-cluster` (crates/kernel/src/route.rs). */
+  const early = async (): Promise<void> => {
+    for (const g of s.got.slice(from).filter((x) => !x.answered)) s.reply(g, g.ask.check === null ? { code: 124 } : { code: 142, retryAfter: 100, check: null })
+    s.flush()
+    await settle()
+  }
+  await settle()
+  for (let i = 0; i < 4; i++) {
+    await early()
+    for (const [n, w] of writes.entries()) assert.equal(await settled(w), false, `round ${i}: write ${n + 1} waits for the app's open`)
+    s.tick(100)
+    await settle()
+  }
+  // The app opens the resource.
+  for (let i = 0; i < 4 && s.client.open.length > 0; i++) {
+    for (const g of s.got.slice(from).filter((x) => !x.answered)) s.reply(g, { version: { epoch: 0, seq: 1 } })
+    s.flush()
+    s.tick(100)
+    await settle()
+  }
+  assert.deepEqual((await Promise.all(writes)).map((a) => a.key), [[k1], [k2]])
+})

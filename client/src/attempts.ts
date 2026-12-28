@@ -15,7 +15,7 @@ import { CALL_MS, callTarget, pastDeadline, unknownIsFinal } from './call.ts'
 import { FeroError, NEVER_LEFT, refused } from './error.ts'
 import { Ack, Handle } from './handle.ts'
 import { type Key } from './key.ts'
-import { type Link, LinkFault, type Links } from './link.ts'
+import { type Link, LinkFault, type Links, type SentCopy } from './link.ts'
 import { type Holder, type Opens, type Resource, SESSIONS } from './opens.ts'
 import { Queue } from './queue.ts'
 import { NOT_NOW_MS, notNow } from './route.ts'
@@ -283,10 +283,11 @@ export class Attempts {
     if (a.copies > 0 && !a.clear) a.unsure = true
     a.clear = false
     const copy = a.copies++
+    const check = !link.checked.has(res.name)
     const head: Omit<AskHead, 'ask'> = {
       kind: a.kind === 'call' ? 'call' : 'write',
       resource: res.id,
-      check: link.checked.has(res.name) ? null : { name: res.name, version: VERSION, incarnation: res.incarnation },
+      check: check ? { name: res.name, version: VERSION, incarnation: res.incarnation } : null,
       // Worked out again for each copy: a number can become a hole between two.
       numbers: numbersOf(a),
       copy,
@@ -297,7 +298,7 @@ export class Attempts {
       rows: a.rows.slice(),
       path: a.path.slice(),
     }
-    link.ask(head, bodyOf(a, this.#tally), { attempt: a, copy, left: false, hint: null })
+    link.ask(head, bodyOf(a, this.#tally), { attempt: a, copy, left: false, hint: null, check })
     link.checked.add(res.name)
     a.state = 'out'
     a.at = now + span
@@ -371,7 +372,7 @@ export class Attempts {
    * One answer to a copy of `a`, by 2.4's table. Only the latest copy's counts
    * (`client-sessions.1`). A LinkFault leaves the copy out on the link, which is then lost.
    */
-  answer(link: Link, a: Attempt, copy: number, ans: Answer): void {
+  answer(link: Link, { attempt: a, copy, check }: SentCopy, ans: Answer): void {
     // A version rides a done answer to a write, but for a skipped one and a bare mark's (SHAPES 7.5 field 4).
     if (ans.code === DONE && a.kind === 'write' && ans.version === null && !ans.skipped) throw new LinkFault('a write\'s done with no version')
     if (ans.code === DONE && a.kind === 'mark' && ans.version !== null) throw new LinkFault('a bare mark\'s done with a version')
@@ -384,6 +385,9 @@ export class Attempts {
     // one that names another took an ask that was not its own.
     if (ans.check !== null && res !== undefined && this.#opens.otherId(res, ans.check)) throw new LinkFault('a check\'s answer naming another resource id')
     link.asks.delete(ans.ask)
+    // A check with no answer did not pass, as at a server whose app has not opened the resource yet
+    // (`retry`; spec/HEAL.md 2.13), so the next copy there carries it again.
+    if (check && ans.check === null) link.checked.delete(a.resource)
     const fresh = ans.check === null || res === undefined ? [] : this.#opens.learn(res, link, ans.check)
     // A position seen: a write's version, a conflict's current version (`positions.2`). A
     // fenced's current is a lock's token, a version of another row's write, maybe in another
@@ -438,6 +442,13 @@ export class Attempts {
         else this.#again(a, 0)
         return
       case WRONG_CLUSTER:
+        // An ask with no check names an id alone, and a server whose app has not opened it yet
+        // refuses that. It says nothing until a check passed on this link: it goes again with one.
+        if (!check && !link.known.has(a.resource)) {
+          a.clear = true
+          this.#again(a, 0, true)
+          return
+        }
         // A failed check: the ask went no further, so its number is a hole on any copy; but a copy
         // before it may have been taken.
         this.#end(a, false, refusal(a, ans, a.unsure ? 'unknown' : 'refused'), true)
