@@ -405,46 +405,6 @@ def look(d, warn):
     return out
 
 
-P11_AGE = re.compile(r'^perf11 age: p50 (\d+) p99 (\d+) most (\d+) of (\d+) deliveries', re.M)
-P11_BATCHES = re.compile(r'^perf11 batches: .* (\S+) writes a batch', re.M)
-WAIT_SAID = re.compile(r'^server 2: dials .* wait (\d+)$', re.M)
-WAITS = (0, 2000, 5000)
-
-
-def wait(d, warn):
-    """The wait before a delivery (client DESIGN 2.10, "The wait before a frame"): PERF-11 at each wait, side by side; nothing if the step has not run."""
-    if not os.path.isdir(d):
-        return []
-    out = ['## The wait before a delivery (after part 2)', warn,
-           'PERF-11 with server 2\'s link threads holding a client link\'s deliveries up to a wait after its last write (`wait=` in µs), each wait in turn, three rounds, each run after the idle check. '
-           'A delivery\'s age is the watcher\'s clock less its writer time, from second 3 on, so up to a tick (5 ms) over the real one at every wait. Recorded for the owner\'s pick of a default, never judged.', '',
-           '| Run | Wait | A core-second | Writes a batch | Age p50 | p99 | most | Says |', '|---|---|---|---|---|---|---|---|']
-    mids = {}
-    for w in WAITS:
-        for r in (1, 2, 3):
-            t = read(os.path.join(d, 'perf11-wait%d-%d.txt' % (w, r)))
-            if not t:
-                out.append('| %d | %d µs | (not run) | | | | | |' % (r, w))
-                continue
-            m, a, b, said = P11.search(t), P11_AGE.search(t), P11_BATCHES.search(t), WAIT_SAID.search(t)
-            void = 'server 2 ran with no wait said' if not said else ('server 2 ran with %s µs' % said.group(1) if int(said.group(1)) != w else '')
-            says = P11_SAYS.search(t)
-            out.append('| %d | %d µs | %s | %s | %s | %s | %s | %s |' % (
-                r, w, m.group(6) if m else '-', b.group(1) if b else '-', a.group(1) if a else '-', a.group(2) if a else '-',
-                a.group(3) if a else '-', void or (says.group(1) if says else '-')))
-            if m and a and not void:
-                mids.setdefault(w, []).append((int(m.group(6)), int(a.group(1)), int(a.group(2))))
-    out.append('')
-    for w in WAITS:
-        got = mids.get(w, [])
-        if len(got) == 3:
-            mid = lambda k: sorted(x[k] for x in got)[1]
-            out.append('- %d µs: middle %d a core-second; age p50 %d ms, p99 %d ms (each the middle of three)' % (w, mid(0), mid(1), mid(2)))
-        else:
-            out.append('- %d µs: %d of 3 runs read' % (w, len(got)))
-    return out + ['']
-
-
 SERIES = (('p4-real', 'P4\'s batch line'), ('perf08', 'PERF-08'), ('perf09', 'PERF-09'), ('perf11', 'PERF-11'))
 
 
@@ -576,7 +536,6 @@ def main(d):
         out += dials(os.path.join(d, 'dials'), warn)
         out += look(os.path.join(d, 'meter'), warn)
         out += sitting(d, warn)
-        out += wait(os.path.join(d, 'wait'), warn)
         out += ['## Part 2\'s rows that wait', warn, '| Row | Waits on |', '|---|---|'] + ['| %s | %s |' % w for w in WAITING] + ['']
 
     rows = wincpu(d)

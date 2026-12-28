@@ -162,6 +162,11 @@ fn hint(ask: u64) -> Vec<u8> {
 /// A path call of method `m` on `["<a partition of g>", "r"]` of `ORDERS`,
 /// ask `ask`, number 1 in stream 5, with a check that passes.
 fn call(ask: u64, g: u16) -> Vec<u8> {
+    call_of(ask, g, 5)
+}
+
+/// The same in stream `stream`.
+fn call_of(ask: u64, g: u16, stream: u64) -> Vec<u8> {
     let p = part(g);
     let mut path = Vec::new();
     wire::change::put_key(&mut path, &[Step::Text(&p), Step::Text("r")], &[]);
@@ -170,7 +175,7 @@ fn call(ask: u64, g: u16) -> Vec<u8> {
         kind: AskKind::Call,
         resource: [0; 16],
         check: Some(Check { name: ORDERS, version: 1, incarnation: 0 }),
-        stream: 5,
+        stream,
         number: 1,
         floor: 0,
         copy: 0,
@@ -1304,6 +1309,31 @@ fn forms_2_3_4_and_7_a_lapse_in_two_phases() {
     w.ts[3].send(LINK, &write(5, ORDERS, &[&p, "r"], s, 3));
     w.ts[3].commit(ORDERS, 0);
     assert_eq!(w.ts[3].said(), [(LINK, 5, LAPSED)]);
+    for t in &w.ts {
+        t.done();
+    }
+}
+
+/// A call is an attempt too (`client-sessions.5`): one of a session whose
+/// lapse is coming is held as a write is, not taken, so it runs no handler
+/// after the lapse applied, and it is told `lapsed` after form 7.
+#[test]
+fn a_call_of_a_session_whose_lapse_is_coming_is_held() {
+    let mut w = lapse_world();
+    let s = session(0, 1);
+    lapse_proposed(&mut w, s);
+    w.ts[1].commit(SESSIONS, 0);
+    let held = w.carry();
+    // Form 3: the lapse applies on its thread, and form 7 is on its way to
+    // `ORDERS`' thread when the call comes there.
+    w.ts[1].hand(&held[0]);
+    w.ts[3].send(LINK, &call_of(1, 0, s));
+    assert_eq!(w.ts[3].proposed(ORDERS, 0), 0, "held: no take after the lapse applied");
+    w.carry();
+    w.ts[3].commit(ORDERS, 0);
+    assert_eq!(w.ts[3].said(), [(LINK, 1, LAPSED)]);
+    let (up, _) = w.ts[3].gather();
+    assert!(!kinds(&up).contains(&CALL), "the call goes up to no handler");
     for t in &w.ts {
         t.done();
     }

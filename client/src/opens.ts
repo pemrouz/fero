@@ -78,19 +78,27 @@ export class Opens {
   readonly #reads: Selections
   readonly #finder: Finder
   readonly #learned: (res: Resource, fresh: readonly number[]) => void
+  readonly #over: () => void
   readonly #resources = new Map<string, Resource>()
   #hints: Hint[] = []
 
-  /** `learned` is told each check's answer taken: the resource, whose routes are known now, and its groups with a new leader. */
-  constructor(net: Net, links: Links, reads: Selections, finder: Finder, learned: (res: Resource, fresh: readonly number[]) => void) {
+  /**
+   * `learned` is told each check's answer taken: the resource, whose routes are known now, and its
+   * groups with a new leader. `over` is told when the last app's resource ended or failed.
+   */
+  constructor(net: Net, links: Links, reads: Selections, finder: Finder, learned: (res: Resource, fresh: readonly number[]) => void, over: () => void) {
     this.#net = net
     this.#links = links
     this.#reads = reads
     this.#finder = finder
     this.#learned = learned
+    this.#over = over
   }
 
   get(name: string): Resource | undefined { return this.#resources.get(name) }
+
+  /** Every app's resource, `#sessions` left out. */
+  apps(): Resource[] { return [...this.#resources.values()].filter((r) => r.name !== SESSIONS) }
 
   /** Opens `name` on its `hosts`, or, with none, through `rendezvous`: its hint goes at the next drain. */
   add(name: string, hosts: readonly string[], rendezvous: readonly string[]): Resource {
@@ -306,6 +314,20 @@ export class Opens {
       this.#forget(r)
       if (r.name !== SESSIONS) this.#emit(r, { kind: 'failed', error })
     }
+    this.#last()
+  }
+
+  /**
+   * With no app's resource left, `#sessions` is forgotten too, and the next open starts as the
+   * first did, maybe at other `hosts` (2.2, "The handle").
+   */
+  #last(): void {
+    if (this.apps().length > 0) return
+    this.#resources.clear()
+    this.#finder.clear()
+    for (const h of this.#hints) h.state = 'done'
+    this.#hints = []
+    this.#over()
   }
 
   #forget(res: Resource): void {
@@ -332,18 +354,11 @@ export class Opens {
     this.#again(h, AGAIN_MS)
   }
 
-  /**
-   * Ends `res`, its open refused `destroyed` if it had not resolved. Gives whether it was the last:
-   * then `#sessions` is forgotten too, and the next open starts as the first did.
-   */
-  end(res: Resource): boolean {
+  /** Ends `res`, its open refused `destroyed` if it had not resolved. */
+  end(res: Resource): void {
     res.destroyed = true
     this.#forget(res)
     this.#emit(res, { kind: 'failed', error: refused('destroyed', res.name, { detail: 'destroy() before the open resolved' }) })
-    if ([...this.#resources.keys()].some((n) => n !== SESSIONS)) return false
-    this.#resources.clear()
-    this.#finder.clear()
-    this.#hints = []
-    return true
+    this.#last()
   }
 }

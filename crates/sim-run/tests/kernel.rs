@@ -385,7 +385,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         ),
         ("row-store.2", &["drop (E5)", "apply-rows (E7)", "gain (E8)", "mark-bare (KM4)", "mark-new-leader (KM7)"]),
         ("row-store.3", &["reads (E13)"]),
-        ("row-store.4", &["listen (E13)"]),
+        ("row-store.4", &["listen (E13)", "reads (E13)"]),
         ("row-store.9", &["apply-rows (E7)", "gain (E8)", "loss (E9)", "cut (E10)"]),
         (
             "row-version.1",

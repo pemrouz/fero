@@ -225,7 +225,7 @@ test('T2: a name that can have no rung reads the global rung alone (config-casca
   assert.deepEqual(c.seeds(), ['g:1'])
 })
 
-test('T2: a name has a rung when, lowercased, it is letters and digits alone and no key\'s name (rungOf; config-cascade.1)', () => {
+test('T2: a name has a rung when, lowercased, it is letters and digits alone and no key\'s first word (rungOf; config-cascade.1)', () => {
   assert.equal(rungOf('Orders'), 'orders')
   assert.equal(rungOf('orders2'), 'orders2')
   for (const name of ['orders-2', 'my_orders', 'a.b', '', 'öl', 7, null]) assert.equal(rungOf(name), null, String(name))
@@ -233,6 +233,8 @@ test('T2: a name has a rung when, lowercased, it is letters and digits alone and
   // read (a path that starts with a key is read as that key): the frame's rule, which V4-10 has
   // for keys that hold groups, is held on rungOf itself.
   for (const key of ['server', 'Hosts', 'DIR', 'project', 'me', 'listen', 'copies', 'standbys', 'methods']) assert.equal(rungOf(key), null, key)
+  // A key of several words is spelled from its first, so that word is no name's rung either.
+  for (const word of ['deliver', 'Link', 'spin']) assert.equal(rungOf(word), null, word)
 })
 
 // ── T3, a key in a wrong layer (`config-cascade.2`) ─────────────────────────────────────────
@@ -339,6 +341,42 @@ test('T4: fero.server reads rendezvous, one ip:port, from any layer; none is no 
     isConfig(serverSettings({ ...BASE, rendezvous: bad }, sources()), /rendezvous .* from the call: it must be one address, ip:port/)
   }
   isConfig(openConfig('orders', {}, false, sources({ argv: ['--fero.orders.rendezvous=127.0.0.1:1'] })), /rendezvous/)
+})
+
+test('T4: fero.server reads the keys that tune it from any layer, each in its range; none is the shell\'s own (CONFIG, "When a number is a key")', () => {
+  assert.deepEqual(notError(serverSettings({ ...BASE, deliver: { wait: { ms: 2 } }, link: { threads: 1 }, spin: { us: 0 } }, sources())),
+    { ...BASE, 'deliver.wait.ms': 2, 'link.threads': 1, 'spin.us': 0 })
+  // A flag dotted, a variable at `_`, a file nested or dotted; the flag over the variable over the file.
+  const file = { files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt({ deliver: { wait: { ms: 7 } }, 'link.threads': 4, spin: { us: 9 } }) } }
+  assert.deepEqual(notError(serverSettings(BASE, sources(file))), { ...BASE, 'deliver.wait.ms': 7, 'link.threads': 4, 'spin.us': 9 })
+  const env = { FERO_DELIVER_WAIT_MS: '0', FERO_LINK_THREADS: '2', FERO_SPIN_US: '1000' }
+  assert.deepEqual(notError(serverSettings(BASE, sources({ ...file, env }))), { ...BASE, 'deliver.wait.ms': 0, 'link.threads': 2, 'spin.us': 1000 })
+  assert.deepEqual(notError(serverSettings(BASE, sources({ ...file, env, argv: ['--fero.deliver.wait.ms=1000', '--FERO.Spin.US', '5'] }))),
+    { ...BASE, 'deliver.wait.ms': 1000, 'link.threads': 2, 'spin.us': 5 })
+  const none = notError(serverSettings(BASE, sources()))
+  for (const key of ['deliver.wait.ms', 'link.threads', 'spin.us']) assert.equal(key in none, false, key)
+  // Each value in its range, a whole number; text only in a flag or a variable.
+  for (const [k, v] of [['deliver.wait.ms', 1001], ['deliver.wait.ms', -1], ['deliver.wait.ms', 2.5], ['spin.us', 1001], ['spin.us', '5'], ['link.threads', 3], ['link.threads', 0]] as const) {
+    const [a, b] = k.split('.') as [string, string]
+    const call = k === 'deliver.wait.ms' ? { deliver: { wait: { ms: v } } } : { [a]: { [b]: v } }
+    isConfig(serverSettings({ ...BASE, ...call }, sources()), new RegExp(`${k.replaceAll('.', '\\.')} .* from the call: it must be`))
+  }
+  isConfig(serverSettings(BASE, sources({ env: { FERO_DELIVER_WAIT_MS: '5ms' } })), /deliver\.wait\.ms "5ms" from FERO_DELIVER_WAIT_MS/)
+  isConfig(serverSettings(BASE, sources({ argv: ['--fero.link.threads=3'] })), /link\.threads "3" from --fero\.link\.threads: it must be 1, 2 or 4/)
+  // A process's key: no name rung, in any spelling, met at the open of that name.
+  isConfig(openConfig('shop', {}, false, sources({ argv: ['--fero.shop.deliver.wait.ms=2'] })), /deliver\.wait\.ms from --fero\.shop\.deliver\.wait\.ms, a name's rung/)
+  isConfig(openConfig('shop', {}, false, sources({ env: { FERO_SHOP_SPIN_US: '0' } })), /spin\.us from FERO_SHOP_SPIN_US, a name's rung/)
+  // A name under a key, a key's words cut short or misspelled, and an object the call does not take.
+  isConfig(serverSettings(BASE, sources({ argv: ['--fero.deliver.wait.ms.x=2'] })), /a longer name under the key deliver\.wait\.ms/)
+  isConfig(serverSettings(BASE, sources({ argv: ['--fero.deliver.wait=2'] })), /the unknown option --fero\.deliver\.wait/)
+  const typo = serverSettings(BASE, sources({ env: { FERO_DELIVER_WIAT_MS: '2' } }))
+  isConfig(typo, /the unknown option FERO_DELIVER_WIAT_MS/)
+  assert.match((typo as FeroError).hint, /did you mean deliver\.wait\.ms\?/)
+  isConfig(serverSettings({ ...BASE, deliver: { wiat: { ms: 2 } } }, sources()), /the option deliver\.wiat on fero\.server/)
+  isConfig(serverSettings({ ...BASE, spin: 5 }, sources()), /the option spin on fero\.server/)
+  // A file that spells one name twice, nested and dotted.
+  const twice = { files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt({ spin: { us: 1 }, 'spin.us': 2 }) } }
+  isConfig(serverSettings(BASE, sources(twice)), /holds one key twice, as spin\.us and spin\.us/)
 })
 
 // ── T5, unknown names (`config-cascade.2`) ──────────────────────────────────────────────────

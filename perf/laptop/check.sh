@@ -305,7 +305,7 @@ while read -r r v p _; do
   case $v in code) sw="50 wake 500" q=0.4$r h=0.15 ;; none) sw="0 wake 0" q=0.3$r h=0.15 ;; *) sw="500 wake 500" q=0.2$r h=0.45 ;; esac
   {
     for i in 0 1 2; do
-      echo "server $i: dials threads 2 ready 65536 spin $sw hold 16 wait 0"
+      echo "server $i: dials threads 2 ready 65536 spin $sw hold 16 wait 5000"
       [ "$p" = p4-real ] || echo "server $i: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0"
     done
     case $p in
@@ -341,32 +341,6 @@ for want in '## The cut round against 0123abcd, the commit before it (after part
   "turns shared against base: middle 1 against the base's worst 2 a core-second, higher is better: worse" \
   '### PERF-09' '(not run)'; do
   grep -qxF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sitting's section lacks: $want"; exit 1; }
-done
-# The wait's section: each run's ratio and ages beside its wait, a run whose server 2 said another
-# wait shown void, and each wait's middles once its three runs read.
-mkdir -p "$fake/wait"
-for w in 0 2000 5000; do
-  for r in 1 2 3; do
-    said=$w
-    [ "$w$r" = 50003 ] && said=0
-    {
-      echo "pin perf11"
-      echo "server 2: dials threads 2 ready 65536 spin 50 wake 500 hold 16 wait $said"
-      echo "perf11: delivered 9 over seconds 3 to 13, 9 a second; server 2's CPU 1.0 s over them; $((1000000 + w + r)) a core-second against 3000000"
-      echo "perf11 batches: server 2 built 9000 batches for 140000 writes answered, 15.56 writes a batch (recorded)"
-      echo "perf11 age: p50 $((2 + w / 1000)) p99 $((8 + w / 1000 + r)) most 20 of 900 deliveries (recorded)"
-      echo "perf11: under its bar, a miss (judged)"
-      echo "ended 2026-12-28T05:00:00Z, load 1.00 1.00 1.00"
-    } > "$fake/wait/perf11-wait$w-$r.txt"
-  done
-done
-python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
-for want in '## The wait before a delivery (after part 2)' \
-  '| 2 | 2000 µs | 1002002 | 15.56 | 4 | 12 | 20 | under its bar |' \
-  '| 3 | 5000 µs | 1005003 | 15.56 | 7 | 16 | 20 | server 2 ran with 0 µs |' \
-  '- 2000 µs: middle 1002002 a core-second; age p50 4 ms, p99 12 ms (each the middle of three)' \
-  '- 5000 µs: 2 of 3 runs read'; do
-  grep -qxF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the wait's section lacks: $want"; exit 1; }
 done
 # A function named twice in run.sh: the later one wins, silently.
 twice=$(sed -n 's/^\([a-z_0-9]*\)() .*/\1/p' "$LAP/run.sh" | sort | uniq -d)
@@ -452,4 +426,4 @@ sh "$ROOT/perf/pins/selftest.sh" | tail -1 | grep -qx 'ok pins selftest' || { ec
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done
-echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways, the dials, PERF-09's look, the cut round's sitting, the wait and perf/pins's readers"
+echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways, the dials, PERF-09's look, the cut round's sitting and perf/pins's readers"

@@ -52,11 +52,11 @@ export class Behind {
     this.#take((w) => w.res === res && !this.#behind(w)).forEach((w) => { w.go() })
   }
 
-  /** Ends each `set(fn)` that waits for handle `h`, or, at its resource's last handle, for any or none. */
-  stop(h: Holder, last: boolean): void {
-    for (const w of this.#take((x) => x.fn !== undefined && (x.fn.holder === h || (last && x.res === h.res.name)))) {
+  /** Ends each `set(fn)` that waits for handle `h`, or, with none, for any or none of `res`: `what` ended it. */
+  stop(res: string, h: Holder | null, what: string): void {
+    for (const w of this.#take((x) => x.fn !== undefined && (h === null ? x.res === res : x.fn.holder === h))) {
       // None of its writes is out, so it ends refused.
-      w.fn?.stop(refused('destroyed', w.res, { key: [w.row], detail: 'destroy() while set(fn) waited to read again' }))
+      w.fn?.stop(refused('destroyed', w.res, { key: [w.row], detail: `${what} while set(fn) waited to read again` }))
     }
   }
 

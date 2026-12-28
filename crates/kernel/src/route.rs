@@ -140,18 +140,25 @@ impl Node {
         for (number, group) in groups {
             asks.clear();
             asks.extend(judge.iter().filter(|j| j.0 == number && j.1 == group).map(|j| j.2));
-            // An ask that does not fit what is left of the open batch stops
-            // the step (`links.4`): the group seals, and the asks from it on
-            // are stepped again, into the next batch.
-            let mut from = 0;
-            loop {
-                self.step_judged(number, group, Input::Asks(&asks[from..]), "kernel: a resource routed to is open");
-                let full = self.fx.full;
-                self.answers(number, out);
-                let Some(at) = full else { break };
-                from += ix(at);
-                self.seal_full(number, group, out);
-            }
+            self.judge_group(number, group, &asks, "kernel: a resource routed to is open", out);
+        }
+    }
+
+    /// Group `group` of the resource numbered `number` judges `asks`, and
+    /// their answers go out; `open` is as [`Node::step_judged`]'s. An ask
+    /// that does not fit what is left of the open batch stops the step
+    /// (`links.4`): the group seals, and the asks from it on are stepped
+    /// again, into the next batch.
+    #[inline]
+    pub(crate) fn judge_group(&mut self, number: u64, group: u16, asks: &[Judged<'_>], open: &str, out: &mut NodeOut) {
+        let mut from = 0;
+        loop {
+            self.step_judged(number, group, Input::Asks(&asks[from..]), open);
+            let full = self.fx.full;
+            self.answers(number, out);
+            let Some(at) = full else { break };
+            from += ix(at);
+            self.seal_full(number, group, out);
         }
     }
 
@@ -235,7 +242,7 @@ impl Node {
             // `#sessions` itself never is: a lapse is fed to every other
             // resource's groups, and a thread may hold both (spec/SHELL.md
             // 2.15).
-            if parts.is_some() && self.lapse.holds(a.stream) && !self.sessions.is(number) {
+            if self.lapse.holds(a.stream) && !self.sessions.is(number) {
                 self.lapse.held.push((number, link, flags, body.to_vec()));
                 return;
             }

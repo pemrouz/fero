@@ -125,6 +125,12 @@ const NOT_MAKES: &[(&str, &str, usize, &str)] = &[
         "a merge's or a room write's buffer for its records' keys, taken while each is judged and put back before the write ends, on every way out: no block is made, none given back",
     ),
     (
+        "end_value.rs",
+        "core::mem::take(&mut self.warm.made)",
+        1,
+        "an op's result, taken while the row after it is made to be measured, near the row's cap only, and put back after",
+    ),
+    (
         "whole.rs",
         "core::mem::take(&mut self.whole.steps)",
         1,

@@ -506,11 +506,25 @@ pub fn snap<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Snap<'a>, 
 /// The caller appends each run ([`put_run`], then its records) and ends
 /// the message.
 pub fn begin_delta(out: &mut Vec<u8>, sub: u64, touched: &[(u16, Version)], runs: u64) -> u64 {
+    let at = begin_delta_of(out, sub);
+    put_delta_head(out, touched, runs);
+    at
+}
+
+/// Begins a `DELTA` message and appends its sub number alone; gives where
+/// the message starts. The rest of its head ([`put_delta_head`]) and its
+/// runs follow, written here or kept from another subscription's.
+pub fn begin_delta_of(out: &mut Vec<u8>, sub: u64) -> u64 {
     let at = begin_message(out, DELTA, 0);
     put_varint(out, sub);
+    at
+}
+
+/// Appends the rest of a `DELTA`'s head, after its sub number: the slots
+/// touched and the count of runs.
+pub fn put_delta_head(out: &mut Vec<u8>, touched: &[(u16, Version)], runs: u64) {
     put_slots(out, touched);
     put_varint(out, runs);
-    at
 }
 
 /// Appends a run's head: its time step and its count of records. The

@@ -16,7 +16,7 @@ use wire::link::Role;
 use wire::raft::{put_vote, Head, Vote};
 use wire::tape::{self, Group, Header};
 
-use super::{framed, hello, id, items, w, Member, MEMBERS, NAME, OPTS};
+use super::{framed, hello, id, items, w, Member, MEMBERS, NAME, OPTS, W};
 
 /// Each server's link to server `n` is `LINK + n`.
 const LINK: u32 = 100;
@@ -57,6 +57,9 @@ struct C {
     /// Whether each frame comes as a part that lists all its messages
     /// (tape 25).
     parts: bool,
+    /// How far ahead of the others' each server's wall clock runs, in
+    /// milliseconds.
+    ahead: [u64; 3],
 }
 
 impl C {
@@ -97,6 +100,7 @@ impl C {
             sent: Default::default(),
             deaf: None,
             parts: false,
+            ahead: [0; 3],
         };
         c.all_tick();
         for n in 0..3 {
@@ -166,7 +170,8 @@ impl C {
     fn all_tick(&mut self) {
         for n in 0..3 {
             let ms = self.now;
-            self.step(n, NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
+            let wall_ms = 1_700_000_000_000 + self.ahead[n] + ms;
+            self.step(n, NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms });
         }
     }
 
@@ -221,11 +226,16 @@ impl C {
 
     /// A write to group `g` on a client link to server `n`, ask `ask`.
     fn write(&mut self, n: usize, g: u16, ask: u64) {
+        self.write_ttl(n, g, ask, 0);
+    }
+
+    /// The same, with a ttl of `ttl` milliseconds, 0 for none.
+    fn write_ttl(&mut self, n: usize, g: u16, ask: u64, ttl: u64) {
         if ask == 1 {
             let h = hello(Role::Client, [0; 16]);
             self.step(n, NodeIn::LinkUp { link: CLIENT, hello: &h });
         }
-        let f = framed(&w(ask, g, ask).bytes(), 1);
+        let f = framed(&W { ttl, ..w(ask, g, ask) }.bytes(), 1);
         self.step(n, NodeIn::Frame { link: CLIENT, bytes: &f });
         self.carry();
     }
@@ -450,6 +460,25 @@ fn a_thread_of_quiet_copies_parks_no_later_than_its_next_ping() {
         let at = c.node(n).idle_until().expect("a thread of quiet copies parks");
         assert!(at <= c.now + 2, "server {n} parks until {at}, at {}, past its next ping", c.now);
     }
+}
+
+/// A row's end is in writer time (`writer-time.2`), so a leader whose own
+/// wall clock runs an hour ahead still parks while a row's end is far off:
+/// read by its own clock, each end would be past, and it would never park.
+#[test]
+fn a_leader_whose_wall_clock_runs_ahead_parks_until_a_row_s_end() {
+    let mut c = settled();
+    let l = c.leader(0).unwrap();
+    c.ahead[l] = 3_600_000;
+    c.run(1);
+    c.write_ttl(l, 0, 1, 10_000);
+    assert!(c.until(20 * E, C::all_quiet), "the groups did not go quiet again");
+    let mut most = 0;
+    for _ in 0..E {
+        c.run(1);
+        most = most.max(c.node(l).idle_until().map_or(0, |at| at - c.now));
+    }
+    assert_eq!(most, 2, "it parks until its next ping at the most");
 }
 
 #[test]

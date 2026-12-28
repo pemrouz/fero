@@ -1107,3 +1107,42 @@ Decision:
 Consequences:
 - It replaces API.md 9's default for `project`. The names are built in [server/config.ts](../server/config.ts) and [cli/](../cli/DESIGN.md) (cli/DESIGN.md 2.2), before a release, since a later change would leave a user's rows under a name nothing asks for.
 - A run for each worker of a test runner follows the same rule, and comes with testing.
+
+## V5-91 — Delivery's three steps are all kept, though the rule kept one (2026-12-28; the owner's answer to card 0029, the card's lean)
+
+Context: the laptop judged delivery's three steps, each against the build before it, by SHELL 5.5's rule fixed before the run ([2026-12-27](../perf/laptop/results/2026-12-27/README.md)). PERF-11 rose at every step, with every run better than every run before, from 611,556 to 837,694 deliveries a core-second. The rule kept the second step alone. The first has no P4 result, since one base run was void and a void run is not made again. The third read worse on PERF-09, by 0.3 %, and on P4's running sum, two rows where its code does no work.
+
+Decision: **A.** All three are kept: no wake's window and no spin before a park on a kernel thread that leads no group, and one `DELTA` for a place. This is a looser reading than the rule, taken knowingly.
+
+REJECTED: B, keep the first two only; C, read the first and third again in another sitting.
+
+Consequences:
+- The third step's code comes back as it was built.
+- SHELL 5.5's rule is unchanged. This answer is one looser reading, owned by the owner; it sets no example a builder may follow.
+
+## V5-92 — A busy follower waits 5 ms before a delivery, by default (2026-12-28; the owner's answer to card 0030, the card's lean)
+
+Context: V5-87 built the wait as a setting, off, and asked the laptop to read it before a default is chosen. At 0, 2 and 5 ms it read 842,098, 975,749 and 1,154,120 deliveries a core-second, with the middle age 7, 8 and 10 ms and 99 in 100 within 12, 13 and 16 ms ([card 0030](../spec/cards/0030-delivery-wait-default.md)).
+
+Decision: **A.** The wait is 5 ms by default. It is not a key of the server's config: one is added when an app needs another value.
+
+REJECTED: B, 2 ms; C, off.
+
+Consequences:
+- A busy subscriber sees each change up to 5 ms later. A delivery after a quiet spell, an answer and a picture go at once.
+- PERF-11 is read with the wait from now on. A test row that times deliveries sets its own wait.
+- The laptop's wait step has done its work and goes.
+
+## V5-93 — Numbers that tune a server are config keys: the delivery wait, the link threads and the spin (2026-12-28; the owner's ask, then the owner's yes to the list)
+
+Context: V5-92 made the wait 5 ms, with no config key until an app needs another value. The owner asked instead that settings like it be config that power users and agents can change, and then took the builder's list of built-in numbers worth a key, with today's defaults.
+
+Decision:
+1. Three keys, each this process's, from every layer, with no name rung: `deliver.wait.ms` (whole ms, 0 to 1000; 5), `link.threads` (1, 2 or 4; 2) and `spin.us` (whole µs, 0 to 1000; 50; 0 ends the wake's window too). This replaces V5-92's "no key".
+2. From now on each number fero is built with is weighed for a key when it is built, by the rule in [CONFIG.md](../spec/CONFIG.md), "When a number is a key".
+3. A key's name is a word users read, so the owner names these three; the builder's names stand until then.
+4. The member ping waits for healing, bounded there by the election timer.
+
+Consequences:
+- The config reader reads keys of several words: dotted in a flag or a file, `_` in a variable, objects in a file or a call. A key's first word is no name's rung.
+- Config has a page of its own, spec/CONFIG.md, which was SURFACE 5.7, with its picks under the same numbers.

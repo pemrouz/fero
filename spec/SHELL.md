@@ -147,7 +147,7 @@ Each input is one step of Node, and Node seals the open batches at its end, unle
 
 #### The spin
 
-With nothing to step, the loop spins `spin_ns` (50 µs) before it parks, and after a wake for `after_wake_ns` (500 µs), so the calls the wake brings find it awake. It does not spin after ticks alone, nor for asks held back by a pause. Under several kernel threads, a thread whose copies lead no group keeps no window and no spin before a park: its take is made ahead (2.15) and writes go to leaders, so only a read or a Raft message finds it parked.
+With nothing to step, the loop spins `spin_ns` (50 µs; config `spin.us`) before it parks, and after a wake for `after_wake_ns` (500 µs), so the calls the wake brings find it awake. It does not spin after ticks alone, nor for asks held back by a pause. Under several kernel threads, a thread whose copies lead no group keeps no window and no spin before a park: its take is made ahead (2.15) and writes go to leaders, so only a read or a Raft message finds it parked.
 
 #### With several kernel threads
 
@@ -225,7 +225,7 @@ Before its first write into a new segment the journal thread flushes what is lef
 
 #### When the disk fails
 
-- **Full.** It shows only when a spare is made, so it tears no row; the journal opens the reserve; with neither, the process stops `disk-full` (71). Data writes are refused `disk-full` first, while space is short (`journal.15`; HEAL 2.11).
+- **Full,** or a quota used up. It shows only when a spare is made, so it tears no row; the journal opens the reserve; with neither, the process stops `disk-full` (71). Data writes are refused `disk-full` first, while space is short (`journal.15`; HEAL 2.11).
 - **A failed write or flush** condemns the dir (`journal.12`), and so does a segment that cannot be made or named for another reason. The journal posts no mark and takes no more rows, writes `condemned-<epoch>` if it can, and the process stops `dir-condemned` (129). A flush is never tried again: Linux may drop the bytes and then report success. Boot refuses a dir with such a file in any retired folder, until slice 2's healing can bring its copies back as new ones.
 
 #### The reader
@@ -498,7 +498,7 @@ The loop is edge-triggered. So an accept that fails for any reason but `WouldBlo
 
 | Dial (`links::Dials`) | Value | What it sets |
 |---|---|---|
-| `threads` | 2 (1, 2 or 4) | the link threads (provisional; 5.5) |
+| `threads` | 2 (1, 2 or 4) | the link threads; config `link.threads` ([CONFIG](CONFIG.md)) |
 | `ping_ms` | 100 | one dial with Node's; a link is silent after 10 times it |
 | `redial_ms` | 100 | the wait before a member is dialled again |
 | `read`, `pass` | 64 KiB, 1 MiB | the most one read call takes, and one link in one pass, so a busy link does not hold up the others |
@@ -1193,19 +1193,19 @@ It ends before any part 2 pin starts.
 
 #### Part 2: the pins
 
-What the server pins share: three `bare` servers on loopback, both groups' leaders on server 1, the recorder on, whole-row sets of 100-byte values, each row in a partition of its own over both groups. Three runs; the middle one is the reading. A command with no path is a pin of `sh perf/pins/run.sh`, or for the addon's rows a row of `sh perf/addon/run.sh`. **PERF-08, PERF-09, PERF-11 and P4 are read on shared threads (V5-71) with the held seal (V5-82)**, at `99975852`, PERF-08, PERF-11 and P4 with the take made ahead (V5-85) at `c9070e9c`, and PERF-11 with no window or spin on a thread that leads no group at `2bfafbb6`; the per-writer half and the kernel step at `3cb44d19`; every other reading is of a server with one kernel thread.
+What the server pins share: three `bare` servers on loopback, both groups' leaders on server 1, the recorder on, whole-row sets of 100-byte values, each row in a partition of its own over both groups. Three runs; the middle one is the reading. A command with no path is a pin of `sh perf/pins/run.sh`, or for the addon's rows a row of `sh perf/addon/run.sh`. **PERF-08, PERF-09, PERF-11 and P4 are read on shared threads (V5-71) with the held seal (V5-82), the take made ahead (V5-85) and delivery's three steps (V5-91)**, at `ca87d2e2`, and PERF-11 with a 5 ms wait (V5-92) at `5276396f`; the per-writer half and the kernel step at `3cb44d19`; every other reading is of a server with one kernel thread.
 
 | Pin | Frame | Bar | Command | Laptop |
 |---|---|---|---|---|
-| **PERF-08** | One session, one write in flight; after each answer the next waits for the next 1 ms mark. 100,000 rows, all written once first, drawn at random. 5 s of warm-up, 60 s timed, from server 1's link thread reading the ask to its writing the answer | p99 within C + 0.5 ms (REQUIREMENTS) | `perf08` | p99 1.947 ms against 9.471: holds |
+| **PERF-08** | One session, one write in flight; after each answer the next waits for the next 1 ms mark. 100,000 rows, all written once first, drawn at random. 5 s of warm-up, 60 s timed, from server 1's link thread reading the ask to its writing the answer | p99 within C + 0.5 ms (REQUIREMENTS) | `perf08` | p99 2.799 ms against 9.471: holds |
 | Commit latency under load | PERF-08's rows and timing; 64 sessions, 782 writes a second each, up to 256 in flight | recorded | `perf08-load` | p50 6.3, p99 51.5 ms |
-| **PERF-09** | 64 sessions, each keeping 256 asks in flight, at most 64 a frame. 1,000,000 rows, written once first. 15 s; answered writes of seconds 3 to 13. If the wire holds a session under 256, connections are added until 16,384 are in flight | 500,000 a second (a SHOULD, held as the stop line) | `perf09` | 409,354: misses |
+| **PERF-09** | 64 sessions, each keeping 256 asks in flight, at most 64 a frame. 1,000,000 rows, written once first. 15 s; answered writes of seconds 3 to 13. If the wire holds a session under 256, connections are added until 16,384 are in flight | 500,000 a second (a SHOULD, held as the stop line) | `perf09` | 412,189: misses |
 | PERF-09, per writer | One session, 4,096 in flight, the same rows | 2M, recorded | `perf09-writer` | 277,002 |
-| **PERF-11** | 64 links to server 2, a follower, each a state-mode `SUB` of each group. One writer to server 1 at 20,000 a second over 100,000 rows, not filled. Deliveries of seconds 3 to 13 over the CPU seconds of all server 2's threads | 3M a core-second (REQUIREMENTS) | `perf11` | 758,380: misses |
+| **PERF-11** | 64 links to server 2, a follower, each a state-mode `SUB` of each group. One writer to server 1 at 20,000 a second over 100,000 rows, not filled. Deliveries of seconds 3 to 13 over the CPU seconds of all server 2's threads | 3M a core-second (REQUIREMENTS) | `perf11` | 1,154,120: misses |
 | **No lock, no wait** | Every run's `stopped` lines: a kernel thread's waits outside its one park (2.1), and its wakes more than 10 ms late; pauses recorded | 0 blocks | none of its own | 0 blocks, 0 pauses: holds |
 | RT1 | PERF-08 with the recorder on, off, on, off | recorded, no bar (V5-63) | `rt1` | on less off: p99 −0.59 ms, so no cost seen; the disk slowed during it |
 | TLS both ways | PERF-08 and PERF-11, plain and under `tls-timing` (2.11) | advice | `tls` | PERF-08 the same; PERF-11 about 5 % less |
-| **P4's batch line** | The rows on the addon (below): the main thread's time a turn, the wake counted, p99; plain, 10 % method calls, a running sum | 0.3 ms (V5-42) | `p4-real` | 0.3005, 0.8725, 1.0325 ms; pooled, the plain case holds (0.281), the others miss |
+| **P4's batch line** | The rows on the addon (below): the main thread's time a turn, the wake counted, p99; plain, 10 % method calls, a running sum | 0.3 ms (V5-42) | `p4-real` | 0.3025, 0.9445, 1.589 ms; pooled, the plain case holds (0.268), the others miss |
 | The kernel step at p99 | The plain case's load while the main thread passes over every row, and while pictures of a million rows go to a watcher one after another | recorded until P7 sets PERF-08's split | `kernel-step` | 0.298 and 0.368 ms |
 | The line, counted | The plain case: a wake at most a step, no take after one that left nothing, and with nothing listening a notice of only flags, place and version | counted | `line` | 0.0027 turns a write; 0 and 0 |
 | Reads | 100,000 drawn rows of a million, each once, nothing else running: by key, by number, through `data`, and from a plain object source | recorded | `reads` | 3.5, 3.2, 3.7 and 0.15 µs |
@@ -1257,7 +1257,7 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 #### What is owed
 
 - **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 % but slows P4's plain case, and is kept by V5-82 ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)). The journal is its next limit, after delivery's design round.
-- **PERF-11's round** (V5-63): a look on the cloud box found the shape the cause. Every link gets a frame for every batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time, its kernel threads half. Two cuts at the work a frame read no better. The design round (V5-85; [client DESIGN](../client/DESIGN.md) 2.10, "What a delivery costs") found a quarter of the follower's time is spin. Its three steps took PERF-11 from 611,556 to 837,694 on the laptop; the rule kept the spin before a park, and the window and one `DELTA` for a place go to the owner ([card 0029](cards/0029-delivery-steps.md), [2026-12-27](../perf/laptop/results/2026-12-27/README.md)). The wait before a delivery is a setting, off (V5-87); its default is [card 0030](cards/0030-delivery-wait-default.md).
+- **PERF-11's round** (V5-63): a look on the cloud box found the shape the cause. Every link gets a frame for every batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time, its kernel threads half. Two cuts at the work a frame read no better. The design round (V5-85; [client DESIGN](../client/DESIGN.md) 2.10, "What a delivery costs") found a quarter of the follower's time is spin. Its three steps took PERF-11 from 611,556 to 837,694 on the laptop (V5-91), and a 5 ms wait before a delivery to 1,154,120 (V5-92; [2026-12-27](../perf/laptop/results/2026-12-27/README.md)).
 - **P4's round** (V5-63): takes filled 89 % of the main thread's windows, each waiting for its threads to be scheduled. Its cut, the take made ahead (2.15), read the plain case from 0.8235 to 0.3005 ms on the laptop, each run better, but PERF-11 5 % lower at smaller batches; V5-85 keeps it against the rule ([2026-12-25](../perf/laptop/results/2026-12-25/README.md)).
 - **Later** (V5-63): PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
 

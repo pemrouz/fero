@@ -19,7 +19,7 @@ import { refused } from '../client/src/error.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { type LineStep, lineOver } from './calls.ts'
-import { addonNamed } from './config.ts'
+import { TUNING, addonNamed } from './config.ts'
 
 /** A row key as SHAPES 5.1's row-key list, in bytes: a count of steps, at least 1, then each. */
 export type RowKey = Uint8Array
@@ -108,8 +108,12 @@ export interface Settings {
   readonly me: number
   /** Its dir. */
   readonly dir: string
-  /** The box's directory, `ip:port`; none, no directory (spec/SURFACE.md 5.7). */
+  /** The box's directory, `ip:port`; none, no directory (spec/CONFIG.md). */
   readonly rendezvous?: string
+  /** The keys that tune the server, each by its name; none, the shell's own (spec/CONFIG.md). */
+  readonly 'deliver.wait.ms'?: number
+  readonly 'link.threads'?: number
+  readonly 'spin.us'?: number
 }
 
 /** The addon's four functions (crates/node). */
@@ -194,8 +198,9 @@ export const startLine = (settings: Settings, wake: () => void): void => {
   if (installed !== null || live !== null) throw new Error('fero: a line is already installed')
   const a = load()
   const w = new Writer()
-  const { project, hosts, me, dir, rendezvous } = settings
-  putValue(w, { project, hosts: [...hosts], me, dir, ...(rendezvous === undefined ? {} : { rendezvous }) })
+  const { project, hosts, me, dir } = settings
+  const more = Object.fromEntries((['rendezvous', ...TUNING] as const).flatMap((k) => (settings[k] === undefined ? [] : [[k, settings[k]]])))
+  putValue(w, { project, hosts: [...hosts], me, dir, ...more })
   a.start(w.copy(), wake)
   let view = views.get(a)
   if (view === undefined) {

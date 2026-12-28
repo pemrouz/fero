@@ -1,6 +1,6 @@
 # Question 30. How long should a busy follower wait before a delivery, by default?
 
-**Open from 2026-12-28.** Yours under V5-40 and V5-87: a wait before a delivery is something users see. V5-87 built the wait as a setting, off, and asked the laptop to read it at 0, 2 and 5 ms before the default is chosen. The numbers are the laptop's ([perf/laptop/results/2026-12-27](../../perf/laptop/results/2026-12-27/README.md), "The wait before a delivery").
+**Answered 2026-12-28 (see the end); open from 2026-12-28.** Yours under V5-40 and V5-87: a wait before a delivery is something users see. V5-87 built the wait as a setting, off, and asked the laptop to read it at 0, 2 and 5 ms before the default is chosen. The numbers are the laptop's ([perf/laptop/results/2026-12-27](../../perf/laptop/results/2026-12-27/README.md), "The wait before a delivery").
 
 When it is due, and what waits: at any time. Until the answer the wait stays off. Nothing else waits on it.
 
@@ -27,3 +27,9 @@ The runs were steady: the three at each wait lie within 1.6 % of each other, and
 **C: off by default, as now.** The case for it: no delivery ever waits. The case against: the largest single gain the laptop has read for PERF-11 is left unused, and the bar stays further off.
 
 **Also: may an app change it?** Today the wait is a dial that only the tests set. The lean is not yet: a server uses the default, and a config key is added when an app needs another value, since every key is something users read and keep. If you say yes, its name is yours too.
+
+## Answer
+
+2026-12-28: A, recorded as V5-92 (docs/DECISIONS.md). The wait is 5 ms by default, and is not a key of the server's config until an app needs another value.
+
+Later that day the owner asked for a key instead: `deliver.wait.ms`, recorded as V5-93.

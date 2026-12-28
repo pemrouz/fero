@@ -8,12 +8,12 @@
 use rule::rule;
 use wire::change::Change;
 use wire::code::{ABSENT_ROW, BAD_SHAPE, CONFLICT, SPARSE_HOLE, TOO_LARGE};
-use wire::edit::{leaf_at, set_at, set_each, shape_at, Edit, FieldPath, Leaf, Shape};
+use wire::edit::{leaf_at, remove_at, set_at, set_each, shape_at, Edit, FieldPath, Leaf, Shape};
 use wire::flow::ROW_CAP;
 use wire::num::{ix, len64, Reader};
 use wire::op::{add, less, max, min, number_of, of_i32, Op};
 use wire::record::key_bytes;
-use wire::value::{equals_in, part, Part, BYTES, UNDEFINED};
+use wire::value::{equals_in, part, Part, BYTES, DEPTH_MAX, UNDEFINED};
 use wire::{Keys, Refused};
 
 use crate::batch::{Fit, CAP, RECORD_MOST, ROOM_MOST};
@@ -81,7 +81,9 @@ pub(crate) struct EndRead {
     pub(crate) there: bool,
     /// What the path holds, for an op.
     pub(crate) found: Found,
-    /// The row's value's length at the log end, 0 when it was not read.
+    /// The row's value's length at the log end, 0 when it was not read; or
+    /// where a change may spread bytes into an object's keys, the most that
+    /// makes of it ([`SPREAD_MOST`]).
     pub(crate) row: u64,
     /// Whether an `equals` guard's operand is what the path holds.
     pub(crate) equal: bool,
@@ -199,6 +201,14 @@ impl Group {
                 Err(why) => panic!("shape-rule.2: a row at the log end does not read: {why:?}"),
             };
         }
+        // A field write below bytes, and a remove of one of them, spreads
+        // them into an object's keys (DESIGN 3.6), so the row can grow far
+        // past the change, and a remove's nest one deeper. Where a value
+        // sits at the path no parent is bytes.
+        if bytes && !matches!(leaf, Some(Ok(Leaf::Value(_)))) {
+            let deep = path.step_count() > u64::from(DEPTH_MAX);
+            read.row = if deep { ROW_CAP + 1 } else { read.row * SPREAD_MOST };
+        }
         // The field is there when JavaScript reads a value but
         // `undefined`, or a part of a text or of bytes. A name below bytes
         // that is not an index or `length` reads a prototype's, which is
@@ -254,13 +264,15 @@ impl Group {
         let path = ch.path();
         match sets {
             Sets::Value => {
-                // A remove only shrinks its row, and a whole-row set's row is
-                // its record's value.
-                let (Some(value), true) = (ch.value(), path.left() != 0) else { return false };
-                if row + len64(path.bytes()) + path.left() * STEP_MORE + len64(value) <= ROW_CAP {
+                // A whole-row set's row is its record's value.
+                if path.left() == 0 {
                     return false;
                 }
-                return self.row_after(c, path, Some(value), at, held) > ROW_CAP;
+                let value = ch.value();
+                if row + len64(path.bytes()) + path.left() * STEP_MORE + value.map_or(0, len64) <= ROW_CAP {
+                    return false;
+                }
+                return self.row_after(c, path, value, at, held).0 > ROW_CAP;
             }
             Sets::Merge => {
                 // Each key sets a field one step deep, so it adds at most its
@@ -286,31 +298,37 @@ impl Group {
         if row + len64(path.bytes()) + path.left() * STEP_MORE + made <= ROW_CAP {
             return false;
         }
-        self.row_after(c, path, None, at, held) > ROW_CAP
+        let made = core::mem::take(&mut self.warm.made);
+        let after = self.row_after(c, path, Some(&made), at, held).0;
+        self.warm.made = made;
+        after > ROW_CAP
     }
 
-    /// The length of the row at `at` after `value` is set at `path`, as the
-    /// apply's fold makes it; with none, the op's result in
-    /// `self.warm.made`.
+    /// The length of the row at `at` after `value` is set at `path`, or with
+    /// none what is there removed, as the apply's fold makes it, and whether
+    /// that changes the row.
     #[cold]
-    fn row_after<'s>(
+    pub(crate) fn row_after<'s>(
         &mut self,
         c: &Chunks,
         path: impl FieldPath<'s>,
         value: Option<&[u8]>,
         at: At,
         held: &dyn Held,
-    ) -> u64 {
+    ) -> (u64, bool) {
         let Group { walk, big, overlay, tail, open, warm, .. } = self;
         let mut room = [0; ix(INLINE)];
-        let set = value.unwrap_or(&warm.made);
         let (row, _) = end_value(c, at, true, walk, big, overlay, tail, &open.bytes, &mut room, held);
-        let Some(row) = row else { return len64(set) };
+        let Some(row) = row else { return (value.map_or(0, len64), true) };
         warm.edit.clear();
-        match set_at(row, path, set, &mut warm.edit) {
-            Ok(Edit::Changed) => len64(&warm.edit),
+        let done = match value {
+            Some(set) => set_at(row, path, set, &mut warm.edit),
+            None => remove_at(row, path, &mut warm.edit),
+        };
+        match done {
+            Ok(Edit::Changed) => (len64(&warm.edit), true),
             // The same value, or one the fold refuses: the row as it is.
-            Ok(Edit::Same) | Err(_) => len64(row),
+            Ok(Edit::Same) | Err(_) => (len64(row), false),
         }
     }
 
@@ -399,6 +417,12 @@ const COMPARED_KEPT: u64 = 64 << 10;
 /// count's varint growing (at most 5).
 const STEP_MORE: u64 = 16;
 
+/// The most bytes one byte of a bytes value takes once they are spread into
+/// an object's keys: its key's length, the 7 digits of a place below 2^20
+/// (a value comes in one record, of at most 1 MiB), a number's tag, and a
+/// number to 255 as a `varint` of 2.
+const SPREAD_MOST: u64 = 1 + 7 + 1 + 2;
+
 /// The most a plain field write's row at the log end and its change may
 /// hold together and keep the row after it within 64 MiB, whatever the
 /// change: its path steps at most `DEPTH_MAX`, 60, deep, each step
@@ -407,7 +431,7 @@ const STEP_MORE: u64 = 16;
 /// passes every such write but one near the bound (spec/SURFACE.md 5.16
 /// pick 5).
 pub(crate) const ROW_NEAR: u64 = ROW_CAP - 60 * STEP_MORE;
-const _: () = assert!(wire::value::DEPTH_MAX == 60, "ROW_NEAR counts 60 steps");
+const _: () = assert!(DEPTH_MAX == 60, "ROW_NEAR counts 60 steps");
 
 /// After an `equals` compare in `keys`, the group's room for keys: what the
 /// compare kept there past [`COMPARED_KEPT`] goes back, and whether it did,
