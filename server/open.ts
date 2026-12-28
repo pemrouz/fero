@@ -231,10 +231,10 @@ const handleOf = (m: Main, name: string): ServerOpened => {
       const c = m.client()
       // Off, the writes in flight are left waiting and the resource stays open.
       rule('open.6', () => {
-        if (holder !== null && c !== null) c.answerDestroyed(holder)
+        if (holder !== null && c !== null) c.answerDestroyed(holder, last)
         if (last) m.close(name)
       })
-      if (holder !== null && c !== null) c.release(holder)
+      if (holder !== null && c !== null) c.release(holder, last)
       return Promise.resolve(true)
     },
   }

@@ -537,11 +537,12 @@ export class Client {
   /**
    * Answers the writes and calls in flight of handle `h` `destroyed` (2.2, "The handle"): outcome
    * `unknown` once a copy left, `refused` before; each number is a hole. At the resource's last
-   * handle, every attempt of the resource still in flight, any handle's or none's.
+   * handle, every attempt of the resource still in flight, any handle's or none's. `last`: a
+   * server says so itself, since it also counts what holds the name and has made no write.
    */
-  answerDestroyed(h: Holder): void {
+  answerDestroyed(h: Holder, last = h.res.handles <= 1): void {
     if (h.closed) return
-    this.#gone(h.res.name, h.res.handles <= 1 ? null : h, 'destroy()')
+    this.#gone(h.res.name, last ? null : h, 'destroy()')
   }
 
   /** What is in flight of handle `h`, or, with none, of the whole of `res`, is told `destroyed`: `what` ended it. */
@@ -552,13 +553,13 @@ export class Client {
 
   /**
    * Closes handle `h` alone: a later write on it is refused `destroyed` at issue. The resource
-   * ends at its last handle (`open.6`). Gives whether `h` was open.
+   * ends at its last handle (`open.6`), `last` as `answerDestroyed` has it. Gives whether `h` was open.
    */
-  release(h: Holder): boolean {
+  release(h: Holder, last = h.res.handles <= 1): boolean {
     if (h.closed) return false
     h.closed = true
     h.res.handles--
-    if (h.res.handles <= 0) this.destroy(h.res)
+    if (last) this.destroy(h.res)
     return true
   }
 

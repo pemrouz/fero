@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { FeroError, fero, type ServerOpened } from '../index.ts'
+import type { Entry } from '../derive/derive.ts'
 import type { Ctx } from '../run.ts'
 import { port, until } from './real.ts'
 
@@ -78,6 +79,24 @@ test('a handle of a stopped server never touches the server that came after it',
   assert.equal(typeof (await h.set(['k'], 3)).version, 'string')
   s.stop()
   assert.equal(await h.destroy(), true, 'with no server running')
+})
+
+test('a handle that writes and is destroyed takes nothing from a deriver into the resource, nor from the handle it writes through (open.6)', LIMIT, async () => {
+  const { s, h: orders } = await serving('orders')
+  const totals = await fero('totals', { server: true }) as ServerOpened
+  const ends: string[] = []
+  const run = fero.derive(orders, totals, async (e: Entry) => {
+    await totals.set([e.partition], e.value, { from: e }).then(() => ends.push('done'), (x: unknown) => ends.push(String((x as FeroError).code)))
+  }, { name: 'copy' })
+  // `totals` itself has made no write yet: another part of the app seeds a row and lets go.
+  const seed = await fero('totals', { server: true }) as ServerOpened
+  await seed.set(['seeded'], 1)
+  await seed.destroy()
+  await orders.set(['k'], 2)
+  await until('the deriver\'s write ends', () => ends.length > 0)
+  assert.equal(ends[0], 'done')
+  await run.stop()
+  s.stop()
 })
 
 test('a fault in a step that a wake started stops the process, as one in any other step', LIMIT, async () => {

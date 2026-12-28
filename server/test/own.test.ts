@@ -9,11 +9,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import { Main } from '../main.ts'
-import { ANSWERS, LEADERSHIP, OPENED } from '../items.ts'
-import { answer, answerItem, aroundMain, leadership, opened, outcome, take, type Own, type Script } from './stub.ts'
+import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
+import type { Ctx } from '../run.ts'
+import { answer, answerItem, aroundMain, callItem, leadership, opened, outcome, take, type Own, type Script } from './stub.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { ASK, ANSWER } from '../../client/src/codec/frame.ts'
 import { DONE, NO_LEADER, UNKNOWN } from '../../client/src/codec/code.ts'
+import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { layout, spanned } from '../../client/test/script.ts'
 
@@ -188,6 +190,34 @@ test('a write in flight at destroy() answers destroyed: refused before a copy le
     assert.equal(code(await outcome(b.set(['p1', 'r'], 2))), 'destroyed refused')
     assert.equal(await keep.destroy(), true)
     assert.deepEqual(line.calls.filter((x) => x.call === 'close'), [{ call: 'close', res: 1 }])
+  })
+})
+
+test('destroy() of a handle that is not the last leaves a run\'s own ask in flight, though no other handle has written (open.6)', async () => {
+  await withMain(async (line, m) => {
+    const row = (g: number): string => { for (let k = 0; ; k++) if ((slotOfStep(`p${k}`) >= 2048 ? 1 : 0) === g) return `p${k}` }
+    let w: PromiseLike<unknown> | null = null
+    const p = fero('orders', { server: true, methods: {
+      async spread(_: unknown, ctx: Ctx) { await (w = (ctx.data as unknown as Record<string, { set(v: unknown): PromiseLike<unknown> }>)[row(1)]!.set(1)) },
+    } })
+    line.takes.push(take([LEADERSHIP, leadership(0, true, 1)], [OPENED, opened(1)]))
+    m.turn()
+    // This first handle holds the resource, and never writes.
+    await p
+    line.takes.push(take([CALL, callItem(9, 0, 'spread', null, [row(0)])]))
+    m.turn()
+    ready(line, m)
+    const from = line.calls.length
+    m.finish()
+    const run = handed(line, from)
+    assert.deepEqual(run.map(changeType), ['update'])
+    const other = await handle(line, m, false)
+    const mine = other.set(['p1', 'r'], 1)
+    assert.equal(await other.destroy(), true)
+    assert.equal(code(await outcome(mine)), 'destroyed refused')
+    assert.equal(await outcome(w!), 'waiting', 'the run\'s write is not that handle\'s')
+    answerAll(line, m, run)
+    assert.ok(!((await outcome(w!)) instanceof Error))
   })
 })
 
