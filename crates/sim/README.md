@@ -33,6 +33,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `full_monitor.rs`, `full_raft.rs`, `full_lapse.rs` | the monitors; Raft's own among them; the one for writes of a session after its lapse |
 | `full_machines.rs` | machines as a set that changes (spec/HEAL.md 5.1): the late starts, kills and wiped dirs a seed plans, the name each machine runs under and the disk id its dir is made with, `grow`, `heal`, `wipe` and `quiet` (`base` with `ping.ms` 2, so Node runs quiet copies), the two forms a Node is given its hosts in (the world's, and `io`'s, [HEAL](../../spec/HEAL.md) 2.1), and the `voters` and `new-peer` monitors |
 | `full_directory.rs` | the soft directory in the world (spec/HEAL.md 5.1): the host, run by the `directory` crate, on the machine whose take-over try binds first; each server's link there and its `extra`; `directory`'s stale entries at `s9`, whose checks are refused; `directory` and `dirhost`, and the `directory` monitor's clause (3) |
+| `full_found.rs` | the store in the world (spec/HEAL.md 2.3, 5.1): one folder, each machine's id files, which a crash keeps and a wipe loses; the `one-id` monitor |
 | `full_trace.rs` | `tape-read`: a server's tapes and journal read whole and strictly |
 | `replay.rs`, `replay_hub.rs` | a thread's tape fed to a fresh Node and its effects compared; the line's calls run again over several threads' replays |
 
@@ -52,7 +53,7 @@ The feature `trap-width` hashes a machine-sized length into the trace, so that `
 
 ## Tests
 
-Unit tests sit beside the code they test: the order of the executive's steps, the event tables with every rule on, [spec/SHELL.md](../../spec/SHELL.md) 2.15's rows for several threads (`full_threads.rs`), `tape-read` on each kind of damage, and the replays. The rest, under `tests/`:
+Unit tests sit beside the code they test: the order of the executive's steps, the event tables with every rule on, [spec/SHELL.md](../../spec/SHELL.md) 2.15's rows for several threads (`full_threads/tests.rs`), `tape-read` on each kind of damage, and the replays. The rest, under `tests/`:
 
 | Test | What it holds |
 |---|---|
