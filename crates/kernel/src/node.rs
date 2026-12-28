@@ -974,6 +974,7 @@ impl Node {
                 self.fresh_deadlines();
                 self.lapse_writer(out);
                 self.drive.as_mut().expect(IN).tick(self.now);
+                self.holders();
                 self.machines.tick(self.now, &mut self.mfx);
                 self.pings(out);
                 self.directory_pings(out);
@@ -1490,6 +1491,7 @@ impl Node {
             || !self.ended.is_empty()
             || !self.later.is_empty()
             || self.opens.named()
+            || self.opens.says()
             || self.going.iter().any(|g| known(&g.0))
             || self.owing.iter().filter_map(|n| self.resources.get(n).map(|r| (n, r))).any(|(n, r)| {
                 r.ready() || r.ungathered() || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))

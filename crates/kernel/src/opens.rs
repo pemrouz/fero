@@ -102,7 +102,17 @@ pub(crate) struct Opens {
     /// The number and id of each kind 14 item not yet gathered, and
     /// whether this server founds it.
     naming: Vec<(u64, [u8; 16], bool)>,
+    /// On the home group's Node: each open whose home copy may not stand
+    /// and has heard of no leader, by its number and id, with the steady
+    /// and wall times of its open; then each kind 15 owed, its number and
+    /// that wall time (HEAL 2.3, "Wired").
+    unled: Vec<(u64, [u8; 16], u64, u64)>,
+    said: Vec<(u64, u64)>,
 }
+
+/// How long a home copy that may not stand hears of no leader before its
+/// open is said to wait for a holder (HEAL 2.3, "Wired").
+pub const HOLDER_MS: u64 = 10_000;
 
 impl Opens {
     /// From `NodeOpts.ids` and `NodeOpts.one_box`; `checks` on the Node
@@ -168,6 +178,22 @@ impl Opens {
     /// The number of an open of `name` that waits for its id.
     pub(crate) fn waits(&self, name: &str) -> Option<u64> {
         self.waiting.iter().find(|(_, w)| w.name == name).map(|(&n, _)| n)
+    }
+
+    /// At a gather, each kind 15 owed: the open's number and the wall
+    /// time of its open.
+    pub(crate) fn said(&mut self, items: &mut Vec<u8>) {
+        for (number, wall) in core::mem::take(&mut self.said) {
+            item(items, wire::line::item::WAITS, |b| {
+                put_varint(b, number);
+                put_varint(b, wall);
+            });
+        }
+    }
+
+    /// Whether a kind 15 is owed to the next gather.
+    pub(crate) fn says(&self) -> bool {
+        !self.said.is_empty()
     }
 
     /// Whether the front holds a kind 14 item for the next gather.
@@ -377,6 +403,30 @@ impl Node {
             b.extend_from_slice(&id);
             b.push(u8::from(founds));
         });
+    }
+
+    /// Open `number`'s home copy, of `id`, may not stand: it waits for a
+    /// holder once it hears of no leader for [`HOLDER_MS`].
+    pub(crate) fn unled(&mut self, number: u64, id: [u8; 16]) {
+        self.opens.unled.push((number, id, self.now, self.wall));
+    }
+
+    /// At a tick: each home copy on the list that heard of a leader, or
+    /// whose open closed, goes from it; one that heard of none for
+    /// [`HOLDER_MS`] goes too, and its kind 15 is owed, once.
+    pub(crate) fn holders(&mut self) {
+        let (d, now, resources) = (self.drive.as_ref().expect(IN), self.now, &self.resources);
+        let mut due = Vec::new();
+        self.opens.unled.retain(|&(number, id, at, wall)| {
+            let view = resources.get(&number).filter(|r| r.id == id).and_then(|_| d.view((id, 0)));
+            let waits = view.is_some_and(|v| v.leader.is_none() && !v.leads);
+            if waits && now >= at.saturating_add(HOLDER_MS) {
+                due.push((number, wall));
+                return false;
+            }
+            waits
+        });
+        self.opens.said.append(&mut due);
     }
 
     /// The front's record of call 8 (tape kind 24): an open of a name not

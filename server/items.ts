@@ -31,7 +31,7 @@ import { type Answer, readAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
 import { ANSWER, ASK, MESSAGE_HEAD } from '../client/src/codec/frame.ts'
 
-export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13
+export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13, WAITS = 15
 
 /** A group as an item names it: the resource id and the group's number. */
 export interface Group { readonly id: Uint8Array, readonly group: number }
@@ -50,6 +50,7 @@ export type Item =
   | { kind: typeof OPENED, number: number, id: Uint8Array, runs: number, layout: SlotRun[], rows: number }
   | { kind: typeof ENDED, sub: number, end: End }
   | { kind: typeof FRESH, point: number, reached: boolean }
+  | { kind: typeof WAITS, number: number, since: number }
   | { kind: typeof MORE }
 
 /** One whole message of `verb` from `r` to the item's end: its flags and body. */
@@ -149,6 +150,13 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
       if (state > 1) fail(at, kind, `a state of ${state}, not 0 or 1`)
       if (!r.done()) fail(at, kind, 'bytes after the state')
       return { kind, point, reached: state === 0 }
+    }
+    case WAITS: {
+      const number = r.varint()
+      if (number === 0) fail(at, kind, 'resource number 0')
+      const since = r.varint()
+      if (!r.done()) fail(at, kind, 'bytes after the time')
+      return { kind, number, since }
     }
     case MORE:
       if (!r.done()) fail(at, kind, 'a body')

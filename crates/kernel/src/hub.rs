@@ -70,7 +70,7 @@ pub fn rank(kind: u8) -> u8 {
         item::ANSWERS => 2,
         item::FRESH => 3,
         item::BATCHES | item::ENDED => 4,
-        item::OPENED => 5,
+        item::OPENED | item::WAITS => 5,
         item::CALL => 6,
         k => panic!("kernel: a gathered item of kind {k} is not in pick 16's order (SHAPES 10.3)"),
     }

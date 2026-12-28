@@ -647,6 +647,7 @@ fn o15_an_adopted_id_no_server_holds_says_once_that_it_waits_for_a_holder() {
         t.tick(10_004);
         assert_eq!(waits(&mut t), Vec::<Vec<u8>>::new(), "under 10 s: nothing said");
         t.tick(10_005);
+        assert_eq!(t.out.wake, !heard, "the main thread is woken for it");
         let mut said = Vec::new();
         if !heard {
             wire::num::put_varint(&mut said, n);

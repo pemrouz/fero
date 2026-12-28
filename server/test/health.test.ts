@@ -35,7 +35,7 @@ test('call 4 is read by each row\'s kind: the durable mark, each group\'s number
 })
 
 test('call 4 with nothing in it is no durable mark, no group and no link', () => {
-  assert.deepEqual(decodeHealth(new Uint8Array(0), () => 'x'), { durable: null, groups: [], links: [] })
+  assert.deepEqual(decodeHealth(new Uint8Array(0), () => 'x'), { durable: null, groups: [], links: [], waits: [] })
 })
 
 test('the store\'s file for a name is `objects` beside the dir, named by SHAPES 6.1\'s name hash', () => {

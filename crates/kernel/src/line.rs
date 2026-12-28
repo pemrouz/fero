@@ -423,6 +423,9 @@ impl Node {
         let groups = [Some(copy_of(id, 0, &self.index_key, options)), Some(copy_of(id, 1, &self.index_key, options))];
         self.add_resource(number, id, name, groups);
         let gate = self.home_gate(number, name, options, founds);
+        if gate {
+            self.unled(number, id);
+        }
         // A copy of each group starts (spec/SHELL.md 2.6).
         self.drive.as_mut().expect(crate::node::IN).open(id, None, (gate, founds));
         self.announce_opened(number, out);
@@ -465,6 +468,9 @@ impl Node {
         self.add_resource(number, id, name, groups);
         self.next = self.next.max(number + 1);
         let gate = group == 0 && self.home_gate(number, name, options, founds);
+        if gate {
+            self.unled(number, id);
+        }
         self.drive.as_mut().expect(crate::node::IN).open(id, Some(group), (gate, founds && group == 0));
         self.announce_opened(number, out);
     }
@@ -878,6 +884,7 @@ impl Node {
                 put_varint(b, rows);
             });
         }
+        self.opens.said(&mut items);
         // Kind 2: each call whose resource's kind 10 has gone, the link as
         // Node names it, then the whole `ASK` message.
         let mut going = core::mem::take(&mut self.going);

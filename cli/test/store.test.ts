@@ -22,14 +22,16 @@ test('the servers\' folders gone and the store kept, fero run says orders waits 
   const fero = path.join(p.dir, '.fero')
   const folder = path.join(fero, fs.readdirSync(fero).find((f) => fs.existsSync(path.join(fero, f, 'objects'))) ?? '')
   for (const f of fs.readdirSync(folder)) if (f !== 'objects' && f !== 'run.json') fs.rmSync(path.join(folder, f), { recursive: true })
-  const [file] = fs.readdirSync(path.join(folder, 'objects')).map((f) => path.join(folder, 'objects', f))
   const lines = (r: typeof first): string[] => r.events().map((e) => String(e['line'] ?? '')).filter((l) => l.includes(LINE))
   const again = p.run()
   await until('the line', () => lines(again).length > 0, 30_000)
   assert.equal(lines(again).length, 1, 'said once')
-  assert.ok(lines(again)[0]?.includes(`delete ${file ?? '?'}, and start again`), lines(again)[0])
-  const waits = (await p.state())?.servers[0]?.health?.waits ?? []
-  assert.deepEqual(waits.map((w) => [w.name, w.state, w.file]), [['orders', 'waits for a holder', file]])
+  // `#sessions`, made at the first run too, waits as orders does, and its file must go as well.
+  const files = Object.fromEntries((await p.state())?.servers[0]?.health?.waits.map((w) => [w.name, [w.state, w.file]]) ?? [])
+  assert.deepEqual(Object.keys(files).sort(), ['#sessions', 'orders'])
+  const file = String(files['orders']?.[1])
+  assert.deepEqual([files['orders']?.[0], path.dirname(file), fs.existsSync(file)], ['waits for a holder', path.join(folder, 'objects'), true])
+  assert.ok(lines(again)[0]?.includes(`delete ${file}, and start again`), lines(again)[0] ?? '')
   again.child.kill('SIGINT')
   assert.equal(await again.code, 0)
 

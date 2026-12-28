@@ -28,6 +28,7 @@
 //      nothing after
 //   13 more: no body, and only last in a take that holds another item: the take
 //      left items behind (10.3)
+//   15 an open that waits for a holder: the resource number, then the wall time of its open
 //
 // Anything else is refused, naming the item and what failed, so the runner fails the seed.
 // `readHandIn` reads call 1's entries the same way: own asks, and runs' hand-ins
@@ -43,12 +44,12 @@ import { readValue } from '../client/src/codec/value.ts'
 import { ANSWER, ASK } from '../client/src/codec/frame.ts'
 import { RETRY } from '../client/src/codec/code.ts'
 
-export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13
+export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13, WAITS = 15
 
 /** What a take held, for the runner: each item's kind, and what it named. */
 export interface Item {
   kind: number
-  /** Kinds 1 and 11: the sub number. Kinds 2 and 9: the ask number. Kind 10: the resource number. Kind 12: the point. */
+  /** Kinds 1 and 11: the sub number. Kinds 2 and 9: the ask number. Kinds 10 and 15: the resource number. Kind 12: the point. */
   number?: number
   /** Kinds 2 and 9: the link. */
   link?: number
@@ -230,6 +231,14 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           if (state > 1) fail(at, kind, `a state of ${state}, not 0 or 1`)
           if (!r.done()) fail(at, kind, 'bytes after the state')
           items.push({ kind, number, reached: state === 0 })
+          continue
+        }
+        case WAITS: {
+          const number = r.varint()
+          if (number === 0) fail(at, kind, 'resource number 0')
+          r.varint()
+          if (!r.done()) fail(at, kind, 'bytes after the time')
+          items.push({ kind, number })
           continue
         }
         case MORE:
