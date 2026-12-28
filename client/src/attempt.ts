@@ -24,7 +24,7 @@ export type AttemptState = 'new' | 'line' | 'lease' | 'grant' | 'wait' | 'out' |
  * there, the last a server handed; the writes that hold a place, from their first copy to their
  * end; and the attempts that wait for one, in the order they came.
  */
-export interface Grant { most: number, out: number, readonly line: Attempt[] }
+export interface Grant { most: number, out: number, readonly waiting: Attempt[] }
 
 /**
  * One attempt (client DESIGN, Words): one write, bare mark or call, encoded once at issue and

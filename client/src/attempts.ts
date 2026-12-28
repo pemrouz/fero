@@ -100,8 +100,12 @@ export class Attempts {
   readonly #grants = new Map<string, Map<number, Grant>>()
   /** How many attempts wait in `grant`: while none does, a send that holds no place looks no further. */
   #granting = 0
-  /** The queue's line: marked writes past its limit, and bare marks behind one of their stream, in the order made (5.19 pick 12). */
-  readonly #line: { a: Attempt, given: bigint | undefined }[] = []
+  /**
+   * The queue's line: marked writes past its limit, and bare marks behind one of their stream, in
+   * the order made (5.19 pick 12). A caller's number rides in each as its `number`; one drawn is 0
+   * until it leaves.
+   */
+  readonly #line: Attempt[] = []
   /** Told once the line is short. */
   #short: (() => void)[] = []
 
@@ -153,7 +157,7 @@ export class Attempts {
     const queued = kind === 'write' && this.#counts(res) ? body.bytes.length : -1
     const full = queued < 0 ? null : this.#queue.full(res.name, items === undefined ? key.text : undefined, queued, this.#lined())
     // A marked write is never refused `backpressure` (`srchi-marks.13`). Off, it is, so no line forms.
-    const lined = (full !== null && rule('srchi-marks.13', () => ask.marked, false)) || (kind === 'mark' && this.#line.some((l) => l.a.stream === stream))
+    const lined = (full !== null && rule('srchi-marks.13', () => ask.marked, false)) || (kind === 'mark' && this.#line.some((l) => l.stream === stream))
     if (full !== null && !lined) return full
     // Another client's stream keeps its ids apart from that client's alone, and its new life
     // would end none of this client's attempts: refused here, before any state changes.
@@ -184,7 +188,7 @@ export class Attempts {
       },
     }
     this.#open.push(a)
-    if (lined) this.#line.push({ a, given })
+    if (lined) this.#line.push(a)
     else this.#goes(a, queued)
     this.#net.poke()
     return handle
@@ -205,14 +209,13 @@ export class Attempts {
    * the line is short, what waits on it is told.
    */
   #fromLine(): void {
-    for (let l = this.#line[0]; l !== undefined; l = this.#line[0]) {
-      const { a, given } = l
+    for (let a = this.#line[0]; a !== undefined; a = this.#line[0]) {
       const bytes = a.kind === 'write' ? a.body.bytes.length : -1
       if (bytes >= 0 && this.#queue.over(bytes)) return
       this.#line.shift()
       if (a.slot !== null) {
-        if (given === undefined) a.number = a.stream.take(a.resource, a.slot)
-        else a.stream.keep(a.resource, a.slot, given)
+        if (a.number === 0n) a.number = a.stream.take(a.resource, a.slot)
+        else a.stream.keep(a.resource, a.slot, a.number)
       }
       this.#goes(a, bytes)
       this.#net.poke()
@@ -391,7 +394,7 @@ export class Attempts {
     let groups = this.#grants.get(resource)
     if (groups === undefined) this.#grants.set(resource, groups = new Map())
     let g = groups.get(group)
-    if (g === undefined) groups.set(group, g = { most: GRANT_FIRST, out: 0, line: [] })
+    if (g === undefined) groups.set(group, g = { most: GRANT_FIRST, out: 0, waiting: [] })
     return g
   }
 
@@ -402,7 +405,7 @@ export class Attempts {
    */
   ended(resource: string): void {
     const groups = this.#grants.get(resource)
-    if (groups !== undefined && [...groups.values()].every((g) => g.out === 0 && g.line.length === 0)) this.#grants.delete(resource)
+    if (groups !== undefined && [...groups.values()].every((g) => g.out === 0 && g.waiting.length === 0)) this.#grants.delete(resource)
   }
 
   /**
@@ -415,10 +418,10 @@ export class Attempts {
     const paced = this.#paced(a)
     if ((!paced && this.#granting === 0) || a.place !== null) return false
     const g = this.#grantOf(a.resource, group)
-    if (rule('admission-credits.1', () => (paced && g.out >= g.most) || g.line.some((b) => b.stream === a.stream && b.slot === a.slot && b.number < a.number), false)) {
+    if (rule('admission-credits.1', () => (paced && g.out >= g.most) || g.waiting.some((b) => b.stream === a.stream && b.slot === a.slot && b.number < a.number), false)) {
       a.state = 'grant'
       a.place = g
-      g.line.push(a)
+      g.waiting.push(a)
       this.#granting++
       return true
     }
@@ -429,10 +432,10 @@ export class Attempts {
     return false
   }
 
-  /** `a` waits in `grant` no more: out of its group's line, holding no place. */
+  /** `a` waits in `grant` no more: out of its group's waiting list, holding no place. */
   #unwait(a: Attempt): void {
-    const line = (a.place as Grant).line
-    line.splice(line.indexOf(a), 1)
+    const waiting = (a.place as Grant).waiting
+    waiting.splice(waiting.indexOf(a), 1)
     a.place = null
     this.#granting--
   }
@@ -442,10 +445,10 @@ export class Attempts {
    * write while a place is free, taking it as it leaves the wait, and an attempt behind one with it.
    */
   #freed(g: Grant): void {
-    for (let b = g.line[0]; b !== undefined; b = g.line[0]) {
+    for (let b = g.waiting[0]; b !== undefined; b = g.waiting[0]) {
       const paced = this.#paced(b)
       if (paced && g.out >= g.most) return
-      g.line.shift()
+      g.waiting.shift()
       this.#granting--
       b.state = 'new'
       if (paced) g.out++
@@ -656,7 +659,8 @@ export class Attempts {
     }
     a.state = 'done'
     if (state === 'lease') this.#unheld(a)
-    if (state === 'line') this.#line.splice(this.#line.findIndex((l) => l.a === a), 1)
+    const at = state === 'line' ? this.#line.indexOf(a) : -1
+    if (at >= 0) this.#line.splice(at, 1)
     if (a.queued >= 0) {
       this.#queue.drop(a.queued)
       a.queued = -1
