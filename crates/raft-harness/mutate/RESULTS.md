@@ -38,8 +38,8 @@ for that share is about 25% to 52%. That gives 70.8% to 75.0% for the files and 
 with the scripts.
 
 A cross-check (reasoned): all 155 non-swap survivors were then read, not only the sample
-([CLASSIFICATION.md](CLASSIFICATION.md)). 54 are equivalent. With the 48 independent swaps that is
-102 equivalent mutants, 734 that can change behaviour: **72.2%** by the files, **86.1%** with the
+(the list is `CLASSIFICATION.md` at commit `6f818f61`). 54 are equivalent. With the 48
+independent swaps that is 102 equivalent mutants, 734 that can change behaviour: **72.2%** by the files, **86.1%** with the
 scripts. The sample and the full read agree.
 
 ## Where the gap comes from
@@ -149,11 +149,12 @@ All measured. Per file, with every survivor listed: [results/mutation-run.txt](r
   live survivors is the same.
 - `while` conditions and `match` arms without a guard are not mutated (the TypeScript run did not
   mutate loops either; it had no `match`).
-- Go's unit tests are not ported. The survivors say where they would earn their keep.
+- The run came before Go's unit tests were ported. What still went unseen with them is in
+  [CLASSIFICATION.md](CLASSIFICATION.md).
 
 ## A note on line numbers
 
-The line numbers on this page, in [CLASSIFICATION.md](CLASSIFICATION.md) and under `results/`
+The line numbers on this page and under `results/`
 are those of the source the run used. A later change (the edge value check, see
 [../diff/README.md](../diff/README.md)) made some `+ 1` and `- 1` wrap as in Go and added
 comment lines: `tracker/progress.rs` moved down by 6 to 8 lines, `raft.rs` by 1 after line 750,

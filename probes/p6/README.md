@@ -37,7 +37,7 @@ What the owner's reading fixed:
 - **A red counts only if the marker was reached.** `RULE_HIT_FILE` names a file that is made when it is.
 - **A rule that can be switched off is proven coarsely.** One wrong edge is harder to catch than a whole rule gone. P1's run of [planted mistakes](../../crates/raft-harness/mutate/RESULTS.md) stays the finer net for Raft.
 - **The scan reads text, with no parser.** An id it does not know fails loudly. A marker it misses is missed in silence.
-- **Four Raft rules had no test that fails without them** (58 of 62 did). No test reaches `raft-snapshot.2` and `.3`, and the harness fixes the random part that `raft-term-vote.3` asks for. Those three are open in [STATUS](../../STATUS.md). `raft-snapshot.9` was reached and stayed green in the port; the kernel has since marked its own half of it, with a test (`crates/kernel/src/snap.rs`).
+- **Four Raft rules had no test that fails without them** (58 of 62 did). No test reaches `raft-snapshot.2` and `.3`, and the harness fixes the random part that `raft-term-vote.3` asks for. `raft-snapshot.9` was reached and stayed green in the port. Each has a test in [crates/raft/tests/own](../../crates/raft/tests/own/mod.rs), and the kernel marks its own half of `raft-snapshot.9` (`crates/kernel/src/snap.rs`).
 - **etcd's 41 files are not enough for Raft.** Only the edge value check catches `raft-commit.6` and `raft-snapshot.7`. Only the random scripts catch seven more: `raft-config.2`, `.5`, `.8`, `.11`, `raft-leader-transfer.5`, `.6` and `raft-readindex.1`. A change to the port needs all three.
 
 ## What it does not cover, and what is owed
