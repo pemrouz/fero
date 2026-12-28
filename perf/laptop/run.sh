@@ -18,6 +18,8 @@
 #                                   most bytes a Ready hands out, each value in turn, three rounds
 #   sh perf/laptop/run.sh cut       the cut round's sitting, alone, after part 2: the pins against
 #                                   the commit before the round
+#   sh perf/laptop/run.sh designs   the disk round's sitting, alone, after part 2: the designs'
+#                                   builds and dials side by side against the base, then the stand-in
 #   sh perf/laptop/run.sh meter     PERF-09's look, alone, after part 2: PERF-09 plain and metered in
 #                                   turn, its per-writer half metered, then the kernel step again
 #   sh perf/laptop/run.sh status    the steps done so far
@@ -345,10 +347,63 @@ sitting() {
     fi
     builds="$builds kept-$c"
   done
-  # PERF-08's own bar, C + 0.5 ms, from the floors' C.
-  c_ms=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["C_us"] / 1000)' "$OUT/floors/C.json" 2> /dev/null || true)
+  c_ms=$(floor_c)
+  SERIES_BASE=$SP/base-$BASE_AT SERIES_KEPT=$SP SERIES_CHAIN=1
   # shellcheck disable=SC2086
   for s in p4-real perf08 perf09 perf11; do series "$s" $builds shared; done
+}
+
+# PERF-08's own bar, C + 0.5 ms, from the floors' C.
+floor_c() { python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["C_us"] / 1000)' "$OUT/floors/C.json" 2> /dev/null || true; }
+
+# The disk round's sitting (probes/disk/README.md, "The pins"): X, the base, with design C built in
+# but off, and Y, X with design A, each built once at its commit; C and C with its refill are X
+# with dials, A and C is Y with C's dials (a build's `dials` file, perf/pins/turns.sh). Each series
+# by perf/pins/turns.sh, each run after `run.sh before`, each form against the base, side by side:
+# PERF-09 with all five forms, then PERF-08, PERF-11 and P4's batch line with the base, C and A.
+# Then the stand-in's reading (probes/disk/stand-in), after the same checks. Its runs and marks are
+# named by X (designs-<X>/). For a dry run the environment may name other commits and dials.
+DESIGNS_X=${DESIGNS_X:-}
+DESIGNS_Y=${DESIGNS_Y:-}
+DIALS_C=${DIALS_C:-first=24}
+DIALS_REFILL=${DIALS_REFILL:-written=4,first=4}
+designs() {
+  [ -n "$DESIGNS_X" ] && [ -n "$DESIGNS_Y" ] || die "the designs' commits are not named: DESIGNS_X and DESIGNS_Y in run.sh"
+  round=designs-$DESIGNS_X
+  sd=$OUT/$round
+  bd=$SP/$round
+  mkdir -p "$sd" "$bd"
+  # With C's dials each server writes 1.5 GiB of segments before it is up, three on one disk.
+  free=$(df -Pk "$SP" | awk 'NR == 2 { print $4 }')
+  [ "$free" -ge 14648437 ] || die "$SP has $((free / 1024 / 1024)) GiB free, and the designs' runs want 15 GB"
+  data_pin
+  say "the disk round's sitting: io's binaries and the addon's test build first, untimed; X at $DESIGNS_X and Y at $DESIGNS_Y once"
+  cargo build -q --release -p io --bins
+  CARGO_TARGET_DIR="$ROOT/target/pins" cargo build -q --release -p node --features pins
+  for b in base:$DESIGNS_X kept-a:$DESIGNS_Y; do
+    marked "$round.${b%%:*}" && continue
+    rm -rf "${bd:?}/${b%%:*}"
+    sh "$ROOT/perf/pins/keep.sh" "$bd/${b%%:*}" "${b#*:}" >&2 || die "the build at ${b#*:} did not build"
+    mark "$round.${b%%:*}"
+  done
+  # A build with dials: the build's files linked, and the dials beside them.
+  for d in kept-c:base:$DIALS_C kept-refill:base:$DIALS_REFILL kept-ac:kept-a:$DIALS_C; do
+    to=$bd/${d%%:*} from=${d#*:}
+    rm -rf "$to"
+    cp -al "$bd/${from%%:*}" "$to"
+    echo "${from#*:}" > "$to/dials"
+  done
+  c_ms=$(floor_c)
+  SERIES_BASE=$bd/base SERIES_KEPT=$bd SERIES_CHAIN=
+  series perf09 base kept-c kept-refill kept-a kept-ac
+  for s in perf08 perf11 p4-real; do series "$s" base kept-c kept-a; done
+  marked "$round.stand-in" && return 0
+  rm -rf "$sd/stand-in"
+  timed "$round-stand-in" "$sd/stand-in.txt" sh "$ROOT/probes/disk/stand-in/run.sh" "$SP" "$sd/stand-in" on-top
+  [ $rc = 0 ] || die "the stand-in stopped (exit $rc): see $sd/stand-in.txt.part"
+  mv "$sd/stand-in.txt.part" "$sd/stand-in.txt"
+  mark "$round.stand-in"
+  tail -n 6 "$sd/stand-in/table.md" >&2
 }
 
 # The runs a series made since it started, moved to <folder>.void when the clock stopped it: a step
@@ -362,8 +417,10 @@ void_since() {
   done
 }
 
-# One series of the sitting: series <name> <setting>..., the name a pin or a row on the addon, with
-# -meter for a metered form; the turns' reading in <name>/turns.txt.
+# One series of a sitting: series <name> <setting>..., the name a pin or a row on the addon, with
+# -meter for a metered form; the turns' reading in <name>/turns.txt. SERIES_BASE names the base's
+# build, SERIES_KEPT the folder of the kept ones, SERIES_CHAIN 1 to judge each form against the one
+# before it.
 series() {
   name=$1
   shift
@@ -382,7 +439,7 @@ series() {
   log_start "$round-$name"
   rc=0
   # shellcheck disable=SC2086
-  env TURNS_BASE="$SP/base-$BASE_AT" TURNS_KEPT="$SP" TURNS_CHAIN=1 TURNS_TIMING="sh $LAP/run.sh before $round-$name" PINS_DIR="$SP/pins-work" \
+  env TURNS_BASE="$SERIES_BASE" TURNS_KEPT="$SERIES_KEPT" TURNS_CHAIN="$SERIES_CHAIN" TURNS_TIMING="sh $LAP/run.sh before $round-$name" PINS_DIR="$SP/pins-work" \
     ADDON_DIR="$SP/addon-work" ADDON_RUNS=1 PINS_C_MS="$c_ms" sh "$ROOT/perf/pins/turns.sh" "$so" "$pin" $forms >> "$so.log" 2>&1 || rc=$?
   log_stop "$round-$name" || rc=$?
   if grep -q '^the clock is off' "$OUT/stopped" 2> /dev/null; then void_since "$so" "$so.from"; fi
@@ -632,6 +689,7 @@ step() {
     dials) dials "$OUT/dials" dials threads ready ;;
     meter) look ;;
     cut) sitting ;;
+    designs) designs ;;
     *) die "no step $1" ;;
   esac
 }
@@ -661,7 +719,7 @@ case "${1:-}" in
     step "$1" ;;
   no-lock)
     step "$1" ;;
-  disk | dials | meter | cut)
+  disk | dials | meter | cut | designs)
     ready
     rm -f "$OUT/stopped"
     step env
@@ -675,5 +733,5 @@ case "${1:-}" in
     stopped ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
-  *) sed -n '2,23p' "$0"; exit 2 ;;
+  *) sed -n '2,25p' "$0"; exit 2 ;;
 esac
