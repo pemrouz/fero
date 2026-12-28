@@ -34,19 +34,19 @@ test('a handle of a stopped server never touches the server that came after it',
   stopShell()
   const h = await serving('items')
   await h.set(['k'], 'theirs')
-  const destroyed = (e: unknown): boolean => e instanceof FeroError && e.code === 'destroyed' && e.outcome === 'refused'
-  assert.throws(() => first.data, destroyed, 'data')
+  const closed = (e: unknown): boolean => e instanceof FeroError && e.code === 'closed' && e.outcome === 'refused'
+  assert.throws(() => first.data, closed, 'data')
   assert.throws(() => data.get(), /no server runs/, 'data read before the stop')
-  await assert.rejects(Promise.resolve(first.set(['k'], 2)), destroyed, 'a write')
-  assert.equal(await first.destroy(), true)
-  assert.equal(await first.destroy(), false)
+  await assert.rejects(Promise.resolve(first.set(['k'], 2)), closed, 'a write')
+  assert.equal(await first.close(), true)
+  assert.equal(await first.close(), false)
   assert.equal(health().groups.filter((g) => g.name === 'items').length, 2, 'items is still open')
   assert.equal(typeof (await h.set(['k'], 3)).version, 'string')
   stopShell()
-  assert.equal(await h.destroy(), true, 'with no server running')
+  assert.equal(await h.close(), true, 'with no server running')
 })
 
-test('a handle that writes and is destroyed takes nothing from a deriver into the resource, nor from the handle it writes through (open.6)', LIMIT, async () => {
+test('a handle that writes and is closed takes nothing from a deriver into the resource, nor from the handle it writes through (open.6)', LIMIT, async () => {
   const orders = await serving('orders')
   const totals = await fero('totals', { server: true }) as ServerOpened
   const ends: string[] = []
@@ -56,7 +56,7 @@ test('a handle that writes and is destroyed takes nothing from a deriver into th
   // `totals` itself has made no write yet: another part of the app seeds a row and lets go.
   const seed = await fero('totals', { server: true }) as ServerOpened
   await seed.set(['seeded'], 1)
-  await seed.destroy()
+  await seed.close()
   await orders.set(['k'], 2)
   await until('the deriver\'s write ends', () => ends.length > 0)
   assert.equal(ends[0], 'done')

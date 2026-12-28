@@ -120,8 +120,8 @@ test('a close made between turns reaches the line: the next take and a health re
   const totals = await fero('totals', { server: true }) as ServerOpened
   await until('totals led', () => health().groups.filter((g) => g.role === 1).length === 6)
   const before = health().groups.map((g) => g.id)
-  // From a timer, not from a wake's turn: the last handle's destroy closes the resource (call 8).
-  await new Promise<void>((ok, no) => { setTimeout(() => { totals.destroy().then(() => { ok() }, no) }, 1) })
+  // From a timer, not from a wake's turn: the last handle's close closes the resource (call 8).
+  await new Promise<void>((ok, no) => { setTimeout(() => { totals.close().then(() => { ok() }, no) }, 1) })
   const after = health().groups
   assert.equal(after.length, 4, 'only #sessions\' and orders\' groups are left')
   assert.ok(after.every((g) => before.includes(g.id)))
@@ -129,7 +129,7 @@ test('a close made between turns reaches the line: the next take and a health re
   const again = await fero('totals', { server: true }) as ServerOpened
   await until('totals led again', () => health().groups.filter((g) => g.role === 1).length === 6)
   await again.set(['t'], 1)
-  await again.destroy()
+  await again.close()
 })
 
 test('a stop, and a start again on the same dir: the rows come back from the journal, in the same take room', LIMIT, async () => {

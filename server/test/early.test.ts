@@ -61,7 +61,7 @@ test('a check before the app\'s open is answered retry, and the open resolves on
 
 test('a name the app opened and closed in this life is wrong-cluster', { timeout: 60_000 }, async () => {
   const items = await fero('items', { server: true }) as ServerOpened
-  assert.equal(await items.destroy(), true, 'the last handle closes the name')
+  assert.equal(await items.close(), true, 'the last handle closes the name')
   await assert.rejects(fero('items', { hosts: host }), (e: unknown) => (e as { code?: string }).code === 'wrong-cluster')
 })
 

@@ -45,7 +45,7 @@ const HINTS: Readonly<Record<string, string>> = {
   'threw': 'The method threw; read its reason. Writes it made before the throw stay.',
   'timeout': 'Look at the row to learn whether the attempt committed; fero did not send it again.',
   'unknown': 'Look at the row to learn whether the attempt committed; fero did not send it again.',
-  'destroyed': 'Open the resource again to write: this handle is destroyed.',
+  'closed': 'Open the resource again to write: this handle is closed.',
   'config': 'Fix the open\'s options: a client takes hosts and server: false.',
   'dir-held': 'Stop the server that holds the dir, or give this one a dir of its own.',
   'wrong-cluster': 'Check the name and the hosts: the server holds another resource of that name, or none.',

@@ -7,10 +7,10 @@
 // first open, and resolves once both are answered: a server reached, the layout and the leaders
 // learned, no rows (`open.2`'s client half).
 //
-// The handle is `{ name, data, set, remove, touch, batch, destroy }`: `data` is the root lens
+// The handle is `{ name, data, set, remove, touch, batch, close }`: `data` is the root lens
 // (lens.ts), `set`, `remove` and `touch` the array forms (API 3.4), `batch` several changes to one partition, all or
-// none (API 3.6; batch.ts). Each open gives a handle of its own, and `destroy()`
-// closes that one alone: it answers that handle's writes and calls in flight `destroyed`, and
+// none (API 3.6; batch.ts). Each open gives a handle of its own, and `close()`
+// closes that one alone: it answers that handle's writes and calls in flight `closed`, and
 // the resource ends at its last handle (`open.6`'s client half). `f.data.get()` and
 // `f.data.connect()` read through the lens (reads.ts).
 //
@@ -44,7 +44,7 @@ export interface Opened {
   /** Several changes to one partition, all or none: `f.batch([{ key: [k], value }])` (batch.ts). */
   batch(writes: readonly unknown[], opts?: unknown): Handle<Ack[]>
   /** Ends this handle. Gives true the first time. */
-  destroy(): Promise<boolean>
+  close(): Promise<boolean>
 }
 
 let current: Client | null = null
@@ -161,9 +161,9 @@ const handleOf = (c: Client, res: Resource): Opened => {
       return steps instanceof FeroError ? ended(name, false, steps) : touch(steps, opts)
     },
     batch: (writes, opts) => asHandle(name, c.batch(holder, writes, opts)),
-    destroy: () => {
+    close: () => {
       // Off, the writes and calls in flight are left waiting.
-      rule('open.6', () => c.answerDestroyed(holder))
+      rule('open.6', () => c.answerClosed(holder))
       return Promise.resolve(c.release(holder))
     },
   }

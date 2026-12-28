@@ -16,4 +16,4 @@ for (const n of [2, 4, 0.5]) {
 }
 
 console.log('the row:', await tea.get())
-await shop.destroy()
+await shop.close()

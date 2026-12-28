@@ -274,18 +274,18 @@ test('the last resource closed ends the live client, and not one before it; an o
   try {
     const a = startClient('p')
     const f = await open('orders', at), g = await open('orders', at), h = await open('totals', at)
-    await f.destroy()
-    await g.destroy()
+    await f.close()
+    await g.close()
     assert.equal(liveClient(), a, 'totals is open still')
-    const closed = h.destroy()
+    const closed = h.close()
     const again = open('orders', at)
     await closed
     assert.equal(liveClient(), a, 'the open came in the same step')
-    await (await again).destroy()
+    await (await again).close()
     assert.equal(liveClient(), null)
     const b = startClient('p')
     assert.notEqual(b, a, 'another starts')
-    await (await open('orders', at)).destroy()
+    await (await open('orders', at)).close()
     assert.equal(liveClient(), null)
   } finally {
     stopClient()
@@ -293,7 +293,7 @@ test('the last resource closed ends the live client, and not one before it; an o
   }
 })
 
-test('a stop ends what is in flight at once, as the last destroy() does: a write, a call, an open and a read are told destroyed (error-shape.3)', { timeout: 30_000 }, async () => {
+test('a stop ends what is in flight at once, as the last close() does: a write, a call, an open and a read are told closed (error-shape.3)', { timeout: 30_000 }, async () => {
   const srv = await notNowServer(NO_LEADER)
   startClient('p')
   const f = await open('orders', { hosts: srv.address })
@@ -305,8 +305,8 @@ test('a stop ends what is in flight at once, as the last destroy() does: a write
     told((f.data as { a: { b: { get(): PromiseLike<unknown> } } }).a.b.get()),
   ]
   stopClient()
-  assert.deepEqual(await Promise.all(ends), ['destroyed', 'destroyed', 'destroyed', 'destroyed'])
-  assert.equal(await told(f.set(['a', 'b'], 2)), 'destroyed', 'a later write on the old handle')
+  assert.deepEqual(await Promise.all(ends), ['closed', 'closed', 'closed', 'closed'])
+  assert.equal(await told(f.set(['a', 'b'], 2)), 'closed', 'a later write on the old handle')
   srv.close()
 })
 

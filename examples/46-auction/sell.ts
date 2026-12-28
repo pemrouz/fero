@@ -16,4 +16,4 @@ try {
   if (!(e instanceof FeroError && e.code === 'conflict')) throw e
   console.log(`there was a ${name} before: take another name`)
 }
-await Promise.all([lots.destroy(), board.destroy()])
+await Promise.all([lots.close(), board.close()])

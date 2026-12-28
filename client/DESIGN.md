@@ -105,7 +105,7 @@ A failed open is forgotten, so the next open of the name starts again.
 
 **A check on every link.** The first `ASK` for a resource on a new link carries the resource check. A check that did not pass, as `retry` from a server whose app has not opened the resource yet, rides the next copy there again. Until one passes there, `wrong-cluster` to an ask with no check is no verdict: the attempt goes again after the not-now wait. A `SUB` never carries one, and goes only on a link where the check was answered: a hint goes first. A check on a `SUB` would have nothing to answer it, since a resume gets no `SNAP`.
 
-**The handle** is `{ name, data, set, remove, touch, batch, destroy }`, one an open. `destroy()` gives true the first time. It answers only this handle's writes and calls in flight, `destroyed`: outcome `unknown` once a copy left, else `refused`, and their numbers become holes (2.4). The resource ends with its last handle: its selections end, reads in flight reject `destroyed`, and a later write is `destroyed` at issue. Links close only with the client's last resource, destroyed or refused at its open; then `#sessions` is forgotten and the lease stops, and the next open starts as the first did (`open.6`).
+**The handle** is `{ name, data, set, remove, touch, batch, close }`, one an open. `close()` gives true the first time. It answers only this handle's writes and calls in flight, `closed`: outcome `unknown` once a copy left, else `refused`, and their numbers become holes (2.4). The resource ends with its last handle: its selections end, reads in flight reject `closed`, and a later write is `closed` at issue. Links close only with the client's last resource, closed or refused at its open; then `#sessions` is forgotten and the lease stops, and the next open starts as the first did (`open.6`).
 
 **Config.** The one reader of flags, variables and files is `server/config.ts`, never `client/`: a browser's cone names no Node module, so a browser reads its call alone. On Node `hosts` and `server` come from the first of a flag, the call, a variable, then a `fero.opt.ts` file, and in each layer but the call the resource's own name comes first (`--fero.orders.hosts`, `FERO_ORDERS_HOSTS`). A `false` for `server` on any rung keeps the resource a client, and a `true` above it is refused `config`. `FERO_CONFIG=off` gives the call alone. The project is read so too, at the open that starts the process's client ([SHELL](../spec/SHELL.md) 2.12); while that client runs, another project is refused `config` (`config-cascade.3`).
 
@@ -121,7 +121,7 @@ Not built yet: a group's incarnation read from an answer, and a link again after
 
 A write is checked in full before it takes a number (`write-surface.3`). One that fails sends nothing, takes no number, and its handle rejects with the outcome `refused`. In order:
 
-1. `destroyed`, then `methods-only`.
+1. `closed`, then `methods-only`.
 2. The options, the guard, the op, the key and the ttl (2.23 to 2.29).
 3. The value's one encode: `unencodable`, `too-large`.
 4. The queue: `backpressure`.
@@ -159,7 +159,7 @@ Every failure an app sees is a `FeroError` (`error-shape.1`): `code`, `outcome`,
 
 - an answer with a code of block 90;
 - a refusal that leaves no record (a not-now code, `wrong-cluster`), told to a later copy when an earlier one may have been taken;
-- once a copy has left: `timeout`, `destroyed`, a call's lost link, and an attempt of a stream's old life (2.4).
+- once a copy has left: `timeout`, `closed`, a call's lost link, and an attempt of a stream's old life (2.4).
 
 The client gives two leader refusals words of their own (`write.ts`, `refusalOf`): a touch's `bad-arg` with no ttl (2.29) and a stream's `no-rows` (SURFACE 5.18), each a detail that names the write and a hint.
 
@@ -216,7 +216,7 @@ A write told `unknown` waits the same 50 ms and goes again with the same number:
 
 - A write that left and has no answer goes again after the resend span. A call that left never does.
 - A failed dial waits 200 ms (`AGAIN_MS`), and while a link dials an attempt waits with no copy made.
-- A write that never left within 10 s (`WRITE_MS`) ends `timeout`, outcome `refused`. One that left ends only at a definite answer, `lapsed` among them, or at `destroy()`.
+- A write that never left within 10 s (`WRITE_MS`) ends `timeout`, outcome `refused`. One that left ends only at a definite answer, `lapsed` among them, or at `close()`.
 
 #### Holes
 
@@ -226,7 +226,7 @@ A hole is a number the server will never have, so the next copy's "number before
 - a not-now code (70 to 89) or `wrong-cluster`, on any copy: the leader gives it before it reads the stream's table, and logs nothing;
 - a call's `too-large`, on any copy: no batch can hold its record, so the leader logs none ([SHELL](../spec/SHELL.md) 2.6);
 - a call's `unknown`, its deadline or its lost link;
-- an attempt that never left, and one answered `destroyed`.
+- an attempt that never left, and one answered `closed`.
 
 A hole that turns out to be in the log does no harm: it only lowers the next ask's number before.
 
@@ -261,7 +261,7 @@ A client holds its session by a row in `#sessions`: the key is the session id in
 
 **A lapse** is a renew told `conflict` (`presence-rows.2`): the row was removed. The client makes a new session at once and registers it; new writes go on it. The old session's open attempts go on under their own stream and numbers, each to its group's own answer, `done` or `lapsed` (`client-sessions.5`, `client-sessions.9`). `lapsed` is final and means the write never landed, so an app can write again. The old stream is let go with its last open attempt.
 
-The lease stops at the client's last `destroy()`. On the line there is none unless its maker asks (`lease: true`), as a server life's main thread does.
+The lease stops at the client's last `close()`. On the line there is none unless its maker asks (`lease: true`), as a server life's main thread does.
 
 **A tied write** (`while: 'session'`; [SURFACE](../spec/SURFACE.md) 5.17) ties its row to the session, so the row goes at the session's lapse. A whole row's set takes it, plain or an op, and so does a batch's row item. A field write or item is `field-ttl`; a remove, `set(fn)`, a touch, a merge, a room write, a marked write, a caller's stream, a handler and a client with no lease are `bad-arg`, since no lease covers what they ride. A tied write waits in the state `lease` until its session's register is `done` (`presence-rows.5`, the writer's half), and so does any later attempt of its stream, resource and slot, so the numbers still go in the order made and none meets `gap` behind it. When the session moves on, at a lapse or a span after a register with no `done`, a tied write with no copy sent yet goes under the new session: a new number and the new session's next call id, its old number a hole, and it waits for the new register. Each attempt with no copy sent made after it in its resource and slot goes with it, in the order made, so none lands before it; one made before it stays. A tied write with a copy out goes on under its own session, to `done` or `lapsed`. Past 10 s unsent, it ends `timeout` as any write.
 
@@ -329,7 +329,7 @@ A client has one `data` Runtime and one store a resource (`whole-hold.1`), which
 The handle has:
 
 - `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is one live view. A handle kept after its end still says the place it ended at.
-- `ready`, which resolves behind the callback's first call, so code that waited for it finds what the callback wrote; and `closed`, which resolves when the link ends by its own `disconnect` or its resource's `destroy`. Each promise is made when first read.
+- `ready`, which resolves behind the callback's first call, so code that waited for it finds what the callback wrote; and `closed`, which resolves when the link ends by its own `disconnect` or its resource's `close`. Each promise is made when first read.
 - a bound `disconnect`, safe twice.
 - no `then` (`connect.5`).
 

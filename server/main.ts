@@ -110,7 +110,7 @@ interface Res {
   readonly done: () => void
   readonly fail: (e: Error) => void
   ready: boolean
-  /** Handles given out and not destroyed. */
+  /** Handles given out and not closed. */
   handles: number
   /** Its id and layout, as kind 10 gave them; the id null until then. */
   id: Uint8Array | null
@@ -261,15 +261,15 @@ export class Main {
 
   /**
    * The life's end (`stop()`, shell.ts): no step runs any more, so what waits on one ends
-   * `destroyed`, as at a client's `close()`: its own asks in flight, its runs' writes, and its
+   * `closed`, as at a client's `close()`: its own asks in flight, its runs' writes, and its
    * opens not opened yet.
    */
   end(): void {
     this.#ended = true
-    for (const run of this.#runs.values()) run.closed('destroyed', 'stop() while it was in flight')
+    for (const run of this.#runs.values()) run.closed('closed', 'stop() while it was in flight')
     this.#runs.clear()
     this.#client?.end('stop()')
-    for (const r of this.#byNumber.values()) if (!r.ready) r.fail(refused('destroyed', r.name, { detail: 'stop() while it was opening' }))
+    for (const r of this.#byNumber.values()) if (!r.ready) r.fail(refused('closed', r.name, { detail: 'stop() while it was opening' }))
   }
 
   /** The turn: only from a wake. */
@@ -749,7 +749,7 @@ export class Main {
     r.handles++
   }
 
-  /** A handle of `name` destroyed: whether it was the last. */
+  /** A handle of `name` closed: whether it was the last. */
   release(name: string): boolean {
     const r = this.#byName.get(name)
     if (r === undefined || r.handles === 0) return false

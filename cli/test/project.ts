@@ -20,7 +20,7 @@ console.log(word, '${version}')
 const CLIENT = `import { fero } from ${ENTRY}
 const orders: any = await fero('orders')
 console.log(JSON.stringify(await orders.data['o-1'].get()))
-await orders.destroy()
+await orders.close()
 `
 
 /** A project named \`shop\` in a folder of its own, and what runs commands in it. */

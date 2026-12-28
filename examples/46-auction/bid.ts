@@ -24,4 +24,4 @@ console.log(`${who} may bid on the ${lot}`)
 for await (const line of readline.createInterface({ input: process.stdin })) {
   console.log(`${line}: ${await bid(Number(line))}`)
 }
-await lots.destroy()
+await lots.close()

@@ -7,11 +7,11 @@
 // server's options, checked against the founding; the process's server, started when none runs
 // (shared.ts); call 8, whose options are `{ rows: false }` for a stream, else the empty object;
 // and the open resolves once kind 10 names its number, when the groups are held and applied
-// (`open.2`). The handle is `{ name, set, remove, destroy }`: `set` and `remove` are the
+// (`open.2`). The handle is `{ name, set, remove, close }`: `set` and `remove` are the
 // client's array forms (API 3.4), each a write through the life's client on the line (main.ts),
 // on a holder of the handle's own made at its first write. The handle has `data` too (2.8): the
 // resource's rows as `data` reads them, one backed source a name in a life, shared by its
-// handles. destroy() answers the handle's writes in flight `destroyed` and ends the handle; the
+// handles. close() answers the handle's writes in flight `closed` and ends the handle; the
 // last closes the resource (`open.6`), its source disposed first, and the last of a process's
 // server ends the server before it resolves.
 //
@@ -54,8 +54,8 @@ export interface ServerOpened {
   set(path: readonly unknown[], value: unknown, opts?: unknown): Handle<Ack>
   /** The array form of a remove: `f.remove([k])`, an own ask. */
   remove(path: readonly unknown[], opts?: unknown): Handle<Ack>
-  /** Ends this handle, its writes in flight answered `destroyed`. Gives true the first time, once what its process shared has ended if it was the last. */
-  destroy(): Promise<boolean>
+  /** Ends this handle, its writes in flight answered `closed`. Gives true the first time, once what its process shared has ended if it was the last. */
+  close(): Promise<boolean>
 }
 
 /** Whether the options make the open a server's (`open.1`). */
@@ -220,7 +220,7 @@ const openOn = (m: Main, name: string, o: Readonly<Record<string, unknown>>): Pr
     void m.rest()
     return Promise.reject(e)
   }
-  // Held from here: another handle's `destroy()` before this open resolves is not the last.
+  // Held from here: another handle's `close()` before this open resolves is not the last.
   m.hold(name)
   if (methods !== null) m.giveMethods(name, methods)
   // Off, the open resolves at call 8, before its groups are held and applied.
@@ -234,7 +234,7 @@ const NO_DATA = 'Publish with set(): a stream keeps no rows to read, and its log
 /** Each server handle this process gave out, and whether it is still live: for `derive()`, which takes only those. */
 const handles = new WeakMap<object, { readonly name: string, readonly main: Main, live: () => boolean }>()
 
-/** The name of a server handle this process gave out on main thread `m` and has not destroyed, else null. */
+/** The name of a server handle this process gave out on main thread `m` and has not closed, else null. */
 export const serverName = (h: unknown, m: Main): string | null => {
   if (h === null || typeof h !== 'object') return null
   const x = handles.get(h)
@@ -249,7 +249,7 @@ const handleOf = (m: Main, name: string): ServerOpened => {
   const write = (path: unknown, type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
     const steps = pathOf(name, path)
     if (steps instanceof FeroError) return ended(name, false, steps)
-    if (gone || m.ended) return ended(name, false, refused('destroyed', name, { detail: gone ? 'a write on a destroyed handle' : 'a write after stop()' }))
+    if (gone || m.ended) return ended(name, false, refused('closed', name, { detail: gone ? 'a write on a closed handle' : 'a write after stop()' }))
     const c = m.client()
     if (c === null) return ended(name, false, new Error('fero: this server life has no client for its own writes: its shell gave none'))
     // The line client routes every address to the line: the seed names no server.
@@ -259,7 +259,7 @@ const handleOf = (m: Main, name: string): ServerOpened => {
   const h: ServerOpened = {
     name,
     get data(): Data {
-      if (gone || m.ended) throw refused('destroyed', name, { detail: gone ? 'data on a destroyed handle' : 'data on a handle of a stopped server' })
+      if (gone || m.ended) throw refused('closed', name, { detail: gone ? 'data on a closed handle' : 'data on a handle of a stopped server' })
       // A stream keeps no rows to read (`stream-rows.2`). Off, its `data` is made as any
       // resource's, and reads none.
       if (rule('stream-rows.2', () => m.keepsRows(name) === false, false)) throw refused('no-rows', name, { detail: 'data on a resource opened with rows: false', hint: NO_DATA })
@@ -267,14 +267,14 @@ const handleOf = (m: Main, name: string): ServerOpened => {
     },
     set: (path, value, opts) => write(path, 'update', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),
-    destroy: (): Promise<boolean> => {
+    close: (): Promise<boolean> => {
       if (gone) return Promise.resolve(false)
       gone = true
       const last = m.release(name)
       const c = m.client()
       // Off, the writes in flight are left waiting and the resource stays open.
       const end = rule('open.6', () => {
-        if (holder !== null && c !== null) c.answerDestroyed(holder, last)
+        if (holder !== null && c !== null) c.answerClosed(holder, last)
         return last ? m.close(name) : null
       }, null)
       if (holder !== null && c !== null) c.release(holder, last)

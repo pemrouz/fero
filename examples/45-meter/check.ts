@@ -62,5 +62,5 @@ await check(import.meta, async (t) => {
   same('the alerts that do not name the first sum past the limit', alerts().filter((a) =>
     a.limit !== limits[a.key.split(' ')[0] ?? ''] || a.units <= a.limit || a.units > a.limit + most), [])
   same('a reading, read back', await readings.data.oven.get(), undefined)
-  await Promise.all([readings.destroy(), usage.destroy()])
+  await Promise.all([readings.close(), usage.close()])
 })

@@ -7,4 +7,4 @@ console.log('before:', await shop.data.tea.get())
 await shop.data.tea.set({ price: 3, stock: 10 })
 console.log('after:', await shop.data.tea.get())
 
-await shop.destroy()
+await shop.close()

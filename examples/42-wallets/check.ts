@@ -22,7 +22,7 @@ await check(import.meta, async (t) => {
   await Promise.all(Array.from({ length: 5 }, () => bank.data.all.send(send)))
   // Its id with another amount is another send: refused, and the history keeps the first.
   same('an id used twice', await bank.data.all.send({ ...send, amount: 2 }).catch((e: any) => e.code), 'conflict')
-  await bank.destroy()
+  await bank.close()
 
   const wallets = names.map((name) => ({ name, typed: 0, terminal: t.start('wallet', name) }))
   const answers = (w: Terminal) => w.lines.filter((l) => /^(sent|not sent)/.test(l))

@@ -99,12 +99,12 @@ const clean = async (dir: string): Promise<boolean> => {
   const t0 = performance.now()
   const orders = await fero('orders', { server: true, project: 'exit-test', hosts: [host], me: 0, dir }) as ServerOpened
   await orders.set(['k'], 2)
-  await orders.destroy()
+  await orders.close()
   return performance.now() - t0 < 5_000
 }
 
 test('the last close lets the server\'s process end by itself', { timeout: 60_000 }, async () => {
-  const r = await run(script('last', 'await orders.destroy()'), null)
+  const r = await run(script('last', 'await orders.close()'), null)
   assert.equal(r.code, 0)
   assert.ok(await clean(r.dir))
 })

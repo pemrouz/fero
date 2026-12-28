@@ -33,4 +33,4 @@ await say('ann sets 5, from 4', tea.price.set(5, { if: { equals: 4 } }))
 await Promise.all([1, 2, 3].map(() => tea.price.set((price: number) => price * 2)))
 console.log('doubled three times:', await tea.price.get())
 
-await shop.destroy()
+await shop.close()

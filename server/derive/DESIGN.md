@@ -67,7 +67,7 @@ Everything is checked before anything is opened or sent:
 
 One name runs once at a time on a main thread, because its streams are kept per client and name part (2.2). Two processes may derive under one name at once: they send the same numbers, and the target takes each once.
 
-The deriver holds the source and the target open while it runs, as a handle does. An app that destroys its handles does not end the deriver. It opens `#groups` as a system resource. It does not listen to `#groups`: an apply there wakes the main thread whether or not something listens.
+The deriver holds the source and the target open while it runs, as a handle does. An app that closes its handles does not end the deriver. It opens `#groups` as a system resource. It does not listen to `#groups`: an apply there wakes the main thread whether or not something listens.
 
 #### One life
 
@@ -226,7 +226,7 @@ A bare mark or a done mark that fails ends the life. In the log a bare mark is a
 | `done` that was `skipped`: a repeat whose answer the judge no longer keeps | the handle resolves, skipped |
 | `conflict`, `absent-row`, `bad-shape`, `bad-key`, `sparse-hole`: refused **on the row** | the handle rejects; if nobody ever awaited it, one line is printed (`derive-loop.3`); the loop goes on |
 | `gap`, `unknown`, `moved`, `retry`, `no-leader` | the client sends it again; the deriver sees nothing |
-| anything else, `timeout` and `destroyed` among them | the life ends (2.1) |
+| anything else, `timeout` and `closed` among them | the life ends (2.1) |
 
 The loop does not await its writes. A refusal on the row is final and counts as the record's effect. The kernel logs it on every copy with the write's number, so the mark rises past it, and a repeat gets the same answer (`srchi-marks.6`, 2.9). A refusal that left no mark would be judged again at the next life, against a row that has since changed.
 

@@ -30,4 +30,4 @@ await sleep(1000)
 console.log('4 seconds in, the hold is', await hold.get())
 await take('bob')
 
-await shop.destroy()
+await shop.close()

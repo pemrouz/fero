@@ -69,4 +69,4 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     console.log(`not done: ${line}: ${(e as Error).message}`)
   }
 }
-await Promise.all(both.map((resource) => resource.destroy()))
+await Promise.all(both.map((resource) => resource.close()))

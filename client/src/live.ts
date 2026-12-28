@@ -186,7 +186,7 @@ export const startClient = (project: string): Client => {
 }
 
 /**
- * Ends the live client: what is in flight on it is told `destroyed`, its links close, its tick stops,
+ * Ends the live client: what is in flight on it is told `closed`, its links close, its tick stops,
  * and the process may go. The process's client is named no more.
  */
 export const stopClient = (): void => {

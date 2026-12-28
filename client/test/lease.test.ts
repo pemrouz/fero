@@ -220,22 +220,22 @@ test('a renew answered unknown, gap or retry goes again as the same attempt, and
   assert.deepEqual([leaseAsks(s).length, leaseOf(leaseAsks(s).at(-1) as Got).value, leaseOf(leaseAsks(s).at(-1) as Got).version], [n + 1, 2, versionText(0, 50)])
 })
 
-test('a destroy stops the lease and ends a renew out; the next first open registers a new session', async () => {
+test('a close stops the lease and ends a renew out; the next first open registers a new session', async () => {
   const { s, f } = await leased(3_000)
   s.auto.writes = false
   const id = s.client.session.id
   s.tick(1_000)
   const renew = leaseAsks(s).at(-1) as Got
   assert.equal(leaseOf(renew).value, 1)
-  f.destroy()
+  f.close()
   s.pump()
   const n = leaseAsks(s).length
-  // No renew and no copy of the one out: it ended `destroyed` with the links.
+  // No renew and no copy of the one out: it ended `closed` with the links.
   s.tick(20_000)
   assert.equal(leaseAsks(s).length, n)
   const drains = s.drains.length
   s.tick(1_000)
-  assert.equal(s.drains.length, drains, 'a tick after the destroy asks for a drain: something still waits')
+  assert.equal(s.drains.length, drains, 'a tick after the close asks for a drain: something still waits')
   s.auto.writes = true
   await opened(s, 'items')
   s.pump()

@@ -17,4 +17,4 @@ await new Promise<void>((counted) => {
 })
 console.log('counted 1000 more')
 
-await Promise.all([visits.destroy(), pages.destroy()])
+await Promise.all([visits.close(), pages.close()])

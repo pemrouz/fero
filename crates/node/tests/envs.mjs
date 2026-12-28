@@ -85,6 +85,6 @@ while (sets.at(-1) !== want) {
   await sleep(5)
 }
 // The last close ends the server.
-await orders.destroy()
+await orders.close()
 assert.throws(() => a.stop(), /stop\(\) before start\(\)/)
 say('ok')

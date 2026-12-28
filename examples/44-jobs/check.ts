@@ -67,4 +67,4 @@ await check(import.meta, async (t) => {
   same('the tries of the paused and the killed worker\'s jobs', [rows[slow].tries > 1, rows[orphan].tries > 1], [true, true])
 })
 // Not before the end: `rows` are empty once their resource is closed.
-await jobs?.destroy()
+await jobs?.close()

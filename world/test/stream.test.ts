@@ -22,13 +22,13 @@ test('TEST-08 on a real run: a picture of a resource with rows: false holds no r
   const served = await fero('visits', { server: true, rows: false, project: 'view', hosts, me: 0, dir }) as ServerOpened
   const writer = await fero('visits', { hosts, server: false }) as Opened
   await writer.set(['v0'], { page: 'home' })
-  await writer.destroy()
+  await writer.close()
   const visits = await fero('visits', { hosts, server: false }) as Opened
   const live = (visits.data as { connect(): { ready: Promise<unknown>, value: object } }).connect()
   await live.ready
   assert.deepEqual(Object.keys(live.value), [], 'the picture has no row')
-  await visits.destroy()
-  await served.destroy()
+  await visits.close()
+  await served.close()
   const built = spawnSync('cargo', ['run', '-q', '--release', '-p', 'io', '--example', 'trace', '--', '--out', views, dir], { cwd: ROOT, encoding: 'utf8' })
   assert.equal(built.status, 0, built.stdout + built.stderr)
   assert.equal(checkTrace(readReal(views)).red, null)

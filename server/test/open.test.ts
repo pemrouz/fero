@@ -1,6 +1,6 @@
 // J-open (server/DESIGN.md 5.3; 2.10): the open on Node, on a scripted line. A server marker
 // opens a server by call 8, anything else is the client's open (open.1); a server's open
-// resolves on kind 10 for its number, not at call 8 (open.2); destroy() closes at the last
+// resolves on kind 10 for its number, not at call 8 (open.2); close() closes at the last
 // handle (open.6); listen: false is one voter (open.8); under a world an unbound name is
 // refused before any call (world.1); and a server's options unlike the founding are refused
 // `config`.
@@ -66,7 +66,7 @@ test('a second open while the first waits joins its wait, with no second call 8'
   })
 })
 
-test('destroy() ends one handle; the last closes the resource (open.6)', async () => {
+test('close() ends one handle; the last closes the resource (open.6)', async () => {
   await aroundMain({}, async (line, m) => {
     const p = fero('orders', { server: true })
     line.takes.push(take([OPENED, opened(1)]))
@@ -74,16 +74,16 @@ test('destroy() ends one handle; the last closes the resource (open.6)', async (
     const a = await outcome(p) as ServerOpened
     const b = await outcome(fero('orders', { server: true })) as ServerOpened
     line.calls.length = 0
-    assert.equal(await a.destroy(), true)
-    assert.equal(await a.destroy(), false)
+    assert.equal(await a.close(), true)
+    assert.equal(await a.close(), false)
     assert.deepEqual(line.calls, [], 'closed while a handle is left')
-    assert.equal(await b.destroy(), true)
+    assert.equal(await b.close(), true)
     assert.deepEqual(line.calls, [{ call: 'close', res: 1 }])
     assert.equal(m.number('orders'), undefined)
   })
 })
 
-test('destroy() while another open of the name waits is not the last: the resource stays open (open.6)', async () => {
+test('close() while another open of the name waits is not the last: the resource stays open (open.6)', async () => {
   await aroundMain({}, async (line, m) => {
     const p = fero('orders', { server: true })
     line.takes.push(take([OPENED, opened(1)]))
@@ -91,11 +91,11 @@ test('destroy() while another open of the name waits is not the last: the resour
     const a = await outcome(p) as ServerOpened
     line.calls.length = 0
     const q = fero('orders', { server: true })
-    assert.equal(await a.destroy(), true)
+    assert.equal(await a.close(), true)
     const b = await outcome(q) as ServerOpened
     assert.equal(b.name, 'orders')
     assert.deepEqual(line.calls, [])
-    assert.equal(await b.destroy(), true)
+    assert.equal(await b.close(), true)
     assert.deepEqual(line.calls, [{ call: 'close', res: 1 }])
   })
 })

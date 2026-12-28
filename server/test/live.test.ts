@@ -58,16 +58,16 @@ test('a server and a client in one process: each starts at its first open, a cli
   ;(served.data as unknown as { connect(o: object, k: string): void }).connect(obj, 'v')
   await until('the server\'s view', () => JSON.stringify(seen.at(-1)) === JSON.stringify({ k1: 41, k2: { qty: 2 } }))
 
-  await orders.destroy()
+  await orders.close()
   assert.equal(liveClient(), null, 'the client ended')
   assert.ok(settingsNow() !== null, 'the server runs on')
-  assert.equal(await served.destroy(), true)
+  assert.equal(await served.close(), true)
   assert.equal(settingsNow(), null, 'and ended with its last')
   assert.throws(() => health(), /no server runs/)
   // The rows are there for the next.
   const again = await fero('orders', { server: true, ...at }) as ServerOpened
   await until('its rows', () => JSON.stringify(again.data.get()) === JSON.stringify({ k1: 41, k2: { qty: 2 } }))
-  await again.destroy()
+  await again.close()
 })
 
 test('later opens share the server: a key given again is taken, one unlike what runs is config, naming both (config-cascade.3)', LIMIT, async () => {
@@ -83,16 +83,16 @@ test('later opens share the server: a key given again is taken, one unlike what 
   assert.equal(liveClient(), null, 'a refused open starts nothing')
   const client = await fero('orders', { ...{ hosts: at.hosts }, project: 'live-test' })
   await assert.rejects(fero('x', { hosts: at.hosts, project: 'other' }), isConfig(/project "other"/))
-  await client.destroy()
-  await more.destroy()
-  await totals.destroy()
+  await client.close()
+  await more.close()
+  await totals.close()
   assert.equal(currentMain(), main, 'orders is open still')
   // An open in the same step as the last close keeps the server.
-  const closed = orders.destroy()
+  const closed = orders.close()
   const next = fero('orders', { server: true })
   await closed
   assert.equal(currentMain(), main)
-  await (await next).destroy()
+  await (await next).close()
   assert.equal(settingsNow(), null)
 })
 
@@ -110,15 +110,15 @@ test('an open that is refused, and a start that fails, leave no server, and the 
   // The system's words are in the message (V5-61).
   await no({ dir: path.join(scratch, 'no', 'such', 'dir') }, /the server did not start: .*No such file or directory/)
   assert.equal(settingsNow(), null)
-  await (await fero('orders', { server: true, ...at })).destroy()
+  await (await fero('orders', { server: true, ...at })).close()
 })
 
 test('a deriver holds the server after the handles it was given are closed, until its stop()', LIMIT, async () => {
   const orders = await fero('orders', { server: true, ...await place() }) as ServerOpened
   const totals = await fero('totals', { server: true }) as ServerOpened
   const run = fero.derive(orders, totals, () => {})
-  await orders.destroy()
-  await totals.destroy()
+  await orders.close()
+  await totals.close()
   assert.ok(settingsNow() !== null)
   await run.stop()
   await until('the server ended', () => settingsNow() === null)
@@ -141,6 +141,6 @@ test('a stream: the leader takes a whole-row set, and refuses a field write, an 
     await refused(f.remove(['k1']), 'a remove')
     assert.equal(typeof (await f.set(['k2'], 5)).version, 'string', 'a set after the refusals is taken')
   }
-  await ticks.destroy()
-  await served.destroy()
+  await ticks.close()
+  await served.close()
 })

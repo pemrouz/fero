@@ -520,7 +520,7 @@ A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, e
 
 `server/test/run.test.ts`, `server/test/hand.test.ts`, `server/test/outside.test.ts` (on a live server) and `crates/kernel/tests/nodes/call.rs` hold this section.
 
-### 2.10 Open, destroy, spawn
+### 2.10 Open, close, spawn
 
 #### `fero(name, opts)` on Node
 
@@ -546,9 +546,9 @@ A client's open inside a server's process goes by a socket, as any client's. Whe
 
 #### The handle
 
-`{ name, data, set, remove, destroy }`. A write takes its path as an array, and is an own ask. `data` is 2.8's source.
+`{ name, data, set, remove, close }`. A write takes its path as an array, and is an own ask. `data` is 2.8's source.
 
-`destroy()` gives `true` the first time and `false` after. This handle's writes in flight end `destroyed`: outcome `refused` when no copy of the write has left, else `unknown`. After it, or after the server's stop, a write or a read of `data` is `destroyed`. The last handle of a name closes the resource on this server.
+`close()` gives `true` the first time and `false` after. This handle's writes in flight end `closed`: outcome `refused` when no copy of the write has left, else `unknown`. After it, or after the server's stop, a write or a read of `data` is `closed`. The last handle of a name closes the resource on this server.
 
 **Not built yet:** the last handle of a resource starts the server's clean stop, which hands its groups' lead away first (`open.6`; slice 2, [HEAL 2.7](../spec/HEAL.md)). Today a close hands nothing away: another copy wins a new election.
 
@@ -574,7 +574,7 @@ The first open that needs it starts the process's one server, and the close of t
 
 #### What the world opens
 
-On `base`, each server life opens both resources, and tries the name `nowhere`, which must be `unbound`. It writes one row of `totals` twice, each to end `done`, then opens `totals` again, writes and destroys at once: that write must end `destroyed`, outcome `refused`. The `open` monitor (5.2) reads them.
+On `base`, each server life opens both resources, and tries the name `nowhere`, which must be `unbound`. It writes one row of `totals` twice, each to end `done`, then opens `totals` again, writes and closes at once: that write must end `closed`, outcome `refused`. The `open` monitor (5.2) reads them.
 
 `server/test/` holds this section: `open.test.ts`, `own.test.ts`, `config.test.ts`, `live.test.ts` and `spawn.test.ts`; Node's rows are in `crates/kernel/tests/node.rs`.
 
@@ -804,7 +804,7 @@ Every seed runs all that apply, and a red line names its monitor. The client's, 
 | `node-asks` | each ask Node reads gets one answer, a forwarded one by its deadline; each own ask and each write of a run gets one kind 9 |
 | `world` | another project's `HELLO` is closed, each `Sent` is the bytes handed out, `Past`s are paced, no unbound resource is opened |
 | `turn` | a turn takes only after a wake, and each wake gets its turn by the next tick; one turn a server a tick; a woken turn's first take gives an item, or lets go rows made and removed since the wake (SURFACE 5.15); each take is in 2.5's order; at most one hand-in; a turn that throws is red |
-| `open` | an open resolves only after kind 10 for its number; none is refused or waiting at the end; an own write ends `done`, `destroyed` or `lapsed` |
+| `open` | an open resolves only after kind 10 for its number; none is refused or waiting at the end; an own write ends `done`, `closed` or `lapsed` |
 | `flow` | `Node::faults()` is empty; a local reader gets each batch once, in order |
 | `fresh` | at a reached point each group has applied, and the main thread can read, at least the highest commit any copy held at the call; every point ends |
 | `outputs` | a server's kept views equal fresh ones, any server's on the same rows, and the log's fold |

@@ -16,4 +16,4 @@ await Promise.all(process.argv.slice(2).map(async (address) => {
     })
   })
 }))
-await jobs.destroy()
+await jobs.close()

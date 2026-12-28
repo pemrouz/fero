@@ -7,4 +7,4 @@ const shop: any = await fero('shop', { project: 'market', hosts })
 const { value } = await shop.data.visits.set(op.incr(1))
 console.log(`visits: ${value}`)
 
-await shop.destroy()
+await shop.close()

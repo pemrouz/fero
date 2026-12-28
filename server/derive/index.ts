@@ -23,7 +23,7 @@ const live = new WeakMap<Main, Set<string>>()
 const RESOURCE_GROUPS = 2
 
 const notHandle = (what: string, name: string): FeroError =>
-  refused('bad-arg', name, { detail: `a ${what} that is not a live server handle of this process`, hint: 'Give derive() two handles from fero(name, { server: true }), not destroyed.' })
+  refused('bad-arg', name, { detail: `a ${what} that is not a live server handle of this process`, hint: 'Give derive() two handles from fero(name, { server: true }), not closed.' })
 
 /**
  * Runs `fn` once for each record of `source`, writing `target` through marked writes (API 3.11).

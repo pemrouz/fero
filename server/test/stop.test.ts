@@ -19,7 +19,7 @@ after(() => {
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-test('a stop leaves nothing waiting for ever: a write in flight on the server\'s own handle, one made after, and an open, each end `destroyed`', { timeout: 60_000 }, async () => {
+test('a stop leaves nothing waiting for ever: a write in flight on the server\'s own handle, one made after, and an open, each end `closed`', { timeout: 60_000 }, async () => {
   const orders = await fero('orders', own(`127.0.0.1:${await port()}`)) as ServerOpened
   await orders.set(['k'], 1)
   const ends: string[] = []
@@ -29,7 +29,7 @@ test('a stop leaves nothing waiting for ever: a write in flight on the server\'s
   stopShell()
   told('after', orders.set(['k'], 3))
   await new Promise((ok) => { setTimeout(ok, 1_000) })
-  assert.deepEqual(ends.sort(), ['after: destroyed', 'in flight: destroyed', 'opening: destroyed'])
+  assert.deepEqual(ends.sort(), ['after: closed', 'in flight: closed', 'opening: closed'])
 })
 
 test('a stop ends a handler\'s writes in flight too, on its own group\'s row and on the other\'s, so what the handler does after them runs', { timeout: 60_000 }, async () => {
@@ -50,7 +50,7 @@ test('a stop ends a handler\'s writes in flight too, on its own group\'s row and
   told('call', (orders.data as unknown as { k: { save(): PromiseLike<unknown> } }).k.save())
   await new Promise((ok) => { setTimeout(ok, 1_000) })
   endAll()
-  assert.deepEqual(ends.filter((e) => !e.startsWith('call')), [...Array<string>(8).fill('in flight: destroyed'), 'cleaned up'])
+  assert.deepEqual(ends.filter((e) => !e.startsWith('call')), [...Array<string>(8).fill('in flight: closed'), 'cleaned up'])
 })
 
 test('a deriver\'s stop() after its server\'s resolves, and no fault is told as its own (server/derive/DESIGN.md 2.1)', { timeout: 60_000 }, async (t) => {

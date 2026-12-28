@@ -27,4 +27,4 @@ try {
   console.log('a field of no row:', e.code)
 }
 
-await shop.destroy()
+await shop.close()

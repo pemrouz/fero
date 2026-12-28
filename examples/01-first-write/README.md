@@ -30,7 +30,7 @@ after: { price: 3, stock: 10 }
 - The server says where it keeps the rows: in `.fero/`, a folder beside the file.
 - The client finds the server of the folder it is in. No address is written anywhere. If you start
   the client first, it waits until a server is up.
-- `shop.destroy()` ends the client's use of `shop`. Nothing else is open, so the program ends. A
+- `shop.close()` ends the client's use of `shop`. Nothing else is open, so the program ends. A
   program that watches rows, as in [02](../02-live/README.md), leaves it out and goes on.
 - `shop.data` is the whole table, and `shop.data.tea` is the row with the key `tea`. It is only an
   address: nothing is sent until you ask it to `get()` or `set()`. For a key held in a variable,

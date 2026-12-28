@@ -39,4 +39,4 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     console.log(`not sent: ${e.code === 'conflict' ? 'too little money, or no such wallet' : e.reason ?? e.message}`)
   }
 }
-await bank.destroy()
+await bank.close()

@@ -21,4 +21,4 @@ await tea.set({ shelf: 10, window: 0 })
 await move(4)
 await move(7)
 
-await shop.destroy()
+await shop.close()

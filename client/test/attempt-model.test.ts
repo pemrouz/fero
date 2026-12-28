@@ -1,6 +1,6 @@
 // The attempts against a plain model of the leaders (client DESIGN 2.4, 2.7). One client writes,
 // ties, batches, calls and runs `set(fn)` on a few keys, while its links drop, its dials fail, the
-// leaders move, its session lapses, its handle is destroyed, and asks and answers come late, in any
+// leaders move, its session lapses, its handle is closed, and asks and answers come late, in any
 // order, or not at all. The model keeps each stream's mark and kept answers as the kernel does, and
 // is written apart from the client on purpose. When the faults stop, each handle must have ended
 // once, with what the log says of it. `stream-numbers.1`, `.2`, `.9` and `.14`,
@@ -206,7 +206,7 @@ const run = async (seed: number, steps: number): Promise<void> => {
       leads[below(2)] = below(3)
       s.check = layout(below(3), below(3))
     } else if (r === 16 && f !== null && below(3) === 0) {
-      void f.destroy()
+      void f.close()
       f = null
       reopen()
     } else if (r === 11) {

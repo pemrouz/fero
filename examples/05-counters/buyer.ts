@@ -17,4 +17,4 @@ try {
   console.log(`none left: I bought ${bought}`)
 }
 
-await shop.destroy()
+await shop.close()
