@@ -570,6 +570,12 @@ impl Drop for Picture<'_> {
             if let Some(l) = self.links.links.get_mut(&self.link) {
                 l.writing = l.writing.saturating_add(self.pic.writing());
             }
+            // A part sent leaves its buffer's room, up to a part cap, which
+            // no count holds: a picture that waits keeps room for twice its
+            // rows at the most, as they grow, so many cannot keep far more
+            // than their link's cap (`subscribe.31`).
+            let keep = self.pic.rows.len().saturating_mul(2);
+            self.pic.rows.shrink_to(keep);
             if let Some(s) = self.links.subs.get_mut(&(self.link, self.sub)) {
                 s.pic = Some(core::mem::take(&mut self.pic));
             }
