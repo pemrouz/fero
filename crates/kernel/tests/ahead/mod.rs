@@ -117,3 +117,45 @@ fn a_read_before_form_25_is_as_of_the_take_before() {
     assert_eq!(read(&mut a, "r3"), (true, 3));
     a.done();
 }
+
+/// A listener that comes across a lean take made ahead (spec/ROWSTORE.md
+/// part 2, `row-store.3`): `data` began to listen after the thread made
+/// its take with nothing listening, so its reads were as of the take
+/// before. Form 25 keeps them so, wakes the main thread, and the next take
+/// reads the lean take's row again (kind 8), after which reads move on.
+#[test]
+fn a_listener_that_comes_across_a_lean_take_made_ahead_hears_its_rows_again() {
+    let (mut a, _) = two();
+    a.gain(ORDERS, 0);
+    a.client(LINK);
+    let p = part(0);
+    let read = |t: &mut T, row: &str| {
+        let mut ops = Vec::new();
+        wire::num::put_varint(&mut ops, 1);
+        wire::change::put_steps(&mut ops, &[Step::Text(&p), Step::Text(row)]);
+        let mut buf = vec![0; 1 << 12];
+        t.step(NodeIn::Line(LineCall::Read { resource: ORDERS_NO, form: 1, operands: &ops, buf: &mut buf }));
+        let mut at = vec![0; 64];
+        t.step(NodeIn::Line(LineCall::Read { resource: ORDERS_NO, form: 4, operands: &[], buf: &mut at }));
+        (buf[0] == 1, wire::Reader::new(&at[..usize::try_from(t.out.line).unwrap()]).varint().unwrap())
+    };
+    a.send(LINK, &write(1, ORDERS, &[&p, "r1"], 5, 1));
+    a.commit(ORDERS, 0);
+    a.gather();
+    a.send(LINK, &write(2, ORDERS, &[&p, "r2"], 5, 2));
+    a.commit(ORDERS, 0);
+    let (items, _) = a.ahead();
+    assert_eq!(kinds(&items), [NOTICES], "a lean take made ahead names r2");
+    a.step(NodeIn::Line(LineCall::Listen { resource: ORDERS_NO, on: true, fields: &[0] }));
+    assert_eq!(read(&mut a, "r2"), (false, 1), "data's first read: as of the take before");
+    a.form(&Hand::Taken);
+    assert!(a.out.wake, "form 25 wakes the main thread for the take it owes");
+    assert_eq!(read(&mut a, "r2"), (false, 1), "after form 25 too: as data was last told");
+    let (items, cuts) = a.gather();
+    assert_eq!(kinds(&items), [AGAIN], "the next take reads r2 again");
+    let again: Vec<u64> =
+        cuts.iter().map(|&c| wire::Reader::new(&items[usize::try_from(c).unwrap()..]).varint().unwrap()).collect();
+    assert_eq!(again.len(), 1, "r2 alone, once: {again:?}");
+    assert_eq!(read(&mut a, "r2"), (true, 2), "then as that take left it");
+    a.done();
+}

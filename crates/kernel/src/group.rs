@@ -228,10 +228,13 @@ impl Group {
             Input::Cut { from } => self.cut(from),
             Input::Take => {
                 self.take(c, fx);
-                self.window.taken();
+                self.window.taken(c);
             }
-            Input::Ahead => self.take(c, fx),
-            Input::Taken => self.window.taken(),
+            Input::Ahead => {
+                self.take(c, fx);
+                self.window.ahead(fx);
+            }
+            Input::Taken => self.window.taken(c),
             Input::Listen(on) => self.listen(on),
             Input::Lapsed { session } => self.lapse_fed(session),
         }
