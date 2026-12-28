@@ -199,8 +199,8 @@ fn count(entries: &[u8]) -> u64 {
 #[derive(Debug, Default)]
 pub struct Line {
     /// The names whose id the dir holds, each with its id: held at boot,
-    /// or named by the front in the life with an id its opener kept, not
-    /// one founded here. Each opens at once (spec/HEAL.md 2.3, "The
+    /// named by the front in the life with an id its opener kept, or
+    /// founded here once kept. Each opens at once (spec/HEAL.md 2.3, "The
     /// wait").
     held: alloc::collections::BTreeMap<String, [u8; 16]>,
     /// The opens that wait for the front's opener to name their id, by
