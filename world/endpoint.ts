@@ -56,6 +56,21 @@ const STOP_SPAN = 280
 /** Client 0's stop: when it began and ends, and the session it held. */
 export interface Stop { readonly from: number, readonly to: number, readonly session: bigint }
 
+/**
+ * `pace`'s pause (spec/SURFACE.md 5.1; client DESIGN 7.2 item 1): each client reads nothing once,
+ * for [PAUSE_LEAST, PAUSE_LEAST + PAUSE_MORE) ticks from a tick drawn in [PAUSE_FROM, PAUSE_FROM +
+ * PAUSE_SPAN), the spans the Rust driver's reader stops for (crates/sim/src/full_credit.rs). It
+ * takes no event and no tick, as in a stop, so what the world filed for it waits in its links'
+ * sockets and at the servers. It is far shorter than a session, so no lease lapses for it.
+ */
+const PAUSE_FROM = 20
+const PAUSE_SPAN = 300
+const PAUSE_LEAST = 30
+const PAUSE_MORE = 120
+
+/** A client's pause on `pace`: the ticks from and to which it reads nothing. */
+export interface Pause { readonly from: number, readonly to: number }
+
 /** sim's `mix`: splitmix64's output step. */
 export const mix = (x: bigint): bigint => {
   const M = (1n << 64n) - 1n
@@ -98,6 +113,8 @@ export class Endpoint {
   stopped = 0
   /** Whether a stop is drawn for this client and has not begun: it writes on in the heal until it begins. */
   get stopOwed(): boolean { return this.#stopAt !== null && this.stop === null }
+  /** On `pace`, its pause; null elsewhere. */
+  readonly pause: Pause | null
 
   /** Made while the runner has this endpoint current: the client draws its session at once. */
   constructor(sim: Sim, config: ConfigName, index: number, seed: bigint, now: number, setCurrent: (e: Endpoint | null) => void, history: History, still: Still | null = null) {
@@ -141,6 +158,10 @@ export class Endpoint {
     }
     // Client 0's stop draws from a fifth stream, so the other draws stay `base`'s.
     this.#stopAt = (config === 'lapse' || rests(config, seed)) && index === 0 ? STOP_FROM + new Draw(mix(mix(mix(mix(mix(own)))))).below(STOP_SPAN) : null
+    // On `pace`, its pause draws from a sixth, so the stop keeps its draw.
+    const pause = config === 'pace' ? new Draw(mix(mix(mix(mix(mix(mix(own))))))) : null
+    const from = pause === null ? 0 : PAUSE_FROM + pause.below(PAUSE_SPAN)
+    this.pause = pause === null ? null : { from, to: from + PAUSE_LEAST + pause.below(PAUSE_MORE) }
     this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw, (config === 'base' || config === 'quiet') && sim.run().threads !== 'one') : null
   }
 
@@ -170,6 +191,7 @@ export class Endpoint {
       this.stopped++
       return
     }
+    if (this.pause !== null && tick >= this.pause.from && tick < this.pause.to) return
     useClient(this.client)
     try {
       if (kind === DELIVER) this.delivers++
