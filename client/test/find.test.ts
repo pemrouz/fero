@@ -376,6 +376,65 @@ test('a root call goes to a server of its resource, never to one whose check was
   }
 })
 
+test('a directory whose link is lost with a lookup out turns the next lookup to the next address, a check answered since or not (HEAL 2.13)', async () => {
+  const s = new Script()
+  s.listed.set('orders', ['a']).set('#sessions', ['a'])
+  s.directories.add('d1').add('d2')
+  const p = open('orders', { rendezvous: ['d1', 'd2'] }, s.client)
+  s.pump()
+  const f = await p
+  const fail = (): void => {
+    s.refuse.add('a').add('b').add('c')
+    for (const m of ['a', 'b', 'c']) if (s.linkTo(m) >= 0) s.drop(s.linkTo(m))
+    s.pump()
+  }
+  const settles = async (w: PromiseLike<unknown>): Promise<void> => {
+    for (let i = 0; i < 100 && !(await settled(w)); i++) s.tick(50)
+    assert.ok(await settled(w), 'the write went to a member')
+  }
+  const all = (): Script['lookups'] => s.lookups.filter((l) => l.name === 'orders')
+  const lookups = async (more: number): Promise<Script['lookups'][number]> => {
+    for (let i = 0; i < 100 && all().length < more; i++) s.tick(50)
+    return all()[more - 1] as Script['lookups'][number]
+  }
+  // Each member fails, so a lookup goes; a member answers a check while it is out.
+  s.auto.listings = false
+  const n = all().length
+  fail()
+  const w = f.set([keyIn(0)], 1)
+  const out = await lookups(n + 1)
+  s.refuse.clear()
+  await settles(w)
+  s.drop(out.link)
+  fail()
+  const v = f.set([keyIn(0)], 2)
+  const next = await lookups(n + 2)
+  assert.deepEqual([out.address, next?.address], ['d1', 'd2'], 'the directory whose link was lost is asked again')
+  s.refuse.clear()
+  await settles(v)
+})
+
+test('a directory that takes the dial and never answers does not hold the open: the next rendezvous address is asked (soft-directory.10)', async () => {
+  const s = new Script()
+  s.auto.listings = false
+  // d1 is a paused process: its box takes the link, and no answer comes. d2 lists a server.
+  s.directories.add('d1').add('d2')
+  const p = open('orders', { rendezvous: ['d1', 'd2'] }, s.client)
+  s.pump()
+  let answered = 0
+  for (let i = 0; i < 600 && !(await settled(p)); i++) {
+    for (; answered < s.lookups.length; answered++) {
+      const l = s.lookups[answered] as Script['lookups'][number]
+      if (l.address === 'd2') s.listing(l.link, l.number, ['a'])
+    }
+    s.flush()
+    s.pump()
+    s.tick(100)
+  }
+  assert.ok(s.lookups.some((l) => l.address === 'd2'), `${s.now / 1000} s on, d2 was never asked: ${s.lookups.length} lookups, each at d1`)
+  assert.equal((await p).name, 'orders')
+})
+
 test('a root call passes over a member whose check was refused while a server that answered it is linked (soft-directory.8)', async () => {
   const s = new Script()
   s.auto.calls = false

@@ -6,7 +6,8 @@
 // A lookup goes at once; after a listing that names nothing, or a lost link, the next waits
 // 100 ms, then twice the last, at most 5 s, and a listing with an address starts the wait again
 // (`soft-directory.10`). Each lookup after one that failed goes to the next `rendezvous` address.
-// A directory link closes once no lookup waits on it.
+// A directory link closes once no lookup waits on it, and is taken for lost when a lookup has
+// waited 5 s there: the box of a stopped process still takes the link, and nothing comes back.
 //
 // An address whose check is answered `wrong-cluster`, or names another id than the first check
 // gave, is dropped and the next tried (`soft-directory.8`, `.13`): once each of `hosts` is
@@ -53,6 +54,8 @@ export class Seeds {
   /** The directory link its lookup is out or waits on, and its number once sent. */
   on: Link | null = null
   number = -1
+  /** When the lookup that is out has waited long enough. */
+  until = 0
 
   /** With no `hosts`, it finds through `rendezvous`, or [`RENDEZVOUS`] when that is empty. */
   constructor(name: string, hosts: readonly string[], rendezvous: readonly string[], now: number) {
@@ -189,10 +192,10 @@ export class Finder {
     if (s.on !== null) this.#letGo(s.on, s)
   }
 
-  /** Whether a lookup is due at `now`. */
+  /** Whether a lookup is due at `now`, or has waited long enough. */
   due(now: number): boolean {
-    for (const s of this.#seeds) if (s.at !== null && s.at <= now) return true
-    return false
+    const next = this.next()
+    return next !== null && next <= now
   }
 
   /** Whether a lookup is due or out. */
@@ -201,21 +204,34 @@ export class Finder {
     return false
   }
 
-  /** When the next lookup is due, or null. */
+  /** When the next lookup is due or has waited long enough, or null. */
   next(): number | null {
-    let at: number | null = null
-    for (const s of this.#seeds) if (s.at !== null && (at === null || s.at < at)) at = s.at
-    return at
+    let next: number | null = null
+    for (const s of this.#seeds) {
+      const at = s.on === null ? s.at : s.until
+      if (at !== null && (next === null || at < next)) next = at
+    }
+    return next
   }
 
-  /** Puts each lookup that is due, and each that waited on a link now up, on its directory link. */
+  /**
+   * Puts each lookup that is due, and each that waited on a link now up, on its directory link.
+   * A link where one has waited long enough goes first.
+   */
   send(now: number): void {
     for (const s of this.#seeds) {
+      if (s.on !== null && s.until <= now) {
+        const silent = s.on
+        this.#links.drop(silent)
+        this.#links.close(silent)
+        this.lost(silent, now)
+      }
       if (s.on !== null && s.number < 0 && s.on.state === 'up') this.#put(s.on, s)
       if (s.at === null || s.at > now || s.on !== null) continue
       s.at = null
       const link = this.#links.directoryTo(s.rendezvous[s.turn % s.rendezvous.length] as string)
       s.on = link
+      s.until = now + LOOK_MOST_MS
       if (link.state === 'up') this.#put(link, s)
     }
   }
