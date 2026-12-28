@@ -71,3 +71,30 @@ On the laptop, 28 December 2026 (an SK hynix PC711 NVMe disk of 1 TB, ext4 in a 
 - No design may use `unsafe`, a new dependency, or change a rule's text. The tape's bytes are a draft shape, so A may change them: the tape's format version rises, and the pages say the new form.
 
 Numbers from any box but the laptop are advice (V5-41).
+
+## What the pins read
+
+On the laptop, 28 December 2026, every run whole ([the sitting](../../perf/laptop/results/2026-12-28/README.md)). Each figure is the middle of three.
+
+| | PERF-09, writes a second | PERF-08, p99 µs | PERF-11, a core-second | P4's plain case, ms |
+|---|---|---|---|---|
+| the base | 401,046 | 1,916 (worst 4,074) | 1,132,720 | 0.2485 |
+| **A** | **445,096**, each run beats each of the base's | 4,228: **worse** | 1,137,041 | 0.252 |
+| **C** | 414,147, not each run | 3,057 | 726,005: **worse** | 0.1655 |
+| C, written beside the journal | 400,934 | | | |
+| A and C | 443,888, not each run | | | |
+
+**No design passes every rule.** A passes on its own row and misses one other, so it is the owner's to keep or not ([card 0031](../../spec/cards/0031-smaller-tape.md)). C fails twice and is not kept. D was read on top of C, in the stand-in: neither of its forms beat C alone, at 70 or at 140 MB a second, so it is not built. B lifted least in the stand-in and was not built.
+
+**Why A missed PERF-08** (counted on a cloud box, both builds):
+
+- PERF-08 has one write in flight, so each timed frame holds one ask and goes whole to one thread. A changes only a frame taken in part. None was on any server's tape in the timed part, in twelve runs. The tape and the journal took the same bytes a write.
+- The runs of the base and of A fall in two groups by their fill, which comes before the timed part. The three with a fill of 6 or 7 s read 4,074 to 4,389 µs, one of the base and two of A. The three with a fill of 1 or 2 s read 1,898 to 1,985.
+- In each round A ran straight after C, which writes 4.5 GiB first. That may be why A met a slow disk more often *(not tested)*. A sitting of designs should turn the order from round to round.
+- The rule is strict on a design that changes nothing: the middle of three equal runs is past the worst of three others one time in five.
+
+**Why C lost PERF-11.** A follower applies only what it has flushed itself. The pin writes at a fixed rate, so a faster flush there makes more and smaller steps, and each step frames its rows for all 64 links before the delivery wait holds anything. Server 2 spent 17.6 s of processor time against 11.3 for the same deliveries, which came about 4 ms younger. On a cloud box the base build with only its flush made faster loses as much, and C with its flush held to the base's time loses nothing. About 60 % of the added time is for the watchers; the rest a follower with none spends too. At 200 writes a second none was seen.
+
+**What C does.** It cuts the floor of a flush, not the cost of its bytes. PERF-09's fill, small flushes, took 9 s against 19 to 28. PERF-09's own flushes are few and large, so little of that shows. And the stand-in gave each of its three processes a tape at the full rate, where the pin has one, the leader's. So its 2.4 times did not carry over.
+
+**What limits PERF-09 now** *(a fit to three metered readings, not a proof)*. A flush takes about 3 µs for each KiB that all three servers write to the shared disk, tapes among them, and no less than about 2.5 ms. That puts the base near its limit, and A moves it, since the leader's tape was 2.5 times its journal. What holds A at 445,000 is not known. A run of A with the meter on would tell.
