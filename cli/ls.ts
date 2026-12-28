@@ -14,14 +14,16 @@ const NONE = 'no folder\'s server runs on this computer. Start your server file 
 
 /** Every run, one a line. */
 const list = async (asJson: boolean): Promise<number> => {
-  const { all, silent } = await runs()
-  for (const p of silent) note(`${short(p)} is up and does not answer. One started after the last was killed can need about 10 s.`)
+  const up = await runs()
+  const names = up.map((r) => short(r.project))
+  // Two folders of one name are told apart by their whole names.
+  const nameOf = ({ project }: { readonly project: string }): string => (names.filter((n) => n === short(project)).length > 1 ? project : short(project))
+  for (const r of up) if (r.home === null) note(`${nameOf(r)} is up and does not answer. One started after the last was killed can need about 10 s.`)
+  const all = up.filter((r) => r.home !== null)
   if (asJson) { say(json(all)); return 0 }
-  if (all.length === 0) { if (silent.length === 0) note(NONE); return 0 }
-  const names = all.map((r) => short(r.project))
-  const rows = all.map((r, i) => [
-    // Two folders of one name are told apart by their whole names.
-    names.filter((n) => n === names[i]).length > 1 ? r.project : names[i], `${r.servers.filter((s) => stateOf(s) === 'up').length} of ${r.servers.length}`,
+  if (all.length === 0) { if (up.length === 0) note(NONE); return 0 }
+  const rows = all.map((r) => [
+    nameOf(r), `${r.servers.filter((s) => stateOf(s) === 'up').length} of ${r.servers.length}`,
     resourcesOf(r).join(', ') || '-', span(Date.now() - r.since), r.home,
   ])
   for (const l of table(['project', 'servers', 'resources', 'up for', 'folder'], rows)) say(l)

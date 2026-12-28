@@ -726,6 +726,9 @@ const outOfRun = (whole: string, run?: string): { readonly project: string, read
   return run === undefined || run === FIRST ? { project: whole, run: FIRST } : { project: whole.slice(0, -run.length - 1), run }
 }
 
+/** The run a project's whole name is of. */
+export const runOf = (whole: string): string => /@([^@]*)$/.exec(whole)?.[1] ?? FIRST
+
 /** What the command line reads of the config (cli/DESIGN.md 2.2, 2.5). */
 export interface CommandConfig {
   /** The project, without its run. */

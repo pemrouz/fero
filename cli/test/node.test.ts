@@ -83,6 +83,17 @@ await fero('orders', { server: true })
   assert.match(ls.err, /^shop is up and does not answer\./)
   assert.doesNotMatch(ls.err, /no folder's server runs/)
   for (const c of [get, exec, logs]) assert.match(c.err, /shop is up and does not answer/)
+  // It does not hide the others, nor they it.
+  await p.answering({ project: 'billing-00000000', run: '1', home: '/a/billing' }, 'bills')
+  assert.equal((await p.fero('ls', 'billing/bills')).code, 0)
+  await p.answering({ project: 'shop-00000000', run: '1', home: '/b/shop' }, 'orders')
+  const two = await p.fero('ls')
+  assert.match(two.err, new RegExp(`^${whole} is up and does not answer\\.`))
+  assert.match(two.out, /^shop-00000000 .* \/b\/shop$/m)
+  assert.match((await p.fero('ls', 'shop/orders')).err, new RegExp(`shop/orders may be .*${whole}, which does not answer`))
+  assert.match((await p.fero('ls', 'other/bills')).err, /shop is up and does not answer/, 'which may hold it')
+  await p.silent('other-00000000')
+  assert.match((await p.fero('ls', 'other/bills')).err, /other is up and does not answer/)
 })
 
 test('node alone where it can not be the folder\'s own is refused, and says what to do', { timeout: 60_000 }, async (t) => {
