@@ -23,7 +23,7 @@ import { type Answer, readAnswer } from './codec/answer.ts'
 import { ANSWER, DELTA, END, HELLO, LISTING, PING, SNAP, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
 import { readListing } from './codec/heal.ts'
-import { Finder } from './find.ts'
+import { Finder, type Seeds } from './find.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
 import { type Drained, type Link, LinkFault, Links } from './link.ts'
 import { Behind } from './behind.ts'
@@ -38,7 +38,7 @@ import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
 import { isFn } from './lens.ts'
-import { type Net } from './net.ts'
+import { AGAIN_MS, type Net } from './net.ts'
 import { Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
@@ -751,9 +751,15 @@ export class Client {
     if (m.verb !== LISTING) throw new LinkFault(`a message of verb ${m.verb} on a directory link`)
     if (link.peer === null) throw new LinkFault('a LISTING before the directory\'s HELLO')
     const s = this.#finder.listing(link, readListing(m.body), this.#now)
-    const res = s === null ? undefined : this.#opens.get(s.name)
-    if (res !== undefined && res.seeds === s && s.pick(0) !== null && s.at === null) this.#opens.found(res)
-    else if (this.#due()) this.#poke()
+    if ((s === null || !this.#found(s, 0)) && this.#due()) this.#poke()
+  }
+
+  /** `s` has seeds to ask: its resource's hints may go to them after `ms`, unless a check was answered since. Gives whether they may. */
+  #found(s: Seeds, ms: number): boolean {
+    const res = this.#opens.get(s.name)
+    if (res === undefined || res.seeds !== s || s.pick(0) === null || s.at !== null) return false
+    this.#opens.found(res, ms)
+    return true
   }
 
   /** One answer, by 2.4's table. Only the latest copy's counts (`client-sessions.1`). */
@@ -779,8 +785,9 @@ export class Client {
       this.#finder.lost(link, this.#now)
       return
     }
-    this.#finder.failed(link.address, this.#now)
+    const again = this.#finder.failed(link.address, this.#now)
     this.#opens.lost(link)
+    for (const s of again) this.#found(s, AGAIN_MS)
     this.#attempts.lost(link)
     link.asks.clear()
     this.reads.lost(link)

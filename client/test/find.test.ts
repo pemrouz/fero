@@ -15,7 +15,7 @@ import { Reader, Refused, Writer } from '../src/codec/num.ts'
 import { putLookup, readListing } from '../src/codec/heal.ts'
 import { type CheckAnswer } from '../src/codec/answer.ts'
 import { GOLDEN, parse } from './golden.ts'
-import { type Got, Script, keyIn, layout, opened, settled } from './script.ts'
+import { type Any, type Got, Script, keyIn, layout, opened, settled } from './script.ts'
 import { bytes, hex, refuses } from './bytes.ts'
 
 /** A golden file's message: its whole bytes, and its body past the six bytes of its head. */
@@ -201,6 +201,32 @@ test('once a check is answered its members are the seeds; once each failed the n
   assert.ok(s.kind('write').some((g) => g.address === 'z' && g.answered), 'the write went to the member the new check named')
   assert.equal((await w).key[0], keyIn(0))
   assert.equal(s.client.resource('orders', []).id[0], 0x5e, 'the id of the first check is kept')
+})
+
+test('a client with hosts that learned one member asks its hosts again once that one fails: its live view and its writes go on there (soft-directory.9)', async () => {
+  const s = new Script()
+  // A server that has met no other yet names itself alone.
+  s.check = at('a')
+  const p = open('orders', { hosts: ['a', 'b', 'c'] }, s.client)
+  s.pump()
+  const f: Any = await p
+  const h = f.data.connect()
+  s.pump()
+  await h.ready
+  assert.ok(s.live().every((x) => x.address === 'a'))
+  assert.deepEqual(hinted(s), ['a'])
+  // The group has grown since, and that server dies.
+  s.check = layout()
+  s.refuse.add('a')
+  s.drop(s.linkTo('a'))
+  const w = f.set([keyIn(0)], 1)
+  s.pump()
+  for (let i = 0; i < 20 && !(await settled(w)); i++) s.tick(AGAIN_MS)
+  assert.equal((await w).key[0], keyIn(0))
+  assert.deepEqual(hinted(s), ['a', 'b'], 'one hint, to the first host that takes it')
+  assert.ok(s.live().filter((x) => x.address !== 'a').length >= layout().groups.length, 'each group is read elsewhere')
+  assert.equal(h.value[keyIn(0)], 1)
+  assert.deepEqual(s.faults, [])
 })
 
 test('a listed address whose dial fails has failed; once each listed address has, the name is looked up again after the wait (HEAL 2.13)', async () => {

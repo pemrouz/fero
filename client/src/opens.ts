@@ -111,17 +111,18 @@ export class Opens {
   }
 
   /**
-   * A listing named addresses for `res`: its hints that waited for seeds go. Once its open has
-   * resolved, a hint goes with the check, to learn the resource from its new seeds (`soft-directory.9`).
+   * `res` has seeds to ask, a listing's or its `hosts` once each member failed: its hints that waited
+   * for seeds go. Once its open has resolved, a hint goes with the check after `ms`, to learn the
+   * resource from them (`soft-directory.9`).
    */
-  found(res: Resource): void {
+  found(res: Resource, ms: number): void {
     let waits = false
     for (const h of this.#hints) {
       if (h.res !== res || h.fixed !== null || h.state === 'done') continue
       waits = true
       if (h.state === 'find') this.#again(h, 0)
     }
-    if (!waits && res.learned) this.#hint(res, null)
+    if (!waits && res.learned) this.#again(this.#hint(res, null), ms)
     this.#net.poke()
   }
 
@@ -132,8 +133,10 @@ export class Opens {
     this.#net.poke()
   }
 
-  #hint(res: Resource, fixed: Link | null): void {
-    this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#net.now, wait: null, to: null, fixed })
+  #hint(res: Resource, fixed: Link | null): Hint {
+    const h: Hint = { res, turn: 0, copies: 0, state: 'new', at: this.#net.now, wait: null, to: null, fixed }
+    this.#hints.push(h)
+    return h
   }
 
   /** `fn` is told as the open's hints are answered: at once, if its open has resolved. */

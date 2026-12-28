@@ -17,7 +17,8 @@
 // members it names are the seeds, a lookup not yet sent is called off and the wait starts again,
 // and a listing still out changes nothing; a lookup goes again, at once, only once each member
 // has failed since a check was last answered, its link lost, its dial failed or its check
-// refused, and they are still tried (`soft-directory.9`).
+// refused, and they are still tried (`soft-directory.9`). `hosts` stay the seeds, in the order
+// the app gave: once each member has failed, a hint goes to them, if one of them is no member.
 import { rule } from './rule.ts'
 import { type CheckAnswer } from './codec/answer.ts'
 import { type Listing, putLookup } from './codec/heal.ts'
@@ -40,8 +41,14 @@ export class Seeds {
   list: readonly string[]
   /** The addresses a check dropped (`soft-directory.8`), made at the first. */
   #dropped: Set<string> | null = null
-  /** The list is the members a check named (`.9`); the addresses that failed since it was set. */
+  /** The list is the members a check named (`.9`). */
   #members = false
+  /**
+   * With `hosts`, the members a check named, kept while a host is not among them: with each host a
+   * member, a copy that goes round the members asks every host.
+   */
+  #known: readonly string[] = NONE
+  /** The addresses that failed since the list, or the members beside it, were set. */
   #failed: Set<string> | null = null
   /** A check was answered while a lookup was out: its listing changes nothing. */
   #stale = false
@@ -92,36 +99,43 @@ export class Seeds {
 
   /**
    * A check was answered: no lookup is owed, so one not yet sent is called off and the wait starts
-   * again, and one out changes nothing when its listing comes. The members it names are the seeds
-   * (`.9`); off, the seeds stay.
+   * again, and one out changes nothing when its listing comes. The members it names are the seeds,
+   * or with `hosts` stand beside them (`.9`). Off, none is learned.
    */
   answered(check: CheckAnswer): void {
-    if (!this.finds) return
     this.wait = 0
     if (this.on === null) this.at = null
     else this.#stale = true
     rule('soft-directory.9', () => {
       const members: string[] = []
       for (const g of check.groups) for (const m of g.members) if (!members.includes(m.address)) members.push(m.address)
+      this.#failed?.clear()
+      if (!this.finds) {
+        this.#known = this.list.every((a) => members.includes(a)) ? NONE : members
+        return
+      }
       this.list = members
       this.#dropped?.clear()
       this.#members = true
-      this.#failed?.clear()
     })
   }
 
   /**
    * The seed at `address` failed: its link lost, its dial failed or, a member's, its check refused.
    * Once each seed is dropped or has failed, a lookup goes: at once for members, else after the wait
-   * a listing that names nothing gives.
+   * a listing that names nothing gives. With `hosts`, gives whether each member kept has failed, so
+   * that a hint goes to the hosts, none of them dropped.
    */
-  fail(address: string, now: number): void {
-    if (!this.finds || !this.list.includes(address)) return
+  fail(address: string, now: number): boolean {
+    const list = this.finds ? this.list : this.#known
+    if (!list.includes(address)) return false
     const failed = (this.#failed ??= new Set()).add(address)
-    if (this.at !== null || this.on !== null) return
-    for (const a of this.list) if (!failed.has(a) && this.#dropped?.has(a) !== true) return
+    if (this.at !== null || this.on !== null) return false
+    for (const a of list) if (!failed.has(a) && !(this.finds && this.#dropped?.has(a) === true)) return false
     if (this.#members) this.at = now
-    else this.#later(now)
+    else if (this.finds) this.#later(now)
+    else this.#dropped?.clear()
+    return !this.finds
   }
 
   /**
@@ -183,8 +197,8 @@ export class Finder {
 
   constructor(links: Links) { this.#links = links }
 
-  /** `s` finds from now on; with `hosts` it is never looked up. */
-  add(s: Seeds): void { if (s.finds) this.#seeds.add(s) }
+  /** `s`'s resource is open; with `hosts` it is never looked up. */
+  add(s: Seeds): void { this.#seeds.add(s) }
 
   /** `s`'s resource ended: a lookup it has out is let go. */
   remove(s: Seeds): void {
@@ -290,9 +304,9 @@ export class Finder {
     for (const s of this.#seeds) if (s.on === link) s.lost(now)
   }
 
-  /** The seed at `address` failed, for each resource that finds. */
-  failed(address: string, now: number): void {
-    for (const s of this.#seeds) s.fail(address, now)
+  /** The seed at `address` failed, for each resource. Gives those with `hosts` whose every member has. */
+  failed(address: string, now: number): Seeds[] {
+    return [...this.#seeds].filter((s) => s.fail(address, now))
   }
 
   /** Every resource ended: every lookup is let go; the client closes every link. */
