@@ -69,7 +69,7 @@ fn says(got: &Effects, want: &[&str]) -> Result<(), String> {
     same("effects", said(got), want.iter().map(|s| (*s).to_string()).collect())
 }
 
-/// V5-49 item 4: a log reader below the ring's floor is no longer ended
+/// V5-49 item 4: a log reader below the ring is not ended
 /// `expired`; it needs the log up to the ring's first entry's index, and
 /// is a member meanwhile. A reader at the floor joins the ring as before.
 pub fn log_below_floor_needs_the_log() -> Result<(), String> {
@@ -80,6 +80,25 @@ pub fn log_below_floor_needs_the_log() -> Result<(), String> {
     hold(l.has(LOCAL, 1), "the reader stays")?;
     let fx = log_sub(&mut l, 2, &[(a, 2), (b, 0)]);
     same("at the floor", batches(&fx), vec![RingAt { group: G, n: 2 }])
+}
+
+/// The ring dropped records past the cursor, none of them a change: the
+/// reader missed nothing, and joins the ring. A change among them sends it to
+/// the log, and so does a gap, whose records flow never saw.
+pub fn log_past_each_dropped_change_joins_the_ring() -> Result<(), String> {
+    let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
+    apply_at(&mut l, &batch(&[rec(1, "u1", 1), outcome(2, "u1")], T), 1);
+    apply_at(&mut l, &batch(&[mark(1, b)], T), 2);
+    apply_at(&mut l, &batch(&[mark(3, a)], T), 3);
+    apply_at(&mut l, &batch(&[mark(4, a)], T), 4);
+    same("floors", l.floors(G), vec![(a, 3), (b, 1)])?;
+    says(&log_sub(&mut l, 1, &[(a, 1)]), &["batch 3"])?;
+    says(&log_sub(&mut l, 2, &[(b, 1)]), &["need-log 2 to 4"])?;
+    same("ended", ended(&log_from(&mut l, 2, 5, &[])), vec![(2, EXPIRED, Some(vec![(a, 1), (b, 0)]))])?;
+    apply_at(&mut l, &batch(&[mark(6, a)], T), 5);
+    says(&log_sub(&mut l, 3, &[(a, 1)]), &["need-log 3 to 5"])
 }
 
 /// F2's picks (3), (5), `subscribe.6`: each fed batch from the first with

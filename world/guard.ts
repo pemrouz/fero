@@ -176,7 +176,7 @@ export const read = (lines: readonly string[]): Found => {
     if ('seed' in o) {
       seed = o['seed'] as number
       found.seeds++
-      folder = { store: store(runtime(), reject), tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0 }, fault: reject }
+      folder = { store: store(runtime(), reject), tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0 }, fault: reject }
       split = new Map()
       continue
     }

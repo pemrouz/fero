@@ -112,9 +112,11 @@ test('a picture in parts goes in as one change, at its last part (subscribe.37)'
   s.tick(AGAIN_MS)
   await settle()
   const again = whole(s, 0)
+  const parts = s.client.folds.parts
   s.snap(again.link, { sub: again.sub.sub, first: true, last: false, place: null, rows: [{ key: [K], version: { epoch: 0, seq: 5 }, value: { n: 5 } }] })
   await go(s)
   assert.deepEqual(h.value[K], { n: 1 }, 'nothing goes in before the last part')
+  assert.equal(s.client.folds.parts, parts + 1, 'the part is counted as it comes')
   assert.deepEqual(h.value[J], { n: 2 })
   assert.equal(k.got.length, 1)
   s.snap(again.link, { sub: again.sub.sub, first: false, last: true, place: placeOf(s, 0, { [slot(K)]: 5 }), rows: [{ key: [J], version: s.book().rows.get(J)!.version, value: { n: 2 } }] })
