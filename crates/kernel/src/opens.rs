@@ -13,12 +13,14 @@
 //!   group's Node asks to keep the id, and the open answers once it is
 //!   kept. Under `group` the front names the id to the hub (SHAPES 10.3's
 //!   kind 14), and the hub hands form 10 to each group's thread.
+//! - A batch of system records alone, as the first entry is, reaches
+//!   `flow` as none, as Raft's own entries do, so no reader is handed it.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use wire::num::{ix64, put_varint};
+use wire::num::{ix, ix64, put_varint};
 use wire::slot::fnv1a64_on;
 use wire::system::{Gate, Member, Settings};
 use wire::Reader;
@@ -210,6 +212,19 @@ fn records(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
         at += end;
         rest.get(..end)
     })
+}
+
+/// The bytes an applied entry hands `flow`: none when its records are all
+/// system records, as the first entry's are, so no reader is handed them
+/// (spec/HEAL.md 2.3, "The apply"). `system` holds them whole, so they
+/// are all when they and the batch's head and checksum are its length.
+pub(crate) fn to_flow<'a>(data: &'a [u8], system: &[u8]) -> &'a [u8] {
+    let all = !system.is_empty() && system.len() + ix(wire::batch::EMPTY) == data.len();
+    if all {
+        &[]
+    } else {
+        data
+    }
 }
 
 /// What an open came to.

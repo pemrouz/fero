@@ -1238,7 +1238,8 @@ impl Node {
                 // open; from tail rows there is none, and it reads them,
                 // unless a held picture's copies read them first.
                 let checked = self.fx.checked.or(mark);
-                self.applied(number, group, entry.data, entry.index, checked);
+                let data = crate::opens::to_flow(entry.data, &self.fx.system);
+                self.applied(number, group, data, entry.index, checked);
                 self.reach(number, group);
                 lapsed = self.sessions_applied(number, group, entry.data);
             }
