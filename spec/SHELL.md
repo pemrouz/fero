@@ -252,12 +252,12 @@ The touch time is the file's modified time, not a field, so a touch never writes
 | The record's process | Judged by |
 |---|---|
 | another machine: neither its boot id nor its machine id is this one's | never taken over (`.3`) |
-| this boot, this pid namespace | its pid: live while `/proc/<pid>/stat` has the same start time and it is no zombie (`.4`) |
+| this boot, this pid namespace | its pid: live while `/proc/<pid>/stat` has the same start time and it is no zombie, else stale at once (`.4`) |
 | this machine, another pid namespace or an earlier boot | its lease alone (`.5`) |
 
 Both ids are needed. The boot id changes at a reboot, and some systems have no machine id.
 
-Before a holder is called stale its touch is watched for the rest of its lease (`.6`), a dead pid's too. One judged by its lease is watched for at least two touches and a poll, since a forward step of the wall clock makes a live holder's touch look old. The dials are `lease_ns` 10 s (at least 3 touches), `touch_ns` 1 s and `poll_ns` 0.5 s (at most a touch).
+A holder judged by its lease is watched before it is called stale: for the rest of its lease (`.6`), and at least two touches and a poll, since a forward step of the wall clock makes a live holder's touch look old. The dials are `lease_ns` 10 s (at least 3 touches), `touch_ns` 1 s and `poll_ns` 0.5 s (at most a touch).
 
 #### A takeover
 
@@ -266,19 +266,19 @@ Before a holder is called stale its touch is watched for the rest of its lease (
 3. Under the marker look at `lock` again (`.10`). If it is not the record judged stale, or was touched since, start again, at most 8 times, then refuse `dir-held`.
 4. Remove `lock`, link the own record, drop the marker.
 
-Two things here must not be undone. **The hold**: Linux cannot remove a name only while it names one file, and a bare "rename, look, put back" leaves the name empty for a moment, in which a third process can claim it. **Only the marker's holder removes `lock`**: a release (`.12`) claims the marker too, and removes `lock` only if it still names its own file. A release that meets a live marker tries 8 times, a poll apart, and then leaves the lock, which a later start takes as a dead pid's.
+Two things here must not be undone. **The hold**: Linux cannot remove a name only while it names one file, and a bare "rename, look, put back" leaves the name empty for a moment, in which a third process can claim it. **Only the marker's holder removes `lock`**: a release (`.12`) claims the marker too, and removes `lock` only if it still names its own file. A release that meets a live marker tries 8 times, a poll apart, and then leaves the lock for a later start.
 
 #### The lease thread
 
 It starts as soon as the lock is held and touches it each `touch_ns` (`.7`), so a long step cannot starve the lease. If `lock` is gone or holds another record, the process stops `dir-held` (`.8`). If the thread cannot start, the lock is let go.
 
-A known gap (V5-61): a holder judged by its lease that pauses past it and wakes can write into its retired folder until its next touch, up to one touch period. No answer rests on those rows (2.3, "A round") and no life reads them (`.17`).
+A known gap (V5-61): a holder taken over while it lives, as one judged by its lease that paused past it, can write in its retired folder until its next touch or flush. It posts no mark (2.3, "A round"), so no answer rests on those rows; but the new life may read them, as rows flushed and unanswered before a crash, since a segment is reserved whole (`journal.18`) and step 3's size cannot stop a write in it (V5-95).
 
 #### The open, in order
 
 1. Take the lock with a new epoch, one more than any name in the dir, the lock or the marker carries (`.13`), and start the lease thread (`.2`). If a folder of that epoch or later came since, start again.
 2. Rename each `e<k>/` to `retired-<k>/` and flush the dir (`.15`).
-3. Take the size of each file in the retired folders, once. Every read of them in this life stops there, so what a paused holder adds later is never read.
+3. Take the size of each file in the retired folders, once. Every read of them in this life stops there.
 4. Read the member id (the disk incarnation, SHAPES 6.2 field 6): from the newest boot record that reads, else from the newest segment's header, else 16 random bytes, since then no row was ever written.
 5. Make `e<epoch>/` and write `boot-<epoch>`: the project, the folder just renamed (0 for none), the bound (that folder's segment sizes laid end to end) and the member id. Flush it, its folder and the dir (`.16`).
 6. Only then hand out the retired folders, read only, each segment of a named folder within its share of the bound in chain order (`.17`). A folder no boot record names is still bounded by the sizes of step 3.
@@ -752,7 +752,7 @@ The first two take keys from the call or another config layer ([SURFACE.md](SURF
 - A start that cannot be made rejects; it never throws. A second start is refused: `config` when a key is unlike the running one's (`config-cascade.3`), else a plain error that says one already runs.
 - A handle belongs to the server or link that made it, and never touches a later one. `stop()` and `close()` finish before they return; what is in flight ends `destroyed`.
 - After a stop, `stop()` and `health()` throw `fero: no server runs`. A second `close()` does nothing.
-- A start on a dir whose holder was killed holds the JavaScript thread for up to a whole lease, about 10.5 s (2.4).
+- A start whose dir's holder is judged by its lease holds the JavaScript thread up to a lease, about 10.5 s (2.4).
 
 #### The live client
 
@@ -781,7 +781,7 @@ A client that reaches a server before that server's app has opened the resource 
 
 `spawn.1`, in `server/spawn.ts`: `node <file>` as a child, for scripts and checks.
 
-- `stop()` sends Ctrl-C and waits `GRACE`, 15 s, before `SIGKILL`. Do not shorten it: a restarted server reads its Ctrl-C only once its lease wait ends (above).
+- `stop()` sends Ctrl-C and waits `GRACE`, 15 s, before `SIGKILL`. Do not shorten it: a start may wait out a lease before it reads Ctrl-C (above).
 - `exited` resolves at the child's `close`, not its `exit`, so `out` is whole.
 - `{ stdin: 'pipe' }` keeps the input open for `write(line)`.
 - The parent's own Ctrl-C stops every live child, waits, and exits 0, unless the parent has a signal listener of its own. A parent that dies on an error kills its children; one killed by `SIGKILL` leaves them.
@@ -1335,4 +1335,4 @@ Two things stand in for a later slice's, by the owner's leave (V5-61):
 
 One is open, and 2.15 holds it: what the viewer's check takes when a killed leader's tape holds no seal of its term. Items 1 to 22 are answered (V5-47, V5-58 to V5-63, V5-67, V5-71, V5-79, V5-82).
 
-Two open owner points of [HEAL.md](HEAL.md) 7.3 change what this page says: item 10, a tainted copy that heals in place of the `group-tainted` stop (2.5, 2.14); item 12, a restart after a crash that waits out the lease (2.4).
+One open owner point of [HEAL.md](HEAL.md) 7.3 changes what this page says: item 10, a tainted copy that heals in place of the `group-tainted` stop (2.5, 2.14).

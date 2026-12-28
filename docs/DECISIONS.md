@@ -1154,3 +1154,15 @@ Context: V5-93 point 3 left the names of its three keys to the owner, with the b
 Decision: `deliver.wait.ms`, `link.threads` and `spin.us` are the keys' names.
 
 Consequences: none in the code; V5-93's open point is closed.
+
+## V5-95 — A dead pid in this boot and pid namespace is stale at once, and the page says what the open's bound holds (2026-12-28; the owner's pick, after the risk row)
+
+Context: a start after a hard kill waited out the rest of the dead holder's lease, about 10 s with the shell's dials (`dir-lease.6`; HEAL 7.3 item 12), even when the holder was in this boot and this pid namespace and its pid was seen dead (`dir-lease.4`). Before the pick, a row was asked for what a wrong judgment costs: a live holder judged dead and taken over at once. It answers for nothing after the takeover, since its journal looks at the lock after each flush and posts no mark once the lock is not its own (SHELL 2.3, "A round"; `dir-lease.8`). But the new life read the round the old life flushed after the open: a segment is reserved whole (`journal.18`), so the size taken at the open cannot stop a write inside it, and SHELL 2.4's "no life reads them" was not true.
+
+Decision:
+1. A holder in this boot and this pid namespace whose pid is seen dead is stale at once, with no watch for the rest of its lease. A holder judged by its lease keeps the watch of `dir-lease.6`.
+2. The page says what the row showed: a new life may read a round the old life flushed after the open but never answered, as after a crash between a flush and its answer. No answered write is lost, since the old life looks at the lock after each flush and posts no mark once the lock is not its own.
+
+REJECTED: keeping the watch (about 10 s a crash); bounding the newest segment at its last whole row at the open (it narrows the gap and does not close it).
+
+Consequences: a restart after a hard kill on the same box takes the dir at once. HEAL 7.3 item 12 is answered. The test switch that gave `bare` a short lease goes, since no restart waits on it.
