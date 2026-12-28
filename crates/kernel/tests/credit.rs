@@ -17,6 +17,12 @@
 //!   Each is read when the judge answers a write `gap`, at once, so the
 //!   bytes appended and not committed are the harness's to count. Red with
 //!   the rule off: a grant not shrunk under load.
+//! - Which answers carry a grant, each read from the answer's flags and
+//!   field 14: a relayed answer the leader's; a call's, an own ask's on the
+//!   local link and one from a copy that no longer leads, none; and each
+//!   answer its own group's, of two groups in one step. Red on: the relay
+//!   passing none; a call tagged as a write; the local link given one; a
+//!   copy that does not lead giving one; one group's grant read for both.
 
 extern crate alloc;
 
@@ -28,7 +34,7 @@ use kernel::{resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, Threa
 use wire::answer::Member;
 use wire::ask::{begin_ask, put_ask_mark, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
-use wire::frame::{self, end_message, ANSWER, DELTA, END, SNAP};
+use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, SNAP};
 use wire::link::Role;
 use wire::tape::{self, Event, Hand, Header};
 use wire::value::{put_value, Value};
@@ -74,6 +80,8 @@ struct T {
     frames: Vec<Vec<u8>>,
     /// Each answer on `LINK`: its ask number, its code and its grant.
     said: Vec<(u64, u8, Option<u64>)>,
+    /// Each ask Node sent on another link: the link and its ask number.
+    asked: Vec<(u32, u64)>,
     /// The next ask number on `LINK`.
     ask: u64,
 }
@@ -119,6 +127,7 @@ impl T {
             peers: Peers::new("shop", &MEMBERS, [1; 16], [7; 16]),
             frames: Vec::new(),
             said: Vec::new(),
+            asked: Vec::new(),
             ask: 0,
         }
     }
@@ -143,13 +152,16 @@ impl T {
         self.peers.saw(&self.node, &self.out);
         assert_eq!(self.out.closed, [], "a row closes no link");
         for (link, f) in &self.out.frames {
+            let read = frame::read(f, frame::CAP).unwrap();
             if *link == LINK {
-                let read = frame::read(f, frame::CAP).unwrap();
                 self.frames.push(read.messages().map(|m| m.verb).collect());
                 for m in read.messages().filter(|m| m.verb == ANSWER) {
                     let (a, grant) = wire::answer::granted(m.flags, m.body, &mut wire::Keys::new()).unwrap();
                     self.said.push((a.ask, a.code, grant));
                 }
+            }
+            for m in read.messages().filter(|m| m.verb == ASK) {
+                self.asked.push((*link, wire::ask::ask(m.flags, m.body, &mut wire::Keys::new()).unwrap().ask));
             }
         }
     }
@@ -172,7 +184,12 @@ impl T {
 
     /// A write of `value` to `row`, number `n` of `stream` after `before`.
     fn write_of(&mut self, row: &str, value: &Value, stream: u64, n: u64, before: u64) -> Vec<u8> {
-        let p = part(0);
+        self.write_in(0, row, value, stream, n, before)
+    }
+
+    /// As [`T::write_of`], to a row of group `g`'s partition.
+    fn write_in(&mut self, g: u16, row: &str, value: &Value, stream: u64, n: u64, before: u64) -> Vec<u8> {
+        let p = part(g);
         let mut v = Vec::new();
         put_value(&mut v, value);
         let rows = [Step::Text(&p), Step::Text(row)];
@@ -399,4 +416,183 @@ fn the_grant_follows_the_uncommitted_bytes_down_to_1_and_back() {
 #[test]
 fn p5_admission_credits_3_switched_off_bites() {
     rule::copy::bites("admission-credits.3", "the_grant_follows_the_uncommitted_bytes_down_to_1_and_back");
+}
+
+/// What the frame of a write's grant puts on its answers (spec/SURFACE.md
+/// 5.19 picks 7 and 11): the answers that carry one, and those that carry
+/// none, each read from the answer's flags and field 14.
+impl T {
+    /// As [`T::new`] under `one`, `ORDERS` open, group 0 led by server 1,
+    /// as its heartbeat says, on the harness's member link.
+    fn followed() -> T {
+        let mut t = T::dialed(Threads::One, peers::DIALS);
+        t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: &[8, 0] }));
+        t.heartbeat(peers::key_of(ORDERS, 0), 1, 1);
+        t
+    }
+
+    /// The answer of ask `ask` on `LINK`: its code and its grant.
+    fn said_to(&self, ask: u64) -> (u8, Option<u64>) {
+        let s = self.said.iter().rev().find(|s| s.0 == ask).unwrap_or_else(|| panic!("no answer to {ask}"));
+        (s.1, s.2)
+    }
+
+    /// A call of method `m` to `ORDERS`'s row `r` of group 0, number `n`
+    /// of stream 9 after `n - 1`, under the next ask number.
+    fn call(&mut self, n: u64) -> Vec<u8> {
+        let p = part(0);
+        let mut path = Vec::new();
+        wire::change::put_key(&mut path, &[Step::Text(&p), Step::Text("r")], &[]);
+        let head = AskHead {
+            ask: self.ask,
+            kind: AskKind::Call,
+            resource: resource_id("shop", ORDERS),
+            check: None,
+            stream: 9,
+            number: n,
+            floor: 0,
+            copy: 0,
+            call_id: 1,
+            time_left: 1000,
+            before: n - 1,
+            stage: 0,
+            path: &path,
+            count: 0,
+        };
+        self.ask += 1;
+        let mut m = Vec::new();
+        let at = begin_ask(&mut m, &head);
+        let mut v = Vec::new();
+        put_value(&mut v, &Value::Int(7));
+        wire::ask::put_call(&mut m, "m", &v);
+        end_message(&mut m, at, 0).unwrap();
+        m
+    }
+
+    /// A take's kind 9 items: each the flags and the grant of its `ANSWER`.
+    fn own_answers(&mut self) -> Vec<(u8, Option<u64>)> {
+        let mut buf = vec![0; 1 << 16];
+        self.step(NodeIn::Line(LineCall::Take(&mut buf)));
+        buf.truncate(usize::try_from(self.out.line).unwrap());
+        let mut out = Vec::new();
+        let mut b = &buf[..];
+        while !b.is_empty() {
+            let len = usize::try_from(u32::from_le_bytes(b[1..5].try_into().unwrap())).unwrap();
+            if b[0] == 9 {
+                let mut r = wire::Reader::new(&b[5..5 + len]);
+                r.u32().unwrap();
+                r.varint().unwrap();
+                r.varint().unwrap();
+                let m = r.message().unwrap();
+                let (_, grant) = wire::answer::granted(m.flags, m.body, &mut wire::Keys::new()).unwrap();
+                out.push((m.flags, grant));
+            }
+            b = &b[5 + len..];
+        }
+        out
+    }
+}
+
+/// A follower forwards a client's write to its leader, and the answer the
+/// leader sends back carries the leader's grant, which goes on to the
+/// client with it (`admission-credits.3`).
+#[test]
+fn a_relayed_answer_carries_the_leader_s_grant() {
+    let mut t = T::followed();
+    let m = t.write("r1", 1);
+    t.send(&m);
+    let &(link, n) = t.asked.last().expect("the write is forwarded");
+    assert_eq!(link, peers::LINK + 1, "on the leader's member link");
+    let a = wire::answer::Answer {
+        ask: n,
+        stage: 0,
+        code: wire::code::DONE,
+        version: Some(wire::Version::new(0, 3).unwrap()),
+        skipped: false,
+        retry_after: None,
+        moved_to: None,
+        current: None,
+        reason: None,
+        result: None,
+        methods: 0,
+        check: None,
+        home: None,
+    };
+    let mut back = Vec::new();
+    wire::answer::put_granted(&mut back, &a, Some(7)).unwrap();
+    t.by_peer(1, &back);
+    assert_eq!(t.said_to(0), (wire::code::DONE, Some(7)));
+}
+
+/// A call's answer carries no grant: a call is not a write, and the client
+/// keeps none of its calls against one (5.19 pick 8).
+#[test]
+fn a_call_s_answer_carries_no_grant() {
+    let mut t = T::led();
+    let c = t.call(2);
+    t.send(&c);
+    assert_eq!(t.said_to(0), (wire::code::GAP, None), "{:?}", t.said);
+}
+
+/// An own ask's answer, up on the local link as a kind 9 item, carries no
+/// grant: the server's line has no limit.
+#[test]
+fn an_answer_on_the_local_link_carries_no_grant() {
+    let mut t = T::led();
+    let w = t.write("r1", 1);
+    let entry = [&0u32.to_le_bytes()[..], &w].concat();
+    t.step(NodeIn::Line(LineCall::HandIn(&entry)));
+    t.commit(ORDERS, 0);
+    let own = t.own_answers();
+    assert_eq!(own.len(), 1, "the own write's answer");
+    assert_eq!(own[0].0 & wire::answer::HAS_GRANT, 0, "no field 14: {own:?}");
+}
+
+/// A copy that does not lead hands no grant: a leader that loses its lead
+/// with a write pending answers it `unknown`, with none.
+#[test]
+fn an_answer_from_a_copy_that_no_longer_leads_carries_no_grant() {
+    let mut t = T::led();
+    let w = t.write("r1", 1);
+    t.send(&w);
+    assert!(t.said.is_empty(), "the write waits for its commit");
+    t.unseat(peers::key_of(ORDERS, 0));
+    assert_eq!(t.said_to(0), (wire::code::UNKNOWN, None), "{:?}", t.said);
+}
+
+/// Each group's answers carry its own group's grant, in one step: two
+/// writes answered at once, and two groups' writes answered at one commit,
+/// group 0's loaded past the quarter and group 1's at rest.
+#[test]
+fn each_answer_carries_its_own_group_s_grant() {
+    let most = 256;
+    let mut t = T::led_with(kernel::Dials { uncommitted: CAP, grant: most, ..peers::DIALS });
+    t.gain(ORDERS, 1);
+    for n in 1..=3 {
+        let row = Value::Bytes(vec![7; usize::try_from(CAP / 8).unwrap()]);
+        let m = t.write_of(&format!("big{n}"), &row, 5, n, n - 1);
+        t.send(&m);
+    }
+    let low = line(most, t.uncommitted());
+    assert!(low < most);
+    let ask = t.ask;
+    let mut both = t.write_in(0, "probe", &Value::Int(1), 9, 2, 1);
+    both.extend(t.write_in(1, "probe", &Value::Int(1), 9, 2, 1));
+    t.send(&both);
+    assert_eq!([t.said_to(ask), t.said_to(ask + 1)], [(wire::code::GAP, Some(low)), (wire::code::GAP, Some(most))]);
+    let one = t.write_in(1, "r1", &Value::Int(1), 5, 1, 0);
+    t.send(&one);
+    let mut acks = Vec::new();
+    for g in [0, 1] {
+        let key = peers::key_of(ORDERS, g);
+        let p = t.peers.helper();
+        let (from, me) = (t.peers.id(p), t.peers.me_id());
+        let (index, _) = t.peers.last(key);
+        let term = t.view(key).term;
+        acks.extend(peers::appended(key, (from, me, term), index, wire::raft::Kind::Entries, None));
+    }
+    t.durable();
+    t.by_peer(t.peers.helper(), &acks);
+    let done: Vec<Option<u64>> = (0..3).chain([ask + 2]).map(|a| t.said_to(a)).map(|s| s.1).collect();
+    assert_eq!(done, [Some(low), Some(low), Some(low), Some(most)], "{:?}", t.said);
 }
