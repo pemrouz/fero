@@ -5,6 +5,7 @@
 //! sent.
 
 use std::fs;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,17 +14,21 @@ use ::io::dir::Opened;
 use ::io::journal::{Buffer, Dials, Journal};
 use ::io::reader::JournalReader;
 use ::io::segment::HEAD;
+use ::io::server::Server;
 use kernel::{Back, Restore, Row, RowBody};
 use wire::Reader;
 
-use super::fault::{Keep, Tear};
+use super::fault::{FaultDisk, Keep, Tear, World};
 use super::jr::*;
 use super::jrows::{first, flip, offset_of, wait_row, write_all};
+use super::server::{opts as server_opts, ports, Halts};
+use super::{who, Scratch};
 use crate::check;
 
 /// The table.
 pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
     ("an_older_folder_whose_first_row_is_bad_taints", an_older_folder_whose_first_row_is_bad_taints),
+    ("a_boot_flush_that_fails_condemns", a_boot_flush_that_fails_condemns),
     ("no_damage_loses_a_row_in_silence", no_damage_loses_a_row_in_silence),
     ("a_second_power_cut_loses_no_row_boot_gave", a_second_power_cut_loses_no_row_boot_gave),
     ("the_reader_keeps_up_with_the_segments", the_reader_keeps_up_with_the_segments),
@@ -63,6 +68,45 @@ fn an_older_folder_whose_first_row_is_bad_taints() -> Result<(), String> {
         let want = vec![(GA.resource, GA.group)];
         check!(matches!(&refusal, Refusal::Tainted { groups, .. } if *groups == want), "boot: {refusal:?}");
     }
+    Ok(())
+}
+
+/// `.12`: boot's own flush of a segment it read fails. The start stops
+/// `dir-condemned`, and so does the next one: a flush is never tried
+/// again, since the system may report the second one good with the bytes
+/// lost.
+fn a_boot_flush_that_fails_condemns() -> Result<(), String> {
+    let dir = Scratch::new();
+    let hosts = ports(1);
+    let halts: Halts = Arc::default();
+    let world = World::new();
+    let start = |pid: u32, fail: bool| {
+        if pid > 60 {
+            world.kill(pid - 1);
+        }
+        let d = FaultDisk::new(who(pid), &world);
+        if fail {
+            d.fail_flush("journal-*");
+        }
+        let mut o = server_opts(&dir, &hosts, 0, &halts);
+        o.disk = d;
+        o.lease = super::DIALS;
+        Server::start(o)
+    };
+    let s = start(60, false).map_err(|e| format!("the first start: {e}"))?;
+    super::server::open(&s, "orders");
+    check!(super::server::turn_until(&s, 10_000, super::server::leads), "this server leads both groups");
+    check!(s.stop(), "the first stop");
+    let named = |r: Result<Server, ::io::Refused>| match r {
+        Err(r) => r.to_string(),
+        Ok(_) => "a server that started".into(),
+    };
+    let failed = named(start(61, true));
+    let next = named(start(62, false));
+    check!(
+        failed.starts_with("dir-condemned (129)") && next.starts_with("dir-condemned (129)"),
+        "the start whose flush failed gave {failed}; the next one {next}"
+    );
     Ok(())
 }
 

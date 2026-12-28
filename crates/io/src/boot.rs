@@ -128,6 +128,9 @@ pub enum Error {
     Refused(Refusal),
     /// The disk's error.
     Disk(io::Error),
+    /// A flush of a segment read failed: it is never tried again
+    /// (`journal.12`), so the caller condemns the dir.
+    Flush(io::Error),
 }
 
 impl From<io::Error> for Error {
@@ -488,7 +491,7 @@ pub fn boot(retired: &[Retired], member: [u8; 16], piece: u64) -> Result<Booted,
     // 4. Each segment read flushed through its read-only handle, before a
     // row is handed out (2.5 step 3).
     for (fi, file) in &files {
-        retired[*fi].flush(file)?;
+        retired[*fi].flush(file).map_err(Error::Flush)?;
     }
 
     let mut offsets = Offsets::default();
