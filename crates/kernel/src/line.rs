@@ -430,17 +430,16 @@ impl Node {
 
     /// Resource `number`'s home copy: it founds, so its first entry waits;
     /// else, unless `NodeOpts.ids` says the journal holds its first entry,
-    /// it takes no voters until its log holds a batch, which a log the
+    /// it may not stand until its log holds a batch, which a log the
     /// journal restores may hold (spec/HEAL.md 2.3, "The first entry").
     /// Whether it is gated.
     fn home_gate(&mut self, number: u64, name: &str, options: &[u8], founds: bool) -> bool {
         let first = self.opens.known(name).is_some_and(|k| k.1 == crate::found::Held::First);
-        let r = self.resources.get_mut(&number).expect(crate::node::IN);
         if founds {
+            let r = self.resources.get_mut(&number).expect(crate::node::IN);
             r.founds = crate::opens::Founds::First(options.to_vec());
         }
-        r.gated = !founds && !first;
-        r.gated
+        !founds && !first
     }
 
     /// Form 10's open (spec/SHELL.md 2.15): group `group` of `name`, of id
@@ -481,7 +480,6 @@ impl Node {
             opened: false,
             other: crate::node::Other::default(),
             founds: crate::opens::Founds::No,
-            gated: false,
             woke: false,
             homes: None,
         };

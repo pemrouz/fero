@@ -100,9 +100,6 @@ pub(crate) struct Opens {
     named: Vec<u8>,
     /// The number and id of each kind 14 item not yet gathered.
     naming: Vec<(u64, [u8; 16])>,
-    /// The home copies whose log took its first batch in this step, by
-    /// resource id: the step's end opens their gate.
-    pub(crate) ungates: Vec<[u8; 16]>,
 }
 
 impl Opens {
@@ -288,8 +285,7 @@ impl Node {
     /// proposes the first entry, before any write. An apply's system
     /// records go to the home tables: group 0's to the home log's and its
     /// own, another group's to its own; the founder's first entry, once
-    /// applied, asks to keep the id. A gated copy takes its voters at its
-    /// first batch.
+    /// applied, asks to keep the id.
     pub(crate) fn founded(&mut self, number: u64, group: u16, fact: &Fact<'_>, out: &mut NodeOut) {
         match *fact {
             Fact::Gained { tail, .. } if group == 0 => {
@@ -321,11 +317,6 @@ impl Node {
                         r.founds = Founds::Keep;
                         out.stores.push(StoreAsk { resource: number, form: KEEP, name: r.name.clone(), id: r.id });
                     }
-                }
-                // The drive is out at an apply: the step's end opens the gate.
-                if group == 0 && r.gated && !entry.data.is_empty() {
-                    r.gated = false;
-                    self.opens.ungates.push(r.id);
                 }
             }
             _ => {}

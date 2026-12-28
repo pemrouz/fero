@@ -35,6 +35,7 @@ use wire::tape::Group;
 pub use self::dials::Dials;
 use self::hush::{Hush, In};
 use self::log::Log;
+use self::peers::Gate;
 use crate::input::Entry;
 use crate::members::{Machines, Numbers};
 use crate::quiet::{Quiet, NEVER};
@@ -238,6 +239,8 @@ struct Restoring {
     /// Under `Threads::Group`, the group restored: `last` is then an own
     /// number, and each piece holds that group's rows alone.
     group: Option<u16>,
+    /// Whether the home copy is gated ([`Gate`]).
+    gate: bool,
 }
 
 /// One group's state as its rows replay: the hard state (the commit the
@@ -251,7 +254,7 @@ struct Replay {
     applied: u64,
     applied_term: u64,
     tail: VecDeque<Owned>,
-    /// Whether a row held an entry with a batch.
+    /// Whether an entry applied held a batch.
     batch: bool,
 }
 
@@ -326,8 +329,9 @@ struct Copy {
     applied: u64,
     /// Whether a batch proposed has not shown in the log yet.
     proposed: bool,
-    /// Whether it applied a batch, or its restored log held one.
+    /// Whether it applied a batch; whether it may stand.
     batched: bool,
+    gate: Gate,
     /// Whether it is in [`Drive::stirred`]: its floor may have moved.
     stirred: bool,
     /// With the tally: what its last floor read ([`Copy::reads`]).
@@ -366,7 +370,8 @@ struct Pin {
     heard: u64,
 }
 
-/// An answer that waits for the durable mark.
+/// An answer, or a founding leader's append, that waits for the durable
+/// mark.
 #[derive(Debug)]
 struct Held {
     /// The chain number the mark must reach.
@@ -389,10 +394,6 @@ pub(crate) struct Drive {
     /// Each copy's voters, by Raft id: the hosts' peer ids, once each is
     /// known; empty before, when a copy starts with none (HEAL 2.1).
     voters: Vec<u64>,
-    /// The home group copies that take no voters until their log holds a
-    /// batch: on a server not founding, so the founder leads first and its
-    /// first entry is the log's first batch (HEAL 2.3, "The first entry").
-    gated: Vec<Key>,
     /// The test's transfers owed ([`Dials::transfer`]), each with the tries
     /// it has made, and the home copies that found.
     owed: Vec<(Key, u8)>,
@@ -559,7 +560,6 @@ impl Drive {
             peers,
             numbers: t.numbers(),
             voters: Vec::new(),
-            gated: Vec::new(),
             owed: Vec::new(),
             founding: Vec::new(),
             me: t.me(),
@@ -701,13 +701,11 @@ impl Drive {
     /// its last piece (spec/SHELL.md 2.6); so does every resource in a life
     /// that began on a journal holding rows (5.1). Only `group` starts, under `Threads::Group`;
     /// both, under `Threads::One`, which names none. With `gate`, the home
-    /// group's copy takes no voters until its log holds a batch; with
-    /// `founds`, it founds the resource.
+    /// group's copy is gated ([`Gate`]); with `founds`, it founds the
+    /// resource.
     pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>, (gate, founds): (bool, bool)) {
         let held = group.map_or([true, true], |g| [g == 0, g == 1]);
-        if gate && held[0] && !self.gated.contains(&(resource, 0)) {
-            self.gated.push((resource, 0));
-        }
+        let gate = gate && held[0];
         if founds && held[0] && !self.founding.contains(&(resource, 0)) {
             self.founding.push((resource, 0));
         }
@@ -715,21 +713,23 @@ impl Drive {
             let wrote = self.wrote.get(&resource).copied().unwrap_or(0);
             let last = if group.is_some() { wrote } else { self.next - 1 };
             let groups = [Replay::default(), Replay::default()];
-            self.restoring.push_back(Restoring { resource: Some(resource), last, next: None, groups, held, group });
+            let r = Restoring { resource: Some(resource), last, next: None, groups, held, group, gate };
+            self.restoring.push_back(r);
             self.restores.push(Restore { resource, last, group });
             return;
         }
         for group in (0..2u16).filter(|&g| held[ix(u32::from(g))]) {
             let key = (resource, group);
-            let voters = if self.gated.contains(&key) { &[][..] } else { &self.voters };
-            self.start(key, Log::new(voters), 0);
+            let log = Log::new(&self.voters);
+            self.start(key, log, 0, if gate && group == 0 { Gate::Shut } else { Gate::Open });
             self.said.push((key, Said::Leader { term: 0, leader: None }));
             self.said.push((key, Said::Committed { index: 0 }));
         }
     }
 
-    /// A copy of `key` starts on `log`, applied to `applied`.
-    fn start(&mut self, key: Key, log: Log, applied: u64) {
+    /// A copy of `key` starts on `log`, applied to `applied`, its gate
+    /// `gate`.
+    fn start(&mut self, key: Key, log: Log, applied: u64, gate: Gate) {
         let seed = fnv(fnv(fnv(FNV_BASIS, &self.seed), &key.0), &key.1.to_le_bytes());
         let mut c = raft::seeded::config(self.id(), log.clone(), seed);
         c.election_tick = 10;
@@ -758,6 +758,7 @@ impl Drive {
             applied,
             proposed: false,
             batched: false,
+            gate,
             // Its log may hold what a floor lets go: the next tick looks.
             stirred: true,
             #[cfg(feature = "tally")]
@@ -830,7 +831,6 @@ impl Drive {
                     g.tail.retain(|e| e.index < *from);
                 }
                 RowBody::Entry { index, term, batch } => {
-                    g.batch |= !batch.is_empty();
                     let at = g.tail.back().map_or(g.applied, |e| e.index);
                     assert_eq!(*index, at + 1, "kernel: a restore's entry rows follow each other, after a cut");
                     let data = (!batch.is_empty()).then(|| pb::Data::from(batch.clone()));
@@ -839,6 +839,7 @@ impl Drive {
             }
             while g.tail.front().is_some_and(|e| e.index <= g.commit) {
                 let Some(e) = g.tail.pop_front() else { break };
+                g.batch |= e.data.is_some();
                 g.applied = e.index;
                 g.applied_term = e.term;
                 self.said.push((key, Said::Apply(e)));
@@ -857,13 +858,12 @@ impl Drive {
                 .map(|e| pb::Entry { term: Some(e.term), index: Some(e.index), r#type: None, data: e.data.clone() })
                 .collect();
             let hard = pb::HardState { term: Some(g.term), vote: Some(g.vote), commit: Some(g.commit) };
-            // A log that holds a batch holds its first entry: its gate is open.
-            if g.batch {
-                self.gated.retain(|k| *k != key);
-            }
-            let voters = if self.gated.contains(&key) { &[][..] } else { &self.voters };
-            let log = Log::restored(voters, (g.applied, g.applied_term), hard, &tail);
-            self.start(key, log, g.applied);
+            let log = Log::restored(&self.voters, (g.applied, g.applied_term), hard, &tail);
+            // Restored rows are flushed: a log that applied a batch or holds
+            // one may stand.
+            let shut = r.gate && group == 0 && !g.batch && log.bytes() == 0;
+            let gate = if shut { Gate::Shut } else { Gate::Open };
+            self.start(key, log, g.applied, gate);
             if let Some(c) = self.copies.get_mut(&key) {
                 c.batched = g.batch;
             }
@@ -878,7 +878,6 @@ impl Drive {
         let led = self.copies.iter().filter(|(k, c)| k.0 == resource && c.lt.is_some()).count();
         self.led -= u32::try_from(led).expect("kernel: a count of copies fits a u32");
         self.copies.retain(|k, _| k.0 != resource);
-        self.gated.retain(|k| k.0 != resource);
         self.owed.retain(|o| o.0 .0 != resource);
         self.founding.retain(|k| k.0 != resource);
         for t in &mut self.turns {
@@ -933,12 +932,17 @@ impl Drive {
             let keys = core::mem::take(&mut self.turns[ix64(t)]);
             for &key in &keys {
                 if let Some(c) = self.copies.get_mut(&key) {
+                    let stands = c.stands(self.durable);
                     for _ in 0..due {
                         // Raft clears a voter's recent activity only
                         // inside a tick, so a look before each one misses
                         // no answer.
                         c.heard();
-                        c.node.tick();
+                        if stands {
+                            c.node.tick();
+                        } else {
+                            c.node.tick_quiesced();
+                        }
                         c.ticks += 1;
                     }
                 }
@@ -1180,6 +1184,9 @@ impl Drive {
         }
         self.quiet_steps(key, &m);
         let Some(c) = self.copies.get_mut(&key) else { return };
+        if m.get_type() == pb::MsgTimeoutNow && !c.stands(self.durable) {
+            return;
+        }
         // A follower's read index keeps a leader busy until Raft answers it
         // (spec/HEAL.md 2.9, "What Node does").
         if m.get_type() == pb::MsgReadIndex && c.lt.is_some() {
@@ -1321,11 +1328,19 @@ impl Drive {
         }
         // A copy awake here stays so through its messages: a send only wakes.
         let hushed = !c.quiet.ticks();
+        // The founder's copy, until its first entry applies, sends an append
+        // only once the rows it carries are flushed (HEAL 2.3, "The first
+        // entry"): its rows go first, so the mark is known.
+        let hold = !c.batched && self.founding.contains(&key);
+        if let Some(at) = rd.messages.iter().position(|m| m.get_type() == pb::MsgStorageAppend) {
+            let m = rd.messages.remove(at);
+            self.append(key, m, rd.must_sync);
+        }
         let mut apply = None;
         for m in rd.messages.drain(..) {
             match m.get_type() {
-                pb::MsgStorageAppend => self.append(key, m, rd.must_sync),
                 pb::MsgStorageApply => apply = Some(m),
+                pb::MsgApp if hold => self.held.push_back(Held { mark: self.needs, key, m }),
                 _ => self.send(key, &m, hushed),
             }
         }
@@ -1372,9 +1387,9 @@ impl Drive {
 
     /// A test's transfer: a copy that gains the dial's group hands it on,
     /// while it leads and no transfer runs. A home copy that founds waits
-    /// for its first batch, since a copy that holds none takes no voters
-    /// and cannot take the lead (HEAL 2.3, "The first entry"); each tries
-    /// up to three times, as the copy it goes to may not have applied it.
+    /// for its first batch, since a copy that holds none may not stand
+    /// (HEAL 2.3, "The first entry"); each tries up to three times, as the
+    /// copy it goes to may not have flushed it.
     fn transfer(&mut self, key: Key) {
         let Some(at) = self.owed.iter().position(|o| o.0 == key) else { return };
         let Some((group, to)) = self.dials.transfer else { return };
@@ -1398,7 +1413,9 @@ impl Drive {
 
     /// A storage append: its rows go out (a cut first if its entries
     /// replace a tail, one row an entry, then the hard state), the log
-    /// takes them, and its answers wait for the durable mark.
+    /// takes them, and its answers wait for the durable mark. A shut gate
+    /// waits for the append's last row once the log holds a batch
+    /// ([`Gate`]).
     fn append(&mut self, key: Key, m: pb::Message, must_sync: bool) {
         assert!(
             m.snapshot.as_ref().is_none_or(|s| s.get_metadata_index() == 0),
@@ -1449,6 +1466,9 @@ impl Drive {
             c.log.hard(hs);
             self.rows.push(Row { chain: self.next, group, body });
             self.next += 1;
+        }
+        if c.gate == Gate::Shut && c.log.bytes() > 0 {
+            c.gate = Gate::At(self.next - 1);
         }
         if self.next > before {
             *self.wrote.entry(key.0).or_default() += self.next - before;

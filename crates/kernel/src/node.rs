@@ -451,11 +451,9 @@ pub(crate) struct Resource {
     /// Under `Threads::Group`, what this thread knows of the other group,
     /// by its hand-offs.
     pub(crate) other: Other,
-    /// Its founding, on the home group's Node; whether its home copy waits
-    /// for a batch to take voters; the home tables its system records fill
-    /// (spec/HEAL.md 2.3).
+    /// Its founding, on the home group's Node; the home tables its system
+    /// records fill (spec/HEAL.md 2.3).
     pub(crate) founds: crate::opens::Founds,
-    pub(crate) gated: bool,
     pub(crate) homes: Option<alloc::boxed::Box<crate::opens::Homes>>,
     /// Ready at a wake: its kind 10 stays owed to the next take, though a
     /// commit comes before its apply in between (`main-wake.1`).
@@ -1363,9 +1361,6 @@ impl Node {
             }
             for (resource, group, point) in out.reads.drain(..) {
                 d.read_index((resource, group), point);
-            }
-            for id in self.opens.ungates.drain(..) {
-                d.ungate((id, 0));
             }
             d.made();
             // What the copies said, swapped with the drive's spare list,
