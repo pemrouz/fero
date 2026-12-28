@@ -160,7 +160,7 @@ export class Client {
     if (!(lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
     this.reads = new Selections(net)
     this.#behind = new Behind(this.reads)
-    this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => { this.#attempts.learned(res, fresh) })
+    this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => { this.#attempts.learned(res, fresh) }, () => { this.#over() })
     this.#attempts = new Attempts(net, this.#links, this.#opens, this.#streams, this.reads, this.#behind, this.tally, lineWait)
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
     this.#lease = lease ? new Lease(this.sessionMs()) : null
@@ -567,16 +567,20 @@ export class Client {
   destroy(res: Resource): boolean {
     if (res.destroyed) return false
     this.reads.destroyed(res)
-    if (this.#opens.end(res)) {
-      // The lease stops with `#sessions` (2.7); the next first open starts it again, for a new
-      // session. A lease write still out ends `destroyed`, as an app's does at its resource's last
-      // handle, since its links go now.
-      this.#lease?.stop()
-      this.#attempts.drop((a) => a.resource === SESSIONS, 'destroyed', 'destroy() while it was in flight')
-      this.#links.closeAll()
-      this.#poke()
-    }
+    this.#opens.end(res)
     return true
+  }
+
+  /**
+   * No resource is left, the last destroyed or its open refused. The lease stops with `#sessions`
+   * (2.7); the next first open starts it again, for a new session. A lease write still out ends
+   * `destroyed`, as an app's does at its resource's last handle, since its links go now.
+   */
+  #over(): void {
+    this.#lease?.stop()
+    this.#attempts.drop((a) => a.resource === SESSIONS, 'destroyed', 'destroy() while it was in flight')
+    this.#links.closeAll()
+    this.#poke()
   }
 
   // ---- The driver's inputs ----
