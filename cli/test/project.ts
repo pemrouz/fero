@@ -30,7 +30,10 @@ export const project = async (t: test.TestContext) => {
   const top = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-cli-'))
   const dir = path.join(top, 'shop')
   fs.mkdirSync(dir)
-  const write = (f: string, text: string): void => { fs.writeFileSync(path.join(dir, f), text) }
+  const write = (f: string, text: string): void => {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true })
+    fs.writeFileSync(path.join(dir, f), text)
+  }
   write('package.json', '{ "name": "shop", "type": "module", "main": "server.ts" }')
   write('word.ts', 'export const word = \'hello\'\n')
   write('server.ts', server('v1'))
@@ -41,8 +44,8 @@ export const project = async (t: test.TestContext) => {
     for (const c of live) c.kill('SIGKILL')
     fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
   })
-  const start = (args: string[]): { child: ChildProcess, out: string[], err: string[], code: Promise<number | null> } => {
-    const child = spawn(process.execPath, args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const start = (args: string[], cwd = dir): { child: ChildProcess, out: string[], err: string[], code: Promise<number | null> } => {
+    const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
     live.add(child)
     const out: string[] = [], err: string[] = []
     readline.createInterface({ input: child.stdout }).on('line', (l) => { out.push(l) })
@@ -62,7 +65,7 @@ export const project = async (t: test.TestContext) => {
     return { ...c, events, saw: (event: string, from = 0): number => events().slice(from).filter((e) => e['event'] === event).length }
   }
   const state = async (): Promise<RunState | undefined> => (JSON.parse((await fero('ls', '--json')).out) as RunState[])[0]
-  return { top, dir, write, start, fero, run, state }
+  return { top, dir, rendezvous: env.FERO_RENDEZVOUS, write, start, fero, run, state }
 }
 
 /** Whether a process lives. */

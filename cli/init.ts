@@ -1,8 +1,9 @@
 // `fero init` (cli/DESIGN.md 1.2): a small project in this folder. It never writes over a file.
 import fs from 'node:fs'
 import path from 'node:path'
+import { slug } from '../server/config.ts'
 import { Asked, type Command } from './ask.ts'
-import { note, say } from './out.ts'
+import { json, note, say } from './out.ts'
 
 const SERVER = `// Serves the resource \`orders\`. Start it with: npx fero run
 import { fero } from 'fero'
@@ -30,17 +31,13 @@ const version = (): string => {
   return fs.existsSync(own) ? (JSON.parse(fs.readFileSync(own, 'utf8')) as { version: string }).version : '*'
 }
 
-/** A folder's name as a package's: lowercase letters, digits and dashes. */
-const nameOf = (folder: string): string =>
-  path.basename(folder).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'app'
-
 export const init: Command = {
   name: 'init',
   words: '',
   about: 'start a project in this folder',
-  run: () => {
+  run: (ask) => {
     const here = process.cwd()
-    const pkg = { name: nameOf(here), private: true, type: 'module', main: 'server.ts', dependencies: { fero: version() } }
+    const pkg = { name: slug(here), private: true, type: 'module', main: 'server.ts', dependencies: { fero: version() } }
     const files: readonly (readonly [string, string])[] = [
       ['package.json', `${JSON.stringify(pkg, null, 2)}\n`], ['server.ts', SERVER], ['client.ts', CLIENT], ['.gitignore', 'node_modules/\n'],
     ]
@@ -49,8 +46,9 @@ export const init: Command = {
     for (const [f, text] of files) {
       if (there.includes(f)) continue
       fs.writeFileSync(path.join(here, f), text, { flag: 'wx' })
-      say(`wrote  ${f}`)
+      if (!ask.json) say(`wrote  ${f}`)
     }
+    if (ask.json) { say(json({ wrote: files.map(([f]) => f).filter((f) => !there.includes(f)), kept: there })); return Promise.resolve(0) }
     if (there.includes('package.json')) note('kept   package.json: give it "type": "module", "main": "server.ts" and the dependency fero')
     say('next   npm install, then npx fero run')
     return Promise.resolve(0)

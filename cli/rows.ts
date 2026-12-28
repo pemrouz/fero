@@ -3,50 +3,13 @@
 import { connect } from '../client/src/live.ts'
 import { type Opened, open } from '../client/src/index.ts'
 import type { Commit } from '../client/src/fold.ts'
-import type { CommandConfig } from '../server/config.ts'
-import { type Ask, Asked, type Command, Failed, type Flag } from './ask.ts'
-import { type RunState, resourcesOf, runs } from './door.ts'
+import { type Ask, Asked, type Command, Failed } from './ask.ts'
+import { AS, find } from './find.ts'
 import { change, json, note, rowsTable, say, shown } from './out.ts'
-import { projectOf, settings } from './place.ts'
+import { settings } from './place.ts'
 
 /** How long an open, a read or a write may take, in ms. */
 const WAIT_MS = 5000
-/** How long a run just started has to open its resources before a name it lacks is refused, in ms. */
-const YOUNG_MS = 3000
-
-export const AS: Flag = { value: '<name>', about: 'the run started with that --as' }
-
-/** Which resource a word names, of which project, and the run that has it. */
-export interface Target { readonly project: string, readonly resource: string, readonly run: RunState | null }
-
-/**
- * The word's resource (1.1): one of this folder's run, else `project/resource`, split at the last
- * `/`. A run that has no such resource refuses it, since a client would wait for it for ever.
- */
-export const find = async (word: string, c: CommandConfig, as: string | undefined): Promise<Target> => {
-  const own = projectOf(c, as)
-  const cut = word.lastIndexOf('/')
-  const named = cut < 0 ? null : { project: word.slice(0, cut), resource: word.slice(cut + 1) }
-  for (;;) {
-    const all = await runs()
-    const run = all.find((r) => r.project === own)
-    if (own !== null && run !== undefined && resourcesOf(run).includes(word)) return { project: own, resource: word, run }
-    const other = named === null ? undefined : all.find((r) => r.project === named.project)
-    if (named !== null && other !== undefined && resourcesOf(other).includes(named.resource)) return { ...named, run: other }
-    const at = other ?? run
-    if (at === undefined) {
-      if (named !== null) return { ...named, run: null }
-      if (own === null) throw new Asked('there is no project here', `Go to a project's folder, or name it too, as in shop/${word}.`)
-      return { project: own, resource: word, run: null }
-    }
-    if (Date.now() - at.since > YOUNG_MS) {
-      const has = resourcesOf(at)
-      throw new Asked(`${at.project} has no resource ${named !== null && at === other ? named.resource : word}`, has.length === 0 ? 'It has opened none yet.' : `It has ${has.join(', ')}.`)
-    }
-    await new Promise((resolve) => { setTimeout(resolve, 100) })
-  }
-}
-
 /** `p`'s answer, or a throw once it has taken too long. */
 const within = async <T>(p: Promise<T>, what: string, hint: string): Promise<T> => {
   let late: NodeJS.Timeout | undefined
@@ -86,9 +49,26 @@ const allRows = (o: Opened): Promise<Readonly<Record<string, unknown>>> =>
 /** What to do about a write with no answer: it may have landed. */
 const LOOK = 'It may have landed: read the row before you write it again.'
 
-/** A word as a value (1.1): JSON, or text when it is not JSON. */
+/** A reviver that is also given each value's text, which the library's types do not have yet. */
+type Reviver = (key: string, value: unknown, at?: { source?: string }) => unknown
+
+/**
+ * A word as a value (1.1): JSON, or text when it is not JSON. A typo in JSON and a number that
+ * would change are refused, since either would write something else than what was typed.
+ */
 export const valueOf = (word: string): unknown => {
-  try { return JSON.parse(word) } catch { return word }
+  const exact: Reviver = (_, v, at) => {
+    const text = at?.source ?? ''
+    if (typeof v === 'number' && (!Number.isFinite(v) || (/^-?\d+$/.test(text) && !Number.isSafeInteger(v)))) throw new Asked(`${text} is too large a number to keep as it is`, `Write it as text, as in '"${text}"'.`)
+    return v
+  }
+  try {
+    return JSON.parse(word, exact)
+  } catch (e) {
+    if (e instanceof Asked) throw e
+    if (/^\s*[{["]/.test(word)) throw new Asked(`${word} is no JSON: ${e instanceof Error ? e.message : String(e)}`, `Mend it. To write it as text, give it as '${JSON.stringify(word)}'.`)
+    return word
+  }
 }
 
 export const get: Command = {
@@ -127,12 +107,15 @@ export const set: Command = {
     'fero set orders o-1 qty 3                      one field',
     'fero set orders o-1 code \'"007"\'               text that looks like a number',
   ],
-  run: (ask) => withOpen(ask, async (o) => {
-    const path = ask.names.slice(1, -1)
-    const ack = await within(Promise.resolve(o.set(path, valueOf(ask.names.at(-1) as string))), 'the write', LOOK)
-    say(ask.json ? json({ version: ack.version }) : `done  ${o.name} ${path.join(' ')}`)
-    return 0
-  }),
+  run: (ask) => {
+    const value = valueOf(ask.names.at(-1) as string)
+    return withOpen(ask, async (o) => {
+      const path = ask.names.slice(1, -1)
+      const ack = await within(Promise.resolve(o.set(path, value)), 'the write', LOOK)
+      say(ask.json ? json({ version: ack.version }) : `done  ${o.name} ${path.join(' ')}`)
+      return 0
+    })
+  },
 }
 
 export const remove: Command = {

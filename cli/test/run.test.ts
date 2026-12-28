@@ -30,15 +30,10 @@ test('three servers: rows from other terminals, a server killed, new code, and a
     [1, '', 'fero: absent-row (refused)\n      Write the whole row first.'],
     [0, 'fine', ''],
   ])
-  // The user's own client, by plain node: its project is package.json's name.
+  // The user's own client, by plain node: its project is the folder.
   const own = p.start([path.join(p.dir, 'client.ts')])
   assert.equal(await own.code, 0, own.err.join('\n'))
   assert.deepEqual(own.out, ['{"item":"tea","qty":3}'])
-
-  // The project runs once here, with the servers it was started with.
-  const again = await p.fero('run')
-  assert.equal(again.code, 2)
-  assert.match(again.err, /shop already runs here/)
 
   // The leader killed: the others take writes, and it comes back.
   const leader = (await p.state())?.servers.find((s) => s.health?.groups.some((g) => g.name === 'orders' && g.role === 'leads'))
@@ -84,5 +79,5 @@ test('three servers: rows from other terminals, a server killed, new code, and a
   assert.deepEqual(await p.fero('ls'), { code: 0, out: '', err: 'nothing runs here. Start your project with fero run.' })
   const five = await p.fero('run', '--copies', '5')
   assert.equal(five.code, 2)
-  assert.match(five.err, /shop was started with 3 servers/)
+  assert.match(five.err, /this run was started with 3 servers/)
 })

@@ -1,11 +1,14 @@
-// Where a run lives (cli/DESIGN.md 2.2): the project's name and folder, the run's own folder with
-// its addresses, and the ports, picked once and kept.
+// Where a run lives (cli/DESIGN.md 2.2): the project's folder, the run's own folder with its
+// addresses, and the ports, picked once and kept.
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
-import { type CommandConfig, commandConfig } from '../server/config.ts'
+import { type CommandConfig, KEEPS, RUN_NAME, commandConfig, jsonOf } from '../server/config.ts'
 import { FeroError } from '../client/src/error.ts'
 import { Asked } from './ask.ts'
+
+/** The folder a project is. */
+export type Home = NonNullable<CommandConfig['home']>
 
 /** The config a command reads; a refusal of it is thrown. */
 export const settings = (): CommandConfig => {
@@ -14,11 +17,20 @@ export const settings = (): CommandConfig => {
   return c
 }
 
-/** A run's project: the config's, with `--as`'s name after an `@`. */
-export const projectOf = (c: CommandConfig, as: string | undefined): string | null => {
-  if (as !== undefined && !/^[\w.-]+$/.test(as)) throw new Asked(`--as ${as} is no name for a run`, 'Use letters, digits, dots and dashes.')
-  return c.project === undefined ? null : as === undefined ? c.project : `${c.project}@${as}`
+/** The project's folder, or what to do when there is none. */
+export const homeOf = (c: CommandConfig): Home => {
+  if (c.home === null) throw new Asked('there is no package.json here or above', 'Go to your project\'s folder first, or start one with fero init.')
+  return c.home
 }
+
+/** The run a command names, by `--as` or as the config has it; undefined for none. */
+export const runNamed = (c: CommandConfig, as: string | undefined): string | undefined => {
+  if (as !== undefined && !RUN_NAME.test(as)) throw new Asked(`--as ${as} is no name for a run`, 'Use letters, digits, dots and dashes.')
+  return as ?? c.run
+}
+
+/** A project's name for a person: without the characters that tell its folder from others. */
+export const short = (project: string): string => project.replace(/-[0-9a-f]{8}(?=@|$)/, '')
 
 const LOW = 21_000
 const HIGH = 32_000
@@ -46,17 +58,34 @@ const pick = async (n: number): Promise<string[]> => {
   return out
 }
 
+/** A run's own folder, in the project's. */
+export const folderOf = (home: string, run: string): string => path.join(home, '.fero', run)
+
+/**
+ * `.fero/`, which holds every row: its owner's alone to read, never the project's to commit, and
+ * kept with the project its rows are of, so that a folder that moves takes them along.
+ */
+export const keepRows = (home: Home): void => {
+  const file = path.join(home.folder, KEEPS)
+  const { project, folder } = jsonOf(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null)
+  if (typeof project === 'string' && project !== home.project) throw new Asked(`the rows in ${path.dirname(file)} were copied from ${String(folder)}, which has them still`, 'Run them there, or delete the .fero folder here to start with none.')
+  if (folder === home.folder) return
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(path.join(path.dirname(file), '.gitignore'), '*\n')
+  fs.writeFileSync(file, `${JSON.stringify({ project: home.project, folder: home.folder }, null, 2)}\n`)
+}
+
 /** A run's folder and its servers' addresses, in order. */
 export interface Run { readonly folder: string, readonly hosts: readonly string[] }
 
-/** The folder of `project`'s run in the project at `folder`, made the first time with `copies` addresses. */
-export const runOf = async (folder: string, project: string, copies: number | undefined): Promise<Run> => {
-  const own = path.join(folder, '.fero', project)
+/** `run` of the project in `home`, its folder made the first time with `copies` addresses. */
+export const runOf = async (home: Home, run: string, copies: number | undefined): Promise<Run> => {
+  const own = folderOf(home.folder, run)
   const file = path.join(own, 'run.json')
   if (fs.existsSync(file)) {
     const { hosts } = JSON.parse(fs.readFileSync(file, 'utf8')) as { hosts: string[] }
     if (copies !== undefined && copies !== hosts.length) {
-      throw new Asked(`${project} was started with ${servers(hosts.length)}, and their number can't change yet`, `Leave --copies out, or start another run with --as <name> --copies ${copies}.`)
+      throw new Asked(`this run was started with ${servers(hosts.length)}, and their number can't change yet`, `Leave --copies out, or start another run with --as <name> --copies ${copies}.`)
     }
     // The servers of a run that was just killed let go of theirs in a moment.
     const end = Date.now() + LET_GO_MS
@@ -68,13 +97,9 @@ export const runOf = async (folder: string, project: string, copies: number | un
     }
     return { folder: own, hosts }
   }
-  // It holds every row, so it is its owner's alone to read, and never the project's to commit.
-  const top = path.join(folder, '.fero')
-  fs.mkdirSync(top, { recursive: true, mode: 0o700 })
-  fs.writeFileSync(path.join(top, '.gitignore'), '*\n')
   fs.mkdirSync(own, { recursive: true })
   const hosts = await pick(copies ?? 1)
-  fs.writeFileSync(file, `${JSON.stringify({ project, hosts }, null, 2)}\n`)
+  fs.writeFileSync(file, `${JSON.stringify({ hosts }, null, 2)}\n`)
   return { folder: own, hosts }
 }
 

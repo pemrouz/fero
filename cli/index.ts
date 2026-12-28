@@ -4,9 +4,11 @@
 import { FeroError } from '../client/src/error.ts'
 import { nearest } from '../server/config.ts'
 import { Asked, COMMON, type Command, Failed, read, usage } from './ask.ts'
+import { exec } from './exec.ts'
 import { init } from './init.ts'
+import { logs } from './logs.ts'
 import { ls } from './ls.ts'
-import { say, table, wrong } from './out.ts'
+import { json, say, table, wrong } from './out.ts'
 import { get, remove, set, watch } from './rows.ts'
 import { run } from './run.ts'
 
@@ -16,7 +18,9 @@ const help: Command = {
   about: 'show every command, or one',
   run: (ask) => {
     const name = ask.names[0]
-    if (name === undefined) {
+    if (ask.json) {
+      say(json((name === undefined ? COMMANDS : [named(name)]).map((c) => ({ name: c.name, words: c.words, about: c.about, flags: { ...c.flags, ...COMMON } }))))
+    } else if (name === undefined) {
       say('fero <command>')
       say('')
       for (const l of table(['', ''], COMMANDS.map((c) => [`  ${c.name} ${c.words}`, c.about])).slice(1)) say(l)
@@ -27,7 +31,7 @@ const help: Command = {
   },
 }
 
-const COMMANDS: readonly Command[] = [init, run, ls, get, set, remove, watch, help]
+const COMMANDS: readonly Command[] = [init, run, exec, ls, logs, get, set, remove, watch, help]
 
 /** One command's help. */
 const about = (c: Command): void => {
@@ -52,6 +56,16 @@ const main = async (words: readonly string[]): Promise<number> => {
   if (ask.flags['help'] === undefined) return c.run(ask)
   about(c)
   return 0
+}
+
+// Whoever read the output has gone, as `head` does: the command ends as if it was told to stop.
+let cut = false
+for (const out of [process.stdout, process.stderr]) {
+  out.on('error', () => {
+    if (cut) return
+    cut = true
+    if (!process.emit('SIGTERM', 'SIGTERM')) process.exit()
+  })
 }
 
 try {

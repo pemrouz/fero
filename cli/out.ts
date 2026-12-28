@@ -37,7 +37,7 @@ const cell = (v: unknown): string => (v === undefined ? '' : typeof v === 'strin
 /** Lines in columns, each as wide as its longest cell; cut at `width` when it is given. */
 export const table = (head: readonly string[], rows: readonly (readonly unknown[])[], width = Infinity): string[] => {
   const all = [head, ...rows.map((r) => r.map(cell))]
-  const wide = head.map((_, i) => Math.max(...all.map((r) => [...(r[i] ?? '')].length)))
+  const wide = head.map((_, i) => all.reduce((w, r) => Math.max(w, [...(r[i] ?? '')].length), 0))
   return all.map((r) => {
     const line = r.map((c, i) => c + ' '.repeat((wide[i] ?? 0) - [...c].length)).join('  ').trimEnd()
     const marks = [...line]

@@ -14,6 +14,7 @@ test('a value for a person, and for a program', () => {
 test('columns are as wide as their longest cell, and a line is cut at the width', () => {
   assert.deepEqual(table(['a', 'long'], [['xyz', 1], ['é', undefined]]), ['a    long', 'xyz  1', 'é'])
   assert.deepEqual(table(['a'], [['0123456789']], 5), ['a', '0123…'])
+  assert.equal(table(['a'], Array.from({ length: 200_000 }, () => ['x'])).length, 200_001, 'however many rows')
 })
 
 test('rows are a table of their fields, or of their values when one is no object', () => {

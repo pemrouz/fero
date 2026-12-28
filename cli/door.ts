@@ -1,10 +1,12 @@
 // The door (cli/DESIGN.md 2.4): the socket file a run answers on, and asking every run on this
-// computer. A caller connects and gets the run's state as one line of JSON.
+// computer. A caller connects and gets the run's state as one line of JSON. The file is named for
+// the run, so opening it is also how one run of a folder keeps out a second with its name.
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import type { Health } from '../server/shell.ts'
+import { note } from './out.ts'
 
 /** One server of a run, as the run sees it. */
 export interface ServerState {
@@ -23,9 +25,14 @@ export interface ServerState {
 
 /** A run, as its door gives it. */
 export interface RunState {
+  /** The project its servers run with, whole: `shop-3f9a2c1e`, `shop-3f9a2c1e@2`. */
   readonly project: string
-  /** The folder of the project's package.json. */
-  readonly folder: string
+  /** Its name among its folder's runs: `1`, `2`, `try-2`. */
+  readonly run: string
+  /** The project's folder. */
+  readonly home: string
+  /** The run's own folder in it, with its rows and its log. */
+  readonly dir: string
   readonly file: string
   readonly pid: number
   readonly since: number
@@ -34,40 +41,72 @@ export interface RunState {
 
 /** How long a run has to answer, in ms. */
 const WAIT_MS = 2000
+/** The longest a socket's path can be, in bytes; a longer one is cut short, and made elsewhere. */
+const LONGEST = 103
 
 const folder = (): string => path.join(os.homedir(), '.fero', 'run')
 
-/** Opens this process's door. Gives what closes it, and deletes its file. */
-export const openDoor = async (state: () => Promise<RunState>): Promise<() => void> => {
-  fs.mkdirSync(folder(), { recursive: true, mode: 0o700 })
-  const file = path.join(folder(), `${process.pid}.sock`)
-  fs.rmSync(file, { force: true })
-  const s = net.createServer((c) => {
-    c.on('error', () => {})
-    state().then((v) => { c.end(`${JSON.stringify(v)}\n`) }, () => { c.destroy() })
-  })
-  await new Promise<void>((resolve, reject) => {
-    s.once('error', reject)
-    s.listen(file, resolve)
-  })
-  return () => { s.close() }
+/** The door's file of the run with this project: one a computer, as its servers' names are. */
+const fileOf = (project: string): string => path.join(folder(), `${encodeURIComponent(project)}.sock`)
+
+/** A door this process holds. */
+export interface Door {
+  /** Gives callers what `state` gives; those who came before wait for it. */
+  answer(state: () => Promise<RunState>): void
+  /** Closes it, and deletes its file. */
+  close(): void
 }
 
-/** One run's state; null when nobody answers there, and a dead run's file is deleted. */
+/** Opens the door of the run with this project; null when another process has it open. */
+export const openDoor = async (project: string): Promise<Door | null> => {
+  fs.mkdirSync(folder(), { recursive: true, mode: 0o700 })
+  const file = fileOf(project)
+  if (Buffer.byteLength(file) > LONGEST) throw new Error(`${file} is too long a path for a socket`)
+  let ready = (_: () => Promise<RunState>): void => {}
+  const state = new Promise<() => Promise<RunState>>((resolve) => { ready = resolve })
+  const s = net.createServer((c) => {
+    c.on('error', () => {})
+    state.then((f) => f()).then((v) => { c.end(`${JSON.stringify(v)}\n`) }, () => { c.destroy() })
+  })
+  for (;;) {
+    const e = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
+      s.once('error', resolve)
+      s.listen(file, () => { s.off('error', resolve); resolve(null) })
+    })
+    if (e === null) return { answer: ready, close: () => { s.close() } }
+    if (e.code !== 'EADDRINUSE') throw e
+    if (await held(file)) return null
+  }
+}
+
+/** Deletes a door's file when nobody listens there: its run is dead. */
+const tidy = (file: string, e: NodeJS.ErrnoException): void => { if (e.code === 'ECONNREFUSED') fs.rmSync(file, { force: true }) }
+
+/** Whether a process listens on a door's file. */
+const held = (file: string): Promise<boolean> => new Promise((resolve) => {
+  const c = net.createConnection(file, () => { c.destroy(); resolve(true) })
+  c.on('error', (e) => { tidy(file, e); resolve(false) })
+})
+
+/** One run's state; null when nobody answers there. */
 const askRun = (file: string): Promise<RunState | null> => new Promise((resolve) => {
   let text = ''
   const c = net.createConnection(file)
-  c.setTimeout(WAIT_MS, () => { c.destroy(); resolve(null) })
-  c.setEncoding('utf8')
-  c.on('data', (d: string) => { text += d })
-  c.on('error', (e: NodeJS.ErrnoException) => {
-    if (e.code === 'ECONNREFUSED') fs.rmSync(file, { force: true })
+  c.setTimeout(WAIT_MS, () => {
+    note(`fero: the run ${decodeURIComponent(path.basename(file, '.sock'))} does not answer`)
+    c.destroy()
     resolve(null)
   })
+  c.setEncoding('utf8')
+  c.on('data', (d: string) => { text += d })
+  c.on('error', (e) => { tidy(file, e); resolve(null) })
   c.on('end', () => {
     try { resolve(JSON.parse(text) as RunState) } catch { resolve(null) }
   })
 })
+
+/** The run with this project, null when none is up. */
+export const runOn = (project: string): Promise<RunState | null> => askRun(fileOf(project))
 
 /** Every run on this computer, by project. */
 export const runs = async (): Promise<RunState[]> => {

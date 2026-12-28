@@ -27,8 +27,11 @@ export interface Command {
   /** One line, for the list of commands. */
   readonly about: string
   readonly flags?: Readonly<Record<string, Flag>>
-  /** The words after `--` are the user's file's, not names. */
-  readonly passes?: true
+  /**
+   * Which words are the user's program's, to be handed on as they are: those after a `--`, or
+   * all from the first name on.
+   */
+  readonly passes?: 'after --' | 'from the first name'
   /** More lines for `fero help <command>`: examples, mostly. */
   readonly more?: readonly string[]
   /** Runs it, and gives the exit code. */
@@ -70,12 +73,17 @@ export const read = (c: Command, words: readonly string[]): Ask => {
   const flags: Record<string, string | undefined> = {}
   const settings: string[] = []
   const known = { ...c.flags, ...COMMON }
+  const all = c.passes === 'from the first name'
   const end = words.indexOf('--')
   const mine = end < 0 ? words : words.slice(0, end)
   const rest = end < 0 ? [] : words.slice(end + 1)
   for (let i = 0; i < mine.length; i++) {
     const w = mine[i] as string
-    if (!w.startsWith('-') || w === '-' || !Number.isNaN(Number(w))) { names.push(w); continue }
+    if (!w.startsWith('-') || w === '-' || !Number.isNaN(Number(w))) {
+      if (all) return { names: words.slice(i), flags, settings, rest: [], json: flags['json'] !== undefined }
+      names.push(w)
+      continue
+    }
     if (SETTING.test(w)) {
       settings.push(w)
       // As the config reads it: the next word is its value unless that starts with `-`.
@@ -89,7 +97,7 @@ export const read = (c: Command, words: readonly string[]): Ask => {
     const flag = Object.hasOwn(known, name) ? known[name] : undefined
     if (flag === undefined) {
       const near = nearest(name, Object.keys(known))
-      throw new Asked(`${usage(c)} has no flag ${typed}`, near === null ? `See fero help ${c.name}.` : `Did you mean --${near}?`)
+      throw new Asked(`${usage(c)} has no flag ${typed}`, `${near === null ? `See fero help ${c.name}.` : `Did you mean --${near}?`}${c.passes === undefined ? ` Put -- before a word that starts with a dash.` : ''}`)
     }
     if (Object.hasOwn(flags, name)) throw new Asked(`--${name} was given twice`, 'Give it once.')
     if (flag.value === undefined) {
@@ -101,7 +109,7 @@ export const read = (c: Command, words: readonly string[]): Ask => {
     if (value === undefined || value === '') throw new Asked(`--${name} needs a value`, `Give it as --${name} ${flag.value}.`)
     flags[name] = value
   }
-  if (c.passes === undefined) names.push(...rest.splice(0))
+  if (c.passes !== 'after --') names.push(...rest.splice(0))
   const { least, most } = room(c.words)
   if (flags['help'] === undefined) {
     if (names.length < least) throw new Asked(`fero ${c.name} needs more words`, `Type ${usage(c)}`)

@@ -4,13 +4,15 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline'
+import { FIRST, inRun } from '../server/config.ts'
 import type { Health } from '../server/shell.ts'
 import { GRACE } from '../server/spawn.ts'
 import { type Ask, Asked, type Command } from './ask.ts'
 import type { Told } from './copy.ts'
-import { type RunState, type ServerState, openDoor, runs } from './door.ts'
+import { type Door, type RunState, type ServerState, openDoor, runOn } from './door.ts'
+import { openLog } from './logs.ts'
 import { json, note, say } from './out.ts'
-import { projectOf, runOf, servers as count, settings } from './place.ts'
+import { type Home, homeOf, keepRows, runNamed, runOf, servers as count, settings, short } from './place.ts'
 
 /** The box's directory, where a client with no address looks (HEAL 2.13). */
 const RENDEZVOUS = '127.0.0.1:3376'
@@ -24,8 +26,14 @@ const AGAIN_MS = 1000
 const REOPEN_MS = 3000
 /** How long a start may take before the run says what it waits for, in ms. */
 const QUIET_MS = 2000
+/** How often each loaded file is looked at, in ms. */
+const SEE_MS = 100
 /** How long a file's changes are gathered, in ms: an editor writes one in several steps. */
 const GATHER_MS = 100
+/** How long an ended server's last output is waited for, in ms. */
+const TAIL_MS = 200
+/** The settings `fero run` gives each server, and what to use in place of one. */
+const OURS: Readonly<Record<string, string>> = { hosts: 'It gives its servers their addresses; say how many with --copies.', me: 'It numbers its servers itself.', dir: 'It keeps each run\'s rows in .fero/.', run: 'Name the run with --as.' }
 
 /** One server of the run. */
 interface Server {
@@ -41,8 +49,6 @@ interface Server {
   wasUp: boolean
   /** The start that waits its second. */
   again: NodeJS.Timeout | null
-  /** Whether it left the last ask unanswered: its thread is held, as by a start that waits. */
-  mute: boolean
   /** Who waits for an answer about its health, by the ask's number. */
   readonly waits: Map<number, (h: Health | null) => void>
 }
@@ -60,58 +66,96 @@ export const run: Command = {
   about: 'run your file as servers here, again when it changes',
   flags: {
     copies: { value: '<1, 3 or 5>', about: 'how many servers (1, unless this run has more)' },
-    as: { value: '<name>', about: 'a second run of this project, with rows of its own' },
+    as: { value: '<name>', about: 'the name of this run, whose rows are its own' },
   },
-  passes: true,
+  passes: 'after --',
   more: [
     'fero run                        the main file of package.json',
     'fero run server.ts --copies 3   three servers, so one can go down',
+    'fero run --as try               a run beside the others, with rows of its own',
     'fero run server.ts -- --quiet   words after -- go to your file',
   ],
   run: async (ask) => {
     const c = settings()
-    if (c.package === null) throw new Asked('there is no package.json here or above', 'Go to your project\'s folder first, or start one with fero init.')
-    const project = projectOf(c, ask.flags['as'])
-    if (project === null) throw new Asked('this project has no name', 'Give package.json a "name".')
-    const file = ask.names[0] !== undefined ? path.resolve(ask.names[0]) : c.package.main === null ? null : path.join(c.package.folder, c.package.main)
+    const home = homeOf(c)
+    const file = ask.names[0] !== undefined ? path.resolve(ask.names[0]) : home.main === null ? null : path.join(home.folder, home.main)
     if (file === null) throw new Asked('no file to run', 'Name it, as in fero run server.ts, or give package.json a "main".')
     if (!fs.existsSync(file)) throw new Asked(`there is no file ${path.relative(process.cwd(), file)}`, 'Name the file that calls fero.server().')
     const copies = ask.flags['copies'] === undefined ? undefined : Number(ask.flags['copies'])
     if (copies !== undefined && copies !== 1 && copies !== 3 && copies !== 5) throw new Asked(`--copies ${ask.flags['copies']} is no number of servers`, 'Give 1, 3 or 5: more than half of them must be up to take a write.')
-    const other = (await runs()).find((r) => r.project === project)
-    if (other !== undefined) throw new Asked(`${project} already runs here, from ${other.folder}`, 'Stop it first, or start this one as its own run with --as <name>.')
-    const { folder, hosts } = await runOf(c.package.folder, project, copies)
-    return keep({ project, home: c.package.folder, file, folder, hosts, rendezvous: c.rendezvous ?? RENDEZVOUS, ask })
+    for (const w of [...ask.settings, ...ask.rest]) {
+      const key = /^--fero\.(\w+)(?==|$)/i.exec(w)?.[1]?.toLowerCase() ?? ''
+      if (Object.hasOwn(OURS, key)) throw new Asked(`fero run takes no --fero.${key}`, OURS[key] ?? '')
+    }
+    keepRows(home)
+    const project = c.project ?? home.project
+    const { run, door } = await takeRun(home, project, runNamed(c, ask.flags['as']))
+    const { folder, hosts } = await runOf(home, run, copies).catch((e: unknown) => { door?.close(); throw e })
+    return keep({ project: inRun(project, run), run, door, home: home.folder, file, folder, hosts, rendezvous: c.rendezvous === undefined ? RENDEZVOUS : null, ask })
   },
+}
+
+/**
+ * The run this command is: the one named, else the folder's first that is not up. Its door is
+ * open from here on, which keeps any other from being it.
+ */
+const takeRun = async (home: Home, project: string, name: string | undefined): Promise<{ run: string, door: Door | null }> => {
+  for (let n = Number(FIRST); ; n++) {
+    const run = name ?? String(n)
+    let door: Door | null
+    try {
+      door = await openDoor(inRun(project, run))
+    } catch (e) {
+      // A run nobody can ask still runs: a home folder with too long a path takes no socket.
+      note(`fero: fero ls will not see this run: ${e instanceof Error ? e.message : String(e)}`)
+      return { run, door: null }
+    }
+    if (door !== null) return { run, door }
+    // A folder and its copy, one of them moved since, or two that FERO_PROJECT gives one name.
+    const other = await runOn(inRun(project, run))
+    if (other !== null && other.home !== home.folder) throw new Asked(`this folder's project, ${project}, runs from ${other.home}`, 'Stop that one first, or start this one with no .fero folder and a FERO_PROJECT of its own.')
+    if (name !== undefined) throw new Asked(`the run ${name} of this folder is up already`, 'Stop it first, or give this one another name.')
+  }
 }
 
 /** What a run was started with. */
 interface Start {
+  /** The project its servers run with, as the config has it here. */
   readonly project: string
-  /** The folder of package.json, which the door gives. */
+  /** Its name among its folder's runs. */
+  readonly run: string
+  readonly door: Door | null
+  /** The project's folder. */
   readonly home: string
   readonly file: string
   /** The run's own folder. */
   readonly folder: string
   readonly hosts: readonly string[]
-  readonly rendezvous: string
+  /** The box's directory, null when the config says where it is. */
+  readonly rendezvous: string | null
   readonly ask: Ask
 }
 
 /** Keeps the run going until it is told to stop. Gives the exit code. */
 const keep = async (s: Start): Promise<number> => {
   const began = Date.now()
-  const wide = Math.max(7, s.project.length)
+  const log = openLog(s.folder)
+  // A file may name its project in its call to fero.server(), which only its servers know.
+  let project = s.project
+  const wide = Math.max(7, short(project).length)
   /** One line of the run: what it is about, then what happened. */
-  const tell = (about: string | number, event: string, text: string, more: object = {}): void => {
+  const tell = (about: string | number, event: string, text: string, more: object = {}, print = say): void => {
+    log(String(about), text)
     if (s.ask.json) say(json({ event, ...(typeof about === 'number' ? { server: about } : {}), ...more }))
-    else say(`${String(about).padEnd(wide)}  ${text}`)
+    else print(`${String(about).padEnd(wide)}  ${text}`)
   }
 
   const all: Server[] = s.hosts.map((address, i) => ({
-    n: i + 1, address, dir: path.join(s.folder, `m${i + 1}`), state: 'down', since: began, child: null, ended: Promise.resolve(), wasUp: false, again: null, mute: false, waits: new Map(),
+    n: i + 1, address, dir: path.join(s.folder, `m${i + 1}`), state: 'down', since: began, child: null, ended: Promise.resolve(), wasUp: false, again: null, waits: new Map(),
   }))
   let stopping = false
+  /** Whether every server has been up at once. */
+  let ready = false
   let asks = 0
 
   const to = (v: Server, state: Server['state']): void => { v.state = state; v.since = Date.now() }
@@ -122,35 +166,45 @@ const keep = async (s: Start): Promise<number> => {
     if (stopping) return
     if (v.again !== null) { clearTimeout(v.again); v.again = null }
     fs.mkdirSync(v.dir, { recursive: true })
-    const set = { project: s.project, hosts: s.hosts.join(','), me: v.n - 1, dir: v.dir, rendezvous: s.rendezvous }
+    const set = { hosts: s.hosts.join(','), me: v.n - 1, dir: v.dir, ...(s.rendezvous === null ? {} : { rendezvous: s.rendezvous }) }
     const own = Object.entries(set).map(([k, x]) => `--fero.${k}=${x}`)
     // The config reads no flag after a `--`, so the run's come before the user's own.
-    const end = s.ask.rest.includes('--') ? s.ask.rest.indexOf('--') : s.ask.rest.length
-    const words = [...s.ask.rest.slice(0, end), ...s.ask.settings, ...own, ...s.ask.rest.slice(end)]
-    // In a group of its own (`detached`), so a terminal's Ctrl-C reaches the run and not each server.
-    const child = spawn(process.execPath, ['--import', HOOK, s.file, ...words], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'], detached: true })
+    const cut = s.ask.rest.includes('--') ? s.ask.rest.indexOf('--') : s.ask.rest.length
+    const words = [...s.ask.rest.slice(0, cut), ...s.ask.settings, ...own, ...s.ask.rest.slice(cut)]
+    // Each server leads a group of its own (`detached`), so a terminal's Ctrl-C reaches the run
+    // alone, and what a server started can be ended with it.
+    const child = spawn(process.execPath, ['--import', HOOK, s.file, ...words], { env: { ...process.env, FERO_RUN: s.run }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], detached: true })
     v.child = child
     v.wasUp = false
     to(v, 'starting')
     for (const [stream, print] of [[child.stdout, say], [child.stderr, note]] as const) {
       if (stream === null) continue
-      readline.createInterface({ input: stream }).on('line', (l) => {
-        if (s.ask.json) tell(v.n, 'printed', l, { line: l })
-        else print(`${String(v.n).padEnd(wide)}  ${l}`)
-      })
+      readline.createInterface({ input: stream }).on('line', (l) => { tell(v.n, 'printed', l, { line: l }, print) })
     }
     child.on('message', (t: Told) => {
       if (t.tell === 'loaded') { watch(t.file); return }
+      project = t.project ?? project
       v.waits.get(t.id)?.(t.health)
     })
     v.ended = new Promise((resolve) => {
-      child.once('close', (code, signal) => { gone(v, code, signal); resolve() })
+      child.once('exit', (code, signal) => {
+        end(child, 'SIGTERM')
+        // Its output closes with it, unless a program it started holds it open.
+        const read = new Promise<void>((done) => { child.once('close', done) })
+        void Promise.race([read, sleep(TAIL_MS)]).then(() => { gone(v, code, signal); resolve() })
+      })
       child.on('error', (e) => {
         note(`fero: server ${v.n}: ${e.message}`)
         // It never became a process, so no close follows.
         if (child.pid === undefined) { gone(v, null, null); resolve() }
       })
     })
+  }
+
+  /** Signals a server and every program it started. */
+  const end = (child: ChildProcess | null, signal: 'SIGTERM' | 'SIGKILL'): void => {
+    if (child?.pid === undefined) return
+    try { process.kill(-child.pid, signal) } catch { /* none is left */ }
   }
 
   /** A server's process has ended. */
@@ -163,7 +217,7 @@ const keep = async (s: Start): Promise<number> => {
     const how = signal !== null ? `killed by ${signal}` : `exit ${code}`
     if (v.wasUp) {
       tell(v.n, 'ended', `ended (${how}); starting it again`, { code, signal })
-      v.again = setTimeout(() => { v.again = null; start(v); void upAgain(v) }, AGAIN_MS)
+      v.again = setTimeout(() => { v.again = null; start(v); void comes(v, 'up again') }, AGAIN_MS)
     } else tell(v.n, 'failed', `ended before it was up (${how}); it starts again when a file changes`, { code, signal })
   }
 
@@ -175,7 +229,7 @@ const keep = async (s: Start): Promise<number> => {
     to(v, 'stopping')
     if (child.connected) child.send({ ask: 'stop' }, () => {})
     else child.kill('SIGTERM')
-    const late = setTimeout(() => { child.kill('SIGKILL') }, GRACE)
+    const late = setTimeout(() => { end(child, 'SIGKILL') }, GRACE)
     await v.ended
     clearTimeout(late)
   }
@@ -185,8 +239,8 @@ const keep = async (s: Start): Promise<number> => {
     const child = v.child
     if (child === null || !child.connected) { resolve(null); return }
     const id = ++asks
-    const late = setTimeout(() => { done(null); v.mute = true }, ANSWER_MS)
-    const done = (h: Health | null): void => { clearTimeout(late); v.waits.delete(id); v.mute = false; resolve(h) }
+    const late = setTimeout(() => { done(null) }, ANSWER_MS)
+    const done = (h: Health | null): void => { clearTimeout(late); v.waits.delete(id); resolve(h) }
     v.waits.set(id, done)
     child.send({ ask: 'health', id }, () => {})
   })
@@ -214,42 +268,40 @@ const keep = async (s: Start): Promise<number> => {
         }
       } else if (!said && h === null && Date.now() - v.since > QUIET_MS) {
         said = true
-        if (v.mute) tell(v.n, 'waiting', 'waits for its folder: a server killed hard keeps it for about 10 s')
-        else tell(v.n, 'silent', `runs, but has started no server: does ${path.basename(s.file)} call fero.server()?`)
+        tell(v.n, 'waiting', `not up yet: ${path.basename(s.file)} must call fero.server(), and the rows of a server that was killed are free after about 10 s`)
       }
       await sleep(LOOK_MS)
     }
     return false
   }
 
-  /** A server that ended by itself, and was started again. */
-  const upAgain = async (v: Server): Promise<void> => {
-    if (await untilUp(v)) tell(v.n, 'up', 'up again')
+  /** `untilUp`, told: of the server, and the first time of the whole run. */
+  const comes = async (v: Server, text: string, marks?: ReadonlyMap<string, number>, off?: () => boolean): Promise<boolean> => {
+    const up = await untilUp(v, marks, off)
+    if (up) tell(v.n, 'up', text)
+    if (!ready && all.every((x) => x.state === 'up')) {
+      ready = true
+      tell('ready', 'ready', `in ${((Date.now() - began) / 1000).toFixed(1)} s`)
+    }
+    return up
   }
 
   // ── A changed file ────────────────────────────────────────────────────────────────────────
 
   const files = new Set<string>()
-  const folders = new Map<string, fs.FSWatcher>()
   const changed = new Set<string>()
   let gather: NodeJS.Timeout | null = null
   let rolling = false
 
+  /** Looks at a file again and again, there or not: a folder's own events miss one that is replaced whole. */
   const watch = (file: string): void => {
+    if (files.has(file) || stopping) return
     files.add(file)
-    const folder = path.dirname(file)
-    if (folders.has(folder)) return
-    try {
-      folders.set(folder, fs.watch(folder, (_, name) => {
-        const at = name === null ? '' : path.join(folder, name)
-        if (!files.has(at)) return
-        changed.add(path.relative(s.home, at))
-        if (gather !== null) clearTimeout(gather)
-        gather = setTimeout(() => { gather = null; void roll() }, GATHER_MS)
-      }).on('error', () => {}))
-    } catch (e) {
-      note(`fero: a change in ${folder} will not be seen: ${e instanceof Error ? e.message : String(e)}`)
-    }
+    fs.watchFile(file, { interval: SEE_MS }, () => {
+      changed.add(path.relative(s.home, file))
+      if (gather !== null) clearTimeout(gather)
+      gather = setTimeout(() => { gather = null; void roll() }, GATHER_MS)
+    })
   }
 
   /**
@@ -273,8 +325,7 @@ const keep = async (s: Start): Promise<number> => {
         }
         await Promise.all(some.map(stop))
         for (const v of some) start(v)
-        const ups = await Promise.all(some.map((v) => untilUp(v, marks, () => changed.size > 0)))
-        for (const [i, v] of some.entries()) if (ups[i] === true) tell(v.n, 'up', 'up')
+        const ups = await Promise.all(some.map((v) => comes(v, 'up', marks, () => changed.size > 0)))
         const bad = some.find((_, i) => ups[i] !== true)
         if (bad !== undefined && changed.size === 0 && !stopping && all.some((v) => v.state === 'up')) tell('change', 'kept', `server ${bad.n} did not come up, so the others keep the old code`)
         if (bad !== undefined || changed.size > 0) break
@@ -288,46 +339,36 @@ const keep = async (s: Start): Promise<number> => {
   const state = async (): Promise<RunState> => {
     const health = await Promise.all(all.map(healthOf))
     return {
-      project: s.project, folder: s.home, file: s.file, pid: process.pid, since: began,
+      project, run: s.run, home: s.home, dir: s.folder, file: s.file, pid: process.pid, since: began,
       servers: all.map((v, i) => ({ server: v.n, address: v.address, dir: v.dir, state: v.state, since: v.since, pid: v.child?.pid ?? null, health: health[i] ?? null })),
     }
   }
 
   const stopped = new Promise<void>((resolve) => {
-    const end = (): void => {
-      if (stopping) { for (const v of all) v.child?.kill('SIGKILL'); return }
+    const told = (): void => {
+      if (stopping) { for (const v of all) end(v.child, 'SIGKILL'); return }
       stopping = true
       resolve()
     }
-    for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, end)
+    for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, told)
   })
   // A fault of the run's own takes its servers with it.
-  process.on('exit', () => { for (const v of all) v.child?.kill('SIGKILL') })
+  process.on('exit', () => { for (const v of all) end(v.child, 'SIGKILL') })
 
-  // A run nobody can ask still runs: a home folder with too long a path takes no socket.
-  const closeDoor = await openDoor(state).catch((e: unknown) => {
-    note(`fero: fero ls will not see this run: ${e instanceof Error ? e.message : String(e)}`)
-    return () => {}
-  })
-  tell(s.project, 'start', `${count(all.length)} on this computer, rows kept in ${path.relative(process.cwd(), s.folder) || '.'}`, { project: s.project, folder: s.folder, hosts: s.hosts })
+  s.door?.answer(state)
+  tell(short(project), 'start', `${count(all.length)} on this computer, rows kept in ${path.relative(process.cwd(), s.folder) || '.'}`, { project, run: s.run, folder: s.folder, hosts: s.hosts })
   watch(s.file)
   for (const v of all) start(v)
-  void Promise.all(all.map(async (v) => {
-    const up = await untilUp(v)
-    if (up) tell(v.n, 'up', 'up')
-    return up
-  })).then((ups) => {
-    if (ups.every((u) => u)) tell('ready', 'ready', `in ${((Date.now() - began) / 1000).toFixed(1)} s`)
-  })
+  for (const v of all) void comes(v, 'up')
 
   await stopped
   const asked = Date.now()
-  for (const w of folders.values()) w.close()
+  for (const f of files) fs.unwatchFile(f)
   if (gather !== null) clearTimeout(gather)
   const slow = setTimeout(() => { note('still stopping; Ctrl-C again kills the servers') }, QUIET_MS)
   await Promise.all(all.map(stop))
   clearTimeout(slow)
-  closeDoor()
+  s.door?.close()
   tell('stopped', 'stopped', `in ${((Date.now() - asked) / 1000).toFixed(1)} s`)
   return 0
 }
