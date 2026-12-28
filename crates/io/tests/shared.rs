@@ -628,8 +628,7 @@ fn three_servers_of_different_widths_serve_one_cluster_through_kills() {
         procs[k].kill();
         let before = answered();
         assert!(until(|| answered() > before + 20), "round {round}: the two left answer for both resources");
-        procs[k] = Proc::start(dirs[k].path(), &hosts, k, &env(k));
-        assert!(until(|| procs[k].up()), "round {round}: server {k} is not up");
+        procs[k] = Proc::start_up(dirs[k].path(), &hosts, k, &env(k));
     }
     stop.store(true, Ordering::Release);
     let done: Vec<(&str, u64, Vec<u64>)> = loads
@@ -706,8 +705,7 @@ fn bare_shares_as_many_threads_as_it_is_told() {
     }
     let (hosts, dir) = (ports(1), Scratch::new());
     let env = [("FERO_BARE_CORES", "3"), ("FERO_BARE_MORE", "stock,users"), ("FERO_BARE_METER", "1")];
-    let mut p = Proc::start(dir.path(), &hosts, 0, &env);
-    assert!(until(|| p.up()), "up");
+    let mut p = Proc::start_up(dir.path(), &hosts, 0, &env);
     // Three threads made by the first two opens; the rest go to the least
     // loaded: `stock`'s group 1 to thread 1, then `users`' two.
     let seats: Vec<String> = p.lines().into_iter().filter(|l| l.starts_with("seats ")).collect();

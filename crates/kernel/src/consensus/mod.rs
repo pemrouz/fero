@@ -1327,25 +1327,24 @@ impl Drive {
         }
         // A copy awake here stays so through its messages: a send only wakes.
         let hushed = !c.quiet.ticks();
-        // A vote ask waits for the flush of the term and vote it asks for
-        // (`raft-term-vote.1`; spec/SHELL.md 2.6), and the founder's copy,
-        // until its first entry applies, sends an append only once the rows
-        // it carries are flushed (HEAL 2.3, "The first entry"). The rows go
-        // first, so the mark is known.
+        // The founder's copy, until its first entry applies, sends an append
+        // only once the rows it carries are flushed (HEAL 2.3, "The first
+        // entry"); it waits with the vote asks, at the mark of this step's rows.
         let hold = !c.batched && self.founding.contains(&key);
-        let waits = |t| t == pb::MsgVote || (hold && t == pb::MsgApp);
-        if let Some(at) = rd.messages.iter().position(|m| m.get_type() == pb::MsgStorageAppend) {
-            let m = rd.messages.remove(at);
-            self.append(key, m, rd.must_sync);
-        }
-        let mut apply = None;
+        let (mut asks, mut apply) = (Vec::new(), None);
         for m in rd.messages.drain(..) {
             match m.get_type() {
+                pb::MsgStorageAppend => self.append(key, m, rd.must_sync),
                 pb::MsgStorageApply => apply = Some(m),
-                t if waits(t) => self.held.push_back(Held { mark: self.needs, key, m }),
+                // The port sends these at once, but they rest on the term
+                // this copy just took (`raft-term-vote.1`): one that lost it
+                // in a crash could lead twice in one term.
+                pb::MsgVote => asks.push(m),
+                pb::MsgApp if hold => asks.push(m),
                 _ => self.send(key, &m, hushed),
             }
         }
+        self.held.extend(asks.into_iter().map(|m| Held { mark: self.needs, key, m }));
         let c = self.copies.get_mut(&key).expect("kernel: the copy is here");
         let commit = c.node.basic_status().hard_state.get_commit();
         if commit > c.commit {
@@ -1476,10 +1475,7 @@ impl Drive {
             self.needs = self.next - 1;
             self.flush = true;
         }
-        let mark = self.needs;
-        for r in m.responses {
-            self.held.push_back(Held { mark, key, m: r });
-        }
+        self.held.extend(m.responses.into_iter().map(|m| Held { mark: self.needs, key, m }));
     }
 }
 

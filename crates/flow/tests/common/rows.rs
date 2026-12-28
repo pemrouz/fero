@@ -111,6 +111,7 @@ pub const ROWS: Table = &[
     ("log_feed_with_nothing_past_joins_past_the_cursor", log::log_feed_with_nothing_past_joins_past_the_cursor),
     ("log_cut_past_the_cursor_expires", log::log_cut_past_the_cursor_expires),
     ("log_first_past_to_expires", log::log_first_past_to_expires),
+    ("log_cut_past_to_joins_the_ring", log::log_cut_past_to_joins_the_ring),
     ("log_first_at_to_joins_at_once", log::log_first_at_to_joins_at_once),
     ("log_drop_during_the_feed_moves_to", log::log_drop_during_the_feed_moves_to),
     ("log_drop_before_log_from_moves_to", log::log_drop_before_log_from_moves_to),

@@ -9,8 +9,9 @@
 // answer yet), and the made numbers a later number before may name: those at or above the
 // lowest open one, and the highest one below it. A hole, a number that will never be in the
 // log, is taken out of that list, so no later ask names it as its number before and meets
-// `gap` for ever (`stream-numbers.2`). Each copy works its numbers out again: the number
-// before (field 10) and the floor (field 7), since a number can become a hole between copies.
+// `gap` for ever (`stream-numbers.2`); a deriver's stays in (`settle`). Each copy works its numbers
+// out again: the number before (field 10) and the floor (field 7), since a number can become a
+// hole between copies.
 //
 // Numbers are bigints here, so one code holds a session's (made here, from 1) and a caller's,
 // which may be marks past 2^53 (client DESIGN 3.3). A plain stream's go out as
@@ -121,7 +122,8 @@ export class Stream {
 
   /**
    * The number before `n` in resource `res`'s `slot` (SHAPES 7.5 field 10): the highest number
-   * this life made below it that is not a hole, else 0, as at a life's first ask to the slot.
+   * this life made below it that is not a hole (a deriver's, hole or not), else 0, as at a life's
+   * first ask to the slot.
    */
   before(res: string, slot: number, n: bigint): bigint {
     const s = this.#slot(res, slot)
@@ -147,11 +149,15 @@ export class Stream {
     }, n)
   }
 
-  /** `n` in resource `res`'s `slot` takes its final answer; a hole when it will never be in the log. */
+  /**
+   * `n` in resource `res`'s `slot` takes its final answer; a hole when it will never be in the log.
+   * A deriver's next life makes the write again under the same number, so its later writes go on
+   * naming the hole and none lands past it, which would make the write a repeat (`stream-numbers.2`).
+   */
   settle(res: string, slot: number, n: bigint, hole: boolean): void {
     const s = this.#slot(res, slot)
     drop(s.open, n)
-    if (hole) drop(s.made, n)
+    if (hole && !this.mark) drop(s.made, n)
     // Keep the made numbers at or above the lowest open one, and the highest below it.
     const low = s.open[0]
     let i = 0

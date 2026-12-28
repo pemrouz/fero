@@ -167,7 +167,6 @@ fn n_machines_a_copy_follows_and_votes_before_each_host_is_known() {
     t.durable();
     assert!(verbs_on(&t, 5).iter().any(|&(v, f)| v == frame::VOTED && f & 2 == 0), "{:?}", verbs_on(&t, 5));
     // It never stands while OTHER is unheard, not even when told to.
-    // A vote ask waits for the flush of its term and vote (SHELL 2.6).
     let now = peers::timeout_now(key, peer, 30, 2);
     assert_eq!(t.frame(5, &framed(&now, 1)), []);
     t.durable();

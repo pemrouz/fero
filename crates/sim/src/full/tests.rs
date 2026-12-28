@@ -358,7 +358,7 @@ fn a_restart_points_its_trap_row_at_the_new_life_s_tape() {
     assert_eq!(w.trap_table()[..3], [crate::num::addr(t.as_ptr()), header, header]);
 }
 
-/// A cut sits at or below every copy up, its positions are the last
+/// A cut sits at or below every copy up, its places are the last
 /// sequences of the committed entries up to it, a second cut never
 /// moves it down, and the committed read gives the entries the cut
 /// covers.
@@ -385,7 +385,7 @@ fn a_cut_sits_below_every_copy_up_and_never_moves_down() {
         let commit = e.world().committed("orders", c.group, 1, &mut out).expect("its committed entries");
         assert!(commit >= c.index);
         // Healed, every copy has applied the commit: the cut is at it, and
-        // its positions are those of every committed record.
+        // its places are those of every committed change.
         assert_eq!(commit, c.index, "group {}: healed, the cut is at the commit", c.group);
         let mut at = BTreeMap::new();
         let (mut keys, mut rest) = (wire::value::Keys::default(), &out[..]);
@@ -393,14 +393,14 @@ fn a_cut_sits_below_every_copy_up_and_never_moves_down() {
             let len = ix(u32::from_le_bytes(rest[..4].try_into().expect("4 bytes")));
             let b = wire::batch::read(&rest[..len], &mut keys).expect("a batch reads");
             for r in b.records() {
-                if let Some(slot) = record_slot(&r) {
+                if let Some(slot) = change_slot(&r) {
                     at.insert(slot, r.seq);
                 }
             }
             rest = &rest[len..];
         }
-        assert!(!c.at.is_empty(), "group {}: its cut names positions", c.group);
-        assert_eq!(c.at, at.into_iter().collect::<Vec<_>>(), "group {}: the cut's positions", c.group);
+        assert!(!c.at.is_empty(), "group {}: its cut names places", c.group);
+        assert_eq!(c.at, at.into_iter().collect::<Vec<_>>(), "group {}: the cut's places", c.group);
     }
     assert_eq!(e.world_mut().cut_log("orders").expect("again"), cuts, "a second cut of a world that has not moved");
     let low = cuts[0].index;

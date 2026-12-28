@@ -26,7 +26,7 @@ fn three() -> (Links, u16, u16) {
 }
 
 /// Node's `LogFrom` for reader `sub`: the log's first kept index and the
-/// cut's positions.
+/// cut's places.
 fn log_from(l: &mut Links, sub: u64, first: u64, cut: &[(u16, u64)]) -> Effects {
     let slots: Vec<u16> = cut.iter().map(|c| c.0).collect();
     let seqs: Vec<u64> = cut.iter().map(|c| c.1).collect();
@@ -157,13 +157,24 @@ pub fn log_cut_past_the_cursor_expires() -> Result<(), String> {
     same("left out", ended(&fx), vec![(2, EXPIRED, Some(vec![(a, 1), (b, 1)]))])
 }
 
-/// F2's pick (2): a log whose first kept index is past `to` holds no entry
-/// below the ring: `expired`, with the ring's floors.
+/// A log that starts past `to` and names no place it cut holds no entry below
+/// the ring: `expired`, with the ring's floors.
 pub fn log_first_past_to_expires() -> Result<(), String> {
     let (mut l, a, b) = three();
     log_sub(&mut l, 1, &[(a, 1)]);
     let fx = log_from(&mut l, 1, 4, &[]);
     same("ended", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 2), (b, 0)]))])
+}
+
+/// A log cut above `to`, whose changes under the cut the reader has had: the
+/// ring holds every entry from `to` on, so it goes on from there. Sequences 2
+/// and 3 stand for outcomes here, which raise the ring's floor and are no
+/// place of the cut.
+pub fn log_cut_past_to_joins_the_ring() -> Result<(), String> {
+    let (mut l, a, b) = three();
+    log_sub(&mut l, 1, &[(a, 1), (b, 0)]);
+    says(&log_from(&mut l, 1, 4, &[(a, 1)]), &["batch 2"])?;
+    hold(l.has(LOCAL, 1), "the reader goes on")
 }
 
 /// F2's pick (5): a log whose first kept index is `to` has nothing to

@@ -377,10 +377,8 @@ for (const threads of ['group', 'shared4'] as const) test(`what a life's threads
   red(with1(0, 1, 2, { tape: took }), /^view base-1: a hand-off of form 1: server 0 life 1 thread 1 sent it to thread 2 at input \d+, which never took it and took a later one$/, 'a hand-off passed over')
   // One passed over after others were taken is red too, not the first alone.
   const known = records(whole.servers[0]?.[0]?.views().sent[1] as Uint8Array).filter((x) => x.kind === 6 && x.bytes[20] === 1).map((x) => Buffer.from(x.bytes.subarray(20)))
-  assert.ok(known.length >= 3, `three hand-offs of form 1 from one thread: ${known.length}`)
-  // The first after the first whose bytes are its own, so the tape's arrival of it is found.
-  const second = known.slice(1).find((x) => known.filter((y) => y.equals(x)).length === 1)
-  assert.ok(second !== undefined, 'a hand-off after the first with bytes of its own')
+  const second = known.slice(1, -1).find((x) => known.filter((y) => y.equals(x)).length === 1)
+  assert.ok(second !== undefined, 'a hand-off with bytes of its own, not the first and not the last')
   red(with1(0, 1, 2, { tape: (evs) => bytes(evs.filter((ev) => ev.kind !== HAND || !second.equals(ev.body))) }), /^view base-1: a hand-off of form 1: server 0 life 1 thread 1 sent it to thread 2 at input \d+, which never took it and took a later one$/, 'a later hand-off passed over')
   // Each form a thread alone sends (spec/SHELL.md 2.15) needs its sender.
   for (const form of [1, 2, 5, 6, 8]) red(with1(0, 1, 1, { tape: (evs) => [...bytes(evs), Uint8Array.from([HAND, 22, form, 1, ...new Array<number>(20).fill(0)])] }), new RegExp(`^view base-1: a hand-off of form ${form}: server 0 life 1 thread 1 took it at input \\d+, and no thread sent it$`), `form ${form} that no thread sent`)
@@ -480,7 +478,7 @@ test('a real run\'s folder says how its groups sat on their threads, or is refus
 
 // What a hard kill's lost tape ends excuse on a real run (spec/SHELL.md 2.15; spec/DEBUGGER.md 4,
 // rule 1): what the ends of the tapes that lost them can hold, and no more. The runs are a seed's,
-// read as a real run's, each tape ended as a clean stop ends it or cut: seed 1, whose runs hold
+// read as a real run's, each tape ended as a clean stop ends it or cut: seed 10, whose runs hold
 // every case under both settings.
 for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tape ends excuse what they can hold alone: an ask, a hand-off and a seal, under ${threads}`, async (t) => {
   const r = runner(t, threads)
@@ -488,11 +486,11 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
   let trace: SeedTrace
   try {
     await r.load()
-    ;({ trace } = await seedTrace(r, sim, 'base', 1))
+    ;({ trace } = await seedTrace(r, sim, 'base', 10))
   } finally {
     r.close()
   }
-  const src = worldSource(sim, 'base-1', trace)
+  const src = worldSource(sim, 'base-10', trace)
   const { frame: FRAME, part: PART, hand: HAND, digest: DIGEST } = TAPE
   /** A link's down (SHAPES 11.10), its own number here: the viewer reads it by `TAPE`'s. */
   const LINK_DOWN = 10
@@ -517,7 +515,7 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
    * down comes last, whether its one digest is the clean stop's own, and its sent view.
    */
   interface Change { readonly keep?: (e: number) => boolean, readonly bare?: number, readonly lost?: boolean, readonly down?: number, readonly short?: boolean, readonly sent?: (x: ReturnType<typeof records>[number], i: number) => boolean }
-  const real = (s: number, l: number, change: Record<number, Change>): Trace => new Trace('base-1', {
+  const real = (s: number, l: number, change: Record<number, Change>): Trace => new Trace('base-10', {
     run: null,
     history: undefined,
     servers: lives.map((ls, i) => ls.map(({ x, views, evs }) => {
@@ -650,9 +648,9 @@ test('a frame in its pointer form is walked past an APPEND\'s context too, and o
   assert.deepEqual(messagesOf(Uint8Array.from([...head, ...message(APPEND, 0, wide.length + 500, wide), ...ask]), true), [{ ...want[0], place: 1 }])
 })
 
-test('a member\'s PING that says its disk is full or its stop drained is read, and a bit no PING names is still refused', () => {
-  // A whole frame of one PING of 8 bytes, its flags set after the seal and its checksum made again.
-  const frame = (flags: number): Uint8Array => {
+test('what only a server says is read, a member\'s PING and what a directory is told, and a flag or a verb no page names is still refused', () => {
+  // A whole frame of one message of 8 bytes, its verb and flags set after the seal and its checksum made again.
+  const frame = (verb: number, flags: number): Uint8Array => {
     const w = new Writer()
     beginFrame(w)
     const at = beginMessage(w, PING, 0)
@@ -660,15 +658,17 @@ test('a member\'s PING that says its disk is full or its stop drained is read, a
     endMessage(w, at)
     sealFrame(w)
     const b = w.bytes().slice()
+    b[HEAD] = verb
     b[HEAD + 1] = flags
     new DataView(b.buffer).setUint32(8, crcUpdate(crc32(b, 0, 8), b, HEAD, b.length), true)
     return b
   }
-  // SHAPES 7.2 field 2: bit 2 the disk full, bit 3 the stop drained, beside bits 0 and 1.
-  for (const flags of [0b0100, 0b1000, 0b1101]) {
-    assert.deepEqual(messagesOf(frame(flags)), [{ verb: PING, flags, body: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]), mine: true, place: 0 }], `flags ${flags}`)
+  // SHAPES 7.2 field 2: bit 2 the disk full, bit 3 the stop drained, beside bits 0 and 1. SHAPES 11.1: 0x05 `ANNOUNCE`, 0x06 `WITHDRAW`.
+  for (const [verb, flags] of [[PING, 0b0100], [PING, 0b1000], [PING, 0b1101], [0x05, 0], [0x06, 0]] as const) {
+    assert.deepEqual(messagesOf(frame(verb, flags)), [{ verb, flags, body: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]), mine: true, place: 0 }], `verb ${verb} flags ${flags}`)
   }
-  assert.throws(() => messagesOf(frame(0b10000)), /BadFlags/)
+  assert.throws(() => messagesOf(frame(PING, 0b10000)), /BadFlags/)
+  assert.throws(() => messagesOf(frame(0x0a, 0)), /BadVerb/)
 })
 
 for (const threads of THREADS) test(`hop 9 on derive seed 1: the deriver's take, its marked write, that write's record and its answer, under ${threads}`, async (t) => {

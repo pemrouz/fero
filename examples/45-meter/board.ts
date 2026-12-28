@@ -1,7 +1,6 @@
 // Shows this minute's units once a second, and each alert as it comes.
 import { fero } from '../../server/index.ts'
 
-await fero.connect()
 const usage: any = await fero('usage')
 const alerts: any = await fero('alerts')
 

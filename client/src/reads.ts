@@ -410,9 +410,9 @@ export class Reads {
     for (const [read, s] of [...this.#onetime]) {
       this.#subs.close(s, 'ended', true)
       this.#onetime.delete(read)
-      read.err(refused('destroyed', this.name, { key: [read.key], detail: 'destroy() while a read was in flight' }))
+      read.err(refused('closed', this.name, { key: [read.key], detail: 'close() while a read was in flight' }))
     }
-    for (const x of this.#waiting.splice(0)) x.err(refused('destroyed', this.name, { detail: 'destroy() while a read was in flight' }))
+    for (const x of this.#waiting.splice(0)) x.err(refused('closed', this.name, { detail: 'close() while a read was in flight' }))
   }
 
   // ---- get (2.9) ----

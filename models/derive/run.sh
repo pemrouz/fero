@@ -9,17 +9,15 @@
 #   TRACES   traces of each seeded run                      default 20000
 #
 #   ./run.sh              every bound, reach check and variant
-#   ./run.sh NAME...      only the named ones, for example: d-short v-cursor-r
+#   ./run.sh NAME...      only the named ones, for example: d-short v-early
 #   ./run.sh mutants      plant every mistake of mutants.txt (mutate.py)
 #
 # A safety bound must end "pass". A reach check must end "violated": it
 # says the goal never comes, so a failure shows that it does. A variant
 # must end "violated" too: the design with one of its parts changed must
 # break. DONE is TLC's deadlock check, so a run that ends "deadlock"
-# fails DONE. w-derive, w-derive-cut, d-twice-tail and d-tail-gc3 are TLC's
-# random simulation, at fixed seeds (1 to 4), TRACES traces of at most 120
-# steps each, one worker: the last two are bounds whose exhaustive search
-# did not end in an hour on a 4-core box (README, "Results").
+# fails DONE. w-derive and w-derive-cut are TLC's random simulation, at
+# fixed seeds (1 and 2), TRACES traces of at most 120 steps each, one worker.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 : "${TLA_JAR:?set TLA_JAR to the path of tla2tools.jar}"
@@ -34,13 +32,12 @@ if [ "${1:-}" = "mutants" ]; then
   shift; exec python3 "$HERE/mutate.py" "$@"
 fi
 
-LIST="d-short:pass d-two:pass d-bare:pass d-refuse:pass d-tail:pass d-drop:pass
-d-cut:pass d-tail-gc:pass d-tail-gc3:pass d-twice:pass d-twice-tail:pass d-lag:pass d-lag-two:pass
-d-full:pass d-home:pass
+LIST="d-short:pass d-apart:pass d-two:pass d-full:pass d-gap:pass d-refuse:pass d-drop:pass d-cut:pass
+d-tail:pass d-gap-tail:pass d-lag:pass d-lazy:pass d-tail-lazy:pass
+d-twice:pass d-twice-lazy:pass d-twice-tail:pass d-twice-gap:pass d-three:pass
 reach-jump:violated reach-stop:violated reach-fail:violated reach-drop:violated
 reach-both:violated reach-goal:violated
-v-joins-first:violated v-no-barrier:violated v-cursor-r:violated
-v-refuse-unlogged:violated v-lag-stale:violated v-cut-back:violated v-home:violated
+v-early:violated v-early-tail:violated v-no-chain:violated v-refuse-unlogged:violated v-lag-stale:violated
 w-derive:pass w-derive-cut:pass"
 if [ $# -gt 0 ]; then
   PICK=""
@@ -59,8 +56,6 @@ for item in $LIST; do
   case $cfg in
     w-derive) mode="-simulate num=$TRACES -depth 120 -seed 1"; workers=1 ;;
     w-derive-cut) mode="-simulate num=$TRACES -depth 120 -seed 2"; workers=1 ;;
-    d-twice-tail) mode="-simulate num=$TRACES -depth 120 -seed 3"; workers=1 ;;
-    d-tail-gc3) mode="-simulate num=$TRACES -depth 120 -seed 4"; workers=1 ;;
     *) mode=""; workers=$WORKERS ;;
   esac
   t0=$(date +%s)

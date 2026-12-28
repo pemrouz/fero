@@ -3,16 +3,16 @@
 // target's log is the check: each write `fn` plans for a record is judged there once and no more.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type Got, type Reply, type Script, settle } from '../../../client/test/script.ts'
+import { type Got, type Reply, Script, opened, settle } from '../../../client/test/script.ts'
 import { type Opened } from '../../../client/src/index.ts'
-import { GROUPS } from '../../../client/src/key.ts'
 import { CONFLICT, GAP, RETRY, UNKNOWN } from '../../../client/src/codec/code.ts'
 import { type AskWrite } from '../../../client/src/codec/ask.ts'
 import { slotOfText } from '../../../client/src/codec/slot.ts'
 import { versionText } from '../../../client/src/codec/version.ts'
-import { type Groups, server } from './groups.ts'
+import { Copy } from './copy.ts'
 import { SRC, Source, set } from './source.ts'
-import { type MarkAt, homeSlot } from '../marks.ts'
+import { homeSlot } from '../issue.ts'
+import { type MarkAt } from '../marks.ts'
 import { type Entry, type Loop, start } from '../derive.ts'
 
 const TARGET = 'totals'
@@ -82,10 +82,10 @@ class Judge {
   }
 }
 
-/** One server's deriver: its client, its copy of `#groups`, its reader of the source, its loop. */
+/** One server's deriver: its client, its copy of the target, its reader of the source, its loop. */
 interface Server {
   readonly s: Script
-  readonly g: Groups
+  readonly g: Copy
   readonly t: Opened
   readonly src: Source
   readonly loop: Loop
@@ -98,18 +98,20 @@ interface Server {
 
 /** Derives on a server: its first loop, or the next once the one before has stopped. */
 const again = ({ s, g, t, src, said }: Omit<Server, 'loop'>, fn: (e: Entry, t: Opened) => unknown): Loop => start({
-  client: s.client, target: s.client.resource(TARGET, ['a']), groups: s.client.resource(GROUPS, ['a']), local: g.local,
+  client: s.client, target: s.client.resource(TARGET, ['a']), local: g.local,
   source: { name: 'orders', id: SRC, groups: 2 }, feed: src, fn: (e) => fn(e, t), name: NAME,
   print: () => undefined, say: (line) => { said.push(line) },
 })
 
-/** A server that derives, beside `twin` when given, which shares its `#groups`. */
-const deriver = async (judge: Judge, fn: (e: Entry, t: Opened) => unknown, twin?: Server): Promise<Server> => {
-  const { s, g, t } = await server(twin?.g)
+/** A server that derives. */
+const deriver = async (judge: Judge, fn: (e: Entry, t: Opened) => unknown): Promise<Server> => {
+  const s = new Script()
+  const t = await opened(s, TARGET)
+  s.auto.writes = false
+  const g = new Copy()
   const src = new Source()
   const said: string[] = []
   g.marks = judge.marks()
-  g.take()
   const w = { s, g, t, src, said, answers: [], judged: 0 }
   return { ...w, loop: again(w, fn) }
 }
@@ -120,12 +122,11 @@ const waiting = (w: Server): Got[] => {
   return w.s.got.slice(w.judged).filter((g) => g.ask.kind === 'write' && same(g.ask.resource, id))
 }
 
-/** Rounds in which the leader judges and answers all it was sent, `#groups` answers, and the copies catch up. */
+/** Rounds in which the leader judges and answers all it was sent, and the copy catches up. */
 const go = async (w: Server, judge: Judge, rounds = 12): Promise<void> => {
   for (let i = 0; i < rounds; i++) {
     w.s.pump()
     await settle()
-    w.g.answer()
     const asks = waiting(w)
     w.judged = w.s.got.length
     for (const g of asks) w.s.reply(g, judge.ask(g))
@@ -133,7 +134,6 @@ const go = async (w: Server, judge: Judge, rounds = 12): Promise<void> => {
     await settle()
     w.s.tick(1)
     w.g.marks = judge.marks()
-    w.g.take()
     w.src.serve()
     await settle()
   }
@@ -257,20 +257,19 @@ const chaos = async (seed: number): Promise<void> => {
     }
     if (fails) throw new Error('fn threw')
   }
-  const make = async (twin?: Server): Promise<Server> => {
-    const w = await deriver(judge, fn, twin)
+  const make = async (): Promise<Server> => {
+    const w = await deriver(judge, fn)
     for (const [group, v, k] of batches) w.src.commit(group, [set(k, v)])
     return w
   }
   const servers = [await make()]
-  if (seed % 2 === 0) servers.push(await make(servers[0]))
+  if (seed % 2 === 0) servers.push(await make())
   /** The asks of dead servers still under way, each server's in its order. */
   const ghosts: Got[][] = []
   const step = async (n: number): Promise<void> => {
     const w = servers[n] as Server
     w.s.pump()
     await settle()
-    if (calm || roll(3) > 0) w.g.answer()
     // A prefix of what waits is judged: a link keeps its order.
     const asks = waiting(w)
     const upTo = calm ? asks.length : roll(asks.length + 1)
@@ -292,8 +291,7 @@ const chaos = async (seed: number): Promise<void> => {
     w.s.flush()
     await settle()
     w.s.tick(roll(60))
-    if (calm || roll(2) === 0) w.g.marks = judge.marks()
-    if (calm || roll(2) === 0) w.g.take()
+    if (calm || roll(3) === 0) w.g.marks = judge.marks()
     if (calm || roll(3) > 0) w.src.serve()
     if (calm || roll(3) === 0) w.loop.tick(Number.MAX_SAFE_INTEGER)
     await settle()
@@ -315,7 +313,7 @@ const chaos = async (seed: number): Promise<void> => {
     const how = roll(40)
     if (how === 0) {
       ghosts.push(waiting(w))
-      servers[n] = await make(w)
+      servers[n] = await make()
     } else if (how === 1) {
       await w.loop.stop()
       servers[n] = { ...w, loop: again(w, fn) }
@@ -331,7 +329,7 @@ const chaos = async (seed: number): Promise<void> => {
   // Every record is done and marked so: a server that derives next runs none again (V5-53).
   for (const w of servers) await w.loop.stop()
   runs = 0
-  servers.splice(0, servers.length, await make(servers[0]))
+  servers.splice(0, servers.length, await make())
   for (let i = 0; i < 10; i++) await step(0)
   assert.equal(runs, 0, `seed ${seed}: a record ran again after its writes were all in`)
   await (servers[0] as Server).loop.stop()
@@ -339,4 +337,7 @@ const chaos = async (seed: number): Promise<void> => {
 
 test('under faults of every kind, each write of each record is judged once, and a restart after runs none (derive-loop.1, derive-loop.9)', async () => {
   for (let seed = 1; seed <= 30; seed++) await chaos(seed)
+  // In these a write is refused for want of disk in the turn that sends the slot's next write:
+  // passed over as a hole, it was lost (stream-numbers.2).
+  for (const seed of [268, 397, 419, 435, 586]) await chaos(seed)
 })

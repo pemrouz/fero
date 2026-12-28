@@ -546,7 +546,7 @@ test('a row read twice is two objects, equal (fold-all.6); a connect() on data m
   })
 })
 
-test('the last handle\'s destroy disposes the source, its listen off going before call 8\'s close; data after it throws', async () => {
+test('the last handle\'s close disposes the source, its listen off going before call 8\'s close; data after it throws', async () => {
   await withData(async ({ line, rows }) => {
     rows.put('p0', 1)
     const p = fero('orders', { server: true })
@@ -557,9 +557,9 @@ test('the last handle\'s destroy disposes the source, its listen off going befor
     const h = await p as ServerOpened
     h.data.connect({}, 'v')
     line.calls.length = 0
-    assert.equal(await h.destroy(), true)
+    assert.equal(await h.close(), true)
     assert.deepEqual(line.calls.map((c) => c.call === 'listen' ? `listen ${c.on}` : c.call), ['listen false', 'close'])
-    assert.throws(() => h.data, /destroyed/)
+    assert.throws(() => h.data, /closed/)
   })
 })
 
@@ -766,9 +766,9 @@ test('after a user\'s dispose of a handle\'s data, the next read of data is a fr
     m.turn()
     assert.deepEqual(b.sets, [{ p0: 1 }, { p0: 5 }], 'the fresh source is told the next take')
     assert.equal(a.sets.length, 1, 'the disposed one is not')
-    assert.equal(await h.destroy(), true)
+    assert.equal(await h.close(), true)
     assert.deepEqual(line.calls.slice(-2).map((c) => c.call === 'listen' ? `listen ${c.on}` : c.call), ['listen false', 'close'])
-    assert.throws(() => h.data, /destroyed/)
+    assert.throws(() => h.data, /closed/)
   })
 })
 

@@ -59,6 +59,8 @@ const watch = (h: ServerOpened): unknown[] => {
 
 let settings: Settings
 let m: Main
+/** Open from its first test to the stop: the last close would end the server under the tests between. */
+let orders: ServerOpened
 
 /** Each test's time limit, in ms: a hang fails its test. */
 const LIMIT = { timeout: 60_000 }
@@ -102,7 +104,7 @@ test('outside a world the addon starts one server; its take room is one external
 })
 
 test('a server\'s open by fero outside a world, an own write and a read through data, all over the addon', LIMIT, async () => {
-  const orders = await fero('orders', { server: true }) as ServerOpened
+  orders = await fero('orders', { server: true }) as ServerOpened
   assert.equal(orders.name, 'orders')
   await until('orders led', () => health().groups.filter((g) => g.role === 1).length === 4)
   const sets = watch(orders)
@@ -112,23 +114,22 @@ test('a server\'s open by fero outside a world, an own write and a read through 
   assert.ok(m.counts.handIns >= 2 && m.counts.asks >= 2, 'own asks went down by call 1')
   // A refusal of the founding: one host, so listen: false is that host, and copies: 3 is not.
   await assert.rejects(fero('totals', { server: true, copies: 3 }), /copies asks for 3 voters, and this cluster has 1 host/)
-  await orders.destroy()
 })
 
 test('a close made between turns reaches the line: the next take and a health read show it gone', LIMIT, async () => {
   const totals = await fero('totals', { server: true }) as ServerOpened
-  await until('totals led', () => health().groups.filter((g) => g.role === 1).length === 4)
+  await until('totals led', () => health().groups.filter((g) => g.role === 1).length === 6)
   const before = health().groups.map((g) => g.id)
-  // From a timer, not from a wake's turn: the last handle's destroy closes the resource (call 8).
-  await new Promise<void>((ok, no) => { setTimeout(() => { totals.destroy().then(() => { ok() }, no) }, 1) })
+  // From a timer, not from a wake's turn: the last handle's close closes the resource (call 8).
+  await new Promise<void>((ok, no) => { setTimeout(() => { totals.close().then(() => { ok() }, no) }, 1) })
   const after = health().groups
-  assert.equal(after.length, 2, 'only #sessions\' groups are left')
+  assert.equal(after.length, 4, 'only #sessions\' and orders\' groups are left')
   assert.ok(after.every((g) => before.includes(g.id)))
   // The next take holds nothing of it, and an open again gets a new copy, led and applied.
   const again = await fero('totals', { server: true }) as ServerOpened
-  await until('totals led again', () => health().groups.filter((g) => g.role === 1).length === 4)
+  await until('totals led again', () => health().groups.filter((g) => g.role === 1).length === 6)
   await again.set(['t'], 1)
-  await again.destroy()
+  await again.close()
 })
 
 test('a stop, and a start again on the same dir: the rows come back from the journal, in the same take room', LIMIT, async () => {
@@ -142,7 +143,7 @@ test('a stop, and a start again on the same dir: the rows come back from the jou
   // The take room is one for the process, and its view is kept across starts (fix 2; fix 1).
   // Held by `===`, not assert.equal: that one's failure would print a diff of 1 MiB of bytes.
   assert.ok(lineRoom() === first, 'the same view of the same take room')
-  const orders = await fero('orders', { server: true }) as ServerOpened
+  orders = await fero('orders', { server: true }) as ServerOpened
   const sets = watch(orders)
   await until('the rows read again', () => JSON.stringify(sets.at(-1)) === JSON.stringify({ k1: { qty: 2 }, k2: { qty: 5 } }))
   stopShell()

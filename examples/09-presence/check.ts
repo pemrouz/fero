@@ -2,7 +2,7 @@
 import { check } from '../lib.ts'
 
 await check(import.meta, async (t) => {
-  await t.servers()
+  t.start('server')
   const ann = t.start('visitor', 'ann')
   await ann.sees('here: ann')
   const bob = t.start('visitor', 'bob')

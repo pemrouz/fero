@@ -35,7 +35,7 @@ the effects first.
 | `Applied` | Opens the batch with the kernel's read mark when Node passes one, or reads it once; notes each slot it touched and that slot's last sequence (`positions.1`), puts it in the group's ring, and gives it to every live subscription of the group (`subscribe.6`): on the local link at once, a remote one from the ring at a seal. Raft's empty entry is skipped, and so is a batch of system records alone, the home group's first entry, which no reader sees (spec/HEAL.md 2.3), and an index at or below the last one applied. |
 | `Sent` | The network took this many bytes of flow's frames on the link: their pieces' bytes (`Effects::frame_len`), not Node's own messages beside them. |
 | `Down` | Drops the link's subscriptions and its queue. |
-| `LogFrom` | After `NeedLog`, at once: the log's first kept index and each slot's position at the cut below it. Ends the reader `expired` where the log no longer holds its place; else its feed starts there. |
+| `LogFrom` | After `NeedLog`, at once: the log's first kept index and each slot's last change below it. Ends the reader `expired` where a change past its place was cut; else its feed starts there. |
 | `Past` | One entry of the log below the ring for a reader, read strictly: see the log read below. |
 
 | Effect | What Node does |
@@ -81,9 +81,9 @@ committed index, so the ring has no hole: an index past the next is a
 **The log read below the ring** (`src/log.rs`): `NeedLog`'s `to` is the log
 index of the ring's first entry, one past the last applied when the ring
 holds none, 0 when none was. `LogFrom` ends the reader `expired` when a
-cursor slot (0 for one it leaves out) is below its position at the cut,
-with the cut's positions, or when the log starts past `to`, with the
-ring's floors. Each `Past` from `first` on is read strictly; none goes up
+cursor slot (0 for one it leaves out) is below its last change under the
+cut, with the cut's places, or when the log starts past `to` and names
+none, with the ring's floors. Each `Past` from `first` on is read strictly; none goes up
 before the first with a record past the cursor, and from it on each batch
 goes up whole (`subscribe.6`); an empty entry, or a batch of system
 records alone, goes nowhere. A replayed

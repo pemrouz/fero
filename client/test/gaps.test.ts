@@ -162,12 +162,12 @@ test('a write that times out never sent is a hole: the next write in its slot na
   assert.deepEqual([w.ask.numbers.number, w.ask.numbers.before], [2, 0])
 })
 
-test('a write destroy() ends after a copy left is a hole: the next write in its slot names 0 before it', async () => {
+test('a write close() ends after a copy left is a hole: the next write in its slot names 0 before it', async () => {
   const { s, f } = await manual()
   const k = keyIn(0)
   f.set([k], 1)
   await settle()
-  await f.destroy()
+  await f.close()
   const g = await opened(s)
   s.auto.writes = false
   g.set([k], 2)
@@ -419,12 +419,12 @@ test('a lost link sends again only the attempts whose latest copy was on it', as
   assert.equal(s.kind('write').length, n, 'its latest copy is out on c: losing a sends nothing again')
 })
 
-test('a resource destroyed before its hint left sends no hint', async () => {
+test('a resource closed before its hint left sends no hint', async () => {
   const s = new Script()
   await opened(s)
   s.drive = false
   const res = s.client.resource('gone', ['a'])
-  s.client.destroy(res)
+  s.client.close(res)
   s.pump()
   assert.equal(s.kind('hint').filter((g) => g.ask.check?.name === 'gone').length, 0)
 })

@@ -110,7 +110,7 @@ interface Res {
   readonly done: () => void
   readonly fail: (e: Error) => void
   ready: boolean
-  /** Handles given out and not destroyed. */
+  /** Handles given out and not closed. */
   handles: number
   /** Its id and layout, as kind 10 gave them; the id null until then. */
   id: Uint8Array | null
@@ -219,17 +219,20 @@ export class Main {
 
   /** The live shell's ask for a step when the life's client wants a drain, or a run made something, outside one; none in a world. */
   readonly #poke: (() => void) | null
+  /** What the live shell does once app code has nothing open here, and when it is done; none in a world. */
+  readonly #closed: (() => Promise<void>) | null
   /** Whether a step runs, from its begin() to its finish()'s end: what a run makes then is that finish()'s. */
   #stepping = false
   /** A run's ask for a step, outside one (spec/SHELL.md 2.8): its write or end waits for none inside one. */
   readonly #runPoke = (): void => { if (!this.#stepping) this.#poke?.() }
 
-  constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, data?: MakeData, say?: (line: string) => void, store?: (name: string) => string, room?: Uint8Array | null, poke?: () => void }) {
+  constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, data?: MakeData, say?: (line: string) => void, store?: (name: string) => string, room?: Uint8Array | null, poke?: () => void, closed?: () => Promise<void> }) {
     if (!Number.isInteger(o.founding.voters) || o.founding.voters < 1) throw new Error('fero: a founding of no voter')
     if (o.founding.hosts !== undefined && o.founding.hosts.length !== o.founding.voters) throw new Error('fero: a founding whose voters are not its hosts')
     this.founding = o.founding
     this.#room = o.room ?? new Uint8Array(TAKE_ROOM)
     this.#poke = o.poke ?? null
+    this.#closed = o.closed ?? null
     this.#print = o.print ?? printer(undefined, [CLIENT_ROOT, SERVER_ROOT])
     this.#maker = o.client ?? null
     this.#dataMaker = o.data ?? null
@@ -274,16 +277,16 @@ export class Main {
   }
 
   /**
-   * The life's end (`stop()`, shell.ts): no step runs any more, so what waits on one ends
-   * `destroyed`, as at a client's `close()`: its own asks in flight, its runs' writes, and its
+   * The life's end (shell.ts): no step runs any more, so what waits on one ends
+   * `closed`, as at a client's `close()`: its own asks in flight, its runs' writes, and its
    * opens not opened yet.
    */
   end(): void {
     this.#ended = true
-    for (const run of this.#runs.values()) run.closed('destroyed', 'stop() while it was in flight')
+    for (const run of this.#runs.values()) run.closed('closed', 'the server\'s stop while it was in flight')
     this.#runs.clear()
-    this.#client?.end('stop()')
-    for (const r of this.#byNumber.values()) if (!r.ready) r.fail(refused('destroyed', r.name, { detail: 'stop() while it was opening' }))
+    this.#client?.end('the server\'s stop')
+    for (const r of this.#byNumber.values()) if (!r.ready) r.fail(refused('closed', r.name, { detail: 'the server\'s stop while it was opening' }))
   }
 
   /** The turn: only from a wake. */
@@ -700,6 +703,12 @@ export class Main {
     return [...this.#byNumber.values()].flatMap((r) => (r.holder === null ? [] : [{ name: r.name, state: 'waits for a holder' as const, ...r.holder }]))
   }
 
+  /** Whether app code has no resource open. */
+  get idle(): boolean {
+    for (const r of this.#byName.values()) if (!r.system) return false
+    return true
+  }
+
   /** The number call 8 gave `name`, while it is open. */
   number(name: string): number | undefined { return this.#byName.get(name)?.number }
 
@@ -770,7 +779,7 @@ export class Main {
     r.handles++
   }
 
-  /** A handle of `name` destroyed: whether it was the last. */
+  /** A handle of `name` closed: whether it was the last. */
   release(name: string): boolean {
     const r = this.#byName.get(name)
     if (r === undefined || r.handles === 0) return false
@@ -778,11 +787,13 @@ export class Main {
     return r.handles === 0
   }
 
-  /** Closes `name` (call 8's close): its copies go. */
-  close(name: string): void {
+  /**
+   * Closes `name` (call 8's close): its copies go. Gives what `rest` gives.
+   */
+  close(name: string): Promise<void> | null {
     const r = this.#byName.get(name)
     // A stopped server has closed all it held.
-    if (r === undefined || this.#ended) return
+    if (r === undefined || this.#ended) return null
     this.#byName.delete(name)
     this.#byNumber.delete(r.number)
     this.#closedNames.add(name)
@@ -809,7 +820,11 @@ export class Main {
         p.settle(false)
       }
     }
+    return this.rest()
   }
+
+  /** Tells the live shell when app code has nothing open here: gives what settles once it has done what follows, else null. */
+  rest(): Promise<void> | null { return this.#closed !== null && this.idle ? this.#closed() : null }
 
   /**
    * A fresh point of `name` (call 9; server/DESIGN.md 2.13): true once this server's copy of

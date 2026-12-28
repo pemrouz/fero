@@ -226,12 +226,12 @@ pub enum NodeIn<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogRead<'a> {
     /// Where the log starts (`LogFrom`): its first kept index, and each
-    /// slot's position at the cut below it, as `(slot, sequence)`, the
-    /// slots rising and each below 4,096; none when the log was never cut.
+    /// slot's last change below it, as `(slot, sequence)`, the slots
+    /// rising and each below 4,096; none when the log was never cut.
     From {
         /// The log's first kept index.
         first: u64,
-        /// The cut's positions.
+        /// The cut's places.
         cut: &'a [(u16, u64)],
     },
     /// One committed entry (`Past`): its index, its bytes (empty for

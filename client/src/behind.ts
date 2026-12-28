@@ -17,7 +17,7 @@ export interface Wait {
   readonly at: Parts
   /** Called once no selection here is behind `at`. */
   readonly go: () => void
-  /** A `set(fn)`'s: the handle that issued it, and what ends it at that handle's destroy(). */
+  /** A `set(fn)`'s: the handle that issued it, and what ends it at that handle's close(). */
   readonly fn?: { readonly holder: Holder | null, readonly stop: (e: unknown) => void }
 }
 
@@ -56,7 +56,7 @@ export class Behind {
   stop(res: string, h: Holder | null, what: string): void {
     for (const w of this.#take((x) => x.fn !== undefined && (h === null ? x.res === res : x.fn.holder === h))) {
       // None of its writes is out, so it ends refused.
-      w.fn?.stop(refused('destroyed', w.res, { key: [w.row], detail: `${what} while set(fn) waited to read again` }))
+      w.fn?.stop(refused('closed', w.res, { key: [w.row], detail: `${what} while set(fn) waited to read again` }))
     }
   }
 

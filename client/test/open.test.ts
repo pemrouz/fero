@@ -1,5 +1,5 @@
 // C-open (client DESIGN 5.3): the open's steps, a server's option, the hints, a failed check, a
-// check on another link, `destroy()` mid-write, and the world's bound names. Each marker of
+// check on another link, `close()` mid-write, and the world's bound names. Each marker of
 // index.ts and world.ts has a test here that goes red with it switched off (gate 20).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -279,7 +279,7 @@ test('a resource\'s first ASK on a new link carries the check; later ones do not
   assert.ok(writes.every((g) => g.ask.resource.every((b) => b === 0x5e)), 'field 3 is the resource id the hint learned')
 })
 
-test('destroy() answers writes in flight destroyed: unknown once a copy left, refused before (open.6)', async () => {
+test('close() answers writes in flight closed: unknown once a copy left, refused before (open.6)', async () => {
   const s = new Script()
   const f = await opened(s)
   s.auto.writes = false
@@ -288,44 +288,44 @@ test('destroy() answers writes in flight destroyed: unknown once a copy left, re
   const unsent = f.set([keyIn(1)], 2)
   s.pump()
   assert.equal(s.kind('write').length, 1, 'the write to b waits for its link')
-  assert.equal(await f.destroy(), true)
+  assert.equal(await f.close(), true)
   assert.equal(await settled(out), true)
   const e1 = await out.then(() => null, (x: unknown) => x) as FeroError
   const e2 = await unsent.then(() => null, (x: unknown) => x) as FeroError
-  assert.deepEqual([e1.code, e1.outcome], ['destroyed', 'unknown'])
-  assert.deepEqual([e2.code, e2.outcome], ['destroyed', 'refused'])
+  assert.deepEqual([e1.code, e1.outcome], ['closed', 'unknown'])
+  assert.deepEqual([e2.code, e2.outcome], ['closed', 'refused'])
   const hex = streamHex(s.client.session.id)
   assert.deepEqual([e1.attempt, e2.attempt], [`${hex}-1`, `${hex}-2`], 'each names its own attempt')
   const later = await f.set([keyIn(0)], 3).then(() => null, (x: unknown) => x) as FeroError
-  assert.equal(later.code, 'destroyed')
-  assert.equal(await f.destroy(), false, 'a second destroy')
+  assert.equal(later.code, 'closed')
+  assert.equal(await f.close(), false, 'a second close')
 })
 
-test('a write destroy() refused before it left never leaves later', async () => {
+test('a write close() refused before it left never leaves later', async () => {
   const s = new Script()
   const f = await opened(s)
   await opened(s, 'users')
   s.hold.add('b')
   const h = f.set([keyIn(1)], 1)
   await settle()
-  await f.destroy()
-  assert.deepEqual(await codeOf(h), 'destroyed')
+  await f.close()
+  assert.deepEqual(await codeOf(h), 'closed')
   const n = s.got.length
   s.up(s.linkTo('b'))
   await settle()
-  assert.deepEqual(s.got.slice(n).map((g) => [g.address, g.ask.kind]), [], 'no copy left after destroy()')
+  assert.deepEqual(s.got.slice(n).map((g) => [g.address, g.ask.kind]), [], 'no copy left after close()')
 })
 
-test('destroy() closes its handle alone: another handle of the name writes on (open.6)', async () => {
+test('close() closes its handle alone: another handle of the name writes on (open.6)', async () => {
   const s = new Script()
   const f1 = await opened(s)
   const f2 = await opened(s)
   s.auto.writes = false
   const w = f2.set([keyIn(0)], 1)
   await settle()
-  assert.equal(await f1.destroy(), true)
+  assert.equal(await f1.close(), true)
   assert.equal(await settled(w), false, 'the other handle\'s write in flight is not answered')
-  assert.equal(await codeOf(f1.set([keyIn(0)], 2)), 'destroyed', 'the destroyed handle writes no more')
+  assert.equal(await codeOf(f1.set([keyIn(0)], 2)), 'closed', 'the closed handle writes no more')
   const n = s.kind('write').length
   const later = f2.set([keyIn(0, 1)], 3)
   await settle()
@@ -334,11 +334,11 @@ test('destroy() closes its handle alone: another handle of the name writes on (o
   s.reply(s.last(), { version: { epoch: 0, seq: 2 } })
   s.flush()
   assert.deepEqual([await codeOf(w), await codeOf(later)], ['resolved', 'resolved'])
-  assert.equal(await f1.destroy(), false, 'a second destroy of the same handle')
+  assert.equal(await f1.close(), false, 'a second close of the same handle')
   assert.deepEqual(s.closed, [], 'a handle is left, so no link closes')
 })
 
-test('destroy() answers only its own handle\'s writes in flight; the resource ends at its last handle', async () => {
+test('close() answers only its own handle\'s writes in flight; the resource ends at its last handle', async () => {
   const s = new Script()
   const f1 = await opened(s)
   const f2 = await opened(s)
@@ -347,10 +347,10 @@ test('destroy() answers only its own handle\'s writes in flight; the resource en
   const w2 = f2.set([keyIn(0, 1)], 2)
   const raw = s.client.write(s.client.resource('orders', ['a']), [keyIn(0, 2)], 'update', 3, undefined) as PromiseLike<unknown>
   await settle()
-  await f1.destroy()
-  assert.deepEqual([await codeOf(w1), await settled(w2), await settled(raw)], ['destroyed', false, false])
-  await f2.destroy()
-  assert.deepEqual([await codeOf(w2), await codeOf(raw)], ['destroyed', 'destroyed'], 'the last handle ends the resource and every write of it')
+  await f1.close()
+  assert.deepEqual([await codeOf(w1), await settled(w2), await settled(raw)], ['closed', false, false])
+  await f2.close()
+  assert.deepEqual([await codeOf(w2), await codeOf(raw)], ['closed', 'closed'], 'the last handle ends the resource and every write of it')
   s.pump()
   assert.deepEqual(s.closed.sort(), [s.linkTo('a')], 'the last handle of the last resource closes the links')
 })
@@ -358,7 +358,7 @@ test('destroy() answers only its own handle\'s writes in flight; the resource en
 test('once the last resource ends, the next open starts again: its hint and #sessions\' go on a new link', async () => {
   const s = new Script()
   const f = await opened(s)
-  await f.destroy()
+  await f.close()
   s.pump()
   const n = s.kind('hint').length
   const g = await opened(s, 'users', { hosts: 'a' })
@@ -366,15 +366,15 @@ test('once the last resource ends, the next open starts again: its hint and #ses
   assert.deepEqual(s.kind('hint').slice(n).map((x) => x.ask.check?.name), ['users', SESSIONS])
 })
 
-test('the links close when the last resource is destroyed, not before', async () => {
+test('the links close when the last resource is closed, not before', async () => {
   const s = new Script()
   const f = await opened(s)
   const g = await opened(s, 'totals', { hosts: 'a' })
   await f.set([keyIn(1)], 1)
-  await f.destroy()
+  await f.close()
   s.pump()
   assert.deepEqual(s.closed, [])
-  await g.destroy()
+  await g.close()
   s.pump()
   assert.deepEqual(s.closed.sort(), [s.linkTo('a'), s.linkTo('b')].sort())
 })
@@ -420,7 +420,7 @@ test('a refused open with no other resource leaves nothing: its links close, the
   }
 })
 
-test('destroy() of a resource\'s last handle ends nothing of another resource: its write in flight, and its set(fn) that waits to read again, go on (open.6)', async () => {
+test('close() of a resource\'s last handle ends nothing of another resource: its write in flight, and its set(fn) that waits to read again, go on (open.6)', async () => {
   const s = new Script()
   const f = await opened(s)
   const stock = await opened(s, 'stock')
@@ -438,7 +438,7 @@ test('destroy() of a resource\'s last handle ends nothing of another resource: i
   const w = stock.set([k2], 7)
   await settle()
   const out = s.last()
-  await f.destroy()
+  await f.close()
   await settle()
   assert.equal(await settled(fn), false, 'the set(fn) waits on')
   assert.equal(await settled(w), false, 'the write is still out')
@@ -465,6 +465,6 @@ test('once the last resource has ended or was refused, the client asks for no ti
   s.pump()
   assert.equal(s.client.finding(), true)
   s.client.end()
-  assert.equal(await codeOf(q), 'destroyed')
+  assert.equal(await codeOf(q), 'closed')
   assert.deepEqual([s.client.finding(), s.client.due()], [false, null])
 })

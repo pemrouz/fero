@@ -4,7 +4,7 @@ Some things happen too often to keep: a visit to a page, a click, a reading from
 **stream** passes them on and keeps no rows. Here the server counts the visits and keeps the counts.
 
 ```sh
-fero run            # terminal 1
+node server.ts      # terminal 1
 node client.ts      # terminal 2
 ```
 

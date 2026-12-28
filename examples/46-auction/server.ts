@@ -1,7 +1,6 @@
 // The auction's server.
 import { fero, FeroError } from '../../server/index.ts'
 
-await fero.server()
 
 // After each bid a lot stays open for at least this long, so there is time to answer it.
 const ANSWER_MS = 5000

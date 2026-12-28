@@ -4,18 +4,17 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline'
-import { FIRST, inRun } from '../server/config.ts'
-import type { Health } from '../server/shell.ts'
+import { RENDEZVOUS } from '../client/src/find.ts'
+import { joining } from '../server/config.ts'
+import { type Place, type RunState, type ServerState, dirOf, servers as count, takePlace } from '../server/folder.ts'
+import { type Health, isUp } from '../server/shell.ts'
 import { GRACE } from '../server/spawn.ts'
 import { type Ask, Asked, type Command } from './ask.ts'
 import type { Told } from './copy.ts'
-import { type Door, type RunState, type ServerState, openDoor, runOn } from './door.ts'
 import { openLog } from './logs.ts'
 import { json, note, say } from './out.ts'
-import { type Home, homeOf, keepRows, runNamed, runOf, servers as count, settings, short } from './place.ts'
+import { homeOf, runNamed, settings, short } from './place.ts'
 
-/** The box's directory, where a client with no address looks (HEAL 2.13). */
-const RENDEZVOUS = '127.0.0.1:3376'
 /** How often a server that is starting is asked whether it is up, in ms. */
 const LOOK_MS = 50
 /** How long a server has to answer for its health, in ms. */
@@ -56,10 +55,6 @@ interface Server {
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms) })
 const keyOf = (g: { id: string, group: number }): string => `${g.id}/${g.group}`
 
-/** Whether a server is up: it holds groups, and each knows its leader. */
-const isUp = (h: Health | null): h is Health =>
-  h !== null && h.groups.length > 0 && h.groups.every((g) => g.role === 'leads' || (g.role === 'follows' && g.leader > 0))
-
 export const run: Command = {
   name: 'run',
   words: '[file]',
@@ -80,57 +75,23 @@ export const run: Command = {
     const home = homeOf(c)
     const file = ask.names[0] !== undefined ? path.resolve(ask.names[0]) : home.main === null ? null : path.join(home.folder, home.main)
     if (file === null) throw new Asked('no file to run', 'Name it, as in fero run server.ts, or give package.json a "main".')
-    if (!fs.existsSync(file)) throw new Asked(`there is no file ${path.relative(process.cwd(), file)}`, 'Name the file that calls fero.server().')
+    if (!fs.existsSync(file)) throw new Asked(`there is no file ${path.relative(process.cwd(), file)}`, 'Name the file that opens your resources with server: true.')
     const copies = ask.flags['copies'] === undefined ? undefined : Number(ask.flags['copies'])
     if (copies !== undefined && copies !== 1 && copies !== 3 && copies !== 5) throw new Asked(`--copies ${ask.flags['copies']} is no number of servers`, 'Give 1, 3 or 5: more than half of them must be up to take a write.')
     for (const w of [...ask.settings, ...ask.rest]) {
       const key = /^--fero\.(\w+)(?==|$)/i.exec(w)?.[1]?.toLowerCase() ?? ''
       if (Object.hasOwn(OURS, key)) throw new Asked(`fero run takes no --fero.${key}`, OURS[key] ?? '')
     }
-    keepRows(home)
-    const project = c.project ?? home.project
-    const { run, door } = await takeRun(home, project, runNamed(c, ask.flags['as']))
-    const { folder, hosts } = await runOf(home, run, copies).catch((e: unknown) => { door?.close(); throw e })
-    return keep({ project: inRun(project, run), run, door, home: home.folder, file, folder, hosts, rendezvous: c.rendezvous === undefined ? RENDEZVOUS : null, ask })
+    const place = await takePlace({ home, project: c.project ?? home.project, run: runNamed(c, ask.flags['as']), ...(copies === undefined ? {} : { copies }) }, '')
+    return keep({ ...place, home: home.folder, file, rendezvous: c.rendezvous === undefined ? RENDEZVOUS : null, ask })
   },
 }
 
-/**
- * The run this command is: the one named, else the folder's first that is not up. Its door is
- * open from here on, which keeps any other from being it.
- */
-const takeRun = async (home: Home, project: string, name: string | undefined): Promise<{ run: string, door: Door | null }> => {
-  for (let n = Number(FIRST); ; n++) {
-    const run = name ?? String(n)
-    let door: Door | null
-    try {
-      door = await openDoor(inRun(project, run))
-    } catch (e) {
-      // A run nobody can ask still runs: a home folder with too long a path takes no socket.
-      note(`fero: fero ls will not see this run: ${e instanceof Error ? e.message : String(e)}`)
-      return { run, door: null }
-    }
-    if (door !== null) return { run, door }
-    // A folder and its copy, one of them moved since, or two that FERO_PROJECT gives one name.
-    const other = await runOn(inRun(project, run))
-    if (other !== null && other.home !== home.folder) throw new Asked(`this folder's project, ${project}, runs from ${other.home}`, 'Stop that one first, or start this one with no .fero folder and a FERO_PROJECT of its own.')
-    if (name !== undefined) throw new Asked(`the run ${name} of this folder is up already`, 'Stop it first, or give this one another name.')
-  }
-}
-
-/** What a run was started with. */
-interface Start {
-  /** The project its servers run with, as the config has it here. */
-  readonly project: string
-  /** Its name among its folder's runs. */
-  readonly run: string
-  readonly door: Door | null
+/** What a run was started with. Its `project` is as the config has it here. */
+interface Start extends Place {
   /** The project's folder. */
   readonly home: string
   readonly file: string
-  /** The run's own folder. */
-  readonly folder: string
-  readonly hosts: readonly string[]
   /** The box's directory, null when the config says where it is. */
   readonly rendezvous: string | null
   readonly ask: Ask
@@ -140,7 +101,7 @@ interface Start {
 const keep = async (s: Start): Promise<number> => {
   const began = Date.now()
   const log = openLog(s.folder)
-  // A file may name its project in its call to fero.server(), which only its servers know.
+  // A file may name its project in an open's options, which only its servers know.
   let project = s.project
   const wide = Math.max(7, short(project).length)
   /** One line of the run: what it is about, then what happened. */
@@ -151,7 +112,7 @@ const keep = async (s: Start): Promise<number> => {
   }
 
   const all: Server[] = s.hosts.map((address, i) => ({
-    n: i + 1, address, dir: path.join(s.folder, `m${i + 1}`), state: 'down', since: began, child: null, ended: Promise.resolve(), wasUp: false, again: null, waits: new Map(),
+    n: i + 1, address, dir: dirOf(s.folder, i + 1), state: 'down', since: began, child: null, ended: Promise.resolve(), wasUp: false, again: null, waits: new Map(),
   }))
   let stopping = false
   /** Whether every server has been up at once. */
@@ -165,7 +126,6 @@ const keep = async (s: Start): Promise<number> => {
   const start = (v: Server): void => {
     if (stopping) return
     if (v.again !== null) { clearTimeout(v.again); v.again = null }
-    fs.mkdirSync(v.dir, { recursive: true })
     const set = { hosts: s.hosts.join(','), me: v.n - 1, dir: v.dir, ...(s.rendezvous === null ? {} : { rendezvous: s.rendezvous }) }
     const own = Object.entries(set).map(([k, x]) => `--fero.${k}=${x}`)
     // The config reads no flag after a `--`, so the run's come before the user's own.
@@ -173,7 +133,7 @@ const keep = async (s: Start): Promise<number> => {
     const words = [...s.ask.rest.slice(0, cut), ...s.ask.settings, ...own, ...s.ask.rest.slice(cut)]
     // Each server leads a group of its own (`detached`), so a terminal's Ctrl-C reaches the run
     // alone, and what a server started can be ended with it.
-    const child = spawn(process.execPath, ['--import', HOOK, s.file, ...words], { env: { ...process.env, FERO_RUN: s.run }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], detached: true })
+    const child = spawn(process.execPath, ['--import', HOOK, s.file, ...words], { env: joining(s.run), stdio: ['ignore', 'pipe', 'pipe', 'ipc'], detached: true })
     v.child = child
     v.wasUp = false
     to(v, 'starting')
@@ -268,7 +228,7 @@ const keep = async (s: Start): Promise<number> => {
         }
       } else if (!said && h === null && Date.now() - v.since > QUIET_MS) {
         said = true
-        tell(v.n, 'waiting', `not up yet: ${path.basename(s.file)} must call fero.server(), and the rows of a server that was killed are free after about 10 s`)
+        tell(v.n, 'waiting', `not up yet: ${path.basename(s.file)} must open a resource with server: true, and the rows of a server that was killed are free after about 10 s`)
       }
       await sleep(LOOK_MS)
     }

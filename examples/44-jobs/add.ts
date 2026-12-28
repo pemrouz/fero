@@ -1,7 +1,6 @@
 // Adds a job for each address, and shows how each one ends: node add.ts Pune Cairo Lima ''
 import { fero } from '../../server/index.ts'
 
-const link = await fero.connect()
 const jobs: any = await fero('jobs')
 
 await Promise.all(process.argv.slice(2).map(async (address) => {
@@ -17,4 +16,4 @@ await Promise.all(process.argv.slice(2).map(async (address) => {
     })
   })
 }))
-link.close()
+await jobs.close()

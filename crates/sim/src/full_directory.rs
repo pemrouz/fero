@@ -639,7 +639,7 @@ impl FullWorld {
         // A listing's name is right when its id is the one the store holds
         // for it (spec/HEAL.md 2.3).
         let named = |id: &[u8; 16]| {
-            let mut names = self.cfg.resources.iter().copied().chain([EXTRA, "#sessions", "#groups"]);
+            let mut names = self.cfg.resources.iter().copied().chain([EXTRA, "#sessions"]);
             names.find(|n| self.id(n) == *id).map_or_else(|| format!("{id:02x?}"), String::from)
         };
         let mut want: Vec<([u8; 16], &str, u32)> = Vec::new();

@@ -82,8 +82,7 @@ fn three_servers_keep_counting_through_twenty_kills() {
             }),
             "seed {seed} round {round}: no commit read"
         );
-        procs[k] = Proc::start(dirs[k].path(), &hosts, k, LEASE);
-        assert!(until(|| procs[k].up()), "seed {seed} round {round}: server {k} is not up");
+        procs[k] = Proc::start_up(dirs[k].path(), &hosts, k, LEASE);
         assert!(
             until(|| procs[k].at()[0] >= commit),
             "seed {seed} round {round}: server {k} applied {} of {commit}",
@@ -236,8 +235,7 @@ fn both_leaders_go_to_the_server_the_switch_names() {
 fn bare_reads_input_with_no_line_end_in_little_room() {
     let hosts = ports(1);
     let dir = Scratch::new();
-    let mut p = Proc::start(dir.path(), &hosts, 0, &[("FERO_BARE_ASKS", "1")]);
-    assert!(until(|| p.up()), "up");
+    let mut p = Proc::start_up(dir.path(), &hosts, 0, &[("FERO_BARE_ASKS", "1")]);
     let zeros = vec![0u8; 1 << 20];
     let stdin = p.stdin.as_mut().unwrap();
     for _ in 0..256 {
@@ -266,8 +264,7 @@ fn bare_runs_with_its_tape_off_and_refuses_another_value() {
     let status = bad.child.wait().unwrap();
     assert_eq!(status.code(), Some(2), "another value is refused");
     assert!(until(|| bad.errs().iter().any(|l| l.contains("FERO_BARE_TAPE"))), "{:?}", bad.errs());
-    let p = Proc::start(dir.path(), &hosts, 0, &[("FERO_BARE_TAPE", "off")]);
-    assert!(until(|| p.up()), "up");
+    let p = Proc::start_up(dir.path(), &hosts, 0, &[("FERO_BARE_TAPE", "off")]);
     assert!(until(|| p.leads(0) && p.leads(1)), "it leads both groups");
     let mut l = Load::new(load::Opts::new(PROJECT, &hosts, NAME, 0x7470));
     l.run(20, &AtomicBool::new(false), true).unwrap();
@@ -320,6 +317,24 @@ fn a_start_on_a_taken_port_is_tried_again_on_fresh_ports() {
     drop(held);
 }
 
+/// The same for a server started again on the port it had: it cannot move,
+/// so its start is tried until the port is free.
+#[test]
+fn a_restart_that_meets_a_taken_port_is_tried_until_it_is_free() {
+    let (dir, hosts) = (Scratch::new(), ports(1));
+    let held = std::net::TcpListener::bind(&hosts[0]).unwrap();
+    let start = Instant::now();
+    let free = Duration::from_secs(1);
+    let holder = thread::spawn(move || {
+        thread::sleep(free);
+        drop(held);
+    });
+    let p = Proc::start_up(dir.path(), &hosts, 0, LEASE);
+    assert!(start.elapsed() >= free, "it came up on a port that was taken");
+    holder.join().unwrap();
+    p.stop();
+}
+
 #[test]
 fn two_servers_restarted_with_the_third_down_elect() {
     let dirs: Vec<Scratch> = Scratch::cluster(3);
@@ -330,8 +345,7 @@ fn two_servers_restarted_with_the_third_down_elect() {
     for p in &mut procs {
         p.kill();
     }
-    let two: Vec<Proc> = (0..2).map(|i| Proc::start(dirs[i].path(), &hosts, i, LEASE)).collect();
-    assert!(until(|| two.iter().all(Proc::up)), "the two are up");
+    let two: Vec<Proc> = (0..2).map(|i| Proc::start_up(dirs[i].path(), &hosts, i, LEASE)).collect();
     assert!(until(|| two.iter().any(|p| p.leads0().is_some())), "the two elect no leader of group 0");
     for (i, d) in dirs.iter().take(2).enumerate() {
         let nodes = files_under(d.path(), "node-2-0");
@@ -395,8 +409,7 @@ fn bare_s_threads_switch_picks_where_the_groups_run_and_meters_each() {
         if let Some(t) = threads {
             env.push(("FERO_BARE_THREADS", t));
         }
-        let mut p = Proc::start(dir.path(), &hosts, 0, &env);
-        assert!(until(|| p.up()), "up");
+        let mut p = Proc::start_up(dir.path(), &hosts, 0, &env);
         assert!(until(|| p.leads(0) && p.leads(1)), "it leads both groups");
         // Rows in partitions of their own land in both groups, so a frame
         // of 8 asks is mostly split between the group threads.

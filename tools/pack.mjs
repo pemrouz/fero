@@ -60,8 +60,7 @@ if (vm.SourceTextModule === undefined) {
 
 /**
  * The package's entries (spec/SHELL.md 2.12): on Node, what an example imports,
- * `server/index.ts` (`fero`, with `fero.spawn`, `fero.server`, `fero.connect` and `fero.derive` on
- * it); in any other place, the client's open.
+ * `server/index.ts` (`fero`, with `fero.spawn` and `fero.derive` on it); in any other place, the client's open.
  */
 const EXPORTS = { '.': { node: './server/index.js', default: './client/src/index.js' } }
 /** The command, `fero` (cli/DESIGN.md), and the file it loads into each server it starts. */
@@ -312,8 +311,7 @@ const MUST = ${JSON.stringify(MUST)}
 const at = ${JSON.stringify(at + path.sep)}
 const viaName = await import('fero')
 for (const k of MUST['./server/index.js']) assert.equal(typeof viaName[k], 'function', 'fero on Node exports ' + k)
-assert.equal(typeof viaName.fero.spawn, 'function', 'fero.spawn is there')
-for (const k of ['server', 'connect', 'derive']) assert.equal(typeof viaName.fero[k], 'function', 'fero.' + k + ' is there')
+for (const k of ['spawn', 'derive']) assert.equal(typeof viaName.fero[k], 'function', 'fero.' + k + ' is there')
 for (const k of ['startShell', 'stopShell', 'health', 'startClient', 'stopClient', 'derive']) assert.equal(viaName[k], undefined, 'the entry no longer exports ' + k)
 for (const [file, names] of Object.entries(MUST)) {
   const m = await import(pathToFileURL(at + file.slice(2)).href)

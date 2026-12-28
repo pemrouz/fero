@@ -2,7 +2,6 @@
 import { fero } from '../../server/index.ts'
 
 const name = process.argv[2] ?? 'ann'
-await fero.connect()
 const here: any = await fero('here')
 
 here.data.connect((rows: any) => { console.log('here:', Object.keys(rows).sort().join(', ')) })

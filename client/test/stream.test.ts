@@ -172,6 +172,25 @@ test('a caller-supplied stream: its numbers rise and skip, and before names the 
   assert.throws(() => s.client.write(res, [k], 'update', 3, undefined, { stream: st, number: 9n }), RangeError)
 })
 
+test('a deriver\'s stream passes over no hole: a write made after one that left no record names it, so it cannot land first (stream-numbers.2)', async () => {
+  // Each stream has a write out, and its answer, a refusal that leaves no record, is read in the
+  // turn that sends the stream's next write.
+  for (const [id, before] of [[0x79n, 0n], [MARK_STREAM | 0x79n, 256n]] as const) {
+    const { s, res } = await manual()
+    const st = s.client.stream(id)
+    const k = keyIn(0)
+    const first = s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 256n }) as Handle<Ack>
+    await settle()
+    const g = s.last()
+    s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: 512n })
+    s.reply(g, { code: 71 })
+    s.flush()
+    await settle()
+    assert.deepEqual(await codeOf(first), ['disk-full', 'refused'])
+    assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before].map(BigInt), [512n, before])
+  }
+})
+
 test('a caller-supplied stream: unknown sends the write again with the same number', async () => {
   const { s, res } = await manual()
   const st = s.client.stream(0x78n)
