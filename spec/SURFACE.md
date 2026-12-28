@@ -275,7 +275,7 @@ Open: how a one-box store deletes only if equal, which needs a lock where its cr
 
 - **No cargo.** The list, a write's steps and a call run again read the files alone. The proof that a recording is whole replays the kernel through the WASM build of `sim`, which gains one export, `real_replay`: a life's `node-<E>-<k>` files and each kernel thread's tape, each replayed alone, then the line's view made again from the front thread's record (SHELL 2.9, 2.15). So the package carries `debug/` and one `.wasm` file.
 - **Calls on a real run** need nothing new on the tape: each is held to its own order of events. They need the run's stream id drawn from the call (pick 9), and `ctx`'s ids and times as 2.7 has them.
-- **The last call.** An error nothing catches ends the server's process, and today the call that threw it is lost with the tape's last buffer. The server hands its tape over as the process exits.
+- **The last call.** **Built.** An error nothing catches ends the server's process; the shell first stops the server cleanly, so the tape keeps the call that threw it (SHELL 2.8).
 - **A call tree.** Running a call again runs the calls it made and those that made it. Each callee's new end is fed to its caller until nothing moves, with a cap on the passes that names what did not settle.
 - **Repeatable or not.** Each call is run twice first; the words are the owner's (7.3 item 5).
 

@@ -347,6 +347,7 @@ A client's plain write makes no line call. With nothing listening, all it costs 
 
 - **App code inside a turn**, a local reader's callback or a listener on `data`, runs in a fault boundary: one line of the fault printer, and the turn goes on (`fault.1`). The kernel folds the rows and runs no app code, so no throw stops the fold (`fold-all.4`).
 - **A handler's throw** answers its caller (2.9), and prints nothing.
+- **A throw nothing catches**, in a timer a handler set say, ends the process as Node.js ends any. The shell first stops the server cleanly at the process's `exit`, so the tape keeps that call ([SHELL 2.8](../spec/SHELL.md), "The live main thread").
 - **An item that does not read**, or names something never made, is Node's fault or the line's. It throws out of the turn, and the live process stops.
 
 #### The hand-in at the end
@@ -355,7 +356,7 @@ A client's plain write makes no line call. With nothing listening, all it costs 
 
 Any other line call, a close too, may come between turns. It is the next input.
 
-`server/test/turn.test.ts` and `server/test/shell.test.ts` hold this section.
+`server/test/turn.test.ts`, `server/test/shell.test.ts` and, on a live server in a child process, `server/test/exit.test.ts` hold this section.
 
 ### 2.8 The seam to `data`'s backing
 
