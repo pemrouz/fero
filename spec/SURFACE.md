@@ -459,7 +459,7 @@ The judge's steps and tables are in the kernel's [DESIGN](../crates/kernel/DESIG
 
 ### 5.7 Config
 
-On a page of its own, [CONFIG.md](CONFIG.md): the keys, their layers and the reader's picks, under the same numbers.
+On a page of its own, [CONFIG.md](CONFIG.md): the keys, their layers, the reader's picks under the same numbers, and when a number is a key.
 
 ### 5.8 Batches
 

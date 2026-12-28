@@ -31,3 +31,5 @@ The runs were steady: the three at each wait lie within 1.6 % of each other, and
 ## Answer
 
 2026-12-28: A, recorded as V5-92 (docs/DECISIONS.md). The wait is 5 ms by default, and is not a key of the server's config until an app needs another value.
+
+Later that day the owner asked for a key instead: `deliver.wait.ms`, recorded as V5-93.

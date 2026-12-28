@@ -1132,3 +1132,17 @@ Consequences:
 - A busy subscriber sees each change up to 5 ms later. A delivery after a quiet spell, an answer and a picture go at once.
 - PERF-11 is read with the wait from now on. A test row that times deliveries sets its own wait.
 - The laptop's wait step has done its work and goes.
+
+## V5-93 — Numbers that tune a server are config keys: the delivery wait, the link threads and the spin (2026-12-28; the owner's ask, then the owner's yes to the list)
+
+Context: V5-92 made the wait 5 ms, with no config key until an app needs another value. The owner asked instead that settings like it be config that power users and agents can change, and then took the builder's list of built-in numbers worth a key, with today's defaults.
+
+Decision:
+1. Three keys, each this process's, from every layer, with no name rung: `deliver.wait.ms` (whole ms, 0 to 1000; 5), `link.threads` (1, 2 or 4; 2) and `spin.us` (whole µs, 0 to 1000; 50; 0 ends the wake's window too). This replaces V5-92's "no key".
+2. From now on each number fero is built with is weighed for a key when it is built, by the rule in [CONFIG.md](../spec/CONFIG.md), "When a number is a key".
+3. A key's name is a word users read, so the owner names these three; the builder's names stand until then.
+4. The member ping waits for healing, bounded there by the election timer.
+
+Consequences:
+- The config reader reads keys of several words: dotted in a flag or a file, `_` in a variable, objects in a file or a call. A key's first word is no name's rung.
+- Config has a page of its own, spec/CONFIG.md, which was SURFACE 5.7, with its picks under the same numbers.

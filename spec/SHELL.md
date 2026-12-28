@@ -147,7 +147,7 @@ Each input is one step of Node, and Node seals the open batches at its end, unle
 
 #### The spin
 
-With nothing to step, the loop spins `spin_ns` (50 µs) before it parks, and after a wake for `after_wake_ns` (500 µs), so the calls the wake brings find it awake. It does not spin after ticks alone, nor for asks held back by a pause. Under several kernel threads, a thread whose copies lead no group keeps no window and no spin before a park: its take is made ahead (2.15) and writes go to leaders, so only a read or a Raft message finds it parked.
+With nothing to step, the loop spins `spin_ns` (50 µs; config `spin.us`) before it parks, and after a wake for `after_wake_ns` (500 µs), so the calls the wake brings find it awake. It does not spin after ticks alone, nor for asks held back by a pause. Under several kernel threads, a thread whose copies lead no group keeps no window and no spin before a park: its take is made ahead (2.15) and writes go to leaders, so only a read or a Raft message finds it parked.
 
 #### With several kernel threads
 
@@ -498,7 +498,7 @@ The loop is edge-triggered. So an accept that fails for any reason but `WouldBlo
 
 | Dial (`links::Dials`) | Value | What it sets |
 |---|---|---|
-| `threads` | 2 (1, 2 or 4) | the link threads (provisional; 5.5) |
+| `threads` | 2 (1, 2 or 4) | the link threads; config `link.threads` ([CONFIG](CONFIG.md)) |
 | `ping_ms` | 100 | one dial with Node's; a link is silent after 10 times it |
 | `redial_ms` | 100 | the wait before a member is dialled again |
 | `read`, `pass` | 64 KiB, 1 MiB | the most one read call takes, and one link in one pass, so a busy link does not hold up the others |
