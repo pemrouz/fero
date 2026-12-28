@@ -46,8 +46,7 @@ await check(import.meta, async (t) => {
     failed += Number(/failed (\d+)$/.exec(g.lines.at(-1) ?? '')?.[1])
   }
   const total = Object.values(sent).reduce((all, n) => all + n, 0)
-  // On a busy machine the sums may be far behind. They must be right, not quick.
-  await until('every reading answered is counted', () => counted() >= total, 60)
+  await until('every reading answered is counted', () => counted() >= total)
   if (failed === 0) same('the sums', { ...sums }, sent)
   same('the sums that miss an answered reading', Object.keys(sent).filter((key) => !((sums[key] ?? 0) >= (sent[key] ?? 0))), [])
   same('the sums hold no more than was sent', counted() <= total + failed * most, true)
