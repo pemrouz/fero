@@ -13,8 +13,9 @@
 //! (spec/HEAL.md 2.13); its ends and its up are counted for the directory
 //! host ([`crate::dirhost::Watch`]).
 //!
-//! Link thread `t` of `n` numbers its links `t + 1`, `t + 1 + n` and so on,
-//! so a link's thread is `(link - 1) mod n` ([`thread_of`]). On every link
+//! Link thread `t` of `n` numbers a link `t + 1 + k * n`, `k` the links the
+//! server opened before it, so a link's thread is `(link - 1) mod n`
+//! ([`thread_of`]) and a newer link has the higher number. On every link
 //! it writes this server's `HELLO` first. Each link's bytes go through its
 //! [`Inbound`] (`link.rs`): whole frames cut by length, the peer's `HELLO`
 //! checked, each later frame read into its parts. The link's up, its frames
@@ -373,6 +374,9 @@ struct Counts {
     closes: [AtomicU64; CLOSES],
     /// The links each thread holds.
     links: Vec<AtomicUsize>,
+    /// The link numbers taken, over all the threads, so a link opened later
+    /// has the higher number whichever threads hold the two (`links.1`).
+    taken: AtomicU64,
     /// The dials made.
     dials: AtomicU64,
     /// Outside asks marked `forbidden`: a write or a call in stream 0.
@@ -485,6 +489,7 @@ impl Links {
         let counts = Arc::new(Counts {
             closes: Default::default(),
             links: (0..threads).map(|_| AtomicUsize::new(0)).collect(),
+            taken: AtomicU64::new(0),
             dials: AtomicU64::new(0),
             forbidden: AtomicU64::new(0),
             hold: AtomicBool::new(false),
@@ -543,7 +548,6 @@ impl Links {
                 dials: d,
                 counts: Arc::clone(&counts),
                 stop: Arc::clone(&stop),
-                taken: 0,
                 conns: BTreeMap::new(),
                 slots,
                 woke: false,
@@ -786,8 +790,6 @@ struct Worker {
     dials: Dials,
     counts: Arc<Counts>,
     stop: Arc<AtomicBool>,
-    /// The link numbers taken so far.
-    taken: u64,
     conns: BTreeMap<u32, Conn>,
     slots: Vec<Slot>,
     /// Something went up this pass: the kernel threads are unparked.
@@ -961,10 +963,9 @@ impl Worker {
     /// The next link number, if one is left below 2^30, under Node's
     /// `DIRECTORY` and local bits.
     fn number(&mut self) -> Option<u32> {
-        let link = u64::from(self.t) + 1 + self.taken * u64::from(self.n);
-        let link = u32::try_from(link).ok().filter(|l| l & (LOCAL | kernel::DIRECTORY) == 0)?;
-        self.taken += 1;
-        Some(link)
+        let taken = self.counts.taken.fetch_add(1, Ordering::Relaxed);
+        let link = u64::from(self.t) + 1 + taken * u64::from(self.n);
+        u32::try_from(link).ok().filter(|l| l & (LOCAL | kernel::DIRECTORY) == 0)
     }
 
     /// Takes every link waiting at the listener, each to the thread with

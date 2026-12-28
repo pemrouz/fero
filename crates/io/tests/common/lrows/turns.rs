@@ -13,6 +13,7 @@ pub const TURN_ROWS: &[(&str, Row)] = &[
     ("a_link_that_waits_again_and_again_is_not_read_ahead", a_link_that_waits_again_and_again_is_not_read_ahead),
     ("frames_behind_a_wait_go_up_though_the_peer_has_left", frames_behind_a_wait_go_up_though_the_peer_has_left),
     ("a_kernel_close_reaches_a_slow_client_that_still_sends", a_kernel_close_reaches_a_slow_client_that_still_sends),
+    ("a_members_newer_link_wins_on_any_link_thread", a_members_newer_link_wins_on_any_link_thread),
 ];
 
 /// The resource the routed rows open.
@@ -135,5 +136,40 @@ fn a_kernel_close_reaches_a_slow_client_that_still_sends() -> Result<(), String>
     let got = read_frame(&mut c);
     check!(got.as_ref().ok() == Some(&big), "the last frame was lost: {:?}", got.err());
     check!(matches!(c.read(&mut [0; 1]), Ok(0)), "no clean end after the last frame");
+    side.stop()
+}
+
+/// `links.1`: a member's newer link replaces its older one, whichever link
+/// threads hold them. Client links that came and went leave one thread
+/// ahead of the other, and a real Node keeps the higher number.
+fn a_members_newer_link_wins_on_any_link_thread() -> Result<(), String> {
+    let hosts = ports(2);
+    let lo = lower_of_two(&hosts);
+    let mut side = Side::start(&hosts, 1 - lo, QUIET, 64)?;
+    let addr = side.links().local_addr();
+    let (mut node, mut tape, mut out) = real_node(&hosts, 1 - lo);
+    // One client stays on thread 0, and one comes to thread 1 and leaves.
+    let mut stays = connect(addr);
+    their_hello(&mut stays)?;
+    let mut leaves = connect(addr);
+    their_hello(&mut leaves)?;
+    drop(leaves);
+    check!(side.until(WAIT_MS, |s| s.links().held() == [1, 0]), "held {:?}", side.links().held());
+    let mut links = Vec::new();
+    for k in 0..2 {
+        let mut s = connect(addr);
+        their_hello(&mut s)?;
+        s.write_all(&member_hello(&hosts, lo, 1)).unwrap();
+        check!(side.until(WAIT_MS, |s| s.m.len() > k), "link {k} did not come up");
+        links.push(s);
+        let Arrived::Up { link, hello } = &side.m[k] else { return Err(format!("no up: {:?}", side.m[k])) };
+        node.step(NodeIn::LinkUp { link: *link, hello }, &mut tape, &mut out);
+        for (link, code) in std::mem::take(&mut out.closed) {
+            side.send(Out::Close { link, code });
+        }
+    }
+    let ups = ups(&side.m);
+    check!(!ended_within(&mut links[1], 300), "the newer link was closed, the older kept: links {ups:?}");
+    check!(ended_within(&mut links[0], WAIT_MS), "the older link stayed open: links {ups:?}");
     side.stop()
 }
