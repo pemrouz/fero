@@ -51,7 +51,7 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   crash: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], points: true },
   two: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1] },
   methods: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
-  // `derive` with server 0's pause (and an 8 KB ring, the Rust half's, which
+  // `derive` with server 0's pause (and a small ring, the Rust half's, which
   // the module gives: `Sim.flowDial`); `cut` with server 1's deriver too.
   behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind', after: 16 },
   cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', points: true },
@@ -322,7 +322,7 @@ export class Sim {
     this.#run.config = config
     this.#run.seed = seed
     // The cap each Node of the seed is made with: the dial's, else the configuration's own, as the
-    // module gives it (8 KB on `behind`, `cut` and `cut-one`, 1 KB on `churn`), else flow's, which is
+    // module gives it (8 KB on `behind` and `cut-one`, 1 KB on `cut` and `churn`), else flow's, which is
     // none here. A trace's run.txt then holds it; a replay makes each Node with its configuration's
     // dials and a ring cap run.txt names.
     const own = this.flowDial(config, 0)

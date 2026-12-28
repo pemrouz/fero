@@ -247,13 +247,13 @@ impl FullConfig {
     /// one name outside Rust (the deriver's page, 5.1).
     pub const TWO: FullConfig = FullConfig { name: "two", ..FullConfig::BASE };
 
-    /// `behind`, `cut` and `cut-one`: `derive` with `flow`'s ring at 8 KB,
-    /// where the deriver pauses past the ring outside Rust; in the two cut
-    /// rows the runner has the world cut the source's log (the deriver's
-    /// page 5.1).
+    /// `behind`, `cut` and `cut-one`: `derive` with `flow`'s ring at 8 KB, at
+    /// 1 KB on `cut`, where the deriver pauses past the ring outside Rust; in
+    /// the two cut rows the runner has the world cut the source's log (the
+    /// deriver's page 5.1).
     pub const BEHIND: FullConfig = FullConfig { name: "behind", ring_cap: 8 << 10, ..FullConfig::BASE };
     /// See [`FullConfig::BEHIND`].
-    pub const CUT: FullConfig = FullConfig { name: "cut", ring_cap: 8 << 10, ..FullConfig::BASE };
+    pub const CUT: FullConfig = FullConfig { name: "cut", ring_cap: 1 << 10, ..FullConfig::BASE };
     /// See [`FullConfig::BEHIND`].
     /// `cut-one` crashes as `crash` does, so its lives run records again
     /// (at `derive`'s rate no write was told `skipped`).

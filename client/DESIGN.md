@@ -379,7 +379,7 @@ Checked in this order:
 5. A slot or partition that is not the group's: `bad-cursor`.
 6. The fold is behind the cursor: `retry`, so the reader finds a copy that is not (`subscribe.2`, `subscribe.5`, `subscribe.7`). A slot that a cursor leaves out reads as sequence 0.
 
-Then it joins. In state mode a one-time read, an empty cursor, or a cursor below the ring's floor in some slot gets a picture; any other starts at the first batch with a record past its cursor. In log mode an empty cursor joins at the ring's end, from now on; one the ring covers starts in the ring; one below it reads the log.
+Then it joins. In state mode a one-time read, an empty cursor, or a cursor below the ring's floor in some slot gets a picture; any other starts at the first batch with a record past its cursor. In log mode an empty cursor joins at the ring's end, from now on; one at or past the last change the ring dropped in every slot starts in the ring, since a dropped outcome or bare mark is nothing missed; one below it reads the log.
 
 #### Reading the log below the ring
 

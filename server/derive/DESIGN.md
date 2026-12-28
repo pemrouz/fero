@@ -210,7 +210,7 @@ The server ends a log reader with `expired` when the source's log no longer hold
 
 #### Below the ring
 
-`flow` keeps each group's recent batches in a ring of `RING_CAP`, 4 MiB. A log reader below the ring is fed from the group's log (V5-49 item 4). Node says what it needs (`Node::feeds()`), and its host gives it as `NodeIn::Log`: first where the log starts and what was cut, then the batches in order. While other inputs wait, a host gives at most `PAST_CAP`, 1 MiB, of these batches in a row, so a long log does not hold a group's other work. The reader hears `expired` only where the log itself was cut past a change its cursor has not reached. A cut past outcomes and bare marks alone, which are no records to a deriver, ends nothing: its done mark stays at the last change before them, and every slot that holds another deriver's done marks has such a tail.
+`flow` keeps each group's recent batches in a ring of `RING_CAP`, 4 MiB. A log reader below the ring is fed from the group's log (V5-49 item 4). Node says what it needs (`Node::feeds()`), and its host gives it as `NodeIn::Log`: first where the log starts and what was cut, then the batches in order. While other inputs wait, a host gives at most `PAST_CAP`, 1 MiB, of these batches in a row, so a long log does not hold a group's other work. The reader hears `expired` only where the log itself was cut past a change its cursor has not reached. A cut past outcomes and bare marks alone, which are no records to a deriver, ends nothing: its done mark stays at the last change before them, and every slot that holds another deriver's done marks has such a tail. The ring is read the same way: a cursor past the last change it dropped is not below it.
 
 **Not built yet: the live shell does not feed a reader below the ring.** Only the test world gives `NodeIn::Log`, and only it holds `PAST_CAP`. On a live server a deriver whose cursor is below the ring waits for ever (7.2 item 8). The live journal is never cut yet either ([HEAL](../../spec/HEAL.md) 2.10 designs the trim), so a live deriver never sees `expired`.
 
@@ -321,10 +321,10 @@ The full-stack world ([server](../DESIGN.md) 5.1) runs a deriver named `world` f
 | `crash` | `derive`, with server crashes three times as likely |
 | `two` | derivers of one name on servers 0 and 1 |
 | `behind` | `derive`, with an 8 KB ring that the deriver falls below |
-| `cut` | derivers on servers 0 and 1, the same ring, and `orders`' log cut |
-| `cut-one` | server 0's deriver alone, the same ring and cut, and `crash`'s crash rate |
+| `cut` | derivers on servers 0 and 1, a 1 KB ring, and `orders`' log cut |
+| `cut-one` | server 0's deriver alone, `behind`'s ring, `cut`'s cut, and `crash`'s crash rate |
 
-In the last three, each life of server 0 stops its deriver after `fn` ran some records (`PAUSE_AFTER`: 16 on `behind` and `cut-one`, 4 on `cut`), writes 64 rows of its own to `orders`, in the cut rows asks the world to cut the log, and derives again at once. The missing wait is on purpose: on `cut` it lets server 1's marks pass the cut between two reads, which is how a jump comes about.
+In the last three, each life of server 0 stops its deriver after `fn` ran some records (`PAUSE_AFTER`: 16 on `behind` and `cut-one`, 4 on `cut`), writes 64 rows of its own to `orders`, in the cut rows asks the world to cut the log, and derives again at once. The missing wait is on purpose: on `cut` it lets server 1's marks pass the cut between two reads, which is how a jump comes about. Its ring holds about two batches, since the few records server 1's marks leave to read must be past it.
 
 A cut goes to the lowest index applied by the copies that are up, and never moves down. It is the log as a reader sees it: Raft's own log and the disks keep their entries.
 
@@ -370,7 +370,7 @@ Each run prints `reach <config>: ...` on the error stream. On five rows (`crash`
 | (h) a stop with `expired` | `cut-one` |
 | (i) a reader fed from the log below the ring, in a seed with no stop | `behind` |
 
-(g) is the thin one: 38 jumps in `cut`'s 1,000 kept seeds. A jump needs the twin's done mark to pass the cut between two reads, so `derive-loop.6` and `.7`, which only a jump reaches, are red in no seed of the first 20.
+(g) is the thin one: 23 jumps in `cut`'s 1,000 kept seeds. A jump needs the twin's done mark to pass the cut between two reads, so `derive-loop.6` and `.7`, which only a jump reaches, are red in no seed of the first 20.
 
 ### 5.4 Event tables
 
@@ -445,7 +445,7 @@ Run these by hand after a change here:
 
 ### 7.2 Open points
 
-- **1. What a user's `changes()` reader gets for an outcome and a bare mark in the log.** The deriver passes over both. Slice 4's reader must say whether it hides them or shows them. Closes on [SURFACE](../../spec/SURFACE.md), with that reader.
+- **1. What a user's `changes()` reader gets for an outcome and a bare mark in the log.** The deriver passes over both. Slice 4's reader must say whether it hides them or shows them. If it shows them, the ring and the cut must count them for it, where they count changes alone now (2.7). Closes on [SURFACE](../../spec/SURFACE.md), with that reader.
 - **4. A failure that comes back in every life.** The next life runs the same record and fails the same way, about ten times a second, with a line each time and no progress. No output is lost. An `fn` that always throws on one record does it, and so does a write refused for a reason that is not on the row. `too-large` is one such: the kernel logs it for an op that takes its row past 64 MiB, but `ON_ROW` does not hold it. An app's own rules (slice 4) will add more. Closes with `too-large` in the list, and an answer for the rest: a longer pause, or a stop for good.
 - **5. The trim must know each slot's last change.** What a log gives a reader below the ring names each slot's last change it cut (2.7). The world reads it out of the entries. A live server has only what its snapshot holds, which is each slot's sequence, outcomes and bare marks counted: with that, a deriver whose source ends in one stops for good with nothing missed. Closes when the snapshot holds the last change beside the sequence ([HEAL](../../spec/HEAL.md) 2.10), before the live trim is built.
 - **8. A live reader below the ring waits for ever.** `crates/io` and `crates/node` never call `Node::feeds()` or give `NodeIn::Log`, so a deriver started on a source with more than 4 MiB of log past its cursor gets nothing and prints nothing. Closes when the kernel thread reads the batches from the consensus log or the journal reader and feeds them, with a live test of a deriver that starts below the ring.

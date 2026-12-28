@@ -177,6 +177,18 @@ if TURNS_BASE="$fake/b" sh "$here/turns.sh" "$fake/bo" perf09 base >"$fake/badd.
   exit 1
 fi
 want badd.txt "FAIL turns: base's dials file holds one line of dials, name=value,... with no space"
+# turns.sh: each round starts one form later than the last, so no form always runs after the same one.
+mkdir -p "$fake/o"
+for name in one-1 group-1 shared-1 one-2 group-2 shared-2; do
+  printf 'pin perf09\nperf09: answered 2500000 over seconds 3 to 13, 250000 a second, from 64 of 64 sessions\nstatus 0\n' >"$fake/o/$name.txt"
+done
+TURNS_ROUNDS=2 sh "$here/turns.sh" "$fake/o" perf09 one group shared >"$fake/order.txt" 2>&1 || true
+got=$(sed -n 's/^turns: \(.*\) ran already$/\1/p' "$fake/order.txt" | tr '\n' ' ')
+if [ "$got" != "one-1 group-1 shared-1 group-2 shared-2 one-2 " ]; then
+  cat "$fake/order.txt"
+  echo "FAIL pins selftest: turns.sh ran its rounds as $got"
+  exit 1
+fi
 # turns.py: a form on half the processors against the base so placed, with the writes a batch beside.
 mkdir -p "$fake/o"
 for form in base shared base-own shared-own; do

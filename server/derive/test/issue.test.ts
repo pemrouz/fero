@@ -335,6 +335,50 @@ test('after a stop nothing more is issued and the hook refuses; a write already 
   assert.deepEqual(l.ends, [], 'a stop from the loop is not reported back to it')
 })
 
+test('after a stop a write that leaves no record ends the later ones of its slot, which would meet gap for ever (stream-numbers.2)', async () => {
+  const l = await life({ manual: true })
+  const e = hookOf(l, 1, 1)
+  const [a, b] = [l.t.set([K0], 1, { from: e }), l.t.set([K0], 2, { from: e })]
+  for (const h of [a, b]) h.then(undefined, () => undefined)
+  await go(l.s)
+  l.iss.stop(new Error('stopped'))
+  l.s.reply(asks(l.s)[0] as Got, { code: 71 })
+  l.s.flush()
+  await go(l.s)
+  assert.deepEqual([(await fails(a)).code, (await fails(b)).code], ['disk-full', 'unknown'])
+  assert.deepEqual(l.ends, [])
+})
+
+test('the refusals of a life before, which the next one\'s start ended, leave the next one\'s writes alone (stream-numbers.3)', async () => {
+  const l = await life({ manual: true })
+  const a = l.t.set([K0], 1, { from: hookOf(l, 1, 1) })
+  a.then(undefined, () => undefined)
+  await go(l.s)
+  l.iss.stop(new Error('stopped'))
+  l.iss = issuer(l)
+  const b = l.t.set([K0], 1, { from: hookOf(l, 1, 1) })
+  b.then(undefined, () => undefined)
+  assert.equal((await fails(a)).code, 'unknown')
+  await go(l.s)
+  await answer(l)
+  await b
+  assert.deepEqual(l.ends, [])
+})
+
+test('a new life sends a done mark below one the life before sent and never had: its done streams start again too (stream-numbers.3)', async () => {
+  const l = await life({ manual: true })
+  l.iss.ran(2, 5, true)
+  await go(l.s)
+  await answer(l, 0, 71)
+  assert.equal((l.ends[0] as FeroError).code, 'disk-full')
+  // Its cursor is an older done mark, so it runs older records again, one by one.
+  l.iss = issuer(l)
+  l.iss.ran(2, 4, true)
+  await go(l.s)
+  assert.deepEqual(donesSent(l.s), [[2, 5n], [2, 4n]])
+  assert.equal(l.ends.length, 1, 'the second life goes on')
+})
+
 test('the client\'s own refusals of a write never sent, timeout and closed, end the life: its number is a hole (derive-loop.9)', async () => {
   // Every link down and never up again: the write is never sent, and times out.
   const l = await life({ manual: true })

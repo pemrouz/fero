@@ -195,16 +195,17 @@ test('a kept trace of a cut seed names the ring the module gives its configurati
     await r.load()
     // The world's TypeScript keeps no copy of a configuration's dials: the run info's ring is the
     // module's.
-    assert.equal(r.sim.flowDial('cut', 0), 8192)
+    const cap = r.sim.flowDial('cut', 0)
+    assert.notEqual(cap, r.sim.flowDial('base', 0))
     const line = await r.seed('cut', 1)
     const trace = r.tapes.trace as SeedTrace
-    assert.equal(trace.run?.ringCap, 8192, 'the run info names the config\'s ring cap')
+    assert.equal(trace.run?.ringCap, cap, 'the run info names the config\'s ring cap')
     const at = writeTrace(scratch(t), 'cut', 1, line, trace)
-    assert.match(readFileSync(path.join(at, 'run.txt'), 'utf8'), /^config cut seed 1 every 1 ring-cap 8192 /)
+    assert.ok(readFileSync(path.join(at, 'run.txt'), 'utf8').startsWith(`config cut seed 1 every 1 ring-cap ${cap} `))
     assert.doesNotMatch(replayTrace(module, readTrace(at).trace), /differs|fault/)
     // Take the cap out of the run.txt: the folder still replays, from the configuration's own dials
     // in the module.
-    writeFileSync(path.join(at, 'run.txt'), readFileSync(path.join(at, 'run.txt'), 'utf8').replace('ring-cap 8192', 'ring-cap none'))
+    writeFileSync(path.join(at, 'run.txt'), readFileSync(path.join(at, 'run.txt'), 'utf8').replace(`ring-cap ${cap}`, 'ring-cap none'))
     assert.doesNotMatch(replayTrace(module, readTrace(at).trace), /differs|fault/)
     // A ring cap the run.txt names is the one used, and it matters: another one differs.
     writeFileSync(path.join(at, 'run.txt'), readFileSync(path.join(at, 'run.txt'), 'utf8').replace('ring-cap none', 'ring-cap 1'))
