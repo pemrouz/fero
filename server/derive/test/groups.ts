@@ -16,7 +16,7 @@ export const key = (p: string, row: string): string => `${p}\n${row}`
  */
 export class Groups {
   readonly s: Script
-  readonly committed = new Map<string, GroupRow>()
+  readonly committed: Map<string, GroupRow>
   applied = new Map<string, GroupRow>()
   /** The target's marks, as call 6's marks form would give them. */
   marks: MarkAt[] = []
@@ -26,11 +26,16 @@ export class Groups {
   codes: number[] = []
   /** What each fresh point gives, in order, reached or not; a function runs at the point first, as a copy that catches up, and may throw, as a point the main thread refuses, or wait. Reached once none is left. */
   points: (boolean | (() => boolean | Promise<boolean>))[] = []
-  #epoch = 0
-  #seq = 0
+  /** Where the versions stand. */
+  readonly #at: { epoch: number, seq: number }
   #waiters: (() => void)[] = []
 
-  constructor(s: Script) { this.s = s }
+  /** With `twin`, another server's: both write the same rows, and each reads its own copy. */
+  constructor(s: Script, twin?: Groups) {
+    this.s = s
+    this.committed = twin?.committed ?? new Map()
+    this.#at = twin === undefined ? { epoch: 0, seq: 0 } : twin.#at
+  }
 
   get local(): Local {
     return {
@@ -52,15 +57,15 @@ export class Groups {
 
   /** Commits a row as another process would. */
   put(p: string, row: string, value: unknown): Parts {
-    const version = { epoch: this.#epoch, seq: ++this.#seq }
+    const version = { epoch: this.#at.epoch, seq: ++this.#at.seq }
     this.committed.set(key(p, row), { version, value })
     return version
   }
 
   /** A new leader's term: versions go on in the next epoch, their sequences from 1 again. */
   newEpoch(): void {
-    this.#epoch++
-    this.#seq = 0
+    this.#at.epoch++
+    this.#at.seq = 0
   }
 
   /** Answers each `#groups` write not yet answered, in the order sent. */
@@ -100,8 +105,8 @@ export class Groups {
   }
 }
 
-/** A server's client, its `#groups` learned, and the store behind it. */
-export const server = async (): Promise<{ s: Script, g: Groups, t: Opened }> => {
+/** A server's client, its `#groups` learned, and the store behind it: its own, or the one `twin` has. */
+export const server = async (twin?: Groups): Promise<{ s: Script, g: Groups, t: Opened }> => {
   const s = new Script()
   const t = await opened(s, 'totals')
   s.auto.writes = false
@@ -110,7 +115,7 @@ export const server = async (): Promise<{ s: Script, g: Groups, t: Opened }> => 
     s.pump()
     await settle()
   }
-  return { s, g: new Groups(s), t }
+  return { s, g: new Groups(s, twin), t }
 }
 
 /** Rounds of the client, the store's answers and, unless told not to, a take, until `ps` settle. */

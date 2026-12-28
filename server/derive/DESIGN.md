@@ -103,7 +103,7 @@ A life ends on any of these (`derive-loop.9`):
 - a batch that does not read. This is never taken for `expired`, which only the server may say (`subscribe.21`);
 - a start that fails.
 
-The life then closes its subscriptions and stops its issuer. Writes waiting behind a join reject with the error. Writes already sent are the client's: the next life's start on their stream ends them `unknown`. One line is printed. After a pause of `PAUSE_MS`, 100 ms, the next life starts from the marks. The pause sets no timer: it ends at the first tick at or past its end.
+The life then closes its subscriptions and stops its issuer. Writes waiting behind a join reject with the error. Writes already sent are the client's: the next life's start on their stream ends them `unknown`. A write that fails for a reason other than a refusal on the row ends them at once, before or after the life's end: its number may be a hole, and a later write that landed would raise the mark over it. One line is printed. After a pause of `PAUSE_MS`, 100 ms, the next life starts from the marks. The pause sets no timer: it ends at the first tick at or past its end.
 
 Three things stop a deriver for good: `stop()`, a name part another name holds (2.3), and records cut from the source's log before it ran them (2.7). `stop()` ends the running life, start or pause, writes nothing after, and resolves once the life has ended. After it, `derive()` may start the name again.
 
@@ -415,7 +415,7 @@ Each run prints `reach <config>: ...` on the error stream. On five rows (`crash`
 ### 5.4 Event tables
 
 - **The kernel's**, KM1 to KM7 in `crates/sim/src/kernel_events.rs`: a marked write, its repeat, its refusals on the row, a bare mark, what is left out, the view, and a new leader's table. `cargo test --release -p sim` and `sim-run kernel-events` run them. The runs beside the plain model send no marked write, so these tables and the full-stack world are the kernel half's only cover.
-- **The deriver's**, in `server/derive/test/`: `issue.test.ts` (numbers, joins, bare and done marks), `marks.test.ts` (a life's start), `loop.test.ts` (lives, ends, `expired`), on the client's scripted server and a hand-made `#groups` (`groups.ts`).
+- **The deriver's**, in `server/derive/test/`: `issue.test.ts` (numbers, joins, bare and done marks), `marks.test.ts` (a life's start), `loop.test.ts` (lives, ends, `expired`), on the client's scripted server, a hand-made `#groups` (`groups.ts`) and a hand-made source (`source.ts`). `judge.test.ts` runs whole derivers, one or two of a name, against a target that judges as the kernel does, under seeded faults.
 - **The wiring**, in `server/test/derive.test.ts`, on the scripted line.
 
 `node tools/bite.mjs derive` runs them with each id switched off in turn.

@@ -229,6 +229,8 @@ export class Issuer {
   #rec: Rec | null = null
   /** The error the life ended with, once it has. */
   #stopped: { e: unknown } | null = null
+  /** Whether a write of this life failed off its row, which ended the life's open writes. */
+  #holed = false
   /** Who waits on the running record's joins: told when the life ends, and dropped after each wait. */
   readonly #waiting = new Set<(e: unknown) => void>()
   /** What this life sent: joins, bare marks and marked writes issued (5.6's counted pins). */
@@ -428,11 +430,17 @@ export class Issuer {
    */
   #answered(e: Entry, err: unknown): void {
     e.handle.end(false, err)
-    if (this.#stopped !== null) return
-    if (err instanceof FeroError && err.outcome === 'refused' && onRow(err)) {
+    if (err instanceof FeroError && onRow(err)) {
       // Off, nothing is printed.
-      if (!e.handle.awaited) rule('derive-loop.3', () => { this.#say(refusedLine(this.#name, err)) })
+      if (this.#stopped === null && !e.handle.awaited) rule('derive-loop.3', () => { this.#say(refusedLine(this.#name, err)) })
       return
+    }
+    // The write's number may be a hole, which the client's later writes pass over: one that landed
+    // would raise the mark over it, and the write, made again, would read as a repeat. So every
+    // open write ends here, after a stop too, but not once a later life has the streams.
+    if (!this.#holed && this.#streams.live === this) {
+      this.#holed = true
+      this.#streams.newLife()
     }
     this.#fail(err)
   }
@@ -565,7 +573,7 @@ export class Issuer {
   /**
    * The life ends (2.1 step 9): each write waiting behind a join rejects with `e`, and nothing
    * more is issued. Writes already issued are the client's; the next life's start on their
-   * stream ends them.
+   * stream ends them, or the first of them to fail off its row (`#answered`).
    */
   stop(e: unknown): void {
     if (this.#stopped !== null) return
