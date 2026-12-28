@@ -296,7 +296,7 @@ What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any
 2. **An ask's more flags** (7.5 field 14). A ttl is built (5.13); a lock rides its guard (5.16); a session tie is bit 1, with no field (5.17).
 3. **An expiry and a remove that fero made.** Built (5.13): record kind 3 with a reason byte, `ttl`, `max`, `where` or `session`. An entry of `changes()` is to show the reason.
 4. **A room write's `ASK`.** Built (5.9).
-5. **`CREDIT`** (7.6). Not drawn. Its fields stay: sub number 0 is the link, and the count is bytes (5.19 pick 1). A write's answer is to carry its group's grant (V5-95).
+5. **`CREDIT`** (7.6). Not drawn. Its fields stay: sub number 0 is the link, and the count is bytes (5.19 pick 1). A write's answer is to carry its group's grant (V5-97).
 6. **Mode 2 over a link and selector 4** (7.6 field 4, 11.8). Not drawn: the start as a version, a cursor, a count back or a time; the end place. And for `get({ fresh: true })`, a flag on a selector 3 `SUB` that makes the copy wait for a read index first.
 7. **The method table** (7.5 field 12 part 4, and field 11). Not drawn: the names, each with its declared place and kind, and the table's version.
 8. **A drop.** Not drawn: an ask kind of its own; a system body code in SHAPES 8 for the drop entry and the last home entry; `END` code `end` on each subscription of a dropped group, one of the codes a client acts on by itself (11.7); and code 92, `destroyed`, on an `ANSWER`. No byte in the dir: a copy that was down asks the store.
@@ -889,11 +889,11 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 *The grant for writes:*
 
-7. **A write's answer carries its group's grant** (V5-95): a `varint` after its last field, behind the next free flag bit (SHAPES 7.5 field 14). A refusal before judging carries none, nor does a relayed answer sent `unknown` for its length. The client holds a **grant** of 256 writes a group until a server hands one, half the queue, so a write can wait where its deadline still ends it unsent; then the last it was handed.
+7. **A write's answer carries its group's grant** (V5-97): a `varint` after its last field, behind the next free flag bit (SHAPES 7.5 field 14). A refusal before judging carries none, nor does a relayed answer sent `unknown` for its length. The client holds a **grant** of 256 writes a group until a server hands one, half the queue, so a write can wait where its deadline still ends it unsent; then the last it was handed.
 8. **At most the grant outstanding to a group** (`attempts.ts`), counting an app's write and a marked one, not a call, a bare mark or the lease's. Past it a write waits in the state `grant`, as for a lease: each later attempt of its stream, resource and slot waits behind it, so none meets `gap`. Each end frees a place for the group's oldest waiting write.
 9. **The queue stays one count for the whole client**: 512 app writes unanswered, those waiting for a grant too, and 64 MiB. Whether API.md's 512 counts the writes out is 7.3 item 32. `admission-credits.4`'s marker moves to this check.
 10. **The deadline.** Built: a write that has not left within 10 s (`WRITE_MS`) ends `timeout`, outcome `refused`, never sent (client DESIGN 2.4), and so does one waiting for its grant or in line.
-11. **The server's half** (`admission-credits.3`; V5-95). A group's leader puts its grant in each answer to a write, from its own state, with no clock or tape byte: the most while its uncommitted bytes are at most a quarter of Raft's cap (16 MiB, SHELL 2.6), then down in a line to 1 at the cap, and back as the commit catches up. The ask inbox's pause is `io`'s, which no kernel sees. The most is the key `write.grant` (V5-93: a wrong one costs only speed or delay): 256 unset, 1 to 512 (past it the queue binds).
+11. **The server's half** (`admission-credits.3`; V5-97). A group's leader puts its grant in each answer to a write, from its own state, with no clock or tape byte: the most while its uncommitted bytes are at most a quarter of Raft's cap (16 MiB, SHELL 2.6), then down in a line to 1 at the cap, and back as the commit catches up. The ask inbox's pause is `io`'s, which no kernel sees. The most is the key `write.grant` (V5-93: a wrong one costs only speed or delay): 256 unset, 1 to 512 (past it the queue binds).
 
 *Marked writes* (`srchi-marks.13`):
 
@@ -909,13 +909,13 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 - **P4** (`crates/flow/tests`): a paused link frames nothing; form 14 goes on from the ring; a drop while paused skips and frees the owed runs; a picture under way is cut at the cap. Plants: a paused link still framed; a drop moved into the queue; the picture taken at form 13's place, losing a row's newest change.
 - **C1 to C4** (`client/test/credit.test.ts`): `CREDIT` first, `SUB`s from 1; a free after the fold and its sinks, by quarters; a left sub's late messages freed, a new link at the whole W; a `SNAP` on a live sub, one change a row. Plants: a credit freed before the fold; a retry that keeps the old link's credit; late messages never freed; a fold that keeps a row's older version.
 - **C5 to C8** (`client/test/grant.test.ts`, `queue.test.ts`): the grant per group, others' writes going; the order behind a waiting write; its `timeout`, unsent; the line, and its signal. Plants: a send past the grant; a write that passes a waiting one; a waiting write sent after its deadline; a marked write refused `backpressure`; a plain write that passes the line.
-- **P5**, with V5-95's field (`crates/kernel/tests/credit.rs`): the grant at each uncommitted size, down to 1 and back. Plant: a grant not shrunk under load.
+- **P5**, with V5-97's field (`crates/kernel/tests/credit.rs`): the grant at each uncommitted size, down to 1 and back. Plant: a grant not shrunk under load.
 - **The world**, another lane's, as a patch to `world/` and `crates/sim`: the stand-in's count and forms; the `slow` link (client DESIGN 7.2 item 1); 5.1's `pace`, W drawn from 0 to 64 KiB. Monitors: `credit` (5.1); `skip`, a reader's rows after a skip are the server's at its picture's place. Seeds 1 to 200 twice, the same lines; each plant it can make turns a seed red.
 
 **The lines**, set before any run:
 - **PERF-09, PERF-11 and P4** by `perf/pins/turns.sh` against a kept base of v5 (e4f83a78): each middle no worse than the base's worst, three runs. PERF-11 also with credits on (`load --credit`), its middle no worse than the same build's worst without, in one sitting.
 - **`kernel-vs-best`**: every line as before, PK1 and PK2 over, as accepted.
-- **A plain write's count**: within 5 instructions of the base (V5-70 item 3, V5-73), counted as 5.13's on the ship build: an ask in `Group::step` and a record, at 1 and 64 writers, a million rows and PK2's, and a follower's record. With V5-95's field, the same 5. Met *(counted)* as 5.13 counts (`Group::step`): −0.06 to +0.25. At Node's door the field costs 44.2 a write (`tieds/time.rs`, `Node::run`).
+- **A plain write's count**: within 5 instructions of the base (V5-70 item 3, V5-73), counted as 5.13's on the ship build: an ask in `Group::step` and a record, at 1 and 64 writers, a million rows and PK2's, and a follower's record. With V5-97's field, the same 5. Met *(counted)* as 5.13 counts (`Group::step`): −0.06 to +0.25. At Node's door the field costs 44.2 a write (`tieds/time.rs`, `Node::run`).
 - **Recorded, not bars**: a reader that stops for 1, 10 and 60 s under PERF-11's writer: its time to catch up, whether it skipped, its picture's bytes, and the most memory the server holds for it.
 
 **The build**, smallest first, about 2,300 lines with tests *(a guess)*: 1, `wire` (150); 2, the client's writes, picks 7 to 10 and 12 (350); 3, the kernel, picks 3 and 4 (250), with an equal cut, since `crates/kernel/src` has 1 line of its cap left; 4, `flow`, pick 5 (400; 228 lines of room); 5, `io`, picks 2 and 4, `load --credit` (550; 250 of room); 6, the client's reads, picks 1, 5 and 6 (450); 7, the world's patch (450), then the lines. Steps 4 and 5 touch `flow` and `io`'s link threads, which another lane times, so they may come as patches.
@@ -1053,7 +1053,7 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **32. What the 512 counts** (5.19 pick 9). API.md: 512 waiting "on top of" a client's grant. Built: 512 unanswered, those sent among them, which refuses sooner. Lean: as built, one bound on memory. Before A5's client half.
 - **33. What users see of credits** (5.19 pick 13). Lean: nothing new. Other ways: a link's pauses and skips in its health row (SHAPES 10.5), a group's grant in `f.cluster` (A10). Before A10.
 
-Answered, and cited by number: 1, steps beside slice 2 (V5-66); 31, a write's grant in each answer (V5-95); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72).
+Answered, and cited by number: 1, steps beside slice 2 (V5-66); 31, a write's grant in each answer (V5-97); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72).
 
 ### 7.4 Edits to other pages
 

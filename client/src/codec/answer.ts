@@ -112,7 +112,7 @@ export interface Answer {
   home: number | null
   /**
    * Field 14: the most writes the client keeps unanswered to the group, its leader's word on an
-   * answer to a write (spec/SURFACE.md 5.19 pick 7; V5-95). A reader names it only when it rides.
+   * answer to a write (spec/SURFACE.md 5.19 pick 7; V5-97). A reader names it only when it rides.
    */
   grant?: number | null
 }
