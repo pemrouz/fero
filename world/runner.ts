@@ -10,7 +10,6 @@ import path from 'node:path'
 import type { Client } from '../client/src/client.ts'
 import { Reader, Writer } from '../client/src/codec/num.ts'
 import { readText } from '../client/src/codec/text.ts'
-import { RETRY } from '../client/src/codec/code.ts'
 import { FeroError } from '../client/src/error.ts'
 import { switchAllOn, switchOff } from '../client/src/rule.ts'
 import { install, seeded, uninstall } from '../client/src/world.ts'
@@ -22,7 +21,7 @@ import { type Draws, type Feed, type Tables, CallReplay, worldTables } from './c
 import { type Reach, Derivation, DeriveRed, GROUPS, livesOf } from './derive.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readHandIn, readItems } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readHandIn, readItems, waitedBehind } from './items.ts'
 import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, readLog } from './log.ts'
@@ -292,12 +291,9 @@ export class Runner {
           if (methods === null) throw new Error(`a call of ${it.method} on ${this.#config}, where no life holds methods`)
           if (!methods.has(it.method as string)) throw new Error(`a call of ${it.method}, which the life's table does not hold`)
         }
-        // On `methods` no own ask is answered `retry` with no retry-after: no writer of a server's
-        // code asks of a partition while a call of its own runs there, so such a `retry` is an ask
-        // that waited behind its own writer's call, which a run's own stream prevents
-        // (`stream-numbers.15`, J4). A `retry` after 100 ms says the partition is not open yet
-        // (server/DESIGN.md 2.9, "The world's `methods`").
-        if (it.kind === ANSWERS && it.run === 0 && this.#config === 'methods' && it.code === RETRY && it.after === null) {
+        // On `methods` no writer of a server's code asks of a partition while a call of its own
+        // runs there, so a run's own stream (`stream-numbers.15`, J4) leaves no own ask to wait.
+        if (this.#config === 'methods' && waitedBehind(it)) {
           throw new Error(`own ask ${it.number} answered retry: it waited behind a call of its own writer`)
         }
         // Kind 9 with a number: a write a run of the life handed in; 0, an own ask's, is node-asks'

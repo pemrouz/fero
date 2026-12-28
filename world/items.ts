@@ -41,6 +41,7 @@ import { readAnswer } from '../client/src/codec/answer.ts'
 import { readAsk, readAskWrite } from '../client/src/codec/ask.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import { ANSWER, ASK } from '../client/src/codec/frame.ts'
+import { RETRY } from '../client/src/codec/code.ts'
 
 export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13
 
@@ -70,6 +71,12 @@ export interface Item {
   /** Kind 12: whether the point was reached. */
   reached?: boolean
 }
+
+/**
+ * The `turn` monitor's retry check on `methods` (server/DESIGN.md 2.9): an own ask answered `retry`
+ * waited behind a call of its own writer (`stream-numbers.15`).
+ */
+export const waitedBehind = (it: Item): boolean => it.kind === ANSWERS && it.run === 0 && it.code === RETRY && it.after === null
 
 export const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
 
