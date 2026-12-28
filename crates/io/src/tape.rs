@@ -689,7 +689,7 @@ impl core::fmt::Debug for Made {
 }
 
 /// The record's first words (SHAPES 6.1); a reader refuses any other.
-const MADE_HEAD: &str = "fero-node 5";
+const MADE_HEAD: &str = "fero-node 6";
 
 impl Made {
     /// The record's name in the folder of life `epoch`, for kernel thread
@@ -715,7 +715,7 @@ impl Made {
         };
         format!(
             "{MADE_HEAD} every={} me={} hosts={} disks={} seed={} key={} held={} names={names} thread={} group={} threads={}{cores} first={} \
-             tick-ms={} committed={} inflight={} uncommitted={} memory={} ping-ms={} ping-most-ms={} \
+             tick-ms={} committed={} inflight={} uncommitted={} grant={} memory={} ping-ms={} ping-most-ms={} \
              restore-at-open=1 ping-idle={} transfer={} ring={} queue={} part={} frame={} past={} fresh-ms={} \
              session-ms={} election-ms={} project={}\n",
             self.every,
@@ -733,6 +733,7 @@ impl Made {
             r.committed_per_ready,
             r.inflight_bytes,
             r.uncommitted,
+            r.grant,
             r.memory_cap,
             r.ping_ms,
             r.ping_most_ms,
@@ -759,7 +760,7 @@ impl Made {
             .strip_suffix('\n')
             .and_then(|t| t.strip_prefix(MADE_HEAD))
             .and_then(|t| t.strip_prefix(' '))
-            .ok_or("node settings: not one line that begins `fero-node 5`")?;
+            .ok_or("node settings: not one line that begins `fero-node 6`")?;
         let mut fields = body.split(' ');
         let mut next = |key: &str| -> Result<&str, String> {
             let f = fields.next().ok_or(format!("node settings: no `{key}`"))?;
@@ -830,6 +831,7 @@ impl Made {
         raft.committed_per_ready = num("committed", next("committed")?)?;
         raft.inflight_bytes = num("inflight", next("inflight")?)?;
         raft.uncommitted = num("uncommitted", next("uncommitted")?)?;
+        raft.grant = num("grant", next("grant")?)?;
         raft.memory_cap = num("memory", next("memory")?)?;
         raft.ping_ms = num("ping-ms", next("ping-ms")?)?;
         raft.ping_most_ms = num("ping-most-ms", next("ping-most-ms")?)?;
@@ -1193,7 +1195,13 @@ mod tests {
             disks: vec![Some([0x0e; 16]), None],
             seed: [0xab; 16],
             key: [0xcd; 16],
-            raft: kernel::Dials { first_chain: 77, held: true, transfer: Some((1, 2)), ..kernel::Dials::default() },
+            raft: kernel::Dials {
+                first_chain: 77,
+                held: true,
+                transfer: Some((1, 2)),
+                grant: 7,
+                ..kernel::Dials::default()
+            },
             names: vec![[0x11; 16], [0x22; 16]],
             flow: kernel::flow::Dials::default(),
             fresh_ms: 1000,
@@ -1216,7 +1224,7 @@ mod tests {
         let key = "cdcd".repeat(8);
         let group = "0f".repeat(16);
         let head = format!(
-            "fero-node 5 every=1024 me=1 hosts=127.0.0.1:7001,127.0.0.1:7002 disks={},- seed={seed} key={key} held=1 \
+            "fero-node 6 every=1024 me=1 hosts=127.0.0.1:7001,127.0.0.1:7002 disks={},- seed={seed} key={key} held=1 \
              names={},{} thread=2 group={group}:1 threads=group first=77 ",
             "0e".repeat(16),
             "11".repeat(16),
@@ -1224,6 +1232,7 @@ mod tests {
         );
         assert!(none.line().starts_with(&head), "{}", none.line());
         assert!(none.line().ends_with(&format!("project={}\n", "612073686f70203d20c3bc")));
+        assert!(none.line().contains(&format!(" uncommitted={} grant=7 memory=", m.raft.uncommitted)));
         assert_eq!(m.holds(), Some(([0x0f; 16], 1)));
         let one = Made { thread: 0, group: "all".into(), threads: Threads::One, names: Vec::new(), ..m };
         assert!(one.line().contains(" held=1 names=- thread=0 "), "{}", one.line());
@@ -1248,7 +1257,7 @@ mod tests {
         let line = made().line();
         for bad in [
             line.trim_end().to_string(),
-            line.replace("fero-node 5", "fero-node 4"),
+            line.replace("fero-node 6", "fero-node 5"),
             line.replace(&format!(" names={},{}", "11".repeat(16), "22".repeat(16)), " names="),
             line.replace(&format!(" names={}", "11".repeat(16)), &format!(" names={}", "33".repeat(16))),
             line.replace(&format!(",{}", "22".repeat(16)), ",22"),
@@ -1264,6 +1273,8 @@ mod tests {
             line.replace("key=cdcd", "key=cd"),
             line.replace(&format!(" key={}", "cd".repeat(16)), ""),
             line.replace("ping-idle=0", "ping-idle=2"),
+            line.replace(" grant=7", ""),
+            line.replace("grant=7", "grant=x"),
             line.replace("transfer=1:2", "transfer=1"),
             line.replace('\n', " more=1\n"),
             line.replace("restore-at-open=1 ", ""),

@@ -674,7 +674,7 @@ A frame that carries batches is taped with pointers to the journal's rows in the
 
 #### What a life's Node was made with
 
-A replay must make the same Node. So each kernel thread's record `node-<epoch>-<thread>` is written before its first step, once, with no flush: one line that begins `fero-node 5` and names the seed, the index key, the cluster, the setting, the groups it holds, the ids the journal held and every dial (SHAPES 6.1). With it a dir is a trace as it stands. A new option of Node's goes into this record, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
+A replay must make the same Node. So each kernel thread's record `node-<epoch>-<thread>` is written before its first step, once, with no flush: one line that begins `fero-node 6` and names the seed, the index key, the cluster, the setting, the groups it holds, the ids the journal held and every dial (SHAPES 6.1). With it a dir is a trace as it stands. A new option of Node's goes into this record, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
 
 #### How a tape ends
 

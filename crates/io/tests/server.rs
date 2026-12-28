@@ -903,6 +903,7 @@ fn node_e_holds_each_option_it_was_made_from() {
         committed_per_ready: dr.committed_per_ready + 1,
         inflight_bytes: dr.inflight_bytes + 2,
         uncommitted: dr.uncommitted + 3,
+        grant: dr.grant - 6,
         memory_cap: dr.memory_cap + 4,
         ping_ms: dr.ping_ms + 1,
         ping_most_ms: dr.ping_most_ms + 1,
