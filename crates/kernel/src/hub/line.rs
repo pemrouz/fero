@@ -206,6 +206,10 @@ pub struct Line {
     /// The opens that wait for the front's opener to name their id, by
     /// number: each name and its options.
     waiting: alloc::collections::BTreeMap<u64, (String, Vec<u8>)>,
+    /// The opens this server founds, by number, each with its name, until
+    /// the home group's kind 10 says it is kept (spec/HEAL.md 2.3, "The
+    /// wait"): then it is held. A close drops it.
+    founding: alloc::collections::BTreeMap<u64, String>,
     /// The routing table, each link's sub numbers and the root calls handed
     /// up.
     pub router: Router,
@@ -300,6 +304,7 @@ impl Line {
             // drops its opener.
             Event::Close { resource } if self.waiting.remove(&resource).is_some() => 0,
             Event::Close { resource } => {
+                self.founding.remove(&resource);
                 let threads = self.of(resource, "close of");
                 self.router.close(resource);
                 door.unplace(resource);
@@ -350,6 +355,13 @@ impl Line {
             for (g, _) in got.iter_mut().zip(&threads).filter(|(_, &t)| t == FRONT) {
                 take_named(&mut g.items, &mut named);
             }
+            for (_, body) in got.iter().flat_map(|g| each(&g.items)).filter(|i| i.0 == wire::line::item::OPENED) {
+                let mut r = Reader::new(body);
+                let bad = "kernel: a kind 10 item reads (SHAPES 10.3)";
+                if let Some(name) = self.founding.remove(&r.varint().expect(bad)) {
+                    self.held.insert(name, r.take(16).expect(bad).try_into().expect(bad));
+                }
+            }
             let mut parts: Vec<Gathered<'_>> = threads
                 .iter()
                 .zip(&got)
@@ -367,7 +379,9 @@ impl Line {
             for (number, id, founds) in named {
                 if let Some((name, options)) = self.waiting.remove(&number) {
                     self.open_id(number, (id, founds), &name, &options, door);
-                    if !founds {
+                    if founds {
+                        self.founding.insert(number, name);
+                    } else {
                         self.held.entry(name).or_insert(id);
                     }
                 }
@@ -612,18 +626,19 @@ impl Line {
 /// Takes the front's kind 14 items, last in its gather, out of `items`:
 /// each open's number, its id and whether this server founds it.
 fn take_named(items: &mut Vec<u8>, named: &mut Vec<(u64, [u8; 16], bool)>) {
-    let (mut at, mut first) = (0, None);
-    while let Some(head) = items.get(at..at + 5) {
-        let len = ix(u32::from_le_bytes([head[1], head[2], head[3], head[4]]));
-        if head[0] == wire::line::item::NAMED {
-            first.get_or_insert(at);
-            let mut r = Reader::new(&items[at + 5..at + 5 + len]);
-            let bad = "kernel: the front's kind 14 item reads (SHAPES 10.3)";
-            let number = r.varint().expect(bad);
-            let id = r.take(16).expect(bad).try_into().expect(bad);
-            named.push((number, id, r.u8().expect(bad) == 1));
-        }
-        at += 5 + len;
+    let bad = "kernel: the front's kind 14 item reads (SHAPES 10.3)";
+    let mut cut = items.len();
+    for (_, body) in each(items).filter(|i| i.0 == wire::line::item::NAMED) {
+        cut -= 5 + body.len();
+        let mut r = Reader::new(body);
+        let (number, id) = (r.varint().expect(bad), r.take(16).expect(bad).try_into().expect(bad));
+        named.push((number, id, r.u8().expect(bad) == 1));
     }
-    items.truncate(first.unwrap_or(items.len()));
+    items.truncate(cut);
+}
+
+/// Each item of a gather's `items`, its kind and its body.
+fn each(items: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+    let mut r = Reader::new(items);
+    core::iter::from_fn(move || Some((r.u8().ok()?, r.u32().ok().and_then(|len| r.take(u64::from(len)).ok())?)))
 }
