@@ -599,8 +599,9 @@ fn a_clean_stop_leaves_no_spare() -> Result<(), String> {
     reads_as(&o2, &all)
 }
 
-/// The look (7.2's gap 6): a flush after another process took the dir
-/// over posts no mark, and the journal stops `dir-held`.
+/// The look (`dir-lease.8`, SHELL 2.3 step 4): a flush after another
+/// process took the dir over posts no mark, and the journal stops
+/// `dir-held`.
 fn a_mark_needs_the_lock() -> Result<(), String> {
     let mut m = Machine::new();
     let (_d, _o, j, mut r) = first(&mut m)?;
