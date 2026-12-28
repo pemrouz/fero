@@ -63,7 +63,7 @@ use alloc::vec::Vec;
 
 use crate::code::{is_named, CONFLICT, FENCED, INVALID, MOVED, NO_LEADER, RETRY, RULE, SCHEMA};
 use crate::frame::{begin_message, end_message, ANSWER};
-use crate::num::{ix, ix8, put_u16, put_u64, put_varint, varint_into, varint_len, Reader};
+use crate::num::{ix, ix8, put_u16, put_u64, put_varint, varint_into, Reader};
 use crate::slot::SLOTS;
 use crate::text::put_text;
 use crate::value::Keys;
@@ -472,8 +472,8 @@ impl Grant {
     #[must_use]
     pub fn new(g: u64) -> Self {
         let mut bytes = [0; 10];
-        varint_into(&mut bytes, g);
-        Grant { bytes, len: varint_len(g).to_le_bytes()[0] }
+        let len = varint_into(&mut bytes, g).to_le_bytes()[0];
+        Grant { bytes, len }
     }
 }
 
