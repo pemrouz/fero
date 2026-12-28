@@ -473,7 +473,7 @@ impl Node {
     /// milliseconds, for a park's end (spec/HEAL.md 2.9): for each group
     /// this copy leads, its gain's wait or its first lease's end, the later,
     /// the writer time a batch sealed now would carry read as running with
-    /// the wall.
+    /// the steady clock.
     pub(crate) fn next_lapse(&self) -> Option<u64> {
         let s = &self.sessions;
         let number = s.resource?;
@@ -481,7 +481,7 @@ impl Node {
             let gained = gs.gained.filter(|&at| at != u64::MAX)?;
             let first = gs.ends.first().map(|&(time, _)| time.saturating_add(s.session_ms))?;
             let h = self.resources.get(&number)?.groups[ix(g)].as_ref()?;
-            let stamp = self.wall.max(h.g.time.end);
+            let stamp = self.readings.last.max(h.g.time.end);
             let end = self.now.saturating_add(first.saturating_sub(stamp)).saturating_add(1);
             Some(gained.saturating_add(s.election_ms).max(end))
         });
@@ -493,6 +493,7 @@ impl Node {
     /// has lapsed and has no remove out.
     pub(crate) fn lapse_writer(&mut self, out: &mut NodeOut) {
         let Some(number) = self.sessions.resource else { return };
+        let clock = self.writer_clock();
         for group in 0..2u16 {
             let g = ix(u32::from(group));
             let Some(gained) = self.sessions.groups[g].gained else { continue };
@@ -507,8 +508,8 @@ impl Node {
                 continue;
             }
             // The writer time a batch sealed now would carry
-            // (`writer-time.3`).
-            let stamp = self.wall.max(h.g.time.end);
+            // (`writer-time.2`, `.3`).
+            let stamp = clock.max(h.g.time.end);
             let s = &self.sessions;
             let table = &s.groups[g];
             let mut due: Vec<(u64, Version)> = Vec::new();

@@ -21,12 +21,15 @@ use wire::num::{ix, ix64, len64};
 pub(crate) struct Readings {
     by: Vec<Option<(u64, u64)>>,
     room: Vec<u64>,
+    /// The last median given: the writer time as of the last step, which a
+    /// park counts a wake's end and a lease's from.
+    pub(crate) last: u64,
 }
 
 impl Readings {
     /// No reading yet, for a cluster of `servers`.
     pub(crate) fn new(servers: u32) -> Readings {
-        Readings { by: vec![None; ix(servers)], room: Vec::with_capacity(ix(servers)) }
+        Readings { by: vec![None; ix(servers)], room: Vec::with_capacity(ix(servers)), last: 0 }
     }
 
     /// Server `server`'s `PING` read `clock` at steady time `now`.
@@ -50,7 +53,8 @@ impl Readings {
         // `writer-time.2` (no switch): the median of the members' clocks,
         // the leader's own among them.
         self.room.sort_unstable();
-        self.room[ix64((len64(&self.room) - 1) / 2)]
+        self.last = self.room[ix64((len64(&self.room) - 1) / 2)];
+        self.last
     }
 }
 
