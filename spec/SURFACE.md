@@ -128,12 +128,12 @@ The fold version is to be `data`'s build digest (`fold-version.2`, `data-contrac
 
 ### 2.3 Credits and pacing
 
-**Not built yet**, but for the client's limit on waiting writes; 5.19 is the frame. What bounds a slow side today:
+**Not built yet**, but for the client's limit on waiting writes; 5.19 is the frame. What bounds a slow side now:
 - a client link that falls 8 MiB behind in `flow`'s queue ends `backpressure` (`subscribe.31`);
-- a kernel thread whose outbox is past 8 MiB takes no ask until it is down to half (SHELL 2.1, "Back-pressure");
+- a kernel thread whose outbox is past 8 MiB takes no ask until down to half (SHELL 2.1, "Back-pressure");
 - a client with 512 writes or 64 MiB unanswered refuses the next plain write `backpressure` (`write-surface.12`; 5.10).
 
-Pick 5: a reader grants each link credit in bytes, so a slow reader is paced, not cut, and a state link that falls behind skips to a fresh picture. A client keeps at most a grant of writes outstanding to each group.
+Pick 5: a reader grants each link credit in bytes, so a slow reader is paced, not cut; a state link behind skips to a fresh picture. A client keeps at most a grant of writes outstanding to each group.
 
 ### 2.4 The log over a link
 
@@ -876,10 +876,10 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 *A link's credit:*
 1. **`CREDIT` keeps its two fields** (SHAPES 7.6, open), so no byte changes. Sub number 0 names the link, and any other does not decode (`links.3`) until A6 frames a log reader's own credit. The client numbers its `SUB`s from 1; a server still takes a `SUB` 0, since that field is fixed.
-   - The count is bytes. A link's first `CREDIT`, sent before its first `SUB`, is its **window**, W; each later one frees bytes. W is 2 MiB, the most of `flow`'s messages a frame holds (`FRAME_BUDGET`), so a frame always fits an empty window. It bounds memory, so it is fixed (V5-93). API.md's 1 MB is a log reader's own `credit` (A6).
+   - The count is bytes. A link's first `CREDIT`, sent before its first `SUB`, is its **window**, W; each later one frees bytes. W is 2 MiB, the most of `flow`'s messages a frame holds (`FRAME_BUDGET`), so a frame always fits an empty window. It bounds memory: fixed (V5-93). API.md's 1 MB is a log reader's own `credit` (A6).
    - **What counts** is each of `flow`'s messages (`SNAP`, `DELTA`, `END`), verb to end, so a frame joined from two threads' counts the same on both sides.
    - A link with no `CREDIT`, as `load`'s watchers, keeps the 8 MiB cap and cut (`subscribe.31`).
-2. **The link thread keeps the count**, one a link under every thread setting: `out`, the bytes it gave the socket and the client has not freed. A frame of `flow`'s goes if `out` plus its bytes fit W, or if `out` is 0, so a grant always admits one frame, and with it a record. One that does not fit waits, with each later one. A free sends what then fits; one past `out` sets it to 0. A frame waits whole: a cut copies a sealed frame and moves `Sent`'s counts. Node passes over a `CREDIT`.
+2. **The link thread keeps the count**, one a link under every thread setting: `out`, the bytes it gave the socket and the client has not freed. A frame of `flow`'s goes if `out` plus its bytes fit W. One that does not waits, with each later one, but for the messages that fit, cut at a message's end (a copy, paid by a window smaller than a frame); at `out` 0 one message goes alone, so a grant admits a record, and nothing else passes W. A free sends what fits; one past `out` sets it to 0. Node passes over a `CREDIT`.
 3. **Node seals `flow`'s messages for a client link in frames of their own** (`live.rs`'s `flush`), where today they follow its answers. So no answer waits for a reader's credit. An answer may then pass a held `DELTA` of an earlier commit; a `get()` still reads at the floor the answer raised (`positions.2`).
 4. **Forms 13 and 14** (SHAPES 10.4, reserved; the link `u32`). When the link thread first holds a frame of a link, it sends form 13 to each kernel thread with a sub on it, and to one that gets a sub later; once nothing is held, form 14. Under `one`, thread 0 takes both. Each is an input on its thread's tape: the recorder writes it, a replay and the debugger step it, and the world's stand-in (`full_threads.rs`) makes it as form 9. No other tape byte is added.
 5. **A paused thread** (`flow`, between the two) frames nothing for that link. Its runs wait in the ring, and form 14 goes on from there with `DELTA`s. When the ring drops a batch a paused state sub is owed, the sub **skips**: its owed runs go, and at form 14 it takes a fresh picture on the same sub, where today the batch moves into its queue.
@@ -889,7 +889,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 *The grant for writes:*
 
-7. **No byte carries a grant**: `ANSWER` has none, nor a reserved field (SHAPES 7.5), and a field is the owner's (7.3 item 31). The pick that needs none: the client holds a **grant** of 256 writes a group until a server hands one, half the queue, so a write can wait where its deadline still ends it unsent. A guess, read by `pace`; no key, since the server's grant is to set it.
+7. **No byte carries a grant**: `ANSWER` has none, nor a reserved field (SHAPES 7.5), and a field is the owner's (7.3 item 31). The pick that needs none: the client holds a **grant** of 256 writes a group until a server hands one, half the queue, so a write can wait where its deadline still ends it unsent. A guess, read by `pace`; no key: the server's grant sets it.
 8. **At most the grant outstanding to a group** (`attempts.ts`), counting an app's write and a marked one, not a call, a bare mark or the lease's. Past it a write waits in the state `grant`, as for a lease: each later attempt of its stream, resource and slot waits behind it, so none meets `gap`. Each end frees a place for the group's oldest waiting write.
 9. **The queue stays one count for the whole client**: 512 app writes unanswered, those waiting for a grant too, and 64 MiB. Whether API.md's 512 counts the writes out is 7.3 item 32. `admission-credits.4`'s marker moves to this check.
 10. **The deadline.** Built: a write that has not left within 10 s (`WRITE_MS`) ends `timeout`, outcome `refused`, never sent (client DESIGN 2.4), and so does one waiting for its grant.
@@ -960,7 +960,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A16 | the ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | A1 to A15 |
 | A17 | the slice's end: each rule's switch turns a named test red, for at least 85 % of them (section 4); the map, the simplify review | the pins on the laptop, and every earlier pin again | all |
 
-AD is next. A9 can be built in two halves: 2.7 first, and the step (2.17) once A4 is in. A2 and A5 need nothing of each other. A12 can run beside A6 to A9, and A15 beside A10 to A14 once A9 is done.
+A5 is next: A6, A7 and A9 wait on it. A9 can be built in two halves: 2.7 first, and the step (2.17) once A4 is in. A2 and A5 need nothing of each other. A12 can run beside A6 to A9, and A15 beside A10 to A14 once A9 is done.
 
 ## 7. Risks, open points and owner points
 
