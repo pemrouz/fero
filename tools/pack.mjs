@@ -32,9 +32,10 @@
 // Node that runs this tool) and on Node 26 (NODE26; with none named the test says so). With
 // --addon, the check also starts a server through the packed loader, from the installed
 // package, outside the repo: so the addon it loads is the packed one; and the example's check
-// runs there with plain `node`, its three servers and its client on the installed package.
+// runs there with plain `node`, its three servers and its client on the installed package. Then
+// the command: `fero init` in an empty folder, `fero run`, the starter's client and `fero get`.
 //
-// The self test copies server/, client/src/ and the first example to a scratch folder, plants
+// The self test copies server/, client/src/, cli/ and the first example to a scratch folder, plants
 // one mistake at a time in a server file (or an example's) and runs the build there: each plant must fail by the gate named beside it,
 // and comments and strings that name paths must build green.
 //
@@ -44,7 +45,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { stripTypeScriptTypes } from 'node:module'
 import vm from 'node:vm'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 // V8's module parser is behind a flag: run again with it, and without the experimental notes.
@@ -63,6 +64,9 @@ if (vm.SourceTextModule === undefined) {
  * it); in any other place, the client's open.
  */
 const EXPORTS = { '.': { node: './server/index.js', default: './client/src/index.js' } }
+/** The command, `fero` (cli/DESIGN.md), and the file it loads into each server it starts. */
+const BIN = { fero: './cli/index.js' }
+const LOADED = ['./cli/copy.js']
 /** What each entry must export, checked by the test. */
 const MUST = {
   './server/index.js': ['fero', 'FeroError'],
@@ -153,7 +157,7 @@ fs.rmSync(out, { recursive: true, force: true })
 fs.mkdirSync(pkgDir, { recursive: true })
 
 const quoted = (spec) => new RegExp(`(['"])${spec.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\1`, 'g')
-const entries = [...new Set(Object.values(EXPORTS).flatMap(e => Object.values(e)))]
+const entries = [...new Set([...Object.values(EXPORTS).flatMap(e => Object.values(e)), ...Object.values(BIN), ...LOADED])]
 const seen = new Set()
 const queue = entries.map(e => {
   const f = path.join(root, e.replace(/\.js$/, '.ts'))
@@ -166,8 +170,8 @@ while (queue.length > 0) {
   if (seen.has(file)) continue
   seen.add(file)
   const rel = path.relative(root, file)
-  // The product's files only: server/ and client/src/, never a test, the world or a tool.
-  if (!/^(server|client\/src)\//.test(rel) || /(^|\/)test\//.test(rel) || /\.test\.ts$/.test(rel)) fail(`the cone reaches ${rel}, which is not the product's`)
+  // The product's files only: server/, client/src/ and cli/, never a test, the world or a tool.
+  if (!/^(server|client\/src|cli)\//.test(rel) || /(^|\/)test\//.test(rel) || /\.test\.ts$/.test(rel)) fail(`the cone reaches ${rel}, which is not the product's`)
   let js = ''
   try {
     js = stripTypeScriptTypes(fs.readFileSync(file, 'utf8'), { mode: 'strip' })
@@ -245,7 +249,8 @@ const pkg = {
   type: 'module',
   engines: { node: '>=22.18' },
   exports: EXPORTS,
-  files: ['server', 'client', ...(addon !== null ? ['native'] : [])],
+  bin: BIN,
+  files: ['server', 'client', 'cli', ...(addon !== null ? ['native'] : [])],
   dependencies: { data: dataPkg.version },
   bundleDependencies: ['data'],
 }
@@ -329,6 +334,7 @@ fs.writeFileSync(path.join(home, 'check.mjs'), check)
 fs.cpSync(exampleOut, path.join(home, EXAMPLE), { recursive: true })
 const ran = []
 const examples = []
+const commands = []
 for (const [, node] of nodes) {
   // FERO_ADDON cleared: the loader must find the packed addon by itself.
   const env = { ...process.env, FERO_ADDON: '' }
@@ -343,10 +349,48 @@ for (const [, node] of nodes) {
   const last = (r.stdout ?? '').trim().split('\n').pop() ?? ''
   if (r.status !== 0 || last !== 'ok') fail(`the example's check on ${version} ended ${r.status ?? r.signal}: ${(r.stdout ?? '').trim().split('\n').slice(-3).join(' / ')}${r.stderr ? ` / ${r.stderr.trim().split('\n').slice(-2).join(' / ')}` : ''}`)
   examples.push(`${version} in ${((Date.now() - at0) / 1000).toFixed(1)} s`)
+  await command(node, env)
+  commands.push(version)
 }
 const alone = process.env.NODE26 ? '' : ' (Node 22 alone: name Node 26 by NODE26)'
 const exampleText = addon === null ? 'the example\'s check needs --addon' : `the example's check ok on ${examples.join(' and ')}`
-console.log(`ok pack: ${built}; installed offline and imported on ${ran.join(' and ')}${alone}; ${addonText}; ${exampleText}`)
+const commandText = addon === null ? 'the command needs --addon' : `fero init, run and the starter's client ok on ${commands.join(' and ')}`
+console.log(`ok pack: ${built}; installed offline and imported on ${ran.join(' and ')}${alone}; ${addonText}; ${exampleText}; ${commandText}`)
+
+/**
+ * The installed command, as a new user types it (cli/DESIGN.md 1.2): `fero init` in an empty folder
+ * of the install, `fero run`, the starter's own client by plain node, and a row read by `fero get`.
+ */
+async function command (node, env) {
+  const dir = path.join(home, 'my shop')
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.mkdirSync(dir)
+  const own = { ...env, HOME: dir }
+  const fero = path.join(home, 'node_modules', '.bin', 'fero')
+  const say = (...words) => run(node, words, { cwd: dir, env: own, timeout: 60_000 }).trim()
+  const wrote = say(fero, 'init')
+  for (const f of ['package.json', 'server.ts', 'client.ts']) if (!wrote.includes(`wrote  ${f}`)) fail(`fero init wrote no ${f}: ${wrote}`)
+  const r = spawn(node, [fero, 'run'], { cwd: dir, env: own, stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  const ended = new Promise((resolve) => { r.once('close', resolve) })
+  const ready = new Promise((resolve) => {
+    for (const s of [r.stdout, r.stderr]) s.setEncoding('utf8').on('data', (d) => { out += d; if (/^ready /m.test(out)) resolve(true) })
+    void ended.then(() => { resolve(false) })
+    setTimeout(resolve, 30_000, false).unref()
+  })
+  try {
+    if (!await ready) fail(`fero run was not ready: ${out.trim().split('\n').slice(-4).join(' / ')}`)
+    const said = say('client.ts')
+    if (said !== "{ item: 'tea', qty: 2 }") fail(`the starter's client said ${said}`)
+    const row = say(fero, 'get', 'orders', 'o-1', '--json')
+    if (row !== '{"item":"tea","qty":2}') fail(`fero get said ${row}`)
+  } finally {
+    r.kill('SIGINT')
+  }
+  const code = await ended
+  if (code !== 0) fail(`fero run ended ${code} at Ctrl-C: ${out.trim().split('\n').slice(-3).join(' / ')}`)
+}
+
 
 /**
  * The plants: a line put at the end of server/items.ts (or of the file named fourth), and the
@@ -383,7 +427,7 @@ function selftest () {
     ['an example importing a package', "import _y from 'lodash'", "the example's examples/01/check.ts imports lodash", 'examples/01/check.ts'],
   ]
   const copy = scratchDir('fero-pack-self-')
-  for (const d of ['server', path.join('client', 'src'), EXAMPLE]) fs.cpSync(path.join(root, d), path.join(copy, d), { recursive: true })
+  for (const d of ['server', path.join('client', 'src'), 'cli', EXAMPLE]) fs.cpSync(path.join(root, d), path.join(copy, d), { recursive: true })
   fs.mkdirSync(path.join(copy, 'tools'))
   for (const f of ['pack.mjs', 'data.mjs']) fs.copyFileSync(path.join(root, 'tools', f), path.join(copy, 'tools', f))
   fs.mkdirSync(path.join(copy, 'world'))
