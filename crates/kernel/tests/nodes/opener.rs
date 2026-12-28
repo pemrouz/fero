@@ -25,6 +25,11 @@
 //!   the reopen asks the store with the candidate written and founds on it.
 //! - O12: a close after `Found`, before the first entry applies: the
 //!   reopen founds on the same candidate, and one first entry lands.
+//! - O13: a home copy not founding, restored, stands only once its log
+//!   holds a batch: not on the leader's empty entry alone, and on a first
+//!   entry restored unapplied.
+//! - O14: the founder that loses the lead before its first entry commits
+//!   and gains it again proposes no second first entry.
 
 use super::*;
 
@@ -565,4 +570,49 @@ fn o12_a_reopen_after_a_close_before_the_first_entry_applies_founds_on_the_same_
         assert!(answered(&mut t), "proposed {proposed}: once kept, the open answers");
         t.done();
     }
+}
+
+/// O13: a home copy not founding, closed and opened again in the life,
+/// restores its log: on the leader's empty entry alone it may not stand;
+/// on the first entry, flushed and not applied, it may (HEAL 2.3, "The
+/// first entry"; `consensus`'s restored gate).
+#[test]
+fn o13_a_restored_home_copy_not_founding_stands_only_once_its_log_holds_a_batch() {
+    let (x, first) = first_entry();
+    for batch in [false, true] {
+        let mut t = follower(x);
+        let (key, mut ms) = ((x, 0), 0);
+        t.heartbeat(key, 1, 1);
+        let fed: &[&[u8]] = if batch { &[&[], &first] } else { &[&[]] };
+        t.feed(key, 1, fed, false);
+        assert_eq!(t.node.id(1), Some(x), "the follower's open is the life's first");
+        t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+        let again = t.open(NAME);
+        assert_eq!(asks(&mut t), [], "batch {batch}: the id is kept, so it opens at once");
+        assert_eq!(t.out.restores.len(), 1, "batch {batch}: its copies wait for the journal");
+        t.restore();
+        assert_eq!(t.node.id(again), Some(x));
+        assert_eq!(stands(&mut t, key, 2, &mut ms), batch, "batch {batch}: it stands only on a batch");
+        t.done();
+    }
+}
+
+/// O14: the founder leads and proposes its first entry, loses the lead
+/// before it commits, and gains it again with the first entry in its log:
+/// it proposes no second, and once that one applies it asks to keep.
+#[test]
+fn o14_the_founder_that_gains_the_lead_again_proposes_no_second_first_entry() {
+    let (mut f, n, x) = founder([7; 16]);
+    let key = (x, 0);
+    f.by_peer(1, &timeout_now(key, 10, 30, 0));
+    f.durable();
+    f.by_peer(1, &grant(key, 10, 1, false));
+    assert!(first_batch(&f, x).is_some(), "it leads and proposes the first entry");
+    f.unseat(key);
+    assert!(!f.view(key).leads, "it loses the lead before the first entry commits");
+    f.elect(key, 3);
+    let firsts = f.peers.entries(key).values().filter(|e| !e.1.is_empty()).count();
+    assert_eq!(firsts, 1, "gained again with the first entry in its log: no second");
+    assert_eq!(asks(&mut f), [(n, KEEP, x)], "the first entry applies: it keeps");
+    f.done();
 }
