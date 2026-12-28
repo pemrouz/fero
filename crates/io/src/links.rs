@@ -508,7 +508,7 @@ impl Links {
             .registry()
             .register(&mut listener, LISTENER, Interest::READABLE)
             .map_err(|e| system("the listener", e))?;
-        let (hand_tx, hand_rx): (Vec<_>, Vec<_>) = (0..threads).map(|_| mpsc::channel::<TcpStream>()).unzip();
+        let (hand_tx, hand_rx): (Vec<_>, Vec<_>) = (0..threads).map(|_| mpsc::channel::<(TcpStream, u64)>()).unzip();
         let peers: Vec<Peer> =
             hand_tx.into_iter().zip(&wakers).map(|(tx, w)| Peer { tx, waker: Arc::clone(w) }).collect();
         let mut outs = Vec::with_capacity(threads);
@@ -673,10 +673,10 @@ fn now_ms() -> u64 {
     clock::steady_ns() / 1_000_000
 }
 
-/// Another thread, for a link handed over.
+/// Another thread, for a link handed over with its place.
 #[derive(Clone, Debug)]
 struct Peer {
-    tx: Sender<TcpStream>,
+    tx: Sender<(TcpStream, u64)>,
     waker: Arc<Waker>,
 }
 
@@ -781,7 +781,7 @@ struct Worker {
     poll: Poll,
     listener: Option<TcpListener>,
     peers: Vec<Peer>,
-    handed: Receiver<TcpStream>,
+    handed: Receiver<(TcpStream, u64)>,
     from_kernel: Receiver<Out>,
     ups: Ups,
     cluster: Arc<Cluster>,
@@ -860,9 +860,9 @@ impl Worker {
         self.take_told();
         self.take_kernels(now)?;
         if !self.quiet {
-            while let Ok(s) = self.handed.try_recv() {
+            while let Ok((s, place)) = self.handed.try_recv() {
                 // Counted by the thread that took it.
-                self.adopt(s, now, true);
+                self.adopt(s, place, now, true);
             }
             if accept || self.accept_again {
                 self.accept(now);
@@ -960,11 +960,15 @@ impl Worker {
         }
     }
 
-    /// The next link number, if one is left below 2^30, under Node's
-    /// `DIRECTORY` and local bits.
-    fn number(&mut self) -> Option<u32> {
-        let taken = self.counts.taken.fetch_add(1, Ordering::Relaxed);
-        let link = u64::from(self.t) + 1 + taken * u64::from(self.n);
+    /// A new link's place among the life's links.
+    fn place(&self) -> u64 {
+        self.counts.taken.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// The number of the link at `place`, on this thread, if it is below
+    /// 2^30, under Node's `DIRECTORY` and local bits.
+    fn number(&self, place: u64) -> Option<u32> {
+        let link = u64::from(self.t) + 1 + place * u64::from(self.n);
         u32::try_from(link).ok().filter(|l| l & (LOCAL | kernel::DIRECTORY) == 0)
     }
 
@@ -993,15 +997,18 @@ impl Worker {
             }
         }
         for s in taken {
+            // Its place is taken here, in the listener's order: the thread it
+            // goes to may open it after a later link is open (`links.1`).
+            let place = self.place();
             let fewest =
                 (0..self.peers.len()).min_by_key(|&t| self.counts.links[t].load(Ordering::Relaxed)).unwrap_or(0);
             if fewest == self.ix() {
-                self.adopt(s, now, false);
+                self.adopt(s, place, now, false);
             } else {
                 let p = &self.peers[fewest];
                 // Taken by the other thread when it adopts it.
                 self.counts.links[fewest].fetch_add(1, Ordering::Relaxed);
-                if p.tx.send(s).is_ok() {
+                if p.tx.send((s, place)).is_ok() {
                     let _ = p.waker.wake();
                 } else {
                     self.counts.links[fewest].fetch_sub(1, Ordering::Relaxed);
@@ -1010,13 +1017,13 @@ impl Worker {
         }
     }
 
-    /// A link taken, on this thread; `counted` when the thread that took
-    /// it counted it here.
-    fn adopt(&mut self, s: TcpStream, now: u64, counted: bool) {
+    /// A link taken, on this thread, at its `place`; `counted` when the
+    /// thread that took it counted it here.
+    fn adopt(&mut self, s: TcpStream, place: u64, now: u64, counted: bool) {
         if !counted {
             self.counts.links[self.ix()].fetch_add(1, Ordering::Relaxed);
         }
-        if self.open(s, Came::Taken, None, now).is_none() {
+        if self.open(s, place, Came::Taken, None, now).is_none() {
             self.counts.links[self.ix()].fetch_sub(1, Ordering::Relaxed);
         }
     }
@@ -1039,7 +1046,7 @@ impl Worker {
                 continue;
             };
             self.counts.links[self.ix()].fetch_add(1, Ordering::Relaxed);
-            match self.open(s, came, Some(k), now) {
+            match self.open(s, self.place(), came, Some(k), now) {
                 Some(link) => self.slots[k].link = Some(link),
                 None => {
                     self.counts.links[self.ix()].fetch_sub(1, Ordering::Relaxed);
@@ -1053,7 +1060,7 @@ impl Worker {
     /// `HELLO` queued first. Under the test feature's keys, a link taken
     /// answers as a TLS server and a member dialled is a TLS client that
     /// names the member by its address.
-    fn open(&mut self, s: TcpStream, came: Came, slot: Option<usize>, now: u64) -> Option<u32> {
+    fn open(&mut self, s: TcpStream, place: u64, came: Came, slot: Option<usize>, now: u64) -> Option<u32> {
         let _ = s.set_nodelay(true);
         let keys = self.keys.as_ref();
         let mut s = match slot.map(|k| self.address(k).ip()) {
@@ -1061,7 +1068,7 @@ impl Worker {
             Some(ip) => Sock::dialled(s, keys, ip),
         }
         .ok()?;
-        let link = self.number()? | if came == Came::Directory { kernel::DIRECTORY } else { 0 };
+        let link = self.number(place)? | if came == Came::Directory { kernel::DIRECTORY } else { 0 };
         self.poll.registry().register(s.tcp_mut(), token(link), Interest::READABLE | Interest::WRITABLE).ok()?;
         let mut hello = Vec::new();
         crate::link::hello(&self.cluster, self.disk, &self.seed, link, &mut hello);

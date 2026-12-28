@@ -492,7 +492,7 @@ Members and clients dial the same port, and `HELLO`'s role says which they are (
 
 #### The link threads
 
-Thread 0 holds the listener and gives each link it accepts to the thread with the fewest. Each member this server dials has a slot on one thread, which makes its first dial and every later one. Link thread `t` of `n` numbers a link `t + 1 + k * n`, `k` the links the server opened before it, so a link's thread is `(link - 1) mod n` and a newer link has the higher number (`links.1`). A life never uses a number twice, and numbers stay below 2^30: bit 30 marks a directory link, bit 31 a local one.
+Thread 0 listens and gives each link to the thread with the fewest. Each member this server dials has a slot on one thread, which makes every dial. Link thread `t` of `n` numbers a link `t + 1 + k * n`, `k` the links accepted or dialed before it, so a link's thread is `(link - 1) mod n` and a newer link has the higher number (`links.1`). A number is used once a life and stays below 2^30: bit 30 marks a directory link, bit 31 a local one.
 
 The loop is edge-triggered. So an accept that fails for any reason but `WouldBlock` (no file handles left) is tried again within `retry_ms`: no new event would come for it.
 

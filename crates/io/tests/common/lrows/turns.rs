@@ -14,6 +14,7 @@ pub const TURN_ROWS: &[(&str, Row)] = &[
     ("frames_behind_a_wait_go_up_though_the_peer_has_left", frames_behind_a_wait_go_up_though_the_peer_has_left),
     ("a_kernel_close_reaches_a_slow_client_that_still_sends", a_kernel_close_reaches_a_slow_client_that_still_sends),
     ("a_members_newer_link_wins_on_any_link_thread", a_members_newer_link_wins_on_any_link_thread),
+    ("two_links_taken_at_once_are_numbered_as_they_came", two_links_taken_at_once_are_numbered_as_they_came),
     ("links_dropped_at_any_step_leave_nothing_behind", links_dropped_at_any_step_leave_nothing_behind),
 ];
 
@@ -234,5 +235,40 @@ fn links_dropped_at_any_step_leave_nothing_behind() -> Result<(), String> {
         check!(of.iter().collect::<String>() == whole, "link {link}: {of:?}, not {whole}");
     }
     check!(files() <= before, "{} files open, {before} before", files());
+    side.stop()
+}
+
+/// `links.1`: two links of a member that wait at the listener together, as
+/// after a pause of this server past the member's silence: the first is
+/// dead, the second its new dial. Thread 0 hands the first to thread 1 and
+/// keeps the second, and the second still has the higher number.
+fn two_links_taken_at_once_are_numbered_as_they_came() -> Result<(), String> {
+    const ROUNDS: usize = 100;
+    let hosts = ports(2);
+    let lo = lower_of_two(&hosts);
+    let mut side = Side::start(&hosts, 1 - lo, QUIET, 64)?;
+    let addr = side.links().local_addr();
+    // One client stays on thread 0, so the next link goes to thread 1.
+    let mut stays = connect(addr);
+    their_hello(&mut stays)?;
+    let mut wrong = 0;
+    for _ in 0..ROUNDS {
+        check!(side.until(WAIT_MS, |s| s.links().held() == [1, 0]), "held {:?}", side.links().held());
+        side.m.clear();
+        let hellos = [member_hello(&hosts, lo, 1), member_hello(&hosts, lo, 2)];
+        let mut two = [connect(addr), connect(addr)];
+        for (s, h) in two.iter_mut().zip(&hellos) {
+            s.write_all(h).unwrap();
+        }
+        check!(side.until(WAIT_MS, |s| ups(&s.m).len() == 2), "the two links did not come up: {:?}", side.m);
+        let number = |h: &[u8]| {
+            side.m.iter().find_map(|x| match x {
+                Arrived::Up { link, hello } if h.ends_with(hello) => Some(*link),
+                _ => None,
+            })
+        };
+        wrong += usize::from(number(&hellos[0]) > number(&hellos[1]));
+    }
+    check!(wrong == 0, "in {wrong} of {ROUNDS} rounds the older link had the higher number");
     side.stop()
 }
