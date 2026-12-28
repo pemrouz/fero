@@ -660,7 +660,7 @@ fn a_power_cut_stops_every_process_of_the_machine() -> Result<(), String> {
 /// Rows of `g` no flush covers, after three marked ones, waited for in
 /// the first segment; then the journal stops and the power is cut with
 /// `tear`. Gives every row sent, the marked ones first.
-fn unflushed_then_cut(m: &mut Machine, loose: &[(Group, usize)], tear: Tear) -> Result<Vec<Row>, String> {
+pub fn unflushed_then_cut(m: &mut Machine, loose: &[(Group, usize)], tear: Tear) -> Result<Vec<Row>, String> {
     let (d, _o, j, mut r) = first(m)?;
     let mut all = r.entries(GA, 3, 300);
     write_all(&j, &all, 3)?;

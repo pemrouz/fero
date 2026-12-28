@@ -250,10 +250,17 @@ const LEAST: u64 = ROW_HEAD as u64 + 16;
 /// heads. A look only: no row it finds is read on. A row counts when its
 /// chain number is above `bad` and no higher than rows of the least size
 /// could reach in the bytes between; in a later segment, from its first
-/// chain number. None found: a torn end.
+/// chain number. When the bad row's head reads, only its batch is torn, and
+/// the look starts past its length: a user's value inside the batch may hold
+/// a row's bytes. None found: a torn end.
 fn rows_past(rest: &[u8], bad: u64, later: &[Found]) -> Vec<([u8; 16], u16)> {
     let mut groups = BTreeSet::new();
-    look(rest, 1, (bad + 1, bad), &mut groups);
+    let mut r = Reader::new(rest);
+    let start = match r.journal_row() {
+        Ok(row) if row.chain == bad => rest.len() - usize::try_from(r.left()).unwrap_or(0),
+        _ => 1,
+    };
+    look(rest, start, (bad + 1, bad), &mut groups);
     for seg in later {
         let rows = seg.bytes.get(usize::try_from(HEAD).unwrap_or(45)..).unwrap_or_default();
         look(rows, 0, (seg.n, seg.n), &mut groups);
@@ -272,7 +279,7 @@ fn look(bytes: &[u8], start: usize, (low, base): (u64, u64), groups: &mut BTreeS
         let mut r = Reader::new(rest);
         let reach = base.saturating_add(u64::try_from(at).unwrap_or(u64::MAX) / LEAST);
         match r.journal_row() {
-            Ok(row) if (low..=reach).contains(&row.chain) => {
+            Ok(row) if (low..=reach).contains(&row.chain) && whole(&row) => {
                 groups.insert((row.group.resource, row.group.group));
                 at += rest.len() - usize::try_from(r.left()).unwrap_or(0);
             }

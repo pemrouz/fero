@@ -24,7 +24,7 @@ use wire::Reader;
 
 use super::fault::{FaultDisk, Keep, Tear, World};
 use super::jr::*;
-use super::jrows::{first, flip, offset_of, wait_row, write_all};
+use super::jrows::{first, flip, offset_of, reads_as, unflushed_then_cut, wait_row, write_all};
 use super::server::{opts as server_opts, ports, Halts};
 use super::{hook, opts, who, Scratch};
 use crate::check;
@@ -34,6 +34,8 @@ pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
     ("an_older_folder_whose_first_row_is_bad_taints", an_older_folder_whose_first_row_is_bad_taints),
     ("a_boot_flush_that_fails_condemns", a_boot_flush_that_fails_condemns),
     ("a_spare_or_reserve_flush_that_fails_condemns", a_spare_or_reserve_flush_that_fails_condemns),
+    ("a_row_torn_in_its_batch_is_no_row_past_a_hole", a_row_torn_in_its_batch_is_no_row_past_a_hole),
+    ("bytes_inside_a_torn_batch_are_no_row", bytes_inside_a_torn_batch_are_no_row),
     ("no_damage_loses_a_row_in_silence", no_damage_loses_a_row_in_silence),
     ("a_second_power_cut_loses_no_row_boot_gave", a_second_power_cut_loses_no_row_boot_gave),
     ("the_reader_keeps_up_with_the_segments", the_reader_keeps_up_with_the_segments),
@@ -152,6 +154,43 @@ fn a_spare_or_reserve_flush_that_fails_condemns() -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// `.5` and the page's "whole": past a hole in the rows no flush covered
+/// lies only a row torn inside its batch. That row does not read whole, so
+/// the end is torn: boot cuts it and keeps every marked row.
+fn a_row_torn_in_its_batch_is_no_row_past_a_hole() -> Result<(), String> {
+    let mut m = Machine::new();
+    let all = unflushed_then_cut(&mut m, &[(GA, 1), (GB, 1)], Tear::Middle)?;
+    let (_d2, o2) = m.life()?;
+    reads_as(&o2, &all[..3])
+}
+
+/// `.5`: the last row is torn inside its batch, and what reached the disk
+/// of the batch holds, as a value a user wrote, the bytes of a whole row.
+/// Those are no row of the journal: boot cuts the torn end.
+fn bytes_inside_a_torn_batch_are_no_row() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, _o, j, mut r) = first(&mut m)?;
+    let all = r.entries(GA, 3, 300);
+    write_all(&j, &all, 3)?;
+    let mut inside = Vec::new();
+    ::io::journal::put(&mut inside, &Rows::from(5).hard(GB, 1), &mut ::io::journal::Offsets::default());
+    let mut batch = Vec::new();
+    wire::batch::begin(&mut batch);
+    batch.resize(100, 7);
+    batch.extend(inside);
+    batch.resize(600, 7);
+    let head = wire::batch::Head { resource: GA.resource, group: GA.group, term: 1, base: 10, time: 1 };
+    wire::batch::seal(&mut batch, &head, 1).map_err(|e| format!("the batch: {e:?}"))?;
+    let torn = Row { chain: 4, group: GA, body: RowBody::Entry { index: 4, term: 1, batch } };
+    send(&j, vec![torn], false)?;
+    wait_row(&m.path("e1/journal-1-1"), 4)?;
+    j.stop();
+    d.tear(Tear::Prefix);
+    d.power_cut_now(Keep::Nothing);
+    let (_d2, o2) = m.life()?;
+    reads_as(&o2, &all)
 }
 
 /// Where each row of a segment file starts, and where the last one ends.
