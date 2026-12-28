@@ -11,7 +11,7 @@ mod common;
 use alloc::collections::{BTreeMap, BTreeSet};
 
 use common::{msg, split, Draw, Mach};
-use directory::{Directory, Effect, Effects, Input, LinkNo, Why};
+use directory::{Directory, Effect, Effects, Input, LinkNo, Why, MAX_ENTRIES};
 use wire::frame::LISTING;
 use wire::link_heal::{self, Link, Machine};
 
@@ -25,6 +25,8 @@ struct Model {
     resources: Vec<(String, String, String, [u8; 16], LinkNo)>,
     /// (project, machine, announcer)
     machines: Vec<(String, Mach, LinkNo)>,
+    /// Announcements passed over for their link's cap.
+    passed: u64,
 }
 
 /// What a step gave, compared: listings read back, ends in order of link.
@@ -40,6 +42,16 @@ impl Model {
         self.links.remove(&l);
         self.resources.retain(|r| r.4 != l);
         self.machines.retain(|m| m.2 != l);
+    }
+
+    /// Whether link `l` holds its cap, so an announcement that would add to
+    /// its entries is passed over and counted.
+    fn full(&mut self, l: LinkNo) -> bool {
+        let held =
+            self.resources.iter().filter(|r| r.4 == l).count() + self.machines.iter().filter(|m| m.2 == l).count();
+        let full = held >= usize::try_from(MAX_ENTRIES).unwrap();
+        self.passed += u64::from(full);
+        full
     }
 
     /// The names held, each with its project.
@@ -86,7 +98,12 @@ impl Model {
                 let p = self.project(*l);
                 match m {
                     M::Announce(name, id, address) => {
-                        match self.resources.iter_mut().find(|r| r.0 == p && r.1 == *name && r.2 == *address) {
+                        let at = self.resources.iter().position(|r| r.0 == p && r.1 == *name && r.2 == *address);
+                        let own = at.is_some_and(|i| self.resources[i].4 == *l);
+                        if !own && self.full(*l) {
+                            return vec![];
+                        }
+                        match at.map(|i| &mut self.resources[i]) {
                             Some(r) => {
                                 r.3 = *id;
                                 r.4 = *l;
@@ -96,6 +113,10 @@ impl Model {
                         vec![]
                     }
                     M::Machine(mach) => {
+                        // A link with a machine changes it, and adds none.
+                        if !self.machines.iter().any(|x| x.2 == *l) && self.full(*l) {
+                            return vec![];
+                        }
                         // The link's earlier machine, if another, goes.
                         let had = self.machines.iter().position(|x| x.2 == *l && x.0 == p && x.1.peer != mach.peer);
                         match self.machines.iter_mut().find(|x| x.0 == p && x.1.peer == mach.peer) {
@@ -250,6 +271,7 @@ fn got(fx: &Effects) -> Vec<Got> {
 /// The table's counts, held to the model's.
 fn counts(d: &Directory, model: &Model, seed: u64, step: u64) {
     let c = d.counts();
+    assert_eq!(c.passed, model.passed, "announcements passed over: seed {seed}, step {step}");
     let have = [c.links, c.projects, c.names, c.resources, c.machines];
     let want = [model.links.len(), model.projects(), model.names(), model.resources.len(), model.machines.len()];
     assert_eq!(
@@ -257,6 +279,24 @@ fn counts(d: &Directory, model: &Model, seed: u64, step: u64) {
         want.map(|n| u64::try_from(n).unwrap()),
         "links, projects, names, resources, machines: seed {seed}, step {step}"
     );
+}
+
+/// Steps the model and the table with `op`: what the table gave, and what
+/// the model did.
+fn both(d: &mut Directory, fx: &mut Effects, model: &mut Model, op: &Op) -> (Vec<Got>, Vec<Got>) {
+    let m;
+    let input = match op {
+        Op::Up(link, project) => Input::Up { link: *link, project },
+        Op::Down(link) => Input::Down { link: *link },
+        Op::Tick => Input::Tick,
+        Op::Msg(link, x) => {
+            m = bytes(x);
+            let (verb, flags, body) = split(&m).unwrap();
+            Input::Message { link: *link, verb, flags, body }
+        }
+    };
+    d.step(input, fx);
+    (got(fx), model.step(op))
 }
 
 /// Runs a seed; the longest listing of addresses and of machines it gave.
@@ -269,21 +309,7 @@ fn run(seed: u64, s: &Size) -> (usize, usize) {
     let mut longest = (0, 0);
     for step in 0..s.steps {
         let op = draw(&mut draw_, s, step);
-        let want = model.step(&op);
-        let m;
-        let input = match &op {
-            Op::Up(link, project) => Input::Up { link: *link, project },
-            Op::Down(link) => Input::Down { link: *link },
-            Op::Tick => Input::Tick,
-            Op::Msg(link, x) => {
-                m = bytes(x);
-                let (verb, flags, body) = split(&m).unwrap();
-                Input::Message { link: *link, verb, flags, body }
-            }
-        };
-        d.step(input, &mut fx);
-        let mut have = got(&fx);
-        let mut want = want;
+        let (mut have, mut want) = both(&mut d, &mut fx, &mut model, &op);
         // Ends in one beat come in the order the links were heard; the
         // model gives them by link.
         if matches!(op, Op::Tick) {
@@ -331,6 +357,50 @@ fn a_wide_table_is_the_model() {
     for seed in 11..=12 {
         let _ = run(seed, &s);
     }
+}
+
+/// Two links kept near their cap of entries, over names both announce: an
+/// announcement of a new entry, of one of the link's own, of the other
+/// link's and of a machine, each met with the cap reached and just not
+/// (`soft-directory.4`, `.11`).
+#[test]
+fn links_at_their_cap_are_the_model() {
+    let seed = 31;
+    let (mut d, mut fx, mut model, mut draw_) =
+        (Directory::new(seed), Effects::new(), Model::default(), Draw::new(seed));
+    let announce = |n: u64| M::Announce(format!("n{n}"), [1; 16], "10.0.0.1:47101".into());
+    let cap = u64::from(MAX_ENTRIES);
+    let mut ops: Vec<Op> = Vec::new();
+    for link in 0..2 {
+        ops.push(Op::Up(link, "p".into()));
+        ops.extend((0..cap - 3).map(|n| Op::Msg(link, announce(u64::from(link) * cap + n))));
+    }
+    for at in 0..2_000 {
+        let link = LinkNo::try_from(draw_.below(2)).unwrap();
+        // The names at the ends of the two links' runs, so they meet again.
+        let n = draw_.below(2) * cap + cap - 12 + draw_.below(16);
+        let mach = |peer| Mach { peer, address: "10.0.0.1:47101".into(), copies: 1, room: 9, hashes: vec![] };
+        let m = match draw_.below(20) {
+            0..=9 => announce(n),
+            10..=13 => M::Withdraw(format!("n{n}")),
+            14 | 15 => M::Machine(mach(draw_.below(3))),
+            16 => M::WithdrawMachine,
+            17 => M::LookupMachines(at),
+            _ => M::Lookup(at, format!("n{n}")),
+        };
+        ops.push(Op::Msg(link, m));
+    }
+    ops.extend([Op::Down(1), Op::Down(0)]);
+    for (step, op) in (0u64..).zip(&ops) {
+        let (have, want) = both(&mut d, &mut fx, &mut model, op);
+        assert_eq!(have, want, "seed {seed}, step {step}");
+        assert_eq!(d.counts().passed, model.passed, "announcements passed over: step {step}");
+        if step % 499 == 0 {
+            counts(&d, &model, seed, step);
+        }
+    }
+    counts(&d, &model, seed, cap);
+    assert!(model.passed > 100, "{} announcements met the cap", model.passed);
 }
 
 /// Few names and many links, so a listing runs past each of the lists a
