@@ -531,7 +531,8 @@ test('an idle client holds no process: its open and a write resolved and nothing
 /**
  * A server in a child process, at `port`, written here: it answers the client's HELLO and each
  * ask `done`, as `doneServer` does. With `killOnWrite` it ends itself with SIGKILL at the first
- * write it reads, before any answer: a leader killed with a write in flight. It answers a `SUB`
+ * write it reads, before any answer: a leader killed with a write in flight. It passes over a
+ * `CREDIT` (spec/SURFACE.md 5.19 pick 2), as Node does. It answers a `SUB`
  * with an empty picture, and with `pushAfterSub`, 300 ms later a write of row `k` as a `DELTA`
  * on the subscription of its group. Resolves once it listens, with the child.
  */
@@ -542,7 +543,7 @@ const serverProc = async (port: number, killOnWrite: boolean, pushAfterSub = fal
   fs.writeFileSync(file, [
     'import net from \'node:net\'',
     `import { Cutter } from ${src('live.ts')}`,
-    `import { ASK, HELLO, SUB, beginFrame, readFrame, sealFrame } from ${src('codec/frame.ts')}`,
+    `import { ASK, HEAD, HELLO, SUB, beginFrame, readFrame, sealFrame } from ${src('codec/frame.ts')}`,
     `import { readSub, putSnap, putDelta } from ${src('codec/flow.ts')}`,
     `import { slotOfStep } from ${src('codec/slot.ts')}`,
     `import { Writer } from ${src('codec/num.ts')}`,
@@ -591,6 +592,8 @@ const serverProc = async (port: number, killOnWrite: boolean, pushAfterSub = fal
     '        const write = a.kind === \'write\'',
     '        putAnswer(out, { ask: a.ask, stage: 0, code: 0, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check, home: null })',
     '      }',
+    // A frame of the client's CREDITs alone gets no answer: a frame holds a message or more.
+    '      if (out.n === HEAD) continue',
     '      sealFrame(out)',
     '      s.write(out.copy())',
     '    }',

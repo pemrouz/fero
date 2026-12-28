@@ -16,6 +16,7 @@
 // after its first part, while `cuts` says. Each batch committed after that goes to each live subscription as a `DELTA` of one
 // run, after the write's `ANSWER` in the same flush. A test turns these off (`auto.subs`,
 // `auto.deltas`) and writes its own `SNAP`, `DELTA` and `END` with `snap`, `delta` and `end`.
+// It keeps each `CREDIT` the client sends (`credits`) and paces nothing by it.
 //
 // It plays the directories too (spec/HEAL.md 2.13): a link to an address in `directories` is
 // answered with a directory's HELLO, and each `LOOKUP` with a `LISTING` of what `listed` names
@@ -28,7 +29,7 @@ import { type OpenOptions, type Opened, open } from '../src/index.ts'
 import { type Resource } from '../src/opens.ts'
 import { NOT_NOW_MS } from '../src/route.ts'
 import { Reader, Writer } from '../src/codec/num.ts'
-import { ASK, END, HEAD, HELLO, LISTING, LOOKUP, MAGIC, SUB, VERSION, beginFrame, beginMessage, endMessage, readFrame, sealFrame } from '../src/codec/frame.ts'
+import { ASK, CREDIT, END, HEAD, HELLO, LISTING, LOOKUP, MAGIC, SUB, VERSION, beginFrame, beginMessage, endMessage, readFrame, sealFrame } from '../src/codec/frame.ts'
 import { putText, readText } from '../src/codec/text.ts'
 import { RENDEZVOUS } from '../src/find.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
@@ -41,7 +42,7 @@ import { type Change, type Step } from '../src/codec/change.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { type Parts, putPosition } from '../src/codec/version.ts'
 import { type SlotAt } from '../src/codec/cursor.ts'
-import { type Delta, type End as EndMsg, type SnapOut, type Sub as SubMsg, ONE_READ, PARTITION, putDelta, putEnd, putSnap, readEnd, readSub } from '../src/codec/flow.ts'
+import { type Delta, type End as EndMsg, type SnapOut, type Sub as SubMsg, ONE_READ, PARTITION, putDelta, putEnd, putSnap, readCredit, readEnd, readSub } from '../src/codec/flow.ts'
 import { hex } from './bytes.ts'
 
 export const PROJECT = 'shop'
@@ -176,6 +177,11 @@ export class Script {
   readonly subs: ServerSub[] = []
   /** Every `END` the client sent, in order. */
   readonly ends: { link: number, address: string, end: EndMsg }[] = []
+  /**
+   * Every `CREDIT` the client sent, in order (spec/SURFACE.md 5.19 picks 1 and 6): its bytes, and
+   * how many `SUB`s its link had carried before it.
+   */
+  readonly credits: { link: number, address: string, bytes: number, subs: number }[] = []
   /** The epoch of the versions the servers give. */
   epoch = 0
   /**
@@ -299,10 +305,11 @@ export class Script {
         if (this.auto.hello) this.hello(link)
         continue
       }
-      if (m.verb === SUB || m.verb === END) {
+      if (m.verb === SUB || m.verb === END || m.verb === CREDIT) {
         if (end.hello === null) throw new Error('the client sent a live link\'s message before its HELLO')
         if (m.verb === SUB) this.#sub(link, end, readSub(m.body))
-        else this.#unsub(link, end, readEnd(m.body))
+        else if (m.verb === END) this.#unsub(link, end, readEnd(m.body))
+        else this.credits.push({ link, address: end.address, bytes: readCredit(m.body), subs: this.subs.filter((x) => x.link === link).length })
         continue
       }
       if (m.verb !== ASK) throw new Error(`the client sent verb ${m.verb}`)
