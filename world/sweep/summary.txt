@@ -33,12 +33,12 @@ sweep two: seeds 1..1000, 1000 green, 0 red, 0 not run; 1397.2 ms a seed (provis
   handoffs: 1 462167, 2 30849, 3 4407, 4 84356, 5 41734, 6 0, 7 30849, 8 39773, 9 0, 10 84356, 11 0, 12 2066332, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 2056417; at 0: 6, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
   lapse: removed 1511, ended 433, told lapsed 733
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 225; at 0: renewed late, answered late
-sweep methods: seeds 1..1000, 1000 green, 0 red, 0 not run; 637.4 ms a seed (provisional)
-  client reach: a 110, b 110, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 4442, threw 3931, unknown 16428, no-leader 929232, moved 86767, retry 4576, gap 60133, lapsed 1130
-  handoffs: 1 347897, 2 22515, 3 4503, 4 63786, 5 31522, 6 0, 7 22515, 8 30170, 9 0, 10 63786, 11 0, 12 1081486, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 1076892; at 0: 6, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
-  lapse: removed 1544, ended 469, told lapsed 795
-  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 227; at 0: renewed late, answered late
+sweep methods: seeds 1..1000, 1000 green, 0 red, 0 not run; 566.8 ms a seed (provisional)
+  client reach: a 109, b 109, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 4497, threw 3921, unknown 16449, no-leader 930532, moved 86922, retry 4612, gap 59387, lapsed 1144
+  handoffs: 1 347012, 2 22440, 3 4488, 4 63720, 5 31500, 6 0, 7 22440, 8 30144, 9 0, 10 63720, 11 0, 12 1081905, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 1077335; at 0: 6, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+  lapse: removed 1540, ended 478, told lapsed 803
+  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 230; at 0: renewed late, answered late
 sweep behind: seeds 1..1000, 1000 green, 0 red, 0 not run; 1860.2 ms a seed (provisional)
   reach: a 560, b 4200, c 25987, d 2232, e 14054, f 831, g 0, h 0, i 59014; at 0: g, h
   client reach: a 115, b 115, c 0, d 0, e 0; at 0: c, d, e
