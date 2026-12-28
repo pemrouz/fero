@@ -3,7 +3,7 @@
 
 #![allow(dead_code)]
 
-use wire::answer::{self, put_granted};
+use wire::answer::{self, put_granted, Grant};
 use wire::ask::{self, begin_ask, put_call, put_item, AskHead};
 use wire::change::Step;
 use wire::flow::{
@@ -62,7 +62,7 @@ pub fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
         }
         ANSWER => {
             let (a, grant) = answer::granted(msg.flags, msg.body, &mut keys)?;
-            put_granted(&mut out, &a, grant)?;
+            put_granted(&mut out, &a, grant.map(Grant::new).as_ref())?;
         }
         SUB => {
             let s = flow::sub(msg.body)?;

@@ -45,7 +45,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::answer::{put_answer, put_check_answer, put_granted, Answer as Said, Group as CheckGroup, Member, Run};
-use wire::answer::{DONE, NO_LEADER_HINT, WRONG_CLUSTER};
+use wire::answer::{Grant, DONE, NO_LEADER_HINT, WRONG_CLUSTER};
 use wire::ask::{ask as read_ask, Ask, AskKind, AskParts, Item};
 use wire::code::RETRY;
 use wire::frame::{self, ANSWER, ASK, CAP, END, HEAD, SUB};
@@ -406,12 +406,13 @@ impl Node {
             return;
         }
         let mut answers = core::mem::take(&mut self.fx.answers);
-        // One grant for the step's answers to writes, read once, from the
-        // group's Raft as it stands (`admission-credits.3`): Node's, or,
-        // while it is out, the one handed down.
-        let write = answers.iter().any(|a| a.reply.tag & WRITE != 0);
-        let grant =
-            d.or(self.drive.as_ref()).filter(|_| write).and_then(|d| d.grant((self.resources[&number].id, group)));
+        // One grant for the step's answers to writes, read and its bytes
+        // made once, from the group's Raft as it stands
+        // (`admission-credits.3`): Node's, or, while it is out, the one
+        // handed down.
+        let key = answers.iter().any(|a| a.reply.tag & WRITE != 0).then(|| (self.resources[&number].id, group));
+        let grant = key.and_then(|k| d.or(self.drive.as_ref())?.grant(k)).map(Grant::new);
+        let grant = grant.as_ref();
         let hands = core::mem::take(&mut self.fx.hands);
         let ends = core::mem::take(&mut self.fx.ends);
         let results = core::mem::take(&mut self.fx.results);
@@ -569,7 +570,7 @@ impl Node {
         link: u32,
         said: &Said<'_>,
         owed: Option<u64>,
-        grant: Option<u64>,
+        grant: Option<&Grant>,
         out: &mut NodeOut,
     ) {
         let local = link & LOCAL != 0;

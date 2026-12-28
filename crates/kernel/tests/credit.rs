@@ -575,7 +575,7 @@ fn a_relayed_answer_carries_the_leader_s_grant() {
         home: None,
     };
     let mut back = Vec::new();
-    wire::answer::put_granted(&mut back, &a, Some(7)).unwrap();
+    wire::answer::put_granted(&mut back, &a, Some(&wire::answer::Grant::new(7))).unwrap();
     t.by_peer(1, &back);
     assert_eq!(t.said_to(0), (wire::code::DONE, Some(7)));
 }

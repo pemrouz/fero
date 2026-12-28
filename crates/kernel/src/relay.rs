@@ -17,7 +17,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::answer::{granted, Answer as Said};
+use wire::answer::{granted, Answer as Said, Grant};
 use wire::ask::{ask as read_ask, begin_ask, put_call, put_item, Ask, AskHead, AskKind, NO_PATH};
 use wire::frame::end_message;
 use wire::num::ix64;
@@ -189,7 +189,7 @@ impl Node {
         let moved_to = if said.code == MOVED { rule!("route-forward.2", said.moved_to, off = Some("")) } else { None };
         let back = Said { ask: e.ask, moved_to, check: None, ..said };
         // The leader's grant goes back with its answer (spec/SURFACE.md 5.19 pick 11).
-        self.answer_with(e.origin, &back, e.owed.then_some(e.resource), grant, out);
+        self.answer_with(e.origin, &back, e.owed.then_some(e.resource), grant.map(Grant::new).as_ref(), out);
     }
 
     /// N4's off form: forwards `e`'s copy again, to the leader known, or on

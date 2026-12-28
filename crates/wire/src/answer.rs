@@ -27,13 +27,13 @@
 //! **Field 14**, the grant (V5-95; spec/SURFACE.md 5.19 pick 7): the most
 //! writes the client keeps unanswered to the answering group, which its
 //! leader puts on an answer to a write, whatever its code. It rides beside
-//! an [`Answer`], not in it ([`put_granted`], [`granted`]), so a maker of an
-//! answer that gives none names no field for it. A grant of 0 is refused
-//! ([`Refused::BadCount`]): a grant always admits one write. The code is
-//! 0 or one of the 77 11.7 names ([`crate::code::is_named`]), else
-//! [`Refused::BadCode`]: the code says which of fields 6 to 9 and 13
-//! follow, so it is must-understand (SHAPES 7.5 field 3, 11.11), and a new
-//! code comes with a new protocol version.
+//! an [`Answer`], not in it ([`put_granted`] with a [`Grant`], [`granted`]),
+//! so a maker of an answer that gives none names no field for it. A grant
+//! of 0 is refused ([`Refused::BadCount`]): a grant always admits one
+//! write. The code is 0 or one of the 77 11.7 names
+//! ([`crate::code::is_named`]), else [`Refused::BadCode`]: the code says
+//! which of fields 6 to 9 and 13 follow, so it is must-understand (SHAPES
+//! 7.5 field 3, 11.11), and a new code comes with a new protocol version.
 //!
 //! **Field 12**, in order: the resource id (`id16`); the protocol version
 //! (`u8`); the home group's incarnation (`varint`); the method table, a
@@ -63,7 +63,7 @@ use alloc::vec::Vec;
 
 use crate::code::{is_named, CONFLICT, FENCED, INVALID, MOVED, NO_LEADER, RETRY, RULE, SCHEMA};
 use crate::frame::{begin_message, end_message, ANSWER};
-use crate::num::{ix, put_u16, put_u64, put_varint, Reader};
+use crate::num::{ix, ix8, put_u16, put_u64, put_varint, varint_into, varint_len, Reader};
 use crate::slot::SLOTS;
 use crate::text::put_text;
 use crate::value::Keys;
@@ -458,12 +458,31 @@ pub fn put_answer(out: &mut Vec<u8>, a: &Answer<'_>) -> Result<(), Refused> {
     put_granted(out, a, None)
 }
 
+/// Field 14's bytes: a grant's `varint`, worked out once for every answer
+/// that carries it ([`put_granted`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grant {
+    bytes: [u8; 10],
+    len: u8,
+}
+
+impl Grant {
+    /// Grant `g`'s bytes. It writes what it is given; the read is the
+    /// check, which refuses 0.
+    #[must_use]
+    pub fn new(g: u64) -> Self {
+        let mut bytes = [0; 10];
+        varint_into(&mut bytes, g);
+        Grant { bytes, len: varint_len(g).to_le_bytes()[0] }
+    }
+}
+
 /// [`put_answer`] with field 14, the grant, when one is given. It writes
 /// what it is given; the read is the check.
 ///
 /// # Errors
 /// As [`put_answer`].
-pub fn put_granted(out: &mut Vec<u8>, a: &Answer<'_>, grant: Option<u64>) -> Result<(), Refused> {
+pub fn put_granted(out: &mut Vec<u8>, a: &Answer<'_>, grant: Option<&Grant>) -> Result<(), Refused> {
     let flags = if a.skipped { SKIPPED } else { 0 }
         | if a.check.is_some() { HAS_CHECK } else { 0 }
         | if a.result.is_some() { HAS_RESULT } else { 0 }
@@ -498,11 +517,12 @@ pub fn put_granted(out: &mut Vec<u8>, a: &Answer<'_>, grant: Option<u64>) -> Res
     if a.code == WRONG_CLUSTER {
         put_varint(out, a.home.unwrap_or(0));
     }
-    // A grant as fero sets it, 1 to 512, is its one byte or two, written
-    // here past `put_varint`'s buffer: each answer to a write carries one.
+    // A grant as fero sets it, 1 to 512, is one byte or two, each put as
+    // such, past a copy of a length: each answer to a write carries one.
     match grant {
-        Some(g @ 0x80..0x4000) => out.extend_from_slice(&[g.to_le_bytes()[0] | 0x80, (g >> 7).to_le_bytes()[0]]),
-        Some(g) => put_varint(out, g),
+        Some(&Grant { bytes: [b, ..], len: 1 }) => out.push(b),
+        Some(&Grant { bytes: [b, c, ..], len: 2 }) => out.extend_from_slice(&[b, c]),
+        Some(g) => out.extend_from_slice(&g.bytes[..ix8(g.len)]),
         None => {}
     }
     end_message(out, at, 0)

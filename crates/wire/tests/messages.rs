@@ -11,7 +11,7 @@ mod link_common;
 
 use draw::Rng;
 use link_common::again;
-use wire::answer::{self, put_answer, put_check_answer, put_granted, Answer, Group, Member, Run as LayoutRun};
+use wire::answer::{self, put_answer, put_check_answer, put_granted, Answer, Grant, Group, Member, Run as LayoutRun};
 use wire::ask::{
     self, begin_ask, put_ask_mark, put_ask_marked_write, put_ask_write, put_call, AskHead, AskKind, AskParts, Check,
     Guard, Item, NO_PATH,
@@ -291,14 +291,15 @@ fn corpus() -> Vec<Vec<u8>> {
         check: None,
         home: None,
     };
-    put_granted(&mut m, &done, Some(512)).unwrap();
+    put_granted(&mut m, &done, Some(&Grant::new(512))).unwrap();
     all.push(core::mem::take(&mut m));
-    put_granted(&mut m, &Answer { version: None, code: 50, current: Some(v(0, 80)), ..done }, Some(1)).unwrap();
+    put_granted(&mut m, &Answer { version: None, code: 50, current: Some(v(0, 80)), ..done }, Some(&Grant::new(1)))
+        .unwrap();
     all.push(core::mem::take(&mut m));
     let mut check = Vec::new();
     put_check_answer(&mut check, &RES, 1, 0, &[LayoutRun { first: 0, len: 4096, group: 0 }], &groups[..1]);
     let check = Reader::new(&check).check_answer().unwrap();
-    put_granted(&mut m, &Answer { version: None, check: Some(check), ..done }, Some(300)).unwrap();
+    put_granted(&mut m, &Answer { version: None, check: Some(check), ..done }, Some(&Grant::new(300))).unwrap();
     all.push(core::mem::take(&mut m));
     // A link's window, then a free of 0 bytes and one of many (SHAPES 7.6).
     put_credit(&mut m, 0, 2 << 20).unwrap();
@@ -612,7 +613,7 @@ fn a_grant_is_put_as_put_varint_puts_it() {
     put_answer(&mut bare, &a).unwrap();
     for g in 1..=16_384 {
         let mut m = Vec::new();
-        put_granted(&mut m, &a, Some(g)).unwrap();
+        put_granted(&mut m, &a, Some(&Grant::new(g))).unwrap();
         let mut want = bare[6..].to_vec();
         put_varint(&mut want, g);
         assert_eq!(&m[6..], &want[..], "grant {g}");
