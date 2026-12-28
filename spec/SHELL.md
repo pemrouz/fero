@@ -628,7 +628,7 @@ Only `server/line.ts` loads native code, and `tools/pack.mjs` fails a build with
 
 - at a wake: `begin()`, `turn()`, then `finish()` after one macrotask, so app code's reactions to the turn run first;
 - every `DUE_MS` (10 ms), once `due()` has passed: a step with no turn;
-- soon after a write made outside a step (`poke`): a step with no turn, or the write would wait for the next wake.
+- soon after a write, or a method's end, made outside a step (`poke`): a step with no turn, or it would wait for the next wake. One made in a step asks for none: that step's end takes it.
 
 One step runs at a time, and what comes during a step is taken by the next. A throw from a step stops the process. The start opens `#sessions` itself, a stand-in allowed until founding through the store ([HEAL.md](HEAL.md) 2.3; V5-61).
 
