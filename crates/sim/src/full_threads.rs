@@ -640,10 +640,10 @@ impl FullWorld {
     /// A frame came on a link of the server. Under `one` its thread takes
     /// it. Under `group` it is routed, behind one that waits.
     pub(crate) fn hear_frame(&mut self, server: u32, link: u32, bytes: Vec<u8>, out: &mut Out<'_, Msg>) {
-        let s = &mut self.servers[ix(server)];
         if self.setting == Setting::One {
-            s.threads[ix(FRONT)].queue.push_back(In::Frame { link, bytes });
-        } else if let Some(w) = s.hub.waiting.get_mut(&link) {
+            self.credits_in(server, link, &bytes, out);
+            self.servers[ix(server)].threads[ix(FRONT)].queue.push_back(In::Frame { link, bytes });
+        } else if let Some(w) = self.servers[ix(server)].hub.waiting.get_mut(&link) {
             w.behind.push_back(bytes);
         } else {
             self.route(server, link, bytes, out);
@@ -675,6 +675,10 @@ impl FullWorld {
             s.threads[ix(FRONT)].queue.push_back(In::Frame { link, bytes });
             return;
         }
+        if role == Role::Client {
+            self.route_credits(server, link, &parts, &bytes, out);
+        }
+        let s = &mut self.servers[ix(server)];
         let calls = parts.messages.iter().filter(|p| p.ask.is_some_and(|a| a.0 == AskKind::Call));
         let mut rising = true;
         for p in calls {
@@ -726,6 +730,7 @@ impl FullWorld {
     /// A frame handed on: whole to a thread that takes all of it, and with
     /// the places of its messages to one that takes a part.
     fn give(&mut self, server: u32, link: u32, bytes: &[u8], plan: &Plan) {
+        self.subbed(server, link, plan.subs.iter().map(|s| s.1));
         let to = &plan.to;
         let s = &mut self.servers[ix(server)];
         for (thread, t) in (0u64..).zip(&mut s.threads) {

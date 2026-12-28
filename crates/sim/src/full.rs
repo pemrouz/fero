@@ -397,7 +397,7 @@ impl EndAt {
 
 /// What travels in one direction of a link.
 #[derive(Debug)]
-enum Item {
+pub(crate) enum Item {
     /// The dial, place 0 of the dialer's direction.
     Dial,
     Frame(Vec<u8>),
@@ -483,11 +483,11 @@ pub(crate) enum In {
 impl In {
     /// Whether it waits on a thread's returns, which a thread reads before
     /// its links' inboxes: the journal's and the reader's answers, and every
-    /// hand-off but form 9, which goes behind its link's frames
+    /// hand-off but forms 9, 13 and 14, which go behind their link's frames
     /// (spec/SHELL.md 2.15).
     pub(crate) fn returned(&self) -> bool {
         match self {
-            In::Hand(body) => !matches!(threads::hand(body), wire::tape::Hand::Dropped { .. }),
+            In::Hand(body) => !matches!(threads::hand(body).form(), 9 | 13 | 14),
             In::Durable { .. } | In::Free(_) | In::Back { .. } | In::Boot(_) => true,
             _ => false,
         }
@@ -653,6 +653,8 @@ pub struct Counters {
     pub hands: [u64; 26],
     /// Tables of the directory host its machine's crash ended.
     pub host_ends: u64,
+    /// The client links' credit (`full_credit.rs`).
+    pub credit: crate::full_credit::CreditCounts,
 }
 
 /// Why a line call was refused before it was an input.
@@ -746,6 +748,8 @@ pub struct FullWorld {
     pub(crate) dirs: crate::full_directory::Dirs,
     /// The store and each machine's id files (spec/HEAL.md 2.3).
     pub(crate) objects: crate::full_found::Objects,
+    /// The client links' credit.
+    pub(crate) pacing: crate::full_credit::Pacing,
 }
 
 /// A local reader in log mode the `flow` monitor watches: each batch it
@@ -796,6 +800,7 @@ impl FullWorld {
             machines: Machines::default(),
             dirs: crate::full_directory::Dirs::default(),
             objects: crate::full_found::Objects::default(),
+            pacing: crate::full_credit::Pacing::default(),
         };
         w.reset(0);
         w
@@ -1271,13 +1276,11 @@ impl FullWorld {
             self.thread_woke(server, thread, out.now);
         }
         for (nl, f) in o.frames.drain(..) {
-            let s = &mut self.servers[ix(server)];
-            let Some(&wl) = s.ends.get(&nl) else {
+            let Some(&wl) = self.servers[ix(server)].ends.get(&nl) else {
                 self.directory_frame(server, thread, nl, &f, out);
                 continue;
             };
-            *s.threads[ix(thread)].sent.entry(nl).or_insert(0) += len64(&f);
-            self.send_item(wl, server, Item::Frame(f), out);
+            self.hand_frame(server, thread, (nl, wl), f, out);
         }
         for (nl, _) in o.closed.drain(..) {
             self.close_end(server, nl, Some(thread), out);
@@ -1294,6 +1297,7 @@ impl FullWorld {
     /// thread, or the routing's. The other threads that hold the link are
     /// told it is down.
     pub(crate) fn close_end(&mut self, server: u32, nl: u32, by: Option<u32>, out: &mut Out<'_, Msg>) {
+        self.closing(server, nl, by, out);
         let s = &mut self.servers[ix(server)];
         s.upped.remove(&nl);
         for t in &mut s.threads {
@@ -1732,7 +1736,7 @@ impl FullWorld {
     // ---- links ----
 
     /// Sends an item from `from`'s end of link `wl`, at its place.
-    fn send_item(&mut self, wl: u32, from: u32, item: Item, out: &mut Out<'_, Msg>) {
+    pub(crate) fn send_item(&mut self, wl: u32, from: u32, item: Item, out: &mut Out<'_, Msg>) {
         let Some(l) = self.links.get_mut(&wl) else { return };
         let d = if l.ends[0].endpoint() == from { 0 } else { 1 };
         let to = l.ends[1 - d].endpoint();
@@ -1794,6 +1798,7 @@ impl FullWorld {
     /// The other end of a server's link `nl` is gone: its threads are told
     /// it is down, when they were told it was up.
     fn end_gone(&mut self, server: u32, nl: u32) {
+        self.credit_gone(server, nl);
         let s = &mut self.servers[ix(server)];
         s.ends.remove(&nl);
         for t in &mut s.threads {
@@ -3036,6 +3041,7 @@ impl World for FullWorld {
         self.machines.reset(&self.cfg, seed);
         self.objects.reset(self.cfg.servers);
         self.directory_reset();
+        self.pacing = crate::full_credit::Pacing::default();
         let first: Vec<u32> = (0..self.cfg.servers).filter(|&s| self.machines.starts_at_once(s)).collect();
         for s in first {
             self.new_life(s, 0);
@@ -3184,6 +3190,7 @@ impl World for FullWorld {
             self.trap[at..at + 3].copy_from_slice(&[ptr, len, len]);
         }
         self.monitor.life_ends(server);
+        self.credit_life_ends(server);
         self.readers.retain(|(k, _), _| *k != server);
         self.left.retain(|(k, _), _| *k != server);
     }
