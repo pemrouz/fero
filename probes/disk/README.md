@@ -63,6 +63,35 @@ On the laptop, 28 December 2026 (an SK hynix PC711 NVMe disk of 1 TB, ext4 in a 
 - A tape at 140 MB/s makes the slowest flushes 10 to 20 times longer (p99), in every form. So the tape costs the slow answers most.
 - These are the disk's numbers, not fero's: a server's writes a second also rest on Raft, the threads and the link.
 
+## Design C in the shell
+
+[SHELL 2.3](../../spec/SHELL.md), "Segments", has the form; `crates/io/src/segment.rs` holds it. It is two of the journal's dials:
+
+- `written=<n>` keeps n spares written, 0 by default. A spare is made as ever, then filled with zeros a quarter of a round's cap (1 MiB) at a time, each step flushed. The maker hears a stop or an ask between two steps. When the journal takes a spare, the maker makes the next beside it.
+- `first=<n>` writes n spares once, before the start: the server says it is up only then. They stand in for segments used again, so no zeros are written beside the journal. It is 0 by default, and is for the pins alone: n spares are n times 64 MiB of writes, and a server that comes back should serve as soon as it can, since until then its groups run one copy short. With `written` alone the life's first segment is not written, and flushes as with `written=0`.
+
+An ask that finds no filled spare takes the next one as far as it is filled. So a journal faster than the fill falls back to reserved blocks and never waits for zeros.
+
+**For the pins**, against the same command with no `PINS_DIALS`:
+
+- **C:** `PINS_DIALS=first=24 sh perf/pins/run.sh perf09`. Each server's `dials` line then ends `written 0 first 24`. Each writes 1.5 GiB before it says `up`, and the runner waits 60 s for that. PERF-09 lasts about 14 s, so 24 segments last to its end at up to 110 MB/s; a run that took more says less than C can do, not more.
+- **C with a refill:** `PINS_DIALS=written=4,first=4`. The maker fills beside the journal, so each segment taken costs the disk a second one's bytes. This is what C gives before segments are used again. It is read for that, and judged by the same rule.
+
+**What it costs.**
+
+- A life that dies leaves its spares in its retired folder, as it leaves its one spare with `written=0`, and nothing removes them yet.
+- The free space the "disk-full" judge sees counts each spare's room (HEAL 2.11). Rows can take that room but a snapshot cannot, so with a large n the judge refuses data later than a snapshot needs.
+- A power cut in the middle of a flush can leave more behind *(reasoned, not measured)*. Into reserved blocks the file system shows new bytes only once its log notes them, so a round cut short mostly reads as zeros. In a written block, whatever reached the disk shows. If the disk wrote the round out of order, that is a hole with whole rows after it, which boot cannot tell from damage: it taints (SHELL 2.5, "A torn end, or a bad row"). Nothing promised is lost, but the server does not start until slice 2 can repair its group. Settle this before the dial is on in a real server.
+
+### A segment used again
+
+Later a retired segment is to be taken instead of a new one, its old rows still in it. `crates/io/tests/common/wrows.rs` tries that with whole old rows of lower chain numbers, of the same groups and of others: after a clean stop, a kill, and a power cut that loses the last round or tears its end, and with a power cut at every call of a life. Boot finds the right end each time and taints nothing, as long as no new row's head meets an old batch. Four things must hold before it is built. The first three have a row that shows what boot does without them.
+
+1. **Boot checks that a batch is its row's own.** A row's checksum does not cover its batch (SHAPES 6.3). If old and new rows lie in step and the tear falls between a row's head and its batch, the new head and the old batch both read whole, and boot gives a row nobody wrote. The batch names its group, its term and its base offset, so boot can compare them with the row's group, the entry's term and the group's last offset plus one. No byte shape changes. The sweep over old rows in step is red without that check and green with it.
+2. **Only a segment of this life is used again.** A file an earlier life left may hold rows a paused holder wrote past the folder's end, with chain numbers this life has yet to give, and boot would read them on. That holder may still have the file open, too. A life's own segments hold only lower numbers.
+3. **A hole in the last round is settled.** It taints, as over zeros. It may also taint the group of an old row that shows through, unless boot takes a bad row's group only when its chain number is the one due. A rule that knows a hole by its zeros does not know this one; with such a rule a segment is filled with zeros again before it is used.
+4. **No reader holds the file.** The journal's reader opens segments by its own handles, so a segment is used again only once none of them is open.
+
 ## The pins
 
 - A design is timed only when its safety rows are green: `journal.1`, `.2`, `.3`, `.5`, `.6`, `.12` and `.18` as the ledger has them, and a crash row for each new way it could lose or misorder a round, seen red with that mistake planted.

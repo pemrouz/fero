@@ -13,18 +13,24 @@
 //! - `hold=<n>`: the most inputs in a row whose seal the kernel thread
 //!   holds, up to 4,096, 0 for none;
 //! - `wait=<µs>`: how long a client link's deliveries may wait after its
-//!   last write, 0 for none (client DESIGN 2.10, "The wait before a frame").
+//!   last write, 0 for none (client DESIGN 2.10, "The wait before a frame");
+//! - `written=<n>`: the journal's spares kept with their blocks written, up
+//!   to 256, 0 for none (SHELL 2.3; probes/disk/README.md);
+//! - `first=<n>`: the spares written once, before the start, up to 256.
 //!
 //! The spin, the window and the wait are at most a second each.
 
 use crate::kthread::Loop;
-use crate::links;
+use crate::{journal, links};
 
 /// The most a spin or a window may be, in µs: a second.
 const MOST_US: u64 = 1_000_000;
 
 /// The most inputs in a row a seal may be held for: a pass's inputs.
 const MOST_HOLD: u32 = 4096;
+
+/// The most spares kept written: 16 GiB of the shell's segments.
+const MOST_WRITTEN: u32 = 256;
 
 /// The dials the switch sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,12 +47,16 @@ pub struct Dials {
     pub hold: u32,
     /// The wait before a client link's deliveries, in nanoseconds.
     pub wait_ns: u64,
+    /// The journal's spares kept with their blocks written.
+    pub written: u32,
+    /// The spares written once, before the start.
+    pub first: u32,
 }
 
 impl Dials {
     /// The values a server's options hold.
     #[must_use]
-    pub fn of(links: &links::Dials, raft: &kernel::Dials, run: &Loop) -> Dials {
+    pub fn of(journal: &journal::Dials, links: &links::Dials, raft: &kernel::Dials, run: &Loop) -> Dials {
         Dials {
             threads: links.threads,
             ready: raft.committed_per_ready,
@@ -54,13 +64,15 @@ impl Dials {
             wake_ns: run.after_wake_ns,
             hold: run.hold,
             wait_ns: links.wait_ns,
+            written: journal.written,
+            first: journal.first,
         }
     }
 
     /// The shell's values.
     #[must_use]
     pub fn shell() -> Dials {
-        Dials::of(&links::Dials::default(), &kernel::Dials::default(), &Loop::SHELL)
+        Dials::of(&journal::Dials::SHELL, &links::Dials::default(), &kernel::Dials::default(), &Loop::SHELL)
     }
 
     /// The switch's text read over the shell's values.
@@ -70,7 +82,7 @@ impl Dials {
     /// that is no dial or is named twice, or a value out of its range.
     pub fn read(v: &str) -> Result<Dials, String> {
         let mut d = Dials::shell();
-        let mut seen: [bool; 6] = [false; 6];
+        let mut seen: [bool; 8] = [false; 8];
         for part in v.split(',') {
             let Some((name, value)) = part.split_once('=') else {
                 return Err(format!("`{part}` is not <name>=<value>"));
@@ -82,7 +94,9 @@ impl Dials {
                 "wake" => 3,
                 "hold" => 4,
                 "wait" => 5,
-                _ => return Err(format!("no dial `{name}`: threads, ready, spin, wake, hold or wait")),
+                "written" => 6,
+                "first" => 7,
+                _ => return Err(format!("no dial `{name}`: threads, ready, spin, wake, hold, wait, written or first")),
             };
             if seen[at] {
                 return Err(format!("{name} is named twice"));
@@ -110,6 +124,17 @@ impl Dials {
                 2 => d.spin_ns = us()?,
                 3 => d.wake_ns = us()?,
                 5 => d.wait_ns = us()?,
+                6 | 7 => {
+                    let n = match value.parse::<u32>() {
+                        Ok(n) if n <= MOST_WRITTEN => n,
+                        _ => return Err(format!("{name} is a count of spares up to {MOST_WRITTEN}, not `{value}`")),
+                    };
+                    if at == 6 {
+                        d.written = n;
+                    } else {
+                        d.first = n;
+                    }
+                }
                 _ => {
                     d.hold = match value.parse::<u32>() {
                         Ok(n) if n <= MOST_HOLD => n,
@@ -122,7 +147,9 @@ impl Dials {
     }
 
     /// These values put into a server's options.
-    pub fn set(self, links: &mut links::Dials, raft: &mut kernel::Dials, run: &mut Loop) {
+    pub fn set(self, journal: &mut journal::Dials, links: &mut links::Dials, raft: &mut kernel::Dials, run: &mut Loop) {
+        journal.written = self.written;
+        journal.first = self.first;
         links.threads = self.threads;
         raft.committed_per_ready = self.ready;
         run.spin_ns = self.spin_ns;
@@ -132,10 +159,11 @@ impl Dials {
     }
 
     /// The line a server says them in, which the dials' runs read back:
-    /// `dials threads <n> ready <bytes> spin <µs> wake <µs> hold <n> wait <µs>`.
+    /// `dials threads <n> ready <bytes> spin <µs> wake <µs> hold <n> wait <µs>`,
+    /// and ` written <n> first <n>` when spares are written.
     #[must_use]
     pub fn said(&self) -> String {
-        format!(
+        let mut line = format!(
             "dials threads {} ready {} spin {} wake {} hold {} wait {}",
             self.threads,
             self.ready,
@@ -143,14 +171,18 @@ impl Dials {
             self.wake_ns / 1_000,
             self.hold,
             self.wait_ns / 1_000
-        )
+        );
+        if self.written > 0 || self.first > 0 {
+            line.push_str(&format!(" written {} first {}", self.written, self.first));
+        }
+        line
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Dials, Loop};
-    use crate::links;
+    use crate::{journal, links};
 
     #[test]
     fn the_switch_sets_only_what_it_names() {
@@ -186,6 +218,11 @@ mod tests {
             "wait=x",
             "wait=1000001",
             "wait=5,wait=5",
+            "written=257",
+            "written=x",
+            "written=1,written=1",
+            "first=257",
+            "first=",
             "",
         ] {
             assert!(Dials::read(bad).is_err(), "{bad} was taken");
@@ -194,9 +231,26 @@ mod tests {
 
     #[test]
     fn with_no_switch_a_server_s_options_stay_the_shell_s() {
+        let mut j = journal::Dials::SHELL;
         let (mut l, mut r, mut run) = (links::Dials::default(), kernel::Dials::default(), Loop::SHELL);
-        Dials::shell().set(&mut l, &mut r, &mut run);
-        assert_eq!((l, r, run), (links::Dials::default(), kernel::Dials::default(), Loop::SHELL));
+        Dials::shell().set(&mut j, &mut l, &mut r, &mut run);
+        assert_eq!(
+            (j, l, r, run),
+            (journal::Dials::SHELL, links::Dials::default(), kernel::Dials::default(), Loop::SHELL)
+        );
         assert_eq!(Dials::shell().said(), "dials threads 2 ready 65536 spin 50 wake 500 hold 16 wait 5000");
+    }
+
+    /// The journal's written spares go into its dials, and the line says
+    /// them only when there are some, so a run with none says the line of the other dials alone.
+    #[test]
+    fn written_spares_reach_the_journal_and_are_said() {
+        let d = Dials::read("written=8,first=2").unwrap();
+        assert_eq!(d, Dials { written: 8, first: 2, ..Dials::shell() });
+        let mut j = journal::Dials::SHELL;
+        d.set(&mut j, &mut links::Dials::default(), &mut kernel::Dials::default(), &mut Loop::SHELL.clone());
+        assert_eq!(j, journal::Dials { written: 8, first: 2, ..journal::Dials::SHELL });
+        assert!(d.said().ends_with(" wait 5000 written 8 first 2"), "{}", d.said());
+        assert!(Dials::read("first=3").unwrap().said().ends_with(" wait 5000 written 0 first 3"));
     }
 }

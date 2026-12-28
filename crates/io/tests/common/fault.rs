@@ -20,7 +20,9 @@
 //! - (SHELL 2.5) fails a flush, which drops the file's bytes not yet
 //!   flushed, as Linux may, so a flush tried again passes and lies; writes
 //!   short; has room for so many bytes more, past which a write is short
-//!   and then fails "no space", and a reserve fails; and shares what was
+//!   and then fails "no space", and a reserve fails; has room for so many
+//!   steps of a spare's fill; gives a reserve blocks that hold planted
+//!   bytes, as a segment used again has; and shares what was
 //!   flushed among the processes of one machine ([`FaultDisk::after`]), so
 //!   a power cut ([`FaultDisk::power_cut_now`]) loses what no process of
 //!   the machine flushed, across lives, and a flush through any handle, a
@@ -43,6 +45,7 @@ use std::time::Duration;
 
 pub use ::io::disk::Op;
 use ::io::disk::{Disk, FileId, Handle, RealDisk};
+use ::io::segment::HEAD;
 use nix::errno::Errno;
 
 /// One call, as the log keeps it: the call and its (first) path.
@@ -358,6 +361,11 @@ pub struct FaultDisk {
     short: Mutex<Option<(String, usize)>>,
     /// The disk's room left, in bytes, when planted.
     room: Mutex<Option<u64>>,
+    /// The steps of spares' fills there is room for, when planted.
+    fills: Mutex<Option<u64>>,
+    /// What a file reserved holds past the bytes written there: a segment
+    /// used again keeps its old rows.
+    old: Mutex<Vec<u8>>,
     /// Touches land nowhere: a holder paused past its lease, whose
     /// threads may still wake.
     quiet: AtomicBool,
@@ -415,6 +423,8 @@ impl FaultDisk {
             fail_flush: Mutex::new(None),
             short: Mutex::new(None),
             room: Mutex::new(None),
+            fills: Mutex::new(None),
+            old: Mutex::new(Vec::new()),
             quiet: AtomicBool::new(false),
             tear: Mutex::new(Tear::Lost),
         })
@@ -463,6 +473,28 @@ impl FaultDisk {
     /// space" (a write first writes what fits, short).
     pub fn room(&self, bytes: u64) {
         *lock(&self.room) = Some(bytes);
+    }
+
+    /// From now on `n` steps of spares' fills (a whole write past a
+    /// segment's head) have room, and each one after finds none, as on a disk
+    /// that copies what is written over.
+    pub fn fills(&self, n: u64) {
+        *lock(&self.fills) = Some(n);
+    }
+
+    /// Whether a whole write at `at` is a fill's with no room left.
+    fn unfilled(&self, at: u64) -> bool {
+        let mut fills = lock(&self.fills);
+        let Some(n) = fills.as_mut().filter(|_| at >= HEAD) else { return false };
+        let none = *n == 0;
+        *n = n.saturating_sub(1);
+        none
+    }
+
+    /// From now on a file reserved holds `bytes` from its start, but where
+    /// it was written before.
+    pub fn old(&self, bytes: Vec<u8>) {
+        *lock(&self.old) = bytes;
     }
 
     /// How many of `len` bytes at `at` fit in the room, which they take;
@@ -805,6 +837,9 @@ impl Disk for FaultDisk {
 
     fn write_all_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<()> {
         let call = self.enter(Op::WriteAllAt, h.path())?;
+        if self.unfilled(at) {
+            return self.leave(call, Err(no_space()));
+        }
         self.writing(h)?;
         let fits = self.fit(h, at, bytes.len())?;
         let r = self.real.write_all_at(h, at, bytes.get(..fits).unwrap_or_default());
@@ -859,7 +894,13 @@ impl Disk for FaultDisk {
                 *room = Some(left - growth);
             }
         }
-        self.leave(call, self.real.reserve(h, len))
+        let from = self.real.size(h)?;
+        let r = self.real.reserve(h, len).and_then(|()| {
+            let old = lock(&self.old);
+            let rest = usize::try_from(from).ok().and_then(|f| old.get(f..)).unwrap_or_default();
+            self.real.write_all_at(h, from, rest)
+        });
+        self.leave(call, r)
     }
 
     fn cut(&self, h: &Handle, len: u64) -> io::Result<()> {
@@ -923,7 +964,11 @@ impl Disk for FaultDisk {
                 kept = Some(k);
             }
         });
+        let size = self.real.size_of(path).unwrap_or(0);
         let r = self.real.remove_file(path);
+        if let Some(left) = lock(&self.room).as_mut().filter(|_| r.is_ok()) {
+            *left += size;
+        }
         match (&r, kept) {
             (Ok(()), Some(k)) => self.made(path, true, Undo::Back { from: k, to: path.to_path_buf() }),
             (_, Some(k)) => {

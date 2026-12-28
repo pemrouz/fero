@@ -217,11 +217,11 @@ Rows that come during a flush go into the next round: that is group commit. A ro
 
 #### Segments
 
-A segment is 64 MiB (`segment`), reserved at full size before it is named (`journal.18`) with `fallocate`: the blocks reserved and the size set, nothing written. Writing zeros instead makes every small flush beside it wait and writes every byte twice. A segment made beside a small flush adds about 50 µs to it (provisional).
+A segment is 64 MiB (`segment`), its blocks reserved and its size set by `fallocate` before it is named (`journal.18`), nothing written. One made beside a small flush adds about 50 µs to it (provisional). The dial `written`, 0 by default, keeps so many spares filled with zeros in small flushed steps, so a flush into one writes no file system log. An ask with none filled takes the next as it is. The dial `first` writes so many before the start ([probes/disk](../probes/disk/README.md)).
 
-The segment maker keeps one spare ahead: `spare-<epoch>-<n>`, with its header, reserved, flushed, and its folder flushed (`journal.11`). When a round leaves less than `margin` (5 MiB) in the segment, the journal thread asks for the next one, named by the next chain number, and then makes its own flush. The maker fills in the spare's head, flushes it, renames it `journal-<epoch>-<chain>`, flushes the folder and makes the next spare, beside the journal's own flush; if it is late the journal thread waits. It keeps the reserve too, for when no spare can be made (`journal.13`, `.14`; HEAL 2.11).
+The segment maker keeps a spare ahead: `spare-<epoch>-<n>`, reserved, flushed with its header, then its folder (`journal.11`). When a round leaves less than `margin` (5 MiB), the journal thread asks for the next, named by the next chain number, then makes its own flush. The maker writes the spare's head, flushes it, renames it `journal-<epoch>-<chain>`, flushes the folder and makes the next, beside the journal's flush; the journal waits if it is late. It keeps the reserve (`journal.13`, `.14`; HEAL 2.11).
 
-Before its first write into a new segment the journal thread flushes what is left in the old one. A row never crosses two segments: a round starts only with a margin left, and a margin holds the round's cap and the largest row (an entry with a batch of 1 MiB). `Dials::check` refuses dials that break this. A clean stop removes the spare and the reserve.
+Before its first write into a new segment the journal thread flushes the rest of the old one. A row never crosses two segments: a round starts only with a margin left, which holds the round's cap and the largest row. A clean stop removes the spares and the reserve.
 
 #### When the disk fails
 
@@ -1151,7 +1151,7 @@ Not built yet: a nightly job (6).
 | Table | Rows | What they cover |
 |---|---|---|
 | lease | `rows.rs` | each state a lock or a marker can be in, against what a starting process does; the open's steps after the lock |
-| journal, boot | `jrows.rs` | rounds, a segment's switch, short writes, failed flushes, a full disk; torn ends, bad rows, cut rows, other versions, zombie rows; a power cut at every disk call |
+| journal, boot | `jrows.rs`, `wrows.rs` | rounds, a segment's switch, short writes, failed flushes, a full disk; torn ends, bad rows, cut rows, other versions, zombie rows; a power cut at every disk call |
 | links | `lrows.rs` | one link's bytes cut anywhere, caps, checksums, `HELLO`s, asks; on sockets, dials, closes, silence, back-pressure |
 | a server's threads | `srows.rs`, `grows.rs`, `calls.rs` | long steps, routing, late threads, clean stops, the line's calls, the lapse's two phases (2.15) |
 | the tape writer | `io/tests/tape.rs` | files, rolling, the window, a stalled or failed writer (2.9) |

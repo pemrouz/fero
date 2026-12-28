@@ -53,7 +53,7 @@ pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
 
 /// Small dials, so a few rows cross segments: segments of 1 KiB, a margin
 /// of 384 bytes, rounds of 256, rows of 128 at most, pieces of 256.
-const SMALL: Dials = Dials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256 };
+const SMALL: Dials = Dials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256, ..Dials::SHELL };
 
 /// This life's journal under the small dials.
 fn small(o: &Opened, b: &::io::boot::Booted) -> Result<Journal, String> {

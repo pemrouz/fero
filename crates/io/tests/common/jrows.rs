@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use ::io::boot::Refusal;
 use ::io::dir::Opened;
-use ::io::journal::{Dials, Journal, Stop};
+use ::io::journal::{Dials, Journal, Start, Stop};
 use kernel::Row;
 use wire::file::put_header;
 use wire::journal as wj;
@@ -1068,7 +1068,7 @@ fn a_segment_whose_first_row_is_not_its_own_is_passed_over() -> Result<(), Strin
 
 /// The sweep's small dials: segments of 1 KiB, a margin of 384 bytes,
 /// rounds of 256, rows of 128 at most, pieces of 256.
-const SMALL: Dials = Dials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256 };
+pub const SMALL: Dials = Dials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256, ..Dials::SHELL };
 
 /// One run of the sweep's first life: what it sent, the highest mark it
 /// was given, and its calls from its journal's start to its stop.
@@ -1123,10 +1123,11 @@ fn landed(j: &Journal, d: &FaultDisk, folder: &std::path::Path, chain: u64, mark
 /// buffer's mark awaited and each other buffer's rows awaited in a segment
 /// before the next is sent, across several segment switches, some right
 /// after buffers that asked no flush. With `at`, the power is cut there; a
-/// cut that has not come by the stop is taken back.
-fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
+/// cut that has not come by the stop is taken back. The rows' chain numbers
+/// run from `next`, and each segment made holds `old`.
+fn sweep_life(m: &mut Machine, at: Option<At>, dials: Dials, (next, old): (u64, &[u8])) -> Result<Sent, String> {
     let (d, o) = m.life()?;
-    let b = booted(&o)?;
+    d.old(old.to_vec());
     let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
     let start = d.calls();
     if let Some(a) = at {
@@ -1137,8 +1138,9 @@ fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
             d.cut_at_call(start + a.call, a.keep);
         }
     }
-    let j = Journal::start(o.life.files(), look, b.start.clone(), SMALL).map_err(|e| format!("the journal: {e}"))?;
-    let mut r = Rows::from(b.start.next);
+    let begin = Start { next, ..Start::default() };
+    let j = Journal::start(o.life.files(), look, begin, dials).map_err(|e| format!("the journal: {e}"))?;
+    let mut r = Rows::from(next);
     let (mut rows, mut marks) = (Vec::new(), Vec::new());
     let folder = m.path("e1");
     for k in 0..24u64 {
@@ -1178,7 +1180,13 @@ fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
 /// second life opens and boots, reads every row up to the highest mark,
 /// byte for byte, and reads only a prefix of the rows sent.
 fn power_cut_at_every_call() -> Result<(), String> {
-    let calls = sweep_life(&mut Machine::new(), None)?.calls;
+    sweep(SMALL, (1, &[]))
+}
+
+/// The sweep with `dials`, over segments that hold `old` when made, the
+/// rows' chain numbers from `next`.
+pub fn sweep(dials: Dials, (next, old): (u64, &[u8])) -> Result<(), String> {
+    let calls = sweep_life(&mut Machine::new(), None, dials, (next, old))?.calls;
     let mut red = Vec::new();
     let mut runs = 0;
     for call in 0..calls {
@@ -1192,7 +1200,7 @@ fn power_cut_at_every_call() -> Result<(), String> {
             let at = At { call, after, keep, tear };
             let mut m = Machine::new();
             runs += 1;
-            let sent = sweep_life(&mut m, Some(at))?;
+            let sent = sweep_life(&mut m, Some(at), dials, (next, old))?;
             let (_d2, o2) = m.life().map_err(|e| format!("{at:?}: {e}"))?;
             let got = match boot_of(&o2) {
                 Ok(b) => rows_of(&b),

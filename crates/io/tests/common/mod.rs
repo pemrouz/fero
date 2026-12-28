@@ -20,6 +20,7 @@ pub mod rows;
 pub mod scratch;
 pub mod server;
 pub mod srows;
+pub mod wrows;
 
 use std::fs;
 use std::path::Path;

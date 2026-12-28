@@ -35,6 +35,7 @@ use crate::check;
 pub const SPACE_ROWS: &[(&str, super::Row)] = &[
     ("a_flushing_round_posts_free_space_after_its_marks", a_flushing_round_posts_free_space_after_its_marks),
     ("the_reserve_is_opened_when_no_spare_can_be_made", the_reserve_is_opened_when_no_spare_can_be_made),
+    ("the_reserve_is_opened_after_every_written_spare", the_reserve_is_opened_after_every_written_spare),
     ("a_thread_that_writes_alone_is_posted_again", a_thread_that_writes_alone_is_posted_again),
     ("a_thread_s_snapshot_room_is_posted_to_every_thread", a_thread_s_snapshot_room_is_posted_to_every_thread),
     ("a_join_posts_every_thread_the_new_count", a_join_posts_every_thread_the_new_count),
@@ -42,10 +43,10 @@ pub const SPACE_ROWS: &[(&str, super::Row)] = &[
 ];
 
 /// The room a row plants, past every line of the tables' dials.
-const ROOM: u64 = 50 << 20;
+pub const ROOM: u64 = 50 << 20;
 
 /// Waits for each of `names` in this life's folder.
-fn made(m: &Machine, names: &[&str]) -> Result<(), String> {
+pub fn made(m: &Machine, names: &[&str]) -> Result<(), String> {
     let end = Instant::now() + Duration::from_secs(3);
     while !names.iter().all(|n| m.path(&format!("e1/{n}")).exists()) {
         check!(Instant::now() < end, "the maker never made {names:?}");
@@ -301,12 +302,29 @@ fn from_reserve(path: &std::path::Path) -> u8 {
 }
 
 fn the_reserve_is_opened_when_no_spare_can_be_made() -> Result<(), String> {
+    opened_after(JD, &["spare-1-2", "reserve-1"])
+}
+
+/// With two spares kept written, both are named before the reserve is.
+fn the_reserve_is_opened_after_every_written_spare() -> Result<(), String> {
+    opened_after(Dials { written: 2, ..JD }, &["spare-1-2", "spare-1-3", "reserve-1"])
+}
+
+/// Waits for the `held` files, plants a disk with no room for a spare, and
+/// writes until the journal stops: each spare was named, then the reserve,
+/// marked, and boot reads every marked row.
+fn opened_after(dials: Dials, held: &[&str]) -> Result<(), String> {
     let mut m = Machine::new();
-    let (d, _o, j, mut r) = first(&mut m)?;
-    made(&m, &["spare-1-2", "reserve-1"])?;
-    let size = std::fs::metadata(m.path("e1/reserve-1")).map_or(0, |f| f.len());
-    check!(size == JD.segment, "the reserve is {size} bytes");
-    // Room for no spare: the spare in hand is named, then the reserve.
+    let (d, o) = m.life()?;
+    let j = journal_with(&o, booted(&o)?.start, dials)?;
+    let mut r = Rows::from(1);
+    made(&m, held)?;
+    // A name is there before its blocks are.
+    let whole = |n: &&str| size(&m.path(&format!("e1/{n}"))) == JD.segment;
+    while !held.iter().all(whole) {
+        thread::sleep(Duration::from_millis(1));
+    }
+    // Room for no spare: the ones in hand are named, then the reserve.
     d.room(1000);
     let (mut sent, mut marks, mut stop) = (Vec::new(), Vec::new(), None);
     for _ in 0..300 {
@@ -335,7 +353,9 @@ fn the_reserve_is_opened_when_no_spare_can_be_made() -> Result<(), String> {
         .collect();
     segs.sort_unstable();
     let marked: Vec<u8> = segs.iter().map(|s| s.1).collect();
-    check!(marked.len() == 3 && marked[..2] == [0, 0] && marked[2] == 1, "segments, by field 3: {segs:?}");
+    let mut want = vec![0; held.len()];
+    want.push(1);
+    check!(marked == want, "segments, by field 3: {segs:?}");
     check!(!m.path("e1/reserve-1").exists(), "the reserve is still there");
     let most = marks.iter().max().copied().unwrap_or(0);
     let (_d2, o2) = m.life()?;

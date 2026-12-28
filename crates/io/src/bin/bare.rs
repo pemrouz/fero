@@ -61,8 +61,8 @@
 //! `commit1=`; without the switch a `meter` line prints nothing;
 //! `FERO_BARE_DIALS=<name>=<value>,...`, the dials' runs (spec/SHELL.md
 //! 5.5): the link threads, Raft's bytes a `Ready`, the kernel thread's
-//! spin and the wake's window, as `io::dials` reads them; a refusal stops
-//! it with status 2;
+//! spin and the wake's window, the journal's written spares and the rest,
+//! as `io::dials` reads them; a refusal stops it with status 2;
 //! `FERO_BARE_THREADS=one|group|shared` (spec/SHELL.md 2.15; spec/SHELL.md
 //! 2.15), where the groups run, `shared` when unset: every group on one
 //! kernel thread, a thread a group beside the front, or at most
@@ -212,7 +212,7 @@ mod linux {
         };
         if let Some(v) = switch("FERO_BARE_DIALS") {
             match Dials::read(&v) {
-                Ok(d) => d.set(&mut opts.links, &mut opts.raft, &mut opts.run),
+                Ok(d) => d.set(&mut opts.journal, &mut opts.links, &mut opts.raft, &mut opts.run),
                 Err(e) => {
                     let _ = writeln!(io::stderr(), "bare: FERO_BARE_DIALS: {e}");
                     std::process::exit(2)
@@ -221,7 +221,7 @@ mod linux {
         }
         // What the dials' runs read back (spec/SHELL.md 5.5): the values
         // this server runs with, switch or none.
-        say(&Dials::of(&opts.links, &opts.raft, &opts.run).said());
+        say(&Dials::of(&opts.journal, &opts.links, &opts.raft, &opts.run).said());
         opts.raft.transfer =
             switch("FERO_BARE_LEAD").and_then(|v| v.parse::<u32>().ok()).map(|k| (kernel::Dials::EVERY_GROUP, k));
         if let Some(ms) = switch("FERO_BARE_LEASE_MS").and_then(|v| v.parse::<u64>().ok()) {
