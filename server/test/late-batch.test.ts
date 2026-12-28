@@ -9,6 +9,9 @@ import { fero, op, type ServerOpened } from '../index.ts'
 import { port } from './real.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-late-batch-'))
+// Inside the scratch folder, so its store (beside the dir, HEAL 2.3) goes with the folder.
+const dir = path.join(scratch, 'dir')
+fs.mkdirSync(dir)
 let server: Awaited<ReturnType<typeof fero.server>> | undefined
 let link: Awaited<ReturnType<typeof fero.connect>> | undefined
 after(() => {
@@ -19,7 +22,7 @@ after(() => {
 
 test('derivers stopped and started again while writes come leave the server running', { timeout: 60_000 }, async () => {
   const host = `127.0.0.1:${await port()}`
-  server = await fero.server({ project: 'late-batch', hosts: [host], me: 0, dir: scratch })
+  server = await fero.server({ project: 'late-batch', hosts: [host], me: 0, dir })
   const events = await fero('events', { server: true, rows: false }) as ServerOpened
   const sums = await fero('sums', { server: true }) as ServerOpened
   const seen = await fero('seen', { server: true }) as ServerOpened

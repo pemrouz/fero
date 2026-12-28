@@ -19,6 +19,9 @@ import { Cutter } from '../../client/src/live.ts'
 
 const ZERO = new Uint8Array(16)
 const scratch = fs.mkdtempSync(join(os.tmpdir(), 'fero-wide-'))
+// Inside the scratch folder, so its store (beside the dir, HEAL 2.3) goes with the folder.
+const dir = join(scratch, 'dir')
+fs.mkdirSync(dir)
 /** What the test opened, closed at its end, whichever way it ends. */
 const opened: (() => void)[] = []
 after(() => {
@@ -55,7 +58,7 @@ const write = (resource: Uint8Array, row: string, number: bigint, floor: bigint)
 test('a write whose number is 2^53 or more keeps no other client from its resource', { timeout: 60_000 }, async () => {
   const p = await port()
   const host = `127.0.0.1:${p}`
-  const s = await fero.server({ project: 'wide', hosts: [host], me: 0, dir: scratch })
+  const s = await fero.server({ project: 'wide', hosts: [host], me: 0, dir })
   opened.push(() => { s.stop() })
   await fero('orders', { server: true })
   await until('both groups led here', () => s.health().groups.filter((g) => g.name === 'orders' && g.role === 'leads' && g.leader === 1).length === 2)
