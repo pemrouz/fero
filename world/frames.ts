@@ -8,6 +8,8 @@ import { Reader } from '../client/src/codec/num.ts'
 const POINTED = 2 ** 31
 /** `APPEND` (SHAPES 7.4), its flag of a context after its fields, and its entry type of a member change, whose 9 bytes follow its type. */
 const APPEND = 0x12, APPEND_CONTEXT = 1 << 4, MEMBER_CHANGE = 2
+/** What a server tells the box's directory alone: a resource or itself that it holds, and what it no longer does (SHAPES 11.1). */
+const ANNOUNCE = 0x05, WITHDRAW = 0x06
 /** `PING`'s bits a member's ping alone sets (SHAPES 7.2 field 2): bit 2 its disk full, bit 3 its stop drained. */
 const MEMBER_PING = 0b1100
 
@@ -15,9 +17,10 @@ const MEMBER_PING = 0b1100
 export interface Taken extends Message { readonly mine: boolean, readonly place: number }
 
 /**
- * A frame's messages, read strictly by the client's reader; a member link's frame that holds Node's
- * own Raft verbs, or a `PING` with a bit a member's ping alone sets, which the client's reader does
- * not read, gives its other messages, each walked by its head. A frame in its pointer form
+ * A frame's messages, read strictly by the client's reader. That reader does not read what only a
+ * server says to another server or to a directory: Node's own Raft verbs, a `PING` with a bit a
+ * member's ping alone sets, `ANNOUNCE` and `WITHDRAW`. A frame with one of those is walked by its
+ * messages' heads, and gives each but the Raft ones. A frame in its pointer form
  * (`pointed`: R12, kind 1's form) has each `APPEND`'s batches left out, so an `APPEND` is walked by its entries,
  * each a term and a type and a member change's 9 bytes, and its context if it has one, since its length counts the batches. A
  * frame taken in part (`list`: kind 25, spec/SHELL.md 2.15) gives every message, each marked with
@@ -27,7 +30,7 @@ export interface Taken extends Message { readonly mine: boolean, readonly place:
 export const messagesOf = (frame: Uint8Array, pointed = false, list: ReadonlySet<number> | null = null): Taken[] => {
   const v = new DataView(frame.buffer, frame.byteOffset, frame.length)
   const out: Taken[] = []
-  let raft = pointed || list !== null
+  let walked = pointed || list !== null
   for (let at = HEAD, place = 0; at + MESSAGE_HEAD <= frame.length; place++) {
     const verb = frame[at] as number, flags = frame[at + 1] as number, len = v.getUint32(at + 2, true)
     const mine = list === null || list.has(place)
@@ -45,15 +48,15 @@ export const messagesOf = (frame: Uint8Array, pointed = false, list: ReadonlySet
       at = r.at
       continue
     }
-    if (verb >= VOTE && verb <= REPAIRED) raft = true
+    if (verb >= VOTE && verb <= REPAIRED) walked = true
     else {
-      if (verb === PING && (flags & MEMBER_PING) !== 0) raft = true
+      if (verb === ANNOUNCE || verb === WITHDRAW || (verb === PING && (flags & MEMBER_PING) !== 0)) walked = true
       out.push({ verb, flags, body: frame.subarray(at + MESSAGE_HEAD, at + MESSAGE_HEAD + len), mine, place })
     }
     at += MESSAGE_HEAD + len
   }
-  // A frame of no Raft verb, taken whole, is read strictly too: a bad one throws.
-  if (!raft) readFrame(frame)
+  // Any other frame, taken whole, is read strictly too: a bad one throws.
+  if (!walked) readFrame(frame)
   return out
 }
 
