@@ -101,6 +101,7 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `tests/` | What it holds |
 |---|---|
 | `rules.rs` | the walls below |
+| `disk.rs` | each call of the disk seam on the real file system |
 | `plants.rs` | the tables: the lock, the journal with a power cut at every disk call, the boot, the links on bytes and on real sockets, one server's threads, a kernel thread a group. Each row is green, and each rule marker, switched off, turns its named rows red ([rule](../rule/src/plants.rs); `PLANTS_SHOW=<id>` prints every row one id turns red) |
 | `procs.rs`, `restore.rs` | the lock between real processes; restores and read-backs |
 | `crash.rs` | a journal writer killed at drawn moments loses no row a mark covered |
