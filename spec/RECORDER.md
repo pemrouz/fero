@@ -9,7 +9,7 @@ What sits beside it has its own page:
 - the bytes of a tape, a journal and a frame: [SHAPES.md](SHAPES.md) 6 and 10.4
 - how a live server writes its tape and how it ends: [SHELL.md](SHELL.md) 2.9; its several kernel threads: SHELL 2.15
 - the test world: [server/DESIGN.md](../server/DESIGN.md) 2.1 and 5; the clients' histories: [client/DESIGN.md](../client/DESIGN.md) 5.2
-- finding one write among many: [DEBUGGER.md](DEBUGGER.md)
+- finding one write among many: [DEBUGGER.md](DEBUGGER.md); the debugger users get: [debug/DESIGN.md](../debug/DESIGN.md)
 
 **Words.**
 
@@ -211,7 +211,7 @@ Not built yet:
 
 - Reads inside a handler. `get` and `connect` there are refused, in the run and in the replay.
 - `ctx.now()` and `ctx.id()` (`world.5`; [SURFACE](SURFACE.md) 2.7 designs them). They will come from the step's time, and from the life's seed with the call's link and ask number.
-- A call on a real server's tape (slice 4). It needs a method's ids to come from the recorded input ([NOTES](NOTES.md) 40).
+- **A call from a real server's tape.** This walk cannot take one, since a real main thread's turns are on no tape. None is needed: a call held to its own order of events, what it did and what it was told, replays alone, whatever turns the thread took ([SKETCHES](SKETCHES.md) 3). The debugger does it so ([debug/DESIGN](../debug/DESIGN.md) 2.4), and this walk then goes.
 
 `world/test/calls.test.ts` holds this section.
 
@@ -323,6 +323,17 @@ For each configuration it prints what the configuration does, its chaos in words
 - **A fault on one thread stops them all**, and every thread's tape is written first.
 
 `crates/io/tests/recorder.rs` replays the lives of real processes, one of them made to fault.
+
+### 2.13 A life longer than the window
+
+Not built. A replay begins at its life's start, and the window drops the oldest files first. So a server's recording stops being replayable once it has run past its window: 1 GiB held about a day of an idle server, and 3 to 20 minutes of one at 7,000 calls a second *(measured on the cloud box; [SKETCHES](SKETCHES.md) 3)*. Four steps, each of use alone:
+
+1. **Closed files are compressed**, off the kernel threads, and the window counts what they take then. Fast zstd made them 3 times smaller on an idle server and 6 on a busy one.
+2. **What the main thread was given goes on the front's tape**: the bytes of each take and each read. Today they come only from the kernel's replay, as the line view (2.8). With them the tape holds the inputs of both sides, the kernel's and the main thread's, and each side replays without the other: a call, or a deriver, from any place in the window. It added 1 to 41 % to a server's tapes, about 18 % on most. The kernel's replay checks it, as it checks the digest.
+3. **Each file begins with what is open**: the links and who is on each, the resources with their numbers and layouts, and the groups led with their terms. So a file reads alone.
+4. **A restart point**: now and then a kernel thread writes its Node out whole, all but the rows, which the log and the newest snapshot give ([HEAL](HEAL.md) 2.10), and a replay may begin there. Then OPS-11(d) holds for a life of any length. It waits for the healing stage's snapshots; the first three do not.
+
+Steps 1 to 3 are enough for a user's bug, which lies in their own code. Step 4 is for a bug in fero. Each new kind and field goes to SHAPES 10.4 first.
 
 ## 3. Bytes
 
@@ -475,6 +486,7 @@ What this page designs is built, but for:
 - **RT2**, the 24-hour run, and an RT1 whose disk held steady (SHELL 5.5). They set the digest's spacing and the window live (7.2 item 3).
 - **`input-recorder.4`** with the journal's trim, and slice 2's new tape kinds ([HEAL](HEAL.md) 2.10 and 3.6).
 - **`world.5`**, then `ctx.now()` and `ctx.id()` in a call's replay, and a call replayed from a real server's tape (2.8; [SURFACE](SURFACE.md) 2.7 and 2.14).
+- **A life longer than the window** (2.13), before the first release.
 
 ## 7. Risks, open points and owner points
 

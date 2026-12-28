@@ -69,6 +69,7 @@ Every change leaves the part it touches simpler than it found it. This is part o
 | server/derive/ | the deriver | [DESIGN](server/derive/DESIGN.md) |
 | client/ | the client: lens, writes, reads, session, finding, its own codec | [DESIGN](client/DESIGN.md), [SURFACE](spec/SURFACE.md) |
 | world/ | the test world: whole servers and clients under seeded chaos; the viewer, the debugger | [README](world/README.md), [RECORDER](spec/RECORDER.md) |
+| debug/ | the debugger users get: designed, not built | [DESIGN](debug/DESIGN.md) |
 | examples/ | runnable examples, one lesson each, and their checks | [README](examples/README.md) |
 | perf/ | timed pins, the laptop's sheet | [SHELL](spec/SHELL.md) 5.5, kernel [DESIGN](crates/kernel/DESIGN.md) 5.6 |
 | models/ | TLA+ models, one folder each | each README |

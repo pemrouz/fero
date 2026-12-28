@@ -1,0 +1,243 @@
+# The debugger: its design
+
+This page is the design of `fero debug`, the tool that answers "why is this row like this?", for all its stages. Section 1 is what a person sees. Section 3 says what works at which stage. It is not built. An early tool that builders run from the repo is, on its own page ([DEBUGGER.md](../spec/DEBUGGER.md)); its parts move here with their tests.
+
+What sits beside it:
+
+- what a server records and how it is replayed: [RECORDER.md](../spec/RECORDER.md); how a live server writes it: [SHELL.md](../spec/SHELL.md) 2.9
+- methods, and those that act alone: [SURFACE.md](../spec/SURFACE.md) 2.7 and 2.17
+- what the tries behind this page found, with their numbers: [SKETCHES.md](../spec/SKETCHES.md) 3
+
+**Words.** *The log* is what was decided, in order, a log for each group. *The recording* is all a server was told, in order: how it came to be decided. *A saved call* is one method call with all it was told and all it did, in a small file of its own. *Outside* is anything that is not fero: a web address, a file, another program.
+
+## 1. What a person sees
+
+Every name and word here is a lean until the owner picks them (7.2).
+
+### 1.1 One row's log
+
+fero keeps one log for each key, and the log makes the row. So the debugger opens on that log.
+
+```
+$ fero debug orders o12
+orders o12, live on this computer, 3 servers, read only
+
+ #1  12:04:01.120  v11  place({ item: 'tea', amount: 2 })   a browser   done
+ #2  12:04:09.412  v12  set note 'gift'                     a browser   done
+ #3  12:04:09.915       ship()                              server m2   refused: not paid
+ #4  12:05:30.002  v13  pay({ card: 'c_81' })               a browser   done, on its 3rd try
+>
+```
+
+With no row it lists the whole resource, the newest last. Words after `list` keep the lines that hold them: `list pay refused`.
+
+### 1.2 One line, step by step
+
+```
+> show 4
+pay({ card: 'c_81' }) on orders o12, 14.2 ms
+
+   0.0  a browser asks                          m2
+   0.4  passed on to the leader of orders/0     m1
+   0.9  try 1  reads   orders o12 at v12, stock tea at v88
+        writes  orders o12 paid true, stock tea left 4
+   1.6  clash: stock tea is now v89, by place() on o13 (#5)
+   ...
+  12.8  try 3  the same writes, on v90
+  13.3  on 2 of 3 disks: safe
+  14.0  the browser is told: done, v13
+```
+
+Steps come by cause, never by comparing two servers' clocks. A step no server recorded any more, or that a crash lost, says so in its place.
+
+### 1.3 The row as it was
+
+```
+> row 2
+orders o12 at v12
+{ item: 'tea', amount: 2, note: 'gift' }        note by #2, the rest by #1
+```
+
+### 1.4 A call again, with your fix
+
+```
+> run 4
+pay, run again: the same. It read, wrote and answered what it did then.
+
+> run 4 --with ./app.ts
+pay, run again with ./app.ts: different
+  then   stock tea left 4
+  now    stock tea left 3
+Nothing was written, and nothing outside was reached.
+```
+
+`run pay --with ./app.ts` runs every recorded `pay`, and lists only those that differ.
+
+### 1.5 Send a call, keep it as a test
+
+```
+> save 4 --hide card
+pay-o12.case, 1 KB: one call, and these values: item 'tea', amount 2, note 'gift'
+card is hidden. Run again without it, the call does the same.
+```
+
+The person it is sent to needs no servers and no recording:
+
+```
+$ fero debug pay-o12.case --with ./app.ts
+```
+
+```ts
+import { again } from 'fero/debug'
+test('pay takes one tea', () => again('./pay-o12.case', { orders }))
+```
+
+### 1.6 Live, stopped, or far away
+
+```
+$ fero debug orders                            # running on this computer
+$ fero debug .fero/shop/m1 .fero/shop/m2       # the folders of stopped servers
+$ fero debug pay-o12.case                      # one saved call
+$ fero debug orders --at shop.example.com      # another machine: the network stage
+> watch refused                                # new lines as they come, until enter
+```
+
+### 1.7 For scripts, the studio and the dashboard
+
+```
+$ fero debug orders o12 --do "show 4" --json
+```
+
+Each inside word has one JSON answer, and the text is drawn from it. The studio and the hosted dashboard draw the same answers. How `fero debug` reads its words is the command line's page to say; a word after the resource is always the row, so a row named `list` can be opened.
+
+## 2. How it works
+
+### 2.1 Three records, each for its own question
+
+| Record | Answers | How big | Kept |
+|---|---|---|---|
+| the log | what was decided, and the row at any point | every write | as long as the resource's history |
+| the recording | who asked, when, through which servers, what each call read and was told | 0.4 to 3 times the log's, 3 to 6 times less once compressed | a window: hours |
+| a saved call | what this one call did, and what it does with other code | about 1 KB | as long as you like |
+
+The first two a server writes for its own safety and replay; a saved call is cut out of them. **The debugger costs a server nothing**: it only reads what is there.
+
+### 2.2 One shape for every place
+
+```ts
+interface Source {
+  lines(ask: { row?: string, words?: string[], after?: number, last?: number }): AsyncIterable<Line>
+  story(line: number): Promise<Step[]>
+  row(line: number): Promise<Row>
+  call(line: number): Promise<SavedCall>
+}
+```
+
+Four questions, all of them reads. A folder answers them, stopped or running; so does a saved call, for its one line; so does a reader beside a server on another machine (2.7). What is above the four, the words and the text, does not know which it has.
+
+### 2.3 The list needs no replay
+
+A line comes from the log's rows in the server's journal, and its asker and its time from the recording's frames. Nothing is replayed. So the list opens at once, works while the server runs, and works when the recording's start is gone. A row is on the list once a commit covers it.
+
+Replaying the kernel (RECORDER 2.7) stays the proof that a recording is whole, and the way to a fault inside fero. It is `fero debug <folder> --check`, never a step of the list.
+
+### 2.4 A call run again
+
+The handler runs alone, in a process of its own, held to **the call's own order of events**: what it did, then what it was told, then what it did next. A write, a read or an own ask that differs, or comes in another order, is the difference shown. How the main thread cut its work into turns does not matter, so nothing about turns is recorded.
+
+**A method that acts alone** runs once a try. A try is given the reads its round recorded, and the writes of the steps before it in that round. What it hands in must be the same bytes, with the same check for each thing it read. So a clash is shown with what the try read and which line changed it.
+
+**With changed code**, what is known for sure is said, and no more:
+
+- The new code asks for something the call already read: it gets the same answer.
+- It reads a row the call never read: the folder gives that row as it was at that place in the log (1.3). A saved call alone cannot, and says which row it lacks.
+- It writes something else, in a method that acts alone: the writes are the answer, since nothing it wrote is seen before it ends.
+- It writes something else in a root method or a plan, and waits for what fero says: the run stops there, "your code does something new here". Judging a new write needs a fork, a later stage.
+
+**A call run again never reaches outside.** A handler may charge a card. So the process that runs it opens no connection, starts no program and writes no file, and one that tries is stopped, with the address it wanted. Once outside answers are recorded (`tapes.1`), it gets those.
+
+**Not repeatable.** A handler that reads the clock or draws random numbers itself, and not through `ctx`, does something new each time. Each call is run twice first, and one whose two runs differ is named so, with the first thing that differs.
+
+### 2.5 A saved call
+
+A text file, JSON a person can read: the method, its row and argument; in order, what it did and was told; the code's hash; and which fero wrote it. It holds no key of the server, no other call, and no other row.
+
+`save` prints every value the file holds. `--hide <name>` puts a stand-in of the same kind in place of that value wherever the call has it, and runs the call again; if it then does something else, it says so, since the value matters to the bug.
+
+A whole recording is never what a person sends: it holds every user's values and the server's secret keys (SHELL 2.9). To give one to a fero developer, stop the server and copy its folder, knowing that.
+
+### 2.6 Live, on one machine
+
+The debugger opens the server's folder from its own process and reads the files as they grow. The server is not asked, does not know, and holds no lock for it. A quiet server hands its recording on every 200 ms, so a live line is at most about that late.
+
+A file read while it is written may name a journal row that is not whole yet. That is where the recording ends for now, as after a crash, and the next look goes on from it.
+
+### 2.7 On another machine
+
+**Questions go there; recordings do not come here.** The machine that holds the folder runs the same reader beside its server, in a process of its own at low priority, started by the first question and gone after the last. The door (the network stage) takes the four questions of 2.2 from a caller whose token allows it, and each answer has a cap. So a debugger attached to a live cluster cannot slow its servers' threads, and no recording leaves the machine.
+
+For a cluster the debugger asks each server and joins their steps by what they are of: a write's own number, a batch's term and index. Never by time.
+
+### 2.8 Calls kept for longer
+
+A saved call is small, so keeping them for days is cheap: at 10 calls a second, a week is about 5 GB, and near 1 GB once compressed *(reasoned, from 0.8 KB a call)*. They are cut out of the recording's closed files by the same reader, before the window drops them, so the server's threads do nothing for it. That is what "run last week's calls on this change" reads.
+
+## 3. What works at which stage
+
+| Stage | You can open | New then |
+|---|---|---|
+| the full API, and the first one-machine preview | folders, stopped or running; a saved call | all of 1.1 to 1.7 but `--at` |
+| healing done | the same, after old log was trimmed | rows from the newest snapshot below the place asked |
+| libraries | | outside answers given to a call run again (`tapes.1`) |
+| the network | a cluster far away, with a token | 2.7; who asked, by the name their token carries; trace ids (OPS-11(b)) |
+| hosted | a project, from its dashboard | the four questions over the dashboard's own link; calls kept for days (2.8) |
+| agents | a fork | a changed call's new writes judged in the fork; a week's calls run on a change |
+
+## 4. What it asks of the other parts
+
+Nothing asks for a change in the kernel now.
+
+| What | Whose page | When |
+|---|---|---|
+| A server stopped by an error nothing catches hands its recording over first, so the call that did it is kept | server, SURFACE 2.14 | with the methods in full |
+| A run's own stream id is drawn from its call, so a replay finds it without a guess | SURFACE 2.7, pick 9 | with the methods in full |
+| A step's reads and hand-ins stay in the order of the line's calls, each hand-in naming its call and each check what it read | SURFACE 2.17 | with methods that act alone |
+| Each life's folder names the code it ran | HEAL 2.14 | healing |
+| The server's folder is its owner's alone | SHELL 2.9 | before the preview |
+| A life longer than the window still replays | RECORDER 2.13 | before the first release |
+| A sign-in token never reaches the recording: the link checks it, and the recording gets who it is | the door's page | with the door |
+
+## 5. Tests
+
+The bars are fixed here, before the code.
+
+1. **The list is the log.** On the world's `base` seeds 1 to 3, and a real run with a leader killed, the list has each record some two copies hold and a commit covers, once, and equals the early tool's, which replays.
+2. **Every call the same.** On `methods` traces and a real run with a kill, each call that reads no clock of its own replays the same, saved to a file and run in a new process that has nothing else. For methods that act alone, each try of each call, checks byte for byte.
+3. **A change is caught.** A planted change in a handler makes exactly the calls it touches differ, and no other.
+4. **Watching costs nothing.** On a steady load with the debugger attached every other 4 seconds, the calls a second and the p99 with it are within 3 % of those without, on the laptop. A live line is at most 250 ms late.
+5. **Never outside.** A handler that fetches, opens a socket, sends a packet, starts a program or writes a file is stopped when run again, and a listener planted beside it hears nothing.
+6. **What a saved call holds.** No byte of the server's seed or keys, and no value of another call planted beside it. A hidden value is nowhere in the file.
+7. **The last call.** A call that throws where nothing catches it is on the recording its server left.
+
+## 6. Order of work
+
+1. **D1, one library.** `debug/` with the folder source: the list with no replay, a story, a row; the early tool's tests kept.
+2. **D2, calls.** A call cut out of a recording, run again, saved; changed code; nothing outside. It needs the methods in full, and tries need methods that act alone.
+3. **D3, the command.** `fero debug` on folders, running ones and saved calls, `watch`, `--json`. The words are settled with the owner first.
+4. **D4, a long life.** RECORDER 2.13.
+5. **D5, far away.** With the network stage.
+
+D1 waits for nothing.
+
+## 7. Open points
+
+### 7.1 The builder's
+
+- **1. How a row's older value is made**: `data`'s own fold over the log, in the debugger's process, or the kernel's rows through the WASM build. Closes at D1, by which is one path with the server's.
+- **2. A read too big to keep.** A handler that reads 50 MB would put it on the recording. The lean: past 64 KiB, its digest and the versions it read, and a replay takes the rows from the log. Closes at D4.
+
+### 7.2 The owner's
+
+- **1. The words**: `list`, `show`, `row`, `run`, `save`, `watch`, and the text around them. Before D3.
+- **2. The saved call's file.** People will keep these as tests, so its form stays readable by later versions. Before D3.
+- **3. How long calls are kept** by default, and whether a value can be marked so the debugger never shows it. Before the hosted stage.
