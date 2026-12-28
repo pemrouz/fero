@@ -371,16 +371,18 @@ impl Group {
         let mut room = [0; ix(INLINE)];
         let (value, may) = end_value(c, at, true, walk, big, overlay, tail, &open.bytes, &mut room, held);
         let Some(value) = value else { return Err(ABSENT_ROW) };
+        // Reckoned on the length alone, so a row past any batch, up to 64
+        // MiB, is refused with no copy of it (CP1).
+        let most = RECORD_MOST + len64(key_bytes(ch)) + len64(value) + TTL_MORE + more;
+        if rule!("writer-judging.8", most > ROOM_MOST, off = false) {
+            return Err(TOO_LARGE);
+        }
         // The one copy of the value, from the log end: the record writer
         // copies it into the batch from here.
         warm.made.clear();
         warm.made.extend_from_slice(value);
         let holds = may
             && Reader::new(&warm.made).value_tags(&mut apply.keys).map_or(true, |(_, tags)| tags & (1 << BYTES) != 0);
-        let most = RECORD_MOST + len64(key_bytes(ch)) + len64(&warm.made) + TTL_MORE + more;
-        if rule!("writer-judging.8", most > ROOM_MOST, off = false) {
-            return Err(TOO_LARGE);
-        }
         if self.fit(most) != Fit::Fits {
             return Err(RETRY);
         }

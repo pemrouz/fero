@@ -742,6 +742,25 @@ fn l8_a_touch_that_does_not_fit_what_is_left_is_retry() {
     assert_eq!((t.ends(0, "big"), t.ends(1, "big")), (Some((1_300, 1_300)), Some((1_300, 1_300))));
 }
 
+/// CP1: a touch of a row past any batch is `too-large` from the row's
+/// length alone, so the judge makes no copy of the row to refuse it, and
+/// its room stays as it was.
+#[cfg(feature = "tally")]
+#[test]
+fn l8_a_touch_of_a_row_past_any_batch_copies_no_row() {
+    let mut t = T::new();
+    t.seal(1_000);
+    t.ask(set("r", &[], obj(&[])));
+    for k in 0..12 {
+        t.ask(set("r", &[&format!("f{k}")], Value::Bytes(vec![7; 1_000_000])));
+        t.through(1_001 + k);
+    }
+    let n = t.ask(touch("r", 100));
+    assert_eq!(t.code(n), TOO_LARGE);
+    let kept = t.leader().g.room().warm;
+    assert!(kept < 1_000, "the judge copied a row of 12 MB to refuse its touch, and keeps {kept} bytes of room");
+}
+
 /// L9: the `expired` guard, judged on the row's end at the log end.
 #[test]
 fn l9_the_expired_guard() {
