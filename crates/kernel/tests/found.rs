@@ -10,6 +10,7 @@ extern crate alloc;
 
 mod founds;
 
+use kernel::name_hash;
 use rule::plants::Plants;
 
 /// Each id with a marker in `found.rs`, and a row its off form must turn
@@ -67,4 +68,21 @@ fn every_row_is_green_and_each_marker_bites() {
         ..Plants::NONE
     };
     plants.check();
+}
+
+#[test]
+fn a_name_hash_is_the_same_for_the_same_project_and_name() {
+    assert_eq!(name_hash("shop", "orders"), name_hash("shop", "orders"));
+    assert_ne!(name_hash("shop", "orders"), name_hash("shop", "order"));
+    assert_ne!(name_hash("shop", "orders"), name_hash("shopo", "rders"));
+    assert_ne!(name_hash("shop", "orders")[..8], name_hash("shop", "orders")[8..]);
+}
+
+/// One hash's value, worked out apart from this code: FNV-1a 64 of
+/// `shop`, 0, `orders`, 0 is 0xa621_412b_e1e4_f08e, and with the last
+/// byte 1 it is 0xa621_422b_e1e4_f241; each goes low byte first.
+#[test]
+fn a_name_hash_has_the_value_the_page_gives() {
+    let want = [0x8e, 0xf0, 0xe4, 0xe1, 0x2b, 0x41, 0x21, 0xa6, 0x41, 0xf2, 0xe4, 0xe1, 0x2b, 0x42, 0x21, 0xa6];
+    assert_eq!(name_hash("shop", "orders"), want);
 }

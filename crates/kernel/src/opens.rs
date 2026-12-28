@@ -75,8 +75,8 @@ pub(crate) struct Homes {
 
 /// One open waiting for its id.
 #[derive(Debug)]
-struct Waiting {
-    name: String,
+pub(crate) struct Waiting {
+    pub(crate) name: String,
     options: Vec<u8>,
     opener: Opener,
 }
@@ -84,21 +84,21 @@ struct Waiting {
 /// The ids the dir held, the opens waiting, and the front's ids named.
 #[derive(Debug, Default)]
 pub(crate) struct Opens {
-    /// What the dir holds of each name, rising by name: `NodeOpts.ids`,
-    /// then each candidate the life asked to write and each id it kept.
-    known: Vec<(String, Dir, Held)>,
-    /// The names whose id this server holds and has not opened, rising by
-    /// name, each with its id: a check of one is early (HEAL 2.13). A
-    /// close takes its name out.
-    held: Vec<(String, [u8; 16])>,
+    /// What the dir holds of each name: `NodeOpts.ids`, then each
+    /// candidate the life asked to write and each id it kept.
+    pub(crate) known: BTreeMap<String, (Dir, Held)>,
+    /// The names whose id this server holds and has not opened, each with
+    /// its id: a check of one is early (HEAL 2.13). A close takes its name
+    /// out (HEAL 2.13).
+    pub(crate) held: BTreeMap<String, [u8; 16]>,
     /// `NodeOpts.one_box`.
     one_box: bool,
-    /// Each open waiting for its id, by its number.
-    waiting: BTreeMap<u64, Waiting>,
+    /// Each open waiting for its id, by its number: a close drops it.
+    pub(crate) waiting: BTreeMap<u64, Waiting>,
     /// At the front: each name the line opened, by its number, as the hub
     /// numbers them; and the kind 14 items not yet gathered.
     numbered: BTreeMap<u64, String>,
-    named: Vec<u8>,
+    pub(crate) named: Vec<u8>,
     /// The number and id of each kind 14 item not yet gathered, and
     /// whether this server founds it.
     naming: Vec<(u64, [u8; 16], bool)>,
@@ -106,8 +106,8 @@ pub(crate) struct Opens {
     /// and has heard of no leader, by its number and id, with the steady
     /// and wall times of its open; then each kind 15 owed, its number and
     /// that wall time (HEAL 2.3, "Wired").
-    unled: Vec<(u64, [u8; 16], u64, u64)>,
-    said: Vec<(u64, u64)>,
+    pub(crate) unled: Vec<(u64, [u8; 16], u64, u64)>,
+    pub(crate) said: Vec<(u64, u64)>,
 }
 
 /// How long a home copy that may not stand hears of no leader before its
@@ -117,24 +117,18 @@ pub const HOLDER_MS: u64 = 10_000;
 impl Opens {
     /// From `NodeOpts.ids` and `NodeOpts.one_box`; `checks` on the Node
     /// that answers a check of a name not open: the one Node or the front.
+    /// A name given twice keeps its first.
     pub(crate) fn new(ids: &[Known<'_>], one_box: bool, checks: bool) -> Opens {
-        let mut known: Vec<(String, Dir, Held)> = ids.iter().map(|k| (String::from(k.name), k.dir, k.home)).collect();
-        known.sort_by(|a, b| a.0.cmp(&b.0));
-        known.dedup_by(|a, b| a.0 == b.0);
+        let known: BTreeMap<String, (Dir, Held)> =
+            ids.iter().rev().map(|k| (String::from(k.name), (k.dir, k.home))).collect();
         let held = known
             .iter()
-            .filter_map(|(n, d, _)| match d {
-                Dir::Id(id) if checks => Some((n.clone(), *id)),
+            .filter_map(|(n, d)| match d.0 {
+                Dir::Id(id) if checks => Some((n.clone(), id)),
                 _ => None,
             })
             .collect();
         Opens { known, held, one_box, ..Opens::default() }
-    }
-
-    /// What the dir holds of `name`, as the life's asks leave it.
-    pub(crate) fn known(&self, name: &str) -> Option<(Dir, Held)> {
-        let i = self.known.binary_search_by(|k| k.0.as_str().cmp(name)).ok()?;
-        self.known.get(i).map(|k| (k.1, k.2))
     }
 
     /// The dir holds `dir` for `name` once the asks made land: the store
@@ -142,42 +136,13 @@ impl Opens {
     /// reads it (HEAL 2.3, "The wait"). What the journal holds stays as
     /// boot said.
     fn holds(&mut self, name: &str, dir: Dir) {
-        match self.known.binary_search_by(|k| k.0.as_str().cmp(name)) {
-            Ok(i) => self.known[i].1 = dir,
-            Err(i) => self.known.insert(i, (String::from(name), dir, Held::Nothing)),
-        }
+        self.known.entry(String::from(name)).or_insert((dir, Held::Nothing)).0 = dir;
     }
 
     /// Whether a check of `name` with field 3 `id` (zero for none) comes
     /// early: its id is held and not open, or its open waits for its id.
     pub(crate) fn early(&self, name: &str, id: &[u8; 16]) -> bool {
-        let held = self.held.binary_search_by(|h| h.0.as_str().cmp(name)).ok().and_then(|i| self.held.get(i));
-        held.is_some_and(|h| *id == [0; 16] || *id == h.1) || self.waiting.values().any(|w| w.name == name)
-    }
-
-    /// The name's id is held: a check of it is early until its open.
-    fn hold(&mut self, name: &str, id: [u8; 16]) {
-        match self.held.binary_search_by(|h| h.0.as_str().cmp(name)) {
-            Ok(i) => self.held[i].1 = id,
-            Err(i) => self.held.insert(i, (String::from(name), id)),
-        }
-    }
-
-    /// A name closed in this life is held no longer (HEAL 2.13).
-    pub(crate) fn unhold(&mut self, name: &str) {
-        if let Ok(i) = self.held.binary_search_by(|h| h.0.as_str().cmp(name)) {
-            self.held.remove(i);
-        }
-    }
-
-    /// Whether open `number` waited for its id: its opener goes.
-    pub(crate) fn drop_waiting(&mut self, number: u64) -> bool {
-        self.waiting.remove(&number).is_some()
-    }
-
-    /// The number of an open of `name` that waits for its id.
-    pub(crate) fn waits(&self, name: &str) -> Option<u64> {
-        self.waiting.iter().find(|(_, w)| w.name == name).map(|(&n, _)| n)
+        self.held.get(name).is_some_and(|h| *id == [0; 16] || id == h) || self.waiting.values().any(|w| w.name == name)
     }
 
     /// At a gather, each kind 15 owed: the open's number and the wall
@@ -189,16 +154,6 @@ impl Opens {
                 put_varint(b, wall);
             });
         }
-    }
-
-    /// Whether a kind 15 is owed to the next gather.
-    pub(crate) fn says(&self) -> bool {
-        !self.said.is_empty()
-    }
-
-    /// Whether the front holds a kind 14 item for the next gather.
-    pub(crate) fn named(&self) -> bool {
-        !self.named.is_empty()
     }
 
     /// At a gather, the front's kind 14 items, last in its list: the hub
@@ -218,42 +173,35 @@ impl Opens {
 /// The 16 bytes an open's opener draws from: two FNV-1a 64 hashes of the
 /// life's seed and the open's number, each low byte first.
 fn drawn(seed: &[u8; 16], number: u64) -> [u8; 16] {
-    let head = fnv1a64_on(fnv1a64_on(wire::slot::fnv1a64(seed), &number.to_le_bytes()), &[0]);
-    let mut d = [0; 16];
-    for (half, i) in d.chunks_exact_mut(8).zip([0u8, 1]) {
-        half.copy_from_slice(&fnv1a64_on(head, &[i]).to_le_bytes());
-    }
-    d
+    found::halves(fnv1a64_on(fnv1a64_on(wire::slot::fnv1a64(seed), &number.to_le_bytes()), &[0]))
 }
 
 /// Each record of `bytes`, whole: its varint length, then that many bytes.
 fn records(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
-    let mut at = 0;
+    let mut r = Reader::new(bytes);
     core::iter::from_fn(move || {
-        let rest = bytes.get(at..).filter(|r| !r.is_empty())?;
-        let head = rest.iter().position(|b| b & 0x80 == 0)? + 1;
-        let end = head + ix64(Reader::new(rest).varint().ok()?);
-        at += end;
-        rest.get(..end)
+        let from = r;
+        let len = r.varint().ok()?;
+        r.take(len).ok()?;
+        Some(r.since(from))
     })
 }
 
-/// What an open came to.
-pub(crate) enum Came {
-    /// Its id is not held yet.
-    Wait,
-    /// It opens with this id, founding it when `true`.
-    Id([u8; 16], bool),
-}
-
 impl Node {
-    /// An open of `name`, numbered `number`, that is not open here: with
-    /// its id at once when the dir held it, else its opener made and its
-    /// first ask out.
-    pub(crate) fn open_name(&mut self, number: u64, name: &str, options: &[u8], out: &mut NodeOut) -> Came {
-        let (dir, home) = self.opens.known(name).unwrap_or((Dir::Nothing, Held::Nothing));
+    /// An open of `name`, numbered `number`, that is not open here: its
+    /// id at once when the dir held it, else its opener made and its first
+    /// ask out. What it came to: the id, founded here when `true`, or
+    /// `None` while it waits.
+    pub(crate) fn open_name(
+        &mut self,
+        number: u64,
+        name: &str,
+        options: &[u8],
+        out: &mut NodeOut,
+    ) -> Option<([u8; 16], bool)> {
+        let (dir, home) = self.opens.known.get(name).copied().unwrap_or((Dir::Nothing, Held::Nothing));
         if let Dir::Id(id) = dir {
-            return Came::Id(id, false);
+            return Some((id, false));
         }
         let fits = self.founding(options, |f| found::check(f, &Seed::none()));
         let draw = drawn(&self.seed, number);
@@ -293,21 +241,20 @@ impl Node {
                 _ => In::Kept(id),
             };
             let next = w.opener.step(self.now, input);
-            match self.opener_out(number, next, out) {
-                Came::Wait => {}
-                Came::Id(id, founds) => self.opened_id(number, id, founds, out),
+            if let Some((id, founds)) = self.opener_out(number, next, out) {
+                self.opened_id(number, id, founds, out);
             }
             return;
         }
         // The home group's Node kept the id it founded: the open may
         // answer, and a reopen opens at once.
-        if let Some(r) = self.resources.get_mut(&number).filter(|r| form == KEEP && r.id == id) {
-            if r.founds == Founds::Keep {
-                r.founds = Founds::No;
-                let name = r.name.clone();
-                self.opens.holds(&name, Dir::Id(id));
-                self.touch(number);
-            }
+        if let Some(r) =
+            self.resources.get_mut(&number).filter(|r| form == KEEP && r.id == id && r.founds == Founds::Keep)
+        {
+            r.founds = Founds::No;
+            let name = r.name.clone();
+            self.opens.holds(&name, Dir::Id(id));
+            self.touch(number);
         }
     }
 
@@ -332,27 +279,23 @@ impl Node {
             }
             Fact::Apply { entry } => {
                 let fx = &self.fx;
-                let Some(r) = self.resources.get_mut(&number) else { return };
-                if !fx.system.is_empty() {
-                    let homes = r.homes.get_or_insert_with(|| {
-                        alloc::boxed::Box::new(Homes { home: Home::new(), own: [Own::new(0), Own::new(1)] })
-                    });
-                    for rec in records(&fx.system) {
-                        let bad = "kernel: a system record a log holds reads (spec/HEAL.md 2.2)";
-                        if group == 0 {
-                            let a = homes.home.apply(entry.index, rec).expect(bad);
-                            assert!(
-                                a != crate::home::Applied::Again,
-                                "kernel: a home log holds one first entry, so a founding record past it is Node's fault \
-                                 (spec/HEAL.md 2.2)"
-                            );
-                        }
-                        homes.own[ix64(u64::from(group & 1))].apply(entry.index, rec).expect(bad);
+                let Some(r) = self.resources.get_mut(&number).filter(|_| !fx.system.is_empty()) else { return };
+                let homes = r.homes.get_or_insert_with(|| {
+                    alloc::boxed::Box::new(Homes { home: Home::new(), own: [Own::new(0), Own::new(1)] })
+                });
+                for rec in records(&fx.system) {
+                    let bad = "kernel: a system record a log holds reads (spec/HEAL.md 2.2)";
+                    if group == 0 {
+                        let a = homes.home.apply(entry.index, rec).expect(bad);
+                        let again =
+                            "kernel: a home log holds one first entry, so a founding record past it is Node's fault";
+                        assert!(a != crate::home::Applied::Again, "{again} (spec/HEAL.md 2.2)");
                     }
-                    if group == 0 && matches!(r.founds, Founds::First(_)) {
-                        r.founds = Founds::Keep;
-                        out.stores.push(StoreAsk { resource: number, form: KEEP, name: r.name.clone(), id: r.id });
-                    }
+                    homes.own[ix64(u64::from(group & 1))].apply(entry.index, rec).expect(bad);
+                }
+                if group == 0 && matches!(r.founds, Founds::First(_)) {
+                    r.founds = Founds::Keep;
+                    out.stores.push(StoreAsk { resource: number, form: KEEP, name: r.name.clone(), id: r.id });
                 }
             }
             _ => {}
@@ -361,26 +304,24 @@ impl Node {
 
     /// What the opener of open `number` asked: a store ask goes out; an id
     /// ends its wait.
-    fn opener_out(&mut self, number: u64, o: Out, out: &mut NodeOut) -> Came {
+    fn opener_out(&mut self, number: u64, o: Out, out: &mut NodeOut) -> Option<([u8; 16], bool)> {
         let form = match o {
             Out::Write(c) => (WRITE, c),
             Out::Create(c) => (CREATE, c),
             Out::Keep(id) => (KEEP, id),
-            Out::Found(id) | Out::Open(id) => {
-                let founds = matches!(o, Out::Found(_));
-                return Came::Id(id, founds);
-            }
+            Out::Found(id) => return Some((id, true)),
+            Out::Open(id) => return Some((id, false)),
             // Across boxes the open waits for a holder: the directories'
             // ask is not wired (HEAL 6). A refusal's words are the owner's
             // (HEAL 2.3, "The seed"): the open waits.
-            Out::Lookup | Out::Check | Out::Refuse(_) | Out::Nothing => return Came::Wait,
+            Out::Lookup | Out::Check | Out::Refuse(_) | Out::Nothing => return None,
         };
         let name = self.opens.waiting.get(&number).map(|w| w.name.clone()).expect(IN);
         if form.0 == WRITE {
             self.opens.holds(&name, Dir::Candidate(form.1));
         }
         out.stores.push(StoreAsk { resource: number, form: form.0, name, id: form.1 });
-        Came::Wait
+        None
     }
 
     /// Open `number`'s id is held, founded here when `founds`: under
@@ -396,19 +337,13 @@ impl Node {
             self.open_with(number, id, &w.name, &w.options, founds, out);
             return;
         }
-        self.opens.hold(&w.name, id);
+        self.opens.held.insert(w.name, id);
         self.opens.naming.push((number, id, founds));
         item(&mut self.opens.named, wire::line::item::NAMED, |b| {
             put_varint(b, number);
             b.extend_from_slice(&id);
             b.push(u8::from(founds));
         });
-    }
-
-    /// Open `number`'s home copy, of `id`, may not stand: it waits for a
-    /// holder once it hears of no leader for [`HOLDER_MS`].
-    pub(crate) fn unled(&mut self, number: u64, id: [u8; 16]) {
-        self.opens.unled.push((number, id, self.now, self.wall));
     }
 
     /// At a tick: each home copy on the list that heard of a leader, or
@@ -444,13 +379,13 @@ impl Node {
             self.opens.numbered.insert(number, String::from(name));
             // A name whose id the dir holds, the hub opened at once: a
             // check of it is early until then.
-            if let Came::Id(id, _) = self.open_name(number, name, options, out) {
-                self.opens.hold(name, id);
+            if let Some((id, _)) = self.open_name(number, name, options, out) {
+                self.opens.held.insert(String::from(name), id);
             }
         }
         if let Some(number) = close {
             if let Some(name) = self.opens.numbered.remove(&number) {
-                self.opens.unhold(&name);
+                self.opens.held.remove(&name);
                 self.opens.waiting.remove(&number);
             }
         }

@@ -81,25 +81,24 @@ impl<'a> Known<'a> {
 /// A `const fn`, so a table of known ids may be a constant.
 #[must_use]
 pub const fn name_hash(project: &str, name: &str) -> [u8; 16] {
-    /// FNV-1a 64 carried on from `h` over `b`.
-    const fn on(mut h: u64, b: &[u8]) -> u64 {
-        let mut i = 0;
-        while i < b.len() {
-            h = (h ^ b[i] as u64).wrapping_mul(0x0000_0100_0000_01b3);
-            i += 1;
-        }
-        h
-    }
-    let head = on(on(on(0xcbf2_9ce4_8422_2325, project.as_bytes()), &[0]), name.as_bytes());
-    let (lo, hi) = (on(head, &[0]).to_le_bytes(), on(head, &[1]).to_le_bytes());
-    let mut id = [0; 16];
+    halves(on(on(on(0xcbf2_9ce4_8422_2325, project.as_bytes()), &[0]), name.as_bytes()))
+}
+
+/// FNV-1a 64 carried on from `h` over `b`.
+const fn on(mut h: u64, b: &[u8]) -> u64 {
     let mut i = 0;
-    while i < 8 {
-        id[i] = lo[i];
-        id[i + 8] = hi[i];
+    while i < b.len() {
+        h = (h ^ b[i] as u64).wrapping_mul(0x0000_0100_0000_01b3);
         i += 1;
     }
-    id
+    h
+}
+
+/// FNV-1a 64 carried on from `head` over the byte 0, then over the byte
+/// 1, each hash low byte first: the 16 bytes of a name hash, an opener's
+/// draw and a link's nonce.
+pub(crate) const fn halves(head: u64) -> [u8; 16] {
+    (((on(head, &[1]) as u128) << 64) | (on(head, &[0]) as u128)).to_le_bytes()
 }
 
 /// The opener's times, in milliseconds.
@@ -890,26 +889,4 @@ pub fn born(frame: Frame, term: u64, incarnation: u64, known: Option<u64>, linke
 #[must_use]
 pub fn votes(voters: &[u64], me: u64) -> bool {
     voters.binary_search(&me).is_ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::name_hash;
-
-    #[test]
-    fn a_name_hash_is_the_same_for_the_same_project_and_name() {
-        assert_eq!(name_hash("shop", "orders"), name_hash("shop", "orders"));
-        assert_ne!(name_hash("shop", "orders"), name_hash("shop", "order"));
-        assert_ne!(name_hash("shop", "orders"), name_hash("shopo", "rders"));
-        assert_ne!(name_hash("shop", "orders")[..8], name_hash("shop", "orders")[8..]);
-    }
-
-    /// One hash's value, worked out apart from this code: FNV-1a 64 of
-    /// `shop`, 0, `orders`, 0 is 0xa621_412b_e1e4_f08e, and with the last
-    /// byte 1 it is 0xa621_422b_e1e4_f241; each goes low byte first.
-    #[test]
-    fn a_name_hash_has_the_value_the_page_gives() {
-        let want = [0x8e, 0xf0, 0xe4, 0xe1, 0x2b, 0x41, 0x21, 0xa6, 0x41, 0xf2, 0xe4, 0xe1, 0x2b, 0x42, 0x21, 0xa6];
-        assert_eq!(name_hash("shop", "orders"), want);
-    }
 }

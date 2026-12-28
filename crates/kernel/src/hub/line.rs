@@ -198,11 +198,11 @@ fn count(entries: &[u8]) -> u64 {
 /// One life's line under `group`.
 #[derive(Debug, Default)]
 pub struct Line {
-    /// The names whose id the dir holds, rising, each with its id: held at
-    /// boot, or named by the front in the life with an id its opener
-    /// kept, not one founded here. Each opens at once (spec/HEAL.md 2.3,
-    /// "The wait").
-    held: Vec<(String, [u8; 16])>,
+    /// The names whose id the dir holds, each with its id: held at boot,
+    /// or named by the front in the life with an id its opener kept, not
+    /// one founded here. Each opens at once (spec/HEAL.md 2.3, "The
+    /// wait").
+    held: alloc::collections::BTreeMap<String, [u8; 16]>,
     /// The opens that wait for the front's opener to name their id, by
     /// number: each name and its options.
     waiting: alloc::collections::BTreeMap<u64, (String, Vec<u8>)>,
@@ -224,16 +224,11 @@ impl Line {
     /// A life's line, with `NodeOpts.ids`, the id files the dir held.
     #[must_use]
     pub fn new(ids: &[crate::found::Known<'_>]) -> Line {
-        let mut held: Vec<(String, [u8; 16])> = ids
-            .iter()
-            .filter_map(|k| match k.dir {
-                crate::found::Dir::Id(id) => Some((String::from(k.name), id)),
-                _ => None,
-            })
-            .collect();
-        held.sort();
-        held.dedup_by(|a, b| a.0 == b.0);
-        Line { held, ..Line::default() }
+        let held = ids.iter().rev().filter_map(|k| match k.dir {
+            crate::found::Dir::Id(id) => Some((String::from(k.name), id)),
+            _ => None,
+        });
+        Line { held: held.collect(), ..Line::default() }
     }
 
     /// The front's kind 14 items taken in the life.
@@ -372,8 +367,8 @@ impl Line {
             for (number, id, founds) in named {
                 if let Some((name, options)) = self.waiting.remove(&number) {
                     self.open_id(number, (id, founds), &name, &options, door);
-                    if let (false, Err(i)) = (founds, self.held.binary_search_by(|h| h.0.cmp(&name))) {
-                        self.held.insert(i, (name, id));
+                    if !founds {
+                        self.held.entry(name).or_insert(id);
                     }
                 }
             }
@@ -571,15 +566,10 @@ impl Line {
         }
         self.resource += 1;
         let number = self.resource;
-        match self.held.binary_search_by(|h| h.0.as_str().cmp(name)) {
-            Ok(i) => {
-                let id = self.held[i].1;
-                self.open_id(number, (id, false), name, options, door);
-            }
+        match self.held.get(name) {
+            Some(&id) => self.open_id(number, (id, false), name, options, door),
             // The front's opener names its id (SHAPES 10.3 kind 14).
-            Err(_) => {
-                self.waiting.insert(number, (String::from(name), options.to_vec()));
-            }
+            None => drop(self.waiting.insert(number, (String::from(name), options.to_vec()))),
         }
         number
     }
@@ -622,8 +612,7 @@ impl Line {
 /// Takes the front's kind 14 items, last in its gather, out of `items`:
 /// each open's number, its id and whether this server founds it.
 fn take_named(items: &mut Vec<u8>, named: &mut Vec<(u64, [u8; 16], bool)>) {
-    let mut at = 0;
-    let mut first = None;
+    let (mut at, mut first) = (0, None);
     while let Some(head) = items.get(at..at + 5) {
         let len = ix(u32::from_le_bytes([head[1], head[2], head[3], head[4]]));
         if head[0] == wire::line::item::NAMED {
@@ -631,13 +620,10 @@ fn take_named(items: &mut Vec<u8>, named: &mut Vec<(u64, [u8; 16], bool)>) {
             let mut r = Reader::new(&items[at + 5..at + 5 + len]);
             let bad = "kernel: the front's kind 14 item reads (SHAPES 10.3)";
             let number = r.varint().expect(bad);
-            let mut id = [0; 16];
-            id.copy_from_slice(r.take(16).expect(bad));
+            let id = r.take(16).expect(bad).try_into().expect(bad);
             named.push((number, id, r.u8().expect(bad) == 1));
         }
         at += 5 + len;
     }
-    if let Some(first) = first {
-        items.truncate(first);
-    }
+    items.truncate(first.unwrap_or(items.len()));
 }

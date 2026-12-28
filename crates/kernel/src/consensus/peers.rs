@@ -30,9 +30,8 @@ impl Copy {
     /// Whether it may stand, at durable mark `durable`.
     pub(super) fn stands(&self, durable: u64) -> bool {
         match self.gate {
-            Gate::Open => true,
-            Gate::Shut => false,
             Gate::At(chain) => chain <= durable,
+            gate => gate == Gate::Open,
         }
     }
 }

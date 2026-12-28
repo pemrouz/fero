@@ -1490,8 +1490,8 @@ impl Node {
             || !self.answered.is_empty()
             || !self.ended.is_empty()
             || !self.later.is_empty()
-            || self.opens.named()
-            || self.opens.says()
+            || !self.opens.named.is_empty()
+            || !self.opens.said.is_empty()
             || self.going.iter().any(|g| known(&g.0))
             || self.owing.iter().filter_map(|n| self.resources.get(n).map(|r| (n, r))).any(|(n, r)| {
                 r.ready() || r.ungathered() || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))

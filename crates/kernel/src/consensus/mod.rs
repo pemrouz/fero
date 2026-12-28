@@ -935,17 +935,13 @@ impl Drive {
             let keys = core::mem::take(&mut self.turns[ix64(t)]);
             for &key in &keys {
                 if let Some(c) = self.copies.get_mut(&key) {
-                    let stands = c.stands(self.durable);
+                    let tick = if c.stands(self.durable) { RawNode::tick } else { RawNode::tick_quiesced };
                     for _ in 0..due {
                         // Raft clears a voter's recent activity only
                         // inside a tick, so a look before each one misses
                         // no answer.
                         c.heard();
-                        if stands {
-                            c.node.tick();
-                        } else {
-                            c.node.tick_quiesced();
-                        }
+                        tick(&mut c.node);
                         c.ticks += 1;
                     }
                 }
@@ -1400,17 +1396,14 @@ impl Drive {
         let Some(at) = self.owed.iter().position(|o| o.0 == key) else { return };
         let Some((group, to)) = self.dials.transfer else { return };
         // The voters come in `hosts`' order, so its place names the peer.
-        let id = self.voters.get(ix(to)).copied();
         let me = self.id();
-        let c = self.copies.get_mut(&key).filter(|c| c.lt.is_some());
+        let id = self.voters.get(ix(to)).copied().filter(|&id| id != me);
+        let ours = (key.1 == group || group == Dials::EVERY_GROUP) && self.owed[at].1 < 3;
+        let c = self.copies.get_mut(&key).filter(|c| ours && c.lt.is_some());
         let (Some(c), Some(id)) = (c, id) else {
             self.owed.swap_remove(at);
             return;
         };
-        if (key.1 != group && group != Dials::EVERY_GROUP) || id == me || self.owed[at].1 >= 3 {
-            self.owed.swap_remove(at);
-            return;
-        }
         if c.node.basic_status().lead_transferee == 0 && (c.batched || !self.founding.contains(&key)) {
             self.owed[at].1 += 1;
             c.node.transfer_leader(id);

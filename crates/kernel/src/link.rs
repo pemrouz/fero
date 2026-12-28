@@ -30,7 +30,7 @@ use wire::frame::{self, Splice, ANSWER, ASK, END, LISTING, PING, SUB};
 use wire::link::{put_hello, Hello, Role};
 use wire::num::len64;
 use wire::parts::{Limits, Part, Parts};
-use wire::slot::fnv1a64;
+use wire::slot::{fnv1a64, fnv1a64_on};
 use wire::Keys;
 
 use crate::consensus::verbs;
@@ -478,15 +478,7 @@ pub(crate) fn hello(project: &str, member: [u8; 16], disk: [u8; 16], seed: &[u8;
 /// for each link of a life, since a caller never gives two links of one
 /// life the same number.
 fn nonce(seed: &[u8; 16], link: u32) -> [u8; 16] {
-    let mut input = [0; 21];
-    input[..16].copy_from_slice(seed);
-    input[16..20].copy_from_slice(&link.to_le_bytes());
-    let mut n = [0; 16];
-    for (half, i) in n.chunks_exact_mut(8).zip([0u8, 1]) {
-        input[20] = i;
-        half.copy_from_slice(&fnv1a64(&input).to_le_bytes());
-    }
-    n
+    crate::found::halves(fnv1a64_on(fnv1a64(seed), &link.to_le_bytes()))
 }
 
 /// Seals the frame begun in `out` with Node's version, the one sealer of
