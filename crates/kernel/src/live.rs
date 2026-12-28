@@ -592,7 +592,7 @@ impl Node {
                         link::seal(&mut mine, &[]);
                         out.frames.push((link.no, mine));
                     }
-                    let mut f = Vec::new();
+                    let mut f = Vec::with_capacity(ix(frame::HEAD) + ix64(len));
                     frame::begin(&mut f);
                     let from = len64(&f);
                     splices.clear();
