@@ -301,6 +301,10 @@ impl Server {
             Ok(b) => b,
             Err(BootError::Refused(r)) => return Err(r.named()),
             Err(BootError::Disk(e)) => return Err(e.into()),
+            Err(BootError::Flush(e)) => {
+                let why = format!("boot's flush of a journal segment failed: {e}");
+                return Err(Refused::dir_condemned(life.files().condemn(&why)));
+            }
         };
         let kept = Arc::new(Kept::open(&retired, &cluster, life.files())?);
         let first_chain = booted.start.next;

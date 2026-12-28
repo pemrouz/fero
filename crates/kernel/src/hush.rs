@@ -48,9 +48,10 @@ impl Node {
         if let Some(due) = self.directory_ping_due() {
             at = at.min(due);
         }
-        // An expiry's end is in writer time, which runs with the wall.
+        // An expiry's end is in writer time, which runs with the steady
+        // clock.
         if let Some(&Reverse((end, _))) = self.wakes.peek() {
-            at = at.min(self.now.saturating_add(end.saturating_sub(self.wall)));
+            at = at.min(self.now.saturating_add(end.saturating_sub(self.readings.last)));
         }
         if let Some(lapse) = self.next_lapse() {
             at = at.min(lapse);

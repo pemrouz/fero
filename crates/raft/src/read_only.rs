@@ -47,7 +47,7 @@ pub(crate) struct ReadOnly {
     pub(crate) option: ReadOnlyOption,
     acks: BTreeMap<u64, u64>,
 
-    unconfirmed_reads: Vec<ReadIndexRequest>,
+    pub(crate) unconfirmed_reads: Vec<ReadIndexRequest>,
     /// Number of readIndexRequests that were confirmed in the past by this
     /// readOnly, which were removed from the beginning of `unconfirmedReads`.
     confirmed_reads: u64,

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use io::hub::View;
 use io::kthread::Stats;
-use io::line::{Buf, Pins, Refusal, Settings, Shell, TAKE_ROOM};
+use io::line::{Buf, Pins, Refusal, Settings, Shell, Tuning, TAKE_ROOM};
 use io::steps::{self, StepTimes};
 use io::tape::Threads;
 use wire::num::put_varint;
@@ -124,13 +124,41 @@ fn rows(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
 fn the_settings_are_one_object_of_four_keys_each_of_its_type() {
     let dir = PathBuf::from("/srv/d");
     let s = Settings::read(&settings(good(&dir, "127.0.0.1:1"))).unwrap();
-    let want = Settings { project: "shop".into(), hosts: vec!["127.0.0.1:1".into()], me: 0, dir, rendezvous: None };
+    let want = Settings {
+        project: "shop".into(),
+        hosts: vec!["127.0.0.1:1".into()],
+        me: 0,
+        dir,
+        rendezvous: None,
+        tuning: Tuning::default(),
+    };
     assert_eq!(s, want);
     // `rendezvous`, one `ip:port`, as spec/SURFACE.md 5.7 gives it.
     let mut f = good(&PathBuf::from("/srv/d"), "127.0.0.1:1");
     f.push(("rendezvous", text("127.0.0.1:3376")));
     let s = Settings::read(&settings(f)).unwrap();
-    assert_eq!(s, Settings { rendezvous: Some("127.0.0.1:3376".parse().unwrap()), ..want });
+    assert_eq!(s, Settings { rendezvous: Some("127.0.0.1:3376".parse().unwrap()), ..want.clone() });
+    // The keys that tune it, each an int in its range, as spec/CONFIG.md gives them.
+    let mut f = good(&PathBuf::from("/srv/d"), "127.0.0.1:1");
+    f.push(("deliver.wait.ms", Value::Int(0)));
+    f.push(("link.threads", Value::Int(4)));
+    f.push(("spin.us", Value::Int(1000)));
+    let s = Settings::read(&settings(f)).unwrap();
+    let tuning = Tuning { wait_ms: Some(0), link_threads: Some(4), spin_us: Some(1000) };
+    assert_eq!(s, Settings { tuning, ..want });
+    // Each sets its dial, and only its own; no spin is no wake's window either.
+    let shell = io::server::Opts::new("shop".into(), vec!["h".into()], 0, PathBuf::from("/srv/d"));
+    let mut o = io::server::Opts::new("shop".into(), vec!["h".into()], 0, PathBuf::from("/srv/d"));
+    tuning.set(&mut o);
+    assert_eq!(
+        (o.links.wait_ns, o.links.threads, o.run.spin_ns, o.run.after_wake_ns),
+        (0, 4, 1_000_000, shell.run.after_wake_ns)
+    );
+    Tuning { spin_us: Some(0), ..Tuning::default() }.set(&mut o);
+    assert_eq!((o.run.spin_ns, o.run.after_wake_ns), (0, 0));
+    let mut o = io::server::Opts::new("shop".into(), vec!["h".into()], 0, PathBuf::from("/srv/d"));
+    Tuning::default().set(&mut o);
+    assert_eq!((o.links, o.run), (shell.links, shell.run));
     let mut bad: Vec<Vec<u8>> = Vec::new();
     let with = |k: &str, v: Value| {
         let mut f = good(&PathBuf::from("/srv/d"), "127.0.0.1:1");
@@ -148,6 +176,12 @@ fn the_settings_are_one_object_of_four_keys_each_of_its_type() {
     bad.push(with("listen", text("x")));
     bad.push(with("rendezvous", text("localhost:3376")));
     bad.push(with("rendezvous", Value::Int(3376)));
+    bad.push(with("deliver.wait.ms", Value::Int(1001)));
+    bad.push(with("deliver.wait.ms", Value::Int(-1)));
+    bad.push(with("deliver.wait.ms", text("5")));
+    bad.push(with("link.threads", Value::Int(3)));
+    bad.push(with("link.threads", Value::Int(0)));
+    bad.push(with("spin.us", Value::Int(1001)));
     let mut short = good(&PathBuf::from("/srv/d"), "h");
     short.pop();
     bad.push(settings(short));

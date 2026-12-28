@@ -103,7 +103,7 @@ use crate::streams::{committed, Kept, Side};
 use crate::tail::{Kind, Made, Row, Spot, BATCH};
 #[cfg(feature = "tally")]
 use crate::tally::size;
-use crate::whole::{Fact, Fail, Given, Taken};
+use crate::whole::{inherits, Fact, Fail, Given, Taken};
 
 pub use wire::code::{
     ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, FORBIDDEN, GAP, NO_ROWS,
@@ -620,6 +620,10 @@ impl Group {
             count!(self, compares_given_back);
         }
         if let Some(code) = read.refusal {
+            if code == LEFT_OUT {
+                self.out::<B>(ask, mark, fx);
+                return;
+            }
             self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx);
             return;
         }
@@ -722,6 +726,15 @@ impl Group {
                             return;
                         }
                     }
+                } else if let Some(code) = inherits(ch.value(), shape) {
+                    // Its keys are held to a field path's names here too
+                    // (`shape-rule.2`), as each is on a row there.
+                    if code == LEFT_OUT {
+                        self.out::<B>(ask, mark, fx);
+                    } else {
+                        self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx);
+                    }
+                    return;
                 }
                 None
             }
@@ -934,18 +947,26 @@ impl Group {
         })
     }
 
-    /// The read of a plain field write `w` whose row and change could pass
-    /// 64 MiB together ([`ROW_NEAR`]), which the judge judges as it reads
-    /// the row (`writer-judging.8`; spec/SURFACE.md 5.16 pick 5): refused
-    /// `too-large` when the row after it passes 64 MiB. A refusal of the
-    /// read comes first, and a guard that fails or waits does too, so the
-    /// write is still `conflict` or `retry` (steps 6 and 7 before 9).
+    /// The read of a plain field write or remove `w` whose row and change
+    /// could pass 64 MiB together ([`ROW_NEAR`]), which the judge judges as
+    /// it reads the row (`writer-judging.8`; spec/SURFACE.md 5.16 pick 5):
+    /// refused `too-large` when the row after it passes 64 MiB. A remove
+    /// that would spread bytes into an object nested past 60 is left out, as
+    /// a write past 60 is: no copy could read a record of that row. A
+    /// refusal of the read comes first, and a guard that fails or waits does
+    /// too, so the write is still `conflict` or `retry` (steps 6 and 7
+    /// before 9).
     #[cold]
     fn plain_past(&mut self, c: &Chunks, w: &Write<'_>, end: &End, read: EndRead, held: &dyn Held) -> EndRead {
         if read.refusal.is_some() || self.fails(c, w, end, &read, false) != Some(false) {
             return read;
         }
-        if self.too_big(c, &w.change, Sets::Value, end.at, read.row, held) {
+        let ch = &w.change;
+        let deep = ch.value().is_none() && ch.path().left() > u64::from(DEPTH_MAX);
+        if deep && self.row_after(c, ch.path(), None, end.at, held).1 {
+            return EndRead { refusal: Some(LEFT_OUT), ..read };
+        }
+        if self.too_big(c, ch, Sets::Value, end.at, read.row, held) {
             return EndRead { refusal: Some(TOO_LARGE), ..read };
         }
         read

@@ -347,6 +347,7 @@ A client's plain write makes no line call. With nothing listening, all it costs 
 
 - **App code inside a turn**, a local reader's callback or a listener on `data`, runs in a fault boundary: one line of the fault printer, and the turn goes on (`fault.1`). The kernel folds the rows and runs no app code, so no throw stops the fold (`fold-all.4`).
 - **A handler's throw** answers its caller (2.9), and prints nothing.
+- **A throw nothing catches**, in a timer a handler set say, ends the process as Node.js ends any. The shell first stops the server cleanly at the process's `exit`, so the tape keeps that call ([SHELL 2.8](../spec/SHELL.md), "The live main thread").
 - **An item that does not read**, or names something never made, is Node's fault or the line's. It throws out of the turn, and the live process stops.
 
 #### The hand-in at the end
@@ -355,7 +356,7 @@ A client's plain write makes no line call. With nothing listening, all it costs 
 
 Any other line call, a close too, may come between turns. It is the next input.
 
-`server/test/turn.test.ts` and `server/test/shell.test.ts` hold this section.
+`server/test/turn.test.ts`, `server/test/shell.test.ts` and, on a live server in a child process, `server/test/exit.test.ts` hold this section.
 
 ### 2.8 The seam to `data`'s backing
 
@@ -399,7 +400,7 @@ If a resource is listened to now but was not for some moment since the take befo
 One gather's items of one resource, both groups', are told as one commit: `begin`, one `notice` a row the take changed or one `again` a row, `end` (one notice a row a take, V5-72).
 
 - They are told at the first item that is not that resource's notices, or at the turn's end, so always before a handler from the same take runs. Telling at each call 2's end would split one gather into two commits, so items not yet told then are copied: the next call fills the room again.
-- Only a listened take is told. A lean one is passed over: reads already show it, and the next listened one comes as kind 8. So is a lean take made ahead under `group` whose call 7 came before its gather: call 7 moved its thread's reads to it ([ROWSTORE](../spec/ROWSTORE.md) part 2). The resource's other group can come listened in that gather, from a thread that made no take ahead. So a group's items in one gather are all listened or all lean, else it is Node's fault, and a lean group's items are passed over beside a listened group's, which are told as the commit.
+- Only a listened take is told. A lean one is passed over: reads already show it, and the next listened one comes as kind 8. A lean take made ahead that reaches the main thread after `data` began to listen is passed over too: reads stay as of the take before, and its rows come again in that kind 8 ([ROWSTORE](../spec/ROWSTORE.md) part 2). The resource's other group can come listened in that gather, from a thread that made no take ahead. So a group's items in one gather are all listened or all lean, else it is Node's fault, and a lean group's items are passed over beside a listened group's, which are told as the commit.
 - Each item is read whole before `begin`. A row's bytes are walked by their tags, never made into a value: fero keeps numbers and bytes, never `data`'s rows (`fold-all.6`).
 - Every `begin` ends in `end` or `abort`. A throw between them aborts and goes up.
 - A throw from `end` with the source whole is a listener's, in a commit that completed: one fault line, and the turn goes on. With the source broken it goes up. `data` has no typed way to ask, so the seam reads the node's `broken` (open, 7.2).
@@ -453,7 +454,7 @@ An end for a root call Node does not hold is the caller's fault on one kernel th
 
 - A run starts in the turn that took its call, and is bound to its group's term. A method that is not in the table ends the call `no-such-method`, with the method's name. A call for a group this copy does not lead is Node's fault.
 - The handler gets `(arg, ctx)`. `ctx` is frozen: `at`, a lens on the call's path (`methods.2`), `data`, the root lens, and `batch`. In a root call `at` is the root too.
-- Code cannot see an `await`. So at each `finish()` a run hands down the writes made since the last one, with outcome 0.
+- Code cannot see an `await`. So at each `finish()` a run hands down the writes made since the last one, with outcome 0. A write, a batch or an end made after an `await` that left the step asks the live shell for a step ([SHELL 2.8](../spec/SHELL.md), "The live main thread"); one made in a step waits for that step's `finish()`.
 - The end goes down only once every own ask of the run has ended (`writer-judging.10`). Its value is encoded then.
 
 **Not built yet**, and refused `bad-arg` in a handler: `get`, `connect`, `touch` and `set(fn)`. `ctx.now()` and `ctx.id()` (`world.5`) come with [SURFACE](../spec/SURFACE.md) step A9. A method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
@@ -517,7 +518,7 @@ A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, e
 - `turn`: a kind 2 comes only for a resource with methods, each kind 9 matches a write handed in, and no own ask is answered `retry` with no retry-after (`stream-numbers.15`, `.16`). A `retry` after 100 ms answers an ask whose resource check names a resource whose open still waits for its id ([HEAL 2.13](../spec/HEAL.md), "An open that comes too early"): that partition is not open yet, and the ask waited behind no call.
 - `call-replay` (`world/calls.ts`): each call, run again alone, hands down the same bytes ([RECORDER 2.8](../spec/RECORDER.md)).
 
-`server/test/run.test.ts`, `server/test/hand.test.ts` and `crates/kernel/tests/nodes/call.rs` hold this section.
+`server/test/run.test.ts`, `server/test/hand.test.ts`, `server/test/outside.test.ts` (on a live server) and `crates/kernel/tests/nodes/call.rs` hold this section.
 
 ### 2.10 Open, destroy, spawn
 
@@ -867,6 +868,7 @@ What this page designs is built, but for:
 - **Streams with no lease.** A run's stream and a slot leader's own stream 0 belong to no session, so no lapse ends them (2.12). Which lease binds them, if any? The draft is the lease of the server life that runs them.
 - **A run stream's id is never let go.** The life's client keeps each run's stream id (`#ids`), so a server that runs many calls grows. Closed by a call that ends a stream, with SURFACE's step A9.
 - **A resend that comes late.** `Client.due()` does not count the resend span. So a server's own ask that Node never answers (`LEFT_OUT`, 2.5) may go again only at the main thread's next step, which on a quiet server can be long after. Closed when `due()` names the next resend.
+- **A run's end held by an own ask its step's tick ended.** A run's end waits for its own asks (`writer-judging.10`), and `finish()` reads the runs before it ticks the life's client. So an own ask that the tick ends, at its deadline, lets the end go only at the next step, which on a quiet server can be long after. Closed when that end asks for a step too.
 - **Two opens with different methods.** `methods` given twice in one life is refused `config`. Two servers of one cluster with different tables, as in a deploy, are not told apart (`methods.7`, slice 4).
 - **A closed resource's groups stay in `flow`.** `flow` has no input that drops a group, so its ring stays until the life ends, and its subscribers are told nothing until their links end. Closed by such an input, or by `fero.drop` (SURFACE 2.13).
 - **A partition's read walks its whole group.** Call 6's form 3 over one partition, and a partition's picture, both pass every row of the group. Closed by an index by partition (SURFACE 7.2 item 18).

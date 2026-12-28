@@ -55,12 +55,12 @@ The top-down track (V5-65, question 4): small throwaway sketches of how finished
 - Fast zstd makes it 3 times smaller idle and 6 times busy, at about 450 MB a second.
 - What the main thread was given, kept too, would add 1 to 41 % to a server's tapes, about 18 % on most.
 - A call that throws where nothing catches it is not on the tape its server leaves, if it throws within the last 200 ms. With the server stopped on the process's `exit`, it was there in both runs tried.
-- A server's folder can be read by every user of the machine, and it holds all rows, the seed and the index key.
+- Every user of the machine could read a server's folder, which holds all rows, the seed and the index key.
 
 **Asks.**
 1. **Slice 4 (the builder's).** Calls need nothing new on the tape. *Taken by* [SURFACE.md](SURFACE.md) 2.14, [debug/DESIGN.md](../debug/DESIGN.md) 2.4.
-2. **Slice 4 (the builder's).** Hand the tape over when the process exits on an error nothing catches. *Taken by* SURFACE 2.14.
-3. **Slice 4 (the builder's), a bug.** A handler that waits for something outside fero on a quiet server is answered only at the main thread's next wake: a 20 ms wait took 1,063 to 1,835 ms. *(Reasoned:)* a run's write or its end made outside a turn asks for no turn. *Told* to its step.
+2. **Slice 4 (the builder's).** Hand the tape over when the process exits on an error nothing catches: *done 2026-12-28* ([SHELL.md](SHELL.md) 2.8). Whether such an error should end the server is the owner's ([SURFACE.md](SURFACE.md) 7.3 item 30).
+3. **Slice 4 (the builder's), a bug.** A handler that waits for something outside fero on a quiet server is answered only at the main thread's next wake: a 20 ms wait took 1,063 to 1,835 ms. *(Reasoned:)* a run's write or its end made outside a turn asks for no turn. *Done 2026-12-28* ([SHELL.md](SHELL.md) 2.8).
 4. **Slice 7 (the builder's).** No feed for a live attach, which ask 3 of section 1 left open: the files are enough, now that a quiet thread hands its tape on by time. *Taken by* debug/DESIGN 2.6 and 2.7.
 5. **Before the first release (the builder's).** A server that has run past its window cannot be replayed. *Taken by* [RECORDER.md](RECORDER.md) 2.13.
-6. **Slice 2 (the builder's).** The folder is its owner's alone, and each life names the code it ran. *Told* to HEAL's steps.
+6. **The builder's.** The folder is its owner's alone: *done 2026-12-28* ([SHELL.md](SHELL.md) 2.4). Each life names the code it ran: *told* to slice 2's step ([HEAL.md](HEAL.md) 2.14).

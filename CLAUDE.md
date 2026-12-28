@@ -67,6 +67,7 @@ Every change leaves the part it touches simpler than it found it. This is part o
 | crates/codec-guard | the same records through Rust and through the client, rows compared | [SHELL](spec/SHELL.md) 5.6 |
 | server/ | the server's TypeScript: the line, the main thread, methods, config | [DESIGN](server/DESIGN.md), [SURFACE](spec/SURFACE.md) |
 | server/derive/ | the deriver | [DESIGN](server/derive/DESIGN.md) |
+| cli/ | `fero`, the command a person types | [DESIGN](cli/DESIGN.md) |
 | client/ | the client: lens, writes, reads, session, finding, its own codec | [DESIGN](client/DESIGN.md), [SURFACE](spec/SURFACE.md) |
 | world/ | the test world: whole servers and clients under seeded chaos; the viewer, the debugger | [README](world/README.md), [RECORDER](spec/RECORDER.md) |
 | debug/ | the debugger users get: designed, not built | [DESIGN](debug/DESIGN.md) |

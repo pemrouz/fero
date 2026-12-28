@@ -1079,3 +1079,70 @@ REJECTED: any depth (every key, view and page would handle keys of any length, f
 Consequences:
 - A resource has rows (the default), `rows: false` (a stream) or `rows: 'grouped'`. Which step builds the open's form, and where a browser learns it, stays SURFACE 7.3 item 22.
 - A view's function at two levels takes `(row, key, partition)`.
+
+## V5-89 — A small command line joins the first preview; each later stage adds its own commands (2026-12-28; the owner's yes)
+
+Context: the command line was slice 7's whole, after healing, the full API and the libraries (V5-65). A first preview for one machine has nothing to type before then: a user writes ports, folders and a stop by hand, and cannot see from outside which server leads or falls behind.
+
+Decision:
+1. The commands for one machine come with the first preview: start a project, run it as one or more servers, see how it is, read and write rows. It holds no AI and no hosting.
+2. The whole command line is designed now, for every stage, in [cli/DESIGN.md](../cli/DESIGN.md), so that no early command changes when the later ones come.
+3. What reaches other machines (addresses, tokens) stays slice 7's, `deploy` and its words the hosted stage's, `change` and its words the agent platform's.
+
+Consequences:
+- It adds no rule to the ledger and moves no slice's budget. `cli.1`, on placement hints, stays slice 7's.
+- It adds no message to the wire. The run that starts the servers asks each for its health, until a client can hear it (SURFACE 2.8).
+- The words a user types are the owner's, asked with cli/DESIGN.md 7.3.
+
+## V5-90 — A project is its folder, and a folder has any number of runs (2026-10-22, and again 2026-12-28; the owner's yes)
+
+Context: API.md 9 (on the `design` branch) gave `project` the name in the nearest `package.json` for its default. Two checkouts of one repo have the same name there, so on one computer a client of the one could reach the servers of the other. The owner had answered this in October, for v4's local cluster, and it was not carried over.
+
+Decision:
+1. A project named nowhere is the folder of the nearest `package.json`: the folder's name and 8 characters of its path. A person sees and types the short name.
+2. A folder that moves keeps the project its rows were made under. A copy is a project of its own.
+3. A second start in one folder is a run beside the first, with rows of its own, and is shown as one (`shop@2`). It is not refused, and never shares the first one's rows.
+4. A program joins a run by its name, given to whoever starts it.
+
+Consequences:
+- It replaces API.md 9's default for `project`. The names are built in [server/config.ts](../server/config.ts) and [cli/](../cli/DESIGN.md) (cli/DESIGN.md 2.2), before a release, since a later change would leave a user's rows under a name nothing asks for.
+- A run for each worker of a test runner follows the same rule, and comes with testing.
+
+## V5-91 — Delivery's three steps are all kept, though the rule kept one (2026-12-28; the owner's answer to card 0029, the card's lean)
+
+Context: the laptop judged delivery's three steps, each against the build before it, by SHELL 5.5's rule fixed before the run ([2026-12-27](../perf/laptop/results/2026-12-27/README.md)). PERF-11 rose at every step, with every run better than every run before, from 611,556 to 837,694 deliveries a core-second. The rule kept the second step alone. The first has no P4 result, since one base run was void and a void run is not made again. The third read worse on PERF-09, by 0.3 %, and on P4's running sum, two rows where its code does no work.
+
+Decision: **A.** All three are kept: no wake's window and no spin before a park on a kernel thread that leads no group, and one `DELTA` for a place. This is a looser reading than the rule, taken knowingly.
+
+REJECTED: B, keep the first two only; C, read the first and third again in another sitting.
+
+Consequences:
+- The third step's code comes back as it was built.
+- SHELL 5.5's rule is unchanged. This answer is one looser reading, owned by the owner; it sets no example a builder may follow.
+
+## V5-92 — A busy follower waits 5 ms before a delivery, by default (2026-12-28; the owner's answer to card 0030, the card's lean)
+
+Context: V5-87 built the wait as a setting, off, and asked the laptop to read it before a default is chosen. At 0, 2 and 5 ms it read 842,098, 975,749 and 1,154,120 deliveries a core-second, with the middle age 7, 8 and 10 ms and 99 in 100 within 12, 13 and 16 ms ([card 0030](../spec/cards/0030-delivery-wait-default.md)).
+
+Decision: **A.** The wait is 5 ms by default. It is not a key of the server's config: one is added when an app needs another value.
+
+REJECTED: B, 2 ms; C, off.
+
+Consequences:
+- A busy subscriber sees each change up to 5 ms later. A delivery after a quiet spell, an answer and a picture go at once.
+- PERF-11 is read with the wait from now on. A test row that times deliveries sets its own wait.
+- The laptop's wait step has done its work and goes.
+
+## V5-93 — Numbers that tune a server are config keys: the delivery wait, the link threads and the spin (2026-12-28; the owner's ask, then the owner's yes to the list)
+
+Context: V5-92 made the wait 5 ms, with no config key until an app needs another value. The owner asked instead that settings like it be config that power users and agents can change, and then took the builder's list of built-in numbers worth a key, with today's defaults.
+
+Decision:
+1. Three keys, each this process's, from every layer, with no name rung: `deliver.wait.ms` (whole ms, 0 to 1000; 5), `link.threads` (1, 2 or 4; 2) and `spin.us` (whole µs, 0 to 1000; 50; 0 ends the wake's window too). This replaces V5-92's "no key".
+2. From now on each number fero is built with is weighed for a key when it is built, by the rule in [CONFIG.md](../spec/CONFIG.md), "When a number is a key".
+3. A key's name is a word users read, so the owner names these three; the builder's names stand until then.
+4. The member ping waits for healing, bounded there by the election timer.
+
+Consequences:
+- The config reader reads keys of several words: dotted in a flag or a file, `_` in a variable, objects in a file or a call. A key's first word is no name's rung.
+- Config has a page of its own, spec/CONFIG.md, which was SURFACE 5.7, with its picks under the same numbers.

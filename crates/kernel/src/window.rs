@@ -67,10 +67,10 @@
 //! ahead (spec/ROWSTORE.md part 2) keeps the window it closes, copies and
 //! count, until `Taken`: a place first edited in the open window that the
 //! closed one also edited or made notes its closed copy in `older`, so a
-//! read is as of the take before until then. A listener that comes while
-//! a lean take waits frees them at once, since the main thread passes that
-//! take over. A plain take is taken in its own step, so at most one window
-//! waits closed.
+//! read is as of the take before until then. A plain take is taken in its
+//! own step, so at most one window waits closed. A lean take made ahead
+//! keeps its rows until `Taken`: a listener that came across it finds them
+//! joined to the open window, read again at the next take.
 
 use alloc::vec::Vec;
 
@@ -148,14 +148,13 @@ pub(crate) struct Window {
     /// a place the closed window edited or made too, rising by the copy's
     /// number, that window's copy, or none for a place made there.
     closed: u64,
-    /// Whether the closed window's take was lean: nothing listened, and it
-    /// read nothing again.
-    lean: bool,
     closed_saved: Vec<Saved>,
     closed_bytes: Vec<u8>,
     older: Vec<(u32, Option<u32>)>,
     /// The rows there as the take before the closed one left them.
     rows_closed: u64,
+    /// The rows a lean take made ahead named, until `Taken`.
+    lean: Vec<u32>,
     /// The touches of the window and of the saved copies, when the tally is
     /// built (CP9, CP5).
     #[cfg(feature = "tally")]
@@ -182,11 +181,11 @@ impl Window {
             saved: Vec::new(),
             bytes: Vec::new(),
             closed: 0,
-            lean: false,
             closed_saved: Vec::new(),
             closed_bytes: Vec::new(),
             older: Vec::new(),
             rows_closed: 0,
+            lean: Vec::new(),
             #[cfg(feature = "tally")]
             touched: Touched::default(),
             #[cfg(feature = "tally")]
@@ -206,6 +205,7 @@ impl Window {
             + cap(&self.closed_saved)
             + cap(&self.closed_bytes)
             + cap(&self.older)
+            + cap(&self.lean)
     }
 
     /// Saves `p` as the last take left it, before the open window's first
@@ -409,8 +409,7 @@ impl Window {
         assert!(self.closed == 0, "row-store.3: a take while the last one waits for Taken");
         let on = self.next.unwrap_or(self.listening);
         // Off, the take gives the window's notices.
-        let again = rule!("row-store.4", on && (self.off || !self.listening), off = false);
-        if again {
+        if rule!("row-store.4", on && (self.off || !self.listening), off = false) {
             self.again(c, fx);
         } else {
             if self.listening {
@@ -432,7 +431,6 @@ impl Window {
         }
         self.dropped = 0;
         fx.listened = self.listening;
-        self.lean = !again && !self.listening;
         if let Some(on) = self.next.take() {
             self.listening = on;
         }
@@ -446,13 +444,95 @@ impl Window {
         self.number += 1;
     }
 
+    /// After a take made ahead: a lean take's rows, kept until `Taken`, for
+    /// a listener that comes before it (spec/ROWSTORE.md part 2).
+    pub(crate) fn ahead(&mut self, fx: &Effects) {
+        if !fx.listened && fx.again.is_empty() {
+            self.lean.extend(fx.notices.iter().map(|n| n.row));
+        }
+    }
+
     /// E13: the main thread has the last take's items: reads are as of it,
-    /// and the closed window's copies go.
-    pub(crate) fn taken(&mut self) {
+    /// and the closed window's copies go. When a listener came across a
+    /// lean take made ahead, its rows join the open window first.
+    pub(crate) fn taken(&mut self, c: &mut Chunks) {
+        if self.next == Some(true) && !self.lean.is_empty() {
+            // Off, data never hears of the lean take's rows.
+            rule!("row-store.3", self.adopt(c), off = ());
+        }
+        self.lean.clear();
         self.closed = 0;
         self.closed_saved.clear();
         self.closed_bytes.clear();
         self.older.clear();
+    }
+
+    /// `row-store.3` across a take made ahead (spec/ROWSTORE.md part 2):
+    /// `data` began to listen while a lean take waited, and its reads since
+    /// were as of the take before. Each row of that take joins the open
+    /// window as the take before left it: with the closed window's copy as
+    /// its own, or as made there for a place the closed window made, and a
+    /// notice, so the next take reads it again. The count stays as of the
+    /// take before.
+    fn adopt(&mut self, c: &mut Chunks) {
+        for i in 0..self.lean.len() {
+            let row = self.lean[i];
+            let p = c.place_mut(row);
+            let m = p.mark();
+            // The closed window's copy, none for a place it made; and the
+            // open window's own copy, when it edited the place too.
+            let (old, mine) = if m == self.closed {
+                (p.saved(), None)
+            } else if m == self.number {
+                let Some(k) = p.saved() else { continue };
+                let Ok(j) = self.older.binary_search_by_key(&k, |o| o.0) else { continue };
+                (self.older[j].1, Some(k))
+            } else {
+                continue;
+            };
+            let copy = old.map(|k| self.closed_saved[ix(k)]);
+            let was = copy.is_some_and(|s| s.here);
+            if !was && !p.here_applied() {
+                continue;
+            }
+            let value = copy.map(|s| {
+                let at = len32(&self.bytes).expect("row-store.3: a window's saved bytes are under 4 GiB");
+                let from = ix(s.value.at);
+                self.bytes.extend_from_slice(&self.closed_bytes[from..from + ix(s.value.len)]);
+                Saved { closed: false, value: Span { at, len: s.value.len }, ..s }
+            });
+            let notice = match mine {
+                Some(k) => {
+                    let s = &mut self.saved[ix(k)];
+                    *s = value.map_or(Saved { here: false, ..*s }, |v| Saved { notice: s.notice, ..v });
+                    let n = s.notice;
+                    if self.notices.get(ix(n)).is_some_and(|x| x.row == row) {
+                        continue;
+                    }
+                    let at = self.next_notice();
+                    self.saved[ix(k)].notice = at;
+                    at
+                }
+                None => {
+                    let at = self.next_notice();
+                    match value {
+                        Some(v) => {
+                            let k = len32(&self.saved)
+                                .filter(|&k| k < COPIES)
+                                .expect("row-store.3: a window saves fewer than 2^31 copies");
+                            self.saved.push(Saved { notice: at, ..v });
+                            p.set_mark(self.number, k);
+                        }
+                        None => p.set_made(self.number, at),
+                    }
+                    at
+                }
+            };
+            debug_assert_eq!(ix(notice), self.notices.len());
+            let flags = if p.here_applied() { 0 } else { 2 | Notice::GONE };
+            self.notices.push(Notice { flags, row, version: p.applied(), bytes: None });
+        }
+        self.rows_taken = self.rows_closed;
     }
 
     /// Whether a take waits for `Taken`.
@@ -529,15 +609,6 @@ impl Window {
     /// E13: a listener comes or goes, from the next take. A switch off is
     /// noted until the next take, whatever comes after it.
     pub(crate) fn listen(&mut self, on: bool) {
-        // A listener that comes while a lean take made ahead waits for
-        // `Taken` reads as of that take, which the main thread passes over
-        // (spec/ROWSTORE.md part 2): as of the take before, its first state
-        // would miss that take's rows for good.
-        rule!("row-store.3", {
-            if on && self.closed != 0 && self.lean {
-                self.taken();
-            }
-        });
         self.next = Some(on);
         if !on {
             self.off = true;
@@ -638,7 +709,7 @@ mod tests {
         }
         let mut fx = Effects::new();
         w.take(&c, &big, &mut fx);
-        w.taken();
+        w.taken(&mut c);
         assert_eq!((fx.notices.len(), fx.arena.len(), fx.listened), (3, 0, false));
         assert!(fx.notices.iter().all(|n| n.bytes.is_none()));
         assert!(fx.before.is_empty() && fx.again.is_empty(), "no row before and nothing to read again");
@@ -694,7 +765,7 @@ mod tests {
         record(&mut w, &mut c, m, 19, 2 | gone, false);
         let mut fx = Effects::new();
         w.take(&c, &big, &mut fx);
-        w.taken();
+        w.taken(&mut c);
         let got: Vec<_> = fx.notices.iter().map(|n| (n.flags, n.row, n.version)).collect();
         assert_eq!(got, [(0, a, v(18)), (0, b, v(17))]);
         assert_eq!(w.dropped, 0);
@@ -740,7 +811,7 @@ mod tests {
         let mut fx = Effects::new();
         w.listen(true);
         w.take(&c, &big, &mut fx);
-        w.taken();
+        w.taken(&mut c);
         assert!(!fx.listened && fx.notices.is_empty() && fx.again.is_empty(), "an empty window gives nothing");
         fx.clear();
         let (b, same, gone) = (Notice::BEFORE, Notice::SAME, Notice::GONE);
@@ -761,7 +832,7 @@ mod tests {
         assert!(w.arena.is_empty() && w.before.is_empty(), "the apply copies no row");
         w.listen(false);
         w.take(&c, &big, &mut fx);
-        w.taken();
+        w.taken(&mut c);
         assert!(fx.listened, "something listened in the window taken");
         let got: Vec<_> = fx.notices.iter().map(|n| (n.flags, n.row, n.bytes)).collect();
         let span = |at, len| Span { at, len };
@@ -785,7 +856,7 @@ mod tests {
         assert!(w.save(c.place_mut(long), &big));
         w.notice(c.place_mut(long), long, 1, true);
         w.take(&c, &big, &mut fx);
-        w.taken();
+        w.taken(&mut c);
         assert_eq!((fx.notices[0].bytes, fx.arena.len()), (None, 0), "the listener left at the take");
         assert!(fx.before.is_empty() && fx.notices[0].flags == 1, "no row before while nothing listens");
     }
@@ -807,7 +878,7 @@ mod tests {
         w.listen(true);
         let mut fx = Effects::new();
         w.take(&c, &big, &mut fx);
-        w.taken();
+        w.taken(&mut c);
         let got: Vec<_> = fx.again.iter().map(|x| (x.row, x.before.map(|(v, _)| v))).collect();
         assert_eq!(got, [(a, Some(v(1))), (m, None)]);
         assert!(fx.notices.is_empty());
@@ -847,7 +918,7 @@ mod tests {
         assert_eq!((s.version, w.bytes_of(&s)), (v(1), &b"short"[..]));
         assert_eq!(w.then(c.place(made)), Then::Not);
         assert_eq!(w.count(), 0, "the rows as the take before left them");
-        w.taken();
+        w.taken(&mut c);
         assert_eq!((w.then(c.place(short)), w.then(c.place(made))), (Then::Now, Then::Now));
         assert!(w.save(c.place_mut(short), &big));
         let Then::Saved(s) = w.then(c.place(short)) else { panic!("a saved copy") };
@@ -869,7 +940,7 @@ mod tests {
         let mut w = Window::new();
         let mut fx = Effects::new();
         w.take(&c, &big, &mut fx);
-        w.taken();
+        w.taken(&mut c);
         // The closed window edits `twice` and makes `made`.
         assert!(w.save(c.place_mut(twice), &big));
         c.place_mut(twice).set_value(&mut big, b"two");
@@ -886,18 +957,18 @@ mod tests {
         c.place_mut(late).set_applied(v(6), true);
         assert!(w.save(c.place_mut(made), &big));
         c.place_mut(made).set_applied(v(7), true);
-        let read = |w: &Window, r: u32| match w.then(c.place(r)) {
+        let read = |w: &Window, c: &Chunks, r: u32| match w.then(c.place(r)) {
             Then::Saved(s) => Some((s.version, w.bytes_of(&s).to_vec())),
             Then::Not => None,
             Then::Now => Some((c.place(r).applied(), c.place(r).value(&big, &mut Vec::new()).to_vec())),
         };
-        assert_eq!(read(&w, twice), Some((v(1), b"one".to_vec())), "as the take before left it");
-        assert_eq!(read(&w, late), Some((v(2), b"old".to_vec())));
-        assert_eq!(read(&w, made), None, "not there at the take before");
-        w.taken();
+        assert_eq!(read(&w, &c, twice), Some((v(1), b"one".to_vec())), "as the take before left it");
+        assert_eq!(read(&w, &c, late), Some((v(2), b"old".to_vec())));
+        assert_eq!(read(&w, &c, made), None, "not there at the take before");
+        w.taken(&mut c);
         assert!(!w.closed());
-        assert_eq!(read(&w, twice), Some((v(4), b"two".to_vec())), "as the take made ahead left it");
-        assert_eq!(read(&w, late), Some((v(2), b"old".to_vec())));
-        assert_eq!(read(&w, made).map(|r| r.0), Some(v(3)));
+        assert_eq!(read(&w, &c, twice), Some((v(4), b"two".to_vec())), "as the take made ahead left it");
+        assert_eq!(read(&w, &c, late), Some((v(2), b"old".to_vec())));
+        assert_eq!(read(&w, &c, made).map(|r| r.0), Some(v(3)));
     }
 }

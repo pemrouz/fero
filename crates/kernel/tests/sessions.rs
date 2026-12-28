@@ -10,6 +10,10 @@
 //!   its own end; a lapse first refuses the renew `conflict`.
 //! - A remove answered but `done` or `conflict` is made again with a new
 //!   number.
+//! - A lease ends by the members' clocks, a leader's own wall clock wrong or
+//!   not; and more leases than one batch holds the removes of all lapse.
+//! - Seeded runs of leases, lapses, tied rows and ttls, with late commits,
+//!   lost leads and a wrong wall clock, against the log read as a model.
 //! - The feed: every other group, at the remove's apply and not before,
 //!   and a resource opened later.
 //! - A replay rebuilds the table and feeds again.
@@ -26,17 +30,18 @@ mod common;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
+use common::draw::Seeded;
 use common::peers::{self, framed, group_of, hello, key_of, lease, part, session, Key, Peers, Raft};
 use kernel::{name_hash, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
 #[cfg(feature = "switch")]
 use rule::copy::bites;
 use wire::answer::{Member, DONE, LAPSED};
-use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
+use wire::ask::{begin_ask, put_ask_more_write, put_ask_tied_write, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
-use wire::code::CONFLICT;
+use wire::code::{CONFLICT, RETRY, UNKNOWN};
 use wire::frame::{self, end_message, ANSWER};
-use wire::link::Role;
-use wire::record::Body;
+use wire::link::{put_ping, Ping, Role};
+use wire::record::{Body, Outcome, Reason};
 use wire::tape::{self, Header};
 use wire::value::{put_value, Value};
 use wire::{Keys, Version};
@@ -115,7 +120,8 @@ fn lapse(seed: u8, session: u64, number: u64) -> R {
 }
 
 /// A write a row sends: to `name`'s row `rows`, in `stream`, its number and
-/// the number before, a remove or a set of 1, with a version guard.
+/// the number before, a remove or a set of 1, with a version guard, a ttl,
+/// 0 for none, and tied to its session or not.
 struct W<'a> {
     name: &'a str,
     rows: &'a [&'a str],
@@ -124,10 +130,12 @@ struct W<'a> {
     before: u64,
     remove: bool,
     guard: Option<u64>,
+    ttl: u64,
+    tied: bool,
 }
 
 fn set<'a>(name: &'a str, rows: &'a [&'a str], stream: u64, number: u64) -> W<'a> {
-    W { name, rows, stream, number, before: number - 1, remove: false, guard: None }
+    W { name, rows, stream, number, before: number - 1, remove: false, guard: None, ttl: 0, tied: false }
 }
 
 /// A Node, its tape and its effects, the harness's peers, and what a row
@@ -252,6 +260,14 @@ impl T {
     /// One write on `LINK`, and its ask number.
     fn send(&mut self, w: &W<'_>) -> u64 {
         let ask = self.ask;
+        let m = self.message(w);
+        self.step(NodeIn::Frame { link: LINK, bytes: &framed(&m) });
+        ask
+    }
+
+    /// The `ASK` of one write, under the next ask number.
+    fn message(&mut self, w: &W<'_>) -> Vec<u8> {
+        let ask = self.ask;
         self.ask += 1;
         let head = AskHead {
             ask,
@@ -278,11 +294,31 @@ impl T {
         } else {
             let mut v = Vec::new();
             put_value(&mut v, &Value::Int(1));
-            put_ask_write(&mut m, Type::Update, &rows, &[], None, Some(&v), guard);
+            if w.tied {
+                put_ask_tied_write(&mut m, false, Type::Update, &rows, &[], None, Some(&v), guard, w.ttl, None);
+            } else if w.ttl != 0 {
+                put_ask_more_write(&mut m, false, Type::Update, &rows, &[], None, Some(&v), guard, w.ttl, None);
+            } else {
+                put_ask_write(&mut m, Type::Update, &rows, &[], None, Some(&v), guard);
+            }
         }
         end_message(&mut m, at, 0).unwrap();
-        self.step(NodeIn::Frame { link: LINK, bytes: &framed(&m) });
-        ask
+        m
+    }
+
+    /// Both peers' `PING`s, each reading `clock` on its wall clock.
+    fn pinged(&mut self, clock: u64) {
+        for n in [1, 2] {
+            let mut m = Vec::new();
+            put_ping(&mut m, Ping::at(clock)).unwrap();
+            self.by_peer(n, &m);
+        }
+    }
+
+    /// A tick at `ms` on the steady clock, this server's wall clock at
+    /// `wall_ms`.
+    fn tick_at(&mut self, ms: u64, wall_ms: u64) {
+        self.step(NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms });
     }
 
     /// The records of the batches appended for group `g` of `name` and not
@@ -571,6 +607,253 @@ fn a_row_that_is_no_lease_is_passed_over() {
         assert_eq!(t.said(), [(w, DONE)], "stream {stream:#x} was fed");
     }
     t.done();
+}
+
+/// A lease's end is in writer time, the median of the members' clocks, on
+/// a leader whose own wall clock is wrong too (`writer-time.2`, `.6`): an
+/// hour ahead of its peers', it lapses no lease before the span has
+/// passed, and an hour behind, it lapses each one once it has.
+#[test]
+fn a_lease_ends_by_the_members_clocks_not_the_leaders_own() {
+    const NOW: u64 = 1_700_000_000_000;
+    const HOUR: u64 = 3_600_000;
+    for own in [NOW + HOUR, NOW - HOUR] {
+        let mut t = T::bare(7);
+        t.tick_at(1, own + 1);
+        t.pinged(NOW + 1);
+        t.gain(SESSIONS, 0);
+        let s = session(0, 1);
+        t.register(s, 0);
+        // Written at the peers' 1 ms, whatever this server's clock says.
+        t.tick_at(1 + SESSION_MS, own + 1 + SESSION_MS);
+        assert_eq!(t.proposed(SESSIONS, 0), [], "own clock {own}: a lease lapses only past its end");
+        t.tick_at(2 + SESSION_MS, own + 2 + SESSION_MS);
+        assert_eq!(t.proposed(SESSIONS, 0), [lapse(7, s, 1)], "own clock {own}: past its end");
+        t.done();
+    }
+}
+
+/// More leases than one batch holds the removes of (`links.4`) lapse at one
+/// tick: each gets its remove, over as many batches as they need, and
+/// each session ends.
+#[test]
+fn more_leases_than_one_batch_lapse_at_one_tick() {
+    const LEASES: usize = 45_000;
+    let mut t = T::new(7);
+    t.gain(SESSIONS, 0);
+    let sessions: Vec<u64> = (1..).filter(|&s| group_of(&lease(s)) == 0).take(LEASES).collect();
+    for some in sessions.chunks(5_000) {
+        let mut m = Vec::new();
+        for &s in some {
+            m.extend(t.message(&set(SESSIONS, &[&lease(s)], s, 1)));
+        }
+        t.step(NodeIn::Frame { link: LINK, bytes: &framed(&m) });
+        t.commit(SESSIONS, 0);
+    }
+    assert_eq!(t.said().iter().filter(|a| a.1 == DONE).count(), LEASES, "every lease registered");
+    // One tick past their end, one while the removes wait, and a few more:
+    // each lease has one remove.
+    let mut gone = Vec::new();
+    for k in 0..3 {
+        t.tick(2 + SESSION_MS + k);
+        t.tick(2 + SESSION_MS + k);
+        gone.extend(t.proposed(SESSIONS, 0).into_iter().flat_map(|r| r.rows));
+        t.commit(SESSIONS, 0);
+    }
+    gone.sort_unstable();
+    let want: Vec<String> = sessions.iter().map(|&s| lease(s)).collect();
+    assert!(gone == want, "{} of {LEASES} leases past their end were removed", gone.len());
+    t.done();
+}
+
+/// The log of a seeded run, read batch by batch in the order committed, as
+/// a plain model: each lease's writer time, the sessions lapsed, and each
+/// row's tie, 0 for none, and end, 0 for none.
+#[derive(Default)]
+struct Log {
+    read: usize,
+    leases: BTreeMap<String, u64>,
+    lapsed: BTreeSet<u64>,
+    rows: BTreeMap<(u16, String), (u64, u64)>,
+    ended: BTreeSet<(u16, u64)>,
+    /// The expiries met, by a ttl and by a lapse.
+    gone: [u32; 2],
+}
+
+impl Log {
+    /// Reads what `t` committed since the last call, and checks each
+    /// record against the rules it rests on.
+    fn follow(&mut self, t: &T, at: &str) {
+        for (key, bytes) in &t.entries[self.read..] {
+            let mut keys = Keys::new();
+            let b = wire::batch::read(bytes, &mut keys).unwrap();
+            let (time, leases) = (b.head().time, *key == key_of(SESSIONS, key.1));
+            for rec in b.records() {
+                let (numbers, change) = match rec.body {
+                    Body::Change { numbers, change } => (numbers, change),
+                    Body::Outcome { outcome: Outcome::Refusal(LAPSED), numbers, .. } => {
+                        assert!(self.lapsed.contains(&numbers.stream), "{at}: an end before its lapse committed");
+                        assert!(self.ended.insert((key.1, numbers.stream)), "{at}: a session ended twice in a group");
+                        continue;
+                    }
+                    _ => continue,
+                };
+                let row = change.rows().map(|s| format!("{s:?}")).collect::<Vec<_>>().join(" ");
+                let remove = change.ty() == Type::Remove;
+                if leases {
+                    let Some(Step::Text(id)) = change.rows().next() else { panic!("{at}: a lease's key") };
+                    if remove {
+                        let since = self.leases.remove(id).expect("a lapse removes a lease that is there");
+                        assert!(time > since + SESSION_MS, "{at}: {id} lapsed at {time}, written at {since}");
+                        self.lapsed.insert(u64::from_str_radix(id, 16).unwrap());
+                    } else {
+                        self.leases.insert(id.into(), time);
+                    }
+                    continue;
+                }
+                let of = (key.1, row);
+                if !remove {
+                    assert!(!self.ended.contains(&(key.1, numbers.stream)), "{at}: a write after its session's end");
+                    let tie = if rec.tied() { numbers.stream } else { 0 };
+                    self.rows.insert(of, (tie, rec.ending().map_or(0, |e| e.end)));
+                    continue;
+                }
+                let (tie, end) = self.rows.remove(&of).expect("an expiry removes a row that is there");
+                match rec.reason() {
+                    Some(Reason::Ttl) => assert!(end != 0 && time > end, "{at}: a row's end {end} at {time}"),
+                    Some(Reason::Session) => assert!(self.lapsed.contains(&tie), "{at}: a tied row before its lapse"),
+                    other => panic!("{at}: a remove no one asked for: {other:?}"),
+                }
+                self.gone[usize::from(rec.reason() == Some(Reason::Session))] += 1;
+            }
+        }
+        self.read = t.entries.len();
+    }
+}
+
+/// One resource's writes of a session in a seeded run: its next number, and
+/// the ask out, if one is.
+#[derive(Clone, Copy, Default)]
+struct Line {
+    done: u64,
+    out: Option<u64>,
+}
+
+/// One seeded run: sessions that register, renew and write rows, tied, with
+/// a ttl, both or neither, in both groups; groups that commit late, lose
+/// their leader and gain it again; and this server's wall clock an hour off
+/// at some ticks, its peers' right.
+fn run(seed: u64, gone: &mut [u32; 2]) {
+    const NOW: u64 = 1_700_000_000_000;
+    const HOUR: u64 = 3_600_000;
+    const GROUPS: [(&str, u16); 4] = [(SESSIONS, 0), (SESSIONS, 1), (ORDERS, 0), (ORDERS, 1)];
+    let mut r = Seeded(seed);
+    let mut t = T::bare(7);
+    let mut now = 1;
+    t.tick_at(now, NOW + now);
+    t.pinged(NOW + now);
+    for (name, g) in GROUPS {
+        t.gain(name, g);
+    }
+    let sessions: Vec<u64> = (0..8).map(|k| session(k % 2, 1 + 50 * u64::from(k))).collect();
+    // Each session's lease version, once it has one, and its lines: its
+    // lease's and one in each group of `orders`.
+    let mut lease_at: Vec<Option<u64>> = vec![None; sessions.len()];
+    let mut lines = vec![[Line::default(); 3]; sessions.len()];
+    let mut log = Log::default();
+    for step in 0..400 {
+        let at = format!("seed {seed} step {step}");
+        let (i, g) = (usize::try_from(r.below(8)).unwrap(), u16::try_from(r.below(2)).unwrap());
+        let s = sessions[i];
+        match r.below(16) {
+            0..=3 => {
+                now += *r.pick(&[1, 20, 200, 600]);
+                let own = *r.pick(&[NOW, NOW, NOW + HOUR, NOW - HOUR]);
+                t.tick_at(now, own + now);
+            }
+            4..=6 if lines[i][0].out.is_none() && t.view(key_of(SESSIONS, group_of(&lease(s)))).leads => {
+                let k = lease(s);
+                let number = lines[i][0].done + 1;
+                lines[i][0].out = Some(t.send(&W { guard: lease_at[i], ..set(SESSIONS, &[&k], s, number) }));
+            }
+            7..=10 if lines[i][1 + usize::from(g)].out.is_none() && t.view(key_of(ORDERS, g)).leads => {
+                let (p, row) = (part(g), *r.pick(&["x", "y", "z"]));
+                let line = &mut lines[i][1 + usize::from(g)];
+                let ttl = if r.one_in(3) { 300 } else { 0 };
+                let tied = r.one_in(2);
+                line.out = Some(t.send(&W { ttl, tied, ..set(ORDERS, &[&p, row], s, line.done + 1) }));
+            }
+            11..=13 => {
+                let (name, g) = *r.pick(&GROUPS);
+                if t.view(key_of(name, g)).leads {
+                    // Not `commit`: a lapse's makes more batches.
+                    t.ack(key_of(name, g));
+                }
+            }
+            _ => {
+                let (name, g) = *r.pick(&GROUPS);
+                if t.view(key_of(name, g)).leads {
+                    if r.one_in(3) {
+                        t.lose(name, g);
+                    }
+                } else {
+                    t.gain(name, g);
+                }
+            }
+        }
+        for (ask, code) in t.said() {
+            let (i, k) = (0..sessions.len())
+                .flat_map(|i| (0..3).map(move |k| (i, k)))
+                .find(|&(i, k)| lines[i][k].out == Some(ask))
+                .expect("an answer to an ask that is out");
+            lines[i][k].out = None;
+            match code {
+                DONE => {
+                    lines[i][k].done += 1;
+                    if k == 0 {
+                        lease_at[i] = Some(t.versions[&ask]);
+                    }
+                }
+                RETRY | UNKNOWN | CONFLICT => {}
+                LAPSED => assert!(k != 0 && log.lapsed.contains(&sessions[i]), "{at}: told lapsed too soon"),
+                other => panic!("{at}: answered {other}"),
+            }
+        }
+        log.follow(&t, &at);
+    }
+    // At rest, with no renew any more: every lease lapses, and no tied row
+    // and no row past its end stays.
+    for _ in 0..6 {
+        now += SESSION_MS + ELECTION_MS;
+        t.tick_at(now, NOW - HOUR + now);
+        for (name, g) in GROUPS {
+            if !t.view(key_of(name, g)).leads {
+                t.gain(name, g);
+            }
+            t.ack(key_of(name, g));
+        }
+    }
+    log.follow(&t, "at rest");
+    assert!(log.leases.is_empty(), "seed {seed}: leases left: {:?}", log.leases);
+    let left: Vec<_> = log.rows.iter().filter(|r| *r.1 != (0, 0)).collect();
+    assert!(left.is_empty(), "seed {seed}: rows left past their session or end: {left:?}");
+    for (all, n) in gone.iter_mut().zip(log.gone) {
+        *all += n;
+    }
+    t.done();
+}
+
+/// Leases, lapses, tied rows and ttls on one Node, seeded, against the log
+/// read as a plain model: no lease lapses before its end, none stays past
+/// it, no session writes after its end in a group, and each tied row and
+/// each row with an end goes, for its reason and not before.
+#[test]
+fn seeded_leases_and_the_rows_that_end_with_them() {
+    let mut gone = [0; 2];
+    for seed in 1..=40 {
+        run(seed, &mut gone);
+    }
+    assert!(gone.iter().all(|&n| n >= 40), "the runs met {gone:?} expiries by a ttl and by a lapse");
 }
 
 /// N12 (`client-sessions.5`): off, Node feeds no group.

@@ -198,8 +198,12 @@ export class Main {
   /** One line for the deriver's prints; the shell's, else the error stream. */
   readonly say: (line: string) => void
 
-  /** The live shell's ask for a step when the life's client wants a drain outside one; none in a world. */
+  /** The live shell's ask for a step when the life's client wants a drain, or a run made something, outside one; none in a world. */
   readonly #poke: (() => void) | null
+  /** Whether a step runs, from its begin() to its finish()'s end: what a run makes then is that finish()'s. */
+  #stepping = false
+  /** A run's ask for a step, outside one (spec/SHELL.md 2.8): its write or end waits for none inside one. */
+  readonly #runPoke = (): void => { if (!this.#stepping) this.#poke?.() }
 
   constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, data?: MakeData, say?: (line: string) => void, room?: Uint8Array | null, poke?: () => void }) {
     if (!Number.isInteger(o.founding.voters) || o.founding.voters < 1) throw new Error('fero: a founding of no voter')
@@ -245,6 +249,7 @@ export class Main {
    * something, a deriver's pause ended, may have left app code a reaction to run in the step.
    */
   begin(): void {
+    this.#stepping = true
     const now = mono()
     for (const t of this.#tickers) if (t.tick(now)) this.#reacting = true
   }
@@ -313,6 +318,7 @@ export class Main {
     // Off, a poll after the hand-in: a take the kernel never woke it for (J13).
     if (rule('main-wake.1', () => false, true)) this.#takeAll()
     this.#reacting = false
+    this.#stepping = false
   }
 
   /** Whether the step settled a promise, so app code may have a reaction to run before finish(). */
@@ -552,7 +558,7 @@ export class Main {
       term = lead.term
     }
     const name = r.name
-    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name) }
+    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), poke: this.#runPoke }
     const handler = r.methods === null ? undefined : r.methods[call.method]
     this.counts.calls++
     this.#reacting = true

@@ -1,0 +1,10 @@
+{
+  "name": "fero-cli",
+  "private": true,
+  "description": "fero, the command a person types (cli/DESIGN.md)",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "node --test --test-timeout=300000 --experimental-strip-types '**/*.test.ts'"
+  }
+}
