@@ -8,11 +8,11 @@
     "crates/kernel/src/**": 24000, "crates/wire/src/**": 11000, "crates/flow/src/**": 2500, "crates/directory/src/**": 1500,
     "crates/raft/src/**": 6000, "crates/io/src/**": 14000, "crates/node/src/**": 600, "crates/wasm/src/**": 1000,
     "crates/sim/src/**": 19500, "crates/sim-run/src/**": 400,
-    "client/src/**": 8500, "server/*.ts": 3500, "server/derive/*.ts": 1500, "world/**": 15000, "tools/**": 3000
+    "client/src/**": 8500, "server/*.ts": 3500, "server/derive/*.ts": 1500, "cli/*.ts": 1200, "world/**": 15000, "tools/**": 3000
   },
   "story": 7,
   "ships": [
-    "client/src/**", "server/*.ts", "server/derive/*.ts", "crates/wire/src/**", "crates/kernel/src/**", "crates/flow/src/**",
+    "client/src/**", "server/*.ts", "server/derive/*.ts", "cli/*.ts", "crates/wire/src/**", "crates/kernel/src/**", "crates/flow/src/**",
     "crates/directory/src/**", "crates/io/src/**", "crates/node/src/**"
   ],
   "unread": ["models/**", "docs/DECISIONS.md", "spec/cards/*", "tools/tidy.mjs"],

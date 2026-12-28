@@ -28,8 +28,8 @@
 //! Each is pure: the time and 16 random bytes come in as inputs, so a tape
 //! replays every step. The opener holds no heap room.
 //!
-//! Node does not call it yet: step HT owns Node's files until it ends, so
-//! the wiring waits for it (HEAL 6).
+//! Node does not call it yet: the wiring is owed (HEAL 6, "Owed to Node
+//! and the front").
 
 use alloc::vec::Vec;
 

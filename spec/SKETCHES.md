@@ -35,3 +35,32 @@ The top-down track (V5-65, question 4): small throwaway sketches of how finished
 3. **Slice 4 (the builder's).** A partition's last change needs a number of its own: a call's take moves its slot's sequence, so a check on that sequence fails every step whose partition gets another call. *Taken by* SURFACE 2.17 and its section 3 item 11.
 4. **Slice 6 (the builder's).** A helper for the outbox's worker belongs with the libraries. *Told on* SURFACE 2.17.
 5. **Not tried:** a call sent again after its leader is lost, the laptop, and a model of the step. The model comes before the step's code (SURFACE 5.2).
+
+## 3. The debugger over running servers (2026-12-28)
+
+**What ran.** Three real servers at `535f6b32` on one 4-core cloud box, four shared kernel threads each beside the front's, and the throwaway of methods that act alone (section 2) for its steps. The question: what must the core or the recording give a debugger that it does not? Every number is *(measured, provisional)*. The code is kept outside this branch.
+
+**Calls run again.**
+- Held to its own order of events, a real call replays: 500 of 550 in one run, and 970 of 1,066 in another whose leader was killed and started again. The 146 others are all of one method, which writes `Date.now()`. Held to the main thread's turns, as `world/calls.ts` does, 342 of the 550 did.
+- Each of the 1,470, saved as a file of its own and run in a new process with no recording, does the same. A file is about 0.8 KB, 5.5 KB at most, and a run takes 2.5 ms. With one line of the handlers changed, 292 of them differ, and are named.
+- Methods that act alone: all 52,457 tries of two runs replay, each try alone, their checks byte for byte, 8,912 of them tries after a clash. One planted `<=` for `<` in a handler shows as 805 tries that differ.
+
+**A running server read from outside.**
+- Its folder read every 50 ms from another process, at 22,000 calls a second over the three: 22,017 calls a second with it and 22,384 without, inside the run's own swing, and the same p99; 3 to 6 % of a core for all three; a tick seen 23 ms late at the median and 181 ms at most.
+- The list of writes made from the journals' rows alone, with no replay, equals the early tool's: 3,670 lines of 3,670, and 8,624 of 8,624 with the kill. It took a record held by two copies as committed. A million records took 3 s.
+- `io`'s example `trace` run on the folders of running servers replays 13 threads of 15. The other two name a journal row not yet whole *(reasoned)*, which it takes for damage.
+
+**What a recording holds.**
+- An idle server writes 11 to 14 KiB a second, so 1 GiB is about a day. At 7,000 calls a second a server it writes 0.9 to 6 MB a second, so 3 to 20 minutes.
+- Fast zstd makes it 3 times smaller idle and 6 times busy, at about 450 MB a second.
+- What the main thread was given, kept too, would add 1 to 41 % to a server's tapes, about 18 % on most.
+- A call that throws where nothing catches it is not on the tape its server leaves, if it throws within the last 200 ms. With the server stopped on the process's `exit`, it was there in both runs tried.
+- Every user of the machine could read a server's folder, which holds all rows, the seed and the index key.
+
+**Asks.**
+1. **Slice 4 (the builder's).** Calls need nothing new on the tape. *Taken by* [SURFACE.md](SURFACE.md) 2.14, [debug/DESIGN.md](../debug/DESIGN.md) 2.4.
+2. **Slice 4 (the builder's).** Hand the tape over when the process exits on an error nothing catches. *Taken by* SURFACE 2.14.
+3. **Slice 4 (the builder's), a bug.** A handler that waits for something outside fero on a quiet server is answered only at the main thread's next wake: a 20 ms wait took 1,063 to 1,835 ms. *(Reasoned:)* a run's write or its end made outside a turn asks for no turn. *Told* to its step.
+4. **Slice 7 (the builder's).** No feed for a live attach, which ask 3 of section 1 left open: the files are enough, now that a quiet thread hands its tape on by time. *Taken by* debug/DESIGN 2.6 and 2.7.
+5. **Before the first release (the builder's).** A server that has run past its window cannot be replayed. *Taken by* [RECORDER.md](RECORDER.md) 2.13.
+6. **The builder's.** The folder is its owner's alone: *done 2026-12-28* ([SHELL.md](SHELL.md) 2.4). Each life names the code it ran: *told* to slice 2's step ([HEAL.md](HEAL.md) 2.14).

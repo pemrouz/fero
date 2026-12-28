@@ -33,8 +33,8 @@
 //! or two, a healthy main thread's tick one compare, and a thread's check
 //! one field read; nothing touches the heap.
 //!
-//! Node does not call it yet: step HT owns Node's files until it ends, so
-//! the wiring waits for it (HEAL 6).
+//! Node does not call it yet: the wiring is owed (HEAL 6, "Owed to Node
+//! and the front").
 
 use rule::rule;
 

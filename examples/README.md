@@ -1,0 +1,68 @@
+# Examples
+
+A series to follow from the first write to small real apps. Each example is one folder and teaches
+one thing. Its README says what to run in which terminal, and what to look at.
+
+You need Linux on x64, Node.js 22.18 or later, Rust, and two commands at the repo's top, once:
+
+```sh
+node tools/data.mjs --get          # gets `data`, the library that holds a client's rows, beside this repo
+cargo build --release -p node      # builds fero's core
+```
+
+Then start with [01](01-first-write/README.md). Run each command from the example's folder.
+
+A server keeps its rows in `data/` beside its file. For now that folder grows by about 65 MB at each
+start. To start from nothing, stop the server and delete it.
+
+## One server
+
+| | Example | The one lesson |
+|---|---|---|
+| 01 | [first-write](01-first-write/README.md) | a server keeps rows on disk; a client writes one and reads it back |
+| 02 | [live](02-live/README.md) | every client sees every change, as it happens |
+| 03 | [rows](03-rows/README.md) | write a whole row, some fields or one, at any depth |
+| 04 | [guards](04-guards/README.md) | a write lands only if the row is as its writer thinks |
+| 05 | [counters](05-counters/README.md) | many clients count at once and no count is lost |
+| 06 | [batch](06-batch/README.md) | several changes happen together, or none does |
+| 07 | [methods](07-methods/README.md) | your code on the server, called by a client |
+| 08 | [expiry](08-expiry/README.md) | a row with an end goes by itself |
+| 09 | [presence](09-presence/README.md) | a row goes when the process that wrote it does |
+| 10 | [totals](10-totals/README.md) | the server keeps totals, each sale counted once |
+| 11 | [streams](11-streams/README.md) | events pass through and are counted, not kept |
+| 12 | [by-name](12-by-name/README.md) | a client finds the server by the resource's name |
+
+## Several servers
+
+| | Example | The one lesson |
+|---|---|---|
+| 20 | [kill-a-server](20-kill-a-server/README.md) | with three servers any one can die: clients carry on, and nothing is lost |
+
+## Not here yet
+
+Each waits for a part of fero that is still being built.
+
+| Example | Waits for |
+|---|---|
+| your own rules for what may be written | app rules ([SURFACE](../spec/SURFACE.md) 2.2) |
+| sorted, filtered and summed views in a client | operators on a client's rows (2.5) |
+| what changed since, and a row as it was | the log over a link (2.4) and `past` (2.12) |
+| a method that reads a row and writes it, alone | methods that act alone ([STEPS](../spec/STEPS.md)) |
+| fero in a browser | the browser's link (2.11) |
+| rooms: rows inside a row | rows in two levels |
+| locks, queues, and a retry that cannot land twice | the libraries |
+| 21, a server lost for good, and the group heals | healing ([HEAL](../spec/HEAL.md) 2.18) |
+| how the servers are doing, and a run step by step | `f.cluster` (2.8) and the debugger (2.14) |
+
+## The checks
+
+Every example has a `check.ts` that does what its README says, by itself, and ends with `ok`.
+
+```sh
+node 02-live/check.ts      # one
+node all.ts                # every one, in about 20 seconds
+```
+
+A check listens on the same ports as the example, so stop your own servers of that example first.
+
+In your own project, import from `fero` where these files import `../../server/index.ts`.

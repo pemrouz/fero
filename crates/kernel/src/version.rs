@@ -17,8 +17,8 @@
 //!   [`taken_up`], a settings version taken up only above the last.
 //!
 //! Every marker of these rules sits here, so `home.rs` and `heal/` gain
-//! none. It is pure state, with no clock. Node does not call it yet: step
-//! HT owns Node's files until it ends, so the wiring waits for it (HEAL 6),
+//! none. It is pure state, with no clock. Node does not call it yet: the
+//! wiring is owed (HEAL 6, "Owed to Node and the front"),
 //! with what `wire` owes: `HELLO`'s fields 8 and 9 read (SHAPES 7.3).
 
 use alloc::vec::Vec;

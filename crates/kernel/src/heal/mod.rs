@@ -25,8 +25,8 @@
 //! promotion, a removal and a surplus removal are each a config entry
 //! (`healing-self.5`, `.9`, `.13`).
 //!
-//! Node does not call it yet: step HT owns Node's files until it ends, so
-//! the wiring waits for it (HEAL 6).
+//! Node does not call it yet: the wiring is owed (HEAL 6, "Owed to Node
+//! and the front").
 
 use alloc::vec::Vec;
 

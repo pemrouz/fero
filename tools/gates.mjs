@@ -45,7 +45,7 @@ const GATES = [
   { id: 'clock-lint', set: 'quick', run: 'node tools/clock-lint.mjs', ends: 'ok clock-lint' },
   { id: 'kernel-switch', set: 'quick', run: 'node tools/kernel-switch.mjs', ends: 'ok kernel-switch' },
   { id: 'crates', set: 'quick', run: 'node tools/crates-gate.mjs', ends: 'ok crates-gate' },
-  { id: 'typecheck', set: 'quick', run: 'node tools/typecheck.mjs client server world examples perf/addon', ends: 'ok typecheck' },
+  { id: 'typecheck', set: 'quick', run: 'node tools/typecheck.mjs client server cli world examples perf/addon', ends: 'ok typecheck' },
   // Rust.
   { id: 'fmt', set: 'quick', run: 'cargo fmt --check' },
   { id: 'source-rules', set: 'quick', cargo: true, run: 'cargo test -q --release --test rules' },
@@ -65,6 +65,7 @@ const GATES = [
   { id: 'ts-derive', set: 'quick', run: tsTests('server/derive/test/*.test.ts') },
   { id: 'bite', set: 'full', run: 'node tools/bite.mjs', ends: 'ok bite' },
   { id: 'ts-server', set: 'full', cargo: true, run: tsTests('server/test/*.test.ts') },
+  { id: 'ts-cli', set: 'full', cargo: true, run: tsTests('cli/test/*.test.ts') },
   { id: 'ts-world', set: 'full', cargo: true, run: tsTests('world/**/*.test.ts') },
   { id: 'world-group', set: 'full', cargo: true, run: kept('group', FIRST), ends: 'ok sweep' },
   { id: 'world-one', set: 'full', cargo: true, run: kept('one', FIRST), ends: 'ok sweep' },
@@ -82,7 +83,7 @@ const GATES = [
   { id: 'pack', set: 'full', cargo: true, run: 'node tools/pack.mjs --test', ends: 'ok pack' },
   ...['gate-selftest.mjs', ...['tidy', 'line-check', 'walls', 'clock-lint', 'crates-gate', 'pack'].map((t) => `${t}.mjs --selftest`)]
     .map((run) => ({ id: `${run.split('.')[0].replace('-selftest', '')}-selftest`, set: 'full', run: `node tools/${run}` })),
-  { id: 'example', set: 'full', cargo: true, run: 'cargo build -q --release -p node && node examples/01/check.ts', ends: /^ok$/m },
+  { id: 'examples', set: 'full', cargo: true, run: 'cargo build -q --release -p node && node examples/all.ts', ends: 'ok examples' },
   // The timed pins' own checks: their readers, and what ships only in a timed build.
   { id: 'laptop-check', set: 'full', run: 'sh perf/laptop/check.sh', ends: 'ok laptop-check' },
   { id: 'pins-selftest', set: 'full', run: 'sh perf/pins/selftest.sh', ends: 'ok pins selftest' },
