@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: a row's version on every read, and a row's `absent` and `present` guards (5.5); the leader's read at the log end, a field's guards, ops (5.6); config (5.7); batches (5.8); merges and rooms (5.9); size limits, `set(fn)`, the limit on waiting writes (5.10); `equals` (5.11); `ttl`, `touch` and expiry (5.13); one notice for each changed row in a take (5.15); locks and fences (5.16); rows tied to a session (5.17). 5.12 and 5.14 hold the speed of merges and of a client's streams.
-- **Not built yet**: the rest of the judge (2.1), app rules (2.2), credits (2.3), the log over a link (2.4), most read options (2.5), methods in full (2.7) and methods that act alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the second part of `data`'s work (2.15), the tour (2.16).
+- **Not built yet**: the rest of the judge (2.1), app rules (2.2), credits (2.3), the log over a link (2.4), most read options (2.5), methods in full (2.7) and methods that act alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -53,7 +53,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3; 6 in
 | The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | no |
 | Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and the deriver | 2.12 | no |
 | `fero.drop` | `resource-drop.1` to `.3` | the kernel and `io`; the client | 2.13 | no |
-| `data` 5's part | `data-lens.1`, `.2`, `data-paths.1`, `data-sink.1` to `.4`, `data-store.6`, `.7`, `.9`, `data-views.1`, `data-fixes.1` to `.3`, `data-contract.1`, `.2` | `data`, on its own branch | 2.15 | `data-sink`, `data-fixes`, `data-contract.1` |
+| `data` 5's part | `data-lens.1`, `.2`, `data-paths.1`, `data-sink.1` to `.4`, `data-store.6`, `.7`, `.9`, `data-views.1`, `data-fixes.1` to `.3`, `data-contract.1`, `.2` | `data`, on its own branch | 2.15 | all but `data-contract.2` and the handler's half of `data-views.1` |
 
 `data-views.1` has two halves: `data` ends the view, and the handler's run ends with its call. The debugger (2.14) adds no rule (V5-65).
 
@@ -284,10 +284,10 @@ Not in this half: another machine (slice 7), and a judge for new code's new writ
 ### 2.15 `data` 5's part
 
 **Built, in part**, on `data`'s own `data-5` branch. fero takes it by the pin in `tools/data.mjs`.
-- *At the pin:* the sink's one commit object and the version in each diff entry (`data-sink.1` to `.4`), three fixes (`data-fixes.1` to `.3`), the build id (`data-contract.1`), and one notice a row for each take (5.15).
-- *Not built yet:* the lens handle, path subscriptions found by key, sources in two levels, a store's bytes a row, views owned by their handle or call, and the raise of the schedule version for the merge contract (step AD of section 6 has their rules). The rest of the reads (2.5) and `past` (2.12) wait on these. They need nothing of fero's.
+- *At the pin:* the lens handle (`data-lens.1`, `.2`), path subscriptions found by key (`data-paths.1`), sources in two levels, `rows: 'grouped'` (`data-store.6`, `.7`; V5-88), a store's bytes a row (`data-store.9`), views owned by their lens or `scope(fn)` (`data`'s half of `data-views.1`), the sink's one commit object and the version in each diff entry (`data-sink.1` to `.4`), three fixes (`data-fixes.1` to `.3`), the build id (`data-contract.1`), and one notice a row for each take (5.15).
+- *Not built yet:* the raise of the schedule version (`data-contract.2`). It waits on the owner's publish of `data` 5, and carries the picks that change a clause, such as pair keys in clause 11. No fero resource is held in two levels yet (7.2 item 19).
 
-The whole must pass `data`'s own pins before slice 4 closes. `data`'s STATUS, "Open for the owner", has what the first part left open: which values the freeze leaves as they are, whether its clause 11 should say rows are frozen, what `c.text()` is, the public names, and what the freeze costs a read.
+The whole must pass `data`'s own pins before slice 4 closes. `data`'s STATUS, "Open for the owner", has what its parts leave open.
 
 ### 2.16 The ladder and the tour
 
@@ -559,7 +559,7 @@ The judge reads the row once for the whole merge (5.12), and a copy applies its 
    - `rows` is a plain object; a lens, an array, an op, null or anything else is `bad-arg`. A key that is `''` or an inherited name is `invalid-key`. A row that would not arrive unchanged, `undefined` among them, is `unencodable`. An op as a row or inside one is `bad-arg`.
    - `if`, `ttl`, `while` and `from` are `bad-arg`, since a room write takes none. `once` and `timeout` are `bad-arg`, not built yet.
 2. **Every other way to write a whole room is `bad-path`** where it is issued, on a client and in a handler: an assignment (it throws), `delete`, `f.set([room], v)`, `f.remove([room])`, and a batch's item at a room's key. The check is one site, `keyAtIssue`, where every key is checked. Its hint: "Write a room with room.set(rows) or room.remove(): a room is replaced or emptied whole." (7.3 item 21). A write of a row in the room, or of a field, goes as any write.
-3. **No user resource is held at depth 2 yet**, so no app reaches a room. `depthOf` gives 1 for every user resource. It also reads `DEEP`, a list of names that only tests fill and the package does not export. A client will learn a resource's depth from slice 2's settings record (`data-store.6`), and no step of section 6 builds that (7.2 item 19, 7.3 item 22).
+3. **No user resource is held at depth 2 yet**, so no app reaches a room. `depthOf` gives 1 for every user resource. It also reads `DEEP`, a list of names that only tests fill and the package does not export. A client will learn a resource's depth from slice 2's settings record, and no step of section 6 builds that (7.2 item 19, 7.3 item 22). `data`'s two levels (`data-store.6`) are at the pin.
 4. **A handler's room write** is checked as a client's and goes as an own ask in the run's stream. A hand-in cannot carry it, since its removes are known only once the judge reads the room.
    - *On a room of the run's own group* it is refused `bad-arg`, nothing sent (`ROOM_OWN` in `server/run.ts`; 7.3 item 21). The run's row writes go down in its hand-in, so the two could land in another order than made, and `room.set` could remove a row written after it, against API.md 3.4. *Not built yet:* the order kept, which comes with the step of 2.17 (7.2 item 20).
    - *On a room of another group, or in a root call's run*, it goes. The run's writes to that room's rows are own asks too, in the same stream and slot, numbered as they are made, so the leader takes them in order.
@@ -889,7 +889,7 @@ Each step has a short code, which comments, tests and other pages use.
 - A3, all but the row below: rooms (5.9); ttl, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17); streams (5.18).
 - A8, all but the row below: `too-large`, the root, `set(fn)`, the write queue's limit, and `methods-only` on a client (5.10).
 - One notice a row a take (5.15).
-- AD's first part, in `data` 5 (2.15): the commit object and versions in the diff (`data-sink.1` to `.4`), three fixes (`data-fixes.1` to `.3`) and the build id (`data-contract.1`). fero pins it in [tools/data.mjs](../tools/data.mjs).
+- AD, in `data` 5 (2.15), all but the schedule version's raise: the lens, paths found by key, two levels, bytes a row, owned views, the commit object and versions in the diff, three fixes and the build id. fero pins it in [tools/data.mjs](../tools/data.mjs).
 
 **Not built yet:**
 
@@ -897,7 +897,7 @@ Each step has a short code, which comments, tests and other pages use.
 |---|---|---|---|
 | AM | the hold in the plain model the kernel runs beside (5.2) | its reading; six planted mistakes caught | |
 | AN | the step in the same model (5.2) | its reading; ten planted mistakes caught | AM |
-| AD | `data` 5's second part (2.15): the lens handle (`data-lens.1`, `.2`), path subscriptions found by key (`data-paths.1`), sources of two levels (`data-store.6`, `.7`), bytes a row (`data-store.9`), views owned by their handle (`data-views.1`), the schedule version (`data-contract.2`) | `data`'s suite and pins; fero's pin moved | |
+| AD | the raise of `data`'s schedule version (`data-contract.2`, 2.15) | the raise in both repos; `data`'s suite and pins; fero's pin moved | the owner's publish of `data` 5 |
 | A2 | `shape-rule.1` (7.2 item 13); a merge as a batch's item (7.2 item 17); `op.max` and `op.min` on texts, `op.push` and `op.now` (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
 | A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
@@ -943,7 +943,7 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **13. `shape-rule.1`, not built yet.** A field write whose parent is missing is to be refused `absent-path`. The kernel, the simulator's plain model (`crates/sim/src/beside/plain.rs`) and the kernel's event tables learn it in one change. The seed lines then move once, and are read against a reading written before that run.
 - **17. A merge as a batch's item, not built yet**: left out at the judge, `bad-arg` where it is issued. The way: the judge expands it inside the batch's own undo, and the batch's answer list gives it one entry, its last record's version. Closes before A16's tour.
 - **18. A room write walks every row of its group**, as does a server's read of one partition, since no index goes from a partition to its rows. It is not timed. Closes before any bar reads a room write: an index by partition that the apply keeps, or a reading that shows the walk is cheap enough at the sizes the owner names.
-- **19. No user resource has depth 2 yet**, keys of a partition and a row. The client holds each at depth 1 (`depthOf` in `client/src/key.ts`), so an app cannot reach a room. Only the tests can, by a list of names held at depth 2. It needs slice 2's settings record and `data-store.6`, and no step builds it: which one does is the owner's (7.3 item 22).
+- **19. No user resource has depth 2 yet**, keys of a partition and a row. The client holds each at depth 1 (`depthOf` in `client/src/key.ts`), so an app cannot reach a room. Only the tests can, by a list of names held at depth 2. It needs slice 2's settings record (`data`'s two levels are at the pin), and no step builds it: which one does is the owner's (7.3 item 22).
 - **20. A handler's room write on a room of its own group** is `bad-arg` where it is issued (`ROOM_OWN` in `server/run.ts`). It would go as an ask of its own beside the run's hand-in, so the two could land in another order than they were made. Closes at A9, which orders a handler's writes: the room write goes in the hand-in, or the hand-in is cut before it.
 - **22. The server's half of `methods-only`** (`write-surface.14`, `.15`). A client refuses a plain write from its table; a server does not yet, since Node knows no method table. The change is 5.10 pick 10. Closes at A9 at the latest.
 - **28. A handler's `touch`** is `bad-arg` where it is issued. A touch's record holds the row's value, and a hand-in's size is reckoned from its bytes before any row is read. The way: a hand-in with a touch is reckoned change by change, as one with a merge is, each touch once its row is read. Closes with A9's frame.

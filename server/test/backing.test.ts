@@ -474,7 +474,7 @@ test('a sink that stops the server as a take is told: no call of that take start
     m.turn()
     await settle()
     let n = 0
-    m.data('orders').connect({}, () => { if (n++ > 0) m.end() })
+    m.data('orders').connect(() => { if (n++ > 0) m.end() })
     const told = rows.take([['p0', 2]], 'listened')
     const call = take([CALL, callItem(9, 1, 'go', null, ['p0'])])
     const both = new Uint8Array(told.length + call.length)
@@ -516,7 +516,7 @@ test('a sink\'s throw in a take\'s commit is one fault line; a source that broke
     open(line, m)
     const d = m.data('orders')
     let n = 0
-    d.connect({}, () => { if (n++ > 0) throw new Error('a sink throws') })
+    d.connect(() => { if (n++ > 0) throw new Error('a sink throws') })
     line.takes.push(rows.take([['p0', 2]], 'listened'))
     m.turn()
     assert.equal(m.told, 1)
@@ -704,9 +704,9 @@ test('listening off is call 7 off, and the next take is passed over unread', asy
     rows.put('p0', 1)
     open(line, m)
     const d = m.data('orders')
-    const h = d.connect({}, 'v') as unknown as { dispose(): void }
+    const h = d.connect({}, 'v')
     assert.deepEqual(line.calls.filter((c) => c.call === 'listen').map((c) => c.on), [true])
-    h.dispose()
+    h.disconnect()
     assert.deepEqual(line.calls.filter((c) => c.call === 'listen').map((c) => c.on), [true, false], 'call 7 off, in the same turn')
     const before = m.told
     line.takes.push(take([NOTICES, Uint8Array.from([...ID, 0, 0, 0xff])]))

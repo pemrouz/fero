@@ -42,7 +42,7 @@ test('a handle of a stopped server never touches the server that came after it',
   await h.set(['k'], 'theirs')
   const destroyed = (e: unknown): boolean => e instanceof FeroError && e.code === 'destroyed' && e.outcome === 'refused'
   assert.throws(() => first.h.data, destroyed, 'data')
-  assert.throws(() => JSON.stringify(data), /no server runs/, 'data read before the stop')
+  assert.throws(() => data.get(), /no server runs/, 'data read before the stop')
   await assert.rejects(Promise.resolve(first.h.set(['k'], 2)), destroyed, 'a write')
   assert.equal(await first.h.destroy(), true)
   assert.equal(await first.h.destroy(), false)
