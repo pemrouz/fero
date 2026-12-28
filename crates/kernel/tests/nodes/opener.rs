@@ -14,6 +14,7 @@
 //! - O5: the bytes are the life's seed mixed with the open's number.
 //! - O6: a reopen in the life opens with the id kept, asking nothing.
 //! - O7: a close of an open that waits drops its opener.
+//! - O8: the first entry reaches no reader: `flow` sees none of it.
 
 use super::*;
 
@@ -263,5 +264,24 @@ fn o7_a_close_of_an_open_that_waits_drops_its_opener() {
     let [(m, WRITE, d)] = asks(&mut t)[..] else { panic!("its own opener writes") };
     assert_eq!(m, again);
     assert_ne!(d, c, "drawn with its own number");
+    t.done();
+}
+
+/// O8: the first entry, system records alone, reaches no reader of the
+/// log: `flow` sees none of it (HEAL 2.3, "The apply"), so a reader that
+/// subscribed before it applied is handed no batch.
+#[test]
+fn o8_the_first_entry_reaches_no_reader_of_the_log() {
+    let mut t = booted(&[], [7; 16]);
+    let n = t.open(NAME);
+    let [(_, WRITE, c)] = asks(&mut t)[..] else { panic!("it writes") };
+    answer(&mut t, n, WRITE, c);
+    answer(&mut t, n, CREATE, c);
+    t.call3(&subs::sub_msg(3, c, wire::flow::WHOLE, wire::flow::LOG, 0, &[], None));
+    t.elect((c, 0), 1);
+    assert!(first_batch(&t, c).is_some(), "the first entry applied");
+    let batches: Vec<Vec<u8>> =
+        items(&t.take(1 << 20)).into_iter().filter(|i| i.0 == wire::line::item::BATCHES).map(|i| i.1).collect();
+    assert_eq!(batches, Vec::<Vec<u8>>::new(), "no reader is handed the first entry");
     t.done();
 }
