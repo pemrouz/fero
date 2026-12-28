@@ -649,9 +649,9 @@ test('a frame in its pointer form is walked past an APPEND\'s context too, and o
   assert.deepEqual(messagesOf(Uint8Array.from([...head, ...message(APPEND, 0, wide.length + 500, wide), ...ask]), true), [{ ...want[0], place: 1 }])
 })
 
-test('a member\'s PING that says its disk is full or its stop drained is read, and a bit no PING names is still refused', () => {
-  // A whole frame of one PING of 8 bytes, its flags set after the seal and its checksum made again.
-  const frame = (flags: number): Uint8Array => {
+test('what only a server says is read, a member\'s PING and what a directory is told, and a flag or a verb no page names is still refused', () => {
+  // A whole frame of one message of 8 bytes, its verb and flags set after the seal and its checksum made again.
+  const frame = (verb: number, flags: number): Uint8Array => {
     const w = new Writer()
     beginFrame(w)
     const at = beginMessage(w, PING, 0)
@@ -659,15 +659,17 @@ test('a member\'s PING that says its disk is full or its stop drained is read, a
     endMessage(w, at)
     sealFrame(w)
     const b = w.bytes().slice()
+    b[HEAD] = verb
     b[HEAD + 1] = flags
     new DataView(b.buffer).setUint32(8, crcUpdate(crc32(b, 0, 8), b, HEAD, b.length), true)
     return b
   }
-  // SHAPES 7.2 field 2: bit 2 the disk full, bit 3 the stop drained, beside bits 0 and 1.
-  for (const flags of [0b0100, 0b1000, 0b1101]) {
-    assert.deepEqual(messagesOf(frame(flags)), [{ verb: PING, flags, body: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]), mine: true, place: 0 }], `flags ${flags}`)
+  // SHAPES 7.2 field 2: bit 2 the disk full, bit 3 the stop drained, beside bits 0 and 1. SHAPES 11.1: 0x05 `ANNOUNCE`, 0x06 `WITHDRAW`.
+  for (const [verb, flags] of [[PING, 0b0100], [PING, 0b1000], [PING, 0b1101], [0x05, 0], [0x06, 0]] as const) {
+    assert.deepEqual(messagesOf(frame(verb, flags)), [{ verb, flags, body: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]), mine: true, place: 0 }], `verb ${verb} flags ${flags}`)
   }
-  assert.throws(() => messagesOf(frame(0b10000)), /BadFlags/)
+  assert.throws(() => messagesOf(frame(PING, 0b10000)), /BadFlags/)
+  assert.throws(() => messagesOf(frame(0x0a, 0)), /BadVerb/)
 })
 
 for (const threads of THREADS) test(`hop 9 on derive seed 1: the deriver's take, its marked write, that write's record and its answer, under ${threads}`, async (t) => {
