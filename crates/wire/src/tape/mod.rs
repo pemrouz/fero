@@ -16,13 +16,14 @@
 //!
 //! `event` holds an event and its writer, `read` the strict reader and what
 //! a refused tape says, `hands` the hand-offs of kind 23, `lists` the lists
-//! an event holds as bytes, `pointed` a frame's pointer form and `fnv` the
-//! digest.
+//! an event holds as bytes, `part` a frame taken in part, `pointed` a
+//! frame's pointer form and `fnv` the digest.
 
 mod event;
 mod fnv;
 mod hands;
 mod lists;
+mod part;
 mod pointed;
 mod read;
 
@@ -32,7 +33,8 @@ pub use hands::{hand, put_hand, read_hand, Hand};
 pub use lists::{
     chains, cut, put_chains, put_cut, put_rising, put_sessions, rising, sessions, Chains, Cut, Rising, Sessions,
 };
-pub use pointed::{leave_out, leave_out_listed, messages, put_back, put_back_listed};
+pub use part::{part_of, put_part};
+pub use pointed::{leave_out, put_back};
 pub use read::{called, read, Bad, Events, Read, Refusal};
 
 use alloc::vec::Vec;
@@ -42,10 +44,10 @@ pub use crate::file::{Header, HEADER, MAGIC};
 /// SHAPES 11.4: a recorder tape is file kind 3.
 pub const FILE_KIND: u8 = 3;
 
-/// SHAPES 6.2 field 3: the tape's format version, 2 since a record that
-/// sets an end holds its length (SHAPES 5.2 field 15), as the frames a tape
-/// holds may carry records. A reader refuses any other, 1 among them.
-pub const VERSION: u16 = 2;
+/// SHAPES 6.2 field 3: the tape's format version. 3 is the one whose frames
+/// in part (kind 25) hold only the messages taken. A reader refuses any
+/// other.
+pub const VERSION: u16 = 3;
 
 /// Bit 31 of a frame event's link: the event is in its pointer form
 /// ([`Event::Pointed`]). A frame received never has it: only Node's local
@@ -116,7 +118,7 @@ pub mod kind {
     pub const LAST: u8 = 27;
 }
 
-/// Appends the header of a tape file: SHAPES 6.2, file kind 3, version 2.
+/// Appends the header of a tape file: SHAPES 6.2, file kind 3, version 3.
 pub fn put_header(out: &mut Vec<u8>, h: &Header) {
     crate::file::put_header(out, FILE_KIND, VERSION, h);
 }

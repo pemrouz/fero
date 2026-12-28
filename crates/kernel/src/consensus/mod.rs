@@ -185,27 +185,17 @@ impl Row {
     }
 }
 
-/// R12's list (SHAPES 10.4, kind 1; spec/SHELL.md 5.1): for each type 1
+/// R12's list (SHAPES 10.4, kind 1; spec/SHELL.md 3.3): for each type 1
 /// entry of the `APPEND`s of the frame `bytes`, in the frame's order, the
 /// next of `rows` that is that entry's row, of its group, index, term and
 /// batch, written into `list` as a read-back's chain numbers
 /// ([`wire::tape::put_chains`]'s form). How many, or 0 when an entry has
-/// no such row, or the frame holds no batch or does not read. With `only`,
-/// a rising list of places, the `APPEND`s among the messages it names
-/// alone (kind 25; spec/SHELL.md 2.15).
-pub(crate) fn rows_of_frame(bytes: &[u8], rows: &[Row], only: Option<&[u8]>, list: &mut Vec<u8>) -> u64 {
-    let Ok(f) = wire::frame::read(bytes, wire::frame::CAP) else { return 0 };
+/// no such row, or the frame holds no batch. `bytes` is a frame the step
+/// took, or the part of one (kind 25), so its header is not read again.
+pub(crate) fn rows_of_frame(bytes: &[u8], rows: &[Row], list: &mut Vec<u8>) -> u64 {
     let mut rest = rows.iter();
     let (mut count, mut last) = (0u64, 0u64);
-    let mut places = only.map(|l| wire::tape::rising(l).peekable());
-    let mut named = |place: u64| {
-        places.as_mut().is_none_or(|p| {
-            while p.next_if(|&n| n < place).is_some() {}
-            p.next_if_eq(&place).is_some()
-        })
-    };
-    let listed = (0u64..).zip(f.messages()).filter(|(place, _)| named(*place)).map(|(_, m)| m);
-    for m in listed.filter(|m| m.verb == wire::frame::APPEND) {
+    for m in wire::frame::messages(bytes).filter(|m| m.verb == wire::frame::APPEND) {
         let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) else {
             return 0;
         };
