@@ -224,6 +224,7 @@ A hole is a number the server will never have, so the next copy's "number before
 
 - a refusal of copy 0 (`client-sessions.7`, the writer's half). Not a marked write's `conflict`, `absent-row`, `bad-shape`, `bad-key` or `sparse-hole`: the leader logs those on every copy (`srchi-marks.6`);
 - a not-now code (70 to 89) or `wrong-cluster`, on any copy: the leader gives it before it reads the stream's table, and logs nothing;
+- a call's `too-large`, on any copy: no batch can hold its record, so the leader logs none ([SHELL](../spec/SHELL.md) 2.6);
 - a call's `unknown`, its deadline or its lost link;
 - an attempt that never left, and one answered `destroyed`.
 

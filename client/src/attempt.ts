@@ -4,7 +4,7 @@
 import { rule } from './rule.ts'
 import { type AskBody, type AskNumbers } from './codec/ask.ts'
 import { type Step } from './codec/change.ts'
-import { ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, SPARSE_HOLE } from './codec/code.ts'
+import { ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, SPARSE_HOLE, TOO_LARGE } from './codec/code.ts'
 import { type AttemptName } from './error.ts'
 import { type Stream } from './stream.ts'
 
@@ -112,12 +112,12 @@ export const neverLogged = (code: number): boolean => code >= 70 && code < 90
  * refusal (`client-sessions.7`'s writer half), but a marked write's refusal on the row, `conflict`,
  * `absent-row` or a shape check's `bad-shape` (`shape-rule.3`; since V5-59 also `shape-rule.2`'s),
  * `bad-key` or `sparse-hole` (`shape-rule.2`, V5-59), which is logged on every copy
- * (`srchi-marks.6`); and on any copy a refusal never logged. Any other
- * refusal on a later copy is logged.
+ * (`srchi-marks.6`); and on any copy a refusal never logged, or a call's `too-large`, whose
+ * record no batch can hold (spec/SHELL.md 2.6). Any other refusal on a later copy is logged.
  */
 export const leftOut = (copy: number, a: Attempt, code: number): boolean =>
   // Off, no refusal leaves a hole.
-  rule('client-sessions.7', () => (copy === 0 && !(a.marked && onTheRow(code))) || neverLogged(code), false)
+  rule('client-sessions.7', () => (copy === 0 && !(a.marked && onTheRow(code))) || neverLogged(code) || (a.kind === 'call' && code === TOO_LARGE), false)
 
 /** The refusals the kernel logs for a marked write on every copy (`srchi-marks.6`): on the row, or a shape check's. */
 const onTheRow = (code: number): boolean =>
