@@ -34,7 +34,7 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use wire::ask::{ask as read_ask, AskKind, Item};
+use wire::ask::{ask as read_ask, AskKind};
 use wire::frame::{ANSWER, ASK, END, LISTING, PING, SUB};
 use wire::line::{item, HAND_IN_VERB};
 use wire::num::{ix, ix64, len64, put_varint};
@@ -582,10 +582,7 @@ impl Router {
                 Some(slot) => slot,
                 None => return home,
             },
-            (_, Some(p)) => match &p.item {
-                Item::Write(w) => w.change.slot(SLOT_MASK),
-                Item::Mark(slot) => *slot,
-            },
+            (_, Some(p)) => p.item.slot(SLOT_MASK),
             (_, None) => return home,
         };
         o.threads[ix(u32::from(slot_group(slot)))]

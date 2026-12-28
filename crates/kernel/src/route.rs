@@ -46,7 +46,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::answer::{put_answer, put_check_answer, Answer as Said, Group as CheckGroup, Member, Run, NO_LEADER_HINT};
 use wire::answer::{DONE, WRONG_CLUSTER};
-use wire::ask::{ask as read_ask, Ask, AskKind, Item};
+use wire::ask::{ask as read_ask, Ask, AskKind};
 use wire::code::RETRY;
 use wire::frame::{self, ANSWER, ASK, CAP, END, HEAD, SUB};
 use wire::line::call::OPEN;
@@ -250,10 +250,7 @@ impl Node {
                     return;
                 }
             },
-            (_, Some(p)) => match &p.item {
-                Item::Write(w) => w.change.slot(SLOT_MASK),
-                Item::Mark(slot) => *slot,
-            },
+            (_, Some(p)) => p.item.slot(SLOT_MASK),
             (_, None) => return,
         };
         // 4. The slot and its group.
