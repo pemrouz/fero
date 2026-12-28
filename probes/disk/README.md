@@ -63,6 +63,17 @@ On the laptop, 28 December 2026 (an SK hynix PC711 NVMe disk of 1 TB, ext4 in a 
 - A tape at 140 MB/s makes the slowest flushes 10 to 20 times longer (p99), in every form. So the tape costs the slow answers most.
 - These are the disk's numbers, not fero's: a server's writes a second also rest on Raft, the threads and the link.
 
+### D on top of C, read before it is built
+
+D alone gave no more than C, and slower flushes. But the two were read apart, and D has most to win over blocks written before: its write then changes nothing but the data. So a second sitting reads D on top of C, before any of it is built. Two forms, each against `written`:
+
+- `both`: past the page cache, two rounds under way, each followed by its own `fdatasync`, over written blocks.
+- `through`: the same, but each write itself is flushed (`O_DSYNC`) and no flush is called. Where the disk can write one piece through its own cache, the round no longer waits for the tape's bytes in that cache. `box.txt` says if the system thinks the disk can.
+
+A rate of 70 and of 140 MB a second, three rounds, every form and rate once a round, about 15 minutes with the writing before: `sh probes/disk/stand-in/run.sh <folder on the disk> <out folder> on-top`.
+
+**The rule:** a form passes when each of its three readings beats each of `written`'s three, at the rate the tape has once A is judged: 70 if A is kept, 140 if not. If both pass, the one with the higher middle is built. If none does, D is not built.
+
 ## Design C in the shell
 
 [SHELL 2.3](../../spec/SHELL.md), "Segments", has the form; `crates/io/src/segment.rs` holds it. It is two of the journal's dials:

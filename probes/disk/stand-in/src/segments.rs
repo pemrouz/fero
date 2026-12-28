@@ -1,5 +1,6 @@
 //! The journal's segments: made one ahead by a second thread (spec/SHELL.md
-//! 2.3), or, in `written`, all there with old bytes before the run.
+//! 2.3), or, in `written`, `both` and `through`, all there with old bytes
+//! before the run.
 
 use crate::{must, noise, Form, Plan};
 use nix::fcntl::{fallocate, FallocateFlags, OFlag};
@@ -41,11 +42,11 @@ pub enum Segments {
 
 impl Segments {
     pub fn open(plan: &Plan, folder: &Path) -> io::Result<Segments> {
-        if plan.form == Form::Written {
+        if plan.form.over_old() {
             let fit = plan.segments();
             let enough = FASTEST * plan.whole().as_secs() / SEGMENT + 2;
             let old = noise(1 << 20);
-            let all = (0..fit.min(enough)).map(|n| written(folder, n, &old)).collect::<io::Result<_>>()?;
+            let all = (0..fit.min(enough)).map(|n| written(folder, n, &old, plan.form)).collect::<io::Result<_>>()?;
             File::open(folder)?.sync_all()?;
             return Ok(Segments::Written(all, 0));
         }
@@ -108,13 +109,18 @@ fn reserve(file: &File) -> io::Result<()> {
 
 /// A segment whose blocks hold old bytes, down on the disk. It is reserved
 /// first, as the retired segment it stands for was.
-fn written(folder: &Path, n: u64, old: &[u8]) -> io::Result<Arc<File>> {
-    let file = create(&folder.join(format!("journal-{n}")))?;
+fn written(folder: &Path, n: u64, old: &[u8], form: Form) -> io::Result<Arc<File>> {
+    let path = folder.join(format!("journal-{n}"));
+    let mut file = create(&path)?;
     reserve(&file)?;
     for at in (0..SEGMENT).step_by(old.len()) {
         file.write_all_at(old, at)?;
     }
     file.sync_all()?;
+    if form.past_cache() {
+        let through = if form == Form::Through { OFlag::O_DSYNC } else { OFlag::empty() };
+        file = OpenOptions::new().write(true).custom_flags((OFlag::O_DIRECT | through).bits()).open(&path)?;
+    }
     Ok(Arc::new(file))
 }
 

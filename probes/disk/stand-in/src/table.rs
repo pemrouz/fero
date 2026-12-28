@@ -1,4 +1,4 @@
-//! The table of a sitting's readings, and the page's rule for A to D.
+//! The table of a sitting's readings, and the page's rules.
 
 use crate::Form;
 use std::fmt::Write;
@@ -40,7 +40,7 @@ pub fn table(text: &str) -> String {
          |---|---|---|---|---|---|---|\n",
     );
     for form in Form::ALL {
-        for tape in RATES {
+        for tape in RATES.into_iter().filter(|&t| of(form, t).next().is_some()) {
             let cells = |f: fn(&Reading) -> String| of(form, tape).map(f).collect::<Vec<_>>().join(", ");
             let _ = writeln!(
                 out,
@@ -54,15 +54,24 @@ pub fn table(text: &str) -> String {
             );
         }
     }
-    let base = journal(Form::Base, 140);
     out.push('\n');
-    for (design, what, its) in [
-        ("A", "base at 70 against base at 140", journal(Form::Base, 70)),
-        ("B", "early against base, both at 140", journal(Form::Early, 140)),
-        ("C", "written against base, both at 140", journal(Form::Written, 140)),
-        ("D", "direct against base, both at 140", journal(Form::Direct, 140)),
-    ] {
-        let _ = writeln!(out, "{design}: {} ({what})", verdict(&its, &base));
+    if of(Form::Base, 140).next().is_some() {
+        let base = journal(Form::Base, 140);
+        for (design, what, its) in [
+            ("A", "base at 70 against base at 140", journal(Form::Base, 70)),
+            ("B", "early against base, both at 140", journal(Form::Early, 140)),
+            ("C", "written against base, both at 140", journal(Form::Written, 140)),
+            ("D", "direct against base, both at 140", journal(Form::Direct, 140)),
+        ] {
+            let _ = writeln!(out, "{design}: {} ({what})", verdict(&its, &base));
+        }
+    } else {
+        for form in [Form::Both, Form::Through] {
+            for tape in [70, 140] {
+                let v = verdict(&journal(form, tape), &journal(Form::Written, tape));
+                let _ = writeln!(out, "D on top of C, {}: {v} (against written, both at {tape})", form.name());
+            }
+        }
     }
     out
 }
@@ -112,6 +121,33 @@ mod tests {
         }
         let t = table(&text);
         for want in ["A: pass", "B: fail", "C: pass", "D: fail", "| base | 70 | 80.0, 80.0, 80.0 | 1.00,"] {
+            assert!(t.contains(want), "{want} is not in\n{t}");
+        }
+        assert!(!t.contains("| both"), "a form with no reading is in\n{t}");
+    }
+
+    #[test]
+    fn with_no_base_the_forms_on_top_of_written_are_judged_at_each_rate() {
+        let mut text = String::new();
+        for round in 1..=3 {
+            for (form, tape, mb) in [
+                ("written", 70, 60),
+                ("written", 140, 50),
+                ("both", 70, 61),
+                ("both", 140, 50),
+                ("through", 70, 59),
+                ("through", 140, 51),
+            ] {
+                text += &format!(
+                    "round {round} {form} tape {tape} journal {mb}.000 MB/s p50 1.0 ms p99 2.0 ms flushes 9 taped 7.0 MB/s trimmed 0\n"
+                );
+            }
+        }
+        let t = table(&text);
+        for want in ["both: pass (against written, both at 70)", "both: fail (against written, both at 140)"] {
+            assert!(t.contains(want), "{want} is not in\n{t}");
+        }
+        for want in ["through: fail (against written, both at 70)", "through: pass (against written, both at 140)"] {
             assert!(t.contains(want), "{want} is not in\n{t}");
         }
     }
