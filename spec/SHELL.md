@@ -735,7 +735,7 @@ Slice 1's links are plain TCP; TLS for users comes with slice 7's door. A test b
 
 ### 2.12 The examples, the entry and the live client
 
-[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. `fero run` keeps the servers, and `22-by-hand` shows them without it. Node 22.17 refuses a `.ts` file, 22.18 does not.
+[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. `node` alone runs one server, `fero run` three; `22-by-hand` does without. Node 22.17 refuses a `.ts` file, 22.18 does not.
 
 An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Its check may also import `../lib.ts`. Wall 5 (`tools/walls.mjs`) holds that, so the packed test (2.13) points one path at the package. It runs `20-kill-a-server`.
 

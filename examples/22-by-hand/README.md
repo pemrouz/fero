@@ -1,7 +1,7 @@
 # 22: servers by hand
 
 `fero run` gives each server its address, its place among the others and its folder. Here you give
-them yourself. You need this when something else than `fero run` starts your servers.
+them yourself. You need this when something else than `fero run` starts several servers.
 
 ```sh
 node server.ts 1      # terminal 1

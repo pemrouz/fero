@@ -550,7 +550,7 @@ A client's open inside a server's process goes by a socket, as any client's. Whe
 
 `close()` gives `true` the first time and `false` after. This handle's writes in flight end `closed`: outcome `refused` when no copy of the write has left, else `unknown`. After it, or after the server's stop, a write or a read of `data` is `closed`. The last handle of a name closes the resource on this server.
 
-**Not built yet:** the last handle of a resource starts the server's clean stop, which hands its groups' lead away first (`open.6`; slice 2, [HEAL 2.7](../spec/HEAL.md)). Today a close hands nothing away: another copy wins a new election.
+**Not built yet:** a clean stop hands its groups' lead away first (slice 2, [HEAL 2.7](../spec/HEAL.md)). Today it hands nothing away: another copy wins a new election.
 
 #### Own asks
 
@@ -576,7 +576,7 @@ The first open that needs it starts the process's one server, and the close of t
 
 On `base`, each server life opens both resources, and tries the name `nowhere`, which must be `unbound`. It writes one row of `totals` twice, each to end `done`, then opens `totals` again, writes and closes at once: that write must end `closed`, outcome `refused`. The `open` monitor (5.2) reads them.
 
-`server/test/` holds this section: `open.test.ts`, `own.test.ts`, `config.test.ts`, `live.test.ts` and `spawn.test.ts`; Node's rows are in `crates/kernel/tests/node.rs`.
+`server/test/` holds this section: `open.test.ts`, `own.test.ts`, `config.test.ts`, `live.test.ts`, `alone.test.ts` and `spawn.test.ts`; Node's rows are in `crates/kernel/tests/node.rs`.
 
 ### 2.11 Links, frames and `flow`
 
@@ -845,7 +845,7 @@ What this page designs is built, but for:
 - `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()` (7.2), with methods in full (SURFACE 2.7) and a method that acts alone (V5-69; SURFACE 2.17);
 - in a handler, reads, `touch`, `set(fn)` and a write to a room of the handler's own group, each refused `bad-arg` until then (SURFACE 2.7);
 - the scripted configurations, and the model bound that 2.5 owes (7.2);
-- founding through the store, in place of the fixed layout (HEAL 2.1, 2.3), and the clean stop that the last handle starts (HEAL 2.7);
+- founding through the store, in place of the fixed layout (HEAL 2.1, 2.3), and a clean stop that hands its groups' lead away (HEAL 2.7);
 - a server with no socket under `listen: false`, and `methods-only` where a server takes a client's write (2.9, 2.10; SURFACE 5.10);
 - a bound on notices the main thread has not taken, and notices cut to the listeners' fields (2.8);
 - the log fed to a live reader below the ring (2.11);

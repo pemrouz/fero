@@ -580,8 +580,9 @@ export class Client {
   }
 
   /**
-   * The client's end (`stopClient`, live.ts; a server's `stop()`): each resource ends as at the `close()` of its last handle,
-   * since no answer comes any more and no tick ends a wait (`error-shape.3`).
+   * The client's end (`stopClient`, live.ts; a server's stop): each resource ends as at the
+   * `close()` of its last handle, since no answer comes any more and no tick ends a wait
+   * (`error-shape.3`).
    */
   end(what = 'close()'): void {
     for (const res of this.#opens.apps()) {
