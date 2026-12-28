@@ -182,8 +182,9 @@ pub struct Inbound {
     frames: Frames,
     /// The peer's kind, once its `HELLO` passed.
     role: Option<Role>,
-    /// The rest of the first frame, after its `HELLO`, sealed again.
-    rest: Option<Vec<u8>>,
+    /// The rest of the first frame, after its `HELLO`, sealed again and
+    /// read.
+    rest: Option<Got>,
     keys: Keys,
     room: Vec<u8>,
 }
@@ -227,7 +228,7 @@ impl Inbound {
     /// [`Why`] the link closes; nothing of the frame goes on.
     pub fn next(&mut self, c: &Cluster) -> Result<Option<Got>, Why> {
         if let Some(rest) = self.rest.take() {
-            return self.frame(rest).map(Some);
+            return Ok(Some(rest));
         }
         let Some(frame) = self.frames.cut()?.map(<[u8]>::to_vec) else { return Ok(None) };
         if self.role.is_none() {
@@ -237,7 +238,9 @@ impl Inbound {
     }
 
     /// The first frame: the peer's `HELLO`, checked, then the rest kept to
-    /// go on as a frame sealed again.
+    /// go on as a frame sealed again. The rest is read here, since a frame
+    /// with a message that does not read gives nothing, no up either
+    /// (`links.3`).
     fn hello(&mut self, f: &[u8], c: &Cluster) -> Result<Got, Why> {
         let read = frame::read(f, CAP).map_err(|_| Why::Shape)?;
         let mut messages = read.messages();
@@ -273,14 +276,14 @@ impl Inbound {
         }
         let used = wire::num::ix(frame::MESSAGE_HEAD) + first.body.len();
         let rest = &read.body[used..];
+        self.role = Some(h.role);
         if !rest.is_empty() {
             let mut again = Vec::with_capacity(wire::num::ix(HEAD) + rest.len());
             frame::begin(&mut again);
             again.extend_from_slice(rest);
             frame::seal(&mut again, read.head.version, &[]).map_err(|_| Why::Shape)?;
-            self.rest = Some(again);
+            self.rest = Some(self.frame(again)?);
         }
-        self.role = Some(h.role);
         Ok(Got::Up { hello: first.body.to_vec(), role: h.role })
     }
 

@@ -51,6 +51,7 @@ pub const LINK_ROWS: &[(&str, Row)] = &[
     ("raft_numbers_past_the_bound_close_bad_shape", raft_numbers_past_the_bound_close_bad_shape),
     ("outside_writes_and_calls_in_stream_0_are_marked", outside_writes_and_calls_in_stream_0_are_marked),
     ("a_client_may_not_send_what_only_a_member_sends", a_client_may_not_send_what_only_a_member_sends),
+    ("a_first_frame_that_does_not_read_gives_no_up", a_first_frame_that_does_not_read_gives_no_up),
 ];
 
 /// The rows on real sockets.
@@ -488,6 +489,23 @@ fn outside_writes_and_calls_in_stream_0_are_marked() -> Result<(), String> {
     check!(end.is_none(), "closed: {end:?}");
     let Some(Got::Frame { forbidden, .. }) = got.get(1) else { return Err(format!("no frame: {got:?}")) };
     check!(*forbidden == [0, 3], "marked {forbidden:?}, not [0, 3]");
+    Ok(())
+}
+
+/// `links.3`: a first frame whose `HELLO` passes and whose later message
+/// does not read closes its link, and none of it goes on, the up included.
+fn a_first_frame_that_does_not_read_gives_no_up() -> Result<(), String> {
+    let c = three();
+    let bad: [(&str, Vec<u8>); 3] = [
+        ("a second HELLO", client_hello()),
+        ("a member's verb", msg(frame::ANSWER, 0, &[1])),
+        ("a PING cut short", msg(frame::PING, 0, &[1])),
+    ];
+    for (what, m) in bad {
+        let (got, end) = feed(&c, Came::Taken, &frame_of(&[client_hello(), m]), &[]);
+        check!(end == Some(Why::Shape), "{what}: closed {end:?}");
+        check!(got.is_empty(), "{what}: {} things went on before the close: {got:?}", got.len());
+    }
     Ok(())
 }
 
