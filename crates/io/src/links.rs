@@ -774,7 +774,7 @@ struct Conn {
     prompt: bool,
     /// A client link's credit, from its first `CREDIT` (spec/SURFACE.md
     /// 5.19 pick 2).
-    credit: Option<credit::Credit>,
+    credit: Option<Box<credit::Credit>>,
 }
 
 /// One link thread.
@@ -910,15 +910,20 @@ impl Worker {
                 }
             }
             match out {
+                // A link with no credit queues each frame as before; one with
+                // a credit may hold `flow`'s (spec/SURFACE.md 5.19 pick 2).
                 Out::Frame { frame, .. } if c.state.writes() => {
-                    if let Some(frame) = credit::offer(c, link, 0, frame) {
+                    let frame = if c.credit.is_none() { Some(frame) } else { credit::offer(c, link, 0, frame) };
+                    if let Some(frame) = frame {
                         c.queued += frame.len();
                         c.queue.push_back(Queued { frame, own: false, from: 0, owners: Vec::new() });
                     }
                 }
                 Out::Sealed { thread, frame, .. } if c.state.writes() => {
                     if c.up == Some(Role::Client) {
-                        if let Some(frame) = credit::offer(c, link, thread, frame) {
+                        let frame =
+                            if c.credit.is_none() { Some(frame) } else { credit::offer(c, link, thread, frame) };
+                        if let Some(frame) = frame {
                             join_onto(c, thread, frame);
                         }
                     } else {

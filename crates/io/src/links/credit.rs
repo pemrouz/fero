@@ -63,7 +63,7 @@ pub(super) fn offer(c: &mut Conn, link: u32, from: u64, f: Outgoing) -> Option<O
 /// frees bytes, one past `out` setting it to 0, and what then fits goes.
 pub(super) fn told(c: &mut Conn, link: u32, bytes: u64) {
     match c.credit.as_mut() {
-        None => c.credit = Some(Credit { window: bytes, ..Credit::default() }),
+        None => c.credit = Some(Box::new(Credit { window: bytes, ..Credit::default() })),
         Some(cr) => {
             cr.out = cr.out.saturating_sub(bytes);
             drain(c, link);
