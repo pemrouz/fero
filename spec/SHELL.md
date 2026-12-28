@@ -276,14 +276,14 @@ A known gap (V5-61): a holder judged by its lease that pauses past it and wakes 
 
 #### The open, in order
 
-1. Take the lock with a new epoch, one more than any name in the dir, the lock or the marker carries (`.13`), and start the lease thread (`.2`).
+1. Take the lock with a new epoch, one more than any name in the dir, the lock or the marker carries (`.13`), and start the lease thread (`.2`). If a folder of that epoch or later came since, start again.
 2. Rename each `e<k>/` to `retired-<k>/` and flush the dir (`.15`).
 3. Take the size of each file in the retired folders, once. Every read of them in this life stops there, so what a paused holder adds later is never read.
 4. Read the member id (the disk incarnation, SHAPES 6.2 field 6): from the newest boot record that reads, else from the newest segment's header, else 16 random bytes, since then no row was ever written.
 5. Make `e<epoch>/` and write `boot-<epoch>`: the project, the folder just renamed (0 for none), the bound (that folder's segment sizes laid end to end) and the member id. Flush it, its folder and the dir (`.16`).
 6. Only then hand out the retired folders, read only, each segment of a named folder within its share of the bound in chain order (`.17`). A folder no boot record names is still bounded by the sizes of step 3.
 
-A step that fails releases the lock.
+A step that fails releases the lock, as does a later one of the start (2.5).
 
 The life's own files go through `Files`, which refuses any name that does not carry the epoch before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`). Every file and folder `io` makes is its owner's alone (0600, 0700): they hold the rows and the server's secrets (2.9).
 
@@ -1137,7 +1137,7 @@ On real temporary dirs and loopback sockets, no time judged:
 |---|---|
 | `io/tests/three.rs` | three `bare` servers and `load`: the leader killed by `SIGKILL` at 20 seeded moments; the group goes on, the killed server catches up, the logs are equal and hold every answered write exactly once; and the one duty's plant (4) |
 | `io/tests/crash.rs` | a child writing the journal, killed at seeded moments: boot loses no row a mark covered |
-| `io/tests/procs.rs` | the dir's lock: a killed holder, a zombie, races for a stale lock |
+| `io/tests/procs.rs`, `races.rs` | the dir's lock: a killed holder, a zombie, races for a stale lock |
 | `io/tests/recorder.rs`, `lines.rs` | real tapes replay the same, after a kernel fault too (2.9) |
 | `io/tests/shared.rs` | servers of different thread counts in one cluster (2.15) |
 | `server/test/addon.test.ts`, `live.test.ts`; `examples/all.ts` | the addon, a live client, the examples (2.8, 2.12) |
