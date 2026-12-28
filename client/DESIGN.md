@@ -282,7 +282,7 @@ A `SUB` goes to a member of the group, the members turned by the session id so t
 
 #### A picture
 
-Its parts are kept until the last, then go in as one change (`subscribe.10`, `subscribe.11`, `subscribe.12`, `subscribe.13`, `subscribe.37`): held rows of its slots that it lacks go, rows whose version differs are put, and each slot takes its place. A part out of order, or a slot or key that is not the subscription's, closes the link.
+Its parts are counted as they come, so that a long picture is told from silence, and kept until the last. Then they go in as one change (`subscribe.10`, `subscribe.11`, `subscribe.12`, `subscribe.13`, `subscribe.37`): held rows of its slots that it lacks go, rows whose version differs are put, and each slot takes its place. A part out of order, or a slot or key that is not the subscription's, closes the link.
 
 **Never behind.** The client keeps the highest position it has seen in each slot, its floor (`positions.2`), and never shows a picture behind it. A whole that is not ready takes such a picture and is ready only once `DELTA`s bring it to the floor. Any other subscription drops it and goes to another member.
 
@@ -379,7 +379,7 @@ Checked in this order:
 5. A slot or partition that is not the group's: `bad-cursor`.
 6. The fold is behind the cursor: `retry`, so the reader finds a copy that is not (`subscribe.2`, `subscribe.5`, `subscribe.7`). A slot that a cursor leaves out reads as sequence 0.
 
-Then it joins. In state mode a one-time read, an empty cursor, or a cursor below the ring's floor in some slot gets a picture; any other starts at the first batch with a record past its cursor. In log mode an empty cursor joins at the ring's end, from now on; one the ring covers starts in the ring; one below it reads the log.
+Then it joins. In state mode a one-time read, an empty cursor, or a cursor below the ring's floor in some slot gets a picture; any other starts at the first batch with a record past its cursor. In log mode an empty cursor joins at the ring's end, from now on; one at or past the last change the ring dropped in every slot starts in the ring, since a dropped outcome or bare mark is nothing missed; one below it reads the log.
 
 #### Reading the log below the ring
 

@@ -158,7 +158,8 @@ ready() {
 
 marked() { [ -f "$OUT/done/$1" ]; }
 mark() { date -Is > "$OUT/done/$1"; }
-idle() { LAP_STEP=$1 python3 -I "$LAP/idle.py" full; }
+# The last run's writes and cleared files go to the disk first, or the next run meets them (5.5).
+idle() { sync && LAP_STEP=$1 python3 -I "$LAP/idle.py" full; }
 log_start() { LAP_STEP=$1 python3 -I "$LAP/idle.py" log-start "$1"; }
 log_stop() { LAP_STEP=$1 python3 -I "$LAP/idle.py" log-stop "$1"; }
 stopped() { if [ -f "$OUT/stopped" ]; then cat "$OUT/stopped" >&2; exit 75; fi; }

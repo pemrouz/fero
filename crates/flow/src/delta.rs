@@ -112,6 +112,7 @@ impl Links {
         // partition held, into its part.
         self.scratch.clear();
         let mut system = true;
+        let mut bare = false;
         for rec in b.records() {
             system &= is_system(&rec);
             if let Some(key) = partition_of(&rec).filter(|_| any_held) {
@@ -122,15 +123,16 @@ impl Links {
                 }
             }
             if let Some(slot) = slot_of(&rec, g.mask) {
-                let at = ix(u32::from(slot));
-                if let (Some(seen), Some(floor)) = (g.seen.get_mut(at), g.floor.get_mut(at)) {
-                    // A slot's sequences rise by one: one that skips says
-                    // the ring never held the records between.
-                    if rec.seq > seen.saturating_add(1) {
-                        *floor = (*floor).max(rec.seq - 1);
-                    }
-                    *seen = (*seen).max(rec.seq);
+                let last = g.seen(slot);
+                // A slot's sequences rise by one: one that skips says
+                // the ring never held the records between.
+                if rec.seq > last.saturating_add(1) {
+                    g.unseen(slot, rec.seq - 1);
                 }
+                if let Some(seen) = g.seen.get_mut(ix(u32::from(slot))) {
+                    *seen = last.max(rec.seq);
+                }
+                bare |= !matches!(rec.body, Body::Change { .. });
                 self.scratch.push((slot, rec.seq));
             }
         }
@@ -174,6 +176,7 @@ impl Links {
             records_at: u64::from(wire::batch::HEAD),
             records_len: len64(records),
             count: b.count(),
+            bare,
             time: b.head().time,
             touched,
             crc: Cell::new(None),
@@ -188,6 +191,9 @@ impl Links {
         let members: Vec<(LinkId, u64)> = g.members.iter().copied().collect();
         // A batch the ring dropped before a remote subscription got it
         // waits in that subscription's queue instead.
+        for d in &dropped {
+            d.lose(g.mask, &mut g.lost);
+        }
         for d in &dropped {
             for &(link, sub) in &members {
                 self.keep(link, sub, d);

@@ -78,7 +78,7 @@ The times are guesses. "No lock, no wait" is read from the server runs' own coun
 
 ## How it checks that the laptop is idle
 
-- **The check**, before each floors run, each rival's block of runs and each timed run of part 2: twelve samples five seconds apart, in each of which WSL2's 1-minute load is under 0.5 and Windows's own processor time is under 10 % (read with `typeperf.exe`), with the laptop on mains power before and after that minute. A busy sample starts the minute again. After ten minutes without a quiet minute, the step stops. If Windows holds back `typeperf.exe`'s samples and lets them out in a burst, the check cannot be read, and it stops at once and says so.
+- **The check**, before each floors run, each rival's block of runs and each timed run of part 2, once a `sync` has put the last run's writes on the disk: twelve samples five seconds apart, in each of which WSL2's 1-minute load is under 0.5 and Windows's own processor time is under 10 % (read with `typeperf.exe`), with the laptop on mains power before and after that minute. A busy sample starts the minute again. After ten minutes without a quiet minute, the step stops. If Windows holds back `typeperf.exe`'s samples and lets them out in a burst, the check cannot be read, and it stops at once and says so.
 - While each step runs, Windows's processor time is logged every five seconds, and the sheet shows each step's mean and largest value.
 
 On a Windows whose counters are not named in English, `typeperf.exe` cannot find the counter; set `WIN_COUNTER` to its local name of `\Processor(_Total)\% Processor Time`.

@@ -257,7 +257,9 @@ const keep = async (s: Start): Promise<number> => {
   const watch = (file: string): void => {
     if (files.has(file) || stopping) return
     files.add(file)
-    fs.watchFile(file, { interval: SEE_MS }, () => {
+    fs.watchFile(file, { interval: SEE_MS }, (now, was) => {
+      // Node calls this once for a file that is not there, though nothing changed.
+      if (now.nlink === 0 && was.nlink === 0) return
       changed.add(path.relative(s.home, file))
       if (gather !== null) clearTimeout(gather)
       gather = setTimeout(() => { gather = null; void roll() }, GATHER_MS)

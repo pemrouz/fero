@@ -106,6 +106,7 @@ pub const ROWS: Table = &[
     ("part_takes_a_row_key_of_two_steps", part_takes_a_row_key_of_two_steps),
     ("spliced_partition_frame_is_the_whole_frame", spliced_partition_frame_is_the_whole_frame),
     ("log_below_floor_needs_the_log", log::log_below_floor_needs_the_log),
+    ("log_past_each_dropped_change_joins_the_ring", log::log_past_each_dropped_change_joins_the_ring),
     ("log_feed_then_joins_the_ring", log::log_feed_then_joins_the_ring),
     ("log_feed_skips_up_to_the_cursor", log::log_feed_skips_up_to_the_cursor),
     ("log_feed_with_nothing_past_joins_past_the_cursor", log::log_feed_with_nothing_past_joins_past_the_cursor),
@@ -198,8 +199,7 @@ fn log_sub_before_loaded_retries() -> Result<(), String> {
     same("batches", batches(&fx), vec![])
 }
 
-/// `subscribe.2`, `subscribe.7`: a picture only once the fold reached the
-/// cursor.
+/// `subscribe.2`, `subscribe.7`: a picture only once the fold is at the cursor.
 fn state_cursor_past_fold_retries() -> Result<(), String> {
     let mut l = links();
     load(&mut l, &[(slot("u1"), 4)]);
