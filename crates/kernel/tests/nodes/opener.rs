@@ -7,18 +7,27 @@
 //!   copy proposes the first entry, its records system records, before
 //!   any write; once it applies, keep; once kept, the open answers.
 //! - O2: the store names another id: keep it, open with it, the home
-//!   copy taking no voters until its log holds a batch, then taking them.
+//!   copy taking the voters but not standing until its log holds a batch.
 //! - O3: a lost answer: nothing is asked again, the open waits; an answer
 //!   of another form, id or number changes nothing.
 //! - O4: a restart after each step, by what the dir and journal held.
 //! - O5: the bytes are the life's seed mixed with the open's number.
 //! - O6: a reopen in the life opens with the id kept, asking nothing.
 //! - O7: a close of an open that waits drops its opener.
+//! - O8: the founder's home copy, until its first entry applies, sends an
+//!   append only once the rows it carries are flushed.
+//! - O9: a home copy not founding may not stand while its log holds no
+//!   batch, nor until the batch is flushed; then, the founder down for
+//!   good, it stands, leads and commits the first entry once.
+//! - O10: the founder back without the first entry is refused by the log
+//!   rule; the copy that holds it leads and hands it the first entry.
 
 use super::*;
 
+use crate::common::peers::{append, appended, timeout_now, LINK};
 use kernel::found::{Dir, Held};
 use kernel::opens::{StoreAsk, CREATE, KEEP, WRITE};
+use wire::raft::{self as rv, Appended, Voted};
 use wire::record::{Body, KIND_SYSTEM};
 
 /// A Node whose dir held `ids` at boot, its seed `seed`.
@@ -71,6 +80,149 @@ fn voters(t: &T, number: u64, g: u16) -> Vec<u64> {
     v
 }
 
+/// A founder on seed `seed`: its open's number and its candidate, which
+/// the store holds, so its home copy founds.
+fn founder(seed: [u8; 16]) -> (T, u64, [u8; 16]) {
+    let mut f = booted(&[], seed);
+    let n = f.open(NAME);
+    let [(_, WRITE, x)] = asks(&mut f)[..] else { panic!("the founder writes") };
+    answer(&mut f, n, WRITE, x);
+    answer(&mut f, n, CREATE, x);
+    assert_eq!(asks(&mut f), [(n, CREATE, x)], "its own candidate: it founds");
+    (f, n, x)
+}
+
+/// The first entry a founder on another seed proposes, and its id.
+fn first_entry() -> ([u8; 16], Vec<u8>) {
+    let (mut f, _, x) = founder([8; 16]);
+    f.elect((x, 0), 1);
+    let first = f.peers.journal.values().find_map(|r| match &r.body {
+        RowBody::Entry { batch, .. } if r.group.resource == x && !batch.is_empty() => Some(batch.clone()),
+        _ => None,
+    });
+    (x, first.expect("the founder proposed its first entry"))
+}
+
+/// A Node the store tells of id `x`, kept: its home copy does not found.
+/// Its Raft tick is a millisecond, so a row's ticks reach an election.
+fn follower(x: [u8; 16]) -> T {
+    let consensus = kernel::Dials { tick_ms: 1, ..peers::DIALS };
+    let mut t = T::made(&NodeOpts { ids: &[], seed: [7; 16], consensus, ..OPTS });
+    let n = t.open(NAME);
+    let [(_, WRITE, c)] = asks(&mut t)[..] else { panic!("it writes") };
+    answer(&mut t, n, WRITE, c);
+    answer(&mut t, n, CREATE, x);
+    answer(&mut t, n, KEEP, x);
+    assert_eq!(asks(&mut t), [(n, CREATE, c), (n, KEEP, x)]);
+    assert_eq!(t.node.id(n), Some(x), "it opens with the stored id");
+    t.tick(0);
+    // Server 2's link, so a vote is asked of it too.
+    t.up(LINK + 2, Role::Member, OTHER);
+    t
+}
+
+/// The Raft messages of group `key` the last step sent server `n`, read.
+fn told(t: &T, key: ([u8; 16], u16), n: u32, mut each: impl FnMut(&rv::Raft<'_>)) {
+    for (_, f) in t.out.frames.iter().filter(|(l, _)| *l == LINK + n) {
+        for m in frame::read(f, frame::CAP).unwrap().messages() {
+            let Ok(r) = rv::read(m.verb, m.flags, m.body, rv::MOST) else { continue };
+            if (r.head().group.resource, r.head().group.group) == key {
+                each(&r);
+            }
+        }
+    }
+}
+
+/// The `APPEND`s of entries of group `key` the last step sent server `n`:
+/// of each, which entries hold a batch.
+fn appends(t: &T, key: ([u8; 16], u16), n: u32) -> Vec<Vec<bool>> {
+    let mut out = Vec::new();
+    told(t, key, n, |r| {
+        if let rv::Raft::Append(a) = r {
+            if a.fields.kind == Kind::Entries && a.count() > 0 {
+                out.push(a.entries().map(|e| e.data.batch().is_some()).collect());
+            }
+        }
+    });
+    out
+}
+
+/// Whether the last step asked server `n` for a vote of group `key`, a
+/// pre-vote or not.
+fn asked(t: &T, key: ([u8; 16], u16), n: u32) -> bool {
+    let mut asked = false;
+    told(t, key, n, |r| asked |= matches!(r, rv::Raft::Vote(_)));
+    asked
+}
+
+/// The last step's answer to server `n`'s vote of group `key`: whether
+/// it granted.
+fn granted(t: &T, key: ([u8; 16], u16), n: u32) -> Option<bool> {
+    let mut granted = None;
+    told(t, key, n, |r| {
+        if let rv::Raft::Voted(v) = r {
+            granted = Some(!v.refused);
+        }
+    });
+    granted
+}
+
+/// The head of server `from`'s message to this server in `term`.
+fn head(key: ([u8; 16], u16), from: u64, term: u64) -> rv::Head {
+    rv::Head { group: tape::Group { resource: key.0, group: key.1 }, incarnation: 0, from, to: 30, term }
+}
+
+/// Server `from`'s grant of this server's vote in `term`, a pre-vote's
+/// when `pre`.
+fn grant(key: ([u8; 16], u16), from: u64, term: u64, pre: bool) -> Vec<u8> {
+    let mut m = Vec::new();
+    let head = head(key, from, term);
+    rv::put_voted(&mut m, &Voted { head, pre, refused: false }).unwrap();
+    m
+}
+
+/// Server `from`'s pre-vote in `term`, its log ending at `last` (term,
+/// index).
+fn pre_vote(key: ([u8; 16], u16), from: u64, term: u64, last: (u64, u64)) -> Vec<u8> {
+    let mut m = Vec::new();
+    let head = head(key, from, term);
+    let v = rv::Vote { head, last_term: last.0, last_index: last.1, pre: true, transfer: false };
+    rv::put_vote(&mut m, &v).unwrap();
+    m
+}
+
+/// Server `from`'s refusal in `term` of an append after `index`, its log
+/// ending at `hint` (index, term).
+fn refused(key: ([u8; 16], u16), from: u64, term: u64, index: u64, hint: (u64, u64)) -> Vec<u8> {
+    let mut m = Vec::new();
+    let head = head(key, from, term);
+    let a = Appended {
+        head,
+        index,
+        hint_index: hint.0,
+        hint_term: hint.1,
+        kind: Kind::Entries,
+        refused: true,
+        context: None,
+        unhealthy: false,
+    };
+    rv::put_appended(&mut m, &a).unwrap();
+    m
+}
+
+/// Ticks of an election timeout and more, from `ms` on, until the copy of
+/// `key` asks server `n` for a vote: whether it asked.
+fn stands(t: &mut T, key: ([u8; 16], u16), n: u32, ms: &mut u64) -> bool {
+    for _ in 0..4 {
+        *ms += 10;
+        t.tick(*ms);
+        if asked(t, key, n) {
+            return true;
+        }
+    }
+    false
+}
+
 /// O1: write, create, found; the first entry, of system records alone,
 /// is the home log's first batch; then keep; then the open answers.
 #[test]
@@ -99,24 +251,14 @@ fn o1_a_name_not_held_is_founded_through_the_store_then_kept_then_opened() {
 }
 
 /// O2: the store names another server's id: kept, opened with, its home
-/// copy gated until its log holds a batch, the founder's first entry.
+/// copy taking the voters but not standing until its log holds a batch,
+/// the founder's first entry.
 #[test]
-fn o2_an_id_the_store_names_is_kept_and_its_home_copy_votes_only_once_its_log_holds_a_batch() {
+fn o2_an_id_the_store_names_is_kept_and_its_home_copy_stands_only_once_its_log_holds_a_batch() {
     // The founder, on another seed: its first entry is the batch fed.
-    let mut f = booted(&[], [8; 16]);
-    let n = f.open(NAME);
-    let [(_, WRITE, x)] = asks(&mut f)[..] else { panic!("the founder writes") };
-    answer(&mut f, n, WRITE, x);
-    answer(&mut f, n, CREATE, x);
-    f.elect((x, 0), 1);
-    let first = f.peers.journal.values().find_map(|r| match &r.body {
-        RowBody::Entry { batch, .. } if r.group.resource == x && !batch.is_empty() => Some(batch.clone()),
-        _ => None,
-    });
-    let first = first.expect("the founder proposed its first entry");
-
+    let (x, first) = first_entry();
     let mut t = booted(&[], [7; 16]);
-    assert_eq!(t.open(NAME), n);
+    let n = t.open(NAME);
     let [(_, WRITE, c)] = asks(&mut t)[..] else { panic!("it writes") };
     assert_ne!(c, x, "two seeds draw two candidates");
     answer(&mut t, n, WRITE, c);
@@ -127,12 +269,18 @@ fn o2_an_id_the_store_names_is_kept_and_its_home_copy_votes_only_once_its_log_ho
     answer(&mut t, n, KEEP, x);
     assert_eq!(t.node.id(n), Some(x), "it opens with the stored id");
     assert!(answered(&mut t), "and the open answers: it founds nothing");
-    assert_eq!(voters(&t, n, 0), Vec::<u64>::new(), "its home copy takes no voters");
-    assert_eq!(voters(&t, n, 1), [10, 20, 30], "group 1 takes them at once");
-    // The founder leads in term 1: its empty entry, then the first entry.
-    t.heartbeat((x, 0), 1, 1);
-    t.feed((x, 0), 1, &[&[], &first], true);
-    assert_eq!(voters(&t, n, 0), [10, 20, 30], "its log holds the first entry: it takes them");
+    assert_eq!(voters(&t, n, 0), [10, 20, 30], "its home copy takes the hosts' voters");
+    assert_eq!(voters(&t, n, 1), [10, 20, 30]);
+    let key = (x, 0);
+    // The founder leads in term 1: a hand-over asks no vote of a copy
+    // whose log holds no batch.
+    t.heartbeat(key, 1, 1);
+    t.by_peer(1, &timeout_now(key, 10, 30, 1));
+    assert!(!asked(&t, key, 1), "its log holds no batch: it may not stand");
+    // The founder's empty entry, then the first entry, flushed.
+    t.feed(key, 1, &[&[], &first], true);
+    t.by_peer(1, &timeout_now(key, 10, 30, 1));
+    assert!(asked(&t, key, 1), "its log holds the first entry, flushed: it stands");
     t.done();
 }
 
@@ -263,5 +411,94 @@ fn o7_a_close_of_an_open_that_waits_drops_its_opener() {
     let [(m, WRITE, d)] = asks(&mut t)[..] else { panic!("its own opener writes") };
     assert_eq!(m, again);
     assert_ne!(d, c, "drawn with its own number");
+    t.done();
+}
+
+/// O8: the founder's home copy, until its first entry applies, sends an
+/// append only once the rows it carries are flushed, so no follower holds
+/// an entry the founder could lose (HEAL 2.3, "The first entry").
+#[test]
+fn o8_the_founder_sends_an_append_only_once_the_rows_it_carries_are_flushed() {
+    let (mut f, n, x) = founder([7; 16]);
+    let key = (x, 0);
+    f.by_peer(1, &timeout_now(key, 10, 30, 0));
+    f.durable();
+    f.by_peer(1, &grant(key, 10, 1, false));
+    assert!(f.view(key).leads, "it leads in term 1, and proposes the first entry");
+    assert_eq!(appends(&f, key, 1), Vec::<Vec<bool>>::new(), "its empty entry is not flushed: no append goes");
+    let at = f.peers.journal.iter().find(|(_, r)| matches!(r.body, RowBody::Entry { index: 2, .. }));
+    let at = at.map(|(c, _)| *c).expect("the first entry's row");
+    f.peers.marked = at - 1;
+    f.step(NodeIn::Durable { chain: at - 1 });
+    assert_eq!(appends(&f, key, 1), [vec![false]], "its empty entry's rows flushed, it goes");
+    f.by_peer(1, &appended(key, (10, 30, 1), 1, Kind::Entries, None));
+    assert_eq!(appends(&f, key, 1), Vec::<Vec<bool>>::new(), "the first entry waits for its flush");
+    f.durable();
+    assert_eq!(appends(&f, key, 1), [vec![true]], "and goes at it");
+    f.by_peer(1, &appended(key, (10, 30, 1), 2, Kind::Entries, None));
+    assert_eq!(asks(&mut f), [(n, KEEP, x)], "the first entry applies: it asks to keep");
+    f.done();
+}
+
+/// O9: a home copy not founding takes neither a hand-over nor its election
+/// timeout while its log holds no batch, the leader's empty entry alone,
+/// nor while the batch it holds is not flushed. Once the first entry is
+/// flushed, the founder down for good, it stands at its timeout and the
+/// third server elects it: its own entry commits the first entry, held
+/// once.
+#[test]
+fn o9_a_home_copy_not_founding_stands_once_the_first_entry_it_holds_is_flushed() {
+    let (x, first) = first_entry();
+    let mut t = follower(x);
+    let (key, mut ms) = ((x, 0), 0);
+    t.heartbeat(key, 1, 1);
+    t.feed(key, 1, &[&[]], false);
+    t.by_peer(1, &timeout_now(key, 10, 30, 1));
+    assert!(!asked(&t, key, 1), "the leader's empty entry is no batch: a hand-over asks no vote");
+    assert!(!stands(&mut t, key, 2, &mut ms), "nor does its election timeout");
+    t.by_peer(1, &append(key, (10, 30, 1), (1, 1), 0, Kind::Entries, None, &[(1, Some(&first))]));
+    t.by_peer(1, &timeout_now(key, 10, 30, 1));
+    assert!(!asked(&t, key, 1), "the first entry is not flushed: no vote");
+    assert!(!stands(&mut t, key, 2, &mut ms));
+    t.durable();
+    assert!(stands(&mut t, key, 2, &mut ms), "the first entry flushed: it stands");
+    t.by_peer(2, &grant(key, 20, 2, true));
+    t.durable();
+    t.by_peer(2, &grant(key, 20, 2, false));
+    assert!(t.view(key).leads, "server 2 elects it in term 2");
+    t.durable();
+    t.by_peer(2, &appended(key, (20, 30, 2), 3, Kind::Entries, None));
+    let v = t.view(key);
+    assert_eq!((v.commit, v.applied), (3, 3), "its own entry commits the first entry");
+    assert_eq!(t.peers.entries(key).values().filter(|e| !e.1.is_empty()).count(), 1, "held once");
+    t.done();
+}
+
+/// O10: the founder, back with its empty entry alone, asks a vote and the
+/// log rule refuses it; the copy that holds the first entry stands, the
+/// founder elects it, and its append hands the founder the first entry,
+/// which commits once.
+#[test]
+fn o10_the_founder_back_without_the_first_entry_follows_the_copy_that_holds_it() {
+    let (x, first) = first_entry();
+    let mut t = follower(x);
+    let (key, mut ms) = ((x, 0), 0);
+    t.heartbeat(key, 1, 1);
+    t.feed(key, 1, &[&[], &first], false);
+    assert!(stands(&mut t, key, 1, &mut ms), "the first entry flushed: it stands");
+    t.by_peer(1, &pre_vote(key, 10, 2, (1, 1)));
+    t.durable();
+    assert_eq!(granted(&t, key, 1), Some(false), "the founder's log lacks the first entry: refused");
+    t.by_peer(1, &grant(key, 10, 2, true));
+    t.durable();
+    t.by_peer(1, &grant(key, 10, 2, false));
+    assert!(t.view(key).leads, "the founder elects it in term 2");
+    t.durable();
+    t.by_peer(1, &refused(key, 10, 2, 2, (1, 1)));
+    assert_eq!(appends(&t, key, 1), [vec![true, false]], "the founder is handed the first entry, then its own");
+    t.by_peer(1, &appended(key, (10, 30, 2), 3, Kind::Entries, None));
+    let v = t.view(key);
+    assert_eq!((v.commit, v.applied), (3, 3), "the first entry commits");
+    assert_eq!(t.peers.entries(key).values().filter(|e| !e.1.is_empty()).count(), 1, "held once");
     t.done();
 }
