@@ -271,15 +271,15 @@ Open: how a one-box store deletes only if equal, which needs a lock where its cr
 
 ### 2.14 The debugger's recordings half (OPS-04, V5-65)
 
-**Not shipped yet.** An early debugger runs from the repo, `world/debug.ts` ([DEBUGGER.md](DEBUGGER.md)). It lists every write of a run by its log position, follows one write through its servers, and steps and replays. Slice 4 ships it (pick 13), and adds what is below. Its log, follow and hop parts move with their tests into `debug/`, and stay a library that other programs can call.
+**Not shipped yet.** Its design, by example and for all its stages, is [debug/DESIGN.md](../debug/DESIGN.md). An early tool runs from the repo ([DEBUGGER.md](DEBUGGER.md)). Slice 4 ships what opens folders, of stopped and of running servers (pick 13):
 
-- **No cargo.** A real dir's lives replay through the WASM build of `sim`, which gains one export, `real_replay`. It takes a life's `node-<E>-<k>` files and each kernel thread's tape, replays each alone, and makes the line's view again from the front thread's record (SHELL 2.9, 2.15). So the package carries `debug/` and one `.wasm` file, and `fero debug <dir>...` runs from it. The command's name, and the words a user sees, are settled with the owner then.
-- **Calls on a real run.** The early tool replays only a simulated run's calls. A real server's tape must first show the main thread's turns, and `ctx`'s ids and times must be drawn as 2.7 says (DEBUGGER 6).
-- **A call tree.** Replaying a call replays the calls it made and the calls that made it. Each callee's new end is fed to its caller until nothing moves, with a cap on the passes that names what did not settle.
-- **Repeatable or not.** Before any comparison each call is replayed twice on the same code. One whose two replays differ is named "not repeatable", with the first item that differs and any clock or random read that was counted (2.10). The words are the owner's (7.3 item 5).
-- **A search by method name**, beside those by key, version and attempt id.
+- **No cargo.** The list, a write's steps and a call run again read the files alone. The proof that a recording is whole replays the kernel through the WASM build of `sim`, which gains one export, `real_replay`: a life's `node-<E>-<k>` files and each kernel thread's tape, each replayed alone, then the line's view made again from the front thread's record (SHELL 2.9, 2.15). So the package carries `debug/` and one `.wasm` file.
+- **Calls on a real run** need nothing new on the tape: each is held to its own order of events. They need the run's stream id drawn from the call (pick 9), and `ctx`'s ids and times as 2.7 has them.
+- **The last call.** An error nothing catches ends the server's process, and today the call that threw it is lost with the tape's last buffer. The server hands its tape over as the process exits.
+- **A call tree.** Running a call again runs the calls it made and those that made it. Each callee's new end is fed to its caller until nothing moves, with a cap on the passes that names what did not settle.
+- **Repeatable or not.** Each call is run twice first; the words are the owner's (7.3 item 5).
 
-Not in this half: attaching to a live server (slice 7), and trying new code's new writes against a judge (the hosted stage's forks). A cheaper way for the last, a replayed kernel that judges one ask without applying it, is weighed first (7.2 item 7).
+Not in this half: another machine (slice 7), and a judge for new code's new writes (the hosted stage's forks; a cheaper way is weighed first, 7.2 item 7).
 
 ### 2.15 `data` 5's part
 
