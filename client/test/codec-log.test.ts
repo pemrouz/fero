@@ -275,14 +275,18 @@ test('C-codec: subscribe.42 switched off steps over a must-understand code, and 
   readRefuses(kind7, readRecord, 'MustUnderstand')
 })
 
-test('records: a number or floor of 2^53 or more is refused UnsafeNumber', () => {
+test('records: a plain stream\'s number or floor reads as a number, and from 2^53 on as a bigint', () => {
   const wide = (number: bigint, floor: bigint): Uint8Array => {
     const inner = write((w) => { w.u8(0); w.varint(5); w.u64(9n); w.varintBig(number); w.varintBig(floor); w.raw(bytes('0101027531' + '00' + '01')) })
     return write((w) => { w.varint(inner.length); w.raw(inner) })
   }
-  readRefuses(wide(2n ** 53n, 1n), readRecord, 'UnsafeNumber')
-  readRefuses(wide(1n, 2n ** 53n), readRecord, 'UnsafeNumber')
-  assert.equal((readRecord(new Reader(wide(2n ** 53n - 1n, 2n ** 53n - 1n))).body as { numbers: { floor: number } }).numbers.floor, 2 ** 53 - 1)
+  for (const [number, floor] of [[2n ** 53n, 1n], [1n, 2n ** 53n], [2n ** 64n - 1n, 2n ** 64n - 1n], [2n ** 53n - 1n, 2n ** 53n - 1n]] as const) {
+    const b = wide(number, floor)
+    const r = readRecord(new Reader(b))
+    const kept = (v: bigint): number | bigint => v < 2n ** 53n ? Number(v) : v
+    assert.deepEqual((r.body as { numbers: unknown }).numbers, { stream: 9n, number: kept(number), floor: kept(floor) })
+    assert.deepEqual(write((w) => putRecord(w, r)), b, 'written back as it came')
+  }
 })
 
 test('records: bit 6 is checked where wire checks it, after the numbers', () => {
@@ -373,13 +377,6 @@ test('records: a mark past 2^53 reads whole, as a bigint, up to 2^64 - 1', () =>
       assert.deepEqual(readRecord(new Reader(b)), r)
     }
   }
-  // A plain stream's number of 2^53 is still the client's UnsafeNumber.
-  const plain = write((w) => {
-    const inner = write((v) => { v.u8(0); v.varint(1); v.u64(9n); v.varintBig(2n ** 53n); v.varint(0); v.raw(bytes('0101027531' + '00' + '01')) })
-    w.varint(inner.length)
-    w.raw(inner)
-  })
-  readRefuses(plain, readRecord, 'UnsafeNumber')
 })
 
 test('records: BadMark is refused before the body is read, as wire refuses it', () => {

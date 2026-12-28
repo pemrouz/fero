@@ -40,8 +40,8 @@
 // read as cursor.ts reads them. A DELTA's records are read by record.ts, as a batch's are: a
 // record kind or change type a reader must understand and does not stops the read
 // (MustUnderstand, `subscribe.42`'s marker), and the caller decides what a subscriber does then
-// (11.11 rule 4). The sub number, a run's time step and a record's slot sequence and plain
-// numbers are JavaScript numbers, refused UnsafeNumber from 2^53 once every other check of the
+// (11.11 rule 4). The sub number, a run's time step and a record's slot sequence are JavaScript
+// numbers, refused UnsafeNumber from 2^53 once every other check of the
 // message has passed. Each writer puts a whole message, refuses what the read refuses, puts a
 // field only with the code or part that carries it (Unencodable otherwise), and leaves the
 // writer as it was.
