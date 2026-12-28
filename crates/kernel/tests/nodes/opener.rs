@@ -21,6 +21,10 @@
 //!   good, it stands, leads and commits the first entry once.
 //! - O10: the founder back without the first entry is refused by the log
 //!   rule; the copy that holds it leads and hands it the first entry.
+//! - O11: a close after the create was asked, the create landing anyway:
+//!   the reopen asks the store with the candidate written and founds on it.
+//! - O12: a close after `Found`, before the first entry applies: the
+//!   reopen founds on the same candidate, and one first entry lands.
 
 use super::*;
 
@@ -399,7 +403,8 @@ fn o6_a_reopen_in_the_life_opens_with_the_id_kept_and_asks_nothing() {
 
 /// O7: a close of an open that waits for its id drops its opener: its
 /// late answer opens nothing and asks nothing, and the name's next open is
-/// a new one, with an opener of its own.
+/// a new one, with an opener of its own, which reads the candidate the
+/// write asked for and draws none.
 #[test]
 fn o7_a_close_of_an_open_that_waits_drops_its_opener() {
     let mut t = booted(&[], [7; 16]);
@@ -411,9 +416,7 @@ fn o7_a_close_of_an_open_that_waits_drops_its_opener() {
     assert_eq!(t.node.id(n), None, "and opens nothing");
     let again = t.open(NAME);
     assert_eq!(again, n + 1, "a new open");
-    let [(m, WRITE, d)] = asks(&mut t)[..] else { panic!("its own opener writes") };
-    assert_eq!(m, again);
-    assert_ne!(d, c, "drawn with its own number");
+    assert_eq!(asks(&mut t), [(again, CREATE, c)], "its own opener asks the store with the candidate written");
     t.done();
 }
 
@@ -504,4 +507,62 @@ fn o10_the_founder_back_without_the_first_entry_follows_the_copy_that_holds_it()
     assert_eq!((v.commit, v.applied), (3, 3), "the first entry commits");
     assert_eq!(t.peers.entries(key).values().filter(|e| !e.1.is_empty()).count(), 1, "held once");
     t.done();
+}
+
+/// O11: a close after the create was asked, its create landing anyway:
+/// the reopen reads the candidate the dir holds now, asks the store with
+/// it at once, hears its own and founds on it (HEAL 2.3, "The wait").
+#[test]
+fn o11_a_reopen_after_a_close_mid_create_founds_on_the_candidate_written() {
+    let mut t = booted(&[], [7; 16]);
+    let n = t.open(NAME);
+    let [(_, WRITE, c)] = asks(&mut t)[..] else { panic!("it writes") };
+    answer(&mut t, n, WRITE, c);
+    assert_eq!(asks(&mut t), [(n, CREATE, c)]);
+    t.step(NodeIn::Line(LineCall::Close { resource: n }));
+    answer(&mut t, n, CREATE, c);
+    let again = t.open(NAME);
+    assert_eq!(asks(&mut t), [(again, CREATE, c)], "the candidate written goes to the store at once");
+    answer(&mut t, again, CREATE, c);
+    assert_eq!(t.node.id(again), Some(c), "its own: it founds on it");
+    t.elect((c, 0), 1);
+    assert!(first_batch(&t, c).is_some(), "it proposes the first entry");
+    assert_eq!(asks(&mut t), [(again, KEEP, c)], "which applies: it keeps");
+    answer(&mut t, again, KEEP, c);
+    assert!(answered(&mut t), "once kept, the open answers");
+    t.done();
+}
+
+/// O12: a close after the founder heard its own candidate, before its
+/// first entry applies, proposed or not: the reopen asks the store with
+/// that candidate again and founds on it; its copy restores what the
+/// journal holds, one first entry lands, and once kept the open answers.
+#[test]
+fn o12_a_reopen_after_a_close_before_the_first_entry_applies_founds_on_the_same_candidate() {
+    for proposed in [false, true] {
+        let (mut t, n, c) = founder([7; 16]);
+        let key = (c, 0);
+        if proposed {
+            t.by_peer(1, &timeout_now(key, 10, 30, 0));
+            t.durable();
+            t.by_peer(1, &grant(key, 10, 1, false));
+            assert!(first_batch(&t, c).is_some(), "it leads and proposes the first entry, not applied");
+        }
+        t.step(NodeIn::Line(LineCall::Close { resource: n }));
+        let again = t.open(NAME);
+        assert_eq!(asks(&mut t), [(again, CREATE, c)], "proposed {proposed}: the candidate goes to the store again");
+        answer(&mut t, again, CREATE, c);
+        assert_eq!(t.node.id(again), Some(c), "its own: it founds on it again");
+        if !t.out.restores.is_empty() {
+            t.restore();
+        }
+        let term = t.view(key).term + 1;
+        t.elect(key, term);
+        assert_eq!(asks(&mut t), [(again, KEEP, c)], "proposed {proposed}: the first entry applies, so it keeps");
+        let firsts = t.peers.entries(key).values().filter(|e| !e.1.is_empty()).count();
+        assert_eq!(firsts, 1, "proposed {proposed}: one first entry");
+        answer(&mut t, again, KEEP, c);
+        assert!(answered(&mut t), "proposed {proposed}: once kept, the open answers");
+        t.done();
+    }
 }

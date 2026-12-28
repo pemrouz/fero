@@ -2770,7 +2770,7 @@ fn the_hub_s_open_hands_its_options_to_both_groups() {
 /// whose id the dir did not hold gives its number at once, and no thread
 /// is placed or handed form 10 until the front's gather names its id; then
 /// each group's thread gets form 10 with that id, and only the home
-/// group's is told it founds.
+/// group's is told it founds; and so again at a reopen before the keep.
 #[test]
 fn the_hub_holds_an_open_until_the_front_names_its_id() {
     let mut line = hub::Line::new(&[]);
@@ -2809,13 +2809,19 @@ fn the_hub_holds_an_open_until_the_front_names_its_id() {
     };
     let want = [(threads[0], 0, c, true), (threads[1], 1, c, false)];
     assert_eq!(opens(&door), want, "form 10 with the id; the home founds");
-    // Closed and opened again in the life, its id is held: placed at once
-    // with it, founding nothing, and the front's opener asks nothing.
+    // Closed before its first entry applies, and opened again in the life:
+    // the open waits, the front's opener asks the store with the candidate
+    // written, and once it is named the home founds on it again.
     line.call(8, &[2, 1], &mut [], &mut door);
     assert_eq!(line.call(8, &open_input("fresh"), &mut [], &mut door), 2);
-    assert!(door.w.ts[0].out.stores.is_empty(), "the front asks the store nothing");
-    assert_eq!(line.router.threads(2), Some(threads), "placed at once, on the same threads");
-    assert_eq!(opens(&door), [(threads[0], 0, c, false), (threads[1], 1, c, false)], "form 10 with the id kept");
+    assert_eq!(line.router.threads(2), None, "not held: the open waits");
+    let asks: Vec<(u64, u8, [u8; 16])> = door.w.ts[0].out.stores.iter().map(|a| (a.resource, a.form, a.id)).collect();
+    assert_eq!(asks, [(2, kernel::opens::CREATE, c)], "the candidate written goes to the store at once");
+    door.w.ts[0].step(NodeIn::Store { resource: 2, form: kernel::opens::CREATE, id: c });
+    door.woken.insert(0);
+    line.call(2, &room(&buf), &mut buf, &mut door);
+    let t = line.router.threads(2).expect("once named, the open is placed");
+    assert_eq!(opens(&door), [(t[0], 0, c, true), (t[1], 1, c, false)], "form 10: the home founds on it again");
 }
 
 #[cfg(feature = "switch")]
