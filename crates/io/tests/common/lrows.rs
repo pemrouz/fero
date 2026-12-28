@@ -561,16 +561,18 @@ struct Side {
 
 impl Side {
     fn start(hosts: &[String], me: usize, dials: Dials, inbox: usize) -> Result<Side, String> {
-        Side::start_with(hosts, me, dials, inbox, None)
+        Side::start_with(hosts, me, dials, inbox, None, false)
     }
 
-    /// A side whose links run under the test feature's `keys`, if given.
+    /// A side whose links run under the test feature's `keys`, if given,
+    /// and route by the table when `routed` (spec/SHELL.md 2.15).
     fn start_with(
         hosts: &[String],
         me: usize,
         dials: Dials,
         inbox: usize,
         keys: Option<::io::sock::Keys>,
+        routed: bool,
     ) -> Result<Side, String> {
         let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
         let cluster = Cluster::new(PROJECT, &hosts, me).map_err(|e| format!("{e:?}"))?;
@@ -589,7 +591,8 @@ impl Side {
             rendezvous: Vec::new(),
             watch: None,
         };
-        let (links, to) = Links::start(opts, ups).map_err(|e| format!("{e:?}"))?;
+        let start = if routed { Links::start_routed } else { Links::start };
+        let (links, to) = start(opts, ups).map_err(|e| format!("{e:?}"))?;
         Ok(Side { links: Some(links), to, members, asks, returns, m: Vec::new(), a: Vec::new(), sent: BTreeMap::new() })
     }
 
@@ -711,7 +714,7 @@ fn two_members(keys: Option<::io::sock::Keys>) -> Result<(), String> {
     // dial finds a listener: a dial refused is made again, and counted.
     let mut sides = [None, None];
     for me in [1 - lo, lo] {
-        sides[me] = Some(Side::start_with(&hosts, me, QUIET, 64, keys.clone())?);
+        sides[me] = Some(Side::start_with(&hosts, me, QUIET, 64, keys.clone(), false)?);
     }
     let [Some(mut a), Some(mut b)] = sides else { return Err("a side did not start".into()) };
     let both = a.until(WAIT_MS, |s| !s.m.is_empty()) && b.until(WAIT_MS, |s| !s.m.is_empty());
@@ -1418,3 +1421,6 @@ pub fn an_accept_out_of_handles_is_tried_again() -> Result<(), String> {
 /// The rows under the test feature `tls-timing` (spec/SHELL.md 2.11).
 #[cfg(feature = "tls-timing")]
 pub mod tls;
+
+/// The rows on a link that waits, is closed or comes again.
+pub mod turns;

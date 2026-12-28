@@ -123,6 +123,7 @@ fn every_row_is_green_and_each_marker_bites() {
             common::jspace::SPACE_ROWS,
             common::lrows::LINK_ROWS,
             common::lrows::SOCKET_ROWS,
+            common::lrows::turns::TURN_ROWS,
             common::srows::SERVER_ROWS,
             common::grows::GROUP_ROWS,
             common::calls::CALL_ROWS,

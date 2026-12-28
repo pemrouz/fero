@@ -1171,11 +1171,21 @@ impl Worker {
     }
 
     /// Reads the link, at most `pass` bytes, while nothing of it waits for
-    /// its inbox, and cuts what came into frames. Gives why it ends, if it
-    /// does.
+    /// its inbox or at a `SUB`, and cuts what came into frames. The bytes
+    /// here are cut before more are read, since a wait leaves whole frames
+    /// behind it: a link that waits often must not be read ahead of them,
+    /// nor its peer's end lose them. Gives why it ends, if it does.
     fn read(&mut self, link: u32, c: &mut Conn, now: u64) -> Result<Option<Close>, Halt> {
         let mut budget = self.dials.pass;
-        while c.readable && c.held.is_empty() && c.waiting.is_none() && budget > 0 {
+        while c.held.is_empty() && c.waiting.is_none() {
+            let end = self.cut(link, c);
+            self.lift(c)?;
+            if end.is_some() {
+                return Ok(end);
+            }
+            if !c.readable || budget == 0 || !c.held.is_empty() || c.waiting.is_some() {
+                break;
+            }
             let most = self.dials.read.min(budget);
             match c.inbound.read_from(&mut c.stream, most) {
                 Ok(0) => return Ok(Some(Close::Ended)),
@@ -1187,61 +1197,56 @@ impl Worker {
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(_) => return Ok(Some(Close::Ended)),
             }
-            loop {
-                match c.inbound.next(&self.cluster) {
-                    Ok(None) => break,
-                    Ok(Some(Got::Up { hello, role })) => {
-                        c.up = Some(role);
-                        if role == Role::Directory {
-                            if let Some(w) = &self.watch {
-                                w.up();
-                            }
-                        }
-                        match self.routing.as_mut() {
-                            None => c.held.push_back((0, Arrived::Up { link, hello })),
-                            Some(r) => {
-                                r.router.up(link, role == Role::Member);
-                                for &t in r.threads.keys() {
-                                    c.held.push_back((t, Arrived::Up { link, hello: hello.clone() }));
-                                }
-                                c.hello = Some(hello);
-                            }
-                        }
-                    }
-                    Ok(Some(Got::Frame { frame, parts, forbidden })) => {
-                        if c.up == Some(Role::Client) && self.asks.as_deref().is_some_and(AskTimes::on) {
-                            let at = clock::steady_ns();
-                            for p in parts.messages.iter().filter(|p| p.ask.is_some()) {
-                                c.asked.insert(p.number, at);
-                            }
-                        }
-                        let marked = u64::try_from(forbidden.len()).unwrap_or(u64::MAX);
-                        self.counts.forbidden.fetch_add(marked, Ordering::Relaxed);
-                        if self.routing.is_none() {
-                            c.held.push_back((0, Arrived::Frame { link, frame, parts }));
-                        } else {
-                            if rule!("links.3", !calls_rise(c, &parts), off = false) {
-                                self.lift(c)?;
-                                return Ok(Some(Close::Shape));
-                            }
-                            self.route(link, c, frame, parts, 0);
-                            if c.waiting.is_some() {
-                                // Frames behind it may be here already, so
-                                // the link is read again after the wait.
-                                c.readable = true;
-                                break;
-                            }
-                        }
-                    }
-                    Err(why) => {
-                        self.lift(c)?;
-                        return Ok(Some(why.into()));
-                    }
-                }
-            }
-            self.lift(c)?;
         }
         Ok(None)
+    }
+
+    /// Cuts the bytes a link has into frames, up to one that waits at a
+    /// `SUB`. Gives why the link ends, if a frame ends it.
+    fn cut(&mut self, link: u32, c: &mut Conn) -> Option<Close> {
+        while c.waiting.is_none() {
+            match c.inbound.next(&self.cluster) {
+                Ok(None) => return None,
+                Ok(Some(Got::Up { hello, role })) => {
+                    c.up = Some(role);
+                    if role == Role::Directory {
+                        if let Some(w) = &self.watch {
+                            w.up();
+                        }
+                    }
+                    match self.routing.as_mut() {
+                        None => c.held.push_back((0, Arrived::Up { link, hello })),
+                        Some(r) => {
+                            r.router.up(link, role == Role::Member);
+                            for &t in r.threads.keys() {
+                                c.held.push_back((t, Arrived::Up { link, hello: hello.clone() }));
+                            }
+                            c.hello = Some(hello);
+                        }
+                    }
+                }
+                Ok(Some(Got::Frame { frame, parts, forbidden })) => {
+                    if c.up == Some(Role::Client) && self.asks.as_deref().is_some_and(AskTimes::on) {
+                        let at = clock::steady_ns();
+                        for p in parts.messages.iter().filter(|p| p.ask.is_some()) {
+                            c.asked.insert(p.number, at);
+                        }
+                    }
+                    let marked = u64::try_from(forbidden.len()).unwrap_or(u64::MAX);
+                    self.counts.forbidden.fetch_add(marked, Ordering::Relaxed);
+                    if self.routing.is_none() {
+                        c.held.push_back((0, Arrived::Frame { link, frame, parts }));
+                    } else {
+                        if rule!("links.3", !calls_rise(c, &parts), off = false) {
+                            return Some(Close::Shape);
+                        }
+                        self.route(link, c, frame, parts, 0);
+                    }
+                }
+                Err(why) => return Some(why.into()),
+            }
+        }
+        None
     }
 
     /// Puts a link's held items on its inbox, in order, until one does not
