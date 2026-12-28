@@ -74,14 +74,16 @@ The deriver holds the source and the target open while it runs, as a handle does
 1. **Start** (`restart()`, 2.3 and 2.4): the marks, the home row and its barrier, the claim, the joined set, and a cursor for each source slot.
 2. **Issuer**: each kept stream starts again under its own id. The issuer of the life before must have stopped.
 3. **Reader**: one local `SUB` a source group, in log mode, of the whole group, from the cursors. Every slot with a cursor above 0 is named. A group with none names its first slot at 0, because an empty cursor in log mode reads from now. A slot left out reads from 0.
-4. **Loop**: one record at a time, in the order the batches came. It calls `fn(e)`, waits for it (`derive-loop.2`), waits for the record's joins (2.3), then sends the bare marks and done marks that are due (2.5).
+4. **Loop**: one record at a time, in the order the batches came. It calls `fn(e)`, waits for it (`derive-loop.2`), waits for the record's joins (2.3), sends the bare marks and done marks that are due (2.5), then waits for room.
 5. **End**: see below.
 
 The reader queues change records alone. Outcomes and bare marks in the source's log only move its place, and an unknown record kind that says it may be skipped is passed over. A record at or below the slot's last read is dropped. A batch that does not read, or of the wrong group, or with a slot outside its group, is a fault and ends the life. The reader learns of records only from its own subscription, never from the notices of an apply.
 
 The first end of any subscription stops the whole reader and ends the life at once, even while `fn` runs. Records still queued are not run.
 
-**Not built yet: pacing.** The loop never waits for its writes to be answered, and a server's own client has no limit on its open writes. So neither the queue of records nor the count of open marked writes has a bound when the source is faster than the target. `srchi-marks.13` is the rule that ends this (section 6).
+**Room.** The loop does not wait for a record's writes, but it starts no record while as many marked writes wait for their answers as an app's client may hold: 512, or 64 MiB (`srchi-marks.13`; `client/src/queue.ts`). Without that, a deriver 10 s behind its target loses its life to its own writes that were never sent (`WRITE_MS`), and the next life falls further behind. It is faster too, since the client passes over every open write at each send: on 80,000 records waiting, three servers, 4 cores, 32,000 records a second against 4,300 into three rows, and 28,000 against 18,600 into 300.
+
+The queue of records read has no bound yet. It grows while the source is faster than `fn` and the target.
 
 #### What `fn` gets, and what it owes
 
@@ -331,13 +333,14 @@ Refused by the codec: bit 6 that does not match bit 63 (`BadMark`), a bare mark 
 | `srchi-marks.10` | `issue.ts` | no cap at 256 | `crash`, `derive` |
 | `srchi-marks.11` | `marks.ts` | the lowest is over marked slots only | `crash` |
 | `srchi-marks.12` | `judge.rs` | a bare mark raises the leader's mark and puts no record | `derive` |
+| `srchi-marks.13` | `issue.ts` | the loop never waits for its writes | table only |
 | `srchi-marks.14` | `streams.rs` | the view reads the leader's tail | `crash`, `derive` |
 | `subscribe.21` | `derive.ts` | a batch that does not read counts as `expired` | table only |
 | `subscribe.22` | `reader.ts` | the reader goes on after `expired` | table only |
 
 The tally's bar is 15 of 17 caught, and 17 are. Eight are caught by a seed as well as a table: `derive-loop.1`, `.2`, `.8`, `joined-slots.1`, `.2`, `srchi-marks.6`, `.11`, `.12`.
 
-Held by the client: `srchi-marks.15`, what takes no mark. Not built yet: `srchi-marks.13`, `srchi-marks.1` and `derive-loop.10` (section 6).
+Held by the client: `srchi-marks.15`, what takes no mark. Not built yet: `srchi-marks.1` and `derive-loop.10` (section 6).
 
 ### 4.2 Ids leaned on
 
@@ -469,7 +472,7 @@ Run these by hand after a change here:
 - The script `tail-restart`: a life on the target's leader ends with an output in the leader's uncommitted tail, the next life reads its marks, and the leader dies and loses the tail. It would let a seed catch `srchi-marks.14`, which only a table and the model catch now.
 - The script `many`: a record with 257 writes to one slot, for `srchi-marks.10`.
 - Configurations that aim at leaders alone, and that call `derive()` twice on one server.
-- Pacing (`srchi-marks.13`, slice 4): a marked write waits in line where the queue is full, and the reader stops until the line is short ([SURFACE](../../spec/SURFACE.md) 2.3).
+- The reader's own bound: it stops taking records while the loop waits for room, which needs the log fed to a reader below the ring. And the server's grant in place of the fixed limit ([SURFACE](../../spec/SURFACE.md) 2.3, slice 4).
 - `rows`, the row before and after each record (`derive-rows.1` to `derive-rows.3`, slice 4, SURFACE 2.12).
 - The view form, a `derive()` with no `fn` (`derive-view.1` to `derive-view.12`, slice 5; `derive-view.11` is slice 8's).
 - One runner a share, so derivers under one name split the source (`derive-loop.10`, slice 6), and a consumer's cursor (`srchi-marks.1`, slice 6).

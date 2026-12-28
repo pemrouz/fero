@@ -4,7 +4,9 @@
 // A life reads its restart point (marks.ts), makes its issuer (issue.ts) and its reader
 // (reader.ts), then runs `fn` once for each change record the reader queues: it awaits `fn`
 // (`derive-loop.2`), then the record's joins, then tells the issuer the record ran, so bare
-// marks follow. The writes `fn` makes with `{ from: e }` go to the issuer and are not awaited.
+// marks follow. The writes `fn` makes with `{ from: e }` go to the issuer and are not awaited,
+// but no record starts while as many wait for their answers as a client may hold
+// (`srchi-marks.13`).
 //
 // A life ends at its first failure: a marked write's, a join's or a bare mark's (the issuer's),
 // `fn`'s throw, a SUB the server ended, a batch that does not read, or a start that fails. It
@@ -362,6 +364,8 @@ export class Loop implements Runner {
       if (joins !== null && 'e' in joins) finish({ kind: 'fail', error: joins.e })
       if (ended !== null) break
       iss.ran(x.s, x.q, reader.lag === 0)
+      const room = iss.room()
+      if (room !== null) await wait(room)
     }
     const why = ended ?? await over
     reader?.close()

@@ -36,6 +36,7 @@ import { type Ack, Handle } from '../../client/src/handle.ts'
 import { type Issued } from '../../client/src/write.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import { clean } from '../../client/src/fault.ts'
+import { Queue } from '../../client/src/queue.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putUtf8, utf8Len } from '../../client/src/codec/text.ts'
 import { MARK_STREAM } from '../../client/src/codec/record.ts'
@@ -218,6 +219,9 @@ export class Issuer {
   readonly #behind = new Set<number>()
   /** Per source slot, per record run or running, its writes issued and not yet answered. */
   readonly #open = new Map<number, Map<number, number>>()
+  /** All of them, against the limit an app's client has, and the loop while it waits for room there. */
+  readonly #line = new Queue()
+  #roomy: (() => void) | null = null
   /** Per source slot, the record its last done mark in this life named. */
   readonly #done = new Map<number, number>()
   /** Per source slot, the first record this life ran of it: a done mark names no record before it. */
@@ -394,10 +398,20 @@ export class Issuer {
     this.counts.writes++
     out.open++
     const q = Number(e.number >> 8n)
+    const bytes = e.w.body.bytes.length
     this.#opened(out.s, q, 1)
+    this.#line.add(bytes)
+    const over = (): void => {
+      out.open--
+      this.#opened(out.s, q, -1)
+      this.#line.drop(bytes)
+      if (this.#roomy === null || this.#line.past(0)) return
+      this.#roomy()
+      this.#roomy = null
+    }
     h.then(
-      (ack) => { out.open--; this.#opened(out.s, q, -1); e.handle.end(true, ack); this.#idle(out) },
-      (err: unknown) => { out.open--; this.#opened(out.s, q, -1); this.#answered(e, err); this.#idle(out) },
+      (ack) => { over(); e.handle.end(true, ack); this.#idle(out) },
+      (err: unknown) => { over(); this.#answered(e, err); this.#idle(out) },
     )
   }
 
@@ -476,6 +490,17 @@ export class Issuer {
     if (!this.#first.has(s)) this.#first.set(s, q)
     this.#owed.add(s)
     this.#dones(s, caughtUp)
+  }
+
+  /**
+   * Null while the loop may run another record, else a wait until it may: so many writes wait for
+   * their answers that one more would be refused `backpressure` to an app (`srchi-marks.13`). The
+   * loop alone waits here, and its wait ends with the life.
+   */
+  room(): Promise<void> | null {
+    // Off, the loop never waits.
+    if (!rule('srchi-marks.13', () => this.#line.past(0), false)) return null
+    return new Promise<void>((ok) => { this.#roomy = ok })
   }
 
   /** Counts a write of record `q` of source slot `s` issued (`by` 1) or answered (-1). */

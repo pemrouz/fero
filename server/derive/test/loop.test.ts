@@ -14,6 +14,7 @@ import { type Sub } from '../../../client/src/codec/flow.ts'
 import { soon } from '../../../client/src/world.ts'
 import { versionText } from '../../../client/src/codec/version.ts'
 import { slotOfText } from '../../../client/src/codec/slot.ts'
+import { QUEUE_MOST } from '../../../client/src/queue.ts'
 import { type Groups, server } from './groups.ts'
 import { SRC, Source, field, set } from './source.ts'
 import { hid, namePart, partitionOf, sid } from '../issue.ts'
@@ -379,6 +380,42 @@ test('a record\'s joins are answered before the next record runs; its writes are
   assert.deepEqual(writes(w.s), [[OUT, 256n], [OUT, 512n]])
   assert.ok(w.s.got.filter((g) => g.ask.item?.kind === 'write' && g.ask.numbers.mark === true).every((g) => !g.answered), 'none answered')
   await w.loop.stop()
+})
+
+test('no record runs while as many writes wait for their answers as a client may hold; an answer lets the next run (srchi-marks.13)', async () => {
+  let runs = 0
+  const w = await world((e, x) => {
+    runs++
+    x.t.set([OUT], e.value, { from: e }).then(undefined, () => undefined)
+  })
+  await go(w, 8)
+  w.src.commit(0, [set(A0, 0)])
+  await go(w, 8)
+  assert.equal(runs, 1, 'OUT\'s slot is joined')
+  w.hold.target = true
+  w.src.commit(0, Array.from({ length: QUEUE_MOST + 10 }, (_, i) => set(A0, i)))
+  await go(w, 200)
+  assert.equal(runs, 1 + QUEUE_MOST)
+  assert.equal(w.loop.lag, 10, 'the rest wait to be run')
+  w.hold.target = false
+  await go(w, 24)
+  assert.equal(runs, 1 + QUEUE_MOST + 10)
+  assert.equal(w.loop.lag, 0)
+  assert.equal(w.loop.counts.lives, 1)
+  await w.loop.stop()
+})
+
+test('stop() while the loop waits for room ends the life at once', async () => {
+  const w = await world((e, x) => { x.t.set([OUT], e.value, { from: e }).then(undefined, () => undefined) })
+  await go(w, 8)
+  w.src.commit(0, Array.from({ length: QUEUE_MOST + 10 }, (_, i) => set(A0, i)))
+  w.hold.target = true
+  await go(w, 200)
+  assert.equal(w.loop.lag, 10, 'it waits')
+  let over = false
+  void w.loop.stop().then(() => { over = true })
+  await settle()
+  assert.ok(over, 'the writes still wait for their answers')
 })
 
 test('fn\'s throw from a plain function ends the life, printed (derive-loop.9)', async () => {
