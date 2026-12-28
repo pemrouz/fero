@@ -44,6 +44,7 @@ With several kernel threads, each thread makes its take when it passes on the ma
 - **Two windows.** A thread takes again only after form 25, so at most one closed window waits, and a place has at most two saved copies: the closed window's and the open one's.
 - **A read** whose place has the closed window's mark reads that window's copy, or no row for a place made there. One with the open window's mark reads the open window's copy, unless the closed window edited or made the place too: then it reads as the closed window would. The open window's first edit of such a place notes the closed window's copy, so no read walks.
 - **Form 25** frees the closed window's copies, and the count of rows moves on to its take.
+- **A listener that comes** while a lean take waits for form 25 (call 7, after the thread made the take but before the main thread has its items) frees them at once, as form 25 would, so the reads that build the listener's first state are as of that take. The main thread passes that take over, since it tells `data` nothing ([server](../server/DESIGN.md), "Telling `data`"), and the take that turns listening on reads again only its own window's rows. Read as of the take before, the first state would miss the lean take's rows for good. Until the take's items come, forms 1 to 4 may show a row ahead of them; only the backing reads them, for `data`, which is told nothing of that take.
 - **Under `one`** the take is the main thread's own call, so its window's copies go in the same step.
 
 ### Another thread that reads the store: not built
