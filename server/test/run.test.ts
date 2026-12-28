@@ -511,7 +511,7 @@ test('a close ends the writes a run handed in: unknown, as their group goes with
     await call(line, m, 0, 'hold', null)
     assert.equal(finish(line, m).length, 1)
     assert.equal(await outcome(w!), 'waiting')
-    assert.equal(await o.destroy(), true)
+    assert.equal(await o.close(), true)
     assert.equal(code(await outcome(w!)), 'unknown unknown')
   })
 })
@@ -541,7 +541,7 @@ test('a gain in a later term ends a run whose write still waits; a gain in its o
 test('a kind 2 for a resource this life closed is passed over, not a call to a resource never opened', async () => {
   await withMain(async (line, m) => {
     const o = await open(line, m, { a() { return 1 } })
-    assert.equal(await o.destroy(), true)
+    assert.equal(await o.close(), true)
     const calls = m.counts.calls
     line.takes.push(take([CALL, callItem(9, 3, 'a', null, [P0], [])]))
     m.turn()

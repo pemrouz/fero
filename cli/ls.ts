@@ -1,23 +1,29 @@
 // `fero ls` (cli/DESIGN.md 1.2, 2.4): what runs on this computer, or how one resource is.
+import { type RunState, type ServerState, servers } from '../server/folder.ts'
 import type { GroupHealth } from '../server/shell.ts'
 import { Asked, type Command } from './ask.ts'
-import { type RunState, type ServerState, resourcesOf, runs } from './door.ts'
+import { resourcesOf, runs } from './door.ts'
 import { AS, find } from './find.ts'
 import { json, note, say, span, table } from './out.ts'
-import { servers, settings, short } from './place.ts'
+import { settings, short } from './place.ts'
 
 /** A server's state, `silent` for one that is up and does not answer. */
 const stateOf = (s: ServerState): ServerState['state'] | 'silent' => (s.state === 'up' && s.health === null ? 'silent' : s.state)
 
+const NONE = 'no folder\'s server runs on this computer. Start your server file with node, or with fero run. One started with hosts, me and dir of its own is not listed.'
+
 /** Every run, one a line. */
 const list = async (asJson: boolean): Promise<number> => {
-  const all = await runs()
+  const up = await runs()
+  const names = up.map((r) => short(r.project))
+  // Two folders of one name are told apart by their whole names.
+  const nameOf = ({ project }: { readonly project: string }): string => (names.filter((n) => n === short(project)).length > 1 ? project : short(project))
+  for (const r of up) if (r.home === null) note(`${nameOf(r)} is up and does not answer. A server waits about 10 s for the rows of one killed before a reboot or in another container.`)
+  const all = up.filter((r) => r.home !== null)
   if (asJson) { say(json(all)); return 0 }
-  if (all.length === 0) { note('nothing runs here. Start your project with fero run.'); return 0 }
-  const names = all.map((r) => short(r.project))
-  const rows = all.map((r, i) => [
-    // Two folders of one name are told apart by their whole names.
-    names.filter((n) => n === names[i]).length > 1 ? r.project : names[i], `${r.servers.filter((s) => stateOf(s) === 'up').length} of ${r.servers.length}`,
+  if (all.length === 0) { if (up.length === 0) note(NONE); return 0 }
+  const rows = all.map((r) => [
+    nameOf(r), `${r.servers.filter((s) => stateOf(s) === 'up').length} of ${r.servers.length}`,
     resourcesOf(r).join(', ') || '-', span(Date.now() - r.since), r.home,
   ])
   for (const l of table(['project', 'servers', 'resources', 'up for', 'folder'], rows)) say(l)
@@ -67,7 +73,7 @@ export const ls: Command = {
     const word = ask.names[0]
     if (word === undefined) return list(ask.json)
     const t = await find(word, settings(), ask.flags['as'])
-    if (t.run === null) throw new Asked(`no fero run has ${word}`, 'See what runs here with fero ls.')
+    if (t.run === null) throw new Asked(`nothing here runs ${word}`, 'See what runs here with fero ls.')
     return one(t.run, t.resource, ask.json)
   },
 }

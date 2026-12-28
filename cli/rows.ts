@@ -1,6 +1,6 @@
 // `fero get`, `set`, `remove` and `watch` (cli/DESIGN.md 2.5): a client of the run in this folder,
 // or of the servers the config names.
-import { connect } from '../client/src/live.ts'
+import { startClient, stopClient } from '../client/src/live.ts'
 import { type Opened, open } from '../client/src/index.ts'
 import type { Commit } from '../client/src/fold.ts'
 import { type Ask, Asked, type Command, Failed } from './ask.ts'
@@ -19,17 +19,17 @@ const within = async <T>(p: Promise<T>, what: string, hint: string): Promise<T> 
   try { return await Promise.race([p, over]) } finally { clearTimeout(late) }
 }
 
-/** Opens the resource a command names, gives it to `f`, and closes the link. */
+/** Opens the resource a command names, gives it to `f`, and ends the client. */
 const withOpen = async (ask: Ask, f: (o: Opened) => Promise<number>): Promise<number> => {
   const c = settings()
   const t = await find(ask.names[0] as string, c, ask.flags['as'])
-  const link = await connect(t.project)
+  const client = startClient(t.project)
   try {
     const hosts = t.run === null ? c.hosts : t.run.servers.map((s) => s.address)
     const where = hosts !== undefined ? { hosts } : c.rendezvous === undefined ? {} : { rendezvous: c.rendezvous }
-    return await f(await within(open(t.resource, where), `opening ${t.resource}`, t.run === null ? 'Start its servers with fero run.' : `See how they are with fero ls ${t.resource}.`))
+    return await f(await within(open(t.resource, where, client), `opening ${t.resource}`, t.run === null ? 'Start its server first.' : `See how they are with fero ls ${t.resource}.`))
   } finally {
-    link.close()
+    stopClient()
   }
 }
 

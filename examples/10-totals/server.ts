@@ -1,7 +1,6 @@
 // The shop's server. It keeps `totals` from `sales`: how many of each thing were sold.
 import { fero, op } from '../../server/index.ts'
 
-await fero.server()
 const sales = await fero('sales', { server: true })
 const totals = await fero('totals', { server: true })
 

@@ -4,7 +4,6 @@ import { fero, op } from '../../server/index.ts'
 // The most units a device may use in one minute. The same on every server.
 const limits: Record<string, number> = { oven: 2000, heater: 6000 }
 
-await fero.server()
 const readings = await fero('readings', { server: true, rows: false })
 const usage = await fero('usage', { server: true })
 const alerts = await fero('alerts', { server: true })

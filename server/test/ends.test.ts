@@ -69,7 +69,7 @@ test('a kind 9 gathered before a close, for a write of a run the close ended, is
     })
     await step(line, m, [CALL, callItem(9, 1, 'hold', null, [ROW])])
     assert.equal(line.hands().length, 1)
-    assert.equal(await o.destroy(), true)
+    assert.equal(await o.close(), true)
     assert.match(String(await outcome(w!)), /unknown/)
     const said = (link: number): [number, Uint8Array] => [ANSWERS, answerItem(link, answer(1, DONE, { version: { epoch: 0, seq: 1 } }), 1, 1)]
     // The group's thread gathers by itself: turns with others' items may pass first (server/DESIGN.md 2.7).

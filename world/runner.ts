@@ -19,7 +19,7 @@ import { installLine, uninstallLine } from '../server/line.ts'
 import { type MakeClient, Main, useMain } from '../server/main.ts'
 import { type Tally, keepOf } from './app.ts'
 import { type Draws, type Feed, type Tables, CallReplay, worldTables } from './calls.ts'
-import { type Reach, Derivation, DeriveRed, GROUPS, livesOf } from './derive.ts'
+import { type Reach, Derivation, DeriveRed, livesOf } from './derive.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readHandIn, readItems } from './items.ts'
@@ -71,8 +71,8 @@ interface Server {
   hands: Set<string>
   /** The tick of the life's last turn. */
   lastTurn: number
-  /** The life's `#groups` joins sent and not yet answered. */
-  joinsOut: number
+  /** The deriver's done marks the life sent and holds no answer to. */
+  marksOut: number
 }
 /**
  * The server step running now, as the `turn` monitor reads its line calls, with the
@@ -162,8 +162,8 @@ export class Runner {
   #derivation: Derivation | null = null
   /** The client's reach counts on the last seed's frames, or null with the Rust clients. */
   clientReach: ClientReach | null = null
-  /** Lives that crashed with a join out, this seed; the last green seed's reach counts. */
-  #crashedJoins = 0
+  /** Lives that crashed with a done mark out, this seed; the last green seed's reach counts. */
+  #crashedMarks = 0
   reach: Reach | null = null
   /** CL5's count: the most bytes any link's queue in `flow` held on the last seed. */
   peak = 0
@@ -312,7 +312,7 @@ export class Runner {
 
   /** Whether the world binds a name. */
   #binds(name: string): boolean {
-    return name === '#sessions' || CONFIG[this.#config].resources.includes(name) || (name === GROUPS && this.#derivation !== null) || (name === EXTRA && directs(this.#config))
+    return name === '#sessions' || CONFIG[this.#config].resources.includes(name) || (name === EXTRA && directs(this.#config))
   }
 
   /** Takes the world and the line away, so a test may make another runner in its process. */
@@ -427,8 +427,8 @@ export class Runner {
     this.sim.begin(config, seed)
     this.tapes.begin(this.sim, cfg.servers)
     this.#now = this.sim.now()
-    this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), hands: new Set(), lastTurn: -1, joinsOut: 0 }))
-    this.#crashedJoins = 0
+    this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), hands: new Set(), lastTurn: -1, marksOut: 0 }))
+    this.#crashedMarks = 0
     if (this.#o.clients === 'typescript') this.sim.healTicks(config === 'methods' ? METHODS_HEAL_TICKS : HEAL_TICKS)
     this.#apps = []
     const E = this.#endpointClass
@@ -498,7 +498,8 @@ export class Runner {
     // Where no client sent a remove, `keepOf` keeps every write, so each told `done` is handed.
     const removes = this.#history.writes.some((x) => x.value === undefined && x.stream !== null)
     if (!removes && handed !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${handed} handed to finish`)
-    if (config !== 'solo' && this.#o.clients === 'typescript' && handed === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no acked write was handed to finish')
+    // On `churn` a right seed's every one may be on a row removed later, so none is handed.
+    if (config !== 'solo' && this.#o.clients === 'typescript' && done === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no write was told done')
     // And every server life's own write told `done`, the lives a crash ended too.
     for (const a of this.#apps) {
       this.counts.ownDone += a.acked(w, keep)
@@ -604,9 +605,9 @@ export class Runner {
       const d = this.#derivation
       if (d !== null) {
         const totals = folds.get('totals') as Fold
-        d.check(folds.get('orders') as Fold, totals, this.#groupsLogs(), this.#running())
+        d.check(folds.get('orders') as Fold, totals, this.#running())
         const sum = (k: 'lives' | 'jumps'): number => this.#apps.reduce((n, a) => n + a.runners.reduce((m, r) => m + livesOf(r)[k], 0), 0)
-        this.reach = { a: this.sim.count(5), d: Math.max(sum('lives') - 1, 0), f: this.#crashedJoins, g: sum('jumps'), i: d.stops === 0 ? this.sim.count(6) : 0, ...d.reach(totals) }
+        this.reach = { a: this.sim.count(5), d: Math.max(sum('lives') - 1, 0), f: this.#crashedMarks, g: sum('jumps'), i: d.stops === 0 ? this.sim.count(6) : 0, ...d.reach(totals) }
       }
     } catch (e) {
       if (e instanceof MonitorRed) throw new Red(`tick ${e.tick ?? this.#tick}`, e.message)
@@ -656,18 +657,13 @@ export class Runner {
     })
   }
 
-  /** `#groups`' two logs as the first machine not killed for good holds them (`FullWorld::log`). */
-  #groupsLogs(): Uint8Array[] {
-    return [0, 1].map((g) => this.sim.log(GROUPS, g))
-  }
-
-  /** What the deriver has still to do, in words, or null once each slot's restart point holds its last change record. */
+  /** What the deriver has still to do, in words, or null once each slot's cursor is at its last change record. */
   #derivedBehind(): string | null {
     const d = this.#derivation as Derivation
     const folds = this.#folds(this.#config)
     const runners = this.#servers.flatMap((s) => { const x = s.app?.deriving() ?? null; return x === null ? [] : [x] })
     try {
-      return d.behind(folds.get('orders') as Fold, folds.get('totals') as Fold, this.#groupsLogs(), runners, this.#running())
+      return d.behind(folds.get('orders') as Fold, folds.get('totals') as Fold, runners, this.#running())
     } catch (e) {
       if (e instanceof LogFault) throw new Red(`tick ${this.#tick}`, `monitor: log: ${e.message}`)
       throw e
@@ -770,28 +766,17 @@ export class Runner {
     }
   }
 
-  /**
-   * A server life's client, seen by the world: each bare mark as it
-   * goes, and each `#groups` join until it is answered.
-   */
+  /** A server life's client, seen by the world: each bare mark as it goes, and until it is answered. */
   #spied(c: Client, s: Server, d: Derivation): Client {
     const mark = c.mark.bind(c)
     c.mark = (at, stream, slot, number) => {
       const h = mark(at, stream, slot, number)
-      if (!(h instanceof FeroError)) d.sent(s.at, stream.id, slot, number, `${s.life}/${stream.life}`)
-      return h
-    }
-    const write = c.write.bind(c)
-    // Every argument goes on: the lease's writes pass a `told` the spy must not drop.
-    c.write = (at, steps, type, value, opts, given, told) => {
-      const h = write(at, steps, type, value, opts, given, told)
-      // A join is a `j:` row: not the home row or the claim.
-      const join = typeof steps[1] === 'string' && steps[1].startsWith('j:')
-      if ((at as { name?: unknown }).name === GROUPS && join && typeof (h as { then?: unknown } | null)?.then === 'function') {
-        s.joinsOut++
-        const off = (): void => { s.joinsOut-- }
-        ;(h as PromiseLike<unknown>).then(off, off)
-      }
+      if (h instanceof FeroError) return h
+      d.sent(s.at, stream.id, number, `${s.life}/${stream.life}`)
+      const life = s.life
+      s.marksOut++
+      const off = (): void => { if (s.life === life) s.marksOut-- }
+      h.then(off, off)
       return h
     }
     return c
@@ -875,11 +860,11 @@ export class Runner {
     s.opened = new Set()
     s.hands = new Set()
     s.lastTurn = -1
-    // Count f: the life before ended by a crash with a join out.
-    if (s.joinsOut > 0) this.#crashedJoins++
-    s.joinsOut = 0
+    // Count f: the life before ended by a crash with a done mark out.
+    if (s.marksOut > 0) this.#crashedMarks++
+    s.marksOut = 0
     const d = this.#derivation
-    const say = d === null ? {} : { say: (line: string) => { d.said(s.at, line) } }
+    const say = d === null ? {} : { say: (line: string) => { d.said(s.at, line, s.app?.deriving()?.runner ?? null) } }
     const make = this.#makeClient
     const client = make === null ? {} : { client: d === null ? make : (o: Parameters<MakeClient>[0]) => this.#spied(make(o), s, d) }
     const data = this.#lifeData === null ? {} : { data: this.#lifeData() }

@@ -11,6 +11,8 @@ import { check, same, sleep, type Terminal, until } from '../lib.ts'
 
 await check(import.meta, async (t) => {
   const servers = await t.servers(3)
+  // Asked for early: on a busy machine `fero ls` may take longer than a lot stays open.
+  let all = await servers.ls('lots')
   const watcher = t.start('watch')
   const watchers = [watcher, t.start('watch')]
 
@@ -51,7 +53,7 @@ await check(import.meta, async (t) => {
     const top = taken('teapot').at(-1)
     const said = ` took ${top?.price} from ${top?.who} for teapot`
     const n = parseInt(await until('a server says it took the highest bid', () => servers.lines.findLast((l) => l.endsWith(said))))
-    const leader = (await servers.ls('lots')).find((s) => s.server === n)!
+    const leader = all.find((s) => s.server === n)!
     await servers.kill(leader)
     return leader
   }
@@ -61,17 +63,20 @@ await check(import.meta, async (t) => {
   // The cup closes while that server is away. It finds the close in the log when it is back.
   await bidUntil('the cup is sold', ['teapot'], () => isSold(watcher, 'cup'))
   await bidUntil('the server is back', ['teapot'], () => servers.lines.some((l) => new RegExp(`^${first.server} +up again`).test(l)))
+  all = []
+  void servers.ls('lots').then((now) => { all = now })
+  await bidUntil('`fero ls` answers', ['teapot'], () => all.length > 0)
 
   await until('every bid is answered', () => bidders.every(answered))
-  const top = taken('teapot').at(-1)
-  const winner = bidders.find((b) => b.lot === 'teapot' && b.who === top?.who) as Bidder
-  type(winner, top?.price ?? 0)
-  await until('the same bid is answered', () => answered(winner))
-  same('the answer to the same bid sent again', winner.says.lines.at(-1), `${top?.price}: taken`)
+  const winner = bidders[0]!, price = taken('teapot').at(-1)!.price + 10
+  const last = performance.now()
+  type(winner, price)
+  type(winner, price)
+  await until('the last bid is answered twice', () => answered(winner))
+  same('the answers to the same bid sent twice', winner.says.lines.slice(-2), [`${price}: taken`, `${price}: taken`])
 
   // The last bid is in. The server that would decide the winner dies less than a second before it.
-  const last = performance.now()
-  await sleep(4300)
+  await sleep(last + 4300 - performance.now())
   same('the teapot is sold in the 5 seconds after a bid', isSold(watcher, 'teapot'), false)
   await kill()
   await until('the teapot is sold', () => watchers.every((w) => isSold(w, 'teapot')))

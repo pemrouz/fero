@@ -117,16 +117,27 @@ def clock_bad(off):
     return abs(off['steady_off_s']) > room or abs(off['wall_off_s']) > room
 
 
-def clock_check(line, a):
-    """Record the clock since reading a in the line, and stop if it is off."""
-    off = clock_off(a, clocks())
-    line['clock'] = off
+def clock_check(line, a, b=None, key='clock'):
+    """Record the clock from reading a to b (now) in the line, and stop if it is off."""
+    off = clock_off(a, b or clocks())
+    line[key] = off
     if clock_bad(off):
         stop(line, 'over %.1f s the steady clock moved %+.3f s and the wall clock %+.3f s '
              'past the raw counter, against at most %.1f s; nothing this step timed can be read, so put the '
              'clock right (a time service in the distribution?) and start the part again'
              % (off['span_s'], off['steady_off_s'], off['wall_off_s'], max(CLOCK_MAX * off['span_s'], CLOCK_FLOOR)),
              head='the clock is off')
+
+
+def last_reading(step):
+    """The clock as the step's last check left it, else as the step began; None outside a step."""
+    cf = clock_path(step)
+    if not os.path.exists(cf):
+        return None
+    try:
+        return json.load(open(last_path(step) if os.path.exists(last_path(step)) else cf))
+    except ValueError:
+        return None
 
 
 def judge_full(samples):
@@ -197,6 +208,11 @@ def full():
     t0 = time.time()
     deadline = t0 + WAIT
     line = {'check': 'full', 'step': STEP, 'at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'cloud': CLOUD}
+    # Since the step's last check, which in a series is the run just made: Windows's step of 3.3 s
+    # stays under 0.1 % of a series over 55 minutes, but not of one run (5.5, the clock).
+    last = last_reading(STEP)
+    if last:
+        clock_check(line, last, c0, 'since')
     samples = []
     if CLOUD:
         while time.time() < deadline:
@@ -223,11 +239,15 @@ def full():
             samples = window(deadline, line)
     line['waited_s'] = round(time.time() - t0)
     line['samples'] = samples[-SAMPLES:]
-    clock_check(line, c0)
+    c1 = clocks()
+    clock_check(line, c0, c1)
     if judge_full(samples) < SAMPLES:
         stop(line, 'ten minutes without 60 s of WSL2 load under %.1f and Windows under %d %%' % (LOAD_MAX, WIN_MAX))
     line['idle'] = True
     record(line)
+    if os.path.exists(clock_path(STEP)):
+        with open(last_path(STEP), 'w') as f:
+            json.dump(c1, f)
 
 
 def log_path(step):
@@ -246,10 +266,16 @@ def clock_path(step):
     return os.path.join(OUT, 'wincpu', step + '.clock')
 
 
+def last_path(step):
+    return os.path.join(OUT, 'wincpu', step + '.last')
+
+
 def log_start(step):
     os.makedirs(os.path.join(OUT, 'wincpu'), exist_ok=True)
     with open(clock_path(step), 'w') as f:   # the step's span starts here, on the cloud too
         json.dump(clocks(), f)
+    if os.path.exists(last_path(step)):
+        os.remove(last_path(step))
     if CLOUD:
         return
     f = open(log_path(step), 'w')     # a step started again logs afresh
@@ -277,6 +303,8 @@ def log_stop(step):
         os.remove(pidf)
     # The step's whole span, read against the raw counter: a step on a clock that was off is not done.
     cf = clock_path(step)
+    if os.path.exists(last_path(step)):
+        os.remove(last_path(step))
     if os.path.exists(cf):
         try:
             a = json.load(open(cf))

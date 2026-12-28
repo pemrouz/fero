@@ -16,7 +16,6 @@ await check(import.meta, async (t) => {
   const servers = await t.servers(3)
   const board = t.start('board')
   const gateways = [t.start('devices'), t.start('devices')]
-  const link = await fero.connect()
   const [readings, usage]: any[] = await Promise.all(['readings', 'usage'].map((name) => fero(name)))
   let sums: Record<string, number> = {}
   usage.data.connect((rows: any) => { sums = rows })
@@ -46,8 +45,7 @@ await check(import.meta, async (t) => {
     failed += Number(/failed (\d+)$/.exec(g.lines.at(-1) ?? '')?.[1])
   }
   const total = Object.values(sent).reduce((all, n) => all + n, 0)
-  // On a busy machine the sums may be far behind. They must be right, not quick.
-  await until('every reading answered is counted', () => counted() >= total, 60)
+  await until('every reading answered is counted', () => counted() >= total)
   if (failed === 0) same('the sums', { ...sums }, sent)
   same('the sums that miss an answered reading', Object.keys(sent).filter((key) => !((sums[key] ?? 0) >= (sent[key] ?? 0))), [])
   same('the sums hold no more than was sent', counted() <= total + failed * most, true)
@@ -63,5 +61,5 @@ await check(import.meta, async (t) => {
   same('the alerts that do not name the first sum past the limit', alerts().filter((a) =>
     a.limit !== limits[a.key.split(' ')[0] ?? ''] || a.units <= a.limit || a.units > a.limit + most), [])
   same('a reading, read back', await readings.data.oven.get(), undefined)
-  link.close()
+  await Promise.all([readings.close(), usage.close()])
 })

@@ -581,8 +581,7 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
         }),
         "no commit read"
     );
-    procs[k] = Proc::start(dirs[k].path(), &hosts, k, &env(k));
-    assert!(until(|| procs[k].up()), "server {k} is not up again");
+    procs[k] = Proc::start_up(dirs[k].path(), &hosts, k, &env(k));
     assert!(until(|| procs[k].at()[0] >= commit), "server {k} applied {} of {commit}", procs[k].at()[0]);
     let more = l.answered();
     assert!(until(|| l.answered() >= more + 100), "no write answered after the restart");
@@ -658,8 +657,7 @@ fn one_that_panics(dir: &Scratch, switch: &str, said: &str) -> (std::process::Ex
     let plants = Scratch::new();
     let file = plants.join("plant").to_string_lossy().into_owned();
     let still = STILL.to_string();
-    let mut p = Proc::start(dir.path(), &hosts, 0, &[(switch, file.as_str()), ("FERO_BARE_FREE", still.as_str())]);
-    assert!(until(|| p.up()), "the server is up");
+    let mut p = Proc::start_up(dir.path(), &hosts, 0, &[(switch, file.as_str()), ("FERO_BARE_FREE", still.as_str())]);
     // A moment of life, so the tape holds inputs, and then of quiet, so no
     // buffer handed by its age (SHELL 2.9) ends near the panic.
     assert!(until(|| p.leads0().is_some()), "the server leads");
@@ -765,8 +763,7 @@ fn bare_s_listen_leaves_a_tape_that_replays() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = Scratch::new();
     let hosts = ports(1);
-    let p = Proc::start(dir.path(), &hosts, 0, &[("FERO_BARE_LISTEN", "1")]);
-    assert!(until(|| p.up()), "the server is up");
+    let p = Proc::start_up(dir.path(), &hosts, 0, &[("FERO_BARE_LISTEN", "1")]);
     assert!(until(|| p.leads0().is_some()), "the server leads");
     p.stop();
     all_same(&dir, 1);

@@ -124,6 +124,18 @@ for d in burst silent; do
   PATH=$fake/$d:$PATH LAP_OUT=$fake/out-$d LAP_STEP=check python3 -I "$LAP/idle.py" full 2> "$fake/$d.err" || rc=$?
   [ $rc = 75 ] && [ -f "$fake/out-$d/stopped" ] || { cat "$fake/$d.err"; echo "FAIL laptop-check: the idle check did not stop on samples that came $d (exit $rc)"; exit 1; }
 done
+# A step whose clocks went back 3.3 s against the raw counter since its last check, 300 s before,
+# as Windows steps them: the next check stops at once with the clock off.
+mkdir -p "$fake/out-step/wincpu"
+python3 -I - "$fake/out-step/wincpu" << 'PY'
+import json, sys, time
+c = [time.clock_gettime(k) for k in (time.CLOCK_MONOTONIC_RAW, time.CLOCK_MONOTONIC, time.CLOCK_REALTIME)]
+json.dump(c, open(sys.argv[1] + '/check.clock', 'w'))
+json.dump([c[0] - 300, c[1] - 296.7, c[2] - 296.7], open(sys.argv[1] + '/check.last', 'w'))
+PY
+rc=0
+CLOUD=1 LAP_OUT=$fake/out-step LAP_STEP=check timeout 20 python3 -I "$LAP/idle.py" full 2> "$fake/step.err" || rc=$?
+[ $rc = 75 ] && grep -q '^the clock is off' "$fake/out-step/stopped" || { cat "$fake/step.err"; echo "FAIL laptop-check: a clock stepped back between two checks of a step did not stop the next (exit $rc)"; exit 1; }
 rm -rf "$fake"
 python3 -I "$LAP/floors/floors.py" selftest
 # The sheet's part 2 on a folder made from the bench's kept runs and drain lines written here: the

@@ -1305,8 +1305,7 @@ fn a_real_process_on_a_condemned_dir_exits_1_with_the_name_and_129_in_its_senten
     use common::bare::{until, Proc};
     let dir = Scratch::new();
     let hosts = ports(1);
-    let first = Proc::start(dir.path(), &hosts, 0, &[]);
-    assert!(until(|| first.up()), "the first life did not come up");
+    let first = Proc::start_up(dir.path(), &hosts, 0, &[]);
     first.stop();
     let lives: Vec<u64> = std::fs::read_dir(dir.path())
         .unwrap()
@@ -1340,8 +1339,7 @@ fn a_real_process_on_a_held_dir_exits_1_with_dir_held_in_its_sentence() {
     use common::bare::{until, Proc};
     let dir = Scratch::new();
     let hosts = ports(1);
-    let first = Proc::start(dir.path(), &hosts, 0, &[]);
-    assert!(until(|| first.up()), "the first life did not come up");
+    let first = Proc::start_up(dir.path(), &hosts, 0, &[]);
     let mut second = Proc::start(dir.path(), &hosts, 0, &[]);
     let end = Instant::now() + Duration::from_secs(60);
     let status = loop {

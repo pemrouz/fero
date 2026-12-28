@@ -110,7 +110,7 @@ test('Q1: with 512 app writes unanswered, set(fn) is backpressure where it is is
   assert.equal(s.frames.length, frames, 'nothing is sent')
 })
 
-test('Q1: any end of a waiting write frees its place, not done alone: a conflict, an unknown outcome, a destroy and a timeout each let one more write go (write-surface.12)', async () => {
+test('Q1: any end of a waiting write frees its place, not done alone: a conflict, an unknown outcome, a close and a timeout each let one more write go (write-surface.12)', async () => {
   const s = new Script()
   const f = await opened(s)
   const g = await opened(s)
@@ -140,8 +140,8 @@ test('Q1: any end of a waiting write frees its place, not done alone: a conflict
   s.flush()
   await settle()
   await oneGoes('an unknown outcome')
-  await g.destroy()
-  await oneGoes('a destroy')
+  await g.close()
+  await oneGoes('a close')
   s.tick(WRITE_MS)
   await settle()
   await oneGoes('a timeout')

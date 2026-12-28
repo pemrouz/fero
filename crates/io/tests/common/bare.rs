@@ -84,6 +84,36 @@ impl Proc {
         Proc { child, stdin, lines, errs }
     }
 
+    /// A server started, and waited for until it says `up`. The port may
+    /// be its last life's, and a socket of another test may have taken it
+    /// since: such a start is tried again, on the same port.
+    ///
+    /// # Panics
+    /// With its error stream, when it is not up in `WAIT`.
+    pub fn start_up(dir: &Path, hosts: &[String], me: usize, env: &[(&str, &str)]) -> Proc {
+        let end = Instant::now() + WAIT;
+        loop {
+            let mut p = Proc::start(dir, hosts, me, env);
+            until(|| p.up() || matches!(p.child.try_wait(), Ok(Some(_))));
+            if p.up() {
+                return p;
+            }
+            // Its last lines may still be on their way here, and a taken
+            // port is not asked for in a tight loop.
+            thread::sleep(Duration::from_millis(200));
+            assert!(
+                p.port_taken() && Instant::now() < end,
+                "server {me} is not up, on {hosts:?}; its error stream: {:#?}",
+                p.errs()
+            );
+        }
+    }
+
+    /// Whether its start failed on a port that is taken.
+    fn port_taken(&self) -> bool {
+        self.errs().iter().any(|l| l.contains("Address already in use"))
+    }
+
     pub fn lines(&self) -> Vec<String> {
         self.lines.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
@@ -186,7 +216,7 @@ pub fn cluster_up_on<'a>(
     env: impl Fn(usize) -> Vec<(&'a str, &'a str)>,
     mut fresh: impl FnMut(usize) -> Vec<String>,
 ) -> (Vec<String>, Vec<Proc>) {
-    let taken = |ps: &[Proc]| ps.iter().any(|p| p.errs().iter().any(|l| l.contains("Address already in use")));
+    let taken = |ps: &[Proc]| ps.iter().any(Proc::port_taken);
     for attempt in 1..=TRIES {
         let hosts = fresh(dirs.len());
         let procs: Vec<Proc> = dirs.iter().enumerate().map(|(i, d)| Proc::start(d, &hosts, i, &env(i))).collect();

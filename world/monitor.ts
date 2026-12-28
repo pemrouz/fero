@@ -97,7 +97,7 @@ const finish = (v: SeedView): void => {
 /**
  * `taken` (client DESIGN 5.1; `client-sessions.1`): a write's answer is its latest copy's. For each
  * write the history holds an answer of with a stream, whose code some copy of the write was handed
- * (one the server gave, not one the client made: `destroyed`, or an end with no answer), one copy
+ * (one the server gave, not one the client made: `closed`, or an end with no answer), one copy
  * that was then the write's latest was handed that code at the history's answer's tick. A write
  * told `done` may wait for its selection after its answer (`subscribe.25`), so for `done` the tick
  * is a bound, not an equal.
@@ -400,12 +400,12 @@ const holes = (v: SeedView): void => {
  * Whether an answer leaves its write's number a hole, by the client's list (client/DESIGN.md 2.4,
  * "Holes"): a refusal with no record, outcome `refused`; and, outcome `unknown` where an earlier
  * copy may have been taken, a not-now code (70 to 89) or `wrong-cluster` on any copy, which the
- * leader gives before it reads the stream's table, and `destroyed`.
+ * leader gives before it reads the stream's table, and `closed`.
  */
 const leavesHole = (a: NonNullable<WriteOp['answer']>): boolean => {
   if (a.done) return false
   const n = codeNumber(a.code)
-  return a.outcome === 'refused' || (n >= 70 && n < 90) || a.code === 'wrong-cluster' || a.code === 'destroyed'
+  return a.outcome === 'refused' || (n >= 70 && n < 90) || a.code === 'wrong-cluster' || a.code === 'closed'
 }
 
 /**

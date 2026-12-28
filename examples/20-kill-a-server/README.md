@@ -47,6 +47,8 @@ The books keep the earlier days too, so on a second day they hold more than you 
 
 ## What to look at
 
+- `fero run` starts `server.ts` as often as you say, starts one again when it dies, and starts them
+  again one by one when you save a change to the file.
 - `server.ts` says nothing of three servers. All three run the same file, and the till finds its way
   when one is gone.
 - The rows of a resource are kept in two **groups**, `sales/0` and `sales/1`, and a server **leads**
