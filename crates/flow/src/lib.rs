@@ -210,10 +210,12 @@ pub enum Input<'a> {
     /// the latest `NeedLog`'s `to`, oldest first.
     Past { link: LinkId, sub: u64, batch: &'a [u8], applied: u64 },
     /// Tape form 13: the link's thread holds a frame of it, past its
-    /// credit (spec/SURFACE.md 5.19 pick 4). What a paused link frames is
-    /// pick 5's; until then flow only keeps that it is.
+    /// credit (spec/SURFACE.md 5.19 pick 4). A paused link is framed
+    /// nothing, but for its `END`s once it is cut (`queue`).
     Paused { link: LinkId },
-    /// Tape form 14: the link's thread holds nothing of it again.
+    /// Tape form 14: the link's thread holds nothing of it again. Its
+    /// runs go on from the ring, and each subscription that skipped takes
+    /// a fresh picture ([`Effect::NeedPicture`]).
     Go { link: LinkId },
 }
 
@@ -252,6 +254,10 @@ pub(crate) enum State {
     Log,
     /// Getting each batch.
     Live,
+    /// Live on a paused link when the ring dropped a batch it was owed
+    /// (`subscribe.34`): owed nothing, its runs gone, it takes a fresh
+    /// picture at form 14.
+    Skipped,
     /// Ended: its queue drains, its `END` last, then it is gone.
     Ending,
 }
@@ -584,8 +590,13 @@ impl Links {
             Input::Past { link, sub, batch, applied } => self.past(link, sub, batch, applied, fx),
             Input::Paused { link } => self.links.entry(link).or_default().paused = true,
             Input::Go { link } => {
-                if let Some(l) = self.links.get_mut(&link) {
-                    l.paused = false;
+                let Some(l) = self.links.get_mut(&link) else { return };
+                l.paused = false;
+                let at = (link, 0)..=(link, u64::MAX);
+                let skipped: Vec<u64> =
+                    self.subs.range(at).filter(|(_, s)| s.state == State::Skipped).map(|(&(_, s), _)| s).collect();
+                for sub in skipped {
+                    self.need_picture(link, sub, fx);
                 }
             }
         }
@@ -737,17 +748,10 @@ impl Links {
         let from = if cursor.left() == 0 && log {
             g.ring.end()
         } else if one_read || cursor.left() == 0 || (below && !log) {
-            let (whole, key_slot, end) = (s.selector == WHOLE, s.key_slot, g.ring.end());
-            let place = snap::place_now(self, no, whole, key_slot);
-            if let Some(s) = self.subs.get_mut(&(link, sub)) {
-                s.state = State::Picture;
-                s.next = end;
-                s.pic = Some(snap::Pic::new(place));
-            }
             if let (Some(g), Some(s)) = (self.groups.get_mut(&no), self.subs.get(&(link, sub))) {
                 g.join((link, sub), s.part());
             }
-            fx.list.push(Effect::NeedPicture { link, sub, group: no });
+            self.need_picture(link, sub, fx);
             return;
         } else if below {
             self.need_log(link, sub, no, cursor, fx);
@@ -759,6 +763,20 @@ impl Links {
             g.join((link, sub), s.part());
         }
         self.catch_up(link, sub, no, from, fx);
+    }
+
+    /// A subscription's picture is taken now: its place, and its place in
+    /// its group's ring, the ring's end, so it gets every batch applied
+    /// after it, after its last part.
+    fn need_picture(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
+        let Some(s) = self.subs.get(&(link, sub)) else { return };
+        let (no, whole, key_slot) = (s.group, s.selector == WHOLE, s.key_slot);
+        let place = snap::place_now(self, no, whole, key_slot);
+        let end = self.groups.get(&no).map_or(0, |g| g.ring.end());
+        if let Some(s) = self.subs.get_mut(&(link, sub)) {
+            (s.state, s.next, s.pic) = (State::Picture, end, Some(snap::Pic::new(place)));
+        }
+        fx.list.push(Effect::NeedPicture { link, sub, group: no });
     }
 
     /// Ends a subscription that cannot be served yet with `retry`, and the

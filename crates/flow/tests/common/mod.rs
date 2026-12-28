@@ -15,6 +15,7 @@ pub mod cut;
 pub mod held;
 pub mod log;
 pub mod model;
+pub mod pause;
 pub mod rows;
 
 use std::sync::Mutex;

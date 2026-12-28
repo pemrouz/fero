@@ -225,8 +225,11 @@ impl Links {
     /// and its place moves past it. A batch that is no run for it (one that
     /// touched no slot, or that holds no record of its partition) is only
     /// passed. One whose picture is being written keeps the run for after
-    /// its last part, counted in its link's queue all the same.
+    /// its last part, counted in its link's queue all the same. One live
+    /// on a paused link skips: its runs go, and it takes a fresh picture at
+    /// form 14 (spec/SURFACE.md 5.19 pick 5).
     fn keep(&mut self, link: LinkId, sub: u64, d: &Rc<Entry>) {
+        let paused = self.links.get(&link).is_some_and(|l| l.paused);
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let Some(g) = self.groups.get(&s.group) else { return };
         if link.local || !owed_runs(s) || s.next != d.n {
@@ -234,6 +237,17 @@ impl Links {
         }
         s.next = d.n + 1;
         let Some(run) = Run::of(s, d, g) else { return };
+        // A state link behind its credit skips to the newest state. Off,
+        // the batch moves into its queue, as on a link not paused.
+        if s.state == State::Live && rule!("subscribe.34", paused, off = false) {
+            s.state = State::Skipped;
+            let freed: u64 = s.queue.iter().filter(|i| matches!(i, Item::Run(_))).map(Item::cost).sum();
+            s.queue.retain(|i| matches!(i, Item::Msg(_)));
+            if let Some(l) = self.links.get_mut(&link) {
+                l.queued = l.queued.saturating_sub(freed);
+            }
+            return;
+        }
         if s.state == State::Live {
             self.enqueue(link, sub, Item::Run(run));
             return;

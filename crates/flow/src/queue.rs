@@ -93,7 +93,8 @@ pub(crate) struct Link {
     /// The last subscription that went in its last frame: the next frame
     /// starts after it.
     pub(crate) after: Option<u64>,
-    /// Between tape forms 13 and 14 ([`crate::Input::Paused`]).
+    /// Between tape forms 13 and 14 ([`crate::Input::Paused`]): framed
+    /// nothing but its `END`s once cut.
     pub(crate) paused: bool,
 }
 
@@ -260,6 +261,14 @@ impl Links {
         due.sort_unstable();
         due.dedup();
         for of in due.chunk_by(|x, y| x.0 == y.0) {
+            // A paused link is framed nothing, so what it has waits listed;
+            // one past its cap sends its `END`s and closes (spec/SURFACE.md
+            // 5.19 pick 5). Off, a paused link is framed as any other.
+            let paused = self.links.get(&of[0].0).is_some_and(|l| l.paused && !l.closing);
+            if rule!("subscribe.33", paused, off = false) {
+                self.due.extend_from_slice(of);
+                continue;
+            }
             self.frame(of[0].0, of, fx);
         }
         // A place's `DELTA` is kept for this seal alone (client DESIGN 2.10,
