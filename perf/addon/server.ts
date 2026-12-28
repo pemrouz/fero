@@ -210,7 +210,7 @@ if (sumOn) orders.data.sum().connect(sumBox, 'v')
 const num = main.number('orders')
 if (num === undefined) throw new Error('perf: orders has no number')
 const backing = new Backing('orders (perf)', { read: (q, buf) => line().read(num, q, buf), listen: () => {} })
-const out: RowRead = { num: 0 as RowNumber, key: '', ver: Number.NaN, buf: new Uint8Array(0), at: 0, len: 0 }
+const out: RowRead = { num: 0 as RowNumber, key: '', part: '', ver: Number.NaN, buf: new Uint8Array(0), at: 0, len: 0 }
 let passes = 0, passed = 0
 const passOnce = (): void => {
   if (!timing) return
