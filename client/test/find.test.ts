@@ -350,3 +350,28 @@ test('a check answered while a lookup is out starts the wait again too: the next
   s.refuse.clear()
   await until(() => settled(v), 'the second write')
 })
+
+test('a root call goes to a server of its resource, never to one whose check was refused or that holds another resource alone (soft-directory.8)', async () => {
+  for (const x of ['refused', 'apart'] as const) {
+    const s = new Script()
+    s.auto.calls = false
+    // x's link is the first made and stays up: it refused the check of orders, or was never asked it.
+    if (x === 'refused') s.wrongAt.add('x')
+    else {
+      const items = open('items', { hosts: ['x'] }, s.client)
+      s.pump()
+      await items
+    }
+    const p = open('orders', { hosts: x === 'refused' ? ['x', 'a'] : ['a'] }, s.client)
+    s.pump()
+    const f = await p
+    const c = (f.data as { total: (n: number) => PromiseLike<unknown> }).total(1)
+    s.pump()
+    const [g] = s.kind('call')
+    assert.ok(g !== undefined, `${x}: the call went out`)
+    assert.equal(g.address, 'a', `${x}: the root call went to ${g.address}`)
+    s.reply(g, { code: 0, result: { value: 'ok' } })
+    s.flush()
+    assert.equal(await c, 'ok')
+  }
+})

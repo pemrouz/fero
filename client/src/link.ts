@@ -229,9 +229,13 @@ export class Links {
   /** Whether a link to `address` is up. */
   isUp(address: string): boolean { return this.#byAddress.get(address)?.state === 'up' }
 
-  /** The address of a server's link that is up, the first made, or null. */
-  anyUp(): string | null {
-    for (const link of this.#all.values()) if (link.state === 'up' && !link.directory) return link.address
+  /**
+   * The address of the first link made that is up and leads to a server of resource `name`: its
+   * check was answered there, or it is one of `members`. Null with none. A server that refused the
+   * check, or holds other resources alone, may have its link up too (`soft-directory.8`).
+   */
+  anyOf(name: string, members: readonly string[]): string | null {
+    for (const link of this.#all.values()) if (link.state === 'up' && (link.known.has(name) || members.includes(link.address))) return link.address
     return null
   }
 

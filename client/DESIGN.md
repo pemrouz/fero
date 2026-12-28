@@ -231,7 +231,7 @@ A hole that turns out to be in the log does no harm: it only lowers the next ask
 
 #### Routing
 
-A slot's group comes from the hint's layout. Its leader comes from the check in the hint, then from later checks and from `moved`; with none known, the members in turn. A root call goes to any link that is up, else to the seeds in turn.
+A slot's group comes from the hint's layout. Its leader comes from the check in the hint, then from later checks and from `moved`; with none known, the members in turn. A root call goes to any link that is up to a member, or to a server that answered the resource's check, else to the seeds in turn.
 
 ### 2.5 Writer time
 
