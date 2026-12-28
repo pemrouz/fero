@@ -253,17 +253,19 @@ pub(super) fn reads_table(b: &mut Bench) -> Result<(), String> {
     let mut third = second.to_vec();
     third.push(("y", 1, 10, Value::Int(11)));
     want_reads(b, &third, "after the third take")?;
-    apply(b, 5, 1, &batch(1, 11, &[Rec::Set("x", &[], Value::Int(1)), Rec::Set("v", &[], Value::Int(4))]));
+    let recs = [Rec::Set("x", &[], Value::Int(1)), Rec::Set("v", &[], Value::Int(4)), Rec::Remove("y", &[])];
+    apply(b, 5, 1, &batch(1, 11, &recs));
     b.step(Input::Ahead);
-    want_taken(b, &[(0, 0, 11, None), (0, 4, 12, None)], false, "a lean take made ahead")?;
+    want_taken(b, &[(0, 0, 11, None), (0, 4, 12, None), (2 | 32, 1, 13, None)], false, "a lean take made ahead")?;
     b.step(Input::Listen(true));
-    want_reads(b, &third, "a listener after the take made ahead")?;
+    apply(b, 6, 1, &batch(1, 14, &[Rec::Set("x", &[], Value::Int(2))]));
+    want_reads(b, &third, "a listener after the take made ahead, x written again")?;
     b.step(Input::Taken);
     want_reads(b, &third, "its Taken, which a listener came across")?;
     b.step(Input::Take);
-    want_reread(b, &[], &[(0, Some((5, bytes(&third[0].3)))), (4, None)], "the take after it")?;
-    let mut fourth = third.clone();
-    fourth[0] = ("x", 0, 11, Value::Int(1));
-    fourth.push(("v", 4, 12, Value::Int(4)));
-    want_reads(b, &fourth, "after the take that read them again")
+    let again = [(0, Some((5, bytes(&third[0].3)))), (1, Some((10, bytes(&third[3].3)))), (4, None)];
+    want_reread(b, &[], &again, "the take after it")?;
+    let fourth = [third[1].clone(), third[2].clone(), ("x", 0, 14, Value::Int(2)), ("v", 4, 12, Value::Int(4))];
+    want_reads(b, &fourth, "after the take that read them again")?;
+    want_unread(b, "y", "after the take that read them again")
 }

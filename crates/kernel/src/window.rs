@@ -665,7 +665,6 @@ impl Window {
 mod tests {
     use alloc::vec::Vec;
 
-    use wire::num::ix;
     use wire::Version;
 
     use super::{Then, Window, LET_GO};
@@ -971,85 +970,5 @@ mod tests {
         assert_eq!(read(&w, &c, twice), Some((v(4), b"two".to_vec())), "as the take made ahead left it");
         assert_eq!(read(&w, &c, late), Some((v(2), b"old".to_vec())));
         assert_eq!(read(&w, &c, made).map(|r| r.0), Some(v(3)));
-    }
-
-    /// A listener that comes across a lean take made ahead
-    /// (spec/ROWSTORE.md part 2, `row-store.3`): at `Taken` each row the
-    /// lean take named joins the open window as the take before left it,
-    /// so reads and the count stay as `data` was last told, and the window
-    /// owes the next take, which reads each again with that row before: a
-    /// row only the closed window edited, one the open window edited too,
-    /// one the closed window made and one it took out.
-    #[test]
-    fn a_listener_that_comes_across_a_lean_take_made_ahead_reads_its_rows_again() {
-        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
-        let once = place(&mut c, &mut share, &mut big, b"o", b"one", v(1));
-        let twice = place(&mut c, &mut share, &mut big, b"t", b"old", v(2));
-        let gone = place(&mut c, &mut share, &mut big, b"g", b"here", v(3));
-        let made = place(&mut c, &mut share, &mut big, b"m", b"new", v(4));
-        let more = place(&mut c, &mut share, &mut big, b"n", b"newer", v(9));
-        let mut w = Window::new();
-        let mut fx = Effects::new();
-        for r in [once, twice, gone] {
-            w.made(c.place_mut(r));
-        }
-        w.take(&c, &big, &mut fx);
-        w.taken(&mut c);
-        assert_eq!(w.count(), 3);
-        // The closed window, with nothing listening: edits `once` and
-        // `twice`, takes `gone` out and makes `made`.
-        let edit = |w: &mut Window, c: &mut Chunks, big: &mut Big, row: u32, value: &[u8], seq: u64, here: bool| {
-            let fresh = w.save(c.place_mut(row), big);
-            let p = c.place_mut(row);
-            p.set_value(big, value);
-            p.set_applied(v(seq), here);
-            w.notice(p, row, if here { 1 } else { 2 | Notice::GONE }, fresh);
-        };
-        edit(&mut w, &mut c, &mut big, once, b"two", 5, true);
-        edit(&mut w, &mut c, &mut big, twice, b"mid", 6, true);
-        edit(&mut w, &mut c, &mut big, gone, b"here", 7, false);
-        w.moved(false);
-        for r in [made, more] {
-            w.made(c.place_mut(r));
-            w.notice(c.place_mut(r), r, 0, true);
-        }
-        fx.clear();
-        w.take(&c, &big, &mut fx);
-        w.ahead(&fx);
-        assert!(!fx.listened && fx.again.is_empty() && fx.notices.len() == 5, "a lean take made ahead");
-        // `data` listens, and reads as of the take before; the open window
-        // edits `twice` again.
-        w.listen(true);
-        edit(&mut w, &mut c, &mut big, twice, b"new", 8, true);
-        let read = |w: &Window, c: &Chunks, r: u32| match w.then(c.place(r)) {
-            Then::Saved(s) if s.here => Some((s.version, w.bytes_of(&s).to_vec())),
-            Then::Saved(_) | Then::Not => None,
-            Then::Now => c
-                .place(r)
-                .here_applied()
-                .then(|| (c.place(r).applied(), c.place(r).value(&big, &mut Vec::new()).to_vec())),
-        };
-        let before =
-            [Some((v(1), b"one".to_vec())), Some((v(2), b"old".to_vec())), Some((v(3), b"here".to_vec())), None, None];
-        let rows = [once, twice, gone, made, more];
-        assert_eq!(rows.map(|r| read(&w, &c, r)), before, "before form 25: as of the take before");
-        w.taken(&mut c);
-        assert_eq!(rows.map(|r| read(&w, &c, r)), before, "after it too: as data was last told");
-        assert_eq!(w.count(), 3, "the count as of the take before");
-        assert!(w.owes(), "the next take is owed");
-        fx.clear();
-        w.take(&c, &big, &mut fx);
-        w.taken(&mut c);
-        assert!(fx.notices.is_empty(), "read again, in place of notices");
-        let got: Vec<_> = fx
-            .again
-            .iter()
-            .map(|a| (a.row, a.before.map(|(v, s)| (v, fx.arena[ix(s.at)..ix(s.at + s.len)].to_vec()))))
-            .collect();
-        let mut want: Vec<_> = rows.iter().copied().zip(before).collect();
-        want.sort_by_key(|x| x.0);
-        assert_eq!(got, want, "each row once, with the row before as data was last told it");
-        assert_eq!(w.count(), 4, "as the take made ahead left them: gone out, two made");
-        assert_eq!(read(&w, &c, twice), Some((v(8), b"new".to_vec())));
     }
 }
