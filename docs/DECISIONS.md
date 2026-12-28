@@ -1093,3 +1093,17 @@ Consequences:
 - It adds no rule to the ledger and moves no slice's budget. `cli.1`, on placement hints, stays slice 7's.
 - It adds no message to the wire. The run that starts the servers asks each for its health, until a client can hear it (SURFACE 2.8).
 - The words a user types are the owner's, asked with cli/DESIGN.md 7.3.
+
+## V5-90 — A project is its folder, and a folder has any number of runs (2026-10-22, and again 2026-12-28; the owner's yes)
+
+Context: API.md 9 (on the `design` branch) gave `project` the name in the nearest `package.json` for its default. Two checkouts of one repo have the same name there, so on one computer a client of the one could reach the servers of the other. The owner had answered this in October, for v4's local cluster, and it was not carried over.
+
+Decision:
+1. A project named nowhere is the folder of the nearest `package.json`: the folder's name and 8 characters of its path. A person sees and types the short name.
+2. A folder that moves keeps the project its rows were made under. A copy is a project of its own.
+3. A second start in one folder is a run beside the first, with rows of its own, and is shown as one (`shop@2`). It is not refused, and never shares the first one's rows.
+4. A program joins a run by its name, given to whoever starts it.
+
+Consequences:
+- It replaces API.md 9's default for `project`. The names are built in [server/config.ts](../server/config.ts) and [cli/](../cli/DESIGN.md) (cli/DESIGN.md 2.2), before a release, since a later change would leave a user's rows under a name nothing asks for.
+- A run for each worker of a test runner follows the same rule, and comes with testing.
