@@ -135,10 +135,10 @@ pub trait Storage {
 /// (`callStats`, used by Go's unit tests only) are not carried.
 #[derive(Clone, Debug)]
 pub struct MemoryStorage {
-    hard_state: Option<pb::HardState>,
-    snapshot: pb::Snapshot,
+    pub(crate) hard_state: Option<pb::HardState>,
+    pub(crate) snapshot: pb::Snapshot,
     /// ents[i] has raft log position i+ms.snapshot.GetMetadata().GetIndex()
-    ents: Vec<pb::Entry>,
+    pub(crate) ents: Vec<pb::Entry>,
 }
 
 impl Default for MemoryStorage {

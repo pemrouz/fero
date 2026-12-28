@@ -35,13 +35,13 @@ use alloc::vec::Vec;
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-fn raft_logger() -> LoggerRef {
+pub(crate) fn raft_logger() -> LoggerRef {
     Arc::new(DiscardLogger)
 }
 
 /// index is a helper type for generating slices of pb.Entry. The value of index
 /// is the first entry index in the generated slices.
-fn index_terms(i: u64, terms: &[u64]) -> Vec<pb::Entry> {
+pub(crate) fn index_terms(i: u64, terms: &[u64]) -> Vec<pb::Entry> {
     let mut index = i;
     let mut entries = Vec::new();
     for &term in terms {
@@ -53,7 +53,7 @@ fn index_terms(i: u64, terms: &[u64]) -> Vec<pb::Entry> {
 
 /// termRange generates a slice of to-from entries, at consecutive indices
 /// starting from i, and consecutive terms in [from, to).
-fn index_term_range(i: u64, from: u64, to: u64) -> Vec<pb::Entry> {
+pub(crate) fn index_term_range(i: u64, from: u64, to: u64) -> Vec<pb::Entry> {
     let mut index = i;
     let mut entries = Vec::new();
     for term in from..to {

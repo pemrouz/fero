@@ -19,5 +19,6 @@ What was left out:
 - state_trace.go, the build-tagged TLA+ trace hooks.
 - The generated protobuf code (raftpb/raft.pb.go). The messages are plain
   Rust structs that follow raft.proto.
-- Go's unit tests. The datadriven test files under testdata/ are carried
+- A part of Go's unit tests. Those under tests/go/ and src/log_test.rs are
+  ported; each file's head says which. The datadriven test files under testdata/ are carried
   unchanged; see testdata/PROVENANCE.md.
