@@ -10,6 +10,9 @@
 //! - P3, pick 4: forms 13 and 14 reach `flow`, under `one` and on a
 //!   thread of `group`, each on the tape as it came, and a replay of the
 //!   tape makes the same `flow` and the same tape.
+//! - P4, pick 5, Node's half: a subscription that the ring skipped past on
+//!   a paused link takes a fresh picture at form 14. Red on Node passing
+//!   over the effects of form 14.
 //! - P5, pick 11 (`admission-credits.3`): each answer to a write carries
 //!   its group's grant, the most while the leader's uncommitted bytes are
 //!   at most a quarter of Raft's cap, then down in a line to 1 at the cap,
@@ -121,9 +124,14 @@ impl T {
 
     /// A Node of `threads`, no link up.
     fn bare(threads: Threads, consensus: kernel::Dials) -> T {
+        T::of(&opts(threads, consensus))
+    }
+
+    /// A Node of `o`, no link up.
+    fn of(o: &NodeOpts<'_>) -> T {
         common::arm();
         T {
-            node: Node::new(&opts(threads, consensus)),
+            node: Node::new(o),
             tape: Tape::new(&Header { epoch: 1, member: [1; 16] }, 1),
             out: NodeOut::default(),
             peers: Peers::new("shop", &MEMBERS, [1; 16], [7; 16]),
@@ -141,7 +149,13 @@ impl T {
 
     /// As [`T::led`], with Raft's dials `consensus`.
     fn led_with(consensus: kernel::Dials) -> T {
-        let mut t = T::dialed(Threads::One, consensus);
+        T::led_of(&opts(Threads::One, consensus))
+    }
+
+    /// As [`T::led`], a Node of `o`.
+    fn led_of(o: &NodeOpts<'_>) -> T {
+        let mut t = T::of(o);
+        t.step(NodeIn::LinkUp { link: LINK, hello: &hello(Role::Client, [0; 16]) });
         t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: &[8, 0] }));
         assert_eq!(t.out.line, 1);
         t.gain(ORDERS, 0);
@@ -326,6 +340,35 @@ fn forms_13_and_14_reach_flow_and_replay() {
         assert_eq!(again, states, "{threads:?}: the replay's flow");
         assert_eq!(r.tape.buf, t.tape.buf, "{threads:?}: the replay's tape");
     }
+}
+
+/// P4, pick 5, Node's half: a paused link's subscription that the ring
+/// skipped past takes a fresh picture at form 14, its newest state in a
+/// `SNAP`, and nothing goes on the link while it is paused. Red on Node
+/// passing over the effects of form 14, so the picture never comes.
+#[test]
+fn a_skipped_subscription_takes_its_picture_at_form_14() {
+    let mut t = T::led_of(&NodeOpts {
+        dials: flow::Dials { ring_cap: 1, ..flow::Dials::default() },
+        ..opts(Threads::One, peers::DIALS)
+    });
+    t.send(&sub(1));
+    let w = t.write("r1", 1);
+    t.send(&w);
+    t.commit(ORDERS, 0);
+    assert!(t.sent().iter().flatten().any(|&v| v == DELTA), "the first write's delta");
+    t.step(NodeIn::Hand(Hand::Paused { link: LINK }));
+    for n in 2..5 {
+        let w = t.write(&format!("r{n}"), n);
+        t.send(&w);
+        t.commit(ORDERS, 0);
+    }
+    let paused: Vec<u8> = t.sent().into_iter().flatten().collect();
+    assert!(paused.iter().all(|&v| v == ANSWER), "only answers while paused: {paused:?}");
+    t.step(NodeIn::Hand(Hand::Go { link: LINK }));
+    let snaps = t.sent().into_iter().flatten().filter(|&v| v == SNAP).count();
+    assert!(snaps > 0, "the fresh picture at form 14");
+    t.tape_reads();
 }
 
 /// Raft's cap on uncommitted bytes in P5's rows, and a grant's most.

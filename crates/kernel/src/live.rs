@@ -528,11 +528,12 @@ impl Node {
         }
     }
 
-    /// Forms 13 and 14, to `flow` (spec/SURFACE.md 5.19 pick 4).
+    /// Forms 13 and 14, to `flow` (spec/SURFACE.md 5.19 pick 4); at form
+    /// 14 each subscription that skipped asks its fresh picture (pick 5).
     pub(crate) fn paused(&mut self, link: u32, paused: bool) {
         let link = remote(link);
         self.flow.step(if paused { FlowIn::Paused { link } } else { FlowIn::Go { link } }, &mut self.ffx);
-        self.ffx.clear();
+        self.flowed(None, false);
     }
 
     /// A link that went down: `flow` drops its subscriptions.
