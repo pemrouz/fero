@@ -18,6 +18,7 @@
 //! makes the whole frame with the parts copied in, for a test or a caller
 //! that does not splice.
 
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use wire::frame::{begin, seal, Splice};
@@ -37,25 +38,49 @@ pub struct Span {
 
 /// A batch's records, as the ring holds them, or one partition's records
 /// of it, copied once: the shared part of every `DELTA` run of that batch,
-/// or of that batch and partition (`subscribe.32`). It keeps the bytes
-/// alive while a queue or a frame still holds them, after the ring has
-/// dropped the batch.
+/// or of that batch and partition (`subscribe.32`); or all of a `DELTA`
+/// after its sub number, made once a seal for the subscriptions at one
+/// place (client DESIGN 2.10, "One `DELTA` for a place"). It keeps the
+/// bytes alive while a queue or a frame still holds them, after the ring
+/// has dropped the batch.
 #[derive(Clone, Debug)]
-pub struct Records(pub(crate) Run);
+pub struct Records(pub(crate) Of);
+
+/// What a [`Records`] holds.
+#[derive(Clone, Debug)]
+pub(crate) enum Of {
+    Run(Run),
+    Rest(Rc<Rest>),
+}
+
+/// All of a `DELTA` after its sub number, with its CRC, combined from its
+/// records' own.
+#[derive(Debug)]
+pub(crate) struct Rest {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) crc: u32,
+}
 
 impl Records {
-    /// The records' bytes: SHAPES 5.3 field 9 as the log holds them, or a
-    /// partition's records of it, each whole, in order.
+    /// The bytes: SHAPES 5.3 field 9 as the log holds them, or a
+    /// partition's records of it, each whole, in order; or the rest of a
+    /// `DELTA`.
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
-        self.0.records()
+        match &self.0 {
+            Of::Run(r) => r.records(),
+            Of::Rest(r) => &r.bytes,
+        }
     }
 
     /// Their CRC, worked out once for the batch, or for the batch and
-    /// partition, whoever shares it.
+    /// partition, or for the place, whoever shares it.
     #[must_use]
     pub fn crc(&self) -> u32 {
-        self.0.crc_made().0
+        match &self.0 {
+            Of::Run(r) => r.crc_made().0,
+            Of::Rest(r) => r.crc,
+        }
     }
 }
 

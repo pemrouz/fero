@@ -1026,3 +1026,28 @@ Consequences:
 - P4's plain case meets its bar on shared threads; with calls and the running sum it still misses (0.87 and 1.03 ms).
 - PERF-11 starts its design round from about 615,000 a core-second, against 3,000,000.
 - No bar, budget or byte shape moves. Hand-off form 25 is the cut's own, drawn under several kernel threads only.
+
+## V5-86 — data's lens: the eleven choices its design left open (2026-12-25; the owner took every pick of data's STATUS, "the lens, decided before the code", item 6)
+
+Context: step AD's second piece makes data's handle the lens of V5-12 and V5-13 (`data-lens.1`, `.2`), with data's half of `data-views.1`. That design was made for fero's client. For data alone, with no network and no log, it left eleven choices open. data's STATUS frames them as L1 to L11, each with its options, their costs and a pick.
+
+Decision: every pick.
+1. `get()` gives the value now, not a promise.
+2. data's other reads stay on the lens as they are on the handle (`[value]`, `snapshot`, `each`, `rowCount`, `first`, `last`, `mirror`, `dispose`, `rowOf`, `versionOf`, `handleFor`). A lens lists no rows through `in`, `Object.keys`, spread or `for…of`.
+3. One spelling a write: `set(v)`, `remove()` and `raf()` at a path; `insert`, `patch`, `ingest` and `promote` on a source's root. `set(k, v)` and `update(v)` go; assignment and `delete` still throw.
+4. `connect(fn)` makes its first call at once, as data's sinks do, so no clause changes. V5-13's microtask may come with `data-contract.2`'s one raise.
+5. At a path or on a scalar view, `c` holds `first`, `origin`, one `diff` entry read at the path, and `recs()` and `text()` relative to the lens.
+6. `connect()` gives `{ value, disconnect }` and is a loop for `for await`. A link ends at `disconnect()`, `{ signal }`, `break` or its scope's end. data has no `ready`, `closed` or `until`.
+7. `connect(records)` and `connect(obj, prop)` stay, and `connect(anchor, fn)` goes. The object form stays `sink(obj)` until part 1's open point on it is answered.
+8. data gains one call that runs a function in a new scope and gives back its end, and fero runs each handler's call in one. Its name is kept as built until the owner names it.
+9. `changes()` and `past()` are not on data's lens: a call throws, saying data keeps no log. `data-lens.2` names them only where a log is.
+10. A page binding on a path runs only in a commit that changes the value there (data's rule), not in every commit of its source.
+11. A key named `__proto__` passes like any key, as today.
+
+REJECTED: a promise from `get()` (a turn a read, and nothing to wait for in data); `set(k, v)` beside `set(v)` (two spellings, and `set`'s second argument could never take options); assignment as a write (it cannot be typed); a first call a microtask late now (a clause change before `data-contract.2`); `ready`, `closed` and `until` in data (its state is always here); a view that ends with its last link (a new rule for how long a view lives); a log in data (memory a write, which V5-12 pick 8 kept out); refusing `__proto__` (a write that works today would throw).
+
+Consequences:
+- data's lens is breaking, inside data 5's one major version (V5-14 pick 6). SCHEDULE_VERSION stays 6.
+- `data-lens.2`'s text says `changes` and `past` are there only where a log is.
+- render's promise changes for bindings on a path (pick 10). 10,000 such bindings cost about 1,950 times a bare write before.
+- fero's client and server files that call data change when fero's pin moves after AD (`sink` becomes `connect`, `get(k)` becomes `at(k)`).

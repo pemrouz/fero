@@ -474,6 +474,9 @@ pub(crate) struct Drive {
     /// The seed the copies' random sources are made from.
     seed: [u8; 16],
     copies: BTreeMap<Key, Copy>,
+    /// How many copies lead, each one whose `lt` is set (spec/SHELL.md
+    /// 2.2, "The spin": the shell spins only where some copy leads).
+    led: u32,
     /// The steady time of the last Raft tick; none before the first `Tick`.
     ticked: Option<u64>,
     /// Which copies take their Raft tick in each of its turns, in key
@@ -632,6 +635,7 @@ impl Drive {
             life,
             seed,
             copies: BTreeMap::new(),
+            led: 0,
             ticked: None,
             turns: vec![Vec::new(); ix(if grouped { TURNS } else { 1 })],
             passed: 0,
@@ -837,7 +841,9 @@ impl Drive {
             reading: 0,
         };
         self.stirred.push(key);
-        self.copies.insert(key, copy);
+        if self.copies.insert(key, copy).is_some_and(|old| old.lt.is_some()) {
+            self.led -= 1;
+        }
         self.take_turn(key);
     }
 
@@ -938,6 +944,8 @@ impl Drive {
 
     /// A resource's copies go, with the answers they owe.
     pub(crate) fn close(&mut self, resource: [u8; 16]) {
+        let led = self.copies.iter().filter(|(k, c)| k.0 == resource && c.lt.is_some()).count();
+        self.led -= u32::try_from(led).expect("kernel: a count of copies fits a u32");
         self.copies.retain(|k, _| k.0 != resource);
         self.gated.retain(|k| k.0 != resource);
         self.owed.retain(|o| o.0 .0 != resource);
@@ -1142,6 +1150,11 @@ impl Drive {
             })
             .collect();
         c.log.below(base, &es);
+    }
+
+    /// Whether some copy here leads.
+    pub(crate) fn leads(&self) -> bool {
+        self.led > 0
     }
 
     /// The first index a copy holds whole, and its last: a view for tests.
@@ -1354,6 +1367,7 @@ impl Drive {
         let leads = st.soft_state.raft_state == StateType::StateLeader;
         if c.lt.is_some() && (!leads || c.lt != Some(term)) {
             c.lt = None;
+            self.led -= 1;
             c.proposed = false;
             c.reading = 0;
             self.said.push((key, Said::Lost));
@@ -1363,6 +1377,7 @@ impl Drive {
             let tail = owned(&c.log.from(c.applied + 1));
             self.said.push((key, Said::Gained { term, tail }));
             c.lt = Some(term);
+            self.led += 1;
             c.reading = 0;
             gained = true;
         }
@@ -1515,27 +1530,6 @@ impl Drive {
         for r in m.responses {
             self.held.push_back(Held { mark, key, m: r });
         }
-    }
-}
-
-/// With the tally: what Node's steps did in their order,
-/// for the world's `after-lapse` monitor (spec/SHELL.md 5.1).
-#[cfg(feature = "tally")]
-impl crate::Node {
-    /// From now on, this life keeps what each step does, in order, for
-    /// [`crate::Node::take_done`]. Without it nothing is kept, so a
-    /// server's room is as it was.
-    pub fn keep_done(&mut self) {
-        if let Some(d) = self.drive.as_mut() {
-            d.done.get_or_insert_with(Vec::new);
-        }
-    }
-
-    /// What the steps did since the last take, in the order Node did it:
-    /// each batch sealed, each entry applied and each gain taken. Empty
-    /// unless [`crate::Node::keep_done`] was asked.
-    pub fn take_done(&mut self) -> Vec<Done> {
-        self.drive.as_mut().and_then(|d| d.done.as_mut()).map(core::mem::take).unwrap_or_default()
     }
 }
 
