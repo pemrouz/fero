@@ -103,7 +103,8 @@ function isUpdate(maskedLine) {
 
 // All mutants of one file. Each is { key, file, line, col, op, text, after }.
 export function mutantsOf(file, src) {
-  const m = mask(src)
+  // A file's own tests, at its end, are no rule of the core's.
+  const m = mask(src).split(/^#\[cfg\(test\)\]$/m)[0]
   const starts = [0]
   for (let k = 0; k < src.length; k++) if (src[k] === '\n') starts.push(k + 1)
   const lineOf = pos => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= pos) lo = mid; else hi = mid - 1 } return lo }
