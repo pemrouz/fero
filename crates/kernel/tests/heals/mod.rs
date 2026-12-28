@@ -42,7 +42,7 @@ pub use draw::Seeded as Draw;
 
 use kernel::heal::{Facts, Fx, Heal, Opts, Out, Words};
 use kernel::home::{Home, Own};
-use kernel::members::{self, Machines, Who, DRAINING, FULL, RETIRING};
+use kernel::members::{self, Host, Machines, Who, DRAINING, FULL, RETIRING};
 pub use records::{placement, record};
 pub use rule::plants::{hold, same, Table};
 use wire::link_heal::{self, Link, Machine as Listed};
@@ -200,6 +200,10 @@ pub fn updated(voters: &[u8], learners: &[u8], placement: &[u8], at: u64) -> Rec
 pub struct W {
     /// This server, the group's leader.
     pub me: u8,
+    /// Whether `hosts` numbers the table's rows (HEAL 2.1, "The table's
+    /// rows"): this server and each machine but those only listed, by
+    /// letter, so this server's own row need not be the first.
+    pub hosts: bool,
     /// How many groups the resource has: the group is group 0, and while
     /// it has no record, 1 here means the resource's table has none.
     pub groups: u16,
@@ -244,6 +248,7 @@ pub struct W {
 pub fn healthy() -> W {
     W {
         me: A,
+        hosts: false,
         groups: 1,
         voters: vec![A, B, C],
         learners: Vec::new(),
@@ -348,12 +353,20 @@ impl W {
     /// The kernel's tables, made from the words as Node will make them.
     pub fn build(&self) -> Built {
         let me = who(self.me);
-        let mut t =
-            Machines::new(&members::Opts { me, address: "me:7000", hosts: &[], evict_ms: EVICT, dial_ms: AGAIN });
-        let mut mfx = members::Fx::new();
-        t.tick(T0, &mut mfx);
         let others = self.others();
         let address = |l: u8| format!("10.0.0.{l}:7000");
+        let hosted: Vec<(u8, String)> = (0..LETTERS)
+            .filter(|&l| self.hosts && (l == self.me || (others.contains(&l) && self.m(l).st != St::Listed)))
+            .map(|l| (l, if l == self.me || self.m(l).dialable() { address(l) } else { String::new() }))
+            .collect();
+        let hosts: Vec<Host<'_>> = hosted
+            .iter()
+            .map(|(l, a)| Host { name: who(*l).name, address: a, peer: peer(*l), disk: Some(who(*l).disk) })
+            .collect();
+        let mut t =
+            Machines::new(&members::Opts { me, address: "me:7000", hosts: &hosts, evict_ms: EVICT, dial_ms: AGAIN });
+        let mut mfx = members::Fx::new();
+        t.tick(T0, &mut mfx);
         let list = |ls: &[u8]| -> Vec<u8> {
             let addresses: Vec<String> =
                 ls.iter().map(|&l| if self.m(l).address { address(l) } else { String::new() }).collect();
@@ -416,7 +429,7 @@ impl W {
         }
         t.tick(NOW, &mut mfx);
         let mut words = Words::new();
-        words.said(0, &HASH);
+        words.said(t.me(), &HASH);
         for &l in &others {
             if let Some(n) = t.server(peer(l)) {
                 let hash: &[u8] = if self.m(l).code { &HASH } else { &OTHER };
@@ -1115,6 +1128,7 @@ impl Draw {
         let place_hint = if !calm && self.one_in(10) { Some(self.some(&all, 1, 4)) } else { None };
         W {
             me,
+            hosts: false,
             groups: if record.is_some() { 1 + u16::try_from(self.below(2)).unwrap() } else { 1 },
             voters,
             learners,

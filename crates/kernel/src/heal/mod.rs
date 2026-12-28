@@ -90,7 +90,8 @@ pub struct Facts<'a> {
     pub applied: u64,
     /// Its commit index.
     pub commit: u64,
-    /// The table of machines; row 0 is this server.
+    /// The table of machines, this server's own row among them
+    /// ([`Machines::me`]).
     pub machines: &'a Machines,
     /// What each machine said of itself.
     pub words: &'a Words,
@@ -98,6 +99,22 @@ pub struct Facts<'a> {
     pub home: &'a Home,
     /// The group's own records: its stored placement and its incarnation.
     pub own: &'a Own,
+}
+
+impl Facts<'_> {
+    /// Whether row `n` is this server's own: the first only when `hosts`
+    /// does not name another machine before it (HEAL 2.1, "The table's
+    /// rows").
+    #[inline]
+    fn mine(&self, n: u32) -> bool {
+        n == self.machines.me()
+    }
+
+    /// This server's peer id.
+    #[inline]
+    fn me(&self) -> u64 {
+        self.machines.get(self.machines.me()).map_or(0, |m| m.peer)
+    }
 }
 
 /// The one change a step gives.
@@ -593,7 +610,7 @@ impl Heal {
     /// time or an answer.
     #[allow(clippy::too_many_lines)]
     fn change(&mut self, f: &Facts<'_>, fx: &mut Fx, wait: &mut bool) -> Option<Out> {
-        let me = f.machines.get(0).map_or(0, |m| m.peer);
+        let me = f.me();
         let p = f.own.placement();
         let (v, l) = (f.voters, f.learners);
         let allowed = f.home.settings().map_or(&[][..], |s| s.hashes.as_slice());
@@ -886,7 +903,7 @@ impl Heal {
         let h = self.hint;
         if f.home.preferred(f.own.group()) == h {
             self.named = true;
-            if f.machines.get(0).is_some_and(|m| m.peer == h) {
+            if f.me() == h {
                 self.hint = 0;
                 return;
             }
@@ -1009,7 +1026,7 @@ impl Heal {
     /// leave that waits past `leave.ms`, or the yes, kept for Node.
     fn leave_step(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
         let ask = self.leave?;
-        let me = f.machines.get(0).map_or(0, |m| m.peer);
+        let me = f.me();
         let (lv, v) = (ask.peer, f.voters);
         // The clean-stop model's `Ret(l, Lv)` on `RemoveDead`: a leaver
         // not heard saying retiring, as a new life that came back says
@@ -1219,16 +1236,11 @@ impl Heal {
     /// [`Heal::barred`] by the table of machines alone: no row, this
     /// server, says draining or retiring, or its disk is full.
     fn barred_row(&self, f: &Facts<'_>, x: u64) -> bool {
-        let Some((n, m)) = f.machines.by_peer(x) else { return true };
-        if n == 0 {
-            return true;
-        }
         // `planner-hints.6`: never to a machine that says draining or
         // retiring. Off, to one too.
-        if rule!("planner-hints.6", m.says & (DRAINING | RETIRING) != 0, off = false) {
-            return true;
-        }
-        full::says(m)
+        f.machines.by_peer(x).is_none_or(|(n, m)| {
+            f.mine(n) || rule!("planner-hints.6", m.says & (DRAINING | RETIRING) != 0, off = false) || full::says(m)
+        })
     }
 
     /// [`Heal::holds_now`] of follower `x`'s seat: an answer moves it.
@@ -1281,11 +1293,11 @@ impl Heal {
         // `meta-members.2`, `meta-catalog.3` and `cluster-version.3`: never
         // a machine that is retiring, cannot run an allowed hash or has not
         // said it speaks the group's version. Off, each such machine too.
-        !self.gone_row(n, m)
+        !self.gone_row(f, n, m)
             && !full::says(m)
-            && !rule!("meta-members.2", retiring(n, m), off = false)
-            && rule!("meta-catalog.3", n == 0 || f.words.runs(n, allowed), off = true)
-            && version::joins(f.words, n, f.home, f.own)
+            && !rule!("meta-members.2", retiring(f, n, m), off = false)
+            && rule!("meta-catalog.3", f.mine(n) || f.words.runs(n, allowed), off = true)
+            && (f.mine(n) || version::joins(f.words, n, f.home, f.own))
     }
 
     /// The spare to dial, among the machines `placed` does not name with
@@ -1303,7 +1315,7 @@ impl Heal {
             return None;
         }
         let mut best: Option<((u64, Rank), u32)> = None;
-        for (n, m) in f.machines.rows().skip(1) {
+        for (n, m) in f.machines.rows().filter(|&(n, _)| !f.mine(n)) {
             // Ranked first, as a pick is: one no better than the best so
             // far is passed over unread.
             let key = (m.dialled.map_or(0, |t| t.saturating_add(1)), rank(f, n, m));
@@ -1313,7 +1325,7 @@ impl Heal {
             if placed.contains(&m.peer) || m.link.is_some() || m.address.is_empty() || self.hinted.contains(&m.peer) {
                 continue;
             }
-            if retiring(n, m) || full::says(m) || !f.words.runs(n, allowed) || self.reached(f, n, m) {
+            if retiring(f, n, m) || full::says(m) || !f.words.runs(n, allowed) || self.reached(f, n, m) {
                 continue;
             }
             best = Some((key, n));
@@ -1344,16 +1356,14 @@ impl Heal {
             if c.live >= 3 {
                 break;
             }
-            if member(f, m.peer) || retiring(n, m) || !(n == 0 || f.words.runs(n, allowed)) {
+            if member(f, m.peer) || retiring(f, n, m) || !(f.mine(n) || f.words.runs(n, allowed)) {
                 continue;
             }
-            if !self.gone_row(n, m) {
-                c.all += 1;
-                c.live += 1;
-            } else if self.listed_lately(f, n) {
-                c.all += 1;
-                c.timed = true;
-            }
+            let live = !self.gone_row(f, n, m);
+            let timed = !live && self.listed_lately(f, n);
+            c.all += u64::from(live || timed);
+            c.live += u64::from(live);
+            c.timed |= timed;
         }
         c
     }
@@ -1394,47 +1404,43 @@ impl Heal {
     /// so no add could ever take it.
     fn leaving(&self, f: &Facts<'_>, x: u64, allowed: &[u8]) -> bool {
         f.machines.by_peer(x).is_some_and(|(n, m)| {
-            self.gone_row(n, m)
-                || retiring(n, m)
+            self.gone_row(f, n, m)
+                || retiring(f, n, m)
                 // `meta-catalog.3`: a machine that cannot run an allowed
                 // hash is replaced by healing. Off, it keeps its place.
-                || rule!("meta-catalog.3", n != 0 && !f.words.runs(n, allowed) && !member(f, x), off = false)
+                || rule!("meta-catalog.3", !f.mine(n) && !f.words.runs(n, allowed) && !member(f, x), off = false)
         })
     }
 
     /// Whether machine `x` said it is retiring.
     fn retiring(&self, f: &Facts<'_>, x: u64) -> bool {
-        f.machines.by_peer(x).is_some_and(|(n, m)| retiring(n, m))
+        f.machines.by_peer(x).is_some_and(|(n, m)| retiring(f, n, m))
     }
 
     /// Whether machine `x` is gone to the leader.
     fn gone(&self, f: &Facts<'_>, x: u64) -> bool {
-        f.machines.by_peer(x).is_some_and(|(n, m)| self.gone_row(n, m))
+        f.machines.by_peer(x).is_some_and(|(n, m)| self.gone_row(f, n, m))
     }
 
     /// Whether row `n`, `m`, is gone: silent past `evict.after`, full
     /// past it (HEAL 2.11), or named by a gone hint while this server's
     /// own link to it is down. This server's own row never is.
-    fn gone_row(&self, n: u32, m: &Machine) -> bool {
-        if n == 0 {
-            return false;
-        }
-        if m.gone || m.full_past {
-            return true;
-        }
+    fn gone_row(&self, f: &Facts<'_>, n: u32, m: &Machine) -> bool {
         // `planner-hints.2`: a gone hint taken makes the machine gone at
         // once. Off, hints are passed over. `planner-hints.1`: only while
         // the leader's own link to it is down. Off, whatever its link.
-        !self.hinted.is_empty()
-            && self.hinted.contains(&m.peer)
-            && rule!("planner-hints.2", true, off = false)
-            && rule!("planner-hints.1", m.link.is_none(), off = true)
+        let hinted = || {
+            self.hinted.contains(&m.peer)
+                && rule!("planner-hints.2", true, off = false)
+                && rule!("planner-hints.1", m.link.is_none(), off = true)
+        };
+        !f.mine(n) && (m.gone || m.full_past || hinted())
     }
 
     /// Whether this server's own link reached row `n`, `m`, within
     /// `evict.after`; this server's own row always.
     fn reached(&self, f: &Facts<'_>, n: u32, m: &Machine) -> bool {
-        n == 0 || m.reached.is_some_and(|at| f.now <= at.saturating_add(self.opts.evict_ms))
+        f.mine(n) || m.reached.is_some_and(|at| f.now <= at.saturating_add(self.opts.evict_ms))
     }
 }
 
@@ -1458,7 +1464,7 @@ fn voter(f: &Facts<'_>, x: u64) -> bool {
 
 /// Whether `x` is in the group's config.
 fn member(f: &Facts<'_>, x: u64) -> bool {
-    f.voters.binary_search(&x).is_ok() || f.learners.binary_search(&x).is_ok()
+    voter(f, x) || f.learners.binary_search(&x).is_ok()
 }
 
 /// Whether two short lists of peers are the same, compared word by word:
@@ -1471,8 +1477,8 @@ fn same(a: &[u64], b: &[u64]) -> bool {
 
 /// Whether row `n`, `m`, said it is retiring; this server's own never
 /// does here (its leave hands its leadership over first, HEAL 2.7).
-fn retiring(n: u32, m: &Machine) -> bool {
-    n != 0 && m.says & RETIRING != 0
+fn retiring(f: &Facts<'_>, n: u32, m: &Machine) -> bool {
+    !f.mine(n) && m.says & RETIRING != 0
 }
 
 /// A machine's load as a key, the quietest least: its copies, its room

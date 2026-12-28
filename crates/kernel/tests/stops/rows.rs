@@ -43,6 +43,7 @@ pub const ROWS: Table = &[
         a_follower_waits_for_a_leader_not_heard_draining_when_the_rest_drain,
     ),
     ("a_gone_voter_does_not_count_as_staying", a_gone_voter_does_not_count_as_staying),
+    ("a_follower_hosts_does_not_name_first_waits_too", a_follower_hosts_does_not_name_first_waits_too),
     ("a_follower_that_leads_or_knows_no_leader_is_free", a_follower_that_leads_or_knows_no_leader_is_free),
     ("a_group_is_carried_while_the_leaver_hears_a_majority", a_group_is_carried_while_the_leaver_hears_a_majority),
     ("a_group_whose_other_voters_are_cut_off_is_not_carried", a_group_whose_other_voters_are_cut_off_is_not_carried),
@@ -331,6 +332,18 @@ fn a_gone_voter_does_not_count_as_staying() -> Result<(), String> {
         !free(Some(row(&b.machines, B)), &[0, row(&b.machines, B), u32::MAX], &b.machines),
         "a voter with no row stays",
     )
+}
+
+/// `hosts` names `A`, then this server, `B`: `A` leads and drains, `C`
+/// too, and `A`'s row, the table's first, is not read as `B`'s own.
+fn a_follower_hosts_does_not_name_first_waits_too() -> Result<(), String> {
+    let w = W { me: B, hosts: true, ..healthy() }.says(A, DRAINING).says(C, DRAINING);
+    let b = w.build();
+    let v = rows(&b.machines, &[A, B, C]);
+    hold(!free(Some(row(&b.machines, A)), &v, &b.machines), "a follower left a group its leader still drains")?;
+    hold(free(Some(row(&b.machines, B)), &v, &b.machines), "a leader waits on itself")?;
+    let two = rows(&b.machines, &[A, C]);
+    hold(keeps(&two, &b.machines), "a group the leaver is no voter of does not keep it")
 }
 
 fn a_follower_that_leads_or_knows_no_leader_is_free() -> Result<(), String> {

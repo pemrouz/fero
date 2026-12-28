@@ -111,6 +111,8 @@ pub const ROWS: Table = &[
     ("the_record_is_written_while_a_change_is_in_flight", the_record_is_written_while_a_change_is_in_flight),
     // The page's model, and the rest.
     ("the_step_follows_the_pages_model", the_step_follows_the_pages_model),
+    ("a_server_hosts_does_not_name_first_heals", a_server_hosts_does_not_name_first_heals),
+    ("the_step_follows_the_pages_model_on_a_table_of_hosts", the_step_follows_the_pages_model_on_a_table_of_hosts),
     ("the_pages_safety_properties_hold_on_drawn_runs", the_pages_safety_properties_hold_on_drawn_runs),
     ("a_step_at_rest_stays_at_rest_as_time_passes", a_step_at_rest_stays_at_rest_as_time_passes),
 ];
@@ -904,6 +906,25 @@ fn the_step_follows_the_pages_model() -> Result<(), String> {
                 return Err(format!("seed {seed}, world {k}: got {got:?}, the model {want:?}: {w:?}"));
             }
         }
+    }
+    Ok(())
+}
+
+/// `hosts` names `A`, then `B`, which leads: the first row of the table is
+/// `A`'s. `A` gone gives its place to `D`, and `B` stays at four voters.
+fn a_server_hosts_does_not_name_first_heals() -> Result<(), String> {
+    let w = W { me: B, hosts: true, ..healthy() }.st(A, St::Gone).with(D, UP);
+    expect(&w, Got::Place(vec![D, B, C]))?;
+    let w = W { me: B, hosts: true, placement: vec![A, C, D], ..four() };
+    expect(&w, Got::Rest)
+}
+
+/// The model again, on tables whose rows `hosts` numbers.
+fn the_step_follows_the_pages_model_on_a_table_of_hosts() -> Result<(), String> {
+    let mut d = Draw(6);
+    for k in 0..2_000 {
+        let w = W { hosts: true, ..d.back_world() };
+        same(&format!("world {k}: {w:?}"), step(&w), model(&w))?;
     }
     Ok(())
 }
