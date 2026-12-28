@@ -168,6 +168,8 @@ export class Main {
   #client: Client | null = null
   /** Whether the server this life ran on has stopped. */
   #ended = false
+  /** Whether a step runs: its finish() is to come. */
+  #stepping = false
   /** Whether the client asked for a drain. */
   #drain = false
   /** The shell's maker of backed sources, or null (2.8). */
@@ -204,7 +206,7 @@ export class Main {
   /** One line for the deriver's prints; the shell's, else the error stream. */
   readonly say: (line: string) => void
 
-  /** The live shell's ask for a step when the life's client wants a drain outside one; none in a world. */
+  /** The live shell's ask for a step when the life's client, or a run, has something to hand down outside one; none in a world. */
   readonly #poke: (() => void) | null
 
   constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, data?: MakeData, say?: (line: string) => void, room?: Uint8Array | null, poke?: () => void }) {
@@ -273,6 +275,7 @@ export class Main {
    * something, a deriver's pause ended, may have left app code a reaction to run in the step.
    */
   begin(): void {
+    this.#stepping = true
     const now = mono()
     for (const t of this.#tickers) if (t.tick(now)) this.#reacting = true
   }
@@ -305,6 +308,7 @@ export class Main {
    * left own asks; the main thread then waits for its wake.
    */
   finish(): void {
+    this.#stepping = false
     // Each run's entries first, in the order the runs started; the own asks after.
     let entries = 0
     for (const [k, run] of this.#runs) {
@@ -585,7 +589,7 @@ export class Main {
       term = lead.term
     }
     const name = r.name
-    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name) }
+    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), poke: () => { if (!this.#stepping) this.#poke?.() } }
     const handler = r.methods === null ? undefined : r.methods[call.method]
     this.counts.calls++
     this.#reacting = true

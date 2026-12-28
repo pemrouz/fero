@@ -36,6 +36,31 @@ const serving = async (name: string, more: Record<string, unknown> = {}): Promis
   return { s, host, h }
 }
 
+test('a handler that waits on a timer answers, and its later write leaves, as soon as it goes on: neither waits for the next wake', LIMIT, async () => {
+  const { s, host } = await serving('orders', {
+    methods: {
+      async value() { await sleep(30); return 'v' },
+      async write(_: unknown, ctx: Ctx) { await sleep(30); await (ctx.at as { set(v: unknown): PromiseLike<unknown> }).set(1); return 'w' },
+    },
+  })
+  const l = await fero.connect(PROJECT)
+  link = l
+  const orders = await fero('orders', { hosts: host })
+  const row = (orders.data as unknown as { k: { value(): PromiseLike<string>, write(): PromiseLike<string> } }).k
+  const took: number[] = []
+  for (const [f, v] of [[() => row.value(), 'v'], [() => row.write(), 'w']] as const) {
+    // Three of each, so that one the client's own lease renew steps by chance hides nothing.
+    for (let k = 0; k < 3; k++) {
+      const at = performance.now()
+      assert.equal(await f(), v)
+      took.push(Math.round(performance.now() - at))
+    }
+  }
+  l.close()
+  s.stop()
+  assert.ok(Math.max(...took) < 1000, `each call in under a second, not ${took.join(', ')} ms`)
+})
+
 test('a handle of a stopped server never touches the server that came after it', LIMIT, async () => {
   const first = await serving('orders')
   await first.h.set(['k'], 'mine')

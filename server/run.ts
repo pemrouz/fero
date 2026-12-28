@@ -87,6 +87,8 @@ export interface Place {
   readonly groupOf: (slot: number) => number
   /** Where its own asks go; null when the shell gave the life no client. */
   readonly own: () => Own | null
+  /** Asks for a step, when none runs, to hand down what the run made outside one. */
+  readonly poke: () => void
 }
 
 /** Group "none"'s 16 bytes of resource id: a root call's end (SHAPES 10.2). */
@@ -204,7 +206,9 @@ export class Run {
   }
 
   #settle(end: End): void {
-    if (this.#end === null && !this.#over) this.#end = end
+    if (this.#end !== null || this.#over) return
+    this.#end = end
+    this.place.poke()
   }
 
   #host(): LensHost {
@@ -314,6 +318,7 @@ export class Run {
     if (body instanceof FeroError) return body
     const handle = new Handle<Ack>(name)
     this.#waiting.push({ number: this.#next++, body, handle, key: w.key.text, whole: null })
+    this.place.poke()
     return handle
   }
 
@@ -345,6 +350,7 @@ export class Run {
       whole.items.push(m)
       this.#waiting.push(m)
     })
+    this.place.poke()
     return whole.handle
   }
 
