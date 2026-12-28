@@ -11,9 +11,11 @@
 //! - `wake=<µs>`: the wake's window, after a wake, before the kernel thread
 //!   may park, 0 for none;
 //! - `hold=<n>`: the most inputs in a row whose seal the kernel thread
-//!   holds, up to 4,096, 0 for none.
+//!   holds, up to 4,096, 0 for none;
+//! - `wait=<µs>`: how long a client link's deliveries may wait after its
+//!   last write, 0 for none (client DESIGN 2.10, "The wait before a frame").
 //!
-//! The spin and the window are at most a second each.
+//! The spin, the window and the wait are at most a second each.
 
 use crate::kthread::Loop;
 use crate::links;
@@ -37,6 +39,8 @@ pub struct Dials {
     pub wake_ns: u64,
     /// The most inputs in a row whose seal is held.
     pub hold: u32,
+    /// The wait before a client link's deliveries, in nanoseconds.
+    pub wait_ns: u64,
 }
 
 impl Dials {
@@ -49,6 +53,7 @@ impl Dials {
             spin_ns: run.spin_ns,
             wake_ns: run.after_wake_ns,
             hold: run.hold,
+            wait_ns: links.wait_ns,
         }
     }
 
@@ -65,7 +70,7 @@ impl Dials {
     /// that is no dial or is named twice, or a value out of its range.
     pub fn read(v: &str) -> Result<Dials, String> {
         let mut d = Dials::shell();
-        let mut seen: [bool; 5] = [false; 5];
+        let mut seen: [bool; 6] = [false; 6];
         for part in v.split(',') {
             let Some((name, value)) = part.split_once('=') else {
                 return Err(format!("`{part}` is not <name>=<value>"));
@@ -76,7 +81,8 @@ impl Dials {
                 "spin" => 2,
                 "wake" => 3,
                 "hold" => 4,
-                _ => return Err(format!("no dial `{name}`: threads, ready, spin, wake or hold")),
+                "wait" => 5,
+                _ => return Err(format!("no dial `{name}`: threads, ready, spin, wake, hold or wait")),
             };
             if seen[at] {
                 return Err(format!("{name} is named twice"));
@@ -103,6 +109,7 @@ impl Dials {
                 }
                 2 => d.spin_ns = us()?,
                 3 => d.wake_ns = us()?,
+                5 => d.wait_ns = us()?,
                 _ => {
                     d.hold = match value.parse::<u32>() {
                         Ok(n) if n <= MOST_HOLD => n,
@@ -121,19 +128,21 @@ impl Dials {
         run.spin_ns = self.spin_ns;
         run.after_wake_ns = self.wake_ns;
         run.hold = self.hold;
+        links.wait_ns = self.wait_ns;
     }
 
     /// The line a server says them in, which the dials' runs read back:
-    /// `dials threads <n> ready <bytes> spin <µs> wake <µs> hold <n>`.
+    /// `dials threads <n> ready <bytes> spin <µs> wake <µs> hold <n> wait <µs>`.
     #[must_use]
     pub fn said(&self) -> String {
         format!(
-            "dials threads {} ready {} spin {} wake {} hold {}",
+            "dials threads {} ready {} spin {} wake {} hold {} wait {}",
             self.threads,
             self.ready,
             self.spin_ns / 1_000,
             self.wake_ns / 1_000,
-            self.hold
+            self.hold,
+            self.wait_ns / 1_000
         )
     }
 }
@@ -153,6 +162,7 @@ mod tests {
         assert_eq!(Dials::read("threads=1,ready=1048576"), Ok(Dials { threads: 1, ready: 1 << 20, ..shell }));
         assert_eq!(Dials::read("hold=0"), Ok(Dials { hold: 0, ..shell }));
         assert_eq!(Dials::read("spin=0,hold=4096"), Ok(Dials { spin_ns: 0, hold: 4096, ..shell }));
+        assert_eq!(Dials::read("wait=2000"), Ok(Dials { wait_ns: 2_000_000, ..shell }));
     }
 
     #[test]
@@ -173,6 +183,9 @@ mod tests {
             "hold=4097",
             "hold=-1",
             "hold=x",
+            "wait=x",
+            "wait=1000001",
+            "wait=5,wait=5",
             "",
         ] {
             assert!(Dials::read(bad).is_err(), "{bad} was taken");
@@ -184,6 +197,6 @@ mod tests {
         let (mut l, mut r, mut run) = (links::Dials::default(), kernel::Dials::default(), Loop::SHELL);
         Dials::shell().set(&mut l, &mut r, &mut run);
         assert_eq!((l, r, run), (links::Dials::default(), kernel::Dials::default(), Loop::SHELL));
-        assert_eq!(Dials::shell().said(), "dials threads 2 ready 65536 spin 50 wake 500 hold 16");
+        assert_eq!(Dials::shell().said(), "dials threads 2 ready 65536 spin 50 wake 500 hold 16 wait 0");
     }
 }

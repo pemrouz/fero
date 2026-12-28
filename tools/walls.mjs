@@ -27,7 +27,8 @@
 //   5. An example imports only what a user's copy of it can (spec/SHELL.md 2.12): `node:`
 //      built-ins, the package's entry on Node (`server/index.ts`), and files of its own folder,
 //      each by one plain string, and names no loader. So the packed test can strip an example and
-//      point that one path at the package. Every file under examples/ is .ts, .json or .md, none
+//      point that one path at the package. A check.ts may import `../lib.ts` too, what the checks
+//      share. Every file under examples/ is .ts, .json or .md, none
 //      a link, hidden or in node_modules; an example's own `data/` folder, where its servers keep
 //      their dirs and which git leaves out, is not read.
 //   6. A browser loads client/ alone (BUILD 2.1), so the import cone of client/src/index.ts, each
@@ -73,6 +74,7 @@ const LINE_FILE = 'server/line.ts'
 const OPEN_FILE = 'server/open.ts'
 const BACKING = 'server/backing.ts'
 const EXAMPLES = 'examples'
+const EXAMPLES_LIB = `${EXAMPLES}/lib.ts`
 const ENTRY = 'server/index.ts'
 const BROWSER_ENTRY = 'client/src/index.ts'
 const ASKS = new Set([WORLD_FILE, LINE_FILE, OPEN_FILE])
@@ -394,6 +396,7 @@ export function walls(root) {
     for (const i of me.imports) {
       const r = resolve(root, f, i.spec)
       if (r.kind === 'builtin' && i.spec.startsWith('node:')) continue
+      if (r.kind === 'path' && r.to === EXAMPLES_LIB && path.posix.basename(f) === 'check.ts') continue
       if (r.kind === 'path' && (r.to === ENTRY || (r.to !== null && path.posix.dirname(r.to) === own && own !== EXAMPLES))) continue
       say(5, f, i.line, `imports ${i.spec ?? 'what the walls cannot read'}: an example imports only node: built-ins, ../../${ENTRY} and its own folder's files`)
     }
@@ -620,6 +623,8 @@ const PLANTS = [
   [[5], 'examples/01/a.js', { 'examples/01/a.js': 'export const a = 1' }],
   [[5], 'examples/01/lib', { 'examples/01/lib': { link: '../../world' } }],
   [[5], 'examples/a.ts', { 'examples/a.ts': "import { b } from './b.ts'" }],
+  [[5], 'examples/01/a.ts', { 'examples/01/a.ts': "import { b } from '../lib.ts'", 'examples/lib.ts': 'export const b = 1' }],
+  [[5], 'examples/01/check.ts', { 'examples/01/check.ts': "import { b } from '../all.ts'", 'examples/all.ts': 'export const b = 1' }],
   // Wall 6, the browser's cone from client/src/index.ts.
   [[6, 7], 'client/src/lens.ts', { 'client/src/lens.ts': "import path from 'node:path'\nexport const n = path.join" }],
   [[6, 7], 'client/src/lens.ts', { 'client/src/lens.ts': "import { readFileSync } from 'fs'\nexport const n = readFileSync" }],
@@ -675,7 +680,7 @@ const LET_IN = [
   ['the world reaching anything', { 'world/x.ts': "import { r } from './run.ts'\nexport const n = import(String(r))" }],
   ['Node\'s half outside the browser\'s cone', { 'client/src/node.ts': "import net from 'node:net'\nexport const n = await Promise.resolve(net.connect)", 'client/src/live.ts': "import { n } from './node.ts'\nexport const l = n" }],
   ['a type of Node\'s half, an async function and an async arrow in the browser\'s cone', { 'client/src/node.ts': "import net from 'node:net'\nexport type Half = typeof net.connect", 'client/src/lens.ts': "import type { Half } from './node.ts'\nexport const s: Half | null = null\nexport async function f() { await 1 }\nexport const g = async () => await 2\nexport const h = { await: 1, s: 'await 3' }\nexport const i = `await ${1}`\n// await 4" }],
-  ['an example\'s own imports, and its servers\' dirs', { 'examples/01/a.ts': "import fs from 'node:fs'\nimport { fero } from '../../server/index.ts'\nimport { b } from './b.ts'\nexport const a = [fs, fero, b, process.argv]", 'examples/01/b.ts': 'export const b = 1', 'examples/01/README.md': '# 01', 'examples/package.json': '{}', 'examples/01/data/1/journal.bin': 'x' }],
+  ['an example\'s own imports, and its servers\' dirs', { 'examples/01/a.ts': "import fs from 'node:fs'\nimport { fero } from '../../server/index.ts'\nimport { b } from './b.ts'\nexport const a = [fs, fero, b, process.argv]", 'examples/01/b.ts': 'export const b = 1', 'examples/01/check.ts': "import { c } from '../lib.ts'\nexport const d = c", 'examples/lib.ts': "import { fero } from '../server/index.ts'\nexport const c = fero", 'examples/01/README.md': '# 01', 'examples/package.json': '{}', 'examples/01/data/1/journal.bin': 'x' }],
 ]
 
 function plantTree(dir, extra) {

@@ -120,7 +120,9 @@ fn a_flushing_round_posts_free_space_after_its_marks() -> Result<(), String> {
 
 /// Thread 1 of two writes 1.75 MiB alone, 64 KiB a buffer, in one segment
 /// of 4 MiB, on a disk 4.9 MiB past the threshold: its share 2.45 MiB past
-/// it. Each buffer is spent at once from a `Space` fed thread 1's posts, as
+/// it. Each buffer waits for the mark of the one before, so a slow disk
+/// does not leave the posts behind the sends: the test disk reads the
+/// whole segment at each flush. Each buffer is spent at once from a `Space` fed thread 1's posts, as
 /// Node holds it. Its share of the disk stays above 1.5 MiB past the
 /// threshold, over the short line at 1 MiB: posted again each time it
 /// drifts 64 KiB, it never goes short. With no post past the first, its own
@@ -140,41 +142,45 @@ fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
     let _two = j.join(2, 1 << 20, Bell::new()).ok_or("no join of thread 2")?;
     let mut space = Space::new();
     space.room(64 << 10);
-    let take = |space: &mut Space, wait: Duration| -> Result<usize, String> {
-        let (end, mut n) = (Instant::now() + wait, 0);
-        while Instant::now() < end {
+    // The posts within `wait`, and past it until a mark covers `chain`.
+    let take = |space: &mut Space, wait: Duration, chain: u64| -> Result<usize, String> {
+        let (end, mut n, mut marked) = (Instant::now() + wait, 0, chain == 0);
+        let most = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end || !marked {
+            check!(Instant::now() < most, "no mark of chain {chain} in 5 s");
             match said.try_recv().map_err(|_| "thread 1's queue is gone")? {
                 Some(Said::Free(f)) => {
                     space.told(f.free, f.written, f.reserve, f.threads, f.room);
                     n += 1;
                 }
                 Some(Said::Stop(s)) => return Err(format!("the journal stopped: {s:?}")),
-                Some(Said::Mark(_)) => {}
+                Some(Said::Mark(m)) => marked |= m.chain >= chain,
                 None => thread::sleep(Duration::from_millis(1)),
             }
         }
         Ok(n)
     };
     // The first post, at the idle read: thread 1 has had none.
-    check!(take(&mut space, Duration::from_millis(300))? >= 1, "thread 1 had no first post");
+    check!(take(&mut space, Duration::from_millis(300), 0)? >= 1, "thread 1 had no first post");
     check!(space.level() == Level::Room, "thread 1 starts {:?}", space.level());
     let mut rows = Rows::from(1);
     let (mut wrote, mut posts) = (0u64, 0);
     while wrote < (7 << 20) / 4 {
         let b = rows.entries(GA, 16, 4000);
         let bytes: u64 = b.iter().map(Row::bytes).sum();
+        let chain = b[b.len() - 1].chain;
         port.try_send(Buffer { thread: 1, rows: b, flush: true, room: 0 }).map_err(|_| "the journal is gone")?;
         check!(port.flush().map_err(|_| "the journal is gone")?, "the queue is full");
         space.spent(bytes);
         wrote += bytes;
-        posts += take(&mut space, Duration::from_millis(20))?;
+        posts += take(&mut space, Duration::from_millis(20), chain)?;
         check!(
             space.level() == Level::Room,
             "thread 1 went {:?} with room, at {wrote} bytes written alone and {posts} posts since its first",
             space.level()
         );
     }
-    posts += take(&mut space, Duration::from_millis(300))?;
+    posts += take(&mut space, Duration::from_millis(300), 0)?;
     check!(space.level() == Level::Room, "thread 1 is {:?} after {posts} posts", space.level());
     // Its share falls by half its rows: a post about each 128 KiB.
     check!(posts >= 10, "thread 1 was posted again {posts} times for {wrote} bytes");

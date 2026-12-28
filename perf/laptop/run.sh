@@ -20,6 +20,8 @@
 #                                   the commit before the round
 #   sh perf/laptop/run.sh meter     PERF-09's look, alone, after part 2: PERF-09 plain and metered in
 #                                   turn, its per-writer half metered, then the kernel step again
+#   sh perf/laptop/run.sh wait      the wait before a delivery, alone, after part 2: PERF-11 at a
+#                                   wait of 0, 2 and 5 ms in turn, three rounds, for the owner's pick
 #   sh perf/laptop/run.sh status    the steps done so far
 #
 # SP (default ~/fero-laptop) holds the tools, the scratch files and the sheet ($SP/sheet).
@@ -316,11 +318,13 @@ dials() {
 }
 
 # The cut round's sitting (5.5, "What is owed"): the base, the commit before the round's first cut
-# that goes to the laptop, built once; each series by perf/pins/turns.sh, each run after `run.sh
-# before`, the checks a timed run makes. P4's batch line, its row, and the rows it reaches, the base
-# against shared threads at the tip. Its runs and marks are named by the base (cut-<base>/), so an
-# earlier round's do not hold it back.
-BASE_AT=de6849f6
+# that goes to the laptop, and each of the round's steps but the last (STEPS, in order), each built
+# once; each series by perf/pins/turns.sh, each run after `run.sh before`, the checks a timed run
+# makes. P4's batch line, PERF-08, PERF-09 and PERF-11: the base, each step, then shared threads at
+# the tip, the last step, each judged against the one before it (TURNS_CHAIN). Its runs and marks
+# are named by the base (cut-<base>/), so an earlier round's do not hold it back.
+BASE_AT=5c6475fb
+STEPS="8bad00de 2bfafbb6"
 sitting() {
   round=cut-$BASE_AT
   sd=$OUT/$round
@@ -334,9 +338,42 @@ sitting() {
     sh "$ROOT/perf/pins/keep.sh" "$SP/base-$BASE_AT" "$BASE_AT" >&2 || die "the base at $BASE_AT did not build"
     mark "$round.base"
   fi
+  builds=base
+  for c in $STEPS; do
+    if ! marked "$round.kept-$c"; then
+      rm -rf "$SP/kept-$c"
+      sh "$ROOT/perf/pins/keep.sh" "$SP/kept-$c" "$c" >&2 || die "the step at $c did not build"
+      mark "$round.kept-$c"
+    fi
+    builds="$builds kept-$c"
+  done
   # PERF-08's own bar, C + 0.5 ms, from the floors' C.
   c_ms=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["C_us"] / 1000)' "$OUT/floors/C.json" 2> /dev/null || true)
-  for s in p4-real perf08 perf09 perf11; do series "$s" base shared; done
+  # shellcheck disable=SC2086
+  for s in p4-real perf08 perf09 perf11; do series "$s" $builds shared; done
+}
+
+# The wait before a delivery (client DESIGN 2.10, "The wait before a frame"; V5-87): PERF-11 at each
+# wait in turn (WAITS, in µs), three rounds, the wait on server 2 alone, each run after the idle
+# check. Recorded side by side for the owner's pick of a default, never judged.
+WAITS="0 2000 5000"
+wait_step() {
+  wd=$OUT/wait
+  mkdir -p "$wd"
+  say "the wait: io's binaries first, untimed"
+  cargo build -q --release -p io --bins
+  for r in 1 2 3; do
+    for w in $WAITS; do
+      run=perf11-wait$w-$r
+      marked "wait.$run" && continue
+      rm -rf "$SP/pins-work"
+      timed "wait-$run" "$wd/$run.txt" env PINS_DIR="$SP/pins-work" PINS_DIALS_MEASURED="wait=$w" sh "$ROOT/perf/pins/run.sh" perf11
+      rm -rf "$SP/pins-work"
+      tail -n 1 "$wd/$run.txt.part" | grep -q '^ended ' || die "the wait's run $run did not end (exit $rc): see $wd/$run.txt.part"
+      mv "$wd/$run.txt.part" "$wd/$run.txt"
+      mark "wait.$run"
+    done
+  done
 }
 
 # The runs a series made since it started, moved to <folder>.void when the clock stopped it: a step
@@ -370,7 +407,7 @@ series() {
   log_start "$round-$name"
   rc=0
   # shellcheck disable=SC2086
-  env TURNS_BASE="$SP/base-$BASE_AT" TURNS_TIMING="sh $LAP/run.sh before $round-$name" PINS_DIR="$SP/pins-work" \
+  env TURNS_BASE="$SP/base-$BASE_AT" TURNS_KEPT="$SP" TURNS_CHAIN=1 TURNS_TIMING="sh $LAP/run.sh before $round-$name" PINS_DIR="$SP/pins-work" \
     ADDON_DIR="$SP/addon-work" ADDON_RUNS=1 PINS_C_MS="$c_ms" sh "$ROOT/perf/pins/turns.sh" "$so" "$pin" $forms >> "$so.log" 2>&1 || rc=$?
   log_stop "$round-$name" || rc=$?
   if grep -q '^the clock is off' "$OUT/stopped" 2> /dev/null; then void_since "$so" "$so.from"; fi
@@ -620,6 +657,7 @@ step() {
     dials) dials "$OUT/dials" dials threads ready ;;
     meter) look ;;
     cut) sitting ;;
+    wait) wait_step ;;
     *) die "no step $1" ;;
   esac
 }
@@ -649,7 +687,7 @@ case "${1:-}" in
     step "$1" ;;
   no-lock)
     step "$1" ;;
-  disk | dials | meter | cut)
+  disk | dials | meter | cut | wait)
     ready
     rm -f "$OUT/stopped"
     step env
@@ -663,5 +701,5 @@ case "${1:-}" in
     stopped ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
-  *) sed -n '2,23p' "$0"; exit 2 ;;
+  *) sed -n '2,25p' "$0"; exit 2 ;;
 esac

@@ -733,19 +733,11 @@ Slice 1's links are plain TCP; TLS for users comes with slice 7's door. A test b
 
 `sh perf/pins/run.sh tls` runs the plain build, then the TLS build; 5.5 has the reading. It answers what TLS costs "encode once" (SHAPES question 28). `tests/links.rs` has TLS rows under the feature.
 
-### 2.12 The first example
+### 2.12 The examples, the entry and the live client
 
-`examples/01/` is three servers and a client on one machine.
+[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. They run with plain `node`, 22.18 or later: 22.17 refuses a `.ts` file.
 
-| File | What it is |
-|---|---|
-| `server.ts <n> [<root>]` | one of three servers, its dir `<root>/<n>` (`examples/01/data` unless named). It derives `totals` from `orders`: row `o:<k>` the amount, `s:<k>` the record's version. It prints its groups and its total |
-| `client.ts` | writes `orders`, one each 50 ms with a new key, and prints the live total over `totals`. A line `stop` on its input ends the writing and prints its record of answers and its rows |
-| `check.ts` | runs the four by itself, kills a leader, and ends `ok` or `FAIL example 01: <why>` |
-
-It runs with plain `node`, 22.18 or later: 22.17 refuses a `.ts` file. Never wipe one server's dir alone (7.1, risk 4).
-
-An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Wall 5 (`tools/walls.mjs`) holds that, so the packed test need only point that one path at the package (2.13).
+An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Its check may also import `../lib.ts`, what the checks share. Wall 5 (`tools/walls.mjs`) holds that, so the packed test need only point one path at the package (2.13). The packed test runs `20-kill-a-server`, three servers and a till.
 
 #### The entry and its handles
 
@@ -796,7 +788,7 @@ A client that reaches a server before that server's app has opened the resource 
 
 #### What the check proves
 
-It kills the leader of `orders/0` with `SIGKILL`: the server that says it leads in a term in which another says it follows it. Then the total must count again within 10 s, every write answered `done` must be in it exactly once, the killed server, started again on its dir, must agree, and all four must stop cleanly on Ctrl-C. A refused write leaves no row, but for `unknown` and `timeout`: those may have been applied. The file's head says how each is read. A failure keeps the dirs. Only last totals are compared: a wrong one in between is unseen.
+`20-kill-a-server`'s kills the leader of `sales/0` with `SIGKILL`, starts it again on its dir, and then kills another server, so that every later write needs the first one's copy. After each kill the till must sell on within 10 s. At the end every sale answered `done` must be there, the derived total must be the number of sales kept, and all must stop on Ctrl-C. A sale that failed `unknown` or `timeout` may be there too. A failure keeps the dirs. Only last totals are compared: a wrong one in between is unseen.
 
 ### 2.13 The packed install
 
@@ -1148,7 +1140,7 @@ On real temporary dirs and loopback sockets, no time judged:
 | `io/tests/procs.rs` | the dir's lock: a killed holder, a zombie, races for a stale lock |
 | `io/tests/recorder.rs`, `lines.rs` | real tapes replay the same, after a kernel fault too (2.9) |
 | `io/tests/shared.rs` | servers of different thread counts in one cluster (2.15) |
-| `server/test/addon.test.ts`, `live.test.ts`; `examples/01/check.ts` | the addon, a live client, the first example (2.8, 2.12) |
+| `server/test/addon.test.ts`, `live.test.ts`; `examples/all.ts` | the addon, a live client, the examples (2.8, 2.12) |
 
 Not built yet: a nightly job (6).
 
@@ -1230,7 +1222,7 @@ The readings on shared threads, beside the build before them and one kernel thre
 `sh perf/pins/run.sh <pin>` runs one pin on any box; its head lists its settings. `PINS_SHORT=1` checks the runner and is never a reading. How a run is read is stricter than its frame, never looser:
 - **A run is no pass** when its tape lost a byte, since it did not time the recorder as it ships. For PERF-11, also when the writer answered under 19,000 a second, a watcher saw an `END`, a link broke, or server 2 built more parts than batches ("encoded once", from its `flow` line).
 - **An ask's time** runs from cutting the frame that holds it to the socket taking the last byte of its answer's frame. Only asks read after `bare` has printed `timing`, and answered `done`, are timed; refused ones are counted apart.
-- **PERF-11's watchers start before the first write**, so their pictures are empty and every row arrives in a `DELTA`.
+- **PERF-11's watchers start before the first write**, so their pictures are empty and every row arrives in a `DELTA`. They record the deliveries' ages from second 3: their clock less each run's writer time, which lags by up to a tick.
 
 #### The rows on the addon
 
@@ -1252,7 +1244,7 @@ On the laptop it named server 1's one kernel thread, at 3.6 to 3.9 µs a write, 
 
 #### Turns of builds and thread settings
 
-`sh perf/pins/turns.sh <out> <pin> <form>...` runs a pin, or `addon:<row>`, in rounds: `base` (a build `perf/pins/keep.sh` kept, of this tree or a commit, named by `TURNS_BASE`), `one`, `group`, `shared` or `tree`, each with `+meter` if wanted, or `+own`, the measured server alone on half the processors. Only the server differs, never `load`, the TypeScript or the cargo profile (release). A form holds against the base of its kind when its middle is no worse than the base's worst; a void run, as `turns.py` calls one, leaves its form unjudged on that row, and no run replaces it. Each pin's own bar is read too, P4's over a form's runs pooled. A run whose servers' `node-<E>-<k>` files name another thread setting than the one asked ends `FAIL`.
+`sh perf/pins/turns.sh <out> <pin> <form>...` runs a pin, or `addon:<row>`, in rounds: `base` (a build `perf/pins/keep.sh` kept, of this tree or a commit, named by `TURNS_BASE`), `kept-<c>` (another, in `TURNS_KEPT`), `one`, `group`, `shared` or `tree`, each with `+meter` if wanted, or `+own`, the measured server alone on half the processors. Only the server differs, never `load`, the TypeScript or the cargo profile (release). A form holds against the base of its kind (with `TURNS_CHAIN=1`, the form before it, so one sitting judges each step of a round) when its middle is no worse than the base's worst; a void run, as `turns.py` calls one, leaves its form unjudged on that row, and no run replaces it. Each pin's own bar is read too, P4's over a form's runs pooled. A run whose servers' `node-<E>-<k>` files name another thread setting than the one asked ends `FAIL`.
 
 With `one+meter` and `group+meter` or `shared+meter` it also says whether the work split, on each server: (a) each of the pin's two group threads (under `shared`, those `bare`'s `seats` line names) applies 35 to 65 % of the records; (b) the busiest kernel thread's work a write is at most 60 % of `one`'s; (c) the kernel threads' summed work, empty ones too, is at most 1.3 times `one`'s. The comparison behind V5-71 is in [perf/threads](../perf/threads/RESULTS.md).
 
@@ -1265,7 +1257,7 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 #### What is owed
 
 - **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 % but slows P4's plain case, and is kept by V5-82 ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)). The journal is its next limit, after delivery's design round.
-- **PERF-11's round** (V5-63): a look on the cloud box found the shape the cause. Every link gets a frame for every batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time, its kernel threads half. Two cuts at the work a frame read no better. The design round (V5-85; [client DESIGN](../client/DESIGN.md) 2.10, "What a delivery costs") found a quarter of the follower's time is spin. Next, no spin on a thread that leads no group, then one `DELTA` for the links that share it; a wait before a delivery is the owner's ([card 0028](cards/0028-delivery-wait.md)).
+- **PERF-11's round** (V5-63): a look on the cloud box found the shape the cause. Every link gets a frame for every batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time, its kernel threads half. Two cuts at the work a frame read no better. The design round (V5-85; [client DESIGN](../client/DESIGN.md) 2.10, "What a delivery costs") found a quarter of the follower's time is spin. Its three steps, the window, the spin before a park and one `DELTA` for a place, wait for the laptop; then the wait before a delivery, a setting, off (V5-87), read at 0, 2 and 5 ms.
 - **P4's round** (V5-63): takes filled 89 % of the main thread's windows, each waiting for its threads to be scheduled. Its cut, the take made ahead (2.15), read the plain case from 0.8235 to 0.3005 ms on the laptop, each run better, but PERF-11 5 % lower at smaller batches; V5-85 keeps it against the rule ([2026-12-25](../perf/laptop/results/2026-12-25/README.md)).
 - **Later** (V5-63): PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
 

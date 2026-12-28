@@ -65,7 +65,7 @@ pub use route::Ctl;
 pub use write::{Outgoing, Shared};
 
 use route::{calls_rise, Routing, Told, Waiting};
-use write::{greeting, join_onto, write, Queued};
+use write::{deliveries, greeting, join_onto, write, Queued};
 
 /// The link threads' dials, each with its first value (SHELL 2.1, 2.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +88,10 @@ pub struct Dials {
     pub read: usize,
     /// The most bytes one link reads in a pass.
     pub pass: usize,
+    /// How long a client link's deliveries may wait after its last write,
+    /// in nanoseconds; 0, none (client DESIGN 2.10, "The wait before a
+    /// frame").
+    pub wait_ns: u64,
 }
 
 impl Default for Dials {
@@ -102,6 +106,7 @@ impl Default for Dials {
             member_cap: 64 << 20,
             read: 64 << 10,
             pass: 1 << 20,
+            wait_ns: 0,
         }
     }
 }
@@ -744,6 +749,11 @@ struct Conn {
     /// With [`AskTimes`] on: each ask read here and not yet answered, by
     /// its number, with the steady time its frame was cut.
     asked: BTreeMap<u64, u64>,
+    /// The steady time of the last write the socket took bytes of.
+    wrote_ns: u64,
+    /// Whether a frame queued since the queue was last empty may not wait:
+    /// one that holds anything but `DELTA`s.
+    prompt: bool,
 }
 
 /// One link thread.
@@ -875,6 +885,11 @@ impl Worker {
                 continue;
             }
             let Some(c) = self.conns.get_mut(&link) else { continue };
+            if self.dials.wait_ns > 0 {
+                if let Out::Frame { frame, .. } | Out::Sealed { frame, .. } = &out {
+                    c.prompt |= c.up != Some(Role::Client) || !deliveries(frame);
+                }
+            }
             match out {
                 Out::Frame { frame, .. } if c.state != State::Shut => {
                     c.queued += frame.len();
@@ -895,6 +910,18 @@ impl Worker {
                 _ => {}
             }
         }
+    }
+
+    /// Whether an open client link's queued frames wait (client DESIGN
+    /// 2.10, "The wait before a frame"): each is deliveries alone, none is
+    /// begun, and the link's last write is less than the wait old.
+    fn holds(&self, c: &Conn) -> bool {
+        self.dials.wait_ns > 0
+            && c.state == State::Open
+            && !c.prompt
+            && c.done == 0
+            && !c.queue.is_empty()
+            && clock::steady_ns() < c.wrote_ns.saturating_add(self.dials.wait_ns)
     }
 
     /// 10 x `ping_ms`.
@@ -1048,6 +1075,8 @@ impl Worker {
             up: None,
             state: State::Open,
             asked: BTreeMap::new(),
+            wrote_ns: 0,
+            prompt: true,
         };
         self.conns.insert(link, c);
         Some(link)
@@ -1078,7 +1107,7 @@ impl Worker {
         if end.is_none() && c.state == State::Open && c.connected && !greeting(&c) && !self.quiet {
             end = self.read(link, &mut c, now)?;
         }
-        if end.is_none() && c.state != State::Shut && c.connected && c.writable {
+        if end.is_none() && c.state != State::Shut && c.connected && c.writable && !self.holds(&c) {
             end = write(&mut c, self.asks.as_deref());
         }
         match c.state {
@@ -1308,6 +1337,9 @@ impl Worker {
             }
             match c.state {
                 State::Open => {
+                    if self.holds(c) {
+                        at((c.wrote_ns + self.dials.wait_ns).div_ceil(1_000_000));
+                    }
                     let more = c.readable && c.connected && c.held.is_empty() && c.waiting.is_none();
                     if more && !greeting(c) && !self.quiet {
                         at(now);

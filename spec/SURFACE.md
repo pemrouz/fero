@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: a row's version on every read, and a row's `absent` and `present` guards (5.5); the leader's read at the log end, a field's guards, ops (5.6); config (5.7); batches (5.8); merges and rooms (5.9); size limits, `set(fn)`, the limit on waiting writes (5.10); `equals` (5.11); `ttl`, `touch` and expiry (5.13); one notice for each changed row in a take (5.15); locks and fences (5.16); rows tied to a session (5.17). 5.12 and 5.14 hold the speed of merges and of a client's streams.
-- **Not built yet**: the rest of the judge (2.1), app rules (2.2), credits (2.3), the log over a link (2.4), most read options (2.5), methods in full (2.7) and methods that act alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the second part of `data`'s work (2.15), the examples (2.16).
+- **Not built yet**: the rest of the judge (2.1), app rules (2.2), credits (2.3), the log over a link (2.4), most read options (2.5), methods in full (2.7) and methods that act alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the second part of `data`'s work (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -271,15 +271,15 @@ Open: how a one-box store deletes only if equal, which needs a lock where its cr
 
 ### 2.14 The debugger's recordings half (OPS-04, V5-65)
 
-**Not shipped yet.** An early debugger runs from the repo, `world/debug.ts` ([DEBUGGER.md](DEBUGGER.md)). It lists every write of a run by its log position, follows one write through its servers, and steps and replays. Slice 4 ships it (pick 13), and adds what is below. Its log, follow and hop parts move with their tests into `debug/`, and stay a library that other programs can call.
+**Not shipped yet.** Its design, by example and for all its stages, is [debug/DESIGN.md](../debug/DESIGN.md). An early tool runs from the repo ([DEBUGGER.md](DEBUGGER.md)). Slice 4 ships what opens folders, of stopped and of running servers (pick 13):
 
-- **No cargo.** A real dir's lives replay through the WASM build of `sim`, which gains one export, `real_replay`. It takes a life's `node-<E>-<k>` files and each kernel thread's tape, replays each alone, and makes the line's view again from the front thread's record (SHELL 2.9, 2.15). So the package carries `debug/` and one `.wasm` file, and `fero debug <dir>...` runs from it. The command's name, and the words a user sees, are settled with the owner then.
-- **Calls on a real run.** The early tool replays only a simulated run's calls. A real server's tape must first show the main thread's turns, and `ctx`'s ids and times must be drawn as 2.7 says (DEBUGGER 6).
-- **A call tree.** Replaying a call replays the calls it made and the calls that made it. Each callee's new end is fed to its caller until nothing moves, with a cap on the passes that names what did not settle.
-- **Repeatable or not.** Before any comparison each call is replayed twice on the same code. One whose two replays differ is named "not repeatable", with the first item that differs and any clock or random read that was counted (2.10). The words are the owner's (7.3 item 5).
-- **A search by method name**, beside those by key, version and attempt id.
+- **No cargo.** The list, a write's steps and a call run again read the files alone. The proof that a recording is whole replays the kernel through the WASM build of `sim`, which gains one export, `real_replay`: a life's `node-<E>-<k>` files and each kernel thread's tape, each replayed alone, then the line's view made again from the front thread's record (SHELL 2.9, 2.15). So the package carries `debug/` and one `.wasm` file.
+- **Calls on a real run** need nothing new on the tape: each is held to its own order of events. They need the run's stream id drawn from the call (pick 9), and `ctx`'s ids and times as 2.7 has them.
+- **The last call.** An error nothing catches ends the server's process, and today the call that threw it is lost with the tape's last buffer. The server hands its tape over as the process exits.
+- **A call tree.** Running a call again runs the calls it made and those that made it. Each callee's new end is fed to its caller until nothing moves, with a cap on the passes that names what did not settle.
+- **Repeatable or not.** Each call is run twice first; the words are the owner's (7.3 item 5).
 
-Not in this half: attaching to a live server (slice 7), and trying new code's new writes against a judge (the hosted stage's forks). A cheaper way for the last, a replayed kernel that judges one ask without applying it, is weighed first (7.2 item 7).
+Not in this half: another machine (slice 7), and a judge for new code's new writes (the hosted stage's forks; a cheaper way is weighed first, 7.2 item 7).
 
 ### 2.15 `data` 5's part
 
@@ -291,7 +291,7 @@ The whole must pass `data`'s own pins before slice 4 closes. `data`'s STATUS, "O
 
 ### 2.16 The ladder and the tour
 
-**Not built yet**, but for rung 1, [examples/01](../examples/01/README.md). v4's ladder of examples comes over rung by rung. Each rung has a check that ends `ok`, and one npm script runs them all. The code of the API tour (API-TOUR.md, sections 1 to 2.14) runs as written; what a later slice brings is skipped by name. A rung is copied from `main` only when slice 4 needs it (V5-24 item 5).
+**Built, in part.** The ladder is [examples/](../examples/README.md): one lesson a rung, each with a check that ends `ok`, and one script that runs them all. Its page lists the rungs, and what each one not there yet waits on. **Not built yet:** the code of the API tour (API-TOUR.md, sections 1 to 2.14) run as written, what a later slice brings skipped by name.
 
 ### 2.17 A method acts alone (V5-69)
 
@@ -373,7 +373,7 @@ Not read yet. [slices.json](slices.json) lists them, and each gets a reading wri
 - **Fan-out over WebSocket**, at least 0.7 times TCP's.
 - **The browser client's size.** It has no bar yet (7.3 item 7).
 - **OPS-08**, as an API test of `f.cluster.value`.
-- **OPS-04's recordings half**: a check opens kept `methods` traces, and the dirs of a real run of a ladder rung that has a method (the first example has none), and replays every call `same`.
+- **OPS-04's recordings half**: a check opens kept `methods` traces, and the dirs of a real run of a ladder rung that has a method, and replays every call `same`.
 - **10,000 path lenses**, at no more than 1.3 times no lens. It is recorded, and it is not in slices.json.
 - **SC-13's drop clause** (V5-64), timed against `settle.ms`.
 
@@ -1039,7 +1039,7 @@ Each is asked before the step it names, A16 if it names none. Where something is
   - a stream's `no-rows`, a leader's and `data`'s, each a detail and a hint, and `config`'s three details of `rows` (5.18).
 - **20. What a room write's answer carries** (5.9). Built: its last record's version, no `value`, the key `[room]`. The other ways: each row's version, or the room's rows after it with a size rule of their own.
 - **21. The words of rooms and merges** (5.9), the builder's too: the hints of a room written another way, of `room-too-large`, of the `bad-arg`s of the room forms and of `op.merge`, and of a handler's room write on its own group (`ROOM_OWN`). And one limit: a row in `room.set` nests at most 59 deep where a row alone nests 60, since the room's object counts as a level. Lifting it moves a fixed limit.
-- **22. Where a user resource's depth comes from** (7.2 item 19). API.md 3.10 gives `depth: 2` on the open, and a browser learns it from the resource's log, which slice 2's settings record holds. A client learns a stream so too (7.2 item 40). Which step builds it is the owner's. Before A7, whose reads at depth 2 need it.
+- **22. Where a user resource's depth comes from** (7.2 item 19). The open takes `rows: 'grouped'` (V5-88), and a browser learns it from the resource's log, which slice 2's settings record holds. A client learns a stream so too (7.2 item 40). Which step builds it is the owner's. Before A7, whose reads at depth 2 need it.
 - **23. The keys of a merge's and a room write's records are copied twice**, where CP2 says a change is copied from its ask once (kernel DESIGN 5.5). Their values are copied once, as a plain write's change and an op's are. The other way: a record writer that takes a key's parts apart, which changes the judge's one path for a record. Before a bar times either write.
 - **24. From when a ttl counts** (5.13 pick 1). Built: from the writer time of the step that judges the write, but while the batch before waits for its place in the log, from the last step before that wait. A row may so go up to a batch's wait before its ttl has passed since the write reached the leader. API.md says "never before". The other way: stamp the end at the seal.
 - **25. A touch of a row too large for one record** (5.13 pick 7) is refused `too-large`, since a touch logs the row's value whole. The other way: a record kind that resets an end with no value, a new byte shape.
