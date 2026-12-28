@@ -294,13 +294,33 @@ fn gathered<T: Copy, R>(n: u32, items: impl Iterator<Item = T>, blank: T, put: i
     }
 }
 
-/// `items` but those their listing has no room left for, each of `size`
-/// bytes. A listing goes in a frame of its own, and its asker refuses one
-/// past the cap, so one long address would hide every other.
-fn fitting<T>(items: impl Iterator<Item = T>, size: impl Fn(&T) -> u64) -> impl Iterator<Item = T> {
-    let mut room = LISTING_ROOM;
+/// `items` but those their listing has no room for, each of `size` bytes,
+/// the longest left out first. A listing goes in a frame of its own, and
+/// its asker refuses one past the cap; and a long address that took the
+/// room would hide each one announced after it.
+fn fitting<T>(items: impl Iterator<Item = T> + Clone, size: impl Fn(&T) -> u64) -> impl Iterator<Item = T> {
+    let takes = move |item: &T| size(item) + BESIDE;
+    // The size from which not every item fits, and the room those of that
+    // size have, the shorter ones placed.
+    let (mut most, mut room) = (u64::MAX, LISTING_ROOM);
+    if items.clone().map(|item| takes(&item)).sum::<u64>() > LISTING_ROOM {
+        let mut sizes: Vec<u64> = items.clone().map(|item| takes(&item)).collect();
+        sizes.sort_unstable();
+        let mut left = LISTING_ROOM;
+        for s in sizes {
+            if s != most {
+                (most, room) = (s, left);
+            }
+            let Some(l) = left.checked_sub(s) else { break };
+            left = l;
+        }
+    }
     items.filter(move |item| {
-        let left = room.checked_sub(size(item) + BESIDE);
+        let s = takes(item);
+        if s != most {
+            return s < most;
+        }
+        let left = room.checked_sub(s);
         room = left.unwrap_or(room);
         left.is_some()
     })

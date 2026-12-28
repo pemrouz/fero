@@ -25,6 +25,7 @@ pub const ROWS: Table = &[
     ("withdraw_of_nothing_changes_nothing", withdraw_of_nothing_changes_nothing),
     ("listing_keeps_announce_order", listing_keeps_announce_order),
     ("listing_leaves_out_what_would_pass_a_frame", listing_leaves_out_what_would_pass_a_frame),
+    ("a_long_address_hides_no_short_one", a_long_address_hides_no_short_one),
     ("lookup_answers_on_the_asking_link_only", lookup_answers_on_the_asking_link_only),
     ("down_drops_every_entry_of_the_link", down_drops_every_entry_of_the_link),
     ("silent_link_is_dropped_after_20_beats", silent_link_is_dropped_after_20_beats),
@@ -626,6 +627,42 @@ fn listing_leaves_out_what_would_pass_a_frame() -> Result<(), String> {
     for m in [&Link::LookupResource { number: 1, name: "orders" }, &Link::LookupMachines { number: 2 }] {
         t.send(L1, &msg(m));
         same("within a frame", t.sent(L1)?.len() <= cap, true)?;
+    }
+    Ok(())
+}
+
+/// A listing with no room for all leaves out the longest first: whatever a
+/// link announced before it, an address of a usual length is listed
+/// (`soft-directory.7`), and the listing's whole frame is within the cap
+/// (`links.4`).
+fn a_long_address_hides_no_short_one() -> Result<(), String> {
+    let cap = usize::try_from(CAP).map_err(|e| format!("{e}"))?;
+    let frame = cap - usize::try_from(wire::frame::HEAD).map_err(|e| format!("{e}"))?;
+    // An announcement's own bytes beside its address: its head, its kind,
+    // the name, the id and the length.
+    let beside = msg(&Link::AnnounceResource { name: "orders", id: ID, address: "" }).len() + 3;
+    // The longest address a frame brings, then each a little shorter, past
+    // where the server's own fits behind it.
+    for less in 0..120 {
+        let x = "x".repeat(frame - beside - less);
+        let mut t = T::new();
+        t.announce(L1, "orders", ID, &x)?;
+        t.machine(L1, &mach(1, &x, 1, 9))?;
+        t.announce(L2, "orders", ID, A)?;
+        t.machine(L2, &mach(2, A, 1, 9))?;
+        let got = t.lookup(L3, "orders")?;
+        same(
+            &format!("the short address behind one {less} less than a frame's most"),
+            got.iter().any(|a| a == A),
+            true,
+        )?;
+        same("the short machine", t.machines(L3)?.iter().any(|m| m.address == A), true)?;
+        for m in
+            [&Link::LookupResource { number: u64::MAX, name: "orders" }, &Link::LookupMachines { number: u64::MAX }]
+        {
+            t.send(L3, &msg(m));
+            same("within a frame", t.sent(L3)?.len() <= frame, true)?;
+        }
     }
     Ok(())
 }
