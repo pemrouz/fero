@@ -1,10 +1,10 @@
 // A write's key at issue (client DESIGN 2.3): how many of its steps are its row, a step's one form,
 // and the checks that refuse a bad key with nothing sent.
 //
-// A user resource is held at depth 1: a key's first step is its row and its partition, the rest
-// its field path. `#groups`, which only a server's own asks write, is held at depth 2. A number
-// step becomes its text in every form, so an assignment, `lens.set(v)` and `f.set(path, v)` make
-// one record (`write-surface.1`).
+// A resource is held at depth 1: a key's first step is its row and its partition, the rest its
+// field path. The names in `DEEP` are held at depth 2 (`record-key.1`). A number step becomes its
+// text in every form, so an assignment, `lens.set(v)` and `f.set(path, v)` make one record
+// (`write-surface.1`).
 import { rule } from './rule.ts'
 import { type ChangeType, type Step } from './codec/change.ts'
 import { DEPTH_MAX } from './codec/value.ts'
@@ -16,18 +16,15 @@ import { nameBytes, pastCap } from './size.ts'
 const INHERITED = new Set(['__defineGetter__', 'constructor', '__defineSetter__', 'hasOwnProperty', '__lookupGetter__',
   '__lookupSetter__', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'valueOf', '__proto__', 'toLocaleString'])
 
-/** fero's resource of joined slots, held at depth 2 (`record-key.1`; 2.15). */
-export const GROUPS = '#groups'
-
 /**
- * The names held at depth 2 besides `#groups`, a room's partition each row's first step
+ * The names held at depth 2, a room's partition each row's first step
  * (spec/SURFACE.md 5.9, the client's room forms, item 3). No step builds a user resource's depth
  * yet, so only tests fill it; the package's entry does not export it.
  */
 export const DEEP = new Set<string>()
 
-/** How many steps of a key are its row: 2 for `#groups` and the names in `DEEP`, 1 for every other resource. */
-export const depthOf = (resource: string): number => (resource === GROUPS || DEEP.has(resource) ? 2 : 1)
+/** How many steps of a key are its row: 2 for the names in `DEEP`, 1 for every other resource. */
+export const depthOf = (resource: string): number => (DEEP.has(resource) ? 2 : 1)
 
 /** A step as app code gave it, made a key's step: a number becomes its text (`write-surface.1`). */
 export const stepOf = (s: unknown): unknown =>

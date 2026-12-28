@@ -1,22 +1,16 @@
 // server/derive/DESIGN.md 1.2: `derive()` on a server's main thread, on the scripted line.
 // The seams it finds there: the source's id from kind 10, fresh sub numbers and a close for call
-// 3, the marks' reads over call 6 in forms 1, 3 and 5, a wait for the next take (no listen: a notice
-// wakes the main thread anyway), and a tick at each step's start. The deriver's lives themselves
-// are loop.test.ts's; the world runs them whole.
+// 3, the marks' read over call 6 in form 5, and a tick at each step's start. The deriver's lives
+// themselves are loop.test.ts's; the world runs them whole.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import { SUB_BASE, Main, useMain } from '../main.ts'
 import { ANSWERS, BATCH, ENDED, NOTICES, OPENED } from '../items.ts'
 import { answer, answerItem, aroundMain, batch, ended, notices, opened, scripted, settle, take, type Script } from './stub.ts'
-import { type ReadQuery } from '../line.ts'
 import { Client } from '../../client/src/client.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { Writer } from '../../client/src/codec/num.ts'
-import { putValue } from '../../client/src/codec/value.ts'
-import { putPosition } from '../../client/src/codec/version.ts'
-import { putSteps, readSteps, type Step } from '../../client/src/codec/change.ts'
-import { Reader } from '../../client/src/codec/num.ts'
 import { END, MESSAGE_HEAD } from '../../client/src/codec/frame.ts'
 import { LOG, WHOLE, putSub, readEnd, readSub } from '../../client/src/codec/flow.ts'
 import { putBatch } from '../../client/src/codec/batch.ts'
@@ -25,10 +19,10 @@ import { versionText } from '../../client/src/codec/version.ts'
 import { DONE, END_CODE } from '../../client/src/codec/code.ts'
 import { layout } from '../../client/test/script.ts'
 import { type Entry } from '../derive/derive.ts'
-import { GROUPS } from '../../client/src/key.ts'
-import { localOf, readMarks, readOne, readPass } from '../derive/local.ts'
+import { localOf, readMarks } from '../derive/local.ts'
+import { type MarkAt } from '../derive/marks.ts'
 import { derive } from '../derive/index.ts'
-import { namePart } from '../derive/issue.ts'
+import { DONE_PART, homeSlot, namePart } from '../derive/issue.ts'
 
 /** A main thread with its client, around `fn`, and the lines it said. */
 const withMain = (fn: (line: Script, m: Main, said: string[]) => Promise<void>, client = true): Promise<void> => {
@@ -47,29 +41,6 @@ const handle = async (line: Script, m: Main, name: string, number: number): Prom
   return await p as ServerOpened
 }
 
-/** One row as form 1 gives it: 1, its row number, its version and its value. */
-const row = (w: Writer, n: number, seq: number, value: unknown): void => {
-  w.u8(1)
-  w.varint(n)
-  putPosition(w, 0, seq)
-  putValue(w, value)
-}
-
-/** One row as form 3 gives it: 1, its key, its row number, its version and its value. */
-const passRow = (w: Writer, key: readonly Step[], n: number, seq: number, value: unknown): void => {
-  w.u8(1)
-  putSteps(w, key)
-  w.varint(n)
-  putPosition(w, 0, seq)
-  putValue(w, value)
-}
-
-/** A pass's end: 0, then the cursor to go on from. */
-const passEnd = (w: Writer, cursor: number): void => {
-  w.u8(0)
-  w.varint(cursor)
-}
-
 /** A SUB message of a local reader, `sub` on group 0 of `id`. */
 const subOf = (sub: number, id: Uint8Array): Uint8Array => {
   const w = new Writer(64)
@@ -77,7 +48,7 @@ const subOf = (sub: number, id: Uint8Array): Uint8Array => {
   return w.copy()
 }
 
-test('call 6\'s forms read strictly: marks to the end, one row or none, a pass\'s rows with their keys and its cursor', () => {
+test('call 6\'s form 5 is read strictly, to its end', () => {
   const w = new Writer(64)
   w.u16(7); w.u64(1n << 63n | 5n); w.varintBig(3n * 256n + 255n)
   w.u16(4095); w.u64(1n << 63n | 9n); w.varintBig(1n << 60n)
@@ -87,65 +58,15 @@ test('call 6\'s forms read strictly: marks to the end, one row or none, a pass\'
   ])
   assert.deepEqual(readMarks(new Uint8Array(0)), [])
   assert.throws(() => readMarks(Uint8Array.of(0, 7, 1)), 'a stream cut short')
-  const one = new Writer(64)
-  row(one, 12, 4, { slot: 9 })
-  assert.deepEqual(readOne(one.copy()), { version: { epoch: 0, seq: 4 }, value: { slot: 9 } })
-  assert.equal(readOne(Uint8Array.of(0)), null)
-  assert.throws(() => readOne(Uint8Array.of(2)))
-  assert.throws(() => readOne(Uint8Array.of(0, 0)), 'two answers for one key')
-  const pass = new Writer(64)
-  passRow(pass, ['p', 'j:1:2'], 3, 1, { s: 1 })
-  passRow(pass, ['p', 'j:1:9'], 4, 2, { s: 1 })
-  passEnd(pass, 17)
-  const got = readPass(pass.copy())
-  assert.deepEqual(got.rows.map((x) => [x.key, x.row.value]), [[['p', 'j:1:2'], { s: 1 }], [['p', 'j:1:9'], { s: 1 }]])
-  assert.equal(got.cursor, 17)
-  assert.deepEqual(readPass(Uint8Array.of(0, 0)), { rows: [], cursor: 0 })
-  assert.throws(() => readPass(Uint8Array.of(0)), 'a pass with no cursor')
-  assert.throws(() => readPass(Uint8Array.of(0, 0, 0)), /after its cursor/, 'more after the cursor')
-  const noRow = new Writer(64)
-  noRow.u8(2)
-  putSteps(noRow, ['p', 'j:1:2'])
-  passEnd(noRow, 0)
-  assert.throws(() => readPass(noRow.copy()), /gave 2 before a row/, 'each row starts with 1')
 })
 
-test('Local reads marks on the target, a row by key and a partition pass after pass on #groups; a read past its room throws', async () => {
+test('Local reads marks on the target, which must be open', async () => {
   await withMain(async (line, m) => {
     await handle(line, m, 'totals', 1)
-    m.system(GROUPS)
-    const passes: number[] = []
-    line.answer = (res: number, q: ReadQuery): Uint8Array => {
-      const w = new Writer(128)
-      if (q.form === 'marks') { w.u16(3); w.u64(1n << 63n); w.varintBig(256n) }
-      if (q.form === 'key') row(w, 1, 2, { slot: 3 })
-      if (q.form === 'pass') {
-        passes.push(q.cursor)
-        passRow(w, ['part', `j:${q.cursor}:1`], 1, 1, { n: q.cursor })
-        passEnd(w, q.cursor < 2 ? q.cursor + 1 : 0)
-      }
-      assert.equal(res, q.form === 'marks' ? 1 : 2, 'marks on the target, rows on #groups')
-      return w.copy()
-    }
-    const l = localOf(m, 'totals', GROUPS)
-    assert.deepEqual([...l.marks(5n)], [{ slot: 3, stream: 1n << 63n, mark: 256n }])
-    assert.deepEqual(l.row('part', 'home'), { version: { epoch: 0, seq: 2 }, value: { slot: 3 } })
-    assert.deepEqual([...l.rows('part')], [['j:0:1', { n: 0 }], ['j:1:1', { n: 1 }], ['j:2:1', { n: 2 }]])
-    assert.deepEqual(passes, [0, 1, 2], 'pass after pass until the cursor is 0')
-    const reads = line.calls.filter((c) => c.call === 'read').map((c) => c.q)
-    assert.deepEqual(reads[0], { form: 'marks', name: 5 })
-    assert.equal(reads[1]?.form, 'key')
-    assert.deepEqual(readSteps(new Reader((reads[1] as { keys: readonly Uint8Array[] }).keys[0] as Uint8Array)), ['part', 'home'])
-    assert.deepEqual(readSteps(new Reader((reads[2] as { partition: Uint8Array }).partition)), ['part'])
-    // Node gives 0 for a read past its room.
-    line.answer = () => new Uint8Array(2 << 20)
-    assert.throws(() => l.row('part', 'home'), /past its room/)
-    assert.throws(() => [...l.rows('part')], /past its room/)
-    // A pass that names another partition's row is refused.
-    for (const key of [['other', 'j:1:1'], ['part'], ['part', 'j:1:1', 'x']]) {
-      line.answer = () => { const w = new Writer(64); passRow(w, key, 1, 1, 1); passEnd(w, 0); return w.copy() }
-      assert.throws(() => [...l.rows('part')], /gave the key/, JSON.stringify(key))
-    }
+    line.answer = () => { const w = new Writer(16); w.u16(3); w.u64(1n << 63n); w.varintBig(256n); return w.copy() }
+    assert.deepEqual([...localOf(m, 'totals').marks(5n)], [{ slot: 3, stream: 1n << 63n, mark: 256n }])
+    assert.deepEqual(line.calls.filter((c) => c.call === 'read'), [{ call: 'read', res: 1, q: { form: 'marks', name: 5 } }])
+    assert.throws(() => localOf(m, 'orders').marks(5n), /not open/)
   })
 })
 
@@ -211,23 +132,20 @@ test('the next take settles at the end of a turn whose takes gave bytes; each st
   })
 })
 
-test('derive() refuses what is not a server handle, and a life with no client; it opens #groups and never listens there', async () => {
+test('derive() refuses what is not a server handle, and a life with no client; it opens nothing and never listens', async () => {
   await withMain(async (line, m) => {
     const orders = await handle(line, m, 'orders', 1)
     const totals = await handle(line, m, 'totals', 2)
     const fn = (): void => undefined
-    const fake = { name: 'orders', set: () => {}, remove: () => {}, destroy: () => {} }
+    const fake = { name: 'orders', set: () => {}, remove: () => {}, close: () => {} }
     for (const [s, t] of [[orders, {}], [{}, totals], [orders, { name: 'totals' }], [fake, totals]] as const) {
       assert.throws(() => derive(s, t, fn), (e: unknown) => e instanceof FeroError && e.code === 'bad-arg')
     }
     assert.throws(() => derive(orders, totals, fn, { from: 'latest' }), (e: unknown) => e instanceof FeroError && e.code === 'bad-arg')
-    assert.equal(line.calls.filter((c) => c.call === 'open' && c.name === GROUPS).length, 0, 'nothing opened for a refusal')
     const run = derive(orders, totals, fn, { name: 'by-day' })
-    const groups = m.number(GROUPS)
-    assert.ok(groups !== undefined, '#groups opened')
     await settle()
     const marks = line.calls.find((c) => c.call === 'read')
-    assert.deepEqual(marks, { call: 'read', res: 2, q: { form: 'marks', name: Number(namePart('by-day')) } }, 'the start reads the target\'s marks')
+    assert.deepEqual(marks, { call: 'read', res: 2, q: { form: 'marks', name: Number(namePart('by-day') | DONE_PART) } }, 'the start reads the name\'s done marks on the target')
     const two = derive(orders, totals, fn, { name: 'other' })
     await run.stop()
     await two.stop()
@@ -235,6 +153,7 @@ test('derive() refuses what is not a server handle, and a life with no client; i
     // A notice wakes the main thread whether or not something listens, so no deriver listens:
     // a listen would make each notice carry its row's bytes.
     assert.deepEqual(line.calls.filter((c) => c.call === 'listen'), [])
+    assert.deepEqual(line.calls.filter((c) => c.call === 'open').map((c) => c.name), ['orders', 'totals'])
   })
   await withMain(async (line, m) => {
     const orders = await handle(line, m, 'orders', 1)
@@ -242,11 +161,11 @@ test('derive() refuses what is not a server handle, and a life with no client; i
     assert.throws(() => derive(orders, totals, () => undefined), (e: unknown) => e instanceof FeroError && e.code === 'config')
   }, false)
   assert.throws(() => derive({ name: 'a' }, { name: 'b' }, () => undefined), (e: unknown) => e instanceof FeroError && e.code === 'config', 'no main thread')
-  // A destroyed handle is no handle.
+  // A closed handle is no handle.
   await withMain(async (line, m) => {
     const orders = await handle(line, m, 'orders', 1)
     const totals = await handle(line, m, 'totals', 2)
-    await orders.destroy()
+    await orders.close()
     assert.throws(() => derive(orders, totals, () => undefined), (e: unknown) => e instanceof FeroError && e.code === 'bad-arg')
   })
 })
@@ -254,8 +173,8 @@ test('derive() refuses what is not a server handle, and a life with no client; i
 /**
  * A whole life on the scripted line, through the main thread: each step is the world's, its
  * start ticked, a turn when takes wait, the reactions, then the finish; the line refuses a call
- * outside a step. Own asks are answered as their leaders would: a hint with the layout, a write
- * to `#groups` applied to the rows the reads give, a marked write and a bare mark done.
+ * outside a step. Own asks are answered as their leaders would: a hint with the layout, a marked
+ * write and a done mark done, and the done mark is in the marks the reads give.
  */
 test('a deriver\'s life runs whole through the main thread, every line call inside a step: start, SUBs, fn, a life\'s end, the pause, the next life', { timeout: 30_000 }, async () => {
   let now = 1_700_000_000_000
@@ -272,45 +191,19 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     const orders = await handle(line, m, 'orders', 1)
     const totals = await handle(line, m, 'totals', 2)
     inStep = false
-    /** Ids the hints' answers give each name; `#groups`' rows, committed and read at once. */
-    const ids = new Map<string, Uint8Array>([['orders', Uint8Array.from({ length: 16 }, (_, k) => k + 1)], ['totals', new Uint8Array(16).fill(0x71)], [GROUPS, new Uint8Array(16).fill(0x70)], ['#sessions', new Uint8Array(16).fill(0x72)]])
-    const rows = new Map<string, { seq: number, value: unknown }>()
+    /** Ids the hints' answers give each name. */
+    const ids = new Map<string, Uint8Array>([['orders', Uint8Array.from({ length: 16 }, (_, k) => k + 1)], ['totals', new Uint8Array(16).fill(0x71)], ['#sessions', new Uint8Array(16).fill(0x72)]])
     let seq = 0
-    /** `#groups`' rows reads see: a write's row only from the step after its answer, with a notice, as a copy that applies it then and listens. */
-    let visible = 0
-    let notice: number | null = null
-    let soon: number | null = null
-    const groupsNo = (): number => m.number(GROUPS) as number
-    line.answer = (res, q) => {
+    line.answer = () => {
       const w = new Writer(256)
-      if (res === groupsNo() && q.form === 'key') {
-        const [p, r] = readSteps(new Reader(q.keys[0] as Uint8Array)) as [string, string]
-        const x = rows.get(`${p}\n${r}`)
-        if (x === undefined || x.seq > visible) w.u8(0)
-        else row(w, 1, x.seq, x.value)
-      } else if (res === groupsNo() && q.form === 'pass') {
-        const [p] = readSteps(new Reader(q.partition as Uint8Array)) as [string]
-        for (const [k, x] of rows) {
-          const [kp, kr] = k.split('\n') as [string, string]
-          if (kp !== p || x.seq > visible) continue
-          passRow(w, [kp, kr], 1, x.seq, x.value)
-        }
-        passEnd(w, 0)
-      }
+      for (const x of dones) { w.u16(x.slot); w.u64(x.stream); w.varintBig(x.mark) }
       return w.copy()
     }
-    const sameId = (a: Uint8Array, b: Uint8Array | undefined): boolean => b !== undefined && a.every((x, i) => x === b[i])
     const marked: [string, bigint][] = []
-    const bares: bigint[] = []
+    const dones: MarkAt[] = []
     /** One server step, as the world runs it, answering what it handed in at the next. */
     const step = async (): Promise<void> => {
       inStep = true
-      if (notice !== null) {
-        visible = notice
-        line.takes.push(take([NOTICES, notices(0, [0])]))
-      }
-      notice = soon
-      soon = null
       m.begin()
       if (line.takes.length > 0) m.turn()
       await settle()
@@ -327,20 +220,14 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
           continue
         }
         if (a.item?.kind === 'mark') {
-          bares.push(a.numbers.number as bigint)
+          dones.push({ slot: a.item.slot, stream: a.numbers.stream, mark: a.numbers.number as bigint })
           items.push([ANSWERS, answerItem(0, answer(a.ask, DONE))])
           continue
         }
         const wr = a.item?.kind === 'write' ? a.item.write : null
         if (wr === null) throw new Error('an own ask with no write')
         const at = ++seq
-        if (sameId(a.resource, ids.get(GROUPS))) {
-          const [p, r] = wr.change.rows as [string, string]
-          rows.set(`${p}\n${r}`, { seq: at, value: wr.change.value })
-          soon = at
-        } else {
-          marked.push([String(wr.change.rows[0]), a.numbers.number as bigint])
-        }
+        marked.push([String(wr.change.rows[0]), a.numbers.number as bigint])
         items.push([ANSWERS, answerItem(0, answer(a.ask, DONE, { version: { epoch: 0, seq: at } }))])
       }
       if (items.length > 0) line.takes.push(take(...items))
@@ -374,6 +261,7 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     await steps(12)
     assert.deepEqual(runs, [`${k} ${versionText(0, 1)}`], 'fn ran once, on the record')
     assert.deepEqual(marked, [[`o:${k}`, 256n]], 'its write, marked, numbered by its record')
+    assert.deepEqual(dones.map((x) => [x.slot, x.mark]), [[homeSlot('by-k'), 256n + 255n]], 'and its done mark, at home')
     // fn throws on the next record: printed, the life ends, both SUBs are closed, and the pause begins.
     const b2 = new Writer(128)
     putBatch(b2, { resource: ids.get('orders') as Uint8Array, group: 0, term: 1, base: 2, time: now }, [
@@ -386,9 +274,7 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     const ends = line.calls.filter((c) => c.call === 'sub' && (c as { body: Uint8Array }).body[0] === END)
     assert.deepEqual(ends.map((c) => readEnd((c as { body: Uint8Array }).body.subarray(MESSAGE_HEAD)).sub), [SUB_BASE + 1, SUB_BASE + 2])
     assert.ok(m.due() !== null, 'the pause asks for a step at its end')
-    // The reader's own marks: each start also reads its done streams', with bit 50 of the name part
-    // set.
-    const marksReads = (): number => line.calls.filter((c) => c.call === 'read' && c.q.form === 'marks' && c.q.name < 2 ** 50).length
+    const marksReads = (): number => line.calls.filter((c) => c.call === 'read' && c.q.form === 'marks').length
     const before = marksReads()
     await steps(2)
     assert.equal(marksReads(), before, 'no life before the pause ends')
@@ -396,6 +282,8 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     await steps(4)
     assert.equal(marksReads(), before + 1, 'the next life reads the marks')
     assert.equal(line.calls.filter((c) => c.call === 'sub' && (c as { body: Uint8Array }).body[0] !== END).length, 4, 'and subscribes again')
+    const last = line.calls.filter((c) => c.call === 'sub').slice(-2).map((c) => readSub((c as { body: Uint8Array }).body.subarray(MESSAGE_HEAD)))
+    assert.deepEqual(last[0]?.cursor, [{ slot: slotOfText(k), at: { epoch: 0, seq: 1 } }], 'from after the record its done mark names')
     assert.equal(m.due(), null)
     assert.deepEqual(outside, [], 'no line call outside a step')
     assert.equal(said.length, 1, 'no start failed')
@@ -407,8 +295,8 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     assert.equal(m.ticking, 0, 'its ticker is gone')
     assert.equal(line.calls.filter((c) => c.call === 'close').length, 0, 'the app\'s handles still hold both')
     inStep = true
-    await orders.destroy()
-    await totals.destroy()
+    await orders.close()
+    await totals.close()
     inStep = false
     assert.deepEqual(line.calls.filter((c) => c.call === 'close').map((c) => (c as { res: number }).res), [1, 2])
     assert.deepEqual(outside, [])
@@ -418,13 +306,13 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
   }
 })
 
-test('the deriver holds the source and the target: an app that destroys its handles leaves them open until the deriver stops', async () => {
+test('the deriver holds the source and the target: an app that closes its handles leaves them open until the deriver stops', async () => {
   await withMain(async (line, m) => {
     const orders = await handle(line, m, 'orders', 1)
     const totals = await handle(line, m, 'totals', 2)
     const run = derive(orders, totals, () => undefined, { name: 'n' })
-    await orders.destroy()
-    await totals.destroy()
+    await orders.close()
+    await totals.close()
     assert.equal(line.calls.filter((c) => c.call === 'close').length, 0)
     await run.stop()
     await settle()
@@ -449,16 +337,15 @@ test('derive() refuses a name that already derives on the main thread, until its
   })
 })
 
-test('derive() refuses a name with no UTF-8 form bad-arg before it opens or holds anything (2.1)', async () => {
+test('derive() refuses a name with no UTF-8 form bad-arg before it holds anything (2.1)', async () => {
   await withMain(async (line, m) => {
     const orders = await handle(line, m, 'orders', 1)
     const totals = await handle(line, m, 'totals', 2)
     for (let i = 0; i < 2; i++) {
       assert.throws(() => derive(orders, totals, () => undefined, { name: 'by-\ud800' }), (e: unknown) => e instanceof FeroError && e.code === 'bad-arg' && !/already runs/.test(e.message))
     }
-    assert.equal(line.calls.filter((c) => c.call === 'open' && c.name === GROUPS).length, 0, 'nothing opened for a refusal')
-    await orders.destroy()
-    await totals.destroy()
-    assert.deepEqual(line.calls.filter((c) => c.call === 'close').map((c) => (c as { res: number }).res), [1, 2], 'nothing held: the app\'s destroy closes both')
+    await orders.close()
+    await totals.close()
+    assert.deepEqual(line.calls.filter((c) => c.call === 'close').map((c) => (c as { res: number }).res), [1, 2], 'nothing held: the app\'s close closes both')
   })
 })

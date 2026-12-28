@@ -72,6 +72,6 @@ try {
   process.exitCode = await main(process.argv.slice(2))
 } catch (e) {
   if (e instanceof Asked) { wrong(e.message, e.hint); process.exitCode = e instanceof Failed ? 1 : 2 }
-  else if (e instanceof FeroError) { wrong(e.message, e.hint); process.exitCode = e.code === 'config' ? 2 : 1 }
+  else if (e instanceof FeroError) { wrong(e.message.replace(' config (refused):', ''), e.hint); process.exitCode = e.code === 'config' ? 2 : 1 }
   else { wrong(e instanceof Error ? e.message : String(e), ''); process.exitCode = 1 }
 }

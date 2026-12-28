@@ -9,7 +9,7 @@ import { fero, type Spawned } from '../server/index.ts'
 
 /** The command `fero`. The packed test points this one path at the installed package. */
 const FERO = path.join(import.meta.dirname, '../cli/index.ts')
-/** The run a check starts, beside one of your own: `fero run --as check`. */
+/** The run a check's servers and clients are of, beside one of your own. */
 const RUN = 'check'
 
 export const sleep = (ms: number): Promise<void> => new Promise((ok) => { setTimeout(ok, ms) })
@@ -114,9 +114,9 @@ export class Servers extends Terminal {
 
 /** What a check has to work with. */
 export interface Stage {
-  /** Starts the example's servers with `fero run`, and waits until all are up. After a stop: again, on the same rows. */
-  servers(copies?: 1 | 3): Promise<Servers>
-  /** Starts `<file>.ts` of the example, as `node <file>.ts <args>` in a terminal of its own. */
+  /** Starts three of the example's server, `fero run --copies 3`, and waits until all are up. */
+  servers(copies: 3): Promise<Servers>
+  /** Starts `<file>.ts` of the example, as `node <file>.ts <args>` in a terminal of its own. A client waits for its server. */
   start(file: string, ...args: string[]): Terminal
   /** Starts it, waits for it to end by itself, and gives its lines. */
   run(file: string, ...args: string[]): Promise<string[]>
@@ -139,7 +139,7 @@ export const check = async (meta: ImportMeta, play: (t: Stage) => Promise<void>)
   const start = (file: string, ...args: string[]): Terminal => opened(new Terminal([file, ...args].join(' '), fero.spawn(file + ext, args, { stdin: 'pipe' })))
   try {
     await play({
-      servers: async (copies = 1) => {
+      servers: async (copies) => {
         const s = opened(new Servers('fero run', fero.spawn(FERO, ['run', `server${ext}`, '--copies', String(copies), '--as', RUN])))
         await s.sees(/^ready/)
         return s

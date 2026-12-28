@@ -79,8 +79,8 @@ test('each plant of the main thread\'s rules turns red at its row\'s monitor', a
   assert.match(await plantRed('main-wake.1:rust', 'base', [], 10), /^monitor: turn: server \d woke to nothing/)
 })
 
-test('J7 (open.6) off turns base red at open: a write in flight at destroy() goes on', async () => {
-  assert.match(await plantRed('open.6:ts', 'base'), /^monitor: open: server \d life \d+: its own write to srv\dx ended done, not destroyed/)
+test('J7 (open.6) off turns base red at open: a write in flight at close() goes on', async () => {
+  assert.match(await plantRed('open.6:ts', 'base'), /^monitor: open: server \d life \d+: its own write to srv\dx ended done, not closed/)
 })
 
 test('world.2 off: a planted seed gives two lines, and same-bytes is red', () => {

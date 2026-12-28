@@ -3,16 +3,17 @@
 // (`open.1`). A browser loads the client's open alone.
 //
 // In order: under a world, a name the world does not bind is refused `unbound` before any line
-// call or frame (`world.1`); the role; a server's options, checked against the founding the
-// shell gave (a live shell's founding holds its hosts, spec/SHELL.md 2.8); call 8, whose
-// options are `{ rows: false }` for a stream, else the empty object; and the open resolves once
-// kind 10 names its number, when the groups are held and applied (`open.2`). The handle is `{ name, set, remove, destroy
-// }`: `set` and `remove` are the client's array forms (API 3.4), each a write through the
-// life's client on the line (main.ts), on a holder of the handle's own made at its first
-// write. The handle has `data` too (2.8): the resource's rows as `data` reads them, one backed
-// source a name in a life, shared by its handles. destroy() answers the handle's writes in
-// flight `destroyed` and ends the handle; the last closes the resource (`open.6`), its source
-// disposed first.
+// call or frame (`world.1`); the config; the role; the keys this process already runs with; a
+// server's options, checked against the founding; the process's server, started when none runs
+// (shared.ts); call 8, whose options are `{ rows: false }` for a stream, else the empty object;
+// and the open resolves once kind 10 names its number, when the groups are held and applied
+// (`open.2`). The handle is `{ name, set, remove, close }`: `set` and `remove` are the
+// client's array forms (API 3.4), each a write through the life's client on the line (main.ts),
+// on a holder of the handle's own made at its first write. The handle has `data` too (2.8): the
+// resource's rows as `data` reads them, one backed source a name in a life, shared by its
+// handles. close() answers the handle's writes in flight `closed` and ends the handle; the
+// last closes the resource (`open.6`), its source disposed first, and the last of a process's
+// server ends the server before it resolves.
 //
 // `methods` (2.9): an object whose own values are functions, each the handler of the method
 // its key names, anything else refused `config`. A resource's table is given once a life: a
@@ -24,31 +25,27 @@
 // name in this life with another `rows`, after a close too, is `config`, naming both. A
 // stream's handle throws `no-rows` on `data` (`stream-rows.2`).
 //
-// This is one of the three places that ask whether a world is on (the server page's wall 4),
-// by `binds`, the binding check, which only it and world.ts name. A server's open no longer
-// asks more: outside a world it needs a running main thread, as under one. It also asks
-// `worldOn` for the config reader (config.ts; spec/SURFACE.md 5.7): outside a world an open's
-// `server`, and a client's `hosts`, may come from a flag, a variable or a `fero.opt.ts` file
-// too, each refused `config` in a wrong layer or with a bad value; a `server: false` from any
-// of them keeps the resource a client, a server's key in the call beside it refused `config`
-// (V4-10's pin); and a process key in the call unlike one this process runs with is refused
-// `config` (`config-cascade.3`); under a world the call is read alone, so a seed never reads
-// the machine's variables or files.
+// This is one of the three places that ask whether a world is on (the server page's wall 4): by
+// `binds`, the binding check, and by `worldOn`, since a world's runner has made the server, and
+// there the config is the call alone, so a seed never reads the machine's variables or files.
 import { rule } from '../client/src/rule.ts'
 import { binds, worldOn } from '../client/src/world.ts'
-import { PIN_HINT, openConfig, unlike } from './config.ts'
+import { type OpenConfig, PIN_HINT, PROCESS_KEYS, openConfig, outside, unlike } from './config.ts'
 import { FeroError, refused } from '../client/src/error.ts'
-import type { Opened, OpenOptions } from '../client/src/index.ts'
+import { type Opened, type OpenOptions, open as openClient, theClient } from '../client/src/index.ts'
 import type { Holder } from '../client/src/opens.ts'
-import { SERVER_KEYS, badName } from '../client/src/opening.ts'
+import { SERVER_KEYS, badName, serverKey } from '../client/src/opening.ts'
+import { liveClient } from '../client/src/live.ts'
 import { pathOf } from '../client/src/key.ts'
 import { type Ack, type Handle, asHandle, ended } from '../client/src/handle.ts'
 import { type Founding, type Main, currentMain } from './main.ts'
 import type { Handler } from './run.ts'
+import { clientFor, runsNow, startServer, startsNow } from './shared.ts'
+import { settingsNow } from './shell.ts'
 import type { Data } from './backing.ts'
 
-/** The keys a server's open takes. */
-const TAKEN = new Set(['server', 'listen', 'dir', 'copies', 'standbys', 'methods', 'rows'])
+/** The keys a server's open takes: the resource's, and what the process's server starts with. */
+const TAKEN = ['server', 'listen', 'copies', 'standbys', 'methods', 'rows', ...PROCESS_KEYS]
 
 /** A server's handle. */
 export interface ServerOpened {
@@ -59,27 +56,26 @@ export interface ServerOpened {
   set(path: readonly unknown[], value: unknown, opts?: unknown): Handle<Ack>
   /** The array form of a remove: `f.remove([k])`, an own ask. */
   remove(path: readonly unknown[], opts?: unknown): Handle<Ack>
-  /** Ends this handle, its writes in flight answered `destroyed`. Gives true the first time. */
-  destroy(): Promise<boolean>
+  /** Ends this handle, its writes in flight answered `closed`. Gives true the first time, once what its process shared has ended if it was the last. */
+  close(): Promise<boolean>
 }
 
 /** Whether the options make the open a server's (`open.1`). */
 const isServer = (o: Readonly<Record<string, unknown>>): boolean =>
-  o['server'] === true || (o['server'] !== false && SERVER_KEYS.some((k) => Object.hasOwn(o, k)))
+  o['server'] === true || (o['server'] !== false && serverKey(o) !== undefined)
 
 /**
  * A server's options, checked: the voters it asks for, or a FeroError `config` (pick 22). A
- * live shell's founding holds its hosts, each a voter; a world's holds none.
+ * live shell's founding holds its hosts, each a voter; a world's holds none; null is a server
+ * of its folder's own, which is one.
  */
-const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: Founding): number | FeroError => {
-  const voters = founding.voters
-  const live = founding.hosts !== undefined
+const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: Founding | null): number | FeroError => {
+  const voters = founding?.voters ?? 1
+  const live = founding === null || founding.hosts !== undefined
   const founded = `each group has ${live ? 'each host' : 'each of its world\'s servers'} as a voter, and a standby is not built yet`
   if (o['server'] !== undefined && o['server'] !== true) return refused('config', name, { detail: 'server that is not true', hint: 'Give server: true to serve, or open as a client.' })
-  for (const k of Object.keys(o)) {
-    if (k === 'data') return refused('config', name, { detail: 'a data seed', hint: 'Leave data out: a data seed is not built yet.' })
-    if (!TAKEN.has(k)) return refused('config', name, { detail: `the option ${k}`, hint: SERVER_KEYS.includes(k) ? `Leave ${k} out: it is not built yet.` : `Leave ${k} out: a server's open takes ${[...TAKEN].join(', ')}.` })
-  }
+  const k = outside(o, TAKEN)
+  if (k !== undefined) return refused('config', name, { detail: `the option ${k}`, hint: SERVER_KEYS.includes(k) ? `Leave ${k} out: it is not built yet.` : `Leave ${k} out: a server's open takes ${TAKEN.join(', ')}.` })
   if (o['listen'] !== undefined && typeof o['listen'] !== 'boolean') return refused('config', name, { detail: 'listen that is not true or false' })
   if (o['rows'] !== undefined && typeof o['rows'] !== 'boolean') return refused('config', name, { detail: 'rows that is not true or false' })
   if (o['rows'] === false && o['methods'] !== undefined) return refused('config', name, { detail: 'methods with rows: false' })
@@ -94,7 +90,7 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: 
   if (asked !== voters) {
     const key = solo !== null ? 'listen' : 'copies'
     const has = live ? `this cluster has ${voters} host${voters === 1 ? '' : 's'}` : `this world has ${voters}`
-    return refused('config', name, { detail: `${key} asks for ${asked} voter${asked === 1 ? '' : 's'}, and ${has}`, hint: `Open it as ${live ? 'its hosts found it' : 'the world is founded'}: ${founded}.` })
+    return refused('config', name, { detail: `${key} asks for ${asked} voter${asked === 1 ? '' : 's'}, and ${has}`, hint: founding === null ? `Start ${asked} servers with fero run --copies ${asked}; node alone runs one.` : `Open it as ${live ? 'its hosts found it' : 'the world is founded'}: ${founded}.` })
   }
   return asked
 }
@@ -139,47 +135,91 @@ export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Pr
   // The client pin (V4-10): `server: false` from a flag, a variable or a file, and a server's
   // key in the call, is refused naming both. Off, the open goes on as a client's, as `open.1` reads it.
   if (c.server === false && c.from !== undefined) {
-    const key = rule('config-cascade.2', () => SERVER_KEYS.find((k) => Object.hasOwn(call, k)), undefined)
+    const key = rule('config-cascade.2', () => serverKey(call), undefined)
     if (key !== undefined) return Promise.reject(refused('config', String(name), { detail: `${key} in the call makes a server, while server false from ${c.from} keeps it a client`, hint: PIN_HINT }))
   }
+  // A server that is starting settles what this process runs with, for either role. One that
+  // did not start leaves this open to its own settings.
+  const under = startsNow()
+  const again = (): Promise<ServerOpened | Opened> => fero(name, opts)
+  if (under !== null) return under.then(again, again)
   // Off, every open is a client's, whatever its options say.
-  if (!rule('open.1', () => isServer(o), false)) {
-    const seeds = c.seeds()
-    if (seeds instanceof FeroError) return Promise.reject(seeds)
-    const other = unlike({ project: c.project, me: o['me'], dir: o['dir'] }, String(name))
-    if (other !== null) return Promise.reject(other)
-    // Hosts from another layer win, and the call's rendezvous is passed over (SURFACE 5.7).
-    const given = seeds === undefined ? o : { ...o, hosts: seeds, rendezvous: undefined }
-    return import('../client/src/index.ts').then((client) => client.open(name, given as OpenOptions))
-  }
-  const other = unlike({ project: c.project, hosts: o['hosts'], me: o['me'], dir: o['dir'], listen: o['listen'] }, String(name))
-  if (other !== null) return Promise.reject(other)
-  return serve(name, o)
+  return rule('open.1', () => isServer(o), false) ? serve(name, o, c) : openHere(name, o, c)
 }
 
-/** A server's open, on this process's main thread. */
-const serve = (name: string, o: Readonly<Record<string, unknown>>): Promise<ServerOpened> => {
+/** What a key of the process's in the call may not be, unlike what this process runs with (`config-cascade.3`); null for none. */
+const clash = (name: string, c: OpenConfig, keys: readonly string[], more: Readonly<Record<string, unknown>> = {}): FeroError | null => {
+  // A world's server was made by its runner.
+  if (worldOn()) return null
+  const given = c.given(keys)
+  return given instanceof FeroError ? given : unlike({ ...given, ...more }, runsNow(), String(name))
+}
+
+/** A client's open, on this process's client (client/src/index.ts). */
+const openHere = (name: string, o: Readonly<Record<string, unknown>>, c: OpenConfig): Promise<Opened> => {
+  const seeds = c.seeds(settingsNow()?.rendezvous)
+  if (seeds instanceof FeroError) return Promise.reject(seeds)
+  const other = clash(name, c, ['project'])
+  if (other !== null) return Promise.reject(other)
+  // The project is the process's. Hosts from another layer win, and the call's rendezvous is
+  // passed over then (SURFACE 5.7). A client beside a server looks where that server is found.
+  const { project: _, ...rest } = o
+  return openClient(name, (seeds === undefined ? rest : { ...rest, hosts: undefined, rendezvous: undefined, ...seeds }) as OpenOptions, worldOn() ? theClient() : () => clientFor(c))
+}
+
+/** A server's open, on this process's main thread, started when there is none. */
+const serve = (name: string, o: Readonly<Record<string, unknown>>, c: OpenConfig): Promise<ServerOpened> => {
+  const listen = o['listen'] === undefined ? {} : { listen: o['listen'] }
+  const other = clash(name, c, PROCESS_KEYS, listen)
+  if (other !== null) return Promise.reject(other)
   const bad = badName(name)
   if (bad !== null) return Promise.reject(bad)
   const m = currentMain()
-  if (m === null) return Promise.reject(new Error('fero: no server\'s main thread runs in this process'))
+  if (m !== null) return openOn(m, name, o)
+  if (worldOn()) return Promise.reject(new Error('fero: no server\'s main thread runs in this process'))
+  const s = c.settings(liveClient()?.project)
+  if (s instanceof FeroError) return Promise.reject(s)
+  if (o['listen'] === false) return Promise.reject(refused('config', name, { detail: 'listen: false, which only a test world has yet', hint: 'Leave listen out: a live server always has its socket.' }))
+  // Checked before the start, so that a refused open starts nothing.
+  const asks = optionsOf(name, o, 'home' in s ? null : { voters: s.hosts.length, hosts: s.hosts })
+  if (asks instanceof FeroError) return Promise.reject(asks)
+  let started: Main | Promise<Main>
+  try { started = startServer(s, name) } catch (e) { return Promise.reject(e) }
+  return started instanceof Promise ? started.then((x) => openOn(x, name, o)) : openOn(started, name, o)
+}
+
+/** What a server's open asks for, checked; or a FeroError `config`. `founding` is null for a server of its folder's own, one voter. */
+const optionsOf = (name: string, o: Readonly<Record<string, unknown>>, founding: Founding | null): { readonly methods: Readonly<Record<string, Handler>> | null, readonly rows: boolean } | FeroError => {
+  const voters = votersOf(name, o, founding)
+  if (voters instanceof FeroError) return voters
+  const methods = methodsOf(name, o)
+  return methods instanceof FeroError ? methods : { methods, rows: o['rows'] !== false }
+}
+
+/** Opens `name` on the main thread `m`. */
+const openOn = (m: Main, name: string, o: Readonly<Record<string, unknown>>): Promise<ServerOpened> => {
   m.reacts()
-  const voters = votersOf(name, o, m.founding)
-  if (voters instanceof FeroError) return Promise.reject(voters)
-  const table = methodsOf(name, o)
-  if (table instanceof FeroError) return Promise.reject(table)
-  if (table !== null && m.holdsMethods(name)) {
+  const asks = optionsOf(name, o, m.founding)
+  if (asks instanceof FeroError) return Promise.reject(asks)
+  const { methods, rows } = asks
+  if (methods !== null && m.holdsMethods(name)) {
     return Promise.reject(refused('config', name, { detail: 'methods given twice in one life', hint: 'Give a resource its methods at its first open; open it again with none.' }))
   }
-  const rows = o['rows'] !== false
   const first = m.keepsRows(name)
   if (first !== undefined && first !== rows) {
     return Promise.reject(refused('config', name, { detail: `rows: ${String(rows)}, where its first open in this life gave rows: ${String(first)}` }))
   }
-  const opened = m.open(name, rows)
-  // Held from here: another handle's `destroy()` before this open resolves is not the last.
+  let opened: Promise<void>
+  try {
+    opened = m.open(name, rows)
+  } catch (e) {
+    // A fault of the line's. A server this open alone started has nothing to run for.
+    void m.rest()
+    throw e
+  }
+  // Held from here: another handle's `close()` before this open resolves is not the last.
   m.hold(name)
-  if (table !== null) m.giveMethods(name, table)
+  if (methods !== null) m.giveMethods(name, methods)
   // Off, the open resolves at call 8, before its groups are held and applied.
   const ready = rule('open.2', () => opened, Promise.resolve())
   return ready.then(() => handleOf(m, name))
@@ -191,7 +231,7 @@ const NO_DATA = 'Publish with set(): a stream keeps no rows to read, and its log
 /** Each server handle this process gave out, and whether it is still live: for `derive()`, which takes only those. */
 const handles = new WeakMap<object, { readonly name: string, readonly main: Main, live: () => boolean }>()
 
-/** The name of a server handle this process gave out on main thread `m` and has not destroyed, else null. */
+/** The name of a server handle this process gave out on main thread `m` and has not closed, else null. */
 export const serverName = (h: unknown, m: Main): string | null => {
   if (h === null || typeof h !== 'object') return null
   const x = handles.get(h)
@@ -203,10 +243,12 @@ const handleOf = (m: Main, name: string): ServerOpened => {
   let gone = false
   /** The handle's holder in the life's client, made at its first write. */
   let holder: Holder | null = null
+  /** What the handle answers once it, or its server, has ended. */
+  const over = (what: string): FeroError => refused('closed', name, { detail: `${what} on a ${gone ? 'closed handle' : 'handle of a stopped server'}` })
   const write = (path: unknown, type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
     const steps = pathOf(name, path)
     if (steps instanceof FeroError) return ended(name, false, steps)
-    if (gone || m.ended) return ended(name, false, refused('destroyed', name, { detail: gone ? 'a write on a destroyed handle' : 'a write after stop()' }))
+    if (gone || m.ended) return ended(name, false, over('a write'))
     const c = m.client()
     if (c === null) return ended(name, false, new Error('fero: this server life has no client for its own writes: its shell gave none'))
     // The line client routes every address to the line: the seed names no server.
@@ -216,7 +258,7 @@ const handleOf = (m: Main, name: string): ServerOpened => {
   const h: ServerOpened = {
     name,
     get data(): Data {
-      if (gone || m.ended) throw refused('destroyed', name, { detail: gone ? 'data on a destroyed handle' : 'data on a handle of a stopped server' })
+      if (gone || m.ended) throw over('data')
       // A stream keeps no rows to read (`stream-rows.2`). Off, its `data` is made as any
       // resource's, and reads none.
       if (rule('stream-rows.2', () => m.keepsRows(name) === false, false)) throw refused('no-rows', name, { detail: 'data on a resource opened with rows: false', hint: NO_DATA })
@@ -224,18 +266,18 @@ const handleOf = (m: Main, name: string): ServerOpened => {
     },
     set: (path, value, opts) => write(path, 'update', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),
-    destroy: (): Promise<boolean> => {
+    close: (): Promise<boolean> => {
       if (gone) return Promise.resolve(false)
       gone = true
       const last = m.release(name)
       const c = m.client()
       // Off, the writes in flight are left waiting and the resource stays open.
-      rule('open.6', () => {
-        if (holder !== null && c !== null) c.answerDestroyed(holder, last)
-        if (last) m.close(name)
-      })
+      const end = rule('open.6', () => {
+        if (holder !== null && c !== null) c.answerClosed(holder, last)
+        return last ? m.close(name) : null
+      }, null)
       if (holder !== null && c !== null) c.release(holder, last)
-      return Promise.resolve(true)
+      return end === null ? Promise.resolve(true) : end.then(() => true)
     },
   }
   handles.set(h, { name, main: m, live: () => !gone })

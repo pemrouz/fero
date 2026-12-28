@@ -6,11 +6,9 @@
 //                                       (config)
 //
 // The source and the target are server handles this process opened (`fero(name, { server:
-// true })`). `#groups` is opened as a system resource. Each apply there makes a notice, which
-// wakes the main thread whether or not something listens, so the deriver does not listen.
+// true })`).
 import { currentMain } from '../main.ts'
 import { serverName } from '../open.ts'
-import { GROUPS } from '../../client/src/key.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import { type Entry, type Runner, options, start } from './derive.ts'
 import { localOf } from './local.ts'
@@ -23,7 +21,7 @@ const live = new WeakMap<Main, Set<string>>()
 const RESOURCE_GROUPS = 2
 
 const notHandle = (what: string, name: string): FeroError =>
-  refused('bad-arg', name, { detail: `a ${what} that is not a live server handle of this process`, hint: 'Give derive() two handles from fero(name, { server: true }), not destroyed.' })
+  refused('bad-arg', name, { detail: `a ${what} that is not a live server handle of this process`, hint: 'Give derive() two handles from fero(name, { server: true }), not closed.' })
 
 /**
  * Runs `fn` once for each record of `source`, writing `target` through marked writes (API 3.11).
@@ -50,15 +48,13 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
   if (names.has(picked.name)) throw refused('bad-arg', into, { detail: `the deriver ${picked.name} already runs on this main thread`, hint: 'stop() the runner derive() gave first, and wait for it.' })
   names.add(picked.name)
   const mine = names
-  m.system(GROUPS)
   // The deriver holds both resources while it runs, as a handle does.
   m.hold(from)
   m.hold(into)
   const run = start({
     client: c,
     target: c.resource(into, ['line']),
-    groups: c.resource(GROUPS, ['line']),
-    local: localOf(m, into, GROUPS),
+    local: localOf(m, into),
     source: { name: from, id, groups: RESOURCE_GROUPS },
     feed: { nextSub: () => m.nextSub(), sub: (message, fed) => { m.sub(message, fed) }, close: (sub) => { m.unsub(sub) } },
     fn: fn as (e: Entry) => unknown,
@@ -70,7 +66,7 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
   const ended = (): void => {
     mine.delete(picked.name)
     untick()
-    for (const name of [from, into]) if (m.release(name)) m.close(name)
+    for (const name of [from, into]) if (m.release(name)) void m.close(name)
   }
   run.done.then(ended, (e: unknown) => {
     ended()

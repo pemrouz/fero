@@ -1,7 +1,6 @@
 // Adds up all wallets each time one changes.
 import { fero } from '../../server/index.ts'
 
-await fero.connect()
 const bank: any = await fero('bank')
 
 bank.data.all.money.connect((money: Record<string, number>) => {

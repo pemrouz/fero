@@ -1,6 +1,6 @@
 // J-open (server/DESIGN.md 5.3; 2.10): the open on Node, on a scripted line. A server marker
 // opens a server by call 8, anything else is the client's open (open.1); a server's open
-// resolves on kind 10 for its number, not at call 8 (open.2); destroy() closes at the last
+// resolves on kind 10 for its number, not at call 8 (open.2); close() closes at the last
 // handle (open.6); listen: false is one voter (open.8); under a world an unbound name is
 // refused before any call (world.1); and a server's options unlike the founding are refused
 // `config`.
@@ -25,7 +25,10 @@ test('a server marker opens a server by call 8; a bare name or server: false is 
     line.calls.length = 0
     // The client's open, with no client in this process: refused there, with no call 8.
     assert.match(code(await outcome(fero('totals'))), /no client runs in this process/)
-    assert.match(code(await outcome(fero('totals', { server: false, listen: false }))), /no client runs in this process/)
+    assert.match(code(await outcome(fero('totals', { server: false }))), /no client runs in this process/)
+    assert.match(code(await outcome(fero('totals', { server: undefined, dir: undefined }))), /no client runs in this process/, 'an option that is undefined is left out')
+    // server: false keeps it a client whatever else is given, and a client takes no option of a server's.
+    assert.match(String(await outcome(fero('totals', { server: false, listen: false }))), /a server's option on a client's open/)
     assert.deepEqual(line.calls, [])
     void p
   })
@@ -64,7 +67,7 @@ test('a second open while the first waits joins its wait, with no second call 8'
   })
 })
 
-test('destroy() ends one handle; the last closes the resource (open.6)', async () => {
+test('close() ends one handle; the last closes the resource (open.6)', async () => {
   await aroundMain({}, async (line, m) => {
     const p = fero('orders', { server: true })
     line.takes.push(take([OPENED, opened(1)]))
@@ -72,16 +75,16 @@ test('destroy() ends one handle; the last closes the resource (open.6)', async (
     const a = await outcome(p) as ServerOpened
     const b = await outcome(fero('orders', { server: true })) as ServerOpened
     line.calls.length = 0
-    assert.equal(await a.destroy(), true)
-    assert.equal(await a.destroy(), false)
+    assert.equal(await a.close(), true)
+    assert.equal(await a.close(), false)
     assert.deepEqual(line.calls, [], 'closed while a handle is left')
-    assert.equal(await b.destroy(), true)
+    assert.equal(await b.close(), true)
     assert.deepEqual(line.calls, [{ call: 'close', res: 1 }])
     assert.equal(m.number('orders'), undefined)
   })
 })
 
-test('destroy() while another open of the name waits is not the last: the resource stays open (open.6)', async () => {
+test('close() while another open of the name waits is not the last: the resource stays open (open.6)', async () => {
   await aroundMain({}, async (line, m) => {
     const p = fero('orders', { server: true })
     line.takes.push(take([OPENED, opened(1)]))
@@ -89,11 +92,11 @@ test('destroy() while another open of the name waits is not the last: the resour
     const a = await outcome(p) as ServerOpened
     line.calls.length = 0
     const q = fero('orders', { server: true })
-    assert.equal(await a.destroy(), true)
+    assert.equal(await a.close(), true)
     const b = await outcome(q) as ServerOpened
     assert.equal(b.name, 'orders')
     assert.deepEqual(line.calls, [])
-    assert.equal(await b.destroy(), true)
+    assert.equal(await b.close(), true)
     assert.deepEqual(line.calls, [{ call: 'close', res: 1 }])
   })
 })
@@ -157,15 +160,14 @@ test('a server\'s options unlike the founding, or not taken, are refused config'
     await refusedFor({ server: true, copies: 1 }, /copies asks for 1 voter, and this world has 3/)
     await refusedFor({ server: true, copies: 2 }, /copies 2/)
     await refusedFor({ server: true, standbys: 1 }, /standbys 1/)
-    await refusedFor({ server: true, data: { a: 1 } }, /a data seed/)
-    await refusedFor({ server: true, hosts: 's0' }, /the option hosts/)
+    await refusedFor({ server: true, data: { a: 1 } }, /the option data/)
     await refusedFor({ server: true, validation: {} }, /the option validation/)
     await refusedFor({ server: 'yes', listen: true }, /server that is not true/)
     await refusedFor({ server: true, listen: 'no' }, /listen that is not true or false/)
     await refusedFor({ server: true, listen: false, copies: 3 }, /copies 3 with listen: false/)
     assert.deepEqual(line.calls, [])
-    // As the world is founded, dir and methods are taken.
-    void fero('orders', { server: true, copies: 3, standbys: 0, dir: '/d', methods: {} })
+    // As the world is founded, methods are taken, and the process's keys are the runner's: passed over.
+    void fero('orders', { server: true, copies: 3, standbys: 0, project: 'p', hosts: ['h:1'], me: 0, dir: '/d', methods: {} })
     assert.deepEqual(line.names(), ['open'])
   })
 })
@@ -180,16 +182,15 @@ test('options that are not an object are refused config, an array too, with no c
   })
 })
 
-test('a server\'s name is refused bad-name when empty or fero\'s own; outside a world or with no main thread, refused', async () => {
+test('a server\'s name is refused bad-name when empty or fero\'s own, and refused in a world with no main thread', async () => {
   await aroundMain({}, async (line) => {
     assert.equal(code(await outcome(fero('', { server: true }))), 'bad-name')
     assert.equal(code(await outcome(fero('#sessions', { server: true }))), 'bad-name')
+    assert.equal(code(await outcome(fero('a\ud800', { server: true }))), 'bad-name', 'half a letter')
     assert.deepEqual(line.calls, [])
     useMain(null)
     assert.match(code(await outcome(fero('orders', { server: true }))), /no server's main thread runs/)
   })
-  // Outside a world the open asks no more: it needs a running main thread, as under one.
-  assert.match(code(await outcome(fero('orders', { server: true }))), /no server's main thread runs/)
 })
 
 test('a system resource opens with no handle, and its kind 10 is the main thread\'s own', async () => {

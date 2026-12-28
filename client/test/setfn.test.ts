@@ -241,7 +241,7 @@ test('F5: held, the read after the wait is made once the whole frame is folded, 
   void h
 })
 
-test('F5: a destroy() while set(fn) waits for the fold ends it destroyed, with nothing more sent, and the process waits no more (write-surface.9)', async () => {
+test('F5: a close() while set(fn) waits for the fold ends it closed, with nothing more sent, and the process waits no more (write-surface.9)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
   const w = f.data.connect()
@@ -257,17 +257,17 @@ test('F5: a destroy() while set(fn) waits for the fold ends it destroyed, with n
   await answer(s, writes(s)[0]!, { code: CONFLICT, current: at(b) })
   await settle()
   assert.equal(calls, 1, 'it waits for the fold')
-  await f.destroy()
+  await f.close()
   const e = await rejection(h)
   assert.ok(e instanceof FeroError)
-  assert.deepEqual([e.code, e.outcome, e.key], ['destroyed', 'refused', [K]])
+  assert.deepEqual([e.code, e.outcome, e.key], ['closed', 'refused', [K]])
   await settle()
   assert.equal(calls, 1, 'fn is not called again')
   assert.equal(writes(s).length, 1, 'no write after it')
   assert.equal(s.client.waits(), false, 'nothing holds the process')
 })
 
-test('F5: with two handles, a destroy() of the other leaves a waiting set(fn) waiting, and a destroy() of its own ends it destroyed (write-surface.9)', async () => {
+test('F5: with two handles, a close() of the other leaves a waiting set(fn) waiting, and a close() of its own ends it closed (write-surface.9)', async () => {
   const { s, f } = await start()
   const g = await opened(s)
   s.put({ [K]: { n: 1 } })
@@ -290,17 +290,17 @@ test('F5: with two handles, a destroy() of the other leaves a waiting set(fn) wa
   await answer(s, writes(s)[0]!, { code: CONFLICT, current: at(b) })
   await answer(s, writes(s)[1]!, { code: CONFLICT, current: at(b) })
   await settle()
-  await g.destroy()
+  await g.close()
   const e = await rejection(other)
   assert.ok(e instanceof FeroError)
-  assert.equal(e.code, 'destroyed', 'its own handle\'s destroy() ends it')
+  assert.equal(e.code, 'closed', 'its own handle\'s close() ends it')
   assert.equal(await settled(mine), false, 'the other handle\'s set(fn) still waits')
   const whole = s.subs.filter((x) => x.sub.selector === WHOLE && x.sub.group === 0).at(-1)!
   s.deltaOf(whole, [b])
   s.flush()
   await settle()
   assert.deepEqual(seen, [{ n: 1 }, { n: 5 }], 'it reads again once the fold has passed current')
-  assert.equal(theirs, 1, 'the destroyed one is not called again')
+  assert.equal(theirs, 1, 'the closed one is not called again')
   assert.equal(writes(s).length, 3, 'one write more, the waiting one\'s')
   assert.deepEqual(itemOf(writes(s)[2]!).write.change.value, { n: 6 })
   const b2 = s.put({ [K]: { n: 6 } })

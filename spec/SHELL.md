@@ -390,7 +390,7 @@ With async storage writes the leader sends its entries to the followers while it
 
 - **Node never calls `advance`**, which panics in this mode. It takes entries, the hard state and committed entries only from the two local messages, `MsgStorageAppend` and `MsgStorageApply`. The `Ready`'s own fields repeat them.
 - **A storage append** gives its rows in order: a cut row first when its entries replace a tail (`journal.7`), one row an entry (Raft's own empty one too), then a hard-state row if it has one. The copy's log takes them in the same step. It asks a flush when `must_sync` says so.
-- **Its answers wait**: the votes, the append answers, and the answer to Raft itself. They wait until the durable mark reaches the last row needing a flush that Node has handed out so far, this append's or an earlier one's. An append with no rows of its own waits too, since the port asks that every earlier append be on disk first and the answers keep their order. Then an answer to Raft itself steps back in, and each other goes to its peer. So nothing leaves before the term, vote or entry it rests on is on disk (`raft-term-vote.1`, `raft-log.8`), and the leader counts its own copy only once its flush has landed (`raft-commit.4`).
+- **Its answers wait**: the votes, the append answers and the answer to Raft itself. So do the votes a candidate asks for, which the port sends at once: asked before its new term is on disk, a crash could let it lead twice in it. They wait until the durable mark reaches the last row handed out that needs a flush. An append with no rows waits too, since the port wants every earlier append on disk first and the answers in order. Then Raft's own answer steps back in, and the rest go to their peers. So nothing leaves before the term, vote or entry it rests on is on disk (`raft-term-vote.1`, `raft-log.8`), and the leader counts its own copy only once its flush has landed (`raft-commit.4`).
 - **A storage apply** runs in the step, and its answer steps back in at once: an apply need not be on disk.
 
 A mark that falls, or that names a row not handed out, is a panic. The shell's one duty is to step `Durable` only after the flush (2.2).
@@ -638,7 +638,7 @@ An own ask has no other server to go to. One refused `retry`, `no-leader` or `mo
 
 #### Health
 
-Call 4 fills whole rows, in order, until one does not fit: the journal's durable mark, each group (role, term, the leader known, commit, applied), then each member link that is up. A server's handle reads it by `health()` (2.12): a leader is its place in `hosts` plus 1, or 0 for none known, and a row kind it does not know is passed over, since call 4 may grow (SHAPES 10.5). Nothing outside the process can read health, so the example's servers print it. Health in full is slice 2's (HEAL 2.17).
+Call 4 fills whole rows, in order, until one does not fit: the journal's durable mark, each group (role, term, the leader known, commit, applied), then each member link that is up. The shell reads it by `health()`: a leader is its place in `hosts` plus 1, or 0 for none known, and a row kind it does not know is passed over, since call 4 may grow (SHAPES 10.5). Health in full is slice 2's (HEAL 2.17).
 
 #### A main thread that falls behind
 
@@ -735,23 +735,20 @@ Slice 1's links are plain TCP; TLS for users comes with slice 7's door. A test b
 
 ### 2.12 The examples, the entry and the live client
 
-[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. `fero run` keeps the servers, and `22-by-hand` shows them without it. Node 22.17 refuses a `.ts` file, 22.18 does not.
+[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. `node` alone runs one server, `fero run` three; `22-by-hand` does without. Node 22.17 refuses a `.ts` file, 22.18 does not.
 
 An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Its check may also import `../lib.ts`. Wall 5 (`tools/walls.mjs`) holds that, so the packed test (2.13) points one path at the package. It runs `20-kill-a-server`.
 
-#### The entry and its handles
+#### The entry, and what a process shares
 
-`server/index.ts` is the package's entry on Node. It gives `fero`, `FeroError` and `op`; on `fero` sit (V5-60):
+`server/index.ts` is the package's entry on Node. It gives `fero`, `FeroError` and `op`. `fero(name, opts)` opens a resource; on it sit **`fero.derive(source, target, fn, opts)`**, a deriver, and **`fero.spawn(file, args, opts)`**, a child process (below) (V5-95).
 
-- **`fero.server({ project, hosts, me, dir })`** starts this process's one server on its main thread. `me` is its place in `hosts`, from 0. It resolves to a handle with `stop()` and `health()` (2.8), while its groups may still be electing: an open waits for them.
-- **`fero.connect(project)`** makes this process's one live client. It resolves to a handle with `close()`.
-- **`fero.derive(source, target, fn, opts)`** runs a deriver, and **`fero.spawn(file, args, opts)`** a child process (below).
+A process has one server and one client at most, and an app names neither. `server/shared.ts` starts each at the first open that needs it, with that open's keys ([CONFIG.md](CONFIG.md)), and later opens share it:
 
-The first two take keys from the call or another config layer ([SURFACE.md](SURFACE.md) 5.7).
-
-- A start that cannot be made rejects; it never throws. A second start is refused: `config` when a key is unlike the running one's (`config-cascade.3`), else a plain error that says one already runs.
-- A handle belongs to the server or link that made it, and never touches a later one. `stop()` and `close()` finish before they return; what is in flight ends `destroyed`.
-- After a stop, `stop()` and `health()` throw `fero: no server runs`. A second `close()` does nothing.
+- **The start.** The open is checked first. A start that cannot be made rejects it, and the next open, or one that waited, tries again.
+- **The last close.** Once no resource is open, a deriver's hold counted, the server or the client ends and lets the process go: its timers, links, lines and listeners. `close()` resolves after that; what is in flight ends `closed`. An open made in the same step joins, and nothing ends.
+- **Both in one process** end apart. A client's open there uses a socket.
+- **Ctrl-C**, or `SIGTERM`, stops a server cleanly and ends its process with 0 (`open.7`), unless the app listens for that signal itself: then the app ends the process, and the server stops as it exits.
 - A start on a dir whose holder was killed holds the JavaScript thread for up to a whole lease, about 10.5 s (2.4).
 
 #### The live client
@@ -763,17 +760,17 @@ The client is a step object with no socket or timer ([client/DESIGN.md](../clien
 - A link's `down` is said once. An `up` or a frame from a link that is gone is dropped.
 - It ticks the client each `TICK_MS`, 10. Keep it from 1 to 50: a longer tick makes lease renews and call deadlines late.
 
-`client/src/node.ts` is Node's half: `dial` (TCP, Nagle's wait off), `child` and `hold`. It alone may name `node:net` and `node:child_process`, and only `live.ts` and `server/spawn.ts` import it. A browser loads `client/` alone, so wall 6 keeps the import cone of `client/src/index.ts` free of `node:` modules and of any top-level `await`. Under a test world each of the three throws.
+`client/src/node.ts` is Node's half: `dial` (TCP, Nagle's wait off), `child` and `hold`. Only `live.ts` and `server/` import it, and it alone may name `node:net` and `node:child_process`, but for `net` in `server/folder.ts` ([cli/DESIGN.md](../cli/DESIGN.md) 2.2). A browser loads `client/` alone, so wall 6 keeps the import cone of `client/src/index.ts` free of `node:` modules and of any top-level `await`. Under a test world each of the three throws.
 
 #### What keeps a client's process alive
 
 The client's timers hold nothing, and a refused dial leaves no socket, so Node.js would exit while the app still waits. `live.ts` reads `Client.waits()` after each drain and tick, and keeps the process with `hold()`, a message port no one writes to, while it is true.
 
-- **What holds:** an open not settled; a write, a call or a `set(fn)` not ended; a `done` waiting for a selection here to reach it (`subscribe.25`); a `get()` with no answer; and any `connect()` link on a resource, from the call until its `disconnect()`, its handle's `destroy()` or the client's close, also while its server is gone (V5-63).
-- **What does not:** the client's own lease in `#sessions`, so an idle client lets its process end.
+- **What holds:** an open not settled; a write, a call or a `set(fn)` not ended; a `done` waiting for a selection here to reach it (`subscribe.25`); a `get()` with no answer; and any `connect()` link on a resource, from the call until its `disconnect()`, its handle's `close()`, also while its server is gone (V5-63).
+- **What does not:** a socket, or the client's own lease in `#sessions`, so an idle client lets its process end with nothing closed.
 - **The cost, taken by the owner:** a script that forgets to end its `connect()` never exits.
 
-A failed dial goes to the next seed after `AGAIN_MS`, 200 ms. An open has no deadline. A write never sent ends `timeout` after `WRITE_MS`, and a call after `CALL_MS`, both 10 s.
+A failed dial, or one not up after `DIAL_MS`, 5 s, goes to the next seed after `AGAIN_MS`, 200 ms. An open has no deadline. A write never sent ends `timeout` after `WRITE_MS`, and a call after `CALL_MS`, both 10 s.
 
 A client that reaches a server before that server's app has opened the resource is answered `retry` after 100 ms when the dir holds its id, and `wrong-cluster` when not; the dir holds it, by HEAL 2.13's pick, when its journal held rows of it at boot and its app has not closed it since.
 
@@ -996,7 +993,7 @@ Under `one` there is no front, hub, hand-off, frame in part or join, and each st
 #### Not built yet
 
 - **A resource with more groups than threads** (slice 3). Its groups would then share threads, at most ⌈G/T⌉ on one. That needs row numbers of G'p + g, for a G' fixed at the open, and a Node that holds several groups of one resource.
-- **A link's credits** (slice 4, [SURFACE.md](SURFACE.md) 5.19). A link's credit is one, but each thread has its own `flow` and ask inbox. Form 13, a link paused, and form 14, a link that may go on, are to go from the link thread to each thread with a sub on it, under `one` too.
+- **A link's credits** (slice 4, [SURFACE.md](SURFACE.md) 5.19). A link's credit is one, but each thread has its own `flow` and ask inbox. Forms 13 (a link paused) and 14 (it may go on) are to go from the link thread to each thread with a sub on it, under `one` too.
 - **Counts across a process's groups** (slice 2, [HEAL.md](HEAL.md) 2.5, 2.6, 2.8): how many snapshots load and how many groups pull back at once, and the watchdog's verdict. Each is kept on the front and handed out by forms 15 on.
 
 #### Open points and risks
@@ -1178,8 +1175,8 @@ A **pin** is a timed or counted reading in a fixed frame. Timed bars are judged 
 
 WSL2, Ubuntu 24.04, on mains power, nothing else open. Dirs and `fio`'s files sit on WSL2's own ext4 disk, never under `/mnt/`, which reaches Windows's disk through a file share. The owner runs `sh perf/laptop/run.sh setup`, then `part1`, then `part2`, or one step by name ([README](../perf/laptop/README.md)). `CLOUD=1` is a dry run elsewhere, never read as the laptop's.
 
-- **The full check**, before each timed run: twelve samples 5 s apart, WSL2's 1-minute load under 0.5 and Windows's processor time under 10 % in each, on mains power before and after. A busy sample starts the minute again; after ten minutes the step stops. WSL2's load does not see Windows, so both are read. P4's many short runs take a quicker check, since a busy laptop cannot turn P4's miss into a pass. The floors never do: a busy laptop raises C and so loosens PERF-08's bar.
-- **The clock.** The steady and wall clocks are read against `CLOCK_MONOTONIC_RAW` over each check and each whole step. Off by more than 0.1 % of the span, or 0.1 s when that is more, stops the step and nothing it wrote is read. WSL2's clock has run 10 % fast, and Windows's time service steps it back about 3.3 s about every nine hours; a step stopped so is run again.
+- **The full check**, before each timed run and after a `sync`: twelve samples 5 s apart, WSL2's 1-minute load under 0.5 and Windows's processor time under 10 % in each, on mains power before and after. A busy sample starts the minute again; after ten minutes the step stops. WSL2's load does not see Windows. P4's many short runs take a quicker check, since a busy laptop cannot turn P4's miss into a pass. The floors never do: a busy laptop raises C and so loosens PERF-08's bar.
+- **The clock.** The steady and wall clocks are read against `CLOCK_MONOTONIC_RAW` over each check, between a series' runs and each step. Off by more than 0.1 % of the span, or 0.1 s when that is more, stops the step and nothing it wrote is read. WSL2's clock has run 10 % fast, and Windows's time service steps it back about 3.3 s about every nine hours; a step stopped so is run again.
 
 A finished step leaves a done mark and is skipped; remove the mark to read it again.
 
@@ -1215,7 +1212,7 @@ What the server pins share: three `bare` servers on loopback, both groups' leade
 | **PK3 to PK6** | The same script | 2.437, 4.278, 32.2 ns, 1.268 (V5-48) | the same | 2.80 and 1.39 over (PK3, PK6); 4.02 and 25.6 ns hold (PK4, PK5) |
 | RT2 | Three servers for 24 h at 1,000 writes a second, and 10 minutes at 50,000: the recorder's share of a core, its bytes a day | recorded | Not built yet | |
 
-The readings on shared threads, beside the build before them and one kernel thread, are in [2026-12-23](../perf/laptop/results/2026-12-23/README.md); the others in [2026-12-20](../perf/laptop/results/2026-12-20/README.md) and [2026-12-21](../perf/laptop/results/2026-12-21/README.md).
+The readings on shared threads, beside the build before them and one kernel thread, are in [2026-12-23](../perf/laptop/results/2026-12-23/README.md); [STATUS](../STATUS.md) lists the others.
 
 #### The server pins
 
@@ -1244,7 +1241,7 @@ On the laptop it named server 1's one kernel thread, at 3.6 to 3.9 µs a write, 
 
 #### Turns of builds and thread settings
 
-`sh perf/pins/turns.sh <out> <pin> <form>...` runs a pin, or `addon:<row>`, in rounds: `base` (a build `perf/pins/keep.sh` kept, of this tree or a commit, named by `TURNS_BASE`), `kept-<c>` (another, in `TURNS_KEPT`), `one`, `group`, `shared` or `tree`, each with `+meter` if wanted, or `+own`, the measured server alone on half the processors. Only the server or its dials differ, never `load`, the TypeScript or the cargo profile (release). A build's folder may hold `dials`, one line: that form's `PINS_DIALS` (the addon's `ADDON_DIALS`). A form holds against the base of its kind (with `TURNS_CHAIN=1`, the form before it, so one sitting judges each step of a round) when its middle is no worse than the base's worst; a void run, as `turns.py` calls one, leaves its form unjudged on that row, and no run replaces it. Each pin's own bar is read too, P4's over a form's runs pooled. A run whose servers' `node-<E>-<k>` files name another thread setting than the one asked ends `FAIL`.
+`sh perf/pins/turns.sh <out> <pin> <form>...` runs a pin, or `addon:<row>`, in rounds, each from the next form: `base` (a build `perf/pins/keep.sh` kept, of this tree or a commit, named by `TURNS_BASE`), `kept-<c>` (another, in `TURNS_KEPT`), `one`, `group`, `shared` or `tree`, each with `+meter` if wanted, or `+own`, the measured server alone on half the processors. Only the server or its dials differ, never `load`, the TypeScript or the cargo profile (release). A build's folder may hold `dials`, one line: that form's `PINS_DIALS` (the addon's `ADDON_DIALS`). A form holds against the base of its kind (with `TURNS_CHAIN=1`, the form before it, so one sitting judges each step of a round) when its middle is no worse than the base's worst; a void run, as `turns.py` calls one, leaves its form unjudged on that row, and no run replaces it. Each pin's own bar is read too (P4's pooled). A run whose servers' `node-<E>-<k>` files name another thread setting than the one asked ends `FAIL`.
 
 With `one+meter` and `group+meter` or `shared+meter` it also says whether the work split, on each server: (a) each of the pin's two group threads (under `shared`, those `bare`'s `seats` line names) applies 35 to 65 % of the records; (b) the busiest kernel thread's work a write is at most 60 % of `one`'s; (c) the kernel threads' summed work, empty ones too, is at most 1.3 times `one`'s. The comparison behind V5-71 is in [perf/threads](../perf/threads/RESULTS.md).
 
@@ -1256,7 +1253,7 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 
 #### What is owed
 
-- **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 % but slows P4's plain case, and is kept by V5-82 ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)). The journal is its next limit, after delivery's design round.
+- **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 % but slows P4's plain case, and is kept by V5-82 ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)). The disk its servers share is its next limit ([probes/disk](../probes/disk/README.md)).
 - **PERF-11's round** (V5-63): every link gets a frame for every batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time. Two cuts at the work a frame read no better. Delivery's three steps ([client DESIGN](../client/DESIGN.md) 2.10) took PERF-11 from 611,556 to 837,694 on the laptop (V5-91), and a 5 ms wait before a delivery to 1,154,120 (V5-92; [2026-12-27](../perf/laptop/results/2026-12-27/README.md)).
 - **P4's round** (V5-63): takes filled 89 % of the main thread's windows, each waiting for its threads to be scheduled. Its cut, the take made ahead (2.15), read the plain case from 0.8235 to 0.3005 ms on the laptop, each run better, but PERF-11 5 % lower at smaller batches; V5-85 keeps it against the rule ([2026-12-25](../perf/laptop/results/2026-12-25/README.md)).
 - **Later** (V5-63): PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.

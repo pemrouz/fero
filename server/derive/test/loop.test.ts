@@ -1,12 +1,10 @@
-// R-loop (server/derive/DESIGN.md 5.4): the deriver's lives, on the client's scripted server,
-// the hand-made `#groups` and a hand-made source behind a stub of call
-// 3. Each test names the rule it holds; tools/bite.mjs switches each off in turn and
+// R-loop (server/derive/DESIGN.md 5.4): the deriver's lives, on the client's scripted server, a
+// hand-made copy of the target and a hand-made source behind a stub of call 3. Each test names the rule it holds; tools/bite.mjs switches each off in turn and
 // needs some test here red.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type Script, settle, settled } from '../../../client/test/script.ts'
+import { Script, opened, settle, settled } from '../../../client/test/script.ts'
 import { type Opened } from '../../../client/src/index.ts'
-import { GROUPS } from '../../../client/src/key.ts'
 import { EXPIRED, RETRY } from '../../../client/src/codec/code.ts'
 import { FeroError } from '../../../client/src/error.ts'
 import { type Change } from '../../../client/src/codec/change.ts'
@@ -14,10 +12,10 @@ import { type Sub } from '../../../client/src/codec/flow.ts'
 import { soon } from '../../../client/src/world.ts'
 import { versionText } from '../../../client/src/codec/version.ts'
 import { slotOfText } from '../../../client/src/codec/slot.ts'
-import { type Groups, server } from './groups.ts'
+import { QUEUE_MOST } from '../../../client/src/queue.ts'
+import { Copy } from './copy.ts'
 import { SRC, Source, field, set } from './source.ts'
-import { hid, namePart, partitionOf, sid } from '../issue.ts'
-import { claimRow, homeSlot } from '../marks.ts'
+import { hid, homeSlot, namePart } from '../issue.ts'
 import { type Entry, type Loop, options, start } from '../derive.ts'
 import { type Fed, type Feed } from '../reader.ts'
 
@@ -53,7 +51,7 @@ const OUT = ((): string => {
 
 interface World {
   s: Script
-  g: Groups
+  g: Copy
   t: Opened
   src: Source
   loop: Loop
@@ -61,19 +59,20 @@ interface World {
   printed: unknown[]
   /** Codes the target answers its next marked writes with, in order; `done` after. */
   codes: number[]
-  /** What `go` holds back: `#groups`' answers, the takes, the target's answers. */
-  hold: { groups: boolean, takes: boolean, target: boolean }
+  /** Whether `go` holds back the target's answers. */
+  hold: boolean
 }
 
 /** A deriver `NAME` into `totals` from the source, running `fn`. */
 const world = async (fn: (e: Entry, w: World) => unknown, o: { before?: (w: Omit<World, 'loop'>) => void } = {}): Promise<World> => {
-  const { s, g, t } = await server()
-  const base = { s, g, t, src: new Source(), said: [] as string[], printed: [] as unknown[], codes: [] as number[], hold: { groups: false, takes: false, target: false } }
+  const s = new Script()
+  const t = await opened(s, TARGET)
+  s.auto.writes = false
+  const base = { s, g: new Copy(), t, src: new Source(), said: [] as string[], printed: [] as unknown[], codes: [] as number[], hold: false }
   o.before?.(base)
-  g.take()
   const w = base as World
   w.loop = start({
-    client: s.client, target: s.client.resource(TARGET, ['a']), groups: s.client.resource(GROUPS, ['a']), local: g.local,
+    client: s.client, target: s.client.resource(TARGET, ['a']), local: base.g.local,
     source: { name: SOURCE, id: SRC, groups: 2 }, feed: w.src, fn: (e) => fn(e, w), name: NAME,
     print: (_where, e) => { w.printed.push(e) }, say: (line) => { w.said.push(line) },
   })
@@ -102,15 +101,13 @@ const answerTarget = (w: World): void => {
   w.s.flush()
 }
 
-/** Rounds of the client, `#groups`' and the target's answers, a take and the source's batches. */
+/** Rounds of the client, the target's answers and the source's batches. */
 const go = async (w: World, rounds = 24): Promise<void> => {
   for (let i = 0; i < rounds; i++) {
     w.s.pump()
     await settle()
-    if (!w.hold.groups) w.g.answer()
-    if (!w.hold.target) answerTarget(w)
+    if (!w.hold) answerTarget(w)
     await settle()
-    if (!w.hold.takes) w.g.take()
     w.src.serve()
     await settle()
   }
@@ -119,10 +116,10 @@ const go = async (w: World, rounds = 24): Promise<void> => {
 /** The pause between lives, passed. */
 const pause = (w: World): void => { w.loop.tick(Number.MAX_SAFE_INTEGER) }
 
-/** A bare mark at home for source slot `s` naming record `q`: what a life that ran it leaves. */
-const ranTo = (g: Groups, s: number, q: number): void => {
-  g.marks = g.marks.filter((m) => !(m.slot === HOME && m.stream === sid(H, s)))
-  g.marks.push({ slot: HOME, stream: sid(H, s), mark: BigInt(q) * 256n + 255n })
+/** The done mark of source slot `s` naming record `q`: what a life that ran it leaves. */
+const ranTo = (g: Copy, s: number, q: number): void => {
+  g.marks = g.marks.filter((m) => m.stream !== hid(H, s))
+  g.marks.push({ slot: HOME, stream: hid(H, s), mark: BigInt(q) * 256n + 255n })
 }
 
 /** The cursor a SUB names, slot by slot. */
@@ -160,8 +157,7 @@ test('a life subscribes once a source group, log mode, from the marks; a group w
     assert.equal(x.sub.selector, 1, 'the whole resource')
     assert.deepEqual(x.sub.resource, SRC)
   }
-  // Mark (5, 255) names record 5, which runs again: the cursor is 4 (2.4 step 4).
-  assert.deepEqual(cursorOf(g0), [[SA0, 4]])
+  assert.deepEqual(cursorOf(g0), [[SA0, 5]], 'the record its done mark names')
   assert.deepEqual(cursorOf(g1), [[2048, 0]], 'never empty: an empty cursor reads from now')
   assert.notEqual(g0.sub.sub, g1.sub.sub)
   await w.loop.stop()
@@ -170,12 +166,12 @@ test('a life subscribes once a source group, log mode, from the marks; a group w
 test('fn runs once a change record, in order, with e; records at or below the cursor, outcomes and records again do not run it', async () => {
   const seen: Entry[] = []
   const w = await world((e) => { seen.push(e) }, { before: (b) => {
-    ranTo(b.g, SA0, 2)
+    ranTo(b.g, SA0, 1)
     b.src.commit(0, [set(A0, 1), set(A0, 2), set(A0, { n: 3 }), { outcome: A1 }, field(A1, 'f', 4)])
     b.src.commit(1, [set(B0, 5)])
   } })
   await go(w, 8)
-  // The cursor at A0 is 1: record 1 is dropped, 2 runs again, then 3; A1's outcome only moves its place.
+  // The cursor at A0 is 1: record 1 is dropped, 2 and 3 run; A1's outcome only moves its place.
   assert.deepEqual(seen.map((e) => [e.partition, e.version, e.value]), [
     [A0, versionText(0, 2), 2], [A0, versionText(0, 3), { n: 3 }], [A1, versionText(0, 2), undefined], [B0, versionText(0, 1), 5],
   ])
@@ -272,12 +268,12 @@ test('expired: the marks are read again; at or past the earliest kept record the
   const runs: string[] = []
   const w = await world((e) => { runs.push(e.version) }, { before: (b) => { ranTo(b.g, SA0, 2) } })
   await go(w, 6)
-  const marksRead = w.g.log.filter((x) => x === 'marks').length
-  // Another life (the running twin) ran records 3 to 6 meanwhile: its marks rise.
-  ranTo(w.g, SA0, 6)
+  const marksRead = w.g.asked('marks')
+  // Another life (the running twin) ran records 3 to 5 meanwhile: its done mark rises.
+  ranTo(w.g, SA0, 5)
   w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
   await go(w, 10)
-  assert.equal(w.g.log.filter((x) => x === 'marks').length, marksRead + 1, 'read again')
+  assert.equal(w.g.asked('marks'), marksRead + 1, 'read again')
   assert.ok(!w.g.log.includes('point'), 'past the cut at the first read: no fresh point')
   assert.equal(w.loop.counts.lives, 2, 'a new life at once, with no pause')
   assert.equal(w.loop.counts.expired, 0)
@@ -305,12 +301,12 @@ test('expired below the earliest kept record stops for good, one line, and never
 })
 
 test('a name part another name holds stops the deriver for good', async () => {
-  const w = await world(() => undefined, { before: (b) => { b.g.put(partitionOf(TARGET, H), claimRow(H), { name: 'another' }) } })
+  const w = await world(() => undefined, { before: (b) => { b.g.marks = [{ slot: (HOME + 1) % 4096, stream: hid(H, 3), mark: 511n }] } })
   await go(w, 10)
   assert.ok(await settled(w.loop.done), 'stopped')
   assert.equal(w.loop.counts.lives, 0)
   assert.deepEqual(w.src.subs, [], 'no SUB')
-  assert.match(w.said[0] as string, /stopped: .*another/)
+  assert.match(w.said[0] as string, /stopped: .*another name/)
 })
 
 test('stop() ends the life, or the pause, starts none and resolves; the old issuer stops first', async () => {
@@ -341,7 +337,7 @@ test('stop() ends the life, or the pause, starts none and resolves; the old issu
   assert.equal(p.loop.counts.lives, 1)
 })
 
-// Each test below fails with a mistake planted in the loop that no test above catches (6.3).
+// Each test below fails with a mistake planted in the loop that no test above catches.
 
 /** A handle's refusal code, or `done`. */
 const codeOf = async (p: PromiseLike<unknown>): Promise<string> => {
@@ -353,32 +349,55 @@ const codeOf = async (p: PromiseLike<unknown>): Promise<string> => {
   }
 }
 
-/** The bare marks sent, as [output slot, number]. */
-const bares = (s: Script, done = false): [number, bigint][] =>
-  s.got.filter((g) => g.ask.kind === 'write' && g.ask.item?.kind === 'mark' && ((g.ask.numbers.stream & (1n << 62n)) !== 0n) === done)
+/** The done marks sent, as [output slot, number]. */
+const dones = (s: Script): [number, bigint][] =>
+  s.got.filter((g) => g.ask.kind === 'write' && g.ask.item?.kind === 'mark')
     .map((g) => [(g.ask.item as { slot: number }).slot, g.ask.numbers.number as bigint])
 
-test('a record\'s joins are answered before the next record runs; its writes are not awaited', async () => {
+test('a record\'s writes are not awaited: the next runs while they are open', async () => {
   const runs: string[] = []
   const w = await world((e, x) => {
     runs.push(e.version)
     x.t.set([OUT], e.value, { from: e }).then(undefined, () => undefined)
   })
-  await go(w, 8)
-  assert.equal(w.loop.counts.lives, 1)
-  // The join of OUT's slot waits on `#groups`, which does not answer.
-  w.hold.groups = true
+  w.hold = true
   w.src.commit(0, [set(A0, 1), set(A0, 2)])
-  await go(w, 8)
-  assert.deepEqual(runs, [versionText(0, 1)], 'record 2 waits on record 1\'s join')
-  // The target holds its answers: no write is answered, yet each record runs.
-  w.hold.target = true
-  w.hold.groups = false
   await go(w, 8)
   assert.deepEqual(runs, [versionText(0, 1), versionText(0, 2)])
   assert.deepEqual(writes(w.s), [[OUT, 256n], [OUT, 512n]])
-  assert.ok(w.s.got.filter((g) => g.ask.item?.kind === 'write' && g.ask.numbers.mark === true).every((g) => !g.answered), 'none answered')
+  assert.ok(w.s.got.filter((g) => g.ask.item?.kind === 'write').every((g) => !g.answered), 'none answered')
   await w.loop.stop()
+})
+
+test('no record runs while as many writes wait for their answers as a client may hold; an answer lets the next run (srchi-marks.13)', async () => {
+  let runs = 0
+  const w = await world((e, x) => {
+    runs++
+    x.t.set([OUT], e.value, { from: e }).then(undefined, () => undefined)
+  })
+  w.hold = true
+  w.src.commit(0, Array.from({ length: QUEUE_MOST + 10 }, (_, i) => set(A0, i)))
+  await go(w, 200)
+  assert.equal(runs, QUEUE_MOST)
+  assert.equal(w.loop.lag, 10, 'the rest wait to be run')
+  w.hold = false
+  await go(w, 24)
+  assert.equal(runs, QUEUE_MOST + 10)
+  assert.equal(w.loop.lag, 0)
+  assert.equal(w.loop.counts.lives, 1)
+  await w.loop.stop()
+})
+
+test('stop() while the loop waits for room ends the life at once', async () => {
+  const w = await world((e, x) => { x.t.set([OUT], e.value, { from: e }).then(undefined, () => undefined) })
+  w.src.commit(0, Array.from({ length: QUEUE_MOST + 10 }, (_, i) => set(A0, i)))
+  w.hold = true
+  await go(w, 200)
+  assert.equal(w.loop.lag, 10, 'it waits')
+  let over = false
+  void w.loop.stop().then(() => { over = true })
+  await settle()
+  assert.ok(over, 'the writes still wait for their answers')
 })
 
 test('fn\'s throw from a plain function ends the life, printed (derive-loop.9)', async () => {
@@ -457,12 +476,12 @@ test('a SUB the server ends while fn waits ends the life at once; fn\'s later wr
   await w.loop.stop()
 })
 
-test('a bare mark goes only once the reader is caught up; e is no use once fn has settled', async () => {
+test('few records behind, a done mark goes only once the reader is caught up; e is no use once fn has settled', async () => {
   let last: Entry | null = null
   const w = await world((e) => { last = e }, { before: (b) => { b.src.commit(0, [set(A0, 1), set(A0, 2)]) } })
   await go(w, 8)
-  // Record 1 ran with record 2 queued: no bare mark for it; record 2 left the reader caught up.
-  assert.deepEqual(bares(w.s), [[HOME, 2n * 256n + 255n]])
+  // Record 1 ran with record 2 queued: no mark for it; record 2 left the reader caught up.
+  assert.deepEqual(dones(w.s), [[HOME, 2n * 256n + 255n]])
   // The last record's e, with no record after it.
   assert.equal(await codeOf(w.t.set([OUT], 1, { from: last as unknown as Entry })), 'bad-arg')
   await w.loop.stop()
@@ -488,10 +507,10 @@ test('an on-row refusal nobody awaited prints one line and the life goes on', as
 })
 
 test('a start that fails tries again after the pause', async () => {
-  const w = await world(() => undefined, { before: (b) => { b.g.codes.push(124) } })
+  const w = await world(() => undefined, { before: (b) => { b.g.faults.push(new Error('the copy does not read')) } })
   await go(w, 8)
   assert.equal(w.loop.counts.lives, 0)
-  assert.match(w.said[0] as string, /could not start a life/)
+  assert.match(w.said[0] as string, /could not start a life: the copy does not read; it tries again/)
   assert.equal(await settled(w.loop.done), false)
   pause(w)
   await go(w, 10)
@@ -502,11 +521,11 @@ test('a start that fails tries again after the pause', async () => {
 
 test('expired stops when any slot field 4 names is below it, even by one (derive-loop.7, .8)', async () => {
   const w = await world(() => undefined, { before: (b) => {
-    ranTo(b.g, SA0, 6)
-    ranTo(b.g, SA1, 5)
+    ranTo(b.g, SA0, 5)
+    ranTo(b.g, SA1, 4)
   } })
   await go(w, 6)
-  // A0 has read to 5 and A1 to 4; the oldest place kept is 5 at both.
+  // The oldest place kept is 5 at both.
   w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }, { slot: SA1, at: { epoch: 0, seq: 5 } }] })
   await go(w, 10)
   assert.equal(w.loop.counts.expired, 1)
@@ -523,36 +542,6 @@ test('an expired end that jumps says so in one line (derive-loop.7)', async () =
   assert.equal(w.said.length, 1)
   assert.match(w.said[0] as string, /no longer keeps records from its place/)
   await w.loop.stop()
-})
-
-test('stop() settles while a start waits on a take or a life on a join, and writes nothing after; lag is 0', async () => {
-  // The start's barrier waits on a take that does not come.
-  const w = await world(() => undefined, { before: (b) => { b.hold.takes = true } })
-  await go(w, 8)
-  assert.ok(w.g.log.some((x) => x.startsWith('write ')), 'the home row went')
-  const stopped = w.loop.stop()
-  await go(w, 2)
-  assert.ok(await settled(stopped))
-  w.hold.takes = false
-  await go(w, 8)
-  assert.ok(!w.g.log.includes(`write ${claimRow(H)}`), 'no claim after the stop')
-  assert.equal(w.loop.counts.lives, 0)
-  // The start's home row, which `#groups` does not answer.
-  const h = await world(() => undefined, { before: (b) => { b.hold.groups = true } })
-  await go(h, 8)
-  assert.ok(await settled(h.loop.stop()))
-  // A life whose record waits on its join.
-  const j = await world((e, x) => { x.t.set([OUT], 1, { from: e }).then(undefined, () => undefined) })
-  await go(j, 8)
-  j.hold.groups = true
-  j.src.commit(0, [set(A0, 1), set(A0, 2)])
-  await go(j, 6)
-  assert.equal(j.loop.lag, 1)
-  const halted = j.loop.stop()
-  await go(j, 2)
-  assert.ok(await settled(halted))
-  assert.equal(j.loop.lag, 0)
-  assert.deepEqual(j.src.live(), [])
 })
 
 /** What rejected with no handler while `run` went, which ends a live server's process. */
@@ -596,19 +585,6 @@ test('no record runs once its life has ended, whichever microtask the end comes 
   }
 })
 
-test('stop() while the home row is under way: its answer comes with the row applied, and no claim follows (2.1)', async () => {
-  const w = await world(() => undefined, { before: (b) => { b.hold.groups = true } })
-  await go(w, 4)
-  assert.ok(await settled(w.loop.stop()))
-  // One take brings the row and the answer, as on the server that leads `#groups`.
-  w.g.answer()
-  w.g.take()
-  w.hold.groups = false
-  await go(w, 8)
-  assert.ok(w.g.log.some((x) => x.startsWith('write home:')), 'the home row was already sent')
-  assert.ok(!w.g.log.includes(`write ${claimRow(H)}`), 'nothing is written after the stop')
-})
-
 test('fn that stops its deriver and then writes sends nothing: the write is refused (2.1)', async () => {
   const said: unknown[] = []
   const w = await world((e, x) => {
@@ -616,7 +592,6 @@ test('fn that stops its deriver and then writes sends nothing: the write is refu
     x.t.set([OUT], e.value, { from: e }).then(() => { said.push(e.value) }, () => { said.push('refused') })
   })
   await go(w, 8)
-  // Record 1 joins the slot, so record 2's write has nothing to wait for.
   for (const v of [1, 2]) {
     w.src.commit(0, [set(A0, v)])
     await go(w, 8)
@@ -625,25 +600,6 @@ test('fn that stops its deriver and then writes sends nothing: the write is refu
   const sent = w.s.got.map((x) => x.ask.item).filter((i) => i?.kind === 'write' && i.write.change.rows[0] === OUT)
   assert.equal(sent.length, 1, 'the write made after the stop was sent')
   assert.deepEqual(said, [1, 'refused'])
-})
-
-test('stop() while the claim is under way: another process of the name wins it, and no home row is written again (2.1)', async () => {
-  const w = await world(() => undefined)
-  const claims = (): boolean => w.s.got.some((x) => x.ask.item?.kind === 'write' && x.ask.item.write.change.rows[1] === claimRow(H))
-  for (let i = 0; i < 20 && !claims(); i++) {
-    w.g.answer()
-    w.g.take()
-    await settle()
-    w.s.pump()
-  }
-  assert.ok(claims(), 'the claim is sent')
-  // The other process's claim commits first, and the stop comes before this one's answer.
-  w.g.put(partitionOf(TARGET, H), claimRow(H), { name: NAME })
-  assert.ok(await settled(w.loop.stop()))
-  const at = w.g.log.length
-  await go(w, 8)
-  const after = w.g.log.slice(at).filter((x) => x.startsWith('write '))
-  assert.deepEqual(after, [`write ${claimRow(H)}`], 'nothing but the claim already sent is written after the stop')
 })
 
 test('a SUB that throws closes the life\'s SUBs already open before the throw goes on', async () => {
@@ -669,7 +625,7 @@ test('a deriver stopped, then started again under its name on the same client, t
   assert.ok(await settled(w.loop.stop()))
   w.src.commit(0, [set(A0, 2)])
   const again = start({
-    client: w.s.client, target: w.s.client.resource(TARGET, ['a']), groups: w.s.client.resource(GROUPS, ['a']), local: w.g.local,
+    client: w.s.client, target: w.s.client.resource(TARGET, ['a']), local: w.g.local,
     source: { name: SOURCE, id: SRC, groups: 2 }, feed: w.src, fn: (e) => { w.t.set([OUT], 2, { from: e }).then(undefined, () => undefined) }, name: NAME,
     print: (_where, e) => { w.printed.push(e) }, say: (line) => { w.said.push(line) },
   })
@@ -680,7 +636,7 @@ test('a deriver stopped, then started again under its name on the same client, t
   assert.ok(await settled(again.stop()))
 })
 
-// ---- The done stream and the fresh read before a stop (the page's 6.5) ----
+// ---- The fresh read before a stop (2.7) ----
 
 test('expired: a read below the cut is made again at a fresh point of the target; a done mark there past the cut, it jumps (derive-loop.6, .7)', async () => {
   const runs: string[] = []
@@ -689,16 +645,16 @@ test('expired: a read below the cut is made again at a fresh point of the target
   // The twin ran records 3 to 6, each write of them answered, and its done mark landed; this
   // server's copy applies it only by the point.
   w.g.points.push(() => {
-    w.g.marks.push({ slot: HOME, stream: hid(H, SA0), mark: 6n * 256n + 255n })
+    ranTo(w.g, SA0, 6)
     return true
   })
   w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 6 } }] })
   await go(w, 10)
-  assert.equal(w.g.log.filter((x) => x === 'point').length, 1, 'one fresh point')
+  assert.equal(w.g.asked('point'), 1, 'one fresh point')
   assert.equal(w.loop.counts.expired, 0, 'no stop')
   assert.equal(w.loop.counts.jumps, 1)
   const g0 = w.src.live().find((x) => x.sub.group === 0) as { sub: Sub }
-  assert.deepEqual(cursorOf(g0), [[SA0, 6]], 'the done mark\'s record, not the one before it')
+  assert.deepEqual(cursorOf(g0), [[SA0, 6]])
   w.src.commit(0, [set(A0, 1), set(A0, 2), set(A0, 3), set(A0, 4), set(A0, 5), set(A0, 6), set(A0, 7)])
   await go(w, 6)
   assert.deepEqual(runs, [versionText(0, 7)], 'record 6 is done: it does not run again')
@@ -742,12 +698,12 @@ test('expired: stop() while a fresh point is awaited ends the loop at once, with
   w.g.points.push(() => new Promise<boolean>(() => undefined))
   w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
   await go(w, 10)
-  assert.equal(w.g.log.filter((x) => x === 'point').length, 1, 'the point is asked')
+  assert.equal(w.g.asked('point'), 1, 'the point is asked')
   assert.ok(!(await settled(w.loop.done)), 'it waits for the point')
   await w.loop.stop()
   assert.ok(await settled(w.loop.done), 'stopped')
   assert.equal(w.loop.counts.expired, 0, 'not a stop for good')
-  assert.equal(w.g.log.filter((x) => x === 'marks').length, 2, 'no read after the stop')
+  assert.equal(w.g.asked('marks'), 2, 'no read after the stop')
 })
 
 test('a life\'s done marks go on its done stream once each write is answered, and the next life starts past them', async () => {
@@ -757,9 +713,7 @@ test('a life\'s done marks go on its done stream once each write is answered, an
     x.t.set([OUT], e.value, { from: e }).then(undefined, () => undefined)
   }, { before: (b) => { b.src.commit(0, [set(A0, 1), set(A0, 2)]) } })
   await go(w, 10)
-  // Record 1's at the caught-up pass after record 2, whose write was open then; record 2's at that write's answer.
-  assert.deepEqual(bares(w.s, true), [[HOME, 1n * 256n + 255n], [HOME, 2n * 256n + 255n]], 'caught up, each once its writes are answered')
-  // A new life: OUT's mark names record 2's write, so the lowest mark alone would run it again.
+  assert.deepEqual(dones(w.s), [[HOME, 2n * 256n + 255n]], 'both answered in one batch: one mark')
   w.src.end(0, { code: RETRY, where: null, earliest: null })
   await go(w, 4)
   pause(w)

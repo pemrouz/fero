@@ -8,13 +8,12 @@
 import { fero } from '../../server/index.ts'
 import { check, same, type Terminal, until } from '../lib.ts'
 
-let link: Awaited<ReturnType<typeof fero.connect>> | undefined
+let jobs: any
 await check(import.meta, async (t) => {
   const servers = await t.servers(3)
 
   // The check watches too, and notes each version in which a job is at its end.
-  link = await fero.connect()
-  const jobs: any = await fero('jobs')
+  jobs = await fero('jobs')
   let rows: any = {}
   const ends = new Map<string, Set<string>>()
   jobs.data.connect((now: any, c: any) => {
@@ -28,6 +27,7 @@ await check(import.meta, async (t) => {
   const [w1, w2] = workers as [Terminal, Terminal]
   const pid = Number((await w1.sees(/^w1 is up/)).split(' ').at(-1))
   for (const w of workers.slice(1)) await w.sees(/ is up/)
+  const leader = await servers.leader('jobs/0')
   const towns = (from: string) => Array.from({ length: 6 }, (_, i) => `${from} ${i}`)
   const adding = [t.start('add', ...towns('Pune')), t.start('add', ...towns('Lima'), ''), t.start('add', ...towns('Cairo'))]
 
@@ -38,7 +38,6 @@ await check(import.meta, async (t) => {
   const orphan = await takes(w2)
   await w2.crash()
 
-  const leader = await servers.leader('jobs/0')
   const before = ends.size
   await servers.kill(leader)
   await until('five more jobs end with a server dead', () => ends.size >= before + 5)
@@ -67,5 +66,5 @@ await check(import.meta, async (t) => {
   }
   same('the tries of the paused and the killed worker\'s jobs', [rows[slow].tries > 1, rows[orphan].tries > 1], [true, true])
 })
-// Not before the end: closing the link empties `rows`.
-link?.close()
+// Not before the end: `rows` are empty once their resource is closed.
+await jobs?.close()

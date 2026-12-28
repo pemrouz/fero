@@ -12,7 +12,7 @@
 // place of its run, so a restart loses little. The bars are the page's, fixed before the first run.
 //
 //   node world/tally.ts [--out <dir>] [--jobs 2] [--tables] [--resume]
-//       a line an id, a line a page, then `ok tally: <n> of 138 caught, bar 118, ...` or
+//       a line an id, a line a page, then `ok tally: <n> of 135 caught, bar 115, ...` or
 //       `FAIL tally: ...`, and the client's sites caught by a seed against its own bar (39 of 62).
 //       `--tables` runs no world plant: the named tests and the kernel's runs beside its plain model alone.
 //   node world/tally.ts --page client [<id>...] [--out <dir>] [--jobs 2] [--resume]
@@ -44,11 +44,10 @@ const PAGES: readonly { page: string, ids: readonly string[], switched: number, 
     'fault.1', 'fold-all.4', ...range('get', [1, 2]), 'hold.1', ...range('lens', [1, 2, 3]), ...range('link-ends', [1, 4]), 'methods.1',
     ...range('positions', [1, 2]), 'presence-rows.1', ...range('route-smart', [1, 2]), ...range('selection', [1, 2, 3, 4, 5]),
     ...range('stream-numbers', [1, 2, 3, 14]), 'subscribe.*', 'whole-hold.1', ...range('write-surface', [1, 2, 3, 10, 13])] },
-  { page: 'deriver', switched: 17, bar: 15, ids: [
-    ...range('derive-loop', [1, 2, 3, 4, 5, 6, 7, 8, 9]), ...range('joined-slots', [1, 2]), ...range('srchi-marks', [6, 9, 10, 11, 12, 14])] },
+  { page: 'deriver', switched: 14, bar: 12, ids: [...range('derive-loop', [1, 2, 3, 5, 6, 7, 8, 9]), ...range('srchi-marks', [6, 9, 10, 11, 12, 14])] },
   { page: 'recorder', switched: 5, bar: 5, ids: range('input-recorder', [1, 2, 3, 5, 6]) },
 ]
-const SLICE = { all: 138, bar: 118 }
+const SLICE = { all: 135, bar: 115 }
 
 /** Ids 4.4 counts as switched though no site holds them, with the reason. */
 const NO_SITE: Readonly<Record<string, string>> = { 'world.5': 'J12: ctx.now() and ctx.id() are not built (7.2)' }
@@ -99,9 +98,9 @@ const SEEDED: Readonly<Record<string, readonly string[]>> = {
   'client-sessions.5': ['lapse'], 'client-sessions.9': ['lapse'], 'presence-rows.2': ['lapse'], 'presence-rows.3': ['lapse', 'base', 'crash'],
   'writer-time.6': ['lapse'], 'methods.2': ['methods'], 'methods.10': ['methods'], 'stream-numbers.15': ['methods'], 'writer-judging.10': ['methods'],
   'open.1': ['base'], 'open.2': ['base'], 'open.6': ['base'], 'open.8': ['solo'], 'world.1': ['base'], 'world.2': ['base'], 'fault.1': ['base --readers'],
-  'derive-loop.1': ['crash'], 'derive-loop.2': ['derive'], 'derive-loop.3': ['derive'], 'derive-loop.4': ['derive'], 'derive-loop.5': ['crash'],
+  'derive-loop.1': ['crash'], 'derive-loop.2': ['derive'], 'derive-loop.3': ['derive'], 'derive-loop.5': ['crash'],
   'derive-loop.6': ['cut'], 'derive-loop.7': ['cut'], 'derive-loop.8': ['cut-one'], 'derive-loop.9': ['crash', 'derive'],
-  'joined-slots.1': ['crash'], 'joined-slots.2': ['derive'], 'srchi-marks.6': ['crash'], 'srchi-marks.9': ['derive'],
+  'srchi-marks.6': ['crash'], 'srchi-marks.9': ['derive'],
   'srchi-marks.10': ['crash', 'derive'], 'srchi-marks.11': ['crash'], 'srchi-marks.12': ['derive'], 'srchi-marks.14': ['crash', 'derive'],
   'input-recorder.1': ['base'], 'input-recorder.2': ['base'], 'input-recorder.3': ['base'], 'input-recorder.6': ['base'],
 }

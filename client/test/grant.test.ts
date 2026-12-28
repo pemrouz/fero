@@ -161,13 +161,13 @@ test('C5: a resource ended at its last handle drops its grants: opened again, it
   const f = await opened(s)
   const g = await opened(s, 'totals', { hosts: 'a' })
   await granted(s, f, 0, 1)
-  await f.destroy()
+  await f.close()
   const again = await opened(s)
   const n = s.kind('write').length
   for (let i = 0; i < 3; i++) void again.set([keyIn(0, i)], i)
   await settle()
   assert.equal(s.kind('write').length - n, 3, 'three out, not the old grant of 1')
-  await g.destroy()
+  await g.close()
 })
 
 test('C5: the lease\'s writes are fero\'s own and take no place: a renew goes while a write to #sessions holds the one place its group grants (admission-credits.1)', async () => {

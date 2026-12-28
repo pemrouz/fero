@@ -29,6 +29,13 @@ await check(import.meta, async (t) => {
   await zoe.sees('you hold A3 A4')
   const held = performance.now()
   await zoe.crash()
+  // Ann asks for more time before the 20 seconds are over, whatever happens meanwhile.
+  const more = (async () => {
+    await sleep(held + 12_000 - performance.now())
+    ann.type('more')
+    await ann.sees('20 seconds more')
+  })()
+  more.catch(() => {})
 
   // The others fight over rows B and C. Most holds are dropped, so that the fight goes on.
   let holds = 0, sales = 1, over = false
@@ -63,16 +70,13 @@ await check(import.meta, async (t) => {
   const before = holds
   sales = 1
   await until('20 more holds after the kill', () => holds >= before + 20, 10)
-  await servers.back(leader)
-
-  await sleep(held + 12_000 - performance.now())
-  ann.type('more')
-  await ann.sees('20 seconds more')
+  await more
   await until('the seats of the dead buyer are free', () => seatsOf(planNow(ann), '-').includes('A3 A4'), 25)
   same('the dead buyer had 20 seconds', performance.now() - held > 19_000, true)
   ann.type('pay')
   await ann.sees('paid A2')
   paid.set('ann', ['A1', 'A2'])
+  await servers.back(leader)
 
   over = true
   await shopping

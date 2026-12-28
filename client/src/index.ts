@@ -7,15 +7,15 @@
 // first open, and resolves once both are answered: a server reached, the layout and the leaders
 // learned, no rows (`open.2`'s client half).
 //
-// The handle is `{ name, data, set, remove, touch, batch, destroy }`: `data` is the root lens
+// The handle is `{ name, data, set, remove, touch, batch, close }`: `data` is the root lens
 // (lens.ts), `set`, `remove` and `touch` the array forms (API 3.4), `batch` several changes to one partition, all or
-// none (API 3.6; batch.ts). Each open gives a handle of its own, and `destroy()`
-// closes that one alone: it answers that handle's writes and calls in flight `destroyed`, and
+// none (API 3.6; batch.ts). Each open gives a handle of its own, and `close()`
+// closes that one alone: it answers that handle's writes and calls in flight `closed`, and
 // the resource ends at its last handle (`open.6`'s client half). `f.data.get()` and
 // `f.data.connect()` read through the lens (reads.ts).
 //
 // The open runs on a client: the one `useClient` names for the process, or the one its third
-// argument names. A live process makes its client in live.ts; the test world makes its own.
+// argument gives. A live process's is made by its first open (live.ts); the test world makes its own.
 import { rule } from './rule.ts'
 import { type Client } from './client.ts'
 import { type OpenEvent, type Resource } from './opens.ts'
@@ -23,8 +23,7 @@ import { type LensHost, lens } from './lens.ts'
 import { FeroError, refused } from './error.ts'
 import { type Ack, type Handle, asHandle, ended } from './handle.ts'
 import { depthOf, pathOf } from './key.ts'
-import { SERVER_KEYS, badName } from './opening.ts'
-import { pastCap } from './size.ts'
+import { SERVER_KEYS, badName, serverKey } from './opening.ts'
 import { RENDEZVOUS } from './find.ts'
 
 /** What a client's open takes: its seeds, or the directories that find them (spec/HEAL.md 2.13). */
@@ -44,7 +43,7 @@ export interface Opened {
   /** Several changes to one partition, all or none: `f.batch([{ key: [k], value }])` (batch.ts). */
   batch(writes: readonly unknown[], opts?: unknown): Handle<Ack[]>
   /** Ends this handle. Gives true the first time. */
-  destroy(): Promise<boolean>
+  close(): Promise<boolean>
 }
 
 let current: Client | null = null
@@ -55,12 +54,15 @@ let current: Client | null = null
  */
 export const useClient = (client: Client | null): void => { current = client }
 
+/** The process's one client, or null. */
+export const theClient = (): Client | null => current
+
 /** The fault an open meets with no client to run on. */
 const noClient = (): Error => new Error('fero: no client runs in this process yet: pass one to open() or name it with useClient()')
 
 /** Whether the options name a server's option (`open.1`'s half). */
 const isServer = (o: Readonly<Record<string, unknown>>): boolean =>
-  Object.keys(o).some((k) => SERVER_KEYS.includes(k) || (k === 'server' && o[k] !== false))
+  (o['server'] !== undefined && o['server'] !== false) || serverKey(o) !== undefined
 
 /** A list option: one text or a list of texts, none empty; null when it is not one; empty when not given. */
 const listOf = (v: unknown): string[] | null => {
@@ -77,8 +79,8 @@ const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: st
     return refused('config', name, { detail: 'a server\'s option on a client\'s open', hint: 'Open a server where it serves; a client takes hosts and server: false.' })
   }
   for (const k of Object.keys(o)) {
-    if (k === 'hosts' || k === 'rendezvous' || k === 'server' || SERVER_KEYS.includes(k)) continue
-    return refused('config', name, { detail: `the option ${k}`, hint: `Leave ${k} out: a client takes hosts, rendezvous and server: false.` })
+    if (o[k] === undefined || k === 'hosts' || k === 'rendezvous' || k === 'server' || SERVER_KEYS.includes(k)) continue
+    return refused('config', name, { detail: `the option ${k}`, hint: `Leave ${k} out: a client takes hosts, rendezvous, server: false and, on Node, project.` })
   }
   const hosts = listOf(o['hosts'])
   const rendezvous = listOf(o['rendezvous'])
@@ -94,19 +96,18 @@ const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: st
   return { hosts, rendezvous }
 }
 
-/** Opens `name` as a client, on `client` or the process's client. */
-export const open = (name: string, opts?: OpenOptions, client?: Client): Promise<Opened> => {
-  const c = client ?? current
-  if (c === null) return Promise.reject(noClient())
+/**
+ * Opens `name` as a client, on `client` or the process's client. A function gives the client once
+ * the open's words are checked, so that a refused open starts none.
+ */
+export const open = (name: string, opts?: OpenOptions, client: Client | (() => Client) | null = current): Promise<Opened> => {
   const bad = badName(name)
   if (bad !== null) return Promise.reject(bad)
-  // A name whose hint could not fit one frame, or that has no UTF-8 form, could never be sent.
-  if (pastCap(name, 2, 0)) {
-    return Promise.reject(refused('bad-name', name.slice(0, 64), { detail: 'a name too long for a frame, or with no UTF-8 form', hint: 'Name the resource with a shorter name of whole UTF-8 letters.' }))
-  }
   const seeds = seedsOf(name, opts)
   if (seeds instanceof FeroError) return Promise.reject(seeds)
+  if (client === null) return Promise.reject(noClient())
   return new Promise<Opened>((resolve, reject) => {
+    const c = typeof client === 'function' ? client() : client
     const res = c.resource(name, seeds.hosts, seeds.rendezvous)
     c.listen(res, (e: OpenEvent) => {
       if (e.kind === 'failed') reject(e.error)
@@ -155,9 +156,9 @@ const handleOf = (c: Client, res: Resource): Opened => {
       return steps instanceof FeroError ? ended(name, false, steps) : touch(steps, opts)
     },
     batch: (writes, opts) => asHandle(name, c.batch(holder, writes, opts)),
-    destroy: () => {
+    close: () => {
       // Off, the writes and calls in flight are left waiting.
-      rule('open.6', () => c.answerDestroyed(holder))
+      rule('open.6', () => c.answerClosed(holder))
       return Promise.resolve(c.release(holder))
     },
   }

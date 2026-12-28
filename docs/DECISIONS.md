@@ -1155,6 +1155,36 @@ Decision: `deliver.wait.ms`, `link.threads` and `spin.us` are the keys' names.
 
 Consequences: none in the code; V5-93's open point is closed.
 
+## V5-95 — An app opens resources and closes them; the server and the link are never its to start (2026-12-28; the owner's ask, and the owner's pick of the name `close`)
+
+Context: V5-60 gave an app two calls to make before its first open: `fero.server(settings)`, then `fero(name, { server: true })`, and in a client `fero.connect(...)`, then `fero(name)`. Each call named a thing the resources of a process share, which an app has no use for.
+
+Decision:
+1. `fero(name, { server: true })` and `fero(name)` are all an app calls. The first open that needs it starts the process's one server or its one client; later opens share it.
+2. Closing is a choice. When the last resource is closed, what the process shared is stopped and cleaned up, and the process ends by itself if nothing else holds it. A client that waits for nothing never holds it, closed or not.
+3. What a server or a client is started with (`project`, `hosts`, `me`, `dir` and the rest) is given in the open's options, or by a flag, a variable or a file.
+4. A handle ends by `close()`, which was `destroy()`. What it cuts off ends with the code `closed`, which was `destroyed`.
+5. This replaces V5-60's points 1 and 2. `fero.derive` and `fero.spawn` stay, as do its points 3 and 4 for the older names.
+
+REJECTED: keeping `destroy()`, which reads as if it lost the rows.
+
+Consequences:
+- The package's entry loses `fero.server` and `fero.connect`, and a server's `health()` with them: `fero ls` shows it, and `f.cluster` will (SURFACE 2.8).
+- `open.6`'s text says what the last close of a process does. No byte, budget or bar changes.
+
+## V5-96 — `node server.ts` alone is a whole server (2026-12-28; the owner's ask)
+
+Context: a server file with no settings ran only under `fero run`, which gives a server its address, its place and its folder. Started by `node`, it was refused for want of them, so the first example already needed the command.
+
+Decision:
+1. A server that nothing gives `hosts`, `me` or `dir` serves its folder: one server, rows in `.fero/`, a port of its own picking, found by a client of the folder with nothing set.
+2. It is a run like any other (V5-90): the same rows whether `node` or `fero run` starts it, and a second start beside it is a run of its own.
+3. `fero run` is for what it adds: starting again on a save or after a crash, several copies, and a log.
+
+Consequences:
+- The examples with one server are started by `node server.ts`. `fero run` comes in with the first one that needs it.
+- A server with some of the three set and not all is refused, never completed by a guess ([CONFIG.md](../spec/CONFIG.md) pick 18).
+
 ## V5-97 — A write's answer carries the group's grant (2026-12-28; the owner's answer to SURFACE 7.3 item 31, the lean)
 
 Context: `admission-credits.3` has the server hand each client its grant for writes and shrink it under load. `ANSWER` had no field for it (SHAPES 7.5), and a field is a fixed byte shape. The ways were: a `varint` on each answer to a write; the grant once, in the resource check's answer, which can never shrink under load; or no byte, a fixed grant on the client, with the rule changed by a card.

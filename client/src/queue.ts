@@ -1,7 +1,9 @@
 // The app's writes not yet answered (`write-surface.12`, `admission-credits.4`; spec/SURFACE.md
 // 5.10 pick 8, 5.19 pick 9): how many wait, those waiting for a grant too, and their encoded
 // bytes. Past either limit, or behind the line, a plain write is refused `backpressure` where it
-// is issued, with nothing sent and no number taken; a marked one waits in line (5.19 pick 12).
+// is issued, with nothing sent and no number taken; a marked one waits in line (5.19 pick 12). A
+// deriver's life counts its own in one of these, and its loop waits where an app's write is
+// refused (`srchi-marks.13`).
 import { rule } from './rule.ts'
 import { FeroError, refused } from './error.ts'
 import { NOT_NOW_MS } from './route.ts'
@@ -16,9 +18,12 @@ export class Queue {
   #writes = 0
   #bytes = 0
 
+  /** Whether a write of `bytes` more is past a limit. */
+  past(bytes: number): boolean { return this.#writes >= QUEUE_MOST || this.#bytes + bytes > QUEUE_BYTES }
+
   /** Whether a write of `bytes` finds no room. Off, there is no limit. */
   over(bytes: number): boolean {
-    return rule('admission-credits.4', () => this.#writes >= QUEUE_MOST || this.#bytes + bytes > QUEUE_BYTES, false)
+    return rule('admission-credits.4', () => this.past(bytes), false)
   }
 
   /**

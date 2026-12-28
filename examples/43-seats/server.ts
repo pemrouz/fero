@@ -1,7 +1,6 @@
 // The theatre's server.
 import { fero } from '../../server/index.ts'
 
-await fero.server()
 
 // A show is one row, with a field for each seat, so a batch can change several seats at once.
 // A seat is {} when it is free, { hold } when it is held and { sold } when it is sold.

@@ -35,9 +35,9 @@ export interface Resource {
   learned: boolean
   /** Its open was told `learned` or `failed`. */
   told: boolean
-  /** Its handles not destroyed: the resource ends at its last (`open.6`). */
+  /** Its handles not closed: the resource ends at its last (`open.6`). */
   handles: number
-  destroyed: boolean
+  closed: boolean
   /**
    * Its method table's names, empty while none is known: a client's plain write and bare mark
    * are refused `methods-only` while it is not (spec/SURFACE.md 5.10 pick 9). The open's answer
@@ -47,7 +47,7 @@ export interface Resource {
   readonly listeners: ((e: OpenEvent) => void)[]
 }
 
-/** One handle of a resource, as each open gives one: its destroy() closes it alone (`open.6`). */
+/** One handle of a resource, as each open gives one: its close() closes it alone (`open.6`). */
 export interface Holder { readonly res: Resource, closed: boolean }
 
 /**
@@ -103,7 +103,7 @@ export class Opens {
   /** Opens `name` on its `hosts`, or, with none, through `rendezvous`: its hint goes at the next drain. */
   add(name: string, hosts: readonly string[], rendezvous: readonly string[]): Resource {
     const seeds = new Seeds(name, hosts, rendezvous, this.#net.now)
-    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, handles: 0, destroyed: false, methods: [], listeners: [] }
+    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, handles: 0, closed: false, methods: [], listeners: [] }
     this.#resources.set(name, res)
     this.#finder.add(seeds)
     this.#hint(res, null)
@@ -360,11 +360,11 @@ export class Opens {
     this.#again(h, AGAIN_MS)
   }
 
-  /** Ends `res`, its open refused `destroyed` if it had not resolved. */
+  /** Ends `res`, its open refused `closed` if it had not resolved. */
   end(res: Resource): void {
-    res.destroyed = true
+    res.closed = true
     this.#forget(res)
-    this.#emit(res, { kind: 'failed', error: refused('destroyed', res.name, { detail: 'destroy() before the open resolved' }) })
+    this.#emit(res, { kind: 'failed', error: refused('closed', res.name, { detail: 'close() before the open resolved' }) })
     this.#last()
   }
 }

@@ -200,8 +200,8 @@ pub enum Input<'a> {
     /// The link is gone.
     Down { link: LinkId },
     /// After [`Effect::NeedLog`], at once: where the group's log starts,
-    /// its first kept index, and each slot's position at the cut below it,
-    /// none when the log was never cut. Node gives it again at each
+    /// its first kept index, and each slot's last change below it, none
+    /// when the log was never cut. Node gives it again at each
     /// `NeedLog`.
     LogFrom { link: LinkId, sub: u64, first: u64, slots: &'a [u16], seqs: &'a [u64] },
     /// One committed entry of the group's log below the ring, for a reader

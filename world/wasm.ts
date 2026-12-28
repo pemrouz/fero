@@ -32,7 +32,7 @@ export const rests = (config: ConfigName, seed: bigint): boolean => seed % REST_
 /**
  * What a deriver's server life does to fall behind (the deriver's page 5.1): stop its deriver,
  * write rows past `flow`'s ring and start it again, with the world's cut of the source's log
- * between, and in `cut` a wait.
+ * between.
  */
 export type Pause = 'behind' | 'cut' | 'cut-one'
 

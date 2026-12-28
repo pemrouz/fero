@@ -4,7 +4,7 @@ A customer holds a tea while they look for their purse. If they never come back,
 free again, and nobody should have to remember that.
 
 ```sh
-fero run            # terminal 1
+node server.ts      # terminal 1
 node client.ts      # terminal 2: takes about 4 seconds
 ```
 

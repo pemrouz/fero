@@ -18,9 +18,9 @@ WORK = os.path.abspath(os.environ.get("WORK", "./target/work"))
 JAR = os.environ.get("TLA_JAR", "tla2tools.jar")
 LIMIT = int(os.environ.get("LIMIT", "3600"))
 MEM = os.environ.get("JAVA_MEM", "-Xmx3g").split()
-# Every exhaustive bound but the two largest (d-lag-two, d-twice-tail), the quickest first.
-SAFETY = os.environ.get("BOUNDS", "d-tail-gc d-home d-bare d-drop d-cut d-lag d-short d-refuse d-two d-full d-tail "
-                        "d-tail-gc3 d-twice").split()
+# Every exhaustive bound but the largest (d-twice-gap), the quickest first.
+SAFETY = os.environ.get("BOUNDS", "d-short d-apart d-two d-full d-drop d-cut d-lag d-lazy d-refuse d-tail d-tail-lazy "
+                        "d-gap d-twice d-twice-lazy d-three d-gap-tail d-twice-tail").split()
 REACH = ["reach-jump", "reach-stop", "reach-fail", "reach-drop", "reach-both", "reach-goal"]
 
 
