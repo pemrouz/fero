@@ -22,9 +22,9 @@ use alloc::vec::Vec;
 
 /// inflight describes an in-flight MsgApp message.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Inflight {
-    index: u64, // the index of the last entry inside the message
-    bytes: u64, // the total byte size of the entries in the message
+pub(crate) struct Inflight {
+    pub(crate) index: u64, // the index of the last entry inside the message
+    pub(crate) bytes: u64, // the total byte size of the entries in the message
 }
 
 /// Inflights limits the number of MsgApp (represented by the largest index
@@ -35,16 +35,16 @@ struct Inflight {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inflights {
     /// the starting index in the buffer
-    start: u64,
+    pub(crate) start: u64,
 
-    count: u64, // number of inflight messages in the buffer
-    bytes: u64, // number of inflight bytes
+    pub(crate) count: u64, // number of inflight messages in the buffer
+    pub(crate) bytes: u64, // number of inflight bytes
 
-    size: u64,      // the max number of inflight messages
-    max_bytes: u64, // the max total byte size of inflight messages
+    pub(crate) size: u64,      // the max number of inflight messages
+    pub(crate) max_bytes: u64, // the max total byte size of inflight messages
 
     /// buffer is a ring buffer containing info about all in-flight messages.
-    buffer: Vec<Inflight>,
+    pub(crate) buffer: Vec<Inflight>,
 }
 
 impl Inflights {

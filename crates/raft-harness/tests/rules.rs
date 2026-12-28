@@ -10,8 +10,6 @@
 //!   that replays gives each copy (spec/SHELL.md 1.2). It is one of the
 //!   four files that are not Go's, with `num.rs`, `gostd.rs` and
 //!   `raftpb/data.rs`, an entry's shared data, whose `Rc` holds no atomic.
-//!
-//! Test files (`*_test.rs`) are not shipped and are not scanned.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,11 +31,6 @@ fn raft_source_keeps_the_rules() {
     for (name, path) in &files {
         let is_num = name.ends_with("/num.rs");
         let is_seeded = name.ends_with("/seeded.rs");
-        // A `_test.rs` file is test code: it is not in the shipped crate, and
-        // it may use `std` (to catch a panic).
-        if name.ends_with("_test.rs") {
-            continue;
-        }
         let lines = lex(&fs::read_to_string(path).unwrap());
         for l in lines.unwrap_or_else(|n| panic!("{name}:{n}: a string or a comment that never closes")) {
             let (n, c) = (l.n, l.code.as_str());

@@ -623,7 +623,7 @@ impl<S: Storage> RaftLog<S> {
     }
 
     /// l.firstIndex <= lo <= hi <= l.firstIndex + len(l.entries)
-    fn must_check_out_of_bounds(&self, lo: u64, hi: u64) -> Result<(), Error> {
+    pub(crate) fn must_check_out_of_bounds(&self, lo: u64, hi: u64) -> Result<(), Error> {
         if lo > hi {
             self.logger.panicf(format_args!("invalid slice {lo} > {hi}"));
         }

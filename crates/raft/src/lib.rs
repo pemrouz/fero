@@ -33,8 +33,6 @@ pub mod confchange;
 mod go_tests;
 pub mod gostd;
 mod log;
-#[cfg(test)]
-mod log_test;
 mod log_unstable;
 pub mod logger;
 mod node;

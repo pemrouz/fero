@@ -68,7 +68,7 @@ count an entry's encoded size.
 | `confchange` | [src/confchange](src/confchange) | done; etcd's 9 files pass |
 | `raftpb` | [src/raftpb](src/raftpb) | types, getters, conf change helpers, the encoding Raft needs |
 | `logger.go`, `types.go` | [src/logger.rs](src/logger.rs), [src/types.rs](src/types.rs) | done |
-| `log_unstable.go`, `log.go` | [src/log_unstable.rs](src/log_unstable.rs), [src/log.rs](src/log.rs) | done; 5 of Go's log tests ported and passing |
+| `log_unstable.go`, `log.go` | [src/log_unstable.rs](src/log_unstable.rs), [src/log.rs](src/log.rs) | done |
 | `storage.go` | [src/storage.rs](src/storage.rs) | done |
 | `read_only.go` | [src/read_only.rs](src/read_only.rs) | done |
 | `util.go` | [src/util.rs](src/util.rs) | done |

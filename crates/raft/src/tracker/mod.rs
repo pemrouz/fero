@@ -3,7 +3,7 @@
 
 //! Port of etcd raft's `tracker` package: what a leader knows about each peer.
 
-mod inflights;
+pub(crate) mod inflights;
 mod progress;
 mod state;
 #[allow(clippy::module_inception)]

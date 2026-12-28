@@ -20,9 +20,22 @@
 //! `pub(crate)` items.
 
 mod common;
+mod confchange_quick;
+mod confchange_restore;
+mod log;
+mod log_unstable;
 mod paper;
+mod quorum_majority;
+mod quorum_quick;
 mod raft_a;
 mod raft_b;
 mod raft_c;
 mod raft_d;
+mod raftpb_confchange;
+mod raftpb_confstate;
 mod rawnode;
+mod storage;
+mod tracker_inflights;
+mod tracker_progress;
+mod types;
+mod util;

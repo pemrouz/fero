@@ -38,11 +38,11 @@ extern crate std;
 
 use crate::log::RaftLog;
 use crate::node::Ready;
-use crate::num::len64;
-use crate::raft::{new_raft, noLimit, Config, Raft, RandRef, StateType};
+use crate::num::{ix, len64};
+use crate::raft::{new_raft, noLimit, Config, Raft, Rand, RandRef, StateType};
 use crate::raftpb as pb;
 use crate::rawnode::RawNode;
-use crate::seeded;
+use crate::seeded::{self, Seeded};
 use crate::storage::{Error, MemoryStorage, Storage};
 use crate::tracker::{Progress, ProgressTracker};
 use crate::util::describe_message;
@@ -57,7 +57,7 @@ use core::mem::take;
 
 // Go's `index(3).terms(2)` is `index_terms(3, &[2])`.
 #[allow(unused_imports)]
-pub(crate) use crate::log_test::{index_term_range, index_terms, raft_logger};
+pub(crate) use super::log::{index_term_range, index_terms, raft_logger};
 
 std::thread_local! {
     /// Go's `globalRand`, and its `rand.Float64`.
@@ -476,6 +476,21 @@ pub(crate) struct Connem {
 fn rand_float64() -> f64 {
     let n = GLOBAL_RAND.with(|r| r.intn(1 << 32));
     f64::from(u32::try_from(n).unwrap()) / 4_294_967_296.0
+}
+
+/// Go's `rand.Intn(n)`, from the generator that a random test seeds itself.
+pub(crate) fn rand_intn(r: &Seeded, n: u64) -> u64 {
+    assert_ne!(0, n, "Go's Intn panics here");
+    u64::try_from(r.intn(i64::try_from(n).unwrap())).unwrap()
+}
+
+/// Go's `rand.Perm(n)`: the numbers in [0, n), shuffled.
+pub(crate) fn rand_perm(r: &Seeded, n: u64) -> Vec<u64> {
+    let mut m: Vec<u64> = (0..n).collect();
+    for i in 1..n {
+        m.swap(ix(i), ix(rand_intn(r, i + 1)));
+    }
+    m
 }
 
 pub(crate) fn ids_by_size(size: u64) -> Vec<u64> {
