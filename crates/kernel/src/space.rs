@@ -130,12 +130,16 @@ impl Node {
         }
     }
 
-    /// This server's `PING` now, its body into `msg`: its wall clock, and
+    /// This server's `PING` now, on each of `links`: its wall clock, and
     /// full while its thread is short or low (SHAPES 7.2 field 2).
-    pub(crate) fn ping(&self, msg: &mut alloc::vec::Vec<u8>) {
+    pub(crate) fn ping(&mut self, links: &[u32], out: &mut NodeOut) {
         let full = self.gauge.space.level() != Level::Room;
         let p = wire::link::Ping { full, ..wire::link::Ping::at(self.wall) };
-        wire::link::put_ping(msg, p).expect("kernel: a PING's body is 8 bytes");
+        let mut msg = alloc::vec::Vec::new();
+        wire::link::put_ping(&mut msg, p).expect("kernel: a PING's body is 8 bytes");
+        for &link in links {
+            self.send(link, &msg, out);
+        }
     }
 }
 

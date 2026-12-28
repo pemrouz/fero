@@ -109,11 +109,12 @@ impl Kept {
     }
 }
 
-/// A version from its number, which [`Kept::new`] took from a version.
-fn back(n: u64) -> Version {
+/// A version from its number, which [`Version::number`] gave: a kept
+/// answer's ([`Kept::new`]) or a fence's (`fences.rs`).
+pub(crate) fn back(n: u64) -> Version {
     match Version::from_number(n) {
         Ok(v) => v,
-        Err(why) => panic!("kernel: a kept answer's version {n} reads back: {why:?}"),
+        Err(why) => panic!("kernel: a version kept as its number {n} reads back: {why:?}"),
     }
 }
 

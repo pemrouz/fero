@@ -40,6 +40,7 @@ use wire::record::{Ending, Record};
 use wire::Version;
 
 use crate::index::{lock_hash, Key};
+use crate::streams::back;
 
 /// One lock of one slot: where its name sits in the arena, and its fence
 /// in each layer, as a version's number (0 for none).
@@ -102,14 +103,6 @@ const START: u32 = 16;
 /// the two, since a fence never goes back. Off, it never rises.
 fn raised(old: u64, token: u64) -> u64 {
     rule!("fence-tokens.2", old.max(token), off = old)
-}
-
-/// A fence's version from its number, which [`Version::number`] gave.
-fn back(n: u64) -> Version {
-    match Version::from_number(n) {
-        Ok(v) => v,
-        Err(why) => panic!("kernel: a fence's version {n} reads back: {why:?}"),
-    }
 }
 
 impl Fences {

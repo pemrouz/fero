@@ -334,19 +334,26 @@ impl Calls {
         if self.ended == 0 {
             return;
         }
+        self.sweep(|s, r| {
+            let Some(e) = r.end.filter(|_| Calls::due(tail, r.on)) else { return false };
+            fx.end(r.answer(e.code), &s.values[ix(e.value)]);
+            s.release(e);
+            s.ended -= 1;
+            true
+        });
+    }
+
+    /// Each running call `gone` takes leaves; the others keep their order,
+    /// each as `gone` left it, and the count of fresh ones among them.
+    fn sweep(&mut self, mut gone: impl FnMut(&mut Self, &mut Run) -> bool) {
         let all = self.runs.len();
         let first_fresh = all - ix(self.fresh);
         let (mut kept, mut fresh) = (0, 0u32);
         for i in 0..all {
             listed!(self, walked, 1);
-            let r = self.runs[i];
-            if let Some(e) = r.end {
-                if Calls::due(tail, r.on) {
-                    fx.end(r.answer(e.code), &self.values[ix(e.value)]);
-                    self.release(e);
-                    self.ended -= 1;
-                    continue;
-                }
+            let mut r = self.runs[i];
+            if gone(self, &mut r) {
+                continue;
             }
             listed!(self, moved, u64::from(kept != i));
             self.runs[kept] = r;
@@ -400,31 +407,18 @@ impl Calls {
     /// rest does, since the drop gives every batch left a new number.
     /// Called before the tail's batch rows go.
     pub(crate) fn dropped(&mut self, dropped: u64, tail: &Tail, fx: &mut Effects) {
-        let all = self.runs.len();
-        let first_fresh = all - ix(self.fresh);
-        let (mut kept, mut fresh) = (0, 0u32);
-        for i in 0..all {
-            listed!(self, walked, 1);
-            let mut r = self.runs[i];
-            if r.on & BATCH != 0 && r.on & !BATCH >= dropped {
-                fx.answers.push(r.unknown());
-                if let Some(e) = r.end {
-                    self.release(e);
-                    self.ended -= 1;
-                }
-                continue;
+        self.sweep(|s, r| {
+            if r.on & BATCH == 0 || r.on & !BATCH < dropped {
+                r.on = tail.index_of(r.on);
+                return false;
             }
-            r.on = tail.index_of(r.on);
-            listed!(self, moved, u64::from(kept != i));
-            self.runs[kept] = r;
-            kept += 1;
-            fresh += u32::from(i >= first_fresh);
-        }
-        self.runs.truncate(kept);
-        self.fresh = fresh;
-        if kept < all {
-            self.close_up();
-        }
+            fx.answers.push(r.unknown());
+            if let Some(e) = r.end {
+                s.release(e);
+                s.ended -= 1;
+            }
+            true
+        });
     }
 }
 

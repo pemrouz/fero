@@ -112,11 +112,7 @@ impl Node {
                 due.push(link);
             }
         }
-        let mut msg = Vec::new();
-        self.ping(&mut msg);
-        for link in due {
-            self.send(link, &msg, out);
-        }
+        self.ping(&due, out);
     }
 
     /// A member's link came up: it gets a `PING` at once, its first frame
@@ -130,9 +126,7 @@ impl Node {
         let d = self.drive.as_mut().expect(IN);
         d.quiet_back(n);
         if front && d.pings.up(link, self.now) {
-            let mut msg = Vec::new();
-            self.ping(&mut msg);
-            self.send(link, &msg, out);
+            self.ping(&[link], out);
         }
     }
 }
