@@ -135,7 +135,6 @@ export class Seeds {
       return false
     }
     if (addresses.length === 0) {
-      this.turn++
       this.#later(now)
       return false
     }
@@ -155,13 +154,18 @@ export class Seeds {
   lost(now: number): void {
     this.on = null
     this.number = -1
-    this.turn++
-    if (this.#stale) this.#stale = false
-    else this.#later(now)
+    if (this.#stale) {
+      this.#stale = false
+      this.turn++
+    } else this.#later(now)
   }
 
-  /** The next lookup after the growing wait; off, none goes again, and the open waits for good. */
+  /**
+   * The next lookup after the growing wait, at the next `rendezvous` address: one directory may list
+   * only addresses this client cannot use. Off, none goes again, and the open waits for good.
+   */
   #later(now: number): void {
+    this.turn++
     this.wait = this.wait === 0 ? LOOK_MS : Math.min(this.wait * 2, LOOK_MOST_MS)
     this.at = rule('soft-directory.10', () => now + this.wait, null)
   }

@@ -284,3 +284,27 @@ test('an attempt\'s check of another id than the first closes its link as a faul
   assert.ok(s.kind('write').some((g) => g.address !== 'b' && g.answered))
   await w
 })
+
+test('once each address a directory listed is dropped or has failed, the next lookup goes to the next rendezvous address (soft-directory.10; HEAL 2.13)', async () => {
+  for (const why of ['refused', 'wrong'] as const) {
+    const s = new Script()
+    s.auto.listings = false
+    s.directories.add('d1').add('d2')
+    // d1 lists an address this client cannot use, for as long as it is asked; d2 lists a server.
+    ;(why === 'refused' ? s.refuse : s.wrongAt).add('x')
+    const p = open('orders', { rendezvous: ['d1', 'd2'] }, s.client)
+    s.pump()
+    let answered = 0
+    for (let i = 0; i < 300 && !(await settled(p)); i++) {
+      for (; answered < s.lookups.length; answered++) {
+        const l = s.lookups[answered] as Script['lookups'][number]
+        s.listing(l.link, l.number, l.address === 'd1' && l.name === 'orders' ? ['x'] : ['a'])
+      }
+      s.flush()
+      s.pump()
+      s.tick(100)
+    }
+    assert.ok(s.lookups.some((l) => l.address === 'd2' && l.name === 'orders'), `${why}: 30 s on, d2 was never asked: ${s.lookups.length} lookups, each at d1`)
+    assert.equal((await p).name, 'orders')
+  }
+})
