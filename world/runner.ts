@@ -498,7 +498,8 @@ export class Runner {
     // Where no client sent a remove, `keepOf` keeps every write, so each told `done` is handed.
     const removes = this.#history.writes.some((x) => x.value === undefined && x.stream !== null)
     if (!removes && handed !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${handed} handed to finish`)
-    if (config !== 'solo' && this.#o.clients === 'typescript' && handed === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no acked write was handed to finish')
+    // On `churn` a right seed's every one may be on a row removed later, so none is handed.
+    if (config !== 'solo' && this.#o.clients === 'typescript' && done === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no write was told done')
     // And every server life's own write told `done`, the lives a crash ended too.
     for (const a of this.#apps) {
       this.counts.ownDone += a.acked(w, keep)
