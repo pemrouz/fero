@@ -24,7 +24,8 @@
 //!   directory host and each server's link there), [`full_machines`]
 //!   (machines that start late, die for good or come back wiped, and the
 //!   monitors that read them), [`full_threads`] (a server of several kernel
-//!   threads), [`full_credit`] (a client link's credit), [`full_trace`] (`tape-read`, the check of a seed's tapes and
+//!   threads), [`full_credit`] (a client link's credit and socket, and
+//!   `pace`), [`full_trace`] (`tape-read`, the check of a seed's tapes and
 //!   journals) and [`full_client`] (the Rust driver and the scripted client,
 //!   the stand-ins for `world/run.ts` and the TypeScript client). Its
 //!   starts, turns and clients run outside ([`exec::Outside`]).

@@ -64,11 +64,18 @@ fn first_red(cfg: FullConfig, id: &'static str, seeds: u64, readers: bool) -> Op
 /// ring: each batch of the group to each subscription.
 const READER_PLANTS: [(&str, &str, &str); 1] = [("subscribe.6", "flow", "skipped the batch")];
 
+/// A plant of `pace` (spec/SURFACE.md 5.19): the link's credit switched
+/// off at `io`'s site and the stand-in's, so a frame goes past the window
+/// its reader granted.
+const PACE_PLANTS: [(&str, &str, &str); 1] = [("subscribe.33", "credit", "past the window")];
+
 #[test]
 fn each_base_plant_is_caught_by_its_monitor() {
-    let rows = PLANTS.iter().map(|r| (r, false)).chain(READER_PLANTS.iter().map(|r| (r, true)));
-    for (&(id, monitor, piece), readers) in rows {
-        let red = first_red(FullConfig::BASE, id, 20, readers);
+    let rows = PLANTS.iter().map(|r| (r, false, FullConfig::BASE));
+    let rows = rows.chain(READER_PLANTS.iter().map(|r| (r, true, FullConfig::BASE)));
+    let rows = rows.chain(PACE_PLANTS.iter().map(|r| (r, false, FullConfig::PACE)));
+    for (&(id, monitor, piece), readers, cfg) in rows {
+        let red = first_red(cfg, id, 20, readers);
         let (seed, text) = red.unwrap_or_else(|| panic!("{id}: no seed of 20 red"));
         assert!(
             text.starts_with(&format!("monitor: {monitor}:")) && text.contains(piece),
