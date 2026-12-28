@@ -136,9 +136,10 @@ struct Making {
 /// A segment made and not yet named: its open file and its name.
 type Spare = io::Result<(Handle, String)>;
 
-/// Whether `e` is the system's "no space".
+/// Whether `e` is the system's "no space", a user's quota among them: both
+/// end once files are removed, and neither says the disk is bad.
 fn full(e: &io::Error) -> bool {
-    e.kind() == io::ErrorKind::StorageFull
+    matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
 }
 
 /// Why a make failed, when it was not for want of space.

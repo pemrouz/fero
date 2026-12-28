@@ -225,7 +225,7 @@ Before its first write into a new segment the journal thread flushes what is lef
 
 #### When the disk fails
 
-- **Full.** It shows only when a spare is made, so it tears no row; the journal opens the reserve; with neither, the process stops `disk-full` (71). Data writes are refused `disk-full` first, while space is short (`journal.15`; HEAL 2.11).
+- **Full,** or a quota used up. It shows only when a spare is made, so it tears no row; the journal opens the reserve; with neither, the process stops `disk-full` (71). Data writes are refused `disk-full` first, while space is short (`journal.15`; HEAL 2.11).
 - **A failed write or flush** condemns the dir (`journal.12`), and so does a segment that cannot be made or named for another reason. The journal posts no mark and takes no more rows, writes `condemned-<epoch>` if it can, and the process stops `dir-condemned` (129). A flush is never tried again: Linux may drop the bytes and then report success. Boot refuses a dir with such a file in any retired folder, until slice 2's healing can bring its copies back as new ones.
 
 #### The reader

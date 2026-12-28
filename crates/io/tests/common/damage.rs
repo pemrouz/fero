@@ -7,7 +7,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -36,6 +36,7 @@ pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
     ("a_spare_or_reserve_flush_that_fails_condemns", a_spare_or_reserve_flush_that_fails_condemns),
     ("a_row_torn_in_its_batch_is_no_row_past_a_hole", a_row_torn_in_its_batch_is_no_row_past_a_hole),
     ("bytes_inside_a_torn_batch_are_no_row", bytes_inside_a_torn_batch_are_no_row),
+    ("a_disk_out_of_quota_is_a_full_disk", a_disk_out_of_quota_is_a_full_disk),
     ("no_damage_loses_a_row_in_silence", no_damage_loses_a_row_in_silence),
     ("a_second_power_cut_loses_no_row_boot_gave", a_second_power_cut_loses_no_row_boot_gave),
     ("the_reader_keeps_up_with_the_segments", the_reader_keeps_up_with_the_segments),
@@ -191,6 +192,39 @@ fn bytes_inside_a_torn_batch_are_no_row() -> Result<(), String> {
     d.power_cut_now(Keep::Nothing);
     let (_d2, o2) = m.life()?;
     reads_as(&o2, &all)
+}
+
+/// `.13` and `.18`: a disk out of its user's quota has no room for the
+/// next spare. The journal opens the reserve and then stops `disk-full`,
+/// and the next boot reads every row: the dir is not condemned.
+fn a_disk_out_of_quota_is_a_full_disk() -> Result<(), String> {
+    let dir = Scratch::new();
+    let made = AtomicU32::new(0);
+    let o = open_hooked(&dir, move |op, _| {
+        // The first segment, the reserve and one spare fit.
+        if op == Call::Reserve && made.fetch_add(1, Ordering::AcqRel) >= 3 {
+            return Err(io::Error::from_raw_os_error(nix::errno::Errno::EDQUOT as i32));
+        }
+        Ok(())
+    })?;
+    let j = small(&o, &booted(&o)?)?;
+    let (mut r, mut sent, mut stop) = (Rows::from(1), Vec::new(), None);
+    while stop.is_none() && sent.len() < 100 {
+        let rows = r.entries(GA, 1, 60);
+        sent.extend(rows.clone());
+        if send(&j, rows, true).is_err() {
+            stop = until(&j, u64::MAX).1;
+            break;
+        }
+        stop = until(&j, r.next - 1).1;
+    }
+    j.stop();
+    check!(matches!(&stop, Some(Stop::Full(f)) if f.code == 71), "the stop: {stop:?}");
+    o.life.release().map_err(|e| format!("the release: {e}"))?;
+    let o2 = open_hooked(&dir, |_, _| Ok(()))?;
+    let got = rows_of(&booted(&o2)?);
+    check!(got.len() + 1 >= sent.len() && got[..] == sent[..got.len()], "boot read {:?}", chains(&got));
+    Ok(())
 }
 
 /// Where each row of a segment file starts, and where the last one ends.
