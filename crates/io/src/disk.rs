@@ -9,10 +9,10 @@
 //! test can plant who a process is (SHELL 2.4).
 
 use std::fmt;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read};
 use std::os::fd::AsFd;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::clock;
@@ -49,7 +49,8 @@ impl FileId {
 /// Every call `io` makes on the disk. Paths are whole paths; a name read
 /// from a folder is its name alone.
 pub trait Disk: Send + Sync + fmt::Debug {
-    /// Makes a new file, readable and writable; fails if the name is taken.
+    /// Makes a new file, its owner's alone to read and write; fails if the
+    /// name is taken.
     ///
     /// # Errors
     /// The system's error (`AlreadyExists` for a taken name).
@@ -147,7 +148,7 @@ pub trait Disk: Send + Sync + fmt::Debug {
     /// # Errors
     /// The system's error (`NotFound` when there is no such name).
     fn remove_file(&self, path: &Path) -> io::Result<()>;
-    /// Makes a folder.
+    /// Makes a folder, its owner's alone.
     ///
     /// # Errors
     /// The system's error.
@@ -211,7 +212,7 @@ fn not_utf8(path: &Path) -> io::Error {
 
 impl Disk for RealDisk {
     fn create_new(&self, path: &Path) -> io::Result<Handle> {
-        let file = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
+        let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path)?;
         Ok(Handle { file, path: path.to_path_buf() })
     }
 
@@ -296,7 +297,7 @@ impl Disk for RealDisk {
     }
 
     fn create_dir(&self, path: &Path) -> io::Result<()> {
-        fs::create_dir(path)
+        DirBuilder::new().mode(0o700).create(path)
     }
 
     fn sync_dir(&self, path: &Path) -> io::Result<()> {

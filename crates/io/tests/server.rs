@@ -94,6 +94,24 @@ fn clean_tape_at(folder: &std::path::Path, epoch: u64, member: [u8; 16], first: 
     made
 }
 
+/// Each file and folder below `dir` that anyone but its owner may open.
+fn open_to_others(dir: &std::path::Path) -> Vec<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        // A file the server took away since the listing is nobody's.
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if meta.permissions().mode() & 0o077 != 0 {
+            out.push(format!("{} {:o}", path.display(), meta.permissions().mode() & 0o777));
+        }
+        if meta.is_dir() {
+            out.extend(open_to_others(&path));
+        }
+    }
+    out
+}
+
 /// A raw client's call of a row in group 0, ask 1, in `stream`: its
 /// `HELLO` and the `ASK`, in one frame.
 fn call_frame(stream: u64) -> Vec<u8> {
@@ -230,6 +248,9 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     assert!(st.restores.load(Ordering::Acquire) >= 1, "the open asked a restore");
     assert_eq!(st.blocks.load(Ordering::Acquire), 0, "the counted block");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    // The lock, both lives' folders and all in them: the rows, the seed and
+    // the key are no other user's to read (spec/SHELL.md 2.4).
+    assert_eq!(open_to_others(dir.path()), Vec::<String>::new(), "files other users may open");
     let (folder, epoch, member2, first) = (s.folder().to_path_buf(), s.epoch(), s.member(), s.first_chain());
     assert!(s.stop());
     assert_eq!(member2, member, "one dir, one member id");
