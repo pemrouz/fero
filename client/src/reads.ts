@@ -128,6 +128,9 @@ const viewOf = (store: Store): object => new Proxy(Object.create(null) as object
   deleteProperty: () => false,
   defineProperty: () => false,
   setPrototypeOf: () => false,
+  // Every link on the root shares the view. Its target holds no key, so once that took no more
+  // keys, the engine would refuse to list the rows, for every link and for good.
+  preventExtensions: () => false,
 })
 
 /** One resource's read side. */

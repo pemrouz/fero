@@ -219,6 +219,16 @@ test('an async callback that throws is one printer line, its promise\'s rejectio
   }
 })
 
+test('Object.freeze on the root\'s value is refused and changes nothing: every link shares the view, and its rows can still be listed (connect.1)', async () => {
+  const { s, f, h } = await ready()
+  await f.set([K], 1)
+  assert.throws(() => Object.freeze(h.value), TypeError)
+  await f.set([J], 2)
+  assert.deepEqual({ ...h.value }, { [K]: 1, [J]: 2 })
+  assert.deepEqual({ ...f.data.connect().value }, { [K]: 1, [J]: 2 }, 'another link\'s too')
+  assert.equal(s.faults.length, 0)
+})
+
 test('a record data refuses goes to the fault sink and the rest of the run folds (fold-all.4)', async () => {
   const { s, h } = await ready()
   await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], type: 'insert', path: ['x'], value: 1 }), rec(1, { rows: [J], value: 'j' })] }])
