@@ -638,7 +638,7 @@ impl FullWorld {
         }
         // A listing's name is right when it is the name its id is made of.
         let named = |id: &[u8; 16]| {
-            let mut names = self.cfg.resources.iter().copied().chain([EXTRA, "#sessions", "#groups"]);
+            let mut names = self.cfg.resources.iter().copied().chain([EXTRA, "#sessions"]);
             names.find(|n| resource_id(PROJECT, n) == *id).map_or_else(|| format!("{id:02x?}"), String::from)
         };
         let mut want: Vec<([u8; 16], &str, u32)> = Vec::new();

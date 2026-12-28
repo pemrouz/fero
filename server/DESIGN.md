@@ -147,7 +147,7 @@ One group alone is held by the runs beside a plain model and by the event tables
 
 A resource is two groups, split at slot 2,048 of 4,096. A partition's slot is the low 12 bits of its FNV-1a 64 hash. The layout is fixed at the open, so the same options give the same layout on every server with no message.
 
-Every server of the cluster holds both groups of each resource it opens, and votes in them. `NodeOpts.members` is the cluster, and a server's number is its place in it. The list must name this server, and no member id or peer id twice, else `Node::new` panics. A live server makes it from its `hosts` setting. With `listen: false` the one server is the only voter (`open.8`). `#sessions` and `#groups` open through the same code (`system-resources.1`).
+Every server of the cluster holds both groups of each resource it opens, and votes in them. `NodeOpts.members` is the cluster, and a server's number is its place in it. The list must name this server, and no member id or peer id twice, else `Node::new` panics. A live server makes it from its `hosts` setting. With `listen: false` the one server is the only voter (`open.8`). `#sessions` opens through the same code (`system-resources.1`).
 
 `GroupOpts.held` names the run of slots a group holds. The judge answers a write to any other slot `moved`, with no record and no server named (`slot-table.1`). Node routes by slot, so none reaches it today.
 
@@ -367,7 +367,6 @@ Any other line call, a close too, may come between turns. It is the next input.
 - It is made at the first read of a handle's `data`, over both groups. The handles of one name share one read-only source, keyed by text. A system resource has none.
 - Every source of a life commits on one `data` Runtime, made for that life. A world runs three servers in one heap, and `data`'s own default Runtime would join them.
 - If the app disposes the source, the next read of `data` makes a fresh one over the same backing. The old source and its views stay disposed. A source that broke is kept, so its fault reaches the app. Whether a handle's type offers `dispose` at all is an owner's point (7.3).
-- `#groups` has keys of two steps, so it is not backed (`data-store.6`, slice 4); the deriver reads it by call 6.
 
 #### What each `data` ask becomes
 
@@ -628,7 +627,7 @@ A partition's picture and a one-time read walk the whole group, and `flow` keeps
 
 When a local reader's cursor is below the ring, Node keeps a **feed** for it, shown by `Node::feeds()`. Whoever steps Node answers with `NodeIn::Log`:
 
-1. a `LogFrom` when one is owed: the log's first kept index, and each slot's position at the cut;
+1. a `LogFrom` when one is owed: the log's first kept index, and each slot's last change below it;
 2. then each `Past`, up to the feed's `to`. At most `Dials::past_cap` (1 MiB) goes in a row while other inputs wait.
 
 A new ask of `flow`'s raises `to` and owes a `LogFrom` again. A feed ends when it reaches `to`, at its reader's end, at a `SUB` or `END` of its number, and at its resource's close. A place the log no longer holds ends the reader `expired`.
@@ -761,10 +760,10 @@ N17's and N18's ids have sites in `flow` too, and a switch turns off both, so ea
 | [the kernel's](../crates/kernel/DESIGN.md) | 42 | 34 | 34 |
 | this one | 30 | 26 | 25 |
 | [the client's](../client/DESIGN.md) | 67 | 56 | 56 |
-| [the deriver's](derive/DESIGN.md) | 17 | 17 | 17 |
+| [the deriver's](derive/DESIGN.md) | 14 | 14 | 14 |
 | [the recorder's](../spec/RECORDER.md) | 5 | 5 | 5 |
 
-The bar is 85 % of all 138 (118) and of each page's own. 137 are caught, 99 by seeds alone; `world.5` is not. The slice's other ids are held elsewhere: `data`'s 11 by its suite, the shell's 36 by SHELL 4, the Raft port's 70 by etcd's tests.
+The bar is 85 % of all 135 (115) and of each page's own. 134 are caught, 98 by seeds alone; `world.5` is not. The slice's other ids are held elsewhere: `data`'s 11 by its suite, the shell's 36 by SHELL 4, the Raft port's 70 by etcd's tests.
 
 ## 5. Tests
 
@@ -883,7 +882,6 @@ What this page designs is built, but for:
 - **Configurations not built.** `leader`, `part` and `twice` are this page's, `slow` the client's, `tail-restart` and `many` the deriver's. So no seed scripts a leader's proposal dropped while it hands its lead away, nor a server cut from its peers alone. Each is a scripted event in the Rust world.
 - **Ids no seed catches.** An event table alone holds `route-forward.2`, `client-sessions.9`, `presence-rows.3`, Node's half of `subscribe.4` (it needs a copy that lags on a restart), and the client's half of `links.3` (4.2). Node's half of `subscribe.6` goes red on seeds only together with `flow`'s. A seed catches the Rust half of `client-sessions.5` with one kernel thread, but not with several. Closed by a seed each, or by a line that says a table is enough.
 - **Chaos is shorter than the resend span.** A seed has 400 ticks of chaos, and a client resends after 1 to 2 s, so most resends come in the calm heal: up to 4,300 ticks, and 10,300 on `methods`, whose calls may wait out their 10 s deadline. A dial for the deadline would shorten it.
-- **A right `churn` seed can end red.** The runner wants at least one answered write handed to `finish`. The writes on rows later removed are left out (`keepOf`, `world/app.ts`), so a seed whose every `done` write is on such a row is red with nothing wrong. Closed when `churn` draws one write that is kept, or when the check counts the ones left out.
 - **A server's own write told `lapsed`.** The world counts it as ended and does not look for it in its group's log, as it does for a client's.
 - **A model bound owed.** No model runs this case: a resend refused outside the log and told `unknown`, while an earlier copy of the same ask is in flight, and the hole that follows (2.5). The plain model the kernel runs beside takes it (`crates/sim/src/beside.rs`). It is due before a leader answers any not-now code (70 to 89).
 

@@ -11,7 +11,7 @@
 // with one version a record (`data-lane.2`); fold.ts is the one writer. A row is read by key,
 // by reference, so two reads of an unchanged row give the same object (`data-store.5`), and its
 // version from the version column, never from the row (`data-store.2`). A commit's changed rows
-// and their versions come from `data`'s own diff, through one function sink on the source
+// and their versions come from `data`'s own diff, through one `connect(fn)` link on the source
 // (`data-sink.4`), so the fold keeps no copy of a version beside `data`'s.
 import { $, Runtime, lane, rowOf, versionOf, type Commit, type HotRecord } from 'data'
 
@@ -55,14 +55,15 @@ export const store = (rt: Rt, refused: (why: unknown) => void): Store => {
   // none. Only `ClientOptions.fault` runs there, and no public path sets it to app code.
   const guarded = lane(d, { onReject: (r) => refused(r.error) })
   const bare = lane(d)
-  // The last commit that changed a row, kept until `changed()` reads it: `data` hands a function
-  // sink one commit object a commit, and its diff carries each row's version (`data-sink.4`).
+  // The last commit that changed a row, kept until `changed()` reads it: `data` hands a link made
+  // by `connect(fn)` one commit object a commit, and its diff carries each row's version
+  // (`data-sink.4`).
   let last: Commit<unknown> | null = null
-  d.sink((_v, c) => { if (!c.first) last = c })
-  // A row is read with `rowOf(d, key)`, `data`'s read by key: the row `d.get(key)`'s value gives,
-  // by reference, with no handle kept, no node made and nothing subscribed. `d.get(key)` keeps a
-  // child handle for the source's life, one for each key ever read, so a store read by 100,000
-  // keys kept 100,000 handles (2.9).
+  d.connect((_v, c) => { if (!c.first) last = c })
+  // A row is read with `rowOf(d, key)`, `data`'s read by key: the row `d.at(key).get()` gives, by
+  // reference, with no lens made, no node made and nothing subscribed. Before `data`'s lens,
+  // `d.get(key)` kept a child handle for the source's life, one for each key ever read, so a store
+  // read by 100,000 keys kept 100,000 handles (2.9).
   return {
     apply: (records, versions, safe) => {
       // A commit kept from a call whose fold threw before `changed()` is not this call's: a call

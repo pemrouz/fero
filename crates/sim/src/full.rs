@@ -671,7 +671,7 @@ pub struct LogCut {
     pub group: u16,
     /// The last index cut.
     pub index: u64,
-    /// Each slot's last sequence among the records up to `index`, by slot.
+    /// Each slot's last change among the records up to `index`, by slot.
     pub at: Vec<(u16, u64)>,
 }
 
@@ -1648,7 +1648,7 @@ impl FullWorld {
             }
             In::Hand(body) => (NodeIn::Hand(threads::hand(body)), room_for(len64(body))),
             In::LogFrom { link, sub, first, cut } => {
-                // A cut's positions go on the tape with it: a slot and a sequence each.
+                // A cut's places go on the tape with it: a slot and a sequence each.
                 let room = 64 + 16 * u64::try_from(cut.len()).expect("a count fits 64 bits");
                 (NodeIn::Log { link: *link, sub: *sub, read: LogRead::From { first: *first, cut } }, room)
             }
@@ -2672,11 +2672,11 @@ impl FullWorld {
 
     /// Cuts the log of each group of resource `name` as a reader below the
     /// ring sees it: at the lowest applied index over the copies that are
-    /// up, with each slot's last sequence among the records up to it. Every
+    /// up, with each slot's last change among the records up to it. Every
     /// `LogFrom` the world gives a feed of the group from then on names the
-    /// index after it and those positions; Raft's log and the disks keep
+    /// index after it and those places; Raft's log and the disks keep
     /// their entries. A group's cut never moves down. Gives each group's
-    /// cut: its number, its cut index and its positions.
+    /// cut: its number, its cut index and its places.
     ///
     /// # Errors
     /// What is missing, in words: no copy of the resource up, or an entry
@@ -2720,7 +2720,7 @@ impl FullWorld {
                 let b = wire::batch::read(&e, &mut keys)
                     .map_err(|r| format!("group {g} of {name}: index {i} does not read: {r:?}"))?;
                 for r in b.records() {
-                    if let Some(slot) = record_slot(&r) {
+                    if let Some(slot) = change_slot(&r) {
                         at.insert(slot, r.seq);
                     }
                 }
@@ -2788,15 +2788,11 @@ impl FullWorld {
     }
 }
 
-/// A record's slot: its key's, or a bare mark's output slot; none for a
-/// kind a reader skips.
-fn record_slot(r: &wire::record::Record<'_>) -> Option<u16> {
-    use wire::record::Body;
+/// A change's slot; none for any other record, which no log reader misses.
+fn change_slot(r: &wire::record::Record<'_>) -> Option<u16> {
     match r.body {
-        Body::Change { change, .. } => Some(change.slot(wire::slot::SLOT_MASK)),
-        Body::Outcome { row, .. } => row.slot(wire::slot::SLOT_MASK),
-        Body::Mark { slot, .. } => Some(slot),
-        Body::Skipped { .. } => None,
+        wire::record::Body::Change { change, .. } => Some(change.slot(wire::slot::SLOT_MASK)),
+        _ => None,
     }
 }
 
@@ -3571,7 +3567,7 @@ mod tests {
         assert_eq!(w.trap_table()[..3], [crate::num::addr(t.as_ptr()), header, header]);
     }
 
-    /// A cut sits at or below every copy up, its positions are the last
+    /// A cut sits at or below every copy up, its places are the last
     /// sequences of the committed entries up to it, a second cut never
     /// moves it down, and the committed read gives the entries the cut
     /// covers.
@@ -3598,7 +3594,7 @@ mod tests {
             let commit = e.world().committed("orders", c.group, 1, &mut out).expect("its committed entries");
             assert!(commit >= c.index);
             // Healed, every copy has applied the commit: the cut is at it, and
-            // its positions are those of every committed record.
+            // its places are those of every committed change.
             assert_eq!(commit, c.index, "group {}: healed, the cut is at the commit", c.group);
             let mut at = BTreeMap::new();
             let (mut keys, mut rest) = (wire::value::Keys::default(), &out[..]);
@@ -3607,14 +3603,14 @@ mod tests {
                     usize::try_from(u32::from_le_bytes(rest[..4].try_into().expect("4 bytes"))).expect("a length");
                 let b = wire::batch::read(&rest[..len], &mut keys).expect("a batch reads");
                 for r in b.records() {
-                    if let Some(slot) = record_slot(&r) {
+                    if let Some(slot) = change_slot(&r) {
                         at.insert(slot, r.seq);
                     }
                 }
                 rest = &rest[len..];
             }
-            assert!(!c.at.is_empty(), "group {}: its cut names positions", c.group);
-            assert_eq!(c.at, at.into_iter().collect::<Vec<_>>(), "group {}: the cut's positions", c.group);
+            assert!(!c.at.is_empty(), "group {}: its cut names places", c.group);
+            assert_eq!(c.at, at.into_iter().collect::<Vec<_>>(), "group {}: the cut's places", c.group);
         }
         assert_eq!(e.world_mut().cut_log("orders").expect("again"), cuts, "a second cut of a world that has not moved");
         let low = cuts[0].index;

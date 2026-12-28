@@ -1,15 +1,14 @@
 // The deriver's loop (server/derive/DESIGN.md 2.1, 2.7): `start()` runs a deriver's lives one
 // after another until `stop()` or a stop for good.
 //
-// A life reads its restart point (marks.ts), makes its issuer (issue.ts) and its reader
-// (reader.ts), then runs `fn` once for each change record the reader queues: it awaits `fn`
-// (`derive-loop.2`), then the record's joins, then tells the issuer the record ran, so bare
-// marks follow. The writes `fn` makes with `{ from: e }` go to the issuer and are not awaited,
-// but no record starts while as many wait for their answers as a client may hold
-// (`srchi-marks.13`).
+// A life reads its cursors (marks.ts), makes its issuer (issue.ts) and its reader (reader.ts),
+// then runs `fn` once for each change record the reader queues: it awaits `fn`
+// (`derive-loop.2`), then tells the issuer the record ran, so its done mark follows. The writes
+// `fn` makes with `{ from: e }` go to the issuer and are not awaited, but no record starts while
+// as many wait for their answers as a client may hold (`srchi-marks.13`).
 //
-// A life ends at its first failure: a marked write's, a join's or a bare mark's (the issuer's),
-// `fn`'s throw, a SUB the server ended, a batch that does not read, or a start that fails. It
+// A life ends at its first failure: a marked write's or a done mark's (the issuer's), `fn`'s
+// throw, a SUB the server ended, a batch that does not read, or a start that fails. It
 // closes its SUBs, stops its issuer, prints one line, and after a pause the next life starts
 // from the marks (`derive-loop.9`), so no output is lost. `END expired` is the one end with its
 // own path: the marks are read again at once (`derive-loop.6`), and, if that read is below the
@@ -31,7 +30,7 @@ import { type Change, type Step } from '../../client/src/codec/change.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { type End } from '../../client/src/codec/flow.ts'
 import { Issuer, OutStreams, namePart } from './issue.ts'
-import { type Local, type Restart, restart } from './marks.ts'
+import { type Cursors, type Local, restart } from './marks.ts'
 import { type Feed, type Rec, SourceReader, type Source } from './reader.ts'
 
 /** The pause between a life's end and the next life's start (a guess). */
@@ -64,13 +63,11 @@ export interface Runner {
 
 /** What a deriver runs on: its seams over a server's main thread (`index.ts`). */
 export interface StartOpts {
-  /** The client's step object: the session the joins, home row and claim go on, and the reader's streams. */
+  /** The client's step object, which holds the reader's streams. */
   client: Client
   /** The target, as the step object holds it. */
   target: Resource
-  /** `#groups`, as the step object holds it. */
-  groups: Resource
-  /** The local copies' reads, call 6 (marks.ts). */
+  /** The local copies' reads (marks.ts). */
   local: Local
   source: Source
   /** Call 3. */
@@ -162,14 +159,14 @@ export class Loop implements Runner {
 
   async #run(): Promise<void> {
     /** A start already read: after `expired`, the life that jumps. */
-    let next: Restart | null = null
+    let next: Cursors | null = null
     /** Whether the last life failed, so the next may start where it read (`derive-loop.9`'s off form). */
     let failed = false
     while (!this.#stopping) {
       let r = next
       next = null
       if (r === null) {
-        const got = await this.#start()
+        const got = this.#start()
         if (got === 'stopped') return
         if (got === 'again') {
           await this.#sleep()
@@ -178,9 +175,8 @@ export class Loop implements Runner {
         r = got
         if (failed) {
           // Off, the next life starts where the last one read, over the marks (K16).
-          const marks = r.cursors
-          const cursors = rule('derive-loop.9', () => marks, this.#readOver(marks))
-          r = { ...r, cursors }
+          const marks = r
+          r = rule('derive-loop.9', () => marks, this.#readOver(marks))
         }
       }
       failed = false
@@ -206,22 +202,17 @@ export class Loop implements Runner {
   }
 
   /** The marks' cursors, each raised to where the last life read. */
-  #readOver(marks: ReadonlyMap<number, bigint>): ReadonlyMap<number, bigint> {
+  #readOver(marks: Cursors): Cursors {
     const c = new Map(marks)
     for (const [s, q] of this.#lastRead) if (BigInt(q) > (c.get(s) ?? 0n)) c.set(s, BigInt(q))
     return c
   }
 
-  /** A life's start (marks.ts): its restart point, or what to do when it fails. */
-  async #start(): Promise<Restart | Again> {
+  /** A life's start (marks.ts): its cursors, or what to do when it fails. */
+  #start(): Cursors | Again {
     try {
-      const { client, groups, target, name } = this.#o
-      // A stop ends the wait, and the start's next write or take fails, so it writes nothing
-      // more; a home row or a claim already sent is harmless.
-      const going = (): void => { if (this.#stopping) throw this.#stopped() }
-      return await this.#orStop(restart({ client, groups, target: target.name, name, h: this.#h, local: this.#localOf(), going }))
+      return restart(this.#o.target.name, this.#o.name, this.#h, this.#o.local)
     } catch (e) {
-      if (this.#stopping) return 'stopped'
       // Another name holds the name part: this name never derives here.
       if (e instanceof FeroError && e.code === 'config') {
         this.#say(`fero: the deriver ${this.#o.name} into ${this.#o.target.name} stopped: ${e.message}`)
@@ -250,28 +241,14 @@ export class Loop implements Runner {
 
   #stopped(): FeroError { return refused('destroyed', this.#o.target.name, { detail: 'the deriver stopped' }) }
 
-  /** The local reads, with a take that fails once `stop()` is called. */
-  #localOf(): Local {
-    const local = this.#o.local
-    return {
-      marks: (h) => local.marks(h),
-      row: (p, row) => local.row(p, row),
-      rows: (p) => local.rows(p),
-      taken: () => this.#orStop(local.taken()).then((x) => {
-        if (x === 'stopped') throw this.#stopped()
-      }),
-      point: () => local.point(),
-    }
-  }
-
   /** The pause before the next life: until a tick at or past its end, or `stop()`. */
   #sleep(): Promise<void> {
     if (this.#stopping) return Promise.resolve()
     return new Promise<void>((go) => { this.#pause = { until: mono() + PAUSE_MS, go } })
   }
 
-  /** One life, from its restart point to its end (2.1 steps 5 to 9). */
-  async #life(r: Restart): Promise<Over> {
+  /** One life, from its cursors to its end (2.1). */
+  async #life(cursors: Cursors): Promise<Over> {
     this.counts.lives++
     const o = this.#o
     let ended: Over | null = null
@@ -306,8 +283,8 @@ export class Loop implements Runner {
     this.#over = finish
     if (this.#stopping) finish({ kind: 'stop' })
     const iss = new Issuer({
-      client: o.client, target: o.target, groups: o.groups, name: o.name, streams: this.#streams,
-      joined: r.joined, home: r.home, end: (e) => { finish({ kind: 'fail', error: e }) }, say: this.#say,
+      client: o.client, target: o.target, name: o.name, streams: this.#streams,
+      end: (e) => { finish({ kind: 'fail', error: e }) }, say: this.#say,
     })
     // A stop ends the issuer in the same turn, so a write fn makes right after it is not sent (2.1).
     this.#over = (x) => {
@@ -319,7 +296,7 @@ export class Loop implements Runner {
       // The reader's first end ends the life at once, even while fn runs.
       if (ended === null) {
         reader = new SourceReader({
-          feed: o.feed, source: o.source, cursors: r.cursors, queued: (s, q) => { iss.queued(s, q) },
+          feed: o.feed, source: o.source, cursors, queued: (s, q) => { iss.queued(s, q) },
           stopped: (x) => {
             if (x.kind === 'end') {
               finish(x.end.code === EXPIRED ? { kind: 'expired', end: x.end } : { kind: 'fail', error: this.#ended(x.end) })
@@ -359,10 +336,6 @@ export class Loop implements Runner {
       }
       if (ended !== null) break
       iss.end()
-      // The record's joins: answered before the next record (2.3).
-      const joins = await wait(iss.settled())
-      if (joins !== null && 'e' in joins) finish({ kind: 'fail', error: joins.e })
-      if (ended !== null) break
       iss.ran(x.s, x.q, reader.lag === 0)
       const room = iss.room()
       if (room !== null) await wait(room)
@@ -391,13 +364,13 @@ export class Loop implements Runner {
    * lag (2.7); a point not reached, or one that cannot be asked, ends the life as a
    * failure (`'failed'`).
    */
-  async #expired(end: End): Promise<Restart | Again | 'failed'> {
+  async #expired(end: End): Promise<Cursors | Again | 'failed'> {
     // Off, it stops at once: the marks are not read again.
     if (!rule('derive-loop.6', () => true, false)) return this.#stopExpired()
-    let got = await this.#start()
+    let got = this.#start()
     if (got === 'stopped' || got === 'again') return got
     const cut = end.earliest ?? []
-    const at = (r: Restart): boolean => cut.every(({ slot, at }) => (r.cursors.get(slot) ?? 0n) >= BigInt(at.seq))
+    const at = (r: Cursors): boolean => cut.every(({ slot, at }) => (r.get(slot) ?? 0n) >= BigInt(at.seq))
     // Off, a read below the cut stops for good, though the copies it came from may lag.
     if (!at(got) && rule('derive-loop.6', () => true, false)) {
       let reached: boolean | 'stopped'
@@ -415,7 +388,7 @@ export class Loop implements Runner {
         this.#say(`fero: the deriver ${this.#o.name} into ${this.#o.target.name} ended a life: no fresh point of ${this.#o.target.name} to read its marks at; the next starts from its marks`)
         return 'failed'
       }
-      got = await this.#start()
+      got = this.#start()
       if (got === 'stopped' || got === 'again') return got
     }
     const past = at(got)
@@ -425,9 +398,9 @@ export class Loop implements Runner {
     }
     // Off, it jumps to the earliest kept record, skipping what it never read.
     if (!rule('derive-loop.8', () => true, false)) {
-      const cursors = new Map(got.cursors)
+      const cursors = new Map(got)
       for (const { slot, at } of cut) if (BigInt(at.seq) > (cursors.get(slot) ?? 0n)) cursors.set(slot, BigInt(at.seq))
-      return { ...got, cursors }
+      return cursors
     }
     return this.#stopExpired()
   }

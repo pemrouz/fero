@@ -1343,14 +1343,19 @@ impl Drive {
         }
         // A copy awake here stays so through its messages: a send only wakes.
         let hushed = !c.quiet.ticks();
-        let mut apply = None;
+        let (mut asks, mut apply) = (Vec::new(), None);
         for m in rd.messages.drain(..) {
             match m.get_type() {
                 pb::MsgStorageAppend => self.append(key, m, rd.must_sync),
                 pb::MsgStorageApply => apply = Some(m),
+                // The port sends these at once, but they rest on the term
+                // this copy just took (`raft-term-vote.1`): one that lost it
+                // in a crash could lead twice in one term.
+                pb::MsgVote => asks.push(m),
                 _ => self.send(key, &m, hushed),
             }
         }
+        self.held.extend(asks.into_iter().map(|m| Held { mark: self.needs, key, m }));
         let c = self.copies.get_mut(&key).expect("kernel: the copy is here");
         let commit = c.node.basic_status().hard_state.get_commit();
         if commit > c.commit {
@@ -1463,10 +1468,7 @@ impl Drive {
             self.needs = self.next - 1;
             self.flush = true;
         }
-        let mark = self.needs;
-        for r in m.responses {
-            self.held.push_back(Held { mark, key, m: r });
-        }
+        self.held.extend(m.responses.into_iter().map(|m| Held { mark: self.needs, key, m }));
     }
 }
 
