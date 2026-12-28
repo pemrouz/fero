@@ -210,7 +210,7 @@ A row needs one when an answer waits on it: an entry, a cut, and a hard state wh
 1. Take the rows queued, up to `cap` (4 MiB) and at least one.
 2. Write them at the segment's end with one positioned write. A short write goes on from where it stopped (`journal.6`).
 3. If a row written since the last flush came in a buffer marked "flush", one `fdatasync`.
-4. Look at the lock: `lock` must still name the file this life linked. If not, no mark, and the stop `dir-held`. So a holder that was paused and taken over never answers for rows a later life does not hold.
+4. Look at the lock: `lock` must still name this life's file. If not, no mark, and the stop `dir-held` (`dir-lease.8`). So a holder paused and taken over never answers for rows a later life lacks.
 5. Post the mark: the last row written before the flush began (`journal.2`).
 
 Rows that come during a flush go into the next round: that is group commit. A round with no marked buffer flushes nothing, and the next flush covers its rows. So one write in flight costs one flush, not two, and PERF-08's bar rests on that.
@@ -1053,7 +1053,7 @@ A take puts in whole items, in order, while kind 13's 5 bytes still fit after th
 
 | Ids | Marker | What bites |
 |---|---|---|
-| `dir-lease.1` to `.18` | `io/src/lease.rs`; `dir.rs` for `.2` and `.14` to `.18` | the lease table; for `.7`, a long step on a kernel thread, which must keep the lease |
+| `dir-lease.1` to `.18` | `io/src/lease.rs`; `dir.rs` for `.2` and `.14` to `.18`; `journal.rs` for `.8`'s look | the lease table, the journal table for the look; for `.7`, a long step on a kernel thread, which must keep the lease |
 | `journal.1` to `.8`, `.11`, `.12`, `.16` to `.18` | `io/src/journal.rs`, `segment.rs`, `boot.rs` | the journal and boot tables |
 | `journal.7` at its source | `kernel/src/consensus/mod.rs`: the cut row goes before the entries that replace the tail | raft-door row D26; `io`'s own marker holds only that the journal keeps Node's order |
 | `links.2` to `.7`, `cluster-version.1` | `io/src/link.rs`, `links.rs`, `links/write.rs` | the links table, and the rows of a thread a group |
