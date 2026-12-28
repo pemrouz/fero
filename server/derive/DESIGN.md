@@ -53,7 +53,7 @@ The loop takes its seams as values (the source, the feed, the reads, the client)
 
 #### The call
 
-`fero.derive(source, target, fn, opts)` (V5-60) runs only on a server's main thread, on two handles from `fero(name, { server: true })`. It gives `{ lag, stop() }`. `lag` is how many records are read and not yet given to `fn`, 0 between lives.
+`fero.derive(source, target, fn, opts)` (V5-95) runs only on a server's main thread, on two handles from `fero(name, { server: true })`. It gives `{ lag, stop() }`. `lag` is how many records are read and not yet given to `fn`, 0 between lives.
 
 `opts.name` is the reader name, the target's name unless given. `opts.from` may be only `'earliest'`, which is also the default.
 

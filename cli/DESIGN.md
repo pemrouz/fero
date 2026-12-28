@@ -6,7 +6,7 @@ What sits beside it has its own page: the config's layers are [SURFACE.md](../sp
 
 Words used throughout:
 
-- **Run**: one start of a project's servers on this computer, by `fero run`. It has its own servers, ports and rows. **Server**: one of its processes, numbered from 1.
+- **Run**: one start of a project's servers on this computer, by `fero run`, or by `node` alone for one server (2.2). It has its own servers, ports and rows. **Server**: one of its processes, numbered from 1.
 - **Door**: the socket a run answers other commands on (2.4).
 - What comes with **the preview** in 1.2 is built, and its words are settled. The rest of 1.2 is a sketch: each stage brings its own words to the owner, with examples, before it builds them.
 
@@ -69,10 +69,12 @@ A command of a later stage is not in `help` until it is built. A word that is no
 | `out.ts` | how a result, a table, a change and an error are printed (1.3) |
 | `run.ts` | `fero run`: the servers, their restarts, the roll (2.2) |
 | `copy.ts` | loaded before the user's file in each server: health, a clean stop, the files it loaded (2.3) |
-| `door.ts` | the run's socket, and asking every run on this computer (2.4) |
-| `place.ts` | the project's folder, a run's folder and its ports (2.2) |
+| `door.ts` | asking every run on this computer (2.4) |
+| `place.ts` | the config a command reads, which run it names, and how a project's name is shown |
 | `find.ts` | which run and which resource a command is about (1.1, 2.4) |
 | `init.ts`, `ls.ts`, `exec.ts`, `logs.ts`, `rows.ts` | `init`; `ls`; `exec`; `logs` (2.6); `get`, `set`, `remove`, `watch` (2.5) |
+
+A run's folder, its ports and its door are `server/folder.ts`'s, since a server started by `node` alone has them too (2.2).
 
 A command is one object: its name, its words, its flags, one line about it, and `run`. Its name is written there and nowhere else, so a changed name is one line. `cli/` imports files of `server/` and `client/src/`, Node's own modules and nothing else, which the packed build checks; `server/` and `client/` never import `cli/`, which the walls check.
 
@@ -80,13 +82,14 @@ The command is the project's own: `npx fero` runs the package the project instal
 
 ### 2.2 `fero run`
 
-**The user's file runs as it is.** `node server.ts` keeps working, and `fero run server.ts` starts the same file with the settings that are the run's to give as flags (`--fero.hosts`, `.me`, `.dir`), which win over the call's own. So a file written with fixed ports runs under both. Those three given to `fero run` are refused; any other setting goes on to the servers. With no `rendezvous` the servers use the box's own, `127.0.0.1:3376`.
+**The user's file runs as it is.** `node server.ts` is one server of the folder's (below), and `fero run server.ts` starts the same file with the settings that are the run's to give as flags (`--fero.hosts`, `.me`, `.dir`), which win over the call's own. So a file written with fixed ports runs under both. Those three given to `fero run` are refused; any other setting goes on to the servers. With no `rendezvous` the servers use the box's own, `127.0.0.1:3376`.
 
 - **The file** is the one named, else the `main` of the nearest `package.json`.
 - **A project is its folder**: the one of the nearest `package.json`. Its name is the folder's and 8 characters of its path, as in `shop-3f9a2c1e`, so that two checkouts never meet, and a server and a client in one folder agree with nothing set. A person sees `shop`, and may type it; the whole name is shown where two are alike, and in `--json`. The code, a flag, a file or `FERO_PROJECT` may name it instead (SURFACE 5.7).
 - **A folder has any number of runs**, each with rows, ports and servers of its own. The first is `1`. Another `fero run` beside it takes the next free number, and `--as try` names one. A run other than the first adds its name to the project: `shop@2`, `shop@try`. A program is told its run by the setting `run`, which only a flag or `FERO_RUN` carries: `fero run` sets it for its servers, `fero exec` for a client.
 - **The rows are in the folder**, under `.fero/`. A run's folder there is `.fero/<run>/`: `run.json`, its addresses; its log (2.6); and one folder a server, `m1` to `mN`. The ports are picked once, free ones between 21000 and 31999, and kept, since a server's name in its cluster is made of its address (SHELL 2.7). The user alone can read `.fero/`, and its own `.gitignore` keeps it out of a commit. Nothing in it is ever tidied: the debugger reads old lives there too.
 - **A folder that moves keeps its rows.** The rows are of one project, so `.fero/project.json` keeps its name and the folder it was in. A moved folder is still that project. A copied one is not, as the folder it was copied from is still there: its rows are refused, and it starts with none once `.fero/` is deleted. Two folders with one project, by a copy and a move or by `FERO_PROJECT`, are never up at once.
+- **`node server.ts` alone is a run of one server** (V5-96), when nothing sets its `hosts`, `me` or `dir` ([CONFIG.md](../spec/CONFIG.md) pick 18). It is the run a `fero run` would be: the one `FERO_RUN` names, else the first that is not up, with the same folder, address, rows and door, so either may go on with the other's rows. It says on standard error which run it is and where its rows are. Rows of three or five servers it refuses, with what to do instead. It has no restart on a change or after a crash, no copies and no log: those are `fero run`'s.
 - **`--copies`** is 1, 3 or 5, and 1 when nothing was said. It is fixed by a run's first start: another number later is refused until growing is built, naming `--as`.
 
 **A server's states** are `starting`, `up`, `stopping` and `down`. It is up when its health answers and each group it holds knows its leader. One that ends after it was up is started again after a second. One that ends before it was up has a fault in its code, so it waits for a file to change. What a server started and left behind ends with it.
@@ -97,19 +100,19 @@ The command is the project's own: `npx fero` runs the package the project instal
 
 ### 2.3 In each server
 
-`copy.ts` is loaded by Node's `--import` before the user's file. It speaks over Node's own channel between parent and child, so no message is added to the wire and no code to `server/`:
+`copy.ts` is loaded by Node's `--import` before the user's file. It speaks over Node's own channel between parent and child, so no message is added to the wire:
 
 - *health*: the server's own (`health()` of `server/shell.ts`) and the project it runs with, or nothing before it has started;
-- *stop*: the user's own Ctrl-C handler when the file has one, else the server's stop and exit 0. Once the product stops cleanly on Ctrl-C by itself (`open.7`) this is that, and the run sets `FERO_SUPERVISED`, so a stop is a drain and not a leave (HEAL 2.7);
+- *stop*: what Ctrl-C does there: the user's own handler when the file has one, else the server's clean stop and exit 0 (`open.7`). Once that stop hands the server's work over, the run sets `FERO_SUPERVISED`, so a stop is a drain and not a leave (HEAL 2.7);
 - *loaded*: each of the user's files as Node loads it, or looks for it in vain, for the restart.
 
 The channel never keeps a server alive. A program the user's file forks does not load `copy.ts`: it is no server of the run.
 
 ### 2.4 The door
 
-Each run listens on a socket file named by its project, `~/.fero/run/shop-3f9a2c1e@2.sock`, in a folder only its user can open. It opens the file before it starts anything, so no two processes are one run. A caller connects, gets the run's state as one line of JSON, and the run closes. `fero ls` asks every socket in the folder; one nobody answers is a dead run's and is deleted. A server or a run that does not answer is shown so. `ls <resource>` ends 1 when the resource takes no writes, for a script. There is no list to keep true and no port to find.
+Each run listens on a socket file named by its project, `~/.fero/run/shop-3f9a2c1e@2.sock`, in a folder only its user can open: `fero run` for its servers, a server that `node` alone started for itself. It opens the file before it starts anything, so no two processes are one run, and a second start in a folder is its next run, whichever way either was started. No client finds a server by it: that is the box's directory's (HEAL 2.13). A caller connects, gets the run's state as one line of JSON, and the run closes. `fero ls` asks every socket in the folder; one nobody answers is a dead run's and is deleted. A server or a run that does not answer is shown so. `ls <resource>` ends 1 when the resource takes no writes, for a script. There is no list to keep true and no port to find.
 
-This is the preview's way to see health from outside. A client that hears a resource's own health (`f.cluster`, SURFACE 2.8) replaces it for `ls <resource>`, and then `ls` works on servers no `fero run` started and on other machines; the list of runs stays here.
+This is the preview's way to see health from outside. A client that hears a resource's own health (`f.cluster`, SURFACE 2.8) replaces it for `ls <resource>`, and then `ls` works on servers whose places were set by hand and on other machines; the list of runs stays here.
 
 ### 2.5 Reading and writing rows
 
@@ -119,7 +122,7 @@ A name no server holds would wait for ever through the directory (V5-84), so a r
 
 ### 2.6 The log
 
-A run adds each line it prints to `.fero/<run>/log`: the time, a server's number or what the run did, and the text, with a tab between. At 10 MB the file becomes `log.1` and a new one begins. `fero logs` prints the last 200 lines, then each new one until the run ends; `--last 50` prints 50 and ends. It reads the file, so it works after the run has ended, and a run started in one terminal is followed in another.
+A run adds each line it prints to `.fero/<run>/log`: the time, a server's number or what the run did, and the text, with a tab between. At 10 MB the file becomes `log.1` and a new one begins. `fero logs` prints the last 200 lines, then each new one until the run ends; `--last 50` prints 50 and ends. It reads the file, so it works after the run has ended, and a run started in one terminal is followed in another. A server that `node` alone started prints in its own terminal and keeps no log, and `fero logs` says so.
 
 ## 5. How it is tested
 
@@ -128,6 +131,7 @@ Each file of `cli/test/` runs alone, and at the same time as the others.
 - `ask.test.ts`, `out.test.ts`, `place.test.ts`, `logs.test.ts`: the words, the printing, the folders and ports, the log's file, with no server.
 - `run.test.ts`: three real servers, each command a process of its own, in a project and a home folder of the test's own. Rows set, read, watched and removed; the user's own client by plain `node`; the leader killed, writes taken by the others, and it is back; a file changed, and every server on the new code; a file broken, and two servers left on the old; Ctrl-C, and no process and no socket left. The watcher must have seen each change once.
 - `runs.test.ts`: code broken from the start and mended; a file that starts no server; a file made after its import, and a folder replaced; what the user's file forks and starts; a setting given to the run; two runs of one folder with rows of their own, a client that joins the second, and its log followed to its end; a run killed hard, and no server left; a folder moved with its rows, and its copy refused.
+- `node.test.ts`: `node server.ts` with nothing set: `node client.ts` and each command find it, a second start beside it is another run, and after its stop `fero run` has its rows; Ctrl-C; a start with some of `hosts`, `me` and `dir`.
 - `restart.test.ts`: three servers and the run killed at once with writes on their way, and `fero run` again: every answered write is there.
 - `tools/pack.mjs --test --addon`: the installed package, as a new user has it: `fero init`, `fero run`, the starter's client, `fero get`.
 

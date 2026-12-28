@@ -221,7 +221,7 @@ What follows is what every method gets (step A9 of section 6). The point on read
 
 ### 2.9 Config
 
-**Built** (`config-cascade.1` to `.3`; 5.7). One file, [server/config.ts](../server/config.ts), reads flags, `FERO_` variables and `fero.opt` files. Each key names the layers that may carry it; one met elsewhere, or a process key unlike this process's, is refused `config`. The entries stay `fero.server(opts)` and `fero.connect(project)` (V5-60).
+**Built** (`config-cascade.1` to `.3`; 5.7). One file, [server/config.ts](../server/config.ts), reads flags, `FERO_` variables and `fero.opt` files. Each key names the layers that may carry it; one met elsewhere, or a process key unlike this process's, is refused `config`. An app calls no entry of its own for them: they are read at each open (V5-95).
 
 ### 2.10 The test world
 
