@@ -651,6 +651,12 @@ test('a lean group\'s items beside a listened group\'s are passed over, and the 
   const lean = withTeller()
   assert.equal(lean.k.tell(bytes, [{ kind: NOTICES, group: 0, body: bytes.subarray(0, at) }]), 'none')
   assert.deepEqual(lean.log, [])
+  // A plant: one group's read-again beside its own lean notices, the other group lean too. The
+  // rule is a group's, so this is still Node's fault, and nothing is told.
+  const mixed = withTeller()
+  const items = [{ kind: NOTICES, group: 0, body: bytes.subarray(0, at) }, { kind: AGAIN, group: 1, body: bytes.subarray(at) }, { kind: NOTICES, group: 1, body: bytes.subarray(0, at) }] as const
+  assert.throws(() => mixed.k.tell(bytes, items), /listened and lean items/)
+  assert.deepEqual(mixed.log, [])
 })
 
 test('a pass whose cursor does not rise is refused, not made again for ever', () => {
