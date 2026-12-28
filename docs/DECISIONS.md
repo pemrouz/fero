@@ -1107,3 +1107,28 @@ Decision:
 Consequences:
 - It replaces API.md 9's default for `project`. The names are built in [server/config.ts](../server/config.ts) and [cli/](../cli/DESIGN.md) (cli/DESIGN.md 2.2), before a release, since a later change would leave a user's rows under a name nothing asks for.
 - A run for each worker of a test runner follows the same rule, and comes with testing.
+
+## V5-91 — Delivery's three steps are all kept, though the rule kept one (2026-12-28; the owner's answer to card 0029, the card's lean)
+
+Context: the laptop judged delivery's three steps, each against the build before it, by SHELL 5.5's rule fixed before the run ([2026-12-27](../perf/laptop/results/2026-12-27/README.md)). PERF-11 rose at every step, with every run better than every run before, from 611,556 to 837,694 deliveries a core-second. The rule kept the second step alone. The first has no P4 result, since one base run was void and a void run is not made again. The third read worse on PERF-09, by 0.3 %, and on P4's running sum, two rows where its code does no work.
+
+Decision: **A.** All three are kept: no wake's window and no spin before a park on a kernel thread that leads no group, and one `DELTA` for a place. This is a looser reading than the rule, taken knowingly.
+
+REJECTED: B, keep the first two only; C, read the first and third again in another sitting.
+
+Consequences:
+- The third step's code comes back as it was built.
+- SHELL 5.5's rule is unchanged. This answer is one looser reading, owned by the owner; it sets no example a builder may follow.
+
+## V5-92 — A busy follower waits 5 ms before a delivery, by default (2026-12-28; the owner's answer to card 0030, the card's lean)
+
+Context: V5-87 built the wait as a setting, off, and asked the laptop to read it before a default is chosen. At 0, 2 and 5 ms it read 842,098, 975,749 and 1,154,120 deliveries a core-second, with the middle age 7, 8 and 10 ms and 99 in 100 within 12, 13 and 16 ms ([card 0030](../spec/cards/0030-delivery-wait-default.md)).
+
+Decision: **A.** The wait is 5 ms by default. It is not a key of the server's config: one is added when an app needs another value.
+
+REJECTED: B, 2 ms; C, off.
+
+Consequences:
+- A busy subscriber sees each change up to 5 ms later. A delivery after a quiet spell, an answer and a picture go at once.
+- PERF-11 is read with the wait from now on. A test row that times deliveries sets its own wait.
+- The laptop's wait step has done its work and goes.
