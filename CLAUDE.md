@@ -55,7 +55,7 @@ Every change leaves the part it touches simpler than it found it. This is part o
 |---|---|---|
 | [spec/](spec/README.md) | the rules, the bytes ([SHAPES](spec/SHAPES.md)), the pages of parts that span crates, the owner's cards | [README](spec/README.md) |
 | crates/wire | the bytes of SHAPES and nothing else | [README](crates/wire/README.md) |
-| crates/kernel | the judge, the rows, the apply; Node, its groups and its Raft; the healing steps | [DESIGN](crates/kernel/DESIGN.md), [HEAL](spec/HEAL.md) |
+| crates/kernel | the judge, the rows, the apply; Node, its groups and its Raft; the healing steps and the recover command's half | [DESIGN](crates/kernel/DESIGN.md), [HEAL](spec/HEAL.md) |
 | crates/flow | the server's half of the live link: fan-out to subscriptions | [client DESIGN](client/DESIGN.md) 2.10 |
 | crates/directory | who holds which resource | [HEAL](spec/HEAL.md) 2.13 |
 | crates/raft, raft-harness | etcd's Raft, ported (Apache-2.0, see NOTICE), and its tests | [README](crates/raft/README.md) |
