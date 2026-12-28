@@ -272,7 +272,7 @@ A subscriber may get a write inside a picture (a subscription's full state) and 
 
 - A picture is all its parts, first to last, on one `SUB`. It stands where its last part is. With no last part it holds nothing.
 - It holds a write when its place names the write's slot at or past the write's position, and its `SUB` covers the write. A partition's `SUB` covers that partition only. A sub number used again is another `SUB`.
-- Then each row the write named is held to what the log has at that place. A row removed since is rightly missing.
+- Then each row the write named is held to what the log has at that place. A row removed since is rightly missing, and so is every row of a resource opened with `rows: false`.
 
 #### What the check holds
 

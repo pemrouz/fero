@@ -25,6 +25,7 @@ import { Reader } from '../client/src/codec/num.ts'
 import type { LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { readText } from '../client/src/codec/text.ts'
+import { readValue } from '../client/src/codec/value.ts'
 import type { Parts } from '../client/src/codec/version.ts'
 import { frameEvent, messagesOf } from './frames.ts'
 import { type SeedTrace, TAPE, entriesOf, events, isInput, layout, lineView, readTrace, replayed } from './tape.ts'
@@ -243,6 +244,8 @@ export class Trace {
   /** Each resource's name by its id, and its id by its name: from asks that carry both, and hints' answers. */
   readonly names = new Map<string, string>()
   readonly ids = new Map<string, string>()
+  /** The names opened with `rows: false`, which keep no rows (`stream-rows.1`). */
+  readonly streams = new Set<string>()
   /** Each ask that carried a resource's name, by `<server>/<life>/<link>/<ask>`, for its answer's id. */
   readonly #named = new Map<string, string>()
   /** Why a thread or a life gave no effects: a replay that differs or faults. */
@@ -401,6 +404,7 @@ export class Trace {
               of.route.set(`${number}/${group}`, k)
               of.named.set(`${name}/${group}`, k)
               push(of.numbers, name, number)
+              if ((readValue(r) as { rows?: unknown }).rows === false) this.streams.add(name)
             } else of.closed.add(number)
           }
         }
@@ -667,8 +671,9 @@ export class Trace {
     }))
   }
 
-  /** How the committed records up to sequence `seq` of its slot leave row `row`: at the sequence of its last change, or null, not there. */
+  /** How the committed records up to sequence `seq` of its slot leave row `row`: at the sequence of its last change, or null, not there, as every row of a stream is. */
   rowAt(resource: string, row: string, seq: number): number | null {
+    if (this.streams.has(this.names.get(resource) ?? '')) return null
     if (this.#rowLog === null) {
       this.#rowLog = new Map()
       const all = new Map<string, Change[]>()
