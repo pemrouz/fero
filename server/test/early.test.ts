@@ -3,7 +3,8 @@
 // the app opens the name; a name the app opened and closed in this life is `wrong-cluster`; and
 // with two `hosts` addresses, one that holds the name and never opens it, the open resolves at the
 // other. One server in this process, over the addon (one a process, so this file of its own), in
-// two lives on one dir so the second's journal holds the names; the other address is a child's.
+// two lives on one dir so the second's journal holds the names; the other address is a child's,
+// with a store of its own.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -66,8 +67,10 @@ test('a name the app opened and closed in this life is wrong-cluster', { timeout
 
 test('with two hosts, one holding the name and never opening it, the open resolves at the other', { timeout: 60_000 }, async () => {
   const other = `127.0.0.1:${await port()}`
-  const otherDir = path.join(scratch, 'b')
-  fs.mkdirSync(otherDir)
+  // Its own store, beside its dir: a server of a store that holds the name adopts its id and
+  // waits for the founder's group (spec/HEAL.md 2.3), so the other is a cluster of its own.
+  const otherDir = path.join(scratch, 'apart', 'b')
+  fs.mkdirSync(otherDir, { recursive: true })
   const file = path.join(scratch, 'other.ts')
   fs.writeFileSync(file, `import { fero } from ${JSON.stringify(path.join(import.meta.dirname, '..', 'index.ts'))}
 await fero.server({ project: ${JSON.stringify(PROJECT)}, hosts: [${JSON.stringify(other)}], me: 0, dir: ${JSON.stringify(otherDir)} })
