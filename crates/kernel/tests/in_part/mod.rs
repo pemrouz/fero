@@ -145,3 +145,84 @@ fn kind_25_with_the_link_thread_s_parts_reads_no_frame() {
     c.step(NodeIn::Part { link: LINK, list: &list, bytes: &broken });
     assert_eq!(c.out.closed, [(LINK, 5)], "read by Node itself, closed bad-shape");
 }
+
+/// A frame brings a new entry, then one again whose answer was lost: Raft held that batch, so the step writes a row for
+/// the new one alone. The part stays as it came, both batches in it, since a pointer names only
+/// rows written (SHAPES 10.4, kind 1; spec/SHELL.md 3.3), and the tape replays. Red with a held batch passed over in
+/// the list of rows.
+#[test]
+fn a_part_with_one_batch_raft_held_stays_as_it_came() {
+    let (mut lead, _) = two();
+    lead.gain(ORDERS, 0);
+    lead.client(LINK);
+    let batches = [1u64, 2].map(|n| {
+        lead.send(LINK, &write(n, ORDERS, &[&part(0), "r"], 5, n));
+        let b = lead.peers.pending(key_of(ORDERS, 0)).next().unwrap().2.clone();
+        lead.commit(ORDERS, 0);
+        b
+    });
+    let (mut t, _) = two();
+    t.follows(ORDERS, 0, 1);
+    let (from, me) = (t.peers.id(1), t.peers.me_id());
+    let mut ping = Vec::new();
+    wire::link::put_ping(&mut ping, wire::link::Ping::at(5)).unwrap();
+    let (link, mut list) = (peers::LINK + 1, Vec::new());
+    tape::put_rising(&mut list, &[0, 1]);
+    // An `APPEND` of one batch, behind the entry before it, of term 1.
+    let append = |b: &[u8], before: (u64, u64)| {
+        peers::append(key_of(ORDERS, 0), (from, me, 1), before, 0, Kind::Entries, None, &[(1, Some(b))])
+    };
+    let old = append(&batches[0], (0, 0));
+    let first = framed(&[old.clone(), ping.clone(), ping.clone()].concat());
+    let whole = framed(&[append(&batches[1], (1, 1)), old, ping].concat());
+    let mut rows = Vec::new();
+    for f in [&first, &whole] {
+        t.step(NodeIn::Part { link, list: &list, bytes: f });
+        assert_eq!(t.out.closed, []);
+        rows.extend(t.out.rows.iter().filter_map(|r| match &r.body {
+            RowBody::Entry { batch, .. } if !batch.is_empty() => Some((r.chain, batch.to_vec())),
+            _ => None,
+        }));
+    }
+    assert_eq!(rows.iter().map(|r| &r.1).collect::<Vec<_>>(), [&batches[0], &batches[1]], "a row each, once");
+    let mut part = Vec::new();
+    assert_eq!(tape::part_of(&whole, &list, &mut part), Some(3));
+    let events = t.events();
+    assert!(events.iter().any(|e| matches!(e, tape::Event::PartPointed { count: 1, .. })), "the first by its row");
+    assert_eq!(
+        events.last(),
+        Some(&tape::Event::Part { link, list: &list, of: 3, part: &part }),
+        "the second as it came"
+    );
+    replays(&t, 1, &rows);
+}
+
+/// Node reads a frame in part that came with no parts as its link's peer may send it: a client's with a verb only a
+/// member sends is refused whole, though that message is another thread's. And what it read stands for that frame
+/// alone: a good one on a link that is gone leaves nothing for the next frame, a damaged one, which closes its link.
+#[test]
+fn what_node_read_ahead_stands_for_one_frame_of_one_link() {
+    let mut list = Vec::new();
+    tape::put_rising(&mut list, &[0]);
+    let ask = write(1, ORDERS, &[&part(0), "r"], 5, 1);
+    let good = framed(&[ask.clone(), write(2, ORDERS, &[&part(1), "r"], 6, 1)].concat());
+
+    let (mut t, _) = two();
+    t.gain(ORDERS, 0);
+    t.client(LINK);
+    let (from, me) = (t.peers.id(1), t.peers.me_id());
+    let beat = peers::append(key_of(ORDERS, 1), (from, me, 1), (0, 0), 0, Kind::Heartbeat, None, &[]);
+    let f = framed(&[ask, beat].concat());
+    t.step(NodeIn::Part { link: LINK, list: &list, bytes: &f });
+    assert_eq!(t.out.closed, [(LINK, 5)], "a member's verb from a client");
+    assert_eq!(t.events().pop(), Some(tape::Event::Frame { link: LINK, frame: &f }));
+
+    t.step(NodeIn::Part { link: LINK, list: &list, bytes: &good });
+    assert_eq!(t.out.closed, [], "a frame after its link closed changes nothing");
+    t.client(LINK + 1);
+    let mut broken = good.clone();
+    broken[9] ^= 0xff;
+    t.step(NodeIn::Frame { link: LINK + 1, bytes: &broken });
+    assert_eq!(t.out.closed, [(LINK + 1, 5)], "read by itself");
+    replays(&t, 1, &[]);
+}
