@@ -477,14 +477,14 @@ fn t2_a_records_end_of_0_or_with_no_length_or_a_length_out_of_its_form_is_refuse
 
 #[test]
 fn t3_a_journal_segment_and_a_tape_of_format_version_1_are_refused() {
-    assert_eq!((journal::VERSION, tape::VERSION), (2, 2));
+    assert_eq!((journal::VERSION, tape::VERSION), (2, 3));
     let h = Header { epoch: 3, member: [7; 16] };
     for (kind, version) in
-        [(journal::FILE_KIND, 1u16), (journal::FILE_KIND, 2), (tape::FILE_KIND, 1), (tape::FILE_KIND, 2)]
+        [(journal::FILE_KIND, 1u16), (journal::FILE_KIND, 2), (tape::FILE_KIND, 1), (tape::FILE_KIND, 3)]
     {
         let mut b = Vec::new();
         wire::file::put_header(&mut b, kind, version, &h);
-        let ok = version == 2;
+        let ok = version != 1;
         if kind == journal::FILE_KIND {
             b.extend_from_slice(&7u64.to_le_bytes());
             b.push(0);

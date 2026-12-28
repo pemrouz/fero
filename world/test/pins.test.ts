@@ -60,14 +60,14 @@ test('a frame in its pointer form is read after its list of rows, each APPEND wa
   assert.equal(kindOf(1, body(without(LONG), beat([0, ...u32(0), ...ask]), answer)), '1 pointed')
 })
 
-test('a frame taken in part keeps the batches of the APPENDs not on its list, which are walked by their length', () => {
-  const part = (link: number[], list: number[], ...ms: number[][]): number[] => [...link, list.length, ...list, ...(link === POINTED ? ROWS : []), ...HEAD, ...ms.flat()]
-  // The `APPEND` at place 0 is listed, so its batch is left out; the one at place 1 is not.
-  assert.equal(kindOf(25, part(POINTED, [0], without(LONG), within(LONG), ask)), '25 ask')
-  assert.equal(kindOf(25, part(POINTED, [0], without(LONG), within(ask), answer)), '25 pointed')
-  // An ask counts whichever thread takes it: the event holds its bytes.
-  assert.equal(kindOf(25, part(LINK, [0], answer, ask)), '25 ask')
-  assert.equal(kindOf(25, part(LINK, [0], answer, answer)), '25 other')
+test('a frame taken in part holds the messages of its list alone, behind the list and the count of the frame\'s', () => {
+  const part = (link: number[], list: number[], ...ms: number[][]): number[] => [...link, list.length, ...list, 9, ...(link === POINTED ? ROWS : []), ...HEAD, ...ms.flat()]
+  // In the pointer form each `APPEND` there has its batch left out.
+  assert.equal(kindOf(25, part(POINTED, [0, 3], without(LONG), ask)), '25 ask')
+  assert.equal(kindOf(25, part(POINTED, [0, 3], without(LONG), without(ask))), '25 pointed')
+  // In the plain form it is there, and is walked by its length.
+  assert.equal(kindOf(25, part(LINK, [1, 8], within(LONG), ask)), '25 ask')
+  assert.equal(kindOf(25, part(LINK, [1, 8], within(ask), answer)), '25 other')
 })
 
 const server = (over: Partial<ServerCount> = {}): ServerCount => ({
