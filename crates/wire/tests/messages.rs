@@ -589,6 +589,39 @@ fn an_answer_takes_each_code_eleven_seven_names_and_no_other() {
     }
 }
 
+/// Field 14's two bytes, put directly, are `put_varint`'s for every grant
+/// from 1 to 16,384, the first that takes three, and each reads back.
+#[test]
+fn a_grant_is_put_as_put_varint_puts_it() {
+    let a = Answer {
+        ask: 3,
+        stage: 0,
+        code: 0,
+        version: None,
+        skipped: false,
+        retry_after: None,
+        moved_to: None,
+        current: None,
+        reason: None,
+        result: None,
+        methods: 0,
+        check: None,
+        home: None,
+    };
+    let mut bare = Vec::new();
+    put_answer(&mut bare, &a).unwrap();
+    for g in 1..=16_384 {
+        let mut m = Vec::new();
+        put_granted(&mut m, &a, Some(g)).unwrap();
+        let mut want = bare[6..].to_vec();
+        put_varint(&mut want, g);
+        assert_eq!(&m[6..], &want[..], "grant {g}");
+        let msg = Reader::new(&m).message().unwrap();
+        assert_eq!(msg.flags, answer::HAS_GRANT, "grant {g}");
+        assert_eq!(answer::granted(msg.flags, msg.body, &mut Keys::new()), Ok((a, Some(g))), "grant {g}");
+    }
+}
+
 /// An object with the key `a` twice, and its twin with `a` and `b`.
 const TWICE: [u8; 8] = [0x08, 2, 1, b'a', 0x01, 1, b'a', 0x01];
 const A_AND_B: [u8; 8] = [0x08, 2, 1, b'a', 0x01, 1, b'b', 0x01];
