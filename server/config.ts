@@ -139,8 +139,8 @@ const CODE: Readonly<Record<Layer | 'call', string>> = { flag: 'f', call: 'c', e
 /** One value a layer holds: its name as lowercase words, the value, and how it is written there. */
 interface Entry { readonly words: readonly string[], readonly value: unknown, readonly said: string }
 
-/** The four layers but the call, each read. */
-type Read = Readonly<Record<Layer, readonly Entry[]>>
+/** The four layers but the call, each read; and the nearest package.json. */
+type Read = Readonly<Record<Layer, readonly Entry[]>> & { readonly own: Package | null }
 
 /**
  * The variables that are not config (5.7 pick 10), by their exact names: the switches tests,
@@ -212,26 +212,37 @@ const readEnv = (env: Readonly<Record<string, string | undefined>>, rung: string
 /** Why a read threw, in words. */
 const why = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-/**
- * The project's file: `fero.opt.ts` beside the nearest package.json at or above `cwd`, null
- * for none, or `config` naming a package.json that is there but cannot be read.
- */
-const projectFile = (s: Sources, resource: string): string | null | FeroError => {
+/** The nearest package.json at or above the working folder: its folder, and its `name` and `main` when they are text. */
+export interface Package { readonly folder: string, readonly name: string | null, readonly main: string | null }
+
+/** The nearest package.json, null for none, or `config` naming one that is there but cannot be read. */
+const packageOf = (s: Sources, resource: string): Package | null | FeroError => {
   if (s.cwd === null) return null
-  let dir = path.resolve(s.cwd)
+  let folder = path.resolve(s.cwd)
   for (;;) {
-    const marker = path.join(dir, 'package.json')
+    const marker = path.join(folder, 'package.json')
     let text: string | null
     try {
       text = s.read(marker)
     } catch (e) {
       return config(resource, `the package.json at ${marker}, where the project's fero.opt.ts is looked for, could not be read: ${why(e)}`, 'Make the package.json a readable file, or take it away.')
     }
-    if (text !== null) return path.join(dir, 'fero.opt.ts')
-    const up = path.dirname(dir)
-    if (up === dir) return null
-    dir = up
+    if (text !== null) return { folder, ...named(text) }
+    const up = path.dirname(folder)
+    if (up === folder) return null
+    folder = up
   }
+}
+
+/** A package.json's `name`, `project`'s default (API.md 9), and its `main`; one that is no JSON gives neither. */
+const named = (text: string): { name: string | null, main: string | null } => {
+  let o: unknown
+  try { o = JSON.parse(text) } catch { o = null }
+  const word = (k: string): string | null => {
+    const v = isPlain(o) ? o[k] : undefined
+    return typeof v === 'string' && v.trim() !== '' ? v.trim() : null
+  }
+  return { name: word('name'), main: word('main') }
 }
 
 /**
@@ -287,14 +298,15 @@ const readFile = (s: Sources, file: string | null, words: string, resource: stri
 /** Every layer but the call, read for `resource`, whose name rung is `rung`. */
 const readLayers = (s: Sources, resource: string, rung: string | null): Read | FeroError => {
   const flag = readFlags(s.argv)
-  const projectAt = projectFile(s, resource)
-  if (projectAt instanceof FeroError) return projectAt
+  const own = packageOf(s, resource)
+  if (own instanceof FeroError) return own
+  const projectAt = own === null ? null : path.join(own.folder, 'fero.opt.ts')
   const project = readFile(s, projectAt, 'the project\'s', resource)
   if (project instanceof FeroError) return project
   const homeAt = s.home === null ? null : path.join(path.resolve(s.home), 'fero.opt.ts')
   const home = homeAt === projectAt ? [] : readFile(s, homeAt, 'the home folder\'s', resource)
   if (home instanceof FeroError) return home
-  return { flag, env: readEnv(s.env, rung), project, home }
+  return { flag, env: readEnv(s.env, rung), project, home, own }
 }
 
 // ── Judging the layers (pick 6) ─────────────────────────────────────────────────────────────
@@ -325,11 +337,11 @@ const distance = (a: string, b: string): number => {
   return prev[b.length] ?? 0
 }
 
-/** The key nearest an unknown word, within two edits and fewer than its letters, or null. */
-const nearest = (word: string): string | null => {
+/** The word of `known` nearest an unknown one, within two edits and fewer than its letters, or null. */
+export const nearest = (word: string, known: readonly string[]): string | null => {
   let best: string | null = null
   let d = Math.min(3, word.length)
-  for (const k of KEYS) {
+  for (const k of known) {
     const e = distance(word, k)
     if (e < d) { d = e; best = k }
   }
@@ -337,7 +349,7 @@ const nearest = (word: string): string | null => {
 }
 
 const unknown = (resource: string, e: Entry, word: string): FeroError => {
-  const near = nearest(word)
+  const near = nearest(word, KEYS)
   return config(resource, `the unknown option ${e.said}`, `Leave it out: fero reads no option of that name${near === null ? '' : `; did you mean ${near}?`}`)
 }
 
@@ -403,7 +415,8 @@ const empty = (key: string, v: unknown): boolean =>
 
 /**
  * Every rung that holds `key`, first to last: the flag, the call, the variable, the project's
- * file, the home folder's, and inside each but the call this resource's name rung first.
+ * file, the home folder's, and inside each but the call this resource's name rung first; last,
+ * `project`'s default, the nearest package.json's name.
  */
 const holders = (read: Read | null, call: Readonly<Record<string, unknown>>, key: string, rung: string | null): Found[] => {
   const out: Found[] = []
@@ -419,6 +432,7 @@ const holders = (read: Read | null, call: Readonly<Record<string, unknown>>, key
   on('env')
   on('project')
   on('home')
+  if (key === 'project' && read !== null && read.own !== null && read.own.name !== null) out.push({ value: read.own.name, said: 'the nearest package.json\'s name', from: 'file' })
   return out
 }
 
@@ -543,6 +557,29 @@ export const serverSettings = (opts: unknown, sources?: Sources): Settings | Fer
   if (r === undefined) return base
   const rendezvous = checked('rendezvous', r, '')
   return rendezvous instanceof FeroError ? rendezvous : { ...base, rendezvous: rendezvous as string }
+}
+
+/** What the command line reads of the config (cli/DESIGN.md 2.2, 2.5). */
+export interface CommandConfig {
+  readonly project?: string
+  readonly hosts?: readonly string[]
+  readonly rendezvous?: string
+  /** The nearest package.json, null for none. */
+  readonly package: Package | null
+}
+
+/** The process keys a command needs, each read and checked when a layer holds it. */
+export const commandConfig = (sources?: Sources): CommandConfig | FeroError => {
+  const read = layers(sources ?? sourcesFor(false), null, '')
+  if (read instanceof FeroError) return read
+  const got: Record<string, unknown> = { package: read === null ? null : read.own }
+  for (const key of ['project', 'hosts', 'rendezvous']) {
+    const f = take(read, {}, key, null)
+    const v = f === undefined ? undefined : checked(key, f, '')
+    if (v instanceof FeroError) return v
+    if (v !== undefined) got[key] = v
+  }
+  return got as unknown as CommandConfig
 }
 
 /** `fero.connect(project)`'s project, read and checked. */
