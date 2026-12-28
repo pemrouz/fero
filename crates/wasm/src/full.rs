@@ -88,7 +88,8 @@
 //!   bytes, one segment a life. `full_trace(server, lives, every, threads,
 //!   len) -> len` runs `tape-read` on the input buffer's first `len` bytes,
 //!   read as `lives` lives, each a `u32` count of tapes, one a kernel thread,
-//!   then each tape's `u32` length and its bytes, then the journal, of a run
+//!   then each tape's `u32` length and its bytes, then the `u32` length and
+//!   the bytes of the life's ids (`full_ids`); then the journal, of a run
 //!   under the setting `threads` (`full_threads`'s number): 0 when green,
 //!   with the trace digest, the rows and the pointers checked, three `u64`s,
 //!   in the output buffer; else the length of the red text it puts there. It

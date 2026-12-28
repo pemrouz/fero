@@ -18,8 +18,8 @@
 // across seeds and configurations, that each tape of each life, one a kernel
 // thread, comes out whole since its last read, that each server's journal
 // (`full_journal`) is the bytes the fourth word of each of its threads' rows of
-// the trap table names, the rows of threads not made all zeros, and that its tapes
-// and journal read green through `full_trace`, that world time reads back as the
+// the trap table names, the rows of threads not made all zeros, and that its tapes,
+// ids and journal read green through `full_trace`, that world time reads back as the
 // world's (`full_now_*`) and that each life's seed is the one the world draws
 // (`full_life_seed_*`). Both modes must print the same lines. A seed that panics
 // prints a `FAIL` line with the panic's message and stops its configuration; the
@@ -191,6 +191,9 @@ const steps = (name, c, seed) => {
         parts.push(u32le(len), new Uint8Array(x.memory.buffer, x.full_out_ptr(), len).slice())
         if (x.full_tape(s, l, t) !== 0) throw new Error(`server ${s} life ${l} thread ${t}: a tape read twice`)
       }
+      // The id files the life made its front with, beside its tapes (`full_ids`).
+      const ids = x.full_ids(s, l)
+      parts.push(u32le(ids), new Uint8Array(x.memory.buffer, x.full_out_ptr(), ids).slice())
     }
     // The journal, whole, and the fourth word of each thread's row of the trap table naming it as it stands.
     const jlen = x.full_journal(s)
