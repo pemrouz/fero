@@ -17,7 +17,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 `data` 5 is built on its `data-5` branch, at the pin in `tools/data.mjs`, all but the raise of its schedule version, which waits on its publish. It is not on npm yet ([spec/SURFACE.md](spec/SURFACE.md) 2.15).
 
-**Speed.** Bars are judged on the owner's laptop alone (V5-41); a cloud number is advice. The last sittings are [2026-12-20](perf/laptop/results/2026-12-20/README.md), [2026-12-21](perf/laptop/results/2026-12-21/README.md) and, on shared threads, [2026-12-23](perf/laptop/results/2026-12-23/README.md), [2026-12-24](perf/laptop/results/2026-12-24/README.md), [2026-12-25](perf/laptop/results/2026-12-25/README.md) and [2026-12-27](perf/laptop/results/2026-12-27/README.md).
+**Speed.** Bars are judged on the owner's laptop alone (V5-41); a cloud number is advice. The last sittings are [2026-12-20](perf/laptop/results/2026-12-20/README.md), [2026-12-21](perf/laptop/results/2026-12-21/README.md) and, on shared threads, [2026-12-23](perf/laptop/results/2026-12-23/README.md), [2026-12-24](perf/laptop/results/2026-12-24/README.md), [2026-12-25](perf/laptop/results/2026-12-25/README.md), [2026-12-27](perf/laptop/results/2026-12-27/README.md) and the disk round's [2026-12-28](perf/laptop/results/2026-12-28/README.md).
 
 | Bar | Asked | Last read there |
 |---|---|---|
