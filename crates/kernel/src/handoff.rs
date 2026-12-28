@@ -159,8 +159,10 @@ impl Node {
 
     /// One hand-off, stepped (tape kind 23).
     pub(crate) fn hand_off(&mut self, h: &Hand<'_>, out: &mut NodeOut) {
+        // Forms 13 and 14 come under every setting: under `one` its Node
+        // takes them (spec/SURFACE.md 5.19 pick 4).
         assert!(
-            self.thread.is_some(),
+            self.thread.is_some() || matches!(h, Hand::Paused { .. } | Hand::Go { .. }),
             "kernel: a hand-off on a Node of `Threads::One` is the caller's fault (spec/SHELL.md 2.15)"
         );
         match *h {
@@ -224,8 +226,8 @@ impl Node {
                 self.drop_sub(link, sub);
                 hand(&mut self.handing, HandTo::Io, h);
             }
-            // A link paused or go: no sender yet (spec/SURFACE.md 5.19 pick 4).
-            Hand::Paused { .. } | Hand::Go { .. } => {}
+            Hand::Paused { link } => self.paused(link, true),
+            Hand::Go { link } => self.paused(link, false),
             Hand::Open { resource, group, name, options } => self.open_group(resource, group, name, options, out),
             Hand::Close { resource } => {
                 if self.resources.contains_key(&resource) {

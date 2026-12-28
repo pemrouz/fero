@@ -26,7 +26,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::ask::AskKind;
-use wire::frame::{self, Splice, ANSWER, ASK, END, LISTING, PING, SUB};
+use wire::frame::{self, Splice, ANSWER, ASK, CREDIT, END, LISTING, PING, SUB};
 use wire::link::{put_hello, Hello, Role};
 use wire::num::len64;
 use wire::parts::{Limits, Part, Parts};
@@ -303,6 +303,10 @@ impl Links {
             // member, for the relays; a `SUB` and an `END`, for `flow`;
             // each kept in the frame's order.
             ANSWER | SUB | END => self.keep(link, p.verb, p.flags, body),
+            // A link's credit, which the read takes only from a client: the
+            // link thread keeps its count, and Node passes it over
+            // (spec/SURFACE.md 5.19 pick 2).
+            CREDIT => true,
             // A Raft verb (SHAPES 7.4), from a member, read
             // under `links.7`'s bound and naming the link's member and this
             // server (spec/SHELL.md 2.6).

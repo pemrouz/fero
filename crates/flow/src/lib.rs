@@ -209,6 +209,12 @@ pub enum Input<'a> {
     /// and its index. Node feeds every index from `LogFrom`'s first up to
     /// the latest `NeedLog`'s `to`, oldest first.
     Past { link: LinkId, sub: u64, batch: &'a [u8], applied: u64 },
+    /// Tape form 13: the link's thread holds a frame of it, past its
+    /// credit (spec/SURFACE.md 5.19 pick 4). What a paused link frames is
+    /// pick 5's; until then flow only keeps that it is.
+    Paused { link: LinkId },
+    /// Tape form 14: the link's thread holds nothing of it again.
+    Go { link: LinkId },
 }
 
 /// Counts the counted pins read (client DESIGN 5.5).
@@ -545,6 +551,12 @@ impl Links {
         self.subs.contains_key(&(link, sub))
     }
 
+    /// Whether a link is paused: form 13 came, and no form 14 since.
+    #[must_use]
+    pub fn paused(&self, link: LinkId) -> bool {
+        self.links.get(&link).is_some_and(|l| l.paused)
+    }
+
     /// The bytes waiting on a remote link: queued and sent but not taken.
     #[must_use]
     pub fn waiting(&self, link: LinkId) -> u64 {
@@ -570,6 +582,12 @@ impl Links {
             Input::Down { link } => self.down(link),
             Input::LogFrom { link, sub, first, slots, seqs } => self.log_from(link, sub, first, slots, seqs, fx),
             Input::Past { link, sub, batch, applied } => self.past(link, sub, batch, applied, fx),
+            Input::Paused { link } => self.links.entry(link).or_default().paused = true,
+            Input::Go { link } => {
+                if let Some(l) = self.links.get_mut(&link) {
+                    l.paused = false;
+                }
+            }
         }
     }
 

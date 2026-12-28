@@ -93,6 +93,8 @@ pub(crate) struct Link {
     /// The last subscription that went in its last frame: the next frame
     /// starts after it.
     pub(crate) after: Option<u64>,
+    /// Between tape forms 13 and 14 ([`crate::Input::Paused`]).
+    pub(crate) paused: bool,
 }
 
 impl Link {
