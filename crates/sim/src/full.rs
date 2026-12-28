@@ -208,28 +208,16 @@ impl FullConfig {
         clients: 1,
         resources: &["orders"],
         chaos: Chaos {
-            ticks: 400,
-            crash_per_1000: 20,
-            crash_min: 3,
-            crash_span: 10,
             cut_per_1000: 0,
             cut_min: 1,
             cut_span: 1,
             loss_per_1000: 0,
             client_loss_per_1000: 0,
-            delay_min: 1,
             delay_span: 1,
+            ..FullConfig::BASE.chaos
         },
-        heal_ticks: 300,
         scripted: false,
-        ring_cap: kernel::flow::RING_CAP,
-        part_cap: kernel::flow::PART_CAP,
-        queue_cap: kernel::flow::QUEUE_CAP,
-        thread_queue_cap: kernel::flow::QUEUE_CAP,
-        frame_budget: kernel::flow::FRAME_BUDGET,
-        e01: false,
-        changes: Changes::None,
-        ping_ms: None,
+        ..FullConfig::BASE
     };
 
     /// `derive`: `base`, where server 0's lives run a deriver outside Rust
