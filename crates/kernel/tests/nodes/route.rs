@@ -15,6 +15,7 @@
 //!   loss nothing more.
 
 use super::*;
+use kernel::Known;
 
 #[test]
 fn n_route_a_hint_gets_done_and_field_12() {
@@ -48,9 +49,11 @@ fn n_route_a_hint_gets_done_and_field_12() {
 fn n_route_a_check_that_fails_gets_wrong_cluster_alone() {
     let mut t = T::cluster();
     t.client(1);
-    let other = name_hash("shop", "other");
+    // A name the dir holds no id for: a name it holds and has not opened
+    // comes too early (spec/HEAL.md 2.13).
+    let other = name_hash("shop", "nowhere");
     let bad = [
-        W { check: Some(("other", 1, 0)), ..w(0, 0, 1) },
+        W { check: Some(("nowhere", 1, 0)), ..w(0, 0, 1) },
         W { check: Some((NAME, 2, 0)), ..w(1, 0, 1) },
         W { check: Some((NAME, 1, 1)), ..w(2, 0, 1) },
         W { resource: other, ..w(3, 0, 1) },
@@ -69,10 +72,10 @@ fn n_route_a_check_that_fails_gets_wrong_cluster_alone() {
 
 #[test]
 fn n_route_a_check_of_a_name_the_journal_held_but_not_open_gets_retry() {
-    // spec/HEAL.md 2.13, "An open that comes too early": the journal held
-    // rows of "later" and of `NAME`, and this life has opened neither.
-    let held = [name_hash("shop", "later"), id()];
-    let mut t = T::made(&NodeOpts { held: &held, ..OPTS });
+    // spec/HEAL.md 2.13, "An open that comes too early": the dir held the
+    // ids of "later" and of `NAME`, and this life has opened neither.
+    let held = [Known::kept("later", name_hash("shop", "later")), Known::kept(NAME, id())];
+    let mut t = T::made(&NodeOpts { ids: &held, ..OPTS });
     t.client(1);
     let early = A { retry: Some(kernel::EARLY_MS), ..a(1, 0, RETRY) };
     let asks = [
@@ -83,7 +86,7 @@ fn n_route_a_check_of_a_name_the_journal_held_but_not_open_gets_retry() {
     ];
     let want = [early.clone().sent(), A { ask: 1, ..early.clone() }.sent(), A { ask: 2, ..early }.sent()];
     assert_eq!(t.send(1, &asks), want);
-    // A name the journal did not hold, another id in field 3, a version
+    // A name the dir did not hold, another id in field 3, a version
     // not spoken or another incarnation: `wrong-cluster`, as before.
     let other = name_hash("shop", "other");
     let bad = [
@@ -105,8 +108,8 @@ fn n_route_a_check_of_a_name_the_journal_held_but_not_open_gets_retry() {
 fn n_route_a_held_name_opened_and_closed_in_this_life_gets_wrong_cluster() {
     // spec/HEAL.md 2.13's pick: a dir holds a name's id until its app
     // closes the name in this life. Under one thread, by the Node's close.
-    let held = [id()];
-    let mut t = T::made(&NodeOpts { held: &held, ..OPTS });
+    let held = [Known::kept(NAME, id())];
+    let mut t = T::made(&NodeOpts { ids: &held, ..OPTS });
     t.client(1);
     let n = t.open(NAME);
     t.step(NodeIn::Line(LineCall::Close { resource: n }));
@@ -114,7 +117,7 @@ fn n_route_a_held_name_opened_and_closed_in_this_life_gets_wrong_cluster() {
     t.done();
     // Under a thread a group, at the front, by the records of the calls: the
     // hub numbers each name not open from 1, and a close names its number.
-    let mut f = T::made(&NodeOpts { held: &held, threads: kernel::Threads::Group { thread: 0 }, ..OPTS });
+    let mut f = T::made(&NodeOpts { ids: &held, threads: kernel::Threads::Group { thread: 0 }, ..OPTS });
     f.client(1);
     let call = |f: &mut T, e: &tape::Event<'_>| {
         let mut input = Vec::new();

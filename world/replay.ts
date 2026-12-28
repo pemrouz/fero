@@ -191,7 +191,7 @@ export const rp9 = async (module: WasmModule): Promise<{ tapes: number, differ: 
           const n = events(tape).filter((e) => isInput(e.kind)).length
           if (tapes === 100 || n < 2) continue
           tapes++
-          const one: ServerTrace = { tapes: [life.map((x, j) => (j === k ? swapped(tape, place(tapes, n)) : x))], journal: t.journal }
+          const one: ServerTrace = { tapes: [life.map((x, j) => (j === k ? swapped(tape, place(tapes, n)) : x))], ids: [t.ids?.[l] ?? '-'], journal: t.journal }
           const r = replayed(sim, run, () => sim.replay(run, s, l + 1, 1, layout(one)))
           if ('same' in r) continue
           differ++

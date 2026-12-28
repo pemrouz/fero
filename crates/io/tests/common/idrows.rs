@@ -7,10 +7,13 @@
 
 use std::sync::Arc;
 use std::thread;
+use std::time::Instant;
 
 use ::io::dir::Opened;
-use ::io::store::{self, name_hash, Bad, Store};
+use ::io::port::Bell;
+use ::io::store::{self, name_hash, Bad, Ends, Store, StoreThread};
 use kernel::found::Dir;
+use kernel::opens::{StoreAsk, CREATE, WRITE};
 use wire::ids::State;
 
 use super::fault::{FaultDisk, Keep, Op, World};
@@ -30,6 +33,8 @@ pub const ID_ROWS: &[(&str, Row)] = &[
     ("a_cut_before_the_link_leaves_the_name_free", a_cut_before_the_link_leaves_the_name_free),
     ("another_project_s_object_is_refused", another_project_s_object_is_refused),
     ("a_create_waits_for_the_lock", a_create_waits_for_the_lock),
+    ("the_thread_answers_each_ask_to_the_thread_that_asked", the_thread_answers_each_ask_to_the_thread_that_asked),
+    ("a_failed_ask_stops_the_thread", a_failed_ask_stops_the_thread),
 ];
 
 const ME: u32 = 4201;
@@ -240,6 +245,66 @@ fn a_create_waits_for_the_lock() -> Result<(), String> {
     fs::write(dir.join("lock"), "another holder").map_err(|e| format!("{e}"))?;
     let got = s.create("orders", C1);
     check!(matches!(got, Err(Bad::Lost)), "the create was answered {got:?}");
+    check!(objects_of(&objects).is_empty(), "the store holds {:?}", objects_of(&objects));
+    Ok(())
+}
+
+/// A store ask of open `resource`.
+fn ask(resource: u64, form: u8, id: [u8; 16]) -> StoreAsk {
+    StoreAsk { resource, form, name: "orders".into(), id }
+}
+
+/// The next `n` answers on `ends`, waited for up to 10 s.
+fn answers(ends: &Ends, n: usize) -> Result<Vec<store::Done>, String> {
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut got = Vec::new();
+    while got.len() < n {
+        match ends.done.try_recv() {
+            Ok(Some(d)) => got.push(d),
+            Ok(None) if Instant::now() < end => thread::sleep(Duration::from_millis(1)),
+            _ => return Err(format!("{} answers of {n}", got.len())),
+        }
+    }
+    Ok(got)
+}
+
+/// The store thread (HEAL 2.3, "Wired in Node and `io`"): two kernel
+/// threads' asks, each answered in the order asked to the thread that
+/// asked, as tape kind 5's number, form and id, its bell rung once an
+/// answer.
+fn the_thread_answers_each_ask_to_the_thread_that_asked() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let a = process(&w, who(ME));
+    let (_o, s) = life(&a, &dir, &objects)?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    let (one, two, b1, b2) = (t.ends(), t.ends(), Bell::new(), Bell::new());
+    check!(one.ask(ask(1, WRITE, C1), &b1) && one.ask(ask(1, CREATE, C1), &b1), "one asked");
+    let got = answers(&one, 2)?;
+    check!(matches!(got[..], [Ok((1, WRITE, C1)), Ok((1, CREATE, C1))]), "one was answered {got:?}");
+    check!(two.ask(ask(3, CREATE, C2), &b2), "two asked");
+    let got = answers(&two, 1)?;
+    check!(matches!(got[..], [Ok((3, CREATE, C1))]), "two was answered {got:?}: the name is taken");
+    check!((b1.sent(), b2.sent()) == (2, 1), "rung {} and {}", b1.sent(), b2.sent());
+    check!(matches!(one.done.try_recv(), Ok(None)), "one answer an ask");
+    Ok(())
+}
+
+/// The store thread: an ask that fails answers what stops the server, and
+/// the thread stops: a later ask is done and answered never.
+fn a_failed_ask_stops_the_thread() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let a = process(&w, who(ME));
+    let (_o, s) = life(&a, &dir, &objects)?;
+    fs::remove_file(dir.join("lock")).map_err(|e| format!("{e}"))?;
+    fs::write(dir.join("lock"), "another holder").map_err(|e| format!("{e}"))?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    let (ends, bell) = (t.ends(), Bell::new());
+    check!(ends.ask(ask(1, CREATE, C1), &bell), "asked");
+    let got = answers(&ends, 1)?;
+    check!(matches!(got[..], [Err(_)]), "answered {got:?}");
+    ends.ask(ask(1, WRITE, C1), &bell);
+    thread::sleep(Duration::from_millis(50));
+    check!(matches!(ends.done.try_recv(), Ok(None)), "a later ask is answered");
     check!(objects_of(&objects).is_empty(), "the store holds {:?}", objects_of(&objects));
     Ok(())
 }

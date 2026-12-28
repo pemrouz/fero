@@ -50,6 +50,10 @@ fn id() -> [u8; 16] {
     name_hash("shop", NAME)
 }
 
+/// The dir's id file of `NAME`, founded in an earlier life, so its open
+/// restores at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
+const KNOWN: &[kernel::Known<'static>] = &[kernel::Known::kept(NAME, name_hash("shop", NAME))];
+
 fn head(from: u64, to: u64, term: u64) -> Head {
     Head { group: Group { resource: id(), group: 0 }, incarnation: 0, from, to, term }
 }
@@ -125,7 +129,8 @@ impl Run {
             election_ms: 10,
             consensus: Dials { tick_ms: 1, first_chain, held: first_chain > 1, ..Dials::default() },
             threads: kernel::Threads::One,
-            held: &[],
+            ids: KNOWN,
+            one_box: true,
         };
         let mut r = Run {
             node: Node::new(&opts),
@@ -769,7 +774,8 @@ fn group_opts(thread: u64) -> NodeOpts<'static> {
         election_ms: 10,
         consensus: Dials { tick_ms: 1, first_chain: 1, held: true, ..Dials::default() },
         threads: kernel::Threads::Group { thread },
-        held: &[],
+        ids: if thread == 0 { KNOWN } else { &[] },
+        one_box: true,
     }
 }
 

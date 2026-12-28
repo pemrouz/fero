@@ -43,21 +43,30 @@ impl Drive {
     pub(crate) fn voters(&mut self, voters: impl Iterator<Item = u64>) {
         assert!(self.voters.is_empty(), "kernel: a drive's voters are given once (HEAL 2.1)");
         self.voters.extend(voters);
-        let Drive { peers, numbers, voters, hush, me, copies, stirred, .. } = self;
+        let Drive { peers, numbers, voters, hush, me, copies, stirred, gated, .. } = self;
         let id = peers[ix(*me)];
         let server = |p: u64| number(numbers, peers, p).expect("kernel: a voter's Raft id is a server's (HEAL 2.1)");
         hush.voters(voters.iter().filter(|&&p| p != id).map(|&p| (server(p), p)));
         // Each copy's progress moves, which its floor reads: it is stirred.
-        for (&key, c) in copies.iter_mut() {
-            let mut conf_state = pb::ConfState::default();
-            for &v in voters.iter() {
-                let add =
-                    pb::ConfChange { r#type: Some(pb::ConfChangeAddNode), node_id: Some(v), ..Default::default() };
-                conf_state = c.node.apply_conf_change(&add);
-            }
-            // The log's stored config holds them too, so what is made from
-            // its storage names them.
-            c.log.config(conf_state);
+        // A gated copy takes them when its gate opens.
+        for (&key, c) in copies.iter_mut().filter(|(k, _)| !gated.contains(k)) {
+            take_voters(c, voters);
+            hush.give(&mut c.quiet);
+            c.stir(key, stirred);
+        }
+    }
+
+    /// The gate of copy `key` opens: its log holds a batch, so it takes the
+    /// voters once they are known (HEAL 2.3, "The first entry").
+    pub(crate) fn ungate(&mut self, key: super::Key) {
+        let Some(i) = self.gated.iter().position(|k| *k == key) else { return };
+        self.gated.swap_remove(i);
+        if self.voters.is_empty() {
+            return;
+        }
+        let Drive { voters, hush, copies, stirred, .. } = self;
+        if let Some(c) = copies.get_mut(&key) {
+            take_voters(c, voters);
             hush.give(&mut c.quiet);
             c.stir(key, stirred);
         }
@@ -88,6 +97,18 @@ impl Drive {
         use raft::Storage;
         self.copies.get(&key).and_then(|c| c.log.initial_state().ok()).map(|(_, cs)| cs.voters)
     }
+}
+
+/// A copy that has none takes `voters`, one at a time, as Raft takes a
+/// change of one voter, and its log's stored config takes them too, so
+/// what is made from its storage names them.
+fn take_voters(c: &mut super::Copy, voters: &[u64]) {
+    let mut conf_state = pb::ConfState::default();
+    for &v in voters {
+        let add = pb::ConfChange { r#type: Some(pb::ConfChangeAddNode), node_id: Some(v), ..Default::default() };
+        conf_state = c.node.apply_conf_change(&add);
+    }
+    c.log.config(conf_state);
 }
 
 /// The number of the server whose Raft id is `id`, by the table's map,

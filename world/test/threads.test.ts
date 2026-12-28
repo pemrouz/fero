@@ -12,7 +12,6 @@ import { HEADER, TAPE } from '../tape.ts'
 import { follow } from '../follow.ts'
 import { type LifeIn, Trace } from '../trace.ts'
 import { checkTrace } from '../view.ts'
-import { resourceId } from '../wasm.ts'
 import { putAnswer } from '../../client/src/codec/answer.ts'
 import { type Ask, type AskItem, putAsk } from '../../client/src/codec/ask.ts'
 import { putBatch } from '../../client/src/codec/batch.ts'
@@ -138,7 +137,8 @@ test('a lapse goes to every thread the sender knows: one that never took it is r
   }
 })
 
-const id = (name: string): Uint8Array => resourceId('shop', name)
+/** A resource's id in these hand-made lives: its name's bytes, padded to 16. */
+const id = (name: string): Uint8Array => new TextEncoder().encode(name.padEnd(16, '.'))
 /** The `n`-th key of a group. */
 const keyOf = (group: number, n = 0): string => {
   for (let i = 0, at = 0; ; i++) if ((slotOfStep(`r${i}`) >= 2048 ? 1 : 0) === group && at++ === n) return `r${i}`

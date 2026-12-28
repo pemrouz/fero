@@ -126,6 +126,9 @@ pub struct Opts {
     /// to host the soft directory there and takes the host's place when it
     /// stops. `None`: no directory.
     pub rendezvous: Option<SocketAddr>,
+    /// The store's folder (spec/HEAL.md 2.3, step 3): by default `objects`
+    /// beside the dir, so the dirs of one folder share one store.
+    pub objects: PathBuf,
 }
 
 impl Opts {
@@ -135,6 +138,7 @@ impl Opts {
     /// caller that wants one thing else names that field alone.
     #[must_use]
     pub fn new(project: String, hosts: Vec<String>, me: usize, dir: PathBuf) -> Opts {
+        let objects = dir.parent().unwrap_or(&dir).join("objects");
         Opts {
             project,
             hosts,
@@ -159,6 +163,7 @@ impl Opts {
             meter: None,
             threads: Threads::shared(),
             rendezvous: None,
+            objects,
         }
     }
 }
@@ -181,7 +186,8 @@ pub const SHARED_PIECE: u64 = 64 << 10;
 #[must_use]
 pub fn node_of(made: &Made, cluster: &Cluster, disk: [u8; 16]) -> Node {
     let members = cluster.for_node(&disk, &made.disks);
-    Node::new(&made.opts(cluster.mine().name, disk, &members))
+    let ids = made.known();
+    Node::new(&made.opts(cluster.mine().name, disk, &members, &ids))
 }
 
 /// The product's answer to a halt: the refusal's sentence and its code
@@ -262,6 +268,8 @@ pub struct Server {
     first_chain: u64,
     /// The wake count the main thread last turned for.
     seen: AtomicU64,
+    /// What the stand-in main thread knows of the opens.
+    opened: Mutex<standin::Opened>,
     /// Each step's length by its input, with [`Opts::time_steps`] on.
     steps: Option<Arc<StepTimes>>,
 }
@@ -296,9 +304,11 @@ impl Server {
         };
         let kept = Arc::new(Kept::open(&retired, &cluster, life.files())?);
         let first_chain = booted.start.next;
-        // The names this dir holds an id for, which the front answers
-        // `retry` while its app has not opened them (spec/HEAL.md 2.13).
-        let names = booted.start.offsets.resources();
+        // The id files the dir holds, each with what the journal holds of
+        // its home group (spec/HEAL.md 2.3, "Wired in Node and `io`").
+        let ids = crate::store::ids(&retired, &life.files(), &booted.start.offsets).map_err(std::io::Error::from)?;
+        let store = crate::store::Store::open(life.files(), life.look()?, &o.objects, &o.project)?;
+        let store = crate::store::StoreThread::start(store)?;
         let bell = Bell::new();
         let mut journal = Journal::start(life.files(), life.look()?, booted.start.clone(), o.journal)?;
         journal.tell(bell.clone());
@@ -348,7 +358,8 @@ impl Server {
             seed,
             key,
             raft,
-            names,
+            one_box: crate::store::one_box(&o.hosts, o.rendezvous.as_ref()),
+            ids,
             flow: o.flow,
             fresh_ms: 2 * election_ms,
             // API 9's session span, which a live client renews at a third
@@ -364,13 +375,14 @@ impl Server {
         let writer = TapeWriter::start(life.files(), o.tape)?;
         let tape_end = writer.end(0, o.run.outbox).ok_or_else(|| std::io::Error::other("the tape writer's port"))?;
         let tape_counts = Arc::clone(writer.counts());
-        // A thread that holds groups is made with no names: the front
-        // answers every check of a name not open.
-        let template_made = Made { names: Vec::new(), ..made.clone() };
+        // A thread that holds groups is made with no ids: the front answers
+        // every check of a name not open, and opens each.
+        let template_made = Made { ids: Vec::new(), ..made.clone() };
         let template_cluster = cluster.clone();
         // Node holds `Rc`s, so it is made on the kernel thread, from the
         // record just written.
         let disk = life.member();
+        let front_made = made.clone();
         let make = move || node_of(&made, &cluster, disk);
         let mut tape = if o.tape_off {
             Tape::off()
@@ -452,6 +464,7 @@ impl Server {
             meter: o.meter.clone(),
             group,
             kept: Arc::clone(&kept),
+            store: store.ends(),
         };
         let kthread = thread::Builder::new().name(kernel_thread(0)).spawn(move || kthread::run(make, kit))?;
         bell.bind(kthread.thread().clone());
@@ -481,6 +494,7 @@ impl Server {
                     answers: atx,
                     relay,
                     time_steps: o.time_steps,
+                    store,
                 };
                 let front = Kt {
                     ahead,
@@ -492,7 +506,7 @@ impl Server {
                     group: "none".into(),
                     handle: Some(kthread),
                 };
-                (None, None, Some(Mutex::new(Hub::new(front, answers_rx, template, &o.project, hub_downs))))
+                (None, None, Some(Mutex::new(Hub::new(front, answers_rx, template, &front_made, hub_downs))))
             }
             _ => (Some(kthread), Some(answers_rx), None),
         };
@@ -528,6 +542,7 @@ impl Server {
             life: Some(life),
             first_chain,
             seen: AtomicU64::new(0),
+            opened: Mutex::default(),
             steps,
         })
     }
@@ -539,11 +554,17 @@ impl Server {
     /// When the kernel thread has stopped: the process is stopping.
     #[must_use]
     pub fn call(&self, call: Call) -> Answer {
-        if let Some(h) = &self.hub {
-            return self.through(h, call);
+        let name = if let Call::Open { name, .. } = &call { Some(name.clone()) } else { None };
+        let a = if let Some(h) = &self.hub {
+            self.through(h, call)
+        } else {
+            self.post(call);
+            self.answer()
+        };
+        if let Some(name) = name {
+            self.opened.lock().unwrap_or_else(PoisonError::into_inner).names.insert(a.line, name);
         }
-        self.post(call);
-        self.answer()
+        a
     }
 
     /// Under `group`, a line call through the hub, inside the call, into

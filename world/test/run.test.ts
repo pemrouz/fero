@@ -13,7 +13,6 @@ import path from 'node:path'
 import { offHits } from '../../client/src/rule.ts'
 import { readArgs } from '../options.ts'
 import { Red, Runner } from '../runner.ts'
-import { resourceId } from '../wasm.ts'
 import { lifeSeedOf } from '../endpoint.ts'
 import { SEEDED, type ConfigName, ROOT, START, Sim, loadModule, modulePath, rustIndex } from '../wasm.ts'
 
@@ -262,11 +261,6 @@ test('a life\'s seed is sim\'s mix of the run\'s seed, the endpoint and the life
   const s = sim.step()
   assert.equal(s.kind, START)
   assert.equal(sim.lifeSeed(s.at), lifeSeedOf(5n, s.at, sim.life(s.at)))
-})
-
-test('a resource id is FNV-1a 64 of the project and the name, twice', () => {
-  const hex = Buffer.from(resourceId('shop', 'orders')).toString('hex')
-  assert.equal(hex, '8ef0e4e12b4121a641f2e4e12b4221a6')
 })
 
 test('the command: a plant red at its monitor, one that stays green, and the refusals', () => {

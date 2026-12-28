@@ -68,7 +68,6 @@
 //!
 //! `finish` is the world's own, at the end of a seed (`full.rs`).
 
-use crate::full::PROJECT;
 use crate::full_disk::data;
 use crate::full_lapse::Lapses;
 use crate::full_raft::RaftMonitor;
@@ -76,7 +75,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use kernel::{name_hash, LineCall, LogRead, Node, NodeIn, NodeOut, BAD_SHAPE, WRONG_PROJECT};
+use kernel::{LineCall, LogRead, Node, NodeIn, NodeOut, BAD_SHAPE, WRONG_PROJECT};
 use wire::answer::{answer, DONE};
 use wire::ask::AskKind;
 use wire::code::{DISK_FULL, MOVED};
@@ -258,7 +257,8 @@ pub struct Monitor {
     keys: Keys,
     /// `Dials::past_cap` of the world's Nodes.
     past_cap: u64,
-    /// The id of the resource opened as `#sessions`.
+    /// The id `#sessions` opened with, founded as any name's (spec/HEAL.md
+    /// 2.3); all zeros, which no resource holds, before its first open.
     sessions: [u8; 16],
     /// Whether the servers have several kernel threads, so an attempt held
     /// for a lapse may go out steps after it was read.
@@ -376,7 +376,7 @@ impl Monitor {
         self.led.clear();
         self.rows.clear();
         self.past_cap = past_cap;
-        self.sessions = name_hash(PROJECT, "#sessions");
+        self.sessions = [0; 16];
         self.counts = Counts::default();
         self.refused.clear();
         self.raft_heads.clear();
@@ -560,6 +560,11 @@ impl Monitor {
             life.woken = None;
             life.turn = Some(now);
         }
+    }
+
+    /// `#sessions` opened with `id`.
+    pub fn sessions_opened(&mut self, id: [u8; 16]) {
+        self.sessions = id;
     }
 
     /// The server's main thread takes (call 2) (`world`): the first take

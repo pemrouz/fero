@@ -33,9 +33,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use kernel::name_hash;
 use wire::answer::{answer, DONE};
-use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
+use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{put_key, Step, Type};
 use wire::code::{DISK_FULL, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN};
 use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, HELLO, VERSION};
@@ -208,6 +207,9 @@ pub struct Shown {
 #[derive(Debug)]
 pub struct Load {
     o: Opts,
+    /// The resource's id, once an answer's resource check named it; zeros
+    /// before, while each write carries the check (SHAPES 7.5 fields 4
+    /// and 12).
     id: [u8; 16],
     part: String,
     /// The next write's number.
@@ -246,11 +248,10 @@ impl Load {
     /// A client; no link is made until [`Load::run`].
     #[must_use]
     pub fn new(o: Opts) -> Load {
-        let id = name_hash(&o.project, &o.resource);
         let at = o.first % o.hosts.len().max(1);
         Load {
             o,
-            id,
+            id: [0; 16],
             part: part0(),
             next: 1,
             pending: BTreeMap::new(),
@@ -506,7 +507,7 @@ impl Load {
             ask,
             kind: if call { AskKind::Call } else { AskKind::Write },
             resource: self.id,
-            check: None,
+            check: (self.id == [0; 16]).then_some(Check { name: &self.o.resource, version: VERSION, incarnation: 0 }),
             stream: self.o.stream,
             number: n,
             floor,
@@ -572,6 +573,9 @@ impl Load {
                 continue;
             }
             let a = answer(m.flags, m.body, &mut Keys::new()).map_err(|e| format!("load: an answer: {e:?}"))?;
+            if let Some(c) = a.check.filter(|_| self.id == [0; 16]) {
+                self.id = c.resource;
+            }
             taken.push((a.ask, a.code, a.skipped, a.retry_after, a.moved_to.map(String::from)));
         }
         for (ask, code, skipped, retry, moved) in taken {

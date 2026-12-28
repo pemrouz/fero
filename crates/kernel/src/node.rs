@@ -96,13 +96,15 @@ pub struct NodeOpts<'a> {
     pub consensus: Dials,
     /// Whether this Node holds every group or is one thread's.
     pub threads: Threads,
-    /// The resource ids whose rows the journal held at boot: a check of a
-    /// name not open here whose id is among them is answered `retry`, not
-    /// `wrong-cluster` (spec/HEAL.md 2.13, "An open that comes too
-    /// early"). Given to the front and to the one Node; empty for a
-    /// thread that holds groups, since the front answers every check of a
-    /// name not open.
-    pub held: &'a [[u8; 16]],
+    /// The resource id files the dir held at boot (spec/HEAL.md 2.3,
+    /// "Wired in Node and `io`"): a name whose id is held opens at once,
+    /// and on the front and the one Node a check of one not open is
+    /// answered `retry`, not `wrong-cluster` (2.13, "An open that comes too
+    /// early"). A home group copy that does not found reads its gate here.
+    pub ids: &'a [crate::found::Known<'a>],
+    /// Whether the settings name one box (`found::one_box`): only then may
+    /// an opener found through the store.
+    pub one_box: bool,
 }
 
 /// One input to Node, through [`Node::step`]. Each is one tape event (SHAPES 10.4).
@@ -151,6 +153,10 @@ pub enum NodeIn<'a> {
     /// bytes of this thread's rows written since its last post, the reserve's size, the count of the disk's
     /// threads that hold groups, and the disk's snapshot room.
     Free { free: u64, written: u64, reserve: u64, threads: u32, room: u64 },
+    /// Tape 5: the store's answer to open `resource`'s ask of `form`
+    /// (`opens::WRITE`, `CREATE` or `KEEP`), naming the id written,
+    /// stored or kept (spec/HEAL.md 2.3).
+    Store { resource: u64, form: u8, id: [u8; 16] },
     /// Tape 21, form 4: a read-back's answer (spec/SHELL.md 2.6): a group's entries from `first` on, each with
     /// its bytes and its row's chain number; of the first, only its term is
     /// kept.
@@ -330,6 +336,8 @@ pub struct NodeOut {
     /// a resource whose copies handed out a row in this life
     /// (spec/SHELL.md 2.6).
     pub restores: Vec<Restore>,
+    /// The store asks (spec/HEAL.md 2.3), each answered by a `Store`.
+    pub stores: Vec<crate::opens::StoreAsk>,
     /// Under `Threads::Group`, each hand-off this step made: where it goes
     /// and its kind 23 body, its form first (spec/SHELL.md 2.15). Under
     /// `Threads::One` none.
@@ -379,6 +387,7 @@ impl NodeOut {
         self.flush = false;
         self.backs.clear();
         self.restores.clear();
+        self.stores.clear();
         self.hands.clear();
         self.items.clear();
         self.cuts.clear();
@@ -442,6 +451,15 @@ pub(crate) struct Resource {
     /// Under `Threads::Group`, what this thread knows of the other group,
     /// by its hand-offs.
     pub(crate) other: Other,
+    /// Its founding, on the home group's Node; whether its home copy waits
+    /// for a batch to take voters; the home tables its system records fill
+    /// (spec/HEAL.md 2.3).
+    pub(crate) founds: crate::opens::Founds,
+    pub(crate) gated: bool,
+    pub(crate) homes: Option<alloc::boxed::Box<crate::opens::Homes>>,
+    /// Ready at a wake: its kind 10 stays owed to the next take, though a
+    /// commit comes before its apply in between (`main-wake.1`).
+    pub(crate) woke: bool,
 }
 
 /// The other group of a resource, as its thread's hand-offs tell it
@@ -469,7 +487,7 @@ impl Resource {
             [Some(_), None] => self.other.half.is_some(),
             _ => false,
         };
-        !self.opened && applied && both
+        !self.opened && (self.woke || (applied && both && self.founds == crate::opens::Founds::No))
     }
 
     /// Whether a change a group here applied waits for a gather.
@@ -523,11 +541,8 @@ pub struct Node {
     /// Their numbers by id, and by name.
     pub(crate) ids: BTreeMap<[u8; 16], u64>,
     pub(crate) names: BTreeMap<String, u64>,
-    /// `NodeOpts.held`, sorted, each once, less the ids closed since.
-    pub(crate) held: Vec<[u8; 16]>,
-    /// At the front, with ids held, each resource open by the line's
-    /// records: its number, as the hub gave it, and its id.
-    pub(crate) opened: Vec<(u64, [u8; 16])>,
+    /// The ids the dir held, and the opens that wait for one (`opens.rs`).
+    pub(crate) opens: crate::opens::Opens,
     /// The next resource number: from 1, never used twice in a life.
     pub(crate) next: u64,
     /// One step's effects, reused.
@@ -687,13 +702,11 @@ impl Node {
             resources: BTreeMap::new(),
             ids: BTreeMap::new(),
             names: BTreeMap::new(),
-            held: {
-                let mut held = o.held.to_vec();
-                held.sort_unstable();
-                held.dedup();
-                held
-            },
-            opened: Vec::new(),
+            opens: crate::opens::Opens::new(
+                o.ids,
+                o.one_box,
+                !matches!(o.threads, Threads::Group { thread } if thread != 0),
+            ),
             next: 1,
             fx: Effects::new(),
             relays: Relays::default(),
@@ -972,6 +985,7 @@ impl Node {
             }
             NodeIn::Durable { chain } => self.drive.as_mut().expect(IN).durable(*chain),
             post @ NodeIn::Free { .. } => self.posted(post),
+            NodeIn::Store { resource, form, id } => self.stored(*resource, *form, *id, out),
             NodeIn::Boot { first, last, end, rows } => self.drive.as_mut().expect(IN).boot(*first, *last, *end, rows),
             NodeIn::Line(call) => {
                 take = matches!(call, LineCall::Take(_));
@@ -988,7 +1002,7 @@ impl Node {
                     self.thread == Some(0),
                     "kernel: a line call's record (tape kind 24) is the front thread's alone (spec/SHELL.md 2.15)"
                 );
-                self.called(*call, input);
+                self.called(*call, input, out);
             }
             NodeIn::Part { link, list, bytes } => {
                 self.links.frame_part(*link, bytes, list, out);
@@ -1216,6 +1230,7 @@ impl Node {
                 }
             }
         }
+        self.founded(number, group, fact, out);
         let mut lapsed = Vec::new();
         match *fact {
             Fact::Apply { entry, .. } => {
@@ -1349,6 +1364,9 @@ impl Node {
             for (resource, group, point) in out.reads.drain(..) {
                 d.read_index((resource, group), point);
             }
+            for id in self.opens.ungates.drain(..) {
+                d.ungate((id, 0));
+            }
             d.made();
             // What the copies said, swapped with the drive's spare list,
             // so both keep their room (CP1's cuts).
@@ -1476,6 +1494,7 @@ impl Node {
             || !self.answered.is_empty()
             || !self.ended.is_empty()
             || !self.later.is_empty()
+            || self.opens.named()
             || self.going.iter().any(|g| known(&g.0))
             || self.owing.iter().filter_map(|n| self.resources.get(n).map(|r| (n, r))).any(|(n, r)| {
                 r.ready() || r.ungathered() || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))
@@ -1493,6 +1512,11 @@ impl Node {
         // Off, a wake at every step that holds an item (N7).
         let taken = rule!("main-wake.1", self.taken, off = true);
         if taken && self.holds() {
+            for n in &self.owing {
+                if let Some(r) = self.resources.get_mut(n) {
+                    r.woke |= r.ready();
+                }
+            }
             out.wake = true;
             self.taken = false;
         }
@@ -1516,6 +1540,12 @@ impl Node {
     #[must_use]
     pub fn resource(&self, name: &str) -> Option<u64> {
         self.names.get(name).copied()
+    }
+
+    /// The id an open resource opened with, by its number. A view.
+    #[must_use]
+    pub fn id(&self, resource: u64) -> Option<[u8; 16]> {
+        self.resources.get(&resource).map(|r| r.id)
     }
 
     /// The live link's server half. A view, for tests and the world's
@@ -1716,6 +1746,7 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
             tape.put(&Event::Free { free, written, reserve, threads, room });
         }
         NodeIn::Boot { first, last, end, .. } => tape.put(&Event::Boot { first: *first, last: *last, end: *end }),
+        &NodeIn::Store { resource, form, id } => tape.put(&Event::Store { resource, form, id }),
         NodeIn::Back { group, first, entries, chains } => {
             let mut rows = Vec::new();
             wire::tape::put_chains(&mut rows, chains);

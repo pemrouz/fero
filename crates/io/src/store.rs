@@ -15,14 +15,20 @@
 //! - [`boot`]: the ids the dir keeps, read from the newest retired folder
 //!   that holds each name's file, and carried into this life's folder by a
 //!   hard link.
+//! - [`StoreThread`]: the store thread, one a server, which does each
+//!   kernel thread's asks in order and answers each, once flushed, to the
+//!   thread that asked, as tape kind 5 (SHAPES 10.4).
 //!
 //! The name hash is SHAPES 6.1's: [`kernel::name_hash`]'s two FNV-1a 64
 //! hashes over the project and the name, as 32 lowercase hex digits.
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::thread::{self, Thread};
 
 use kernel::found::Dir;
+use kernel::opens::{StoreAsk, CREATE, KEEP, WRITE};
 use rule::rule;
 use wire::file::Header;
 use wire::ids::{put_resource_id, put_store_id, read_resource_id, read_store_id, ResourceId, State, StoreId};
@@ -30,7 +36,12 @@ use wire::ids::{put_resource_id, put_store_id, read_resource_id, read_store_id, 
 use crate::boot::read_whole;
 use crate::dir::{Files, Retired};
 use crate::disk::Disk;
+use crate::journal::Offsets;
+use crate::kthread::Halt;
 use crate::lease::Look;
+use crate::port::{Bell, PortIn};
+use crate::refuse::Refused;
+use crate::tape::Id;
 
 /// What a store ask may meet that is not the disk's error.
 #[derive(Debug)]
@@ -228,6 +239,48 @@ pub fn boot(retired: &[Retired], files: &Files) -> Result<Vec<(String, Dir)>, Ba
     Ok(kept.into_iter().map(|(_, name, dir)| (name, dir)).collect())
 }
 
+/// `NodeOpts.ids` at boot: each id file [`boot`] carries, rising by name,
+/// with what the journal holds of its id's home group (spec/HEAL.md 2.3,
+/// "Wired in Node and `io`").
+///
+/// # Errors
+/// As [`boot`].
+pub fn ids(retired: &[Retired], files: &Files, offsets: &Offsets) -> Result<Vec<Id>, Bad> {
+    let mut ids: Vec<Id> = boot(retired, files)?
+        .into_iter()
+        .map(|(name, dir)| {
+            let id = match dir {
+                Dir::Candidate(id) | Dir::Id(id) => id,
+                Dir::Nothing => [0; 16],
+            };
+            Id { name, dir, home: offsets.home(id) }
+        })
+        .collect();
+    ids.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(ids)
+}
+
+/// Whether `hosts` and the `rendezvous` address name one box
+/// (`NodeOpts.one_box`; spec/HEAL.md 2.3, "The one-box check"): `io` reads
+/// none of this machine's own addresses, so only a loopback host is this
+/// box's (HEAL 6).
+#[must_use]
+pub fn one_box(hosts: &[String], rendezvous: Option<&std::net::SocketAddr>) -> bool {
+    let r = rendezvous.map(ToString::to_string);
+    let all: Vec<&str> = hosts.iter().map(String::as_str).chain(r.as_deref()).collect();
+    kernel::found::one_box(&all, &[])
+}
+
+impl From<Bad> for io::Error {
+    fn from(b: Bad) -> io::Error {
+        match b {
+            Bad::Disk(e) => e,
+            Bad::Lost => io::Error::other("the store: the dir is held by another life"),
+            Bad::Project(why) | Bad::Collision(why) | Bad::Unread(why) => io::Error::other(why),
+        }
+    }
+}
+
 /// Bytes as lowercase hex digits.
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -259,5 +312,132 @@ fn make_folder(d: &dyn Disk, path: &Path) -> io::Result<()> {
         }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         r => r,
+    }
+}
+
+/// A kernel thread's ask to the store thread: the ask, where its answer
+/// goes and the thread's bell.
+pub type Asked = (StoreAsk, Sender<Done>, Bell);
+
+/// The store's answer to one ask: tape kind 5's resource, form and id; or
+/// what stops the server.
+pub type Done = Result<(u64, u8, [u8; 16]), Halt>;
+
+/// The store thread: it takes each ask in order, does it whole and
+/// answers it once flushed. It parks between asks, unparked by each ask
+/// and by each end let go (SHELL 2.1), and ends once every end of its asks
+/// is gone.
+#[derive(Clone, Debug)]
+pub struct StoreThread {
+    tx: Option<Sender<Asked>>,
+    thread: Thread,
+}
+
+impl StoreThread {
+    /// Starts the thread on `store`.
+    ///
+    /// # Errors
+    /// The system's error when the thread cannot start.
+    pub fn start(store: Store) -> io::Result<StoreThread> {
+        let (tx, rx) = mpsc::channel();
+        let t = thread::Builder::new().name("fero-store".into()).spawn(move || serve(store, &rx))?;
+        Ok(StoreThread { tx: Some(tx), thread: t.thread().clone() })
+    }
+
+    /// A kernel thread's ends: its asks, and its own queue of their
+    /// answers.
+    #[must_use]
+    pub fn ends(&self) -> Ends {
+        let (to, done) = mpsc::channel();
+        Ends { asks: self.tx.clone(), to, done: PortIn::new(done), thread: self.thread.clone() }
+    }
+}
+
+impl Drop for StoreThread {
+    fn drop(&mut self) {
+        self.tx = None;
+        self.thread.unpark();
+    }
+}
+
+/// A kernel thread's ends of the store thread.
+#[derive(Debug)]
+pub struct Ends {
+    asks: Option<Sender<Asked>>,
+    to: Sender<Done>,
+    /// The answers, in the order asked.
+    pub done: PortIn<Done>,
+    thread: Thread,
+}
+
+impl Ends {
+    /// Hands `ask` to the store thread, its answer rung on `bell`; false
+    /// once the thread is gone.
+    pub fn ask(&self, ask: StoreAsk, bell: &Bell) -> bool {
+        let sent = self.asks.as_ref().is_some_and(|tx| tx.send((ask, self.to.clone(), bell.clone())).is_ok());
+        self.thread.unpark();
+        sent
+    }
+}
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        self.asks = None;
+        self.thread.unpark();
+    }
+}
+
+/// The thread's loop: each ask done and answered, until every sender is
+/// gone. An ask that fails answers what stops the server, and the thread
+/// stops, so no later ask is done.
+fn serve(mut store: Store, rx: &Receiver<Asked>) {
+    loop {
+        let (ask, to, bell) = match rx.try_recv() {
+            Ok(asked) => asked,
+            Err(TryRecvError::Empty) => {
+                thread::park();
+                continue;
+            }
+            Err(TryRecvError::Disconnected) => return,
+        };
+        let done = store.ask(&ask).map(|id| (ask.resource, ask.form, id)).map_err(|bad| bad.halt());
+        let stop = done.is_err();
+        if to.send(done).is_ok() {
+            bell.ring();
+        }
+        if stop {
+            return;
+        }
+    }
+}
+
+impl Store {
+    /// One ask of a kernel thread: the id its answer names.
+    ///
+    /// # Errors
+    /// As [`Store::write`] and [`Store::create`].
+    pub fn ask(&mut self, a: &StoreAsk) -> Result<[u8; 16], Bad> {
+        match a.form {
+            WRITE => self.write(&a.name, State::Candidate, a.id).map(|()| a.id),
+            CREATE => self.create(&a.name, a.id),
+            KEEP => self.write(&a.name, State::Id, a.id).map(|()| a.id),
+            form => Err(Bad::Unread(format!("a store ask of form {form}"))),
+        }
+    }
+}
+
+impl Bad {
+    /// What stops the server: a disk error as the journal's does
+    /// (`dir-condemned`), a lost lock as a lost lease (`dir-held`); an
+    /// object of another project or name, whose refusal's name is the
+    /// owner's (HEAL 7.3 item 9), with no name.
+    fn halt(self) -> Halt {
+        match self {
+            Bad::Disk(e) => Halt::Refused(Refused::dir_condemned(format!("the store: {e}"))),
+            Bad::Lost => {
+                Halt::Refused(Refused::dir_held("the store's create found the dir held by another life".into()))
+            }
+            Bad::Project(why) | Bad::Collision(why) | Bad::Unread(why) => Halt::Unnamed(format!("the store: {why}")),
+        }
     }
 }

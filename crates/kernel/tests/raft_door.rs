@@ -34,6 +34,15 @@ mod common;
 use common::golden::{golden_names, golden_said};
 use common::peers::{framed, hello};
 
+/// The names these rows open, each founded in an earlier life, so each
+/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
+const KNOWN: &[kernel::Known<'static>] = &[kept("orders"), kept("totals")];
+
+/// The id file of `name`, kept, its id the name's hash.
+const fn kept(name: &'static str) -> kernel::Known<'static> {
+    kernel::Known::kept(name, name_hash("shop", name))
+}
+
 /// This server, number 0, and its two peers, numbers 1 and 2.
 const ME: [u8; 16] = [1; 16];
 const PEER: [u8; 16] = [9; 16];
@@ -78,7 +87,8 @@ fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], raft: Dials) -> NodeOpt
         index_key: kernel::index::Key::FIXED,
         members,
         disks: &[],
-        held: &[],
+        ids: KNOWN,
+        one_box: true,
         dials: flow::Dials::default(),
         fresh_ms: 20,
         session_ms: 1_500,

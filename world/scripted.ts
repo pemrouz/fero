@@ -65,26 +65,24 @@ export class Scripted {
   readonly #draw: Draw
   readonly #plans: Plan[] = []
   #next = SCRIPTED_LINK
-  /** The reuse, with `orders`' id: under `group` alone. */
+  /** The reuse: under `group` alone. */
   readonly #reuse: Reuse | null
-  readonly #orders: Uint8Array | null
   #tick = 0
   /** The frames sent, for the runner's counts. */
   sent = 0
 
   /**
    * Its ticks are drawn from the app's stream, `draw`, which it goes on drawing from; the reuse's
-   * after them, when `orders`, that resource's id, is given.
+   * after them, when `reuse`.
    */
-  constructor(sim: Sim, endpoint: number, servers: number, draw: Draw, orders: Uint8Array | null = null) {
+  constructor(sim: Sim, endpoint: number, servers: number, draw: Draw, reuse = false) {
     this.#sim = sim
     this.#endpoint = endpoint
     this.#servers = servers
     this.#draw = draw
     for (let what = 0; what < 6; what++) this.#plans.push({ at: 50 + this.#draw.below(250), what, server: null, link: null, sent: false })
     this.#plans.sort((a, b) => a.at - b.at || a.what - b.what)
-    this.#orders = orders
-    this.#reuse = orders === null ? null : { at: 50 + this.#draw.below(250), server: this.#draw.below(this.#servers), link: null, second: null, done: false }
+    this.#reuse = !reuse ? null : { at: 50 + this.#draw.below(250), server: this.#draw.below(this.#servers), link: null, second: null, done: false }
   }
 
   /** At a tick before the heal: each frame due and not dialed dials its link. */
@@ -110,10 +108,14 @@ export class Scripted {
     }
   }
 
-  /** The reuse's `SUB`: number 1, `orders`' group `group` whole, in state mode, from now. */
+  /**
+   * The reuse's `SUB`: number 1, `orders`' group `group` whole, in state mode, from now, by the id
+   * the world's store holds for it (all zeros, which no copy holds, before one is created).
+   */
   #sub(group: number): Uint8Array {
     const w = new Writer(64)
-    putSub(w, { sub: 1, resource: this.#orders as Uint8Array, selector: WHOLE, mode: STATE, group, cursor: [], key: null })
+    const resource = this.#sim.id('orders') ?? new Uint8Array(16)
+    putSub(w, { sub: 1, resource, selector: WHOLE, mode: STATE, group, cursor: [], key: null })
     return w.copy()
   }
 

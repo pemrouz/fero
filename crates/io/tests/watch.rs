@@ -56,7 +56,7 @@ fn caught_up(procs: &[Proc]) -> bool {
 
 #[test]
 fn a_follower_serves_every_write_to_every_subscriber_once() {
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let paths: Vec<&std::path::Path> = dirs.iter().map(Scratch::path).collect();
     let (hosts, procs) = cluster_up(&paths, |_| vec![("FERO_BARE_LEAD", "1")]);
     assert!(until(|| procs[1].leads(0) && procs[1].leads(1)), "server 1 leads both groups");
@@ -145,9 +145,38 @@ fn an_end_before_the_picture_ends_the_watcher() {
     let l = TcpListener::bind("127.0.0.1:0").expect("a port");
     let addr = l.local_addr().expect("its address").to_string();
     let server = thread::spawn(move || {
+        // The watcher's first link asks for the resource's id, by its
+        // check: answered `done`, with an id (SHAPES 7.5 field 12).
+        let (mut s, _) = l.accept().expect("the watcher's id link");
+        let mut buf = [0u8; 4096];
+        let _ = s.read(&mut buf);
+        let mut check = Vec::new();
+        let layout = [wire::answer::Run { first: 0, len: 4096, group: 0 }];
+        let groups = [wire::answer::Group { number: 0, incarnation: 0, members: &[], leader: 255 }];
+        wire::answer::put_check_answer(&mut check, &[0x5a; 16], wire::frame::VERSION, 0, &layout, &groups);
+        let check = wire::Reader::new(&check).check_answer().expect("a check answer reads");
+        let done = wire::answer::Answer {
+            ask: 1,
+            stage: 0,
+            code: wire::answer::DONE,
+            version: None,
+            skipped: false,
+            retry_after: None,
+            moved_to: None,
+            current: None,
+            reason: None,
+            result: None,
+            methods: 0,
+            check: Some(check),
+            home: None,
+        };
+        let mut f = Vec::new();
+        wire::frame::begin(&mut f);
+        wire::answer::put_answer(&mut f, &done).expect("an ANSWER");
+        wire::frame::seal(&mut f, wire::frame::VERSION, &[]).expect("sealed");
+        s.write_all(&f).expect("written");
         let (mut s, _) = l.accept().expect("the watcher's link");
         // Its `HELLO` and two `SUB`s, in one frame.
-        let mut buf = [0u8; 4096];
         let _ = s.read(&mut buf);
         let mut f = Vec::new();
         wire::frame::begin(&mut f);

@@ -20,8 +20,11 @@ use wire::num::put_varint;
 use wire::value::{put_value, Value};
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("io-line-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    // A folder of its own, so the store beside the dir (`objects`,
+    // spec/HEAL.md 2.3) starts empty too.
+    let root = std::env::temp_dir().join(format!("io-line-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let dir = root.join("m0");
     fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -276,7 +279,7 @@ fn drive(threads: Option<Threads>) {
     let other = Settings::read(&settings(good(&beside, &port()))).unwrap();
     let e = Shell::start(other, Box::new(|| {})).unwrap_err();
     assert!(e.to_string().contains("holds the take room"), "{e}");
-    let _ = fs::remove_dir_all(&beside);
+    let _ = fs::remove_dir_all(beside.parent().unwrap());
     // No line of the stopped server is woken again: every thread that
     // could is joined.
     assert!(shell.stop(), "the lock released its own record");
@@ -299,7 +302,7 @@ fn drive(threads: Option<Threads>) {
     assert_eq!(again.take_room(), (ptr, len), "the second life's take room is the first's");
     assert_eq!(io::line::take_room_place(), Some((ptr.addr(), len)));
     assert!(again.stop());
-    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(dir.parent().unwrap());
 }
 
 /// A test build's dials (spec/SHELL.md 5.5, "The dials"):

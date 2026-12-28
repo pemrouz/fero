@@ -1008,10 +1008,10 @@ export const worldSource = (sim: Sim, folder: string, trace: SeedTrace): Source 
     threads: tapes.map((tape, k) => ({ k, tape })),
     shared: run.threads !== 'one' && run.threads !== 'group',
     views: () => {
-      const all = replay(() => sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], journal: st.journal })))
+      const all = replay(() => sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], ids: [st.ids?.[i] ?? '-'], journal: st.journal })))
       if (typeof all !== 'string') return { ...all, end: null }
       // A thread that does not replay the same leaves the others their views, and the life no line view.
-      return { sent: tapes.map((tape, k) => replay(() => sim.replaySent(run, s, i + 1, k, layout({ tapes: [[tape]], journal: st.journal })))), lines: all, end: null }
+      return { sent: tapes.map((tape, k) => replay(() => sim.replaySent(run, s, i + 1, k, layout({ tapes: [[tape]], ids: [st.ids?.[i] ?? '-'], journal: st.journal })))), lines: all, end: null }
     },
   })))
   return { run, history: trace.history, servers }

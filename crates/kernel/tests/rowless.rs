@@ -34,6 +34,15 @@ use wire::tape::{self, Hand};
 use wire::value::Value;
 use wire::{Keys, Reader};
 
+/// The names these rows open, each founded in an earlier life, so each
+/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
+const KNOWN: &[kernel::Known<'static>] = &[kept("orders")];
+
+/// The id file of `name`, kept, its id the name's hash.
+const fn kept(name: &'static str) -> kernel::Known<'static> {
+    kernel::Known::kept(name, kernel::name_hash("shop", name))
+}
+
 /// A copy of a group that keeps no rows, told so as Node tells it at the
 /// open, before anything else.
 fn rowless_copy() -> Bench {
@@ -438,7 +447,8 @@ fn node(threads: Threads) -> (Node, Tape, NodeOut) {
         index_key: kernel::index::Key::FIXED,
         members: &MEMBERS,
         disks: &[],
-        held: &[],
+        ids: KNOWN,
+        one_box: true,
         dials: flow::Dials::default(),
         fresh_ms: 20,
         session_ms: 1_500,

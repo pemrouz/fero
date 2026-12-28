@@ -20,7 +20,6 @@ import { putCursor } from '../../client/src/codec/cursor.ts'
 import { Fold, LogFault, readLog, withField } from '../log.ts'
 import { type DiffEntry, History, Place, placeOfCursor } from '../history.ts'
 import { Watch, awayOf, callKey, rowBytes } from '../watch.ts'
-import { PROJECT, resourceId } from '../wasm.ts'
 import { type Final, MonitorRed, type SeedView, behindCalls, checkSeed, insideFault, rywFault } from '../monitor.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -963,13 +962,15 @@ const checked = (n: number, id: Uint8Array) => (w: Writer) => putAnswer(w, {
 })
 
 test('directory (1): a check\'s answer naming another id than the world founded the resource with is red; its own id, green', () => {
+  // The id the world's store holds for `orders`.
+  const founded = Uint8Array.from({ length: 16 }, (_, i) => 0xa0 + i)
   const run = (id: Uint8Array): string | null => {
-    const w = new Watch(PROCESS, () => 0)
+    const w = new Watch(PROCESS, () => 0, (name) => (name === 'orders' ? founded : null))
     w.finds = true
     w.sent(6, frame(hint(20)))
     w.handed(6, frame(checked(20, id)))
     return w.fault ?? w.found
   }
   assert.match(run(ID) ?? '', /^monitor: directory: \(1\) client \d+: the check of orders on 6\/20 named another id than the world founded it with$/)
-  assert.equal(run(resourceId(PROJECT, 'orders')), null)
+  assert.equal(run(founded), null)
 })

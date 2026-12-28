@@ -230,12 +230,12 @@ const walked = (tapes: readonly Uint8Array[], threads: Threads): { kind: number,
   })
 
 /**
- * Replays each call of one server life. `tapes` are the life's, `journal` the server's. Gives the
- * calls and the first difference, named, or null; throws when the walk itself cannot go
+ * Replays each call of one server life. `tapes` and `ids` are the life's, `journal` the server's.
+ * Gives the calls and the first difference, named, or null; throws when the walk itself cannot go
  * on (a line view that is not the tape's, an entry of a call it never saw).
  */
-const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number, tapes: Uint8Array[], journal: Uint8Array): Promise<CallsResult> => {
-  const views = feed.sim.replayViews(run, server, life, tapes.length, layout({ tapes: [tapes], journal }))
+const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number, [tapes, ids]: [Uint8Array[], string], journal: Uint8Array): Promise<CallsResult> => {
+  const views = feed.sim.replayViews(run, server, life, tapes.length, layout({ tapes: [tapes], ids: [ids], journal }))
   if (typeof views === 'string') throw new Error(`server ${server} life ${life}: its tapes do not replay: ${views}`)
   const recs = [...lineView(views.lines)]
   const evs = walked(tapes, run.threads)
@@ -580,7 +580,7 @@ export const replayCalls = async (feed: Feed, trace: SeedTrace): Promise<CallsRe
   const calls: CallOne[] = []
   for (const [s, t] of (trace as ServerTrace[]).entries()) {
     for (const [l, tapes] of t.tapes.entries()) {
-      const r = await replayLife(feed, run, s, l + 1, tapes, t.journal)
+      const r = await replayLife(feed, run, s, l + 1, [tapes, t.ids?.[l] ?? '-'], t.journal)
       red ??= r.red
       calls.push(...r.calls)
     }

@@ -23,9 +23,8 @@ use ::io::load::{self, Load};
 use ::io::room::Room;
 use ::io::server::{hand_call, Opts, Server, SHARED_PIECE};
 use ::io::tape::{Threads, Trace};
-use kernel::name_hash;
 use wire::answer::{DONE, WRONG_CLUSTER};
-use wire::ask::{AskHead, AskKind, Guard, NO_PATH};
+use wire::ask::{AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::code::CONFLICT;
 use wire::line::item;
 use wire::tape::Event;
@@ -35,6 +34,7 @@ use common::bare::{boot_dir, cluster_up, logs, tokens, until, Draw, Proc, LEASE,
 use common::client::{call_under, head, int, part, sealed, write_under, Client};
 use common::grows::{opts, red_rows};
 use common::replay::{replay_dir, Replayed};
+use common::scratch::founded;
 use common::server::{halted, open, ports, take, turn_all, Halts};
 use common::Scratch;
 
@@ -68,7 +68,8 @@ fn close(s: &Server, number: u64) {
 /// there when `new`.
 fn write(resource: &str, ask: u64, (stream, number): (u64, u64), (g, row): (u16, &str), new: bool) -> Vec<u8> {
     let mut m = Vec::new();
-    let h = AskHead { resource: name_hash("shop", resource), ..head(ask, AskKind::Write, stream, number, NO_PATH, 1) };
+    let check = Some(Check { name: resource, version: 1, incarnation: 0 });
+    let h = AskHead { check, ..head(ask, AskKind::Write, stream, number, NO_PATH, 1) };
     let guard = if new { Guard::Version(Version::ZERO) } else { Guard::None };
     write_under(&mut m, &h, &[&part(g), row], Some(&int(ask)), guard);
     sealed(&m)
@@ -152,13 +153,17 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
     let names = ["a", "b", "c"];
     let numbers: Vec<u64> = names.iter().map(|n| open(&s, n)).collect();
     assert_eq!(numbers, [1, 2, 3]);
+    // Each open is placed at the take after its id is named (HEAL 2.3).
+    opened(&s, &mut room, &numbers);
     // A home thread does a little more, so the second resource's is the
     // other one, and the third's groups go as the first's.
     let seats: Vec<_> = numbers.iter().map(|&n| s.seats(n)).collect();
     assert_eq!(seats, [Some([1, 2]), Some([2, 1]), Some([1, 2])]);
     assert_eq!(open(&s, "b"), 2, "a name open already keeps its number");
     let named = |names: &[(&str, u16)]| -> String {
-        let hex = |n: &str| name_hash("shop", n).iter().map(|b| format!("{b:02x}")).collect::<String>();
+        // Each thread's groups rise by number, each named by its founded id
+        // (HEAL 2.3).
+        let hex = |n: &str| founded(dir.path(), "shop", n).iter().map(|b| format!("{b:02x}")).collect::<String>();
         names.iter().map(|(n, g)| format!("{}:{g}", hex(n))).collect::<Vec<_>>().join(",")
     };
     let views = |s: &Server| s.views().into_iter().map(|v| v.group).collect::<Vec<_>>();
@@ -167,7 +172,6 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
         ["none".into(), named(&[("a", 0), ("b", 1), ("c", 0)]), named(&[("a", 1), ("b", 0), ("c", 1)])]
     );
 
-    opened(&s, &mut room, &numbers);
     // A row in each group of each, then `b` closes.
     let mut c = Client::new(&hosts[0]);
     let mut ask = 0;
@@ -180,13 +184,16 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
         }
     }
     // The front publishes resource 1's copies, and none of the others its
-    // threads hold: `c`'s id is before `a`'s, and its group 0 goes on alone.
+    // threads hold: the other whose founded id is lowest (`c` when `a`'s
+    // is), and its group 0 goes on alone.
     let applied = |s: &Server| s.stats().applied[0].load(Ordering::Acquire);
     let _ = turn_all(&[&s], &mut room, 50, || false);
     let before = applied(&s);
-    assert!(before > 0 && name_hash("shop", "c") < name_hash("shop", "a"));
+    assert!(before > 0);
+    let lowest = (1u64..).zip(names).min_by_key(|(_, n)| founded(dir.path(), "shop", n)).unwrap();
+    let (i, other) = if lowest.1 == "a" { (2, "c") } else { (lowest.0 - 1, lowest.1) };
     for n in 2..8 {
-        assert_eq!(say(&s, &mut room, "c", 14, n, 0, false), DONE);
+        assert_eq!(say(&s, &mut room, other, 10 + 2 * i, n, 0, false), DONE);
     }
     let _ = turn_all(&[&s], &mut room, 50, || false);
     assert_eq!(applied(&s), before, "`a`'s group 0 took no write");
@@ -206,6 +213,7 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
     // A close gives its place back: `a` and `c` have their home on thread
     // 1 and `b` on thread 2, so the next one's is there.
     let d = open(&s, "d");
+    opened(&s, &mut room, &[d]);
     assert_eq!(s.seats(d), Some([2, 1]));
     close(&s, d);
     // The first resource closed and opened again is the one published.
@@ -246,11 +254,13 @@ fn a_root_call_ends_after_another_resource_of_its_thread_closed() {
     let first = open(&s, "a");
     open(&s, "b");
     open(&s, "c");
+    opened(&s, &mut room, &[1, 2, 3]);
     assert_eq!(s.seats(3), Some([1, 2]), "`c`'s home thread holds `a`'s group 0 too");
     let mut c = Client::new(&hosts[0]);
     let mut m = Vec::new();
     // Numbered 0, as a call with no row is.
-    let h = AskHead { resource: name_hash("shop", "c"), ..head(1, AskKind::Call, 7, 0, NO_PATH, 0) };
+    let check = Some(Check { name: "c", version: 1, incarnation: 0 });
+    let h = AskHead { check, ..head(1, AskKind::Call, 7, 0, NO_PATH, 0) };
     call_under(&mut m, &h);
     c.send(&sealed(&m));
     // Taken by hand, so the close comes between the call and its end.
@@ -259,7 +269,7 @@ fn a_root_call_ends_after_another_resource_of_its_thread_closed() {
     while hands.is_empty() && Instant::now() < end {
         let _ = s.wait_wake(Duration::from_millis(5));
         for (_, call) in take(&s, &mut room).iter().filter(|i| i.0 == 2) {
-            hand_call(call, &mut hands);
+            hand_call(call, |n| Some(founded(dir.path(), "shop", n)), &mut hands);
         }
     }
     assert!(!hands.is_empty(), "the call is taken");
@@ -356,7 +366,7 @@ fn listened(s: &Server, room: &mut Room, hosts: &[String], (name, number): (&str
     let _ = s.call(Call::Listen { resource: number, on: true, fields: vec![0] });
     let mut c = Client::new(&hosts[0]);
     let mut ask = 0;
-    let id = name_hash("shop", name);
+    let id = founded(s.folder().parent().unwrap(), "shop", name);
     for g in [0u16, 1] {
         let before = |i: &(u8, Vec<u8>)| {
             i.0 == item::NOTICES && i.1[..16] == id && i.1[16..18] == g.to_le_bytes() && i.1[18] & 4 != 0
@@ -580,7 +590,7 @@ fn forty_resources_on_two_threads_replay_the_same() {
 fn three_servers_of_different_widths_serve_one_cluster_through_kills() {
     let seed = 1;
     let mut draw = Draw::new(seed);
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let paths: Vec<&Path> = dirs.iter().map(Scratch::path).collect();
     let env = |i: usize| {
         let mut e = LEASE.to_vec();
@@ -647,7 +657,7 @@ fn three_servers_of_different_widths_serve_one_cluster_through_kills() {
     let logs: Vec<_> = (0..3).map(|i| logs(&boot_dir(dirs[i].path(), &hosts, i))).collect();
     assert_eq!(logs[0].len(), 6, "three resources of two groups");
     for (name, stream, done) in done {
-        let id = name_hash(PROJECT, name);
+        let id = founded(dirs[0].path(), PROJECT, name);
         let mut held = std::collections::BTreeMap::new();
         for g in [0u16, 1] {
             let key = (id, g);
@@ -739,7 +749,8 @@ fn bare_shares_as_many_threads_as_it_is_told() {
 /// `ask`, write 1 of `stream`, tied to its session (spec/SURFACE.md 5.17).
 fn tied(resource: &str, ask: u64, stream: u64, g: u16) -> Vec<u8> {
     let mut m = Vec::new();
-    let h = AskHead { resource: name_hash("shop", resource), ..head(ask, AskKind::Write, stream, 1, NO_PATH, 1) };
+    let check = Some(Check { name: resource, version: 1, incarnation: 0 });
+    let h = AskHead { check, ..head(ask, AskKind::Write, stream, 1, NO_PATH, 1) };
     let at = wire::ask::begin_ask(&mut m, &h);
     let mut v = Vec::new();
     wire::value::put_value(&mut v, &int(ask));
@@ -807,7 +818,8 @@ fn a_register_reaches_every_thread_and_a_later_threads_open() {
     // Its register, then the tied write, sent again while `retry`.
     let register = |n: u64| {
         let mut m = Vec::new();
-        let h = AskHead { resource: name_hash("shop", "#sessions"), ..head(n, AskKind::Write, session, 1, NO_PATH, 1) };
+        let check = Some(Check { name: "#sessions", version: 1, incarnation: 0 });
+        let h = AskHead { check, ..head(n, AskKind::Write, session, 1, NO_PATH, 1) };
         write_under(&mut m, &h, &[&key], Some(&int(n)), Guard::None);
         sealed(&m)
     };

@@ -9,7 +9,7 @@
 //! 1. each tape reads whole and strictly by `wire::tape::read`, with no torn
 //!    end;
 //! 2. each header names its life and the server's member id;
-//! 3. no event is of kind 2, 5, 7 or 16;
+//! 3. no event is of kind 2, 7 or 16;
 //! 4. a digest (kind 17) comes right after each input whose count is a
 //!    multiple of `every`, and nowhere else, holding the inputs so far;
 //! 5. the journal reads whole and strictly as one segment a life, each
@@ -46,7 +46,7 @@ use wire::frame::{END, MESSAGE_HEAD, SUB};
 use wire::tape::{self, Event, Fnv, Group};
 use wire::{Keys, Reader};
 
-use crate::full::{member_id, Setting, PROJECT};
+use crate::full::{member_id, Setting};
 use crate::full_threads::groups_of;
 use crate::num::{ix, ix64, len64};
 
@@ -91,7 +91,7 @@ pub fn read_server(
         }
         for (thread, &t) in (0u32..).zip(threads) {
             let own = (setting != Setting::One).then(|| {
-                let groups = groups_of(PROJECT, t);
+                let groups = groups_of(t);
                 let mine = (first..).zip(&seg).filter(|(_, h)| groups.contains(&h.group));
                 mine.map(|(chain, _)| chain).collect()
             });
@@ -243,7 +243,7 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
         inputs += 1;
         owed = inputs.is_multiple_of(every);
         // A read of health is Node's (spec/SHELL.md 2.8).
-        let never = matches!(e, Event::Pointer(_) | Event::Store { .. } | Event::BadBatch { .. });
+        let never = matches!(e, Event::Pointer(_) | Event::BadBatch { .. });
         let threads =
             matches!(e, Event::Hand(_) | Event::Called { .. } | Event::Part { .. } | Event::PartPointed { .. });
         if never || (threads && view.own.is_none()) {
@@ -564,11 +564,11 @@ mod tests {
         let (trace, s, l) = (1..=16)
             .find_map(|seed| {
                 let (_, trace) = run(cfg, seed, Some(1), false);
-                let at = (0..trace.len())
-                    .find_map(|s| trace[s].0.iter().position(|t| find(t, tape::kind::BOOT).is_some()).map(|l| (s, l)));
+                let both = |t: &Vec<u8>| find(t, tape::kind::BOOT).is_some() && find(t, tape::kind::FSYNC).is_some();
+                let at = (0..trace.len()).find_map(|s| trace[s].0.iter().position(both).map(|l| (s, l)));
                 at.map(|(s, l)| (trace, s, l))
             })
-            .expect("a boot piece in the first 16 seeds of `crash`");
+            .expect("a tape with a boot piece and a durable mark in the first 16 seeds of `crash`");
         let first = |t: &Trace| check(t, 1).expect_err("the damage is red");
         let swap = |t: &mut Trace, kind: u8, to: &Event<'_>| {
             let tp = &mut t[s].0[l];

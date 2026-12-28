@@ -320,6 +320,8 @@ struct Replay {
     applied: u64,
     applied_term: u64,
     tail: VecDeque<Owned>,
+    /// Whether a row held an entry with a batch.
+    batch: bool,
 }
 
 /// An entry a copy hands Node: its index, its term and its bytes, the
@@ -393,6 +395,8 @@ struct Copy {
     applied: u64,
     /// Whether a batch proposed has not shown in the log yet.
     proposed: bool,
+    /// Whether it applied a batch, or its restored log held one.
+    batched: bool,
     /// Whether it is in [`Drive::stirred`]: its floor may have moved.
     stirred: bool,
     /// With the tally: what its last floor read ([`Copy::reads`]).
@@ -454,6 +458,14 @@ pub(crate) struct Drive {
     /// Each copy's voters, by Raft id: the hosts' peer ids, once each is
     /// known; empty before, when a copy starts with none (HEAL 2.1).
     voters: Vec<u64>,
+    /// The home group copies that take no voters until their log holds a
+    /// batch: on a server not founding, so the founder leads first and its
+    /// first entry is the log's first batch (HEAL 2.3, "The first entry").
+    gated: Vec<Key>,
+    /// The test's transfers owed ([`Dials::transfer`]), each with the tries
+    /// it has made, and the home copies that found.
+    owed: Vec<(Key, u8)>,
+    founding: Vec<Key>,
     /// This server's number.
     me: u32,
     /// The life's tag, the first 8 bytes of its seed, which each read
@@ -613,6 +625,9 @@ impl Drive {
             peers,
             numbers: t.numbers(),
             voters: Vec::new(),
+            gated: Vec::new(),
+            owed: Vec::new(),
+            founding: Vec::new(),
             me: t.me(),
             life,
             seed,
@@ -750,9 +765,17 @@ impl Drive {
     /// the journal instead: a restore is asked, and its copies start at
     /// its last piece (spec/SHELL.md 2.6); so does every resource in a life
     /// that began on a journal holding rows (5.1). Only `group` starts, under `Threads::Group`;
-    /// both, under `Threads::One`, which names none.
-    pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>) {
+    /// both, under `Threads::One`, which names none. With `gate`, the home
+    /// group's copy takes no voters until its log holds a batch; with
+    /// `founds`, it founds the resource.
+    pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>, (gate, founds): (bool, bool)) {
         let held = group.map_or([true, true], |g| [g == 0, g == 1]);
+        if gate && held[0] && !self.gated.contains(&(resource, 0)) {
+            self.gated.push((resource, 0));
+        }
+        if founds && held[0] && !self.founding.contains(&(resource, 0)) {
+            self.founding.push((resource, 0));
+        }
         if self.dials.held || self.wrote.contains_key(&resource) {
             let wrote = self.wrote.get(&resource).copied().unwrap_or(0);
             let last = if group.is_some() { wrote } else { self.next - 1 };
@@ -763,7 +786,8 @@ impl Drive {
         }
         for group in (0..2u16).filter(|&g| held[ix(u32::from(g))]) {
             let key = (resource, group);
-            self.start(key, Log::new(&self.voters), 0);
+            let voters = if self.gated.contains(&key) { &[][..] } else { &self.voters };
+            self.start(key, Log::new(voters), 0);
             self.said.push((key, Said::Leader { term: 0, leader: None }));
             self.said.push((key, Said::Committed { index: 0 }));
         }
@@ -798,6 +822,7 @@ impl Drive {
             commit: st.hard_state.get_commit(),
             applied,
             proposed: false,
+            batched: false,
             // Its log may hold what a floor lets go: the next tick looks.
             stirred: true,
             #[cfg(feature = "tally")]
@@ -868,6 +893,7 @@ impl Drive {
                     g.tail.retain(|e| e.index < *from);
                 }
                 RowBody::Entry { index, term, batch } => {
+                    g.batch |= !batch.is_empty();
                     let at = g.tail.back().map_or(g.applied, |e| e.index);
                     assert_eq!(*index, at + 1, "kernel: a restore's entry rows follow each other, after a cut");
                     let data = (!batch.is_empty()).then(|| pb::Data::from(batch.clone()));
@@ -894,8 +920,16 @@ impl Drive {
                 .map(|e| pb::Entry { term: Some(e.term), index: Some(e.index), r#type: None, data: e.data.clone() })
                 .collect();
             let hard = pb::HardState { term: Some(g.term), vote: Some(g.vote), commit: Some(g.commit) };
-            let log = Log::restored(&self.voters, (g.applied, g.applied_term), hard, &tail);
+            // A log that holds a batch holds its first entry: its gate is open.
+            if g.batch {
+                self.gated.retain(|k| *k != key);
+            }
+            let voters = if self.gated.contains(&key) { &[][..] } else { &self.voters };
+            let log = Log::restored(voters, (g.applied, g.applied_term), hard, &tail);
             self.start(key, log, g.applied);
+            if let Some(c) = self.copies.get_mut(&key) {
+                c.batched = g.batch;
+            }
             self.said.push((key, Said::Leader { term: g.term, leader: None }));
             self.said.push((key, Said::Committed { index: g.commit }));
             self.drain(key);
@@ -905,6 +939,9 @@ impl Drive {
     /// A resource's copies go, with the answers they owe.
     pub(crate) fn close(&mut self, resource: [u8; 16]) {
         self.copies.retain(|k, _| k.0 != resource);
+        self.gated.retain(|k| k.0 != resource);
+        self.owed.retain(|o| o.0 .0 != resource);
+        self.founding.retain(|k| k.0 != resource);
         for t in &mut self.turns {
             t.retain(|k| k.0 != resource);
         }
@@ -1357,6 +1394,7 @@ impl Drive {
                 assert!(e.get_type() == pb::EntryNormal, "kernel: no member change is proposed yet (2.6)");
                 assert_eq!(e.get_index(), c.applied + 1, "kernel: committed entries come in order");
                 c.applied = e.get_index();
+                c.batched |= e.data.as_ref().is_some_and(|d| !d.is_empty());
                 self.given += 1;
                 self.said.push((key, Said::Apply(own(e))));
             }
@@ -1377,22 +1415,37 @@ impl Drive {
             }
             self.said.push((key, Said::Read { index: rs.index, point: u64::from_le_bytes(p) }));
         }
-        if gained {
-            self.transfer(key);
+        if gained && self.dials.transfer.is_some() {
+            self.owed.retain(|o| o.0 != key);
+            self.owed.push((key, 0));
         }
+        self.transfer(key);
         self.rd = rd;
         true
     }
 
-    /// A test's transfer: a copy that gains the dial's group hands it on.
+    /// A test's transfer: a copy that gains the dial's group hands it on,
+    /// while it leads and no transfer runs. A home copy that founds waits
+    /// for its first batch, since a copy that holds none takes no voters
+    /// and cannot take the lead (HEAL 2.3, "The first entry"); each tries
+    /// up to three times, as the copy it goes to may not have applied it.
     fn transfer(&mut self, key: Key) {
+        let Some(at) = self.owed.iter().position(|o| o.0 == key) else { return };
         let Some((group, to)) = self.dials.transfer else { return };
         // The voters come in `hosts`' order, so its place names the peer.
-        let Some(&id) = self.voters.get(ix(to)) else { return };
-        if (key.1 != group && group != Dials::EVERY_GROUP) || id == self.id() {
+        let id = self.voters.get(ix(to)).copied();
+        let me = self.id();
+        let c = self.copies.get_mut(&key).filter(|c| c.lt.is_some());
+        let (Some(c), Some(id)) = (c, id) else {
+            self.owed.swap_remove(at);
+            return;
+        };
+        if (key.1 != group && group != Dials::EVERY_GROUP) || id == me || self.owed[at].1 >= 3 {
+            self.owed.swap_remove(at);
             return;
         }
-        if let Some(c) = self.copies.get_mut(&key) {
+        if c.node.basic_status().lead_transferee == 0 && (c.batched || !self.founding.contains(&key)) {
+            self.owed[at].1 += 1;
             c.node.transfer_leader(id);
         }
     }

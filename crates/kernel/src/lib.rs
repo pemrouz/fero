@@ -79,6 +79,7 @@ mod live;
 mod machines;
 pub mod members;
 pub mod node;
+pub mod opens;
 mod overlay;
 pub mod place;
 pub mod quiet;
@@ -121,7 +122,7 @@ pub use effect::{Again, Answer, CallEnd, CallUp, Effects, HandAnswer, Notice, Re
 /// The live link's server half, which Node owns (server/DESIGN.md 2.11):
 /// its dials, causes and views, for Node's callers.
 pub use flow;
-pub use found::name_hash;
+pub use found::{name_hash, Known};
 pub use group::Group;
 pub use index::Index;
 pub use input::{Ask, CallAsk, Entry, GroupOpts, Held, Input, NoneHeld};

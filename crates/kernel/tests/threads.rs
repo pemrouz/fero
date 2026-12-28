@@ -64,6 +64,26 @@ use wire::tape::{self, put_sessions, read_hand, Hand, Header};
 use wire::value::{put_value, Value};
 use wire::Keys;
 
+/// The names these rows open, each founded in an earlier life, so each
+/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
+const KNOWN: &[kernel::Known<'static>] = &[
+    kept("#sessions"),
+    kept("orders"),
+    kept("items"),
+    kept("carts"),
+    kept("late"),
+    kept("later"),
+    kept("a"),
+    kept("b"),
+    kept("c"),
+    kept("d"),
+];
+
+/// The id file of `name`, kept, its id the name's hash.
+const fn kept(name: &'static str) -> kernel::Known<'static> {
+    kernel::Known::kept(name, name_hash("shop", name))
+}
+
 /// The cluster: this server is number 0, third by peer id.
 const MEMBERS: [Member<'static>; 3] = [
     Member { peer: 30, id: [1; 16], address: "me:1" },
@@ -279,7 +299,8 @@ impl T {
             election_ms: ELECTION_MS,
             consensus: dials,
             threads: Threads::Group { thread },
-            held: &[],
+            ids: KNOWN,
+            one_box: true,
         };
         let mut t = T {
             node: Node::new(&o),
@@ -2320,7 +2341,7 @@ impl hub::Door for Hubbed {
     fn threads(&mut self) -> Vec<u64> {
         (0..).zip(&self.w.ts).map(|(i, _)| i).collect()
     }
-    fn place(&mut self, number: u64, name: &str) -> [u64; 2] {
+    fn place(&mut self, number: u64, name: &str, _id: [u8; 16]) -> [u64; 2] {
         let seat = self.seats.open(number, name);
         for (g, (thread, made)) in (0..).zip(seat.threads.into_iter().zip(seat.made)) {
             if made {
@@ -2346,7 +2367,7 @@ impl hub::Door for Hubbed {
 /// with `rows` rows a group, `["<part(g)>", "r<k>"]`, each a write of the
 /// client's `LINK`, all taken.
 fn hubbed(rows: u64) -> (hub::Line, Hubbed) {
-    let mut line = hub::Line::new("shop");
+    let mut line = hub::Line::new(KNOWN);
     let mut door = Hubbed::new(None);
     assert_eq!(line.call(8, &open_input(ORDERS), &mut [], &mut door), 1);
     let form = |a: &hub::Ask| match a {
@@ -2725,13 +2746,65 @@ fn the_hub_s_open_hands_its_options_to_both_groups() {
     for (rows, keeps) in [(None, true), (Some(false), false), (Some(true), true)] {
         let mut options = Vec::new();
         put_value(&mut options, &Value::Object(rows.map(|r| ("rows".into(), Value::Bool(r))).into_iter().collect()));
-        let (mut line, mut door) = (hub::Line::new("shop"), Hubbed::new(None));
+        let (mut line, mut door) = (hub::Line::new(KNOWN), Hubbed::new(None));
         assert_eq!(line.call(8, &open_with(ORDERS, &options), &mut [], &mut door), 1);
         for g in 0..2u16 {
             let held = door.w.ts[usize::from(g) + 1].node.group(1, g).map(|(g, _)| g.keeps_rows());
             assert_eq!(held, Some(keeps), "group {g}, rows {rows:?}");
         }
     }
+}
+
+/// The hub's held open (spec/HEAL.md 2.3, "The wait"): call 8 of a name
+/// whose id the dir did not hold gives its number at once, and no thread
+/// is placed or handed form 10 until the front's gather names its id; then
+/// each group's thread gets form 10 with that id, and only the home
+/// group's is told it founds.
+#[test]
+fn the_hub_holds_an_open_until_the_front_names_its_id() {
+    let mut line = hub::Line::new(&[]);
+    let mut door = Hubbed::new(None);
+    assert_eq!(line.call(8, &open_input("fresh"), &mut [], &mut door), 1);
+    assert_eq!(line.router.threads(1), None, "nothing is placed before the id");
+    assert_eq!(door.w.ts.len(), 1, "no thread is made");
+    let asks: Vec<(u64, u8, [u8; 16])> = door.w.ts[0].out.stores.iter().map(|a| (a.resource, a.form, a.id)).collect();
+    let [(1, kernel::opens::WRITE, c)] = asks[..] else { panic!("the front's opener writes: {asks:?}") };
+    let mut buf = vec![0; 1 << 16];
+    for form in [kernel::opens::WRITE, kernel::opens::CREATE] {
+        door.w.ts[0].step(NodeIn::Store { resource: 1, form, id: c });
+        if door.w.ts[0].out.wake {
+            door.woken.insert(0);
+        }
+        if form == kernel::opens::WRITE {
+            line.call(2, &room(&buf), &mut buf, &mut door);
+            assert_eq!(line.router.threads(1), None, "written is not held: the open waits");
+        }
+    }
+    assert!(door.woken.contains(&0), "the front's named id wakes the main thread");
+    line.call(2, &room(&buf), &mut buf, &mut door);
+    let threads = line.router.threads(1).expect("once named, the open is placed");
+    let opens = |door: &Hubbed| -> Vec<(u64, u16, [u8; 16], bool)> {
+        let mut keys = Keys::new();
+        door.parts
+            .iter()
+            .filter_map(|(t, a)| match a {
+                hub::Ask::Hand(b) => match read_hand(b, &mut keys).expect("a hand-off reads") {
+                    Hand::Open { group, id, founds, .. } => Some((*t, group, id, founds)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    };
+    let want = [(threads[0], 0, c, true), (threads[1], 1, c, false)];
+    assert_eq!(opens(&door), want, "form 10 with the id; the home founds");
+    // Closed and opened again in the life, its id is held: placed at once
+    // with it, founding nothing, and the front's opener asks nothing.
+    line.call(8, &[2, 1], &mut [], &mut door);
+    assert_eq!(line.call(8, &open_input("fresh"), &mut [], &mut door), 2);
+    assert!(door.w.ts[0].out.stores.is_empty(), "the front asks the store nothing");
+    assert_eq!(line.router.threads(2), Some(threads), "placed at once, on the same threads");
+    assert_eq!(opens(&door), [(threads[0], 0, c, false), (threads[1], 1, c, false)], "form 10 with the id kept");
 }
 
 #[cfg(feature = "switch")]
@@ -2748,7 +2821,7 @@ fn stream_rows_1_off_at_the_hub_s_open_bites() {
 /// goes back to its threads.
 #[test]
 fn the_hub_s_line_over_threads_that_share_groups() {
-    let mut line = hub::Line::new("shop");
+    let mut line = hub::Line::new(KNOWN);
     let mut door = Hubbed::new(Some(2));
     let names = ["a", "b", "c"];
     let seats = [[1u64, 2], [2, 1], [1, 2]];

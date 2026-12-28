@@ -293,6 +293,17 @@ mod linux {
         for name in switch("FERO_BARE_MORE").iter().flat_map(|v| v.split(',')) {
             numbers.push(s.call(Call::Open { name: name.into(), options: vec![8, 0] }).line);
         }
+        // A take's room: the main thread's 1 MiB (server/main.ts). A reopen's
+        // notices past it come in parts (SHELL 2.8).
+        let mut room = Room::new(1 << 20);
+        // Each open answers at its kind 10 once its id is held, and is
+        // placed by then (spec/HEAL.md 2.3, "The wait"): the listen and
+        // the seats wait for it.
+        while !stop.load(Ordering::Acquire) && !numbers.iter().all(|&n| s.is_open(n)) {
+            if s.wait_wake(Duration::from_millis(100)) {
+                let _ = s.turn(&mut room);
+            }
+        }
         if let Ok(mut v) = views.lock() {
             *v = s.views();
         }
@@ -307,9 +318,6 @@ mod linux {
             }
         }
         say(&format!("up {}", s.first_chain()));
-        // A take's room: the main thread's 1 MiB (server/main.ts). A reopen's
-        // notices past it come in parts (SHELL 2.8).
-        let mut room = Room::new(1 << 20);
         let mut leads = [false; 2];
         let mut at = [0u64; 4];
         let mut said_at = 0;

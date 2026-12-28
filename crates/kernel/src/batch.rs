@@ -121,6 +121,8 @@ pub(crate) struct Open {
     /// Its thread's level of free space (spec/HEAL.md 2.11; `full.rs`):
     /// the one byte the write path reads for a full disk.
     pub(crate) level: crate::full::Level,
+    /// Whether it holds the home group's first entry (HEAL 2.3).
+    pub(crate) system: bool,
     /// What it wrote, when the tally is built (CP2).
     #[cfg(feature = "tally")]
     pub(crate) wrote: Wrote,
@@ -441,6 +443,24 @@ impl Group {
         core::mem::swap(&mut self.open.bytes, &mut fx.batch);
         self.open.count = 0;
         self.next_end += u64::from(count);
-        self.tail.seal(term, count, time);
+        // The first entry keeps no tail row: it applies from its bytes, as
+        // a follower's does, so its system records reach Node.
+        let system = self.open.system;
+        self.open.system = false;
+        self.tail.seal(term, if system { 0 } else { count }, time, !system);
+    }
+
+    /// The home group's first entry: `records`, back to back, `count` of
+    /// them, into the open batch, which holds nothing yet, sealed at the
+    /// step's end as any batch (spec/HEAL.md 2.3, "The first entry").
+    ///
+    /// # Panics
+    /// When the open batch holds a record: the caller's fault.
+    pub(crate) fn put_system(&mut self, records: &[u8], count: u32) {
+        assert!(self.open.count == 0, "kernel: a founding's first entry goes in an empty batch (spec/HEAL.md 2.3)");
+        begin(&mut self.open.bytes);
+        self.open.bytes.extend_from_slice(records);
+        self.open.count = count;
+        self.open.system = true;
     }
 }

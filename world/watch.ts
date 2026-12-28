@@ -25,7 +25,6 @@ import { putValue } from '../client/src/codec/value.ts'
 import { Writer, sameBytes } from '../client/src/codec/num.ts'
 import { SLOTS, slotOfText } from '../client/src/codec/slot.ts'
 import { Place } from './history.ts'
-import { PROJECT, resourceId } from './wasm.ts'
 
 /** A picture, its parts joined: its rows, its place, and how many `SNAP`s carried it. */
 export interface Picture { readonly rows: readonly Row[], readonly place: Place, readonly at: number, readonly parts: number }
@@ -129,16 +128,6 @@ export const isStill = (t: CallTrips): boolean => t.first !== null && finalCode(
 
 const placeOf = (slots: readonly { slot: number, at: Parts }[]): Place => Place.of(slots)
 
-/** Each name's id as the world founds it, worked out once. */
-const ids = new Map<string, Uint8Array>()
-const idOf = (name: string): Uint8Array => {
-  let id = ids.get(name)
-  if (id === undefined) {
-    id = resourceId(PROJECT, name)
-    ids.set(name, id)
-  }
-  return id
-}
 
 /** A call's key among the watch's calls: its stream in 16 hex digits, a dash, its call id. */
 export const callKey = (stream: bigint, call: number): string => `${stream.toString(16).padStart(16, '0')}-${call}`
@@ -147,6 +136,7 @@ export const callKey = (stream: bigint, call: number): string => `${stream.toStr
 export class Watch {
   readonly process: number
   readonly #now: () => number
+  readonly #idOf: (name: string) => Uint8Array | null
   /** Every subscription, in the order its `SUB` was sent. */
   readonly subs: Subscription[] = []
   /** The subscriptions open, by link and sub number. */
@@ -199,9 +189,11 @@ export class Watch {
   /** Each lease write's first tick among the client's open attempts, by stream and number. */
   readonly leasesMade = new Map<string, { stream: bigint, at: number }>()
 
-  constructor(process: number, now: () => number) {
+  /** `idOf` gives the id the world's store holds for a name, null before one is created. */
+  constructor(process: number, now: () => number, idOf: (name: string) => Uint8Array | null = () => null) {
     this.process = process
     this.#now = now
+    this.#idOf = idOf
   }
 
   /** A lease write among the client's open attempts after one of its steps: its first tick is when it was made. */
@@ -392,7 +384,8 @@ export class Watch {
     if (name === undefined) return
     this.#checks.delete(key)
     if (id === null) return
-    if (!sameBytes(id, idOf(name))) {
+    const founded = this.#idOf(name)
+    if (founded === null || !sameBytes(id, founded)) {
       this.found ??= `monitor: directory: (1) client ${this.process}: the check of ${name} on ${key} named another id than the world founded it with`
     }
   }

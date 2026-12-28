@@ -65,3 +65,13 @@ fn another_project_s_object_is_refused() {
 fn a_create_waits_for_the_lock() {
     row("a_create_waits_for_the_lock");
 }
+
+#[test]
+fn the_thread_answers_each_ask_to_the_thread_that_asked() {
+    row("the_thread_answers_each_ask_to_the_thread_that_asked");
+}
+
+#[test]
+fn a_failed_ask_stops_the_thread() {
+    row("a_failed_ask_stops_the_thread");
+}

@@ -34,7 +34,7 @@ import { ServerApp } from './server-app.ts'
 import { type SeedTrace, Recorder } from './tape.ts'
 import {
   type ConfigName, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, EXTRA, HAND_FORMS, PROJECT, START, START_MS, Sim,
-  TURN, churns, directs, namesOf, resourceId, rests,
+  TURN, churns, directs, namesOf, rests,
 } from './wasm.ts'
 import { type ClientReach, clientReach } from './watch.ts'
 
@@ -52,11 +52,13 @@ const REST_TICKS = 1_800
  * deadline and 300 more.
  */
 const METHODS_HEAL_TICKS = 10_300
-/** A resource's name by its id, among those a configuration opens and `#sessions`, or null. */
-const nameOf = (config: ConfigName): ((id: Uint8Array) => string | null) => {
-  const ids = [...CONFIG[config].resources, '#sessions'].map((name) => ({ name, id: resourceId(PROJECT, name) }))
-  return (id) => ids.find((x) => x.id.every((b, k) => b === id[k]))?.name ?? null
+/** A resource's name by the id the world's store holds for it, among those a configuration opens and `#sessions`, or null. */
+const nameOf = (sim: Sim, config: ConfigName): ((id: Uint8Array) => string | null) => {
+  const ids = [...CONFIG[config].resources, '#sessions'].map((name) => ({ name, id: sim.id(name) }))
+  return (id) => ids.find((x) => x.id?.every((b, k) => b === id[k]) === true)?.name ?? null
 }
+/** The id the world's store holds for `name`, all zeros, which no copy holds, before one is created. */
+const idOf = (sim: Sim, name: string): Uint8Array => sim.id(name) ?? new Uint8Array(16)
 /** A fault's text, whatever was thrown. */
 const textOf = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.message}` : String(e))
 /** One macrotask: the microtasks queued before it run first. */
@@ -578,9 +580,9 @@ export class Runner {
       else finals.push(...p.app.finals())
     }
     try {
-      const trips = checkSeed({ folds, history: this.#history, watches: this.#endpoints.map((p) => p.watch), nameOf: nameOf(config), notReady, finals })
+      const trips = checkSeed({ folds, history: this.#history, watches: this.#endpoints.map((p) => p.watch), nameOf: nameOf(this.sim, config), notReady, finals })
       // `after-lapse` and `lapse-writer`, over `#sessions`' logs and every other group's.
-      const sessions = [0, 1].map((g) => readLog('#sessions', resourceId(PROJECT, '#sessions'), g, this.sim.log('#sessions', g)))
+      const sessions = [0, 1].map((g) => readLog('#sessions', idOf(this.sim, '#sessions'), g, this.sim.log('#sessions', g)))
       const stop = this.#endpoints[0]?.stop ?? null
       if ((config === 'lapse' || this.#rests) && stop === null) throw new Red(`tick ${this.#tick}`, 'monitor: lapse-writer: client 0 never stopped')
       const lapse = checkLapse(sessions, [...folds.values()].flatMap((f) => f.logs), this.#history, stop?.session ?? null)
@@ -683,7 +685,7 @@ export class Runner {
     const folds = new Map<string, Fold>()
     try {
       for (const name of CONFIG[config].resources) {
-        const id = resourceId(PROJECT, name)
+        const id = idOf(this.sim, name)
         folds.set(name, new Fold([0, 1].map((g) => readLog(name, id, g, this.sim.log(name, g)))))
       }
     } catch (e) {
@@ -700,7 +702,7 @@ export class Runner {
    * each link holds the log's end. M-flow's checks run here too, as far as the records go.
    */
   #lagging(): string | null {
-    const v = { folds: this.#folds(this.#config), nameOf: nameOf(this.#config) }
+    const v = { folds: this.#folds(this.#config), nameOf: nameOf(this.sim, this.#config) }
     for (const p of this.#endpoints) {
       let lag: string | null
       try {
@@ -910,7 +912,7 @@ export class Runner {
     if (s.due !== null && s.due <= this.#tick) {
       s.due = null
       this.sim.readerDue(s.at, null)
-      s.app?.readers(resourceId(PROJECT, CONFIG[this.#config].resources[0] as string))
+      s.app?.readers(idOf(this.sim, CONFIG[this.#config].resources[0] as string))
     }
     try {
       m.turn()
@@ -927,7 +929,7 @@ export class Runner {
   #captured(s: Server): void {
     const outputs = this.#outputs as Outputs
     const ids = (this.#step as Step).noticed
-    const told = new Set(CONFIG[this.#config].resources.filter((name) => ids.has(hex(resourceId(PROJECT, name)))))
+    const told = new Set(CONFIG[this.#config].resources.filter((name) => ids.has(hex(idOf(this.sim, name)))))
     const before = { ...outputs.counts }
     let red: string | null
     try {

@@ -33,7 +33,7 @@ use common::client::{answer_to, call_in, hello_msg, sealed};
 use common::fault::{FaultDisk, Op, World};
 use common::server::{self, leads, led, led_within, load_while_turning, open, ports, turn_until, Halts};
 use common::{tape_files, who, Scratch};
-use kernel::name_hash;
+use kernel::found::{Dir, Held};
 use wire::answer::DONE;
 
 const PROJECT: &str = "shop";
@@ -218,10 +218,12 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     // A second life: boot reads the dir, the open restores the copies.
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
     assert!(s.first_chain() > 1, "boot's next chain number");
-    // Its front is made with the ids the journal held, so a check of the
-    // name before its open is answered `retry` (spec/HEAL.md 2.13).
+    // Its front is made with the id file the first life kept, its home
+    // group's first entry held, so a check of the name before its open is
+    // answered `retry` (spec/HEAL.md 2.3 and 2.13).
     let made2 = Made::read(&RealDisk, s.folder(), s.epoch(), 0).unwrap();
-    assert!(made2.names.contains(&name_hash(PROJECT, NAME)), "{:?}", made2.names);
+    let kept = |i: &::io::tape::Id| i.name == NAME && matches!(i.dir, Dir::Id(_)) && i.home == Held::First;
+    assert!(made2.ids.iter().any(kept), "{:?}", made2.ids);
     assert_eq!(early_check(&s, &hosts[0]), Some(wire::code::RETRY), "a check before the open");
     open(&s, NAME);
     let caught = turn_until(&s, 10_000, |s| leads(s) && s.stats().applied[0].load(Ordering::Acquire) > applied);
@@ -310,11 +312,11 @@ fn the_meter_counts_entries_of_every_resource() {
     o.meter = Some(Arc::clone(&m));
     let s = Server::start(o).unwrap();
     let mut names = ["orders", "stock"];
-    names.sort_by_key(|n| name_hash(PROJECT, n));
     for n in names {
         open(&s, n);
     }
     assert!(turn_until(&s, 10_000, leads), "this server leads");
+    names.sort_by_key(|n| common::scratch::founded(dir.path(), PROJECT, n));
     // The elections' entries applied before the count starts.
     let _ = turn_until(&s, 300, |_| false);
     let r = |c: &std::sync::atomic::AtomicU64| c.load(Ordering::Relaxed);
@@ -931,7 +933,10 @@ fn a_servers_node_hashes_each_group_by_a_key_from_the_life_key_in_node_e() {
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
     let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
     assert!(s.stop());
-    let made = Made::read(&RealDisk, &folder, epoch, 0).unwrap();
+    let mut made = Made::read(&RealDisk, &folder, epoch, 0).unwrap();
+    // "k" founded in an earlier life, so it opens at once (HEAL 2.3).
+    let id = [0x6b; 16];
+    made.ids = vec![::io::tape::Id { name: "k".into(), dir: Dir::Id(id), home: Held::First }];
     let life = Key::new(made.key);
     let names: Vec<&str> = hosts.iter().map(String::as_str).collect();
     let cluster = ::io::names::Cluster::new(PROJECT, &names, 0).unwrap();
@@ -940,7 +945,6 @@ fn a_servers_node_hashes_each_group_by_a_key_from_the_life_key_in_node_e() {
     node.step(NodeIn::Line(LineCall::Open { name: "k", options: &[8, 0] }), &mut tape, &mut out);
     let r = out.line;
     assert_ne!(r, 0, "the resource opened");
-    let id = name_hash(PROJECT, "k");
     for g in 0..2 {
         let (group, _) = node.group(r, g).unwrap();
         assert_eq!(group.opts().key, life.group(&id, g), "group {g}");
@@ -963,7 +967,8 @@ fn a_made_records_debug_shows_neither_the_key_nor_the_seed() {
         seed: [0xC3; 16],
         key: [0xA7; 16],
         raft: dr,
-        names: Vec::new(),
+        one_box: true,
+        ids: Vec::new(),
         flow: df,
         fresh_ms: 1,
         session_ms: 2,
@@ -999,7 +1004,8 @@ fn a_made_record_keeps_any_project_name() {
         seed: [3; 16],
         key: [4; 16],
         raft: dr,
-        names: Vec::new(),
+        one_box: true,
+        ids: Vec::new(),
         flow: df,
         fresh_ms: 1,
         session_ms: 2,
@@ -1148,7 +1154,7 @@ fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
     use common::srows::member_opts;
     let hosts = ports(3);
     let halts: Halts = Arc::default();
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let raft = kernel::Dials {
         memory_cap: 256 << 10,
         transfer: Some((kernel::Dials::EVERY_GROUP, 0)),

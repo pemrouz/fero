@@ -38,7 +38,7 @@ use wire::answer::Run;
 use wire::num::{ix, ix64, len64, put_u16};
 use wire::raft_heal::{Message, Snapshot, Verb};
 use wire::record::Body as RecordBody;
-use wire::slot::{fnv1a64, fnv1a64_on, SLOTS, SLOT_MASK};
+use wire::slot::{SLOTS, SLOT_MASK};
 use wire::system::{
     put_group, put_members, put_placement, put_record, put_settings, put_slot_table, put_version, GroupKind,
     GroupRecord, Member, Settings,
@@ -77,17 +77,53 @@ pub enum Held {
     First,
 }
 
+/// One resource id file the dir held at boot, as `io` reads it
+/// (`NodeOpts.ids`; SHAPES 6.1's node settings): the name, what the file
+/// holds and, for its id, what the journal holds of its home group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Known<'a> {
+    /// The name.
+    pub name: &'a str,
+    /// The file's state and id.
+    pub dir: Dir,
+    /// What the journal holds of the id's home group.
+    pub home: Held,
+}
+
+impl<'a> Known<'a> {
+    /// The id file of a name founded before: `id` kept, the journal
+    /// holding its home group's first entry.
+    #[must_use]
+    pub const fn kept(name: &'a str, id: [u8; 16]) -> Known<'a> {
+        Known { name, dir: Dir::Id(id), home: Held::First }
+    }
+}
+
 /// SHAPES 6.1's name hash of `name` in `project`: FNV-1a 64 over the
 /// project's UTF-8, the byte 0, the name's UTF-8 and the byte 0, then over
 /// the same bytes with that last byte 1, each hash low byte first. It names
 /// a resource id file and a store object, and a member by its address; a
 /// resource's id is the one founded or adopted (HEAL 2.3).
+/// A `const fn`, so a table of known ids may be a constant.
 #[must_use]
-pub fn name_hash(project: &str, name: &str) -> [u8; 16] {
-    let head = fnv1a64_on(fnv1a64_on(fnv1a64(project.as_bytes()), &[0]), name.as_bytes());
+pub const fn name_hash(project: &str, name: &str) -> [u8; 16] {
+    /// FNV-1a 64 carried on from `h` over `b`.
+    const fn on(mut h: u64, b: &[u8]) -> u64 {
+        let mut i = 0;
+        while i < b.len() {
+            h = (h ^ b[i] as u64).wrapping_mul(0x0000_0100_0000_01b3);
+            i += 1;
+        }
+        h
+    }
+    let head = on(on(on(0xcbf2_9ce4_8422_2325, project.as_bytes()), &[0]), name.as_bytes());
+    let (lo, hi) = (on(head, &[0]).to_le_bytes(), on(head, &[1]).to_le_bytes());
     let mut id = [0; 16];
-    for (half, i) in id.chunks_exact_mut(8).zip([0u8, 1]) {
-        half.copy_from_slice(&fnv1a64_on(head, &[i]).to_le_bytes());
+    let mut i = 0;
+    while i < 8 {
+        id[i] = lo[i];
+        id[i + 8] = hi[i];
+        i += 1;
     }
     id
 }

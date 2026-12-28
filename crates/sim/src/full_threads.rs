@@ -20,7 +20,8 @@
 //!   thread when it has taken since the last wake.
 
 use crate::exec::Out;
-use crate::full::{disk_id, disks, member_id, members, room_for, Form, FullWorld, In, Msg, Srv, Thr, PROJECT};
+use crate::full::{disk_id, disks, member_id, members, room_for, Form, FullWorld, In, Msg, Srv, Thr};
+use crate::full_found::Objects;
 use crate::full_monitor::{self, Seen};
 use crate::num::{ix, ix64, len32, len64};
 use crate::rng::mix;
@@ -29,7 +30,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use kernel::hub::{Ask, Door, Got, Line, Part, Routed, Router, Seats};
-use kernel::{name_hash, HandTo, LineCall, NodeIn, Threads};
+use kernel::{HandTo, LineCall, NodeIn, Threads};
 use wire::answer::Member;
 use wire::ask::{ask as read_ask, AskKind, Item};
 use wire::frame::{self, PING};
@@ -105,15 +106,15 @@ impl Setting {
 
 /// The groups a kernel thread's Node held in a life, in the order they first
 /// opened, as its tape names them: each open of a group is on it (form 10),
-/// its resource by its name in project `project`. None for a tape of
-/// [`Setting::One`], whose thread holds every group, and for the front's.
+/// with its resource's id. None for a tape of [`Setting::One`], whose
+/// thread holds every group, and for the front's.
 #[must_use]
-pub fn groups_of(project: &str, tape: &[u8]) -> Vec<Group> {
+pub fn groups_of(tape: &[u8]) -> Vec<Group> {
     let mut groups = Vec::new();
     let Some(r) = tape::read(tape).ok() else { return groups };
     for e in r.iter() {
-        if let Event::Hand(Hand::Open { group, name, .. }) = e {
-            let g = Group { resource: name_hash(project, name), group };
+        if let Event::Hand(Hand::Open { group, id, .. }) = e {
+            let g = Group { resource: id, group };
             if !groups.contains(&g) {
                 groups.push(g);
             }
@@ -238,9 +239,15 @@ pub(crate) struct Hub {
 }
 
 impl Hub {
-    /// A life's, its main thread ready to be woken.
-    pub(crate) fn new() -> Hub {
-        Hub { line: Line::new(PROJECT), taken: true, ..Hub::default() }
+    /// A life's, its main thread ready to be woken, its line with the id
+    /// files the dir held (`NodeOpts.ids`).
+    pub(crate) fn new(ids: &[kernel::Known<'_>]) -> Hub {
+        Hub { line: Line::new(ids), taken: true, ..Hub::default() }
+    }
+
+    /// The front's kind 14 items the line took in the life.
+    pub(crate) fn named(&self) -> u64 {
+        self.line.named()
     }
 
     /// Whether a hand-off is on its way, or a frame waits for one.
@@ -334,8 +341,8 @@ impl Door for At<'_, '_> {
         (0u64..).zip(&self.w.servers[ix(self.server)].threads).map(|(t, _)| t).collect()
     }
 
-    fn place(&mut self, number: u64, name: &str) -> [u64; 2] {
-        self.w.place(self.server, number, name, self.out)
+    fn place(&mut self, number: u64, name: &str, id: [u8; 16]) -> [u64; 2] {
+        self.w.place(self.server, (number, name, id), self.out)
     }
 
     fn unplace(&mut self, number: u64) {
@@ -498,9 +505,9 @@ impl FullWorld {
         given
     }
 
-    /// The threads of resource `number`'s two groups, `name` its name, at
-    /// its open (picks 2 and 7).
-    fn place(&mut self, server: u32, number: u64, name: &str, out: &mut Out<'_, Msg>) -> [u64; 2] {
+    /// The threads of resource `number`'s two groups, `name` its name and
+    /// `id` the id the hub hands, at its open (picks 2 and 7).
+    fn place(&mut self, server: u32, (number, name, id): (u64, &str, [u8; 16]), out: &mut Out<'_, Msg>) -> [u64; 2] {
         let at = self.seated(server, number, name);
         assert!(
             at[0] != at[1] && !at.contains(&FRONT),
@@ -509,8 +516,9 @@ impl FullWorld {
         while len32(&self.servers[ix(server)].threads) <= at[0].max(at[1]) {
             self.late(server, out);
         }
-        let id = name_hash(PROJECT, name);
+        self.opened(server, name, id);
         self.settle_in(server, number, id, at);
+        self.servers[ix(server)].numbers.insert(number, id);
         let threads = at.map(u64::from);
         let hub = &mut self.servers[ix(server)].hub;
         hub.names.insert(String::from(name), at);
@@ -694,7 +702,7 @@ impl FullWorld {
                 }
             }
             if p.ask.is_some() && !member {
-                plan.asks.push((p.number, seat(&s.numbers, &s.places, p.flags, body)));
+                plan.asks.push((p.number, seat(&s.numbers, &s.places, &self.objects, p.flags, body)));
             }
             if p.verb == PING && member {
                 s.hub.pings.insert(link, seal_alone(p.verb, p.flags, body));
@@ -1000,11 +1008,18 @@ impl FullWorld {
 }
 
 /// The thread an ask's slot names, read beside [`Router`]'s own reading
-/// (spec/SHELL.md 2.15): the front for a resource not open.
-fn seat(numbers: &BTreeMap<u64, [u8; 16]>, places: &BTreeMap<u64, [u32; 2]>, flags: u8, body: &[u8]) -> u32 {
+/// (spec/SHELL.md 2.15): the front for a resource not open. A check names
+/// its resource by the id the store holds for its name.
+fn seat(
+    numbers: &BTreeMap<u64, [u8; 16]>,
+    places: &BTreeMap<u64, [u32; 2]>,
+    objects: &Objects,
+    flags: u8,
+    body: &[u8],
+) -> u32 {
     let mut keys = Keys::new();
     let a = read_ask(flags, body, &mut keys).expect("full: an ask routed reads");
-    let id = a.check.map_or(a.resource, |c| name_hash(PROJECT, c.name));
+    let id = a.check.map_or(a.resource, |c| objects.stored(c.name).unwrap_or_default());
     let Some(two) = numbers.iter().find(|n| *n.1 == id).and_then(|n| places.get(n.0)) else { return FRONT };
     let slot = match a.kind {
         AskKind::Hint => None,
@@ -1047,11 +1062,12 @@ fn seal_alone(verb: u8, flags: u8, body: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::exec::{Chaos, Exec, Outside};
-    use crate::full::{ClientEvent, FullConfig, ADDRESSES};
+    use crate::full::{ClientEvent, FullConfig, ADDRESSES, PROJECT};
     use alloc::vec;
     use wire::answer::{DONE, LAPSED, NO_LEADER_HINT, WRONG_CLUSTER};
     use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, Check, Guard, NO_PATH};
     use wire::change::{Step, Type};
+    use wire::code::RETRY;
     use wire::value::{put_value, Value};
 
     const SESSIONS: &str = "#sessions";
@@ -1200,6 +1216,16 @@ mod tests {
             self.line(server, &Event::Open { name, options: &OPTIONS }).0
         }
 
+        /// Call 8 of `name`, then ticks until the hub places it: it holds
+        /// an open until the front names its id (spec/HEAL.md 2.3, "The
+        /// wait").
+        fn placed(&mut self, server: u32, name: &str) -> u64 {
+            let number = self.open(server, name);
+            let placed = |s: &Small| s.w().servers[ix(server)].places.contains_key(&number);
+            assert!(self.until(50, placed), "the open of {name} is placed");
+            number
+        }
+
         /// What `f` reads on the tape of `thread` in the server's life.
         fn events<R>(&self, server: u32, thread: u32, f: impl Fn(Event<'_>) -> Option<R>) -> Vec<R> {
             let read = tape::read(self.w().tape(server, self.w().life(server), thread)).expect("a tape reads");
@@ -1214,7 +1240,7 @@ mod tests {
 
         /// The newest open of `name`.
         fn number(&self, server: u32, name: &str) -> Option<u64> {
-            let id = name_hash(PROJECT, name);
+            let id = self.w().id(name);
             let numbers = &self.w().servers[ix(server)].numbers;
             numbers.iter().filter(|n| *n.1 == id).map(|n| *n.0).max()
         }
@@ -1233,9 +1259,12 @@ mod tests {
             (up.all(|s| self.knows(s, name, g) == Some(first)) && self.e.is_up(first)).then_some(first)
         }
 
-        /// Both groups of `name` have a leader every server knows.
+        /// Both groups of `name` have a leader every server knows, and each
+        /// server's open of it has answered.
         fn led(&self, name: &str) -> bool {
+            let answered = |s: u32| self.number(s, name).is_some_and(|n| self.w().servers[ix(s)].opened.contains(&n));
             (0..2).all(|g| self.leader(name, g).is_some())
+                && (0..self.w().config().servers).filter(|&s| self.e.is_up(s)).all(answered)
         }
 
         /// A link of the client's to `server`, its `HELLO` taken.
@@ -1375,11 +1404,13 @@ mod tests {
     }
 
     /// Row 4: an ask for a resource no one opened is refused
-    /// `wrong-cluster`, once, by the front; and one read after call 8 has
-    /// returned goes to its group's thread, never to the front. Red with the
-    /// link threads' table written a tick after the call.
+    /// `wrong-cluster`, once, by the front; one read while the hub holds the
+    /// open, before the front names its id, is the front's, which answers
+    /// `retry` (spec/HEAL.md 2.3, "The wait"); and one read once it is
+    /// placed goes to its group's thread, never to the front. Red with the
+    /// link threads' table written a tick after the placing.
     #[test]
-    fn row_4_an_ask_for_a_resource_not_open_is_the_front_s_until_the_open_returns() {
+    fn row_4_an_ask_for_a_resource_not_open_is_the_front_s_until_the_open_is_placed() {
         let mut s = Small::new(FullConfig::SOLO, 1);
         s.run(5);
         let link = s.dial(0);
@@ -1387,10 +1418,18 @@ mod tests {
         s.send(link, &[write(1, "later", &[&a], 5, 1), write(2, "later", &[&b], 6, 1)]);
         s.run(5);
         assert_eq!(s.codes(link), [(1, WRONG_CLUSTER), (2, WRONG_CLUSTER)]);
-        // The next frame is read as call 8 returns, in the same tick.
-        let number = s.open(0, "later");
-        let next = sealed(&[write(3, "later", &[&a], 5, 1), write(4, "later", &[&b], 6, 1)]);
         let own = *s.w().servers[0].hub.hellos.keys().next().expect("the client's link");
+        // A frame read as call 8 returns, in the same tick: the hub holds
+        // the open.
+        let number = s.open(0, "later");
+        let held = sealed(&[write(3, "later", &[&a], 5, 1), write(4, "later", &[&b], 6, 1)]);
+        s.e.act(|w, out| w.hear_frame(0, own, held, out));
+        assert!(!s.w().servers[0].places.contains_key(&number), "the hub still holds the open");
+        s.run(5);
+        assert_eq!(s.codes(link), [(3, RETRY), (4, RETRY)], "the front: early");
+        // The next frame is read as the open is placed, in the same tick.
+        assert!(s.until(50, |s| s.w().servers[0].places.contains_key(&number)));
+        let next = sealed(&[write(5, "later", &[&a], 5, 1), write(6, "later", &[&b], 6, 1)]);
         s.e.act(|w, out| w.hear_frame(0, own, next, out));
         s.run(2);
         let two = s.w().servers[0].places[&number];
@@ -1401,7 +1440,7 @@ mod tests {
                 _ => None,
             })
         };
-        assert_eq!(asks(&s, FRONT).len(), 1, "the front took the first frame alone");
+        assert_eq!(asks(&s, FRONT).len(), 2, "the front took the first two frames alone");
         assert_eq!((asks(&s, two[0]), asks(&s, two[1])), (vec![vec![0]], vec![vec![1]]), "each thread its own ask");
         s.run(80);
         assert!(s.codes(link).iter().all(|a| a.1 != WRONG_CLUSTER));
@@ -1498,7 +1537,7 @@ mod tests {
         let pings: Vec<(u8, u32)> = hub.pings.keys().map(|&l| (2, l)).collect();
         assert_eq!(pings.len(), 2, "both members' clocks");
         assert_eq!(links.len(), 3, "both members' links and the client's");
-        s.open(0, "later");
+        s.placed(0, "later");
         let pinged = |s: &Small, t: u32| {
             let on = s.events(0, t, |e| {
                 let (link, f) = match e {
@@ -1573,7 +1612,7 @@ mod tests {
         let two = s.places(at, "orders");
         s.e.act(|w, out| {
             for group in 0..2u16 {
-                let of = Group { resource: name_hash(PROJECT, "orders"), group };
+                let of = Group { resource: w.id("orders"), group };
                 let mut body = Vec::new();
                 put_hand(
                     &mut body,
@@ -1932,7 +1971,15 @@ mod tests {
         let (names, ping_ms) = (cfg.names(), cfg.ping_ms);
         let o = crate::replay::Opts { names, seed, server: 0, every: 1, dials, plant: None, setting, ping_ms };
         let (mut at, mut view) = ([0; 4], Vec::new());
-        crate::replay_hub::replay_views(&o, 1, &w.trace(0)[0], w.journal(0).bytes(), &mut at, None, &mut view)?;
+        crate::replay_hub::replay_views(
+            &o,
+            1,
+            (&w.trace(0)[0], w.ids(0)[0]),
+            w.journal(0).bytes(),
+            &mut at,
+            None,
+            &mut view,
+        )?;
         let mut r = wire::num::Reader::new(&view);
         let mut seen: Vec<Given> = Vec::new();
         while !r.is_done() {
@@ -1984,10 +2031,10 @@ mod tests {
                 let resource = s.number(0, name).expect("open");
                 let _ = s.line(0, &Event::Close { resource });
             }
-            s.open(0, "other");
+            s.placed(0, "other");
             assert_eq!(form_4(&s, "other"), vec![(vec![], vec![]); told], "{setting:?}: before the lapse");
             assert!(s.until(1_800, |s| s.w().servers[0].hub.lapsed.contains(&session)), "{setting:?}: it lapses");
-            s.open(0, "orders");
+            s.placed(0, "orders");
             assert_eq!(form_4(&s, "orders"), vec![(vec![session], vec![]); told], "{setting:?}: after it");
             // A name whose place hangs on what the closes freed
             // (spec/SHELL.md 2.15), and a read of every thread's health.
@@ -2012,7 +2059,7 @@ mod tests {
         while s.take(0, ROOM) || !s.w().servers[0].hub.woken.is_empty() {}
         s.run(5);
         s.e.world_mut().servers[0].hub.taken = false;
-        let (mut m, mut end, id) = (Vec::new(), Vec::new(), name_hash(PROJECT, "orders"));
+        let (mut m, mut end, id) = (Vec::new(), Vec::new(), s.w().id("orders"));
         wire::flow::put_sub(&mut m, 1, &id, wire::flow::WHOLE, wire::flow::LOG, 1, &[], None).expect("a SUB writes");
         wire::flow::put_end(&mut end, 1, wire::code::END, None, None).expect("an END writes");
         let _ = s.line(0, &Event::Sub { link: 0, message: &m });
@@ -2062,9 +2109,9 @@ mod tests {
         assert_eq!(s.verbs(link), [frame::DELTA], "group 1's write alone");
     }
 
-    /// Sub 1 of `orders`' group `g`, whole, in state mode.
-    fn sub(g: u16) -> Vec<u8> {
-        let (mut m, id) = (Vec::new(), name_hash(PROJECT, "orders"));
+    /// Sub 1 of group `g` of `orders`, of id `id`, whole, in state mode.
+    fn sub(id: [u8; 16], g: u16) -> Vec<u8> {
+        let mut m = Vec::new();
         wire::flow::put_sub(&mut m, 1, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).expect("a SUB writes");
         m
     }
@@ -2078,10 +2125,11 @@ mod tests {
             let mut s = Small::new(FullConfig::SOLO, seed);
             assert!(s.until(200, |s| s.led("orders")));
             let (link, other) = (s.dial(0), s.dial(0));
-            s.send(link, &[sub(0)]);
+            let id = s.w().id("orders");
+            s.send(link, &[sub(id, 0)]);
             s.run(5);
             assert_eq!(s.verbs(link), [frame::SNAP]);
-            s.send(link, &[sub(1)]);
+            s.send(link, &[sub(id, 1)]);
             if !behind.is_empty() {
                 s.send(link, behind);
             }
@@ -2128,8 +2176,9 @@ mod tests {
             let (link, other) = (s.dial(0), s.dial(0));
             let own = *s.w().servers[0].hub.hellos.keys().next().expect("the client's link");
             s.e.act(|w, out| {
-                w.hear_frame(0, own, sealed(&[sub(0)]), out);
-                w.hear_frame(0, own, sealed(&[sub(1)]), out);
+                let id = w.id("orders");
+                w.hear_frame(0, own, sealed(&[sub(id, 0)]), out);
+                w.hear_frame(0, own, sealed(&[sub(id, 1)]), out);
             });
             s.run(20);
             let _ = s.verbs(link);

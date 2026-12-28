@@ -36,7 +36,7 @@ use wire::record::Body;
 use wire::value::{part, Part, BYTES};
 use wire::Version;
 
-use crate::apply::{kept, note, parts, slot_of_row, version};
+use crate::apply::{kept, note, parts, slot_of_row, system, version};
 use crate::batch::Put;
 use crate::chunks::Chunks;
 use crate::effect::{Effects, Verdict};
@@ -167,7 +167,7 @@ impl Group {
     /// which no judge of this group takes.
     #[cold]
     #[inline(never)]
-    pub(crate) fn rowless_bytes(&mut self, e: Entry<'_>, batch: &Batch<'_>) {
+    pub(crate) fn rowless_bytes(&mut self, e: Entry<'_>, batch: &Batch<'_>, fx: &mut Effects) {
         let Group { opts, next, seq, streams, lapses, .. } = self;
         let mask = opts.mask();
         for rec in batch.records() {
@@ -182,7 +182,10 @@ impl Group {
                     (slot, numbers)
                 }
                 (_, Some((row, numbers, _))) => (slot_of_row(&row, mask), numbers),
-                (_, None) => continue,
+                (_, None) => {
+                    system(&rec, fx);
+                    continue;
+                }
             };
             seq.apply(slot, rec.seq);
             let sid = streams.find(slot, numbers.stream);

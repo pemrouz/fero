@@ -26,6 +26,23 @@ fn n_wake_once_the_main_thread_has_taken_since_the_last() {
     t.done();
 }
 
+/// N7 (`main-wake.1`): an open ready at a wake stays owed to the take,
+/// though a commit comes before its apply in between: group 1's leader
+/// appends and commits its own entry, and the durable mark has not come.
+#[test]
+fn n_wake_an_open_ready_at_a_wake_answers_at_the_take_though_a_commit_comes_first() {
+    let mut t = T::cluster();
+    assert!(t.out.wake, "the open's item wakes the main thread");
+    let key = T::key(1);
+    t.heartbeat(key, 1, 1);
+    let (from, me) = (t.peers.id(1), t.peers.me_id());
+    t.by_peer(1, &peers::append(key, (from, me, 1), (0, 0), 1, Kind::Entries, None, &[(1, None)]));
+    assert_eq!(t.view(key).commit, 1, "committed, its apply waiting for the durable mark");
+    let kinds: Vec<u8> = items(&t.take(1 << 16)).iter().map(|i| i.0).collect();
+    assert!(kinds.contains(&10), "the take the wake owes gives the open: {kinds:?}");
+    t.done();
+}
+
 /// One notice a row (spec/SURFACE.md 5.15): a window whose rows were all
 /// made and removed hands up no notice, so it owes the main thread nothing
 /// and Node wakes it for nothing (`main-wake.1`); a row made and removed

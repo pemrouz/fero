@@ -452,7 +452,7 @@ export const replayRun = (o: Opened): { lines: string[], lives: number, same: nu
     for (const [s, t] of trace.entries()) {
       for (const [i, tapes] of t.tapes.entries()) {
         lives++
-        const r = replayed(sim, run, () => sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], journal: t.journal })))
+        const r = replayed(sim, run, () => sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], ids: [t.ids?.[i] ?? '-'], journal: t.journal })))
         if ('same' in r) same++
         lines.push(`server ${s} life ${i + 1}: ${'same' in r ? `same (${inputsOf(tapes)})` : r.differs}`)
       }

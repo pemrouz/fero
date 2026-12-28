@@ -16,9 +16,8 @@ use ::io::meter::Meter;
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::{Dials, Threads};
-use kernel::name_hash;
 use wire::answer::DONE;
-use wire::ask::{AskHead, AskKind, Guard, NO_PATH};
+use wire::ask::{AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::frame::{self, ANSWER, CAP};
 use wire::value::Value;
 use wire::Keys;
@@ -104,7 +103,7 @@ impl Client {
     pub fn write(&mut self, name: &str, ask: u64, g: u16) {
         let mut m = Vec::new();
         let head = AskHead {
-            resource: name_hash("shop", name),
+            check: Some(Check { name, version: 1, incarnation: 0 }),
             time_left: 60_000,
             ..head(ask, AskKind::Write, 100 + u64::from(g), 1, NO_PATH, 1)
         };

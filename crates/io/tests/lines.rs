@@ -28,7 +28,7 @@ use common::replay::{line, setting, viewed};
 use common::server::{items, open, ports, Halts};
 use common::srows::member_opts;
 use common::Scratch;
-use wire::ask::{AskHead, AskKind, Guard, NO_PATH};
+use wire::ask::{AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{put_steps, Step};
 use wire::hand::{put_hand_in, Head, Outcome};
 use wire::line::item;
@@ -37,8 +37,9 @@ use wire::tape::{kind, Event, Hand};
 use wire::value::{put_value, Value};
 
 /// One hand-in entry that ends the call in a kind 2 item with an undefined
-/// value and no write.
-fn end_call(item: &[u8], out: &mut Vec<u8>) {
+/// value and no write. A checked ask names its resource by name: the id is
+/// the one the store beside `dir` founded (spec/HEAL.md 2.3).
+fn end_call(item: &[u8], dir: &std::path::Path, out: &mut Vec<u8>) {
     let mut r = wire::Reader::new(item);
     let link = r.u32().unwrap();
     let (_verb, flags, len) = (r.u8().unwrap(), r.u8().unwrap(), r.u32().unwrap());
@@ -47,7 +48,8 @@ fn end_call(item: &[u8], out: &mut Vec<u8>) {
     let group = slot_group(a.rows.slot(SLOT_MASK).unwrap());
     let (mut undefined, mut h) = (Vec::new(), Vec::new());
     put_value(&mut undefined, &Value::Undefined);
-    let head = Head { resource: a.resource, group, link, ask: a.ask };
+    let resource = a.check.map_or(a.resource, |c| common::scratch::founded(dir, "shop", c.name));
+    let head = Head { resource, group, link, ask: a.ask };
     put_hand_in(&mut h, &head, Outcome::Ended(&undefined), 0);
     out.extend_from_slice(&[0; 6]);
     out.extend_from_slice(&u32::try_from(h.len()).unwrap().to_le_bytes());
@@ -74,6 +76,8 @@ struct Turns {
     /// How many takes gave a part of a resource's notices, which their room
     /// does not hold whole (SHELL 2.8).
     parts: usize,
+    /// The dir, beside whose store the ids are.
+    dir: std::path::PathBuf,
 }
 
 /// What the main thread was given: each take's bytes, and each read's.
@@ -84,10 +88,11 @@ struct Given {
 }
 
 impl Turns {
-    /// Taking into `take` bytes, with no read.
-    fn new(take: usize) -> Turns {
+    /// Taking into `take` bytes, with no read, for the server on `dir`.
+    fn new(take: usize, dir: &Scratch) -> Turns {
         let (room, read_room) = (Room::new(take), Room::new(16_384));
-        Turns { room, read_room, orders: None, given: Given::default(), calls: 0, parts: 0 }
+        let dir = dir.path().to_path_buf();
+        Turns { room, read_room, orders: None, given: Given::default(), calls: 0, parts: 0, dir }
     }
 
     fn turn(&mut self, s: &Server) {
@@ -98,7 +103,7 @@ impl Turns {
             let (of, mut hands) = (items(&buf), Vec::new());
             for (_, call) in of.iter().filter(|i| i.0 == item::CALL) {
                 self.calls += 1;
-                end_call(call, &mut hands);
+                end_call(call, &self.dir, &mut hands);
             }
             let more = of.last().is_some_and(|i| i.0 == item::MORE);
             // One item of notices with room for no more of its entries: the rest of them come next.
@@ -178,7 +183,7 @@ fn life(dir: &Scratch, threads: Threads) -> Given {
         // A group of a second resource beside each of its own.
         open(&s, "stock");
     }
-    let mut t = Turns::new(1 << 16);
+    let mut t = Turns::new(1 << 16, dir);
     let leads = || s.stats().leads.iter().take(2).all(|l| l.load(Ordering::Acquire));
     t.until(&s, leads);
     let _ = s.call(Call::Listen { resource: orders, on: true, fields: vec![0] });
@@ -318,8 +323,11 @@ fn shared(trace: &mut Trace) {
         |s: &&[usize]| matches!(wire::Reader::new(&was[s[0]..]).tape_event(), Ok(Event::Hand(Hand::Open { .. })));
     let one = at.windows(2).find(opens).expect("an open on the tape");
     let mut other = was[one[0]..one[1]].to_vec();
-    // Its kind, its length, form 10 and its 1, the number, then the group.
-    assert!(other[1] < 128 && other[2..4] == [10, 1] && other[4] < 128, "{other:?}");
+    // Its kind, its length, form 10, its flag (1, or 3 on group 0 where
+    // it founds, spec/HEAL.md 2.3), the number, then the group: made the
+    // other group's open, it founds nothing.
+    assert!(other[1] < 128 && other[2] == 10 && matches!(other[3], 1 | 3) && other[4] < 128, "{other:?}");
+    other[3] = 1;
     other[5] ^= 1;
     trace.lives[1].tape = [&was[..one[1]], &other, &was[one[1]..]].concat();
     assert_eq!(why(trace, 1), "its tape opens both groups of a resource on one shared thread");
@@ -364,7 +372,8 @@ fn cut(mut trace: Trace, seen: &[Vec<u8>]) {
 /// An own ask on local link 0: a write of row `r` of partition `p` of `name`.
 fn own_ask(out: &mut Vec<u8>, ask: u64, name: &str, p: &str) {
     out.extend_from_slice(&[0; 4]);
-    let head = AskHead { resource: kernel::name_hash("shop", name), ..head(ask, AskKind::Write, 0, 1, NO_PATH, 1) };
+    let check = Some(Check { name, version: 1, incarnation: 0 });
+    let head = AskHead { check, ..head(ask, AskKind::Write, 0, 1, NO_PATH, 1) };
     write_under(out, &head, &[p, "r"], Some(&Value::Int(1)), Guard::None);
 }
 
@@ -377,7 +386,7 @@ fn a_closed_resources_answer_keeps_its_place() {
     let (hosts, halts) = (ports(1), Halts::default());
     let o = member_opts(&dir, &hosts, 0, kernel::Dials::default(), links::Dials::default(), &halts);
     let s = Server::start(Opts { threads: Threads::Group, ..o }).unwrap();
-    let mut t = Turns::new(1 << 16);
+    let mut t = Turns::new(1 << 16, &dir);
     let (_, totals) = (open(&s, "orders"), open(&s, "totals"));
     t.gives(&s, item::LEADERSHIP, 4);
     let p = (0..).map(|i| format!("p{i}")).find(|p| part_group(p.as_bytes()) == 0).unwrap();
@@ -412,7 +421,7 @@ fn a_dir_of_several_journal_segments_replays() {
         o.journal = journal::Dials { segment: 4 << 20, margin: (1 << 20) + 4_096, cap: 1 << 20, ..o.journal };
         let s = Server::start(Opts { threads: Threads::Group, ..o }).unwrap();
         open(&s, "orders");
-        let mut t = Turns::new(1 << 20);
+        let mut t = Turns::new(1 << 20, &dir);
         t.gives(&s, item::LEADERSHIP, 2);
         let o =
             load::Opts { window: 8, bytes: 8_192, spread: true, ..load::Opts::new("shop", &hosts, "orders", 0x31 + n) };

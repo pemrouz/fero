@@ -121,14 +121,21 @@ pub(crate) type Segs<'j> = Vec<(u64, u64, Rows<'j>)>;
 ///
 /// # Panics
 /// Where Node panics: a fault. `at` then says where.
-pub fn replay_server(o: &Opts, first: u32, lives: &[Vec<&[u8]>], journal: &[u8], at: &mut At) -> Result<u64, String> {
+pub fn replay_server(
+    o: &Opts,
+    first: u32,
+    (lives, ids): (&[Vec<&[u8]>], &[&str]),
+    journal: &[u8],
+    at: &mut At,
+) -> Result<u64, String> {
     assert!(o.every > 0 && first > 0, "replay: every is 1 or more, and lives count from 1");
+    assert!(ids.len() == lives.len(), "replay: each life's tapes come with its ids");
     let segs = read_segments(journal)?;
     let mut inputs = 0;
-    for (life, threads) in (first..).zip(lives) {
+    for ((life, threads), ids) in (first..).zip(lives).zip(ids) {
         let rows = rows_of(&segs, life).map_err(|e| format!("life {life}: {e}"))?;
         for (thread, t) in (0u32..).zip(threads) {
-            inputs += replay_life(o, (life, thread), t, (&rows.0, rows.1), at, Views::default())
+            inputs += replay_life(o, (life, thread), (t, ids), (&rows.0, rows.1), at, Views::default())
                 .map_err(|e| said(life, thread, &e))?;
         }
     }
@@ -194,7 +201,7 @@ pub const SENT_HAND: u8 = 6;
 pub fn replay_sent(
     o: &Opts,
     (life, thread): (u32, u32),
-    tape: &[u8],
+    tape: (&[u8], &str),
     journal: &[u8],
     at: &mut At,
     view: &mut Vec<u8>,
@@ -269,16 +276,6 @@ pub(crate) fn rows_of<'j>(segs: &Segs<'j>, life: u32) -> Result<(Rows<'j>, u64),
     }
     let first = own.ok_or_else(|| String::from("the journal holds no segment of this life"))?;
     Ok((rows, first))
-}
-
-/// The resource ids of a life's view's rows before chain `first`, rising,
-/// each once: those its front was made with (spec/HEAL.md 2.13).
-fn held_of(rows: &[&[u8]], first: u64) -> Vec<[u8; 16]> {
-    let before = rows.get(..ix64(first.saturating_sub(1))).unwrap_or(rows);
-    let mut ids: Vec<[u8; 16]> = before.iter().filter_map(|raw| node_row(raw)).map(|r| r.group.resource).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
 }
 
 /// A row's batch: an entry's, empty for an entry with none; none for a row
@@ -453,13 +450,15 @@ pub fn replay_made_views(
     )
 }
 
-/// One thread's replay of one life in the world, on the life's view of the
-/// journal and its first chain number, its views put into `views` as asked:
-/// its Node made as the world made it. Gives its inputs.
+/// One thread's replay of one life in the world, its tape and the life's
+/// ids as text ([`crate::full_found::ids_text`]), which its front takes,
+/// on the life's view of the journal and its first chain number, its views
+/// put into `views` as asked: its Node made as the world made it. Gives its
+/// inputs.
 pub(crate) fn replay_life(
     o: &Opts,
     (life, thread): (u32, u32),
-    t: &[u8],
+    (t, ids): (&[u8], &str),
     (rows, first): (&Rows<'_>, u64),
     at: &mut At,
     views: Views<'_>,
@@ -472,7 +471,8 @@ pub(crate) fn replay_life(
     let member = Reader::new(t).tape_header().map_err(|e| format!("the tape does not read at byte 0: {e:?}"))?.member;
     // The life's first chain number is its segment's.
     let raft = raft_dials(first, o.setting, o.ping_ms);
-    let held = if thread == 0 { held_of(rows, first) } else { Vec::new() };
+    let ids = if thread == 0 { crate::full_found::read_ids(ids)? } else { Vec::new() };
+    let ids = crate::full_found::known(&ids);
     let opts = NodeOpts {
         project: PROJECT,
         member,
@@ -487,9 +487,11 @@ pub(crate) fn replay_life(
         election_ms: ELECTION_MS,
         consensus: raft,
         threads: o.setting.of(thread),
-        held: &held,
+        ids: &ids,
+        // The world's machines are one box (spec/HEAL.md 2.3).
+        one_box: true,
     };
-    let groups = groups_of(PROJECT, t);
+    let groups = groups_of(t);
     let own = if o.setting == Setting::One { Own::Chain } else { Own::Groups { groups: &groups, first } };
     let who = u64::from(life) | u64::from(thread) << 32;
     replay_with(&Made { opts, every: o.every, plant: o.plant, own }, who, t, rows, at, views)
@@ -609,6 +611,7 @@ fn replay_with(
             // The disk's answers (spec/SHELL.md 5.1), their rows read from
             // the life's view.
             Event::Fsync { durable } => NodeIn::Durable { chain: durable },
+            Event::Store { resource, form, id } => NodeIn::Store { resource, form, id },
             Event::Free { free, written, reserve, threads, room } => {
                 NodeIn::Free { free, written, reserve, threads, room }
             }
@@ -897,8 +900,9 @@ mod tests {
     use wire::journal::{put_entry, put_segment, Entry, Segment};
     use wire::tape::{put_event, put_header, Event, Group};
 
-    /// One server's trace: its tapes, life 1 first, and its journal.
-    type Server = (Vec<Vec<u8>>, Vec<u8>);
+    /// One server's trace: its tapes, life 1 first, each life's ids as
+    /// text, and its journal.
+    type Server = (Vec<Vec<u8>>, Vec<String>, Vec<u8>);
 
     fn world(cfg: FullConfig, readers: bool) -> (Exec<FullWorld>, Driver) {
         let mut e = Exec::new(FullWorld::new(cfg));
@@ -914,7 +918,7 @@ mod tests {
         (0..w.config().servers)
             .map(|s| {
                 let tapes = w.trace(s).iter().flatten().map(|t| t.to_vec()).collect();
-                (tapes, w.journal(s).bytes().to_vec())
+                (tapes, w.ids(s).into_iter().map(String::from).collect(), w.journal(s).bytes().to_vec())
             })
             .collect()
     }
@@ -932,10 +936,18 @@ mod tests {
         }
     }
 
-    fn replay(o: &Opts, first: u32, tapes: &[Vec<u8>], journal: &[u8]) -> (Result<Result<u64, String>, String>, At) {
+    /// The lives from `first` replayed, each its tape and its ids.
+    fn replay(
+        o: &Opts,
+        first: u32,
+        tapes: &[Vec<u8>],
+        ids: &[String],
+        journal: &[u8],
+    ) -> (Result<Result<u64, String>, String>, At) {
         let mut at: At = [0; 4];
         let t: Vec<Vec<&[u8]>> = tapes.iter().map(|tape| vec![&tape[..]]).collect();
-        let r = catch_unwind(AssertUnwindSafe(|| replay_server(o, first, &t, journal, &mut at)));
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let r = catch_unwind(AssertUnwindSafe(|| replay_server(o, first, (&t, &ids), journal, &mut at)));
         (r.map_err(|p| text(p.as_ref())), at)
     }
 
@@ -969,8 +981,8 @@ mod tests {
             for seed in 1..=seeds {
                 run_full_seed(&mut e, &mut d, seed);
                 let mut inputs = 0;
-                for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
-                    let (r, _) = replay(&opts(cfg, seed, s, readers), 1, &tapes, &journal);
+                for (s, (tapes, ids, journal)) in (0..).zip(trace(e.world())) {
+                    let (r, _) = replay(&opts(cfg, seed, s, readers), 1, &tapes, &ids, &journal);
                     let n = r.expect("no fault").unwrap_or_else(|w| panic!("{} seed {seed} server {s}: {w}", cfg.name));
                     inputs += n;
                 }
@@ -991,8 +1003,8 @@ mod tests {
             for seed in 1..=10 {
                 run_full_seed(&mut e, &mut d, seed);
                 let mut inputs = 0;
-                for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
-                    let (r, _) = replay(&opts(cfg, seed, s, false), 1, &tapes, &journal);
+                for (s, (tapes, ids, journal)) in (0..).zip(trace(e.world())) {
+                    let (r, _) = replay(&opts(cfg, seed, s, false), 1, &tapes, &ids, &journal);
                     let n = r.expect("no fault").unwrap_or_else(|w| panic!("{} seed {seed} server {s}: {w}", cfg.name));
                     inputs += n;
                     boots += tapes.iter().flat_map(|t| spans(t)).filter(|x| x.2 == 6).count();
@@ -1018,8 +1030,8 @@ mod tests {
             d.reset(seed);
             d.run_to_end(&mut e);
             let mut inputs = 0;
-            for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
-                let (r, _) = replay(&opts(cfg, seed, s, false), 1, &tapes, &journal);
+            for (s, (tapes, ids, journal)) in (0..).zip(trace(e.world())) {
+                let (r, _) = replay(&opts(cfg, seed, s, false), 1, &tapes, &ids, &journal);
                 inputs += r.expect("no fault").unwrap_or_else(|w| panic!("wipe seed {seed} server {s}: {w}"));
                 third += if s == 3 { tapes.len() } else { 0 };
             }
@@ -1039,14 +1051,14 @@ mod tests {
         for seed in 1..=3 {
             run_full_seed(&mut e, &mut d, seed);
             let (mut proposed, mut applied): (Vec<Vec<u8>>, Vec<Vec<u8>>) = (Vec::new(), Vec::new());
-            for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
-                for (life, t) in (1..).zip(&tapes) {
+            for (s, (tapes, ids, journal)) in (0..).zip(trace(e.world())) {
+                for ((life, t), i) in (1..).zip(&tapes).zip(&ids) {
                     let mut at: At = [0; 4];
                     let mut view = Vec::new();
                     let o = opts(cfg, seed, s, false);
-                    let n = replay_sent(&o, (life, 0), t, &journal, &mut at, &mut view)
+                    let n = replay_sent(&o, (life, 0), (t, i), &journal, &mut at, &mut view)
                         .unwrap_or_else(|w| panic!("seed {seed} server {s} life {life}: {w}"));
-                    let (whole, _) = replay(&o, life, core::slice::from_ref(t), &journal);
+                    let (whole, _) = replay(&o, life, core::slice::from_ref(t), core::slice::from_ref(i), &journal);
                     assert_eq!(whole, Ok(Ok(n)), "seed {seed} server {s} life {life}: the same inputs");
                     let word = |i: usize| ix64(u64::from(u32::from_le_bytes(view[i..i + 4].try_into().expect("4"))));
                     let mut i = 0;
@@ -1099,14 +1111,14 @@ mod tests {
         // Twelve seeds: fewer make too few line calls for the bar below.
         for seed in 1..=12 {
             run_full_seed(&mut e, &mut d, seed);
-            for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
-                for (life, t) in (1..).zip(&tapes) {
+            for (s, (tapes, ids, journal)) in (0..).zip(trace(e.world())) {
+                for ((life, t), i) in (1..).zip(&tapes).zip(&ids) {
                     let mut at: At = [0; 4];
                     let mut view = Vec::new();
                     let o = opts(cfg, seed, s, false);
-                    let n = replay_views(&o, life, &[t], &journal, &mut at, None, &mut view)
+                    let n = replay_views(&o, life, (&[t], i), &journal, &mut at, None, &mut view)
                         .unwrap_or_else(|w| panic!("seed {seed} server {s} life {life}: {w}"));
-                    let (whole, _) = replay(&o, life, core::slice::from_ref(t), &journal);
+                    let (whole, _) = replay(&o, life, core::slice::from_ref(t), core::slice::from_ref(i), &journal);
                     assert_eq!(whole, Ok(Ok(n)), "seed {seed} server {s} life {life}: the same inputs");
                     // The tape's line calls, each with its input's number.
                     let mut want = Vec::new();
@@ -1168,8 +1180,8 @@ mod tests {
             .expect("a seed of the first 20 faults");
         assert!(said.starts_with("batch-checksum.1: "), "seed {seed}: {said}");
         let mut faulted = 0;
-        for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
-            let (r, at) = replay(&opts(cfg, seed, s, false), 1, &tapes, &journal);
+        for (s, (tapes, ids, journal)) in (0..).zip(trace(e.world())) {
+            let (r, at) = replay(&opts(cfg, seed, s, false), 1, &tapes, &ids, &journal);
             match r {
                 Ok(r) => assert!(r.is_ok(), "server {s}: {r:?}"),
                 Err(fault) => {
@@ -1228,15 +1240,16 @@ mod tests {
         while tapes < 100 {
             seed += 1;
             run_full_seed(&mut e, &mut d, seed);
-            for (s, (lives, journal)) in (0..).zip(trace(e.world())) {
-                for (l, t) in (1u32..).zip(&lives) {
+            for (s, (lives, ids, journal)) in (0..).zip(trace(e.world())) {
+                for ((l, t), i) in (1u32..).zip(&lives).zip(&ids) {
                     let n = u64::try_from(spans(t).iter().filter(|x| x.2 != 17).count()).expect("fits");
                     if tapes == 100 || n < 2 {
                         continue;
                     }
                     tapes += 1;
                     let k = ix64(mix(tapes) % (n - 1));
-                    let (r, _) = replay(&opts(cfg, seed, s, false), l, &[swapped(t, k)], &journal);
+                    let (r, _) =
+                        replay(&opts(cfg, seed, s, false), l, &[swapped(t, k)], core::slice::from_ref(i), &journal);
                     if !matches!(r, Ok(Ok(_))) {
                         differ += 1;
                     }
@@ -1261,7 +1274,8 @@ mod tests {
         let cfg = FullConfig::SOLO;
         let (mut e, mut d) = world(cfg, false);
         run_full_seed(&mut e, &mut d, 1);
-        let (tapes, journal) = trace(e.world()).remove(0);
+        let (tapes, ids, journal) = trace(e.world()).remove(0);
+        let ids = &ids[..1];
         let o = opts(cfg, 1, 0, false);
         let t = &tapes[0];
         let sp = spans(t);
@@ -1269,12 +1283,12 @@ mod tests {
         let (at, len, _) = sp[1];
         let mut bad = t.clone();
         bad[at + len - 1] ^= 1;
-        let (r, _) = replay(&o, 1, &[bad], &journal);
+        let (r, _) = replay(&o, 1, &[bad], ids, &journal);
         let want = alloc::format!("life 1: differs at input 1 (event 0, kind {}): its effects", sp[0].2);
         assert_eq!(r, Ok(Err(want)));
         // The tape cut after an input's event: the replay went on.
         let (at, len, k) = sp[4];
-        let (r, _) = replay(&o, 1, &[t[..at + len].to_vec()], &journal);
+        let (r, _) = replay(&o, 1, &[t[..at + len].to_vec()], ids, &journal);
         assert_eq!(
             r,
             Ok(Err(alloc::format!(
@@ -1288,7 +1302,7 @@ mod tests {
             &Segment { header: Header { epoch: 1, member: crate::full::member_id(0) }, first: 1, reserve: false },
         );
         let past = tape_of(&[Event::Past { link: 0, sub: 1, index: 5, entry: (1, 1).into() }]);
-        let (r, _) = replay(&o, 1, &[past], &empty);
+        let (r, _) = replay(&o, 1, &[past], ids, &empty);
         let r = r.expect("no fault").expect_err("a pointer past the journal");
         assert!(r.starts_with("life 1: input "), "{r}");
         assert!(r.ends_with("which the journal does not hold"), "{r}");
@@ -1301,12 +1315,12 @@ mod tests {
         );
         put_entry(&mut j, 1, &Group { resource: [1; 16], group: 0 }, &Entry { index: 5, term: 1, batch: None });
         let past = tape_of(&[Event::Past { link: 0, sub: 1, index: 5, entry: (1, 1).into() }]);
-        let (r, _) = replay(&o, 1, &[past], &j);
+        let (r, _) = replay(&o, 1, &[past], ids, &j);
         assert_eq!(r, Ok(Err("life 1: differs at input 1 (event 0, kind 21): its record".to_string())));
         // A tape that does not read: its header's checksum.
         let mut odd = tape_of(&[]);
         odd[HEADER as usize - 1] ^= 1;
-        let (r, _) = replay(&o, 1, &[odd], &journal);
+        let (r, _) = replay(&o, 1, &[odd], ids, &journal);
         assert_eq!(r, Ok(Err("life 1: the tape does not read at byte 0: HeaderCrc".to_string())));
     }
 }

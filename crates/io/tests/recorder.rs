@@ -537,7 +537,7 @@ const FAULT: &str = "kernel: a take, an open, a close or a fresh point on a thre
 #[test]
 fn a_kernel_fault_in_three_processes_loses_no_write() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let plants = Scratch::new();
     let fault: Vec<String> =
         (0..3).map(|i| plants.join(&format!("fault-{i}")).to_string_lossy().into_owned()).collect();
@@ -632,7 +632,7 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
 
     // Each dir booted: nothing told `done` is lost (BUILD 4.3).
     let logs: Vec<_> = (0..3).map(|i| logs(&boot_dir(dirs[i].path(), &hosts, i))).collect();
-    let g0 = group0();
+    let g0 = group0(dirs[0].path());
     let lowest = logs.iter().map(|l| l[&g0].1).min().unwrap();
     for (i, l) in logs.iter().enumerate().skip(1) {
         let (a, b): (Vec<_>, Vec<_>) = (logs[0][&g0].0.range(..=lowest).collect(), l[&g0].0.range(..=lowest).collect());

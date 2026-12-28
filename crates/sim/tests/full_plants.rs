@@ -9,7 +9,7 @@ use sim::full_client::{run_full_seed, Driver};
 /// The plants, each with the monitor that must catch it and a piece of
 /// that monitor's text, so a row fails when another check of the same
 /// monitor catches it first.
-const PLANTS: [(&str, &str, &str); 9] = [
+const PLANTS: [(&str, &str, &str); 10] = [
     ("slot-table.3", "node-asks", "with no answer after"),
     ("cluster-version.1", "frames", "a frame of version 0"),
     ("links.1", "frames", "two member links up to one peer"),
@@ -31,6 +31,9 @@ const PLANTS: [(&str, &str, &str); 9] = [
     // copy could wait in a relay whose leader's link had gone, and is the
     // second since such a copy ends with its link (spec/SHELL.md 5.1).
     ("writer-judging.10", "finish", "not settled after"),
+    // An opener that founds on any answer of the store: a second server
+    // founds the name with its own candidate (spec/HEAL.md 2.3).
+    ("genesis-conditional-create.3", "one-id", "another copy with"),
 ];
 
 /// The first seed of `cfg` a plant of `id` turns red, and its text.

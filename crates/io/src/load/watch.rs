@@ -1,8 +1,10 @@
 //! `load --watch`: subscribers over real sockets, for PERF-11
 //! (spec/SHELL.md 5.5).
 //!
-//! Each of `links` links sends its `HELLO` and, in the same frame, two
-//! `SUB`s, sub 1 of group 0 and sub 2 of group 1, each of the whole
+//! A first link asks a hint with the resource check, again while it is
+//! answered `retry`, for the id its answer names (SHAPES 7.5 fields 4 and
+//! 12). Then each of `links` links sends its `HELLO` and, in the same
+//! frame, two `SUB`s, sub 1 of group 0 and sub 2 of group 1, each of the whole
 //! resource (selector 1) in state mode (mode 1) with no cursor, so each
 //! starts with a picture. A thread a link reads its frames as they come,
 //! each with `wire`'s strict reads (the frame, `SNAP`, `DELTA` with each
@@ -20,9 +22,11 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use kernel::name_hash;
+use wire::answer::{answer, DONE};
+use wire::ask::{begin_ask, AskHead, AskKind, Check, NO_PATH};
+use wire::code::{NO_LEADER, RETRY, UNKNOWN};
 use wire::flow::{delta, end, put_sub, snap, STATE, WHOLE};
-use wire::frame::{self, begin, seal, CAP, DELTA, END, HELLO, PING, SNAP, VERSION};
+use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, DELTA, END, HELLO, PING, SNAP, VERSION};
 use wire::link::{put_hello, Hello};
 use wire::Keys;
 
@@ -83,8 +87,8 @@ pub fn first_frame(project: &str, id: &[u8; 16], nonce: [u8; 16]) -> Vec<u8> {
 /// # Errors
 /// A link that could not be made or written, by its place.
 pub fn start(o: &Opts) -> Result<(Arc<Watched>, Vec<JoinHandle<()>>), String> {
-    let id = name_hash(&o.project, &o.resource);
     let addr: SocketAddr = o.host.parse().map_err(|_| format!("load: watch: no address {}", o.host))?;
+    let id = id_of(o, addr)?;
     let w = Arc::new(Watched::default());
     let mut threads = Vec::with_capacity(o.links);
     for k in 0..o.links {
@@ -107,6 +111,78 @@ pub fn start(o: &Opts) -> Result<(Arc<Watched>, Vec<JoinHandle<()>>), String> {
         }));
     }
     Ok((w, threads))
+}
+
+/// The resource's id, by a hint with its check on a link of its own:
+/// asked again after `retry` and the other codes a server not yet open,
+/// or with no leader yet, answers, for up to 30 seconds.
+fn id_of(o: &Opts, addr: SocketAddr) -> Result<[u8; 16], String> {
+    let s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| format!("load: watch: {e}"))?;
+    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut s = ClientLink::new(s, o.tls.as_ref(), addr.ip()).map_err(|e| format!("load: watch: {e}"))?;
+    let mut f = Vec::new();
+    begin(&mut f);
+    let _ = put_hello(&mut f, &Hello::client(&o.project, VERSION, clock::random16().unwrap_or([9; 16])));
+    let check = Some(Check { name: &o.resource, version: VERSION, incarnation: 0 });
+    let end_at = clock::steady_ns() + 30_000_000_000;
+    let (mut buf, mut inb) = (vec![0u8; 64 << 10], Vec::new());
+    let mut ask = 0;
+    loop {
+        ask += 1;
+        let head = AskHead {
+            ask,
+            kind: AskKind::Hint,
+            resource: [0; 16],
+            check,
+            stream: 0,
+            number: 0,
+            floor: 0,
+            copy: 0,
+            call_id: 0,
+            time_left: 5_000,
+            before: 0,
+            stage: 0,
+            path: NO_PATH,
+            count: 0,
+        };
+        let at = begin_ask(&mut f, &head);
+        let _ = end_message(&mut f, at, 0);
+        let _ = seal(&mut f, VERSION, &[]);
+        s.write_all(&f).map_err(|e| format!("load: watch: {e}"))?;
+        f.clear();
+        begin(&mut f);
+        let (code, wait) = loop {
+            if clock::steady_ns() > end_at {
+                return Err(String::from("load: watch: no answer named the resource's id"));
+            }
+            if let Some(end) = whole(&inb) {
+                let fr: Vec<u8> = inb.drain(..end).collect();
+                let read = frame::read(&fr, CAP).map_err(|e| format!("load: watch: a frame: {e:?}"))?;
+                let mut got = None;
+                for m in read.messages().filter(|m| m.verb == ANSWER) {
+                    let a = answer(m.flags, m.body, &mut Keys::new()).map_err(|e| format!("load: watch: {e:?}"))?;
+                    if let Some(c) = a.check.filter(|_| a.code == DONE) {
+                        return Ok(c.resource);
+                    }
+                    got = (a.ask == ask).then_some((a.code, a.retry_after.unwrap_or(20)));
+                }
+                if let Some(g) = got {
+                    break g;
+                }
+                continue;
+            }
+            match s.read(&mut buf) {
+                Ok(0) => return Err(String::from("load: watch: the link closed before the id")),
+                Ok(n) => inb.extend_from_slice(&buf[..n]),
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+                Err(e) => return Err(format!("load: watch: {e}")),
+            }
+        };
+        if !matches!(code, RETRY | NO_LEADER | UNKNOWN) {
+            return Err(format!("load: watch: the hint was refused with code {code}"));
+        }
+        thread::sleep(Duration::from_millis(wait));
+    }
 }
 
 /// One link's reader.
@@ -237,7 +313,7 @@ mod tests {
 
     #[test]
     fn the_first_frame_is_a_hello_then_two_whole_state_subs() {
-        let id = name_hash("shop", "orders");
+        let id = [0x5a; 16];
         let f = first_frame("shop", &id, [3; 16]);
         let read = frame::read(&f, CAP).unwrap();
         let m: Vec<_> = read.messages().collect();

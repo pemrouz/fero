@@ -8,6 +8,7 @@ mod fresh;
 mod held;
 mod link;
 mod machines;
+mod opener;
 mod own;
 mod quiet;
 mod relay;
@@ -50,6 +51,15 @@ use wire::tape::{self, Header};
 use wire::value::{put_value, Value};
 use wire::{Keys, Version};
 
+/// The names these rows open, each founded in an earlier life, so each
+/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
+const KNOWN: &[kernel::Known<'static>] = &[kept("orders"), kept("other"), kept("totals")];
+
+/// The id file of `name`, kept, its id the name's hash.
+const fn kept(name: &'static str) -> kernel::Known<'static> {
+    kernel::Known::kept(name, name_hash("shop", name))
+}
+
 /// A member of the cluster, and another.
 const PEER: [u8; 16] = [9; 16];
 
@@ -78,7 +88,8 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     election_ms: ELECTION_MS,
     consensus: peers::DIALS,
     threads: kernel::Threads::One,
-    held: &[],
+    ids: KNOWN,
+    one_box: true,
 };
 
 /// How long a fresh point waits, as the world gives it.
@@ -117,6 +128,8 @@ struct T {
     /// The bytes of the rows the steps handed `io` since a row last took
     /// them (`nodes/space.rs`).
     handed: u64,
+    /// Every store ask the steps made (`nodes/opener.rs`).
+    stores: Vec<kernel::opens::StoreAsk>,
 }
 
 impl Raft for T {
@@ -144,7 +157,7 @@ impl T {
         common::arm();
         let tape = Tape::new(&Header { epoch: 1, member: opts.member }, 1);
         let peers = Peers::new(opts.project, opts.members, opts.member, opts.seed);
-        T { node: Node::new(opts), tape, out: NodeOut::default(), peers, watched: None, handed: 0 }
+        T { node: Node::new(opts), tape, out: NodeOut::default(), peers, watched: None, handed: 0, stores: Vec::new() }
     }
 
     /// Steps on one input and gives the links it closed.
@@ -154,6 +167,7 @@ impl T {
         }
         self.node.step(i, &mut self.tape, &mut self.out);
         self.handed += self.out.rows.iter().map(Row::bytes).sum::<u64>();
+        self.stores.extend(self.out.stores.iter().cloned());
         self.peers.saw(&self.node, &self.out);
         if let Some((link, kept)) = &mut self.watched {
             kept.extend(self.out.frames.iter().filter(|(l, _)| l == link).map(|(_, f)| f.clone()));

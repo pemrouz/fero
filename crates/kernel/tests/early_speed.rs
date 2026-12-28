@@ -95,7 +95,7 @@ impl World {
 #[test]
 #[ignore = "a timed reading: run it alone"]
 fn early_speed() {
-    let held = [name_hash(PROJECT, "later")];
+    let held = [kernel::Known::kept("later", name_hash(PROJECT, "later"))];
     let o = NodeOpts {
         project: PROJECT,
         member: ME,
@@ -110,7 +110,8 @@ fn early_speed() {
         election_ms: 10,
         consensus: Dials::default(),
         threads: kernel::Threads::One,
-        held: &held,
+        ids: &held,
+        one_box: true,
     };
     let mut w = World { node: Node::new(&o), tape: Tape::off(), out: NodeOut::default() };
     let mut hello = Vec::new();

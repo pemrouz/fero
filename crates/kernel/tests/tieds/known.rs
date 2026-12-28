@@ -23,6 +23,15 @@ use wire::tape::Header;
 use wire::value::{put_value, Value};
 use wire::Keys;
 
+/// The names these rows open, each founded in an earlier life, so each
+/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
+const KNOWN: &[kernel::Known<'static>] = &[kept("#sessions"), kept("orders")];
+
+/// The id file of `name`, kept, its id the name's hash.
+const fn kept(name: &'static str) -> kernel::Known<'static> {
+    kernel::Known::kept(name, name_hash("shop", name))
+}
+
 const MEMBERS: [Member<'static>; 3] = [
     Member { peer: 30, id: [1; 16], address: "me:1" },
     Member { peer: 10, id: [9; 16], address: "peer:2" },
@@ -80,7 +89,8 @@ impl N {
             election_ms: 10,
             consensus: peers::DIALS,
             threads: kernel::Threads::One,
-            held: &[],
+            ids: KNOWN,
+            one_box: true,
         };
         let mut n = N {
             node: Node::new(&o),
