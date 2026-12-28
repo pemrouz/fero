@@ -1473,7 +1473,14 @@ fn a_walk_stopped_at_the_bound_goes_on_at_once() {
     writer.join().unwrap().unwrap();
     // A quiet second, so the watch's frame finds no step under way.
     let _ = turn_until(&s, 1_000, |_| false);
-    let o = watch::Opts { project: PROJECT.into(), host: hosts[0].clone(), resource: NAME.into(), links: 1, tls: None };
+    let o = watch::Opts {
+        project: PROJECT.into(),
+        host: hosts[0].clone(),
+        resource: NAME.into(),
+        links: 1,
+        tls: None,
+        credit: false,
+    };
     let start = Instant::now();
     let (w, _threads) = watch::start(&o).unwrap();
     let whole = turn_until(&s, 30_000, |_| w.pictured.load(Ordering::Acquire) == 1);

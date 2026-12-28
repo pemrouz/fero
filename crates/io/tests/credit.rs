@@ -15,17 +15,21 @@
 //!   `CREDIT` and reads nothing while 19 MB of `DELTA`s are its due is
 //!   cut by `flow`'s cap (`subscribe.31`): the kernel closes it, it reads
 //!   an `END` `backpressure`, then the link's end. Its tape holds no form.
+//! - `a_credited_watcher_reads_past_its_window`: `load --credit`'s watcher,
+//!   sent 4.9 MB of `DELTA`s, more than twice its window, gets every one,
+//!   so it frees as it reads.
 
 mod common;
 
 use std::io::Write;
 use std::net::TcpStream;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use ::io::links::{self, Close};
-use ::io::load;
+use ::io::load::{self, watch};
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::Threads;
@@ -122,7 +126,7 @@ fn forms_on(threads: Threads, holders: &[u64]) -> Result<(), String> {
     // comes.
     let mut seen = u64::MAX;
     for _ in 0..100 {
-        let now = c.frames.load(std::sync::atomic::Ordering::Acquire);
+        let now = c.frames.load(Ordering::Acquire);
         if now == seen {
             break;
         }
@@ -197,5 +201,37 @@ fn no_credit() -> Result<(), String> {
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     let forms = forms(&dir)?;
     check!(forms.iter().all(|(_, f)| f.is_empty()), "forms on a link with no credit: {forms:?}");
+    Ok(())
+}
+
+#[test]
+fn a_credited_watcher_reads_past_its_window() {
+    credited_watcher().unwrap();
+}
+
+fn credited_watcher() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let hosts = ports(1);
+    let s = common::server::led(Opts { threads: Threads::One, ..opts(&dir, &hosts, 0, &halts) });
+    let o = watch::Opts {
+        project: "shop".into(),
+        host: hosts[0].clone(),
+        resource: "orders".into(),
+        links: 1,
+        tls: None,
+        credit: true,
+    };
+    let (w, _threads) = watch::start(&o)?;
+    let mut room = Room::new(1 << 20);
+    check!(turn_all(&[&s], &mut room, 10_000, || w.pictured.load(Ordering::Acquire) == 1), "both pictures");
+    let mut l = load::Opts::new("shop", &hosts, "orders", 0x41);
+    l.bytes = 16 << 10;
+    load_while_turning(&[&s], l, 300, 30_000)?;
+    let all = || w.delivered.load(Ordering::Acquire) == 300;
+    check!(turn_all(&[&s], &mut room, 10_000, all), "delivered {} of 300", w.delivered.load(Ordering::Acquire));
+    check!(w.broken.load(Ordering::Acquire) == 0 && w.ended.load(Ordering::Acquire) == 0, "a break or an END");
+    check!(s.stop(), "a clean stop");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     Ok(())
 }

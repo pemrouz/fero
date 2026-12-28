@@ -38,6 +38,9 @@
 //! exits 1 if a link broke. An `END` before every picture is whole, or before the first
 //! delivery, makes it print `cut` and end at once, status 1, as no picture
 //! or delivery may follow it (5.5, "The rows on the addon", the pictures).
+//! With `--credit` each link sends a window of 2 MiB and frees what it
+//! reads, as a client does (spec/SURFACE.md 5.19 picks 1 and 6); without,
+//! it sends none.
 //!
 //! `--tls <dir>`, only in a build with the test feature `tls-timing`
 //! (spec/SHELL.md 2.11): each link, the writer's and the subscribers',
@@ -74,7 +77,7 @@ mod linux {
 
     fn usage() -> ! {
         let _ =
-            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--number] [--one] [--watch <n> [--cpu <pid>] [--late <s>]] [--tls <dir>]");
+            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--number] [--one] [--watch <n> [--cpu <pid>] [--late <s>] [--credit]] [--tls <dir>]");
         std::process::exit(2)
     }
 
@@ -92,6 +95,7 @@ mod linux {
         watch: usize,
         cpu: u32,
         late: u64,
+        credit: bool,
         tls: Option<sock::Keys>,
     }
 
@@ -121,6 +125,7 @@ mod linux {
                 "--watch" => n.watch = usize::try_from(value()).unwrap_or_else(|_| usage()),
                 "--cpu" => n.cpu = u32::try_from(value()).unwrap_or_else(|_| usage()),
                 "--late" => n.late = value(),
+                "--credit" => n.credit = true,
                 _ if a.starts_with("--") => usage(),
                 _ => args.push(a),
             }
@@ -143,6 +148,7 @@ mod linux {
             resource: "orders".into(),
             links: named.watch,
             tls: named.tls.clone(),
+            credit: named.credit,
         };
         let (w, _threads) = watch::start(&o).unwrap_or_else(|e| {
             let _ = writeln!(io::stderr(), "{e}");
