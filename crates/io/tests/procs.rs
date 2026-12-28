@@ -8,7 +8,8 @@
 //! nothing unless `IO_LEASE_CHILD` names a dir. It opens the dir, prints
 //! `held <epoch>` or `refused <code>`, then, by `IO_LEASE_MODE`: `hold`
 //! holds until it is killed; `exit` ends at once, the lock left behind;
-//! `race` holds for a second, then releases and ends. `stress` prints only
+//! `race` holds for a second, then releases and ends; `named` takes a name
+//! that is not UTF-8 before its open, `renamed` after it, and both hold. `stress` prints only
 //! once it has held: it makes the file `holding` in the dir, a name only a
 //! holder makes and which it removes before it releases, so a second holder
 //! at the same time fails to make it; it prints `held <epoch> ok`, or
@@ -34,12 +35,19 @@ use common::{opts, Scratch};
 fn child() {
     let Some(at) = std::env::var_os("IO_LEASE_CHILD") else { return };
     let mode = std::env::var("IO_LEASE_MODE").unwrap_or_default();
+    let rename = || fs::write("/proc/self/comm", "складмагазина").unwrap();
+    if mode == "named" {
+        rename();
+    }
     let disk: Arc<dyn Disk> = Arc::new(RealDisk);
     let r = dir::open(disk, Path::new(&at), &opts(), stop_process());
     let mut out = std::io::stdout();
     let o = match r {
         Ok(o) if mode == "stress" => o,
         Ok(o) => {
+            if mode == "renamed" {
+                rename();
+            }
             writeln!(out, "held {}", o.life.epoch()).unwrap();
             o
         }
@@ -108,8 +116,18 @@ fn open_here(dir: &Scratch) -> Result<Opened, Error> {
 
 /// A pid's state letter in `/proc`, or `None` once it is gone.
 fn state(pid: u32) -> Option<char> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let stat = fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let stat = String::from_utf8_lossy(&stat);
     stat.get(stat.rfind(')')? + 2..)?.chars().next()
+}
+
+/// Waits until the child is in state `want`.
+fn wait_for(pid: u32, want: char) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while state(pid) != Some(want) {
+        assert!(Instant::now() < until, "the child never came to state {want}: {:?}", state(pid));
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
@@ -132,16 +150,38 @@ fn a_zombie_child_is_stale() {
     let dir = Scratch::new();
     let (mut child, mut out) = spawn(&dir, "exit");
     assert_eq!(said(&mut out), "held 1");
-    let pid = child.id();
-    let until = Instant::now() + Duration::from_secs(10);
-    while state(pid) != Some('Z') {
-        assert!(Instant::now() < until, "the child never became a zombie: {:?}", state(pid));
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_for(child.id(), 'Z');
     let o = open_here(&dir).unwrap();
     assert_eq!(o.life.epoch(), 2);
     assert!(o.life.release().unwrap());
     child.wait().unwrap();
+}
+
+/// A process's name may be any bytes: Linux cuts a long one at 15, which
+/// may be inside a letter. A child with such a name takes the dir.
+#[test]
+fn a_child_whose_name_is_cut_inside_a_letter_takes_the_dir() {
+    let dir = Scratch::new();
+    let (mut child, mut out) = spawn(&dir, "named");
+    let said = said(&mut out);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(said, "held 1");
+}
+
+/// `.4`: a holder that takes such a name and is then stopped past its
+/// lease still lives, by its pid.
+#[test]
+fn a_stopped_child_whose_name_is_cut_inside_a_letter_holds_the_dir() {
+    let dir = Scratch::new();
+    let (mut child, mut out) = spawn(&dir, "renamed");
+    assert_eq!(said(&mut out), "held 1");
+    assert!(Command::new("sh").args(["-c", &format!("kill -STOP {}", child.id())]).status().unwrap().success());
+    wait_for(child.id(), 'T');
+    let r = open_here(&dir);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(common::held_off(&r), "taken from a live child: {}", common::shown(&r));
 }
 
 /// A pid no process can have: past the most Linux ever gives (2^22).

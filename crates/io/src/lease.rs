@@ -143,10 +143,11 @@ struct Stat {
 }
 
 /// Reads `/proc/<pid>/stat`'s line: the pid, then the name in brackets
-/// (which may hold spaces and brackets), then the state (field 3) and on
-/// to the start time (field 22).
+/// (which may hold spaces, brackets and bytes that are not UTF-8: Linux
+/// cuts a long name at 15 bytes), then the state (field 3) and on to the
+/// start time (field 22).
 fn stat_of(bytes: &[u8]) -> Option<Stat> {
-    let text = core::str::from_utf8(bytes).ok()?;
+    let text = String::from_utf8_lossy(bytes);
     let pid = text.split(' ').next()?.parse().ok()?;
     let rest = text.get(text.rfind(')')? + 1..)?;
     let mut fields = rest.split_whitespace();
