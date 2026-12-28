@@ -13,7 +13,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fero, type ServerOpened } from '../index.ts'
-import { endAll, port, repo, until } from './real.ts'
+import { endAll, ownDir, port, repo, until } from './real.ts'
 
 const built = spawnSync('cargo', ['build', '-q', '--release', '-p', 'io', '--example', 'trace'], { cwd: repo, stdio: 'inherit' })
 if (built.status !== 0) throw new Error('cargo build -p io --example trace failed')
@@ -39,10 +39,7 @@ console.log('up')
 
 for (const how of ['throw', 'exit'] as const) {
   test(`a handler's ${how === 'throw' ? 'throw that nothing catches' : 'process.exit()'}, from a timer, ends its server's process, and the tape it leaves holds that call and its write`, { timeout: 120_000 }, async () => {
-    // A folder of its own each, so a store of its own (beside the dir, HEAL 2.3): the other row's
-    // store holds `orders`, and a dir of that store would adopt its id and wait for its copies.
-    const dir = path.join(scratch, how, 'dir')
-    fs.mkdirSync(dir, { recursive: true })
+    const dir = ownDir(scratch)
     const host = `127.0.0.1:${await port()}`
     const child = fero.spawn(SERVER, [dir, host])
     try {
@@ -84,7 +81,7 @@ console.log('up')
 }
 /** Runs it, sends it `signal` once it is up, and gives its exit code, or `null` when it has not ended within 10 s. */
 const run = async (file: string, signal: NodeJS.Signals | null): Promise<{ code: number | null, out: string[], dir: string }> => {
-  const dir = fs.mkdtempSync(path.join(scratch, 'd-'))
+  const dir = ownDir(scratch)
   const child = spawn(process.execPath, ['--no-warnings', file, dir, `127.0.0.1:${await port()}`], { stdio: ['ignore', 'pipe', 'inherit'] })
   let out = ''
   child.stdout.on('data', (b: Buffer) => { out += b.toString() })
