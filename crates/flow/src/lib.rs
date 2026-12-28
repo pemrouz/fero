@@ -50,7 +50,7 @@
 
 extern crate alloc;
 
-mod delta;
+pub(crate) mod delta;
 pub mod effect;
 mod log;
 mod part;
@@ -439,6 +439,8 @@ pub struct Links {
     pub(crate) scratch: Vec<(u16, u64)>,
     /// Scratch: a cursor's sequence for each slot.
     pub(crate) cursor: Vec<u64>,
+    /// The places' `DELTA`s the seal under way keeps.
+    pub(crate) places: Vec<delta::Place>,
     pub(crate) counts: Counts,
 }
 
@@ -466,6 +468,7 @@ impl Links {
             keys: Keys::new(),
             scratch: Vec::new(),
             cursor: Vec::new(),
+            places: Vec::new(),
             counts: Counts::default(),
         }
     }
