@@ -237,7 +237,7 @@ test('C8: past the limit a marked write waits in line, unsent, a bare mark of it
   await settle()
   assert.deepEqual(s.kind('write').slice(n + 1).map((g) => [g.ask.item?.kind, g.ask.numbers.number]), [['write', 5n], ['mark', 6n]])
   assert.deepEqual([s.client.short, told], [true, true])
-  assert.equal(await settled(marked), false, 'it waits for its answer, as any write')
+  assert.equal(await settled(marked as PromiseLike<unknown>), false, 'it waits for its answer, as any write')
 })
 
 test('C8: a marked write in line ends timeout at its deadline, unsent, and the line is short again; its number was never kept, so the next marked write names none before it (srchi-marks.13, admission-credits.2)', async () => {
