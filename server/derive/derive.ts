@@ -214,7 +214,7 @@ export class Loop implements Runner {
   async #start(): Promise<Restart | Again> {
     try {
       const { client, groups, target, name } = this.#o
-      // A stop ends the wait, and the start's next take rejects (6.2's amendment), so it writes
+      // A stop ends the wait, and the start's next read of a row or take fails, so it writes
       // nothing more; a home row already sent is harmless.
       const local = this.#localOf()
       return await this.#orStop(restart({ client, groups, target: target.name, name, h: this.#h, local }))
@@ -246,15 +246,19 @@ export class Loop implements Runner {
     })
   }
 
-  /** The local reads, with a take that rejects once `stop()` is called. */
+  /** The local reads, with a row and a take that fail once `stop()` is called: a start reads its home row before it claims. */
   #localOf(): Local {
     const local = this.#o.local
+    const stopped = (): FeroError => refused('destroyed', this.#o.target.name, { detail: 'the deriver stopped' })
     return {
       marks: (h) => local.marks(h),
-      row: (p, row) => local.row(p, row),
+      row: (p, row) => {
+        if (this.#stopping) throw stopped()
+        return local.row(p, row)
+      },
       rows: (p) => local.rows(p),
       taken: () => this.#orStop(local.taken()).then((x) => {
-        if (x === 'stopped') throw refused('destroyed', this.#o.target.name, { detail: 'the deriver stopped' })
+        if (x === 'stopped') throw stopped()
       }),
       point: () => local.point(),
     }

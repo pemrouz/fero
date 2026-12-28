@@ -596,6 +596,19 @@ test('no record runs once its life has ended, whichever microtask the end comes 
   }
 })
 
+test('stop() while the home row is under way: its answer comes with the row applied, and no claim follows (2.1)', async () => {
+  const w = await world(() => undefined, { before: (b) => { b.hold.groups = true } })
+  await go(w, 4)
+  assert.ok(await settled(w.loop.stop()))
+  // One take brings the row and the answer, as on the server that leads `#groups`.
+  w.g.answer()
+  w.g.take()
+  w.hold.groups = false
+  await go(w, 8)
+  assert.ok(w.g.log.some((x) => x.startsWith('write home:')), 'the home row was already sent')
+  assert.ok(!w.g.log.includes(`write ${claimRow(H)}`), 'nothing is written after the stop')
+})
+
 test('a SUB that throws closes the life\'s SUBs already open before the throw goes on', async () => {
   const { SourceReader } = await import('../reader.ts')
   const closed: number[] = []
