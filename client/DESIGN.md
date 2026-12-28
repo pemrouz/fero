@@ -318,7 +318,7 @@ A partition and the whole of its resource never hold a row twice (`selection.4`,
 
 ### 2.9 The fold, the commit object, the callback and `get()`
 
-A client has one `data` Runtime and one store a resource (`whole-hold.1`), which only `fold.ts` writes. Rows are read by reference (`data-store.5`) and versions from the version column (`data-store.2`). `data.ts` reads a row with `rowOf(target, key)`, never through a child handle, which `data` keeps for the source's life. A row is frozen deeply when it is first handed out, but a byte array in it cannot be (7.2 item 15). Rows that no selection holds go as one change. `tools/data.mjs` links `data` at its pin.
+A client has one `data` Runtime and one store a resource (`whole-hold.1`), which only `fold.ts` writes. Rows are read by reference (`data-store.5`) and versions from the version column (`data-store.2`). `data.ts` reads a row with `rowOf(target, key)`, which makes no lens and no node. A row is frozen deeply when it is first handed out, but a byte array in it cannot be (7.2 item 15). Rows that no selection holds go as one change. `tools/data.mjs` links `data` at its pin.
 
 **The fold.** Each run is one `lane()` call, with its versions as numbers, epoch × 2^47 + sequence (`data-lane.2`): exact below epoch 64, and one past 2^53 stops the subscription. A throw from `data` goes to the fault printer and the fold goes on (`fold-all.1`, `fold-all.4`). A run that changes no row makes no commit.
 
