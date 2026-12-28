@@ -1,0 +1,60 @@
+# 44: jobs
+
+Several workers share a list of jobs, and each job is done once, whoever dies on the way. A worker
+takes a job by writing over the version it saw, so of all who try only one gets it.
+
+```sh
+node server.ts 1      # terminal 1
+node server.ts 2      # terminal 2
+node server.ts 3      # terminal 3
+node worker.ts ann    # terminal 4
+node worker.ts bob    # terminal 5
+```
+
+Now add three jobs. Each is a label to print, for an address. The last has no address, so its
+label can never be made:
+
+```sh
+node add.ts Pune Cairo ''      # terminal 6
+```
+
+```text the jobs
+93c39c94 added: a label for 'Pune'
+0b1c7a55 added: a label for 'Cairo'
+e7d0f1a2 added: a label for ''
+93c39c94 done: TO PUNE, by ann on try 1
+0b1c7a55 done: TO CAIRO, by bob on try 1
+e7d0f1a2 failed after 3 tries
+```
+
+Next, pause a worker in the middle of a job. Ann's first line shows her pid. Add eight jobs, and
+stop her for five seconds:
+
+```sh
+node add.ts 1 2 3 4 5 6 7 8 &
+sleep 1; kill -STOP 4242; sleep 5; kill -CONT 4242
+```
+
+A job has a deadline of three seconds. Bob takes Ann's job when it has passed, and does it. When
+Ann goes on she does not know that, and tries to write her label:
+
+```text ann
+ann takes 5f0e6b1d, try 1
+ann is too late for 5f0e6b1d: conflict
+```
+
+Try `kill -9` too, on a worker or on a server. The jobs still end.
+
+## What to look at
+
+- A job is one row: its `state` is `waiting`, `taken`, `done` or `failed`. Each step is one write of
+  the whole row, so no crash leaves a job half taken.
+- A worker's every write says `{ if: { version } }`: it lands only if nobody has written the row since. That
+  keeps two workers from taking one job, and a late worker from writing over a newer result.
+- A worker that dies says nothing. The others see that its job is still `taken` past the deadline,
+  and one of them takes it. So the deadline must be longer than the work.
+- A late worker's result still counts if nobody has taken the job again.
+- The third try is the last. The next worker to take the job writes `failed`.
+- The **result** is written once, but the work may run twice, as Ann's did. If the work does
+  something outside fero, such as a payment, give it the job's id, so the second can be told apart.
+- Every worker watches every job, the ended ones too. A real list would remove those after a while.

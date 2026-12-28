@@ -38,6 +38,18 @@ start. To start from nothing, stop the server and delete it.
 |---|---|---|
 | 20 | [kill-a-server](20-kill-a-server/README.md) | with three servers any one can die: clients carry on, and nothing is lost |
 
+## Small apps
+
+| | Example | The one lesson |
+|---|---|---|
+| 40 | [chat](40-chat/README.md) | each kind of fact gets the life it needs: messages stay, "here" goes with a process, "typing" ends by itself |
+| 41 | [board](41-board/README.md) | several people edit one card at once, and everyone keeps their edits |
+| 42 | [wallets](42-wallets/README.md) | money moves whole or not at all, and a send tried again happens once |
+| 43 | [seats](43-seats/README.md) | seats are held for a while and paid together, and none is sold twice |
+| 44 | [jobs](44-jobs/README.md) | workers share a list of jobs, and each is done once, whoever dies |
+| 45 | [meter](45-meter/README.md) | thousands of small readings a second become sums, each counted once |
+| 46 | [auction](46-auction/README.md) | a row's end closes a lot, and the winner is decided once |
+
 ## Not here yet
 
 Each waits for a part of fero that is still being built.
@@ -60,7 +72,7 @@ Every example has a `check.ts` that does what its README says, by itself, and en
 
 ```sh
 node 02-live/check.ts      # one
-node all.ts                # every one, in about 20 seconds
+node all.ts                # every one, in about a minute
 ```
 
 A check listens on the same ports as the example, so stop your own servers of that example first.
