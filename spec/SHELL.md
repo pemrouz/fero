@@ -668,7 +668,7 @@ Each kernel thread has its own files, `tape-<epoch>-<thread>-<n>`, `n` the numbe
 
 After a roll the life's oldest files go, over all its threads, until they fit the window; never a file still written. A file that cannot be removed is tried at the next roll. Earlier lives' tapes stay, since a retired folder is never written (`dir-lease.14`, `.17`).
 
-A frame that carries batches is taped with pointers to the journal's rows in their place (`input-recorder.3`). A digest of the effects goes on the tape every 1,024 inputs (`DIGEST_EVERY`). `flow` runs in Node, not on the link threads, so each of its inputs is on the tape.
+A frame that carries batches is taped with pointers to the journal's rows in their place (`input-recorder.3`). A frame taken in part is taped in part (kind 25). A digest of the effects goes on the tape every 1,024 inputs (`DIGEST_EVERY`). `flow` runs in Node, not on the link threads, so each of its inputs is on the tape.
 
 **A tape write that fails** ends the life's tape for every thread. The writer lets later buffers go, counted, and still hands them back. The server goes on: the tape serves a replay, not safety, and the journal stops the process when the disk is bad.
 
@@ -887,7 +887,7 @@ Each link thread has its own copy of the routing table (`kernel::hub::Router`), 
 | an `END` | the thread that holds the sub |
 
 - **A forward's ask number** carries its thread: thread × 2^40, plus a count from 1 on that link (`hub::tag`). An answer whose number names no thread of the table, or that comes on a client link, goes to the front.
-- **A frame in part.** A thread that takes every message of a frame gets the frame whole. Threads that share one get the same buffer with their places in it (kind 25), and the parts the link thread read (`links.8`).
+- **A frame in part.** A thread that takes every message of a frame gets the frame whole. Threads that share one get the same buffer with their places in it, and the parts the link thread read (`links.8`) (kind 25).
 - **Order.** What waits for room in an inbox stands in one queue a link, and the link is not read while anything waits. So each thread sees a link's items in the order they came, and its down last.
 - **Call numbers** must rise on a client link, over all its threads. On a member link they rise for each of the peer's threads apart, since those send side by side. The link thread checks this once, as it reads the frame (`links.3`), since no one kernel thread sees every number.
 - **A sub number used again** for a group on another thread would mix two subscriptions' frames. So the `SUB`, the rest of its frame and the link wait until form 9 has gone to the old thread and come back behind the last frames it sealed. The link thread remembers a link's last 64 ended subs for this (`ENDED_KEPT`). When a link ends meanwhile, the rest of the frame goes out before the downs.
@@ -967,7 +967,7 @@ If the wait in 1 runs out, a frame may be left in part. The viewer then says so.
 2.9 has the files. A thread's node file says how the life's groups sat: `threads=shared cores=<T>`, the thread, and whether it is the front.
 
 - Each thread replays alone. What the main thread was given is the hub run again over its threads' replays (`crates/sim/src/replay_hub.rs`), from the front's records.
-- A client frame for two threads is on two tapes, and a line call is on the front's tape and on each thread's that took a part.
+- A client frame for two threads is on two tapes, in part, and a line call is on the front's tape and on each thread's that took a part.
 - How the viewer and the debugger read several tapes a life is in [RECORDER.md](RECORDER.md) 2.10 and [DEBUGGER.md](DEBUGGER.md) 4.
 
 #### The two other settings
@@ -1038,7 +1038,7 @@ The bytes are in [SHAPES](SHAPES.md). This section says what the shell rests on 
 
 - **The durable mark** (kind 4) is the last row the flush covers, in the kernel thread's own numbers (2.15). A piece of rows read back (kind 6) is named by chain numbers. The rows stay in the journal.
 - **Raft's read-back** (kind 21, form 4) names each entry's row in a rising list, not by a first number and a count, since a group's rows sit among other groups' rows and hard-state rows.
-- **A member's frame** (kind 1, or kind 25 when a thread takes it in part) goes on the tape whole before its step (`input-recorder.1`, `.2`). If the step then wrote an entry row for every batch the thread took from it, in the frame's order, the event is put in its *pointer form* before the step's digest: bit 31 of the link set, a rising list that names those rows, their batches left out (`input-recorder.3`; `Tape::point`, `Tape::point_part`). If one batch got no row (Raft held it already, or refused the `APPEND`), the event stays whole, so the list never names a row that was not written. A received frame's link never has bit 31, so the bit tells the forms apart.
+- **A member's frame** (kind 1, or kind 25's part of it) goes on the tape before its step (`input-recorder.1`, `.2`). If the step then wrote an entry row for every batch the thread took from it, in the frame's order, the event is put in its *pointer form* before the step's digest: bit 31 of the link set, a rising list that names those rows, their batches left out (`input-recorder.3`; `Tape::point`). If one batch got no row (Raft held it already, or refused the `APPEND`), the event stays as it is, so the list names only rows written. A received frame's link never has bit 31, so the bit tells the forms apart.
 - **Kind 18** is retired. A tape that holds one is refused, and the number is not used again.
 
 ### 3.4 The line (SHAPES 10.1, 10.3, 10.7)

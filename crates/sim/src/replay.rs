@@ -577,17 +577,16 @@ fn replay_with(
                     .map_err(|b| format!("input {n}: a frame's pointer form does not put back whole: {b:?}"))?;
                 NodeIn::Frame { link, bytes: &whole }
             }
-            // Kind 25's: the listed messages' batches put back through the
-            // map, the others in the frame as they came.
-            Event::PartPointed { link, list: places, rows: list, frame, .. } => {
+            // Kind 25's: the same of the messages the thread took.
+            Event::PartPointed { link, list: places, of, rows: list, part, .. } => {
                 if views.ahead(&map, list, len64(rows), (t, rest), made.every) {
                     return Ok(n - 1);
                 }
                 whole.clear();
                 let batch = |o: u64| map.chain(o).and_then(|c| row_at(rows, c, n).ok()).and_then(batch_of);
-                tape::put_back_listed(frame, places, list, batch, &mut whole)
+                tape::put_back(part, list, batch, &mut whole)
                     .map_err(|b| format!("input {n}: a part's pointer form does not put back whole: {b:?}"))?;
-                NodeIn::Part { link, list: places, bytes: &whole }
+                NodeIn::Taken { link, list: places, of, part: &whole }
             }
             Event::Tick { steady_ns, wall_ms } => NodeIn::Tick { steady_ns, wall_ms },
             Event::LinkUp { link, hello } => NodeIn::LinkUp { link, hello },
@@ -596,7 +595,7 @@ fn replay_with(
             // Kinds 23 to 25, a thread a group's (spec/SHELL.md 2.15).
             Event::Hand(h) => NodeIn::Hand(h),
             Event::Called { call, input, threads } => NodeIn::Called { call, input, threads },
-            Event::Part { link, list, frame } => NodeIn::Part { link, list, bytes: frame },
+            Event::Part { link, list, of, part } => NodeIn::Taken { link, list, of, part },
             Event::LogFrom { link, sub, first, cut: c } => {
                 cut.clear();
                 cut.extend(tape::cut(c));

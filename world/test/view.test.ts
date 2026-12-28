@@ -18,13 +18,13 @@ import { readArgs } from '../options.ts'
 import { Runner } from '../runner.ts'
 import { HEADER, type SeedTrace, TAPE, events, writeTrace } from '../tape.ts'
 import { type Hop, type Path, follow, hops, page, text } from '../follow.ts'
-import { messagesOf } from '../frames.ts'
+import { frameEvent, messagesOf } from '../frames.ts'
 import { type At, type Source, Trace, readReal, whereOf, worldSource } from '../trace.ts'
 import { type Counts, check, checkTrace, isDone, pick, sealLost } from '../view.ts'
 import { lostOf } from '../debug.ts'
 import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
 import { readAsk } from '../../client/src/codec/ask.ts'
-import { ASK, HEAD, PING, beginFrame, beginMessage, endMessage, sealFrame } from '../../client/src/codec/frame.ts'
+import { ASK, HEAD, MESSAGE_HEAD, PING, beginFrame, beginMessage, endMessage, sealFrame } from '../../client/src/codec/frame.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { crc32, crcUpdate } from '../../client/src/codec/crc.ts'
 import { versionText } from '../../client/src/codec/version.ts'
@@ -49,6 +49,16 @@ const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'churn' | 'derive
   const line = await r.seed(config, seed)
   const trace = r.tapes.trace as SeedTrace
   return { tr: new Trace(`${config}-${seed}`, worldSource(sim, `${config}-${seed}`, trace)), line, trace }
+}
+
+/** An event's bytes, for a body under 16 KiB. */
+const event = (kind: number, body: Uint8Array): Uint8Array => Uint8Array.from([kind, ...(body.length < 128 ? [body.length] : [(body.length & 127) | 128, body.length >> 7]), ...body])
+/** A frame taken in part, as its event holds it (SHAPES 10.4, kind 25): the frame's head and the messages taken, each with its place and its bytes whole; null in the pointer form. */
+const partIn = (ev: ReturnType<typeof events>[number]): { of: number, head: Buffer, ms: { place: number, verb: number, bytes: Uint8Array }[] } | null => {
+  const { frame, pointed, part } = frameEvent(ev.body, true)
+  if (pointed || part === null) return null
+  const ms = messagesOf(frame, false, part.list).map((m) => ({ place: m.place, verb: m.verb, bytes: frame.subarray(m.body.byteOffset - frame.byteOffset - MESSAGE_HEAD, m.body.byteOffset - frame.byteOffset + m.body.length) }))
+  return { of: part.of, head: Buffer.from(frame.subarray(0, HEAD)), ms }
 }
 
 /** What the viewer finds by its keys (spec/SHELL.md 2.15) is what a scan of the whole trace finds. */
@@ -336,33 +346,33 @@ for (const threads of ['group', 'shared4'] as const) test(`what a life's threads
   })
   const red = (tr: Trace, want: RegExp, name: string): void => assert.match(checkTrace(tr).red ?? 'green', want, name)
   const { part: PART, hand: HAND } = TAPE
-  // A frame with asks that two threads took in part, and one thread's part of it: the event there.
-  let part: { s: number, l: number, k: number, e: number } | null = null
+  // A frame with asks that two threads took in part, and one thread's part of it: the event there,
+  // and that event as it would be had the thread taken the other's messages too.
+  let part: { s: number, l: number, k: number, e: number, both: Uint8Array } | null = null
   for (const [s, st] of trace.entries()) for (const [i, tapes] of st.tapes.entries()) for (const [k, tape] of tapes.entries()) {
     for (const [e, ev] of events(tape).entries()) {
-      // Its body: the link, bit 31 set in the pointer form; the list's count and places, each one byte here; the frame.
-      if (part !== null || ev.kind !== PART || (ev.body[3] as number) >= 128) continue
-      const count = ev.body[4] as number
-      const ms = messagesOf(ev.body.subarray(5 + count), false, new Set(ev.body.subarray(5, 5 + count)))
-      if (ms.some((m) => m.mine && m.verb === ASK) && ms.some((m) => !m.mine && m.verb === ASK)) part = { s, l: i + 1, k, e }
+      if (part !== null || ev.kind !== PART) continue
+      const mine = partIn(ev)
+      if (mine === null || !mine.ms.some((m) => m.verb === ASK)) continue
+      for (const other of tapes.toSpliced(k, 1).flatMap(events)) {
+        const its = other.kind === PART ? partIn(other) : null
+        if (its === null || !its.head.equals(mine.head) || !its.ms.some((m) => m.verb === ASK)) continue
+        const all = [...mine.ms, ...its.ms.filter((m) => !mine.ms.some((x) => x.place === m.place))].sort((x, y) => x.place - y.place)
+        const body = Buffer.concat([ev.body.subarray(0, 4), Uint8Array.from([all.length, ...all.map((m) => m.place), mine.of]), mine.head, ...all.map((m) => m.bytes)])
+        part = { s, l: i + 1, k, e, both: event(PART, body) }
+        break
+      }
     }
   }
   assert.ok(part !== null, 'a frame with asks taken in part')
-  const { s, l, k, e } = part
+  const { s, l, k, e, both } = part
   const bytes = (evs: ReturnType<typeof events>): Uint8Array[] => evs.map((ev) => ev.bytes)
-  // Taken away from its thread's tape, the asks it listed are on no thread's list.
-  red(with1(s, l, k, { tape: (evs) => bytes(evs.filter((_, i) => i !== e)) }), new RegExp(`^view base-1: a frame taken in part: ask \\d+ on link \\d+ of server ${s} life ${l} is on no thread's list$`), 'an ask on no list')
-  // Listed whole there, its other asks are on two threads' lists.
-  const all = (evs: ReturnType<typeof events>): Uint8Array[] => evs.map((ev, i) => {
-    if (i !== e) return ev.bytes
-    const frame = ev.body.subarray(5 + (ev.body[4] as number))
-    const places = messagesOf(frame, false, new Set()).map((m) => m.place)
-    const body = Uint8Array.from([...ev.body.subarray(0, 4), places.length, ...places, ...frame])
-    return Uint8Array.from([PART, ...(body.length < 128 ? [body.length] : [(body.length & 127) | 128, body.length >> 7]), ...body])
-  })
-  red(with1(s, l, k, { tape: all }), new RegExp(`^view base-1: a frame taken in part: ask \\d+ on link \\d+ of server ${s} life ${l} is on the lists of threads \\d+ and \\d+$`), 'an ask on two lists')
+  // Taken away from its thread's tape, the messages it listed are on no thread's list.
+  red(with1(s, l, k, { tape: (evs) => bytes(evs.filter((_, i) => i !== e)) }), new RegExp(`^view base-1: a frame taken in part: the message at place \\d+ on link \\d+ of server ${s} life ${l} is on no thread's list$`), 'an ask on no list')
+  // With the other's messages there too, its asks are on two threads' lists.
+  red(with1(s, l, k, { tape: (evs) => evs.map((ev, i) => (i === e ? both : ev.bytes)) }), new RegExp(`^view base-1: a frame taken in part: ask \\d+ on link \\d+ of server ${s} life ${l} is on the lists of threads \\d+ and \\d+$`), 'an ask on two lists')
   // The same frame again at one thread's tape's end: the second is a frame of its own, and its other asks are on no list.
-  red(with1(s, l, k, { tape: (evs) => [...bytes(evs), (evs[e] as (typeof evs)[number]).bytes] }), new RegExp(`^view base-1: a frame taken in part: ask \\d+ on link \\d+ of server ${s} life ${l} is on no thread's list$`), 'an equal frame\'s ask on no list')
+  red(with1(s, l, k, { tape: (evs) => [...bytes(evs), (evs[e] as (typeof evs)[number]).bytes] }), new RegExp(`^view base-1: a frame taken in part: the message at place \\d+ on link \\d+ of server ${s} life ${l} is on no thread's list$`), 'an equal frame\'s ask on no list')
   // Thread 1's first leader known (form 1) that its resource's other thread took: not on its sender's
   // view, no thread sent it; not on its receiver's tape, it was passed over.
   const sent = records(whole.servers[0]?.[0]?.views().sent[1] as Uint8Array).findIndex((x) => x.kind === 6 && x.bytes[20] === 1)
@@ -505,10 +515,10 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
     new DataView(out.buffer).setBigUint64(2, inputs, true)
     return out
   }
-  /** A frame taken in part, with no place on its list. */
+  /** A frame taken in part, with no place on its list and no message. */
   const bare = (ev: Events[number]): Uint8Array => {
-    const body = Uint8Array.from([...ev.body.subarray(0, 4), 0, ...ev.body.subarray(5 + (ev.body[4] as number))])
-    return Uint8Array.from([PART, ...(body.length < 128 ? [body.length] : [(body.length & 127) | 128, body.length >> 7]), ...body])
+    const { of, head } = partIn(ev) as NonNullable<ReturnType<typeof partIn>>
+    return event(PART, Uint8Array.from([...ev.body.subarray(0, 4), 0, of, ...head]))
   }
   /**
    * The seed read as a real run. `change`, for one life's thread: the events kept, whether its tape
@@ -543,13 +553,12 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
   const asksOf = (evs: Events): { e: number, link: number, part: boolean, highest: number, others: boolean }[] => evs.flatMap((ev, e) => {
     // Not in the pointer form, which a client's frame never has.
     if ((ev.kind !== FRAME && ev.kind !== PART) || (ev.body[3] as number) >= 128) return []
-    const part = ev.kind === PART
-    const count = part ? ev.body[4] as number : 0
     try {
-      const ms = messagesOf(ev.body.subarray(part ? 5 + count : 4), false, part ? new Set(ev.body.subarray(5, 5 + count)) : null).filter((m) => m.verb === ASK)
-      const mine = ms.filter((m) => m.mine).map((m) => readAsk(m.flags, m.body).ask)
+      const { link, frame, part } = frameEvent(ev.body, ev.kind === PART)
+      const ms = messagesOf(frame, false, part?.list)
+      const mine = ms.filter((m) => m.verb === ASK).map((m) => readAsk(m.flags, m.body).ask)
       if (mine.length === 0) return []
-      return [{ e, link: new DataView(ev.body.buffer, ev.body.byteOffset, 4).getUint32(0, true), part, highest: Math.max(...mine), others: ms.some((m) => !m.mine) }]
+      return [{ e, link, part: part !== null, highest: Math.max(...mine), others: part !== null && part.of > ms.length }]
     } catch {
       // A scripted bad frame, or one with a bad ask, is passed over, as the viewer passes it over.
       return []
@@ -568,9 +577,10 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
     throw new Error(`no frame taken in part with a later ask of its link, and ${earlier ? 'an' : 'no'} earlier one`)
   }
   const { s, l, k, e: at, link: on, none: other } = inPart(true)
-  const onNone = new RegExp(`^a frame taken in part: ask \\d+ on link \\d+ of server ${s} life ${l} is on no thread's list$`)
+  // What it was is on no tape, so the words may name another thread whose tape holds nothing of the link after it, and never its own.
+  const onNone = new RegExp(`^a frame taken in part: the message at place \\d+ on link \\d+ of server ${s} life ${l} is on no thread's list(; server ${s} life ${l}(?! thread ${k}')( thread \\d+)?'s tape holds nothing of the link after it: .*)?$`)
   // Its thread's tape holds nothing of the link after it, as a clean stop whose wait ran out can leave it: red all the same, and said.
-  const unread = (k: number): RegExp => new RegExp(`${onNone.source.slice(0, -1)}; server ${s} life ${l} thread ${k}'s tape holds nothing of the link after it: a clean stop whose wait ran out can leave the thread's part unread$`)
+  const unread = (k: number): RegExp => new RegExp(`^a frame taken in part: the message at place \\d+ on link \\d+ of server ${s} life ${l} is on no thread's list; server ${s} life ${l} thread ${k}'s tape holds nothing of the link after it: a clean stop whose wait ran out can leave the thread's part unread$`)
   const early1 = inPart(false)
   const reds: [string, Trace, RegExp | null][] = [
     ['the tape cut before the frame', real(s, l, { [k]: { keep: (e) => e < at, lost: true } }), null],
@@ -625,7 +635,7 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
   assert.deepEqual(lostOf(beside, quiet(seal.k))?.lives, [])
 })
 
-test('a frame in its pointer form is walked past an APPEND\'s context too, and one taken in part by the thread\'s list', () => {
+test('a frame in its pointer form is walked past an APPEND\'s context too, and one taken in part has its list\'s places', () => {
   const APPEND = 0x12, CONTEXT = 1 << 4
   const u32 = (n: number): number[] => [n & 255, (n >> 8) & 255, (n >> 16) & 255, n >>> 24]
   const message = (verb: number, flags: number, len: number, body: number[]): number[] => [verb, flags, ...u32(len), ...body]
@@ -635,13 +645,14 @@ test('a frame in its pointer form is walked past an APPEND\'s context too, and o
   const beat = message(APPEND, CONTEXT, 67 + 1 + 1 + 8, [...fields, 0, 8, ...new Array<number>(8).fill(5)])
   const ask = message(ASK, 0, 3, [1, 2, 3])
   const head = new Array<number>(12).fill(0)
-  const want = [{ verb: ASK, flags: 0, body: Uint8Array.from([1, 2, 3]), mine: true, place: 2 }]
+  const want = [{ verb: ASK, flags: 0, body: Uint8Array.from([1, 2, 3]), place: 2 }]
   assert.deepEqual(messagesOf(Uint8Array.from([...head, ...message(APPEND, 0, entry.length + 500, entry), ...beat, ...ask]), true), want)
-  // On a list that does not name the first `APPEND`, its batch stays in and it is walked by its length.
+  // Of a frame taken in part the messages taken alone are there, each at its place on the list.
+  const frame = Uint8Array.from([...head, ...message(APPEND, 0, entry.length + 500, entry), ...ask])
+  assert.deepEqual(messagesOf(frame, true, [1, 6]), [{ ...want[0], place: 6 }])
+  // In the plain form an `APPEND`'s batch is in it, and it is walked by its length.
   const kept = message(APPEND, 0, entry.length + 500, [...entry, ...new Array<number>(500).fill(3)])
-  const frame = Uint8Array.from([...head, ...kept, ...beat, ...ask])
-  assert.deepEqual(messagesOf(frame, true, new Set([1, 2])), want)
-  assert.deepEqual(messagesOf(frame, true, new Set([1])), [{ ...want[0], mine: false }])
+  assert.deepEqual(messagesOf(Uint8Array.from([...head, ...kept, ...beat, ...ask]), false, [0, 2, 3]), [{ ...want[0], place: 3 }])
   // An incarnation of 300 takes two bytes, and a member change's kind and peer id follow its type;
   // its batch of 500 bytes left out.
   const wide = [...fields.slice(0, 18), 0xac, 0x02, ...fields.slice(19), 2, ...new Array<number>(8).fill(9), 2, 3,
@@ -665,7 +676,7 @@ test('a member\'s PING that says its disk is full or its stop drained is read, a
   }
   // SHAPES 7.2 field 2: bit 2 the disk full, bit 3 the stop drained, beside bits 0 and 1.
   for (const flags of [0b0100, 0b1000, 0b1101]) {
-    assert.deepEqual(messagesOf(frame(flags)), [{ verb: PING, flags, body: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]), mine: true, place: 0 }], `flags ${flags}`)
+    assert.deepEqual(messagesOf(frame(flags)), [{ verb: PING, flags, body: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]), place: 0 }], `flags ${flags}`)
   }
   assert.throws(() => messagesOf(frame(0b10000)), /BadFlags/)
 })

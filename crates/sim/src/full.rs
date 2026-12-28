@@ -1126,11 +1126,13 @@ impl FullWorld {
         };
         // A member frame's bytes, for the `journal` monitor's check of its
         // pointer form after the step (R12).
+        // Of one taken in part, the part (SHAPES 10.4, kind 25).
         let member_frame = match &input {
-            NodeIn::Frame { link, bytes } | NodeIn::Part { link, bytes, .. }
-                if roles.get(link) == Some(&Role::Member) =>
-            {
-                Some(bytes.to_vec())
+            NodeIn::Frame { link, bytes } if roles.get(link) == Some(&Role::Member) => Some(bytes.to_vec()),
+            NodeIn::Part { link, list, bytes } if roles.get(link) == Some(&Role::Member) => {
+                let mut part = Vec::new();
+                wire::tape::part_of(bytes, list, &mut part).expect("a frame routed in part has the messages listed");
+                Some(part)
             }
             _ => None,
         };
@@ -1191,16 +1193,16 @@ impl FullWorld {
     /// of the group, index and term of the type 1 entry it stands for, and
     /// the frame put back from them is the frame Node took. Each row it
     /// names was handed to Node by an input, so the fault seed's rot never
-    /// takes it (5.1, "The fault seed"). The rows are the thread's own, and
-    /// of a frame taken in part it names only the rows of the messages on
-    /// its list (spec/SHELL.md 2.15).
+    /// takes it (5.1, "The fault seed"). The rows are the thread's own. Of a
+    /// frame taken in part, `frame` is the part, so the event holds no
+    /// message the thread did not take (SHAPES 10.4, kind 25).
     fn pointed(&mut self, server: u32, thread: u32, at: u64, frame: &[u8]) {
         let track = &self.servers[ix(server)].lives.last().expect("a server up has a life")[ix(thread)];
         let mut r = wire::num::Reader::new(&track.tape.buf[ix64(at)..]);
-        let (list, rows, left) = match r.tape_event() {
-            Ok(Event::Pointed { rows, frame, .. }) => (None, rows, frame),
-            Ok(Event::PartPointed { list, rows, frame, .. }) => (Some(list), rows, frame),
-            _ => return,
+        let (Ok(Event::Pointed { rows, frame: left, .. }) | Ok(Event::PartPointed { rows, part: left, .. })) =
+            r.tape_event()
+        else {
+            return;
         };
         self.monitor.counts.pointers += 1;
         let named: Vec<u64> = wire::tape::chains(rows).map(|own| track.chain(own).unwrap_or(0)).collect();
@@ -1210,21 +1212,14 @@ impl FullWorld {
         let journal = &self.journals[ix(server)];
         let mut whole = Vec::new();
         let batch = |own: u64| journal.batch(track.chain(own)?);
-        let put = match list {
-            None => wire::tape::put_back(left, rows, batch, &mut whole),
-            Some(l) => wire::tape::put_back_listed(left, l, rows, batch, &mut whole),
-        };
+        let put = wire::tape::put_back(left, rows, batch, &mut whole);
         assert!(
             put.is_ok() && whole == frame,
             "monitor: journal: server {server}: a frame in its pointer form does not put back whole from the rows its \
              list names ({put:?})"
         );
-        let f = frame::read(frame, frame::CAP).expect("a frame in its pointer form read whole");
         let mut chains = named.into_iter();
-        let taken: Option<BTreeSet<u64>> = list.map(|l| wire::tape::rising(l).collect());
-        let mine = |place: u64| taken.as_ref().is_none_or(|t| t.contains(&place));
-        let listed = (0u64..).zip(f.messages()).filter(|(place, _)| mine(*place)).map(|(_, m)| m);
-        for m in listed.filter(|m| m.verb == frame::APPEND) {
+        for m in frame::messages(frame).filter(|m| m.verb == frame::APPEND) {
             let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) else {
                 continue;
             };
@@ -2911,7 +2906,7 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
         },
         NodeIn::Hand(_) => 23,
         NodeIn::Called { .. } => 24,
-        NodeIn::Part { .. } => 25,
+        NodeIn::Part { .. } | NodeIn::Taken { .. } => 25,
     }
 }
 
