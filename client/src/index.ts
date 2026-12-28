@@ -23,7 +23,7 @@ import { type LensHost, lens } from './lens.ts'
 import { FeroError, refused } from './error.ts'
 import { type Ack, type Handle, asHandle, ended } from './handle.ts'
 import { depthOf, pathOf } from './key.ts'
-import { SERVER_KEYS, badName } from './opening.ts'
+import { SERVER_KEYS, badName, serverKey } from './opening.ts'
 import { pastCap } from './size.ts'
 import { RENDEZVOUS } from './find.ts'
 
@@ -63,7 +63,7 @@ const noClient = (): Error => new Error('fero: no client runs in this process ye
 
 /** Whether the options name a server's option (`open.1`'s half). */
 const isServer = (o: Readonly<Record<string, unknown>>): boolean =>
-  Object.keys(o).some((k) => SERVER_KEYS.includes(k) || (k === 'server' && o[k] !== false))
+  (o['server'] !== undefined && o['server'] !== false) || serverKey(o) !== undefined
 
 /** A list option: one text or a list of texts, none empty; null when it is not one; empty when not given. */
 const listOf = (v: unknown): string[] | null => {
@@ -80,8 +80,8 @@ const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: st
     return refused('config', name, { detail: 'a server\'s option on a client\'s open', hint: 'Open a server where it serves; a client takes hosts and server: false.' })
   }
   for (const k of Object.keys(o)) {
-    if (k === 'hosts' || k === 'rendezvous' || k === 'server' || SERVER_KEYS.includes(k)) continue
-    return refused('config', name, { detail: `the option ${k}`, hint: `Leave ${k} out: a client takes hosts, rendezvous and server: false.` })
+    if (o[k] === undefined || k === 'hosts' || k === 'rendezvous' || k === 'server' || SERVER_KEYS.includes(k)) continue
+    return refused('config', name, { detail: `the option ${k}`, hint: `Leave ${k} out: a client takes hosts, rendezvous, server: false and, on Node, project.` })
   }
   const hosts = listOf(o['hosts'])
   const rendezvous = listOf(o['rendezvous'])

@@ -745,7 +745,7 @@ An example is a user's copy, so it imports only `node:` built-ins, its own folde
 
 A process has one server and one client at most, and an app names neither. `server/shared.ts` starts each at the first open that needs it, with that open's keys ([CONFIG.md](CONFIG.md)), and later opens share it:
 
-- **The start.** The open is checked first. A start that cannot be made rejects it, and the next open tries again.
+- **The start.** The open is checked first. A start that cannot be made rejects it, and the next open, or one that waited, tries again.
 - **The last close.** Once no resource is open, a deriver's hold counted, the server or the client ends and lets the process go: its timers, links, lines and listeners. `close()` resolves after that; what is in flight ends `closed`. An open made in the same step joins, and nothing ends.
 - **Both in one process** end apart. A client's open there uses a socket.
 - **Ctrl-C**, or `SIGTERM`, stops a server cleanly and ends its process with 0 (`open.7`), unless the app listens for that signal itself: then the app ends the process, and the server stops as it exits.

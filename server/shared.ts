@@ -52,13 +52,18 @@ const start = (s: Settings, name: string, hint: string, ended?: () => void): Mai
 /** Starts this process's server, or joins the start under way. A start that fails throws or rejects, and leaves nothing. */
 export const startServer = (s: Settings | FolderSettings, name: string): Main | Promise<Main> => {
   if (starting !== null) return starting
-  if (!('home' in s)) return start(s, name)
+  if (!('home' in s)) return start(s, name, 'Check the server\'s hosts, me and dir.')
   starting = startInFolder(s, name).finally(() => { starting = null })
   return starting
 }
 
 const startInFolder = async (s: FolderSettings, name: string): Promise<Main> => {
-  const at = await inFolder({ ...s, run: s.run ?? mine?.run }, name)
+  // This process's client is in one run: the first, when none was named.
+  const client = liveClient()
+  const run = s.run ?? mine?.run ?? (client === null ? undefined : FIRST)
+  const other = unlike({ project: inRun(s.project, run) }, { server: null, client }, name)
+  if (other !== null) throw other
+  const at = await inFolder({ ...s, run }, name)
   try {
     const m = start(at.settings, name, `If the run's rows are another project's, ${BESIDE}.`, at.end)
     mine = { run: at.run, said: inRun(s.project, s.run), project: at.settings.project }

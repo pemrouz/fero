@@ -101,7 +101,7 @@ test('an open that is refused, and a start that fails, leave no server, and the 
   const no = (more: Record<string, unknown>, re: RegExp): Promise<void> => assert.rejects(fero('orders', { server: true, ...at, ...more }), isConfig(re))
   await no({ copies: 3 }, /copies asks for 3 voters, and this cluster has 1 host/)
   await no({ methods: { m: 1 } }, /the method m, which is not a function/)
-  await no({ listen: false }, /listen false/)
+  await no({ listen: false }, /listen: false, which only a test world has yet/)
   await no({ validation: {} }, /the option validation/)
   await no({ run: 'x' }, /the option run/)
   await assert.rejects(fero('#x', { server: true, ...at }), (e: unknown) => e instanceof FeroError && e.code === 'bad-name')
@@ -111,6 +111,42 @@ test('an open that is refused, and a start that fails, leave no server, and the 
   await no({ dir: path.join(scratch, 'no', 'such', 'dir') }, /the server did not start: .*No such file or directory/)
   assert.equal(settingsNow(), null)
   await (await fero('orders', { server: true, ...at })).close()
+})
+
+test('a client\'s open beside a server looks where that server is found', LIMIT, async () => {
+  const served = await fero('orders', { server: true, ...await place(), rendezvous: `127.0.0.1:${await port()}` }) as ServerOpened
+  await served.set(['k'], 1)
+  const orders = await fero('orders') as unknown as { data: { k: { get(): Promise<unknown> } }, close(): Promise<boolean> }
+  assert.equal(await orders.data.k.get(), 1)
+  await orders.close()
+  await served.close()
+})
+
+test('a server started beside a client is of the client\'s project, whatever a layer says', LIMIT, async () => {
+  const at = await place()
+  const { project, ...more } = at
+  // No server is up yet, so this one waits.
+  const reads = fero('orders', { hosts: at.hosts, project })
+  const served = await fero('orders', { server: true, ...more }) as ServerOpened
+  assert.equal(settingsNow()?.project, project)
+  await (await reads).close()
+  await served.close()
+})
+
+test('an open that waited for a start that failed goes on with its own settings', LIMIT, async (t) => {
+  // A folder that can hold no rows.
+  const d = fs.mkdtempSync(path.join(scratch, 'p-'))
+  fs.writeFileSync(path.join(d, 'package.json'), '{}')
+  fs.writeFileSync(path.join(d, '.fero'), '')
+  const was = process.cwd()
+  process.chdir(d)
+  t.after(() => { process.chdir(was) })
+  const at = await place()
+  const folders = assert.rejects(fero('bills', { server: true }), isConfig(/no run could start in /))
+  const orders = await fero('orders', { server: true, ...at }) as ServerOpened
+  await folders
+  assert.equal(settingsNow()?.dir, at.dir)
+  await orders.close()
 })
 
 test('a deriver holds the server after the handles it was given are closed, until its stop()', LIMIT, async () => {

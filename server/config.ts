@@ -612,7 +612,7 @@ export interface FolderSettings extends Omit<Settings, 'hosts' | 'me' | 'dir'> {
 const PLACE = ['hosts', 'me', 'dir'] as const
 
 /** What a server started by this open runs with, read and checked. */
-const settingsOf = (s: Sources | null, read: Read | null, call: Readonly<Record<string, unknown>>, resource: string): Settings | FolderSettings | FeroError => {
+const settingsOf = (s: Sources | null, read: Read | null, call: Readonly<Record<string, unknown>>, resource: string, running?: string): Settings | FolderSettings | FeroError => {
   const got: Record<string, unknown> = {}
   const from: Record<string, string> = {}
   for (const key of [...PLACE, 'rendezvous', ...TUNING]) {
@@ -634,7 +634,7 @@ const settingsOf = (s: Sources | null, read: Read | null, call: Readonly<Record<
     if (run instanceof FeroError) return run
     return { ...got, project, run, home: { folder: s.real(read.own.folder), project: read.own.project() } }
   }
-  const project = projectOn(read, call, resource) ?? missing('project', resource)
+  const project = running ?? projectOn(read, call, resource) ?? missing('project', resource)
   if (project instanceof FeroError) return project
   const hosts = got['hosts'] as readonly string[]
   const me = got['me'] as number
@@ -737,15 +737,16 @@ export interface OpenConfig {
   readonly from: string | undefined
   /**
    * Where a client looks, from a flag, a variable or a file: `hosts`, or with none anywhere
-   * `rendezvous`; undefined when the call gives it, or nothing.
+   * `rendezvous`, or with neither `own`, the directory of this process's server; undefined when
+   * the call gives it, or nothing.
    */
-  seeds(): { readonly hosts: readonly string[] } | { readonly rendezvous: string } | undefined | FeroError
+  seeds(own?: string): { readonly hosts: readonly string[] } | { readonly rendezvous: string } | undefined | FeroError
   /** Those of the process's `keys` the call gives, each as the layers settle it (pick 9). */
   given(keys: readonly string[]): Given | FeroError
   /** The project of a client this open starts. */
   project(): string | FeroError
-  /** What a server this open starts runs with. */
-  settings(): Settings | FolderSettings | FeroError
+  /** What a server this open starts runs with; its project is `running`, this process's client's, when there is one. */
+  settings(running?: string): Settings | FolderSettings | FeroError
 }
 
 /** The words of the client pin's refusals (V4-10): `server: false` keeps a resource a client. */
@@ -779,11 +780,12 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
   return {
     server: said === undefined ? undefined : server as boolean,
     from: said?.said,
-    seeds: () => {
+    seeds: (own) => {
       const hosts = take(read, call, 'hosts', rung)
       const [key, f] = hosts === undefined ? ['rendezvous', take(read, call, 'rendezvous', null)] as const : ['hosts', hosts] as const
-      if (f === undefined || f.from === 'call') return undefined
-      const v = checked(key, f, resource)
+      if (f?.from === 'call') return undefined
+      const v = f === undefined ? own : checked(key, f, resource)
+      if (v === undefined) return undefined
       return v instanceof FeroError ? v : { [key]: v } as { hosts: readonly string[] } | { rendezvous: string }
     },
     given: (keys) => {
@@ -797,7 +799,7 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
       return out
     },
     project: () => projectOn(read, call, resource) ?? missing('project', resource),
-    settings: () => settingsOf(s, read, call, resource),
+    settings: (running) => settingsOf(s, read, call, resource, running),
   }
 }
 

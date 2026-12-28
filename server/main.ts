@@ -260,16 +260,16 @@ export class Main {
   }
 
   /**
-   * The life's end (`stop()`, shell.ts): no step runs any more, so what waits on one ends
+   * The life's end (shell.ts): no step runs any more, so what waits on one ends
    * `closed`, as at a client's `close()`: its own asks in flight, its runs' writes, and its
    * opens not opened yet.
    */
   end(): void {
     this.#ended = true
-    for (const run of this.#runs.values()) run.closed('closed', 'stop() while it was in flight')
+    for (const run of this.#runs.values()) run.closed('closed', 'the server\'s stop while it was in flight')
     this.#runs.clear()
-    this.#client?.end('stop()')
-    for (const r of this.#byNumber.values()) if (!r.ready) r.fail(refused('closed', r.name, { detail: 'stop() while it was opening' }))
+    this.#client?.end('the server\'s stop')
+    for (const r of this.#byNumber.values()) if (!r.ready) r.fail(refused('closed', r.name, { detail: 'the server\'s stop while it was opening' }))
   }
 
   /** The turn: only from a wake. */

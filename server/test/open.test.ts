@@ -26,6 +26,7 @@ test('a server marker opens a server by call 8; a bare name or server: false is 
     // The client's open, with no client in this process: refused there, with no call 8.
     assert.match(code(await outcome(fero('totals'))), /no client runs in this process/)
     assert.match(code(await outcome(fero('totals', { server: false }))), /no client runs in this process/)
+    assert.match(code(await outcome(fero('totals', { server: undefined, dir: undefined }))), /no client runs in this process/, 'an option that is undefined is left out')
     // server: false keeps it a client whatever else is given, and a client takes no option of a server's.
     assert.match(String(await outcome(fero('totals', { server: false, listen: false }))), /a server's option on a client's open/)
     assert.deepEqual(line.calls, [])
