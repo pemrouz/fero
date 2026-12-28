@@ -126,8 +126,6 @@ struct Take {
     runs: Vec<Run>,
     queued: u64,
     cost: u64,
-    /// The subscription's place in the ring before the take, and after.
-    from: u64,
     next: u64,
     stop: Stop,
 }
@@ -256,9 +254,6 @@ impl Links {
         for of in due.chunk_by(|x, y| x.0 == y.0) {
             self.frame(of[0].0, of, fx);
         }
-        // A place's `DELTA` is kept for this seal alone (client DESIGN 2.10,
-        // "One `DELTA` for a place").
-        self.places.clear();
         // Its room is used again, with what the frames left in `self.due`.
         due.clear();
         due.append(&mut self.due);
@@ -324,15 +319,6 @@ impl Links {
                     left = false;
                     break;
                 }
-                if let Some(n) = self.shared((link, sub), used, fx) {
-                    used += n;
-                    last = Some(sub);
-                    if let Some(l) = self.links.get_mut(&link) {
-                        l.sent = l.sent.saturating_add(n);
-                        self.counts.peak = self.counts.peak.max(l.held());
-                    }
-                    continue;
-                }
                 let Some(t) = self.take(link, sub, used) else { break };
                 if let Some(s) = self.subs.get_mut(&(link, sub)) {
                     for _ in 0..t.queued {
@@ -341,8 +327,7 @@ impl Links {
                     s.next = t.next;
                 }
                 if !t.runs.is_empty() {
-                    let whole = t.queued == 0 && matches!(t.stop, Stop::Done);
-                    self.write_delta((link, sub), &t.plan, &t.runs, whole.then_some(t.from), fx);
+                    self.write_delta(link, sub, &t.plan, &t.runs, fx);
                     let n = t.plan.len();
                     used += n;
                     last = Some(sub);
@@ -437,7 +422,6 @@ impl Links {
             runs: Vec::new(),
             queued: 0,
             cost: 0,
-            from: s.next,
             next: s.next,
             stop: Stop::Done,
         };
