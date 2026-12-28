@@ -36,7 +36,11 @@ test('fero.server on a dir that does not exist rejects config, the system\'s wor
 
 test('a live client on a socket opens, writes and reads a real server\'s resource; server.health() names its groups', { timeout: 60_000 }, async () => {
   const host = `127.0.0.1:${await port()}`
-  const s = await fero.server({ project: 'live-test', hosts: [host], me: 0, dir: scratch })
+  // Inside the scratch folder, so its store (beside the dir, HEAL 2.3) goes with the folder: a
+  // store a run leaves behind holds the names, and the next run's dir would adopt their ids.
+  const dir = path.join(scratch, 'live', 'm0')
+  fs.mkdirSync(dir, { recursive: true })
+  const s = await fero.server({ project: 'live-test', hosts: [host], me: 0, dir })
   server = s
   const served = await fero('orders', { server: true }) as ServerOpened
   await until('both groups led here', () => s.health().groups.filter((g) => g.name === 'orders' && g.role === 'leads' && g.leader === 1).length === 2)
@@ -60,7 +64,7 @@ test('a live client on a socket opens, writes and reads a real server\'s resourc
   ;(served.data as unknown as { connect(o: object, k: string): void }).connect(obj, 'v')
   await until('the server\'s view', () => JSON.stringify(seen.at(-1)) === JSON.stringify({ k1: 41, k2: { qty: 2 } }))
   // A second start or link is refused while these run, as built (rejected, not thrown).
-  await assert.rejects(fero.server({ project: 'live-test', hosts: [host], me: 0, dir: scratch }), /already started/)
+  await assert.rejects(fero.server({ project: 'live-test', hosts: [host], me: 0, dir }), /already started/)
   await assert.rejects(fero.connect('live-test'), /already runs/)
   // The process's keys, kept by the real entries (config-cascade.3; spec/SURFACE.md 5.7): another
   // dir or project is config naming both, before any start, and the refusals above left the running
