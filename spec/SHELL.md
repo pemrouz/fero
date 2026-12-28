@@ -484,7 +484,7 @@ A server's links, to members and to clients, live on the link threads. `links.rs
 
 The start refuses `config` (120), naming `hosts`, for an entry that does not read, a place past the list, or two entries with one name; a dir's open refuses a peer id of 0 (2.4).
 
-Not built yet: slice 2's form ([HEAL.md](HEAL.md) 2.1, 2.5, 2.13), where a server links to the machines it learns of.
+Not built yet: links to the machines a server learns of ([HEAL.md](HEAL.md) 2.1, 2.5, 2.13).
 
 #### One port
 
@@ -1252,7 +1252,7 @@ With `one+meter` and `group+meter` or `shared+meter` it also says whether the wo
 
 The dials' values stand where they act (2.1 to 2.9). Each keeps its first value, provisional. No row has reached a cap, so the caps cost no time and only bound memory or disk. The ticks, pings, redial and lease set how fast a failure is found, not speed; a shorter lease would make a paused holder's takeover likelier.
 
-Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|spin` reads them: the link threads (2 in the code, then 1 and 4) on PERF-09 and PERF-11; `committed_per_ready` (64 KiB, then 16 KiB and 1 MiB) on PERF-09; the kernel thread's spin and the wake's window, `spin=` and `wake=` in µs (`FERO_BARE_DIALS`, the addon's `FERO_PINS_DIALS`; 50 and 500, then 0 and 0, then 500 and 500) on P4's plain case, PERF-08 and PERF-11. Three rounds, every value once a round. **The rule:** a value replaces the code's only if, on one row, each of its runs beats each of the code's, and on the other rows its middle is no worse than the code's worst. On P4 and PERF-08 lower is better, and a value's middle p50 must be no higher than the code's highest. Of two that pass, the higher PERF-09 wins, for the spin the lower P4. One run that is no pass voids the dial's reading, and the code's value stands. None has moved: on shared threads `threads` read void, and the spin's other values lost by the rule ([2026-12-23](../perf/laptop/results/2026-12-23/README.md)). PERF-11's ratio rises with the writes a batch, so a gain there may be larger batches, not cheaper delivery; the judge shows them beside it.
+Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|spin` reads them: the link threads (2 in the code, then 1 and 4) on PERF-09 and PERF-11; `committed_per_ready` (64 KiB, then 16 KiB and 1 MiB) on PERF-09; the kernel thread's spin and the wake's window, `spin=` and `wake=` in µs (`FERO_BARE_DIALS`, the addon's `FERO_PINS_DIALS`; 50 and 500, then 0 and 0, then 500 and 500) on P4's plain case, PERF-08 and PERF-11. Three rounds, every value once a round. **The rule:** a value replaces the code's only if, on one row, each of its runs beats each of the code's, and on the other rows its middle is no worse than the code's worst. On P4 and PERF-08 lower is better, and a value's middle p50 must be no higher than the code's highest. Of two that pass, the higher PERF-09 wins, for the spin the lower P4. One run that is no pass voids the dial's reading, and the code's value stands. None has moved: on shared threads `threads` read void, and the spin's other values lost by the rule ([2026-12-23](../perf/laptop/results/2026-12-23/README.md)). A gain on PERF-11 may be larger batches, not cheaper delivery, so the judge shows them beside it.
 
 #### What is owed
 
