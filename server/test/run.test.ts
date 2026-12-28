@@ -8,11 +8,11 @@
 // and the end waits for them (`writer-judging.10`); a root call's end names group "none".
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fero, type ServerOpened } from '../open.ts'
+import { fero } from '../open.ts'
 import { Main } from '../main.ts'
-import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
+import { ANSWERS, CALL, LEADERSHIP } from '../items.ts'
 import type { Ctx } from '../run.ts'
-import { answer, answerItem, aroundMain, callItem, leadership, opened, outcome, settle, take, type Hand, type Own, type Script } from './stub.ts'
+import { answer, answerItem, aroundMain, callItem, leadership, outcome, settle, take, type Hand, type Own, type Script } from './stub.ts'
 import { Client } from '../../client/src/client.ts'
 import { CONFLICT, DONE, FENCED, UNKNOWN } from '../../client/src/codec/code.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
@@ -27,55 +27,9 @@ import { layout, positionBytes } from '../../client/test/script.ts'
 import { type Answer, hasReason } from '../../client/src/codec/answer.ts'
 import { op } from '../index.ts'
 import { ROOM_OWN } from '../run.ts'
-
-/** A row step whose slot is in group `g` of the stub's layout, split at slot 2,048. */
-const rowOf = (g: number, from = 0): string => {
-  for (let k = from; ; k++) if ((slotOfStep(`p${k}`) >= 2048 ? 1 : 0) === g) return `p${k}`
-}
-const P0 = rowOf(0)
-const P1 = rowOf(1)
+import { P0, P1, answerWrite, brief, call, finish, open, withMain } from './runs.ts'
 
 const code = (x: unknown): string => (x instanceof FeroError ? `${x.code} ${x.outcome}` : x instanceof Error ? `error: ${x.message}` : String(x))
-
-/** A main thread with its client, around `fn`. */
-const withMain = (fn: (line: Script, m: Main) => Promise<void>): Promise<void> =>
-  aroundMain({ client: (o) => new Client({ ...o, project: 'shop', lease: false }) }, fn)
-
-/** `orders` opened with `methods`, held, and its group `g` led in term 1. */
-const open = async (line: Script, m: Main, methods: unknown, g = 0): Promise<ServerOpened> => {
-  const p = fero('orders', { server: true, ...(methods === undefined ? {} : { methods }) })
-  line.takes.push(take([LEADERSHIP, leadership(g, true, 1)], [OPENED, opened(1)]))
-  m.turn()
-  return await p as ServerOpened
-}
-
-/** One call up on link 9, ask `ask`, of `method` with `arg` on `[row, ...path]`, taken in a turn, and its microtasks run. */
-const call = async (line: Script, m: Main, ask: number, method: string, arg: unknown, row = P0, path: string[] = []): Promise<void> => {
-  line.takes.push(take([CALL, callItem(9, ask, method, arg, [row], path)]))
-  m.turn()
-  await settle()
-}
-
-/** The step's end: the runs' hand-ins made in it. */
-const finish = (line: Script, m: Main): Hand[] => {
-  const from = line.calls.length
-  m.finish()
-  return line.calls.slice(from).flatMap((c) => (c.call === 'handIn' ? c.hands : []))
-}
-
-/** A hand-in, short: its outcome and its changes' numbers and values. */
-const brief = (h: Hand): unknown => [
-  h.outcome.kind === 'goes' ? 'goes' : h.outcome.kind === 'ended' ? ['ended', h.outcome.value] : ['refused', h.outcome.code, h.outcome.reason],
-  h.changes.map((c) => [c.number, c.write.change.rows, c.write.change.path, c.write.change.value]),
-]
-
-/** A turn that takes a kind 9 item for write `number` of the call `ask` on link 9. */
-const answerWrite = async (line: Script, m: Main, ask: number, number: number, c = DONE, seq = 1): Promise<void> => {
-  const more = c === DONE ? { version: { epoch: 0, seq } } : c === CONFLICT || c === FENCED ? { current: { epoch: 0, seq } } : {}
-  line.takes.push(take([ANSWERS, answerItem(9, answer(ask, c, more), ask, number)]))
-  m.turn()
-  await settle()
-}
 
 test('a handler sees ctx.at on its path and ctx.data at the root; its write goes in the step\'s hand-in, outcome 1, numbered', async () => {
   await withMain(async (line, m) => {
