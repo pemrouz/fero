@@ -4,10 +4,9 @@ import { fero, op } from '../../server/index.ts'
 
 const [name = 'ann', room = 'tea'] = process.argv.slice(2)
 const me = `${room}/${name}`
-const hosts = ['127.0.0.1:26401', '127.0.0.1:26402', '127.0.0.1:26403']
-const link = await fero.connect('market')
+const link = await fero.connect()
 const [messages, counts, seen, here, typing] = await Promise.all(
-  ['messages', 'counts', 'seen', 'here', 'typing'].map(async (what) => (await fero(what, { hosts }) as any).data))
+  ['messages', 'counts', 'seen', 'here', 'typing'].map(async (what) => (await fero(what) as any).data))
 
 // The writes with no answer yet. A member waits for them before they leave.
 const waiting = new Set<Promise<any>>()

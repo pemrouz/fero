@@ -6,16 +6,10 @@
 // 5. A removed card stays away, also when someone moves it at that moment.
 // 6. All of it goes on within 10 seconds of a crash. The first server to die comes back. Then
 //    another one dies, so the first must have caught up for a majority.
-import { check, same, sleep, type Terminal, until } from '../lib.ts'
+import { check, same, type Server, sleep, type Terminal, until } from '../lib.ts'
 
 await check(import.meta, async (t) => {
-  const servers = new Map<number, Terminal>()
-  const start = (n: number) => servers.set(n, t.server(n))
-  for (const n of [1, 2, 3]) start(n)
-  for (const [n, s] of servers) await s.sees(new RegExp(`^server ${n} is up`))
-  /** The server that said last that it leads `group`. */
-  const leader = (group: string) => until(`a leader of ${group}`, () =>
-    [...servers].find(([, s]) => s.lines.findLast((l) => l.includes(' leads '))?.includes(group))?.[0])
+  const servers = await t.servers(3)
 
   const people = ['ann', 'bob', 'cat'].map((name) => t.start('person', name))
   const [ann, bob, cat] = people as [Terminal, Terminal, Terminal]
@@ -64,19 +58,17 @@ await check(import.meta, async (t) => {
     const from = [...rounds]
     await until(`ten more rounds of each ${when}`, () => rounds.every((n, i) => n >= from[i]! + 10), 10)
   }
-  const crash = async (n: number) => {
-    await servers.get(n)?.crash()
-    servers.delete(n)
-    await tenMore(`after server ${n} died`)
+  const kill = async (s: Server) => {
+    await servers.kill(s)
+    await tenMore(`after server ${s.server} died`)
   }
 
   await tenMore('at the start')
-  const first = await leader('cards/0')
-  await crash(first)
-  start(first)
-  await servers.get(first)?.sees(new RegExp(`^server ${first} is up`))
-  const now = await leader('cards/0')
-  await crash(now === first ? first % 3 + 1 : now)
+  const first = await servers.leader('cards/0')
+  await kill(first)
+  await servers.back(first)
+  const others = (await servers.ls('cards')).filter((s) => s.server !== first.server)
+  await kill(others.find((s) => s.leads.includes(0)) ?? others[0]!)
   open = false
   await Promise.all(work)
 

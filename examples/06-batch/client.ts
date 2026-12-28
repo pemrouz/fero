@@ -1,8 +1,8 @@
 // Moves tea from the shelf to the window: both counts change, or neither does.
 import { fero, FeroError, op } from '../../server/index.ts'
 
-const link = await fero.connect('market')
-const shop: any = await fero('shop', { hosts: ['127.0.0.1:26061'] })
+const link = await fero.connect()
+const shop: any = await fero('shop')
 const tea = shop.data.tea
 
 const move = async (n: number) => {

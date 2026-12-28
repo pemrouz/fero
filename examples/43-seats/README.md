@@ -4,11 +4,9 @@ A buyer holds up to four seats for 20 seconds and pays for all of them or none. 
 twice, and a hold nobody pays for goes by itself, even if the buyer or a server dies.
 
 ```sh
-node server.ts 1      # terminal 1
-node server.ts 2      # terminal 2
-node server.ts 3      # terminal 3
-node buyer.ts ann     # terminal 4
-node buyer.ts bob     # terminal 5
+fero run --copies 3   # terminal 1
+node buyer.ts ann     # terminal 2
+node buyer.ts bob     # terminal 3
 ```
 
 Type `hold A1 A2` as ann. Both buyers see the plan change: `-` is free, `ann?` is held by ann.
@@ -25,12 +23,12 @@ Type `hold A2 A3` as bob. A2 is taken, so bob gets neither:
 no hold: conflict
 ```
 
-Now ann types `pay`, and the seats are hers: `A1 ann  A2 ann`. She can also type `drop`, or `more`
-for 20 more seconds. If she does nothing, or closes her terminal, her seats are free again in
+Now ann types `pay`, and the seats are sold: `A1 ann  A2 ann`. Or ann types `drop`, or `more` for 20
+more seconds. If ann does nothing, or closes the terminal, the seats are free again in
 20 seconds.
 
-Kill the server whose last line names `shows/0` with `kill -9` and its pid. The buyers go on in a
-second or two. Start it again with the same command.
+`fero ls shows` shows which server leads `shows/0`, where this show is, and its pid. Kill it with
+`kill -9`. The buyers go on in a second or two.
 
 ## What to look at
 

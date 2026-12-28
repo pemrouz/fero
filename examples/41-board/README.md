@@ -4,11 +4,9 @@ A board of lists and cards that several people edit at once. Each edit writes on
 changes, so two people can work on one card and both keep their edits.
 
 ```sh
-node server.ts 1        # terminal 1
-node server.ts 2        # terminal 2
-node server.ts 3        # terminal 3
-node person.ts ann      # terminal 4, once the three servers are up
-node person.ts bob      # terminal 5
+fero run --copies 3     # terminal 1
+node person.ts ann      # terminal 2
+node person.ts bob      # terminal 3
 ```
 
 Type this in Ann's terminal. A list and a card each have a short id, then a title:
@@ -52,10 +50,10 @@ In the end both terminals print this. `show tea` prints the whole card.
 To do: jam "Make jam" | Doing: tea "Buy green tea" (tags 1, comments 1)
 ```
 
-`remove tea` takes the card away. Ctrl-C ends a person or a server.
+`remove tea` takes the card away.
 
-Kill the server whose last line names `cards/0` with `kill -9` and its pid, and go on typing. An
-edit may wait a second or two while the others agree on a new leader. Then start it again.
+`fero ls cards` shows which server leads, and its pid. Kill it with `kill -9`, and go on typing. An
+edit may wait a second or two while the others agree on a new leader.
 
 ## What to look at
 

@@ -4,12 +4,10 @@ Ann, ben and cat send money to each other. What must change together is in one r
 moves the money and writes the history: all of it happens, or none of it.
 
 ```sh
-node server.ts 1      # terminal 1
-node server.ts 2      # terminal 2
-node server.ts 3      # terminal 3
-node watch.ts         # terminal 4: adds up all wallets at each change
-node wallet.ts ann    # terminal 5
-node wallet.ts ben    # terminal 6
+fero run --copies 3   # terminal 1
+node watch.ts         # terminal 2: adds up all wallets at each change
+node wallet.ts ann    # terminal 3
+node wallet.ts ben    # terminal 4
 ```
 
 Type `ben 5` in ann's terminal, then `ben 500`, then `history`:
@@ -30,15 +28,11 @@ The watcher saw one change, and no money made or lost:
 300 in all: ann 95, ben 105, cat 100
 ```
 
-Each server prints its pid and what it leads. Kill the one that leads `bank/1`, where the wallets
-are, and send again at once:
-
-```sh
-kill -9 4242
-```
+`fero ls bank` shows which server leads `bank/1`, where the wallets are, and its pid. Kill it with
+`kill -9`, and send again at once.
 
 The send takes a second or two, and the money moves once. If the server died with a send in hand,
-the wallet says `no answer, asking again`. Start the dead server again with the same command.
+the wallet says `no answer, asking again`.
 
 ## What to look at
 

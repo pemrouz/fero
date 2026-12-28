@@ -5,11 +5,9 @@ The lesson: give each kind of fact the life it needs. A message stays, "here" go
 "typing" goes after 3 seconds, and the servers keep the counts.
 
 ```sh
-node server.ts 1          # terminal 1
-node server.ts 2          # terminal 2
-node server.ts 3          # terminal 3
-node member.ts ann tea    # terminal 4: ann, in the room tea
-node member.ts bob tea    # terminal 5
+fero run --copies 3       # terminal 1
+node member.ts ann tea    # terminal 2: ann, in the room tea
+node member.ts bob tea    # terminal 3
 ```
 
 Type a line in ann's terminal, then one in bob's. Both see both:
@@ -30,11 +28,11 @@ bob: hi ann
 
 Now try three things:
 
-- Press Ctrl-C at ann's, and start her in another room: `node member.ts ann cake`. Type in bob's
-  terminal, and hers shows `-- unread: tea 1`. When she goes back to tea, she sees what she missed.
-- Kill bob's process with `kill -9`. About 10 seconds later the others see him gone.
-- Kill the server whose last line names `messages/0`, with the pid it printed: `kill -9 <pid>`. The
-  chat stops for about a second and goes on. Start that server again with the same command.
+- Press Ctrl-C at ann's, and start ann in another room: `node member.ts ann cake`. Type in bob's
+  terminal, and ann's shows `-- unread: tea 1`. Back in tea, ann sees every message.
+- Kill bob's process with `kill -9`. About 10 seconds later the others see that bob is gone.
+- `fero ls messages` shows which server leads, and its pid. Kill it: `kill -9 <pid>`. The chat stops
+  for about a second and goes on.
 
 ## What to look at
 
@@ -52,4 +50,3 @@ Now try three things:
   some of the rows yet.
 - Messages sent within a moment may change places on a screen, even two of one member. fero keeps
   an order for each row, not for a room. On the start they are sorted by their senders' clocks.
-- **To start from nothing, stop all three servers and delete `data/`**, never one server's folder alone.

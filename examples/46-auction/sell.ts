@@ -3,10 +3,9 @@ import { fero, FeroError } from '../../server/index.ts'
 
 const [name = 'teapot', ...numbers] = process.argv.slice(2)
 const [price = 100, step = 10, seconds = 60] = numbers.map(Number)
-const hosts = ['127.0.0.1:26461', '127.0.0.1:26462', '127.0.0.1:26463']
-const link = await fero.connect('market')
-const lots: any = await fero('lots', { hosts })
-const board: any = await fero('board', { hosts })
+const link = await fero.connect()
+const lots: any = await fero('lots')
+const board: any = await fero('board')
 
 const lot = { price, step, by: '', ends: Date.now() + seconds * 1000 }
 try {

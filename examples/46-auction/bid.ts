@@ -3,9 +3,8 @@ import readline from 'node:readline'
 import { fero, FeroError } from '../../server/index.ts'
 
 const [who = 'ann', lot = 'teapot'] = process.argv.slice(2)
-const hosts = ['127.0.0.1:26461', '127.0.0.1:26462', '127.0.0.1:26463']
-const link = await fero.connect('market')
-const lots: any = await fero('lots', { hosts })
+const link = await fero.connect()
+const lots: any = await fero('lots')
 
 const bid = async (amount: number): Promise<string> => {
   try {

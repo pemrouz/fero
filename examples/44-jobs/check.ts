@@ -10,13 +10,11 @@ import { check, same, type Terminal, until } from '../lib.ts'
 
 let link: Awaited<ReturnType<typeof fero.connect>> | undefined
 await check(import.meta, async (t) => {
-  const servers = new Map<number, Terminal>()
-  for (const n of [1, 2, 3]) servers.set(n, t.server(n))
-  for (const [n, s] of servers) await s.sees(new RegExp(`^server ${n} is up`))
+  const servers = await t.servers(3)
 
   // The check watches too, and notes each version in which a job is at its end.
-  link = await fero.connect('market')
-  const jobs: any = await fero('jobs', { hosts: ['127.0.0.1:26441', '127.0.0.1:26442', '127.0.0.1:26443'] })
+  link = await fero.connect()
+  const jobs: any = await fero('jobs')
   let rows: any = {}
   const ends = new Map<string, Set<string>>()
   jobs.data.connect((now: any, c: any) => {
@@ -40,12 +38,10 @@ await check(import.meta, async (t) => {
   const orphan = await takes(w2)
   await w2.crash()
 
-  const leader = await until('a leader of jobs/0', () =>
-    [...servers].find(([, s]) => s.lines.findLast((l) => l.includes(' leads '))?.includes('jobs/0'))?.[0])
+  const leader = await servers.leader('jobs/0')
   const before = ends.size
-  await servers.get(leader)?.crash()
+  await servers.kill(leader)
   await until('five more jobs end with a server dead', () => ends.size >= before + 5)
-  servers.set(leader, t.server(leader))
 
   // The paused worker's job may be the one with no address, which ends failed.
   await until('other workers have ended the job of the paused one', () => ends.has(slow))
@@ -55,7 +51,7 @@ await check(import.meta, async (t) => {
   for (const a of adding) await a.ends()
 
   // The paused worker and the server that died both go on.
-  await servers.get(leader)?.sees(/ is up/)
+  await servers.back(leader)
   await t.run('add', ...towns('Quito'))
   await w1.sees(/ has done /)
 

@@ -3,9 +3,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fero } from '../../server/index.ts'
 
 const name = process.argv[2]
-const hosts = ['127.0.0.1:26441', '127.0.0.1:26442', '127.0.0.1:26443']
-await fero.connect('market')
-const jobs: any = await fero('jobs', { hosts })
+await fero.connect()
+const jobs: any = await fero('jobs')
 
 /** The work: a label for a parcel. One with no address can never be made. */
 const print = async (address: string) => {

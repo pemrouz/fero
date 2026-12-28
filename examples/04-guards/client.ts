@@ -1,8 +1,8 @@
 // Two clerks change one price. A guard lets a write land only if the row is as the writer thinks.
 import { fero, FeroError } from '../../server/index.ts'
 
-const link = await fero.connect('market')
-const shop: any = await fero('shop', { hosts: ['127.0.0.1:26041'] })
+const link = await fero.connect()
+const shop: any = await fero('shop')
 const tea = shop.data.tea
 
 /** Says how a write ended: `done`, or the code it was refused with. */

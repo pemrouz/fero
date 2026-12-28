@@ -2,7 +2,7 @@
 import { check, same } from '../lib.ts'
 
 await check(import.meta, async (t) => {
-  await t.server().sees('shop is open')
+  await t.servers()
   for (const run of ['the first run', 'the second run']) {
     const lines = await t.run('client')
     same(run, lines.slice(1), t.readme('client.ts').slice(1))

@@ -1,15 +1,7 @@
-// One of the bank's three servers: node server.ts <1|2|3>.
-import fs from 'node:fs'
+// The bank's server.
 import { fero, FeroError, op } from '../../server/index.ts'
 
-const n = Number(process.argv[2])
-const hosts = ['127.0.0.1:26421', '127.0.0.1:26422', '127.0.0.1:26423']
-const dir = `${import.meta.dirname}/data/${n}`
-fs.mkdirSync(dir, { recursive: true })
-
-const server = await fero.server({ project: 'market', hosts, me: n - 1, dir })
-process.on('SIGINT', () => { server.stop(); process.exit(0) })
-
+await fero.server()
 const bank = await fero('bank', {
   server: true,
   methods: {
@@ -36,12 +28,3 @@ const bank = await fero('bank', {
 // The first server to come here opens the wallets.
 await bank.set(['all'], { money: { ann: 100, ben: 100, cat: 100 }, sends: {} }, { if: { absent: true } })
   .catch((e: any) => { if (e.code !== 'conflict') throw e })
-console.log(`server ${n} is up, pid ${process.pid}`)
-
-// Say what this one leads.
-let said = ''
-setInterval(() => {
-  const mine = server.health().groups.filter((g) => g.role === 'leads' && g.name === 'bank')
-  const line = `server ${n} leads ${mine.map((g) => `${g.name}/${g.group}`).join(', ') || 'nothing'}`
-  if (line !== said) console.log(said = line)
-}, 100)

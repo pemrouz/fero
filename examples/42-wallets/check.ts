@@ -12,19 +12,13 @@ import { check, same, type Terminal, until } from '../lib.ts'
 const names = ['ann', 'ben', 'cat']
 
 await check(import.meta, async (t) => {
-  const servers = new Map<number, Terminal>()
-  const start = async (n: number) => {
-    const s = t.server(n)
-    servers.set(n, s)
-    await s.sees(new RegExp(`^server ${n} is up`), 30)
-  }
-  await Promise.all([1, 2, 3].map(start))
+  const servers = await t.servers(3)
   const watch = t.start('watch')
   await watch.sees('300 in all: ann 100, ben 100, cat 100')
 
   // One send, asked for five times, as by a wallet that hears no answer.
-  const link = await fero.connect('market')
-  const bank: any = await fero('bank', { hosts: ['127.0.0.1:26421', '127.0.0.1:26422', '127.0.0.1:26423'] })
+  const link = await fero.connect()
+  const bank: any = await fero('bank')
   const send = { id: crypto.randomUUID(), from: 'ann', to: 'ben', amount: 1, at: Date.now() }
   await Promise.all(Array.from({ length: 5 }, () => bank.data.all.send(send)))
   // Its id with another amount is another send: refused, and the history keeps the first.
@@ -50,14 +44,12 @@ await check(import.meta, async (t) => {
 
   for (const time of ['once', 'twice']) {
     // The row `all` is in the group bank/1.
-    const n = await until('a leader of bank/1', () =>
-      [...servers].find(([, s]) => s.lines.findLast((l) => l.includes(' leads '))?.includes('bank/1'))?.[0])
+    const leader = await servers.leader('bank/1')
     const asked = again()
-    await servers.get(n)?.crash()
-    servers.delete(n)
+    await servers.kill(leader)
     await until('a wallet asks again', () => again() > asked)
     await more(`after a leader died ${time}`)
-    await start(n)
+    await servers.back(leader)
   }
   clearInterval(typing)
   await until('every send is answered', () => wallets.every((w) => answers(w.terminal).length === w.typed))

@@ -4,7 +4,7 @@ A row can belong to the process that wrote it. When that process ends, by Ctrl-C
 row goes too.
 
 ```sh
-node server.ts            # terminal 1
+fero run                  # terminal 1
 node visitor.ts ann       # terminal 2
 node visitor.ts bob       # terminal 3
 ```
@@ -16,7 +16,7 @@ here: ann, bob
 here: ann
 ```
 
-Press Ctrl-C at bob's. About 10 seconds later ann's screen shows her alone.
+Press Ctrl-C at bob's. About 10 seconds later ann's screen shows ann alone.
 
 ## What to look at
 

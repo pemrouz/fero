@@ -2,10 +2,9 @@
 import readline from 'node:readline'
 import { fero } from '../../server/index.ts'
 
-const hosts = ['127.0.0.1:26201', '127.0.0.1:26202', '127.0.0.1:26203']
-const link = await fero.connect('market')
-const sales: any = await fero('sales', { hosts })
-const totals: any = await fero('totals', { hosts })
+const link = await fero.connect()
+const sales: any = await fero('sales')
+const totals: any = await fero('totals')
 
 const sold: string[] = []
 const answers: Promise<void>[] = []

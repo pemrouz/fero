@@ -10,17 +10,18 @@
 import { check, same, sleep, type Terminal, until } from '../lib.ts'
 
 await check(import.meta, async (t) => {
-  const servers = [1, 2, 3].map((n) => t.server(n))
-  for (const s of servers) await s.sees(/^server . is up/)
+  const servers = await t.servers(3)
   const watcher = t.start('watch')
   const watchers = [watcher, t.start('watch')]
-  for (const lot of ['teapot', 'cup']) {
-    same('the seller\'s lines', await t.run('sell', lot, '100', '10', '6'), [`${lot} is open for 6 s, from 100, in steps of 10`])
-  }
 
   const bidders = [['ann', 'teapot'], ['bob', 'teapot'], ['cat', 'teapot'], ['ann', 'cup'], ['bob', 'cup']]
     .map(([who = '', lot = ''], i) => ({ who, lot, more: 10 + i % 2 * 10, typed: 0, says: t.start('bid', who, lot) }))
   for (const b of bidders) await b.says.sees(/may bid/)
+  // The bidders are ready before the lots open, since nobody waits for one that starts late.
+  await Promise.all(['teapot', 'cup'].map(async (lot) => {
+    same('the seller\'s lines', await t.run('sell', lot, '100', '10', '6'), [`${lot} is open for 6 s, from 100, in steps of 10`])
+  }))
+
   type Bidder = typeof bidders[number]
   const type = (b: Bidder, amount: number) => { b.says.type(String(amount)); b.typed++ }
   const askedAgain = (b: Bidder, price: string) => b.says.lines.includes(`${price}: no answer, asking again`)
@@ -45,21 +46,21 @@ await check(import.meta, async (t) => {
       return false
     }, 30)
   }
-  /** Kills the server that took the teapot's highest bid, and gives its place in the list. */
-  const crash = async () => {
+  /** Kills the server that took the teapot's highest bid, and gives it. */
+  const kill = async () => {
     const top = taken('teapot').at(-1)
     const said = ` took ${top?.price} from ${top?.who} for teapot`
-    const leader = await until('a server says it took the highest bid', () => servers.find((s) => s.lines.some((l) => l.endsWith(said))))
-    await leader.crash()
-    return servers.indexOf(leader)
+    const n = parseInt(await until('a server says it took the highest bid', () => servers.lines.findLast((l) => l.endsWith(said))))
+    const leader = (await servers.ls('lots')).find((s) => s.server === n)!
+    await servers.kill(leader)
+    return leader
   }
 
   await bidUntil('30 bids on the teapot', ['teapot', 'cup'], () => taken('teapot').length >= 30 && taken('cup').length >= 10)
-  const first = await crash()
+  const first = await kill()
   // The cup closes while that server is away. It finds the close in the log when it is back.
   await bidUntil('the cup is sold', ['teapot'], () => isSold(watcher, 'cup'))
-  const back = servers[first] = t.server(first + 1)
-  await bidUntil('the server is back', ['teapot'], () => back.lines.some((l) => l.includes(' is up')))
+  await bidUntil('the server is back', ['teapot'], () => servers.lines.some((l) => new RegExp(`^${first.server} +up again`).test(l)))
 
   await until('every bid is answered', () => bidders.every(answered))
   const top = taken('teapot').at(-1)
@@ -72,7 +73,7 @@ await check(import.meta, async (t) => {
   const last = performance.now()
   await sleep(4300)
   same('the teapot is sold in the 5 seconds after a bid', isSold(watcher, 'teapot'), false)
-  await crash()
+  await kill()
   await until('the teapot is sold', () => watchers.every((w) => isSold(w, 'teapot')))
   same('the teapot stayed open for 5 seconds', performance.now() - last > 4900, true)
 

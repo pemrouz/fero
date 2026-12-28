@@ -1,14 +1,7 @@
-// One of the theatre's three servers: node server.ts <1|2|3>.
-import fs from 'node:fs'
+// The theatre's server.
 import { fero } from '../../server/index.ts'
 
-const n = Number(process.argv[2])
-const hosts = ['127.0.0.1:26431', '127.0.0.1:26432', '127.0.0.1:26433']
-const dir = `${import.meta.dirname}/data/${n}`
-fs.mkdirSync(dir, { recursive: true })
-
-const server = await fero.server({ project: 'market', hosts, me: n - 1, dir })
-process.on('SIGINT', () => { server.stop(); process.exit(0) })
+await fero.server()
 
 // A show is one row, with a field for each seat, so a batch can change several seats at once.
 // A seat is {} when it is free, { hold } when it is held and { sold } when it is sold.
@@ -29,12 +22,3 @@ fero.derive(holds, shows, (e: any) => {
 const seats = ['A1', 'A2', 'A3', 'A4', 'B1', 'B2', 'B3', 'B4', 'C1', 'C2', 'C3', 'C4']
 await shows.set(['hamlet'], Object.fromEntries(seats.map((seat) => [seat, {}])), { if: { absent: true } })
   .catch((e: any) => { if (e.code !== 'conflict') throw e })
-console.log(`server ${n} is up, pid ${process.pid}`)
-
-// Rows are kept in groups, two to a resource, and one server leads each. Say what this one leads.
-let said = ''
-setInterval(() => {
-  const mine = server.health().groups.filter((g) => g.role === 'leads' && !g.name?.startsWith('#'))
-  const line = `server ${n} leads ${mine.map((g) => `${g.name}/${g.group}`).join(', ') || 'nothing'}`
-  if (line !== said) console.log(said = line)
-}, 100)

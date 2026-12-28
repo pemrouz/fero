@@ -10,10 +10,16 @@ node tools/data.mjs --get          # gets `data`, the library that holds a clien
 cargo build --release -p node      # builds fero's core
 ```
 
+And in each terminal, from the repo's top, a short name for [the command line](../cli/DESIGN.md):
+
+```sh
+alias fero="node $PWD/cli/index.ts"
+```
+
 Then start with [01](01-first-write/README.md). Run each command from the example's folder.
 
-A server keeps its rows in `data/` beside its file. For now that folder grows by about 65 MB at each
-start. To start from nothing, stop the server and delete it.
+`fero run` keeps an example's rows in `.fero/` in its folder. For now that grows by about 65 MB a
+server at each start. To start from nothing, stop it and delete `.fero/`.
 
 ## One server
 
@@ -30,13 +36,13 @@ start. To start from nothing, stop the server and delete it.
 | 09 | [presence](09-presence/README.md) | a row goes when the process that wrote it does |
 | 10 | [totals](10-totals/README.md) | the server keeps totals, each sale counted once |
 | 11 | [streams](11-streams/README.md) | events pass through and are counted, not kept |
-| 12 | [by-name](12-by-name/README.md) | a client finds the server by the resource's name |
 
 ## Several servers
 
 | | Example | The one lesson |
 |---|---|---|
 | 20 | [kill-a-server](20-kill-a-server/README.md) | with three servers any one can die: clients carry on, and nothing is lost |
+| 22 | [by-hand](22-by-hand/README.md) | what `fero run` does for you: addresses, places and folders |
 
 ## Small apps
 
@@ -75,6 +81,8 @@ node 02-live/check.ts      # one
 node all.ts                # every one, in about a minute
 ```
 
-A check listens on the same ports as the example, so stop your own servers of that example first.
+A check starts servers of its own beside yours, with rows of their own. Only 22 has fixed addresses, so
+stop your servers of that one first.
 
-In your own project, import from `fero` where these files import `../../server/index.ts`.
+In your own project, import from `fero` where these files import `../../server/index.ts`, and type
+`npx fero` for `fero`. `npx fero init` writes a first project for you.

@@ -4,7 +4,7 @@ Each sale is a row of its own. The server adds the sales up, and keeps the total
 sales come in from every till.
 
 ```sh
-node server.ts      # terminal 1
+fero run            # terminal 1
 node till.ts        # terminal 2
 node till.ts        # terminal 3
 ```

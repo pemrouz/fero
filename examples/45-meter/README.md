@@ -4,11 +4,9 @@ Twenty devices send thousands of small readings a second. The servers add them u
 minute, and raise an alert when a device passes its limit. The readings themselves are not kept.
 
 ```sh
-node server.ts 1      # terminal 1
-node server.ts 2      # terminal 2
-node server.ts 3      # terminal 3
-node board.ts         # terminal 4: this minute's units, and the alerts
-node devices.ts       # terminal 5: 2,000 readings a second
+fero run --copies 3   # terminal 1
+node board.ts         # terminal 2: this minute's units, and the alerts
+node devices.ts       # terminal 3: 2,000 readings a second
 ```
 
 ```text the board
@@ -20,14 +18,8 @@ ALERT oven 2027-03-01T12:04: 2001 units, the limit is 2000
 
 Start more `devices.ts` in other terminals: they play the same devices, and the sums go up faster.
 
-Each server says what it leads. Kill the one that names `readings/0`, the hard way:
-
-```sh
-kill -9 4242          # the pid that server printed
-```
-
-The devices wait a moment, then go on. Start the server again with the same command. Then type `stop`
-in the devices' terminal. They print what they had an answer for:
+`fero ls readings` shows which server leads, and its pid. Kill it with `kill -9`. The devices wait a
+moment, then go on. Then type `stop` in the devices' terminal. They print what they had an answer for:
 
 ```text the end
 sent heater 2027-03-01T12:04: 5102

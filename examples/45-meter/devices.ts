@@ -4,9 +4,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fero } from '../../server/index.ts'
 
 const names = ['oven', 'heater', ...Array.from({ length: 18 }, (_, i) => `lamp-${i + 1}`)]
-const hosts = ['127.0.0.1:26451', '127.0.0.1:26452', '127.0.0.1:26453']
-const link = await fero.connect('market')
-const readings: any = await fero('readings', { hosts })
+const link = await fero.connect()
+const readings: any = await fero('readings')
 
 let answered = 0, failed = 0, stopping = false
 /** The units answered, by device and minute: what the servers must have counted. */

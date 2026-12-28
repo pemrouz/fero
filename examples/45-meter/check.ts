@@ -13,13 +13,11 @@ const limits: Record<string, number> = { oven: 2000, heater: 6000 }
 const most = 3
 
 await check(import.meta, async (t) => {
-  const servers = new Map([1, 2, 3].map((n) => [n, t.server(n)]))
-  for (const [n, s] of servers) await s.sees(new RegExp(`^server ${n} is up`))
+  const servers = await t.servers(3)
   const board = t.start('board')
   const gateways = [t.start('devices'), t.start('devices')]
-  const link = await fero.connect('market')
-  const hosts = ['127.0.0.1:26451', '127.0.0.1:26452', '127.0.0.1:26453']
-  const [readings, usage]: any[] = await Promise.all(['readings', 'usage'].map((name) => fero(name, { hosts })))
+  const link = await fero.connect()
+  const [readings, usage]: any[] = await Promise.all(['readings', 'usage'].map((name) => fero(name)))
   let sums: Record<string, number> = {}
   usage.data.connect((rows: any) => { sums = rows })
   const counted = () => Object.values(sums).reduce((all, n) => all + n, 0)
@@ -31,13 +29,11 @@ await check(import.meta, async (t) => {
     await until(`2,000 more readings a gateway ${what}`, () => gateways.every((g, i) => answered(g) >= (before[i] ?? 0) + 2000) && counted() > units, 10)
   }
   await goesOn('at the start')
-  const leader = await until('a leader of readings/0', () =>
-    [...servers].find(([, s]) => s.lines.findLast((l) => l.includes(' leads '))?.includes('readings/0'))?.[0])
-  await servers.get(leader)?.crash()
-  const back = t.server(leader)
-  await goesOn(`after server ${leader} died`)
-  await back.sees(new RegExp(`^server ${leader} is up`))
-  await goesOn(`after server ${leader} came back`)
+  const leader = await servers.leader('readings/0')
+  await servers.kill(leader)
+  await goesOn(`after server ${leader.server} died`)
+  await servers.back(leader)
+  await goesOn(`after server ${leader.server} came back`)
 
   for (const g of gateways) g.type('stop')
   const sent: Record<string, number> = {}

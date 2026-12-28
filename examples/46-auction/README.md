@@ -4,13 +4,11 @@ A lot closes by itself, and the highest bid taken before the close wins. The win
 also when the server that decides it dies at that moment.
 
 ```sh
-node server.ts 1                  # terminal 1
-node server.ts 2                  # terminal 2
-node server.ts 3                  # terminal 3
-node watch.ts                     # terminal 4: every price, live
-node sell.ts teapot 100 10 60     # terminal 5: from 100, in steps of 10, for 60 seconds
-node bid.ts ann teapot            # terminal 5, once the seller is done
-node bid.ts bob teapot            # terminal 6
+fero run --copies 3               # terminal 1
+node watch.ts                     # terminal 2: every price, live
+node sell.ts teapot 100 10 60     # terminal 3: from 100, in steps of 10, for 60 seconds
+node bid.ts ann teapot            # terminal 3, once the seller is done
+node bid.ts bob teapot            # terminal 4
 ```
 
 Type an amount in a bidder's terminal, and Enter:
@@ -36,13 +34,13 @@ The first line may come twice: once for the name, once for the opening.
 
 Now sell another lot, and bid on it. The server that takes the bids says so:
 
-```text a server
-server 2 is up, pid 4242
-server 2 took 100 from ann for cup
+```text fero run
+2        took 100 from ann for cup
 ```
 
-Kill that one just before the end, with `kill -9 4242`. Within a second or two the other two agree on
-who leads, and the watcher shows the winner. Start the dead server again: the winner stays.
+`fero ls lots` shows the pid of server 2. Kill it with `kill -9` just before the end. Within a second
+or two the other two agree on who leads, and the watcher shows the winner. When the dead server is
+back, the winner stays.
 
 ## What to look at
 

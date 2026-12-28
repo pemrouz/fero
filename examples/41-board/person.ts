@@ -3,10 +3,9 @@ import readline from 'node:readline'
 import { fero, op } from '../../server/index.ts'
 
 const who = process.argv[2] ?? 'someone'
-const hosts = ['127.0.0.1:26411', '127.0.0.1:26412', '127.0.0.1:26413']
-const link = await fero.connect('market')
-const { data: list }: any = await fero('lists', { hosts })
-const { data: card }: any = await fero('cards', { hosts })
+const link = await fero.connect()
+const { data: list }: any = await fero('lists')
+const { data: card }: any = await fero('cards')
 
 // The board as it is now: fero calls back with every row at each change.
 let lists: any, cards: any

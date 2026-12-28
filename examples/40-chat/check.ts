@@ -22,8 +22,7 @@ const member = (name: string, room: string) => {
 }
 
 await check(import.meta, async (t) => {
-  const servers = new Map([1, 2, 3].map((n) => [n, t.server(n)]))
-  for (const [n, s] of servers) await s.sees(new RegExp(`^server ${n} is up`))
+  const servers = await t.servers(3)
 
   const spoken = (m: Terminal) => m.lines.filter((l) => !l.startsWith('-- '))
   const last = (m: Terminal, what: string) => m.lines.findLast((l) => l.startsWith(`-- ${what}: `))
@@ -54,13 +53,10 @@ await check(import.meta, async (t) => {
   }
   await more('at the start')
 
-  const leads = await until('a leader of messages/0', () =>
-    [...servers].find(([, s]) => s.lines.findLast((l) => l.includes(' leads '))?.includes('messages/0'))?.[0])
+  const leader = await servers.leader('messages/0')
   const calm = ann.lines.length
-  await servers.get(leads)!.crash()
-  await more(`after server ${leads} died`)
-  const again = t.server(leads)
-  servers.set(leads, again)
+  await servers.kill(leader)
+  await more(`after server ${leader.server} died`)
 
   // Bob crashes and comes straight back. Cat crashes for good, a little later.
   busy.delete(bob)
@@ -70,7 +66,7 @@ await check(import.meta, async (t) => {
   busy.delete(cat)
   await cat.crash()
   await shows(ann, '-- here: ann, bob')
-  await again.sees(new RegExp(`^server ${leads} is up`))
+  await servers.back(leader)
   await more('with the server back')
   clearInterval(typing)
 

@@ -3,10 +3,9 @@ import readline from 'node:readline'
 import { fero } from '../../server/index.ts'
 
 const who = process.argv[2] ?? 'ann'
-const hosts = ['127.0.0.1:26431', '127.0.0.1:26432', '127.0.0.1:26433']
-await fero.connect('market')
-const shows: any = await fero('shows', { hosts })
-const holds: any = await fero('holds', { hosts })
+await fero.connect()
+const shows: any = await fero('shows')
+const holds: any = await fero('holds')
 
 let plan: any = {}
 let seats: string[] = []

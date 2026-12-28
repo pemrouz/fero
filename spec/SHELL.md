@@ -735,9 +735,9 @@ Slice 1's links are plain TCP; TLS for users comes with slice 7's door. A test b
 
 ### 2.12 The examples, the entry and the live client
 
-[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. They run with plain `node`, 22.18 or later: 22.17 refuses a `.ts` file.
+[examples/](../examples/README.md) is a series, one folder and one lesson each: a README, the files a user runs in terminals, and a `check.ts` that runs them by itself and ends `ok` or `FAIL <example>: <why>`. `node examples/all.ts` runs every check. `fero run` keeps the servers, and `22-by-hand` shows them without it. Node 22.17 refuses a `.ts` file, 22.18 does not.
 
-An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Its check may also import `../lib.ts`. Wall 5 (`tools/walls.mjs`) holds that, so the packed test need only point one path at the package (2.13). The packed test runs `20-kill-a-server`, three servers and a till.
+An example is a user's copy, so it imports only `node:` built-ins, its own folder's files and `../../server/index.ts`, which is `fero` in a user's project. Its check may also import `../lib.ts`. Wall 5 (`tools/walls.mjs`) holds that, so the packed test (2.13) points one path at the package. It runs `20-kill-a-server`.
 
 #### The entry and its handles
 
@@ -788,7 +788,7 @@ A client that reaches a server before that server's app has opened the resource 
 
 #### What the check proves
 
-`20-kill-a-server`'s kills the leader of `sales/0` with `SIGKILL`, starts it again on its dir, and then kills another server, so that every later write needs the first one's copy. After each kill the till must sell on within 10 s. At the end every sale answered `done` must be there, the derived total must be the number of sales kept, and all must stop on Ctrl-C. A sale that failed `unknown` or `timeout` may be there too. A failure keeps the dirs. Only last totals are compared: a wrong one in between is unseen.
+`20-kill-a-server`'s kills the leader of `sales/0` with `SIGKILL`, waits until it is up again, and then kills another server, so that every later write needs the first one's copy. After each kill the till must sell on within 10 s. At the end every sale answered `done` must be there, the derived total must be the number of sales kept, and all must stop on Ctrl-C. A sale that failed `unknown` or `timeout` may be there too. A failure keeps the dirs. Only last totals are compared: a wrong one in between is unseen.
 
 ### 2.13 The packed install
 

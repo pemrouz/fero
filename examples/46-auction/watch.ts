@@ -1,9 +1,8 @@
 // Shows every lot's price live, and who won it: node watch.ts.
 import { fero } from '../../server/index.ts'
 
-const hosts = ['127.0.0.1:26461', '127.0.0.1:26462', '127.0.0.1:26463']
-await fero.connect('market')
-const board: any = await fero('board', { hosts })
+await fero.connect()
+const board: any = await fero('board')
 
 board.data.connect((rows: any, c: any) => {
   for (const { key } of c.diff) {

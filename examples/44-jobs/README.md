@@ -4,18 +4,16 @@ Several workers share a list of jobs, and each job is done once, whoever dies on
 takes a job by writing over the version it saw, so of all who try only one gets it.
 
 ```sh
-node server.ts 1      # terminal 1
-node server.ts 2      # terminal 2
-node server.ts 3      # terminal 3
-node worker.ts ann    # terminal 4
-node worker.ts bob    # terminal 5
+fero run --copies 3   # terminal 1
+node worker.ts ann    # terminal 2
+node worker.ts bob    # terminal 3
 ```
 
 Now add three jobs. Each is a label to print, for an address. The last has no address, so its
 label can never be made:
 
 ```sh
-node add.ts Pune Cairo ''      # terminal 6
+node add.ts Pune Cairo ''      # terminal 4
 ```
 
 ```text the jobs
@@ -27,8 +25,8 @@ e7d0f1a2 added: a label for ''
 e7d0f1a2 failed after 3 tries
 ```
 
-Next, pause a worker in the middle of a job. Ann's first line shows her pid. Add eight jobs, and
-stop her for five seconds:
+Next, pause a worker in the middle of a job. Ann's first line shows its pid. Add eight jobs, and
+stop ann for five seconds:
 
 ```sh
 node add.ts 1 2 3 4 5 6 7 8 &
@@ -36,14 +34,14 @@ sleep 1; kill -STOP 4242; sleep 5; kill -CONT 4242
 ```
 
 A job has a deadline of three seconds. Bob takes Ann's job when it has passed, and does it. When
-Ann goes on she does not know that, and tries to write her label:
+ann goes on it does not know that, and tries to write its label:
 
 ```text ann
 ann takes 5f0e6b1d, try 1
 ann is too late for 5f0e6b1d: conflict
 ```
 
-Try `kill -9` too, on a worker or on a server. The jobs still end.
+Try `kill -9` too, on a worker, or on a server: `fero ls jobs` shows their pids. The jobs still end.
 
 ## What to look at
 

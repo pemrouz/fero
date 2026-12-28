@@ -1,9 +1,8 @@
 // Adds a job for each address, and shows how each one ends: node add.ts Pune Cairo Lima ''
 import { fero } from '../../server/index.ts'
 
-const hosts = ['127.0.0.1:26441', '127.0.0.1:26442', '127.0.0.1:26443']
-const link = await fero.connect('market')
-const jobs: any = await fero('jobs', { hosts })
+const link = await fero.connect()
+const jobs: any = await fero('jobs')
 
 await Promise.all(process.argv.slice(2).map(async (address) => {
   const id = crypto.randomUUID().slice(0, 8)

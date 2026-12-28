@@ -14,10 +14,7 @@ const planNow = (t: Terminal) => t.lines.findLast((l) => l.startsWith('A1 ')) ??
 const seatsOf = (line: string, state: string) => planOf(line).filter(([, s]) => s === state).map(([seat]) => seat).join(' ')
 
 await check(import.meta, async (t) => {
-  const servers = new Map<number, Terminal>()
-  const start = (n: number) => servers.set(n, t.server(n))
-  for (const n of [1, 2, 3]) start(n)
-  for (const [n, s] of servers) await s.sees(new RegExp(`^server ${n} is up`))
+  const servers = await t.servers(3)
 
   // Ann pays for A1 and holds A2 before zoe holds. So when zoe's hold goes, both of ann's first
   // 20 seconds are over too.
@@ -61,14 +58,12 @@ await check(import.meta, async (t) => {
 
   await until('30 holds', () => holds >= 30)
   // The row `hamlet` is in group 0.
-  const leader = await until('a leader of shows/0', () =>
-    [...servers].find(([, s]) => s.lines.findLast((l) => l.includes(' leads '))?.includes('shows/0'))?.[0])
-  await servers.get(leader)?.crash()
+  const leader = await servers.leader('shows/0')
+  await servers.kill(leader)
   const before = holds
   sales = 1
   await until('20 more holds after the kill', () => holds >= before + 20, 10)
-  start(leader)
-  await servers.get(leader)?.sees(new RegExp(`^server ${leader} is up`))
+  await servers.back(leader)
 
   await sleep(held + 12_000 - performance.now())
   ann.type('more')

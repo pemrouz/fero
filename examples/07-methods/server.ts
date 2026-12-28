@@ -1,13 +1,7 @@
 // The shop's server, with one method: how a sale is made is decided here, not by each client.
-import fs from 'node:fs'
 import { fero, op } from '../../server/index.ts'
 
-const dir = `${import.meta.dirname}/data`
-fs.mkdirSync(dir, { recursive: true })
-
-const server = await fero.server({ project: 'market', hosts: ['127.0.0.1:26071'], me: 0, dir })
-process.on('SIGINT', () => { server.stop(); process.exit(0) })
-
+await fero.server()
 await fero('shop', {
   server: true,
   methods: {
@@ -20,4 +14,3 @@ await fero('shop', {
     },
   },
 })
-console.log('shop is open')

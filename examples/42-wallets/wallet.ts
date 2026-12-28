@@ -3,9 +3,8 @@ import readline from 'node:readline'
 import { fero } from '../../server/index.ts'
 
 const me = process.argv[2] ?? 'ann'
-const hosts = ['127.0.0.1:26421', '127.0.0.1:26422', '127.0.0.1:26423']
-const link = await fero.connect('market')
-const bank: any = await fero('bank', { hosts })
+const link = await fero.connect()
+const bank: any = await fero('bank')
 const all = bank.data.all
 
 all.money[me].connect((money: number) => { console.log(`${me} has ${money}`) })

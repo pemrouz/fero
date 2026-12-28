@@ -1,14 +1,7 @@
-// One of the auction's three servers: node server.ts <1|2|3>.
-import fs from 'node:fs'
+// The auction's server.
 import { fero, FeroError } from '../../server/index.ts'
 
-const n = Number(process.argv[2])
-const hosts = ['127.0.0.1:26461', '127.0.0.1:26462', '127.0.0.1:26463']
-const dir = `${import.meta.dirname}/data/${n}`
-fs.mkdirSync(dir, { recursive: true })
-
-const server = await fero.server({ project: 'market', hosts, me: n - 1, dir })
-process.on('SIGINT', () => { server.stop(); process.exit(0) })
+await fero.server()
 
 // After each bid a lot stays open for at least this long, so there is time to answer it.
 const ANSWER_MS = 5000
@@ -32,7 +25,7 @@ const lots: any = await fero('lots', {
         try {
           // `open` may be a little behind. The guard takes the bid only if nothing changed since.
           await ctx.at.set({ ...lot, price: amount, by: who, ends }, { ttl: ends - Date.now(), if: { equals: lot } })
-          console.log(`server ${n} took ${amount} from ${who} for ${name}`)
+          console.log(`took ${amount} from ${who} for ${name}`)
           return
         } catch (e) {
           // Another bid came first, or the close did: look again.
@@ -50,4 +43,3 @@ fero.derive(lots, board, (e: any) => {
   if (e.value) board.set([e.partition], e.value, { from: e })
   else board.set([e.partition, 'sold'], true, { from: e })
 }, { name: 'board' })
-console.log(`server ${n} is up, pid ${process.pid}`)

@@ -2,7 +2,7 @@
 import { check } from '../lib.ts'
 
 await check(import.meta, async (t) => {
-  await t.server().sees('shop is open')
+  await t.servers()
   const [one, two] = [t.start('board'), t.start('board')]
   await one.sees('no prices yet')
   await two.sees('no prices yet')

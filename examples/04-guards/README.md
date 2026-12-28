@@ -4,7 +4,7 @@ Two people read a price, and both change it. Whose change stays? With a **guard*
 only if the row is still as its writer thinks. Else it is refused, and the writer knows.
 
 ```sh
-node server.ts      # terminal 1
+fero run            # terminal 1
 node client.ts      # terminal 2
 ```
 

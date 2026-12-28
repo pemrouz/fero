@@ -1,10 +1,9 @@
 // Shows this minute's units once a second, and each alert as it comes.
 import { fero } from '../../server/index.ts'
 
-const hosts = ['127.0.0.1:26451', '127.0.0.1:26452', '127.0.0.1:26453']
-await fero.connect('market')
-const usage: any = await fero('usage', { hosts })
-const alerts: any = await fero('alerts', { hosts })
+await fero.connect()
+const usage: any = await fero('usage')
+const alerts: any = await fero('alerts')
 
 let sums: Record<string, number> = {}
 usage.data.connect((rows: any) => { sums = rows })

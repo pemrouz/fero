@@ -1,10 +1,9 @@
 // Sends 1,000 visits, 100 at a time, and waits until the server has counted them.
 import { fero } from '../../server/index.ts'
 
-const hosts = ['127.0.0.1:26111']
-const link = await fero.connect('market')
-const visits: any = await fero('visits', { hosts })
-const pages: any = await fero('pages', { hosts })
+const link = await fero.connect()
+const visits: any = await fero('visits')
+const pages: any = await fero('pages')
 
 const before = (await pages.data.home.get()) ?? 0
 const started = performance.now()
