@@ -337,8 +337,12 @@ impl JournalReader {
     /// entries from `b.first` to `b.last` as the journal holds them (each
     /// index's last row, cuts applied), the top part of them, whole
     /// entries that end at `b.last`, at most [`BACK_MOST`] bytes of
-    /// batches and at least one entry. `None` when an index of the range
-    /// is not in the journal up to the mark.
+    /// batches and at least one entry. `None` when an index it reaches, down
+    /// from the last, is not in the journal up to the mark.
+    ///
+    /// The segments are read from the newest back, and only until the part
+    /// is whole: a voter far behind is asked for a part at a time, so a part
+    /// that read its whole range would make a catch-up cost its square.
     ///
     /// # Errors
     /// The disk's error; `InvalidData` when a row does not read, or its
@@ -347,64 +351,45 @@ impl JournalReader {
         if b.first == 0 || b.first > b.last {
             return Ok(None);
         }
-        // Each index's term, row and batch length, last row wins.
-        let mut kept: BTreeMap<u64, (u64, u64, u64)> = BTreeMap::new();
-        for seg in self.segments(mark)? {
+        // Each index's term, row and batch, the last row's; and the lowest
+        // index a newer segment cut, from which an older one's rows are gone.
+        let mut kept: BTreeMap<u64, (u64, u64, Vec<u8>)> = BTreeMap::new();
+        let mut gone = u64::MAX;
+        for seg in self.segments(mark)?.into_iter().rev() {
             if let Some(spans) = self.index.get(&(seg.folder, seg.name.clone())) {
                 match spans.get(&key_of(b.group)) {
                     Some(&(lo, hi)) if lo <= b.last && hi >= b.first => {}
                     _ => continue,
                 }
             }
-            let rows = self.read_seg(&seg, mark)?;
-            for row in rows.iter().filter(|r| r.group == b.group) {
-                match &row.body {
-                    RowBody::Entry { index, term, batch } if (b.first..=b.last).contains(index) => {
-                        kept.insert(*index, (*term, row.chain, wire::num::len64(batch)));
+            let mut own = BTreeMap::new();
+            let mut cut = gone;
+            for row in self.read_seg(&seg, mark)?.into_iter().filter(|r| r.group == b.group) {
+                match row.body {
+                    RowBody::Entry { index, term, batch } if (b.first..=b.last).contains(&index) => {
+                        own.insert(index, (term, row.chain, batch));
                     }
                     RowBody::Cut { from } => {
-                        kept.split_off(from);
+                        own.split_off(&from);
+                        cut = cut.min(from);
                     }
                     _ => {}
                 }
             }
-        }
-        if wire::num::len64(&kept.keys().collect::<Vec<_>>()) != b.last - b.first + 1 {
-            return Ok(None);
-        }
-        // The top part: down from the last, at most BACK_MOST of batches.
-        let mut first = b.last;
-        let mut bytes = 0u64;
-        for (&i, &(_, _, len)) in kept.iter().rev() {
-            if i != b.last && bytes + len > BACK_MOST {
-                break;
+            for (i, e) in own.into_iter().filter(|(i, _)| *i < gone) {
+                kept.entry(i).or_insert(e);
             }
-            bytes += len;
-            first = i;
-        }
-        let top: Vec<(u64, u64, u64)> = kept.range(first..).map(|(&i, &(t, c, _))| (i, t, c)).collect();
-        let (lo, hi) = (top[0].2, top[top.len() - 1].2);
-        let mut batches: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
-        for seg in self.segments(mark)? {
-            if seg.first > hi || seg.last.is_some_and(|l| l < lo) {
-                continue;
-            }
-            for row in self.read_seg(&seg, mark)? {
-                if let RowBody::Entry { batch, .. } = row.body {
-                    if (lo..=hi).contains(&row.chain) {
-                        batches.insert(row.chain, batch);
-                    }
+            gone = cut;
+            if let Some(first) = top(&kept, b) {
+                let (mut entries, mut chains) = (Vec::new(), Vec::new());
+                for (i, (term, chain, batch)) in kept.split_off(&first) {
+                    entries.push((i, term, batch));
+                    chains.push(chain);
                 }
+                return Ok(Some(BackRead { first, entries, chains }));
             }
         }
-        let mut entries = Vec::with_capacity(top.len());
-        let mut chains = Vec::with_capacity(top.len());
-        for (i, t, c) in top {
-            let batch = batches.remove(&c).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
-            entries.push((i, t, batch));
-            chains.push(c);
-        }
-        Ok(Some(BackRead { first, entries, chains }))
+        Ok(None)
     }
 
     /// The segments a read-back opened since the reader began: a view for
@@ -797,6 +782,20 @@ pub fn answer_all(reader: &mut JournalReader, asks: Vec<ReadAsk>) -> Vec<ReadAns
         });
     }
     out
+}
+
+/// Where `b`'s top part starts in `kept`: down from its last with no index
+/// missing, to its first or to where one more entry would pass
+/// [`BACK_MOST`]. None while `kept` cannot say.
+fn top(kept: &BTreeMap<u64, (u64, u64, Vec<u8>)>, b: &Back) -> Option<u64> {
+    let mut bytes = 0;
+    for i in (b.first..=b.last).rev() {
+        bytes += wire::num::len64(&kept.get(&i)?.2);
+        if i != b.last && bytes > BACK_MOST {
+            return Some(i + 1);
+        }
+    }
+    Some(b.first)
 }
 
 /// The rows of one segment's bytes from chain `from` to `to`, appended.
