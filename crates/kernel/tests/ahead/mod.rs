@@ -80,6 +80,30 @@ fn row_12_two_threads_gathers_merge_in_pick_16_s_order() {
     }
 }
 
+/// Row `r`'s form 1 read: whether it is there, then its number.
+fn by_key(t: &mut T, r: &str) -> Vec<u8> {
+    let mut ops = Vec::new();
+    wire::num::put_varint(&mut ops, 1);
+    wire::change::put_steps(&mut ops, &[Step::Text(&part(0)), Step::Text(r)]);
+    let mut buf = vec![0; 1 << 12];
+    t.step(NodeIn::Line(LineCall::Read { resource: ORDERS_NO, form: 1, operands: &ops, buf: &mut buf }));
+    buf
+}
+
+/// Whether row `r` is there, and form 4's count of rows.
+fn read(t: &mut T, r: &str) -> (bool, u64) {
+    let buf = by_key(t, r);
+    let mut at = vec![0; 64];
+    t.step(NodeIn::Line(LineCall::Read { resource: ORDERS_NO, form: 4, operands: &[], buf: &mut at }));
+    (buf[0] == 1, wire::Reader::new(&at[..usize::try_from(t.out.line).unwrap()]).varint().unwrap())
+}
+
+/// Row `r` written by ask `n` and committed in group 0.
+fn put(t: &mut T, n: u64, r: &str) {
+    t.send(LINK, &write(n, ORDERS, &[&part(0), r], 5, n));
+    t.commit(ORDERS, 0);
+}
+
 /// A read between a take made ahead (form 12) and its form 25 answers as
 /// of the take before, since the main thread has only its items; form 25
 /// moves it to the take made ahead (spec/ROWSTORE.md part 2, row-store.3).
@@ -88,32 +112,46 @@ fn a_read_before_form_25_is_as_of_the_take_before() {
     let (mut a, _) = two();
     a.gain(ORDERS, 0);
     a.client(LINK);
-    let p = part(0);
-    let read = |t: &mut T, row: &str| {
-        let mut ops = Vec::new();
-        wire::num::put_varint(&mut ops, 1);
-        wire::change::put_steps(&mut ops, &[Step::Text(&p), Step::Text(row)]);
-        let mut buf = vec![0; 1 << 12];
-        t.step(NodeIn::Line(LineCall::Read { resource: ORDERS_NO, form: 1, operands: &ops, buf: &mut buf }));
-        let mut at = vec![0; 64];
-        t.step(NodeIn::Line(LineCall::Read { resource: ORDERS_NO, form: 4, operands: &[], buf: &mut at }));
-        (buf[0] == 1, wire::Reader::new(&at[..usize::try_from(t.out.line).unwrap()]).varint().unwrap())
-    };
-    a.send(LINK, &write(1, ORDERS, &[&p, "r1"], 5, 1));
-    a.commit(ORDERS, 0);
+    put(&mut a, 1, "r1");
     a.gather();
     assert_eq!(read(&mut a, "r1"), (true, 1));
-    a.send(LINK, &write(2, ORDERS, &[&p, "r2"], 5, 2));
-    a.commit(ORDERS, 0);
+    put(&mut a, 2, "r2");
     let (items, _) = a.ahead();
     assert_eq!(kinds(&items), [NOTICES], "the take made ahead gives r2's notice");
     assert_eq!(read(&mut a, "r2"), (false, 1), "before form 25: as of the take before");
-    a.send(LINK, &write(3, ORDERS, &[&p, "r3"], 5, 3));
-    a.commit(ORDERS, 0);
+    put(&mut a, 3, "r3");
     assert_eq!(read(&mut a, "r3"), (false, 1), "a change after the take made ahead too");
     a.form(&Hand::Taken);
     assert_eq!((read(&mut a, "r2"), read(&mut a, "r3")), ((true, 2), (false, 2)), "form 25: as of the take made ahead");
     a.gather();
     assert_eq!(read(&mut a, "r3"), (true, 3));
+    a.done();
+}
+
+/// A listener that comes between a lean take made ahead and its form 25
+/// reads as of that take at once: the main thread passes the take over
+/// (server/DESIGN.md, "Telling `data`"), so its first state must hold the
+/// take's rows. The take that turns listening on reads again only its own
+/// window's rows (spec/ROWSTORE.md part 2, row-store.3).
+#[test]
+fn a_listener_before_form_25_of_a_lean_take_reads_as_of_that_take() {
+    let (mut a, _) = two();
+    a.gain(ORDERS, 0);
+    a.client(LINK);
+    put(&mut a, 1, "r1");
+    a.gather();
+    put(&mut a, 2, "r2");
+    let (items, _) = a.ahead();
+    assert_eq!(kinds(&items), [NOTICES], "a lean take made ahead gives r2's notice");
+    a.step(NodeIn::Line(LineCall::Listen { resource: ORDERS_NO, on: true, fields: &[0] }));
+    assert_eq!(read(&mut a, "r2"), (true, 2), "a listener reads as of the take made ahead");
+    a.form(&Hand::Taken);
+    assert_eq!(read(&mut a, "r2"), (true, 2), "form 25 after it moves nothing");
+    put(&mut a, 3, "r3");
+    let (items, cuts) = a.gather();
+    assert_eq!(kinds(&items), [AGAIN], "the take that turns listening on reads again");
+    let again = wire::Reader::new(&items[usize::try_from(cuts[0]).unwrap()..]).varint().unwrap();
+    let r3 = wire::Reader::new(&by_key(&mut a, "r3")[1..]).varint().unwrap();
+    assert_eq!((cuts.len(), again), (1, r3), "r3's row alone");
     a.done();
 }
