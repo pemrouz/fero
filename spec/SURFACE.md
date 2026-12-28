@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: a row's version on every read, and a row's `absent` and `present` guards (5.5); the leader's read at the log end, a field's guards, ops (5.6); config (5.7); batches (5.8); merges and rooms (5.9); size limits, `set(fn)`, the limit on waiting writes (5.10); `equals` (5.11); `ttl`, `touch` and expiry (5.13); one notice for each changed row in a take (5.15); locks and fences (5.16); rows tied to a session (5.17). 5.12 and 5.14 hold the speed of merges and of a client's streams.
-- **Not built yet**: the rest of the judge (2.1), app rules (2.2), credits (2.3), the log over a link (2.4), most read options (2.5), methods in full (2.7) and methods that act alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the second part of `data`'s work (2.15), the examples (2.16).
+- **Not built yet**: the rest of the judge (2.1), app rules (2.2), credits (2.3), the log over a link (2.4), most read options (2.5), methods in full (2.7) and methods that act alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the second part of `data`'s work (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -291,7 +291,7 @@ The whole must pass `data`'s own pins before slice 4 closes. `data`'s STATUS, "O
 
 ### 2.16 The ladder and the tour
 
-**Not built yet**, but for rung 1, [examples/01](../examples/01/README.md). v4's ladder of examples comes over rung by rung. Each rung has a check that ends `ok`, and one npm script runs them all. The code of the API tour (API-TOUR.md, sections 1 to 2.14) runs as written; what a later slice brings is skipped by name. A rung is copied from `main` only when slice 4 needs it (V5-24 item 5).
+**Built, in part.** The ladder is [examples/](../examples/README.md): one lesson a rung, each with a check that ends `ok`, and one script that runs them all. Its page lists the rungs, and what each one not there yet waits on. **Not built yet:** the code of the API tour (API-TOUR.md, sections 1 to 2.14) run as written, what a later slice brings skipped by name.
 
 ### 2.17 A method acts alone (V5-69)
 
@@ -373,7 +373,7 @@ Not read yet. [slices.json](slices.json) lists them, and each gets a reading wri
 - **Fan-out over WebSocket**, at least 0.7 times TCP's.
 - **The browser client's size.** It has no bar yet (7.3 item 7).
 - **OPS-08**, as an API test of `f.cluster.value`.
-- **OPS-04's recordings half**: a check opens kept `methods` traces, and the dirs of a real run of a ladder rung that has a method (the first example has none), and replays every call `same`.
+- **OPS-04's recordings half**: a check opens kept `methods` traces, and the dirs of a real run of a ladder rung that has a method, and replays every call `same`.
 - **10,000 path lenses**, at no more than 1.3 times no lens. It is recorded, and it is not in slices.json.
 - **SC-13's drop clause** (V5-64), timed against `settle.ms`.
 
