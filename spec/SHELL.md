@@ -285,7 +285,7 @@ A known gap (V5-61): a holder judged by its lease that pauses past it and wakes 
 
 A step that fails releases the lock.
 
-The life's own files go through `Files`, which refuses any name that does not carry the epoch before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`).
+The life's own files go through `Files`, which refuses any name that does not carry the epoch before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`). Every file and folder `io` makes is its owner's alone (0600, 0700): they hold the rows and the server's secrets (2.9).
 
 A dir of another project is refused `config`, naming both (`dir-lease.19`): by `project` before step 1, or by step 4's boot record in a dir with none, which step 5 writes.
 

@@ -203,7 +203,6 @@ Nothing asks for a change in the kernel now.
 | A run's own stream id is drawn from its call, so a replay finds it without a guess | SURFACE 2.7, pick 9 | with the methods in full |
 | A step's reads and hand-ins stay in the order of the line's calls, each hand-in naming its call and each check what it read | SURFACE 2.17 | with methods that act alone |
 | Each life's folder names the code it ran | HEAL 2.14 | healing |
-| The server's folder is its owner's alone | SHELL 2.9 | before the preview |
 | A life longer than the window still replays | RECORDER 2.13 | before the first release |
 | A sign-in token never reaches the recording: the link checks it, and the recording gets who it is | the door's page | with the door |
 
