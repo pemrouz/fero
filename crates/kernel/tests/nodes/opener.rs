@@ -30,6 +30,9 @@
 //!   entry restored unapplied.
 //! - O14: the founder that loses the lead before its first entry commits
 //!   and gains it again proposes no second first entry.
+//! - O15: an id adopted from the store whose home copy hears of no
+//!   leader for 10 s says once that it waits for a holder (kind 15); one
+//!   that hears a leader first says nothing.
 
 use super::*;
 
@@ -616,3 +619,44 @@ fn o14_the_founder_that_gains_the_lead_again_proposes_no_second_first_entry() {
     assert_eq!(asks(&mut f), [(n, KEEP, x)], "the first entry applies: it keeps");
     f.done();
 }
+
+/// O15: the store names an id that no server running holds. Its home copy
+/// may not stand and hears of no leader: at 10 s from the open the take
+/// holds one kind 15, the open's number and the wall time of the open,
+/// and no later take holds another. A copy that heard a leader's
+/// heartbeat first says nothing (spec/HEAL.md 2.3, "Wired").
+#[test]
+fn o15_an_adopted_id_no_server_holds_says_once_that_it_waits_for_a_holder() {
+    let waits = |t: &mut T| -> Vec<Vec<u8>> {
+        let took = t.take(1 << 16);
+        items(&took).into_iter().filter(|i| i.0 == wire::line::item::WAITS).map(|i| i.1).collect()
+    };
+    for heard in [false, true] {
+        let mut t = booted(&[], [7; 16]);
+        t.tick(5);
+        let n = t.open(NAME);
+        let [(_, WRITE, c)] = asks(&mut t)[..] else { panic!("it writes") };
+        let x = [9; 16];
+        answer(&mut t, n, WRITE, c);
+        answer(&mut t, n, CREATE, x);
+        answer(&mut t, n, KEEP, x);
+        assert_eq!(t.node.id(n), Some(x), "it opens with the stored id");
+        if heard {
+            t.heartbeat((x, 0), 1, 1);
+        }
+        t.tick(10_004);
+        assert_eq!(waits(&mut t), Vec::<Vec<u8>>::new(), "under 10 s: nothing said");
+        t.tick(10_005);
+        let mut said = Vec::new();
+        if !heard {
+            wire::num::put_varint(&mut said, n);
+            wire::num::put_varint(&mut said, 1_700_000_000_005);
+        }
+        let want: Vec<Vec<u8>> = if heard { vec![] } else { vec![said] };
+        assert_eq!(waits(&mut t), want, "at 10 s, once, unless a leader was heard");
+        t.tick(30_000);
+        assert_eq!(waits(&mut t), Vec::<Vec<u8>>::new(), "and never again");
+        t.done();
+    }
+}
+

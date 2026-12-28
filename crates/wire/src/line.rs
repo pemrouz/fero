@@ -55,6 +55,8 @@ pub mod item {
     pub const MORE: u8 = 13;
     /// `an id named`: the front's, for the hub alone (spec/HEAL.md 2.3).
     pub const NAMED: u8 = 14;
+    /// `an open waits for a holder` (spec/HEAL.md 2.3, "Wired").
+    pub const WAITS: u8 = 15;
 }
 
 /// The kinds of health row (SHAPES 10.5).
