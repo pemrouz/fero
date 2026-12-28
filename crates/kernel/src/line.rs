@@ -673,16 +673,23 @@ impl Node {
 
     /// Form 25: the main thread has the take made ahead, so each closed
     /// window's copies go, and the step's end looks at each resource whose
-    /// form 5 or reached form 6 waited for it.
+    /// form 5 or reached form 6 waited for it. A window a listener's rows
+    /// joined owes the next take (spec/ROWSTORE.md part 2).
     pub(crate) fn taken_all(&mut self) {
         for number in core::mem::take(&mut self.closed) {
             let Some(r) = self.resources.get_mut(&number) else { continue };
+            let mut owes = false;
             for h in r.groups.iter_mut().flatten() {
                 if h.g.window.closed() {
                     h.g.step(&mut r.chunks, Input::Taken, &mut self.fx);
+                    h.owes = h.g.window.owes();
+                    owes |= h.owes;
                 }
             }
             crate::node::note(&mut self.touched, number);
+            if owes {
+                crate::node::note(&mut self.owing, number);
+            }
         }
     }
 

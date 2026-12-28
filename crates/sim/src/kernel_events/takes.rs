@@ -202,7 +202,9 @@ fn want_unread(b: &Bench, name: &str, what: &str) -> Result<(), String> {
 /// window made not at all. The take moves the reads to the rows as applied,
 /// and a row taken out keeps its place and its key. Made again in a later
 /// window, that row reads as not there until the next take, from a copy of
-/// a row not there, and then in its old place.
+/// a row not there, and then in its old place. A listener that comes across
+/// a lean take made ahead (spec/ROWSTORE.md part 2) reads as of the take
+/// before past its `Taken`, and the next take reads its rows again.
 pub(super) fn reads_table(b: &mut Bench) -> Result<(), String> {
     apply(b, 1, 1, &[]);
     let long = wide(Value::Int(1), Value::Int(2));
@@ -250,5 +252,20 @@ pub(super) fn reads_table(b: &mut Bench) -> Result<(), String> {
     b.step(Input::Take);
     let mut third = second.to_vec();
     third.push(("y", 1, 10, Value::Int(11)));
-    want_reads(b, &third, "after the third take")
+    want_reads(b, &third, "after the third take")?;
+    let recs = [Rec::Set("x", &[], Value::Int(1)), Rec::Set("v", &[], Value::Int(4)), Rec::Remove("y", &[])];
+    apply(b, 5, 1, &batch(1, 11, &recs));
+    b.step(Input::Ahead);
+    want_taken(b, &[(0, 0, 11, None), (0, 4, 12, None), (2 | 32, 1, 13, None)], false, "a lean take made ahead")?;
+    b.step(Input::Listen(true));
+    apply(b, 6, 1, &batch(1, 14, &[Rec::Set("x", &[], Value::Int(2))]));
+    want_reads(b, &third, "a listener after the take made ahead, x written again")?;
+    b.step(Input::Taken);
+    want_reads(b, &third, "its Taken, which a listener came across")?;
+    b.step(Input::Take);
+    let again = [(0, Some((5, bytes(&third[0].3)))), (1, Some((10, bytes(&third[3].3)))), (4, None)];
+    want_reread(b, &[], &again, "the take after it")?;
+    let fourth = [third[1].clone(), third[2].clone(), ("x", 0, 14, Value::Int(2)), ("v", 4, 12, Value::Int(4))];
+    want_reads(b, &fourth, "after the take that read them again")?;
+    want_unread(b, "y", "after the take that read them again")
 }
