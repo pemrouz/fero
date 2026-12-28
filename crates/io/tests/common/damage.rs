@@ -5,13 +5,17 @@
 //! sent.
 
 use std::fs;
+use std::io;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::boot::Refusal;
-use ::io::dir::Opened;
-use ::io::journal::{Buffer, Dials, Journal};
+use ::io::dir::{self, Opened};
+use ::io::disk::{Disk, Hooked, Op as Call};
+use ::io::journal::{Buffer, Dials, Journal, Stop};
 use ::io::reader::JournalReader;
 use ::io::segment::HEAD;
 use ::io::server::Server;
@@ -22,13 +26,14 @@ use super::fault::{FaultDisk, Keep, Tear, World};
 use super::jr::*;
 use super::jrows::{first, flip, offset_of, wait_row, write_all};
 use super::server::{opts as server_opts, ports, Halts};
-use super::{who, Scratch};
+use super::{hook, opts, who, Scratch};
 use crate::check;
 
 /// The table.
 pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
     ("an_older_folder_whose_first_row_is_bad_taints", an_older_folder_whose_first_row_is_bad_taints),
     ("a_boot_flush_that_fails_condemns", a_boot_flush_that_fails_condemns),
+    ("a_spare_or_reserve_flush_that_fails_condemns", a_spare_or_reserve_flush_that_fails_condemns),
     ("no_damage_loses_a_row_in_silence", no_damage_loses_a_row_in_silence),
     ("a_second_power_cut_loses_no_row_boot_gave", a_second_power_cut_loses_no_row_boot_gave),
     ("the_reader_keeps_up_with_the_segments", the_reader_keeps_up_with_the_segments),
@@ -42,6 +47,15 @@ const SMALL: Dials = Dials { segment: 1 << 10, margin: 384, cap: 256, row: 128, 
 fn small(o: &Opened, b: &::io::boot::Booted) -> Result<Journal, String> {
     let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
     Journal::start(o.life.files(), look, b.start.clone(), SMALL).map_err(|e| format!("the journal: {e}"))
+}
+
+/// Opens the dir on the real disk with `hook` run before each call.
+fn open_hooked<F>(dir: &Scratch, before: F) -> Result<Opened, String>
+where
+    F: Fn(Call, &Path) -> io::Result<()> + Send + Sync + 'static,
+{
+    let disk: Arc<dyn Disk> = Arc::new(Hooked { hook: before, free: None });
+    dir::open(disk, dir.path(), &opts(), hook().0).map_err(|e| format!("the open: {e}"))
 }
 
 /// `.16`: the first row of an older folder does not read. A later life
@@ -107,6 +121,36 @@ fn a_boot_flush_that_fails_condemns() -> Result<(), String> {
         failed.starts_with("dir-condemned (129)") && next.starts_with("dir-condemned (129)"),
         "the start whose flush failed gave {failed}; the next one {next}"
     );
+    Ok(())
+}
+
+/// `.12`: the flush of a spare, or of the reserve, fails. The journal
+/// stops `condemned` with no segment asked for, and the next boot refuses
+/// the dir.
+fn a_spare_or_reserve_flush_that_fails_condemns() -> Result<(), String> {
+    for file in ["spare-1-2", "reserve-1"] {
+        let dir = Scratch::new();
+        let failed = Arc::new(AtomicBool::new(false));
+        let f = Arc::clone(&failed);
+        let o = open_hooked(&dir, move |op, path| {
+            if op == Call::SyncAll && path.ends_with(file) && !f.swap(true, Ordering::AcqRel) {
+                return Err(io::Error::other("a planted flush error"));
+            }
+            Ok(())
+        })?;
+        let j = journal(&o, booted(&o)?.start)?;
+        let stop = stopped(&j);
+        let failed = failed.load(Ordering::Acquire);
+        j.stop();
+        o.life.release().map_err(|e| format!("the release: {e}"))?;
+        let o2 = open_hooked(&dir, |_, _| Ok(()))?;
+        let next = refused(&o2);
+        check!(failed, "{file} was never flushed");
+        check!(
+            matches!(stop, Ok((_, Stop::Condemned(_)))) && matches!(next, Ok(Refusal::Condemned(_))),
+            "{file}: its flush failed, the journal gave {stop:?}, the next boot {next:?}"
+        );
+    }
     Ok(())
 }
 

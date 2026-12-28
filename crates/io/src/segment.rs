@@ -17,10 +17,12 @@
 //! since space may have been freed; only when that fails too does it name
 //! the reserve, field 3 set to 1 (`.14`). With neither, the ask is answered
 //! [`Made::Full`]. A make that fails for want of space removes its file
-//! and waits for the next ask. At a clean stop the maker removes the spare
-//! and the reserve it holds and flushes the folder, so no unused segment
-//! is left in a folder that retires (SHELL 2.5); a life that dies leaves
-//! them, and boot passes over them.
+//! and waits for the next ask; one that fails for another reason ends the
+//! maker, and the journal is told at once and condemns the dir (`.12`).
+//! At a clean stop the maker removes the spare and the reserve it holds and
+//! flushes the folder, so no unused segment is left in a folder that
+//! retires (SHELL 2.5); a life that dies leaves them, and boot passes over
+//! them.
 //!
 //! The room of each spare made, its size less its head, is counted in
 //! [`Maker::spare_room`] from when its blocks are taken until the journal
@@ -44,7 +46,8 @@ use crate::disk::Handle;
 /// "from the reserve" byte (6.6).
 pub const HEAD: u64 = HEADER as u64 + 9;
 
-/// What the maker hands the journal thread for an ask.
+/// What the maker hands the journal thread for an ask, or with no ask
+/// when a spare or the reserve failed.
 #[derive(Debug)]
 pub enum Made {
     /// The segment, named, its file open to write, and whether it was the
@@ -138,6 +141,11 @@ fn full(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::StorageFull
 }
 
+/// Why a make failed, when it was not for want of space.
+fn broken(made: &mut Option<Spare>) -> Option<io::Error> {
+    made.take_if(|s| s.as_ref().is_err_and(|e| !full(e)))?.err()
+}
+
 impl Making {
     fn run(&mut self, ask: &Receiver<u64>, made: &Sender<Made>, journal: &OnceLock<Thread>, stop: &AtomicBool) {
         let (mut spare, mut reserve): (Option<Spare>, Option<Spare>) = (None, None);
@@ -152,6 +160,15 @@ impl Making {
             }
             if spare.is_none() {
                 spare = Some(self.spare());
+            }
+            // A failed flush is never tried again (`journal.12`), so the
+            // journal is told at once, whether it asked or not.
+            if let Some(e) = broken(&mut spare).or_else(|| broken(&mut reserve)) {
+                let _ = made.send(Made::Failed(e));
+                if let Some(t) = journal.get() {
+                    t.unpark();
+                }
+                return self.leave([spare, reserve]);
             }
             match ask.try_recv() {
                 Ok(n) => {
