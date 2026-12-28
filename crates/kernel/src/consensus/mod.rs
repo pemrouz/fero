@@ -329,8 +329,11 @@ struct Copy {
     applied: u64,
     /// Whether a batch proposed has not shown in the log yet.
     proposed: bool,
-    /// Whether it applied a batch; whether it may stand.
+    /// Whether it applied a batch: until then a founding leader sends an
+    /// append only once flushed, and a test's transfer waits (spec/HEAL.md
+    /// 2.3, "The first entry").
     batched: bool,
+    /// Whether it may stand ([`Gate`]).
     gate: Gate,
     /// Whether it is in [`Drive::stirred`]: its floor may have moved.
     stirred: bool,
