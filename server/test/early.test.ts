@@ -81,3 +81,15 @@ setInterval(() => {}, 1000)
   const later = await fero('later', { hosts: [host, other] })
   assert.equal(typeof (await later.set(['k3'], 3)).version, 'string', 'a write through the other server')
 })
+
+test('writes made in one turn to a server started again, before its app opens the name, all wait and land', { timeout: 60_000 }, async () => {
+  const orders = await fero('orders', { hosts: host })
+  server?.stop()
+  server = await fero.server({ project: PROJECT, hosts: [host], me: 0, dir })
+  // Only the first of them carries the resource's check on the new link (client DESIGN 2.2).
+  const writes = Promise.allSettled([1, 2, 3].map((n) => orders.set([`turn-${n}`], n)))
+  await waits(writes, 600)
+  await fero('orders', { server: true })
+  const ends = (await writes).map((w) => (w.status === 'fulfilled' ? 'done' : (w.reason as { code?: string }).code))
+  assert.deepEqual(ends, ['done', 'done', 'done'])
+})
