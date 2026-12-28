@@ -171,8 +171,8 @@ export class Main {
   #drain = false
   /** The shell's maker of backed sources, or null (2.8). */
   readonly #dataMaker: MakeData | null
-  /** One resource's kind 7 and kind 8 items not yet told, in take order; copied once their call 2 has ended. */
-  #pending: { res: Res, items: ToldItem[], copied: boolean } | null = null
+  /** One resource's kind 7 and kind 8 items not yet told, in take order; the first `copied` of them copied, their call 2 having ended. */
+  #pending: { res: Res, items: ToldItem[], copied: number } | null = null
   /** The runs, by their call's link and ask, in the order they started. */
   readonly #runs = new Map<string, Run>()
   /**
@@ -364,9 +364,9 @@ export class Main {
       }
       // Items not yet told are copied: the next call 2 fills the room again (pick 8).
       const p = this.#pending
-      if (p !== null && !p.copied) {
-        p.items = p.items.map((i) => ({ kind: i.kind, body: i.body.slice() }))
-        p.copied = true
+      if (p !== null) for (; p.copied < p.items.length; p.copied++) {
+        const i = p.items[p.copied]!
+        p.items[p.copied] = { kind: i.kind, body: i.body.slice() }
       }
     }
     this.#tell()
@@ -492,7 +492,7 @@ export class Main {
     const p = this.#pending
     if (p !== null && p.res !== res) this.#tell()
     if (res === undefined || res.backed === null) return
-    if (this.#pending === null) this.#pending = { res, items: [], copied: false }
+    if (this.#pending === null) this.#pending = { res, items: [], copied: 0 }
     this.#pending.items.push(told)
   }
 
@@ -509,7 +509,7 @@ export class Main {
     if (b === null) return
     let bytes: Uint8Array = this.#room
     let items: readonly ToldItem[] = p.items
-    if (p.copied) {
+    if (p.copied > 0) {
       const w = new Writer(p.items.reduce((n, i) => n + i.body.length, 0))
       for (const i of p.items) w.raw(i.body)
       bytes = w.copy()

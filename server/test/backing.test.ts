@@ -451,6 +451,20 @@ test('a take split over two calls 2 is told once, from a copy', async () => {
   })
 })
 
+test('a take split over three calls 2 is told once, the middle call\'s notices as they were', async () => {
+  await withData(({ line, m, rows }) => {
+    for (const k of ['p0', 'p1', 'p2']) rows.put(k, 1)
+    open(line, m)
+    const { sets, obj } = mirror()
+    m.data('orders').connect(obj, 'v')
+    // Each call 2 fills the same room, so the third lies over the bytes of the second.
+    line.takes.push(rows.take([['p0', 2]], 'listened'), rows.take([['p1', 'three']], 'listened'), rows.take([['p2', 4]], 'listened'))
+    m.turn()
+    assert.equal(m.told, 1)
+    assert.deepEqual(sets, [{ p0: 1, p1: 1, p2: 1 }, { p0: 2, p1: 'three', p2: 4 }])
+  })
+})
+
 test('an item that does not read throws before begin; a notice data refuses aborts the take, and the source stays broken', async () => {
   await withData(({ line, m, rows }) => {
     rows.put('p0', 1)
