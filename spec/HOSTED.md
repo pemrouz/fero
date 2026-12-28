@@ -6,7 +6,7 @@ The needs are DESIGN-V5 6.1's (design branch), from "fero deploy: the journey", 
 
 | # | Need | On v5 (the design record) | Where |
 |---|---|---|---|
-| 1 | the `fero` command and the npm build | L5 | the packed install is built (spec/SHELL.md 2.13); the command line tool is slice 7's |
+| 1 | the `fero` command and the npm build | L5 | the packed install (spec/SHELL.md 2.13) and the command for one machine are built; `deploy` and its words are the hosted stage's ([cli/DESIGN.md](../cli/DESIGN.md) 1.2) |
 | 2 | file, scale and size from the file | node-scope config | config, slice 4 (`config-cascade`) |
 | 3 | a box directory of names, runs and folders | one project is one cluster | not placed |
 | 4 | a caught-up signal | lag of log and fold, per group | the hand-back's caught-up test, slice 2 (`handback.1`); lag as numbers, slice 4 (OPS-08) |

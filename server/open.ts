@@ -146,13 +146,13 @@ export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Pr
   if (!rule('open.1', () => isServer(o), false)) {
     const seeds = c.seeds()
     if (seeds instanceof FeroError) return Promise.reject(seeds)
-    const other = unlike({ project: o['project'], me: o['me'], dir: o['dir'] }, String(name))
+    const other = unlike({ project: c.project, me: o['me'], dir: o['dir'] }, String(name))
     if (other !== null) return Promise.reject(other)
     // Hosts from another layer win, and the call's rendezvous is passed over (SURFACE 5.7).
     const given = seeds === undefined ? o : { ...o, hosts: seeds, rendezvous: undefined }
     return import('../client/src/index.ts').then((client) => client.open(name, given as OpenOptions))
   }
-  const other = unlike({ project: o['project'], hosts: o['hosts'], me: o['me'], dir: o['dir'], listen: o['listen'] }, String(name))
+  const other = unlike({ project: c.project, hosts: o['hosts'], me: o['me'], dir: o['dir'], listen: o['listen'] }, String(name))
   if (other !== null) return Promise.reject(other)
   return serve(name, o)
 }
