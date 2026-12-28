@@ -116,7 +116,7 @@ This is the preview's way to see health from outside. A client that hears a reso
 
 ### 2.5 Reading and writing rows
 
-`get`, `set`, `remove` and `watch` are a client like any other: a live link, the open, one verb. The run gives the project and the addresses. With no run in this folder they come from the config, and the box's directory finds the servers (HEAL 2.13). One row is read by a `get()` of its own, never the whole resource. An open or an answer that takes over 5 s ends 1.
+`get`, `set`, `remove` and `watch` are a client like any other: a live link, the open, one verb. The run gives the project and the addresses. With no run in this folder they come from the config, and the box's directory finds the servers (HEAL 2.13). One row is read by a `get()` of its own, never the whole resource. An open or an answer of which nothing comes for 5 s ends 1. A whole resource comes in parts, so a `get` of a long one waits for as long as they keep coming.
 
 A name no server holds would wait for ever through the directory (V5-84), so a resource the run does not list is refused at once, naming those it has.
 
@@ -128,7 +128,7 @@ A run adds each line it prints to `.fero/<run>/log`: the time, a server's number
 
 Each file of `cli/test/` runs alone, and at the same time as the others.
 
-- `ask.test.ts`, `out.test.ts`, `place.test.ts`, `logs.test.ts`: the words, the printing, the folders and ports, the log's file, with no server.
+- `ask.test.ts`, `out.test.ts`, `place.test.ts`, `logs.test.ts`, `rows.test.ts`: the words, the printing, the folders and ports, the log's file, how long an answer is waited for, with no server.
 - `run.test.ts`: three real servers, each command a process of its own, in a project and a home folder of the test's own. Rows set, read, watched and removed; the user's own client by plain `node`; the leader killed, writes taken by the others, and it is back; a file changed, and every server on the new code; a file broken, and two servers left on the old; Ctrl-C, and no process and no socket left. The watcher must have seen each change once.
 - `runs.test.ts`: code broken from the start and mended; a file that starts no server; a file made after its import, and a folder replaced; what the user's file forks and starts; a setting given to the run; two runs of one folder with rows of their own, a client that joins the second, and its log followed to its end; a run killed hard, and no server left; a folder moved with its rows, and its copy refused.
 - `node.test.ts`: `node server.ts` with nothing set: `node client.ts` and each command find it, a second start beside it is another run, and after its stop `fero run` has its rows; Ctrl-C; a start with some of `hosts`, `me` and `dir`.

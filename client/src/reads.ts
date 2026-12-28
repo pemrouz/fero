@@ -530,6 +530,7 @@ export class Reads {
     }
     const picture = s.picture as Picture
     picture.take(snap)
+    this.#net.tally.parts++
     // Off, each part goes in as it comes, a picture of its own.
     if (rule('subscribe.37', () => true, false) && !snap.last) return
     if (snap.last) s.picture = null

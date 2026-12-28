@@ -1,6 +1,6 @@
 // `fero get`, `set`, `remove` and `watch` (cli/DESIGN.md 2.5): a client of the run in this folder,
 // or of the servers the config names.
-import { startClient, stopClient } from '../client/src/live.ts'
+import { liveClient, startClient, stopClient } from '../client/src/live.ts'
 import { type Opened, open } from '../client/src/index.ts'
 import type { Commit } from '../client/src/fold.ts'
 import { type Ask, Asked, type Command, Failed } from './ask.ts'
@@ -8,16 +8,29 @@ import { AS, find } from './find.ts'
 import { change, json, note, rowsTable, say, shown } from './out.ts'
 import { settings } from './place.ts'
 
-/** How long an open, a read or a write may take, in ms. */
+/** How long an open, a read or a write waits while nothing comes, in ms. */
 const WAIT_MS = 5000
-/** `p`'s answer, or a throw once it has taken too long. */
-const within = async <T>(p: Promise<T>, what: string, hint: string): Promise<T> => {
+/**
+ * `p`'s answer, or a throw once nothing has come for `ms`. `came` counts what has come of a long
+ * answer so far: while it grows, the wait goes on.
+ */
+export const within = async <T>(p: Promise<T>, what: string, hint: string, came = (): number => 0, ms = WAIT_MS): Promise<T> => {
+  const none = came()
+  let had = none
   let late: NodeJS.Timeout | undefined
   const over = new Promise<never>((_, reject) => {
-    late = setTimeout(() => { reject(new Failed(`${what} took over ${WAIT_MS / 1000} s, and no server answered`, hint)) }, WAIT_MS)
+    const look = (): void => {
+      const now = came()
+      if (now !== had) { had = now; late = setTimeout(look, ms); return }
+      reject(new Failed(`${what}: ${had === none ? 'no server answered in' : 'a part of it came, then nothing for'} ${ms / 1000} s`, hint))
+    }
+    late = setTimeout(look, ms)
   })
   try { return await Promise.race([p, over]) } finally { clearTimeout(late) }
 }
+
+/** What to do when a resource's servers do not answer. */
+const seeHow = (resource: string): string => `See how its servers are with fero ls ${resource}.`
 
 /** Opens the resource a command names, gives it to `f`, and ends the client. */
 const withOpen = async (ask: Ask, f: (o: Opened) => Promise<number>): Promise<number> => {
@@ -27,7 +40,7 @@ const withOpen = async (ask: Ask, f: (o: Opened) => Promise<number>): Promise<nu
   try {
     const hosts = t.run === null ? c.hosts : t.run.servers.map((s) => s.address)
     const where = hosts !== undefined ? { hosts } : c.rendezvous === undefined ? {} : { rendezvous: c.rendezvous }
-    return await f(await within(open(t.resource, where, client), `opening ${t.resource}`, t.run === null ? 'Start its server first.' : `See how they are with fero ls ${t.resource}.`))
+    return await f(await within(open(t.resource, where, client), `opening ${t.resource}`, t.run === null ? 'Start its server first.' : seeHow(t.resource)))
   } finally {
     stopClient()
   }
@@ -42,9 +55,9 @@ interface Lens {
 /** A row's lens; undefined for the few names a lens never steps to (`lens.3`), read from the whole. */
 const rowOf = (o: Opened, row: string): Lens | undefined => (o.data as Readonly<Record<string, Lens | undefined>>)[row]
 
-/** Every row, read once. */
+/** Every row, read once, for as long as they keep coming. */
 const allRows = (o: Opened): Promise<Readonly<Record<string, unknown>>> =>
-  within(new Promise((resolve) => { (o.data as Lens).connect((rows) => { resolve(rows) }) }), `reading ${o.name}`, `See how its servers are with fero ls ${o.name}.`)
+  within(new Promise((resolve) => { (o.data as Lens).connect((rows) => { resolve(rows) }) }), `reading ${o.name}`, seeHow(o.name), () => liveClient()?.folds.parts ?? 0)
 
 /** What to do about a write with no answer: it may have landed. */
 const LOOK = 'It may have landed: read the row before you write it again.'
@@ -86,7 +99,8 @@ export const get: Command = {
       else for (const l of rowsTable(rows, process.stdout.columns)) say(l)
       return 0
     }
-    let v = await (rowOf(o, row)?.get() ?? allRows(o).then((rows) => rows[row]))
+    const lens = rowOf(o, row)
+    let v = lens === undefined ? (await allRows(o))[row] : await within(lens.get(), `reading ${o.name} ${row}`, seeHow(o.name))
     if (v === undefined) { note(`${o.name} has no row ${row}`); return 1 }
     for (const step of path) {
       v = typeof v === 'object' && v !== null && Object.hasOwn(v, step) ? (v as Record<string, unknown>)[step] : undefined
