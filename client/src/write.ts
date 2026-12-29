@@ -29,6 +29,9 @@ export const RECORD_HINT = 'Write less in one write: a write holds at most 1 MiB
 /** The hook a deriver's `e` carries (the deriver's page 2.1 step 7): only derive.ts sets it. */
 export const FROM = Symbol('fero.from')
 
+/** The reader a log entry came from, on the entry (log.ts): a write whose `from` is that entry waits in line beside it (`srchi-marks.13`). */
+export const READ = Symbol('fero.read')
+
 /**
  * One write as its checks leave it, a batch's item too: its key, what it changes, its guard. `op`
  * is its op's kind and bounds, when its value was an op (op.ts): its change's value is then the
@@ -38,7 +41,7 @@ export const FROM = Symbol('fero.from')
 export interface Item { key: Key, change: Change, guard: Guard, op?: Op | undefined, ttl?: number | undefined, tie?: boolean | undefined }
 
 /** A write, checked and encoded, as the deriver's hook takes it. */
-export interface Issued extends Item { resource: string, body: AskBody }
+export interface Issued extends Item { resource: string, body: AskBody, reader?: unknown }
 
 /**
  * A guard from `opts.if` (2.23; spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10, 5.16
@@ -180,7 +183,7 @@ const TTL_HINT = 'Give a ttl as milliseconds, or as text such as \'30s\', \'10m\
  * number from `Number()`, exact below 2^53. Far from the bounds the float decides: none (0), a
  * part of a millisecond below a half (1), or past 2^54 (past the most).
  */
-const textMs = (t: string, per: number): number | null => {
+export const textMs = (t: string, per: number): number | null => {
   const n = Number(t)
   if (!Number.isFinite(n) || n < 0) return null
   const ms = n * per

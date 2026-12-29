@@ -239,6 +239,7 @@ export class Run {
       call: (steps, method, arg, opts) => this.#call(steps, method, arg, opts),
       get: () => ended(name, false, later('get()')),
       connect: () => { throw later('connect()') },
+      changes: () => { throw later('changes()') },
     }
   }
 

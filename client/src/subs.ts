@@ -9,13 +9,14 @@ import { rule } from './rule.ts'
 import { Reader } from './codec/num.ts'
 import { type Message, SNAP } from './codec/frame.ts'
 import { END_CODE } from './codec/code.ts'
-import { ONE_READ, PARTITION, STATE, WHOLE, putEnd, putSub } from './codec/flow.ts'
+import { LOG, LOG_READ, ONE_READ, PARTITION, STATE, WHOLE, putCredit, putEnd, putSub } from './codec/flow.ts'
 import { type SlotAt } from './codec/cursor.ts'
 import { type Link, LinkFault } from './link.ts'
 import { AGAIN_MS, type Net } from './net.ts'
 import { type Resource } from './opens.ts'
 import { type Picture } from './picture.ts'
 import { type Served } from './reads.ts'
+import { type LogPart } from './log.ts'
 
 /** `out`: its `SUB` went, with no whole picture and no `DELTA` yet. `wait`: for its link's dial or check. */
 type State = 'new' | 'wait' | 'out' | 'live' | 'again' | 'ended' | 'stopped'
@@ -23,7 +24,7 @@ type State = 'new' | 'wait' | 'out' | 'live' | 'again' | 'ended' | 'stopped'
 /** One subscription to one group. */
 export class Sub {
   /** What it serves: a selection, or a one-time read. */
-  readonly sel: Served
+  readonly sel: Served | LogPart
   readonly group: number
   state: State = 'new'
   link: Link | null = null
@@ -58,7 +59,7 @@ export class Sub {
    */
   prev: { link: Link, no: number } | null = null
 
-  constructor(sel: Served, group: number, fresh: boolean) {
+  constructor(sel: Served | LogPart, group: number, fresh: boolean) {
     this.sel = sel
     this.group = group
     this.fresh = fresh
@@ -73,7 +74,7 @@ export class Sub {
   /** Whether `slot` is its own: its group's by the layout, or its partition's. */
   covers(slot: number): boolean {
     const { sel } = this
-    return sel.kind === 'whole' ? sel.reads.res.routes?.groupOf(slot) === this.group : slot === sel.slot
+    return sel.kind === 'whole' || (sel.kind === 'log' && sel.slot < 0) ? sel.reads.res.routes?.groupOf(slot) === this.group : slot === sel.slot
   }
 }
 
@@ -92,7 +93,7 @@ export class Subs {
   get size(): number { return this.#all.size }
 
   /** A new subscription, which goes at the next drain. `fresh`: for one fresh picture. */
-  open(sel: Served, group: number, fresh = false): Sub {
+  open(sel: Served | LogPart, group: number, fresh = false): Sub {
     const s = new Sub(sel, group, fresh)
     this.#all.add(s)
     return s
@@ -157,15 +158,20 @@ export class Subs {
       s.waitOn = link
       return
     }
-    const cursor = this.#cursor(s)
+    // A log reader's cursor and body are its own (log.ts).
+    const log = sel.kind === 'log' ? sel.body() : null
+    const cursor = log === null ? this.#cursor(s) : log.cursor
     // The link's window goes before its first SUB (spec/SURFACE.md 5.19 pick 1). Off, the link
     // sends no CREDIT, its frees neither (link.ts): the server holds it to its byte cap alone
     // (`subscribe.31`).
     rule('subscribe.33', () => { link.putWindow() })
     const no = link.nextSub++
     link.subs.set(no, s)
-    const selector = sel.kind === 'whole' ? WHOLE : sel.kind === 'part' ? PARTITION : ONE_READ
-    link.message((w) => { putSub(w, { sub: no, resource: res.id, selector, mode: STATE, group: s.group, cursor, key: sel.kind === 'whole' ? null : [sel.key] }) })
+    const selector = sel.kind === 'whole' ? WHOLE : sel.kind === 'part' ? PARTITION : sel.kind === 'log' ? LOG_READ : ONE_READ
+    const key = sel.kind === 'whole' || sel.kind === 'log' ? null : [sel.key]
+    link.message((w) => { putSub(w, { sub: no, resource: res.id, selector, mode: log === null ? STATE : LOG, group: s.group, cursor, key, log: log?.log }) })
+    // A log reader's own window, its credit, goes after its SUB (spec/LOG.md pick 8).
+    if (log !== null) link.message((w) => { putCredit(w, no, log.credit) })
     s.link = link
     s.no = no
     s.state = 'out'
@@ -180,6 +186,7 @@ export class Subs {
   #cursor(s: Sub): SlotAt[] {
     const { sel } = s
     if (sel.kind === 'read') return sel.reads.positions.floor(sel.slot)
+    if (sel.kind === 'log') return []
     if (s.fresh) return []
     const slots = sel.kind === 'whole' ? sel.places.slots().filter((x) => s.covers(x.slot)) : sel.places.slots()
     // Off, each slot's sequence is the client's own count of commits.

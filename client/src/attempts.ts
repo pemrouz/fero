@@ -61,6 +61,8 @@ export interface Ask {
   readonly body: AskBody
   /** Called with the answer, after the handle. */
   readonly told?: Told | undefined
+  /** A deriver's write whose `from` is a log entry: that entry's reader (`srchi-marks.13`). */
+  readonly reader?: unknown
 }
 
 /** Whether an attempt's body ties its row, or a batch's ties one of its rows, to its session (spec/SURFACE.md 5.17). */
@@ -146,6 +148,9 @@ export class Attempts {
   /** Resolves once the line is short. */
   whenShort(): Promise<void> { return this.short() ? Promise.resolve() : new Promise((go) => { this.#short.push(go) }) }
 
+  /** Whether the line holds a write whose `from` is an entry of `reader`: that reader waits for the line (spec/LOG.md pick 13). */
+  lined(reader: unknown): boolean { return this.#line.some((a) => a.reader === reader) }
+
   /**
    * An ask whose checks are made goes: the queue's limit, for an app's or a marked write; its
    * number, none on a root call; and its attempt. Gives its handle. A marked write past the limit
@@ -182,6 +187,8 @@ export class Attempts {
       rows: kind === 'call' ? key.rows : NONE, path: kind === 'call' ? key.path : NONE, key: key.text, items,
       name: { stream: stream.id, call },
       resource: res.name, holder, made: now, queued: -1, place: null, copies: 0, state: 'line', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
+      // A log reader not open yet holds the writes made after its call to its selection (`changes.1`). Off, none waits.
+      held: rule('changes.1', () => this.#reads.logs.holdOf(res.name, slot), null), reader: ask.reader,
       end: (ok, value) => {
         handle.end(ok, value)
         told?.(ok, value)
@@ -322,7 +329,7 @@ export class Attempts {
 
   #isDue(a: Attempt): boolean {
     switch (a.state) {
-      case 'new': return true
+      case 'new': return a.held?.() !== true
       case 'again': return a.at <= this.#net.now
       // A write's copy out with no answer goes again after the resend span, once it left.
       case 'out': return a.kind !== 'call' && a.left && a.at <= this.#net.now

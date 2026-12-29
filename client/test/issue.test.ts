@@ -105,7 +105,6 @@ test('what is not built yet is refused where it is called, and its hint says so'
   const f = await opened(s)
   const lens = (f.data as Any).k
   throwsCode(() => lens.at('x'), 'bad-path', /not built yet/)
-  throwsCode(() => lens.changes(), 'no-such-method', /not built yet/)
   throwsCode(() => lens.past(), 'no-such-method', /not built yet/)
   // batch() is the handle's (spec/SURFACE.md 5.8 pick 9): on a lens, its hint names it there.
   throwsCode(() => lens.batch([]), 'no-such-method', /f\.batch/)
@@ -136,7 +135,7 @@ test('no hint or message a user reads names a build step or a slice', async () =
     else if (e instanceof Error) texts.push(e.message)
   }
   const tryIt = (fn: () => unknown): void => { try { fn() } catch (e) { take(e) } }
-  for (const fn of [() => lens.at('x'), () => lens.changes(), () => lens.past(), () => lens.batch([]), () => lens.scan(),
+  for (const fn of [() => lens.at('x'), () => lens.changes({ from: 5 }), () => lens.changes({ credit: '1KB' }), () => lens.past(), () => lens.batch([]), () => lens.scan(),
     () => lens.connect({ until: 1 }), () => lens.connect(5), () => (f.data as Any).filter(1)]) tryIt(fn)
   take(await fails(lens.get({ consistency: 'any' })))
   for (const w of [f.set(['k'], 1n), f.set(['k'], 1, { while: 'session' }), f.set(['k'], 1, { if: { lock: 'x' } })]) take(await fails(w))

@@ -120,6 +120,9 @@ interface Read {
 /** What a subscription serves: a selection, or a one-time read. */
 export type Served = Whole | Part | Read
 
+/** What a subscription of this file serves: a log reader's are log.ts's. */
+const selOf = (s: Sub): Served => s.sel as Served
+
 /** One live view of a store: a key gives its row, frozen; its keys are the rows'. */
 const viewOf = (store: Store): object => new Proxy(Object.create(null) as object, {
   get: (_t, k) => (typeof k === 'string' ? freeze(store.row(k)) : undefined),
@@ -542,7 +545,7 @@ export class Reads {
 
   /** A picture, whole: its checks, then the store as one change. */
   #take(s: Sub, rows: readonly Row[], place: readonly SlotAt[] | null): void {
-    const { sel } = s
+    const sel = selOf(s)
     if (place !== null) {
       for (const x of place) if (!s.covers(x.slot)) fault(`a picture's place names slot ${x.slot}, not its subscription's`)
       if (sel.kind !== 'whole' && place.length !== 1) fault('a partition\'s picture whose place is not its slot alone')
@@ -651,7 +654,7 @@ export class Reads {
   // ---- A DELTA ----
 
   #delta(s: Sub, d: Delta): void {
-    const { sel } = s
+    const sel = selOf(s)
     if (sel.kind === 'read') return fault('a DELTA on a one-time read')
     if (s.picture !== null || (s.state === 'out' && s.awaiting)) fault('a DELTA before its subscription\'s picture')
     // A subscription that went with a cursor is resumed with no picture.
@@ -867,7 +870,7 @@ export class Reads {
   // ---- How a subscription ends ----
 
   #ended(s: Sub, e: End): void {
-    const { sel } = s
+    const sel = selOf(s)
     if (e.earliest !== null) this.positions.seeAll(e.earliest)
     // Expired ends the reader: stopped below as any final end, a one-time read refused with its
     // code (`subscribe.22`). Off, it is passed over: the reader reads on and no one is told.
@@ -889,7 +892,7 @@ export class Reads {
     if (s.over) return
     this.#subs.close(s, 'stopped', tell)
     this.#net.fault(-1, e)
-    const { sel } = s
+    const sel = selOf(s)
     if (sel.kind === 'read') {
       // Every failure an app sees is a FeroError (`error-shape.1`): the stop's code, refused.
       if (this.#onetime.delete(sel)) {

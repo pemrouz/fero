@@ -141,7 +141,7 @@ A row's own bound of 64 MiB is not checked here: the client does not see the row
 
 **The queue** (`write-surface.12`, `admission-credits.4`; [SURFACE.md](../spec/SURFACE.md) 5.19 pick 9). At 512 unanswered writes (`QUEUE_MOST`), or when a write would take their bytes past 64 MiB (`QUEUE_BYTES`), a write is refused `backpressure` with a retry-after of 50 ms. It counts a set, a remove, a touch, an op, a batch or a room write (as one), each write of a `set(fn)`, and a deriver's marked write; those waiting for a grant are among them. It never counts bare marks, the lease's writes, calls, or a server's asks.
 
-**The line** (`srchi-marks.13`; 5.19 pick 12). A marked write is never refused `backpressure`: past the limit it waits in line, unsent, in the order made, in the state `line`. A caller's number is checked at issue, so none below it can be given, but it is kept only as the write leaves the line; a drawn one is drawn then. A bare mark waits behind a lined write of its stream. A freed place goes to the line first. While the line holds a write, a plain write is refused `backpressure` though it would fit, with the text of the limit the line met. The line is short when it holds none: `client.short`, and `whenShort()` resolves then, which A6's `changes()` reader is to wait on.
+**The line** (`srchi-marks.13`; 5.19 pick 12). A marked write is never refused `backpressure`: past the limit it waits in line, unsent, in the order made, in the state `line`. A caller's number is checked at issue, so none below it can be given, but it is kept only as the write leaves the line; a drawn one is drawn then. A bare mark waits behind a lined write of its stream. A freed place goes to the line first. While the line holds a write, a plain write is refused `backpressure` though it would fit, with the text of the limit the line met. The line is short when it holds none: `client.short`, and `whenShort()` resolves then, which a `changes()` reader waits on (2.30).
 
 **Methods only** (`write-surface.14`, `write-surface.15`). When the client knows that a resource has methods, a plain write or a bare mark on it is `methods-only`, and the hint lists the methods. A server's own asks pass. Not built yet: the open's answer that brings the method table (`methods.6`), so the table is empty in every live client.
 
@@ -492,7 +492,7 @@ An option or a form that is not built is refused at issue by name, never dropped
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
 | `bad-target` | `signal` and `until` on `connect` |
 | `bad-path` | `at()`; `for await` on a link; a write on the root; a call of the root lens itself; a key of one step where rows have two |
-| `no-such-method` | with no trip: `changes`, `past`, `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens alone, the operators' names (`filter`, `map`, `group`, `sum` and the rest) |
+| `no-such-method` | with no trip: `past`, `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens alone, the operators' names (`filter`, `map`, `group`, `sum` and the rest) |
 
 A write's refusal rejects its handle. These have no handle to reject, so they throw at the call: `connect`'s, `at()`'s, a call of the root lens itself and the `no-such-method` ones.
 
@@ -571,6 +571,22 @@ A ttl is a number of ms above 0, rounded up, or text: a number and `ms`, `s`, `m
 
 A row past its end is removed by the leader's own record (kind 3), which a reader folds as any remove. A write that must not depend on when that record comes asks `if: { expired: true }`.
 
+### 2.30 The log over a link: `changes()`
+
+The client's half of [spec/LOG.md](../spec/LOG.md) (SURFACE 5.20), picks 9 to 13, in [log.ts](src/log.ts). `lens.changes(opts)` is a reader: a `for await` loop of entries, `cursor`, `closed` and a bound `disconnect` (`break` ends it too). Its options are `from`, `to`, `credit`, `signal` and `until`; any other key, or one of the wrong kind, throws `bad-arg` at the call, and so does a start or an end the lens cannot take (`positions.6`, `position-args.2`, `log-reader.2`, `subscribe.35`). A `from` that is a promise of a cursor is read first: its refusal rejects the loop's first `next()` and `closed`.
+
+**Its `SUB`s.** One a group on the root, one on a row or below it: selector 4, mode 2, its start and end as SHAPES 7.6 field 7, its cursor the place it has given up to, and its own `CREDIT` just behind it, its window: `credit` as a size (`'1MB'` is 1,048,576 bytes), 1 MiB unset, from 64 KiB to 64 MiB (V5-101). The server answers with a `SNAP` of no row at now, and for a version, a count back or a time a second one at the start's place. A part is placed once its `SNAP`s are in. A retry (`retry`, `backpressure`, `moved`, a lost link) goes again from its place once it has one, else with its start again, a count back counted from the now its first `SNAP` named.
+
+**An entry** is frozen: `rec` (the record as the log holds it, frozen once), `value`, `partition`, `version`, `time`, `source` and, on a remove fero made, `reason`. Each record carries its own version, its slot's epoch and its own sequence (`positions.4`). At a row or wider `value` is what a whole-row record wrote, else `undefined`, never looked up (`changes.2`). Below a row the reader keeps the row in a store of its own: its first `SNAP`'s row, when the start's place is that `SNAP`'s, or else the records from the feed's start, those at or below the start folded and not given; it gives an entry, with the lens's value, at the lens always, below it when the value moved, and above it when the value is an object or another value (`log-reader.7`, the client's half). `cursor` throws `not-ready` until every part is placed.
+
+**Its end.** `END end` ends the loop, once the entries before it are taken; `expired` rejects it with `e.earliest`, a cursor of the earliest place the log keeps; `bad-cursor` after a version is `bad-position`; any other code is its name, outcome `refused`. `signal`'s abort, `until`'s close (a Node socket, a `ws` socket or a `WebSocket`, already closed too), `disconnect()` and the resource's `close` end it as a `break` does.
+
+**The bound.** The client holds a reader's window and one message: a message's bytes are freed once the loop has taken its entries, a `SNAP`'s and an `END`'s at once, and a drain puts the sub's `CREDIT` of them once they reach a quarter of the window.
+
+**The write hold** (`changes.1`, pick 9). A write issued while a reader of its slot (any slot, for a reader of the root) has not had its first `SNAP` waits unsent, in the state `new`, until every such reader is open or ended, so the reader sees it. The readers are taken at the write's issue; a later reader holds no write already issued.
+
+**The line's gate** (`srchi-marks.13`'s reader, pick 13). An entry names its reader. A reader whose entry is the `from` of a marked write that waits in line (2.3, "The line") gives nothing more until the line is short; other readers go on.
+
 ## 3. Bytes
 
 ### 3.1 What the client writes and reads
@@ -583,7 +599,7 @@ A row past its end is removed by the leader's own record (kind 3), which a reade
 | 5.3 | nothing | a batch, for a deriver's log reader in a server's process |
 | 7.1 to 7.3 | frames, `HELLO` | frames, `HELLO`, `PING` |
 | 7.5 | `ASK`: one write, a batch of writes, a room write, a call, a hint | `ANSWER`, whole |
-| 7.6 | `SUB` for a whole, a partition and a one-time read, in state mode; `END`; `CREDIT`, sub 0, the window and then the bytes freed (2.8). Log mode comes only from the deriver ([reader.ts](../server/derive/reader.ts)); the codec puts selector 4 and a sub's `CREDIT` (spec/LOG.md picks 1, 8), which nothing sends before `changes()` | `SNAP`, `DELTA`, `END` |
+| 7.6 | `SUB` for a whole, a partition and a one-time read, in state mode, and for `changes()`, selector 4 in log mode (2.30); the deriver's log reader in a server's process ([reader.ts](../server/derive/reader.ts)); `END`; `CREDIT`, sub 0, the window and then the bytes freed (2.8), and a reader's own, its window and then the bytes freed (2.30) | `SNAP`, `DELTA`, `END` |
 | 11.11 | | its four rules for items a reader does not know (`subscribe.42`) |
 
 ### 3.2 How the client reads SHAPES where it leaves a choice
