@@ -4,7 +4,7 @@
 
 use flow::Dials;
 use wire::change::{put_steps, Step};
-use wire::flow::{Start, Until, EXPIRED};
+use wire::flow::{Start, Until, EXPIRED, RETRY};
 use wire::num::{len64, put_u64, put_varint};
 use wire::Version;
 
@@ -20,6 +20,7 @@ pub const ROWS: Table = &[
     ("an_end_at_the_logs_last_entry_ends_the_reader", an_end_at_the_logs_last_entry_ends_the_reader),
     ("a_time_past_a_cut_is_never_skipped_ahead", a_time_past_a_cut_is_never_skipped_ahead),
     ("a_start_below_a_row_is_fed_the_value_before_it", a_start_below_a_row_is_fed_the_value_before_it),
+    ("a_version_past_the_fold_waits_for_it", a_version_past_the_fold_waits_for_it),
 ];
 
 /// A time's search below the ring meets Raft's own entries, which have no
@@ -205,4 +206,26 @@ fn gone(seq: u64, key: &str) -> Vec<u8> {
     put_varint(&mut out, len64(&rest));
     out.extend_from_slice(&rest);
     out
+}
+
+/// A version past what the fold has applied in its slot, as a node behind
+/// the commit that gave it meets one: it ends `retry`, as a cursor past
+/// the fold does (`subscribe.2`; pick 3), and once the fold has it the
+/// reader starts at its commit. Red when it ends `bad-cursor`, which the
+/// client tells as `bad-position` for a version a commit gave.
+fn a_version_past_the_fold_waits_for_it() -> Result<(), String> {
+    let (mut l, mut log) = model(20, 1 << 20);
+    let v11 = Start::Version(Version::new(0, 11).map_err(|e| format!("{e:?}"))?);
+    let fx = reader(&mut l, 1, (&["u1"], &[]), v11, Until::Never, &[]);
+    let (seqs, _, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
+    check(seqs.is_empty() && end == Some(RETRY), &format!("before the fold has it: {seqs:?} then {end:?}"))?;
+    let b = batch(&[rec(11, "u1", 0)], T + 21);
+    apply_at(&mut l, &b, 21);
+    log.push((21, b));
+    let fx = reader(&mut l, 2, (&["u1"], &[]), v11, Until::Never, &[]);
+    let (seqs, snaps, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 2);
+    check(
+        seqs == [11] && snaps == [Some(11), Some(10)] && end.is_none(),
+        &format!("after: {seqs:?}, {snaps:?}, {end:?}"),
+    )
 }

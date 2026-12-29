@@ -187,8 +187,8 @@ impl Read {
 
 impl Links {
     /// A log reader's `SUB` that passed `sub`'s checks: its first `SNAP`,
-    /// then its start (module head). A version of another partition, or
-    /// past its slot's last change, ends `bad-cursor` (pick 3).
+    /// then its start (module head). A version of another partition ends
+    /// `bad-cursor`, and one past its slot in the fold `retry` (pick 3).
     pub(crate) fn read_start(
         &mut self,
         link: LinkId,
@@ -203,12 +203,12 @@ impl Links {
         let slots: Vec<u16> = if me.key.is_empty() { g.slots.clone() } else { alloc::vec![me.key_slot] };
         let now: Vec<(u16, u64)> = slots.iter().map(|&s| (s, g.seen(s))).collect();
         let (me_slot, seen) = (me.key_slot, g.seen(me.key_slot));
-        if let Start::Version(v) = body.start {
-            if v.epoch() != EPOCH || v.seq() > seen {
-                self.drop_sub(link, sub);
-                self.end_new(link, sub, no, BAD_CURSOR, None, fx);
-                return;
-            }
+        match body.start {
+            Start::Version(v) if v.epoch() != EPOCH => return self.bad_cursor(link, sub, no, fx),
+            // Past the fold, a commit it has not applied yet may hold it:
+            // it waits, as a cursor past the fold does (`subscribe.2`).
+            Start::Version(v) if v.seq() > seen => return self.retry(link, sub, no, fx),
+            _ => {}
         }
         let end = match body.end {
             Until::Place(p) if p.left() == 0 => Until::Place(now.clone()),
@@ -463,10 +463,15 @@ impl Links {
             Found::At(at) => self.started_at(link, sub, at, fx),
             Found::Other => {
                 let Some(no) = self.subs.get(&(link, sub)).map(|s| s.group) else { return };
-                self.drop_sub(link, sub);
-                self.end_new(link, sub, no, BAD_CURSOR, None, fx);
+                self.bad_cursor(link, sub, no, fx);
             }
         }
+    }
+
+    /// Ends a reader `bad-cursor`.
+    fn bad_cursor(&mut self, link: LinkId, sub: u64, no: GroupNo, fx: &mut Effects) {
+        self.drop_sub(link, sub);
+        self.end_new(link, sub, no, BAD_CURSOR, None, fx);
     }
 
     /// The feed begins at the entry at `index`: the second `SNAP`, then

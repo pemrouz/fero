@@ -1020,8 +1020,8 @@ fn a_reader_ends_at_each_end() -> Result<(), String> {
 
 /// A count back past what the log keeps: from the log's start when it was
 /// never cut; `expired` past a cut (`log-reader.3`). A version of another
-/// partition in its slot, or past its slot's last change, ends
-/// `bad-cursor` (pick 3, `positions.7`).
+/// partition in its slot ends `bad-cursor` (`positions.7`), and one past
+/// its slot in the fold `retry` (pick 3).
 fn a_reader_past_the_log_or_of_another_partition() -> Result<(), String> {
     let (mut l, log) = model(20, 1);
     let fx = reader(&mut l, 1, (&["u1"], &[]), Start::Back(40), Until::Never, &[]);
@@ -1039,7 +1039,7 @@ fn a_reader_past_the_log_or_of_another_partition() -> Result<(), String> {
         let i = u64::try_from(i).unwrap_or(0) + 1;
         apply_at(&mut l, &batch(&[rec(i, key, 1)], T + i), i);
     }
-    for (q, code) in [(2, BAD_CURSOR), (9, BAD_CURSOR)] {
+    for (q, code) in [(2, BAD_CURSOR), (9, RETRY)] {
         let fx = reader(&mut l, q, (&[u1], &[]), Start::Version(Version::new(0, q).unwrap()), Until::Never, &[]);
         let (_, _, end) = got(&serve(&mut l, &fx, &[], &[], 2)?, q);
         check(end == Some(code), &format!("version {q}: {end:?}"))?;
