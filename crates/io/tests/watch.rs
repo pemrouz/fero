@@ -11,6 +11,10 @@
 //! with the server's CPU ticks, and the last line's counts; and server 2's
 //! `flow` line, at most one part a batch.
 //!
+//! `a_credited_link_sends_its_window_first_then_a_quarter_of_w_or_once_quiet`:
+//! a credited link's first frame holds its window before its `SUB`s, and
+//! it sends what it frees as a client does (spec/SURFACE.md 5.19 pick 6).
+//!
 //! `an_end_before_the_picture_ends_the_watcher`: a stand-in server that
 //! answers the first frame with an `END` (`backpressure`) and closes. The
 //! watcher must say `cut` and end, status 1, not wait for the picture for
@@ -162,6 +166,20 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     let n: Vec<u64> = out2[f].split(' ').skip(1).map(|x| x.parse().unwrap()).collect();
     assert_eq!(n.len(), 3, "{}", out2[f]);
     assert!(n[1] > 0 && n[1] <= n[0], "parts no more than batches: {}", out2[f]);
+}
+
+#[test]
+fn a_credited_link_sends_its_window_first_then_a_quarter_of_w_or_once_quiet() {
+    use wire::frame::{self, CAP, CREDIT, HELLO, SUB};
+    let f = watch::first_frame("shop", &[0x5a; 16], [3; 16], Some(watch::WINDOW));
+    let read = frame::read(&f, CAP).unwrap();
+    let m: Vec<_> = read.messages().collect();
+    assert_eq!(m.iter().map(|m| m.verb).collect::<Vec<_>>(), [HELLO, CREDIT, SUB, SUB], "the window before the SUBs");
+    assert_eq!(wire::flow::credit(m[1].body).unwrap(), watch::WINDOW);
+    let (at, owes) = (watch::CREDIT_AT, watch::owes);
+    assert_eq!(at, watch::WINDOW / 4);
+    assert_eq!((owes(0, true), owes(at - 1, false)), (false, false), "none of nothing, none below a quarter");
+    assert_eq!((owes(at, false), owes(1, true)), (true, true), "a quarter at once, the rest once quiet");
 }
 
 #[test]

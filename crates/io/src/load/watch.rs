@@ -16,10 +16,12 @@
 //!
 //! With `credit`, each link's first frame holds a `CREDIT` of [`WINDOW`]
 //! before its `SUB`s, and the link frees each frame's bytes of `flow`'s
-//! messages once it has counted the frame: a `CREDIT` after each read
-//! that freed any, as a client sends one at each drain that freed bytes
-//! (spec/SURFACE.md 5.19 picks 1 and 6). Without, it sends none, and the
-//! server's 8 MiB cap alone bounds its link.
+//! messages once it has counted the frame, in a `CREDIT` once a quarter
+//! of W waits ([`CREDIT_AT`]) or once a read has waited [`QUIET`] for a
+//! frame, as a client sends one at a quarter of W or at a tick that finds
+//! no free since the one before (spec/SURFACE.md 5.19 picks 1 and 6).
+//! Without, it sends none, and the server's 8 MiB cap alone bounds its
+//! link.
 //!
 //! Each run's records are also counted by their age as read: this
 //! machine's wall clock less the run's writer time, kept a sub from the
@@ -69,6 +71,20 @@ pub struct Opts {
 /// A client's window: the most of `flow`'s messages a frame holds, so a
 /// frame always fits an empty one (spec/SURFACE.md 5.19 pick 1).
 pub const WINDOW: u64 = 2 << 20;
+
+/// What a `CREDIT` waits for, as a client's does: a quarter of W freed.
+pub const CREDIT_AT: u64 = WINDOW / 4;
+
+/// How long a credited link's read waits before it sends what it freed
+/// below [`CREDIT_AT`]: a client's tick.
+pub const QUIET: Duration = Duration::from_millis(10);
+
+/// Whether a link that freed `owed` bytes and has not sent them sends a
+/// `CREDIT` now: once they reach [`CREDIT_AT`], or any once `quiet`.
+#[must_use]
+pub const fn owes(owed: u64, quiet: bool) -> bool {
+    owed >= CREDIT_AT || (quiet && owed > 0)
+}
 
 /// What the subscribers count, for another thread.
 #[derive(Debug, Default)]
@@ -145,9 +161,7 @@ pub fn first_frame(project: &str, id: &[u8; 16], nonce: [u8; 16], window: Option
     let mut f = Vec::new();
     begin(&mut f);
     let _ = put_hello(&mut f, &h);
-    if let Some(w) = window {
-        let _ = put_credit(&mut f, 0, w);
-    }
+    let _ = window.map(|w| put_credit(&mut f, 0, w));
     for group in 0..2u16 {
         let _ = put_sub(&mut f, u64::from(group) + 1, id, WHOLE, STATE, group, &[], None);
     }
@@ -173,7 +187,7 @@ pub fn start(o: &Opts) -> Result<(Arc<Watched>, Vec<JoinHandle<()>>), String> {
         // reads after it wait as long as they must.
         let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
         let mut s = ClientLink::new(s, o.tls.as_ref(), addr.ip()).map_err(|e| format!("load: watch link {k}: {e}"))?;
-        let _ = s.tcp().set_read_timeout(None);
+        let _ = s.tcp().set_read_timeout(o.credit.then_some(QUIET));
         let nonce = clock::random16().unwrap_or([9; 16]);
         let window = o.credit.then_some(WINDOW);
         s.write_all(&first_frame(&o.project, &id, nonce, window)).map_err(|e| format!("load: watch link {k}: {e}"))?;
@@ -274,11 +288,13 @@ struct Link {
     time: [u64; 2],
     /// It frees what it reads.
     credit: bool,
+    /// The bytes it freed and has not sent in a `CREDIT`.
+    owed: u64,
 }
 
 impl Link {
     fn new(k: usize, credit: bool) -> Link {
-        Link { k, keys: Keys::new(), last: [false; 2], ended: false, time: [0; 2], credit }
+        Link { k, keys: Keys::new(), last: [false; 2], ended: false, time: [0; 2], credit, owed: 0 }
     }
 
     /// Reads until the link closes: whole frames by their head's length.
@@ -291,6 +307,11 @@ impl Link {
                 Ok(0) => return Err(format!("load: watch link {} closed before an END", self.k)),
                 Ok(n) => n,
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                // A quiet link: what it freed goes now.
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    self.free(s, 0, true)?;
+                    continue;
+                }
                 Err(_) if self.ended => return Ok(()),
                 Err(e) => return Err(format!("load: watch link {}: {e}", self.k)),
             };
@@ -302,18 +323,20 @@ impl Link {
                 at += end;
             }
             inb.drain(..at);
-            self.free(s, freed)?;
+            self.free(s, freed, false)?;
         }
     }
 
-    /// Frees `n` bytes, read whole and counted, in a `CREDIT` (pick 6).
-    fn free(&mut self, s: &mut ClientLink, n: u64) -> Result<(), String> {
-        if !self.credit || n == 0 {
+    /// Frees `n` more bytes, read whole and counted, and sends what waits
+    /// in a `CREDIT` once it reaches [`CREDIT_AT`], or with `quiet` (pick 6).
+    fn free(&mut self, s: &mut ClientLink, n: u64, quiet: bool) -> Result<(), String> {
+        self.owed += n;
+        if !self.credit || !owes(self.owed, quiet) {
             return Ok(());
         }
         let mut f = Vec::new();
         begin(&mut f);
-        let _ = put_credit(&mut f, 0, n);
+        let _ = put_credit(&mut f, 0, std::mem::take(&mut self.owed));
         let _ = seal(&mut f, VERSION, &[]);
         s.write_all(&f).map_err(|e| format!("load: watch link {}: a CREDIT: {e}", self.k))
     }
@@ -420,12 +443,6 @@ mod tests {
     #[test]
     fn the_first_frame_is_a_hello_then_two_whole_state_subs() {
         let id = [0x5a; 16];
-        let credited = first_frame("shop", &id, [3; 16], Some(WINDOW));
-        let read = frame::read(&credited, CAP).unwrap();
-        let m: Vec<_> = read.messages().collect();
-        let verbs: Vec<u8> = m.iter().map(|m| m.verb).collect();
-        assert_eq!(verbs, [HELLO, frame::CREDIT, frame::SUB, frame::SUB], "the window before the SUBs");
-        assert_eq!(wire::flow::credit(m[1].body).unwrap(), WINDOW);
         let f = first_frame("shop", &id, [3; 16], None);
         let read = frame::read(&f, CAP).unwrap();
         let m: Vec<_> = read.messages().collect();
