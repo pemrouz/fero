@@ -916,7 +916,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 - **PERF-09, PERF-11 and P4** by `perf/pins/turns.sh` against a kept base of v5 (e4f83a78): each middle no worse than the base's worst, three runs. PERF-11 also with credits on (`load --credit`), its middle no worse than the same build's worst without, in one sitting.
 - **`kernel-vs-best`**: every line as before, PK1 and PK2 over, as accepted.
 - **A plain write's count**: within 5 instructions of the base (V5-70 item 3, V5-73), as 5.13 counts it, V5-97's field too. Met *(counted)*: −0.06 to +0.25; at Node's door the field costs 44.2 a write (`Node::run`).
-- **A link with no `CREDIT` costs what it did** (callgrind, the crates' `tests/count.rs`, against c33c1c3c). Met *(counted)*: a batch's `step` 34,800 to 34,751, `seal` 11,640 to 11,615; a link thread's frame out 3,921 to 3,896, in 4,903–4,923 to 4,908–4,929; a credited one 8,875 to 8,386.
+- **A link with no `CREDIT` costs what it did** (callgrind, the crates' `tests/count.rs`, against c33c1c3c). Met *(counted)*: a batch's `step` 34,800 to 34,811, `seal` 11,640 to 11,615; a link thread's frame out 3,921 to 3,894, in 4,903–4,923 to 4,911–4,923; a credited one 8,875 to 7,847–8,033.
 - **Recorded, not bars**: a reader that stops for 1, 10 and 60 s under PERF-11's writer: its time to catch up, whether it skipped, its picture's bytes, and the most memory the server holds for it.
 
 **The build**: 1 to 6 built; 7, the world's patch (450, *a guess*), then the lines.
