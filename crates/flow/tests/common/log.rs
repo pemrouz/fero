@@ -761,6 +761,7 @@ pub const ROWS: Table = &[
     ("a_reader_starts_where_each_start_lies", a_reader_starts_where_each_start_lies),
     ("a_reader_ends_at_each_end", a_reader_ends_at_each_end),
     ("a_time_search_reads_an_empty_entry_as_the_next", a_time_search_reads_an_empty_entry_as_the_next),
+    ("a_row_reader_past_the_cut_in_its_slot_reads_on", a_row_reader_past_the_cut_in_its_slot_reads_on),
     ("a_reader_past_the_log_or_of_another_partition", a_reader_past_the_log_or_of_another_partition),
     ("a_count_back_on_a_field_counts_its_changes", a_count_back_on_a_field_counts_its_changes),
     ("a_walk_back_holds_one_top_part", a_walk_back_holds_one_top_part),
@@ -1024,6 +1025,27 @@ fn a_time_search_reads_an_empty_entry_as_the_next() -> Result<(), String> {
             seqs == want && end.is_none(),
             &format!("empty at {gap}, time {time}: got {seqs:?} then {end:?}, want {want:?}"),
         )?;
+    }
+    Ok(())
+}
+
+/// A row's reader from a place below the ring reads its own slot alone,
+/// so a cut that lies above its place only in another slot loses it
+/// nothing: it reads on from its place. Below the cut in its own slot, it
+/// ends `expired`. Red when every slot of the cut is held to its place.
+fn a_row_reader_past_the_cut_in_its_slot_reads_on() -> Result<(), String> {
+    let u1 = (&["u1"][..], &[][..]);
+    // The log from index 7: u1's and u2's sequences 1 to 3 are cut.
+    let cut = [(slot("u1"), 3), (slot("u2"), 3)];
+    for (from, want) in [(3, Some(4)), (5, Some(6)), (2, None)] {
+        let (mut l, log) = model(20, 1);
+        let fx = reader(&mut l, 1, u1, Start::Place, Until::Never, &[(slot("u1"), from)]);
+        let (seqs, _, end) = got(&serve(&mut l, &fx, &log[6..], &cut, 2)?, 1);
+        let ok = match want {
+            Some(first) => seqs == (first..=10).collect::<Vec<_>>() && end.is_none(),
+            None => seqs.is_empty() && end == Some(EXPIRED),
+        };
+        check(ok, &format!("from {from}: got {seqs:?} then {end:?}, want from {want:?}"))?;
     }
     Ok(())
 }

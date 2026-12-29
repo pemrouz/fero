@@ -116,7 +116,8 @@ impl Links {
             return;
         }
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
-        let no = s.group;
+        // A row's reader over a link reads its own slot alone (`log-reader.6`).
+        let (no, own) = (s.group, (s.selector == PARTITION).then_some(s.key_slot));
         let (State::Log, Some(f)) = (s.state, s.feed.as_mut()) else { return };
         // A feed from an index is fed from it, or the log no longer holds
         // it.
@@ -144,7 +145,7 @@ impl Links {
         // The log starts past the next index the feed takes: entries the
         // reader has not had are gone, unless its cursor is past them all.
         if f.next.is_none_or(|next| first > next) {
-            let below = cut.iter().any(|&(slot, v)| f.at(slot) < v.seq());
+            let below = cut.iter().any(|&(slot, v)| own.is_none_or(|o| o == slot) && f.at(slot) < v.seq());
             if f.started || below {
                 if cut.is_empty() {
                     self.log_expired(link, sub, no, fx);
