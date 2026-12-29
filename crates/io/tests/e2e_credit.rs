@@ -250,7 +250,7 @@ fn run(threads: Threads, holders: &[u64]) -> Result<(), String> {
     stop.store(true, Ordering::Release);
     let _ = reader.join();
     let got = std::mem::take(&mut *seen.lock().unwrap());
-    let (io_peak, flow_peak) = (::io::links::PEAK.load(Ordering::Relaxed), kernel::flow::PEAK.load(Ordering::Relaxed));
+    let [io_peak, flow_peak] = [0, 1].map(|k| ::io::links::PEAK[k].load(Ordering::Relaxed));
     check!(s.stop(), "a clean stop");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     let mut forms = Vec::new();
@@ -274,6 +274,7 @@ fn run(threads: Threads, holders: &[u64]) -> Result<(), String> {
     let had: Vec<u64> = forms.iter().filter(|(_, f)| !f.is_empty()).map(|(t, _)| *t).collect();
     check!(had == holders, "the threads with forms: {had:?}");
     check!(credits == 0, "{credits} frames of CREDITs alone on the tapes");
+    check!(io_peak > 0 && flow_peak > 0, "no peak read: {io_peak} and {flow_peak}");
     check!(io_peak <= W + CAP_8, "a link thread held {io_peak} bytes for the link");
     check!(flow_peak <= CAP_8, "flow held {flow_peak} bytes for a link");
     Ok(())

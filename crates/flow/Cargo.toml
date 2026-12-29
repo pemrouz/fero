@@ -17,9 +17,6 @@ switch = ["rule/switch"]
 # The check that no subscription a seal passes over had anything to send. Off,
 # it compiles to nothing.
 tally = []
-# A test build: the most bytes any link held, for the end-to-end rows of
-# `io` (crates/io/tests/e2e_credit.rs). Off, it compiles to nothing.
-peaks = []
 
 [dependencies]
 rule = { path = "../rule" }

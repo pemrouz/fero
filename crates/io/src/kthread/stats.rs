@@ -101,6 +101,8 @@ impl Run {
         assert!(!s.plant.load(Ordering::Acquire), "a planted panic on the kernel thread, outside a step");
         s.tape_out.store(u64::try_from(self.k.writer.waiting()).unwrap_or(u64::MAX), Ordering::Release);
         let c = self.node.flow().counts();
+        #[cfg(feature = "peaks")]
+        crate::links::PEAK[1].fetch_max(c.peak, Ordering::Relaxed);
         for (at, n) in s.flow.iter().zip([c.batches, c.parts, c.walks]) {
             at.store(n, Ordering::Release);
         }

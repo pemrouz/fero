@@ -167,7 +167,7 @@ impl Links {
             return false;
         }
         l.queued = l.queued.saturating_add(cost);
-        peaked(&mut self.counts.peak, l.held());
+        self.counts.peak = self.counts.peak.max(l.held());
         true
     }
 
@@ -358,7 +358,7 @@ impl Links {
                     last = Some(sub);
                     if let Some(l) = self.links.get_mut(&link) {
                         l.sent = l.sent.saturating_add(n);
-                        peaked(&mut self.counts.peak, l.held());
+                        self.counts.peak = self.counts.peak.max(l.held());
                     }
                     continue;
                 }
@@ -378,7 +378,7 @@ impl Links {
                     if let Some(l) = self.links.get_mut(&link) {
                         l.queued = l.queued.saturating_sub(t.cost);
                         l.sent = l.sent.saturating_add(n);
-                        peaked(&mut self.counts.peak, l.held());
+                        self.counts.peak = self.counts.peak.max(l.held());
                     }
                 }
                 match t.stop {
@@ -522,12 +522,4 @@ impl Links {
         }
         Some(t)
     }
-}
-
-/// A link's held bytes, kept in `peak` if the most yet; and in a test
-/// build's [`crate::PEAK`] (the feature `peaks`).
-fn peaked(peak: &mut u64, held: u64) {
-    *peak = (*peak).max(held);
-    #[cfg(feature = "peaks")]
-    crate::PEAK.fetch_max(held, core::sync::atomic::Ordering::Relaxed);
 }

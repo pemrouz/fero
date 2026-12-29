@@ -41,7 +41,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `dials.rs` | the dials' test switch, read by `bare` and the addon's test build |
 | `bin/bare.rs`, `bin/load.rs` | the two programs below |
 
-Four cargo features, none in a build that ships: `switch` (rule markers can go off), `pins` (the addon reads `line.rs`'s `FERO_PINS_` switches), `tls-timing` (`rustls` under the links, 2.11) and `peaks` (the most a credited link held, and `flow`'s, for `tests/e2e_credit.rs`; the tests turn it on through their dev-dependencies).
+Four cargo features, none in a build that ships: `switch` (rule markers can go off), `pins` (the addon reads `line.rs`'s `FERO_PINS_` switches), `tls-timing` (`rustls` under the links, 2.11) and `peaks` (the most a credited link held, and `flow`'s, for `tests/e2e_credit.rs`; the tests turn it on through a dev-dependency).
 
 ## Run a server and a client by hand
 

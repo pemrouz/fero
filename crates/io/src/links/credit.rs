@@ -196,9 +196,8 @@ fn ends(c: &mut Conn, f: &Outgoing, from: u64, mut at: u64) {
     while at < total {
         let len = message_len(f, at).unwrap_or(total - at);
         if byte_at(f, HEAD + at) == Some(END) {
-            let q = piece(f, from, (at, at + len));
-            c.queued += q.frame.len();
-            c.queue.push_back(q);
+            c.queue.push_back(piece(f, from, (at, at + len)));
+            c.queued += c.queue.back().map_or(0, |q| q.frame.len());
         }
         at += len;
     }
@@ -232,7 +231,7 @@ fn piece(f: &Outgoing, from: u64, (at, to): (u64, u64)) -> Queued {
 pub(super) fn peak(c: &Conn) {
     if let Some(cr) = c.credit.as_ref().filter(|cr| cr.windowed) {
         let held = c.queued + cr.waits.iter().map(|w| w.0.len()).sum::<usize>();
-        super::PEAK.fetch_max(u64::try_from(held).unwrap_or(u64::MAX), std::sync::atomic::Ordering::Relaxed);
+        super::PEAK[0].fetch_max(u64::try_from(held).unwrap_or(u64::MAX), std::sync::atomic::Ordering::Relaxed);
     }
 }
 

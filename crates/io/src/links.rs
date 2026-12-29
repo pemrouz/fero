@@ -66,10 +66,11 @@ mod write;
 pub use route::Ctl;
 pub use write::{Outgoing, Shared};
 
-/// A test build's most bytes a credited client link held on its link
-/// thread, its queue and its waits (the feature `peaks`).
+/// A test build's most bytes held (the feature `peaks`): by a credited
+/// client link on its link thread, its queue and its waits; and by any
+/// link in a kernel thread's `flow`, read at each tick.
 #[cfg(feature = "peaks")]
-pub static PEAK: AtomicU64 = AtomicU64::new(0);
+pub static PEAK: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
 use route::{calls_rise, Routing, Told, Waiting};
 use write::{deliveries, greeting, join_onto, write, Queued};
