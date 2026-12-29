@@ -11,7 +11,7 @@
 //! The soft directory's worlds, beside them: `directory` green, and red by
 //! `directory` (3) with `soft-directory.1` off on every seed, with `.5` off
 //! on nearly every one, and with `.3` off only where the host's table ended; `dirhost` red by (3) with
-//! `.3` or `.6` off.
+//! `.3` or `.6` off on some seed of 1 to 40.
 
 use core::panic::AssertUnwindSafe;
 use sim::exec::{Change, Exec};
@@ -115,16 +115,19 @@ fn unhealed(red: &str) -> bool {
 
 /// `dirhost`: red at its end on seeds 1 to 20 as a kill for good leaves
 /// it ([`unhealed`]), for the machine killed, the host's at its tick, (3)
-/// holding before it; with `.3` or `.6` off red by (3) on some seed. A
-/// server that restarts after the host's machine is killed binds at its
-/// start, so `.6` off is red only where none did.
+/// holding before it; with `.3` or `.6` off red by (3) on some seed of 1 to
+/// 40. A server that restarts after the host's machine is killed binds at
+/// its start, so `.6` off is red only where none did: under group the first
+/// such seed is 38, under one 15.
 fn dirhost_is_red_by_voters_and_by_three_with_a_marker_off(setting: Setting) {
     let mut reds = [0; 2];
-    for seed in 1..=20 {
-        let (e, red) = run(FullConfig::DIRHOST, setting, seed, None);
-        let red = red.unwrap_or_default();
-        assert!((0..3).any(|k| e.world().machines.is_gone(k)), "seed {seed}: a machine killed for good");
-        assert!(unhealed(&red), "seed {seed}: {red}");
+    for seed in 1..=40 {
+        if seed <= 20 {
+            let (e, red) = run(FullConfig::DIRHOST, setting, seed, None);
+            let red = red.unwrap_or_default();
+            assert!((0..3).any(|k| e.world().machines.is_gone(k)), "seed {seed}: a machine killed for good");
+            assert!(unhealed(&red), "seed {seed}: {red}");
+        }
         for (k, plant) in ["soft-directory.3", "soft-directory.6"].into_iter().enumerate() {
             let (_, red) = run(FullConfig::DIRHOST, setting, seed, Some(plant));
             reds[k] += u32::from(three(red.as_ref()));
