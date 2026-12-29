@@ -170,6 +170,7 @@ mod linux {
                 },
             );
             say(&format!("age from {}: {ages}", named.late));
+            say(&format!("pictures: {} bytes", w.picture_bytes.load(Ordering::Acquire)));
             say(&format!(
                 "delivered {} ended {} rows {}",
                 w.delivered.load(Ordering::Acquire),

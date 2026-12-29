@@ -95,6 +95,8 @@ pub struct Watched {
     pub ended: AtomicU64,
     /// Rows of pictures.
     pub rows: AtomicU64,
+    /// Bytes of pictures' `SNAP`s, verb to end.
+    pub picture_bytes: AtomicU64,
     /// Links that have had the last part of both pictures.
     pub pictured: AtomicU64,
     /// The steady clock at the first delivery: 0 before it.
@@ -360,6 +362,7 @@ impl Link {
                         .map_err(|e| format!("load: watch link {k}: a SNAP: {e:?}"))?;
                     let ix = sub_ix(s.sub).ok_or_else(|| format!("load: watch link {k}: a SNAP of sub {}", s.sub))?;
                     w.rows.fetch_add(s.rows.left(), Ordering::Relaxed);
+                    w.picture_bytes.fetch_add(u64::from(frame::MESSAGE_HEAD) + m.body.len() as u64, Ordering::Relaxed);
                     if s.last && !self.last[ix] {
                         self.last[ix] = true;
                         if self.last == [true; 2] {

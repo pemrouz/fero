@@ -148,11 +148,14 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     let age: Vec<&str> = lines[4].split(' ').collect();
     assert_eq!((age[0], age[1], age[2], age[3]), ("age", "from", "0:", "p50"), "{}", lines[4]);
     assert_eq!(age.last(), Some(&"deliveries"), "{}", lines[4]);
-    let last: Vec<&str> = lines[5].split(' ').collect();
-    assert_eq!((last[0], last[2], last[3], last[4]), ("delivered", "ended", "0", "rows"), "{}", lines[5]);
+    let pictures: Vec<&str> = lines[5].split(' ').collect();
+    assert_eq!((pictures[0], pictures[2]), ("pictures:", "bytes"), "{}", lines[5]);
+    assert!(pictures[1].parse::<u64>().unwrap() > 200, "both links' pictures have bytes: {}", lines[5]);
+    let last: Vec<&str> = lines[6].split(' ').collect();
+    assert_eq!((last[0], last[2], last[3], last[4]), ("delivered", "ended", "0", "rows"), "{}", lines[6]);
     assert!(last[1].parse::<u64>().unwrap() >= before.0);
     assert_eq!(last[5], "200", "both links' pictures: the hundred rows each");
-    assert_eq!(lines.len(), 6);
+    assert_eq!(lines.len(), 7);
     let out2 = Arc::clone(&procs[2].lines);
     for p in procs {
         p.stop();
@@ -253,6 +256,6 @@ fn an_end_before_the_picture_ends_the_watcher() {
         status.unwrap_or_else(|| panic!("the watcher still waits 10 s after the END; out {out:?}, err {err:?}"));
     assert_eq!(status.code(), Some(1), "out {out:?}, err {err:?}");
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines, ["cut", "age from 0: none", "delivered 0 ended 1 rows 0"], "err {err:?}");
+    assert_eq!(lines, ["cut", "age from 0: none", "pictures: 0 bytes", "delivered 0 ended 1 rows 0"], "err {err:?}");
     assert!(err.contains("END of sub 1 code 72"), "err {err:?}");
 }
