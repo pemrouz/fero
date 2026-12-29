@@ -239,17 +239,22 @@ impl Node {
         GroupNo { res, group: s.group }
     }
 
-    /// A `SUB` or an `END` that came on `link`, read strictly with its
-    /// frame.
+    /// A `SUB`, an `END` or a `CREDIT` that came on `link`, read strictly
+    /// with its frame. A `SUB` or an `END` ends the feed its number had; a
+    /// link's own `CREDIT` is its link thread's (5.19 pick 2).
     pub(crate) fn remote_sub(&mut self, link: u32, verb: u8, body: &[u8]) {
-        let kept = "kernel: a SUB or END kept reads, as it did at the frame";
+        let (kept, on) = ("kernel: a SUB, END or CREDIT kept reads, as it did at the frame", remote(link));
         if verb == SUB {
             let s = wire::flow::sub(body).expect(kept);
+            self.feeds.remove(&(link, s.sub));
             let group = self.named(&s);
-            self.flow.step(FlowIn::Sub { link: remote(link), group, sub: s }, &mut self.ffx);
-        } else {
+            self.flow.step(FlowIn::Sub { link: on, group, sub: s }, &mut self.ffx);
+        } else if verb == END {
             let e = wire::flow::end(body).expect(kept);
-            self.flow.step(FlowIn::End { link: remote(link), sub: e.sub }, &mut self.ffx);
+            self.feeds.remove(&(link, e.sub));
+            self.flow.step(FlowIn::End { link: on, sub: e.sub }, &mut self.ffx);
+        } else if let (sub @ 1.., bytes) = wire::flow::sub_credit(body).expect(kept) {
+            self.flow.step(FlowIn::Credit { link: on, sub, bytes }, &mut self.ffx);
         }
         self.flowed(None, false);
     }
@@ -358,8 +363,7 @@ impl Node {
                     if f.ask != ask || ask == Ask::Top {
                         *f = fresh;
                     }
-                    f.to = f.to.max(to);
-                    f.owed = true;
+                    (f.to, f.owed) = (f.to.max(to), true);
                 }
                 Effect::Fault { group, why } => {
                     self.faults.push(FlowFault { resource: u64::from(group.res), group: group.group, why, log });
@@ -540,6 +544,7 @@ impl Node {
 
     /// A link that went down: `flow` drops its subscriptions.
     pub(crate) fn gone(&mut self, link: u32) {
+        self.feeds.retain(|k, _| k.0 != link);
         self.flow.step(FlowIn::Down { link: remote(link) }, &mut self.ffx);
         self.ffx.clear();
         self.outs.remove(&link);

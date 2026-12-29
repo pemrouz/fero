@@ -19,10 +19,12 @@
 //!   writes the same tape. Red with `subscribe.34` off: the sub's own goes
 //!   to the front, where no count of it is kept.
 //!
-//! A remote link's own feed waits for `flow` to take a log reader on a
-//! link (spec/LOG.md, the build's step 5): until then `flow` ends such a
-//! `SUB` `bad-cursor`, so Node holds no feed of a remote link to show one
-//! reaching `flow` under its own link.
+//! - Pick 5, a remote reader: a log reader on link 1 (selector 4) below
+//!   the ring is fed under its own link, its feed of its own beside link
+//!   0's reader of the same number; its reads reach `flow` as link 1's and
+//!   go out as its `DELTA`s, link 0's feed as it was, and a replay gives
+//!   the same feeds and tape. Red with Node looking up link 0's feed for a
+//!   remote link.
 
 extern crate alloc;
 
@@ -39,7 +41,7 @@ use rule::copy::bites_saying;
 use wire::answer::Member;
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
-use wire::frame::{self, end_message, CREDIT, END, MESSAGE_HEAD, SUB};
+use wire::frame::{self, end_message, CREDIT, DELTA, END, MESSAGE_HEAD, SUB};
 use wire::link::Role;
 use wire::tape::{self, Event, Header};
 use wire::value::{put_value, Value};
@@ -300,6 +302,87 @@ fn a_remote_link_s_log_read_is_not_link_0_s() {
         })
         .collect();
     assert_eq!(reads, [(LINK, 3), (LINK, 3), (LOCAL, 3)], "each read on the tape under its own link");
+    let rows: BTreeMap<u64, Vec<u8>> = b.iter().map(|(_, batch, chain)| (*chain, batch.clone())).collect();
+    assert_eq!(replay(&t, &o, &rows), feeds, "the replay's feeds");
+}
+
+/// A log reader's `SUB` of `ORDERS`'s group 0 on a link (selector 4), its
+/// head kept: on partition `p`, from the earliest, no end.
+fn reader_msg(n: u64, p: &str) -> Vec<u8> {
+    let mut m = Vec::new();
+    let (rows, start) = ([Step::Text(p)], wire::flow::Start::Earliest);
+    wire::flow::put_log_read(
+        &mut m,
+        n,
+        &name_hash("shop", ORDERS),
+        0,
+        &[],
+        (&rows, &[]),
+        start,
+        wire::flow::Until::Never,
+    )
+    .unwrap();
+    m
+}
+
+/// The last step's `DELTA`s for `sub` on `link`, each its slots touched,
+/// at their sequences, and its count of records.
+fn deltas(t: &T, link: u32, sub: u64) -> Vec<(Vec<u64>, u64)> {
+    let mut keys = wire::value::Keys::new();
+    let mut out = Vec::new();
+    for (_, f) in t.out.frames.iter().filter(|(l, _)| *l == link) {
+        for m in frame::read(f, frame::CAP).unwrap().messages().filter(|m| m.verb == DELTA) {
+            let d = wire::flow::delta(m.body, &mut keys).unwrap();
+            if d.sub == sub {
+                let records = d.runs.map(|r| r.count).sum();
+                out.push((d.touched.map(|(_, v)| v.seq()).collect(), records));
+            }
+        }
+    }
+    out
+}
+
+/// Pick 5, a remote reader: sub 3 on link 1 reads the log from the
+/// earliest, below the ring, and sub 3 on link 0 too. Node keeps a feed
+/// for each, under its own link. Link 1's reads, its start and each entry
+/// below the ring, reach `flow` as link 1's: each entry goes out on link 1
+/// in sub 3's `DELTA`s, the last with the ring's batch, and link 1's feed
+/// ends once all are fed; link 0's feed is as it was. A replay of the tape gives the
+/// same feeds at each read and the same tape. Red with Node looking up
+/// link 0's feed for a remote link.
+#[test]
+fn a_remote_reader_s_reads_reach_flow_under_its_own_link() {
+    let o = opts(Threads::One, 1);
+    let mut t = T::up(&o);
+    t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: &[8, 0] }));
+    t.gain(ORDERS, 0);
+    for n in 1..4 {
+        t.write(&format!("r{n}"), n);
+    }
+    let b = t.batches();
+    let s = wire::slot::slot_of(part(0).as_bytes(), 4095);
+    t.step(NodeIn::Line(LineCall::Sub { link: LOCAL, message: &sub_msg(3, 0, true, &[(s, 0)]) }));
+    t.step(NodeIn::Frame { link: LINK, bytes: &framed(&reader_msg(3, &part(0))) });
+    let local = Feed { link: LOCAL, sub: 3, resource: 1, group: 0, to: 4, next: None, owed: true, ask: Ask::From(0) };
+    let remote = Feed { link: LINK, ..local };
+    assert_eq!(t.feeds(), [local, remote], "a feed of its own for each, under its own link");
+    let mut feeds = Vec::new();
+    let mut sent = Vec::new();
+    let reads = [
+        LogRead::From { first: 2, cut: &[] },
+        LogRead::Past { index: 2, batch: &b[0].1, chain: b[0].2 },
+        LogRead::Past { index: 3, batch: &b[1].1, chain: b[1].2 },
+    ];
+    for read in reads {
+        t.step(NodeIn::Log { link: LINK, sub: 3, read });
+        feeds.push(t.feeds());
+        sent.extend(deltas(&t, LINK, 3));
+    }
+    assert_eq!(t.node.faults(), [], "no fault");
+    assert_eq!(t.feeds(), [local], "link 1's feed fed to its end, link 0's as it was");
+    // The last entry below the ring and the ring's own go in one `DELTA`,
+    // the slot at its last sequence.
+    assert_eq!(sent, [(vec![1], 1), (vec![3], 2)], "each entry, then the ring's, sub 3's DELTAs on link 1");
     let rows: BTreeMap<u64, Vec<u8>> = b.iter().map(|(_, batch, chain)| (*chain, batch.clone())).collect();
     assert_eq!(replay(&t, &o, &rows), feeds, "the replay's feeds");
 }

@@ -1090,14 +1090,15 @@ impl Run {
         false
     }
 
-    /// Each feed of the log Node holds that waits for entries, asked of the
-    /// reader once (spec/LOG.md pick 5); one the journal did not hold, again
-    /// once the stream's mark has moved.
+    /// Each feed of the log Node holds that waits for entries and whose
+    /// reader takes more, asked of the reader once (spec/LOG.md picks 5 and
+    /// 8); one the journal did not hold, again once the stream's mark has
+    /// moved.
     fn ask_logs(&mut self) {
-        let (node, chain) = (&self.node, self.chain);
+        let (node, chain, mut asks) = (&self.node, self.chain, Vec::new());
         self.logs.retain(|(a, at)| at.is_none() || node.feeds().any(|f| (f.link, f.sub) == (a.link, a.sub)));
-        let mut asks = Vec::new();
-        for f in node.feeds().filter(|f| f.owed || f.next.is_some_and(|n| n < f.to)) {
+        let takes = |f: &&Feed| node.flow().takes_log(kernel::flow::LinkId { no: f.link, local: f.link == 0 }, f.sub);
+        for f in node.feeds().filter(|f| f.owed || f.next.is_some_and(|n| n < f.to)).filter(takes) {
             match self.logs.iter().find(|(a, _)| (a.link, a.sub) == (f.link, f.sub)) {
                 Some((_, None)) => continue,
                 Some((a, Some(at))) if a == f && *at >= chain => continue,

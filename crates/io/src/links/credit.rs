@@ -35,6 +35,9 @@ pub(super) struct Credit {
     waits: VecDeque<(Outgoing, u64, u64)>,
     /// Form 13 went to the threads, and 14 not yet.
     paused: bool,
+    /// The frame read last held a log reader's own `CREDIT`, so it goes on
+    /// to the sub's thread (spec/LOG.md pick 8); taken at its stop check.
+    pub(super) passes: bool,
     /// Under `group`, the kernel threads handed a `SUB` of the link, each
     /// with its count of subs not ended: those that take forms 13 and 14
     /// (pick 4). With none, as under `one`, thread 0 takes them.
@@ -70,22 +73,20 @@ pub(super) fn offer(c: &mut Conn, link: u32, from: u64, f: Outgoing) -> Option<O
 
 /// A `CREDIT` read on the link, by its body: the link's first is its
 /// window; each later one frees bytes, one past `out` setting it to 0, and
-/// what then fits goes. A log reader's own is no link's: true, it goes on
+/// what then fits goes. A log reader's own is no link's: its frame goes on
 /// to the sub's thread (spec/LOG.md pick 8).
-pub(super) fn told(c: &mut Conn, link: u32, body: &[u8]) -> bool {
-    let bytes = match wire::flow::sub_credit(body) {
-        Ok((0, bytes)) => bytes,
-        Ok(_) => return true,
-        Err(_) => return false,
-    };
+pub(super) fn told(c: &mut Conn, link: u32, body: &[u8]) {
     let cr = c.credit.get_or_insert_with(Box::default);
+    let Ok((0, bytes)) = wire::flow::sub_credit(body) else {
+        cr.passes = true;
+        return;
+    };
     if !cr.windowed {
         (cr.windowed, cr.window) = (true, bytes);
-        return false;
+        return;
     }
     cr.out = cr.out.saturating_sub(bytes);
     drain(c, link);
-    false
 }
 
 /// Under `group`, kernel thread `t` was handed a `SUB` of the link, or

@@ -311,9 +311,8 @@ impl Links {
             // A credit, which the read takes only from a client: a link's,
             // whose count its link thread keeps (spec/SURFACE.md 5.19 pick
             // 2), or a log reader's own, which the hub routes to its sub's
-            // thread (spec/LOG.md pick 8). Node passes each over: `flow`
-            // keeps no reader's count yet.
-            CREDIT => true,
+            // thread, kept for `flow` (spec/LOG.md pick 8).
+            CREDIT => self.keep(link, p.verb, p.flags, body),
             // A Raft verb (SHAPES 7.4), from a member, read
             // under `links.7`'s bound and naming the link's member and this
             // server (spec/SHELL.md 2.6).
