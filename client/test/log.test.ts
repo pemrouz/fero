@@ -634,6 +634,24 @@ test('C4: after an entry a retry sends the reader\'s place, the start never agai
   assert.deepEqual(entries.map((e) => e.rec.value), ['one', 'two', 'three'])
 })
 
+test('C4: on the root from a cursor that names no slot of a group, that group starts at now: its place is its first SNAP\'s, the cursor names it once known, and read again from that cursor the group goes on from there (log-reader.5)', async () => {
+  const { s, data } = await start()
+  const { r } = reader(data, { from: cursorOf(s, [at(slot(K), 3)]) })
+  await settle()
+  const [a, b] = [ofGroup(s, 0), ofGroup(s, 1)]
+  assert.deepEqual([a.sub.cursor, b.sub.cursor], [[at(slot(K), 3)], []])
+  snapOn(s, a, [at(slot(K), 5), at(slot(J), 2)])
+  await go(s)
+  throwsCode(() => r.cursor, 'not-ready')
+  snapOn(s, b, [at(slot(X), 8)])
+  await go(s)
+  assert.equal(r.cursor, cursorOf(s, [at(slot(K), 3), at(slot(X), 8)]))
+  r.disconnect()
+  reader(data, { from: r.cursor })
+  await settle()
+  assert.deepEqual([ofGroup(s, 0).sub.cursor, ofGroup(s, 1).sub.cursor], [[at(slot(K), 3)], [at(slot(X), 8)]])
+})
+
 // ---- C5: the commit object's records, and the depth 2 cut ----
 
 test('C5: a connect commit\'s c.recs() is its run\'s records as Rec, frozen, made once and shared by the links; c.text() their JSON, made once; a partition\'s holds its row\'s alone (commit-object.4)', async () => {

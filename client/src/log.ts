@@ -366,7 +366,8 @@ export class Reader implements Changes<Entry> {
       for (const x of plan.cursor) if (p.covers(x.slot)) p.at.set(x.slot, x.at)
       const start = plan.log.start.kind
       // A cursor's place is its own; the log's start is each slot's first place, one slot standing for its group.
-      if (start === 'place' && plan.cursor.length > 0) this.place(p, p.at.slots())
+      // A group the cursor names no slot of starts at now, placed by its first SNAP.
+      if (start === 'place' && p.at.count > 0) this.place(p, p.at.slots())
       else if (start === 'earliest') this.place(p, [{ slot: slot >= 0 ? slot : firstOf((x) => routes.groupOf(x), g), at: ZERO }])
       this.parts.push(p)
       p.sub = this.subs.open(p, g)
