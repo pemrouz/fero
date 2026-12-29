@@ -10,7 +10,7 @@ import { fero, type ServerOpened } from '../index.ts'
 import { type Entry } from '../derive/derive.ts'
 import { SLOTS, slotOfText } from '../../client/src/codec/slot.ts'
 import { health } from '../shell.ts'
-import { endAll, port, until } from './real.ts'
+import { endAll, ownDir, port, until } from './real.ts'
 
 const scratch = fs.mkdtempSync(join(os.tmpdir(), 'fero-chain-'))
 after(() => {
@@ -19,7 +19,7 @@ after(() => {
 })
 
 test('the second of two derivers in a chain goes on after a stop that missed nothing, once its source has outgrown the ring (subscribe.5)', { timeout: 60_000 }, async () => {
-  const at = { server: true, project: 'chain', hosts: [`127.0.0.1:${await port()}`], me: 0, dir: scratch }
+  const at = { server: true, project: 'chain', hosts: [`127.0.0.1:${await port()}`], me: 0, dir: ownDir(scratch) }
   const [first, second, third] = await Promise.all(['first', 'second', 'third'].map((n) => fero(n, at) as Promise<ServerOpened>)) as [ServerOpened, ServerOpened, ServerOpened]
   await until('each group led', () => health().groups.filter((g) => /^(first|second|third)$/.test(g.name ?? '') && g.role === 'leads').length === 6)
   let ran = 0
