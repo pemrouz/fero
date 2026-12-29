@@ -1235,3 +1235,13 @@ Consequences:
 - One bound holds a client's memory for writes, whatever the grants: at most 512 writes and 64 MiB unanswered.
 - With a grant of 256 to each of two groups, a client can have every one of its 512 out at once and none waiting; a full queue is refused `backpressure` as it is today.
 - API.md's "on top of" reads as this record says; no code changes.
+
+## V5-101 — `credit` reads 1 MB as 1,048,576 bytes (2026-12-29; the owner's answer to SURFACE 7.3 item 36, the lean)
+
+Context: API.md has `changes()` take `credit`, a `Size`, "1 MB by default", the bytes a log reader may have unread before the server pauses it (spec/LOG.md pick 8). A size's units were not fixed for it. The ways were: binary units, as the client's 64 MB queue already reads (SURFACE 5.19 pick 9); decimal units, 1 MB as 1,000,000 bytes; or binary units and a plain number of bytes too.
+
+Decision: `credit` reads its units as binary, 1 KB as 1,024 bytes and 1 MB as 1,048,576. Unset, it is 1 MiB; it may be 64 KiB to 64 MiB, and any other value is `bad-arg` at the call. A plain number is not taken.
+
+Consequences:
+- Every size fero takes reads one way, so `'64 MB'` means the same in the queue and in a reader's credit.
+- The range is a first guess; a later step that measures readers may widen it, by the owner's call.
