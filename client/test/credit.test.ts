@@ -68,7 +68,9 @@ test('C1: a link\'s first CREDIT is its window, 2 MiB, before its first SUB; SUB
   assert.ok(s.closed.includes(link), 'sub 0 is no subscription of the link')
 })
 
-test('C1: with `subscribe.33` off a link puts no window, and its frees put no CREDIT either: a first CREDIT would be taken as its window', async () => {
+test('C1: with `subscribe.33` off a link puts no window, and its frees put no CREDIT either: a first CREDIT would be taken as its window', async (t) => {
+  // A run that switches a rule off itself (RULE_OFF, tools/bite.mjs) keeps it off for the file.
+  if ((process.env.RULE_OFF ?? '') !== '') { t.skip('a rule is off for the run'); return }
   switchOff('subscribe.33')
   try {
     const { s, f } = await start()
