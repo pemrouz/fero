@@ -93,6 +93,19 @@ test('base seed 166 under group: a learner\'s answer on a member link gone since
   }
 })
 
+test('methods seed 643 under shared2: an answer to a restarted leader\'s last life raises no learner\'s match', async () => {
+  // Red before: server 2 restarted, stood at once as group 1's only voter in term 3 and wrote its
+  // own entry at index 10; at tick 79 it stepped peer 2's answers to its last life's appends, up
+  // to that life's entry 10, and promoted peer 2, which did not hold the commit (`promote-now`).
+  const r = new Runner(module, readArgs(['--threads', 'shared2'], {}))
+  try {
+    await r.load()
+    await r.seed('methods', 643)
+  } finally {
+    r.close()
+  }
+})
+
 test('lapse seed 3: the heal waits for client 0\'s owed stop', async () => {
   // Red before: the world settled while client 0's stop was still owed, and client 0 never
   // stopped.
