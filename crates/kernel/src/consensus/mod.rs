@@ -610,9 +610,9 @@ impl Drive {
         self.server(c.node.basic_status().lead_transferee)
     }
 
-    /// Whether a copy of `key` is here.
-    pub(crate) fn holds(&self, key: Key) -> bool {
-        self.copies.contains_key(&key)
+    /// The term of the copy of `key` here, if one is.
+    pub(crate) fn term(&self, key: Key) -> Option<u64> {
+        self.copies.get(&key).map(|c| c.node.basic_status().hard_state.get_term())
     }
 
     /// A copy of each group of a resource starts, on an empty log whose

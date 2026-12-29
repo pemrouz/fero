@@ -1499,8 +1499,8 @@ impl Node {
             }
             let (g, m) = crate::consensus::verbs::read(verb, flags, body, &mut marks)
                 .expect("kernel: a verb the link's read took reads again");
-            if g.group < 2 && d.holds((g.resource, g.group)) {
-                self.grow.answer((g.resource, g.group), crate::consensus::answers(&m), self.now);
+            if let Some(term) = d.term((g.resource, g.group)).filter(|_| g.group < 2) {
+                self.grow.answer((g.resource, g.group), crate::consensus::answers(&m, term), self.now);
                 d.step((g.resource, g.group), m);
             }
         }

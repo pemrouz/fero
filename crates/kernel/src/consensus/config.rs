@@ -82,12 +82,14 @@ pub(crate) fn change_of(e: &pb::Entry) -> Option<MemberChange> {
 
 /// What a message answers of a leader's append (HEAL 2.4, "Answering
 /// now"): the follower's peer id, and the index it matched for an append
-/// it took; none for a message of another kind.
+/// it took; none for a message of another kind, or of a term other than
+/// the copy's `term`, since a restarted leader steps answers to its last
+/// life's appends, and they matched another log.
 #[inline]
-pub(crate) fn answers(m: &pb::Message) -> Option<(u64, Option<u64>)> {
+pub(crate) fn answers(m: &pb::Message, term: u64) -> Option<(u64, Option<u64>)> {
     match m.get_type() {
-        pb::MsgAppResp if !m.get_reject() => Some((m.get_from(), Some(m.get_index()))),
-        pb::MsgAppResp | pb::MsgHeartbeatResp => Some((m.get_from(), None)),
+        pb::MsgAppResp if m.get_term() == term && !m.get_reject() => Some((m.get_from(), Some(m.get_index()))),
+        pb::MsgAppResp | pb::MsgHeartbeatResp if m.get_term() == term => Some((m.get_from(), None)),
         _ => None,
     }
 }
