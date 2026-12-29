@@ -16,9 +16,9 @@
 //!   hand out.
 //! - `promote-now` (`healing-self.14`, `learners.3`): when a leader's log
 //!   takes the entry that makes learner `p` a voter, `p`'s machine has
-//!   written the leader's commit index of the same term, and the leader
-//!   stepped an `APPENDED` of the group from `p` within two ticks
-//!   (`answer.ms`, 2.4).
+//!   written the leader's commit index of the same term, an `APPENDED`
+//!   from `p` that the leader stepped took entries up to it, and the
+//!   leader stepped one within two ticks (`answer.ms`, 2.4).
 //! - `durable`'s voters: each leader's commit, read after each step, with
 //!   its config before the step and after it; an entry is held by a
 //!   majority of one of the two.
@@ -46,13 +46,8 @@ pub(crate) enum Part {
 
 /// What a config makes of `peer`.
 fn part(c: &Config, peer: u64) -> Part {
-    if c.voters.contains(&peer) {
-        Part::Voter
-    } else if c.learners.contains(&peer) {
-        Part::Learner
-    } else {
-        Part::None
-    }
+    let parts = [(&c.voters, Part::Voter), (&c.learners, Part::Learner)];
+    parts.into_iter().find(|(list, _)| list.contains(&peer)).map_or(Part::None, |(_, p)| p)
 }
 
 /// One change of a config: the peer, its part before and after.
@@ -101,8 +96,9 @@ pub struct Configs {
     /// Each copy read, by server and group.
     seen: BTreeMap<(u32, Key), Seen>,
     /// `promote-now`: the tick each server last stepped an `APPENDED` of
-    /// a group from a peer.
-    heard: BTreeMap<(u32, Key, u64), u32>,
+    /// a group from a peer, and the highest index such an answer to
+    /// entries took: what the leader knows the peer holds.
+    heard: BTreeMap<(u32, Key, u64), (u32, u64)>,
     /// `durable`: each group's commits seen, rising: the highest index,
     /// and the config's voters before and after the step, by their place
     /// in `sets`.
@@ -245,9 +241,12 @@ impl FullWorld {
         let now = self.now;
         if let Some(f) = frame {
             for m in wire::frame::messages(f).filter(|m| m.verb == wire::frame::APPENDED) {
-                if let Ok(r) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) {
-                    let h = r.head();
-                    self.configs.heard.insert((server, (h.group.resource, h.group.group), h.from), now);
+                if let Ok(wire::raft::Raft::Appended(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) {
+                    let h = a.head;
+                    let heard =
+                        self.configs.heard.entry((server, (h.group.resource, h.group.group), h.from)).or_default();
+                    let took = a.kind == wire::raft::Kind::Entries && !a.refused;
+                    *heard = (now, if took { heard.1.max(a.index) } else { heard.1 });
                 }
             }
         }
@@ -301,11 +300,13 @@ impl FullWorld {
             let term_at = |k: u32| self.store[ix(k)].written.get(&key)?.entries.get(&commit).map(|e| e.0);
             let held =
                 self.machines.machine_of(p).is_some_and(|m| term_at(m).is_some() && term_at(m) == term_at(server));
-            let heard = self.configs.heard.get(&(server, key, p)).is_some_and(|&t| self.now.saturating_sub(t) <= 2);
+            let answer = self.configs.heard.get(&(server, key, p));
+            let heard = answer.is_some_and(|&(at, _)| self.now.saturating_sub(at) <= 2);
+            let known = answer.is_some_and(|&(_, took)| took >= commit);
             assert!(
-                held && heard,
+                held && known && heard,
                 "monitor: promote-now: machine {server} made peer {p} a voter of group {} (held commit {commit}: {held}, \
-                 answered within two ticks: {heard})",
+                 known to the leader: {known}, answered within two ticks: {heard})",
                 key.1
             );
         }
