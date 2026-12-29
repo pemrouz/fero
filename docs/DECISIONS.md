@@ -1245,3 +1245,12 @@ Decision: `credit` reads its units as binary, 1 KB as 1,024 bytes and 1 MB as 1,
 Consequences:
 - Every size fero takes reads one way, so `'64 MB'` means the same in the queue and in a reader's credit.
 - The range is a first guess; a later step that measures readers may widen it, by the owner's call.
+
+## V5-102 — `c.recs()` on a commit made from rows gives them as sets and removes (2026-12-29; the owner's answer to SURFACE 7.3 item 37, the lean)
+
+Context: a commit's `c.recs()` maps the records that made it to API.md's `Rec` (spec/LOG.md pick 11). A first commit, and the fresh picture a paused state link gets after it skips (5.19), are made from rows, not from records. The ways were: each row there as a whole-row set and each row gone as a remove, as `data` 5's first call gives them; an empty list; or a throw that names the picture.
+
+Decision: where no record made the commit, `c.recs()` gives each row there as a whole-row set and each row gone as a remove, made once and frozen, as for any commit; `c.text()` is their JSON.
+
+Consequences:
+- An app that replays records needs no case for a first commit or a skip: replaying them gives the rows the commit holds.
