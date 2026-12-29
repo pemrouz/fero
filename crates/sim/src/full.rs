@@ -2167,11 +2167,14 @@ impl FullWorld {
     }
 
     /// The notices the server's windows let go at their takes, summed over
-    /// the groups it holds (SURFACE 5.15).
-    fn rows_let_go(&self, server: u32) -> u64 {
+    /// the groups it holds (SURFACE 5.15). Under several threads a take's
+    /// gathers are its takes made ahead, each stepped as its thread passed
+    /// on its wake: what such a gather let go is counted again once a take
+    /// takes it, so the take that hands it lets those rows go too.
+    pub(crate) fn rows_let_go(&self, server: u32) -> u64 {
         let s = &self.servers[ix(server)];
         let held = s.numbers.keys().flat_map(|&n| (0..2u16).filter_map(move |g| s.holder(n, g)?.group(n, g)));
-        held.map(|(g, _)| g.tally().let_go).sum()
+        held.map(|(g, _)| g.tally().let_go).sum::<u64>() + s.hub.ahead.let_go
     }
 
     /// The first entry of a group's log on `server` after `from`, up to
