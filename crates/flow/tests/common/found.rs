@@ -16,6 +16,7 @@ pub const ROWS: Table = &[
     ("a_walk_that_meets_a_cut_ends_expired", a_walk_that_meets_a_cut_ends_expired),
     ("a_found_start_is_placed_as_at_the_call", a_found_start_is_placed_as_at_the_call),
     ("an_end_at_the_logs_last_entry_ends_the_reader", an_end_at_the_logs_last_entry_ends_the_reader),
+    ("a_time_past_a_cut_is_never_skipped_ahead", a_time_past_a_cut_is_never_skipped_ahead),
 ];
 
 /// A time's search below the ring meets Raft's own entries, which have no
@@ -138,6 +139,29 @@ fn an_end_at_the_logs_last_entry_ends_the_reader() -> Result<(), String> {
         let (seqs, _, code) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
         let ok = seqs == (first..=9).collect::<Vec<_>>() && code == Some(wire::code::END) && !l.has(L1, 1);
         check(ok, &format!("{start:?}: {seqs:?} then {code:?}, still there {}", l.has(L1, 1)))?;
+    }
+    Ok(())
+}
+
+/// A time's search over a log cut where the reader reads: a start below
+/// the cut ends `expired`, never skipped ahead to the log's first kept
+/// entry (`subscribe.8`). The cut took indexes 1 to 6, u1's sequences 1
+/// to 3 among them, stamped `T + index`. A search that ends at index 7,
+/// the first kept, cannot tell whether the cut took a batch stamped after
+/// the time, so it ends `expired` too (SURFACE 7.3 item 39); one past it
+/// reads on. Red when the search starts at the first kept entry, as if
+/// nothing below it counted.
+fn a_time_past_a_cut_is_never_skipped_ahead() -> Result<(), String> {
+    let cut = [(slot("u1"), 3), (slot("u2"), 3)];
+    for (time, first) in [(2, None), (5, None), (6, None), (8, Some(5)), (13, Some(8))] {
+        let (mut l, log) = model(20, 1);
+        let fx = reader(&mut l, 1, (&["u1"], &[]), Start::Time(T + time), Until::Never, &[]);
+        let (seqs, _, end) = got(&serve(&mut l, &fx, &log[6..], &cut, 2)?, 1);
+        let ok = match first {
+            Some(q) => seqs == (q..=10).collect::<Vec<_>>() && end.is_none(),
+            None => seqs.is_empty() && end == Some(EXPIRED),
+        };
+        check(ok, &format!("time {time}: got {seqs:?} then {end:?}, want from {first:?}"))?;
     }
     Ok(())
 }

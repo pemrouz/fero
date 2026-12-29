@@ -15,12 +15,15 @@
 //!   for (pick 6): the ring is walked back from now, then the log a top
 //!   part at a time ([`Ask::Top`]); a time is first found by a halving
 //!   search, one entry a probe ([`Ask::From`] of one), then walked back to,
-//!   so the walk has met every entry from the start on. A second `SNAP` of
-//!   no row tells the place before the start: each lens slot's lowest
-//!   sequence the walk met from now to the start, less one, or its
-//!   sequence now. Below a row, from a place before now, the walk goes on
-//!   to the last record at or before the start that gives the lens's whole
-//!   value, or to the log's start, and the feed begins there (pick 6).
+//!   so the walk has met every entry from the start on; a search that ends
+//!   at the log's first kept entry past a cut where the reader reads ends
+//!   `expired`, since the cut's times are not known (`subscribe.8`). A
+//!   second `SNAP` of no row tells the place before the start: each lens
+//!   slot's lowest sequence the walk met from now to the start, less one,
+//!   or its sequence now. Below a row, from a place before now, the walk
+//!   goes on to the last record at or before the start that gives the
+//!   lens's whole value, or to the log's start, and the feed begins there
+//!   (pick 6).
 //! - **Its end** (`log-reader.5`): the first batch past its place, after
 //!   its version's commit, or stamped past its time is not sent, and
 //!   `END` `end` follows the last that is.
@@ -32,7 +35,7 @@
 
 use alloc::boxed::Box;
 use alloc::rc::Rc;
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 use core::cell::{Cell, RefCell};
 
 use rule::rule;
@@ -95,6 +98,9 @@ struct Seek {
     /// not past.
     lo: u64,
     hi: u64,
+    /// The log's first kept index, once a probe met a cut where the
+    /// reader reads; 0 before.
+    gone: u64,
 }
 
 /// A plain value from above a field lens, while the commit before it is
@@ -281,7 +287,7 @@ impl Links {
         let firsts = r.slots.iter().map(|&s| (s, at(s))).collect();
         let below = g.log_to();
         let seek =
-            Seek { find, from, firsts, pending: None, below, part: Vec::new(), started: false, lo: 1, hi: below };
+            Seek { find, from, firsts, pending: None, below, part: vec![], started: false, lo: 1, hi: below, gone: 0 };
         r.seek = Some(Box::new(seek));
         s.set(State::Log);
         g.join((link, sub), s.part());
@@ -316,8 +322,7 @@ impl Links {
     /// The ring's entries, back from now: the start, or the log's top part
     /// below the ring.
     fn walk_ring(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
-        let Some(s) = self.subs.get(&(link, sub)) else { return };
-        let no = s.group;
+        let Some(no) = self.subs.get(&(link, sub)).map(|s| s.group) else { return };
         let Some(g) = self.groups.get(&no) else { return };
         let entries: Vec<Rc<Entry>> = g.ring.from(g.ring.first()).cloned().collect();
         for e in entries.iter().rev() {
@@ -340,12 +345,16 @@ impl Links {
 
     /// A time's next probe, or the walk to the index it found.
     fn probe(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
-        let Some(k) = self.subs.get(&(link, sub)).and_then(|s| s.read.as_ref()?.seek.as_ref()) else { return };
-        if k.lo >= k.hi {
-            return self.seek_to(link, sub, Find::Index(k.lo), fx);
+        let Some(s) = self.subs.get(&(link, sub)) else { return };
+        let Some(k) = s.read.as_ref().and_then(|r| r.seek.as_ref()) else { return };
+        match k.lo {
+            lo if lo < k.hi => self.ask_log(link, sub, lo + (k.hi - lo) / 2 + 1, Ask::From(lo + (k.hi - lo) / 2), fx),
+            // At the log's first kept index past a cut, what the cut took
+            // may have been stamped after the time: the start is gone, as a
+            // count back too far is (`log-reader.3`), and never skipped past.
+            lo if lo == k.gone => self.log_expired(link, sub, s.group, fx),
+            lo => self.seek_to(link, sub, Find::Index(lo), fx),
         }
-        let mid = k.lo + (k.hi - k.lo) / 2;
-        self.ask_log(link, sub, mid + 1, Ask::From(mid), fx);
     }
 
     /// One entry the walk meets, newest first: the index the reader
@@ -508,8 +517,10 @@ impl Links {
             return true;
         }
         match k.find {
+            // The entries below the log's first kept index are gone: the
+            // start is at it or above it.
             Find::Time(_) => {
-                k.lo = k.lo.max(k.below);
+                (k.lo, k.gone) = (k.lo.max(first), if cut { first } else { k.gone });
                 self.probe(link, sub, fx);
             }
             Find::Version(..) => self.log_expired(link, sub, no, fx),
