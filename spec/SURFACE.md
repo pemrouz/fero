@@ -128,7 +128,7 @@ The fold version is to be `data`'s build digest (`fold-version.2`, `data-contrac
 
 ### 2.3 Credits and pacing
 
-**Built** but for the test world's part (5.19). What bounds a slow side:
+**Built** (5.19). What bounds a slow side:
 - a client link that falls 8 MiB behind in `flow`'s queue ends `backpressure` (`subscribe.31`);
 - a kernel thread whose outbox is past 8 MiB takes no ask until down to half (SHELL 2.1, "Back-pressure");
 - a client with 512 writes or 64 MiB unanswered refuses the next plain write `backpressure` (`write-surface.12`; 5.10).
@@ -867,7 +867,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 ### 5.19 Credits and pacing
 
-**Built**: every pick, and `load --credit`. **Not built yet**: the world's patch. **Outstanding** means sent and not yet answered.
+**Built**: every pick, `load --credit` and the test world's part. **Outstanding** means sent and not yet answered.
 
 **What each rule needs.** Picks 1 to 6 hold `subscribe.33`, `.17`, `.19` and `.34`'s state half; 7 and 8 `admission-credits.1`, 10 `.2`, 11 `.3`, 9 `.4`, 12 `srchi-marks.13` at issue. Waiting on A6: `.34`'s log half and `srchi-marks.13`'s reader, each a second site of its marker. On A8: the `timeout` option.
 
@@ -933,7 +933,7 @@ Each step has a short code, which comments, tests and other pages use.
 - A3, all but the row below: rooms (5.9); ttl, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17); streams (5.18).
 - A8, all but the row below: `too-large`, the root, `set(fn)`, the write queue's limit, and `methods-only` on a client (5.10).
 - One notice a row a take (5.15).
-- A5, but for the test world's part: credits and pacing (5.19).
+- A5, but for P4's reading: credits and pacing (5.19).
 - AD, in `data` 5 (2.15), all but the schedule version's raise: the lens, paths found by key, two levels, bytes a row, owned views, the commit object and versions in the diff, three fixes and the build id. fero pins it in [tools/data.mjs](../tools/data.mjs).
 
 **Not built yet:**
@@ -946,8 +946,8 @@ Each step has a short code, which comments, tests and other pages use.
 | A2 | `shape-rule.1` (7.2 item 13); a merge as a batch's item (7.2 item 17); `op.max` and `op.min` on texts, `op.push` and `op.now` (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
 | A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
-| A5 | 5.19's test world part | `pace`, with `credit` and `skip`; 5.19's lines | |
-| A6 | the log over a link, positions, `changes()` with a remove's `reason`, the commit object (2.4) | `log`; `log-exact` | A5 |
+| A5 | P4's reading (5.19's lines) | P4 by `turns.sh` | a filled run's second life opening on v5 |
+| A6 | the log over a link, positions, `changes()` with a remove's `reason`, the commit object (2.4) | `log`; `log-exact` | |
 | A7 | reads, but for the versions of 5.5 (2.5) | the client's tables; `fresh` at a leader | A6, AD; slice 2's settings record for `open.5` |
 | A8 | `methods-only` by the server that receives the write (7.2 item 22); a row past 64 MiB refused where it is issued (`write-surface.4`'s row half, 5.10); a write's `timeout` option (2.6) | the client's and the server's tables | A9's method table |
 | A9 | methods in full (2.7): the method table; reads, `touch`, `set(fn)` and own-group room writes in a handler (7.2 items 20 and 28); `ctx.now()` and `ctx.id()`; the run's stream; leases. Then a method on a row or a partition as a step (2.17) | `methods` for TEST-09; J12, the server page's test of `ctx.now()` and `ctx.id()`; `steps` and `alone` | A7; for the step, A4's hold and AN |
@@ -960,7 +960,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A16 | the ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | A1 to A15 |
 | A17 | the slice's end: each rule's switch turns a named test red, for at least 85 % of them (section 4); the map, the simplify review | the pins on the laptop, and every earlier pin again | all |
 
-A5 is next: A6, A7 and A9 wait on it. A9 can be built in two halves: 2.7 first, and the step (2.17) once A4 is in. A2 and A5 need nothing of each other. A12 can run beside A6 to A9, and A15 beside A10 to A14 once A9 is done.
+A6 is next: A7 and A9 wait on it. A9 can be built in two halves: 2.7 first, and the step (2.17) once A4 is in. A2 and A5 need nothing of each other. A12 can run beside A6 to A9, and A15 beside A10 to A14 once A9 is done.
 
 ## 7. Risks, open points and owner points
 
