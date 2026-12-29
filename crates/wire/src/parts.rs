@@ -88,7 +88,8 @@ pub struct Part {
     pub flags: u8,
     /// Where its legal body lies.
     pub body: Body,
-    /// For an `ASK`: its kind and its stream (fields 2 and 5).
+    /// For an `ASK`: its kind and its stream (fields 2 and 5); none for
+    /// one of kind 6, which only a member sends (SHAPES 7.5).
     pub ask: Option<(AskKind, u64)>,
     /// For an `ASK`: its ask number (field 1), which a call's link must
     /// see rise; 0 for any other verb.
@@ -204,6 +205,9 @@ fn messages(
                 crate::link_heal::read(LISTING, m.flags, m.body)?;
             }
             _ if directory => return Err(Refused::BadVerb),
+            ASK if member && crate::system::is_system_ask(m.body) => {
+                number = crate::system::system_ask(m.flags, m.body)?.ask;
+            }
             ASK => {
                 let (k, n, b) = take_ask(m.flags, m.body, limits, keys, room, out)?;
                 kind = Some(k);

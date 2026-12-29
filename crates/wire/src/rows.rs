@@ -364,4 +364,21 @@ impl<'a> Reader<'a> {
         *self = r;
         Ok(Row { kind: k, chain, group: Group { resource, group }, body })
     }
+
+    /// One row of a group's log journal, read strictly: slice 1's three
+    /// kinds, an entry of any of 6.3's types among them, a member change
+    /// too. The reader moves only when it reads.
+    ///
+    /// # Errors
+    /// As [`Reader::any_journal_row`], and [`Bad::Kind`] for a repair or an
+    /// install row, which a group's store holds (6.7), never this journal.
+    pub fn log_row(&mut self) -> Result<Row<'a>, Bad> {
+        let mut r = *self;
+        let row = r.any_journal_row()?;
+        if row.kind > kind::CUT {
+            return Err(Bad::Kind);
+        }
+        *self = r;
+        Ok(row)
+    }
 }

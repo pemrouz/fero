@@ -13,9 +13,9 @@
 //! transfer, on the leader, 2.6).
 //!
 //! Slice 2's fields on these verbs (spec/HEAL.md 6, "Owed to Node"): the
-//! incarnation is written as 0 and not judged, `APPENDED`'s bit 5 and
-//! `TIMEOUT-NOW`'s bit 0 are written clear and stepped as if clear, and an
-//! `APPEND` that carries a member change closes the link.
+//! incarnation is written as 0 and not judged, and `APPENDED`'s bit 5 and
+//! `TIMEOUT-NOW`'s bit 0 are written clear and stepped as if clear. A
+//! config entry is an entry of type 2, a member change (spec/HEAL.md 2.4).
 
 use alloc::vec::Vec;
 
@@ -84,12 +84,11 @@ pub(crate) fn put(out: &mut Vec<u8>, group: Group, m: &pb::Message) -> bool {
             let entries: &[pb::Entry] = if kind == Kind::Entries { &m.entries } else { &[] };
             let at = verbs::begin_append(out, &a, wire::num::len64(entries));
             for e in entries {
-                assert!(
-                    e.get_type() == pb::EntryNormal,
-                    "kernel: no member change is proposed yet (spec/SHELL.md 2.6)"
-                );
-                let data = e.data.as_deref().filter(|d| !d.is_empty());
-                verbs::put_entry(out, e.get_term(), data.map_or(Data::Empty, Data::Batch));
+                let data = match super::config::change_of(e) {
+                    Some(m) => Data::Member(m),
+                    None => e.data.as_deref().filter(|d| !d.is_empty()).map_or(Data::Empty, Data::Batch),
+                };
+                verbs::put_entry(out, e.get_term(), data);
             }
             verbs::end_append(out, at, &a)
         }
@@ -157,8 +156,7 @@ pub(crate) fn mark(data: &pb::Data) -> Option<Checked> {
 }
 
 /// Whether a member's Raft verb reads under `links.7`'s bound, sent by
-/// `from` to `to`, by peer id; and, for an `APPEND` of entries, whether it
-/// carries no member change, which Node does not step yet, and whether
+/// `from` to `to`, by peer id; and, for an `APPEND` of entries, whether
 /// each entry's batch reads strictly (`batch-checksum.1`; spec/SHELL.md
 /// 2.6): its length, its checksum, its head and every record. The frame's
 /// checksum leaves batches out, so a bad one is caught here, at the link's
@@ -188,8 +186,7 @@ pub(crate) fn check(
             // marks as they were, so no later verb's batch takes one of its.
             let at = marks.len();
             let read = x.entries().all(|e| match e.data {
-                Data::Empty => true,
-                Data::Member(_) => false,
+                Data::Empty | Data::Member(_) => true,
                 Data::Batch(b) => {
                     let read = rule!(
                         "batch-checksum.1",
@@ -247,20 +244,23 @@ pub(crate) fn read(
                     m.r#type = Some(pb::MsgApp);
                     m.entries = x
                         .entries()
-                        .map(|e| pb::Entry {
-                            term: some(e.term),
-                            index: some(e.index),
-                            r#type: None,
-                            // Copied out of the frame, whose buffer the link
-                            // reuses, into the entry's handle, with its mark.
-                            data: e.data.batch().map(|b| {
-                                let mark = marks.next().copied().flatten();
-                                let bytes = b.to_vec();
-                                match mark {
-                                    Some(mark) => pb::Data::new(Marked { bytes, mark }),
-                                    None => pb::Data::from(bytes),
-                                }
-                            }),
+                        .map(|e| match e.data {
+                            Data::Member(c) => super::config::entry(e.index, e.term, c),
+                            _ => pb::Entry {
+                                term: some(e.term),
+                                index: some(e.index),
+                                r#type: None,
+                                // Copied out of the frame, whose buffer the link
+                                // reuses, into the entry's handle, with its mark.
+                                data: e.data.batch().map(|b| {
+                                    let mark = marks.next().copied().flatten();
+                                    let bytes = b.to_vec();
+                                    match mark {
+                                        Some(mark) => pb::Data::new(Marked { bytes, mark }),
+                                        None => pb::Data::from(bytes),
+                                    }
+                                }),
+                            },
                         })
                         .collect();
                 }

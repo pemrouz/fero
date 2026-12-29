@@ -16,6 +16,7 @@
 
 use super::*;
 use kernel::Known;
+use wire::system::{put_group, put_system_ask_of, GroupKind, GroupRecord};
 
 #[test]
 fn n_route_a_hint_gets_done_and_field_12() {
@@ -212,6 +213,44 @@ fn n_route_a_held_seal_goes_with_the_next_step() {
     let held: Vec<usize> = (0..kinds.len()).filter(|&i| kinds[i] == tape::kind::HELD).collect();
     assert_eq!(held.len(), 2, "{kinds:?}");
     assert!(held.iter().all(|&i| kinds[i + 1] == tape::kind::FRAME), "each hold just before its frame: {kinds:?}");
+    t.done();
+}
+
+/// A member's group record (an `ASK` of kind 6, SHAPES 7.5) and a write
+/// in one frame, at the copy that leads the home group: the record goes
+/// in a batch of its own, put just before the seal, so the write is
+/// judged into a batch of its own too and each applies as judged
+/// (spec/HEAL.md 2.5, "What Node does with the output"). Red when the
+/// record goes into the open batch at once: the write joins it, its tail
+/// row is sealed with the next batch, and that batch's apply reads it
+/// past its end.
+#[test]
+fn n_route_a_member_s_group_record_goes_in_a_batch_of_its_own() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.member(2, PEER);
+    t.client(1);
+    let placement = [10, 20, 30];
+    let g = GroupRecord {
+        group: 1,
+        incarnation: 0,
+        voters: &[],
+        learners: &[],
+        leader: 0,
+        placement: &placement,
+        preferred: 0,
+        kind: GroupKind::FirstPlacement,
+        at: 0,
+    };
+    let (mut body, mut m) = (Vec::new(), Vec::new());
+    put_group(&mut body, &g);
+    put_system_ask_of(&mut m, 9, &id(), 0, &body).unwrap();
+    m.extend(w(0, 0, 1).bytes());
+    assert_eq!(t.messages(2, &m), [a(2, 9, DONE).sent()]);
+    assert_eq!(t.proposed().len(), 2, "the write's batch, then the record's");
+    assert_eq!(t.commits(0), [a(2, 0, DONE).version(1).hints(ME_0).sent()]);
+    t.send(1, &[w(1, 0, 2).plain()]);
+    assert_eq!(t.commits(0), [a(1, 1, DONE).version(2).sent()]);
     t.done();
 }
 

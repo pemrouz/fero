@@ -315,6 +315,12 @@ impl Tape {
                         d.fold(&[1]);
                         d.fold_u64(*from);
                     }
+                    RowBody::Member { index, term, change } => {
+                        d.fold(&[3, change.change.code()]);
+                        d.fold_u64(*index);
+                        d.fold_u64(*term);
+                        d.fold_u64(change.peer);
+                    }
                     RowBody::Hard { term, vote, commit } => {
                         d.fold(&[2]);
                         d.fold_u64(*term);

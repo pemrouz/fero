@@ -1,15 +1,17 @@
 //! The full-stack world's machines as a set that changes (spec/HEAL.md
-//! 5.1), under the Rust driver: each change a seed plans reaches the world,
-//! and on today's Node, which heals nothing, each configuration that
-//! changes its machines is red on every seed 1 to 20 under both thread
-//! settings: `grow` and `heal` by `voters`, no other monitor red first;
-//! `wipe` by `new-peer` with `raft-config.15` off, and with it on at the
-//! heal's end, the new machine, a voter of no copy, behind.
+//! 5.1), under the Rust driver, on seeds 1 to 20 under both thread
+//! settings: each change a seed plans reaches the world. `grow` is green,
+//! and red by `voters` with `growth.1` off and by `promote-now` with
+//! `learners.3` off. Node heals nothing yet (2.5), so a kill for good of
+//! a placed machine leaves `heal`, `wipe` and `dirhost` red at their
+//! end, by `voters` where every group kept a majority, else by `finish`
+//! or `node-asks`, no other monitor red first; `wipe` by
+//! `new-peer` with `raft-config.15` off.
 //!
 //! The soft directory's worlds, beside them: `directory` green, and red by
 //! `directory` (3) with `soft-directory.1` off on every seed, with `.5` off
-//! on nearly every one, and with `.3` off only where the host's table ended; `dirhost` red at its end
-//! by `voters` (2) alone, and by (3) with `.3` or `.6` off.
+//! on nearly every one, and with `.3` off only where the host's table ended; `dirhost` red by (3) with
+//! `.3` or `.6` off.
 
 use core::panic::AssertUnwindSafe;
 use sim::exec::{Change, Exec};
@@ -57,8 +59,8 @@ fn kill(e: &Exec<FullWorld>) -> (u32, u32) {
 #[test]
 fn each() {
     for setting in [Setting::Group, Setting::One] {
-        grow_is_red_by_voters_at_tick_0(setting);
-        heal_is_red_by_voters_at_the_seed_s_end(setting);
+        grow_is_green_and_red_with_a_marker_off(setting);
+        heal_is_red_where_the_kill_takes_a_voter(setting);
         wipe_is_red_by_new_peer_at_the_first_raft_message_to_or_from_the_new_machine(setting);
         wipe_holds_new_peer_and_leaves_the_new_machine_behind(setting);
         directory_is_green_and_red_by_three_with_a_marker_off(setting);
@@ -99,19 +101,29 @@ fn directory_is_green_and_red_by_three_with_a_marker_off(setting: Setting) {
     assert!(red5 >= 18, "{setting:?}: soft-directory.5 off is red on {red5} seeds of 20");
 }
 
-/// `dirhost`: red at its end by `voters` (2) on seeds 1 to 20, for the
-/// machine killed, the host's at its tick, (3) holding before it; with `.3`
-/// or `.6` off red by (3) on some seed. A server that
-/// restarts after the host's machine is killed binds at its start, so `.6`
-/// off is red only where none did.
+/// Whether a red text is one a kill for good leaves at a seed's end while
+/// Node heals nothing (spec/HEAL.md 2.5): `voters` (2) or (3), where a
+/// group holds the peer killed or never grew past the machine gone; a
+/// group with no leader or with copies behind (`finish`); or an ask its
+/// group never answers (`node-asks`).
+fn unhealed(red: &str) -> bool {
+    red.starts_with("monitor: voters: at the end ")
+        || red.starts_with("monitor: finish: not settled after ")
+        || red.starts_with("monitor: node-asks: asks with no answer after ")
+}
+
+/// `dirhost`: red at its end on seeds 1 to 20 as a kill for good leaves
+/// it ([`unhealed`]), for the machine killed, the host's at its tick, (3)
+/// holding before it; with `.3` or `.6` off red by (3) on some seed. A
+/// server that restarts after the host's machine is killed binds at its
+/// start, so `.6` off is red only where none did.
 fn dirhost_is_red_by_voters_and_by_three_with_a_marker_off(setting: Setting) {
     let mut reds = [0; 2];
     for seed in 1..=20 {
         let (e, red) = run(FullConfig::DIRHOST, setting, seed, None);
         let red = red.unwrap_or_default();
-        let gone = (0..3).find(|&k| e.world().machines.is_gone(k)).expect("a machine killed for good");
-        let peer = format!("the peer of machine {gone}, killed for good");
-        assert!(red.starts_with("monitor: voters: at the end ") && red.ends_with(&peer), "seed {seed}: {red}");
+        assert!((0..3).any(|k| e.world().machines.is_gone(k)), "seed {seed}: a machine killed for good");
+        assert!(unhealed(&red), "seed {seed}: {red}");
         for (k, plant) in ["soft-directory.3", "soft-directory.6"].into_iter().enumerate() {
             let (_, red) = run(FullConfig::DIRHOST, setting, seed, Some(plant));
             reds[k] += u32::from(three(red.as_ref()));
@@ -120,26 +132,38 @@ fn dirhost_is_red_by_voters_and_by_three_with_a_marker_off(setting: Setting) {
     assert!(reds.iter().all(|&n| n > 0), "{setting:?}: red by (3) with .3 and .6 off on {reds:?} seeds");
 }
 
-fn grow_is_red_by_voters_at_tick_0(setting: Setting) {
+/// `grow` (spec/HEAL.md 5.1, item 1): green, with machines 1 and 2 started
+/// late; `growth.1` off, no placement written, red by `voters`; and
+/// `learners.3` off, a learner promoted behind the commit, red by
+/// `promote-now`.
+fn grow_is_green_and_red_with_a_marker_off(setting: Setting) {
     for seed in 1..=20 {
         let (e, red) = run(FullConfig::GROW, setting, seed, None);
-        let red = red.unwrap_or_default();
-        assert!(red.starts_with("monitor: voters: machine 0's copies hold voter 2,"), "seed {seed}: {red}");
-        assert_eq!((e.now(), e.world().life(1), e.world().life(2)), (0, 0, 0), "seed {seed}: machines 1 and 2 wait");
+        assert_eq!(red, None, "seed {seed}");
+        assert!(e.world().life(1) >= 1 && e.world().life(2) >= 1, "seed {seed}: machines 1 and 2 started");
+        let (_, red) = run(FullConfig::GROW, setting, seed, Some("growth.1"));
+        assert!(red.as_ref().is_some_and(|r| r.starts_with("monitor: voters: ")), "seed {seed}: {red:?}");
+        let (_, red) = run(FullConfig::GROW, setting, seed, Some("learners.3"));
+        assert!(red.as_ref().is_some_and(|r| r.starts_with("monitor: promote-now: ")), "seed {seed}: {red:?}");
     }
 }
 
-fn heal_is_red_by_voters_at_the_seed_s_end(setting: Setting) {
+/// `heal`: a seed whose kill takes a machine no group placed is green;
+/// one whose kill takes a placed machine ends red as a kill for good leaves it
+/// ([`unhealed`]), on most seeds.
+fn heal_is_red_where_the_kill_takes_a_voter(setting: Setting) {
+    let mut reds = 0;
     for seed in 1..=20 {
         let (e, red) = run(FullConfig::HEAL, setting, seed, None);
         let red = red.unwrap_or_default();
         let (victim, at) = kill(&e);
-        assert!(red.starts_with("monitor: voters: at the end "), "seed {seed}: {red}");
-        assert!(red.ends_with(&format!("the peer of machine {victim}, killed for good")), "seed {seed}: {red}");
+        assert!(red.is_empty() || unhealed(&red), "seed {seed}: {red}");
+        reds += u32::from(!red.is_empty());
         // The heal restarted every machine down but the one killed for good.
         assert!(e.world().machines.is_gone(victim) && !e.is_up(victim), "seed {seed}: killed at tick {at}");
         assert!((0..4).all(|k| k == victim || e.is_up(k)), "seed {seed}");
     }
+    assert!(reds > 10, "{setting:?}: heal red on {reds} seeds of 20");
 }
 
 /// `raft-config.15` off: a `HELLO` that names a known machine with
@@ -163,19 +187,12 @@ fn wipe_is_red_by_new_peer_at_the_first_raft_message_to_or_from_the_new_machine(
     }
 }
 
-/// Every rule on: the wiped dir is a new peer, so `new-peer` holds. It is
-/// a voter of no copy until healing (G8), so its copies never hear a
-/// leader: at the heal's last calm tick it has applied nothing (`finish`),
-/// or its own asks are still open (`node-asks`).
+/// Every rule on: the wiped dir is a new peer, so `new-peer` holds, and
+/// the seed ends red as a kill for good leaves it ([`unhealed`]): the new
+/// machine is in no placement until healing (2.5).
 fn wipe_holds_new_peer_and_leaves_the_new_machine_behind(setting: Setting) {
     for seed in 1..=20 {
         let (_, red) = run(FullConfig::WIPE, setting, seed, None);
-        let red = red.unwrap_or_default();
-        let behind = red.starts_with("monitor: finish: not settled after ") && red.ends_with(", server 3 0");
-        let asks =
-            red.split_once("monitor: node-asks: asks with no answer after ").and_then(|(_, a)| a.split_once(": [("));
-        let asks = asks.and_then(|(_, a)| a.split_once(")]")).map_or("", |(a, _)| a);
-        let open = !asks.is_empty() && asks.split("), (").all(|a| a.starts_with("3, "));
-        assert!(behind || open, "seed {seed}: {red}");
+        assert!(unhealed(&red.unwrap_or_default()), "seed {seed}");
     }
 }

@@ -98,10 +98,11 @@ const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 /// spec/SHELL.md 5.1), the server of several kernel threads
 /// (`full_threads.rs`, spec/SHELL.md 2.15), the world's soft directory
 /// (`full_directory.rs`, spec/HEAL.md 5.1) and its store (`full_found.rs`,
-/// 2.3), and no other. So no other file
-/// can hand a plain-side file `wire`'s or the kernel's code, whatever the
+/// 2.3), its machines' peer ids (`full_machines.rs`) and its config
+/// monitors (`full_voters.rs`, 5.1), and no other. So no other file can
+/// hand a plain-side file `wire`'s or the kernel's code, whatever the
 /// manifest says.
-const DRIVES_THE_KERNEL: [&str; 15] = [
+const DRIVES_THE_KERNEL: [&str; 17] = [
     "beside/kernel_copy.rs",
     "kernel_events.rs",
     "full.rs",
@@ -114,7 +115,9 @@ const DRIVES_THE_KERNEL: [&str; 15] = [
     "full_directory.rs",
     "full_found.rs",
     "full_journal.rs",
+    "full_machines.rs",
     "full_trace.rs",
+    "full_voters.rs",
     "replay.rs",
     "replay_hub.rs",
 ];

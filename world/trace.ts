@@ -174,10 +174,10 @@ export const joins = (a: Answered, c: Arrival): boolean => joinKey(a) === joinKe
 export const whereOf = (a: { readonly s: number, readonly l: number, readonly k: number }): string => `server ${a.s} life ${a.l}${a.k === 0 ? '' : ` thread ${a.k}`}`
 /** A sub on a link of one thread: `<server>/<life>/<thread>/<link>/<sub>`. */
 const subKey = (a: { readonly s: number, readonly l: number, readonly k: number }, link: number, sub: number): string => `${a.s}/${a.l}/${a.k}/${link}/${sub}`
-/** The hand-offs a thread takes from another (tape kind 23): 1, 2, 5, 6, 8, and 7 when it says applied. `io` makes the rest itself: 3, 4, 7 with never applied, and 9 to 12. */
+/** The hand-offs a thread takes from another (tape kind 23): 1, 2, 5, 6, 8, 26, and 7 when it says applied. `io` makes the rest itself: 3, 4, 7 with never applied, and 9 to 12. */
 const fromThread = (body: Uint8Array): boolean => {
   const form = body[0] ?? 0
-  return form === 1 || form === 2 || form === 5 || form === 6 || form === 8 || (form === 7 && body[body.length - 1] === 1)
+  return form === 1 || form === 2 || form === 5 || form === 6 || form === 8 || form === 26 || (form === 7 && body[body.length - 1] === 1)
 }
 /** The most milliseconds a hand-off is on its way: a world's, up to 3 ticks (`full_threads.rs`, `carry`); a real one is on its receiver's queue at once. */
 const CARRIED = 3
@@ -964,8 +964,9 @@ const pastEnd = (of: LifeOf, link: number, ask: number | undefined, holds: (k: n
 /**
  * The threads that can have sent a hand-off (spec/SHELL.md 2.15): a leader known (form 1), the
  * group's it names; a half of an open or of a fresh point (5, 6), group 1's; kind 10 gone (8),
- * group 0's; a lapse's (2, 7), either of `#sessions`' two. A group whose open is on no tape names
- * no thread, and then any can.
+ * group 0's; system records (26), group 0's, or group 1's for an ask (index 0, spec/HEAL.md 2.5);
+ * a lapse's (2, 7), either of `#sessions`' two. A group whose open is on no tape names no thread,
+ * and then any can.
  */
 const senders = (of: LifeOf, body: Uint8Array): readonly number[] => {
   const r = new Reader(body)
@@ -973,7 +974,7 @@ const senders = (of: LifeOf, body: Uint8Array): readonly number[] => {
   const number = r.varint()
   // Form 1 names its group by the resource's id and its number.
   if (form === 1) r.take(16)
-  const groups = form === 1 ? [r.u16()] : form === 5 || form === 6 ? [1] : form === 8 ? [0] : [0, 1]
+  const groups = form === 1 ? [r.u16()] : form === 5 || form === 6 ? [1] : form === 8 ? [0] : form === 26 ? [r.varint() === 0 ? 1 : 0] : [0, 1]
   const on = groups.map((g) => of.route.get(`${number}/${g}`))
   return on.includes(undefined) ? of.threads : on as number[]
 }

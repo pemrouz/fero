@@ -8,6 +8,7 @@
 use super::*;
 use crate::exec::{Chaos, Exec, Outside};
 use crate::full::{ClientEvent, FullConfig, ADDRESSES, PROJECT};
+use alloc::collections::BTreeSet;
 use alloc::vec;
 use wire::answer::{DONE, LAPSED, NO_LEADER_HINT, WRONG_CLUSTER};
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, Check, Guard, NO_PATH};
@@ -269,6 +270,19 @@ impl Small {
     /// The hand-offs stepped on a thread of the server's life, by form.
     fn forms(&self, server: u32, thread: u32) -> Vec<u8> {
         self.events(server, thread, |e| if let Event::Hand(h) = e { Some(h.form()) } else { None })
+    }
+
+    /// Each hand-off on the channels of those `of` names lands `by` ticks
+    /// later, and each sent on them after.
+    fn late_ways(&mut self, server: u32, by: u32, of: impl Fn(&Carried) -> bool) {
+        let hub = &mut self.e.world_mut().servers[ix(server)].hub;
+        let ways: BTreeSet<(u32, u32)> = hub.carried.values().filter(|c| of(c)).map(|c| (c.from, c.to)).collect();
+        let late = |due: u32, c: &Carried| if ways.contains(&(c.from, c.to)) { due + by } else { due };
+        hub.carried =
+            core::mem::take(&mut hub.carried).into_iter().map(|((due, n), c)| ((late(due, &c), n), c)).collect();
+        for (_, due) in hub.last.iter_mut().filter(|(way, _)| ways.contains(way)) {
+            *due += by;
+        }
     }
 
     /// Each hand-off on its way lands `by` ticks later.
@@ -671,7 +685,9 @@ fn row_10_a_resource_opens_once_with_both_halves_and_no_call_before_it() {
         s.until(60, waits).then_some((s, link, number))
     });
     let (mut s, link, number) = found.expect("a seed whose form 5 is a tick late");
-    s.late_hands(0, 120);
+    // The half's channel alone: group 1 founds from the home records
+    // group 0's thread hands it (form 26; spec/HEAL.md 2.4).
+    s.late_ways(0, 120, |c| half(c, number));
     s.took.clear();
     assert!(s.until(60, |s| s.knows(0, "later", 1).is_some()), "group 1 leads");
     s.send(link, &[call(1, "later", &part(1), 5), write(2, "later", &[&part(1)], 6, 1)]);
@@ -689,6 +705,24 @@ fn row_10_a_resource_opens_once_with_both_halves_and_no_call_before_it() {
     assert_eq!(wire::num::Reader::new(&opened.1).varint(), Ok(number));
 }
 
+/// A `base` world on `seed` whose groups have two leaders, each group
+/// grown to three voters (spec/HEAL.md 2.4): a server that leads both is
+/// crashed for 60 ticks, and the two left elect.
+fn two_leaders(seed: u64) -> Option<Small> {
+    let mut s = Small::new(FullConfig::BASE, seed);
+    let grown = |s: &Small| s.led("orders") && crate::full_client::voters_end(s.w()).is_none();
+    if !s.until(600, grown) {
+        return None;
+    }
+    let first = s.leader("orders", 0)?;
+    if s.leader("orders", 1) == Some(first) {
+        let back = s.e.now() + 60;
+        assert!(s.e.crash_now(first, back));
+    }
+    let two = |s: &Small| s.e.is_up(first) && s.led("orders") && s.leader("orders", 0) != s.leader("orders", 1);
+    s.until(400, two).then_some(s)
+}
+
 /// The kind 12 items a server's takes gave: each point, and whether it
 /// ended first.
 fn points(s: &Small, server: u32) -> Vec<(u64, u8)> {
@@ -704,12 +738,7 @@ fn points(s: &Small, server: u32) -> Vec<(u64, u8)> {
 #[test]
 fn row_11_a_fresh_point_is_reached_only_when_both_halves_are() {
     for dead in 0..2u16 {
-        let mut s = (1..60)
-            .find_map(|seed| {
-                let mut s = Small::new(FullConfig::BASE, seed);
-                (s.until(200, |s| s.led("orders")) && s.leader("orders", 0) != s.leader("orders", 1)).then_some(s)
-            })
-            .expect("a seed where the groups have two leaders");
+        let mut s = (1..60).find_map(two_leaders).expect("a seed where the groups have two leaders");
         let (gone, stays) = (s.leader("orders", dead).unwrap(), s.leader("orders", 1 - dead).unwrap());
         let at = 3 - gone - stays;
         let number = s.number(at, "orders").expect("open");
@@ -756,7 +785,8 @@ fn row_11_a_fresh_point_after_a_row_made_and_removed_waits_for_no_take() {
 /// before the take. With the client's link.
 fn two_threads_full() -> (Small, u32) {
     let mut s = Small::new(FullConfig::SOLO, 1);
-    assert!(s.until(200, |s| s.led("orders")));
+    // Led, and each group's placement written (spec/HEAL.md 2.4).
+    assert!(s.until(200, |s| s.led("orders") && crate::full_client::voters_end(s.w()).is_none()));
     let number = s.number(0, "orders").expect("open");
     let _ = s.line(0, &Event::Listen { resource: number, on: true, fields: &[0] });
     let link = s.dial(0);

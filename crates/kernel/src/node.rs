@@ -539,6 +539,8 @@ pub struct Node {
     /// its inputs gave in the step.
     pub(crate) machines: crate::members::Machines,
     pub(crate) mfx: crate::members::Fx,
+    /// Each led group's heal (`grow.rs`).
+    pub(crate) grow: crate::grow::Grow,
     /// The server numbers of the hosts with a row, in rising peer id: a
     /// group's members in a resource check's answer (SHAPES 7.5 field 12;
     /// HEAL 2.1).
@@ -709,6 +711,7 @@ impl Node {
             links,
             machines,
             mfx: crate::members::Fx::new(),
+            grow: crate::grow::Grow::new(&o.consensus),
             by_peer: Vec::new(),
             me,
             now: 0,
@@ -970,6 +973,7 @@ impl Node {
                     self.machines_known();
                 }
                 self.member_up(*link, out);
+                self.words_up(*link, hello);
                 if self.links.role(*link) == Some(wire::link::Role::Directory) {
                     self.directory_up(*link, out);
                 }
@@ -1003,6 +1007,7 @@ impl Node {
                 self.fresh_deadlines();
                 self.lapse_writer(out);
                 self.drive.as_mut().expect(IN).tick(self.now);
+                self.grow.tick = true;
                 self.holders();
                 self.machines.tick(self.now, &mut self.mfx);
                 self.pings(out);
@@ -1033,6 +1038,7 @@ impl Node {
                 self.called(*call, input, out);
             }
         }
+        self.machines_changed();
         self.machines_out(out);
         if self.links.fell() {
             self.leader_gone(out);
@@ -1249,6 +1255,7 @@ impl Node {
             }
         }
         self.founded(number, group, fact, out);
+        self.grow_fact((*id, group), fact);
         let mut lapsed = Vec::new();
         match *fact {
             Fact::Apply { entry, .. } => {
@@ -1394,7 +1401,7 @@ impl Node {
             }
             said.clear();
             d.heard = said;
-            if quiet {
+            if !self.heals_step(&mut d, out) && quiet {
                 break;
             }
             self.seal(clock, out);
@@ -1464,6 +1471,7 @@ impl Node {
             Said::Read { index, point } => {
                 self.fact(resource, group, &Fact::Read { index: *index, point: *point }, out);
             }
+            Said::Changed { .. } | Said::Unchanged | Said::Config => self.grow_said((*resource, group), s),
         }
     }
 
@@ -1491,6 +1499,7 @@ impl Node {
             let (g, m) = crate::consensus::verbs::read(verb, flags, body, &mut marks)
                 .expect("kernel: a verb the link's read took reads again");
             if g.group < 2 && d.holds((g.resource, g.group)) {
+                self.grow.answer((g.resource, g.group), crate::consensus::answers(&m), self.now);
                 d.step((g.resource, g.group), m);
             }
         }

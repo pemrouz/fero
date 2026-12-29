@@ -274,10 +274,11 @@ const CASES: &[(&str, Case)] = &[
     ("tape-hand-gather", Case::Event(Event::Hand(Hand::Gather))),
     ("tape-hand-known", Case::Event(Event::Hand(Hand::Known { sessions: SESSIONS_TWO }))),
     ("tape-hand-taken", Case::Event(Event::Hand(Hand::Taken))),
+    ("tape-hand-records", Case::Event(Event::Hand(Hand::Records { resource: 3, index: 300, records: &[9, 8, 7] }))),
     ("bad-tape-hand-form-0", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-form-13", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-form-23", BadEvent(Bad::HandOff)),
-    ("bad-tape-hand-form-26", BadEvent(Bad::HandOff)),
+    ("bad-tape-hand-form-27", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-open-code-4", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-group-2", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-half-reserved", BadEvent(Bad::HandOff)),
@@ -552,6 +553,12 @@ mod json {
             }
             Hand::Gather => "\"form\":\"gather\"".to_string(),
             Hand::Taken => "\"form\":\"taken\"".to_string(),
+            Hand::Records { resource, index, records } => format!(
+                "\"form\":\"records\",\"resource\":{},\"index\":{},\"records\":{}",
+                num(resource),
+                num(index),
+                hex(records)
+            ),
             Hand::Known { sessions } => format!("\"form\":\"known\",\"sessions\":{}", hex(sessions)),
         };
         format!("{{\"kind\":\"hand\",{body}}}")

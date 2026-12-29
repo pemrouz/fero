@@ -492,7 +492,7 @@ fn starts(bytes: &[u8]) -> Vec<usize> {
     if r.journal_segment().is_ok() {
         loop {
             out.push(bytes.len() - usize::try_from(r.left()).unwrap_or(0));
-            if r.journal_row().is_err() {
+            if r.log_row().is_err() {
                 break;
             }
         }
@@ -738,6 +738,7 @@ fn the_reader_keeps_up_with_the_segments() -> Result<(), String> {
         for row in held.iter().filter(|r| r.group == GA) {
             match &row.body {
                 RowBody::Entry { index, term, batch } => log.push((*index, *term, batch.clone())),
+                RowBody::Member { index, term, .. } => log.push((*index, *term, Vec::new())),
                 RowBody::Cut { from } => log.retain(|e| e.0 < *from),
                 RowBody::Hard { .. } => {}
             }

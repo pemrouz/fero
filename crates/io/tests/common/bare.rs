@@ -152,8 +152,8 @@ impl Proc {
             .is_some_and(|l| l.starts_with("lead"))
     }
 
-    /// Each group row's `<group>:<voters>/<learners>`, from a `voters`
-    /// line asked now; none when it does not come in `WAIT`.
+    /// Each group row's `<group>:<voters>/<learners>:<role>`, from a
+    /// `voters` line asked now; none when it does not come in `WAIT`.
     pub fn voters(&mut self) -> Option<Vec<String>> {
         let seen = self.lines().len();
         self.tell("voters");
@@ -167,6 +167,19 @@ impl Proc {
             got.is_some()
         });
         got
+    }
+
+    /// Whether each group this server holds has `voters` voters and no
+    /// learner (spec/HEAL.md 2.4), as a `voters` line asked now says.
+    pub fn grown(&mut self, voters: usize) -> bool {
+        let full = format!(":{voters}/0");
+        self.voters().is_some_and(|v| !v.is_empty() && v.iter().all(|g| counts(g).ends_with(&full)))
+    }
+
+    /// Whether this server holds `groups` copies and leads each, as a
+    /// `voters` line asked now says.
+    pub fn leads_all(&mut self, groups: usize) -> bool {
+        self.voters().is_some_and(|v| v.len() == groups && v.iter().all(|g| g.ends_with(":lead")))
     }
 
     /// The last `at` line: applied and commit of group 0, then of group 1.
@@ -220,8 +233,12 @@ const TRIES: usize = 5;
 /// with its own `env`, and waited for until each says `up`. `ports` frees
 /// its sockets before the servers bind them, so a socket of another test
 /// can take one between; a start that fails with `Address already in use`
-/// is tried again on fresh ports, at most `TRIES` times in all. When the
-/// wait ends with servers not up, each one's error stream is in the panic.
+/// is tried again on fresh ports, emptied dirs and an emptied store, at
+/// most `TRIES` times in all: a dir keeps its groups' configs, whose voters
+/// are the peers of the last addresses (spec/HEAL.md 2.4, "The config"),
+/// and the store the ids the last servers founded (2.3). Then it waits
+/// until each group has grown to as many voters as there are servers.
+/// When a wait ends short, each one's error stream is in the panic.
 pub fn cluster_up<'a>(dirs: &[&Path], env: impl Fn(usize) -> Vec<(&'a str, &'a str)>) -> (Vec<String>, Vec<Proc>) {
     cluster_up_on(dirs, env, ports)
 }
@@ -235,10 +252,23 @@ pub fn cluster_up_on<'a>(
 ) -> (Vec<String>, Vec<Proc>) {
     let taken = |ps: &[Proc]| ps.iter().any(Proc::port_taken);
     for attempt in 1..=TRIES {
+        if attempt > 1 {
+            for d in dirs {
+                std::fs::remove_dir_all(d).and_then(|()| std::fs::create_dir_all(d)).expect("a dir emptied");
+                let _ = std::fs::remove_dir_all(d.parent().unwrap_or(d).join("objects"));
+            }
+        }
         let hosts = fresh(dirs.len());
-        let procs: Vec<Proc> = dirs.iter().enumerate().map(|(i, d)| Proc::start(d, &hosts, i, &env(i))).collect();
+        let mut procs: Vec<Proc> = dirs.iter().enumerate().map(|(i, d)| Proc::start(d, &hosts, i, &env(i))).collect();
         until(|| procs.iter().all(Proc::up) || taken(&procs));
         if procs.iter().all(Proc::up) {
+            // Each group is founded on one server and grows (HEAL 2.4): the
+            // rows start from all of them voting.
+            let n = dirs.len();
+            if !until(|| procs.iter_mut().all(|p| p.grown(n))) {
+                let said: Vec<_> = procs.iter_mut().map(|p| (p.voters(), p.errs())).collect();
+                panic!("each group grows to {n} voters: {said:?}");
+            }
             return (hosts, procs);
         }
         if !taken(&procs) || attempt == TRIES {
@@ -250,6 +280,11 @@ pub fn cluster_up_on<'a>(
         }
     }
     unreachable!("the last try returns or panics")
+}
+
+/// A `voters` row's `<group>:<voters>/<learners>`, its role left out.
+pub fn counts(row: &str) -> &str {
+    row.rsplit_once(':').map_or(row, |(c, _)| c)
 }
 
 /// Waits until `what` holds, at most `WAIT`: whether it did.
@@ -323,6 +358,9 @@ pub fn logs(rows: &[Row]) -> BTreeMap<Key, Log> {
         match &r.body {
             RowBody::Entry { index, term, batch } => {
                 log.insert(*index, (*term, batch.clone()));
+            }
+            RowBody::Member { index, term, .. } => {
+                log.insert(*index, (*term, Vec::new()));
             }
             RowBody::Cut { from } => {
                 let _ = log.split_off(from);

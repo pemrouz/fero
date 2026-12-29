@@ -667,7 +667,7 @@ mod tests {
         // The thread's own rows, each its place in the life's view.
         let own: Vec<usize> = (0..rows.len())
             .filter(|&c| {
-                let row = wire::Reader::new(rows[c]).journal_row().expect("a row reads");
+                let row = wire::Reader::new(rows[c]).log_row().expect("a row reads");
                 o.setting == Setting::One || (c + 1 >= ix64(first) && groups.contains(&row.group))
             })
             .collect();
@@ -769,7 +769,9 @@ mod tests {
                 SENT_APPLY => 35 + word(i + 31),
                 SENT_HAND => {
                     n += 1;
-                    assert!(view[i + 5] < 3 && (1..=12).contains(&view[i + 20]), "a hand-off's record");
+                    let form = view[i + 20];
+                    let known = (1..=12).contains(&form) || form == wire::tape::hand::RECORDS;
+                    assert!(view[i + 5] < 3 && known, "a hand-off's record");
                     20 + word(i + 16)
                 }
                 k => panic!("a record of kind {k}"),

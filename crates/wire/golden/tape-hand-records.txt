@@ -1,0 +1,8 @@
+= {"form":"tape-event","event":{"kind":"hand","form":"records","resource":"3","index":"300","records":"090807"}}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+08                       # SHAPES 10.4 field 2 length: varint, 8 bytes of body
+1a                       # SHAPES 10.4 body: form u8: 26, system records
+03                       # SHAPES 10.4 body: the resource number varint, 3
+ac 02                    # SHAPES 10.4 body: the entry's index varint, 300
+03                       # SHAPES 10.4 body: the records' length varint, 3
+09 08 07                 # SHAPES 10.4 body: the records' bytes

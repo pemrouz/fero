@@ -203,6 +203,9 @@ export interface GroupHealth {
   readonly leader: number
   readonly commit: number
   readonly applied: number
+  /** How many voters and learners the copy's config names (spec/HEAL.md 2.4). */
+  readonly voters: number
+  readonly learners: number
 }
 
 /** Call 4 read whole: the journal's durable mark, each group, each member link up; and each open that waits for a holder. */
@@ -247,8 +250,8 @@ export const isUp = (h: Health | null): h is Health =>
 
 /**
  * Call 4's bytes (SHAPES 10.5's least) read into a `Health`: a row of kind 3 is the durable
- * mark, kind 1 a group (its resource's id, its number, its role, then its term, leader, commit
- * and applied), kind 2 a member link up. `nameOf` names a resource by its id when this life has
+ * mark, kind 1 a group (its resource's id, its number, its role, then its term, leader, commit,
+ * applied and its config's voter and learner counts), kind 2 a member link up. `nameOf` names a resource by its id when this life has
  * it open. A row of a kind this reader does not know is passed over: call 4 may grow. No row
  * names a wait: `health()` adds the main thread's.
  */
@@ -270,6 +273,7 @@ export const decodeHealth = (bytes: Uint8Array, nameOf: (id: Uint8Array) => stri
         name: nameOf(raw) ?? null, id, group,
         role: role === 1 ? 'leads' : role === 2 ? 'follows' : 'none',
         term: body.varint(), leader: body.varint(), commit: body.varint(), applied: body.varint(),
+        voters: body.u8(), learners: body.u8(),
       })
     } else if (kind === 2) links.push(body.u32())
   }

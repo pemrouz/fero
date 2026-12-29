@@ -97,17 +97,20 @@ fn storage(
 }
 
 impl Log {
-    /// An empty log of a group whose voters are `voters`, by Raft id.
-    pub(crate) fn new(voters: &[u64]) -> Log {
-        let conf_state = pb::ConfState { voters: voters.to_vec(), ..Default::default() };
+    /// An empty log of a group whose config is `conf_state`.
+    pub(crate) fn new(conf_state: pb::ConfState) -> Log {
         Log(Rc::new(RefCell::new(storage(conf_state, (0, 0), None, &[]))), Rc::new(RefCell::new(Sizes::default())))
     }
 
     /// A log restored from the journal (spec/SHELL.md 2.6): its floor at
-    /// `floor`, an index and its term, the hard state `hard`, and the
-    /// entries above the floor.
-    pub(crate) fn restored(voters: &[u64], floor: (u64, u64), hard: pb::HardState, entries: &[pb::Entry]) -> Log {
-        let conf_state = pb::ConfState { voters: voters.to_vec(), ..Default::default() };
+    /// `floor`, an index and its term, the hard state `hard`, the entries
+    /// above the floor, and the config the floor's entries left.
+    pub(crate) fn restored(
+        conf_state: pb::ConfState,
+        floor: (u64, u64),
+        hard: pb::HardState,
+        entries: &[pb::Entry],
+    ) -> Log {
         let ms = storage(conf_state, floor, Some(hard), &[entries]);
         let mut sizes = Sizes::default();
         for e in entries {

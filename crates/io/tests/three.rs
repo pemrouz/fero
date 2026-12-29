@@ -43,7 +43,7 @@ use std::time::{Duration, Instant};
 
 use ::io::load::{self, Load};
 use common::bare::{
-    boot_dir, cluster_up, cluster_up_on, group0, load_on, logs, tokens, until, Draw, Proc, NAME, PROJECT, WAIT,
+    boot_dir, cluster_up, cluster_up_on, counts, group0, load_on, logs, tokens, until, Draw, Proc, NAME, PROJECT, WAIT,
 };
 use common::server::ports;
 use common::Scratch;
@@ -65,16 +65,15 @@ fn three_servers_started_one_by_one_grow_each_group_to_three_voters() {
             assert!(until(|| procs[0].leads(0) && procs[0].leads(1)), "the first server leads both groups");
             assert_eq!(
                 procs[0].voters().as_deref(),
-                Some(&["0:1/0", "1:1/0"].map(String::from)[..]),
+                Some(&["0:1/0:lead", "1:1/0:lead"].map(String::from)[..]),
                 "alone, one voter"
             );
         }
     }
-    let three = ["0:3/0", "1:3/0"].map(String::from);
     let mut last = Vec::new();
     let grown = until(|| {
         last = procs.iter_mut().map(|p| p.voters().unwrap_or_default()).collect();
-        last.iter().all(|v| v[..] == three[..])
+        last.iter().all(|v| v.iter().map(|g| counts(g)).eq(["0:3/0", "1:3/0"]))
     });
     assert!(grown, "each group three voters on each server: {last:?}");
     for p in procs {
@@ -154,16 +153,29 @@ fn three_servers_keep_counting_through_twenty_kills() {
     assert!(done.len() > 200, "seed {seed}: only {} writes answered", done.len());
 }
 
-/// Three servers on a 200 ms flush, `env` set on each, killed together
-/// once `answers` writes are answered: for each server, how many times
-/// its rows hold the last write answered.
+/// Three servers on a 200 ms flush, killed together once `answers` writes
+/// are answered, with the plant on if `plant`: for each server, how many
+/// times its rows hold the last write answered.
+///
+/// The duty is a majority of three, so the plant goes on only once each
+/// group has grown to three voters (HEAL 2.4), each server started again
+/// with it: a learner catching up reads old entries back from the
+/// leader's journal, and with the mark posted early that read can name
+/// rows not yet on disk.
 fn kill_all_after(answers: u64, plant: bool) -> Vec<u64> {
     let dirs: Vec<Scratch> = Scratch::cluster(3);
-    let mut env = vec![("FERO_BARE_FLUSH_MS", "200")];
-    if plant {
-        env.push(("FERO_BARE_EARLY", "1"));
-    }
+    let env = vec![("FERO_BARE_FLUSH_MS", "200")];
     let (hosts, mut procs) = cluster_up(&paths(&dirs), |_| env.clone());
+    if plant {
+        let planted = [env.as_slice(), &[("FERO_BARE_EARLY", "1")]].concat();
+        for p in &mut procs {
+            p.kill();
+        }
+        procs = (0..3).map(|i| Proc::start(dirs[i].path(), &hosts, i, &planted)).collect();
+        assert!(until(|| procs.iter().all(Proc::up)), "the three up again, planted");
+        let up = until(|| procs.iter_mut().all(|p| p.grown(3)));
+        assert!(up, "each group holds three voters again: {:?}", procs.iter().map(Proc::errs).collect::<Vec<_>>());
+    }
     assert!(until(|| procs.iter().any(|p| p.leads0().is_some())), "a leader of group 0");
     let l = load_on(&hosts, 1, 0xd07e, false);
     let shown = Arc::clone(&l.shown);

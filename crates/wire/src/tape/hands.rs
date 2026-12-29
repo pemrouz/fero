@@ -43,6 +43,10 @@ pub mod hand {
     pub const KNOWN: u8 = 24;
     /// A take made ahead is taken, from the line's hub.
     pub const TAKEN: u8 = 25;
+    /// A home entry's system records, from group 0's thread to group 1's;
+    /// or a group record asked of the home group, from group 1's thread
+    /// to group 0's (spec/HEAL.md 2.5).
+    pub const RECORDS: u8 = 26;
 }
 
 /// One hand-off (SHAPES 10.4, kind 23): what crosses from one kernel thread
@@ -170,6 +174,18 @@ pub enum Hand<'a> {
         /// The sessions.
         sessions: &'a [u8],
     },
+    /// Form 26: system records of a resource, a `varint` length then the
+    /// records back to back as a batch holds them: the home entry at
+    /// `index` applied them; at index 0, they are a group record asked of
+    /// the home group.
+    Records {
+        /// The resource number.
+        resource: u64,
+        /// The home entry's index, 0 for an ask.
+        index: u64,
+        /// The records.
+        records: &'a [u8],
+    },
 }
 
 impl Hand<'_> {
@@ -191,6 +207,7 @@ impl Hand<'_> {
             Hand::Gather => hand::GATHER,
             Hand::Known { .. } => hand::KNOWN,
             Hand::Taken => hand::TAKEN,
+            Hand::Records { .. } => hand::RECORDS,
         }
     }
 
@@ -206,7 +223,8 @@ impl Hand<'_> {
             | Hand::Gone { resource }
             | Hand::Open { resource, .. }
             | Hand::Close { resource }
-            | Hand::Fresh { resource, .. } => Some(*resource),
+            | Hand::Fresh { resource, .. }
+            | Hand::Records { resource, .. } => Some(*resource),
             _ => None,
         }
     }
@@ -233,6 +251,7 @@ impl Hand<'_> {
             Hand::Fresh { resource, point } => v(*resource) + v(*point),
             Hand::Gather | Hand::Taken => 0,
             Hand::Known { sessions } => len64(sessions),
+            Hand::Records { resource, index, records } => v(*resource) + v(*index) + v(len64(records)) + len64(records),
         }
     }
 }
@@ -298,6 +317,12 @@ pub fn put_hand(out: &mut Vec<u8>, h: &Hand<'_>) {
         }
         Hand::Gather | Hand::Taken => {}
         Hand::Known { sessions } => out.extend_from_slice(sessions),
+        Hand::Records { resource, index, records } => {
+            put_varint(out, *resource);
+            put_varint(out, *index);
+            put_varint(out, len64(records));
+            out.extend_from_slice(records);
+        }
     }
 }
 
@@ -368,6 +393,12 @@ pub(super) fn hand_body<'a>(b: &mut Reader<'a>, keys: &mut Keys) -> Result<Hand<
         hand::GATHER => Hand::Gather,
         hand::KNOWN => Hand::Known { sessions: session_list(b)? },
         hand::TAKEN => Hand::Taken,
+        hand::RECORDS => {
+            let resource = b.varint()?;
+            let index = b.varint()?;
+            let len = b.varint()?;
+            Hand::Records { resource, index, records: b.take(len)? }
+        }
         _ => return Err(Bad::HandOff),
     })
 }

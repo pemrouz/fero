@@ -273,6 +273,12 @@ impl Hash {
                         self.bytes(&[1]);
                         self.bytes(&from.to_le_bytes());
                     }
+                    RowBody::Member { index, term, change } => {
+                        self.bytes(&[3, change.change.code()]);
+                        self.bytes(&index.to_le_bytes());
+                        self.bytes(&term.to_le_bytes());
+                        self.bytes(&change.peer.to_le_bytes());
+                    }
                     RowBody::Hard { term, vote, commit } => {
                         self.bytes(&[2]);
                         self.bytes(&term.to_le_bytes());

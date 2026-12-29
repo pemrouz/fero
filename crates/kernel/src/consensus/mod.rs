@@ -15,11 +15,13 @@
 //! - a `MsgStorageApply` gives its entries to apply, and its answer steps
 //!   back in once Node has applied them.
 
+mod config;
 mod dials;
 pub(crate) mod hush;
 pub(crate) mod log;
 mod peers;
 pub(crate) mod ping;
+mod rows;
 pub(crate) mod verbs;
 
 use alloc::collections::{BTreeMap, VecDeque};
@@ -32,10 +34,14 @@ use rule::rule;
 use wire::num::{ix, ix64, len64};
 use wire::tape::Group;
 
+pub(crate) use self::config::answers;
+pub use self::config::Config;
 pub use self::dials::Dials;
 use self::hush::{Hush, In};
 use self::log::Log;
 use self::peers::Gate;
+pub(crate) use self::rows::rows_of_frame;
+pub use self::rows::{Row, RowBody};
 use crate::input::Entry;
 use crate::members::{Machines, Numbers};
 use crate::quiet::{Quiet, NEVER};
@@ -49,7 +55,7 @@ const TURNS: u32 = 10;
 const TURN_FILL: u64 = 32;
 
 /// An election timeout, in Raft ticks; a heartbeat is one.
-const ELECTION_TICK: u64 = 10;
+pub(crate) const ELECTION_TICK: u64 = 10;
 
 /// FNV-1a 64's start.
 const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -59,97 +65,6 @@ const MAX_SIZE_PER_MSG: u64 = 1 << 20;
 
 /// The most `APPEND`s in flight to one follower.
 const MAX_INFLIGHT_MSGS: i64 = 256;
-
-/// One row Node hands the journal (spec/SHELL.md 2.6): its chain number,
-/// its group, and what it holds. Its bytes are the journal's.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Row {
-    /// Its chain number.
-    pub chain: u64,
-    /// Its group.
-    pub group: Group,
-    /// What it holds.
-    pub body: RowBody,
-}
-
-/// What a journal row holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RowBody {
-    /// An entry: its index, its term and its batch, empty for Raft's own
-    /// entry at a new term.
-    Entry {
-        /// Its index.
-        index: u64,
-        /// Its term.
-        term: u64,
-        /// Its batch.
-        batch: Vec<u8>,
-    },
-    /// The log from `from` on is cut: the entries after it replace a tail.
-    Cut {
-        /// The first index cut.
-        from: u64,
-    },
-    /// The hard state.
-    Hard {
-        /// The term.
-        term: u64,
-        /// The vote, by Raft id; 0 for none.
-        vote: u64,
-        /// The commit index.
-        commit: u64,
-    },
-}
-
-impl Row {
-    /// Its bytes in the journal: SHAPES 6.3's head, then its body (an
-    /// entry's head and batch, a cut's 16 bytes, a hard state's 24). What
-    /// `io` writes, and what Node spends of a thread's free space
-    /// (spec/HEAL.md 2.11).
-    #[must_use]
-    pub fn bytes(&self) -> u64 {
-        u64::from(wire::journal::ROW_HEAD)
-            + match &self.body {
-                RowBody::Entry { batch, .. } => u64::from(wire::journal::ENTRY_HEAD) + len64(batch),
-                RowBody::Cut { .. } => 16,
-                RowBody::Hard { .. } => 24,
-            }
-    }
-}
-
-/// R12's list (SHAPES 10.4, kind 1; spec/SHELL.md 3.3): for each type 1
-/// entry of the `APPEND`s of the frame `bytes`, in the frame's order, the
-/// next of `rows` that is that entry's row, of its group, index, term and
-/// batch, written into `list` as a read-back's chain numbers
-/// ([`wire::tape::put_chains`]'s form). How many, or 0 when an entry has
-/// no such row, or the frame holds no batch. `bytes` is a frame the step
-/// took, or the part of one (kind 25), so its header is not read again.
-pub(crate) fn rows_of_frame(bytes: &[u8], rows: &[Row], list: &mut Vec<u8>) -> u64 {
-    let mut rest = rows.iter();
-    let (mut count, mut last) = (0u64, 0u64);
-    for m in wire::frame::messages(bytes).filter(|m| m.verb == wire::frame::APPEND) {
-        let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) else {
-            return 0;
-        };
-        let group = a.fields.head.group;
-        for e in a.entries() {
-            let Some(batch) = e.data.batch() else { continue };
-            let row = rest.find(|r| {
-                r.group == group
-                    && matches!(&r.body, RowBody::Entry { index, term, batch: b }
-                        if *index == e.index && *term == e.term && b.as_slice() == batch)
-            });
-            let Some(row) = row else { return 0 };
-            if count == 0 {
-                wire::num::put_u64(list, row.chain);
-            } else {
-                wire::num::put_varint(list, row.chain - last);
-            }
-            (count, last) = (count + 1, row.chain);
-        }
-    }
-    count
-}
 
 /// A read-back Node asks of the journal (spec/SHELL.md 2.6, "Read-backs"):
 /// the entries of a group from `first` to `last`, for a voter that waits
@@ -246,6 +161,9 @@ struct Replay {
     tail: VecDeque<Owned>,
     /// Whether an entry applied held a batch.
     batch: bool,
+    /// The config the applied entries left, and each config entry held.
+    config: Config,
+    members: Vec<(u64, wire::rows::MemberChange)>,
 }
 
 /// An entry a copy hands Node: its index, its term and its bytes, the
@@ -276,7 +194,9 @@ impl Owned {
     }
 }
 
-/// What a copy says, as the door's facts, its entries owned.
+/// What a copy says, as the door's facts, its entries owned; of a config
+/// change (spec/HEAL.md 2.4), that one proposed went into the log at an
+/// index, that Raft dropped it, or that the copy applied one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Said {
     Appended { index: u64, term: u64 },
@@ -288,6 +208,9 @@ pub(crate) enum Said {
     Cut { from: u64 },
     Leader { term: u64, leader: Option<u32> },
     Read { index: u64, point: u64 },
+    Changed { index: u64 },
+    Unchanged,
+    Config,
 }
 
 /// With the tally: one thing a step of Node did, in the order Node did it, for the world's `after-lapse` monitor (spec/SHELL.md
@@ -351,6 +274,11 @@ struct Copy {
     turn: Option<u32>,
     due: u64,
     reading: u32,
+    /// Its config, each config entry its log holds by index, and whether
+    /// a change proposed has not shown in the log yet (spec/HEAL.md 2.4).
+    config: Config,
+    confs: Vec<(u64, wire::rows::MemberChange)>,
+    changing: bool,
 }
 
 /// A voter's pin on its read-backs.
@@ -713,16 +641,23 @@ impl Drive {
         }
         for group in (0..2u16).filter(|&g| held[ix(u32::from(g))]) {
             let key = (resource, group);
-            let log = Log::new(&self.voters);
-            self.start(key, log, 0, if gate && group == 0 { Gate::Shut } else { Gate::Open });
+            // Every member a voter only under the dial; else a copy is born
+            // with no config, and a founding one takes its first entry
+            // (spec/HEAL.md 2.4, "The config").
+            let config = if self.dials.members_vote { Config::of(&self.voters) } else { Config::default() };
+            let log = Log::new(config.conf_state());
+            self.start(key, log, (0, config), if gate && group == 0 { Gate::Shut } else { Gate::Open });
             self.said.push((key, Said::Leader { term: 0, leader: None }));
             self.said.push((key, Said::Committed { index: 0 }));
+            if self.founding.contains(&key) {
+                self.bootstrap(key);
+            }
         }
     }
 
-    /// A copy of `key` starts on `log`, applied to `applied`, its gate
-    /// `gate`.
-    fn start(&mut self, key: Key, log: Log, applied: u64, gate: Gate) {
+    /// A copy of `key` starts on `log`, applied to `applied` with the
+    /// config that left, its gate `gate`.
+    fn start(&mut self, key: Key, log: Log, (applied, config): (u64, Config), gate: Gate) {
         let seed = fnv(fnv(fnv(FNV_BASIS, &self.seed), &key.0), &key.1.to_le_bytes());
         let mut c = raft::seeded::config(self.id(), log.clone(), seed);
         c.election_tick = 10;
@@ -764,6 +699,9 @@ impl Drive {
             turn: None,
             due: NEVER,
             reading: 0,
+            config,
+            confs: Vec::new(),
+            changing: false,
         };
         self.stirred.push(key);
         if self.copies.insert(key, copy).is_some_and(|old| old.lt.is_some()) {
@@ -823,15 +761,27 @@ impl Drive {
                     );
                     g.tail.retain(|e| e.index < *from);
                 }
-                RowBody::Entry { index, term, batch } => {
+                RowBody::Entry { index, term, .. } | RowBody::Member { index, term, .. } => {
                     let at = g.tail.back().map_or(g.applied, |e| e.index);
                     assert_eq!(*index, at + 1, "kernel: a restore's entry rows follow each other, after a cut");
-                    let data = (!batch.is_empty()).then(|| pb::Data::from(batch.clone()));
+                    let data = match &row.body {
+                        RowBody::Entry { batch, .. } => (!batch.is_empty()).then(|| pb::Data::from(batch.clone())),
+                        _ => None,
+                    };
+                    if let RowBody::Member { change, .. } = row.body {
+                        g.members.push((*index, change));
+                    }
                     g.tail.push_back(Owned { index: *index, term: *term, data });
                 }
             }
+            if let RowBody::Cut { from } = row.body {
+                g.members.retain(|m| m.0 < from);
+            }
             while g.tail.front().is_some_and(|e| e.index <= g.commit) {
                 let Some(e) = g.tail.pop_front() else { break };
+                if let Some(&(_, m)) = g.members.iter().find(|m| m.0 == e.index) {
+                    g.config.take(m, e.index);
+                }
                 g.batch |= e.data.is_some();
                 g.applied = e.index;
                 g.applied_term = e.term;
@@ -845,23 +795,32 @@ impl Drive {
         let Some(resource) = r.resource else { return };
         for (group, g) in (0u16..).zip(r.groups).filter(|(g, _)| r.held[ix(u32::from(*g))]) {
             let key = (resource, group);
+            let member = |i: u64| g.members.iter().find(|m| m.0 == i).map(|m| m.1);
             let tail: Vec<pb::Entry> = g
                 .tail
                 .iter()
-                .map(|e| pb::Entry { term: Some(e.term), index: Some(e.index), r#type: None, data: e.data.clone() })
+                .map(|e| match member(e.index) {
+                    Some(m) => config::entry(e.index, e.term, m),
+                    None => pb::Entry { term: Some(e.term), index: Some(e.index), r#type: None, data: e.data.clone() },
+                })
                 .collect();
             let hard = pb::HardState { term: Some(g.term), vote: Some(g.vote), commit: Some(g.commit) };
-            let log = Log::restored(&self.voters, (g.applied, g.applied_term), hard, &tail);
+            let config = if self.dials.members_vote { Config::of(&self.voters) } else { g.config };
+            let log = Log::restored(config.conf_state(), (g.applied, g.applied_term), hard, &tail);
             // Restored rows are flushed: a log that applied a batch or holds
             // one may stand.
             let shut = r.gate && group == 0 && !g.batch && log.bytes() == 0;
             let gate = if shut { Gate::Shut } else { Gate::Open };
-            self.start(key, log, g.applied, gate);
+            self.start(key, log, (g.applied, config), gate);
             if let Some(c) = self.copies.get_mut(&key) {
                 c.batched = g.batch;
+                c.confs = g.members;
             }
             self.said.push((key, Said::Leader { term: g.term, leader: None }));
             self.said.push((key, Said::Committed { index: g.commit }));
+            if self.founding.contains(&key) {
+                self.bootstrap(key);
+            }
             self.drain(key);
         }
     }
@@ -1064,16 +1023,26 @@ impl Drive {
         if base.0 >= floor || last < floor {
             return;
         }
+        // A config entry's row reads back with no bytes; the copy holds its
+        // change (spec/HEAL.md 2.4, "The config").
         let es: Vec<pb::Entry> = entries
             .iter()
-            .map(|e| pb::Entry {
-                term: Some(e.term),
-                index: Some(e.index),
-                r#type: None,
-                data: (!e.data.is_empty()).then(|| pb::Data::from(e.data.to_vec())),
+            .map(|e| match c.confs.iter().find(|m| m.0 == e.index) {
+                Some(&(_, m)) => config::entry(e.index, e.term, m),
+                None => pb::Entry {
+                    term: Some(e.term),
+                    index: Some(e.index),
+                    r#type: None,
+                    data: (!e.data.is_empty()).then(|| pb::Data::from(e.data.to_vec())),
+                },
             })
             .collect();
         c.log.below(base, &es);
+    }
+
+    /// The last index a copy's log holds.
+    pub(crate) fn last(&self, key: Key) -> u64 {
+        self.copies.get(&key).map_or(0, |c| c.log.last())
     }
 
     /// Whether some copy here leads.
@@ -1168,7 +1137,7 @@ impl Drive {
     /// copy here is dropped: a peer may open a resource first. A message
     /// Raft refuses is dropped, as etcd's loop drops it.
     pub(crate) fn step(&mut self, key: Key, m: pb::Message) {
-        if self.unasked(&m) {
+        if self.unasked(&m) || !self.votes(key, &m) {
             return;
         }
         self.quiet_steps(key, &m);
@@ -1343,8 +1312,15 @@ impl Drive {
         }
         if let Some(mut m) = apply {
             for e in &m.entries {
-                assert!(e.get_type() == pb::EntryNormal, "kernel: no member change is proposed yet (2.6)");
                 assert_eq!(e.get_index(), c.applied + 1, "kernel: committed entries come in order");
+                if let Some(change) = config::change_of(e) {
+                    // In force once applied, as etcd's are; the group applies
+                    // an empty entry, so its indexes stay whole.
+                    let cs = c.node.apply_conf_change(&config::conf_change(change));
+                    c.config.take(change, e.get_index());
+                    c.log.config(cs);
+                    self.said.push((key, Said::Config));
+                }
                 c.applied = e.get_index();
                 c.batched |= e.data.as_ref().is_some_and(|d| !d.is_empty());
                 self.given += 1;
@@ -1377,10 +1353,11 @@ impl Drive {
     }
 
     /// A test's transfer: a copy that gains the dial's group hands it on,
-    /// while it leads and no transfer runs. A home copy that founds waits
-    /// for its first batch, since a copy that holds none may not stand
-    /// (HEAL 2.3, "The first entry"); each tries up to three times, as the
-    /// copy it goes to may not have flushed it.
+    /// while it leads and no transfer runs, once its config names the
+    /// target a voter (HEAL 2.4, "The config"). A home copy that founds
+    /// waits for its first batch, since a copy that holds none may not
+    /// stand (HEAL 2.3, "The first entry"); each tries up to three times,
+    /// as the copy it goes to may not have flushed it.
     fn transfer(&mut self, key: Key) {
         let Some(at) = self.owed.iter().position(|o| o.0 == key) else { return };
         let Some((group, to)) = self.dials.transfer else { return };
@@ -1393,7 +1370,8 @@ impl Drive {
             self.owed.swap_remove(at);
             return;
         };
-        if c.node.basic_status().lead_transferee == 0 && (c.batched || !self.founding.contains(&key)) {
+        let voter = c.config.voters.contains(&id);
+        if voter && c.node.basic_status().lead_transferee == 0 && (c.batched || !self.founding.contains(&key)) {
             self.owed[at].1 += 1;
             c.node.transfer_leader(id);
         }
@@ -1423,12 +1401,19 @@ impl Drive {
                 self.next += 1;
                 self.said.push((key, Said::Cut { from }));
             }
+            c.confs.retain(|m| m.0 < first);
             for e in &m.entries {
                 // The row's own bytes, copied from the entry's handle: a row
                 // goes to the journal's thread, and a handle (an `Rc`) cannot
                 // (spec/SHELL.md 2.6).
-                let batch = e.get_data().to_vec();
-                let body = RowBody::Entry { index: e.get_index(), term: e.get_term(), batch };
+                let (index, term) = (e.get_index(), e.get_term());
+                let body = match config::change_of(e) {
+                    Some(change) => {
+                        c.confs.push((index, change));
+                        RowBody::Member { index, term, change }
+                    }
+                    None => RowBody::Entry { index, term, batch: e.get_data().to_vec() },
+                };
                 self.rows.push(Row { chain: self.next, group, body });
                 self.next += 1;
             }
@@ -1438,6 +1423,21 @@ impl Drive {
                 self.said.push((key, Said::Cut { from }));
             }
             c.log.append(&m.entries);
+            if c.changing {
+                // The change proposed is this term's last entry: a config
+                // entry, or the empty one Raft puts in its place while a
+                // change is in flight.
+                let term = c.lt.unwrap_or(0);
+                if let Some(e) = m.entries.iter().rev().find(|e| e.get_term() == term) {
+                    let said = if e.get_type() == pb::EntryConfChange {
+                        Said::Changed { index: e.get_index() }
+                    } else {
+                        Said::Unchanged
+                    };
+                    self.said.push((key, said));
+                    c.changing = false;
+                }
+            }
             if c.proposed {
                 let term = c.lt.unwrap_or(0);
                 let mine = |e: &&pb::Entry| e.get_term() == term && e.data.as_ref().is_some_and(|d| !d.is_empty());
@@ -1471,7 +1471,8 @@ impl Drive {
 
 /// An entry, its handle shared.
 fn own(e: &pb::Entry) -> Owned {
-    Owned { index: e.get_index(), term: e.get_term(), data: e.data.clone().filter(|d| !d.is_empty()) }
+    let data = e.data.clone().filter(|d| !d.is_empty() && e.get_type() == pb::EntryNormal);
+    Owned { index: e.get_index(), term: e.get_term(), data }
 }
 
 /// Entries, owned.

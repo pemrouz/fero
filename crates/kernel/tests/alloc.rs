@@ -829,7 +829,7 @@ mod room {
                         fresh_ms: 20,
                         session_ms: 1_500,
                         election_ms: 10,
-                        consensus: Dials { tick_ms: 1, ..Dials::default() },
+                        consensus: Dials { tick_ms: 1, members_vote: true, ..Dials::default() },
                         threads: kernel::Threads::One,
                         ids: crate::KNOWN,
                         one_box: true,
@@ -1064,7 +1064,7 @@ mod room {
 const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("mod.rs", "BTreeMap", 11, false, "the copies, and a leader's matches, pins and reads in flight, by key: grown at an open, a new voter or a read-back; how many rows each resource's copies handed out this life (2 of the 11): grown at a resource's first row"),
     ("mod.rs", "VecDeque::new", 2, false, "the held answers' queue and the restores' queue, made once; they grow to the most held at once"),
-    ("mod.rs", "Vec::new", 18, false, "the drive's lists, made once (12), the copies' voters, empty until they are known (1), the home copies that found, which grow at an open of one (1), the test's transfers owed, which grow only with its dial (1), and its turns, which grow at an open (1), each kept with its room; a tick's list of the voters' progress (1), once a tick; the votes an election asks for and a founder's first appends, held until the rows they rest on are flushed (1)"),
+    ("mod.rs", "Vec::new", 19, false, "the drive's lists, made once (12), the copies' voters, empty until they are known (1), the home copies that found, which grow at an open of one (1), the test's transfers owed, which grow only with its dial (1), and its turns, which grow at an open (1), each kept with its room; a tick's list of the voters' progress (1), once a tick; the votes an election asks for and a founder's first appends, held until the rows they rest on are flushed (1); a copy's config entries, made at its start, grown at a config entry (1)"),
     ("mod.rs", "collect(", 5, false, "a tail at a gain or a drop (2), a read-back's entries (1), a restore's tail (1), the servers' Raft ids at the drive's making (1)"),
     ("mod.rs", ".clone()", 5, false, "a copy's log handle (1); a restore's batches, copied in (1), and its entries' handles (1); an applied entry's handle, a count and no heap block (1); with the tally only, once the world asks, each batch sealed, kept for its `after-lapse` monitor (1; no server's build has it)"),
     ("mod.rs", "to_vec", 2, true, "each entry row's batch, copied out of the entry's handle, since a row goes to the journal's thread and a handle cannot (1, steady, on every copy); a read-back's batches, copied in (1)"),
@@ -1073,10 +1073,13 @@ const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("mod.rs", "mem::take", 6, false, "the kept lists taken out of the drive while it calls itself and put back with their room (5), and a turn's keys while its copies tick (1): no heap block"),
     ("log.rs", "Rc<", 1, false, "the log shared by the copy's RawNode and Node, made at an open"),
     ("log.rs", ".clone()", 1, false, "an entry's data handle kept beside its size for the judge's door: a count on the entry's shared bytes, no heap block"),
-    ("log.rs", "Default::default", 2, false, "a new or a restored log's voters"),
-    ("log.rs", "to_vec", 2, false, "a new or a restored log's voters"),
     ("log.rs", "Vec::new", 1, false, "no entries: an empty list makes no heap block"),
     ("log.rs", "collect(", 1, false, "a read-back's entries below the floor"),
+    ("config.rs", ".clone()", 1, false, "a config's lists in Raft's form, at an open, a restore or a config entry applied"),
+    ("config.rs", "Default::default", 2, false, "Raft's absent fields of a config and of a change: no heap block"),
+    ("config.rs", "Vec::new", 1, false, "a config's learners, none at an open: no heap block"),
+    ("config.rs", "to_vec", 1, false, "a config's voters, at an open under the members' dial"),
+    ("rows.rs", "to_vec", 1, false, "a journal row's batch, copied out as Node's row at boot or a read-back (a shell's call, not Node's step)"),
     ("verbs.rs", "Default::default", 3, false, "a message's absent fields: no heap block"),
     ("verbs.rs", "to_vec", 3, true, "each entry's batch copied out of its frame, whose buffer the link reuses, into the entry's handle: the copy and the handle, two heap calls a batch (1, steady on a follower); a context (2)"),
     ("verbs.rs", "collect(", 1, true, "an APPEND's entries, one list a message (steady on a follower)"),
@@ -1119,7 +1122,7 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
     files.sort();
     assert_eq!(
         files,
-        ["dials.rs", "hush.rs", "log.rs", "mod.rs", "peers.rs", "ping.rs", "verbs.rs"],
+        ["config.rs", "dials.rs", "hush.rs", "log.rs", "mod.rs", "peers.rs", "ping.rs", "rows.rs", "verbs.rs"],
         "a new file of src/consensus/ joins the list"
     );
     let mut found: Vec<(String, &str, u32)> = Vec::new();

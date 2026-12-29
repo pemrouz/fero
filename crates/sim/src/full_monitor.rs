@@ -321,11 +321,14 @@ fn expect(bytes: &[u8], role: Role, list: Option<&[u8]>, keys: &mut Keys) -> Opt
         let ok = match m.verb {
             HELLO | SNAP | DELTA => false,
             ANSWER => role == Role::Member && answer(m.flags, m.body, keys).is_ok(),
+            // A group record, taken from a member alone (SHAPES 7.5), kept as it came.
+            ASK if role == Role::Member && wire::system::system_ask(m.flags, m.body).is_ok() => {
+                asks.extend(mine.then(|| (m.flags, m.body.to_vec())));
+                true
+            }
             ASK => match wire::ask::ask(m.flags, m.body, keys) {
                 Ok(_) => {
-                    if mine {
-                        asks.push((m.flags, m.body.to_vec()));
-                    }
+                    asks.extend(mine.then(|| (m.flags, m.body.to_vec())));
                     true
                 }
                 Err(Refused::LongVarint | Refused::IntAsFloat | Refused::OtherNan) => {
@@ -763,7 +766,8 @@ impl Monitor {
                         }
                     }
                     for (l, flags, body) in node.asks() {
-                        if l != *link {
+                        // A member's group record is no write nor call.
+                        if l != *link || wire::system::is_system_ask(body) {
                             continue;
                         }
                         let a = wire::ask::ask(flags, body, &mut self.keys).expect("an ask taken reads");
@@ -897,6 +901,11 @@ impl Monitor {
                         } else if r == Some(Role::Member) && a.code == DISK_FULL {
                             self.disk_full += 1;
                         }
+                    }
+                    // A group record for the home group's leader, on a
+                    // member link alone (SHAPES 7.5).
+                    ASK if r != Some(Role::Client) && wire::system::is_system_ask(m.body) => {
+                        reads(server, "a group record's ASK", wire::system::system_ask(m.flags, m.body));
                     }
                     ASK => {
                         let a = wire::ask::ask(m.flags, m.body, &mut self.keys).unwrap_or_else(|e| {

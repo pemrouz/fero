@@ -220,6 +220,7 @@ impl Node {
                     r.opened = true;
                 }
             }
+            Hand::Records { resource, index, records } => self.records_in(resource, index, records, out),
             Hand::Dropped { link, sub } => {
                 self.drop_sub(link, sub);
                 hand(&mut self.handing, HandTo::Io, h);

@@ -68,8 +68,8 @@ test('three servers started one at a time grow each group of orders to three vot
     assert.equal(servers.flatMap(rows).filter((g) => g[1] === 'leads').length, 2, 'one leader for each group')
 
     await orders.close()
-    const again = await fero('orders', { hosts, project: 'grow-test' })
-    await until('the early write, read after the third came', () => JSON.stringify(again.data.get()) === JSON.stringify({ early: { n: 1 } }), 30_000)
+    const again = await fero('orders', { hosts, project: 'grow-test' }) as unknown as { data: { early: { get(): Promise<unknown> } }, close(): Promise<boolean> }
+    assert.deepEqual(await again.data.early.get(), { n: 1 }, 'the early write, read after the third came')
     await again.close()
   } finally {
     endAll()

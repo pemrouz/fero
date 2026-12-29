@@ -68,6 +68,7 @@ pub mod found;
 mod fresh;
 pub mod full;
 pub mod group;
+mod grow;
 mod hand;
 mod handoff;
 pub mod heal;
@@ -121,7 +122,7 @@ pub use big::Big;
 pub use chunks::{Chunks, Share};
 #[cfg(feature = "tally")]
 pub use consensus::Done;
-pub use consensus::{Back, CopyView, Dials, Restore, Row, RowBody};
+pub use consensus::{Back, Config, CopyView, Dials, Restore, Row, RowBody};
 #[cfg(feature = "tally")]
 pub use effect::Judged;
 pub use effect::{Again, Answer, CallEnd, CallUp, Effects, HandAnswer, Notice, Reply, Span, Verdict};
