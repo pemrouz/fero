@@ -178,10 +178,10 @@ export class Script {
   /** Every `END` the client sent, in order. */
   readonly ends: { link: number, address: string, end: EndMsg }[] = []
   /**
-   * Every `CREDIT` the client sent, in order (spec/SURFACE.md 5.19 picks 1 and 6): its bytes, and
-   * how many `SUB`s its link had carried before it.
+   * Every `CREDIT` the client sent, in order (spec/SURFACE.md 5.19 picks 1 and 6): its sub number
+   * (0: its link's), its bytes, and how many `SUB`s its link had carried before it.
    */
-  readonly credits: { link: number, address: string, bytes: number, subs: number }[] = []
+  readonly credits: { link: number, address: string, sub: number, bytes: number, subs: number }[] = []
   /** The epoch of the versions the servers give. */
   epoch = 0
   /**
@@ -309,7 +309,7 @@ export class Script {
         if (end.hello === null) throw new Error('the client sent a live link\'s message before its HELLO')
         if (m.verb === SUB) this.#sub(link, end, readSub(m.body))
         else if (m.verb === END) this.#unsub(link, end, readEnd(m.body))
-        else this.credits.push({ link, address: end.address, bytes: readCredit(m.body).bytes, subs: this.subs.filter((x) => x.link === link).length })
+        else this.credits.push({ link, address: end.address, ...readCredit(m.body), subs: this.subs.filter((x) => x.link === link).length })
         continue
       }
       if (m.verb !== ASK) throw new Error(`the client sent verb ${m.verb}`)

@@ -5,9 +5,9 @@
 // is never a promise and awaiting one gives it back (`lens.3`).
 //
 // The verbs: `set(value, opts)`, `remove(opts)` and, on a row, `touch(opts)` (a row's new end, its
-// value kept) write; `get()` reads once and `connect()` keeps a value live (client.ts, reads.ts);
-// `at` is slice 4's (`lens.4`), refused `bad-path`; `changes` and `past` (slice 4) and `scan`
-// (slice 8) are refused `no-such-method` with no trip (2.11), and so is `batch`, which is the
+// value kept) write; `get()` reads once, `connect()` keeps a value live (client.ts, reads.ts) and
+// `changes()` reads the log (log.ts); `at` is slice 4's (`lens.4`), refused `bad-path`; `past` and
+// `scan` are refused `no-such-method` with no trip (2.11), and so is `batch`, which is the
 // handle's (`f.batch`, batch.ts), its hint naming it there. Any other called step is a method call
 // (2.6), its first argument the method's and its second the call's options, which the host checks
 // (call.ts: none is built yet). An assignment is `set` with no answer, and `delete` is `remove`: a
@@ -21,14 +21,17 @@ import { refused } from './error.ts'
 const PROBES = new Set(['then', 'toJSON', 'constructor', '$$typeof', 'asymmetricMatch', 'nodeType', 'subscribe'])
 
 /** The verbs a lens knows; any other called step is a method call. */
-const VERBS = new Set(['set', 'remove', 'touch', 'get', 'connect'])
+const VERBS = new Set(['set', 'remove', 'touch', 'get', 'connect', 'changes'])
 
 /**
- * Verbs of later slices (`changes` and `past` slice 4's, `scan` slice 8's), refused where they are
- * called, with no trip (2.11). A Set, so a name `Object.prototype` holds, such as `toString`, is
- * not found in it.
+ * Verbs not built yet, refused where they are called, with no trip (2.11), each hint naming what
+ * it waits for (spec/LOG.md pick 12). A Map, so a name `Object.prototype` holds, such as
+ * `toString`, is not found in it.
  */
-const LATER: ReadonlySet<string> = new Set(['changes', 'past', 'scan'])
+const LATER: ReadonlyMap<string, string> = new Map([
+  ['past', 'past() reads a partition as it was, from the server\'s snapshots, which are not built yet: read its records with changes({ from }) meanwhile.'],
+  ['scan', 'scan() reads every row once, in pages, which is not built yet: read the rows with get() or connect() meanwhile.'],
+])
 
 /**
  * The operators (API 3.9's list, the `OpName` of its types): fero's own names on the root lens,
@@ -64,6 +67,8 @@ export interface LensHost {
   get(steps: readonly unknown[], args: readonly unknown[]): unknown
   /** `connect()` at `steps`: a live link's handle. A refusal at issue throws. */
   connect(steps: readonly unknown[], args: readonly unknown[]): unknown
+  /** `changes(opts)` at `steps`: a log reader (log.ts). A refusal at issue throws. */
+  changes(steps: readonly unknown[], args: readonly unknown[]): unknown
 }
 
 /** Where the verb of a called lens sits: its last step. */
@@ -111,10 +116,12 @@ export const lens = (host: LensHost, path: readonly string[]): unknown => {
         case 'touch': return host.touch(steps, args[0])
         case 'get': return host.get(steps, args)
         case 'connect': return host.connect(steps, args)
+        case 'changes': return host.changes(steps, args)
         case 'at': throw refused('bad-path', host.name, { key: steps, detail: 'at()', hint: 'Step with the lens itself: at() is not built yet.' })
         default: {
           if (verb === 'batch') throw refused('no-such-method', host.name, { key: steps, detail: 'batch() on a lens', hint: 'Call batch() on the resource\'s handle: f.batch([{ key: [k], value }]).' })
-          if (LATER.has(verb)) throw refused('no-such-method', host.name, { key: steps, detail: `${verb}()`, hint: `${verb}() is not built yet.` })
+          const later = LATER.get(verb)
+          if (later !== undefined) throw refused('no-such-method', host.name, { key: steps, detail: `${verb}()`, hint: later })
           if (steps.length === 0 && OPS.has(verb)) throw refused('no-such-method', host.name, { detail: `the operator ${verb}()`, hint: 'Read the rows with get() or connect(): operators are not built yet.' })
           return host.call(steps, verb, args[0], args[1])
         }

@@ -10,15 +10,19 @@ import { type Resource } from './opens.ts'
 import { type Positions } from './positions.ts'
 import { Reads } from './reads.ts'
 import { Subs } from './subs.ts'
+import { Logs } from './log.ts'
 
 export class Selections {
   readonly #net: Net
   readonly #subs: Subs
   readonly #reads = new Map<string, Reads>()
+  /** The log readers, `changes()` (log.ts). */
+  readonly logs: Logs
 
   constructor(net: Net) {
     this.#net = net
     this.#subs = new Subs(net)
+    this.logs = new Logs(net, this.#subs)
   }
 
   /** The read side of `res`, made at its first use. */
@@ -51,6 +55,7 @@ export class Selections {
 
   /** The resource ended. */
   closed(res: Resource): void {
+    this.logs.closed(res)
     const reads = this.#reads.get(res.name)
     if (reads === undefined || reads.res !== res) return
     reads.end()
@@ -63,19 +68,23 @@ export class Selections {
     return false
   }
 
-  /** Whether a `connect()` link is open on any resource (spec/SHELL.md 2.12). */
+  /** Whether a `connect()` link or a `changes()` reader is open on any resource (spec/SHELL.md 2.12). */
   watching(): boolean {
+    if (this.logs.live) return true
     for (const r of this.#reads.values()) if (r.watching) return true
     return false
   }
 
   // ---- The links ----
 
-  /** Whether the next drain has a `SUB` or an `END` to send. */
-  due(): boolean { return this.#subs.due() }
+  /** Whether the next drain has a `SUB`, an `END` or a log reader's `CREDIT` to send. */
+  due(): boolean { return this.#subs.due() || this.logs.due() }
 
   /** The drain's part. */
-  send(): void { this.#subs.send() }
+  send(): void {
+    this.#subs.send()
+    this.logs.send()
+  }
 
   /** A `SNAP`, `DELTA` or `END` on `link`; false for a late one, dropped. A throw closes the link. */
   message(link: Link, m: Message): boolean {

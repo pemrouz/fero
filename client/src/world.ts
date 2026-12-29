@@ -58,6 +58,12 @@ export const now = (): number => {
  */
 export const dateMs = (v: unknown): number | null => (v instanceof Date ? v.getTime() : null)
 
+/** A time as app code's types give it (a position): only this file names the Date class. */
+export type When = Date
+
+/** A signal that ends a read, as app code's types give it (`changes({ signal })`): only this file names it. */
+export type Stop = AbortSignal
+
 /** A clock that never goes back, in milliseconds, for timers and deadlines: world time under a world. */
 export const mono = (): number => {
   const w = sources()

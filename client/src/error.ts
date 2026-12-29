@@ -88,6 +88,8 @@ export interface ErrorParts {
   path?: readonly PropertyKey[]
   hint?: string
   detail?: string
+  /** On a log read's `expired`: the earliest place the log keeps, as a cursor's text (spec/LOG.md pick 3). */
+  earliest?: string
 }
 
 /** Every failure fero gives app code (`error-shape.1`; API 8). */
@@ -103,6 +105,8 @@ export class FeroError extends Error {
   readonly reason?: string
   readonly cause?: Code
   readonly path?: readonly PropertyKey[]
+  /** On a log read's `expired`: the earliest place the log keeps, a cursor to read from. */
+  readonly earliest?: string
   /** One line: the call to make next. */
   readonly hint: string
   readonly #attempt: AttemptName | null
@@ -119,6 +123,7 @@ export class FeroError extends Error {
     if (p.reason !== undefined) this.reason = p.reason
     if (p.cause !== undefined) this.cause = p.cause
     if (p.path !== undefined) this.path = p.path
+    if (p.earliest !== undefined) this.earliest = p.earliest
     this.hint = p.hint ?? hintOf(p.code)
     this.#attempt = p.attempt ?? null
   }
