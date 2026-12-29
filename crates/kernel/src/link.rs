@@ -308,9 +308,11 @@ impl Links {
             // member, for the relays; a `SUB` and an `END`, for `flow`;
             // each kept in the frame's order.
             ANSWER | SUB | END => self.keep(link, p.verb, p.flags, body),
-            // A link's credit, which the read takes only from a client: the
-            // link thread keeps its count, and Node passes it over
-            // (spec/SURFACE.md 5.19 pick 2).
+            // A credit, which the read takes only from a client: a link's,
+            // whose count its link thread keeps (spec/SURFACE.md 5.19 pick
+            // 2), or a log reader's own, which the hub routes to its sub's
+            // thread (spec/LOG.md pick 8). Node passes each over: `flow`
+            // keeps no reader's count yet.
             CREDIT => true,
             // A Raft verb (SHAPES 7.4), from a member, read
             // under `links.7`'s bound and naming the link's member and this

@@ -885,6 +885,7 @@ Each link thread has its own copy of the routing table (`kernel::hub::Router`), 
 | a Raft verb | its group's thread; none here, the front, which drops it |
 | a `SUB` | its group's thread |
 | an `END` | the thread that holds the sub |
+| a sub's own `CREDIT` | the thread that holds the sub ([LOG.md](LOG.md) pick 8); a link's, the front |
 
 - **A forward's ask number** carries its thread: thread × 2^40, plus a count from 1 on that link (`hub::tag`). An answer whose number names no thread of the table, or that comes on a client link, goes to the front.
 - **A frame in part.** A thread that takes every message of a frame gets the frame whole. Threads that share one get the same buffer with their places in it, and the parts the link thread read (`links.8`) (kind 25).

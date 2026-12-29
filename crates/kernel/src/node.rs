@@ -223,10 +223,11 @@ pub enum NodeIn<'a> {
         /// The frame's header, then the messages taken.
         part: &'a [u8],
     },
-    /// Tape 21: a read of a group's log for a local reader below the ring,
-    /// from outside the kernel (server/DESIGN.md 2.11).
+    /// Tape 21: a read of a group's log for a reader below the ring, from
+    /// outside the kernel (server/DESIGN.md 2.11).
     Log {
-        /// The reader's local link.
+        /// The reader's link: 0 the local link, else a remote one, numbered
+        /// from 1 as `io` numbers them (spec/LOG.md pick 5).
         link: u32,
         /// The reader's sub number.
         sub: u64,

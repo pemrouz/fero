@@ -11,8 +11,8 @@
 //! walked from the group's rows across steps, as its link takes bytes and
 //! within a bound a step, each row as it stood at the picture's start
 //! (client/DESIGN.md 2.10, "A picture across steps"), and a reader below
-//! the ring gets a feed
-//! of the log, which comes from outside the kernel as `NodeIn::Log`. At the
+//! the ring gets a feed of the log, which comes from outside the kernel as
+//! `NodeIn::Log`, its link `flow`'s by number (spec/LOG.md pick 5). At the
 //! step's end `flow`'s frames go after Node's own messages, and its
 //! `Close` closes a link `backpressure` (`subscribe.31`'s half, held by a
 //! row with no switch).
@@ -89,15 +89,17 @@ impl Saved {
 
 /// The one local link call 3 takes in slice 1 (SHAPES 10.1): items of
 /// kinds 1 and 11 name no link, so a second one's could not be told apart
-/// (server/DESIGN.md 2.11).
+/// (server/DESIGN.md 2.11). `io` numbers every remote link from 1, so a
+/// read of the log names its link by number alone (spec/LOG.md pick 5).
 const LOCAL_LINK: u32 = 0;
 
-/// A feed of a group's log for a local reader below the ring, as `flow`
-/// takes it: what the world gives next is a `LogFrom` when one is owed,
-/// and else each `Past` from `next` up to `to`.
+/// A feed of a group's log for a reader below the ring, as `flow` takes
+/// it: what the world gives next is a `LogFrom` when one is owed, and else
+/// each `Past` from `next` up to `to`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Feed {
-    /// The reader's local link.
+    /// The reader's link: 0 the local link, else a remote one by `io`'s
+    /// number (spec/LOG.md pick 5).
     pub link: u32,
     /// The reader's sub number.
     pub sub: u64,
@@ -285,11 +287,13 @@ impl Node {
         self.flowed(None, false);
     }
 
-    /// A read of a group's log for the feed of `link` and `sub`. One for a
-    /// feed Node does not hold is passed over.
+    /// A read of a group's log for the feed of `link` and `sub`, the link
+    /// `flow`'s by its number: 0 the local link, any other remote
+    /// (spec/LOG.md pick 5). One for a feed Node does not hold is passed
+    /// over.
     pub(crate) fn log(&mut self, link: u32, sub: u64, read: &LogRead<'_>) {
         let Some(f) = self.feeds.get_mut(&(link, sub)) else { return };
-        let local = LinkId { no: link, local: true };
+        let on = LinkId { no: link, local: link == LOCAL_LINK };
         let group = group_no(f.resource, f.group);
         match *read {
             LogRead::From { first, cut } => {
@@ -297,16 +301,15 @@ impl Node {
                 if f.next.is_none_or(|n| first > n) {
                     f.next = Some(first);
                 }
-                let slots: Vec<u16> = cut.iter().map(|c| c.0).collect();
-                let seqs: Vec<u64> = cut.iter().map(|c| c.1).collect();
-                self.flow.step(FlowIn::LogFrom { link: local, sub, first, slots: &slots, seqs: &seqs }, &mut self.ffx);
+                let (slots, seqs): (Vec<u16>, Vec<u64>) = cut.iter().copied().unzip();
+                self.flow.step(FlowIn::LogFrom { link: on, sub, first, slots: &slots, seqs: &seqs }, &mut self.ffx);
                 self.flowed(None, true);
             }
             LogRead::Past { index, batch, .. } => {
                 if f.next == Some(index) {
                     f.next = Some(index + 1);
                 }
-                self.flow.step(FlowIn::Past { link: local, sub, batch, applied: index }, &mut self.ffx);
+                self.flow.step(FlowIn::Past { link: on, sub, batch, applied: index }, &mut self.ffx);
                 self.flowed(Some(Fed { group, batch }), true);
             }
         }
