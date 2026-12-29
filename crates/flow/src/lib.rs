@@ -6,7 +6,9 @@
 //! of a `DELTA`: of the whole resource, or, on a partition's link, of the
 //! batch's records of that partition. One in **log mode**, from a reader in the server's own
 //! process over the local link, gets each later batch whole, in offset
-//! order, as a value Node hands up, and no picture. `END` ends either.
+//! order, as a value Node hands up, and no picture; one over a remote link
+//! (selector 4) gets a `SNAP` of no row, then its records from its start
+//! as `DELTA`s. `END` ends any of them.
 //!
 //! One [`Links`] serves every group of a server process. Node owns it and
 //! feeds it inside its own step, so a replay makes every message again. Its
@@ -29,6 +31,8 @@
 //!   batch;
 //! - `log`: a log reader below the ring, fed the log's entries below it
 //!   by Node (`LogFrom`, `Past`), then joined to the ring;
+//! - `reader`: a log reader over a remote link (spec/LOG.md): where its
+//!   start lies, its end, its own credit;
 //! - `snap`: the picture, written from Node's walk of a group's rows as
 //!   they stood at its start, across steps while its link has room
 //!   (`subscribe.31`), cut into parts under a cap (`subscribe.37`); a
@@ -674,9 +678,9 @@ impl Links {
     }
 
     /// A `SUB`. Its checks, in order: a `SUB` naming another resource, a
-    /// mode the link does not take in slice 1 (log mode only on the local
-    /// link, state mode only on a remote one), or a cursor of another epoch
-    /// ends `bad-cursor`; a group not loaded ends `retry`, since its slots
+    /// mode the link does not take (the local link takes log mode but not
+    /// selector 4; a remote one, state mode or selector 4), or a cursor of
+    /// another epoch ends `bad-cursor`; a group not loaded ends `retry`, since its slots
     /// are not known yet; a cursor slot not the group's, a partition not
     /// the group's (a partition's link or a one-time read), or a partition's
     /// cursor slot that is not the partition's, ends `bad-cursor`; a fold

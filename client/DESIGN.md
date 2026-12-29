@@ -386,7 +386,7 @@ Checked in this order:
 
 1. A link past its cap takes none. A number still live is dropped.
 2. An unknown group: `END retry`.
-3. Another resource, a mode that is not the link's (log on the local link alone, state on a remote one), or an epoch past 0: `bad-cursor`.
+3. Another resource, a mode that is not the link's (the local link takes log mode but not selector 4; a remote one, state mode or selector 4), or an epoch past 0: `bad-cursor`.
 4. The group's fold is not loaded, or it faulted: `retry` (`subscribe.1`, `subscribe.4`).
 5. A slot or partition that is not the group's: `bad-cursor`.
 6. The fold is behind the cursor: `retry`, so the reader finds a copy that is not (`subscribe.2`, `subscribe.5`, `subscribe.7`). A slot that a cursor leaves out reads as sequence 0.

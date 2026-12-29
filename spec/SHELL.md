@@ -172,7 +172,7 @@ A restore goes to the reader only once every row the thread has handed out is du
 
 A read-back (Raft's entries below a copy's floor, 2.6) goes to the reader at once: its entries are at or under the applied index, so they are flushed. The answer is the top part of the range, at most 1 MiB of batches and at least one entry.
 
-Not built yet: `flow`'s reads of the log for a local reader below its ring (tape kind 21's first forms, `Node::feeds`). Nothing in `io` serves them.
+A log reader's read of the log (`Node::feeds`) goes to the reader at once too and comes back as tape kind 21: at most 1 MiB of batches and at least one entry, asked only while the reader takes more.
 
 #### What the link thread has read already
 
