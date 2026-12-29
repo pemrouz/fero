@@ -1,1 +1,1 @@
-batch-checksum.1: entry 3 does not read as a batch: BadCrc
+batch-checksum.1: entry 9 does not read as a batch: BadCrc
