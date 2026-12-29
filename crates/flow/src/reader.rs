@@ -563,9 +563,7 @@ impl Links {
     /// The reader's end: `END` `end` after what waits for it.
     fn read_end(&mut self, link: LinkId, sub: u64) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
-        if s.read.take().is_some() {
-            self.readers -= 1;
-        }
+        self.readers -= u32::from(s.read.take().is_some());
         s.state = State::Ending;
         let (no, part) = (s.group, s.part().map(|p| p.0.to_vec()));
         if let Some(g) = self.groups.get_mut(&no) {
@@ -609,14 +607,9 @@ impl Links {
     #[cold]
     #[inline(never)]
     pub(crate) fn seal_readers(&mut self, due: &mut Vec<(LinkId, u64)>, fx: &mut Effects) {
-        let mut readers = Vec::new();
-        due.retain(|at| {
-            let reads = self.subs.get(at).is_some_and(|s| s.read.is_some());
-            if reads {
-                readers.push(*at);
-            }
-            !reads
-        });
+        let (readers, rest): (Vec<_>, Vec<_>) =
+            core::mem::take(due).into_iter().partition(|at| self.subs.get(at).is_some_and(|s| s.read.is_some()));
+        *due = rest;
         for (link, sub) in readers {
             self.ends_in_ring(link, sub);
             let Some(s) = self.subs.get_mut(&(link, sub)) else { continue };

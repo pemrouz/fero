@@ -183,7 +183,10 @@ impl Links {
         let mut dropped = Vec::new();
         let e = g.ring.push(entry, self.dials.ring_cap, &mut g.floor, &mut g.lost, &mut dropped);
         self.counts.batches += 1;
-        let members: Vec<(LinkId, u64)> = g.members.iter().copied().collect();
+        // The members, in a list the links keep, so a batch makes no heap
+        // call for it.
+        let mut members = core::mem::take(&mut self.members);
+        members.extend(g.members.iter().copied());
         // A batch the ring dropped before a remote subscription got it
         // waits in that subscription's queue instead.
         for d in &dropped {
@@ -199,10 +202,12 @@ impl Links {
         // Every live subscription of the group gets the batch. Off, the
         // last one is skipped.
         let n = len64(&members);
-        for (k, (link, sub)) in (0u64..).zip(members) {
+        for (k, &(link, sub)) in (0u64..).zip(&members) {
             let gets = rule!("subscribe.6", k < n, off = k + 1 < n);
             self.hand(link, sub, no, &e, gets, fx);
         }
+        members.clear();
+        self.members = members;
     }
 
     /// Gives one batch to one subscription of group `no`, if it is live:

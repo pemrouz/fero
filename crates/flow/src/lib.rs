@@ -486,6 +486,8 @@ pub struct Links {
     pub(crate) scratch: Vec<(u16, u64, bool)>,
     /// Scratch: a cursor's sequence for each slot.
     pub(crate) cursor: Vec<u64>,
+    /// Scratch: a group's members, as a batch hands them its entry.
+    pub(crate) members: Vec<(LinkId, u64)>,
     /// The places' `DELTA`s the seal under way keeps.
     pub(crate) places: Vec<delta::Place>,
     pub(crate) counts: Counts,
@@ -517,6 +519,7 @@ impl Links {
             keys: Keys::new(),
             scratch: Vec::new(),
             cursor: Vec::new(),
+            members: Vec::new(),
             places: Vec::new(),
             counts: Counts::default(),
         }
