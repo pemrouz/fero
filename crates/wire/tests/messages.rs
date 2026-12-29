@@ -27,7 +27,7 @@ use wire::link::{put_hello, put_ping, Hello, Ping, Role};
 use wire::num::{put_u32, put_varint};
 use wire::raft::{self, AppendHead, Appended, Data, Head as RaftHead, Kind, TimeoutNow, Vote, Voted};
 use wire::record::{put_change_record, put_mark_record, Numbers, MARK_STREAM};
-use wire::rows::{Change, MemberChange};
+use wire::rows::{Change, Conf, MemberChange};
 use wire::tape::Group as RaftGroup;
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Refused, Version};
@@ -349,7 +349,7 @@ fn raft_corpus() -> Vec<Vec<u8>> {
     raft::put_entry(&mut m, 5, Data::Batch(&one));
     raft::put_entry(&mut m, 6, Data::Empty);
     raft::put_entry(&mut m, 6, Data::Batch(&two));
-    raft::put_entry(&mut m, 6, Data::Member(MemberChange { change: Change::Learner, peer: 0x3333 }));
+    raft::put_entry(&mut m, 6, Data::Member(Conf::Simple(MemberChange { change: Change::Learner, peer: 0x3333 })));
     raft::end_append(&mut m, at, &fields).unwrap();
     all.push(core::mem::take(&mut m));
     let at = raft::begin_append(&mut m, &fields, 0);

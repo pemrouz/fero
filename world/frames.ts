@@ -6,8 +6,11 @@ import { Reader } from '../client/src/codec/num.ts'
 
 /** Bit 31 of a frame event's link: the event is in its pointer form. */
 const POINTED = 2 ** 31
-/** `APPEND` (SHAPES 7.4), its flag of a context after its fields, and its entry type of a member change, whose 9 bytes follow its type. */
-const APPEND = 0x12, APPEND_CONTEXT = 1 << 4, MEMBER_CHANGE = 2
+/**
+ * `APPEND` (SHAPES 7.4), its flag of a context after its fields, its entry type of a member change, whose 9 bytes follow its
+ * type, and of a joint one, a count of such changes then each.
+ */
+const APPEND = 0x12, APPEND_CONTEXT = 1 << 4, MEMBER_CHANGE = 2, JOINT_CHANGE = 3
 /** What a server tells the box's directory alone: a resource or itself that it holds, and what it no longer does (SHAPES 11.1). */
 const ANNOUNCE = 0x05, WITHDRAW = 0x06
 /** `PING`'s bits a member's ping alone sets (SHAPES 7.2 field 2): bit 2 its disk full, bit 3 its stop drained. */
@@ -22,9 +25,10 @@ export interface Taken extends Message { readonly place: number }
  * member's ping alone sets, `ANNOUNCE` and `WITHDRAW`. A frame with one of those is walked by its
  * messages' heads, and gives each but the Raft ones. A frame in its pointer form
  * (`pointed`: R12, kind 1's form) has each `APPEND`'s batches left out, so an `APPEND` is walked by its entries,
- * each a term and a type and a member change's 9 bytes, and its context if it has one, since its length counts the batches. A
- * frame taken in part (`list`: kind 25, SHAPES 10.4) holds the messages the thread took alone, the
- * places they had in `list`; its checksum covers messages that are not there, so it is not read.
+ * each a term and a type and a member change's 9 bytes or a joint one's count and changes, and its context if it
+ * has one, since its length counts the batches. A frame taken in part (`list`: kind 25, SHAPES 10.4) holds the
+ * messages the thread took alone, the places they had in `list`; its checksum covers messages that are not
+ * there, so it is not read.
  */
 export const messagesOf = (frame: Uint8Array, pointed = false, list?: readonly number[]): Taken[] => {
   const v = new DataView(frame.buffer, frame.byteOffset, frame.length)
@@ -40,7 +44,9 @@ export const messagesOf = (frame: Uint8Array, pointed = false, list?: readonly n
       r.take(48)
       for (let k = r.varint(); k > 0; k--) {
         r.take(8)
-        if (r.u8() === MEMBER_CHANGE) r.take(9)
+        const type = r.u8()
+        if (type === MEMBER_CHANGE) r.take(9)
+        else if (type === JOINT_CHANGE) r.take(9 * r.u8())
       }
       if ((flags & APPEND_CONTEXT) !== 0) r.take(r.varint())
       at = r.at

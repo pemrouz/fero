@@ -19,10 +19,11 @@
 //! - `APPEND`: the previous log term, the previous log index and the
 //!   commit, each a `u64`; a `varint` count of entries; each entry its term
 //!   (`u64`) and its type (`u8`: 0 Raft's own empty entry, 1 a batch, 2 a
-//!   member change); for type 1 its batch exactly as SHAPES 5.3, whose
-//!   first field is its length; for type 2 the change's kind (`u8`, etcd's
-//!   numbers: 0 add a voter, 1 remove, 3 add a learner) and the peer id
-//!   (`u64`) it names. An entry's index is the previous index plus its
+//!   member change, 3 a joint change); for type 1 its batch exactly as
+//!   SHAPES 5.3, whose first field is its length; for type 2 the change's
+//!   kind (`u8`, etcd's numbers: 0 add a voter, 1 remove, 3 add a learner)
+//!   and the peer id (`u64`) it names; for type 3 a count (`u8`, 2 or 0)
+//!   and that many changes as type 2's, each of kind 0. An entry's index is the previous index plus its
 //!   place, from 1. Flag bit 0: a heartbeat; bit 3: asks for a read index;
 //!   bit 4: a context follows, a `varint` length and its bytes.
 //! - `APPENDED`: the index, the hint index and the hint term, each a `u64`.
@@ -68,8 +69,8 @@ use alloc::vec::Vec;
 
 use crate::batch::EMPTY;
 use crate::frame::{begin_message, end_message, APPEND, APPENDED, TIMEOUT_NOW, VOTE, VOTED};
-use crate::num::{len64, put_u16, put_u64, put_varint, Reader};
-use crate::rows::{Change, MemberChange, MEMBER};
+use crate::num::{ix, len64, put_u16, put_u64, put_varint, Reader};
+use crate::rows::{Change, Conf, MemberChange, JOINT, MEMBER};
 use crate::tape::Group;
 use crate::Refused;
 
@@ -216,8 +217,8 @@ pub enum Data<'a> {
     Empty,
     /// Type 1: a batch, whole as SHAPES 5.3.
     Batch(&'a [u8]),
-    /// Type 2: a member change.
-    Member(MemberChange),
+    /// Type 2 or 3: a config change, one simple change or a joint one.
+    Member(Conf),
 }
 
 impl<'a> Data<'a> {
@@ -410,7 +411,7 @@ pub fn begin_append(out: &mut Vec<u8>, a: &AppendHead<'_>, count: u64) -> u64 {
 
 /// Appends one entry of an `APPEND`: its term, then its type and what it
 /// holds: nothing for type 0, the batch's bytes whole for type 1, the
-/// change's kind and peer id for type 2.
+/// change's bytes for types 2 and 3 ([`Conf::bytes`]).
 pub fn put_entry(out: &mut Vec<u8>, term: u64, data: Data<'_>) {
     put_u64(out, term);
     match data {
@@ -419,10 +420,10 @@ pub fn put_entry(out: &mut Vec<u8>, term: u64, data: Data<'_>) {
             out.push(1);
             out.extend_from_slice(b);
         }
-        Data::Member(m) => {
-            out.push(MEMBER);
-            out.push(m.change.code());
-            put_u64(out, m.peer);
+        Data::Member(c) => {
+            out.push(c.ty());
+            let (bytes, n) = c.bytes();
+            out.extend_from_slice(&bytes[..ix(n)]);
         }
     }
 }
@@ -464,8 +465,8 @@ impl Reader<'_> {
 }
 
 /// One entry's term and what it holds, by structure: its term, its type,
-/// for type 1 the batch by its own length, for type 2 the change. The
-/// terms' bound is the caller's.
+/// for type 1 the batch by its own length, for types 2 and 3 the change.
+/// The terms' bound is the caller's.
 fn entry<'a>(r: &mut Reader<'a>) -> Result<(u64, Data<'a>), Refused> {
     let mut w = *r;
     let term = w.u64()?;
@@ -480,8 +481,22 @@ fn entry<'a>(r: &mut Reader<'a>) -> Result<(u64, Data<'a>), Refused> {
         }
         MEMBER => {
             let change = Change::of(w.u8()?).ok_or(Refused::BadCode)?;
-            Data::Member(MemberChange { change, peer: w.u64()? })
+            Data::Member(Conf::Simple(MemberChange { change, peer: w.u64()? }))
         }
+        JOINT => Data::Member(match w.u8()? {
+            0 => Conf::Leave,
+            2 => {
+                let mut two = [0; 2];
+                for p in &mut two {
+                    if w.u8()? != Change::Voter.code() {
+                        return Err(Refused::BadCode);
+                    }
+                    *p = w.u64()?;
+                }
+                Conf::Enter(two)
+            }
+            _ => return Err(Refused::BadCode),
+        }),
         _ => return Err(Refused::BadCode),
     };
     *r = w;
@@ -687,15 +702,19 @@ pub(crate) fn past_fields(r: &mut Reader<'_>) -> Result<(), Refused> {
     r.take(48).map(drop)
 }
 
-/// Past one entry's term and type, and a member change's 9 bytes (SHAPES
-/// 7.4), as [`past_fields`] walks; gives its type. A batch, type 1, is the
-/// caller's to step past or put in.
+/// Past one entry's term and type, and a config change's bytes (SHAPES
+/// 7.4: a member change's 9, a joint one's count and 9 for each), as
+/// [`past_fields`] walks; gives its type. A batch, type 1, is the caller's
+/// to step past or put in.
 #[inline]
 pub(crate) fn past_entry_head(r: &mut Reader<'_>) -> Result<u8, Refused> {
     r.take(8)?;
     let ty = r.u8()?;
     if ty == MEMBER {
         r.take(9)?;
+    } else if ty == JOINT {
+        let n = r.u8()?;
+        r.take(9 * u64::from(n))?;
     }
     Ok(ty)
 }

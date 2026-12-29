@@ -537,7 +537,8 @@ impl Heal {
         if self.hint != 0 {
             self.hint_stands(f);
         }
-        let mut wait = self.busy.is_some();
+        // A joint config is in flight until Raft's leave of it applies.
+        let mut wait = self.busy.is_some() || f.joint;
         if !wait {
             // HEAL 2.7: a leaving only voter promotes a learner before
             // anything else, so that it can hand the group over.
@@ -787,7 +788,7 @@ impl Heal {
         // `healing-self.4`: a promotion from three voters to four, never
         // from four. Off, from any count.
         if rule!("healing-self.4", len64(v) <= 3, off = true) {
-            let mut first = None;
+            let (mut first, mut second) = (None, None);
             // A placed machine outside the config and not gone, or a
             // retiring learner, holds back a promotion from one voter; a
             // gone one is passed over; a learner not ready waits.
@@ -816,26 +817,33 @@ impl Heal {
                     unready = true;
                     continue;
                 }
-                first = first.or(Some(x));
+                match first {
+                    None => first = Some(x),
+                    Some(_) => second = second.or(Some(x)),
+                }
             }
             // `growth.2`: from one voter, only once every placed machine
             // but the voter that is not gone is a learner ready to promote,
-            // two back to back while none placed is gone, and only alone
-            // while the resource has two machines. Off, one at once.
-            let (shaped, together) = if len64(v) < 2 && rule!("growth.2", true, off = false) {
+            // the first two at once, one joint change, while none placed is
+            // gone, and one alone only while the resource has two machines.
+            // Off, one at once.
+            let (shaped, one) = if len64(v) < 2 && rule!("growth.2", true, off = false) {
                 (!held && ((len64(p) >= 3 && !passed) || count <= 2), true)
             } else {
                 (true, false)
             };
             // A promotion waits on an answer only when the answers alone
             // would let it go.
-            if shaped {
-                if let Some(x) = first.filter(|_| !(together && unready)) {
+            if shaped && !(one && unready) {
+                if let (true, Some(x), Some(y)) = (one && len64(p) >= 3 && !passed, first, second) {
+                    return Some(Out::Grow([x, y]));
+                }
+                if let Some(x) = first {
                     return Some(Out::Promote(x));
                 }
-                if unready {
-                    *wait = true;
-                }
+            }
+            if shaped && unready {
+                *wait = true;
             }
         }
         for &x in p {

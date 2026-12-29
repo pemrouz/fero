@@ -12,7 +12,7 @@ use wire::change::{put_steps, Step};
 use wire::file::Header;
 use wire::groupseg;
 use wire::journal::Entry;
-use wire::rows::{put_any_row, Body, Change, MemberChange};
+use wire::rows::{put_any_row, Body, Change, Conf, MemberChange};
 use wire::slot::SLOT_MASK;
 use wire::snapshot::{self, Row, Snapshot};
 use wire::tape::Group;
@@ -151,7 +151,7 @@ fn group_segment_write_and_read() {
 fn slice_2_rows_write_and_read() {
     let batch = vec![0xab; 200];
     let bodies = [
-        Body::Member { index: 7, term: 3, change: MemberChange { change: Change::Voter, peer: 9 } },
+        Body::Member { index: 7, term: 3, change: Conf::Simple(MemberChange { change: Change::Voter, peer: 9 }) },
         Body::Install { index: 20, term: 5, kept: true },
         Body::Repair { index: 6, term: 3, batch: &batch },
     ];

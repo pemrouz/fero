@@ -36,15 +36,15 @@ pub enum RowBody {
         /// The first index cut.
         from: u64,
     },
-    /// A config entry (kind 1, type 2; spec/HEAL.md 2.4): its index, its
-    /// term and the one change it makes.
+    /// A config entry (kind 1, type 2 or 3; spec/HEAL.md 2.4): its index,
+    /// its term and the change it makes.
     Member {
         /// Its index.
         index: u64,
         /// Its term.
         term: u64,
         /// The change.
-        change: wire::rows::MemberChange,
+        change: wire::rows::Conf,
     },
     /// The hard state.
     Hard {
@@ -68,7 +68,7 @@ impl Row {
             + match &self.body {
                 RowBody::Entry { batch, .. } => u64::from(wire::journal::ENTRY_HEAD) + len64(batch),
                 RowBody::Cut { .. } => 16,
-                RowBody::Member { .. } => u64::from(wire::rows::MEMBER_LEN),
+                RowBody::Member { change, .. } => u64::from(change.row_len()),
                 RowBody::Hard { .. } => 24,
             }
     }

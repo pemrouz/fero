@@ -16,7 +16,7 @@ use wire::journal::Entry;
 use wire::num::{put_u32, put_u64, put_varint};
 use wire::raft::Head;
 use wire::raft_heal::{self, FirstChunk};
-use wire::rows::{put_any_row, Body, Change, MemberChange};
+use wire::rows::{put_any_row, Body, Change, Conf, MemberChange};
 use wire::slot::SLOT_MASK;
 use wire::snapshot::{self, Answer, Row, Snapshot, Stream};
 use wire::system::{self, GroupKind, GroupRecord};
@@ -108,7 +108,14 @@ fn a_group_segment_reads_exactly_when_its_index_is_the_log_its_rows_leave() {
                 3 => {
                     let index = near(&mut rng, end);
                     end = index + 1;
-                    Body::Member { index, term, change: MemberChange { change: Change::Voter, peer: 7 } }
+                    // A simple change, growth's joint one or Raft's leave,
+                    // by the index alone, so the draws stay as they were.
+                    let change = match index % 3 {
+                        0 => Conf::Simple(MemberChange { change: Change::Voter, peer: 7 }),
+                        1 => Conf::Enter([7, 8]),
+                        _ => Conf::Leave,
+                    };
+                    Body::Member { index, term, change }
                 }
                 4 | 5 => Body::HardState { term, vote: 0, commit: 0 },
                 6 => {
@@ -286,6 +293,8 @@ fn reach(kind: u8, body: &[u8]) -> Option<usize> {
         (1, Some(0)) if len == 17 => Some(17),
         (1, Some(1)) if len > 17 => Some(17),
         (1, Some(2)) if len == 26 && matches!(body[17], 0 | 1 | 3) => Some(26),
+        (1, Some(3)) if len == 18 && body[17] == 0 => Some(18),
+        (1, Some(3)) if len == 36 && body[17] == 2 && body[18] == 0 && body[27] == 0 => Some(36),
         (2, _) if len == 24 => Some(24),
         (3, _) if len == 16 => Some(16),
         (4, _) if len > 16 => Some(16),
@@ -300,11 +309,12 @@ fn a_row_whose_checksum_holds_reads_exactly_when_its_kind_takes_its_body() {
     let (mut good, mut bad) = (0, 0);
     for round in 0..60_000 {
         let kind = u8::try_from(rng.below(7)).unwrap();
-        let len = [0, 1, 15, 16, 17, 18, 23, 24, 25, 26, 27, 80][rng.index(12)];
+        let len = [0, 1, 15, 16, 17, 18, 23, 24, 25, 26, 27, 35, 36, 80][rng.index(14)];
         let mut body: Vec<u8> = (0..len).map(|_| rng.byte()).collect();
-        // The type or "log kept", then a member change's kind, mostly small.
-        for b in body.iter_mut().skip(16).take(2) {
-            if rng.below(8) != 0 {
+        // The type or "log kept", then a member change's kind or a joint
+        // change's count, then a joint change's two kinds, mostly small.
+        for at in [16, 17, 18, 27] {
+            if let (Some(b), true) = (body.get_mut(at), rng.below(8) != 0) {
                 *b = u8::try_from(rng.below(4)).unwrap();
             }
         }
@@ -323,7 +333,7 @@ fn a_row_whose_checksum_holds_reads_exactly_when_its_kind_takes_its_body() {
         let got = r.any_journal_row();
         assert_eq!(got.is_ok(), want.is_some(), "round {round}: kind {kind} {body:?} {got:?}");
         // Slice 1's reader takes the same rows, but slice 2's.
-        let slice_1 = want.is_some() && kind < 4 && !(kind == 1 && body[16] == 2);
+        let slice_1 = want.is_some() && kind < 4 && !(kind == 1 && matches!(body[16], 2 | 3));
         assert_eq!(Reader::new(&bytes).journal_row().is_ok(), slice_1, "round {round}: kind {kind} {body:?}");
         let Ok(row) = got else {
             assert_eq!(r.rest(), bytes, "round {round}: a refused read moved the reader");

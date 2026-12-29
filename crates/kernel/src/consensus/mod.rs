@@ -164,7 +164,7 @@ struct Replay {
     batch: bool,
     /// The config the applied entries left, and each config entry held.
     config: Config,
-    members: Vec<(u64, wire::rows::MemberChange)>,
+    members: Vec<(u64, wire::rows::Conf)>,
 }
 
 /// An entry a copy hands Node: its index, its term and its bytes, the
@@ -278,7 +278,7 @@ struct Copy {
     /// Its config, each config entry its log holds by index, and whether
     /// a change proposed has not shown in the log yet (spec/HEAL.md 2.4).
     config: Config,
-    confs: Vec<(u64, wire::rows::MemberChange)>,
+    confs: Vec<(u64, wire::rows::Conf)>,
     changing: bool,
 }
 
@@ -1322,7 +1322,7 @@ impl Drive {
                 if let Some(change) = config::change_of(e) {
                     // In force once applied, as etcd's are; the group applies
                     // an empty entry, so its indexes stay whole.
-                    let cs = c.node.apply_conf_change(&config::conf_change(change));
+                    let cs = config::apply(&mut c.node, change);
                     c.config.take(change, e.get_index());
                     c.log.config(cs);
                     self.said.push((key, Said::Config));
@@ -1435,7 +1435,7 @@ impl Drive {
                 // change is in flight.
                 let term = c.lt.unwrap_or(0);
                 if let Some(e) = m.entries.iter().rev().find(|e| e.get_term() == term) {
-                    let said = if e.get_type() == pb::EntryConfChange {
+                    let said = if matches!(e.get_type(), pb::EntryConfChange | pb::EntryConfChangeV2) {
                         Said::Changed { index: e.get_index() }
                     } else {
                         Said::Unchanged

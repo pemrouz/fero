@@ -21,6 +21,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::num::{ix64, len64, put_varint, varint_len};
+use wire::rows::Conf;
 use wire::tape::{put_cut, put_event, put_header, Event, Fnv, Header};
 
 use crate::consensus::{Row, RowBody};
@@ -316,10 +317,20 @@ impl Tape {
                         d.fold_u64(*from);
                     }
                     RowBody::Member { index, term, change } => {
-                        d.fold(&[3, change.change.code()]);
+                        // A simple change folds as it always did; a joint
+                        // one, or Raft's leave, by its own first byte, the
+                        // count of its changes, then each peer.
+                        let (first, code, peers): (u8, u8, &[u64]) = match change {
+                            Conf::Simple(m) => (3, m.change.code(), core::slice::from_ref(&m.peer)),
+                            Conf::Enter(two) => (4, 2, two),
+                            Conf::Leave => (4, 0, &[]),
+                        };
+                        d.fold(&[first, code]);
                         d.fold_u64(*index);
                         d.fold_u64(*term);
-                        d.fold_u64(change.peer);
+                        for &p in peers {
+                            d.fold_u64(p);
+                        }
                     }
                     RowBody::Hard { term, vote, commit } => {
                         d.fold(&[2]);

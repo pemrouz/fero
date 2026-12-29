@@ -414,8 +414,10 @@ fn append(entries: &[(u64, Data<'_>)]) -> Vec<u8> {
 }
 
 /// A member change: an entry whose 9 bytes the checksum covers.
-const CHANGE: Data<'static> =
-    Data::Member(wire::rows::MemberChange { change: wire::rows::Change::Learner, peer: 0x0a0b_0c0d });
+const CHANGE: Data<'static> = Data::Member(wire::rows::Conf::Simple(wire::rows::MemberChange {
+    change: wire::rows::Change::Learner,
+    peer: 0x0a0b_0c0d,
+}));
 
 /// A batch-like run of `len` bytes, its first four its length: the frame
 /// reads no batch, so its records need not be good.

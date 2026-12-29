@@ -1,12 +1,13 @@
 //! A copy's config (spec/HEAL.md 2.4, "The config"): Raft's simple
-//! changes, entries of type 2 in force once applied; a founding copy's
-//! first config entry naming itself; a born copy's empty config.
+//! changes, entries of type 2, and growth's joint change and Raft's leave
+//! of it, type 3, each in force once applied; a founding copy's first
+//! config entry naming itself; a born copy's empty config.
 
 use alloc::vec::Vec;
 
 use raft::raftpb as pb;
-use raft::{Error, Peer, StateType};
-use wire::rows::{Change, MemberChange};
+use raft::{Error, Peer, RawNode, StateType};
+use wire::rows::{Change, Conf, MemberChange};
 
 use super::{Drive, In, Key, Said};
 
@@ -17,6 +18,9 @@ pub struct Config {
     pub voters: Vec<u64>,
     /// The learners, by Raft id, rising.
     pub learners: Vec<u64>,
+    /// The voters a joint config leaves, by Raft id, rising: growth's joint
+    /// change applied, Raft's leave of it not yet; none at any other time.
+    pub outgoing: Vec<u64>,
     /// The index of the entry that made it, 0 for none.
     pub at: u64,
 }
@@ -26,13 +30,36 @@ impl Config {
     pub(crate) fn of(voters: &[u64]) -> Config {
         let mut voters = voters.to_vec();
         voters.sort_unstable();
-        Config { voters, learners: Vec::new(), at: 0 }
+        Config { voters, ..Config::default() }
     }
 
-    /// Takes one simple change made at `at`, as etcd's changer does: a
-    /// peer is a voter, a learner or neither.
-    pub(crate) fn take(&mut self, m: MemberChange, at: u64) {
+    /// Takes one config change made at `at`, as etcd's changer does: a
+    /// simple change makes a peer a voter, a learner or neither; growth's
+    /// joint change makes two learners voters, keeping the voters it
+    /// leaves until Raft's leave.
+    pub(crate) fn take(&mut self, c: Conf, at: u64) {
         self.at = at;
+        match c {
+            Conf::Simple(m) => self.put(m),
+            Conf::Enter(two) => {
+                self.outgoing.clone_from(&self.voters);
+                for peer in two {
+                    self.put(MemberChange { change: Change::Voter, peer });
+                }
+            }
+            Conf::Leave => self.outgoing.clear(),
+        }
+    }
+
+    /// Whether it is joint: growth's joint change applied, Raft's leave of
+    /// it not yet.
+    #[must_use]
+    pub fn joint(&self) -> bool {
+        !self.outgoing.is_empty()
+    }
+
+    /// One simple change: the peer a voter, a learner or neither.
+    fn put(&mut self, m: MemberChange) {
         self.voters.retain(|&p| p != m.peer);
         self.learners.retain(|&p| p != m.peer);
         let list = match m.change {
@@ -43,20 +70,27 @@ impl Config {
         list.insert(list.partition_point(|&p| p < m.peer), m.peer);
     }
 
-    /// Whether it names `peer`, a voter or a learner: a copy it names
-    /// answers a `VOTE` (`crate::found::votes`).
+    /// Whether it names `peer`, a voter or a learner, or a voter a joint
+    /// config leaves: a copy it names answers a `VOTE`
+    /// (`crate::found::votes`).
     #[must_use]
     pub fn names(&self, peer: u64) -> bool {
-        crate::found::votes(&self.voters, &self.learners, peer)
+        crate::found::votes(&self.voters, &self.learners, peer) || self.outgoing.contains(&peer)
     }
 
-    /// Raft's form of it.
+    /// Raft's form of it: a joint one Raft leaves by itself.
     pub(crate) fn conf_state(&self) -> pb::ConfState {
-        pb::ConfState { voters: self.voters.clone(), learners: self.learners.clone(), ..Default::default() }
+        pb::ConfState {
+            voters: self.voters.clone(),
+            learners: self.learners.clone(),
+            voters_outgoing: self.outgoing.clone(),
+            auto_leave: self.joint().then_some(true),
+            ..Default::default()
+        }
     }
 }
 
-/// A member change's Raft form.
+/// A member change's Raft form: etcd's simple change.
 pub(crate) fn conf_change(m: MemberChange) -> pb::ConfChange {
     let t = match m.change {
         Change::Voter => pb::ConfChangeAddNode,
@@ -66,18 +100,53 @@ pub(crate) fn conf_change(m: MemberChange) -> pb::ConfChange {
     pb::ConfChange { r#type: Some(t), node_id: Some(m.peer), ..Default::default() }
 }
 
-/// The member change a config entry holds; none for any other entry.
+/// A joint change's Raft form, etcd's second (spec/HEAL.md 2.4): two
+/// voters added, left by Raft itself; and the leave, with no change. A
+/// simple change is never sent so.
+fn joint_change(c: Conf) -> pb::ConfChangeV2 {
+    let add = |peer| pb::ConfChangeSingle { r#type: Some(pb::ConfChangeAddNode), node_id: Some(peer) };
+    match c {
+        Conf::Enter([p, q]) => pb::ConfChangeV2 { changes: alloc::vec![add(p), add(q)], ..Default::default() },
+        Conf::Simple(_) | Conf::Leave => pb::ConfChangeV2::default(),
+    }
+}
+
+/// Applies `c` on `node`, as etcd's apply does: Raft's config after it.
+pub(crate) fn apply<S: raft::Storage>(node: &mut RawNode<S>, c: Conf) -> pb::ConfState {
+    match c {
+        Conf::Simple(m) => node.apply_conf_change(&conf_change(m)),
+        Conf::Enter(_) | Conf::Leave => node.apply_conf_change(&joint_change(c)),
+    }
+}
+
+/// The change a config entry holds; none for any other entry.
 ///
 /// # Panics
-/// A config entry that is not one simple change: Node proposes no other.
-pub(crate) fn change_of(e: &pb::Entry) -> Option<MemberChange> {
-    if e.get_type() != pb::EntryConfChange {
-        return None;
+/// A config entry that is neither one simple change, nor growth's joint
+/// change, nor Raft's leave of it: Node proposes no other.
+pub(crate) fn change_of(e: &pb::Entry) -> Option<Conf> {
+    match e.get_type() {
+        pb::EntryConfChange => {
+            let cc = pb::ConfChange::unmarshal(e.get_data()).expect("kernel: a config entry reads (HEAL 2.4)");
+            let code = u8::try_from(cc.get_type().0).ok().and_then(Change::of);
+            let change = code.expect("kernel: a config entry is a simple change (HEAL 2.4)");
+            Some(Conf::Simple(MemberChange { change, peer: cc.get_node_id() }))
+        }
+        pb::EntryConfChangeV2 => {
+            let cc = pb::ConfChangeV2::unmarshal(e.get_data()).expect("kernel: a joint entry reads (HEAL 2.4)");
+            if cc.leave_joint() {
+                return Some(Conf::Leave);
+            }
+            let voter = |s: &pb::ConfChangeSingle| (s.get_type() == pb::ConfChangeAddNode).then(|| s.get_node_id());
+            let two = match (cc.enter_joint(), cc.get_changes()) {
+                ((true, true), [a, b]) => voter(a).zip(voter(b)),
+                _ => None,
+            };
+            let (p, q) = two.expect("kernel: a joint change makes two learners voters (HEAL 2.4)");
+            Some(Conf::Enter([p, q]))
+        }
+        _ => None,
     }
-    let cc = pb::ConfChange::unmarshal(e.get_data()).expect("kernel: a config entry reads (HEAL 2.4)");
-    let code = u8::try_from(cc.get_type().0).ok().and_then(Change::of);
-    let change = code.expect("kernel: a config entry is a simple change (HEAL 2.4)");
-    Some(MemberChange { change, peer: cc.get_node_id() })
 }
 
 /// What a message answers of a leader's append (HEAL 2.4, "Answering
@@ -94,24 +163,26 @@ pub(crate) fn answers(m: &pb::Message, term: u64) -> Option<(u64, Option<u64>)> 
     }
 }
 
-/// A config entry at `index` and `term` holding `m`.
-pub(crate) fn entry(index: u64, term: u64, m: MemberChange) -> pb::Entry {
-    pb::Entry {
-        r#type: Some(pb::EntryConfChange),
-        term: Some(term),
-        index: Some(index),
-        data: Some(pb::Data::from(conf_change(m).marshal())),
-    }
+/// A config entry at `index` and `term` holding `c`: Raft's leave holds
+/// no bytes, as Raft makes it.
+pub(crate) fn entry(index: u64, term: u64, c: Conf) -> pb::Entry {
+    let (ty, data) = match c {
+        Conf::Simple(m) => (pb::EntryConfChange, Some(conf_change(m).marshal())),
+        Conf::Enter(_) => (pb::EntryConfChangeV2, Some(joint_change(c).marshal())),
+        Conf::Leave => (pb::EntryConfChangeV2, None),
+    };
+    pb::Entry { r#type: Some(ty), term: Some(term), index: Some(index), data: data.map(pb::Data::from) }
 }
 
 impl super::Copy {
     /// Whether its config is in flight for quiet's busy fact (spec/HEAL.md
-    /// 2.9, `Facts`): a change proposed or logged and not applied, or a
+    /// 2.9, `Facts`): a change proposed or logged and not applied, a
     /// learner in the config, so a leader goes quiet with no learner left
-    /// behind.
+    /// behind, or a joint config, until Raft leaves it.
     pub(super) fn config_busy(&self) -> bool {
         self.changing
             || !self.config.learners.is_empty()
+            || self.config.joint()
             || self.confs.last().is_some_and(|&(at, _)| at > self.config.at)
     }
 
@@ -147,15 +218,20 @@ impl Drive {
         self.drain(key);
     }
 
-    /// Proposes `m` on the copy of `key`, which leads: Node hears
+    /// Proposes `c` on the copy of `key`, which leads: a simple change, or
+    /// growth's joint change (Raft's leave of it is Raft's own). Node hears
     /// `Said::Changed` with its entry's index, or `Said::Unchanged` when
     /// Raft drops it or takes it as an empty entry, as it does while a
     /// change is in flight.
-    pub(crate) fn change(&mut self, key: Key, m: MemberChange) {
+    pub(crate) fn change(&mut self, key: Key, c: Conf) {
         self.feed(key, In::Write);
-        let Some(c) = self.copies.get_mut(&key) else { return };
-        match c.node.propose_conf_change(&conf_change(m)) {
-            Ok(()) => c.changing = true,
+        let Some(copy) = self.copies.get_mut(&key) else { return };
+        let proposed = match c {
+            Conf::Simple(m) => copy.node.propose_conf_change(&conf_change(m)),
+            Conf::Enter(_) | Conf::Leave => copy.node.propose_conf_change(&joint_change(c)),
+        };
+        match proposed {
+            Ok(()) => copy.changing = true,
             Err(Error::ProposalDropped) => self.said.push((key, Said::Unchanged)),
             Err(e) => panic!("kernel: a config change failed: {e:?}"),
         }

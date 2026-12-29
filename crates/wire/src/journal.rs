@@ -166,7 +166,8 @@ pub enum Bad {
     /// slice 2's, read by [`crate::rows`]).
     LogKept,
     /// A member change's kind that is not 0, 1 or 3 (SHAPES 7.4, an entry
-    /// of type 2; slice 2's, read by [`crate::rows`]).
+    /// of type 2), or a joint change's count or kinds that do not decode
+    /// (type 3; slice 2's, read by [`crate::rows`]).
     Change,
 }
 

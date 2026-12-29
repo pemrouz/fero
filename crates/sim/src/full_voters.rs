@@ -6,16 +6,18 @@
 //!   peer of a machine that has started; (2) at a seed's end, after every
 //!   other monitor, each group has three voters, or every live machine
 //!   while fewer than three live, none the peer of a machine killed for
-//!   good; (3) then each group's config equals its stored placement, with
+//!   good, and no joint config; (3) then each group's config equals its stored placement, with
 //!   no learner; (4) no config entry undoes the one before it while no
 //!   machine came or went: a start or a crash, a kill among them (the
 //!   founding model's `NoChurn`). A copy read applying more than one
-//!   change in a step starts (4) afresh.
+//!   change in a step, or growth's joint change or Raft's leave of it,
+//!   starts (4) afresh.
 //! - `one-change`: a leading copy's log holds at most one config or
 //!   placement entry above its commit index, read from the rows its steps
 //!   hand out.
 //! - `promote-now` (`healing-self.14`, `learners.3`): when a leader's log
-//!   takes the entry that makes learner `p` a voter, `p`'s machine has
+//!   takes the entry that makes learner `p` a voter (one of two, for a
+//!   joint change), `p`'s machine has
 //!   written the leader's commit index of the same term, an `APPENDED`
 //!   from `p` that the leader stepped took entries up to it, and the
 //!   leader stepped one within two ticks (`answer.ms`, 2.4).
@@ -208,6 +210,9 @@ pub fn calm(
         if let Some(&(dead, p)) = killed.iter().find(|d| c.voters.contains(&d.1)) {
             return Some(format!("{at} holds voter {p}, the peer of machine {dead}, killed for good"));
         }
+        if c.joint() {
+            return Some(format!("{at} is joint, still leaving voters {:?}", c.outgoing));
+        }
         if c.voters.len() != want {
             return Some(format!(
                 "{at} holds {} voters, with {} machines live: want {want}",
@@ -293,23 +298,31 @@ impl FullWorld {
     fn promotes(&self, server: u32, key: Key, rows: &[Row], commit: u64) {
         for r in rows.iter().filter(|r| (r.group.resource, r.group.group) == key) {
             let RowBody::Member { change, .. } = r.body else { continue };
-            if change.change != wire::rows::Change::Voter {
-                continue;
+            let made: &[u64] = match &change {
+                wire::rows::Conf::Simple(m) if m.change == wire::rows::Change::Voter => core::slice::from_ref(&m.peer),
+                wire::rows::Conf::Enter(two) => two,
+                _ => continue,
+            };
+            for &p in made {
+                self.promoted(server, key, p, commit);
             }
-            let p = change.peer;
-            let term_at = |k: u32| self.store[ix(k)].written.get(&key)?.entries.get(&commit).map(|e| e.0);
-            let held =
-                self.machines.machine_of(p).is_some_and(|m| term_at(m).is_some() && term_at(m) == term_at(server));
-            let answer = self.configs.heard.get(&(server, key, p));
-            let heard = answer.is_some_and(|&(at, _)| self.now.saturating_sub(at) <= 2);
-            let known = answer.is_some_and(|&(_, took)| took >= commit);
-            assert!(
-                held && known && heard,
-                "monitor: promote-now: machine {server} made peer {p} a voter of group {} (held commit {commit}: {held}, \
-                 known to the leader: {known}, answered within two ticks: {heard})",
-                key.1
-            );
         }
+    }
+
+    /// `promote-now` on peer `p`, made a voter of `key` by a leading copy
+    /// on `server`, its commit index `commit`.
+    fn promoted(&self, server: u32, key: Key, p: u64, commit: u64) {
+        let term_at = |k: u32| self.store[ix(k)].written.get(&key)?.entries.get(&commit).map(|e| e.0);
+        let held = self.machines.machine_of(p).is_some_and(|m| term_at(m).is_some() && term_at(m) == term_at(server));
+        let answer = self.configs.heard.get(&(server, key, p));
+        let heard = answer.is_some_and(|&(at, _)| self.now.saturating_sub(at) <= 2);
+        let known = answer.is_some_and(|&(_, took)| took >= commit);
+        assert!(
+            held && known && heard,
+            "monitor: promote-now: machine {server} made peer {p} a voter of group {} (held commit {commit}: {held}, \
+             known to the leader: {known}, answered within two ticks: {heard})",
+            key.1
+        );
     }
 
     /// `voters` (2) and (3), a seed's last check: what is wrong, in words.
@@ -364,7 +377,7 @@ mod tests {
     use super::*;
 
     fn config(voters: &[u64], learners: &[u64], at: u64) -> Config {
-        Config { voters: voters.to_vec(), learners: learners.to_vec(), at }
+        Config { voters: voters.to_vec(), learners: learners.to_vec(), at, ..Config::default() }
     }
 
     #[test]
@@ -445,7 +458,10 @@ mod tests {
             body: RowBody::Member {
                 index,
                 term: 2,
-                change: wire::rows::MemberChange { change: wire::rows::Change::Learner, peer: 5 },
+                change: wire::rows::Conf::Simple(wire::rows::MemberChange {
+                    change: wire::rows::Change::Learner,
+                    peer: 5,
+                }),
             },
         };
         let mut f = Vec::new();

@@ -236,7 +236,7 @@ impl Journal {
     }
 
     /// An entry row's resource, group, index, term and batch, read from its
-    /// bytes, a member change's batch empty; none for a row of another
+    /// bytes, a config change's batch empty; none for a row of another
     /// kind. The row is not checked: a rotten one reads as it is.
     fn part(&self, chain: u64) -> Option<Part<'_>> {
         let raw = self.raw(chain)?;
@@ -249,7 +249,8 @@ impl Journal {
         let (fields, batch) = body.split_at_checked(17)?;
         let index = u64::from_le_bytes(fields.get(..8)?.try_into().ok()?);
         let term = u64::from_le_bytes(fields.get(8..16)?.try_into().ok()?);
-        let batch = if fields.get(16) == Some(&wire::rows::MEMBER) { &[] } else { batch };
+        let config = matches!(fields.get(16), Some(&(wire::rows::MEMBER | wire::rows::JOINT)));
+        let batch = if config { &[] } else { batch };
         Some((resource, group, (index, term), batch))
     }
 
@@ -518,6 +519,25 @@ mod tests {
         assert!(r.journal_segment().is_ok());
         let batch = r.log_row().ok().and_then(|x| x.entry()).and_then(|e| e.batch);
         assert_eq!(batch, Some(&[b'a', b'b', b'c' ^ 0xff][..]));
+    }
+
+    /// A config change's row, simple or joint or the leave, reads as an
+    /// entry with no batch, as `#sessions`' monitor takes its entries: the
+    /// change's bytes are no batch.
+    #[test]
+    fn a_config_change_s_row_has_no_batch() {
+        use wire::rows::{Change, Conf, MemberChange};
+        let mut j = Journal::default();
+        segment(&mut j, 1, [1; 16]);
+        let simple = Conf::Simple(MemberChange { change: Change::Learner, peer: 5 });
+        for (k, change) in [simple, Conf::Enter([5, 6]), Conf::Leave].into_iter().enumerate() {
+            let chain = j.next();
+            let index = 4 + u64::try_from(k).unwrap();
+            let body = RowBody::Member { index, term: 2, change };
+            j.put_node_row(&kernel::Row { chain, group: Group { resource: [1; 16], group: 0 }, body });
+            assert_eq!(j.batch(chain), Some(&[][..]), "{change:?}");
+            assert_eq!(j.row(chain).map(|r| (r.index, r.term)), Some((index, 2)));
+        }
     }
 
     #[test]

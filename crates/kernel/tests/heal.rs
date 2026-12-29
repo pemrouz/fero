@@ -35,6 +35,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("growth.1", "growth_sends_a_first_placement_of_three"),
     ("growth.1", "two_voters_grow_again_when_a_machine_comes"),
     ("growth.1", "the_step_follows_the_pages_model"),
+    ("growth.2", "one_voter_promotes_both_ready_learners_in_one_joint_change"),
     ("growth.2", "one_voter_waits_for_both_learners"),
     ("growth.2", "a_third_machine_known_keeps_one_voter"),
     ("growth.2", "the_step_follows_the_pages_model"),

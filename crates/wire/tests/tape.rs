@@ -1081,7 +1081,7 @@ fn a_read_back_s_rows_are_written_and_walked_as_chain_numbers() {
 /// over one byte for it loses its place.
 fn member_frame() -> (Vec<u8>, Vec<Vec<u8>>) {
     use wire::raft::{self, AppendHead, Appended, Data, Head, Kind};
-    use wire::rows::{Change, MemberChange};
+    use wire::rows::{Change, Conf, MemberChange};
     let batch = |len: u32, fill: u8| {
         let mut b = len.to_le_bytes().to_vec();
         b.resize(usize::try_from(len).unwrap(), fill);
@@ -1095,7 +1095,7 @@ fn member_frame() -> (Vec<u8>, Vec<Vec<u8>>) {
     let at = raft::begin_append(&mut f, &fields, 4);
     raft::put_entry(&mut f, 5, Data::Batch(&batches[0]));
     raft::put_entry(&mut f, 5, Data::Empty);
-    raft::put_entry(&mut f, 5, Data::Member(MemberChange { change: Change::Learner, peer: 3 }));
+    raft::put_entry(&mut f, 5, Data::Member(Conf::Simple(MemberChange { change: Change::Learner, peer: 3 })));
     raft::put_entry(&mut f, 5, Data::Batch(&batches[1]));
     raft::end_append(&mut f, at, &fields).unwrap();
     let a = Appended {

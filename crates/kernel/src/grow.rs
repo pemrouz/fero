@@ -11,7 +11,7 @@ use wire::code::RETRY;
 use wire::ids::Held;
 use wire::link::hello;
 use wire::num::ix;
-use wire::rows::{Change, MemberChange};
+use wire::rows::{Change, Conf, MemberChange};
 use wire::system::{put_group, put_placement, put_record, put_system_ask_of, system_ask, GroupKind, GroupRecord};
 use wire::tape::Hand;
 use wire::Reader;
@@ -269,7 +269,7 @@ impl Node {
                 now: self.now,
                 voters: &config.voters,
                 learners: &config.learners,
-                joint: false,
+                joint: config.joint(),
                 config_at: config.at,
                 applied: view.applied,
                 commit: view.commit,
@@ -294,11 +294,11 @@ impl Node {
     /// Carries out a heal's change (spec/HEAL.md 2.5, "What Node does with
     /// the output").
     fn heal_out(&mut self, d: &mut crate::consensus::Drive, key: Key, o: Out, placement: &[u64], out: &mut NodeOut) {
-        let change = |change, peer| MemberChange { change, peer };
+        let change = |change, peer| Conf::Simple(MemberChange { change, peer });
         match o {
             Out::Learner(p) | Out::Demote(p) => d.change(key, change(Change::Learner, p)),
             Out::Promote(p) => d.change(key, change(Change::Voter, p)),
-            Out::Grow(_) => {}
+            Out::Grow(two) => d.change(key, Conf::Enter(two)),
             Out::Remove(p) => d.change(key, change(Change::Remove, p)),
             Out::Place => {
                 let (mut body, mut bytes) = (Vec::new(), Vec::new());
