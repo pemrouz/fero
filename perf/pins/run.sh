@@ -440,6 +440,10 @@ if [ -n "$short" ]; then
   from11=2
   to11=6
 fi
+# PINS_CREDIT=1 has perf11's watcher pace its links as a client does
+# (`load --credit`; spec/SURFACE.md 5.19's lines), judged as without.
+credit11=
+[ "${PINS_CREDIT:-}" = 1 ] && credit11=--credit
 # PINS_LINKS and PINS_RATE, if set, replace perf11's links and writes a
 # second, and PINS_DIALS_MEASURED the measured server's dials alone, for
 # delivery's look (spec/SHELL.md 5.5, PERF-11's round): such a reading is
@@ -478,7 +482,7 @@ perf11_run() {
   # The subscribers first, so their pictures are taken before any write:
   # empty, and every row comes to be in a DELTA.
   # shellcheck disable=SC2154
-  "$bin/load" "$h2" $secs11 --watch $links11 --every --cpu "$bare2" --late $from11 $tlsarg >"$work/watch" 2>"$work/watch-err" &
+  "$bin/load" "$h2" $secs11 --watch $links11 --every --cpu "$bare2" --late $from11 $credit11 $tlsarg >"$work/watch" 2>"$work/watch-err" &
   wp=$!
   pids="$pids $wp"
   wait_for "$work/watch" "pictured" 60 "the watcher" $wp

@@ -1,4 +1,4 @@
-//! The flow family (SHAPES 7.6): `SUB`, `SNAP`, `DELTA` and `END`.
+//! The flow family (SHAPES 7.6): `SUB`, `SNAP`, `DELTA`, `END` and `CREDIT`.
 //!
 //! **`SUB`**: the sub number (`varint`), the resource id (`id16`), the
 //! selector kind (`u8`), the mode (`u8`), the group number (`u16`), the
@@ -49,6 +49,12 @@
 //! `moved`; the earliest place still kept (3.3 fields 4 to 6, at least one
 //! slot) with `expired`.
 //!
+//! **`CREDIT`**, a client's pacing of its link (spec/SURFACE.md 5.19 pick
+//! 1): the sub number, 0, the link's, and any other refused
+//! ([`Refused::NotZero`], `links.3`) until a log reader's own credit is
+//! drawn; then a count of bytes (`varint`, 0 or more). A link's first is
+//! its window; each later one frees bytes. No flag.
+//!
 //! Each reader takes the whole body ([`Refused::Trailing`]) and refuses by
 //! name a code its field does not name ([`Refused::BadCode`]), a row key
 //! with no step ([`Refused::EmptyKey`]), a partition's key of more than one
@@ -81,7 +87,7 @@ use alloc::vec::Vec;
 use crate::change::{put_steps, Step, Steps};
 use crate::code;
 use crate::cursor::{put_slots, Empty, Slots};
-use crate::frame::{begin_message, end_message, DELTA, END, SNAP, SUB};
+use crate::frame::{begin_message, end_message, CREDIT, DELTA, END, SNAP, SUB};
 use crate::num::{ix64, len64, put_u16, put_u32, put_varint, Reader};
 use crate::record::Record;
 use crate::text::{put_bytes, put_text};
@@ -714,4 +720,34 @@ pub fn end(body: &[u8]) -> Result<End<'_>, Refused> {
         return Err(Refused::Trailing);
     }
     Ok(End { sub, code, moved_to, earliest })
+}
+
+/// Appends a `CREDIT` message: sub 0, the link's, then `bytes`. It writes
+/// what it is given; the read is the check.
+///
+/// # Errors
+/// As [`end_message`].
+pub fn put_credit(out: &mut Vec<u8>, sub: u64, bytes: u64) -> Result<(), Refused> {
+    let at = begin_message(out, CREDIT, 0);
+    put_varint(out, sub);
+    put_varint(out, bytes);
+    end_message(out, at, 0)
+}
+
+/// Reads a `CREDIT`'s body, its count of bytes. It has no flag: the frame's
+/// walk refused any.
+///
+/// # Errors
+/// [`Refused::NotZero`] for a sub number other than 0 (`links.3`);
+/// [`Refused::Trailing`]; and as the readers of each field.
+pub fn credit(body: &[u8]) -> Result<u64, Refused> {
+    let mut r = Reader::new(body);
+    if r.varint()? != 0 {
+        return Err(Refused::NotZero);
+    }
+    let bytes = r.varint()?;
+    if !r.is_done() {
+        return Err(Refused::Trailing);
+    }
+    Ok(bytes)
 }

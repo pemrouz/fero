@@ -24,9 +24,7 @@ impl Node {
     /// their numbers (`soft-directory.3`).
     pub(crate) fn directory_up(&mut self, link: u32, out: &mut NodeOut) {
         if self.pings_directories() && self.drive.as_mut().expect(IN).pings.up(link, self.now) {
-            let mut msg = Vec::new();
-            self.ping(&mut msg);
-            self.send(link, &msg, out);
+            self.ping(&[link], out);
         }
         if !rule!("soft-directory.3", true, off = false) {
             return;
@@ -72,13 +70,8 @@ impl Node {
         let d = self.drive.as_mut().expect(IN);
         let ping_ms = d.dials().ping_ms;
         let due: Vec<u32> = self.links.directories().filter(|&l| d.pings.due(l, self.now, ping_ms, ping_ms)).collect();
-        if due.is_empty() {
-            return;
-        }
-        let mut msg = Vec::new();
-        self.ping(&mut msg);
-        for link in due {
-            self.send(link, &msg, out);
+        if !due.is_empty() {
+            self.ping(&due, out);
         }
     }
 

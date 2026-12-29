@@ -17,6 +17,7 @@
 
 mod config;
 mod dials;
+pub(crate) mod grant;
 pub(crate) mod hush;
 pub(crate) mod log;
 mod peers;
@@ -1406,32 +1407,27 @@ impl Drive {
             // after them.
             let cut = (first <= c.log.last()).then_some(first);
             let early = rule!("journal.7", true, off = false);
-            if let Some(from) = cut.filter(|_| early) {
-                self.rows.push(Row { chain: self.next, group, body: RowBody::Cut { from } });
-                self.next += 1;
-                self.said.push((key, Said::Cut { from }));
-            }
+            let cut_at = |now: bool| cut.filter(|_| now).map(|from| RowBody::Cut { from });
             c.confs.retain(|m| m.0 < first);
-            for e in &m.entries {
-                // The row's own bytes, copied from the entry's handle: a row
-                // goes to the journal's thread, and a handle (an `Rc`) cannot
-                // (spec/SHELL.md 2.6).
+            let confs = &mut c.confs;
+            // Each row's own bytes, copied from the entry's handle: a row
+            // goes to the journal's thread, and a handle (an `Rc`) cannot
+            // (spec/SHELL.md 2.6).
+            let entries = m.entries.iter().map(|e| {
                 let (index, term) = (e.get_index(), e.get_term());
-                let body = match config::change_of(e) {
+                match config::change_of(e) {
                     Some(change) => {
-                        c.confs.push((index, change));
+                        confs.push((index, change));
                         RowBody::Member { index, term, change }
                     }
                     None => RowBody::Entry { index, term, batch: e.get_data().to_vec() },
-                };
+                }
+            });
+            for body in cut_at(early).into_iter().chain(entries).chain(cut_at(!early)) {
                 self.rows.push(Row { chain: self.next, group, body });
                 self.next += 1;
             }
-            if let Some(from) = cut.filter(|_| !early) {
-                self.rows.push(Row { chain: self.next, group, body: RowBody::Cut { from } });
-                self.next += 1;
-                self.said.push((key, Said::Cut { from }));
-            }
+            self.said.extend(cut.map(|from| (key, Said::Cut { from })));
             c.log.append(&m.entries);
             if c.changing {
                 // The change proposed is this term's last entry: a config

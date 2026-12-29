@@ -1158,8 +1158,8 @@ impl Node {
 
     /// What a copy said, as a fact into its group (server/DESIGN.md 2.5,
     /// "Raft facts into groups").
-    fn fact(&mut self, id: &[u8; 16], group: u16, fact: &Fact<'_>, out: &mut NodeOut) {
-        self.fact_marked(id, group, fact, None, out);
+    fn fact(&mut self, d: Option<&Drive>, id: &[u8; 16], group: u16, fact: &Fact<'_>, out: &mut NodeOut) {
+        self.fact_marked(d, id, group, fact, None, out);
     }
 
     /// The same, an apply's batch with the mark of the link's strict read
@@ -1167,6 +1167,7 @@ impl Node {
     /// (`Input::Opened`, `batch-checksum.1`).
     pub(crate) fn fact_marked(
         &mut self,
+        d: Option<&Drive>,
         id: &[u8; 16],
         group: u16,
         fact: &Fact<'_>,
@@ -1278,7 +1279,7 @@ impl Node {
             }
             _ => {}
         }
-        self.answers(number, out);
+        self.answers(number, group, d, out);
         // A lapse applied in `#sessions` is fed to every other group once
         // the apply's answers have gone.
         for session in lapsed {
@@ -1360,7 +1361,7 @@ impl Node {
         #[cfg(feature = "tally")]
         d.taken(&said);
         for ((resource, group), s) in &said {
-            self.said(resource, *group, s, out);
+            self.said(Some(&d), resource, *group, s, out);
         }
         said.clear();
         d.heard = said;
@@ -1397,7 +1398,7 @@ impl Node {
             d.taken(&said);
             let quiet = said.is_empty() && !d.applied();
             for ((resource, group), s) in &said {
-                self.said(resource, *group, s, out);
+                self.said(Some(&d), resource, *group, s, out);
             }
             said.clear();
             d.heard = said;
@@ -1432,16 +1433,16 @@ impl Node {
     }
 
     /// What a copy said, stepped as the door's fact.
-    fn said(&mut self, resource: &[u8; 16], group: u16, s: &Said, out: &mut NodeOut) {
+    fn said(&mut self, d: Option<&Drive>, resource: &[u8; 16], group: u16, s: &Said, out: &mut NodeOut) {
         let entry = crate::consensus::Owned::entry;
         let tail = crate::consensus::Owned::tail;
         match s {
             Said::Appended { index, term } => {
-                self.fact(resource, group, &Fact::Appended { index: *index, term: *term }, out);
+                self.fact(d, resource, group, &Fact::Appended { index: *index, term: *term }, out);
             }
-            Said::Committed { index } => self.fact(resource, group, &Fact::Committed { index: *index }, out),
+            Said::Committed { index } => self.fact(d, resource, group, &Fact::Committed { index: *index }, out),
             Said::Apply(e) => {
-                self.fact_marked(resource, group, &Fact::Apply { entry: entry(e) }, e.mark(), out);
+                self.fact_marked(d, resource, group, &Fact::Apply { entry: entry(e) }, e.mark(), out);
             }
             // A gain's or a drop's tail starts past the entries Raft gave
             // to apply; a `#sessions` copy that keeps some for a lapse
@@ -1449,27 +1450,27 @@ impl Node {
             Said::Gained { term, tail: t } => {
                 let kept = self.kept_of(resource, group);
                 let t = crate::handoff::ahead(&kept, tail(t));
-                self.fact(resource, group, &Fact::Gained { term: *term, tail: &t }, out);
+                self.fact(d, resource, group, &Fact::Gained { term: *term, tail: &t }, out);
                 self.kept_back(kept);
             }
-            Said::Lost => self.fact(resource, group, &Fact::Lost, out),
+            Said::Lost => self.fact(d, resource, group, &Fact::Lost, out),
             Said::Dropped { target, tail: t } => {
                 let kept = self.kept_of(resource, group);
                 let t = crate::handoff::ahead(&kept, tail(t));
-                self.fact(resource, group, &Fact::Dropped { target: *target, tail: &t }, out);
+                self.fact(d, resource, group, &Fact::Dropped { target: *target, tail: &t }, out);
                 self.kept_back(kept);
             }
-            Said::Cut { from } => self.fact(resource, group, &Fact::Cut { from: *from }, out),
+            Said::Cut { from } => self.fact(d, resource, group, &Fact::Cut { from: *from }, out),
             Said::Leader { term, leader } => {
                 // `fact` below notes the resource touched.
                 let r = self.ids.get(resource).and_then(|n| self.resources.get_mut(n));
                 if let Some(h) = r.and_then(|r| r.groups[ix(u32::from(group))].as_mut()) {
                     h.heard = *term;
                 }
-                self.fact(resource, group, &Fact::Leader { leader: *leader }, out);
+                self.fact(d, resource, group, &Fact::Leader { leader: *leader }, out);
             }
             Said::Read { index, point } => {
-                self.fact(resource, group, &Fact::Read { index: *index, point: *point }, out);
+                self.fact(d, resource, group, &Fact::Read { index: *index, point: *point }, out);
             }
             Said::Changed { .. } | Said::Unchanged | Said::Config => self.grow_said((*resource, group), s),
         }

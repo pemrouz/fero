@@ -241,7 +241,7 @@ pub struct Settings {
     pub rendezvous: Option<SocketAddr>,
     /// The keys that tune the server (spec/CONFIG.md, "When a number is a
     /// key"), each none for the shell's own: `deliver.wait.ms`,
-    /// `link.threads` and `spin.us`.
+    /// `link.threads`, `spin.us` and `write.grant`.
     pub tuning: Tuning,
 }
 
@@ -255,6 +255,9 @@ pub struct Tuning {
     /// The spin before a park, in µs: 0 to 1000; 0 is no wake's window
     /// either.
     pub spin_us: Option<u64>,
+    /// The most writes a group's leader grants a client at a time: 1 to
+    /// 512 (spec/SURFACE.md 5.19 pick 11).
+    pub grant: Option<u64>,
 }
 
 impl Settings {
@@ -293,6 +296,10 @@ impl Settings {
                 ("spin.us", Value::Int(n)) if tuning.spin_us.is_none() => {
                     tuning.spin_us = Some(within(&k, n, 1000)?);
                 }
+                ("write.grant", Value::Int(n)) if tuning.grant.is_none() => {
+                    let most = u64::try_from(n).ok().filter(|g| (1..=512).contains(g));
+                    tuning.grant = Some(most.ok_or_else(|| bad(&format!("write.grant {n}, not from 1 to 512")))?);
+                }
                 ("link.threads", Value::Int(n)) if tuning.link_threads.is_none() => {
                     tuning.link_threads = Some(match n {
                         1 => 1,
@@ -314,7 +321,7 @@ impl Settings {
                 }
                 (k, _) => {
                     return Err(bad(&format!(
-                        "the key {k}, of the wrong type, twice, or not one of project, hosts, me, dir, rendezvous, deliver.wait.ms, link.threads and spin.us"
+                        "the key {k}, of the wrong type, twice, or not one of project, hosts, me, dir, rendezvous, deliver.wait.ms, link.threads, spin.us and write.grant"
                     )))
                 }
             }
@@ -359,6 +366,9 @@ impl Tuning {
         }
         if let Some(n) = self.link_threads {
             opts.links.threads = n;
+        }
+        if let Some(most) = self.grant {
+            opts.raft.grant = most;
         }
         if let Some(us) = self.spin_us {
             opts.run.spin_ns = us * 1_000;

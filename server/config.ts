@@ -119,6 +119,7 @@ const ROWS: Readonly<Record<string, Row>> = Object.assign(Object.create(null) as
   'deliver.wait.ms': { layers: 'fcep', rung: false, why: 'this process\'s link threads carry every resource it serves' },
   'link.threads': { layers: 'fcep', rung: false, why: 'this process\'s link threads carry every resource it serves' },
   'spin.us': { layers: 'fcep', rung: false, why: 'this process\'s kernel threads serve every resource it serves' },
+  'write.grant': { layers: 'fcep', rung: false, why: 'this process\'s kernel threads serve every resource it serves' },
 })
 const KEYS = Object.keys(ROWS)
 const isKey = (k: string): boolean => Object.hasOwn(ROWS, k)
@@ -549,6 +550,10 @@ const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
       const n = typeof v === 'string' && text && /^\d$/.test(v) ? Number(v) : v
       return n === 1 || n === 2 || n === 4 ? { ok: n } : { why: 'it must be 1, 2 or 4' }
     }
+    case 'write.grant': {
+      const n = typeof v === 'string' && text && /^\d{1,3}$/.test(v) ? Number(v) : v
+      return Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= 512 ? { ok: n } : { why: 'it must be a whole number of writes from 1 to 512' }
+    }
     case 'server':
       if (v === true || (text && (v === 'true' || v === '1'))) return { ok: true }
       if (v === false || (text && (v === 'false' || v === '0'))) return { ok: false }
@@ -576,6 +581,7 @@ const HOW: Readonly<Record<string, string>> = {
   'deliver.wait.ms': 'how long a busy client link holds its deliveries, in whole milliseconds: 0 for none, at most 1000',
   'link.threads': 'the threads that carry this server\'s sockets: 1, 2 or 4',
   'spin.us': 'how long a kernel thread spins before it parks, in whole microseconds: 0 for none, at most 1000',
+  'write.grant': 'the most writes a group grants a client at a time, from 1 to 512',
 }
 
 /** Nothing gave a project, a folder included. */
@@ -609,7 +615,7 @@ const layers = (s: Sources | null, rung: string | null, resource: string): Read 
 // ── The opens ───────────────────────────────────────────────────────────────────────────────
 
 /** The keys that tune a server ("When a number is a key"): the line hands each to the addon by its name. */
-export const TUNING = ['deliver.wait.ms', 'link.threads', 'spin.us'] as const
+export const TUNING = ['deliver.wait.ms', 'link.threads', 'spin.us', 'write.grant'] as const
 
 /** The keys this process's server is started with, which any server's open may give (pick 9). */
 export const PROCESS_KEYS: readonly string[] = ['project', 'hosts', 'me', 'dir', 'rendezvous', ...TUNING]

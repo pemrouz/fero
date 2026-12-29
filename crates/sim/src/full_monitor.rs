@@ -105,8 +105,7 @@ struct Open {
     data: bool,
 }
 
-/// What the monitors keep of one kernel thread of a life (spec/SHELL.md
-/// 2.15).
+/// What the monitors keep of one kernel thread of a life (spec/SHELL.md 2.15).
 #[derive(Debug, Default)]
 struct Of {
     /// The last tick's time its Node was given, in milliseconds.
@@ -116,6 +115,8 @@ struct Of {
     /// Bytes of `out.frames` handed out on each link the world knows, since
     /// the last `Sent` the world owes for it.
     handed: BTreeMap<u32, u64>,
+    /// Of those, the bytes a client link's credit or socket holds back.
+    held: BTreeMap<u32, u64>,
     /// Bytes each link's next `Sent` must give, from the world's last count
     /// ([`Monitor::sents`]); a link closed since may get its `Sent` or not.
     due: BTreeMap<u32, (u64, bool)>,
@@ -128,6 +129,7 @@ impl Of {
     fn link_gone(&mut self, link: u32) {
         self.members.remove(&link);
         self.handed.remove(&link);
+        self.held.remove(&link);
         if let Some(d) = self.due.get_mut(&link) {
             d.1 = true;
         }
@@ -148,8 +150,7 @@ struct Life {
     forwarded: BTreeSet<HopKey>,
     /// The tick of the first wake Node set since the server's last turn.
     woken: Option<u32>,
-    /// The tick phase 8 gave the server a turn, until the turn's first take
-    /// pays it.
+    /// The tick phase 8 gave the server a turn, until the turn's first take pays it.
     turn: Option<u32>,
     /// A take outside a turn came since Node's wake: a driver of its own,
     /// as the WASM build's client check, may take so, and take what the
@@ -169,8 +170,7 @@ struct Life {
     applied: BTreeMap<([u8; 16], u16), u64>,
 }
 
-/// What the monitors read of a step's input, copied out of it before the
-/// step takes it.
+/// What the monitors read of a step's input, copied out of it before the step takes it.
 #[derive(Clone, Copy, Debug)]
 pub enum Seen<'a> {
     LinkUp {
@@ -297,8 +297,7 @@ pub struct Counts {
     pub pointers: u64,
     /// `Sent`s checked against the bytes handed out.
     pub sents: u64,
-    /// Copies whose leader known was checked against their Raft after a
-    /// tick.
+    /// Copies whose leader known was checked against their Raft after a tick.
     pub leaders: u64,
     /// Turns phase 8 gave, each paid by its first take.
     pub turns: u64,
@@ -396,6 +395,16 @@ impl Monitor {
                 of.due.entry(link).or_insert((0, false)).0 += n;
             }
         }
+    }
+
+    /// Bytes handed out on client link `link` that its credit or socket holds back (`full_credit.rs`):
+    /// owed no `Sent` while `held`, then by the thread's next. Only bytes handed and not yet owed move.
+    pub fn hold(&mut self, server: u32, thread: u32, link: u32, n: u64, held: bool) {
+        let of = self.lives.entry(server).or_default().threads.entry(thread).or_default();
+        let (from, to) = if held { (&mut of.handed, &mut of.held) } else { (&mut of.held, &mut of.handed) };
+        let m = from.get(&link).map_or(0, |f| n.min(*f));
+        *from.entry(link).or_insert(0) -= m;
+        *to.entry(link).or_insert(0) += m;
     }
 
     /// An answer that carried a refusal, `code`; one that says `done` is

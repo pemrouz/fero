@@ -1,6 +1,8 @@
 //! A seeded run of the live link against a plain model: clients that hold
 //! rows and cursors as client DESIGN 2.8 says, and a server's rows kept in a
-//! map. It shares no code with `flow`.
+//! map. It shares no code with `flow`. Run again with each link's frames
+//! held until its client frees, as a credited link thread holds them, and
+//! at a close only their `END`s read (spec/SURFACE.md 5.19 pick 2).
 
 use flow::Took;
 use wire::record::Body;
@@ -67,10 +69,14 @@ struct World {
     subs: u64,
     time: u64,
     cuts: u64,
+    /// With credit, each link's frames not yet read, in order.
+    waits: Option<BTreeMap<LinkId, Vec<Vec<u8>>>>,
+    /// The messages a close dropped.
+    dropped: u64,
 }
 
 impl World {
-    fn new(dials: Dials) -> World {
+    fn new(dials: Dials, credit: bool) -> World {
         let keys: Vec<String> = (0..7).map(|i| format!("s{i}")).chain([twin("s0"), twin("s1")]).collect();
         let mut l = links_with(dials);
         let mut sides = BTreeMap::new();
@@ -80,7 +86,31 @@ impl World {
             sides.insert(g, Side { seqs, ..Side::default() });
         }
         let (sels, holds, owed) = (Vec::new(), Vec::new(), BTreeMap::new());
-        World { l, dials, keys, sides, sels, holds, owed, subs: 0, time: T, cuts: 0 }
+        let waits = credit.then(BTreeMap::new);
+        World { l, dials, keys, sides, sels, holds, owed, subs: 0, time: T, cuts: 0, waits, dropped: 0 }
+    }
+
+    /// A frame the client reads: each message, or with `ends` its `END`s
+    /// alone, the others dropped, as a link thread sends at a close.
+    fn give(&mut self, link: LinkId, whole: &[u8], ends: bool) -> Result<(), String> {
+        let f = wire::frame::read(whole, wire::frame::CAP).map_err(|e| format!("{e:?}"))?;
+        for m in f.messages() {
+            if ends && m.verb != END {
+                self.dropped += 1;
+                continue;
+            }
+            self.read(link, m.verb, m.flags, m.body)?;
+        }
+        Ok(())
+    }
+
+    /// The client reads every frame `link` holds for it: it frees, or it
+    /// asks, which it does only once it has read what came.
+    fn deliver(&mut self, link: LinkId) -> Result<(), String> {
+        for f in self.waits.as_mut().and_then(|w| w.remove(&link)).unwrap_or_default() {
+            self.give(link, &f, false)?;
+        }
+        Ok(())
     }
 
     /// One batch of sets, outcomes and bare marks, its writer time at times
@@ -128,6 +158,7 @@ impl World {
 
     /// Asks for selection `n` again, from the place it holds.
     fn ask(&mut self, n: usize, again: bool) -> Result<(), String> {
+        self.deliver(self.sels[n].link)?;
         let s = &mut self.sels[n];
         if !again {
             self.subs += 1;
@@ -220,11 +251,15 @@ impl World {
                     let f = wire::frame::read(&whole, wire::frame::CAP).map_err(|e| format!("{e:?}"))?;
                     let n = f.messages().count();
                     hold(n == 1 || fx.frame_len(*pieces) <= self.dials.frame_budget, "a frame past its budget")?;
-                    for m in f.messages() {
-                        self.read(*link, m.verb, m.flags, m.body)?;
+                    match self.waits.as_mut() {
+                        Some(w) => w.entry(*link).or_default().push(whole),
+                        None => self.give(*link, &whole, false)?,
                     }
                 }
                 Effect::Close { link } => {
+                    for f in self.waits.as_mut().and_then(|w| w.remove(link)).unwrap_or_default() {
+                        self.give(*link, &f, true)?;
+                    }
                     self.cuts += 1;
                     for s in self.sels.iter_mut().filter(|s| s.untaken && s.link == *link) {
                         s.live = false;
@@ -245,6 +280,8 @@ impl World {
     /// One message, as client DESIGN 2.8 reads it.
     fn read(&mut self, link: LinkId, verb: u8, flags: u8, body: &[u8]) -> Result<(), String> {
         let mut words = Keys::new();
+        // A read whose picture a close dropped ends before it.
+        let dropping = self.waits.is_some();
         if verb == DELTA {
             let d = wire::flow::delta(body, &mut words).map_err(|e| format!("{e:?}"))?;
             let s = self.sels.iter_mut().find(|s| s.live && (s.link, s.sub) == (link, d.sub));
@@ -314,7 +351,7 @@ impl World {
                     hold(read || code == wire::flow::BACKPRESSURE, &format!("END {code}"))?;
                     s.live = false;
                     if read {
-                        hold(!s.cursor.is_empty(), "a read ended before its picture")?;
+                        hold(!s.cursor.is_empty() || dropping, "a read ended before its picture")?;
                         s.cursor.clear();
                     }
                 }
@@ -347,11 +384,13 @@ impl World {
         Ok(())
     }
 
-    fn sent(&mut self, link: LinkId, part: u64) {
+    fn sent(&mut self, link: LinkId, part: u64) -> Result<(), String> {
+        self.deliver(link)?;
         let o = self.owed.entry(link).or_default();
         let bytes = *o * part / 4;
         *o -= bytes;
         step(&mut self.l, Input::Sent { link, bytes });
+        Ok(())
     }
 
     /// At rest every live selection holds the server's rows.
@@ -361,7 +400,7 @@ impl World {
             self.seal()?;
             let quiet = self.holds.is_empty() && self.owed.values().all(|&o| o == 0);
             for link in [L1, L2] {
-                self.sent(link, 4);
+                self.sent(link, 4)?;
             }
             if quiet {
                 for s in self.sels.iter().filter(|s| s.live) {
@@ -382,8 +421,9 @@ impl World {
     }
 }
 
-fn run(r: &mut Seeds, dials: Dials) -> Result<u64, String> {
-    let mut w = World::new(dials);
+/// One seeded run: the links cut, and the messages their closes dropped.
+fn run(r: &mut Seeds, dials: Dials, credit: bool) -> Result<(u64, u64), String> {
+    let mut w = World::new(dials, credit);
     for turn in 0..260 {
         let g = if r.below(3) == 0 { G2 } else { G };
         match r.below(16) {
@@ -414,6 +454,7 @@ fn run(r: &mut Seeds, dials: Dials) -> Result<u64, String> {
                 if !live {
                     w.ask(n, false)?;
                 } else if r.below(2) == 0 {
+                    w.deliver(link)?;
                     step(&mut w.l, Input::End { link, sub });
                     w.sels[n].live = false;
                 } else {
@@ -424,7 +465,7 @@ fn run(r: &mut Seeds, dials: Dials) -> Result<u64, String> {
             12 => w.walk(r, true),
             13 | 14 => {
                 let part = r.below(5);
-                w.sent(if r.below(2) == 0 { L1 } else { L2 }, part);
+                w.sent(if r.below(2) == 0 { L1 } else { L2 }, part)?;
             }
             _ => {}
         }
@@ -433,7 +474,7 @@ fn run(r: &mut Seeds, dials: Dials) -> Result<u64, String> {
         }
     }
     w.settle(r)?;
-    Ok(w.cuts)
+    Ok((w.cuts, w.dropped))
 }
 
 /// `subscribe.3`, `subscribe.6`, `subscribe.31`: whatever joins, leaves,
@@ -442,7 +483,22 @@ fn run(r: &mut Seeds, dials: Dials) -> Result<u64, String> {
 /// cursor, and at rest every live selection's rows are the server's; one
 /// that is cut is told so by an `END`.
 pub fn seeded_clients_hold_the_servers_rows() -> Result<(), String> {
-    let mut cuts = 0;
+    let (cuts, _) = seeded(false)?;
+    hold(cuts > 0, "no link was cut")
+}
+
+/// The same with credit (spec/SURFACE.md 5.19 pick 2): the frames a link
+/// holds for its client at its close lose all but their `END`s, and each
+/// client asks again from its cursor, or as a read whose picture never
+/// came, and holds the server's rows all the same.
+pub fn clients_that_lose_what_waits_at_a_close_hold_the_servers_rows() -> Result<(), String> {
+    let (cuts, dropped) = seeded(true)?;
+    hold(cuts > 0 && dropped > 0, &format!("{cuts} links cut, {dropped} messages dropped"))
+}
+
+/// 60 seeded runs: the links cut, and the messages their closes dropped.
+fn seeded(credit: bool) -> Result<(u64, u64), String> {
+    let (mut cuts, mut dropped) = (0, 0);
     for seed in 1..=60u64 {
         let mut r = Seeds(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let dials = Dials {
@@ -452,7 +508,9 @@ pub fn seeded_clients_hold_the_servers_rows() -> Result<(), String> {
             frame_budget: 60 + r.below(1500),
             past_cap: flow::PAST_CAP,
         };
-        cuts += run(&mut r, dials).map_err(|e| format!("seed {seed}, {dials:?}: {e}"))?;
+        let (c, d) = run(&mut r, dials, credit).map_err(|e| format!("seed {seed}, {dials:?}: {e}"))?;
+        cuts += c;
+        dropped += d;
     }
-    hold(cuts > 0, "no link was cut")
+    Ok((cuts, dropped))
 }

@@ -123,17 +123,17 @@ pub const SNAP: u8 = 0x31;
 pub const DELTA: u8 = 0x32;
 /// `END` (7.6).
 pub const END: u8 = 0x33;
-/// `CREDIT` (7.6), slice 4.
+/// `CREDIT` (7.6).
 pub const CREDIT: u8 = 0x34;
 
 /// The flag bits `verb` names, for a verb read here: `PING`'s state (bit 0
 /// draining, bit 1 retiring, bit 2 disk full, bit 3 drained), `ASK`'s
 /// resource check (bit 0; bit 1 is kept for slice 7's trace context, so it
-/// is not named yet), `ANSWER`'s four, and `SNAP`'s part (bit 0 first, bit
+/// is not named yet), `ANSWER`'s five, and `SNAP`'s part (bit 0 first, bit
 /// 1 last, bit 2 cut, bit 3 piece); and the Raft verbs' (7.4): `VOTE`'s
 /// and `VOTED`'s bits 0 and 1, `APPEND`'s bits 0, 3 and 4, `APPENDED`'s
 /// bits 0, 1, 3, 4 and 5, and `TIMEOUT-NOW`'s bit 0. `HELLO`, `SUB`,
-/// `DELTA`, `END`, `QUIET` and the directory's four name none.
+/// `DELTA`, `END`, `CREDIT`, `QUIET` and the directory's four name none.
 ///
 /// # Errors
 /// [`Refused::VerbNotYet`] for a verb of SHAPES 11.1's table that is not
@@ -143,16 +143,16 @@ pub const CREDIT: u8 = 0x34;
 /// [`crate::raft_heal`] read but the frame's walk does not take yet.
 pub const fn flags_named(verb: u8) -> Result<u8, Refused> {
     match verb {
-        HELLO | SUB | DELTA | END | QUIET | ANNOUNCE | WITHDRAW | LOOKUP | LISTING => Ok(0),
+        HELLO | SUB | DELTA | END | CREDIT | QUIET | ANNOUNCE | WITHDRAW | LOOKUP | LISTING => Ok(0),
         TIMEOUT_NOW => Ok(0b1),
         PING => Ok(0b1111),
         VOTE | VOTED => Ok(0b11),
         SNAP => Ok(0b1111),
         ASK => Ok(0b1),
-        ANSWER => Ok(0b1111),
+        ANSWER => Ok(0b1_1111),
         APPEND => Ok(0b1_1001),
         APPENDED => Ok(0b11_1011),
-        DOOR | DIAG | SNAPSHOT | REPAIR | REPAIRED | CREDIT => Err(Refused::VerbNotYet),
+        DOOR | DIAG | SNAPSHOT | REPAIR | REPAIRED => Err(Refused::VerbNotYet),
         _ => Err(Refused::BadVerb),
     }
 }

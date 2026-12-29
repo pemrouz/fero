@@ -41,6 +41,7 @@ pub const DIALS: Dials = Dials {
     committed_per_ready: 64 << 10,
     inflight_bytes: 8 << 20,
     uncommitted: 16 << 20,
+    grant: 256,
     memory_cap: 64 << 20,
     ping_ms: 1 << 43,
     ping_most_ms: 1 << 40,

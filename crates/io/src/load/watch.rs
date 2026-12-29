@@ -14,6 +14,15 @@
 //! `END` on it, a frame that does not read, or a message a subscriber is
 //! not sent is a break: its thread says so on the error stream and stops.
 //!
+//! With `credit`, each link's first frame holds a `CREDIT` of [`WINDOW`]
+//! before its `SUB`s, and the link frees each frame's bytes of `flow`'s
+//! messages once it has counted the frame, in a `CREDIT` once a quarter
+//! of W waits ([`CREDIT_AT`]) or once a read has waited [`QUIET`] for a
+//! frame, as a client sends one at a quarter of W or at a tick that finds
+//! no free since the one before (spec/SURFACE.md 5.19 picks 1 and 6).
+//! Without, it sends none, and the server's 8 MiB cap alone bounds its
+//! link.
+//!
 //! Each run's records are also counted by their age as read: this
 //! machine's wall clock less the run's writer time, kept a sub from the
 //! time steps (SHAPES 7.6, `DELTA` field 4). Writer time is the leader's
@@ -32,7 +41,7 @@ use std::time::Duration;
 use wire::answer::{answer, DONE};
 use wire::ask::{begin_ask, AskHead, AskKind, Check, NO_PATH};
 use wire::code::{NO_LEADER, RETRY, UNKNOWN};
-use wire::flow::{delta, end, put_sub, snap, STATE, WHOLE};
+use wire::flow::{delta, end, put_credit, put_sub, snap, STATE, WHOLE};
 use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, DELTA, END, HELLO, PING, SNAP, VERSION};
 use wire::link::{put_hello, Hello};
 use wire::Keys;
@@ -55,6 +64,26 @@ pub struct Opts {
     /// The test feature `tls-timing`'s keys (spec/SHELL.md 2.11): each
     /// link under TLS. `None`: plain.
     pub tls: Option<sock::Keys>,
+    /// Each link sends a window and frees what it reads (`load --credit`).
+    pub credit: bool,
+}
+
+/// A client's window: the most of `flow`'s messages a frame holds, so a
+/// frame always fits an empty one (spec/SURFACE.md 5.19 pick 1).
+pub const WINDOW: u64 = 2 << 20;
+
+/// What a `CREDIT` waits for, as a client's does: a quarter of W freed.
+pub const CREDIT_AT: u64 = WINDOW / 4;
+
+/// How long a credited link's read waits before it sends what it freed
+/// below [`CREDIT_AT`]: a client's tick.
+pub const QUIET: Duration = Duration::from_millis(10);
+
+/// Whether a link that freed `owed` bytes and has not sent them sends a
+/// `CREDIT` now: once they reach [`CREDIT_AT`], or any once `quiet`.
+#[must_use]
+pub const fn owes(owed: u64, quiet: bool) -> bool {
+    owed >= CREDIT_AT || (quiet && owed > 0)
 }
 
 /// What the subscribers count, for another thread.
@@ -66,6 +95,8 @@ pub struct Watched {
     pub ended: AtomicU64,
     /// Rows of pictures.
     pub rows: AtomicU64,
+    /// Bytes of pictures' `SNAP`s, verb to end.
+    pub picture_bytes: AtomicU64,
     /// Links that have had the last part of both pictures.
     pub pictured: AtomicU64,
     /// The steady clock at the first delivery: 0 before it.
@@ -124,13 +155,15 @@ pub fn ages_said(counts: &[u64]) -> String {
     format!("p50 {} p99 {} most {} of {n} deliveries", ms(at(50)), ms(at(99)), ms(most))
 }
 
-/// The first frame of a link: its `HELLO`, then its two `SUB`s.
+/// The first frame of a link: its `HELLO`, its window if it has one, then
+/// its two `SUB`s.
 #[must_use]
-pub fn first_frame(project: &str, id: &[u8; 16], nonce: [u8; 16]) -> Vec<u8> {
+pub fn first_frame(project: &str, id: &[u8; 16], nonce: [u8; 16], window: Option<u64>) -> Vec<u8> {
     let h = Hello::client(project, VERSION, nonce);
     let mut f = Vec::new();
     begin(&mut f);
     let _ = put_hello(&mut f, &h);
+    let _ = window.map(|w| put_credit(&mut f, 0, w));
     for group in 0..2u16 {
         let _ = put_sub(&mut f, u64::from(group) + 1, id, WHOLE, STATE, group, &[], None);
     }
@@ -156,12 +189,14 @@ pub fn start(o: &Opts) -> Result<(Arc<Watched>, Vec<JoinHandle<()>>), String> {
         // reads after it wait as long as they must.
         let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
         let mut s = ClientLink::new(s, o.tls.as_ref(), addr.ip()).map_err(|e| format!("load: watch link {k}: {e}"))?;
-        let _ = s.tcp().set_read_timeout(None);
+        let _ = s.tcp().set_read_timeout(o.credit.then_some(QUIET));
         let nonce = clock::random16().unwrap_or([9; 16]);
-        s.write_all(&first_frame(&o.project, &id, nonce)).map_err(|e| format!("load: watch link {k}: {e}"))?;
+        let window = o.credit.then_some(WINDOW);
+        s.write_all(&first_frame(&o.project, &id, nonce, window)).map_err(|e| format!("load: watch link {k}: {e}"))?;
         let w2 = Arc::clone(&w);
+        let credit = o.credit;
         threads.push(thread::spawn(move || {
-            if let Err(e) = Link::new(k).serve(&mut s, &w2) {
+            if let Err(e) = Link::new(k, credit).serve(&mut s, &w2) {
                 w2.broken.fetch_add(1, Ordering::AcqRel);
                 let _ = writeln!(std::io::stderr(), "{e}");
             }
@@ -253,11 +288,15 @@ struct Link {
     /// Each sub's last writer time, milliseconds since 1970; 0 before its
     /// first run.
     time: [u64; 2],
+    /// It frees what it reads.
+    credit: bool,
+    /// The bytes it freed and has not sent in a `CREDIT`.
+    owed: u64,
 }
 
 impl Link {
-    fn new(k: usize) -> Link {
-        Link { k, keys: Keys::new(), last: [false; 2], ended: false, time: [0; 2] }
+    fn new(k: usize, credit: bool) -> Link {
+        Link { k, keys: Keys::new(), last: [false; 2], ended: false, time: [0; 2], credit, owed: 0 }
     }
 
     /// Reads until the link closes: whole frames by their head's length.
@@ -270,26 +309,52 @@ impl Link {
                 Ok(0) => return Err(format!("load: watch link {} closed before an END", self.k)),
                 Ok(n) => n,
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                // A quiet link: what it freed goes now.
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    self.free(s, 0, true)?;
+                    continue;
+                }
                 Err(_) if self.ended => return Ok(()),
                 Err(e) => return Err(format!("load: watch link {}: {e}", self.k)),
             };
             inb.extend_from_slice(&buf[..n]);
             let mut at = 0;
+            let mut freed = 0;
             while let Some(end) = whole(&inb[at..]) {
-                self.frame(&inb[at..at + end], w)?;
+                freed += self.frame(&inb[at..at + end], w)?;
                 at += end;
             }
             inb.drain(..at);
+            self.free(s, freed, false)?;
         }
     }
 
-    /// One frame's messages, each read strictly and counted.
-    fn frame(&mut self, f: &[u8], w: &Watched) -> Result<(), String> {
+    /// Frees `n` more bytes, read whole and counted, and sends what waits
+    /// in a `CREDIT` once it reaches [`CREDIT_AT`], or with `quiet` (pick 6).
+    fn free(&mut self, s: &mut ClientLink, n: u64, quiet: bool) -> Result<(), String> {
+        self.owed += n;
+        if !self.credit || !owes(self.owed, quiet) {
+            return Ok(());
+        }
+        let mut f = Vec::new();
+        begin(&mut f);
+        let _ = put_credit(&mut f, 0, std::mem::take(&mut self.owed));
+        let _ = seal(&mut f, VERSION, &[]);
+        s.write_all(&f).map_err(|e| format!("load: watch link {}: a CREDIT: {e}", self.k))
+    }
+
+    /// One frame's messages, each read strictly and counted: the bytes of
+    /// `flow`'s, verb to end.
+    fn frame(&mut self, f: &[u8], w: &Watched) -> Result<u64, String> {
         let k = self.k;
         let read =
             frame::read(f, CAP).map_err(|e| format!("load: watch link {k}: a frame that does not read: {e:?}"))?;
         let now = clock::wall_ms();
+        let mut flows = 0;
         for m in read.messages() {
+            if matches!(m.verb, SNAP | DELTA | END) {
+                flows += u64::from(frame::MESSAGE_HEAD) + m.body.len() as u64;
+            }
             match m.verb {
                 HELLO | PING => {}
                 SNAP => {
@@ -297,6 +362,7 @@ impl Link {
                         .map_err(|e| format!("load: watch link {k}: a SNAP: {e:?}"))?;
                     let ix = sub_ix(s.sub).ok_or_else(|| format!("load: watch link {k}: a SNAP of sub {}", s.sub))?;
                     w.rows.fetch_add(s.rows.left(), Ordering::Relaxed);
+                    w.picture_bytes.fetch_add(u64::from(frame::MESSAGE_HEAD) + m.body.len() as u64, Ordering::Relaxed);
                     if s.last && !self.last[ix] {
                         self.last[ix] = true;
                         if self.last == [true; 2] {
@@ -332,7 +398,7 @@ impl Link {
                 v => return Err(format!("load: watch link {k}: a message of verb {v:#04x}")),
             }
         }
-        Ok(())
+        Ok(flows)
     }
 }
 
@@ -380,7 +446,7 @@ mod tests {
     #[test]
     fn the_first_frame_is_a_hello_then_two_whole_state_subs() {
         let id = [0x5a; 16];
-        let f = first_frame("shop", &id, [3; 16]);
+        let f = first_frame("shop", &id, [3; 16], None);
         let read = frame::read(&f, CAP).unwrap();
         let m: Vec<_> = read.messages().collect();
         assert_eq!(m.iter().map(|m| m.verb).collect::<Vec<_>>(), vec![HELLO, frame::SUB, frame::SUB]);

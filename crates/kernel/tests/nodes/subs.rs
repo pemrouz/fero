@@ -1,7 +1,8 @@
 //! N-flow (server/DESIGN.md 2.11): subscriptions through Node.
 //!
 //! - A client's `SUB` before the fold is loaded ends `retry`, then gets its
-//!   picture or its `DELTA`s, beside Node's own answers in one frame; a
+//!   picture or its `DELTA`s, in frames of their own after Node's own
+//!   answers' (spec/SURFACE.md 5.19 pick 3); a
 //!   partition's picture and a one-time read; a link down, a queue past its
 //!   cap closing its link `backpressure`, and `Sent` giving `flow` its share;
 //!   a local reader's batches as kind 1 items and its end as kind 11, each
@@ -222,8 +223,8 @@ impl T {
 /// applied what was committed at the open ends `retry` (a
 /// reopen's before its restore); then a picture, then each batch as a
 /// `DELTA` whose shared records sit in place under the frame's checksum,
-/// beside Node's own answer in one frame; an `END` stops them; a resource
-/// not open ends `retry`.
+/// in a frame of its own after Node's own answer's; an `END` stops them; a
+/// resource not open ends `retry`.
 #[test]
 fn n_flow_a_sub_waits_for_the_fold_then_gets_its_picture_and_its_deltas() {
     let mut t = T::cluster();
@@ -240,15 +241,15 @@ fn n_flow_a_sub_waits_for_the_fold_then_gets_its_picture_and_its_deltas() {
     t.commit(3, &p, 1);
     t.commit(3, &p, 2);
     // A hint and a `SUB` from sequence 1 in one frame: the hint's answer,
-    // then the batch at sequence 2 out of the ring, in one frame.
+    // then the batch at sequence 2 out of the ring, in a frame of its own.
     let mut both = hint(10).bytes();
     both.extend(sub_msg(2, id(), wire::flow::WHOLE, wire::flow::STATE, 0, &[(slot(&p), 1)], None));
     t.frame(3, &framed(&both, 1));
-    assert_eq!(t.flows(3), [vec![F::Answer, F::Delta { sub: 2, seqs: vec![2] }]]);
-    // Each later batch, at its apply, in one frame with the write's
-    // answer: the commit and the apply come in one step.
+    assert_eq!(t.flows(3), [vec![F::Answer], vec![F::Delta { sub: 2, seqs: vec![2] }]]);
+    // Each later batch, at its apply, in a frame after the write's
+    // answer's: the commit and the apply come in one step.
     t.commit(3, &p, 3);
-    assert_eq!(t.flows(3), [vec![F::Answer, F::Delta { sub: 2, seqs: vec![3] }]]);
+    assert_eq!(t.flows(3), [vec![F::Answer], vec![F::Delta { sub: 2, seqs: vec![3] }]]);
     // From now: a picture of the one row, in one part.
     t.frame(3, &framed(&whole(4, 0), 1));
     assert_eq!(t.flows(3), [vec![F::Snap { sub: 4, rows: vec![p.clone()], last: true }]]);
@@ -308,17 +309,18 @@ fn n_flow_links_down_closes_and_bytes_sent() {
     assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: code::BACKPRESSURE }]]);
     assert_eq!(closed, [(3, code::BACKPRESSURE)], "flow's Close closes the link backpressure");
     assert!(!t.was_up(3));
-    // A hint and a `SUB` in one frame: the answer's bytes and the header
-    // are Node's, the picture's `flow`'s.
+    // A hint and a `SUB` in one frame: the answer's frame and the
+    // picture's header are Node's, the picture `flow`'s.
     let mut t = T::cluster();
     t.client(3);
     t.frame(3, &framed(&[hint(10).bytes(), whole(1, 1)].concat(), 1));
-    assert_eq!(t.out.frames.len(), 1);
-    let len = u64::try_from(t.out.frames[0].1.len()).unwrap();
+    assert_eq!(t.out.frames.len(), 2);
+    let size = |k: usize| u64::try_from(t.out.frames[k].1.len()).unwrap();
+    let (ours, len) = (size(0) + u64::from(frame::HEAD), size(0) + size(1));
     let three = LinkId { no: 3, local: false };
     let theirs = t.node.flow().waiting(three);
-    let ours = len - theirs;
-    assert!(theirs > 4096 && ours > 12, "{ours} of Node's, {theirs} of flow's");
+    assert_eq!(ours + theirs, len, "{ours} of Node's, {theirs} of flow's");
+    assert!(theirs > 4096 && ours > 24, "{ours} of Node's, {theirs} of flow's");
     t.step(NodeIn::Sent { link: 3, count: ours - 1 });
     assert_eq!(t.node.flow().waiting(three), theirs);
     t.step(NodeIn::Sent { link: 3, count: 6 });
@@ -462,7 +464,7 @@ fn n_flow_a_reader_below_the_ring_is_fed_the_log() {
 }
 
 /// `Sent` shares out the bytes of more than one frame, over more than one
-/// step: a frame of Node's alone, then one of Node's and `flow`'s; a count
+/// step: a frame of Node's alone, then one of Node's and one of `flow`'s; a count
 /// that ends in Node's bytes gives `flow` nothing, bytes taken before are
 /// not counted again, and the part of a count past what was handed is
 /// passed over, so the next frame is counted from its own start.
@@ -474,10 +476,11 @@ fn n_flow_sent_shares_out_the_bytes_of_frames_over_steps() {
     t.frame(3, &framed(&hint(10).bytes(), 1));
     let first = u64::try_from(t.out.frames[0].1.len()).unwrap();
     t.frame(3, &framed(&[hint(11).bytes(), whole(1, 1)].concat(), 1));
-    assert_eq!(t.out.frames.len(), 1);
-    let len = u64::try_from(t.out.frames[0].1.len()).unwrap();
+    assert_eq!(t.out.frames.len(), 2);
+    let size = |k: usize| u64::try_from(t.out.frames[k].1.len()).unwrap();
+    let (ours, len) = (size(0) + u64::from(frame::HEAD), size(0) + size(1));
     let theirs = t.node.flow().waiting(three);
-    let ours = len - theirs;
+    assert_eq!(ours + theirs, len);
     t.step(NodeIn::Sent { link: 3, count: first + ours - 1 });
     assert_eq!(t.node.flow().waiting(three), theirs, "Node's bytes of two frames are Node's");
     t.step(NodeIn::Sent { link: 3, count: 6 });
@@ -508,10 +511,10 @@ fn n_flow_two_links_get_their_deltas_in_one_step() {
     t.frame(3, &framed(&whole(1, 0), 1));
     t.frame(4, &framed(&whole(1, 0), 1));
     t.commit(3, &p, 2);
-    // The apply's step: one frame a link, both sealed in one flush, link
-    // 3's with its write's answer, at the same commit.
+    // The apply's step: one frame of `flow`'s a link, both sealed in one
+    // flush, link 3's after its write's answer's, at the same commit.
     assert_eq!(t.flows(4), [vec![F::Delta { sub: 1, seqs: vec![2] }]]);
-    assert_eq!(t.flows(3), [vec![F::Answer, F::Delta { sub: 1, seqs: vec![2] }]]);
+    assert_eq!(t.flows(3), [vec![F::Answer], vec![F::Delta { sub: 1, seqs: vec![2] }]]);
     t.done();
 }
 

@@ -720,7 +720,7 @@ impl Made {
         wire::ids::put_ids(&mut ids, self.ids.iter().map(|i| (i.name.as_str(), i.dir, i.home)));
         format!(
             "{MADE_HEAD} every={} me={} hosts={} disks={} seed={} key={} held={} box={} ids={ids} thread={} group={} threads={}{cores} first={} \
-             tick-ms={} committed={} inflight={} uncommitted={} memory={} ping-ms={} ping-most-ms={} \
+             tick-ms={} committed={} inflight={} uncommitted={} grant={} memory={} ping-ms={} ping-most-ms={} \
              restore-at-open=1 ping-idle={} transfer={} ring={} queue={} part={} frame={} past={} fresh-ms={} \
              session-ms={} election-ms={} project={}\n",
             self.every,
@@ -739,6 +739,7 @@ impl Made {
             r.committed_per_ready,
             r.inflight_bytes,
             r.uncommitted,
+            r.grant,
             r.memory_cap,
             r.ping_ms,
             r.ping_most_ms,
@@ -827,6 +828,7 @@ impl Made {
         raft.committed_per_ready = num("committed", next("committed")?)?;
         raft.inflight_bytes = num("inflight", next("inflight")?)?;
         raft.uncommitted = num("uncommitted", next("uncommitted")?)?;
+        raft.grant = num("grant", next("grant")?)?;
         raft.memory_cap = num("memory", next("memory")?)?;
         raft.ping_ms = num("ping-ms", next("ping-ms")?)?;
         raft.ping_most_ms = num("ping-most-ms", next("ping-most-ms")?)?;
@@ -1200,7 +1202,13 @@ mod tests {
             disks: vec![Some([0x0e; 16]), None],
             seed: [0xab; 16],
             key: [0xcd; 16],
-            raft: kernel::Dials { first_chain: 77, held: true, transfer: Some((1, 2)), ..kernel::Dials::default() },
+            raft: kernel::Dials {
+                first_chain: 77,
+                held: true,
+                transfer: Some((1, 2)),
+                grant: 7,
+                ..kernel::Dials::default()
+            },
             one_box: true,
             ids: vec![
                 Id { name: "items".into(), dir: Dir::Candidate([0x11; 16]), home: Held::First },
@@ -1235,6 +1243,7 @@ mod tests {
         );
         assert!(none.line().starts_with(&head), "{}", none.line());
         assert!(none.line().ends_with(&format!("project={}\n", "612073686f70203d20c3bc")));
+        assert!(none.line().contains(&format!(" uncommitted={} grant=7 memory=", m.raft.uncommitted)));
         assert_eq!(m.holds(), Some(([0x0f; 16], 1)));
         let one = Made { thread: 0, group: "all".into(), threads: Threads::One, one_box: false, ids: Vec::new(), ..m };
         assert!(one.line().contains(" held=1 box=0 ids=- thread=0 "), "{}", one.line());
@@ -1279,6 +1288,8 @@ mod tests {
             line.replace("key=cdcd", "key=cd"),
             line.replace(&format!(" key={}", "cd".repeat(16)), ""),
             line.replace("ping-idle=0", "ping-idle=2"),
+            line.replace(" grant=7", ""),
+            line.replace("grant=7", "grant=x"),
             line.replace("transfer=1:2", "transfer=1"),
             line.replace('\n', " more=1\n"),
             line.replace("restore-at-open=1 ", ""),

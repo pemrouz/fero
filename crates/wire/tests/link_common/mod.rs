@@ -3,14 +3,15 @@
 
 #![allow(dead_code)]
 
-use wire::answer::{self, put_answer};
+use wire::answer::{self, put_granted, Grant};
 use wire::ask::{self, begin_ask, put_call, put_item, AskHead};
 use wire::change::Step;
 use wire::flow::{
-    self, begin_delta, begin_part, end_snap, put_cut_row, put_end, put_piece, put_row, put_run, put_sub, SnapPart,
+    self, begin_delta, begin_part, end_snap, put_credit, put_cut_row, put_end, put_piece, put_row, put_run, put_sub,
+    SnapPart,
 };
 use wire::frame::{
-    end_message, ANSWER, APPEND, APPENDED, ASK, DELTA, END, HELLO, PING, SNAP, SUB, TIMEOUT_NOW, VOTE, VOTED,
+    end_message, ANSWER, APPEND, APPENDED, ASK, CREDIT, DELTA, END, HELLO, PING, SNAP, SUB, TIMEOUT_NOW, VOTE, VOTED,
 };
 use wire::link::{self, put_hello, put_ping};
 use wire::num::len64;
@@ -59,7 +60,10 @@ pub fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
             }
             end_message(&mut out, at, 0)?;
         }
-        ANSWER => put_answer(&mut out, &answer::answer(msg.flags, msg.body, &mut keys)?)?,
+        ANSWER => {
+            let (a, grant) = answer::granted(msg.flags, msg.body, &mut keys)?;
+            put_granted(&mut out, &a, grant.map(Grant::new).as_ref())?;
+        }
         SUB => {
             let s = flow::sub(msg.body)?;
             let cursor: Vec<_> = s.cursor.collect();
@@ -101,6 +105,7 @@ pub fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
             let earliest: Option<Vec<_>> = e.earliest.map(Iterator::collect);
             put_end(&mut out, e.sub, e.code, e.moved_to, earliest.as_deref())?;
         }
+        CREDIT => put_credit(&mut out, 0, flow::credit(msg.body)?)?,
         VOTE | VOTED | APPEND | APPENDED | TIMEOUT_NOW => raft_again(&mut out, msg.verb, msg.flags, msg.body)?,
         other => panic!("the walk let verb {other:#04x} through"),
     }

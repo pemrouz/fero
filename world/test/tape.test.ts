@@ -254,7 +254,8 @@ test('the command: --keep\'s folders, --digests\' lines, and a red seed\'s trace
   // A red seed: tape-read names it, and its trace is kept where `--keep` says.
   r = cli(['--plant', 'solo', '--seeds', '1..1', '--keep', dir], { RULE_OFF: 'input-recorder.2:rust' })
   assert.equal(r.code, 0, r.out + r.err)
-  assert.match(r.out, /^ok plant input-recorder\.2: red on solo seed 1, monitor: tape-read: server 0 life 1 thread 1: /m)
+  // The front's tape is the first that does not read.
+  assert.match(r.out, /^ok plant input-recorder\.2: red on solo seed 1, monitor: tape-read: server 0 life 1: the tape does not read at byte \d+: NotOneFrame$/m)
   assert.match(r.err, new RegExp(`^trace: ${path.join(dir, 'solo-1').replace(/[.]/g, '\\.')}$`, 'm'))
   assert.match(readFileSync(path.join(dir, 'solo-1', 'seed.txt'), 'utf8'), /tape-read/)
   assert.match(readFileSync(path.join(dir, 'solo-1', 'history.jsonl'), 'utf8'), /"type":"invoke"/, 'a red seed\'s trace holds its history to the red')

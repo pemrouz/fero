@@ -12,11 +12,19 @@ import { type Stream } from './stream.ts'
 export type AttemptKind = 'write' | 'mark' | 'call'
 
 /**
- * Where an attempt stands: made; waiting for its session's register to be `done` (`lease`;
- * spec/SURFACE.md 5.17 pick 2); waiting for its link to come up; a copy out; to go again at `at`;
- * or ended.
+ * Where an attempt stands: made; waiting in the queue's line, its number not kept yet (`line`;
+ * spec/SURFACE.md 5.19 pick 12); waiting for its session's register to be `done` (`lease`; 5.17
+ * pick 2); waiting for its group's grant (`grant`; 5.19 pick 8); waiting for its link to come up;
+ * a copy out; to go again at `at`; or ended.
  */
-export type AttemptState = 'new' | 'lease' | 'wait' | 'out' | 'again' | 'done'
+export type AttemptState = 'new' | 'line' | 'lease' | 'grant' | 'wait' | 'out' | 'again' | 'done'
+
+/**
+ * A group's grant (spec/SURFACE.md 5.19 picks 7 and 8): the most writes the client keeps out
+ * there, the last a server handed; the writes that hold a place, from their first copy to their
+ * end; and the attempts that wait for one, in the order they came.
+ */
+export interface Grant { most: number, out: number, readonly waiting: Attempt[] }
 
 /**
  * One attempt (client DESIGN, Words): one write, bare mark or call, encoded once at issue and
@@ -63,6 +71,8 @@ export interface Attempt {
    * -1 when it does not count there, or waits no more.
    */
   queued: number
+  /** The grant of its group it holds a place under, or waits for in `grant`; null for none. */
+  place: Grant | null
   /** Copies put on a link; the latest is `copies - 1`. */
   copies: number
   state: AttemptState

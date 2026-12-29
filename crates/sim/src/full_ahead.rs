@@ -21,8 +21,9 @@ type Marks = Vec<((u64, u16), u64)>;
 /// A server's takes made ahead, a life's.
 #[derive(Debug, Default)]
 pub(crate) struct Ahead {
-    /// Each thread's take made ahead, until a take takes it.
-    made: BTreeMap<u32, Got>,
+    /// Each thread's take made ahead, until a take takes it, with the rows
+    /// its gather let go.
+    made: BTreeMap<u32, (Got, u64)>,
     /// The threads whose form 25 has not come, each with how far its groups
     /// had applied at its take.
     untaken: BTreeMap<u32, Marks>,
@@ -30,12 +31,18 @@ pub(crate) struct Ahead {
     /// their form 25.
     due: BTreeSet<u32>,
     late: BTreeSet<u32>,
+    /// The rows let go by the takes made ahead that a take has taken, a
+    /// life's count: such a take lets them go at its gather, before the
+    /// take (spec/SURFACE.md 5.15).
+    pub(crate) let_go: u64,
 }
 
 impl Ahead {
     /// Thread `t`'s take made ahead, out of its slot.
     pub(crate) fn take(&mut self, t: u32) -> Option<Got> {
-        self.made.remove(&t)
+        let (got, let_go) = self.made.remove(&t)?;
+        self.let_go += let_go;
+        Some(got)
     }
 }
 
@@ -66,12 +73,14 @@ impl FullWorld {
     /// slot; then the thread joins the woken set.
     pub(crate) fn made_ahead(&mut self, server: u32, out: &mut Out<'_, Msg>) {
         while let Some(thread) = self.servers[ix(server)].hub.ahead.due.pop_first() {
+            let before = self.rows_let_go(server);
             self.node_step(server, thread, NodeIn::Hand(Hand::Gather), room_for(1), out);
+            let let_go = self.rows_let_go(server).saturating_sub(before);
             let marks = self.marks(server, thread);
             let Srv { threads, hub, .. } = &mut self.servers[ix(server)];
             let o = &threads[ix(thread)].out;
             let got = Got { line: o.line, filled: Vec::new(), items: o.items.clone(), cuts: o.cuts.clone() };
-            hub.ahead.made.insert(thread, got);
+            hub.ahead.made.insert(thread, (got, let_go));
             hub.ahead.untaken.insert(thread, marks);
             self.thread_made(server, thread, out.now);
         }

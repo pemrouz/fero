@@ -158,6 +158,10 @@ export class Subs {
       return
     }
     const cursor = this.#cursor(s)
+    // The link's window goes before its first SUB (spec/SURFACE.md 5.19 pick 1). Off, the link
+    // sends no CREDIT, its frees neither (link.ts): the server holds it to its byte cap alone
+    // (`subscribe.31`).
+    rule('subscribe.33', () => { link.putWindow() })
     const no = link.nextSub++
     link.subs.set(no, s)
     const selector = sel.kind === 'whole' ? WHOLE : sel.kind === 'part' ? PARTITION : ONE_READ
@@ -194,7 +198,7 @@ export class Subs {
     const no = subNumber(m.body)
     const s = link.subs.get(no)
     if (s === undefined) {
-      if (no < link.nextSub) return null
+      if (no > 0 && no < link.nextSub) return null
       throw new LinkFault(`a frame for subscription ${no}, which this link never named`)
     }
     if (s.on && s.link === link && s.no === no) return s

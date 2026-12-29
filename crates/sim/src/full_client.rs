@@ -29,6 +29,7 @@
 
 use crate::exec::{Chaos, Exec, Outcome, Outside};
 use crate::full::{ClientEvent, FullConfig, FullWorld, Refusal, Setting, ADDRESSES, PROJECT};
+use crate::full_credit::{fold, Held};
 use crate::num::{ix, len32};
 use crate::rng::{mix, Rng};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -79,6 +80,11 @@ pub struct Steps {
     pub ends: u64,
     pub scripted: u64,
     pub readers: u64,
+    /// The reader's fresh pictures that came whole: a picture on a sub
+    /// whose picture came whole before, with no `END` between (a skip's,
+    /// spec/SURFACE.md 5.19 pick 5); and those `skip` checked.
+    pub fresh: u64,
+    pub skips: u64,
 }
 
 /// One write of the scripted client.
@@ -116,6 +122,10 @@ struct ClientLink {
     /// A link for one scripted frame alone.
     probe: bool,
     next_ask: u64,
+    /// On `pace`, whether it sent its window, and the bytes of `flow`'s
+    /// messages read since its last `CREDIT` (`full_credit.rs`).
+    granted: bool,
+    freed: u64,
 }
 
 /// Under a kernel thread a group, `base`'s scripted reuse of a sub number
@@ -161,6 +171,25 @@ struct Scripted {
     reuse: Option<Reuse>,
     acked: Vec<(String, Vec<u8>, Version)>,
     keys: Keys,
+    /// The subs whose picture came whole, by link and number, until their
+    /// `END` or their link's end: a `SNAP` on one is a fresh picture.
+    pictured: BTreeSet<(u32, u64)>,
+    /// Client 0's rows of each sub, by link and number, for `skip`.
+    folds: BTreeMap<(u32, u64), Fold>,
+    /// `skip`'s plant: a fresh picture's fold keeps a row's older version.
+    keeps_old: bool,
+}
+
+/// A sub's rows as client 0 folds them: its picture's, then each record
+/// of its `DELTA`s; the picture coming in, and a row cut across its parts.
+#[derive(Debug, Default)]
+struct Fold {
+    rows: Held,
+    picture: Held,
+    cut: Option<(Vec<u8>, u64, Vec<u8>, u64)>,
+    fresh: bool,
+    /// A change the fold does not read came: `skip` reads it no more.
+    odd: bool,
 }
 
 /// The scripted reuse's `SUB`: number 1, `orders`' group `group` whole, in
@@ -200,6 +229,9 @@ impl Scripted {
             reuse: None,
             acked: Vec::new(),
             keys: Keys::new(),
+            pictured: BTreeSet::new(),
+            folds: BTreeMap::new(),
+            keeps_old: false,
         }
     }
 
@@ -220,7 +252,7 @@ impl Scripted {
     fn dial(&mut self, server: u32, probe: bool, exec: &mut Exec<FullWorld>) -> u32 {
         let l = self.next_link;
         self.next_link += 1;
-        self.links.insert(l, ClientLink { server, up: false, probe, next_ask: 0 });
+        self.links.insert(l, ClientLink { server, up: false, probe, next_ask: 0, granted: false, freed: 0 });
         let me = self.endpoint;
         exec.act(|w, out| w.client_dial(me, l, ADDRESSES[ix(server)].as_bytes(), out));
         l
@@ -253,8 +285,31 @@ impl Scripted {
         n
     }
 
-    /// Takes what the world filed for this client.
+    /// Takes what the world filed for this client; on `pace`, client 0
+    /// reads nothing while its stop lasts, and after each delivery frees on
+    /// each link what it read of `flow`'s, one `CREDIT` a link.
     fn deliver(&mut self, exec: &mut Exec<FullWorld>, cfg: &FullConfig, steps: &mut Steps) {
+        let (from, to) = exec.world().pace().stop;
+        if cfg.pace && self.index == 0 && (from..to).contains(&exec.now()) {
+            return;
+        }
+        self.take_events(exec, cfg, steps);
+        if !cfg.pace {
+            return;
+        }
+        let freed: Vec<(u32, u64)> =
+            self.links.iter().filter(|(_, c)| c.freed > 0).map(|(l, c)| (*l, c.freed)).collect();
+        for (link, n) in freed {
+            let mut m = Vec::new();
+            wire::flow::put_credit(&mut m, 0, n).expect("a CREDIT writes");
+            self.send(link, &m, exec);
+            if let Some(c) = self.links.get_mut(&link) {
+                c.freed = 0;
+            }
+        }
+    }
+
+    fn take_events(&mut self, exec: &mut Exec<FullWorld>, cfg: &FullConfig, steps: &mut Steps) {
         while let Some(e) = exec.world_mut().client_next(self.endpoint) {
             match e {
                 ClientEvent::Up { link } => {
@@ -277,6 +332,8 @@ impl Scripted {
                 }
                 ClientEvent::Down { link } => {
                     let Some(c) = self.links.remove(&link) else { continue };
+                    self.pictured.retain(|p| p.0 != link);
+                    self.folds.retain(|p, _| p.0 != link);
                     if let Some(r) = self.reuse.as_mut().filter(|r| r.link == Some(link) && !r.done) {
                         *r = Reuse { server: (r.server + 1) % self.servers, link: None, second: None, ..*r };
                     }
@@ -294,15 +351,21 @@ impl Scripted {
                         }
                     }
                 }
-                ClientEvent::Frame { link, bytes } => self.frame(link, &bytes, exec.now(), cfg, steps),
+                ClientEvent::Frame { link, bytes } => self.frame(link, &bytes, exec.now(), exec.world(), cfg, steps),
             }
         }
     }
 
     /// A frame from a server, each message read strictly.
-    fn frame(&mut self, link: u32, bytes: &[u8], now: u32, cfg: &FullConfig, steps: &mut Steps) {
+    #[allow(clippy::too_many_arguments)]
+    fn frame(&mut self, link: u32, bytes: &[u8], now: u32, w: &FullWorld, cfg: &FullConfig, steps: &mut Steps) {
         let f = frame::read(bytes, frame::CAP).expect("a client reads every frame a server sends");
         for m in f.messages() {
+            if matches!(m.verb, SNAP | DELTA | END) {
+                if let Some(c) = self.links.get_mut(&link).filter(|c| c.granted) {
+                    c.freed += u64::from(frame::MESSAGE_HEAD) + crate::num::len64(m.body);
+                }
+            }
             match m.verb {
                 frame::HELLO => {
                     let _ = wire::link::hello(m.body).expect("a server's HELLO reads");
@@ -314,16 +377,32 @@ impl Scripted {
                     self.answered(link, a.ask, a.code, a.version, a.current, moved, now, cfg, steps);
                 }
                 SNAP => {
-                    let _ = wire::flow::snap(m.flags, m.body, &mut self.keys).expect("a SNAP reads");
+                    let s = wire::flow::snap(m.flags, m.body, &mut self.keys).expect("a SNAP reads");
                     steps.snaps += 1;
+                    let fresh = s.first && self.pictured.contains(&(link, s.sub));
+                    if s.last {
+                        self.pictured.insert((link, s.sub));
+                    }
+                    if self.index == 0 {
+                        self.picture_part(link, &s, fresh, w, cfg, steps);
+                    }
                 }
                 DELTA => {
-                    let _ = wire::flow::delta(m.body, &mut self.keys).expect("a DELTA reads");
+                    let d = wire::flow::delta(m.body, &mut self.keys).expect("a DELTA reads");
                     steps.deltas += 1;
+                    if let Some(f) = self.folds.get_mut(&(link, d.sub)).filter(|_| self.index == 0) {
+                        for rec in d.runs.flat_map(|r| r.records()) {
+                            if let wire::record::Body::Change { change, .. } = rec.body {
+                                f.odd |= fold(&mut f.rows, &change, rec.seq).is_err();
+                            }
+                        }
+                    }
                 }
                 END => {
                     let e = wire::flow::end(m.body).expect("an END reads");
                     steps.ends += 1;
+                    self.pictured.remove(&(link, e.sub));
+                    self.folds.remove(&(link, e.sub));
                     for s in &mut self.subs {
                         if s.is_some_and(|x| x.1 == e.sub) {
                             *s = None;
@@ -332,6 +411,79 @@ impl Scripted {
                 }
                 v => panic!("monitor: frames: a client got verb {v:#x}"),
             }
+        }
+    }
+
+    /// A part of a picture on client 0's sub: its rows held, a row cut
+    /// across parts joined, and at the last part the picture folded in, one
+    /// change a row: rows whose sequence differs put, rows gone dropped
+    /// (the client's fold, spec/SURFACE.md 5.19 pick 5). After a fresh
+    /// picture, `skip`: the rows are the server's at the picture's place.
+    fn picture_part(
+        &mut self,
+        link: u32,
+        s: &wire::flow::Snap<'_>,
+        fresh: bool,
+        w: &FullWorld,
+        cfg: &FullConfig,
+        steps: &mut Steps,
+    ) {
+        let group = self.subs.iter().position(|x| *x == Some((link, s.sub)));
+        let f = self.folds.entry((link, s.sub)).or_default();
+        if s.first {
+            f.picture.clear();
+            f.cut = None;
+            f.fresh = fresh;
+        }
+        if let (Some(piece), Some(c)) = (s.piece, f.cut.as_mut()) {
+            c.2.extend_from_slice(piece);
+        }
+        if f.cut.as_ref().is_some_and(|c| crate::num::len64(&c.2) >= c.3) {
+            let (key, seq, value, _) = f.cut.take().expect("a row cut");
+            f.picture.insert(key, (seq, value));
+        }
+        for row in s.rows {
+            let (key, seq, value) = (row.key.bytes().to_vec(), row.version.seq(), row.value.to_vec());
+            match row.whole {
+                Some(whole) => f.cut = Some((key, seq, value, whole)),
+                None => {
+                    f.picture.insert(key, (seq, value));
+                }
+            }
+        }
+        if !s.last {
+            return;
+        }
+        let picture = core::mem::take(&mut f.picture);
+        let old = core::mem::take(&mut f.rows);
+        f.rows = picture;
+        if self.keeps_old && f.fresh {
+            for (key, row) in &mut f.rows {
+                if let Some(was) = old.get(key).filter(|was| was.0 != row.0) {
+                    *row = was.clone();
+                }
+            }
+        }
+        if f.fresh {
+            steps.fresh += 1;
+        }
+        let (Some(group), Some(place), true, false) = (group, s.place, f.fresh, f.odd) else { return };
+        let place: Vec<(u16, u64)> = place.map(|(slot, v)| (slot, v.seq())).collect();
+        let group = u16::try_from(group).expect("a group of two");
+        let want = w.rows_at(cfg.resources[0], group, &place).unwrap_or_else(|why| panic!("monitor: skip: {why}"));
+        steps.skips += 1;
+        if f.rows != want {
+            let differs = want.iter().find(|(k, v)| f.rows.get(*k) != Some(*v)).map(|(k, _)| k.clone());
+            let extra = f.rows.keys().find(|k| !want.contains_key(*k)).cloned();
+            panic!(
+                "monitor: skip: client {} link {link} sub {}: after a fresh picture its {} rows are not the server's {} \
+                 at its place, first {:?}",
+                self.endpoint,
+                s.sub,
+                f.rows.len(),
+                want.len(),
+                differs.or(extra)
+            );
         }
     }
 
@@ -605,6 +757,11 @@ impl Scripted {
         };
         let at = begin_ask(&mut ms, &head);
         end_message(&mut ms, at, 0).expect("an ASK ends");
+        // On `pace`, the window just before the link's first `SUB`.
+        if let Some(c) = self.links.get_mut(&link).filter(|c| cfg.pace && !c.granted) {
+            c.granted = true;
+            wire::flow::put_credit(&mut ms, 0, exec.world().pace().window).expect("a CREDIT writes");
+        }
         for g in 0..2u16 {
             if self.subs[ix(u32::from(g))].is_none() {
                 let sub = self.next_sub;
@@ -737,6 +894,8 @@ pub struct Driver {
     /// TypeScript ones), for `finish`: each its resource, row key and
     /// version.
     outside: Vec<(String, Vec<u8>, Version)>,
+    /// `skip`'s plant (`set_keeps_old`).
+    keeps_old: bool,
     pub steps: Steps,
 }
 
@@ -753,6 +912,7 @@ impl Driver {
             reader_at: Vec::new(),
             extra: Vec::new(),
             outside: Vec::new(),
+            keeps_old: false,
             steps: Steps::default(),
         }
     }
@@ -764,10 +924,20 @@ impl Driver {
         self.readers = on;
     }
 
+    /// `skip`'s plant, from the next reset on: client 0's fold of a fresh
+    /// picture keeps a row's older version, as a fold that puts no row it
+    /// already holds would.
+    pub fn set_keeps_old(&mut self, on: bool) {
+        self.keeps_old = on;
+    }
+
     /// A new seed.
     pub fn reset(&mut self, seed: u64) {
         let cfg = self.cfg;
         self.clients = (0..cfg.clients).map(|c| Scripted::new(cfg.servers + c, c, &cfg, seed)).collect();
+        for c in &mut self.clients {
+            c.keeps_old = self.keeps_old;
+        }
         self.healing = false;
         self.reader_at = (0..cfg.servers).map(|_| None).collect();
         self.extra = (0..cfg.servers).map(|_| None).collect();

@@ -13,6 +13,10 @@ pub const ROWS: Table = &[
     ("pictures_in_turn_hold_no_more_than_the_cap", pictures_in_turn_hold_no_more_than_the_cap),
     ("a_picture_moves_past_one_not_walked", a_picture_moves_past_one_not_walked),
     ("seeded_clients_hold_the_servers_rows", model::seeded_clients_hold_the_servers_rows),
+    (
+        "clients_that_lose_what_waits_at_a_close_hold_the_servers_rows",
+        model::clients_that_lose_what_waits_at_a_close_hold_the_servers_rows,
+    ),
 ];
 
 /// A batch keeps one part a partition, whatever the order its partitions

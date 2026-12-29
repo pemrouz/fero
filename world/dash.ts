@@ -17,7 +17,7 @@ const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, thread_
 const BASE = {
   name: 'base', servers: 3, clients: 2, resources: ['orders', 'totals'],
   chaos: { ticks: 400, crash_per_1000: 20, crash_min: 3, crash_span: 10, cut_per_1000: 20, cut_min: 5, cut_span: 10, loss_per_1000: 50, client_loss_per_1000: 20, delay_min: 1, delay_span: 3 },
-  heal_ticks: 300, scripted: true, ...FLOW, e01: false, changes: 'none', ping_ms: null as number | null,
+  heal_ticks: 300, scripted: true, ...FLOW, e01: false, changes: 'none', ping_ms: null as number | null, pace: false,
 }
 export type World = typeof BASE
 const CALM = { cut_per_1000: 0, cut_min: 1, cut_span: 1, loss_per_1000: 0, client_loss_per_1000: 0, delay_min: 1, delay_span: 1 }
@@ -41,6 +41,7 @@ export const WORLDS: Readonly<Record<string, World>> = {
   quiet: { ...BASE, name: 'quiet', ping_ms: 2 },
   directory: { ...BASE, name: 'directory', changes: 'directory' },
   dirhost: { ...BASE, name: 'dirhost', changes: 'dirhost' },
+  pace: { ...BASE, name: 'pace', ring_cap: 1 << 10, part_cap: 24, queue_cap: 16 << 10, thread_queue_cap: 16 << 10, frame_budget: 4 << 10, pace: true },
 }
 /** The heal's most calm ticks with the TypeScript clients (world/runner.ts; the test holds them to it). */
 export const HEAL = { typescript: 4300, methods: 10_300 }
@@ -68,6 +69,7 @@ const DOES: Record<ConfigName, string> = {
   quiet: '`base`, but each server\'s Node pings its members every 2 ms, so two pings fit an election and Node runs quiet copies: a group with nothing to do goes quiet, its leader sending no heartbeat and its followers no election tick, and wakes for a write, a lost leader or a link back (spec/HEAL.md 2.9).',
   directory: '`base` with the directory: one machine hosts its table, bound by the first take-over try, and each server announces what it opens there and withdraws what it closes. Each server life also opens `extra`, which no client asks, and closes it 20 to 119 ticks later. At the end the table must list each resource a live machine holds, and nothing else (spec/HEAL.md 5.1).',
   dirhost: '`directory`, but the host\'s machine is killed for good at a tick from 100 to 299, so another must take the table over and each server announce there again. Red at its end, as `heal` is, until the group heals the dead machine out.',
+  pace: '`base`, but each client link carries at most 4 KiB its client has not read, and the rest wait at the server, so a client that stops reading holds its links back; `flow`\'s ring is 1 KiB, its pictures go in parts of 24 bytes, its queues hold 16 KiB and its frames 4 KiB. Each client stops reading once, for 30 to 149 ticks from a tick from 20 to 319, and every client\'s links are cut at one tick from 50 to 349, so all dial again at once. With the Rust driver, its reader alone stops, and grants a window of 0 to 64 KiB, so its links pause and its subscriptions skip to a fresh picture.',
 }
 /** A configuration's words: the sentences above, and its fresh points from `CONFIG`. */
 const does = (c: ConfigName): string => `${DOES[c]}${CONFIG[c].points === true ? ' Each server life also asks whether its copies have caught up (a fresh point).' : ''}`

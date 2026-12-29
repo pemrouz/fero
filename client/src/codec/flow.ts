@@ -1,4 +1,4 @@
-// The flow family (SHAPES 7.6): SUB, SNAP, DELTA and END. The twin of wire's flow.rs.
+// The flow family (SHAPES 7.6): SUB, SNAP, DELTA, END and CREDIT. The twin of wire's flow.rs.
 //
 // **SUB**: the sub number (varint), the resource id (id16), the selector kind (u8), the mode
 // (u8), the group number (u16), the cursor's slots (3.3 fields 4 to 6, empty for "from now"),
@@ -34,6 +34,11 @@
 // backpressure (72), bad-cursor (105), redeployed (106) or view-too-big (107); where (text) with
 // moved; the earliest place still kept (3.3 fields 4 to 6, at least one slot) with expired.
 //
+// **CREDIT**, the client's pacing of its link (spec/SURFACE.md 5.19 pick 1): the sub number, 0,
+// the link's (any other NotZero, `links.3`), then a count of bytes (varint): a link's first is
+// its window, each later one frees bytes. No flag. A server never sends one: the client's walk
+// reads it, and the client ends a link that carries one (client.ts).
+//
 // Each reader takes the whole body (Trailing) and refuses by name a code its field does not
 // name (BadCode), a row key with no step (EmptyKey), and a DELTA of no run or a run of no record
 // (BadCount); the slots
@@ -52,7 +57,7 @@ import { readValue, putValue } from './value.ts'
 import { type Parts, putPosition, readPosition } from './version.ts'
 import { type Step, putSteps, readSteps } from './change.ts'
 import { type LogRecord, checkSafe, putRecordLoose, readRecordLoose } from './record.ts'
-import { SUB, SNAP, DELTA, END, beginMessage, checkFlags, endMessage } from './frame.ts'
+import { SUB, SNAP, DELTA, END, CREDIT, beginMessage, checkFlags, endMessage } from './frame.ts'
 import { type SlotAt, checkId16, putSlots, readId16, readSlots } from './cursor.ts'
 
 /** Selector kind 1: the whole resource. */
@@ -407,4 +412,23 @@ export const readEnd = (body: Uint8Array): End => {
   if (!r.done()) throw new Refused('Trailing')
   if (!(sub < SAFE_END)) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
   return { sub, code, where, earliest }
+}
+
+/** Puts a CREDIT message: sub 0, the link's, then `bytes`. A refusal leaves the writer as it was. */
+export const putCredit = (w: Writer, bytes: number): void => {
+  if (isWide(bytes, 'count of bytes')) throw new Refused('UnsafeNumber', 'a count of bytes of 2^53 or more')
+  const at = beginMessage(w, CREDIT, 0)
+  w.varint(0)
+  w.varint(bytes)
+  endMessage(w, at)
+}
+
+/** A CREDIT's body, read strictly: its count of bytes. It has no flag: the frame's walk refused any. */
+export const readCredit = (body: Uint8Array): number => {
+  const r = new Reader(body)
+  if (r.varintOrBig() !== 0) throw new Refused('NotZero', 'a CREDIT of a sub, not the link')
+  const bytes = r.varintOrBig()
+  if (!r.done()) throw new Refused('Trailing')
+  if (!(bytes < SAFE_END)) throw new Refused('UnsafeNumber', 'a count of bytes of 2^53 or more')
+  return bytes
 }

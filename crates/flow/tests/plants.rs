@@ -31,6 +31,8 @@ const PLANTS: &[(&str, &str)] = &[
     ("subscribe.6", "log_feed_skips_up_to_the_cursor"),
     ("positions.1", "slots_touched_from_the_records"),
     ("positions.1", "partition_gets_its_records_only"),
+    ("subscribe.33", "a_paused_link_frames_nothing"),
+    ("subscribe.34", "a_drop_while_paused_skips_and_frees_the_owed_runs"),
 ];
 
 #[test]
@@ -38,7 +40,7 @@ fn every_row_is_green_and_each_marker_bites() {
     let plants = Plants {
         src: concat!(env!("CARGO_MANIFEST_DIR"), "/src"),
         plants: PLANTS,
-        tables: &[common::rows::ROWS, common::churn::ROWS],
+        tables: &[common::rows::ROWS, common::churn::ROWS, common::pause::ROWS],
         ..Plants::NONE
     };
     plants.check();

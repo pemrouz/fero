@@ -642,7 +642,7 @@ const FORMS: [&str; 19] = [
 /// Forms of golden files the plain codec leaves to other readers, each
 /// with its reader. The plain model has no codec for them: the simulator
 /// writes no tape, its links carry no frame, and its journal is no file.
-const ELSEWHERE: [&str; 20] = [
+const ELSEWHERE: [&str; 21] = [
     "tape-header",     // the recorder's tape: crates/wire/tests/tape.rs
     "tape-event",      // crates/wire/tests/tape.rs
     "tape",            // crates/wire/tests/tape.rs
@@ -659,6 +659,7 @@ const ELSEWHERE: [&str; 20] = [
     "snap",
     "delta",
     "end",
+    "credit",
     "raft",        // the Raft verbs (SHAPES 7.4): crates/wire/tests/golden_link.rs
     "raft-frame",  // a frame of them, its checksum leaving out the batches
     "again",       // the read that encodes again: crates/wire/tests/again.rs

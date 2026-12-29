@@ -29,7 +29,8 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `full.rs` | the world: servers, lives, links, Node's inputs, the configurations |
 | `full_threads.rs`, `full_ahead.rs` | a server of several kernel threads: which thread a group runs on, the routing of frames, the hand-offs, the wake; each thread's take made ahead |
 | `full_disk.rs`, `full_journal.rs` | the disk under Node's Raft, with late flushes and what a crash loses, and on `short` (spec/HEAL.md 5.1) its spans run short, the free space posted to each kernel thread as `io` posts it, and the `disk-full` monitor; the journal in SHAPES's bytes, and the fault seed's bad row |
-| `full_client.rs` | the Rust driver and its scripted clients, the stand-ins for `world/run.ts` and the TypeScript client, and the seed line's hash |
+| `full_client.rs` | the Rust driver and its scripted clients, the stand-ins for `world/run.ts` and the TypeScript client, and the seed line's hash; on `pace` its reader's window, frees, stop and fold |
+| `full_credit.rs` | a client link's credit as `io`'s link thread keeps it, with forms 13 and 14 ([SURFACE](../../spec/SURFACE.md) 5.19); on `pace` a socket that holds back what its client has not read (`slow`), the storm that cuts every client's links, and the reader's draws; the monitors `credit` and `skip` |
 | `full_monitor.rs`, `full_raft.rs`, `full_lapse.rs` | the monitors; Raft's own among them; the one for writes of a session after its lapse |
 | `full_machines.rs` | machines as a set that changes (spec/HEAL.md 5.1): the late starts, kills and wiped dirs a seed plans, the name each machine runs under and the disk id its dir is made with, `grow`, `heal`, `wipe` and `quiet` (`base` with `ping.ms` 2, so Node runs quiet copies), the two forms a Node is given its hosts in (the world's, and `io`'s, [HEAL](../../spec/HEAL.md) 2.1), and the `new-peer` monitor |
 | `full_voters.rs` | the config monitors (spec/HEAL.md 5.1), read from each copy's config as its Node applied it: `voters`, `one-change`, `promote-now` and `durable`'s voters |
@@ -59,8 +60,9 @@ Unit tests sit beside the code they test: the order of the executive's steps, th
 | Test | What it holds |
 |---|---|
 | `full_world.rs`, `full_threads.rs` | `base` and `solo` seeds green on one thread and on a thread a group, a seed the same twice, the chaos and the hand-offs reached, seed 1's lines |
-| `full_plants.rs` | each rule `base` can plant, switched off in turn, is caught by the monitor its row names |
+| `full_plants.rs` | each rule `base` and `pace` can plant, switched off in turn, is caught by the monitor its row names |
 | `full_short.rs` | `short`'s seeds 1 to 20 green under both settings, with writes refused `disk-full` among them |
+| `full_pace.rs` | `pace`'s seeds 1 to 30 green under three settings, with frames held and cut, sockets full, the storm, forms 13 and 14, and skips; `skip` and `credit` red on their plants |
 | `kernel_beside/` | seeded steps given to the kernel and to a plain model of each copy: judgements, answers, rows, log ends and batches alike, through gains, losses, drops, cuts and restarts, and between a seal and its append; what a take tells, and each row as a read then shows it. `switches.rs` holds which of the kernel's rules, switched off, turn the runs red |
 | `plain_shapes.rs`, `hand_readers.rs`, `slot.rs` | the plain codec against `wire`'s golden files; it and `wire` take and refuse the same hand-ins; `sim`'s slot is SHAPES's |
 | `rules.rs` | the walls below |

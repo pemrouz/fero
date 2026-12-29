@@ -164,6 +164,9 @@ pub struct FullConfig {
     pub changes: Changes,
     /// Each Node's `ping.ms`, when not the shell's (`quiet`, HEAL 5.1).
     pub ping_ms: Option<u64>,
+    /// `pace`'s: client links' sockets bound, the storm, the Rust reader's
+    /// window and stop (`full_credit.rs`).
+    pub pace: bool,
 }
 
 impl FullConfig {
@@ -198,6 +201,7 @@ impl FullConfig {
         e01: false,
         changes: Changes::None,
         ping_ms: None,
+        pace: false,
     };
 
     /// `solo`: one server, one client, `orders`; crashes, no cut, no loss,
@@ -326,7 +330,7 @@ impl FullConfig {
     }
 
     /// The configurations, in the WASM build's order.
-    pub const ALL: [FullConfig; 19] = [
+    pub const ALL: [FullConfig; 20] = [
         Self::BASE,
         Self::SOLO,
         Self::DERIVE,
@@ -346,6 +350,7 @@ impl FullConfig {
         Self::QUIET,
         Self::DIRECTORY,
         Self::DIRHOST,
+        Self::PACE,
     ];
 
     /// A configuration by its name.
@@ -397,7 +402,7 @@ impl EndAt {
 
 /// What travels in one direction of a link.
 #[derive(Debug)]
-enum Item {
+pub(crate) enum Item {
     /// The dial, place 0 of the dialer's direction.
     Dial,
     Frame(Vec<u8>),
@@ -483,11 +488,11 @@ pub(crate) enum In {
 impl In {
     /// Whether it waits on a thread's returns, which a thread reads before
     /// its links' inboxes: the journal's and the reader's answers, and every
-    /// hand-off but form 9, which goes behind its link's frames
+    /// hand-off but forms 9, 13 and 14, which go behind their link's frames
     /// (spec/SHELL.md 2.15).
     pub(crate) fn returned(&self) -> bool {
         match self {
-            In::Hand(body) => !matches!(threads::hand(body), wire::tape::Hand::Dropped { .. }),
+            In::Hand(body) => !matches!(threads::hand(body).form(), 9 | 13 | 14),
             In::Durable { .. } | In::Free(_) | In::Back { .. } | In::Boot(_) => true,
             _ => false,
         }
@@ -603,7 +608,7 @@ impl Srv {
 #[derive(Debug, Default)]
 pub(crate) struct Cli {
     pub(crate) inbox: VecDeque<ClientEvent>,
-    links: BTreeMap<u32, u32>,
+    pub(crate) links: BTreeMap<u32, u32>,
 }
 
 /// What a seed did, for the seed line and the tests.
@@ -656,6 +661,8 @@ pub struct Counters {
     pub hands: [u64; 27],
     /// Tables of the directory host its machine's crash ended.
     pub host_ends: u64,
+    /// The client links' credit and sockets (`full_credit.rs`).
+    pub credit: crate::full_credit::CreditCounts,
 }
 
 /// Why a line call was refused before it was an input.
@@ -686,7 +693,7 @@ pub struct FullWorld {
     pub(crate) seed: u64,
     pub(crate) now: u32,
     pub(crate) servers: Vec<Srv>,
-    journals: Vec<Journal>,
+    pub(crate) journals: Vec<Journal>,
     /// Each server's disk: its flushes and its log views.
     pub(crate) store: Vec<Store>,
     /// `durable`'s plant: the disk posts the durable mark as it writes the
@@ -697,7 +704,7 @@ pub struct FullWorld {
     memory_cap: Option<u64>,
     /// For `durable`, each entry any copy applied this seed, by group and
     /// index: its term.
-    applied: BTreeMap<(([u8; 16], u16), u64), u64>,
+    pub(crate) applied: BTreeMap<(([u8; 16], u16), u64), u64>,
     /// The world's cuts of logs, by resource and group.
     cuts: BTreeMap<([u8; 16], u16), LogCut>,
     pub(crate) links: BTreeMap<u32, Link>,
@@ -751,6 +758,8 @@ pub struct FullWorld {
     pub(crate) dirs: crate::full_directory::Dirs,
     /// The store and each machine's id files (spec/HEAL.md 2.3).
     pub(crate) objects: crate::full_found::Objects,
+    /// The client links' credit and sockets, and `pace`'s draws.
+    pub(crate) pacing: crate::full_credit::Pacing,
 }
 
 /// A local reader in log mode the `flow` monitor watches: each batch it
@@ -802,6 +811,7 @@ impl FullWorld {
             configs: crate::full_voters::Configs::default(),
             dirs: crate::full_directory::Dirs::default(),
             objects: crate::full_found::Objects::default(),
+            pacing: crate::full_credit::Pacing::default(),
         };
         w.reset(0);
         w
@@ -1280,13 +1290,11 @@ impl FullWorld {
             self.thread_woke(server, thread, out.now);
         }
         for (nl, f) in o.frames.drain(..) {
-            let s = &mut self.servers[ix(server)];
-            let Some(&wl) = s.ends.get(&nl) else {
+            let Some(&wl) = self.servers[ix(server)].ends.get(&nl) else {
                 self.directory_frame(server, thread, nl, &f, out);
                 continue;
             };
-            *s.threads[ix(thread)].sent.entry(nl).or_insert(0) += len64(&f);
-            self.send_item(wl, server, Item::Frame(f), out);
+            self.hand_frame(server, thread, (nl, wl), f, out);
         }
         for (nl, _) in o.closed.drain(..) {
             self.close_end(server, nl, Some(thread), out);
@@ -1303,6 +1311,7 @@ impl FullWorld {
     /// thread, or the routing's. The other threads that hold the link are
     /// told it is down.
     pub(crate) fn close_end(&mut self, server: u32, nl: u32, by: Option<u32>, out: &mut Out<'_, Msg>) {
+        self.closing(server, nl, by, out);
         let s = &mut self.servers[ix(server)];
         s.upped.remove(&nl);
         for t in &mut s.threads {
@@ -1655,8 +1664,12 @@ impl FullWorld {
                 (NodeIn::LinkUp { link: *link, hello }, room_for(len64(hello)))
             }
             In::LinkDown { link } => (NodeIn::LinkDown { link: *link }, 64),
-            In::Frame { link, bytes } => (NodeIn::Frame { link: *link, bytes }, room_for(len64(bytes))),
+            In::Frame { link, bytes } => {
+                crate::full_credit::credits_reached(&self.pacing, (server, thread, *link), bytes);
+                (NodeIn::Frame { link: *link, bytes }, room_for(len64(bytes)))
+            }
             In::Part { link, list, bytes } => {
+                crate::full_credit::credits_reached(&self.pacing, (server, thread, *link), bytes);
                 (NodeIn::Part { link: *link, list, bytes }, room_for(len64(bytes) + len64(list)))
             }
             In::Hand(body) => (NodeIn::Hand(threads::hand(body)), room_for(len64(body))),
@@ -1723,7 +1736,7 @@ impl FullWorld {
     // ---- links ----
 
     /// Sends an item from `from`'s end of link `wl`, at its place.
-    fn send_item(&mut self, wl: u32, from: u32, item: Item, out: &mut Out<'_, Msg>) {
+    pub(crate) fn send_item(&mut self, wl: u32, from: u32, item: Item, out: &mut Out<'_, Msg>) {
         let Some(l) = self.links.get_mut(&wl) else { return };
         let d = if l.ends[0].endpoint() == from { 0 } else { 1 };
         let to = l.ends[1 - d].endpoint();
@@ -1761,7 +1774,7 @@ impl FullWorld {
 
     /// Ends a link at once: each end still open is told, a Node's by a
     /// `LinkDown` in its queue, a client's by a down event.
-    fn break_link(&mut self, wl: u32) {
+    pub(crate) fn break_link(&mut self, wl: u32) {
         let Some(l) = self.links.remove(&wl) else { return };
         self.counters.links_broken += 1;
         for (e, gone) in l.ends.into_iter().zip(l.gone) {
@@ -1785,6 +1798,7 @@ impl FullWorld {
     /// The other end of a server's link `nl` is gone: its threads are told
     /// it is down, when they were told it was up.
     fn end_gone(&mut self, server: u32, nl: u32) {
+        self.credit_gone(server, nl);
         let s = &mut self.servers[ix(server)];
         s.ends.remove(&nl);
         for t in &mut s.threads {
@@ -2149,11 +2163,14 @@ impl FullWorld {
     }
 
     /// The notices the server's windows let go at their takes, summed over
-    /// the groups it holds (SURFACE 5.15).
-    fn rows_let_go(&self, server: u32) -> u64 {
+    /// the groups it holds (SURFACE 5.15). Under several threads a take's
+    /// gathers are its takes made ahead, each stepped as its thread passed
+    /// on its wake: what such a gather let go is counted again once a take
+    /// takes it, so the take that hands it lets those rows go too.
+    pub(crate) fn rows_let_go(&self, server: u32) -> u64 {
         let s = &self.servers[ix(server)];
         let held = s.numbers.keys().flat_map(|&n| (0..2u16).filter_map(move |g| s.holder(n, g)?.group(n, g)));
-        held.map(|(g, _)| g.tally().let_go).sum()
+        held.map(|(g, _)| g.tally().let_go).sum::<u64>() + s.hub.ahead.let_go
     }
 
     /// The first entry of a group's log on `server` after `from`, up to
@@ -2392,7 +2409,9 @@ impl FullWorld {
 
     /// The client's next event, if any.
     pub fn client_next(&mut self, client: u32) -> Option<ClientEvent> {
-        self.clients[ix(client - self.cfg.servers)].inbox.pop_front()
+        let e = self.clients[ix(client - self.cfg.servers)].inbox.pop_front();
+        self.read_frame(client, e.as_ref());
+        e
     }
 
     /// The client's next event in the WASM export `full_next`'s form: a
@@ -3039,6 +3058,7 @@ impl World for FullWorld {
         self.configs = crate::full_voters::Configs::default();
         self.objects.reset(self.cfg.servers);
         self.directory_reset();
+        self.pacing.reset(&self.cfg, seed);
         let first: Vec<u32> = (0..self.cfg.servers).filter(|&s| self.machines.starts_at_once(s)).collect();
         for s in first {
             self.new_life(s, 0);
@@ -3082,6 +3102,8 @@ impl World for FullWorld {
         self.post_free(server);
         self.directory_tick(server, now, out);
         self.pump(server, out);
+        // What waited for its client's socket goes as the client has read.
+        self.sockets(server, out);
         // Each thread its `Sent`s and its `Tick`, the threads in an order
         // drawn (spec/SHELL.md 2.15).
         for thread in self.drawn_order(server) {
@@ -3102,6 +3124,10 @@ impl World for FullWorld {
             self.monitor.told(server, g, c.told, (c.term, c.leader));
         }
         self.dial_members(server, out);
+    }
+
+    fn tick_client(&mut self, _client: u32, out: &mut Out<'_, Msg>) {
+        self.storm(out.now);
     }
 
     fn deliver(&mut self, _from: u32, to: u32, msg: Msg, out: &mut Out<'_, Msg>) {
@@ -3189,6 +3215,7 @@ impl World for FullWorld {
             self.trap[at..at + 3].copy_from_slice(&[ptr, len, len]);
         }
         self.monitor.life_ends(server);
+        self.credit_life_ends(server);
         self.readers.retain(|(k, _), _| *k != server);
         self.left.retain(|(k, _), _| *k != server);
     }

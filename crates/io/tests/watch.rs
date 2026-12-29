@@ -5,10 +5,15 @@
 //! `a_follower_serves_every_write_to_every_subscriber_once`: rows written
 //! before the links are made come in each link's pictures, each row once;
 //! every write after them comes to every link once, as one record of a
-//! `DELTA`, and no `END` comes. Then the binary's own lines, which the
+//! `DELTA`, and no `END` comes; so too on two links that send a window and
+//! free what they read (`load --credit`). Then the binary's own lines, which the
 //! pins' runner reads: `pictured`, a line a second from the first delivery
 //! with the server's CPU ticks, and the last line's counts; and server 2's
 //! `flow` line, at most one part a batch.
+//!
+//! `a_credited_link_sends_its_window_first_then_a_quarter_of_w_or_once_quiet`:
+//! a credited link's first frame holds its window before its `SUB`s, and
+//! it sends what it frees as a client does (spec/SURFACE.md 5.19 pick 6).
 //!
 //! `an_end_before_the_picture_ends_the_watcher`: a stand-in server that
 //! answers the first frame with an `END` (`backpressure`) and closes. The
@@ -65,11 +70,23 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     let mut fill = writer(&hosts, 0x7701, 40, 0);
     fill.run(40, &AtomicBool::new(false), true).unwrap();
     assert!(caught_up(&procs), "server 2 has applied the fill");
-    let o = watch::Opts { project: PROJECT.into(), host: hosts[2].clone(), resource: NAME.into(), links: 4, tls: None };
+    let o = watch::Opts {
+        project: PROJECT.into(),
+        host: hosts[2].clone(),
+        resource: NAME.into(),
+        links: 4,
+        tls: None,
+        credit: false,
+    };
     let (w, _threads) = watch::start(&o).unwrap();
     assert!(until(|| w.pictured.load(Ordering::Acquire) == 4), "every link has both pictures");
     assert_eq!(w.rows.load(Ordering::Acquire), 4 * 40, "each row once in each link's pictures");
     assert_eq!(w.delivered.load(Ordering::Acquire), 0);
+    // Two links more that send a window and free what they read
+    // (`--credit`): the same.
+    let (wc, _more) = watch::start(&watch::Opts { links: 2, credit: true, ..o }).unwrap();
+    assert!(until(|| wc.pictured.load(Ordering::Acquire) == 2), "every credited link has both pictures");
+    assert_eq!(wc.rows.load(Ordering::Acquire), 2 * 40, "each row once in each credited link's pictures");
 
     // 300 writes after: each comes to each link once.
     let mut l = writer(&hosts, 0x7702, 100, 0);
@@ -79,6 +96,13 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     assert!(caught_up(&procs), "server 2 has applied every write");
     assert_eq!(w.delivered.load(Ordering::Acquire), 4 * 300, "and none twice");
     assert_eq!((w.ended.load(Ordering::Acquire), w.broken.load(Ordering::Acquire)), (0, 0), "no END, no break");
+    assert!(until(|| wc.delivered.load(Ordering::Acquire) >= 2 * 300), "every write to every credited link");
+    assert_eq!(wc.delivered.load(Ordering::Acquire), 2 * 300, "and none twice");
+    assert_eq!(
+        (wc.ended.load(Ordering::Acquire), wc.broken.load(Ordering::Acquire)),
+        (0, 0),
+        "no END on a credited link"
+    );
     assert!(w.first.load(Ordering::Acquire) > 0, "the first delivery's time");
 
     // The binary, as the runner reads it: two links for 3 s from the first
@@ -124,11 +148,14 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     let age: Vec<&str> = lines[4].split(' ').collect();
     assert_eq!((age[0], age[1], age[2], age[3]), ("age", "from", "0:", "p50"), "{}", lines[4]);
     assert_eq!(age.last(), Some(&"deliveries"), "{}", lines[4]);
-    let last: Vec<&str> = lines[5].split(' ').collect();
-    assert_eq!((last[0], last[2], last[3], last[4]), ("delivered", "ended", "0", "rows"), "{}", lines[5]);
+    let pictures: Vec<&str> = lines[5].split(' ').collect();
+    assert_eq!((pictures[0], pictures[2]), ("pictures:", "bytes"), "{}", lines[5]);
+    assert!(pictures[1].parse::<u64>().unwrap() > 200, "both links' pictures have bytes: {}", lines[5]);
+    let last: Vec<&str> = lines[6].split(' ').collect();
+    assert_eq!((last[0], last[2], last[3], last[4]), ("delivered", "ended", "0", "rows"), "{}", lines[6]);
     assert!(last[1].parse::<u64>().unwrap() >= before.0);
     assert_eq!(last[5], "200", "both links' pictures: the hundred rows each");
-    assert_eq!(lines.len(), 6);
+    assert_eq!(lines.len(), 7);
     let out2 = Arc::clone(&procs[2].lines);
     for p in procs {
         p.stop();
@@ -142,6 +169,20 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     let n: Vec<u64> = out2[f].split(' ').skip(1).map(|x| x.parse().unwrap()).collect();
     assert_eq!(n.len(), 3, "{}", out2[f]);
     assert!(n[1] > 0 && n[1] <= n[0], "parts no more than batches: {}", out2[f]);
+}
+
+#[test]
+fn a_credited_link_sends_its_window_first_then_a_quarter_of_w_or_once_quiet() {
+    use wire::frame::{self, CAP, CREDIT, HELLO, SUB};
+    let f = watch::first_frame("shop", &[0x5a; 16], [3; 16], Some(watch::WINDOW));
+    let read = frame::read(&f, CAP).unwrap();
+    let m: Vec<_> = read.messages().collect();
+    assert_eq!(m.iter().map(|m| m.verb).collect::<Vec<_>>(), [HELLO, CREDIT, SUB, SUB], "the window before the SUBs");
+    assert_eq!(wire::flow::credit(m[1].body).unwrap(), watch::WINDOW);
+    let (at, owes) = (watch::CREDIT_AT, watch::owes);
+    assert_eq!(at, watch::WINDOW / 4);
+    assert_eq!((owes(0, true), owes(at - 1, false)), (false, false), "none of nothing, none below a quarter");
+    assert_eq!((owes(at, false), owes(1, true)), (true, true), "a quarter at once, the rest once quiet");
 }
 
 #[test]
@@ -215,6 +256,6 @@ fn an_end_before_the_picture_ends_the_watcher() {
         status.unwrap_or_else(|| panic!("the watcher still waits 10 s after the END; out {out:?}, err {err:?}"));
     assert_eq!(status.code(), Some(1), "out {out:?}, err {err:?}");
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines, ["cut", "age from 0: none", "delivered 0 ended 1 rows 0"], "err {err:?}");
+    assert_eq!(lines, ["cut", "age from 0: none", "pictures: 0 bytes", "delivered 0 ended 1 rows 0"], "err {err:?}");
     assert!(err.contains("END of sub 1 code 72"), "err {err:?}");
 }

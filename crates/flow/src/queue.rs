@@ -93,6 +93,9 @@ pub(crate) struct Link {
     /// The last subscription that went in its last frame: the next frame
     /// starts after it.
     pub(crate) after: Option<u64>,
+    /// Between tape forms 13 and 14 ([`crate::Input::Paused`]): framed
+    /// nothing but its `END`s once cut.
+    pub(crate) paused: bool,
 }
 
 impl Link {
@@ -258,6 +261,12 @@ impl Links {
         due.sort_unstable();
         due.dedup();
         for of in due.chunk_by(|x, y| x.0 == y.0) {
+            // A paused link is framed nothing, so what it has waits listed;
+            // one past its cap sends its `END`s and closes (spec/SURFACE.md
+            // 5.19 pick 5). Off, a paused link is framed as any other.
+            if self.pauses > 0 && rule!("subscribe.33", self.holds(of[0].0, of), off = false) {
+                continue;
+            }
             self.frame(of[0].0, of, fx);
         }
         // A place's `DELTA` is kept for this seal alone (client DESIGN 2.10,
@@ -284,9 +293,25 @@ impl Links {
             let ends = s.state == State::Picture && s.pic.as_ref().is_some_and(|p| p.walked);
             assert!(!ends || self.ends.contains(at), "flow: {at:?} waits to end its picture and is not listed");
         }
+        let paused = self.links.values().filter(|l| l.paused).count();
+        assert_eq!(u32::try_from(paused), Ok(self.pauses), "flow: the paused links are miscounted");
         for (link, _) in self.links.iter().filter(|(_, l)| l.closing) {
             assert!(self.due.iter().any(|at| at.0 == *link), "flow: {link:?} is to close and is not listed");
         }
+    }
+
+    /// Whether a link is framed nothing, as it is paused and not cut: its
+    /// subscriptions stay listed for the seal after form 14. Out of line,
+    /// and only asked while some link is paused, so a frame is built as it
+    /// was before pacing.
+    #[cold]
+    #[inline(never)]
+    fn holds(&mut self, link: LinkId, due: &[(LinkId, u64)]) -> bool {
+        if !self.links.get(&link).is_some_and(|l| l.paused && !l.closing) {
+            return false;
+        }
+        self.due.extend_from_slice(due);
+        true
     }
 
     /// One link's frame, from the subscriptions `due` on it, in the order
@@ -408,7 +433,7 @@ impl Links {
             for sub in subs {
                 self.drop_sub(link, sub);
             }
-            self.links.remove(&link);
+            self.unlink(link);
         }
     }
 

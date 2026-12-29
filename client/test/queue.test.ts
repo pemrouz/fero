@@ -1,5 +1,6 @@
-// How many writes, and how many bytes, may wait for an answer (spec/SURFACE.md 5.10 pick 8;
-// write-surface.12).
+// How many writes, and how many bytes, may wait for an answer (spec/SURFACE.md 5.10 pick 8, 5.19
+// picks 9 and 12; write-surface.12, admission-credits.4), and the line a marked write waits in
+// past them (srchi-marks.13; C8).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CONFLICT, TIMEOUT } from '../src/codec/code.ts'
@@ -11,18 +12,21 @@ import { WRITE_MS } from '../src/attempts.ts'
 import { QUEUE_BYTES, QUEUE_MOST } from '../src/queue.ts'
 import { NOT_NOW_MS } from '../src/route.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
-import { fails, itemBytes, keyIn, opened, Script, settle, settled, throwsCode, type Any } from './script.ts'
+import { slotOfText } from '../src/codec/slot.ts'
+import { fails, granted, itemBytes, keyIn, opened, Script, settle, settled, throwsCode, type Any } from './script.ts'
 
-test('Q1: with 512 app writes unanswered the next is backpressure, retryAfter 50, nothing sent and no number taken; a call and a marked write go; one answer lets the next go (write-surface.12)', async () => {
+test('Q1: with 512 app writes unanswered the next is backpressure, retryAfter 50, nothing sent and no number taken; a call goes, a marked write waits in line; one answer lets the line go first, the next the next write (write-surface.12, srchi-marks.13)', async () => {
   const s = new Script()
   const f = await opened(s)
-  s.auto.writes = false
+  // A grant of 512, so the queue binds first (spec/SURFACE.md 5.19 pick 11).
+  await granted(s, f, 0, QUEUE_MOST)
+  const n = s.kind('write').length
   const data = f.data as Any
   const k = keyIn(0)
   assert.equal(QUEUE_MOST, 512)
   for (let i = 0; i < QUEUE_MOST; i++) void f.set([k], i)
   await settle()
-  assert.equal(s.kind('write').length, 512)
+  assert.equal(s.kind('write').length - n, 512)
   const e = await fails(f.set([k], 'next'))
   assert.deepEqual([e.code, e.outcome, e.retryAfter, e.key], ['backpressure', 'refused', NOT_NOW_MS, [k]])
   assert.equal(NOT_NOW_MS, 50)
@@ -32,23 +36,31 @@ test('Q1: with 512 app writes unanswered the next is backpressure, retryAfter 50
   assert.equal((await fails(f.batch([{ key: [k, 'a'], value: 1 }, { key: [k, 'b'], value: 2 }]))).code, 'backpressure')
   assert.equal((await fails(f.batch([{ key: [k, 'a'], value: 1 }]))).code, 'backpressure')
   await settle()
-  assert.equal(s.kind('write').length, 512, 'nothing sent')
-  // A call is the door, and a deriver's marked write waits on its own pacing: both go.
+  assert.equal(s.kind('write').length - n, 512, 'nothing sent')
+  // A call is the door: it goes. A deriver's marked write counts as a plain one does, and past
+  // the limit waits in line, unsent (5.19 pick 12).
   const c = data[k].m(1)
   const st = s.client.stream(MARK_STREAM | 0x31n)
   const marked = s.client.write(s.client.resource('orders', []), [k], 'update', 1, undefined, { stream: st, number: 1n << 20n })
   assert.ok(!(marked instanceof FeroError))
   await settle()
-  assert.equal(s.kind('write').length, 513, 'the marked write goes')
+  assert.equal(s.kind('write').length - n, 512, 'the marked write waits in line')
   assert.equal(await settled(c), true, 'the call goes, and is answered')
   assert.equal(s.kind('call').at(-1)!.ask.numbers.number, 513, 'its number the next in the slot: no refusal took one')
-  // One answer, and the next write goes, with the next number.
-  s.reply(s.kind('write')[0]!, { code: 0, version: { epoch: 0, seq: 1 } })
+  // One answer: its place goes to the line first.
+  s.reply(s.kind('write')[n]!, { code: 0, version: { epoch: 0, seq: 2 } })
+  s.flush()
+  await settle()
+  assert.equal(s.kind('write').length - n, 513, 'the marked write goes')
+  assert.equal(s.last().ask.numbers.number, 1n << 20n)
+  assert.equal((await fails(f.set([k], 'next'))).code, 'backpressure', 'the freed place was the line\'s')
+  // The next answer, and the next write goes, with the next number.
+  s.reply(s.kind('write')[n + 1]!, { code: 0, version: { epoch: 0, seq: 3 } })
   s.flush()
   await settle()
   void f.set([k], 'next')
   await settle()
-  assert.equal(s.kind('write').length, 514)
+  assert.equal(s.kind('write').length - n, 514)
   assert.equal(s.last().ask.numbers.number, 514)
   assert.equal((await fails(f.set([k], 'again'))).code, 'backpressure', 'full again')
 })
@@ -114,7 +126,8 @@ test('Q1: any end of a waiting write frees its place, not done alone: a conflict
   const s = new Script()
   const f = await opened(s)
   const g = await opened(s)
-  s.auto.writes = false
+  await granted(s, f, 0, QUEUE_MOST)
+  const n = s.kind('write').length
   // Group 1's leader never comes up, so a write there is never sent and times out.
   s.hold.add('b')
   const k = keyIn(0)
@@ -130,7 +143,7 @@ test('Q1: any end of a waiting write frees its place, not done alone: a conflict
     assert.equal(await settled(h), false, `after ${after}, the next write goes`)
     assert.equal((await fails(f.set([k], 'more'))).code, 'backpressure', `after ${after}, one place alone`)
   }
-  const sent = s.kind('write')
+  const sent = s.kind('write').slice(n)
   s.reply(sent[1]!, { code: CONFLICT })
   s.flush()
   await settle()
@@ -150,7 +163,8 @@ test('Q1: any end of a waiting write frees its place, not done alone: a conflict
 test('Q1: each write of a set(fn) holds a place: with 511 others it fills the queue, and its answer frees it (write-surface.12)', async () => {
   const s = new Script()
   const f = await opened(s)
-  s.auto.writes = false
+  await granted(s, f, 0, QUEUE_MOST)
+  const n = s.kind('write').length
   const k = keyIn(0)
   for (let i = 0; i < QUEUE_MOST - 1; i++) void f.set([k], i)
   const j = keyIn(0, 1)
@@ -159,7 +173,7 @@ test('Q1: each write of a set(fn) holds a place: with 511 others it fills the qu
   const w = s.kind('write').at(-1)!
   const item = w.ask.item
   assert.ok(item !== null && item.kind === 'write')
-  assert.deepEqual([s.kind('write').length, item.write.change.rows], [QUEUE_MOST, [j]], 'the set(fn)\'s write went, the 512th')
+  assert.deepEqual([s.kind('write').length - n, item.write.change.rows], [QUEUE_MOST, [j]], 'the set(fn)\'s write went, the 512th')
   assert.equal((await fails(f.set([k], 'next'))).code, 'backpressure', 'it fills the queue')
   s.reply(w, { code: 0, version: { epoch: 0, seq: 9 } })
   s.flush()
@@ -184,4 +198,85 @@ test('Q1: the lease\'s writes are fero\'s own and never count: a renew goes whil
   s.tick(1_000)
   await settle()
   assert.equal(lease(), 2, 'the renew goes')
+})
+
+/** 64 writes near 1 MiB to `k`, sent and unanswered: the queue's bytes near 64 MiB, room for small ones alone. */
+const nearFull = async (s: Script, f: Any, k: string): Promise<string> => {
+  s.auto.writes = false
+  const big = 'x'.repeat(1_040_000)
+  for (let i = 0; i < 64; i++) void f.set([k], big)
+  await settle()
+  return big
+}
+
+test('C8: past the limit a marked write waits in line, unsent, a bare mark of its stream behind it, another stream\'s going; a plain write is backpressure behind the line though it fits; a freed place goes to the line first, and the line tells it is short (srchi-marks.13)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const big = await nearFull(s, f, k)
+  const n = s.kind('write').length
+  const res = s.client.resource('orders', [])
+  const st = s.client.stream(MARK_STREAM | 0x31n)
+  const other = s.client.stream(MARK_STREAM | 0x32n)
+  assert.equal(s.client.short, true)
+  const marked = s.client.write(res, [k], 'update', big, undefined, { stream: st, number: 5n })
+  const behind = s.client.mark(res, st, slotOfText(k), 6n)
+  const goes = s.client.mark(res, other, slotOfText(k), 1n)
+  assert.ok(!(marked instanceof FeroError) && !(behind instanceof FeroError) && !(goes instanceof FeroError), 'a marked write is never refused backpressure')
+  let told = false
+  void s.client.whenShort().then(() => { told = true })
+  await settle()
+  assert.equal(s.client.short, false)
+  assert.deepEqual(s.kind('write').slice(n).map((g) => [g.ask.item?.kind, g.ask.numbers.number]), [['mark', 1n]], 'only the other stream\'s mark goes')
+  const e = await fails(f.set([k], 'small'))
+  assert.deepEqual([e.code, e.retryAfter, e.message.endsWith('would pass 64 MiB')], ['backpressure', NOT_NOW_MS, true], 'a small write would fit, but not past the line')
+  assert.equal(told, false)
+  // One big answer frees its bytes: the line takes them first, in order.
+  s.reply(s.kind('write')[0]!, { code: 0, version: { epoch: 0, seq: 1 } })
+  s.flush()
+  await settle()
+  assert.deepEqual(s.kind('write').slice(n + 1).map((g) => [g.ask.item?.kind, g.ask.numbers.number]), [['write', 5n], ['mark', 6n]])
+  assert.deepEqual([s.client.short, told], [true, true])
+  assert.equal(await settled(marked as PromiseLike<unknown>), false, 'it waits for its answer, as any write')
+})
+
+test('C8: a marked write in line ends timeout at its deadline, unsent, and the line is short again; its number was never kept, so the next marked write names none before it (srchi-marks.13, admission-credits.2)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const big = await nearFull(s, f, k)
+  const n = s.kind('write').length
+  const res = s.client.resource('orders', [])
+  const st = s.client.stream(MARK_STREAM | 0x31n)
+  const marked = s.client.write(res, [k], 'update', big, undefined, { stream: st, number: 5n }) as Promise<unknown>
+  await settle()
+  assert.equal(s.client.short, false)
+  s.tick(WRITE_MS)
+  const e = await fails(marked)
+  assert.deepEqual([e.code, e.outcome], ['timeout', 'refused'])
+  assert.equal(s.client.short, true)
+  const next = s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 7n })
+  assert.ok(!(next instanceof FeroError))
+  await settle()
+  // The big writes went again at the deadline, with no answer: the marked ones alone.
+  const sent = s.kind('write').slice(n).filter((g) => typeof g.ask.numbers.number === 'bigint')
+  assert.deepEqual(sent.map((g) => [g.ask.numbers.number, g.ask.numbers.before]), [[7n, 0n]], 'number 5 was never kept: 7 names none before it')
+})
+
+test('C8: while the line holds a marked write, a set(fn) is backpressure at issue though it fits: fn is never called and no read is sent (srchi-marks.13)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const big = await nearFull(s, f, k)
+  const res = s.client.resource('orders', [])
+  const marked = s.client.write(res, [k], 'update', big, undefined, { stream: s.client.stream(MARK_STREAM | 0x31n), number: 5n })
+  assert.ok(!(marked instanceof FeroError))
+  await settle()
+  assert.equal(s.client.short, false, 'the marked write waits in line')
+  const subs = s.subs.length
+  let calls = 0
+  const e = await fails(f.set([keyIn(0, 1)], () => { calls++; return 1 }))
+  assert.deepEqual([e.code, e.retryAfter], ['backpressure', NOT_NOW_MS])
+  await settle()
+  assert.deepEqual([calls, s.subs.length - subs], [0, 0], 'fn never called, no read sent')
 })

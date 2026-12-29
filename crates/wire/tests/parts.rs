@@ -8,8 +8,8 @@
 use wire::answer::{put_answer, Answer};
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{put_change, Step, Type};
-use wire::flow::{self, begin_snap, end_snap, put_end, put_sub};
-use wire::frame::{self, begin, end_message, seal, ASK, CAP, DELTA, LISTING, PING};
+use wire::flow::{self, begin_snap, end_snap, put_credit, put_end, put_sub};
+use wire::frame::{self, begin, end_message, seal, ASK, CAP, CREDIT, DELTA, LISTING, PING};
 use wire::link::{put_hello, put_ping, Hello, Ping, Role};
 use wire::link_heal::{self, Link};
 use wire::num::put_u32;
@@ -262,6 +262,30 @@ fn a_directory_sends_pings_and_listings_and_nothing_else() {
     let n = u32::from_le_bytes(bad[2..6].try_into().unwrap()) + 1;
     bad[2..6].copy_from_slice(&n.to_le_bytes());
     assert_eq!(read_as(&frame_of(&[bad], frame::VERSION), Role::Directory, &LIMITS), Err(Refused::Trailing));
+}
+
+/// A link's `CREDIT` (SHAPES 7.6; spec/SURFACE.md 5.19 pick 1): a client
+/// paces its own link, so a server takes one from a client alone, sub 0
+/// alone, and Node passes over it.
+#[test]
+fn a_credit_comes_from_a_client_alone_and_names_the_link() {
+    let mut window = Vec::new();
+    put_credit(&mut window, 0, 2 << 20).unwrap();
+    let mut free = Vec::new();
+    put_credit(&mut free, 0, 0).unwrap();
+    let f = frame_of(&[window.clone(), from_anyone()[0].clone(), free], frame::VERSION);
+    let p = read_as(&f, Role::Client, &LIMITS).unwrap();
+    assert_eq!(p.messages.iter().map(|m| m.verb).collect::<Vec<_>>(), [CREDIT, PING, CREDIT]);
+    assert_eq!(p.body(&f, &p.messages[0]), &window[6..]);
+    for role in [Role::Member, Role::Directory] {
+        assert_eq!(read_as(&f, role, &LIMITS), Err(Refused::BadVerb));
+    }
+    // Any other sub does not decode (`links.3`), nor does a flag.
+    let mut sub = Vec::new();
+    put_credit(&mut sub, 1, 64).unwrap();
+    assert_eq!(read_as(&frame_of(&[sub], frame::VERSION), Role::Client, &LIMITS), Err(Refused::NotZero));
+    let flagged = msg(CREDIT, 1, &[0, 64]);
+    assert_eq!(read_as(&frame_of(&[flagged], frame::VERSION), Role::Client, &LIMITS), Err(Refused::BadFlags));
 }
 
 #[test]

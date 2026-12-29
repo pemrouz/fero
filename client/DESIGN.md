@@ -65,7 +65,7 @@ crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  
 | `tick(now)` | the monotonic clock, in ms; between ticks the client's time is its last tick's |
 | `drain()` | gives the links to dial, each link's frames and the links to close |
 
-A write asks for one drain through `wake`: a microtask on a live client, the step's end in the world. Every copy is put on its link inside `drain()`, and only on a link that is up. A link's messages go in this order: `END`s and `SUB`s, hints, then attempts in the order they were made. They share one frame a link a turn, more only past the frame cap (`write-surface.13`).
+A write asks for one drain through `wake`: a microtask on a live client, the step's end in the world. Every copy is put on its link inside `drain()`, and only on a link that is up. A link's messages go in this order: `END`s and `SUB`s, its window just before its first `SUB`, hints, attempts in the order they were made, then the `CREDIT` of what it freed (2.8). They share one frame a link a turn, more only past the frame cap (`write-surface.13`).
 
 A process has one client and one session, shared by every resource. `useClient` names it, and `open`'s third argument names another; with neither, `open` rejects with a fault.
 
@@ -75,7 +75,7 @@ Two printers are options: `fault` for a link's faults (link -1 is a fault of no 
 
 #### Links
 
-One link an address (`links.1`), which carries every resource. The first message each way is `HELLO` (`links.2`): the client's names the project, protocol 1, the role client, no member id or disk id, 16 random bytes, and no code hash or fold version. The server's must name the same project and the role member. These close the link with a named fault (`links.3`): a bad checksum, bytes that do not decode, a message a client is never sent (a second `HELLO`, an `ASK`, a `SUB`), and anything before the server's `HELLO`. `PING` is read and dropped; a client sends none. Ask numbers start at 0 on each link, and an answer is taken only on the link its ask went out on.
+One link an address (`links.1`), which carries every resource. The first message each way is `HELLO` (`links.2`): the client's names the project, protocol 1, the role client, no member id or disk id, 16 random bytes, and no code hash or fold version. The server's must name the same project and the role member. These close the link with a named fault (`links.3`): a bad checksum, bytes that do not decode, a message a client is never sent (a second `HELLO`, an `ASK`, a `SUB`, a `CREDIT`), and anything before the server's `HELLO`. `PING` is read and dropped; a client sends none. Ask numbers start at 0 on each link, and an answer is taken only on the link its ask went out on.
 
 ### 2.2 Open
 
@@ -139,7 +139,9 @@ A write is checked in full before it takes a number (`write-surface.3`). One tha
 
 A row's own bound of 64 MiB is not checked here: the client does not see the row. The kernel answers `too-large` to an op or a plain field write that would pass it ([SURFACE.md](../spec/SURFACE.md) 5.16 pick 5).
 
-**The queue** (`write-surface.12`). At 512 unanswered writes (`QUEUE_MOST`), or when a write would take their bytes past 64 MiB (`QUEUE_BYTES`), a write is refused `backpressure` with a retry-after of 50 ms. It counts a set, a remove, a touch, an op, a batch or a room write (as one) and each write of a `set(fn)`. It never counts fero's own (marked writes, bare marks, the lease's), calls, or a server's asks.
+**The queue** (`write-surface.12`, `admission-credits.4`; [SURFACE.md](../spec/SURFACE.md) 5.19 pick 9). At 512 unanswered writes (`QUEUE_MOST`), or when a write would take their bytes past 64 MiB (`QUEUE_BYTES`), a write is refused `backpressure` with a retry-after of 50 ms. It counts a set, a remove, a touch, an op, a batch or a room write (as one), each write of a `set(fn)`, and a deriver's marked write; those waiting for a grant are among them. It never counts bare marks, the lease's writes, calls, or a server's asks.
+
+**The line** (`srchi-marks.13`; 5.19 pick 12). A marked write is never refused `backpressure`: past the limit it waits in line, unsent, in the order made, in the state `line`. A caller's number is checked at issue, so none below it can be given, but it is kept only as the write leaves the line; a drawn one is drawn then. A bare mark waits behind a lined write of its stream. A freed place goes to the line first. While the line holds a write, a plain write is refused `backpressure` though it would fit, with the text of the limit the line met. The line is short when it holds none: `client.short`, and `whenShort()` resolves then, which A6's `changes()` reader is to wait on.
 
 **Methods only** (`write-surface.14`, `write-surface.15`). When the client knows that a resource has methods, a plain write or a bare mark on it is `methods-only`, and the hint lists the methods. A server's own asks pass. Not built yet: the open's answer that brings the method table (`methods.6`), so the table is empty in every live client.
 
@@ -216,7 +218,11 @@ A write told `unknown` waits the same 50 ms and goes again with the same number:
 
 - A write that left and has no answer goes again after the resend span. A call that left never does.
 - A failed dial waits 200 ms (`AGAIN_MS`), and while a link dials an attempt waits with no copy made.
-- A write that never left within 10 s (`WRITE_MS`) ends `timeout`, outcome `refused`. One that left ends only at a definite answer, `lapsed` among them, or at `close()`.
+- A write that never left within 10 s (`WRITE_MS`) ends `timeout`, outcome `refused` (`admission-credits.2`), one in line or waiting for its grant too. One that left ends only at a definite answer, `lapsed` among them, or at `close()`.
+
+#### The grant
+
+A group's leader hands its grant with each answer to a write ([SURFACE.md](../spec/SURFACE.md) 5.19 picks 7, 8 and 11). The client keeps at most that many writes out to the group (`admission-credits.1`): 256 (`GRANT_FIRST`) until a server hands one, then the last handed, read from any answer that carries one, until the resource ends at its last handle. An app's write and a marked one hold a place from their first copy, or from the freed place that lets them go if they waited for one, to their end; a call, a bare mark and the lease's writes take none. Off the server's line only: a server's own writes have no limit. Past the grant a write waits in the state `grant`, unsent, as a tied write waits in `lease`, and so does each later attempt of its stream, resource and slot, so none meets `gap`. An end, or a higher grant, lets the oldest waiting go; a lower grant recalls none.
 
 #### Holes
 
@@ -278,11 +284,13 @@ Every `connect` on the same whole resource, or on the same partition, shares one
 
 A selection's first `SUB` has an empty cursor. A later one, and a partition's first after a whole that covered it, has the place it holds.
 
-A `SUB` goes to a member of the group, the members turned by the session id so that clients spread, a linked one first, and never to one it left until it has left them all. `SUB` numbers rise from 0 a link and are never used again. A late frame for a number let go is dropped; one for a number never named is a link fault.
+A `SUB` goes to a member of the group, the members turned by the session id so that clients spread, a linked one first, and never to one it left until it has left them all. `SUB` numbers rise from 1 a link, since 0 names the link, and are never used again. A late frame for a number let go is dropped; one for 0 or a number never named is a link fault.
 
 #### A picture
 
 Its parts are counted as they come, so that a long picture is told from silence, and kept until the last. Then they go in as one change (`subscribe.10`, `subscribe.11`, `subscribe.12`, `subscribe.13`, `subscribe.37`): held rows of its slots that it lacks go, rows whose version differs are put, and each slot takes its place. A part out of order, or a slot or key that is not the subscription's, closes the link.
+
+**On a live subscription** a fresh picture comes on its own number, a skip's ([SURFACE.md](../spec/SURFACE.md) 5.19 pick 5, `subscribe.34`), and folds as any, so the app sees one change a row. The subscription stays live; its last run's writer time is kept, so the next `DELTA`'s time counts from the last run sent on that number. A `DELTA` between a picture's parts closes the link.
 
 **Never behind.** The client keeps the highest position it has seen in each slot, its floor (`positions.2`), and never shows a picture behind it. A whole that is not ready takes such a picture and is ready only once `DELTA`s bring it to the floor. Any other subscription drops it and goes to another member.
 
@@ -309,6 +317,10 @@ For each record, against its slot's cursor (`selection.3`):
 | `end`, `bad-cursor`, `expired` (`subscribe.22`), `redeployed`, `view-too-big`; a refused check; a version past 2^53; a number step in a key | stops, with one named fault line |
 
 A cursor is each slot's position as the server gave it, never a count of what came (`selection.2`). A lost link is never read as `expired` (`subscribe.21`). A stopped selection keeps its last value, and its links' `ready` and `closed` stay unsettled: what the app is told is the owner's (7.3 item 5). A later `connect` on it takes the stopped part again, as one fresh picture.
+
+#### The link's credit
+
+[SURFACE.md](../spec/SURFACE.md) 5.19 picks 1 and 6. A link's first `CREDIT`, put just before its first `SUB`, is its window, W: 2 MiB (`WINDOW`, `flow`'s `FRAME_BUDGET`), fixed (`subscribe.33`). A link that carries no `SUB`, as the line's or a directory's, sends none. Each of `flow`'s messages (`SNAP`, `DELTA`, `END`) counts from its verb to its end. Its bytes are freed once its frame's fold has returned, the sinks it called included (`subscribe.17`), and a late one is freed as it is dropped, so a sub that left a server leaves no credit there (`subscribe.19`). The link keeps one count (`freed`), with no allocation a message. It puts a `CREDIT` of that count, last in its frame, at a drain once the count reaches a quarter of W (`CREDIT_AT`), a drain from inside a sink too, of what was freed before it, and at the drain a tick asks for when it finds the count unchanged since the tick before, so a link that goes quiet frees all within two ticks, and a busy one sends one a quarter of W, not one a frame; a link that put no window sends none, so `subscribe.33` off sends no `CREDIT` at all. A link that ends takes its count with it; a new link, to the same address too, starts with its window. The server paces the link by it: its link thread keeps the count and holds `flow`'s frames past W (pick 2); Node passes over a `CREDIT`.
 
 #### The handover
 
@@ -572,7 +584,7 @@ A row past its end is removed by the leader's own record (kind 3), which a reade
 | 5.3 | nothing | a batch, for a deriver's log reader in a server's process |
 | 7.1 to 7.3 | frames, `HELLO` | frames, `HELLO`, `PING` |
 | 7.5 | `ASK`: one write, a batch of writes, a room write, a call, a hint | `ANSWER`, whole |
-| 7.6 | `SUB` for a whole, a partition and a one-time read, in state mode; `END`. Log mode comes only from the deriver ([reader.ts](../server/derive/reader.ts)) | `SNAP`, `DELTA`, `END` |
+| 7.6 | `SUB` for a whole, a partition and a one-time read, in state mode; `END`; `CREDIT`, sub 0, the window and then the bytes freed (2.8). Log mode comes only from the deriver ([reader.ts](../server/derive/reader.ts)) | `SNAP`, `DELTA`, `END` |
 | 11.11 | | its four rules for items a reader does not know (`subscribe.42`) |
 
 ### 3.2 How the client reads SHAPES where it leaves a choice
@@ -633,6 +645,7 @@ Rules with a half elsewhere:
 - Kernel's page: `client-sessions.5`, `.7`, `stream-numbers.6`, `.9`, `fold-all.1`, `presence-rows.5`.
 - Deriver's page: `subscribe.21`, `.22`.
 - One half in `client/` and one in `flow`: `subscribe.27`, `.37`, `.41`.
+- One half in `client/` and one in `io` or `flow` ([SURFACE.md](../spec/SURFACE.md) 5.19): `subscribe.17`, `.19`, `.33`, `.34`.
 
 `world.1`'s client half is `binds` in [world.ts](src/world.ts), the one client file that may ask what a world binds; the open on Node reads it (2.2). The write surface's later ids (`write-surface.4` to `.9`, `.12`, `.14`, `.15`, `srchi-marks.15`, `field-records.2`, `get.3`, `connect.9`) are designed in [SURFACE](../spec/SURFACE.md) 5.5 to 5.13.
 

@@ -114,6 +114,7 @@ export interface Settings {
   readonly 'deliver.wait.ms'?: number
   readonly 'link.threads'?: number
   readonly 'spin.us'?: number
+  readonly 'write.grant'?: number
 }
 
 /** The addon's four functions (crates/node). */

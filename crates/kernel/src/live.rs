@@ -25,7 +25,7 @@ use flow::{Cause, Effect, GroupNo, GroupOpts as FlowOpts, Input as FlowIn, LinkI
 use rule::rule;
 use wire::batch::Checked;
 use wire::flow::{put_end, BACKPRESSURE};
-use wire::frame::{self, CAP, END, HEAD, MESSAGE_HEAD, SUB};
+use wire::frame::{self, END, MESSAGE_HEAD, SUB};
 use wire::line::item;
 use wire::num::{ix, ix64, len64, put_u32, put_varint};
 use wire::slot::SLOTS;
@@ -528,6 +528,14 @@ impl Node {
         }
     }
 
+    /// Forms 13 and 14, to `flow` (spec/SURFACE.md 5.19 pick 4); at form
+    /// 14 each subscription that skipped asks its fresh picture (pick 5).
+    pub(crate) fn paused(&mut self, link: u32, paused: bool) {
+        let link = remote(link);
+        self.flow.step(if paused { FlowIn::Paused { link } } else { FlowIn::Go { link } }, &mut self.ffx);
+        self.flowed(None, false);
+    }
+
     /// A link that went down: `flow` drops its subscriptions.
     pub(crate) fn gone(&mut self, link: u32) {
         self.flow.step(FlowIn::Down { link: remote(link) }, &mut self.ffx);
@@ -560,9 +568,10 @@ impl Node {
 
     /// At the step's end: `flow` is told of this step's closes, the held
     /// pictures are walked, and `flow` seals its round; every frame goes
-    /// out, `flow`'s messages after Node's own in a
-    /// link's frame, or in one of their own past the cap, each sealed with
-    /// their splices and its shared parts copied in; then `flow`'s closes.
+    /// out, `flow`'s messages in frames of their own after Node's own,
+    /// each sealed with their splices and its shared parts copied in; then
+    /// `flow`'s closes. So no answer waits behind a reader's credit
+    /// (`subscribe.33`; spec/SURFACE.md 5.19 pick 3).
     pub(crate) fn flush(&mut self, out: &mut NodeOut) {
         for k in 0..len64(&out.closed) {
             let link = out.closed[ix64(k)].0;
@@ -580,14 +589,12 @@ impl Node {
             match *e {
                 Effect::Frame { link, pieces } if self.links.is_up(link.no) => {
                     let len = fx.frame_len(pieces);
-                    let mut f = self.sending.remove(&link.no).unwrap_or_default();
-                    if f.is_empty() {
-                        frame::begin(&mut f);
-                    } else if len64(&f) - u64::from(HEAD) + len > u64::from(CAP) {
-                        link::seal(&mut f, &[]);
-                        out.frames.push((link.no, core::mem::take(&mut f)));
-                        frame::begin(&mut f);
+                    if let Some(mut mine) = self.sending.remove(&link.no) {
+                        link::seal(&mut mine, &[]);
+                        out.frames.push((link.no, mine));
                     }
+                    let mut f = Vec::with_capacity(ix(frame::HEAD) + ix64(len));
+                    frame::begin(&mut f);
                     let from = len64(&f);
                     splices.clear();
                     fx.put_frame(pieces, &mut f, &mut splices);

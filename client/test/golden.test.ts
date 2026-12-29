@@ -28,11 +28,11 @@ import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChan
 import { type LogRecord, type Numbers, type Outcome, isMarkStream, putOutcome, putRecord, readOutcome, readRecord, recordKind } from '../src/codec/record.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
 import { type Ask, type AskItem, type AskNumbers, type AskWrite, type Guard, type Op, putAsk, putAskMark, putAskWrite, readAsk, readAskItem, readAskWrite } from '../src/codec/ask.ts'
-import { type Message, CAP, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB, beginFrame, putMessage, readFrame, readMessage, sealFrame } from '../src/codec/frame.ts'
+import { type Message, CAP, ANSWER, ASK, CREDIT, DELTA, END, HELLO, PING, SNAP, SUB, beginFrame, putMessage, readFrame, readMessage, sealFrame } from '../src/codec/frame.ts'
 import { type SlotAt, checkCursor, putCursor, readCursorLoose } from '../src/codec/cursor.ts'
 import { putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
 import { type Answer, type CheckAnswer, putAnswer, readAnswer } from '../src/codec/answer.ts'
-import { type Delta, type Snap, type Sub, type End, putDelta, putEnd, putSnap, putSub, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
+import { type Delta, type Snap, type Sub, type End, putCredit, putDelta, putEnd, putSnap, putSub, readCredit, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
 import { PAST_SAFE, hex } from './bytes.ts'
 import { GOLDEN, type J, changeOf, parse, partsOf, stepOf, unhex, valueOf, writeOf } from './golden.ts'
 
@@ -187,13 +187,14 @@ const answerOf = (m: J): Answer => ({
   ask: Number(m.ask), stage: Number(m.stage), code: Number(m.code), version: nullOr(m.version, partsOf), skipped: m.skipped,
   retryAfter: nullOr(m.retry_after, Number), where: m.where, current: nullOr(m.current, partsOf), reason: m.reason,
   result: nullOr(m.result, (v: J) => ({ value: valueOf(v) })), methods: Number(m.methods), check: nullOr(m.check, checkAnswerOf),
-  home: nullOr(m.home, Number),
+  home: nullOr(m.home, Number), ...(m.grant === undefined ? {} : { grant: Number(m.grant) }),
 })
 const answerJson = (a: Answer): J => ({
   ask: String(a.ask), stage: String(a.stage), code: String(a.code), version: nullOr(a.version, partsJson), skipped: a.skipped,
   retry_after: nullOr(a.retryAfter, String), where: a.where, current: nullOr(a.current, partsJson), reason: a.reason,
   result: nullOr(a.result, (r) => valueJson(r.value)), methods: String(a.methods), check: nullOr(a.check, checkAnswerJson),
-  home: nullOr(a.home, String),
+  // A grant names itself only when it rides, so a file of before reads as it did.
+  home: nullOr(a.home, String), ...(a.grant == null ? {} : { grant: String(a.grant) }),
 })
 
 const subOf = (m: J): Sub => ({
@@ -418,6 +419,7 @@ const FORMS: Record<string, Form> = {
   snap: message(SNAP, snapOf, putSnap, (m) => readSnap(m.flags, m.body), snapJson),
   delta: message(DELTA, deltaOf, putDelta, (m) => readDelta(m.body), deltaJson),
   end: message(END, endOf, putEnd, (m) => readEnd(m.body), endJson),
+  credit: message(CREDIT, (m) => Number(m.bytes), putCredit, (m) => readCredit(m.body), (bytes) => ({ sub: '0', bytes: String(bytes) })),
 }
 
 /** A meaning with its "form" taken off, as the codec gives it back. */

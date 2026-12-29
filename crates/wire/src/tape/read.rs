@@ -102,9 +102,9 @@ pub enum Bad {
     Boot,
     /// A store call done (kind 5) of a form other than 1 to 3.
     Store,
-    /// A hand-off (kind 23) of a form past 12 or of 0, a form 10 whose
-    /// first byte is not 1, 2 or 3, or 3 with group 1, a group number past
-    /// 1, or a list of sessions that does not read.
+    /// A hand-off (kind 23) of a form other than 1 to 14, 24 or 25, a form
+    /// 10 whose first byte is not 1, 2 or 3, or 3 with group 1, a group
+    /// number past 1, or a list of sessions that does not read.
     HandOff,
     /// A line call recorded (kind 24) whose number is not 1 to 9, or a
     /// take's threads that do not rise strictly.

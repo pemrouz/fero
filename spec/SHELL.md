@@ -528,7 +528,7 @@ A frame's length is read as soon as its 12-byte header is there. Two caps hold (
 - A frame that does not read closes its link `bad-shape`, and none of it goes on (`links.3`).
 - An ask with one meaning, in a form that is not the legal one, is written again in its legal form (`links.5`).
 - A Raft term or index at or past 2^62 does not read (`links.7`).
-- A client may send `PING`, `ASK`, `SUB` and `END`. A member may also send `ANSWER` and the Raft verbs. Any other verb is refused.
+- A client may send `PING`, `ASK`, `SUB`, `END` and `CREDIT`. A member may also send `ANSWER` and the Raft verbs. Any other verb is refused.
 - A call's ask number must rise on its link (`links.3`; 2.15, "Routing on the link threads").
 - A batch's checksum and records are read once, by Node (`batch-checksum.1`), not here.
 
@@ -537,6 +537,8 @@ A link thread hands on whole frames only (`input-recorder.2`), in order, on the 
 #### Writes
 
 A link's queued frames go out in vectored writes of up to 64 pieces. A frame may hold shared parts in place (`Outgoing::parts`), but Node's frames are whole bytes of their own. Once a pass the link thread posts how many bytes the socket took of each kernel thread's frames, `Sent` (tape kind 20). The `HELLO` is not counted, since `Sent` counts Node's frames.
+
+A client link's first `CREDIT` is its window; `flow`'s frames past it wait, forms 13 and 14 saying so (2.15; [SURFACE.md](SURFACE.md) 5.19 picks 2, 4).
 
 #### When a link ends
 
@@ -845,7 +847,7 @@ Each kernel thread has a Node of its own over its groups (their rows, judge, Raf
 
 #### Hand-offs
 
-A hand-off is tape kind 23 ([SHAPES 10.4](SHAPES.md)), written by `handoff.rs`. From a kernel thread or the hub it goes on the receiver's line queue. Form 9 goes on the inbox of its link's kind, behind that link's frames.
+A hand-off is tape kind 23 ([SHAPES 10.4](SHAPES.md)), written by `handoff.rs`. From a kernel thread or the hub it goes on the receiver's line queue. Forms 9, 13 and 14 go on the inbox of their link's kind, behind that link's frames.
 
 | Form | From, to | What it says |
 |---|---|---|
@@ -858,12 +860,13 @@ A hand-off is tape kind 23 ([SHAPES 10.4](SHAPES.md)), written by `handoff.rs`. 
 | 7 | the thread that applied, or the relay, to the threads told | the lapse is applied (1), or never will be in this life (0) |
 | 8 | the home thread, to group 1's | the open's answer has gone up, so group 1 may hand up its calls |
 | 9 | a link thread, to a kernel thread and back | this sub number is used again elsewhere: end it here |
+| 13, 14 | a link thread, to each kernel thread with a sub on the link | frames wait past its credit; none waits |
 | 10 | the hub, to both threads | an open, or a close |
 | 11 | the hub, to both threads | a fresh point asked |
 | 12 | a thread, to itself, or the hub, to it | a gather: hand up what you have |
 | 25 | the hub, to a thread | the take it made ahead is taken |
 
-Forms 13 and 14 are kept for slice 4's credits and 15 on for slice 2's counts (below).
+Forms 15 on are kept for slice 2's counts (below).
 
 - A form that names an open carries the number `io` gave that open, never used twice in a life. Where that number is not open any more, the form is dropped with nothing done.
 - A reached fresh point and an open answer only what the main thread can read. A read answers as of the main thread's last take, so group 1 keeps back form 5, and a reached form 6, until the main thread has every change its group made. A group that knows no leader ends its half of a fresh point at once.
@@ -993,7 +996,6 @@ Under `one` there is no front, hub, hand-off, frame in part or join, and each st
 #### Not built yet
 
 - **A resource with more groups than threads** (slice 3). Its groups would then share threads, at most ⌈G/T⌉ on one. That needs row numbers of G'p + g, for a G' fixed at the open, and a Node that holds several groups of one resource.
-- **A link's credits** (slice 4, [SURFACE.md](SURFACE.md) 2.3). A link's credit is one, but each thread has its own `flow` and ask inbox. Form 13, a link paused, and form 14, a link that may go on, are to go from the link thread to each thread with a sub on it.
 - **Counts across a process's groups** (slice 2, [HEAL.md](HEAL.md) 2.5, 2.6, 2.8): how many snapshots load and how many groups pull back at once, and the watchdog's verdict. Each is kept on the front and handed out by forms 15 on.
 
 #### Open points and risks

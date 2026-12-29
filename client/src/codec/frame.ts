@@ -13,9 +13,9 @@
 // its verb does not name must be zero (`links.3`), so the walk refuses one (BadFlags).
 //
 // **The verbs read here** are HELLO and PING (7.3, link.ts), ASK and ANSWER (7.5, ask.ts and
-// answer.ts), and SUB, SNAP, DELTA and END (7.6, flow.ts). A verb SHAPES 11.1 lists that is not
-// read yet (DOOR and DIAG, slice 7; the Raft family, never on a client's link; CREDIT,
-// slice 4) is refused VerbNotYet, and a verb it does not list ends the link (BadVerb). So no
+// answer.ts), and SUB, SNAP, DELTA, END and CREDIT (7.6, flow.ts). A verb SHAPES 11.1 lists that is not
+// read yet (DOOR and DIAG, slice 7; the Raft family, never on a client's link) is refused
+// VerbNotYet, and a verb it does not list ends the link (BadVerb). So no
 // batch rides a frame read here, and the checksum covers every byte after field 5.
 //
 // **Writing.** `beginFrame` clears the writer and keeps room for the header; each message is
@@ -67,20 +67,20 @@ const U32_MAX = 0xffffffff
 /**
  * The flag bits a verb read here names: PING's state (bit 0 draining, bit 1 retiring), ASK's
  * resource check (bit 0; bit 1 is kept for slice 7's trace context, so it is not named yet),
- * ANSWER's four, and SNAP's part (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece). HELLO, SUB, DELTA, END, LOOKUP and
+ * ANSWER's five, and SNAP's part (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece). HELLO, SUB, DELTA, END, CREDIT, LOOKUP and
  * LISTING name none. VerbNotYet for a verb SHAPES 11.1 lists that is not read here, BadVerb for one it does
  * not list.
  */
 export const flagsNamed = (verb: number): number => {
   switch (verb) {
-    case HELLO: case SUB: case DELTA: case END: case LOOKUP: case LISTING: return 0
+    case HELLO: case SUB: case DELTA: case END: case CREDIT: case LOOKUP: case LISTING: return 0
     // Bits 2 (disk full) and 3 (drained) are a member's alone (SHAPES 7.3 PING field 2): Node pings
     // member links only (spec/SHELL.md 2.6, `link-pings.1`), so no client link carries them.
     case PING: return 0b11
     case SNAP: return 0b1111
     case ASK: return 0b1
-    case ANSWER: return 0b1111
-    case DOOR: case DIAG: case CREDIT: throw new Refused('VerbNotYet')
+    case ANSWER: return 0b1_1111
+    case DOOR: case DIAG: throw new Refused('VerbNotYet')
     default:
       if (verb >= VOTE && verb <= REPAIRED) throw new Refused('VerbNotYet')
       throw new Refused('BadVerb')

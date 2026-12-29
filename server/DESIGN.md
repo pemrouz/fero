@@ -639,7 +639,7 @@ A new ask of `flow`'s raises `to` and owes a `LogFrom` again. A feed ends when i
 
 #### Frames out
 
-At a step's end Node tells `flow` of the step's closes, walks the held pictures, and calls `Links::seal`. A link's `flow` messages go after Node's own in one frame, or in a frame of their own when the two would pass the cap (SHAPES 7.1). No `flow` message passes 2 MiB.
+At a step's end Node tells `flow` of the step's closes, walks the held pictures, and calls `Links::seal`. A link's `flow` messages go in frames of their own, after Node's own (SURFACE 5.19 pick 3), so no answer waits behind a reader's credit. No `flow` message passes 2 MiB.
 
 `link::seal` writes every frame and its version (`cluster-version.1`), but where a link thread joins two threads' client frames into one.
 
@@ -820,7 +820,7 @@ Not held: a server life's own write told `lapsed` is looked for in no log (7.2).
 
 One input a row, with no world.
 
-- `crates/kernel/tests/node.rs`, a table a file of `nodes/`: N-route, N-relay, N-refuse, N-wake, N-link, N-frame, N-flow, N-held, N-own, N-call, N-fresh. Beside it, `sessions.rs` holds N-sessions, `lapse.rs` the group's half, and `threads.rs` and `hub.rs` several threads.
+- `crates/kernel/tests/node.rs`, a table a file of `nodes/`: N-route, N-relay, N-refuse, N-wake, N-link, N-frame, N-flow, N-held, N-own, N-call, N-fresh. Beside it, `sessions.rs` holds N-sessions, `lapse.rs` the group's half, `threads.rs` and `hub.rs` several threads, and `credit.rs` credits and the grant (SURFACE 5.19's P3 and P5).
 - `server/test/`, on a scripted line (`stub.ts`, which reads a hand-in as Node does): J-turn, J-open, J-run, J-backing and J-fresh, each in the file of its name, with `own.test.ts` and `hand.test.ts`.
 
 ### 5.4 Pins

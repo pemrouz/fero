@@ -20,7 +20,7 @@ import { randomBytes } from './world.ts'
 import { type Printer, printer } from './fault.ts'
 import { EMPTY, END_CODE, STALE_ATTEMPT } from './codec/code.ts'
 import { type Answer, readAnswer } from './codec/answer.ts'
-import { ANSWER, DELTA, END, HELLO, LISTING, PING, SNAP, type Message } from './codec/frame.ts'
+import { ANSWER, DELTA, END, HELLO, LISTING, MESSAGE_HEAD, PING, SNAP, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
 import { readListing } from './codec/heal.ts'
 import { Finder, type Seeds } from './find.ts'
@@ -191,6 +191,12 @@ export class Client {
 
   /** The attempts not ended, in the order made. */
   get open(): readonly Attempt[] { return this.#attempts.open }
+
+  /** Whether the queue's line is short (spec/SURFACE.md 5.19 pick 12): what a `changes()` reader waits for. */
+  get short(): boolean { return this.#attempts.short() }
+
+  /** Resolves once the queue's line is short. */
+  whenShort(): Promise<void> { return this.#attempts.whenShort() }
 
   // ---- The open (2.2) ----
 
@@ -576,6 +582,7 @@ export class Client {
     if (res.closed) return false
     this.reads.closed(res)
     this.#opens.end(res)
+    this.#attempts.ended(res.name)
     return true
   }
 
@@ -624,16 +631,27 @@ export class Client {
     this.#lose(link)
   }
 
-  /** A frame from the server on link `id`. */
+  /**
+   * A frame from the server on link `id`. The bytes of its `flow` messages are freed once its
+   * fold has returned, sinks included (spec/SURFACE.md 5.19 pick 6), so a slow sink paces its link;
+   * a drain from a sink sends what was freed before it.
+   */
   deliver(id: number, bytes: Uint8Array): void {
     const link = this.#links.get(id)
     if (link === undefined || link.state === 'closed') return
+    let freed = 0
     try {
-      for (const m of link.read(bytes)) this.#message(link, m)
+      for (const m of link.read(bytes)) freed += this.#message(link, m)
     } catch (e) {
       this.#fault(link.id, e)
       this.#links.close(link)
       this.#lose(link)
+      this.#poke()
+      return
+    }
+    // Off, nothing is freed: the server sends no more past the window.
+    if (freed > 0 && rule('subscribe.17', () => true, false)) {
+      link.freed += freed
       this.#poke()
     }
   }
@@ -680,7 +698,7 @@ export class Client {
       else this.#leaseWrite(due)
     }
     this.#attempts.tick()
-    if (this.#due()) this.#poke()
+    if (this.#links.tick() || this.#due()) this.#poke()
   }
 
   /** Whether a hint, an attempt or a subscription is due to go. */
@@ -698,7 +716,7 @@ export class Client {
   /**
    * The turn's output: what is due is put on its link, the subscriptions' `END`s and `SUB`s
    * first, then the hints and then the attempts in the order made; then each link that is up
-   * seals its messages into its frame.
+   * puts a `CREDIT` of what it freed, once it is owed, and seals its messages into its frame.
    */
   drain(): Drained {
     this.#woken = false
@@ -714,8 +732,12 @@ export class Client {
 
   // ---- Reading ----
 
-  #message(link: Link, m: Message): void {
-    if (link.directory) return this.#directory(link, m)
+  /** One message of a frame read on `link`; gives the bytes it frees, a message of `flow`'s alone. */
+  #message(link: Link, m: Message): number {
+    if (link.directory) {
+      this.#directory(link, m)
+      return 0
+    }
     switch (m.verb) {
       case HELLO: {
         if (link === this.#links.line) throw new LinkFault('a HELLO on the line')
@@ -725,20 +747,22 @@ export class Client {
         if (h.role !== 'member') throw new LinkFault(`a HELLO of a ${h.role}`)
         link.peer = h
         this.#opens.reached(link)
-        return
+        return 0
       }
       case ANSWER:
         if (link.peer === null && link !== this.#links.line) throw new LinkFault('an ANSWER before the server\'s HELLO')
         this.#answer(link, readAnswer(m.flags, m.body))
-        return
+        return 0
       case SNAP: case DELTA: case END:
         if (link.peer === null) throw new LinkFault('a message of the live link before the server\'s HELLO')
-        this.reads.message(link, m)
-        return
+        // Each of `flow`'s messages counts from its verb to its end, as the server counts it. A
+        // late one of a subscription that left the server is freed as it is dropped, so it leaves
+        // no credit there (`subscribe.19`). Off, it is never freed.
+        return this.reads.message(link, m) || rule('subscribe.19', () => true, false) ? MESSAGE_HEAD + m.body.length : 0
       case PING:
         if (link.peer === null) throw new LinkFault('a PING before the server\'s HELLO')
         readPing(m.flags, m.body)
-        return
+        return 0
       default:
         throw new LinkFault(`a message of verb ${m.verb}, which this client does not read`)
     }

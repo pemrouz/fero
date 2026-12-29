@@ -44,9 +44,9 @@
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::answer::{put_answer, put_check_answer, Answer as Said, Group as CheckGroup, Member, Run, NO_LEADER_HINT};
-use wire::answer::{DONE, WRONG_CLUSTER};
-use wire::ask::{ask as read_ask, Ask, AskKind, Item};
+use wire::answer::{put_answer, put_check_answer, put_granted, Answer as Said, Group as CheckGroup, Member, Run};
+use wire::answer::{Grant, DONE, NO_LEADER_HINT, WRONG_CLUSTER};
+use wire::ask::{ask as read_ask, Ask, AskKind, AskParts, Item};
 use wire::code::RETRY;
 use wire::frame::{self, ANSWER, ASK, CAP, END, HEAD, SUB};
 use wire::line::call::OPEN;
@@ -59,6 +59,7 @@ use wire::tape::{called, Event};
 use wire::value::TEXT;
 use wire::Reader;
 
+use crate::consensus::Drive;
 use crate::effect::Reply;
 use crate::handoff::HeldAhead;
 use crate::input::{Ask as Judged, CallAsk, Input};
@@ -71,6 +72,10 @@ use crate::sessions::LAPSE_LINK;
 
 /// Bit 0 of a reply's tag: the answer carries field 12.
 const OWED: u32 = 1;
+
+/// Bit 1: the ask is a write, whose answer carries its group's grant
+/// (field 14; spec/SURFACE.md 5.19 pick 11).
+const WRITE: u32 = 2;
 
 /// The retry-after, in milliseconds, of the `retry` that answers a check
 /// of a name the journal held but this server has not opened yet
@@ -199,7 +204,7 @@ impl Node {
         loop {
             self.step_judged(number, group, Input::Asks(&asks[from..]), open);
             let full = self.fx.full;
-            self.answers(number, out);
+            self.answers(number, group, None, out);
             let Some(at) = full else { break };
             from += ix(at);
             self.seal_full(number, group, out);
@@ -230,7 +235,7 @@ impl Node {
         let Some(number) = found else {
             if self.early(link, a) {
                 let said = Said { retry_after: Some(EARLY_MS), ..said(a.ask, RETRY) };
-                self.answer_with(link, &said, None, out);
+                self.answer_with(link, &said, None, None, out);
             } else {
                 self.answer_code(link, a.ask, WRONG_CLUSTER, None, out);
             }
@@ -245,20 +250,19 @@ impl Node {
         // 3. A bare mark goes by the output slot it carries, as a write by
         // its partition's slot. A call goes by its path's slot, its row
         // key's first step; a root call, with no row step, is taken here at
-        // once.
+        // once. A write is told apart here too: its answer carries its
+        // group's grant, a mark's and a call's none.
         let parts = a.parts();
-        let slot = match (a.kind, &parts) {
+        let (slot, write) = match (a.kind, &parts) {
             (AskKind::Call, _) => match a.rows.slot(SLOT_MASK) {
-                Some(slot) => slot,
+                Some(slot) => (slot, false),
                 None => {
                     self.take_root(number, link, flags, body, a.ask, owed);
                     return;
                 }
             },
-            (_, Some(p)) => match &p.item {
-                Item::Write(w) => w.change.slot(SLOT_MASK),
-                Item::Mark(slot) => *slot,
-            },
+            (_, Some(AskParts { item: Item::Write(w), .. })) => (w.change.slot(SLOT_MASK), true),
+            (_, Some(AskParts { item: Item::Mark(slot), .. })) => (*slot, false),
             (_, None) => return,
         };
         // 4. The slot and its group.
@@ -277,7 +281,7 @@ impl Node {
             if let (Some(t), Some(_)) = (to, &parts) {
                 let address = alloc::string::String::from(self.address_of(t));
                 let said = Said { code: MOVED, moved_to: Some(&address), ..said(a.ask, MOVED) };
-                self.answer_with(link, &said, owed.then_some(number), out);
+                self.answer_with(link, &said, owed.then_some(number), None, out);
                 return;
             }
             // Under `Threads::Group`, an attempt of a session whose lapse is
@@ -298,7 +302,8 @@ impl Node {
                 self.answer_code(link, a.ask, RETRY, owed.then_some(number), out);
                 return;
             }
-            let reply = Reply { link, tag: if owed { OWED } else { 0 }, ask: a.ask, session: a.stream };
+            let reply =
+                Reply { link, tag: OWED * u32::from(owed) + WRITE * u32::from(write), ask: a.ask, session: a.stream };
             match parts {
                 Some(parts) => judge.push((number, group, Judged { reply, parts })),
                 None => self.take_call(number, group, reply, flags, body, a, judge, out),
@@ -327,7 +332,7 @@ impl Node {
             None => (NO_LEADER, None),
         };
         let said = Said { code, moved_to: address.as_deref(), ..said(a.ask, code) };
-        self.answer_with(link, &said, owed.then_some(number), out);
+        self.answer_with(link, &said, owed.then_some(number), None, out);
     }
 
     /// A call for group `group` of resource `number`, which this copy
@@ -370,7 +375,7 @@ impl Node {
                 &mut self.fx,
             );
             let full = self.fx.full;
-            self.answers(number, out);
+            self.answers(number, group, None, out);
             if full.is_none() {
                 break;
             }
@@ -393,11 +398,18 @@ impl Node {
     /// each on its reply's link; a handed-in write's up as a kind 9 item
     /// with its number in the run, and a call's end with its value or its
     /// reason.
-    pub(crate) fn answers(&mut self, number: u64, out: &mut NodeOut) {
+    pub(crate) fn answers(&mut self, number: u64, group: u16, d: Option<&Drive>, out: &mut NodeOut) {
         if self.fx.answers.is_empty() {
             return;
         }
         let mut answers = core::mem::take(&mut self.fx.answers);
+        // One grant for the step's answers to writes, read and its bytes
+        // made once, from the group's Raft as it stands
+        // (`admission-credits.3`): Node's, or, while it is out, the one
+        // handed down.
+        let key = answers.iter().any(|a| a.reply.tag & WRITE != 0).then(|| (self.resources[&number].id, group));
+        let grant = key.and_then(|k| d.or(self.drive.as_ref())?.grant(k)).map(Grant::new);
+        let grant = grant.as_ref();
         let hands = core::mem::take(&mut self.fx.hands);
         let ends = core::mem::take(&mut self.fx.ends);
         let results = core::mem::take(&mut self.fx.results);
@@ -447,7 +459,7 @@ impl Node {
                 Some(n) => self.hand_answer(number, a.reply.link, a.reply.ask, n, &said),
                 None => {
                     let owed = (a.reply.tag & OWED != 0).then_some(number);
-                    self.answer_with(a.reply.link, &said, owed, out);
+                    self.answer_with(a.reply.link, &said, owed, grant.filter(|_| a.reply.tag & WRITE != 0), out);
                 }
             }
         }
@@ -510,15 +522,24 @@ impl Node {
     /// An answer of `code` alone to ask `ask` on `link`, with field 12 for
     /// resource `owed` when given.
     pub(crate) fn answer_code(&mut self, link: u32, ask: u64, code: u8, owed: Option<u64>, out: &mut NodeOut) {
-        self.answer_with(link, &said(ask, code), owed, out);
+        self.answer_with(link, &said(ask, code), owed, None, out);
     }
 
     /// `said` as an `ANSWER` on `link`, with field 12 for resource `owed`
-    /// when given, but never on `wrong-cluster`. One for a link that is not
+    /// when given, but never on `wrong-cluster`, and field 14, `grant`,
+    /// when given, but never on a local link: the server's line has no
+    /// limit (spec/SURFACE.md 5.19 pick 11). One for a link that is not
     /// up goes nowhere. One on a local link goes up as a kind 9 item: the
     /// local link, the ask number, then the whole `ANSWER` message
     /// (server/DESIGN.md 2.10).
-    pub(crate) fn answer_with(&mut self, link: u32, said: &Said<'_>, owed: Option<u64>, out: &mut NodeOut) {
+    pub(crate) fn answer_with(
+        &mut self,
+        link: u32,
+        said: &Said<'_>,
+        owed: Option<u64>,
+        grant: Option<&Grant>,
+        out: &mut NodeOut,
+    ) {
         let local = link & LOCAL != 0;
         if !local && !self.links.is_up(link) {
             return;
@@ -534,7 +555,7 @@ impl Node {
         let read =
             owed.map(|_| Reader::new(&check).check_answer().expect("kernel: a check's answer Node writes reads"));
         let a = Said { check: read, ..*said };
-        put_answer(&mut msg, &a).expect("kernel: an answer fits a message");
+        put_granted(&mut msg, &a, grant.filter(|_| !local)).expect("kernel: an answer fits a message");
         // Only a relayed answer can pass the frame's cap: the leader's,
         // with a long text or result, and the client's ask number and field
         // 12 put on it. It goes back as `unknown`, never wrong when the copy

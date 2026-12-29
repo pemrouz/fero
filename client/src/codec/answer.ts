@@ -15,6 +15,7 @@
 // | 11 | method table version | varint; 0 until slice 4 | always |
 // | 12 | resource check answer | see below | flag bit 1 |
 // | 13 | home incarnation | varint | code wrong-cluster |
+// | 14 | grant | varint, 1 or more (BadCount for 0) | flag bit 4 |
 //
 // The bytes say which fields follow, so a reader needs no memory of the ask. **One legal
 // form**: bits 0, 2 and 3 only with code 0; bit 0 with bit 3 clear; bits 2 and 3 together only
@@ -61,6 +62,8 @@ const HAS_CHECK = 2
 const HAS_RESULT = 4
 /** Flag bit 3: a version follows (field 4). */
 const HAS_VERSION = 8
+/** Flag bit 4: a grant follows (field 14). */
+const HAS_GRANT = 16
 
 /** A leader hint that names no member. */
 export const NO_LEADER_HINT = 255
@@ -107,6 +110,11 @@ export interface Answer {
   check: CheckAnswer | null
   /** Field 13: the answering server's home incarnation for the checked name, 0 when it holds no copy. */
   home: number | null
+  /**
+   * Field 14: the most writes the client keeps unanswered to the group, its leader's word on an
+   * answer to a write (spec/SURFACE.md 5.19 pick 7; V5-99). A reader names it only when it rides.
+   */
+  grant?: number | null
 }
 
 /** Checks the flags against the code and each other: BadFlags when they do not fit. */
@@ -179,7 +187,9 @@ export const putAnswer = (w: Writer, a: Answer): void => {
   const start = w.n
   try {
     if (typeof a.skipped !== 'boolean') throw new Refused('Unencodable', `skipped of ${String(a.skipped)}`)
+    const grant = a.grant ?? null
     const flags = (a.skipped ? SKIPPED : 0) | (a.check !== null ? HAS_CHECK : 0) | (a.result !== null ? HAS_RESULT : 0) | (a.version !== null ? HAS_VERSION : 0)
+      | (grant !== null ? HAS_GRANT : 0)
     const at = beginMessage(w, ANSWER, flags)
     let wide = isWide(a.ask, 'ask number')
     w.varint(wide ? 0 : a.ask)
@@ -208,6 +218,11 @@ export const putAnswer = (w: Writer, a: Answer): void => {
     if (carried(hasHome(code), a.home, 'home incarnation')) {
       wide = isWide(a.home, 'home incarnation') || wide
       w.varint(wide ? 0 : a.home as number)
+    }
+    if (grant !== null) {
+      wide = isWide(grant, 'grant') || wide
+      if (grant === 0) throw new Refused('BadCount', 'a grant of 0')
+      w.varint(wide ? 0 : grant)
     }
     if (wide) throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
     endMessage(w, at)
@@ -287,10 +302,16 @@ export const readAnswer = (flags: number, body: Uint8Array): Answer => {
   const methods = r.varintOrBig()
   const check = flags & HAS_CHECK ? readCheckAnswer(r) : null
   const home = hasHome(code) ? r.varintOrBig() : null
+  const grant = flags & HAS_GRANT ? r.varintOrBig() : null
+  // A grant always admits one write (field 14).
+  if (grant === 0) throw new Refused('BadCount', 'a grant of 0')
   if (!r.done()) throw new Refused('Trailing')
   if (!(ask < SAFE_END && (retryAfter === null || retryAfter < SAFE_END) && methods < SAFE_END && (home === null || home < SAFE_END)
+    && (grant === null || grant < SAFE_END)
     && (check === null || (check.incarnation < SAFE_END && check.groups.every((g) => g.incarnation < SAFE_END))))) {
     throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
   }
-  return { ask, stage, code, version, skipped: (flags & SKIPPED) !== 0, retryAfter, where, current, reason, result, methods, check, home }
+  const a: Answer = { ask, stage, code, version, skipped: (flags & SKIPPED) !== 0, retryAfter, where, current, reason, result, methods, check, home }
+  if (grant !== null) a.grant = grant
+  return a
 }

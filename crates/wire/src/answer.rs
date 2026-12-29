@@ -15,17 +15,25 @@
 //! | 11 | method table version | `varint`; 0 until slice 4 | always |
 //! | 12 | resource check answer | see below | flag bit 1 |
 //! | 13 | home incarnation | `varint` | code `wrong-cluster` |
+//! | 14 | grant | `varint`, 1 or more | flag bit 4 |
 //!
 //! The bytes say which fields follow, so a reader needs no memory of the
 //! ask. **One legal form**: bits 0, 2 and 3 only with code 0; bit 0 with
 //! bit 3 clear; bits 2 and 3 together only as bits 2 and 3 are, with code
 //! 0, an op's done answer, its version and its result; bit 1 never with
 //! `wrong-cluster` (124), since a failed check is answered with it clear.
-//! Flags that do not fit are refused ([`Refused::BadFlags`]). The code is
-//! 0 or one of the 77 11.7 names ([`crate::code::is_named`]), else
-//! [`Refused::BadCode`]: the code says which of fields 6 to 9 and 13
-//! follow, so it is must-understand (SHAPES 7.5 field 3, 11.11), and a new
-//! code comes with a new protocol version.
+//! Flags that do not fit are refused ([`Refused::BadFlags`]).
+//!
+//! **Field 14**, the grant (V5-99; spec/SURFACE.md 5.19 pick 7): the most
+//! writes the client keeps unanswered to the answering group, which its
+//! leader puts on an answer to a write, whatever its code. It rides beside
+//! an [`Answer`], not in it ([`put_granted`] with a [`Grant`], [`granted`]),
+//! so a maker of an answer that gives none names no field for it. A grant
+//! of 0 is refused ([`Refused::BadCount`]): a grant always admits one
+//! write. The code is 0 or one of the 77 11.7 names
+//! ([`crate::code::is_named`]), else [`Refused::BadCode`]: the code says
+//! which of fields 6 to 9 and 13 follow, so it is must-understand (SHAPES
+//! 7.5 field 3, 11.11), and a new code comes with a new protocol version.
 //!
 //! **Field 12**, in order: the resource id (`id16`); the protocol version
 //! (`u8`); the home group's incarnation (`varint`); the method table, a
@@ -55,7 +63,7 @@ use alloc::vec::Vec;
 
 use crate::code::{is_named, CONFLICT, FENCED, INVALID, MOVED, NO_LEADER, RETRY, RULE, SCHEMA};
 use crate::frame::{begin_message, end_message, ANSWER};
-use crate::num::{ix, put_u16, put_u64, put_varint, Reader};
+use crate::num::{ix, ix8, put_u16, put_u64, put_varint, varint_into, Reader};
 use crate::slot::SLOTS;
 use crate::text::put_text;
 use crate::value::Keys;
@@ -70,6 +78,8 @@ pub const HAS_CHECK: u8 = 1 << 1;
 pub const HAS_RESULT: u8 = 1 << 2;
 /// Flag bit 3: a version follows (field 4).
 pub const HAS_VERSION: u8 = 1 << 3;
+/// Flag bit 4: a grant follows (field 14).
+pub const HAS_GRANT: u8 = 1 << 4;
 
 pub use crate::code::{DONE, LAPSED, THREW, WRONG_CLUSTER};
 /// A leader hint that names no member.
@@ -437,18 +447,47 @@ pub struct Answer<'a> {
     pub home: Option<u64>,
 }
 
-/// Appends an `ANSWER` message. The flags come from the fields given;
-/// fields 6 to 9 and 13 are written when the code calls for them, as 0
-/// or empty when not given, and not written when it does not. A check's
-/// answer is copied as it was read ([`CheckAnswer::bytes`]).
+/// Appends an `ANSWER` message with no grant. The flags come from the
+/// fields given; fields 6 to 9 and 13 are written when the code calls for
+/// them, as 0 or empty when not given, and not written when it does not.
+/// A check's answer is copied as it was read ([`CheckAnswer::bytes`]).
 ///
 /// # Errors
 /// As [`end_message`]: a body past a `u32`'s count of bytes.
 pub fn put_answer(out: &mut Vec<u8>, a: &Answer<'_>) -> Result<(), Refused> {
+    put_granted(out, a, None)
+}
+
+/// Field 14's bytes: a grant's `varint`, worked out once for every answer
+/// that carries it ([`put_granted`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grant {
+    bytes: [u8; 10],
+    len: u8,
+}
+
+impl Grant {
+    /// Grant `g`'s bytes. It writes what it is given; the read is the
+    /// check, which refuses 0.
+    #[must_use]
+    pub fn new(g: u64) -> Self {
+        let mut bytes = [0; 10];
+        let len = varint_into(&mut bytes, g).to_le_bytes()[0];
+        Grant { bytes, len }
+    }
+}
+
+/// [`put_answer`] with field 14, the grant, when one is given. It writes
+/// what it is given; the read is the check.
+///
+/// # Errors
+/// As [`put_answer`].
+pub fn put_granted(out: &mut Vec<u8>, a: &Answer<'_>, grant: Option<&Grant>) -> Result<(), Refused> {
     let flags = if a.skipped { SKIPPED } else { 0 }
         | if a.check.is_some() { HAS_CHECK } else { 0 }
         | if a.result.is_some() { HAS_RESULT } else { 0 }
-        | if a.version.is_some() { HAS_VERSION } else { 0 };
+        | if a.version.is_some() { HAS_VERSION } else { 0 }
+        | if grant.is_some() { HAS_GRANT } else { 0 };
     let at = begin_message(out, ANSWER, flags);
     put_varint(out, a.ask);
     out.push(a.stage);
@@ -478,20 +517,37 @@ pub fn put_answer(out: &mut Vec<u8>, a: &Answer<'_>) -> Result<(), Refused> {
     if a.code == WRONG_CLUSTER {
         put_varint(out, a.home.unwrap_or(0));
     }
+    // A grant as fero sets it, 1 to 512, is one byte or two, each put as
+    // such, past a copy of a length: each answer to a write carries one.
+    match grant {
+        Some(&Grant { bytes: [b, ..], len: 1 }) => out.push(b),
+        Some(&Grant { bytes: [b, c, ..], len: 2 }) => out.extend_from_slice(&[b, c]),
+        Some(g) => out.extend_from_slice(&g.bytes[..ix8(g.len)]),
+        None => {}
+    }
     end_message(out, at, 0)
 }
 
 /// Reads an `ANSWER`'s body, `flags` as the frame's walk gave them, in its
-/// one legal form. `keys` is the room a result's value keeps a wide
-/// object's keys in.
+/// one legal form, its grant read and passed over. `keys` is the room a
+/// result's value keeps a wide object's keys in.
+///
+/// # Errors
+/// As [`granted`].
+pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'a>, Refused> {
+    granted(flags, body, keys).map(|(a, _)| a)
+}
+
+/// [`answer`], and field 14, the grant, if the answer carries one.
 ///
 /// # Errors
 /// [`Refused::BadFlags`] for flags that do not fit the code, or each other;
 /// [`Refused::BadCode`] for a stage past 2 or a code 11.7 does not name;
 /// [`Refused::NotZero`] for stage 1 or 2, not built yet;
+/// [`Refused::BadCount`] for a grant of 0;
 /// [`Refused::Trailing`] for bytes after the last field; and as
 /// [`Reader::check_answer`] and the readers of each field.
-pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'a>, Refused> {
+pub fn granted<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<(Answer<'a>, Option<u64>), Refused> {
     let mut r = Reader::new(body);
     let ask = r.varint()?;
     let stage = r.u8()?;
@@ -523,10 +579,14 @@ pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'
     let methods = r.varint()?;
     let check = if flags & HAS_CHECK != 0 { Some(r.check_answer()?) } else { None };
     let home = if code == WRONG_CLUSTER { Some(r.varint()?) } else { None };
+    let grant = if flags & HAS_GRANT != 0 { Some(r.varint()?) } else { None };
+    if grant == Some(0) {
+        return Err(Refused::BadCount);
+    }
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(Answer {
+    let a = Answer {
         ask,
         stage,
         code,
@@ -540,5 +600,6 @@ pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'
         methods,
         check,
         home,
-    })
+    };
+    Ok((a, grant))
 }

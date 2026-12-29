@@ -1211,3 +1211,16 @@ Consequences:
 - PERF-09 still misses its bar of 500,000.
 - The tape's format version is 3, and a reader refuses an older tape. The shape is a draft one (SHAPES 10.4).
 - SHELL 5.5's rule is unchanged. This is the fourth looser reading of it (V5-82, V5-85, V5-91), each the owner's; none is an example a builder may follow.
+
+## V5-99 — A write's answer carries the group's grant (2026-12-28; the owner's answer to SURFACE 7.3 item 32, the lean)
+
+Context: `admission-credits.3` has the server hand each client its grant for writes and shrink it under load. `ANSWER` had no field for it (SHAPES 7.5), and a field is a fixed byte shape. The ways were: a `varint` on each answer to a write; the grant once, in the resource check's answer, which can never shrink under load; or no byte, a fixed grant on the client, with the rule changed by a card.
+
+Decision:
+1. Each answer to a write carries its group's grant, a `varint` after the answer's last field, behind the next free flag bit: about 2 bytes an answer.
+2. A group's leader sets it from its own state, as SURFACE 5.19 pick 11 says: its most while the group's uncommitted bytes are at most a quarter of Raft's cap, then down in a line to 1 at the cap, and back as the commit catches up. No clock and no tape byte.
+3. Its most is a server key, `write.grant`: 256 by default, 1 to 512.
+
+Consequences:
+- The client keeps at most the last grant it was handed outstanding to a group, and 256 until a server hands one (5.19 picks 7 and 8).
+- The plain write's speed line holds with the field, counted as 5.13 counts (`Group::step`): within 5 instructions of the base (5.19, "The lines"). At Node's door the field costs 44.2 instructions a write (`tieds/time.rs`).

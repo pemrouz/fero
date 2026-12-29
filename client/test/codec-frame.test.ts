@@ -69,9 +69,9 @@ test('frames: a message is put as it stands only with a verb read here and its n
   const w = new Writer()
   w.u8(9)
   for (const [verb, flags, why] of [
-    [DOOR, 0, 'VerbNotYet'], [VOTE, 0, 'VerbNotYet'], [REPAIRED, 0, 'VerbNotYet'], [CREDIT, 0, 'VerbNotYet'],
+    [DOOR, 0, 'VerbNotYet'], [VOTE, 0, 'VerbNotYet'], [REPAIRED, 0, 'VerbNotYet'], [CREDIT, 1, 'BadFlags'],
     [0x05, 0, 'BadVerb'], [0x40, 0, 'BadVerb'], [0x00, 0, 'BadVerb'],
-    [SUB, 1, 'BadFlags'], [PING, 4, 'BadFlags'], [0x21, 0x10, 'BadFlags'], [0x20, 2, 'BadFlags'],
+    [SUB, 1, 'BadFlags'], [PING, 4, 'BadFlags'], [0x21, 0x20, 'BadFlags'], [0x20, 2, 'BadFlags'],
     [256, 0, 'Unencodable'], [PING, -1, 'Unencodable'],
   ] as const) {
     refuses(() => putMessage(w, { verb, flags, body: new Uint8Array(0) }), why, `verb ${verb} flags ${flags}`)

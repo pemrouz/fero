@@ -1122,7 +1122,18 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
     files.sort();
     assert_eq!(
         files,
-        ["config.rs", "dials.rs", "hush.rs", "log.rs", "mod.rs", "peers.rs", "ping.rs", "rows.rs", "verbs.rs"],
+        [
+            "config.rs",
+            "dials.rs",
+            "grant.rs",
+            "hush.rs",
+            "log.rs",
+            "mod.rs",
+            "peers.rs",
+            "ping.rs",
+            "rows.rs",
+            "verbs.rs"
+        ],
         "a new file of src/consensus/ joins the list"
     );
     let mut found: Vec<(String, &str, u32)> = Vec::new();

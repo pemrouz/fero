@@ -251,8 +251,10 @@ fn n_frame_each_link_message_in_a_frame() {
         } else {
             match bytes[0] {
                 PING | SUB | END | ASK => (true, true),
-                // An answer comes only from a member, to a relayed ask.
+                // An answer comes only from a member, to a relayed ask; a
+                // link's credit only from a client (spec/SURFACE.md 5.19).
                 ANSWER => (false, true),
+                CREDIT => (true, false),
                 // A second `HELLO`, and what a server never takes.
                 HELLO | SNAP | DELTA => (false, false),
                 v => panic!("{name}: verb {v:#x}"),

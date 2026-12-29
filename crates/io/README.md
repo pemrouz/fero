@@ -25,7 +25,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `names.rs` | the members off `hosts`, their peer ids, and which of two dials |
 | `hosts.rs` | each other host's disk id, kept in the dir from its first `HELLO` and read back at boot ([HEAL](../../spec/HEAL.md) 2.1) |
 | `link.rs` | one link's bytes, with no socket: frames cut and read, the `HELLO` checked |
-| `links.rs`, `links/` | the link threads: the port, the dials, the reads; a link's writes, the routing to kernel threads |
+| `links.rs`, `links/` | the link threads: the port, the dials, the reads; a link's writes, the routing to kernel threads; a client link's credit, its frames held past the window and forms 13 and 14 (`credit.rs`, [SURFACE](../../spec/SURFACE.md) 5.19) |
 | `dirhost.rs` | the directory host: the box's soft directory at its `rendezvous` address, on a thread of its own, and the take-over when its host stops ([HEAL](../../spec/HEAL.md) 2.13) |
 | `sock.rs` | a link's socket, plain or (a test build) under TLS |
 | **The kernel threads** | |
@@ -42,7 +42,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `dials.rs` | the dials' test switch, read by `bare` and the addon's test build |
 | `bin/bare.rs`, `bin/load.rs` | the two programs below |
 
-Three cargo features, none in a build that ships: `switch` (rule markers can go off), `pins` (the addon reads `line.rs`'s `FERO_PINS_` switches) and `tls-timing` (`rustls` under the links, 2.11).
+Four cargo features, none in a build that ships: `switch` (rule markers can go off), `pins` (the addon reads `line.rs`'s `FERO_PINS_` switches), `tls-timing` (`rustls` under the links, 2.11) and `peaks` (the most a credited link held, and `flow`'s, for `tests/e2e_credit.rs`; the tests turn it on through a dev-dependency).
 
 ## Run a server and a client by hand
 
@@ -89,6 +89,7 @@ Its switches come from the environment. One shown with `=1` is on at any value, 
 | `--every` | prints a line each second |
 | `--watch <n>` | no writes: `n` subscribers of the whole resource on the first host; the seconds count from the first delivery |
 | `--cpu <pid>` | with `--watch --every`, that process's CPU ticks on each line |
+| `--credit` | with `--watch`, each link sends a window of 2 MiB and frees what it reads, as a client does; without, it sends none |
 | `--tls <dir>` | links under TLS, checked against `ca.pem`; needs `tls-timing` |
 
 A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --release -p io --example trace -- --out <new folder> <dir>...` readies it for [the viewer](../../world/README.md) (2.9). The timed runs are in `perf/` (5.5).
@@ -105,12 +106,15 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `procs.rs`, `restore.rs` | the lock between real processes; restores and read-backs |
 | `crash.rs` | a journal writer killed at drawn moments loses no row a mark covered |
 | `links.rs` | the links' rows under TLS, and out of handles |
+| `credit.rs` | P2: a client link's window and count, forms 13 and 14 under `one`, `group` and `shared`, the close's `END`s, a link with no `CREDIT` cut at 8 MiB, a credited watcher |
+| `e2e_credit.rs` | P2 end to end: a slow reader of a real server under `one`, `group` and `shared`, paced, skipping, its rows a fresh picture's, the memory held for it bounded |
 | `dirhost.rs` | a server hosts the directory and announces to it; another takes the host's place; a lookup's round trip, timed and ignored |
 | `store.rs` | the store's rows: an id file and a create, with a power cut, a crash or a pause at each step; the thread's answers, each to the thread that asked |
 | `server.rs`, `line.rs` | one server's threads in this process; the same driven as the addon drives it |
 | `shared.rs` | the rows of several kernel threads again, on shared ones (`IO_GROUP_ROW=<name>` runs one) |
 | `three.rs`, `watch.rs` | three `bare` processes: leaders killed (`IO_THREE_SEED` is the seed); subscribers served by a follower |
 | `tape.rs`, `recorder.rs`, `lines.rs` | the tape writer; real tapes replay the same, after a fault too; a life's line view is what its main thread got |
+| `count.rs` | ignored: a frame's instructions on a link thread, run alone under callgrind (its head says how) |
 | `flush_time.rs`, `opens.rs` | timed readings, ignored: run each alone, with `-- --ignored --nocapture`; and in `opens.rs`, the bar of a thread of quiet groups' park (PERF-12's reading is the addon's, `crates/node/tests/idle.rs`) |
 
 ## Walls

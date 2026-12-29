@@ -330,6 +330,13 @@ impl<S: Storage> RawNode<S> {
         get_status(&self.raft)
     }
 
+    /// The bytes of entries a leader appended that are not yet committed,
+    /// which `max_uncommitted_entries_size` caps (fero's grant).
+    #[must_use]
+    pub const fn uncommitted_size(&self) -> u64 {
+        self.raft.uncommitted_size
+    }
+
     /// BasicStatus returns a BasicStatus. Notably this does not contain the
     /// Progress map; see WithProgress for an allocation-free way to inspect it.
     #[must_use]

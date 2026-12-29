@@ -231,8 +231,16 @@ impl Links {
     /// and its place moves past it. A batch that is no run for it (one that
     /// touched no slot, or that holds no record of its partition) is only
     /// passed. One whose picture is being written keeps the run for after
-    /// its last part, counted in its link's queue all the same.
+    /// its last part, counted in its link's queue all the same. One live
+    /// on a paused link skips first (`skip`).
     fn keep(&mut self, link: LinkId, sub: u64, d: &Rc<Entry>) {
+        // A state link behind its credit skips to the newest state. Off,
+        // the batch moves into its queue, as on a link not paused.
+        if self.pauses > 0 {
+            rule!("subscribe.34", {
+                self.skip(link, sub, d);
+            });
+        }
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let Some(g) = self.groups.get(&s.group) else { return };
         if link.local || !owed_runs(s) || s.next != d.n {
@@ -254,6 +262,37 @@ impl Links {
         }
         if let Some(l) = self.links.get_mut(&link) {
             l.kept = l.kept.saturating_add(cost);
+        }
+    }
+
+    /// The ring dropped `d`: a live subscription on a paused link owed it,
+    /// as a run, skips to the newest state (spec/SURFACE.md 5.19 pick 5).
+    /// Its runs go, their bytes with them, it is owed nothing more, and it
+    /// takes a fresh picture at form 14. Owed a batch that is no run for
+    /// it, it only passes it, as `keep` does. The local link is never
+    /// paused: the kernel's forms name remote links. Out of line, and only
+    /// asked while some link is paused, so a batch's steps are built as
+    /// they were before pacing.
+    #[cold]
+    #[inline(never)]
+    fn skip(&mut self, link: LinkId, sub: u64, d: &Rc<Entry>) {
+        if !self.links.get(&link).is_some_and(|l| l.paused) {
+            return;
+        }
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let Some(g) = self.groups.get(&s.group) else { return };
+        if s.state != State::Live || s.next != d.n {
+            return;
+        }
+        s.next = d.n + 1;
+        if Run::of(s, d, g).is_none() {
+            return;
+        }
+        s.state = State::Skipped;
+        let freed: u64 = s.queue.iter().filter(|i| matches!(i, Item::Run(_))).map(Item::cost).sum();
+        s.queue.retain(|i| matches!(i, Item::Msg(_)));
+        if let Some(l) = self.links.get_mut(&link) {
+            l.queued = l.queued.saturating_sub(freed);
         }
     }
 

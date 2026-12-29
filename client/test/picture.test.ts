@@ -125,17 +125,16 @@ test('a picture in parts goes in as one change, at its last part (subscribe.37)'
   assert.deepEqual(k.got.map((x) => x.c.diff.map((e: Any) => e.type + ':' + e.key)), [[`add:${K}`, `add:${J}`], [`update:${K}`]], 'one change, no row removed on the way')
 })
 
-test('a picture part out of turn closes the link: a part with none begun, a first inside one, a picture for a live subscription', async () => {
-  for (const bad of ['no-first', 'two-firsts', 'live'] as const) {
+test('a picture part out of turn closes the link: a part with none begun, a first inside one', async () => {
+  for (const bad of ['no-first', 'two-firsts'] as const) {
     const { s, f } = await start()
-    s.auto.subs = bad === 'live'
+    s.auto.subs = false
     f.data.connect()
     await settle()
     const w0 = whole(s, 0)
     const part = (first: boolean, last: boolean): void => s.snap(w0.link, { sub: w0.sub.sub, first, last, place: last ? placeOf(s, 0) : null, rows: last ? [] : [{ key: [K], version: { epoch: 0, seq: 1 }, value: 1 }] })
     if (bad === 'no-first') part(false, true)
     if (bad === 'two-firsts') { part(true, false); part(true, true) }
-    if (bad === 'live') part(true, true)
     await go(s)
     assert.ok(s.closed.includes(w0.link), bad)
     assert.equal(s.faults.length, 1, bad)

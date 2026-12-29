@@ -159,8 +159,10 @@ impl Node {
 
     /// One hand-off, stepped (tape kind 23).
     pub(crate) fn hand_off(&mut self, h: &Hand<'_>, out: &mut NodeOut) {
+        // Forms 13 and 14 come under every setting: under `one` its Node
+        // takes them (spec/SURFACE.md 5.19 pick 4).
         assert!(
-            self.thread.is_some(),
+            self.thread.is_some() || matches!(h, Hand::Paused { .. } | Hand::Go { .. }),
             "kernel: a hand-off on a Node of `Threads::One` is the caller's fault (spec/SHELL.md 2.15)"
         );
         match *h {
@@ -225,6 +227,7 @@ impl Node {
                 self.drop_sub(link, sub);
                 hand(&mut self.handing, HandTo::Io, h);
             }
+            Hand::Paused { link } | Hand::Go { link } => self.paused(link, matches!(h, Hand::Paused { .. })),
             Hand::Open { resource, group, id, founds, name, options } => {
                 self.open_group(resource, group, (id, founds), name, options, out);
             }
@@ -366,7 +369,7 @@ impl Node {
                 break;
             }
             self.lapse.applying = true;
-            self.fact_marked(&id, group, &Fact::Apply { entry }, mark, out);
+            self.fact_marked(None, &id, group, &Fact::Apply { entry }, mark, out);
             self.lapse.applying = false;
             if first {
                 let mut s = Vec::new();

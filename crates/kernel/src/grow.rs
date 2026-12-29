@@ -398,7 +398,8 @@ impl Node {
         }
         let address = leader.map(|l| alloc::string::String::from(self.address_of(l)));
         let code = if address.is_some() { MOVED } else { NO_LEADER };
-        self.answer_with(link, &wire::answer::Answer { moved_to: address.as_deref(), ..said(a.ask, code) }, None, out);
+        let answer = wire::answer::Answer { moved_to: address.as_deref(), ..said(a.ask, code) };
+        self.answer_with(link, &answer, None, None, out);
     }
 
     /// System record `bytes` for the open batch of the copy of `key`,

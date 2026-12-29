@@ -257,7 +257,7 @@ test('T2: a name has a rung when, lowercased, it is letters and digits alone and
   // for keys that hold groups, is held on rungOf itself.
   for (const key of ['server', 'Hosts', 'DIR', 'project', 'me', 'listen', 'copies', 'standbys', 'methods']) assert.equal(rungOf(key), null, key)
   // A key of several words is spelled from its first, so that word is no name's rung either.
-  for (const word of ['deliver', 'Link', 'spin']) assert.equal(rungOf(word), null, word)
+  for (const word of ['deliver', 'Link', 'spin', 'write']) assert.equal(rungOf(word), null, word)
 })
 
 // ── T3, a key in a wrong layer (`config-cascade.2`) ─────────────────────────────────────────
@@ -382,25 +382,26 @@ test('T4: a server reads rendezvous, one ip:port, from any layer; none is no dir
 })
 
 test('T4: a server reads the keys that tune it from any layer, each in its range; none is the shell\'s own (CONFIG, "When a number is a key")', () => {
-  assert.deepEqual(notError(settings({ ...BASE, deliver: { wait: { ms: 2 } }, link: { threads: 1 }, spin: { us: 0 } }, sources())),
-    { ...BASE, 'deliver.wait.ms': 2, 'link.threads': 1, 'spin.us': 0 })
+  assert.deepEqual(notError(settings({ ...BASE, deliver: { wait: { ms: 2 } }, link: { threads: 1 }, spin: { us: 0 }, write: { grant: 1 } }, sources())),
+    { ...BASE, 'deliver.wait.ms': 2, 'link.threads': 1, 'spin.us': 0, 'write.grant': 1 })
   // A flag dotted, a variable at `_`, a file nested or dotted; the flag over the variable over the file.
-  const file = { files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt({ deliver: { wait: { ms: 7 } }, 'link.threads': 4, spin: { us: 9 } }) } }
-  assert.deepEqual(notError(settings(BASE, sources(file))), { ...BASE, 'deliver.wait.ms': 7, 'link.threads': 4, 'spin.us': 9 })
-  const env = { FERO_DELIVER_WAIT_MS: '0', FERO_LINK_THREADS: '2', FERO_SPIN_US: '1000' }
-  assert.deepEqual(notError(settings(BASE, sources({ ...file, env }))), { ...BASE, 'deliver.wait.ms': 0, 'link.threads': 2, 'spin.us': 1000 })
-  assert.deepEqual(notError(settings(BASE, sources({ ...file, env, argv: ['--fero.deliver.wait.ms=1000', '--FERO.Spin.US', '5'] }))),
-    { ...BASE, 'deliver.wait.ms': 1000, 'link.threads': 2, 'spin.us': 5 })
+  const file = { files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt({ deliver: { wait: { ms: 7 } }, 'link.threads': 4, spin: { us: 9 }, 'write.grant': 512 }) } }
+  assert.deepEqual(notError(settings(BASE, sources(file))), { ...BASE, 'deliver.wait.ms': 7, 'link.threads': 4, 'spin.us': 9, 'write.grant': 512 })
+  const env = { FERO_DELIVER_WAIT_MS: '0', FERO_LINK_THREADS: '2', FERO_SPIN_US: '1000', FERO_WRITE_GRANT: '64' }
+  assert.deepEqual(notError(settings(BASE, sources({ ...file, env }))), { ...BASE, 'deliver.wait.ms': 0, 'link.threads': 2, 'spin.us': 1000, 'write.grant': 64 })
+  assert.deepEqual(notError(settings(BASE, sources({ ...file, env, argv: ['--fero.deliver.wait.ms=1000', '--FERO.Spin.US', '5', '--fero.write.grant=300'] }))),
+    { ...BASE, 'deliver.wait.ms': 1000, 'link.threads': 2, 'spin.us': 5, 'write.grant': 300 })
   const none = notError(settings(BASE, sources()))
-  for (const key of ['deliver.wait.ms', 'link.threads', 'spin.us']) assert.equal(key in none, false, key)
+  for (const key of ['deliver.wait.ms', 'link.threads', 'spin.us', 'write.grant']) assert.equal(key in none, false, key)
   // Each value in its range, a whole number; text only in a flag or a variable.
-  for (const [k, v] of [['deliver.wait.ms', 1001], ['deliver.wait.ms', -1], ['deliver.wait.ms', 2.5], ['spin.us', 1001], ['spin.us', '5'], ['link.threads', 3], ['link.threads', 0]] as const) {
+  for (const [k, v] of [['deliver.wait.ms', 1001], ['deliver.wait.ms', -1], ['deliver.wait.ms', 2.5], ['spin.us', 1001], ['spin.us', '5'], ['link.threads', 3], ['link.threads', 0], ['write.grant', 0], ['write.grant', 513], ['write.grant', 2.5], ['write.grant', '5']] as const) {
     const [a, b] = k.split('.') as [string, string]
     const call = k === 'deliver.wait.ms' ? { deliver: { wait: { ms: v } } } : { [a]: { [b]: v } }
     isConfig(settings({ ...BASE, ...call }, sources()), new RegExp(`${k.replaceAll('.', '\\.')} .* from the call: it must be`))
   }
   isConfig(settings(BASE, sources({ env: { FERO_DELIVER_WAIT_MS: '5ms' } })), /deliver\.wait\.ms "5ms" from FERO_DELIVER_WAIT_MS/)
   isConfig(settings(BASE, sources({ argv: ['--fero.link.threads=3'] })), /link\.threads "3" from --fero\.link\.threads: it must be 1, 2 or 4/)
+  isConfig(settings(BASE, sources({ env: { FERO_WRITE_GRANT: '0' } })), /write\.grant "0" from FERO_WRITE_GRANT: it must be a whole number of writes from 1 to 512/)
   // A process's key: no name rung, in any spelling, met at the open of that name.
   isConfig(openConfig('shop', {}, false, sources({ argv: ['--fero.shop.deliver.wait.ms=2'] })), /deliver\.wait\.ms from --fero\.shop\.deliver\.wait\.ms, a name's rung/)
   isConfig(openConfig('shop', {}, false, sources({ env: { FERO_SHOP_SPIN_US: '0' } })), /spin\.us from FERO_SHOP_SPIN_US, a name's rung/)

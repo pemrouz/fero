@@ -209,6 +209,14 @@ pub enum Input<'a> {
     /// and its index. Node feeds every index from `LogFrom`'s first up to
     /// the latest `NeedLog`'s `to`, oldest first.
     Past { link: LinkId, sub: u64, batch: &'a [u8], applied: u64 },
+    /// Tape form 13: the link's thread holds a frame of it, past its
+    /// credit (spec/SURFACE.md 5.19 pick 4). A paused link is framed
+    /// nothing, but for its `END`s once it is cut (`queue`).
+    Paused { link: LinkId },
+    /// Tape form 14: the link's thread holds nothing of it again. Its
+    /// runs go on from the ring, and each subscription that skipped takes
+    /// a fresh picture ([`Effect::NeedPicture`]).
+    Go { link: LinkId },
 }
 
 /// Counts the counted pins read (client DESIGN 5.5).
@@ -246,6 +254,10 @@ pub(crate) enum State {
     Log,
     /// Getting each batch.
     Live,
+    /// Live on a paused link when the ring dropped a batch it was owed
+    /// (`subscribe.34`): owed nothing, its runs gone, it takes a fresh
+    /// picture at form 14.
+    Skipped,
     /// Ended: its queue drains, its `END` last, then it is gone.
     Ending,
 }
@@ -442,6 +454,9 @@ pub struct Links {
     pub(crate) groups: BTreeMap<GroupNo, Group>,
     pub(crate) subs: BTreeMap<(LinkId, u64), Sub>,
     pub(crate) links: BTreeMap<LinkId, Link>,
+    /// How many links are paused. While none is, a batch's steps look no
+    /// link up for it, so a link with no credit costs what it did.
+    pub(crate) pauses: u32,
     /// The subscriptions the next seal looks at: every one with something
     /// to frame, its last bytes to go before it does, or its link's close
     /// to follow, is listed, so a seal's work does not rise with the
@@ -482,6 +497,7 @@ impl Links {
             groups: BTreeMap::new(),
             subs: BTreeMap::new(),
             links: BTreeMap::new(),
+            pauses: 0,
             due: Vec::new(),
             ends: Vec::new(),
             keys: Keys::new(),
@@ -564,6 +580,12 @@ impl Links {
         self.subs.contains_key(&(link, sub))
     }
 
+    /// Whether a link is paused: form 13 came, and no form 14 since.
+    #[must_use]
+    pub fn paused(&self, link: LinkId) -> bool {
+        self.links.get(&link).is_some_and(|l| l.paused)
+    }
+
     /// The bytes waiting on a remote link: queued and sent but not taken.
     #[must_use]
     pub fn waiting(&self, link: LinkId) -> u64 {
@@ -589,6 +611,32 @@ impl Links {
             Input::Down { link } => self.down(link),
             Input::LogFrom { link, sub, first, slots, seqs } => self.log_from(link, sub, first, slots, seqs, fx),
             Input::Past { link, sub, batch, applied } => self.past(link, sub, batch, applied, fx),
+            Input::Paused { link } => {
+                let l = self.links.entry(link).or_default();
+                if !l.paused {
+                    l.paused = true;
+                    self.pauses += 1;
+                }
+            }
+            Input::Go { link } => self.go(link, fx),
+        }
+    }
+
+    /// Form 14: the link is framed again, and each subscription of it that
+    /// skipped takes a fresh picture. Out of line, so the steps a batch
+    /// takes are built as they were before pacing.
+    #[inline(never)]
+    fn go(&mut self, link: LinkId, fx: &mut Effects) {
+        let Some(l) = self.links.get_mut(&link) else { return };
+        if l.paused {
+            l.paused = false;
+            self.pauses -= 1;
+        }
+        let at = (link, 0)..=(link, u64::MAX);
+        let skipped: Vec<u64> =
+            self.subs.range(at).filter(|(_, s)| s.state == State::Skipped).map(|(&(_, s), _)| s).collect();
+        for sub in skipped {
+            self.need_picture(link, sub, fx);
         }
     }
 
@@ -737,17 +785,10 @@ impl Links {
         let from = if cursor.left() == 0 && log {
             g.ring.end()
         } else if one_read || cursor.left() == 0 || (below && !log) {
-            let (whole, key_slot, end) = (s.selector == WHOLE, s.key_slot, g.ring.end());
-            let place = snap::place_now(self, no, whole, key_slot);
-            if let Some(s) = self.subs.get_mut(&(link, sub)) {
-                s.state = State::Picture;
-                s.next = end;
-                s.pic = Some(snap::Pic::new(place));
-            }
             if let (Some(g), Some(s)) = (self.groups.get_mut(&no), self.subs.get(&(link, sub))) {
                 g.join((link, sub), s.part());
             }
-            fx.list.push(Effect::NeedPicture { link, sub, group: no });
+            self.need_picture(link, sub, fx);
             return;
         } else if below {
             self.need_log(link, sub, no, cursor, fx);
@@ -759,6 +800,20 @@ impl Links {
             g.join((link, sub), s.part());
         }
         self.catch_up(link, sub, no, from, fx);
+    }
+
+    /// A subscription's picture is taken now: its place, and its place in
+    /// its group's ring, the ring's end, so it gets every batch applied
+    /// after it, after its last part.
+    fn need_picture(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
+        let Some(s) = self.subs.get(&(link, sub)) else { return };
+        let (no, whole, key_slot) = (s.group, s.selector == WHOLE, s.key_slot);
+        let place = snap::place_now(self, no, whole, key_slot);
+        let end = self.groups.get(&no).map_or(0, |g| g.ring.end());
+        if let Some(s) = self.subs.get_mut(&(link, sub)) {
+            (s.state, s.next, s.pic) = (State::Picture, end, Some(snap::Pic::new(place)));
+        }
+        fx.list.push(Effect::NeedPicture { link, sub, group: no });
     }
 
     /// Ends a subscription that cannot be served yet with `retry`, and the
@@ -791,7 +846,16 @@ impl Links {
         for sub in subs {
             self.drop_sub(link, sub);
         }
-        self.links.remove(&link);
+        self.unlink(link);
+    }
+
+    /// A link's entry goes, and its pause with it. Out of line, so a
+    /// frame is built as it was before pacing.
+    #[inline(never)]
+    pub(crate) fn unlink(&mut self, link: LinkId) {
+        if self.links.remove(&link).is_some_and(|l| l.paused) {
+            self.pauses -= 1;
+        }
     }
 }
 
@@ -801,5 +865,38 @@ fn step_bytes(list: &[u8]) -> &[u8] {
     match r.varint() {
         Ok(_) => r.rest(),
         Err(_) => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Effects, Input, LinkId, Links};
+
+    /// The count of paused links that lets a batch's steps skip the
+    /// lookup stays the links that are: a second form 13 counts once, a
+    /// form 14 for a link not paused takes nothing, and a link that goes
+    /// while paused, down or cut (both through `unlink`), takes its pause
+    /// with it.
+    #[test]
+    fn the_paused_links_are_counted() {
+        let (a, b) = (LinkId { no: 1, local: false }, LinkId { no: 2, local: false });
+        let mut l = Links::default();
+        let mut fx = Effects::new();
+        let count = |l: &Links| u32::try_from(l.links.values().filter(|k| k.paused).count()).unwrap();
+        for (input, now) in [
+            (Input::Paused { link: a }, 1),
+            (Input::Paused { link: a }, 1),
+            (Input::Go { link: b }, 1),
+            (Input::Paused { link: b }, 2),
+            (Input::Go { link: a }, 1),
+            (Input::Go { link: a }, 1),
+            (Input::Down { link: b }, 0),
+            (Input::Paused { link: a }, 1),
+        ] {
+            l.step(input, &mut fx);
+            assert_eq!((l.pauses, count(&l)), (now, now));
+        }
+        l.unlink(a);
+        assert_eq!(l.pauses, 0, "a link cut while paused");
     }
 }

@@ -143,22 +143,24 @@ fn the_settings_are_one_object_of_four_keys_each_of_its_type() {
     f.push(("deliver.wait.ms", Value::Int(0)));
     f.push(("link.threads", Value::Int(4)));
     f.push(("spin.us", Value::Int(1000)));
+    f.push(("write.grant", Value::Int(512)));
     let s = Settings::read(&settings(f)).unwrap();
-    let tuning = Tuning { wait_ms: Some(0), link_threads: Some(4), spin_us: Some(1000) };
+    let tuning = Tuning { wait_ms: Some(0), link_threads: Some(4), spin_us: Some(1000), grant: Some(512) };
     assert_eq!(s, Settings { tuning, ..want });
     // Each sets its dial, and only its own; no spin is no wake's window either.
     let shell = io::server::Opts::new("shop".into(), vec!["h".into()], 0, PathBuf::from("/srv/d"));
     let mut o = io::server::Opts::new("shop".into(), vec!["h".into()], 0, PathBuf::from("/srv/d"));
     tuning.set(&mut o);
     assert_eq!(
-        (o.links.wait_ns, o.links.threads, o.run.spin_ns, o.run.after_wake_ns),
-        (0, 4, 1_000_000, shell.run.after_wake_ns)
+        (o.links.wait_ns, o.links.threads, o.run.spin_ns, o.run.after_wake_ns, o.raft.grant),
+        (0, 4, 1_000_000, shell.run.after_wake_ns, 512)
     );
+    assert_eq!(o.raft, kernel::Dials { grant: 512, ..shell.raft }, "the grant alone of Raft's dials");
     Tuning { spin_us: Some(0), ..Tuning::default() }.set(&mut o);
     assert_eq!((o.run.spin_ns, o.run.after_wake_ns), (0, 0));
     let mut o = io::server::Opts::new("shop".into(), vec!["h".into()], 0, PathBuf::from("/srv/d"));
     Tuning::default().set(&mut o);
-    assert_eq!((o.links, o.run), (shell.links, shell.run));
+    assert_eq!((o.links, o.run, o.raft), (shell.links, shell.run, shell.raft));
     let mut bad: Vec<Vec<u8>> = Vec::new();
     let with = |k: &str, v: Value| {
         let mut f = good(&PathBuf::from("/srv/d"), "127.0.0.1:1");
@@ -182,6 +184,9 @@ fn the_settings_are_one_object_of_four_keys_each_of_its_type() {
     bad.push(with("link.threads", Value::Int(3)));
     bad.push(with("link.threads", Value::Int(0)));
     bad.push(with("spin.us", Value::Int(1001)));
+    bad.push(with("write.grant", Value::Int(0)));
+    bad.push(with("write.grant", Value::Int(513)));
+    bad.push(with("write.grant", text("5")));
     let mut short = good(&PathBuf::from("/srv/d"), "h");
     short.pop();
     bad.push(settings(short));

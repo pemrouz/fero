@@ -454,6 +454,17 @@ pub enum Item<'a> {
 }
 
 impl Item<'_> {
+    /// The slot the item goes by: a write's, its partition's under `mask`
+    /// (SHAPES 1), and a bare mark's, its output slot.
+    #[inline]
+    #[must_use]
+    pub fn slot(&self, mask: u16) -> u16 {
+        match self {
+            Item::Write(w) => w.change.slot(mask),
+            Item::Mark(slot) => *slot,
+        }
+    }
+
     /// Whether the item is marked: bit 6 of its kind byte.
     #[inline]
     #[must_use]

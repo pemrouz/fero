@@ -59,11 +59,18 @@ use crate::sock::{self, Sock};
 use crate::timing::AskTimes;
 use crate::Refused;
 
+mod credit;
 mod route;
 mod write;
 
 pub use route::Ctl;
 pub use write::{Outgoing, Shared};
+
+/// A test build's most bytes held (the feature `peaks`): by a credited
+/// client link on its link thread, its queue and its waits; and by any
+/// link in a kernel thread's `flow`, read at each tick.
+#[cfg(feature = "peaks")]
+pub static PEAK: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
 use route::{calls_rise, Routing, Told, Waiting};
 use write::{deliveries, greeting, join_onto, write, Queued};
@@ -771,6 +778,9 @@ struct Conn {
     /// Whether a frame queued since the queue was last empty may not wait:
     /// one that holds anything but `DELTA`s.
     prompt: bool,
+    /// A client link's credit, from its first `CREDIT`, or under `group`
+    /// its first `SUB` (spec/SURFACE.md 5.19 picks 2 and 4).
+    credit: Option<Box<credit::Credit>>,
 }
 
 /// One link thread.
@@ -906,24 +916,36 @@ impl Worker {
                 }
             }
             match out {
+                // A link with no credit queues each frame as before; one with
+                // a credit may hold `flow`'s (spec/SURFACE.md 5.19 pick 2).
                 Out::Frame { frame, .. } if c.state.writes() => {
-                    c.queued += frame.len();
-                    c.queue.push_back(Queued { frame, own: false, from: 0, owners: Vec::new() });
+                    let frame = if c.credit.is_none() { Some(frame) } else { credit::offer(c, link, 0, frame) };
+                    if let Some(frame) = frame {
+                        c.queued += frame.len();
+                        c.queue.push_back(Queued { frame, own: false, from: 0, owners: Vec::new() });
+                    }
                 }
                 Out::Sealed { thread, frame, .. } if c.state.writes() => {
                     if c.up == Some(Role::Client) {
-                        join_onto(c, thread, frame);
+                        let frame =
+                            if c.credit.is_none() { Some(frame) } else { credit::offer(c, link, thread, frame) };
+                        if let Some(frame) = frame {
+                            join_onto(c, thread, frame);
+                        }
                     } else {
                         c.queued += frame.len();
                         c.queue.push_back(Queued { frame, own: false, from: thread, owners: Vec::new() });
                     }
                 }
                 Out::Close { .. } if c.state == State::Open => {
+                    credit::closing(c);
                     c.state = State::Closing(now + silence);
                     self.counts.closes[Close::Kernel.ix()].fetch_add(1, Ordering::Relaxed);
                 }
                 _ => {}
             }
+            #[cfg(feature = "peaks")]
+            credit::peak(c);
         }
     }
 
@@ -1098,6 +1120,7 @@ impl Worker {
             asked: BTreeMap::new(),
             wrote_ns: 0,
             prompt: true,
+            credit: None,
         };
         self.conns.insert(link, c);
         Some(link)
@@ -1218,6 +1241,7 @@ impl Worker {
         c.state = State::Shut;
         c.queue.clear();
         c.queued = 0;
+        c.credit = None;
     }
 
     /// Reads the link, at most `pass` bytes, while nothing of it waits for
@@ -1282,8 +1306,18 @@ impl Worker {
                             c.asked.insert(p.number, at);
                         }
                     }
+                    if c.up == Some(Role::Client) {
+                        for p in parts.messages.iter().filter(|p| p.verb == wire::frame::CREDIT) {
+                            credit::told(c, link, wire::flow::credit(parts.body(&frame, p)).unwrap_or(0));
+                        }
+                    }
                     let marked = u64::try_from(forbidden.len()).unwrap_or(u64::MAX);
                     self.counts.forbidden.fetch_add(marked, Ordering::Relaxed);
+                    // A frame of `CREDIT`s alone stops here (5.19 pick 2): its
+                    // first made the link's credit.
+                    if c.credit.is_some() && parts.messages.iter().all(|p| p.verb == wire::frame::CREDIT) {
+                        continue;
+                    }
                     if self.routing.is_none() {
                         c.held.push_back((0, Arrived::Frame { link, frame, parts }));
                     } else {
