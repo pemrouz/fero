@@ -29,6 +29,11 @@
 //! second and the third start, each group grows to three voters and no
 //! learner on each server, as call 4 says.
 //!
+//! `a_server_alone_leads_both_groups_before_an_election_timeout` (HEAL
+//! 2.4, "The config"): a copy whose config names itself the only voter
+//! stands at once, so a lone server leads group 0 and then group 1, made
+//! at group 0's first entry, sooner than the shortest election timeout.
+//!
 //! `bare_s_threads_switch_picks_where_the_groups_run_and_meters_each`:
 //! `FERO_BARE_THREADS` (spec/SHELL.md 2.15), its node records and its
 //! meter lines under `group` and under `one`.
@@ -77,6 +82,29 @@ fn three_servers_started_one_by_one_grow_each_group_to_three_voters() {
     });
     assert!(grown, "each group three voters on each server: {last:?}");
     for p in procs {
+        p.stop();
+    }
+}
+
+/// The shortest election timeout `bare` draws: 10 Raft ticks of 50 ms.
+const ELECTION: Duration = Duration::from_millis(500);
+
+#[test]
+fn a_server_alone_leads_both_groups_before_an_election_timeout() {
+    let dirs: Vec<Scratch> = Scratch::cluster(1);
+    let hosts = ports(1);
+    // Each life is timed from its start: the founding one, then a restart
+    // on the same dir, whose copies come back naming it alone.
+    for life in ["founds", "restarts"] {
+        let at = Instant::now();
+        let p = Proc::start(dirs[0].path(), &hosts, 0, &[]);
+        let end = at + WAIT;
+        while !(p.leads(0) && p.leads(1)) && Instant::now() < end {
+            thread::sleep(Duration::from_millis(2));
+        }
+        let took = at.elapsed();
+        assert!(p.leads(0) && p.leads(1), "a lone server that {life} leads both groups: {:?}", p.lines());
+        assert!(took < ELECTION, "a lone server that {life} leads both groups in {took:?}, not within {ELECTION:?}");
         p.stop();
     }
 }
