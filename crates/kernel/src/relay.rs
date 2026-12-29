@@ -164,8 +164,7 @@ impl Node {
     pub(crate) fn relayed(&mut self, k: KeptMessage, bytes: &[u8], out: &mut NodeOut) {
         let body = &bytes[ix64(k.from)..ix64(k.to)];
         let mut keys = core::mem::take(&mut self.keys);
-        let (said, grant) =
-            granted(k.flags, body, &mut keys).expect("kernel: an answer kept reads, as it did at the frame");
+        let (said, grant) = granted(k.flags, body, &mut keys).expect("kernel: an answer kept reads as at the frame");
         self.keys = keys;
         let Some(e) = self.relays.entries.remove(&(k.link, said.ask)) else { return };
         if !self.resources.contains_key(&e.resource) {

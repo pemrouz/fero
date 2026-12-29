@@ -1353,7 +1353,9 @@ impl Node {
         said.extend(d.said.drain(before..));
         #[cfg(feature = "tally")]
         d.taken(&said);
-        self.said_all(&d, &said, out);
+        for ((resource, group), s) in &said {
+            self.said(Some(&d), resource, *group, s, out);
+        }
         said.clear();
         d.heard = said;
         self.drive = Some(d);
@@ -1388,7 +1390,9 @@ impl Node {
             #[cfg(feature = "tally")]
             d.taken(&said);
             let quiet = said.is_empty() && !d.applied();
-            self.said_all(&d, &said, out);
+            for ((resource, group), s) in &said {
+                self.said(Some(&d), resource, *group, s, out);
+            }
             said.clear();
             d.heard = said;
             if quiet {
@@ -1422,7 +1426,7 @@ impl Node {
     }
 
     /// What a copy said, stepped as the door's fact.
-    pub(crate) fn said(&mut self, d: Option<&Drive>, resource: &[u8; 16], group: u16, s: &Said, out: &mut NodeOut) {
+    fn said(&mut self, d: Option<&Drive>, resource: &[u8; 16], group: u16, s: &Said, out: &mut NodeOut) {
         let entry = crate::consensus::Owned::entry;
         let tail = crate::consensus::Owned::tail;
         match s {

@@ -59,7 +59,7 @@ use wire::tape::{called, Event};
 use wire::value::TEXT;
 use wire::Reader;
 
-use crate::consensus::{Drive, Key};
+use crate::consensus::Drive;
 use crate::effect::Reply;
 use crate::handoff::HeldAhead;
 use crate::input::{Ask as Judged, CallAsk, Input};
@@ -389,14 +389,6 @@ impl Node {
         self.going.push((number, link, ask, whole_ask(flags, body)));
     }
 
-    /// What the copies said, stepped as the door's facts while the drive
-    /// is out: handed down, for its grant, to the answers they give.
-    pub(crate) fn said_all(&mut self, d: &Drive, said: &[(Key, crate::consensus::Said)], out: &mut NodeOut) {
-        for &(key, ref s) in said {
-            self.said(Some(d), &key.0, key.1, s, out);
-        }
-    }
-
     /// The answers the last group step of resource `number` gave, out:
     /// each on its reply's link; a handed-in write's up as a kind 9 item
     /// with its number in the run, and a call's end with its value or its
@@ -547,7 +539,6 @@ impl Node {
         if !local && !self.links.is_up(link) {
             return;
         }
-        let grant = grant.filter(|_| !local);
         let mut check = core::mem::take(&mut self.check);
         let mut msg = core::mem::take(&mut self.msg);
         msg.clear();
@@ -559,7 +550,7 @@ impl Node {
         let read =
             owed.map(|_| Reader::new(&check).check_answer().expect("kernel: a check's answer Node writes reads"));
         let a = Said { check: read, ..*said };
-        put_granted(&mut msg, &a, grant).expect("kernel: an answer fits a message");
+        put_granted(&mut msg, &a, grant.filter(|_| !local)).expect("kernel: an answer fits a message");
         // Only a relayed answer can pass the frame's cap: the leader's,
         // with a long text or result, and the client's ask number and field
         // 12 put on it. It goes back as `unknown`, never wrong when the copy

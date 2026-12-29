@@ -1419,25 +1419,20 @@ impl Drive {
             // after them.
             let cut = (first <= c.log.last()).then_some(first);
             let early = rule!("journal.7", true, off = false);
-            if let Some(from) = cut.filter(|_| early) {
-                self.rows.push(Row { chain: self.next, group, body: RowBody::Cut { from } });
-                self.next += 1;
-                self.said.push((key, Said::Cut { from }));
-            }
-            for e in &m.entries {
-                // The row's own bytes, copied from the entry's handle: a row
-                // goes to the journal's thread, and a handle (an `Rc`) cannot
-                // (spec/SHELL.md 2.6).
-                let batch = e.get_data().to_vec();
-                let body = RowBody::Entry { index: e.get_index(), term: e.get_term(), batch };
+            let cut_at = |now: bool| cut.filter(|_| now).map(|from| RowBody::Cut { from });
+            // Each row's own bytes, copied from the entry's handle: a row
+            // goes to the journal's thread, and a handle (an `Rc`) cannot
+            // (spec/SHELL.md 2.6).
+            let entries = m.entries.iter().map(|e| RowBody::Entry {
+                index: e.get_index(),
+                term: e.get_term(),
+                batch: e.get_data().to_vec(),
+            });
+            for body in cut_at(early).into_iter().chain(entries).chain(cut_at(!early)) {
                 self.rows.push(Row { chain: self.next, group, body });
                 self.next += 1;
             }
-            if let Some(from) = cut.filter(|_| !early) {
-                self.rows.push(Row { chain: self.next, group, body: RowBody::Cut { from } });
-                self.next += 1;
-                self.said.push((key, Said::Cut { from }));
-            }
+            self.said.extend(cut.map(|from| (key, Said::Cut { from })));
             c.log.append(&m.entries);
             if c.proposed {
                 let term = c.lt.unwrap_or(0);
