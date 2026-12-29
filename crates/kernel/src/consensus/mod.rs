@@ -1358,15 +1358,20 @@ impl Drive {
     }
 
     /// A test's transfer: a copy that gains the dial's group hands it on,
-    /// while it leads and no transfer runs, once its config names the
-    /// target a voter (HEAL 2.4, "The config"). A home copy that founds
+    /// while it leads and no transfer runs, once the drive's voters are
+    /// given and its config names the target a voter (HEAL 2.4, "The
+    /// config"); a lone founder stands before either. A home copy that founds
     /// waits for its first batch, since a copy that holds none may not
     /// stand (HEAL 2.3, "The first entry"); each tries up to three times,
     /// as the copy it goes to may not have flushed it.
     fn transfer(&mut self, key: Key) {
         let Some(at) = self.owed.iter().position(|o| o.0 == key) else { return };
         let Some((group, to)) = self.dials.transfer else { return };
-        // The voters come in `hosts`' order, so its place names the peer.
+        // The voters come in `hosts`' order, so its place names the peer;
+        // until they are given, no place does, and the entry waits.
+        if self.voters.is_empty() {
+            return;
+        }
         let me = self.id();
         let id = self.voters.get(ix(to)).copied().filter(|&id| id != me);
         let ours = (key.1 == group || group == Dials::EVERY_GROUP) && self.owed[at].1 < 3;

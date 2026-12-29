@@ -448,7 +448,7 @@ While a voter catches up, its whole gap can be in memory at once, past `memory_c
 
 #### A transfer
 
-Only a test setting starts a transfer: `Dials.transfer` names a group, or all of them, and a server, and a copy that gains the group hands it there at once (`FERO_BARE_LEAD`, `FERO_PINS_LEAD`). Not built yet: the hand-back and the hand-overs that start one in production (HEAL 2.6, 2.7).
+Only a test setting starts a transfer: `Dials.transfer` names a group, or all of them, and a server, and a copy that gains the group hands it there once the target votes (`FERO_BARE_LEAD`, `FERO_PINS_LEAD`). Not built yet: the hand-back and the hand-overs that start one in production (HEAL 2.6, 2.7).
 
 While Raft's `lead_transferee` names a server, the leader refuses each write and each bare mark `moved`, naming it, and never drops or holds one (`raft-leader-transfer.2`, in `route.rs`). A method call is not refused there: its record goes into the open batch, Raft drops that batch while the transfer runs, and the call is answered `unknown` (`writer-judging.11`). A call is never sent again, so that is final for its caller (`stream-numbers.14`).
 
