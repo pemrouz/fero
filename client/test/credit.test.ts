@@ -10,6 +10,7 @@ import { AGAIN_MS } from '../src/net.ts'
 import { CREDIT, DELTA, END, MESSAGE_HEAD, SNAP, readFrame } from '../src/codec/frame.ts'
 import { END_CODE } from '../src/codec/code.ts'
 import { readCredit } from '../src/codec/flow.ts'
+import { switchAllOn, switchOff } from '../src/rule.ts'
 import { versionText } from '../src/codec/version.ts'
 import { Script, keyIn, settle, type Any, type ServerSub } from './script.ts'
 import { J, K, M, X, change, deltaOn, go, keeper, placeOf, slot, start, whole } from './reading.ts'
@@ -65,6 +66,23 @@ test('C1: a link\'s first CREDIT is its window, 2 MiB, before its first SUB; SUB
   s.end(link, { sub: 0, code: END_CODE, where: null, earliest: null })
   await go(s)
   assert.ok(s.closed.includes(link), 'sub 0 is no subscription of the link')
+})
+
+test('C1: with `subscribe.33` off a link puts no window, and its frees put no CREDIT either: a first CREDIT would be taken as its window', async () => {
+  switchOff('subscribe.33')
+  try {
+    const { s, f } = await start()
+    s.auto.deltas = false
+    f.data.connect()
+    await settle()
+    const ss = whole(s, 0)
+    deltaOn(s, ss, [[slot(K), 1]], [change(K, 1, 'a')])
+    await go(s)
+    assert.deepEqual(creditsOn(s, ss.link), [], 'no CREDIT on the link')
+    assert.deepEqual(s.faults, [])
+  } finally {
+    switchAllOn()
+  }
 })
 
 // ---- C2: a free after the fold and its sinks, at each drain ----

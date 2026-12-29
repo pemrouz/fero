@@ -126,10 +126,12 @@ export class Link {
     this.#credit(WINDOW)
   }
 
-  /** Puts a `CREDIT` of what it freed, if it freed any, at each drain (pick 6). Only on a link that is up. */
+  /**
+   * Puts a `CREDIT` of what it freed, if it freed any, at each drain (pick 6); none on a link that
+   * put no window, so `subscribe.33` off sends no `CREDIT` at all. Only on a link that is up.
+   */
   credit(): void {
-    if (this.freed === 0) return
-    this.#credit(this.freed)
+    if (this.#windowed && this.freed > 0) this.#credit(this.freed)
     this.freed = 0
   }
 
