@@ -197,11 +197,12 @@ test('a kept trace of a cut seed names the ring the module gives its configurati
     // module's.
     const cap = r.sim.flowDial('cut', 0)
     assert.notEqual(cap, r.sim.flowDial('base', 0))
-    const line = await r.seed('cut', 1)
+    // Seed 2, since a ring of one entry changes what its readers are fed; on seed 1 it changes nothing.
+    const line = await r.seed('cut', 2)
     const trace = r.tapes.trace as SeedTrace
     assert.equal(trace.run?.ringCap, cap, 'the run info names the config\'s ring cap')
-    const at = writeTrace(scratch(t), 'cut', 1, line, trace)
-    assert.ok(readFileSync(path.join(at, 'run.txt'), 'utf8').startsWith(`config cut seed 1 every 1 ring-cap ${cap} `))
+    const at = writeTrace(scratch(t), 'cut', 2, line, trace)
+    assert.ok(readFileSync(path.join(at, 'run.txt'), 'utf8').startsWith(`config cut seed 2 every 1 ring-cap ${cap} `))
     assert.doesNotMatch(replayTrace(module, readTrace(at).trace), /differs|fault/)
     // Take the cap out of the run.txt: the folder still replays, from the configuration's own dials
     // in the module.
