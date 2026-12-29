@@ -225,9 +225,11 @@ tlsarg=
 
 # The three servers, up, both leaders on server 1; each reads its input
 # from a pipe the runner holds open (3, 4 and 5). Each start is fresh: new
-# dirs, pipes and outputs. With $tape set to `off`, the recorder is off.
+# dirs, a new store (the `objects` folder beside them, where a resource's id
+# is kept), pipes and outputs. With $tape set to `off`, the recorder is off.
 tape=
 start() {
+  rm -rf "$work/objects"
   for i in 0 1 2; do
     rm -rf "$work/s$i" "$work/in$i" "$work/out$i" "$work/err$i"
     mkdir -p "$work/s$i"

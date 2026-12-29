@@ -264,9 +264,10 @@ stop() {
   fi
 }
 
-# A fresh run's first life: new dirs, the fill, the stop.
+# A fresh run's first life: new dirs and a new store (the `objects` folder
+# beside them, where a resource's id is kept), the fill, the stop.
 fill() {
-  rm -rf "$work/s0" "$work/s1" "$work/s2"
+  rm -rf "$work/s0" "$work/s1" "$work/s2" "$work/objects"
   start 0
   t0=$(date +%s)
   "$bin/load" "$to1" 0 256 $rows 0 0 1 --fill --one --number >"$work/fill" 2>&1 || {
