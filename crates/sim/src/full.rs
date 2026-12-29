@@ -571,6 +571,8 @@ pub(crate) struct Srv {
     /// The threads of each resource opened in this life, by its number:
     /// group 0's and group 1's. A closed one's stay.
     pub(crate) places: BTreeMap<u64, [u32; 2]>,
+    /// The next of Node's link numbers: from 1 each life, as `io` numbers
+    /// them (link 0 is Node's local link).
     pub(crate) next_link: u32,
     /// Node's links, each its world link.
     pub(crate) ends: BTreeMap<u32, u32>,
@@ -1047,6 +1049,9 @@ impl FullWorld {
         s.lives.push(Vec::new());
         s.up = true;
         s.due = None;
+        // Node's remote links are numbered from 1, as `io` numbers them:
+        // link 0 is Node's local link, whose reader is always fed.
+        s.next_link = 1;
         let life = u64::from(s.life);
         // A life numbers its points from 1: the last life's are gone.
         self.fresh.retain(|&(at, _), _| at != server);
@@ -3200,7 +3205,6 @@ impl World for FullWorld {
         s.ends.clear();
         s.upped.clear();
         s.woke = false;
-        s.next_link = 0;
         s.hub = Hub::default();
         // Each thread's trap row names the last life's tape, whole, with
         // an empty room: no step is under way while the server is down.

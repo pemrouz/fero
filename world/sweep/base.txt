@@ -89,7 +89,7 @@ base 88 153267 97fb9e27d86f3c78 heal 1800 crashes 8 cuts 2 lost 685 gains 26
 base 89 41902 ed0d22d085b83d45 heal 207 crashes 4 cuts 7 lost 753 gains 20
 base 90 38834 a440e4a1d4b376bc heal 197 crashes 4 cuts 8 lost 738 gains 22
 base 91 39927 671ae1b7bd1ed085 heal 198 crashes 11 cuts 8 lost 648 gains 28
-base 92 181197 d1824e58b427bcc6 heal 2154 crashes 9 cuts 8 lost 581 gains 24
+base 92 181197 89b19996af9de0bc heal 2154 crashes 9 cuts 8 lost 581 gains 24
 base 93 37145 0c28caf6b7e20d3a heal 190 crashes 6 cuts 10 lost 638 gains 32
 base 94 38140 79a378718385fda4 heal 185 crashes 8 cuts 11 lost 688 gains 26
 base 95 35716 761b6a0d07fce53c heal 157 crashes 8 cuts 7 lost 632 gains 30
