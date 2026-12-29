@@ -506,8 +506,7 @@ export class App {
     const held = this.#client.reads.heldAt(name, slot, key)?.at ?? null
     const over = name !== 'orders' ? null : this.#index === 0 && !this.#wholeGone ? this.#link : key === PART_LINK ? this.#part : null
     // A link app code holds only once its first call has run: before its picture, `h.cursor` is
-    // `not-ready` (`connect.2`), and another selection may already hold the row (a `get`'s read;
-    // the 1,000-seed reading: `base` seed 296).
+    // `not-ready` (`connect.2`), and another selection may already hold the row (a `get`'s read).
     const called = over === this.#link ? this.#connect === 'called' : this.#partConnect === 'called'
     let link: { what: string, at: Parts | undefined } | null = null
     if (held !== null && over !== null && called) {

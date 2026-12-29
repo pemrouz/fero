@@ -133,21 +133,24 @@ for (const threads of THREADS) test(`a write's hops come by identity and cause: 
 
 /** Base seed 5 with the tape of one leader life's thread cut after a digest, as a hard kill cuts it (8, row 4). */
 const cutTrace = (trace: SeedTrace, tr: Trace): { cut: SeedTrace, s: number, l: number, thread: number } => {
-  // The life's thread that sealed the most batches, and its seals' inputs.
-  const by = new Map<string, Map<string, number>>()
+  // The life's thread that sealed the most batches, and its seals' inputs and terms.
+  const by = new Map<string, Map<string, { n: number, term: string }>>()
   for (const bs of tr.seals.values()) {
     for (const b of bs) {
       const k = `${b.s}/${b.l}/${b.k}`
       if (!by.has(k)) by.set(k, new Map())
-      const m = by.get(k) as Map<string, number>
-      if (!m.has(b.key)) m.set(b.key, b.n)
+      const m = by.get(k) as Map<string, { n: number, term: string }>
+      if (!m.has(b.key)) m.set(b.key, { n: b.n, term: `${b.group}/${b.term}` })
     }
   }
-  const [life, seals] = [...by].sort((a, b) => b[1].size - a[1].size || (a[0] < b[0] ? -1 : 1))[0] as [string, Map<string, number>]
+  const [life, seals] = [...by].sort((a, b) => b[1].size - a[1].size || (a[0] < b[0] ? -1 : 1))[0] as [string, Map<string, { n: number, term: string }>]
   const [s, l, thread] = life.split('/').map(Number) as [number, number, number]
-  const ns = [...seals.values()].sort((a, b) => a - b)
-  const tenth = ns[ns.length - 10] as number
-  // Its tenth-last seal's input, and the digest before it: the tape is cut after that digest.
+  const ns = [...seals.values()].sort((a, b) => a.n - b.n)
+  // Its tenth-last seal's input, or a later one, so that each term it loses seals of keeps one on the
+  // tape: rule 1 finds a term's leader by such a seal (spec/DEBUGGER.md 4). The tape is cut after
+  // the digest before that input.
+  const keeps = (n: number): boolean => ns.every((x) => x.n < n || ns.some((y) => y.n < n && y.term === x.term))
+  const tenth = (ns.slice(-10).find((x) => keeps(x.n)) as { n: number }).n
   const tape = trace[s]?.tapes[l - 1]?.[thread] as Uint8Array
   const evs = events(tape)
   let inputs = 0, end = -1

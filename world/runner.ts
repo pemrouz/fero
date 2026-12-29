@@ -629,8 +629,7 @@ export class Runner {
     if (this.#rests && this.sim.count(0) < REST_TICKS) return false
     // On `lapse` and a resting seed, not while client 0 is stopped: what the world filed for it waits for its stop's end.
     if (this.#endpoints.some((p) => p.stop !== null && this.#tick < p.stop.to)) return false
-    // Nor while its stop is owed: a lease ask out past the world's calm holds the stop back (the
-    // 1,000-seed reading: `lapse` seed 903, a register with no answer for 2 s).
+    // Nor while its stop is owed: a lease ask out past the world's calm holds the stop back.
     if (this.#endpoints.some((p) => p.stopOwed)) return false
     // `run-writes`: once the world has settled and no Node holds an ask open, a handler's write of
     // a live life not yet ended never will: a run hands each down at its step's end.
