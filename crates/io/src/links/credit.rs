@@ -5,7 +5,8 @@
 //!
 //! A link has a credit from its first `CREDIT`, its window; each later
 //! one frees bytes. A link with none holds nothing back, and `flow`'s cap
-//! and cut alone bound it (`subscribe.31`). What counts is each of
+//! and cut alone bound it (`subscribe.31`); under `group` its first `SUB`
+//! makes its credit too, with no window, to note its threads. What counts is each of
 //! `flow`'s messages, verb to end: a frame's bytes past its header.
 
 use std::collections::VecDeque;
@@ -23,6 +24,8 @@ const HEAD: u64 = frame::HEAD as u64;
 /// A link's credit.
 #[derive(Debug, Default)]
 pub(super) struct Credit {
+    /// Whether its first `CREDIT` came: with none, it paces nothing.
+    windowed: bool,
     /// W: the link's first `CREDIT`.
     window: u64,
     /// The bytes of `flow`'s messages given to the socket and not freed.
@@ -32,6 +35,10 @@ pub(super) struct Credit {
     waits: VecDeque<(Outgoing, u64, u64)>,
     /// Form 13 went to the threads, and 14 not yet.
     paused: bool,
+    /// Under `group`, the kernel threads handed a `SUB` of the link, each
+    /// with its count of subs not ended: those that take forms 13 and 14
+    /// (pick 4). With none, as under `one`, thread 0 takes them.
+    subs: Vec<(u64, u32)>,
 }
 
 /// A frame Node made for link `link`, from kernel thread `from`: given
@@ -39,7 +46,7 @@ pub(super) struct Credit {
 /// an open link with a credit, and either a frame waits already or `out`
 /// and its bytes pass W. Then it waits, but for the messages that fit.
 pub(super) fn offer(c: &mut Conn, link: u32, from: u64, f: Outgoing) -> Option<Outgoing> {
-    let Some(cr) = c.credit.as_mut() else { return Some(f) };
+    let Some(cr) = c.credit.as_mut().filter(|cr| cr.windowed) else { return Some(f) };
     if !matches!(byte_at(&f, HEAD), Some(SNAP | DELTA | END)) {
         return Some(f);
     }
@@ -64,34 +71,34 @@ pub(super) fn offer(c: &mut Conn, link: u32, from: u64, f: Outgoing) -> Option<O
 /// A `CREDIT` read on the link: the first is its window; each later one
 /// frees bytes, one past `out` setting it to 0, and what then fits goes.
 pub(super) fn told(c: &mut Conn, link: u32, bytes: u64) {
-    match c.credit.as_mut() {
-        None => c.credit = Some(Box::new(Credit { window: bytes, ..Credit::default() })),
-        Some(cr) => {
-            cr.out = cr.out.saturating_sub(bytes);
-            drain(c, link);
-        }
+    let cr = c.credit.get_or_insert_with(Box::default);
+    if !cr.windowed {
+        (cr.windowed, cr.window) = (true, bytes);
+        return;
     }
+    cr.out = cr.out.saturating_sub(bytes);
+    drain(c, link);
 }
 
 /// Under `group`, kernel thread `t` was handed a `SUB` of the link, or
-/// with `ends` an `END` of a sub it held. Noted with no credit too, so a
+/// with `ends` an `END` of a sub it held. Noted with no window too, so a
 /// window that comes after a `SUB` finds its thread. A thread with a sub
 /// takes the forms, form 13 at once while a frame waits, before the
 /// `SUB`, which the caller hands on after; one whose last sub ended takes
 /// none, but for its form 14 when it ended while the link was paused.
 pub(super) fn subbed(c: &mut Conn, link: u32, t: u64, ends: bool) {
-    let paused = c.credit.as_ref().is_some_and(|cr| cr.paused);
-    match c.subs.iter_mut().find(|s| s.0 == t) {
+    let cr = c.credit.get_or_insert_with(Box::default);
+    match cr.subs.iter_mut().find(|s| s.0 == t) {
         Some(s) => s.1 = if ends { s.1.saturating_sub(1) } else { s.1 + 1 },
         None if ends => {}
         None => {
-            c.subs.push((t, 1));
-            if paused {
+            cr.subs.push((t, 1));
+            if cr.paused {
                 c.held.push_back((t, form(link, true)));
             }
         }
     }
-    c.subs.retain(|s| paused || s.1 > 0);
+    cr.subs.retain(|s| cr.paused || s.1 > 0);
 }
 
 /// The kernel closed the link: of the frames that wait, the `END`s alone
@@ -141,12 +148,12 @@ fn drain(c: &mut Conn, link: u32) {
     let waits = !cr.waits.is_empty();
     if waits != cr.paused {
         cr.paused = waits;
-        for t in c.subs.iter().map(|s| s.0).chain(c.subs.is_empty().then_some(0)) {
+        for t in cr.subs.iter().map(|s| s.0).chain(cr.subs.is_empty().then_some(0)) {
             c.held.push_back((t, form(link, waits)));
         }
         // Only an unpause finds a thread with none left: while not paused
         // one goes at its last `END`.
-        c.subs.retain(|s| s.1 > 0);
+        cr.subs.retain(|s| s.1 > 0);
     }
 }
 
@@ -223,7 +230,7 @@ fn piece(f: &Outgoing, from: u64, (at, to): (u64, u64)) -> Queued {
 /// waits, after each frame Node made for it (the feature `peaks`).
 #[cfg(feature = "peaks")]
 pub(super) fn peak(c: &Conn) {
-    if let Some(cr) = &c.credit {
+    if let Some(cr) = c.credit.as_ref().filter(|cr| cr.windowed) {
         let held = c.queued + cr.waits.iter().map(|w| w.0.len()).sum::<usize>();
         super::PEAK.fetch_max(u64::try_from(held).unwrap_or(u64::MAX), std::sync::atomic::Ordering::Relaxed);
     }

@@ -777,13 +777,9 @@ struct Conn {
     /// Whether a frame queued since the queue was last empty may not wait:
     /// one that holds anything but `DELTA`s.
     prompt: bool,
-    /// A client link's credit, from its first `CREDIT` (spec/SURFACE.md
-    /// 5.19 pick 2).
+    /// A client link's credit, from its first `CREDIT`, or under `group`
+    /// its first `SUB` (spec/SURFACE.md 5.19 picks 2 and 4).
     credit: Option<Box<credit::Credit>>,
-    /// Under `group`, the kernel threads handed a `SUB` of the link, each
-    /// with its count of subs not ended: those that take forms 13 and 14
-    /// (pick 4). With none, as under `one`, thread 0 takes them.
-    subs: Vec<(u64, u32)>,
 }
 
 /// One link thread.
@@ -1124,7 +1120,6 @@ impl Worker {
             wrote_ns: 0,
             prompt: true,
             credit: None,
-            subs: Vec::new(),
         };
         self.conns.insert(link, c);
         Some(link)
