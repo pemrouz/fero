@@ -153,6 +153,8 @@ export class LogPart {
   version = false
   /** Below a row, this `SUB`'s first `SNAP` gave the lens's value. */
   fromSnap = false
+  /** This `SUB`'s first `SNAP`: its place in the row's slot below a row, and the row. */
+  first: { at: Parts | undefined, row: { version: Parts, value: unknown } | null } = { at: undefined, row: null }
   picture: Picture | null = null
   /** Bytes freed of its sub's credit, not sent yet. */
   owed = 0
@@ -171,8 +173,7 @@ export class LogPart {
 
   /** Its `SUB`'s cursor and body: its place where it has one, else the start as given (pick 9, a retry). */
   body(): { cursor: SlotAt[], log: LogRead, credit: number } {
-    const r = this.reader
-    const plan = r.plan as Plan
+    const plan = this.reader.plan as Plan
     this.snaps = this.owed = 0
     this.picture = null
     const placed = this.at.count > 0
@@ -183,7 +184,7 @@ export class LogPart {
     const until = plan.log.end
     const end: Until = until.kind !== 'place' ? until
       : { kind: 'place', place: until.place.length === 0 ? this.now ?? [] : until.place.filter((x) => this.covers(x.slot)) }
-    return { cursor, log: { rows: plan.log.rows, path: plan.log.path, start, end }, credit: r.credit }
+    return { cursor, log: { rows: plan.log.rows, path: plan.log.path, start, end }, credit: this.reader.credit }
   }
 
   /** A `SNAP`, `DELTA` or `END` on its subscription. A throw closes its link. */
@@ -215,14 +216,16 @@ export class LogPart {
       this.now ??= place
       // From now: its place is now's.
       if (this.expect === 1 && this.at.count === 0 && r.plan?.log.start.kind !== 'earliest') for (const x of place) this.at.set(x.slot, x.at)
-      if (r.deep) {
-        const mine = this.at.get(this.slot)
-        const p = place[0]
-        this.fromSnap = mine !== null && p !== undefined && !past(p.at, mine) && !past(mine, p.at)
-        r.seed(this.fromSnap ? pic.rows()[0] ?? null : null)
-      }
+      this.first = { at: place[0]?.at, row: pic.rows()[0] ?? null }
     } else {
       for (const x of place) this.at.set(x.slot, x.at)
+    }
+    // Below a row, a start at the first SNAP's place, from now or found there, has no feed before it: the
+    // lens's value is that SNAP's row. Else the feed's records up to the start build it.
+    if (r.deep) {
+      const [mine, p] = [this.at.get(this.slot), this.first.at]
+      this.fromSnap = mine !== null && p !== undefined && !past(p, mine) && !past(mine, p)
+      if (this.snaps === 1 || this.fromSnap) r.seed(this.fromSnap ? this.first.row : null)
     }
     if (this.snaps === this.expect && !this.placed) r.place(this, this.at.slots())
     r.opened(this)

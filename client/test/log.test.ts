@@ -437,6 +437,32 @@ test('C3: below a row from a place before now the feed\'s records up to the star
   assert.deepEqual(entries.map((e) => [e.version, e.value]), [[versionText(0, 7), { x: 1 }], [versionText(0, 8), { x: 1, y: 2 }]])
 })
 
+test('C3: below a row a found start at now takes the lens\'s value from the first SNAP\'s row, as a start from now does: its feed begins after it (log-reader.7; LOG.md pick 6)', async () => {
+  for (const from of [new Date(EPOCH_MS + 7), versionText(0, 10)]) {
+    const { s, data } = await start()
+    const { it } = reader(data[K].a, { from })
+    await settle()
+    const ss = lastLog(s)
+    snapOn(s, ss, [at(slot(K), 10)], { key: K, seq: 10, value: { a: 1, b: 2 } })
+    snapOn(s, ss, [at(slot(K), 10)])
+    feed(s, ss, [change(K, 11, { a: 1, b: 9 }), removal(K, 12), change(K, 13, 5, ['a'])])
+    await go(s)
+    assert.deepEqual(s.faults, [])
+    const { entries } = await drain(it)
+    assert.deepEqual(entries.map((e) => [e.version, e.value]), [[versionText(0, 12), undefined], [versionText(0, 13), 5]], String(from))
+  }
+  // On the root, a found start's second SNAP names no row's slot: it is placed there, and reads on.
+  const { s, data } = await start()
+  const { it } = reader(data, { from: new Date(EPOCH_MS + 7) })
+  await settle()
+  const [a, b] = [ofGroup(s, 0), ofGroup(s, 1)]
+  for (const [ss, sl] of [[a, slot(K)], [b, slot(X)]] as const) for (let i = 0; i < 2; i++) snapOn(s, ss, [at(sl, 10)])
+  feed(s, a, [change(K, 11, { a: 1 })])
+  await go(s)
+  assert.deepEqual(s.faults, [])
+  assert.deepEqual((await drain(it)).entries.map((e) => e.version), [versionText(0, 11)])
+})
+
 test('C3: below a row from a place before now the feed may begin at a write at the lens, on a row the reader holds none of: the row is folded from a clean object, and the entries after the start carry the lens\'s value (log-reader.7; LOG.md pick 6\'s last point)', async () => {
   const { s, data } = await start()
   const { it } = reader(data[K].a, { from: -2 })
