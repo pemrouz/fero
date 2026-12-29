@@ -452,6 +452,19 @@ test('C3: below a row from a place before now the feed may begin at a write at t
   assert.deepEqual(entries.map((e) => [e.version, e.value]), [[versionText(0, 7), 9], [versionText(0, 8), 3]])
 })
 
+test('C3: a reader below a row folds into a store of its own, whose lane() calls are not the subscriptions\': the client\'s count stays one lane() call a run (CL3)', async () => {
+  const { s, data } = await start()
+  const { it } = reader(data[K].a)
+  await settle()
+  const ss = lastLog(s)
+  const was = { ...s.client.folds }
+  snapOn(s, ss, [at(slot(K), 10)], { key: K, seq: 10, value: { a: 1, b: 2 } })
+  feed(s, ss, [change(K, 11, 3, ['a']), change(K, 12, { a: 4 })])
+  await go(s)
+  assert.equal((await drain(it)).entries.length, 2)
+  assert.equal(s.client.folds.lanes - was.lanes, s.client.folds.runs - was.runs)
+})
+
 test('C3: with log-reader.7 off a reader below a row gives an entry for each record on its path, with no value of its own', async (t) => {
   if (ruleRun(t)) return
   switchOff('log-reader.7')

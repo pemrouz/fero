@@ -407,7 +407,8 @@ export class Reader implements Changes<Entry> {
   seed(row: { version: Parts, value: unknown } | null): void {
     const { net } = this.#logs
     const fault = (e: unknown): void => { net.fault(-1, e) }
-    const f = (this.#folder ??= { store: newStore(net.rt, fault, false), tally: net.tally, fault })
+    // Its own count: its lane() calls are no subscription's runs (CL3).
+    const f = (this.#folder ??= { store: newStore(net.rt, fault, false), tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, fault })
     const key = this.key as string
     foldIn(f, row !== null ? pictureWrite([], [{ key, version: row.version, value: row.value }]) : pictureWrite(f.store.row(key) === undefined ? [] : [key], []))
     this.#value = valueHere(f.store, key, this.path)
