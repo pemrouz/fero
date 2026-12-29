@@ -764,6 +764,7 @@ pub const ROWS: Table = &[
     ("a_row_reader_past_the_cut_in_its_slot_reads_on", a_row_reader_past_the_cut_in_its_slot_reads_on),
     ("a_walk_that_meets_a_cut_ends_expired", a_walk_that_meets_a_cut_ends_expired),
     ("a_found_start_is_placed_as_at_the_call", a_found_start_is_placed_as_at_the_call),
+    ("an_end_at_the_logs_last_entry_ends_the_reader", an_end_at_the_logs_last_entry_ends_the_reader),
     ("a_reader_past_the_log_or_of_another_partition", a_reader_past_the_log_or_of_another_partition),
     ("a_count_back_on_a_field_counts_its_changes", a_count_back_on_a_field_counts_its_changes),
     ("a_walk_back_holds_one_top_part", a_walk_back_holds_one_top_part),
@@ -1237,6 +1238,23 @@ fn a_found_start_is_placed_as_at_the_call() -> Result<(), String> {
         let (seqs, snaps, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
         let ok = seqs == [1] && snaps == [Some(0), Some(0)] && end.is_none();
         check(ok, &format!("{start:?}: fed {seqs:?}, the SNAPs' places {snaps:?}, {end:?}"))?;
+    }
+    Ok(())
+}
+
+/// A reader whose end lies at the last entry fed below the ring: it gets
+/// `END` `end` and is gone once that is framed, as one ending anywhere
+/// else. Red when the feed's join to the ring makes it live again after
+/// its end: it would stay, out of its group, as the ring went on.
+fn an_end_at_the_logs_last_entry_ends_the_reader() -> Result<(), String> {
+    // u1's sequence 10 is at index 19, the last below the ring of one.
+    let end = [(slot("u1"), Version::new(0, 9).unwrap())];
+    for (start, cursor, first) in [(Start::Earliest, &[][..], 1), (Start::Place, &[(slot("u1"), 2)][..], 3)] {
+        let (mut l, log) = model(20, 1);
+        let fx = reader(&mut l, 1, (&["u1"], &[]), start, Until::Place(&end), cursor);
+        let (seqs, _, code) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
+        let ok = seqs == (first..=9).collect::<Vec<_>>() && code == Some(wire::code::END) && !l.has(L1, 1);
+        check(ok, &format!("{start:?}: {seqs:?} then {code:?}, still there {}", l.has(L1, 1)))?;
     }
     Ok(())
 }

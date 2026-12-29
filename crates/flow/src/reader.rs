@@ -646,7 +646,8 @@ impl Links {
     fn read_end(&mut self, link: LinkId, sub: u64) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         self.readers -= u32::from(s.read.take().is_some());
-        s.state = State::Ending;
+        // Its feed of the log ends with it: no join to the ring comes after.
+        (s.state, s.feed) = (State::Ending, None);
         let (no, part) = (s.group, s.part().map(|p| p.0.to_vec()));
         if let Some(g) = self.groups.get_mut(&no) {
             g.leave((link, sub), part.as_deref());
