@@ -1224,3 +1224,18 @@ Decision:
 Consequences:
 - The client keeps at most the last grant it was handed outstanding to a group, and 256 until a server hands one (5.19 picks 7 and 8).
 - The plain write's speed line holds with the field, counted as 5.13 counts (`Group::step`): within 5 instructions of the base (5.19, "The lines"). At Node's door the field costs 44.2 instructions a write (`tieds/time.rs`).
+
+## V5-100 — Growth goes from one voter to three by one joint change (2026-12-29; the owner's answer to HEAL 7.3 item 25, the lean)
+
+Context: a group founded on one server adds the other two placed machines as learners, then promoted them back to back (HEAL 2.4), so for a moment it had two voters. A voter killed for good in that moment left the group no majority, for good: `wipe` in `io`'s form showed it on 6 of 400 seeds. A simple change moves one voter at a time, so every path of simple changes from one voter to three passes through two.
+
+Decision: both promotions are one joint change, Raft's (etcd's second config change type, with two changes), which the leader's Raft leaves by itself once it applies. The joint config commits only by the one voter and two of the three, so a new voter killed for good inside the change still leaves a majority.
+
+REJECTED: the two simple promotions, the risk named on the page.
+
+Consequences:
+- An `APPEND` entry and a journal row of type 3, a joint change: a count, 2 or 0, then the changes as type 2's; 0 is the leave (SHAPES 6.3, 7.4).
+- A copy's config keeps the voters a joint config leaves, beside its own; healing proposes nothing while a config is joint (HEAL 2.5, "Never two at once").
+- A snapshot's members draw no joint config yet: owed before G6 sends a snapshot (SHAPES 9).
+- HEAL pick 4 keeps simple changes for everything else; `growth.2` says the two go at once.
+- A resource of two machines still promotes its one learner alone, and rests at two voters (`growth.3`).
