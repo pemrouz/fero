@@ -135,14 +135,14 @@ test('short seed 12: client 0\'s stop does not take a session whose register was
   }
 })
 
-test('base seed 8: a stop on a session whose register ended unknown begins, its line the kept one', async () => {
-  // Its register's last copy was answered `unknown` at tick 333, so it may have committed: the stop
-  // takes the session at tick 901, once its next lease write is told `done` (spec/HEAL.md 5.1).
+test('base seed 92: a stop on a session whose register ended unknown begins, its line the kept one', async () => {
+  // Its register's last copy was answered `unknown` at tick 277, so it may have committed: the stop
+  // takes the session at tick 843, once its next lease write is told `done` (spec/HEAL.md 5.1).
   const r = new Runner(module, readArgs([], {}))
   try {
     await r.load()
-    const kept = readFileSync(path.join(ROOT, 'world', 'sweep', 'base.txt'), 'utf8').split('\n')[7]
-    assert.equal(await r.seed('base', 8), kept)
+    const kept = readFileSync(path.join(ROOT, 'world', 'sweep', 'base.txt'), 'utf8').split('\n')[91]
+    assert.equal(await r.seed('base', 92), kept)
     assert.equal(r.counts.lease.stopped, 1)
   } finally {
     r.close()
@@ -165,11 +165,11 @@ test('crash seed 5: points are reached across crashes, and a read state of anoth
   }
 })
 
-test('solo seeds 339 and 351 with the Rust stand-in: a life the heal starts gets its turn, and its open resolves', async () => {
+test('solo seeds 39 and 141 with the Rust stand-in: a life the heal starts gets its turn, and its open resolves', async () => {
   const r = new Runner(module, readArgs(['--clients', 'rust'], {}))
   try {
     await r.load()
-    for (const seed of [339, 351]) {
+    for (const seed of [39, 141]) {
       // Red before (server/DESIGN.md 2.1, "No turn owed at the end"): the heal restarted server 0 and ended in that tick, before the turn that
       // takes its kind 10 item, so `the open of orders never resolved by the end`. On these
       // two seeds the restarted life is owed its turn at the heal's

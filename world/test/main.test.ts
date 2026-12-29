@@ -75,8 +75,8 @@ test('each plant of the main thread\'s rules turns red at its row\'s monitor', a
   assert.match(await plantRed('main-wake.1:ts', 'base'), /^monitor: turn: server \d took with no wake/)
   assert.match(await plantRed('fault.1:ts', 'base', ['--readers']), /^monitor: turn: server \d's turn threw: /)
   // Under several threads a thread gathers as it wakes (spec/ROWSTORE.md part 2), so a second wake
-  // for an item already taken needs a step that holds what a gather leaves: base seed 15 is the first.
-  assert.match(await plantRed('main-wake.1:rust', 'base', [], 15), /^monitor: turn: server \d woke to nothing/)
+  // for an item already taken needs a step that holds what a gather leaves: base seed 7 is the first.
+  assert.match(await plantRed('main-wake.1:rust', 'base', [], 7), /^monitor: turn: server \d woke to nothing/)
 })
 
 test('J7 (open.6) off turns base red at open: a write in flight at close() goes on', async () => {
