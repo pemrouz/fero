@@ -80,6 +80,19 @@ test('base seed 296: a write told done while client 0\'s whole link has no pictu
   }
 })
 
+test('base seed 166 under group: a learner\'s answer on a member link gone since counts as answering now', async () => {
+  // The 1,000-seed reading: server 0's thread of group 1 took peer 2's APPENDED at tick 228 from a
+  // part of a frame whose link had gone, and promoted it at 229; `promote-now` read only frames of
+  // links still up, so it last heard peer 2 at 206 and called the promotion early.
+  const r = new Runner(module, readArgs(['--threads', 'group'], {}))
+  try {
+    await r.load()
+    await r.seed('base', 166)
+  } finally {
+    r.close()
+  }
+})
+
 test('lapse seed 903: the heal waits for client 0\'s stop, held back by a lease ask out past the calm', async () => {
   // The 1,000-seed reading: its register had no answer for 2 s, the world settled first, and
   // client 0 never stopped.

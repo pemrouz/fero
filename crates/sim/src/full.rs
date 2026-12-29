@@ -569,6 +569,9 @@ pub(crate) struct Srv {
     pub(crate) next_link: u32,
     /// Node's links, each its world link.
     pub(crate) ends: BTreeMap<u32, u32>,
+    /// Node's member links of this life, gone ones too: a thread may step
+    /// a frame of one, or its part, after the link went.
+    members: BTreeSet<u32>,
     /// The resources whose kind 10 a take has given in this life.
     pub(crate) opened: BTreeSet<u64>,
     /// Node's links given `LinkUp`.
@@ -1146,11 +1149,13 @@ impl FullWorld {
                 .collect()
         };
         // A member frame's bytes, for the `journal` monitor's check of its
-        // pointer form after the step (R12).
-        // Of one taken in part, the part (SHAPES 10.4, kind 25).
+        // pointer form after the step (R12) and `promote-now`'s answers, on
+        // a link gone since too. Of one taken in part, the part (SHAPES
+        // 10.4, kind 25).
+        let members = &self.servers[ix(server)].members;
         let member_frame = match &input {
-            NodeIn::Frame { link, bytes } if roles.get(link) == Some(&Role::Member) => Some(bytes.to_vec()),
-            NodeIn::Part { link, list, bytes } if roles.get(link) == Some(&Role::Member) => {
+            NodeIn::Frame { link, bytes } if members.contains(link) => Some(bytes.to_vec()),
+            NodeIn::Part { link, list, bytes } if members.contains(link) => {
                 let mut part = Vec::new();
                 wire::tape::part_of(bytes, list, &mut part).expect("a frame routed in part has the messages listed");
                 Some(part)
@@ -1907,7 +1912,9 @@ impl FullWorld {
             s.next_link += 1;
             let wl = self
                 .new_link([EndAt::Server { server, link: Some(nl) }, EndAt::Server { server: peer, link: None }], true);
-            self.servers[ix(server)].ends.insert(nl, wl);
+            let s = &mut self.servers[ix(server)];
+            s.ends.insert(nl, wl);
+            s.members.insert(nl);
             out.trace.u8(T_DIAL);
             out.trace.varint(u64::from(wl));
             out.trace.varint(u64::from(server));
@@ -1948,6 +1955,9 @@ impl FullWorld {
         s.next_link += 1;
         l.ends[1] = EndAt::Server { server, link: Some(nl) };
         s.ends.insert(nl, wl);
+        if l.member {
+            s.members.insert(nl);
+        }
         self.say_hello(server, nl, wl, out);
     }
 
@@ -3166,6 +3176,7 @@ impl World for FullWorld {
         s.places.clear();
         s.opened.clear();
         s.ends.clear();
+        s.members.clear();
         s.upped.clear();
         s.woke = false;
         s.next_link = 0;
