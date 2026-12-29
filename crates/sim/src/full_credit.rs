@@ -417,12 +417,9 @@ impl FullWorld {
     /// window; each later one frees bytes, and what then fits goes.
     fn credit_told(&mut self, server: u32, nl: u32, bytes: u64, out: &mut Out<'_, Msg>) {
         let p = &mut self.pacing;
-        match p.check.get_mut(&(server, nl)) {
-            None => {
-                p.check.insert((server, nl), (bytes, 0));
-            }
-            Some((_, out)) => *out = out.saturating_sub(bytes),
-        }
+        // The first is the window, with nothing out; a later one frees.
+        let c = p.check.entry((server, nl)).or_insert((bytes, bytes));
+        c.1 = c.1.saturating_sub(bytes);
         let cr = p.credits.entry((server, nl)).or_default();
         if !cr.windowed {
             (cr.windowed, cr.window) = (true, bytes);
@@ -473,8 +470,7 @@ impl FullWorld {
             *self.servers[ix(server)].threads[ix(thread)].sent.entry(nl).or_insert(0) += len64(&f);
             return self.send_item(wl, server, Item::Frame(f), out);
         }
-        let n = body(&f);
-        let share = len64(&f);
+        let (n, share) = (body(&f), len64(&f));
         let p = &mut self.pacing;
         let Some(cr) = p.credits.get_mut(&(server, nl)).filter(|cr| cr.windowed && flows(&f)) else {
             return self.socket_takes(server, nl, Going { bytes: f, from: thread, share, held: false }, out);
@@ -483,9 +479,8 @@ impl FullWorld {
         let fits = cr.out.saturating_add(n) <= cr.window || !rule::on(rule::hash("subscribe.33"));
         if cr.waits.is_empty() && fits {
             cr.out += n;
-            if checked(&mut p.check, (server, nl), n, one_message(&f, 0, n), false) {
-                self.counters.credit.checked += 1;
-            }
+            self.counters.credit.checked +=
+                u64::from(checked(&mut p.check, (server, nl), n, one_message(&f, 0, n), false));
             return self.socket_takes(server, nl, Going { bytes: f, from: thread, share, held: false }, out);
         }
         cr.waits.push_back(Wait { frame: f, from: thread, at: 0 });
@@ -531,9 +526,7 @@ impl FullWorld {
                 self.counters.credit.pieces += 1;
                 Going { bytes, from, share, held: true }
             };
-            if checked(&mut p.check, (server, nl), to - at, one, false) {
-                self.counters.credit.checked += 1;
-            }
+            self.counters.credit.checked += u64::from(checked(&mut p.check, (server, nl), to - at, one, false));
             self.socket_takes(server, nl, going, out);
             if to < total {
                 break;
@@ -635,9 +628,8 @@ impl FullWorld {
                     let end = w.frame.get(ix64(HEAD + at)) == Some(&END);
                     if whole || end {
                         let one = end && one_message(&w.frame, at, at + len);
-                        if checked(&mut self.pacing.check, (server, nl), len, one, true) {
-                            self.counters.credit.closed += 1;
-                        }
+                        self.counters.credit.closed +=
+                            u64::from(checked(&mut self.pacing.check, (server, nl), len, one, true));
                         self.send_item(wl, server, Item::Frame(piece(&w.frame, at, at + len)), out);
                     }
                     at += len;
