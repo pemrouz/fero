@@ -775,6 +775,10 @@ struct Conn {
     /// A client link's credit, from its first `CREDIT` (spec/SURFACE.md
     /// 5.19 pick 2).
     credit: Option<Box<credit::Credit>>,
+    /// Under `group`, the kernel threads handed a `SUB` of the link, each
+    /// with its count of subs not ended: those that take forms 13 and 14
+    /// (pick 4). With none, as under `one`, thread 0 takes them.
+    subs: Vec<(u64, u32)>,
 }
 
 /// One link thread.
@@ -1113,6 +1117,7 @@ impl Worker {
             wrote_ns: 0,
             prompt: true,
             credit: None,
+            subs: Vec::new(),
         };
         self.conns.insert(link, c);
         Some(link)

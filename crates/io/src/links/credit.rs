@@ -32,9 +32,6 @@ pub(super) struct Credit {
     waits: VecDeque<(Outgoing, u64, u64)>,
     /// Form 13 went to the threads, and 14 not yet.
     paused: bool,
-    /// The kernel threads handed a `SUB` of the link. With none, as under
-    /// `one`, thread 0 takes the forms.
-    subs: Vec<u64>,
 }
 
 /// A frame Node made for link `link`, from kernel thread `from`: given
@@ -71,17 +68,25 @@ pub(super) fn told(c: &mut Conn, link: u32, bytes: u64) {
     }
 }
 
-/// Under `group`, kernel thread `t` handed a `SUB` of the link: from now
-/// it takes the forms, and form 13 at once while a frame waits. The form
-/// goes on before the `SUB`, which the caller hands on after.
-pub(super) fn subbed(c: &mut Conn, link: u32, t: u64) {
-    let Some(cr) = c.credit.as_mut() else { return };
-    if !cr.subs.contains(&t) {
-        cr.subs.push(t);
-        if cr.paused {
-            c.held.push_back((t, form(link, true)));
+/// Under `group`, kernel thread `t` was handed a `SUB` of the link, or
+/// with `ends` an `END` of a sub it held. Noted with no credit too, so a
+/// window that comes after a `SUB` finds its thread. A thread with a sub
+/// takes the forms, form 13 at once while a frame waits, before the
+/// `SUB`, which the caller hands on after; one whose last sub ended takes
+/// none, but for its form 14 when it ended while the link was paused.
+pub(super) fn subbed(c: &mut Conn, link: u32, t: u64, ends: bool) {
+    let paused = c.credit.as_ref().is_some_and(|cr| cr.paused);
+    match c.subs.iter_mut().find(|s| s.0 == t) {
+        Some(s) => s.1 = if ends { s.1.saturating_sub(1) } else { s.1 + 1 },
+        None if ends => {}
+        None => {
+            c.subs.push((t, 1));
+            if paused {
+                c.held.push_back((t, form(link, true)));
+            }
         }
     }
+    c.subs.retain(|s| paused || s.1 > 0);
 }
 
 /// The kernel closed the link: what waits goes on the socket's queue,
@@ -130,11 +135,12 @@ fn drain(c: &mut Conn, link: u32) {
     let waits = !cr.waits.is_empty();
     if waits != cr.paused {
         cr.paused = waits;
-        let one = [0];
-        let to = if cr.subs.is_empty() { &one[..] } else { &cr.subs[..] };
-        for &t in to {
+        for t in c.subs.iter().map(|s| s.0).chain(c.subs.is_empty().then_some(0)) {
             c.held.push_back((t, form(link, waits)));
         }
+        // Only an unpause finds a thread with none left: while not paused
+        // one goes at its last `END`.
+        c.subs.retain(|s| s.1 > 0);
     }
 }
 

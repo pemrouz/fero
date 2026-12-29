@@ -174,8 +174,8 @@ impl Worker {
             match r.router.route(link, p.verb, p.flags, body) {
                 Routed::To(t) => {
                     let t = if r.threads.contains_key(&t) { t } else { FRONT };
-                    if p.verb == frame::SUB {
-                        super::credit::subbed(c, link, t);
+                    if matches!(p.verb, frame::SUB | frame::END) {
+                        super::credit::subbed(c, link, t, p.verb == frame::END);
                     }
                     to.entry(t).or_default().push(place);
                 }

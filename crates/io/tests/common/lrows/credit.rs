@@ -16,6 +16,14 @@
 //!   1: form 13 to it alone; a sub on thread 2 while a frame waits: form
 //!   13 to thread 2 before its `SUB`; form 14 to both. Thread 0 takes no
 //!   form.
+//! - `a_window_after_the_sub_reaches_its_thread`: under `group`, the
+//!   `CREDIT` after the link's first `SUB`: form 13 to the sub's thread,
+//!   none to thread 0. Red with a thread noted only once the link has a
+//!   credit.
+//! - `a_thread_whose_last_sub_ended_takes_no_form`: under `group`, a thread
+//!   whose last sub ended takes no form; one whose last sub ends while the
+//!   link is paused takes its form 14. Red with a thread kept past its
+//!   last `END`, and with one let go at an `END` while paused.
 //!
 //! A frame of `CREDIT`s alone goes up to no thread (pick 2): each row
 //! knows the link thread has read one by a `PING` framed after it. Red
@@ -24,7 +32,7 @@
 use std::sync::mpsc::Receiver;
 
 use ::io::links::Ctl;
-use wire::frame::{CREDIT, DELTA, PING};
+use wire::frame::{CREDIT, DELTA, END, PING, SUB};
 use wire::tape::{read_hand, Hand};
 
 use super::*;
@@ -34,6 +42,8 @@ pub const CREDIT_ROWS: &[(&str, Row)] = &[
     ("a_frame_past_the_window_waits_and_one_goes_at_out_0", a_frame_past_the_window_waits_and_one_goes_at_out_0),
     ("a_credit_of_another_sub_closes_bad_shape", a_credit_of_another_sub_closes_bad_shape),
     ("forms_go_to_each_thread_with_a_sub", forms_go_to_each_thread_with_a_sub),
+    ("a_window_after_the_sub_reaches_its_thread", a_window_after_the_sub_reaches_its_thread),
+    ("a_thread_whose_last_sub_ended_takes_no_form", a_thread_whose_last_sub_ended_takes_no_form),
 ];
 
 /// The resource the routed row opens.
@@ -49,6 +59,13 @@ fn credit(sub: u64, bytes: u64) -> Vec<u8> {
 /// A `DELTA` message of `bytes` bytes, verb to end, each body byte `k`.
 fn delta(k: u8, bytes: usize) -> Vec<u8> {
     msg(DELTA, 0, &vec![k; bytes - 6])
+}
+
+/// An `END` message of sub `sub` with `code`.
+fn end(sub: u64, code: u8) -> Vec<u8> {
+    let mut m = Vec::new();
+    wire::flow::put_end(&mut m, sub, code, None, None).unwrap();
+    m
 }
 
 /// Whether `x` is a frame, or a part of one, that holds a message of
@@ -166,6 +183,63 @@ fn a_sub(sub: u64, group: u16) -> Vec<u8> {
     let mut m = Vec::new();
     wire::flow::put_sub(&mut m, sub, &ID, wire::flow::WHOLE, wire::flow::STATE, group, &[], None).unwrap();
     frame_of(&[m])
+}
+
+/// What threads 1 and 2 take, gathered into `got` until `done` holds or
+/// [`WAIT_MS`] pass: whether it held.
+fn gather(
+    threads: &[Receiver<Arrived>; 2],
+    got: &mut [Vec<Arrived>; 2],
+    done: impl Fn(&[Vec<Arrived>; 2]) -> bool,
+) -> bool {
+    let end = Instant::now() + Duration::from_millis(WAIT_MS);
+    while !done(got) && Instant::now() < end {
+        for (k, t) in threads.iter().enumerate() {
+            got[k].extend(t.try_iter());
+        }
+        thread::yield_now();
+    }
+    done(got)
+}
+
+fn a_window_after_the_sub_reaches_its_thread() -> Result<(), String> {
+    let (mut side, threads) = routed()?;
+    let (mut c, link) = client_up(&mut side)?;
+    let mut got: [Vec<Arrived>; 2] = Default::default();
+    c.write_all(&a_sub(5, 0)).unwrap();
+    check!(gather(&threads, &mut got, |g| g[0].iter().any(|x| holds(x, SUB))), "thread 1 took no SUB");
+    // The window, then a `PING`, which goes to every thread.
+    c.write_all(&[credit(0, 100), frame_of(&[ping(1)])].concat()).unwrap();
+    check!(gather(&threads, &mut got, |g| g[0].iter().any(|x| holds(x, PING))), "no PING after the window");
+    side.send(Out::Sealed { thread: 1, link, frame: Outgoing::whole(frame_of(&[delta(1, 60), delta(2, 60)])) });
+    check!(read_frame(&mut c).ok() == Some(frame_of(&[delta(1, 60)])), "the message that fits did not go");
+    check!(gather(&threads, &mut got, |g| forms(&g[0], link) == [true]), "no form 13 on thread 1");
+    side.take();
+    check!(forms(&side.a, link).is_empty(), "thread 0 took forms {:?}", forms(&side.a, link));
+    side.stop()
+}
+
+fn a_thread_whose_last_sub_ended_takes_no_form() -> Result<(), String> {
+    let (mut side, threads) = routed()?;
+    let (mut c, link) = client_up(&mut side)?;
+    let mut got: [Vec<Arrived>; 2] = Default::default();
+    let unsub = |sub: u64| frame_of(&[end(sub, wire::code::END)]);
+    // Thread 2's one sub ends before any frame waits.
+    c.write_all(&[credit(0, 100), a_sub(5, 0), a_sub(6, 1), unsub(6)].concat()).unwrap();
+    check!(gather(&threads, &mut got, |g| g[1].iter().any(|x| holds(x, END))), "thread 2 took no END");
+    check!(got[0].iter().any(|x| holds(x, SUB)), "thread 1 took no SUB");
+    side.send(Out::Sealed { thread: 1, link, frame: Outgoing::whole(frame_of(&[delta(1, 60), delta(2, 60)])) });
+    check!(read_frame(&mut c).ok() == Some(frame_of(&[delta(1, 60)])), "the message that fits did not go");
+    check!(gather(&threads, &mut got, |g| forms(&g[0], link) == [true]), "no form 13 on thread 1");
+    // Thread 1's one sub ends while the link is paused: its form 14 comes.
+    c.write_all(&unsub(5)).unwrap();
+    check!(gather(&threads, &mut got, |g| g[0].iter().any(|x| holds(x, END))), "thread 1 took no END");
+    c.write_all(&credit(0, 60)).unwrap();
+    check!(read_frame(&mut c).ok() == Some(frame_of(&[delta(2, 60)])), "a free sent nothing");
+    let done = |g: &[Vec<Arrived>; 2]| forms(&g[0], link) == [true, false];
+    check!(gather(&threads, &mut got, done), "thread 1's forms: {:?}", forms(&got[0], link));
+    check!(forms(&got[1], link).is_empty(), "thread 2, with no sub, took forms {:?}", forms(&got[1], link));
+    side.stop()
 }
 
 fn forms_go_to_each_thread_with_a_sub() -> Result<(), String> {
