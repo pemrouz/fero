@@ -20,6 +20,10 @@
 //!   `CREDIT` after the link's first `SUB`: form 13 to the sub's thread,
 //!   none to thread 0. Red with a thread noted only once the link has a
 //!   credit.
+//! - `the_close_sends_only_the_ends_that_wait`: at the kernel's close, of
+//!   the frames that wait and of one made after it, the `END`s alone go,
+//!   each a frame of its own, then the link's end. Red with the waits left
+//!   at the close, and with all they hold sent.
 //! - `a_thread_whose_last_sub_ended_takes_no_form`: under `group`, a thread
 //!   whose last sub ended takes no form; one whose last sub ends while the
 //!   link is paused takes its form 14. Red with a thread kept past its
@@ -36,6 +40,7 @@
 use std::sync::mpsc::Receiver;
 
 use ::io::links::Ctl;
+use wire::flow::{BACKPRESSURE, RETRY};
 use wire::frame::{CREDIT, DELTA, END, PING, SUB};
 use wire::tape::{read_hand, Hand};
 
@@ -47,6 +52,7 @@ pub const CREDIT_ROWS: &[(&str, Row)] = &[
     ("a_credit_of_another_sub_closes_bad_shape", a_credit_of_another_sub_closes_bad_shape),
     ("forms_go_to_each_thread_with_a_sub", forms_go_to_each_thread_with_a_sub),
     ("a_window_after_the_sub_reaches_its_thread", a_window_after_the_sub_reaches_its_thread),
+    ("the_close_sends_only_the_ends_that_wait", the_close_sends_only_the_ends_that_wait),
     ("a_thread_whose_last_sub_ended_takes_no_form", a_thread_whose_last_sub_ended_takes_no_form),
     ("a_released_frame_waits_no_more", a_released_frame_waits_no_more),
 ];
@@ -154,6 +160,35 @@ fn a_frame_past_the_window_waits_and_one_goes_at_out_0() -> Result<(), String> {
     check!(side.until(WAIT_MS, |s| s.sent.get(&link) == Some(&handed)), "Sent {:?} of {handed}", side.sent.get(&link));
     told(&mut side, &mut c, &[])?;
     check!(!side.a.iter().any(|x| holds(x, CREDIT)), "a frame of CREDITs alone went up");
+    side.stop()
+}
+
+fn the_close_sends_only_the_ends_that_wait() -> Result<(), String> {
+    let mut side = Side::start(&ports(1), 0, QUIET, 64)?;
+    let (mut c, link) = client_up(&mut side)?;
+    told(&mut side, &mut c, &credit(0, 100))?;
+    let read = |c: &mut TcpStream| read_frame(c).map_err(|e| format!("no frame: {e}"));
+    let send = |side: &mut Side, m: &[Vec<u8>]| side.send(Out::Frame { link, frame: Outgoing::whole(frame_of(m)) });
+    send(&mut side, &[delta(1, 60), delta(2, 60), end(1, RETRY)]);
+    send(&mut side, &[delta(3, 30), end(2, BACKPRESSURE)]);
+    // Node's own frames, 9 MB, which the client does not read yet: the
+    // link's queue holds past the close, so a frame Node makes after it
+    // finds the link still writing.
+    let pings = frame_of(&(0..40_000).map(ping).collect::<Vec<_>>());
+    for _ in 0..16 {
+        side.send(Out::Frame { link, frame: Outgoing::whole(pings.clone()) });
+    }
+    side.send(Out::Close { link, code: 102 });
+    send(&mut side, &[delta(4, 30), end(3, BACKPRESSURE)]);
+    thread::sleep(Duration::from_millis(50));
+    check!(read(&mut c)? == frame_of(&[delta(1, 60)]), "not the message that fits");
+    for k in 0..16 {
+        check!(read(&mut c)? == pings, "Node's frame {k} did not go whole");
+    }
+    for (sub, code) in [(1, RETRY), (2, BACKPRESSURE), (3, BACKPRESSURE)] {
+        check!(read(&mut c)? == frame_of(&[end(sub, code)]), "not sub {sub}'s END alone");
+    }
+    check!(ended_within(&mut c, WAIT_MS), "the link stayed open");
     side.stop()
 }
 

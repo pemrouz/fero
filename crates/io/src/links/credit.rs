@@ -40,8 +40,13 @@ pub(super) struct Credit {
 /// and its bytes pass W. Then it waits, but for the messages that fit.
 pub(super) fn offer(c: &mut Conn, link: u32, from: u64, f: Outgoing) -> Option<Outgoing> {
     let Some(cr) = c.credit.as_mut() else { return Some(f) };
-    if c.state != State::Open || !matches!(byte_at(&f, HEAD), Some(SNAP | DELTA | END)) {
+    if !matches!(byte_at(&f, HEAD), Some(SNAP | DELTA | END)) {
         return Some(f);
+    }
+    // From the kernel's close on, a frame's `END`s alone go.
+    if c.state != State::Open {
+        ends(c, &f, from, 0);
+        return None;
     }
     let n = body(&f);
     // Off, a frame goes past the window.
@@ -89,15 +94,14 @@ pub(super) fn subbed(c: &mut Conn, link: u32, t: u64, ends: bool) {
     c.subs.retain(|s| paused || s.1 > 0);
 }
 
-/// The kernel closed the link: what waits goes on the socket's queue,
-/// past W, before the close, so the client reads its `END`s.
+/// The kernel closed the link: of the frames that wait, the `END`s alone
+/// go on the socket's queue, past W, before the close; their `SNAP`s and
+/// `DELTA`s are dropped, since the client takes each sub up again from
+/// its cursor (spec/SURFACE.md 5.19 pick 2).
 pub(super) fn closing(c: &mut Conn) {
     let Some(cr) = c.credit.as_mut() else { return };
-    while let Some((f, from, at)) = cr.waits.pop_front() {
-        let total = body(&f);
-        let q = if at == 0 { whole(f, from) } else { piece(&f, from, (at, total)) };
-        c.queued += q.frame.len();
-        c.queue.push_back(q);
+    for (f, from, at) in core::mem::take(&mut cr.waits) {
+        ends(c, &f, from, at);
     }
 }
 
@@ -116,7 +120,7 @@ fn drain(c: &mut Conn, link: u32) {
         cr.out += to - at;
         let q = if at == 0 && to == total {
             let Some((f, ..)) = cr.waits.pop_front() else { break };
-            whole(f, from)
+            Queued { frame: f, own: false, from, owners: Vec::new() }
         } else {
             let q = piece(f, from, (at, to));
             if to == total {
@@ -178,9 +182,19 @@ fn message_len(f: &Outgoing, at: u64) -> Option<u64> {
     Some(u64::from(frame::MESSAGE_HEAD) + u64::from(u32::from_le_bytes(len)))
 }
 
-/// A frame that waited, whole: its `Sent` as any frame's.
-fn whole(f: Outgoing, from: u64) -> Queued {
-    Queued { frame: f, own: false, from, owners: Vec::new() }
+/// The `END`s of a frame's messages from `at` on, each a frame of its own
+/// on the socket's queue, past W.
+fn ends(c: &mut Conn, f: &Outgoing, from: u64, mut at: u64) {
+    let total = body(f);
+    while at < total {
+        let len = message_len(f, at).unwrap_or(total - at);
+        if byte_at(f, HEAD + at) == Some(END) {
+            let q = piece(f, from, (at, at + len));
+            c.queued += q.frame.len();
+            c.queue.push_back(q);
+        }
+        at += len;
+    }
 }
 
 /// Bytes `at` to `to` of a frame's messages as a frame of their own, of
