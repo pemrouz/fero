@@ -454,7 +454,7 @@ fn a_first_hello_after_a_takeover_stops_dir_held() -> Result<(), String> {
     let came = (0..5).any(|_| kept.arrived());
     // The whole process is paused, its lease thread too.
     let lease = d.pause(&[Call::ReadSmall], "lock");
-    let taken = m.life().map(|_| ());
+    let taken = m.life_as(::io::names::name("shop", &hosts[0])).map(|_| ());
     kept.go();
     let halted = super::server::turn_until(&s, 10_000, |_| !super::server::halted(&halts).is_empty());
     let stop = super::server::halted(&halts);

@@ -6,7 +6,9 @@
 //! project (`.19`); take the lock and start the lease thread (`.2`:
 //! before any boot record is read); rename each live folder `e<k>/` to
 //! `retired-<k>/` (`.15`) and flush the dir; take the size of each file of
-//! each retired folder, once; read the member id; work out the bound (the
+//! each retired folder, once; read the member id, and refuse a dir whose
+//! newest boot record names another project or another peer id, the dir
+//! of another address (HEAL 2.4); work out the bound (the
 //! renamed folder's journal segments, their sizes then summed in chain
 //! order); make `e<E>/`; write and flush `boot-<E>`, then flush `e<E>/` and
 //! the dir (`.16`); only then hand out the retired folders, each read only,
@@ -112,11 +114,25 @@ fn sizes(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Vec<(String, u64)
     Ok(out)
 }
 
-/// The boot record of the folder of epoch `k`, if it has one that reads:
-/// its header, its retired folder and bound, and its project.
-fn boot_in(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Option<(Header, u64, u64, String)>> {
+/// A boot record as read: SHAPES 6.2's fields, the project owned.
+struct Booted {
+    header: Header,
+    retired: u64,
+    end: u64,
+    project: String,
+    peer: u64,
+}
+
+/// The boot record of the folder of epoch `k`, if it has one that reads.
+fn boot_in(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Option<Booted>> {
     let Some(bytes) = found(read_file(disk, &folder.join(format!("boot-{k}"))))? else { return Ok(None) };
-    Ok(boot::read(&bytes).ok().map(|b| (b.header, b.retired, b.end, b.project.to_string())))
+    Ok(boot::read(&bytes).ok().map(|b| Booted {
+        header: b.header,
+        retired: b.retired,
+        end: b.end,
+        project: b.project.to_string(),
+        peer: b.peer,
+    }))
 }
 
 /// The project the dir's `project` file names, if it has one that reads:
@@ -148,14 +164,24 @@ fn other_project(dir: &Path, other: &str, opts: &Opts) -> Error {
     Refused::config(why).into()
 }
 
-/// The project the newest boot record that reads names, if one does.
-fn project_of(disk: &dyn Disk, dir: &Path) -> io::Result<Option<String>> {
+/// The project and the peer id the newest boot record that reads names, if
+/// one does.
+fn last_boot(disk: &dyn Disk, dir: &Path) -> io::Result<Option<(String, u64)>> {
     for (k, folder) in folders(disk, dir, u64::MAX)?.iter().rev() {
-        if let Some((.., project)) = boot_in(disk, folder, *k)? {
-            return Ok(Some(project));
+        if let Some(b) = boot_in(disk, folder, *k)? {
+            return Ok(Some((b.project, b.peer)));
         }
     }
     Ok(None)
+}
+
+/// A dir that was another address's (HEAL 2.4, "The config").
+fn other_address(dir: &Path) -> Error {
+    let why = format!(
+        "dir {}: it was the dir of another address of this project, and its copies name that address's peer: start it at the address it had",
+        dir.display()
+    );
+    Refused::config(why).into()
 }
 
 /// The dir's member id (SHAPES 6.2 field 6): from the newest folder's boot
@@ -164,8 +190,8 @@ fn project_of(disk: &dyn Disk, dir: &Path) -> io::Result<Option<String>> {
 fn member_of(disk: &dyn Disk, dir: &Path) -> io::Result<[u8; 16]> {
     let found = folders(disk, dir, u64::MAX)?;
     for (k, folder) in found.iter().rev() {
-        if let Some((h, ..)) = boot_in(disk, folder, *k)? {
-            return Ok(h.member);
+        if let Some(b) = boot_in(disk, folder, *k)? {
+            return Ok(b.header.member);
         }
     }
     for (k, folder) in found.iter().rev() {
@@ -250,9 +276,10 @@ fn after_the_lock(
     // `dir-lease.19`, in a dir with no `project`: one whose newest boot
     // record names another project is refused, naming both, before this
     // open writes a thing of its own. Off, it is opened as this project's.
-    if let Some(other) = project_of(d, dir)?.filter(|p| *p != opts.project) {
+    let last = last_boot(d, dir)?;
+    if let Some((other, _)) = last.as_ref().filter(|(p, _)| *p != opts.project) {
         if rule!("dir-lease.19", true, off = false) {
-            return Err(other_project(dir, &other, opts));
+            return Err(other_project(dir, other, opts));
         }
     }
     let peer = kernel::members::peer_id(&opts.name, &member);
@@ -260,6 +287,11 @@ fn after_the_lock(
         // SHAPES 2: Raft takes a peer id of 0 for none (one chance in 2^64).
         let why = format!("dir {}: its disk id and this member name make a peer id of 0", dir.display());
         return Err(Refused::config(why).into());
+    }
+    // HEAL 2.4, "The config": the same disk under another peer id is the
+    // dir of another address, whose copies' configs name the old peer.
+    if last.is_some_and(|(p, was)| p == opts.project && was != peer) {
+        return Err(other_address(dir));
     }
     // The bound: the renamed folder's segments, their sizes at the rename
     // laid end to end.
@@ -294,7 +326,7 @@ fn after_the_lock(
         bounds.insert(renamed, end);
     }
     for (k, f, _) in &found {
-        if let Some((_, named, end, _)) = boot_in(d, f, *k)? {
+        if let Some(Booted { retired: named, end, .. }) = boot_in(d, f, *k)? {
             if named > 0 {
                 bounds.entry(named).or_insert(end);
             }

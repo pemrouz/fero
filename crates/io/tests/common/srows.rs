@@ -66,7 +66,7 @@ use wire::tape::{kind, Event};
 
 use super::fault::{FaultDisk, World};
 use super::server::{self, leads, load_while_turning, open, ports, turn_all, turn_until, Halts};
-use super::{held_off, open_with, shown, tape_files, who, who_ns2, Row, Scratch, DIALS};
+use super::{held_off, open_as, shown, tape_files, who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
 /// The rows on one server's threads, or on three servers' in one process.
@@ -224,7 +224,7 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
         thread::sleep(Duration::from_millis(1));
     }
     let starter = FaultDisk::new(who_ns2(42), &world);
-    let r = open_with(&starter, &dir);
+    let r = open_as(&starter, &dir, ::io::names::name("shop", &hosts[0]));
     let still = stats.steps.load(Ordering::Acquire) == last;
     if let Ok((o, _)) = r {
         drop(s);
@@ -287,7 +287,7 @@ fn a_long_step_on_a_group_thread_keeps_the_lease() -> Result<(), String> {
         thread::sleep(Duration::from_millis(1));
     };
     let starter = FaultDisk::new(who_ns2(42), &world);
-    let r = open_with(&starter, &dir);
+    let r = open_as(&starter, &dir, ::io::names::name("shop", &hosts[0]));
     let still = views[long].stats.steps.load(Ordering::Acquire) == last[long].0;
     // Before any turn: a holder that lost its dir halts, and a turn on a
     // halted server panics.

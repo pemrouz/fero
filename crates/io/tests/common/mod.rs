@@ -127,7 +127,16 @@ pub fn life_folder_naming(
     fs::create_dir_all(&f).unwrap();
     let mut b = Vec::new();
     let (retired, end) = named;
-    put_boot(&mut b, &Boot { header: Header { epoch: k, member }, project: "shop", retired, end, peer: 7 });
+    put_boot(
+        &mut b,
+        &Boot {
+            header: Header { epoch: k, member },
+            project: "shop",
+            retired,
+            end,
+            peer: kernel::members::peer_id(&NAME, &member),
+        },
+    );
     fs::write(f.join(format!("boot-{k}")), b).unwrap();
     for (chain, size) in segs {
         fs::write(f.join(format!("journal-{k}-{chain}")), vec![0xab; *size]).unwrap();
@@ -175,9 +184,15 @@ pub fn open(disk: &Arc<FaultDisk>, dir: &Scratch) -> Result<Opened, Error> {
 
 /// Opens the dir, keeping the lost lease's hook.
 pub fn open_with(disk: &Arc<FaultDisk>, dir: &Scratch) -> Result<(Opened, Lost), Error> {
+    open_as(disk, dir, NAME)
+}
+
+/// The same, as the member `name`: a server's own dir is opened under its
+/// own name (HEAL 2.4, "The config").
+pub fn open_as(disk: &Arc<FaultDisk>, dir: &Scratch, name: [u8; 16]) -> Result<(Opened, Lost), Error> {
     let (on, lost) = hook();
     let d: Arc<dyn ::io::disk::Disk> = Arc::clone(disk) as Arc<dyn ::io::disk::Disk>;
-    dir::open(d, dir.path(), &opts(), on).map(|o| (o, lost))
+    dir::open(d, dir.path(), &Opts { name, ..opts() }, on).map(|o| (o, lost))
 }
 
 /// Whether an open was refused `dir-held`.
