@@ -84,7 +84,7 @@ On the laptop, 28 December 2026, every run whole ([the sitting](../../perf/lapto
 | C, written beside the journal | 400,934 | | | |
 | A and C | 443,888, not each run | | | |
 
-**No design passes every rule.** A passes on its own row and misses one other, so it is the owner's to keep or not ([card 0031](../../spec/cards/0031-smaller-tape.md)). C fails twice and is not kept. D was read on top of C, in the stand-in: neither of its forms beat C alone, at 70 or at 140 MB a second, so it is not built. B lifted least in the stand-in and was not built.
+**No design passes every rule.** A passes on its own row and misses one other. The owner kept it knowing that ([card 0031](../../spec/cards/0031-smaller-tape.md), V5-98). C fails twice and is not kept. D was read on top of C, in the stand-in: neither of its forms beat C alone, at 70 or at 140 MB a second, so it is not built. B lifted least in the stand-in and was not built.
 
 **Why A missed PERF-08** (counted on a cloud box, both builds):
 

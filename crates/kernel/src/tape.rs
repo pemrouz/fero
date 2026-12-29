@@ -1,20 +1,21 @@
 //! The tape at Node's door (spec/RECORDER.md 2.1).
 //!
-//! Every input Node steps on goes on the tape whole, in SHAPES 10.4's
-//! form, before Node's code runs (`input-recorder.1`, in `node.rs`). A
-//! member frame whose batches the step wrote as journal rows is then put
-//! again in its pointer form, in its place ([`Tape::point`];
-//! `input-recorder.3`'s third site). After the step the effects are folded
-//! into a running FNV-1a 64 digest, and every `every` steps the digest goes
-//! on the tape too (event 17), so a replay can name the first input whose
-//! effects differ (RECORDER 2.4).
+//! Every input Node steps on goes on the tape in SHAPES 10.4's form,
+//! before Node's code runs (`input-recorder.1`, in `node.rs`). A member
+//! frame whose batches the step wrote as journal rows is then put again in
+//! its pointer form, in its place ([`Tape::point`]; `input-recorder.3`'s
+//! third site). After the step the effects are folded into a running FNV-1a
+//! 64 digest, and every `every` steps the digest goes on the tape too (event
+//! 17), so a replay can name the first input whose effects differ (RECORDER
+//! 2.4).
 //!
 //! The tape is the caller's, not Node's: a panic in Node's code leaves the
 //! input on a buffer outside Node (RECORDER 2.5). It is a buffer with no
 //! file: the caller copies `buf` from where it last drained.
 //!
-//! Every event is written with `wire::tape::put_event` and the header with
-//! `put_header`, so the kernel has no second writer of the tape's bytes.
+//! Every event is written with `wire::tape`'s `put_event`, or `put_part`
+//! for a frame taken in part, and the header with `put_header`, so the
+//! kernel has no second writer of the tape's bytes.
 
 use alloc::vec::Vec;
 
@@ -23,7 +24,7 @@ use wire::num::{ix64, len64, put_varint, varint_len};
 use wire::tape::{put_cut, put_event, put_header, Event, Fnv, Header};
 
 use crate::consensus::{Row, RowBody};
-use crate::node::{LogRead, NodeOut};
+use crate::node::{LogRead, NodeIn, NodeOut};
 
 /// A tape: its bytes, the steps so far and the running digest.
 #[derive(Debug)]
@@ -39,9 +40,9 @@ pub struct Tape {
     digest: Fnv,
     /// Whether the tape records; [`Tape::off`] does not.
     on: bool,
-    /// Where the last frame put on whole, as one event, begins in `buf`
-    /// ([`Tape::point`]).
-    whole: Option<u64>,
+    /// Where the last input's event begins in `buf`, when one event holds
+    /// it ([`Tape::point`]).
+    last: Option<u64>,
     /// The pointer form's list and frame, kept between steps.
     list: Vec<u8>,
     left: Vec<u8>,
@@ -58,7 +59,7 @@ impl Tape {
         assert!(every > 0, "kernel: a tape puts its digest on every 1 step or more (spec/RECORDER.md 2.4)");
         let mut buf = Vec::new();
         put_header(&mut buf, header);
-        Tape { buf, inputs: 0, every, digest: Fnv::new(), on: true, whole: None, list: Vec::new(), left: Vec::new() }
+        Tape { buf, inputs: 0, every, digest: Fnv::new(), on: true, last: None, list: Vec::new(), left: Vec::new() }
     }
 
     /// A tape that records nothing and folds nothing: a step's effects are
@@ -72,7 +73,7 @@ impl Tape {
             every: 1,
             digest: Fnv::new(),
             on: false,
-            whole: None,
+            last: None,
             list: Vec::new(),
             left: Vec::new(),
         }
@@ -98,6 +99,43 @@ impl Tape {
         }
     }
 
+    /// Puts an input on the tape.
+    pub(crate) fn record(&mut self, input: &NodeIn<'_>) {
+        self.last = Some(len64(&self.buf));
+        match input {
+            NodeIn::LinkUp { link, hello } => self.put(&Event::LinkUp { link: *link, hello }),
+            NodeIn::LinkDown { link } => self.put(&Event::LinkDown { link: *link }),
+            NodeIn::Frame { link, bytes } => self.frame(*link, bytes),
+            NodeIn::Sent { link, count } => self.put(&Event::Sent { link: *link, count: *count }),
+            NodeIn::Tick { steady_ns, wall_ms } => self.put(&Event::Tick { steady_ns: *steady_ns, wall_ms: *wall_ms }),
+            NodeIn::Durable { chain } => self.put(&Event::Fsync { durable: *chain }),
+            &NodeIn::Free { free, written, reserve, threads, room } => {
+                self.put(&Event::Free { free, written, reserve, threads, room });
+            }
+            NodeIn::Boot { first, last, end, .. } => self.put(&Event::Boot { first: *first, last: *last, end: *end }),
+            &NodeIn::Store { resource, form, id } => self.put(&Event::Store { resource, form, id }),
+            NodeIn::Back { group, first, entries, chains } => {
+                let mut rows = Vec::new();
+                wire::tape::put_chains(&mut rows, chains);
+                self.put(&Event::Back { group: *group, first: *first, count: len64(entries), rows: &rows });
+            }
+            // `input-recorder.6`: a call over the line is recorded like a
+            // frame. Off, it is not recorded.
+            NodeIn::Line(call) => rule!("input-recorder.6", {
+                self.put(&call.event());
+            }),
+            NodeIn::Log { link, sub, read } => self.log(*link, *sub, read),
+            NodeIn::Hand(h) => self.put(&Event::Hand(*h)),
+            // And the front's record of one, under a thread a group (its parts
+            // are the arm above, on the threads it reached).
+            NodeIn::Called { call, input, threads } => rule!("input-recorder.6", {
+                self.put(&Event::Called { call: *call, input, threads });
+            }),
+            NodeIn::Part { link, list, bytes } => self.part(*link, list, bytes),
+            &NodeIn::Taken { link, list, of, part } => self.put(&Event::Part { link, list, of, part }),
+        }
+    }
+
     /// Puts one input's event on the tape.
     pub(crate) fn put(&mut self, e: &Event<'_>) {
         if self.on {
@@ -113,64 +151,64 @@ impl Tape {
         // `input-recorder.2`: the frame whole, as one event. Off, its 12
         // header bytes go on as an event of their own, then the rest.
         let first = rule!("input-recorder.2", bytes, off = bytes.get(..12).unwrap_or(bytes));
-        self.whole = (first.len() == bytes.len()).then_some(len64(&self.buf));
         put_event(&mut self.buf, &Event::Frame { link, frame: first });
         if let Some(rest) = bytes.get(first.len()..).filter(|r| !r.is_empty()) {
+            self.last = None;
             put_event(&mut self.buf, &Event::Frame { link, frame: rest });
         }
     }
 
     /// Puts a frame received in part on `link` on the tape (kind 25): the
-    /// places of the messages this thread takes, then the frame whole.
+    /// places of the messages this thread takes, then the frame's header and
+    /// those messages, copied straight from the frame. `bytes` is a frame
+    /// that read whole, so its messages walk.
     pub(crate) fn part(&mut self, link: u32, list: &[u8], bytes: &[u8]) {
         if !self.on {
             return;
         }
-        self.whole = None;
-        // `input-recorder.2`, kind 25's site: the list beside the frame
-        // whole. Off, the frame goes on as a whole frame's off form does,
-        // with no list, so a replay takes every message of it.
+        // `input-recorder.2`, kind 25's site: the messages taken, each
+        // whole, beside their list. Off, the frame goes on as a whole
+        // frame's off form does, with no list, so a replay takes every
+        // message of it.
         if rule!("input-recorder.2", true, off = false) {
-            self.whole = Some(len64(&self.buf));
-            put_event(&mut self.buf, &Event::Part { link, list, frame: bytes });
+            assert!(
+                wire::tape::put_part(&mut self.buf, link, list, bytes),
+                "kernel: a frame in part with a place past its messages is the caller's fault (SHAPES 10.4, kind 25)"
+            );
         } else {
             self.frame(link, bytes);
         }
     }
 
-    /// R12's pointer form (SHAPES 10.4, kinds 1 and 25; spec/SHELL.md 5.1,
-    /// 2.15): the frame `bytes` on member link `link`, put on at this
-    /// step's start, goes in its pointer form in its place when the step
+    /// R12's pointer form (SHAPES 10.4, kinds 1 and 25; spec/SHELL.md 3.3):
+    /// the member frame put on at this step's start, or its part with the
+    /// places `places`, goes in its pointer form in its place when the step
     /// handed out an entry row for each type 1 entry of its `APPEND`s, of
     /// that group, index, term and batch, in the frame's order, so with
-    /// rising chain numbers. A frame with a batch the step did not write
-    /// stays whole, so the list names only rows written. Of a frame taken
-    /// in part, by the places `places`, only the messages on that list
-    /// count: the rows are named by this thread's own numbers, and the
-    /// batches of the other messages stay in the frame, unnamed.
-    pub(crate) fn point(&mut self, link: u32, places: Option<&[u8]>, bytes: &[u8], rows: &[Row]) {
-        let Some(at) = self.whole.take() else { return };
-        if !self.on {
+    /// rising numbers. One with a batch the step did not write stays as it
+    /// is, so the list names only rows written.
+    pub(crate) fn point(&mut self, places: &[u8], rows: &[Row]) {
+        let Some(at) = self.last.take() else { return };
+        // Read off the tape, a part handed whole or already cut is the same.
+        let (link, of, frame) = match wire::Reader::new(&self.buf[ix64(at)..]).tape_event() {
+            Ok(Event::Frame { link, frame }) => (link, None, frame),
+            Ok(Event::Part { link, of, part, .. }) => (link, Some(of), part),
+            _ => return,
+        };
+        self.list.clear();
+        let count = crate::consensus::rows_of_frame(frame, rows, &mut self.list);
+        if count == 0 {
             return;
         }
-        let mut list = core::mem::take(&mut self.list);
-        list.clear();
-        let count = crate::consensus::rows_of_frame(bytes, rows, places, &mut list);
-        if count > 0 {
-            let mut left = core::mem::take(&mut self.left);
-            left.clear();
-            let e = if let Some(list_of) = places {
-                wire::tape::leave_out_listed(bytes, list_of, &mut left);
-                Event::PartPointed { link, list: list_of, count, rows: &list, frame: &left }
-            } else {
-                wire::tape::leave_out(bytes, &mut left);
-                Event::Pointed { link, count, rows: &list, frame: &left }
-            };
-            self.buf.truncate(ix64(at));
-            put_event(&mut self.buf, &e);
-            self.left = left;
-        }
-        self.list = list;
+        self.left.clear();
+        wire::tape::leave_out(frame, &mut self.left);
+        self.buf.truncate(ix64(at));
+        let (rows, left) = (&self.list[..], &self.left[..]);
+        let e = match of {
+            None => Event::Pointed { link, count, rows, frame: left },
+            Some(of) => Event::PartPointed { link, list: places, of, count, rows, part: left },
+        };
+        put_event(&mut self.buf, &e);
     }
 
     /// Puts a read of a group's log on the tape (kind 21): where the log

@@ -1,8 +1,8 @@
 # Question 31. Put in the smaller tape, which lifts PERF-09 by 11 % but read worse on PERF-08?
 
-**Open from 2026-12-28.** Yours under V5-40: a looser reading of a rule fixed before its run. The disk round asked which change to a server's disk use lifts PERF-09 most ([probes/disk](../../probes/disk/README.md)). The numbers are of commit `8f555bb8` against `42460e72` ([perf/laptop/results/2026-12-28](../../perf/laptop/results/2026-12-28/README.md)).
+**Answered 2026-12-28 (see the end); open from 2026-12-28.** Yours under V5-40: a looser reading of a rule fixed before its run. The disk round asked which change to a server's disk use lifts PERF-09 most ([probes/disk](../../probes/disk/README.md)). The numbers are of commit `8f555bb8` against `42460e72` ([perf/laptop/results/2026-12-28](../../perf/laptop/results/2026-12-28/README.md)).
 
-When it is due, and what waits: at once. Until the answer the design's code stays out of the tree, as the rule says. Nothing else waits on it.
+When it was due, and what waited: at once. Until the answer the design's code was out of the tree, as the rule says. Nothing else waited on it.
 
 ## The question
 
@@ -21,3 +21,9 @@ PERF-08 sends one write at a time, and the design changes nothing about such a w
 **B: read PERF-08 once more, then decide by it.** The base and the design alone, nine runs each, the order turned from round to round, by the same rule. It takes about an hour of the laptop. The case for it: the rule decides, and with nine runs a design that changes nothing fails about one time in seventy, not one in five. The case against: another sitting, for a pin the design does not touch.
 
 **C: leave it out.** The case for it: the rule stands as fixed. The case against: PERF-09 stays at about 401,000, and nothing else read in this round lifts it.
+
+## Answer
+
+2026-12-28: A, recorded as V5-98 (docs/DECISIONS.md). The smaller tape goes in, an exception to the rule fixed before the run, taken with PERF-08's miss known.
+
+The card counts it as the third cut kept against the rule. It is the fourth time: V5-91 kept two of delivery's steps so.

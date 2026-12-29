@@ -18,7 +18,7 @@ const LINK_READS: [&str; 4] = ["frame::read", "ask::ask", "raft::read", "wire::a
 /// reads and why (spec/SHELL.md 2.2). The list is exact: a new site, or one
 /// gone, turns the wall red.
 const NAMED_READS: [(&str, &[&str], &str); 7] = [
-    ("consensus/mod.rs", &["frame::read", "raft::read"], "the tape's pointer form reads a member's APPEND (SHELL 2.2)"),
+    ("consensus/mod.rs", &["raft::read"], "the tape's pointer form reads a member's APPEND (SHELL 2.2)"),
     ("consensus/verbs.rs", &["raft::read"], "a member's Raft verb, read through its check: no ask"),
     ("handoff.rs", &["ask::ask"], "an attempt held through a lapse, read again as it came at form 7 (SHELL 2.15)"),
     ("hub.rs", &["ask::ask"], "the router's read of an ASK's id and slot, before any thread steps it (SHELL 2.15)"),

@@ -59,7 +59,7 @@ Its walls:
 
 The tape is a parameter of the step and not a field of Node, so a panic that ruins Node leaves the tape whole in its owner's hands. The owner copies `Tape::buf` out and clears it when it likes. `Tape::stop()` puts a last digest on at a clean stop. `Tape::off()` records nothing; it is for tests and RT1 (5.4), never the product.
 
-A frame is recorded whole, header and messages, never as the socket's pieces (`input-recorder.2`). A shell that has already read a frame into its parts may hand Node those (`step_frame`, `step_part`), to save a second read; the tape is the same.
+A frame is recorded whole, header and messages, never as the socket's pieces (`input-recorder.2`). When a thread takes only some messages of a frame, its input is those messages, and the tape holds each of them whole, under the frame's header, with their places (kind 25). The rule holds there too: the event is cut from one whole frame that read, by its messages, never where a socket's piece happened to end. One frame is one event on each tape that took any of it, two where a `SUB` made the rest of it wait ([SHELL](SHELL.md) 2.15). A frame that does not read has no messages to choose from, so it goes on whole (SHAPES 10.4, "A frame in part"). A shell that has already read a frame into its parts may hand Node those (`step_frame`, `step_part`), to save a second read; the tape is the same.
 
 Every line call, meaning every call from JavaScript into the kernel, is an input and is recorded (`input-recorder.6`). Reads are too, though they change nothing: the world's `tape-calls` check, the replay of one call and the viewer all need them.
 
@@ -73,7 +73,7 @@ Every line call, meaning every call from JavaScript into the kernel, is an input
 |---|---|---|
 | `LinkUp`, `LinkDown` | 9, 10 | the peer's `HELLO` as it came |
 | `Frame` | 1 | the frame whole, or its pointer form (2.3) |
-| `Part` | 25 | a frame taken in part, with the list of the messages this thread took |
+| `Part`, `Taken` | 25 | of a frame taken in part, the messages this thread took and their places; a frame that does not read is kind 1's |
 | `Sent` | 20 | bytes a link has sent, which free its queue |
 | `Tick` | 3 | the steady clock and the wall clock |
 | `Durable` | 4 | how far the journal is flushed |
@@ -94,7 +94,7 @@ Every line call, meaning every call from JavaScript into the kernel, is an input
 A batch is already in the journal, in the order it arrived. The tape names its rows there and does not copy its bytes (`input-recorder.3`). There are two sites:
 
 - **A log read's entry** (kind 21). The batch comes from the log, so its row exists. The tape takes the pointer at once.
-- **A frame from another server that brings entries** (kinds 1 and 25). At the time of recording the journal does not hold them yet. So the frame goes on whole before the step, and after it that event is replaced, in place, by its pointer form. This is done only when the step wrote a row for every batch in the frame, or, for a frame taken in part, for every batch in the messages this thread took. So a pointer never names a row that was not written. A frame with a batch Raft already held stays whole (7.2 item 10).
+- **A frame from another server that brings entries** (kinds 1 and 25). At the time of recording the journal does not hold them yet. So the frame goes on whole before the step, and after it that event is replaced, in place, by its pointer form. This is done only when the step wrote a row for every batch in the event: of a frame taken in part, it holds only the messages this thread took. So a pointer never names a row that was not written. A frame with a batch Raft already held stays whole (7.2 item 10).
 
 Without this a follower's tape would grow with the size of the values, which RC1 watches (5.4).
 
@@ -159,7 +159,7 @@ A trace is the same thing from the world and from a real server:
 
 ### 2.7 Replay of a tape, as a failing seed
 
-A replay makes a fresh Node as the run made it, feeds it each input on the tape, and holds the bytes of its own tape to the recorded ones after each step: first the event, then the digest. It uses the same functions the world uses to make a Node, so the two cannot drift. A rule that was off in the run is off in the replay too, by its name in `run.txt`.
+A replay makes a fresh Node as the run made it, feeds it each input on the tape, and holds the bytes of its own tape to the recorded ones after each step: first the event, then the digest. A frame taken in part is stepped as the tape has it (`NodeIn::Taken`): Node walks the messages there, the same ones in the same order, and records the same bytes. It uses the same functions the world uses to make a Node, so the two cannot drift. A rule that was off in the run is off in the replay too, by its name in `run.txt`.
 
 The answer is one line a server:
 
@@ -282,7 +282,7 @@ First the whole trace:
 - Every life replays the same.
 - No `DELTA` or picture part goes out on a link with no `SUB` for it.
 - Each hand-off taken was sent by a thread of that life, in order, and none sent was dropped.
-- Each ask of a frame that several threads took in part is on exactly one thread's list.
+- Each message of a frame that several threads took in part is on a thread's list, and each ask on exactly one. The parts of one frame are joined by its header (SHAPES 10.4), and a thread that took the frame whole (kind 1) took them all. A message on no list is on no tape, so the check knows its place and not what it was: when a thread's tape lost its end, it passes only if that thread can have taken it.
 
 Then each write answered `done`:
 
@@ -320,7 +320,7 @@ For each configuration it prints what the configuration does, its chaos in words
 - **Whole frames.** The link threads cut frames by length and hand each on whole, so a socket's pieces never reach a tape. A test splits frames on a real socket and holds each to one event.
 - **One order.** Every input reaches Node on its kernel thread, `flow`'s and the line calls' too, so a tape's order is the order the thread stepped.
 - **A seal held.** When the loop holds a step's seal, it says so on the tape first (kind 27), so a replay seals where the life did.
-- **Several threads.** The front records each line call before any thread runs its part (kind 24). What passes between threads is an input of the one that takes it (kind 23). A frame for two threads is one part on each (kind 25).
+- **Several threads.** The front records each line call before any thread runs its part (kind 24). What passes between threads is an input of the one that takes it (kind 23). A frame for two threads is one part on each, with the messages that thread took (kind 25).
 - **A fault on one thread stops them all**, and every thread's tape is written first.
 
 `crates/io/tests/recorder.rs` replays the lives of real processes, one of them made to fault.

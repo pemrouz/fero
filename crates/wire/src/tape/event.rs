@@ -235,22 +235,27 @@ pub enum Event<'a> {
         /// The places of the messages the thread takes, from 0, a strictly
         /// rising list ([`put_rising`](super::put_rising)), at least one and not every one.
         list: &'a [u8],
-        /// The frame, whole.
-        frame: &'a [u8],
+        /// How many messages the whole frame holds.
+        of: u64,
+        /// The frame's 12-byte header as it came, then the messages taken
+        /// alone ([`part_of`](super::part_of)).
+        part: &'a [u8],
     },
-    /// Kind 25 in its pointer form: as kind 1's ([`Event::Pointed`]), the
-    /// batches named being those of the messages on the list.
+    /// Kind 25 in its pointer form: as kind 1's ([`Event::Pointed`]), over
+    /// the part.
     PartPointed {
         /// The link's number, bit 31 clear.
         link: u32,
         /// The places of the messages the thread takes ([`Event::Part`]).
         list: &'a [u8],
+        /// How many messages the whole frame holds.
+        of: u64,
         /// How many batches were left out, at least 1.
         count: u64,
         /// Each left-out batch's row, as [`Event::Pointed`]'s.
         rows: &'a [u8],
-        /// The frame with each named batch left out.
-        frame: &'a [u8],
+        /// The part ([`Event::Part`]) with each batch left out.
+        part: &'a [u8],
     },
     /// Kind 26: free space posted to the thread (spec/HEAL.md 2.11).
     Free {
@@ -340,9 +345,9 @@ impl Event<'_> {
             Event::Back { first, count, rows, .. } => 4 + 1 + 1 + GROUP + v(*first) + v(*count) + len64(rows),
             Event::Hand(h) => 1 + h.len(),
             Event::Called { input, threads, .. } => 1 + len64(input) + len64(threads),
-            Event::Part { list, frame, .. } => 4 + len64(list) + len64(frame),
-            Event::PartPointed { list, count, rows, frame, .. } => {
-                4 + len64(list) + v(*count) + len64(rows) + len64(frame)
+            Event::Part { list, of, part, .. } => 4 + len64(list) + v(*of) + len64(part),
+            Event::PartPointed { list, of, count, rows, part, .. } => {
+                4 + len64(list) + v(*of) + v(*count) + len64(rows) + len64(part)
             }
             Event::Held => 0,
         }
@@ -450,17 +455,19 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             out.extend_from_slice(input);
             out.extend_from_slice(threads);
         }
-        Event::Part { link, list, frame } => {
+        Event::Part { link, list, of, part } => {
             put_u32(out, *link);
             out.extend_from_slice(list);
-            out.extend_from_slice(frame);
+            put_varint(out, *of);
+            out.extend_from_slice(part);
         }
-        Event::PartPointed { link, list, count, rows, frame } => {
+        Event::PartPointed { link, list, of, count, rows, part } => {
             put_u32(out, *link | POINTED);
             out.extend_from_slice(list);
+            put_varint(out, *of);
             put_varint(out, *count);
             out.extend_from_slice(rows);
-            out.extend_from_slice(frame);
+            out.extend_from_slice(part);
         }
         Event::Held => {}
     }

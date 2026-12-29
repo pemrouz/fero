@@ -407,10 +407,9 @@ fn row_5_a_call_number_used_again_across_the_groups_closes_the_link() {
     let mut taken = 0;
     for t in 0..s.w().threads(0, 1) {
         let of = s.events(0, t, |e| match e {
-            Event::Frame { frame: f, .. } | Event::Part { frame: f, .. } => {
-                let f = frame::read(f, frame::CAP).ok()?;
-                Some(u32::try_from(f.messages().filter(|m| m.verb == frame::ASK).count()).expect("a frame's asks"))
-            }
+            Event::Frame { frame: f, .. } | Event::Part { part: f, .. } => Some(
+                u32::try_from(frame::messages(f).filter(|m| m.verb == frame::ASK).count()).expect("a frame's asks"),
+            ),
             _ => None,
         });
         taken += of.iter().sum::<u32>();
@@ -445,15 +444,9 @@ fn row_6_two_threads_forwards_on_one_member_link_are_both_answered() {
     let mut tags: Vec<(u32, u64)> = Vec::new();
     for t in 0..s.w().threads(lead, 1) {
         tags.extend(s.events(lead, t, |e| {
-            let (link, f, list) = match e {
-                Event::Frame { link, frame: f } => (link, f, None),
-                Event::Part { link, list, frame: f } => (link, f, Some(tape::rising(list).collect::<Vec<u64>>())),
-                _ => return None,
-            };
-            let f = frame::read(f, frame::CAP).ok()?;
-            let mine = |k: &u64| list.as_ref().is_none_or(|l| l.contains(k));
-            let mut asks = (0u64..).zip(f.messages()).filter(|(k, m)| m.verb == frame::ASK && mine(k));
-            asks.next().map(|(_, m)| (link, wire::num::Reader::new(m.body).varint().expect("an ASK's number")))
+            let (Event::Frame { link, frame: f } | Event::Part { link, part: f, .. }) = e else { return None };
+            let mut asks = frame::messages(f).filter(|m| m.verb == frame::ASK);
+            asks.next().map(|m| (link, wire::num::Reader::new(m.body).varint().expect("an ASK's number")))
         }));
     }
     assert_eq!(tags.len(), 2, "{tags:?}");
@@ -484,12 +477,8 @@ fn row_7_a_thread_made_late_holds_every_link_and_reading_before_its_open() {
     s.placed(0, "later");
     let pinged = |s: &Small, t: u32| {
         let on = s.events(0, t, |e| {
-            let (link, f) = match e {
-                Event::Frame { link, frame: f } | Event::Part { link, frame: f, .. } => (link, f),
-                _ => return None,
-            };
-            let f = frame::read(f, frame::CAP).ok()?;
-            f.messages().any(|m| m.verb == PING).then_some(link)
+            let (Event::Frame { link, frame: f } | Event::Part { link, part: f, .. }) = e else { return None };
+            frame::messages(f).any(|m| m.verb == PING).then_some(link)
         });
         on
     };

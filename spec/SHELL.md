@@ -668,7 +668,7 @@ Each kernel thread has its own files, `tape-<epoch>-<thread>-<n>`, `n` the numbe
 
 After a roll the life's oldest files go, over all its threads, until they fit the window; never a file still written. A file that cannot be removed is tried at the next roll. Earlier lives' tapes stay, since a retired folder is never written (`dir-lease.14`, `.17`).
 
-A frame that carries batches is taped with pointers to the journal's rows in their place (`input-recorder.3`). A digest of the effects goes on the tape every 1,024 inputs (`DIGEST_EVERY`). `flow` runs in Node, not on the link threads, so each of its inputs is on the tape.
+A frame that carries batches is taped with pointers to the journal's rows in their place (`input-recorder.3`). A frame taken in part is taped in part (kind 25). A digest of the effects goes on the tape every 1,024 inputs (`DIGEST_EVERY`). `flow` runs in Node, not on the link threads, so each of its inputs is on the tape.
 
 **A tape write that fails** ends the life's tape for every thread. The writer lets later buffers go, counted, and still hands them back. The server goes on: the tape serves a replay, not safety, and the journal stops the process when the disk is bad.
 
@@ -884,7 +884,7 @@ Each link thread has its own copy of the routing table (`kernel::hub::Router`), 
 | an `END` | the thread that holds the sub |
 
 - **A forward's ask number** carries its thread: thread × 2^40, plus a count from 1 on that link (`hub::tag`). An answer whose number names no thread of the table, or that comes on a client link, goes to the front.
-- **A frame in part.** A thread that takes every message of a frame gets the frame whole. Threads that share one get the same buffer with their places in it (kind 25), and the parts the link thread read (`links.8`).
+- **A frame in part.** A thread that takes every message of a frame gets the frame whole. Threads that share one get the same buffer with their places in it, and the parts the link thread read (`links.8`) (kind 25).
 - **Order.** What waits for room in an inbox stands in one queue a link, and the link is not read while anything waits. So each thread sees a link's items in the order they came, and its down last.
 - **Call numbers** must rise on a client link, over all its threads. On a member link they rise for each of the peer's threads apart, since those send side by side. The link thread checks this once, as it reads the frame (`links.3`), since no one kernel thread sees every number.
 - **A sub number used again** for a group on another thread would mix two subscriptions' frames. So the `SUB`, the rest of its frame and the link wait until form 9 has gone to the old thread and come back behind the last frames it sealed. The link thread remembers a link's last 64 ended subs for this (`ENDED_KEPT`). When a link ends meanwhile, the rest of the frame goes out before the downs.
@@ -964,7 +964,7 @@ If the wait in 1 runs out, a frame may be left in part. The viewer then says so.
 2.9 has the files. A thread's node file says how the life's groups sat: `threads=shared cores=<T>`, the thread, and whether it is the front.
 
 - Each thread replays alone. What the main thread was given is the hub run again over its threads' replays (`crates/sim/src/replay_hub.rs`), from the front's records.
-- A client frame for two threads is on two tapes, and a line call is on the front's tape and on each thread's that took a part.
+- A client frame for two threads is on two tapes, in part, and a line call is on the front's tape and on each thread's that took a part.
 - How the viewer and the debugger read several tapes a life is in [RECORDER.md](RECORDER.md) 2.10 and [DEBUGGER.md](DEBUGGER.md) 4.
 
 #### The two other settings
@@ -1035,7 +1035,7 @@ The bytes are in [SHAPES](SHAPES.md). This section says what the shell rests on 
 
 - **The durable mark** (kind 4) is the last row the flush covers, in the kernel thread's own numbers (2.15). A piece of rows read back (kind 6) is named by chain numbers. The rows stay in the journal.
 - **Raft's read-back** (kind 21, form 4) names each entry's row in a rising list, not by a first number and a count, since a group's rows sit among other groups' rows and hard-state rows.
-- **A member's frame** (kind 1, or kind 25 when a thread takes it in part) goes on the tape whole before its step (`input-recorder.1`, `.2`). If the step then wrote an entry row for every batch the thread took from it, in the frame's order, the event is put in its *pointer form* before the step's digest: bit 31 of the link set, a rising list that names those rows, their batches left out (`input-recorder.3`; `Tape::point`, `Tape::point_part`). If one batch got no row (Raft held it already, or refused the `APPEND`), the event stays whole, so the list never names an unwritten row. A received frame's link never has bit 31, so the bit tells the forms apart.
+- **A member's frame** (kind 1, or kind 25's part of it) goes on the tape before its step (`input-recorder.1`, `.2`). If the step then wrote an entry row for every batch the thread took from it, in the frame's order, the event is put in its *pointer form* before the step's digest: bit 31 of the link set, a rising list that names those rows, their batches left out (`input-recorder.3`; `Tape::point`). If one batch got no row (Raft held it already, or refused the `APPEND`), the event stays as it is, so the list names only rows written. A received frame's link never has bit 31, so the bit tells the forms apart.
 - **Kind 18** is retired. A tape that holds one is refused, and the number is not used again.
 
 ### 3.4 The line (SHAPES 10.1, 10.3, 10.7)
@@ -1190,19 +1190,19 @@ It ends before any part 2 pin starts.
 
 #### Part 2: the pins
 
-What the server pins share: three `bare` servers on loopback, both groups' leaders on server 1, the recorder on, whole-row sets of 100-byte values, each row in a partition of its own over both groups. Three runs; the middle is the reading. A command with no path is a pin of `sh perf/pins/run.sh`, or for the addon's rows of `sh perf/addon/run.sh`. **PERF-08, PERF-09, PERF-11 and P4 are read on shared threads (V5-71) with the held seal (V5-82), the take made ahead (V5-85) and delivery's three steps (V5-91)**, at `ca87d2e2`, and PERF-11 with a 5 ms wait (V5-92) at `5276396f`; the per-writer half and the kernel step at `3cb44d19`; every other reading is of a server with one kernel thread.
+What the server pins share: three `bare` servers on loopback, both groups' leaders on server 1, the recorder on, whole-row sets of 100-byte values, each row in a partition of its own over both groups. Three runs; the middle is the reading. A command with no path is a pin of `sh perf/pins/run.sh`, or for the addon's rows of `sh perf/addon/run.sh`. **PERF-08, PERF-09, PERF-11 and P4 are read on shared threads (V5-71) with the held seal (V5-82), the take made ahead (V5-85), delivery's three steps (V5-91) and 5 ms wait (V5-92), and the smaller tape (V5-98)**, at `8f555bb8`; the per-writer half and the kernel step at `3cb44d19`; every other reading is of a server with one kernel thread.
 
 | Pin | Frame | Bar | Command | Laptop |
 |---|---|---|---|---|
-| **PERF-08** | One session, one write in flight; after each answer the next waits for the next 1 ms mark. 100,000 rows, all written once first, drawn at random. 5 s of warm-up, 60 s timed, from server 1's link thread reading the ask to its writing the answer | p99 within C + 0.5 ms (REQUIREMENTS) | `perf08` | p99 2.799 ms against 9.471: holds |
+| **PERF-08** | One session, one write in flight; after each answer the next waits for the next 1 ms mark. 100,000 rows, all written once first, drawn at random. 5 s of warm-up, 60 s timed, from server 1's link thread reading the ask to its writing the answer | p99 within C + 0.5 ms (REQUIREMENTS) | `perf08` | p99 4.228 ms against 9.471: holds |
 | Commit latency under load | PERF-08's rows and timing; 64 sessions, 782 writes a second each, up to 256 in flight | recorded | `perf08-load` | p50 6.3, p99 51.5 ms |
-| **PERF-09** | 64 sessions, each keeping 256 asks in flight, at most 64 a frame. 1,000,000 rows, written once first. 15 s; answered writes of seconds 3 to 13. If the wire holds a session under 256, connections are added until 16,384 are in flight | 500,000 a second (a SHOULD, held as the stop line) | `perf09` | 412,189: misses |
+| **PERF-09** | 64 sessions, each keeping 256 asks in flight, at most 64 a frame. 1,000,000 rows, written once first. 15 s; answered writes of seconds 3 to 13. If the wire holds a session under 256, connections are added until 16,384 are in flight | 500,000 a second (a SHOULD, held as the stop line) | `perf09` | 445,096: misses |
 | PERF-09, per writer | One session, 4,096 in flight, the same rows | 2M, recorded | `perf09-writer` | 277,002 |
-| **PERF-11** | 64 links to server 2, a follower, each a state-mode `SUB` of each group. One writer to server 1 at 20,000 a second over 100,000 rows, not filled. Deliveries of seconds 3 to 13 over the CPU seconds of all server 2's threads | 3M a core-second (REQUIREMENTS) | `perf11` | 1,154,120: misses |
+| **PERF-11** | 64 links to server 2, a follower, each a state-mode `SUB` of each group. One writer to server 1 at 20,000 a second over 100,000 rows, not filled. Deliveries of seconds 3 to 13 over the CPU seconds of all server 2's threads | 3M a core-second (REQUIREMENTS) | `perf11` | 1,137,041: misses |
 | **No lock, no wait** | Every run's `stopped` lines: a kernel thread's waits outside its one park (2.1), and its wakes more than 10 ms late; pauses recorded | 0 blocks | none of its own | 0 blocks, 0 pauses: holds |
 | RT1 | PERF-08 with the recorder on, off, on, off | recorded, no bar (V5-63) | `rt1` | on less off: p99 −0.59 ms, so no cost seen; the disk slowed during it |
 | TLS both ways | PERF-08 and PERF-11, plain and under `tls-timing` (2.11) | advice | `tls` | PERF-08 the same; PERF-11 about 5 % less |
-| **P4's batch line** | The rows on the addon (below): the main thread's time a turn, the wake counted, p99; plain, 10 % method calls, a running sum | 0.3 ms (V5-42) | `p4-real` | 0.3025, 0.9445, 1.589 ms; pooled, the plain case holds (0.268), the others miss |
+| **P4's batch line** | The rows on the addon (below): the main thread's time a turn, the wake counted, p99; plain, 10 % method calls, a running sum | 0.3 ms (V5-42) | `p4-real` | 0.252, 1.0245, 1.394 ms; pooled, the plain case holds (0.25), the others miss |
 | The kernel step at p99 | The plain case's load while the main thread passes over every row, and while pictures of a million rows go to a watcher one after another | recorded until P7 sets PERF-08's split | `kernel-step` | 0.298 and 0.368 ms |
 | The line, counted | The plain case: a wake at most a step, no take after one that left nothing, and with nothing listening a notice of only flags, place and version | counted | `line` | 0.0027 turns a write; 0 and 0 |
 | Reads | 100,000 drawn rows of a million, each once, nothing else running: by key, by number, through `data`, and from a plain object source | recorded | `reads` | 3.5, 3.2, 3.7 and 0.15 µs |
@@ -1253,7 +1253,7 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 
 #### What is owed
 
-- **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 % but slows P4's plain case, and is kept by V5-82 ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)). The disk its servers share is its next limit ([probes/disk](../probes/disk/README.md)).
+- **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 %, and the smaller tape 11 % more, both kept against the rule (V5-82, V5-98). The disk its servers share is its next limit ([probes/disk](../probes/disk/README.md)).
 - **PERF-11's round** (V5-63): every link gets a frame a batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time. Two cuts at a frame's work read no better. Delivery's three steps ([client DESIGN](../client/DESIGN.md) 2.10) took PERF-11 from 611,556 to 837,694 on the laptop (V5-91), and a 5 ms wait before a delivery to 1,154,120 (V5-92; [2026-12-27](../perf/laptop/results/2026-12-27/README.md)).
 - **P4's round** (V5-63): takes filled 89 % of the main thread's windows, each waiting for its threads to be scheduled. Its cut, the take made ahead (2.15), read the plain case from 0.8235 to 0.3005 ms on the laptop, each run better, but PERF-11 5 % lower at smaller batches; V5-85 keeps it against the rule ([2026-12-25](../perf/laptop/results/2026-12-25/README.md)).
 - **Later** (V5-63): PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.

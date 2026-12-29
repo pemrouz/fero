@@ -200,7 +200,9 @@ pub enum NodeIn<'a> {
         threads: &'a [u8],
     },
     /// Tape 25: a frame of which this thread takes only the messages at
-    /// the places `list` names (a rising list), under `Threads::Group`.
+    /// the places `list` names (a rising list), under `Threads::Group`. The
+    /// tape keeps those messages alone. One that does not read is stepped
+    /// and recorded as [`NodeIn::Frame`]: none of it is taken.
     Part {
         /// The link's number.
         link: u32,
@@ -208,6 +210,18 @@ pub enum NodeIn<'a> {
         list: &'a [u8],
         /// The frame, whole.
         bytes: &'a [u8],
+    },
+    /// Tape 25 as a tape holds it, for a replay: the messages taken, with
+    /// the same effects as the [`NodeIn::Part`] that wrote it.
+    Taken {
+        /// The link's number.
+        link: u32,
+        /// The places the messages had, as the tape writes them.
+        list: &'a [u8],
+        /// How many messages the frame held.
+        of: u64,
+        /// The frame's header, then the messages taken.
+        part: &'a [u8],
     },
     /// Tape 21: a read of a group's log for a local reader below the ring,
     /// from outside the kernel (server/DESIGN.md 2.11).
@@ -789,8 +803,8 @@ impl Node {
     /// 2.15), with the parts the link thread read it into: as
     /// [`Node::step`] on `NodeIn::Part`, but Node walks the parts lent for
     /// the step and reads no frame itself, as [`Node::step_frame`] does for
-    /// a whole frame. The tape holds the frame and the list, as for any
-    /// kind 25; a replay reads its parts again with the same function.
+    /// a whole frame. The tape holds the messages taken and the list, as for
+    /// any kind 25; a replay reads their parts again with the same function.
     /// Parts that hold no message leave the frame to Node's own read.
     /// `parts` comes back as it went in.
     ///
@@ -823,7 +837,7 @@ impl Node {
     /// Steps on one input: records it, runs it, folds its effects.
     ///
     /// # Panics
-    /// On a `Frame` whose bytes are not one frame by their length field, or
+    /// On a `Frame` or a `Part` whose bytes are not one frame by their length, or
     /// whose link has bit 31 set (that bit marks kind 1's pointer form on
     /// the tape), a call 3 whose message is not one `SUB` or `END` by its
     /// length, or a log's cut whose slots do not rise below 4,096, before
@@ -838,7 +852,7 @@ impl Node {
     pub fn step(&mut self, input: NodeIn<'_>, tape: &mut Tape, out: &mut NodeOut) {
         out.clear();
         let mut input = input;
-        if let NodeIn::Frame { link, bytes } = &input {
+        if let NodeIn::Frame { link, bytes } | NodeIn::Part { link, bytes, .. } = &input {
             assert!(
                 link & wire::tape::POINTED == 0,
                 "kernel: a Frame on link {link}, with bit 31 set, is the caller's fault: only Node's local links \
@@ -889,32 +903,39 @@ impl Node {
                 "kernel: a log's cut whose slots do not rise below 4,096 is the caller's fault (server/DESIGN.md 2.11)"
             );
         }
+        // A frame in part that does not read has no message to take, so it
+        // is an input as a whole frame is (SHAPES 10.4, "A frame in part").
+        if let NodeIn::Part { link, bytes, .. } = input {
+            if !self.links.reads(link, bytes) {
+                input = NodeIn::Frame { link, bytes };
+            }
+        }
         // `input-recorder.1`: the input is recorded before Node steps on
         // it. Off, it is recorded after, and not at all if the step panics.
         let early = rule!(
             "input-recorder.1",
             {
-                record(&input, tape);
+                tape.record(&input);
                 true
             },
             off = false
         );
         self.run(&mut input, out);
         if !early {
-            record(&input, tape);
+            tape.record(&input);
         }
-        if let NodeIn::Frame { link, .. } | NodeIn::Part { link, .. } = &input {
+        if let NodeIn::Frame { link, .. } | NodeIn::Part { link, .. } | NodeIn::Taken { link, .. } = &input {
             if self.links.role(*link) == Some(wire::link::Role::Member) {
                 // `input-recorder.3`, its third site: a member frame's
-                // batches by the rows the step wrote, and those of a frame
-                // taken in part, kind 25's, by the own numbers of the rows
-                // written. Off, the frame stays whole.
+                // batches by the own numbers of the rows the step wrote,
+                // a frame taken in part, kind 25's, among them. Off, their
+                // bytes stay.
                 if rule!("input-recorder.3", true, off = false) {
-                    match &input {
-                        NodeIn::Part { list, bytes, .. } => tape.point(*link, Some(list), bytes, &out.rows),
-                        NodeIn::Frame { bytes, .. } => tape.point(*link, None, bytes, &out.rows),
-                        _ => {}
-                    }
+                    let places = match &input {
+                        NodeIn::Part { list, .. } | NodeIn::Taken { list, .. } => list,
+                        _ => &[][..],
+                    };
+                    tape.point(places, &out.rows);
                 }
             }
         }
@@ -923,6 +944,15 @@ impl Node {
             _ => &[],
         };
         tape.seen(out, filled);
+    }
+
+    /// Takes a frame ([`Links::frame`]) and hands on what it brought.
+    fn frame(&mut self, link: u32, bytes: &[u8], only: Option<&[u8]>, cut: bool, out: &mut NodeOut) {
+        self.links.frame(link, bytes, only, cut, out);
+        self.heard_on(link);
+        self.route(out);
+        self.verbs_in();
+        self.clocks_in();
     }
 
     /// Node's code for one input, then the step's end: the seal, the frames
@@ -955,13 +985,9 @@ impl Node {
                 }
                 self.drive.as_mut().expect(IN).pings.gone(*link);
             }
-            NodeIn::Frame { link, bytes } => {
-                self.links.frame(*link, bytes, out);
-                self.heard_on(*link);
-                self.route(out);
-                self.verbs_in();
-                self.clocks_in();
-            }
+            NodeIn::Frame { link, bytes } => self.frame(*link, bytes, None, false, out),
+            NodeIn::Part { link, list, bytes } => self.frame(*link, bytes, Some(list), false, out),
+            NodeIn::Taken { link, part, .. } => self.frame(*link, part, None, true, out),
             NodeIn::Sent { link, count } => self.sent(*link, *count),
             NodeIn::Tick { steady_ns, wall_ms } => {
                 self.now = *steady_ns / 1_000_000;
@@ -1005,13 +1031,6 @@ impl Node {
                     "kernel: a line call's record (tape kind 24) is the front thread's alone (spec/SHELL.md 2.15)"
                 );
                 self.called(*call, input, out);
-            }
-            NodeIn::Part { link, list, bytes } => {
-                self.links.frame_part(*link, bytes, list, out);
-                self.heard_on(*link);
-                self.route(out);
-                self.verbs_in();
-                self.clocks_in();
             }
         }
         self.machines_out(out);
@@ -1727,41 +1746,6 @@ pub(crate) fn made(id: [u8; 16], group: u16, key: &Key) -> Held {
         loaded: false,
         heard: 0,
         told: None,
-    }
-}
-
-/// Puts an input on the tape whole.
-fn record(input: &NodeIn<'_>, tape: &mut Tape) {
-    match input {
-        NodeIn::LinkUp { link, hello } => tape.put(&Event::LinkUp { link: *link, hello }),
-        NodeIn::LinkDown { link } => tape.put(&Event::LinkDown { link: *link }),
-        NodeIn::Frame { link, bytes } => tape.frame(*link, bytes),
-        NodeIn::Sent { link, count } => tape.put(&Event::Sent { link: *link, count: *count }),
-        NodeIn::Tick { steady_ns, wall_ms } => tape.put(&Event::Tick { steady_ns: *steady_ns, wall_ms: *wall_ms }),
-        NodeIn::Durable { chain } => tape.put(&Event::Fsync { durable: *chain }),
-        &NodeIn::Free { free, written, reserve, threads, room } => {
-            tape.put(&Event::Free { free, written, reserve, threads, room });
-        }
-        NodeIn::Boot { first, last, end, .. } => tape.put(&Event::Boot { first: *first, last: *last, end: *end }),
-        &NodeIn::Store { resource, form, id } => tape.put(&Event::Store { resource, form, id }),
-        NodeIn::Back { group, first, entries, chains } => {
-            let mut rows = Vec::new();
-            wire::tape::put_chains(&mut rows, chains);
-            tape.put(&Event::Back { group: *group, first: *first, count: len64(entries), rows: &rows });
-        }
-        // `input-recorder.6`: a call over the line is recorded like a
-        // frame. Off, it is not recorded.
-        NodeIn::Line(call) => rule!("input-recorder.6", {
-            tape.put(&call.event());
-        }),
-        NodeIn::Log { link, sub, read } => tape.log(*link, *sub, read),
-        NodeIn::Hand(h) => tape.put(&Event::Hand(*h)),
-        // And the front's record of one, under a thread a group (its parts
-        // are the arm above, on the threads it reached).
-        NodeIn::Called { call, input, threads } => rule!("input-recorder.6", {
-            tape.put(&Event::Called { call: *call, input, threads });
-        }),
-        NodeIn::Part { link, list, bytes } => tape.part(*link, list, bytes),
     }
 }
 

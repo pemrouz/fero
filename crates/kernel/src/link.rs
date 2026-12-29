@@ -86,6 +86,8 @@ pub(crate) struct Links {
     /// frame.
     given: Parts,
     lent: bool,
+    /// Whether `parts` are the next frame's already ([`Links::reads`]).
+    ahead: bool,
     /// The room the strict reads keep a wide object's keys in.
     keys: Keys,
     /// This server's peer id: a member's Raft verbs are read once it is
@@ -97,10 +99,6 @@ pub(crate) struct Links {
     /// The marks of the strict reads of the last frame's members' batches,
     /// in the order they came (`batch-checksum.1`; spec/SHELL.md 2.6).
     marks: Vec<Option<wire::batch::Checked>>,
-    /// Under `Threads::Group`, the places of the messages of the frame
-    /// being stepped that this thread takes (tape kind 25); none for a
-    /// whole frame.
-    only: Option<Vec<u64>>,
     /// Whether a member's link went down in this step: the relays on it
     /// end then (server/DESIGN.md 2.5, "The leader's link down").
     fell: bool,
@@ -209,28 +207,50 @@ impl Links {
         out.closed.push((link, code));
     }
 
+    /// Whether a frame taken in part reads whole: the tape keeps only the
+    /// messages taken of one that does (SHAPES 10.4, "A frame in part"), so
+    /// this is asked before the record. One with no parts lent is read here,
+    /// once, for the step too.
+    pub(crate) fn reads(&mut self, link: u32, bytes: &[u8]) -> bool {
+        if !self.lent {
+            // On a link that is not up the step changes nothing, so any
+            // peer's kind will do.
+            let role = self.up.get(&link).map_or(Role::Member, |l| l.role);
+            self.ahead = self.parse(role, bytes, false);
+        }
+        self.lent || self.ahead
+    }
+
     /// A frame received on `link`. One on a link that is not up changes
-    /// nothing, since a frame can come after its link closed.
-    pub(crate) fn frame(&mut self, link: u32, bytes: &[u8], out: &mut NodeOut) {
+    /// nothing, since a frame can come after its link closed. With `only`,
+    /// a rising list, this thread takes the messages at those places alone
+    /// (tape kind 25; spec/SHELL.md 2.15), each walked by its part. With
+    /// `cut` the bytes are the part of a frame a tape holds, for a replay,
+    /// and every message there is taken.
+    pub(crate) fn frame(&mut self, link: u32, bytes: &[u8], only: Option<&[u8]>, cut: bool, out: &mut NodeOut) {
+        let ahead = core::mem::take(&mut self.ahead);
         let Some(l) = self.up.get(&link).copied() else {
             return;
         };
-        let read = self.read(link, l, bytes);
+        // Its parts are the link thread's, those read ahead or read here.
+        let lent = self.lent;
+        let read = lent || ahead || self.parse(l.role, bytes, cut);
+        let parts = core::mem::take(if lent { &mut self.given } else { &mut self.parts });
+        // A frame that did not read is walked as far as it read, which
+        // only `links.3` off lets go on.
+        let only: Option<Vec<u64>> = only.map(|o| wire::tape::rising(o).collect());
+        let taken = |k: &u64| only.as_ref().is_none_or(|o| o.binary_search(k).is_ok());
+        let walked = (0u64..)
+            .zip(parts.messages.iter())
+            .filter(|(k, _)| taken(k))
+            .all(|(_, p)| self.walk(link, l, p, parts.body(bytes, p)));
+        *(if lent { &mut self.given } else { &mut self.parts }) = parts;
         // `links.3`: a frame that does not decode closes its link, and none
         // of it goes on. Off, the link stays up and what was read goes on.
-        if rule!("links.3", !read, off = false) {
+        if rule!("links.3", !(read && walked), off = false) {
             self.clear();
             self.close(link, BAD_SHAPE, out);
         }
-    }
-
-    /// A frame of which this thread takes only the messages at the places
-    /// `list` names (tape kind 25; spec/SHELL.md 2.15): read whole, as a
-    /// frame is, each listed message walked by its part.
-    pub(crate) fn frame_part(&mut self, link: u32, bytes: &[u8], list: &[u8], out: &mut NodeOut) {
-        self.only = Some(wire::tape::rising(list).collect());
-        self.frame(link, bytes, out);
-        self.only = None;
     }
 
     /// The link thread's parts of the next frame, lent for its step: they
@@ -248,38 +268,23 @@ impl Links {
         self.lent = false;
     }
 
-    /// Takes a frame whole: its parts, the link thread's or read here, then
-    /// each message by its part. Whether it all reads.
-    fn read(&mut self, link: u32, l: Link, bytes: &[u8]) -> bool {
-        let lent = self.lent;
-        let mut parts = core::mem::take(if lent { &mut self.given } else { &mut self.parts });
-        let read = lent || {
-            // The link thread's read, with Node's own limits: the frame's
-            // cap, no batch cap and no bound, since `links.4`'s batch half
-            // is read at the link thread and `links.7` at a Raft verb's
-            // check below. `links.5`: a form with one meaning is written
-            // again in its legal form. Off, it is kept as sent, and the
-            // strict read refuses it.
-            let limits = Limits {
-                version: VERSION,
-                frame: frame::CAP,
-                batch: u64::MAX,
-                bound: u64::MAX,
-                again: rule!("links.5", true, off = false),
-            };
-            wire::parts::read(bytes, l.role, &limits, &mut self.keys, &mut self.room, &mut parts).is_ok()
+    /// Reads `bytes`, a frame or with `cut` the part of one, into `parts`:
+    /// the link thread's read, with Node's own limits. Whether it reads.
+    fn parse(&mut self, role: Role, bytes: &[u8], cut: bool) -> bool {
+        // The frame's cap, no batch cap and no bound, since `links.4`'s
+        // batch half is read at the link thread and `links.7` at a Raft
+        // verb's check below. `links.5`: a form with one meaning is written
+        // again in its legal form. Off, it is kept as sent, and the strict
+        // read refuses it.
+        let limits = Limits {
+            version: VERSION,
+            frame: frame::CAP,
+            batch: u64::MAX,
+            bound: u64::MAX,
+            again: rule!("links.5", true, off = false),
         };
-        // A frame that did not read is walked as far as it read, which
-        // only `links.3` off lets go on.
-        let only = self.only.take();
-        let taken = |k: &u64| only.as_ref().is_none_or(|o| o.binary_search(k).is_ok());
-        let walked = (0u64..)
-            .zip(parts.messages.iter())
-            .filter(|(k, _)| taken(k))
-            .all(|(_, p)| self.walk(link, l, p, parts.body(bytes, p)));
-        self.only = only;
-        *(if lent { &mut self.given } else { &mut self.parts }) = parts;
-        read && walked
+        let read = if cut { wire::parts::read_part } else { wire::parts::read };
+        read(bytes, role, &limits, &mut self.keys, &mut self.room, &mut self.parts).is_ok()
     }
 
     /// One message of a frame read, by its part: its legal body is `body`.

@@ -49,7 +49,7 @@ use wire::{Refused, Version};
 use crate::effect::{Cause, Effect, Effects, Of, Piece, Records, Rest};
 use crate::part::{partition_of, Part, Run};
 use crate::queue::Item;
-use crate::ring::Entry;
+use crate::ring::{Entry, Touched};
 use crate::{GroupNo, LinkId, Links, RingAt, State, ENTRY_COST, EPOCH, HEAD_ROOM, MESSAGE_CAP, TOUCHED_COST};
 
 impl Links {
@@ -112,7 +112,6 @@ impl Links {
         // partition held, into its part.
         self.scratch.clear();
         let mut system = true;
-        let mut bare = false;
         for rec in b.records() {
             system &= is_system(&rec);
             if let Some(key) = partition_of(&rec).filter(|_| any_held) {
@@ -123,17 +122,16 @@ impl Links {
                 }
             }
             if let Some(slot) = slot_of(&rec, g.mask) {
-                let last = g.seen(slot);
-                // A slot's sequences rise by one: one that skips says
-                // the ring never held the records between.
-                if rec.seq > last.saturating_add(1) {
-                    g.unseen(slot, rec.seq - 1);
-                }
                 if let Some(seen) = g.seen.get_mut(ix(u32::from(slot))) {
-                    *seen = last.max(rec.seq);
+                    // A slot's sequences rise by one: one that skips says
+                    // the ring never held the records between.
+                    let skips = rec.seq > seen.saturating_add(1);
+                    *seen = (*seen).max(rec.seq);
+                    if skips {
+                        g.unseen(slot, rec.seq - 1);
+                    }
                 }
-                bare |= !matches!(rec.body, Body::Change { .. });
-                self.scratch.push((slot, rec.seq));
+                self.scratch.push((slot, rec.seq, matches!(rec.body, Body::Change { .. })));
             }
         }
         // A batch of system records alone, the home group's first entry,
@@ -143,14 +141,13 @@ impl Links {
             return;
         }
         self.scratch.sort_unstable();
-        // Keep each slot's last sequence: the entries are sorted by slot,
-        // then by sequence.
+        // One entry a slot, taking the slot's records in order.
         let slots = self.scratch.chunk_by(|x, y| x.0 == y.0).count();
-        let mut touched: Vec<(u16, u64)> = Vec::with_capacity(slots);
-        for &(slot, seq) in &self.scratch {
+        let mut touched: Vec<Touched> = Vec::with_capacity(slots);
+        for &(slot, seq, change) in &self.scratch {
             match touched.last_mut() {
-                Some(last) if last.0 == slot => last.1 = seq,
-                _ => touched.push((slot, seq)),
+                Some(t) if t.slot == slot => t.take(seq, change),
+                _ => touched.push(Touched::new(slot, seq, change)),
             }
         }
         // The slots touched are read from this batch's records. Off, they
@@ -176,7 +173,6 @@ impl Links {
             records_at: u64::from(wire::batch::HEAD),
             records_len: len64(records),
             count: b.count(),
-            bare,
             time: b.head().time,
             touched,
             crc: Cell::new(None),
@@ -185,15 +181,11 @@ impl Links {
             cost: Cell::new(cost),
         };
         let mut dropped = Vec::new();
-        let (cap, floor) = (self.dials.ring_cap, &mut g.floor);
-        let e = g.ring.push(entry, cap, floor, &mut dropped);
+        let e = g.ring.push(entry, self.dials.ring_cap, &mut g.floor, &mut g.lost, &mut dropped);
         self.counts.batches += 1;
         let members: Vec<(LinkId, u64)> = g.members.iter().copied().collect();
         // A batch the ring dropped before a remote subscription got it
         // waits in that subscription's queue instead.
-        for d in &dropped {
-            d.lose(g.mask, &mut g.lost);
-        }
         for d in &dropped {
             for &(link, sub) in &members {
                 self.keep(link, sub, d);
@@ -514,7 +506,7 @@ impl Plan {
     /// read, so they cannot differ.
     fn merged(&self, e: &Run) -> (u64, u64) {
         let (mut slots, mut bytes) = (len64(&self.touched), self.touched_bytes);
-        for &(slot, seq) in e.touched() {
+        for &Touched { slot, seq, .. } in e.touched() {
             let Ok(v) = Version::new(EPOCH, seq) else { continue };
             match self.touched.binary_search_by_key(&slot, |&(s, _)| s) {
                 Ok(k) => {
@@ -555,7 +547,7 @@ impl Plan {
     pub(crate) fn add(&mut self, e: &Run) {
         self.touched_bytes = self.merged(e).1;
         self.run_bytes += self.run_len(e);
-        for &(slot, seq) in e.touched() {
+        for &Touched { slot, seq, .. } in e.touched() {
             let Ok(v) = Version::new(EPOCH, seq) else { continue };
             match self.touched.binary_search_by_key(&slot, |&(s, _)| s) {
                 Ok(k) => {
