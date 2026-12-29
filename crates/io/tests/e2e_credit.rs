@@ -28,7 +28,6 @@ use ::io::load;
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::Threads;
-use kernel::resource_id;
 use wire::flow::{delta, end, put_credit, put_sub, snap, STATE, WHOLE};
 use wire::frame::{self, CAP, CREDIT, DELTA, END, HELLO, PING, SNAP};
 use wire::record::Body;
@@ -132,24 +131,29 @@ fn fold(s: &mut Seen, f: &[u8], keys: &mut Keys) -> Result<u64, String> {
 }
 
 /// A link's first frame: its window, if any, then a whole `SUB` of each
-/// group, subs 1 and 2.
-fn first_frame(window: Option<u64>) -> Vec<u8> {
-    let id = resource_id("shop", "orders");
+/// group of `id`, subs 1 and 2.
+fn first_frame(id: &[u8; 16], window: Option<u64>) -> Vec<u8> {
     let mut m = Vec::new();
     if let Some(w) = window {
         put_credit(&mut m, 0, w).unwrap();
     }
     for g in 0..2u16 {
-        put_sub(&mut m, u64::from(g) + 1, &id, WHOLE, STATE, g, &[], None).unwrap();
+        put_sub(&mut m, u64::from(g) + 1, id, WHOLE, STATE, g, &[], None).unwrap();
     }
     [hello(), sealed(&m)].concat()
 }
 
 /// The slow reader: each frame read, then its sink's `sink_ms`, then a
 /// `CREDIT` of the frame's bytes of `flow`'s, as a client frees.
-fn slow_reader(host: &str, sink_ms: u64, seen: Arc<Mutex<Seen>>, stop: Arc<AtomicBool>) -> thread::JoinHandle<()> {
+fn slow_reader(
+    host: &str,
+    id: &[u8; 16],
+    sink_ms: u64,
+    seen: Arc<Mutex<Seen>>,
+    stop: Arc<AtomicBool>,
+) -> thread::JoinHandle<()> {
     let mut r = TcpStream::connect(host).unwrap();
-    r.write_all(&first_frame(Some(W))).unwrap();
+    r.write_all(&first_frame(id, Some(W))).unwrap();
     r.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
     thread::spawn(move || {
         let (mut inb, mut keys) = (Frames::default(), Keys::new());
@@ -193,9 +197,9 @@ fn slow_reader(host: &str, sink_ms: u64, seen: Arc<Mutex<Seen>>, stop: Arc<Atomi
 
 /// A fast reader's pictures of both groups, with no window: the server's
 /// rows now.
-fn fresh(s: &Server, host: &str) -> Result<Rows, String> {
+fn fresh(s: &Server, host: &str, id: &[u8; 16]) -> Result<Rows, String> {
     let mut r = TcpStream::connect(host).unwrap();
-    r.write_all(&first_frame(None)).unwrap();
+    r.write_all(&first_frame(id, None)).unwrap();
     r.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
     let seen = Arc::new(Mutex::new(Seen::default()));
     let s2 = Arc::clone(&seen);
@@ -231,16 +235,18 @@ fn run(threads: Threads, holders: &[u64]) -> Result<(), String> {
     let hosts = ports(1);
     let flow = kernel::flow::Dials { ring_cap: 1 << 20, ..kernel::flow::Dials::default() };
     let s = common::server::led(Opts { threads, flow, ..opts(&dir, &hosts, 0, &halts) });
+    common::server::open(&s, "orders");
+    let id = common::scratch::founded(dir.path(), "shop", "orders");
     let seen = Arc::new(Mutex::new(Seen::default()));
     let stop = Arc::new(AtomicBool::new(false));
-    let reader = slow_reader(&hosts[0], 20, Arc::clone(&seen), Arc::clone(&stop));
+    let reader = slow_reader(&hosts[0], &id, 20, Arc::clone(&seen), Arc::clone(&stop));
     let mut room = Room::new(1 << 20);
     let pictured = || seen.lock().unwrap().live == [true; 2];
     check!(turn_all(&[&s], &mut room, 10_000, pictured), "the slow reader's first pictures");
     let mut l = load::Opts::new("shop", &hosts, "orders", 0x51);
     (l.bytes, l.rows) = (8 << 10, 200);
     load_while_turning(&[&s], l, 3_000, 30_000)?;
-    let want = fresh(&s, &hosts[0])?;
+    let want = fresh(&s, &hosts[0], &id)?;
     // The reader catches up, and frees all: no frame for 300 ms.
     let caught = || {
         let s = seen.lock().unwrap();

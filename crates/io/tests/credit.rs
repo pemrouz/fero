@@ -37,7 +37,6 @@ use ::io::load::{self, watch};
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::Threads;
-use kernel::resource_id;
 use rule::plants::red;
 use wire::frame::{self, CAP};
 use wire::tape::{hand, kind};
@@ -69,9 +68,9 @@ fn forms_13_and_14_are_on_each_thread_s_tape_under_shared() {
 }
 
 /// A whole-resource `SUB` of `orders` in state mode, numbered `sub`, of
-/// group `g`.
-fn sub(m: &mut Vec<u8>, sub: u64, g: u16) {
-    let id = resource_id("shop", "orders");
+/// group `g`: the id the store beside `dir` founded (spec/HEAL.md 2.3).
+fn sub(m: &mut Vec<u8>, dir: &Scratch, sub: u64, g: u16) {
+    let id = common::scratch::founded(dir.path(), "shop", "orders");
     wire::flow::put_sub(m, sub, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).unwrap();
 }
 
@@ -106,7 +105,7 @@ fn forms_on(threads: Threads, holders: &[u64]) -> Result<(), String> {
     c.send(&credit(64 << 10));
     let mut m = Vec::new();
     for g in [0u16, 1] {
-        sub(&mut m, 5 + u64::from(g), g);
+        sub(&mut m, &dir, 5 + u64::from(g), g);
     }
     c.send(&sealed(&m));
     let snaps = |c: &Client| c.flows().iter().filter(|f| f.verb == frame::SNAP).count() >= 2;
@@ -170,10 +169,11 @@ fn no_credit() -> Result<(), String> {
         ..opts(&dir, &hosts, 0, &halts)
     };
     let s = common::server::led(o);
+    open(&s, "orders");
     let mut r = TcpStream::connect(&hosts[0]).unwrap();
     let mut m = Vec::new();
-    sub(&mut m, 1, 0);
-    sub(&mut m, 2, 1);
+    sub(&mut m, &dir, 1, 0);
+    sub(&mut m, &dir, 2, 1);
     r.write_all(&[hello(), sealed(&m)].concat()).unwrap();
     let mut o = load::Opts::new("shop", &hosts, "orders", 0x31);
     o.bytes = 16 << 10;

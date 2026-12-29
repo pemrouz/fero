@@ -35,7 +35,7 @@ mod common;
 
 use common::peers::{self, framed, hello, part, Peers, Raft};
 use flow::LinkId;
-use kernel::{resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, Threads};
+use kernel::{name_hash, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, Threads};
 use wire::answer::Member;
 use wire::ask::{begin_ask, put_ask_mark, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
@@ -52,6 +52,10 @@ const MEMBERS: [Member<'static>; 3] = [
 ];
 
 const ORDERS: &str = "orders";
+
+/// `orders`, founded in an earlier life, so it opens at once (spec/HEAL.md
+/// 2.3, "Wired in Node and `io`"), its id the name's hash.
+const KNOWN: &[kernel::Known<'static>] = &[kernel::Known::kept(ORDERS, name_hash("shop", ORDERS))];
 
 /// The client link every row's asks come on.
 const LINK: u32 = 1;
@@ -71,7 +75,8 @@ fn opts(threads: Threads, consensus: kernel::Dials) -> NodeOpts<'static> {
         election_ms: 10,
         consensus,
         threads,
-        held: &[],
+        ids: KNOWN,
+        one_box: true,
     }
 }
 
@@ -221,7 +226,7 @@ impl T {
         let head = AskHead {
             ask: self.ask,
             kind,
-            resource: resource_id("shop", ORDERS),
+            resource: name_hash("shop", ORDERS),
             check: None,
             stream,
             number: n,
@@ -246,7 +251,7 @@ impl T {
 /// A whole resource's `SUB` in state mode, from now, of group 0.
 fn sub(n: u64) -> Vec<u8> {
     let mut m = Vec::new();
-    let id = resource_id("shop", ORDERS);
+    let id = name_hash("shop", ORDERS);
     wire::flow::put_sub(&mut m, n, &id, wire::flow::WHOLE, wire::flow::STATE, 0, &[], None).unwrap();
     m
 }
@@ -545,7 +550,7 @@ impl T {
         let head = AskHead {
             ask: self.ask,
             kind: AskKind::Call,
-            resource: resource_id("shop", ORDERS),
+            resource: name_hash("shop", ORDERS),
             check: None,
             stream: 9,
             number: n,
