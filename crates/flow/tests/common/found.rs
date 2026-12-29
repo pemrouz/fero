@@ -3,7 +3,9 @@
 //! applied while it walks, or an end at the last entry the log feeds.
 
 use flow::Dials;
+use wire::change::{put_steps, Step};
 use wire::flow::{Start, Until, EXPIRED};
+use wire::num::{len64, put_u64, put_varint};
 use wire::Version;
 
 use super::log::{check, field_log, field_rows, got, logged, model, reader, rec_at, serve, serve_with};
@@ -17,6 +19,7 @@ pub const ROWS: Table = &[
     ("a_found_start_is_placed_as_at_the_call", a_found_start_is_placed_as_at_the_call),
     ("an_end_at_the_logs_last_entry_ends_the_reader", an_end_at_the_logs_last_entry_ends_the_reader),
     ("a_time_past_a_cut_is_never_skipped_ahead", a_time_past_a_cut_is_never_skipped_ahead),
+    ("a_start_below_a_row_is_fed_the_value_before_it", a_start_below_a_row_is_fed_the_value_before_it),
 ];
 
 /// A time's search below the ring meets Raft's own entries, which have no
@@ -90,7 +93,7 @@ fn a_walk_that_meets_a_cut_ends_expired() -> Result<(), String> {
     let (mut l, log) = field_log(1);
     let fx = reader(&mut l, 1, lens, Start::Back(1), Until::Never, &[]);
     let (seqs, _, end) = got(&serve_with(&mut l, &fx, &log[4..], &cut, 2, &field_rows())?, 1);
-    check(seqs == [9] && end.is_none(), &format!("a count back of 1 past the cut: {seqs:?} then {end:?}"))?;
+    check(seqs == [8, 9] && end.is_none(), &format!("a count back of 1 past the cut: {seqs:?} then {end:?}"))?;
     // u2's two records alone are cut: u1's reader misses nothing.
     let recs = [rec_at(1, "u2", &[], &int(1)), rec_at(2, "u2", &[], &int(2)), rec_at(1, "u1", &[], &int(3))];
     let recs = [&recs[..], &[rec_at(2, "u1", &["a"], &int(4))]].concat();
@@ -164,4 +167,42 @@ fn a_time_past_a_cut_is_never_skipped_ahead() -> Result<(), String> {
         check(ok, &format!("time {time}: got {seqs:?} then {end:?}, want from {first:?}"))?;
     }
     Ok(())
+}
+
+/// Below a row, a found start whose own record is a remove or a value
+/// from above is fed from the last whole value before it (pick 6): the
+/// client folds it, and so can tell whether the start's record moved the
+/// lens's value. Here the remove at 3 clears `a`, which 2 set, so the
+/// reader's first entry is the remove's. A count back of 1 finds the
+/// remove a commit late, a version finds it at once; both are fed 2 and
+/// 3, the second `SNAP` at 2. Red when the feed begins at the start's
+/// own remove: the client has no value before it and gives no entry.
+fn a_start_below_a_row_is_fed_the_value_before_it() -> Result<(), String> {
+    let recs = [rec_at(1, "u1", &[], &[8, 0]), rec_at(2, "u1", &["a"], &int(2)), gone(3, "u1")];
+    let v3 = Start::Version(Version::new(0, 3).unwrap());
+    for ring in [1 << 20, 1] {
+        for start in [Start::Back(1), v3] {
+            let (mut l, log) = logged(ring, &["u1"], &recs);
+            let fx = reader(&mut l, 1, (&["u1"], &["a"]), start, Until::Never, &[]);
+            let (seqs, snaps, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
+            let ok = seqs == [2, 3] && snaps == [Some(3), Some(2)] && end.is_none();
+            check(ok, &format!("{start:?}, ring {ring}: fed {seqs:?}, the SNAPs' places {snaps:?}, {end:?}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// A record that removes the row `key`, at sequence `seq`.
+fn gone(seq: u64, key: &str) -> Vec<u8> {
+    let mut rest = vec![2u8];
+    put_varint(&mut rest, seq);
+    put_u64(&mut rest, 9);
+    put_varint(&mut rest, seq);
+    put_varint(&mut rest, seq);
+    put_steps(&mut rest, &[Step::Text(key)]);
+    put_steps(&mut rest, &[]);
+    let mut out = Vec::new();
+    put_varint(&mut out, len64(&rest));
+    out.extend_from_slice(&rest);
+    out
 }

@@ -107,9 +107,10 @@ start in the past is looked for: a count back or a version walks the
 ring back, then the log a top part at a time (`NeedLog` with
 `Ask::Top`); a time is a halving search over the log, one entry a probe
 (`Ask::From`), which ends `expired` at the log's first kept entry past a
-cut where the reader reads, since the cut's times are not known. A found start gets a second `SNAP`, at the place before
-it, and the reader is fed from it, below a row from the last record at
-or before it that gives the lens's whole value, below the ring from the
+cut where the reader reads, since the cut's times are not known. A
+found start gets a second `SNAP`, at the place before it, and the
+reader is fed from it, below a row from the last record before it that
+gives the lens's whole value, below the ring from the
 log, as its partition's runs or whole batches. It ends `END end` at its end place. Its
 own `CREDIT` paces it: past its window it is framed nothing, but a
 message alone while nothing is out. It never

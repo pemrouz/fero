@@ -21,9 +21,9 @@
 //!   second `SNAP` of no row tells the place before the start: each lens
 //!   slot's lowest sequence the walk met from now to the start, less one,
 //!   or its sequence now. Below a row, from a place before now, the walk
-//!   goes on to the last record at or before the start that gives the
-//!   lens's whole value, or to the log's start, and the feed begins there
-//!   (pick 6).
+//!   goes on to the last record before the start that gives the lens's
+//!   whole value, or to the log's start, and the feed begins there (pick
+//!   6): the client folds the lens's value before the start.
 //! - **Its end** (`log-reader.5`): the first batch past its place, after
 //!   its version's commit, or stamped past its time is not sent, and
 //!   `END` `end` follows the last that is.
@@ -119,9 +119,9 @@ enum Find {
     Index(u64),
     /// The first batch stamped after this time, by a search.
     Time(u64),
-    /// Below a row, the last record at or before the start that gives the
-    /// lens's whole value: of a found start, or, past none, at or below a
-    /// place's sequence.
+    /// Below a row, the last record before the start that gives the lens's
+    /// whole value: of a found start, or, past none, at or below a place's
+    /// sequence.
     Whole(Option<u64>),
 }
 
@@ -359,8 +359,8 @@ impl Links {
 
     /// One entry the walk meets, newest first: the index the reader
     /// starts at, once found. Below a row, a start found is the walk's
-    /// next end: the last record at or before it that gives the lens's
-    /// whole value, the start itself first (pick 6).
+    /// next end: the last record before it that gives the lens's whole
+    /// value (pick 6).
     fn walk_one(&mut self, link: LinkId, sub: u64, index: u64, batch: &[u8]) -> Option<Found> {
         let found = self.look(link, sub, index, batch)?;
         let k = self.subs.get_mut(&(link, sub)).and_then(|s| s.read.as_mut()).filter(|r| r.below);
@@ -368,10 +368,11 @@ impl Links {
             return Some(found);
         };
         let Found::At(at) = found else { return Some(found) };
-        // A plain value from above, found a commit late, is a whole value.
-        let late = at > index && matches!(k.find, Find::Back(_));
+        // The client folds the value before the start, so it can tell
+        // whether the start's own record moved the lens's value: a remove
+        // or a value from above may leave it as it was.
         k.find = Find::Whole(None);
-        late.then_some(found).or_else(|| self.look(link, sub, index, batch))
+        (at > index).then(|| self.look(link, sub, index, batch)).flatten()
     }
 
     /// What one entry is to the walk: the index the reader starts at, once

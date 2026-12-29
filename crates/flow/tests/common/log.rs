@@ -1090,8 +1090,10 @@ fn a_count_back_on_a_field_counts_its_changes() -> Result<(), String> {
         rec_at(6, "u1", &["a"], &int(1)),
     ];
     // Back 1: seq 6. Back 2: seq 3, as 4 and 5 count not. Back 3: seq 2.
+    // The second `SNAP` names the place before the start; the feed begins
+    // at the last whole value before it (pick 6).
     for ring in [1 << 20, 1] {
-        for (n, first) in [(1, 6), (2, 3), (3, 2), (4, 1)] {
+        for (n, first, whole) in [(1, 6, 4), (2, 3, 2), (3, 2, 1), (4, 1, 1)] {
             let mut l = links_with(Dials { ring_cap: ring, ..Dials::default() });
             load(&mut l, &[(slot("u1"), 0)]);
             let mut log = Vec::new();
@@ -1101,9 +1103,10 @@ fn a_count_back_on_a_field_counts_its_changes() -> Result<(), String> {
                 log.push((i, b));
             }
             let fx = reader(&mut l, 1, (&["u1"], &["a"]), Start::Back(n), Until::Never, &[]);
-            let (seqs, _, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
-            let want: Vec<u64> = (first..=6).collect();
-            check(seqs == want && end.is_none(), &format!("back {n}, ring {ring}: {seqs:?} {end:?}, want {want:?}"))?;
+            let (seqs, snaps, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
+            let want: Vec<u64> = (whole..=6).collect();
+            let ok = seqs == want && snaps == [Some(6), Some(first - 1)] && end.is_none();
+            check(ok, &format!("back {n}, ring {ring}: {seqs:?} {snaps:?} {end:?}, want {want:?} from {first}"))?;
         }
     }
     Ok(())
@@ -1224,9 +1227,10 @@ fn a_first_snap_below_a_row_holds_its_row() -> Result<(), String> {
 }
 
 /// Pick 6's last point: below a row a start before now is fed from the
-/// last record at or before it that gives the lens's whole value (a whole
-/// row, a remove, or a write at or above the lens), or from the log's
-/// start where the walk meets that first. A found start's second `SNAP`
+/// last record before it that gives the lens's whole value (a whole row,
+/// a remove, or a write at or above the lens), or from the log's start
+/// where the walk meets that first; a place's start, from the last at or
+/// before its place. A found start's second `SNAP`
 /// names the place before the start, after the first `SNAP` and before
 /// any `DELTA`; a place's start, its own place told, has none. In the ring
 /// and below it, a top part at a time, and while its picture waits.
@@ -1239,17 +1243,17 @@ fn a_feed_below_a_row_begins_at_its_whole_value() -> Result<(), String> {
     // A start, its cursor, the first sequence fed (10: none) and the
     // second `SNAP`'s place, if it has one.
     let cases: [(Start, &[Seq], u64, Option<u64>); 18] = [
-        (Start::Back(1), &[], 9, Some(8)),
-        (Start::Back(2), &[], 8, Some(7)),
+        (Start::Back(1), &[], 8, Some(8)),
+        (Start::Back(2), &[], 2, Some(7)),
         (Start::Back(3), &[], 2, Some(5)),
         (Start::Back(4), &[], 2, Some(3)),
-        (Start::Back(5), &[], 2, Some(1)),
+        (Start::Back(5), &[], 1, Some(1)),
         (Start::Back(6), &[], 1, Some(0)),
         (Start::Back(7), &[], 1, Some(0)),
         (Start::Back(2), &[(a, 6)], 2, Some(3)),
         (v(4), &[], 2, Some(3)),
         (v(3), &[], 2, Some(2)),
-        (v(9), &[], 9, Some(8)),
+        (v(9), &[], 8, Some(8)),
         (Start::Time(T + 6), &[], 2, Some(5)),
         (Start::Time(T + 4), &[], 2, Some(3)),
         (Start::Place, &[(a, 5)], 2, None),
@@ -1330,17 +1334,17 @@ pub(super) fn check(ok: bool, why: &str) -> Result<(), String> {
 /// nothing till the start is found. Red with a top part asked before the
 /// last was walked.
 fn a_walk_back_holds_one_top_part() -> Result<(), String> {
-    for path in [&[][..], &["a"][..]] {
+    for (path, from) in [(&[][..], 11), (&["a"][..], 9)] {
         let (mut l, log) = model(40, 1);
         let fx = reader(&mut l, 1, (&["u1"], path), Start::Back(15), Until::Never, &[]);
         drain(&mut l)?;
-        walk_back(&mut l, fx, &log).map_err(|e| format!("lens path {path:?}: {e}"))?;
+        walk_back(&mut l, fx, &log, from).map_err(|e| format!("lens path {path:?}: {e}"))?;
     }
     Ok(())
 }
 
 /// [`a_walk_back_holds_one_top_part`]'s walk, from the reader's first ask.
-fn walk_back(l: &mut Links, mut fx: Effects, log: &[(u64, Vec<u8>)]) -> Result<(), String> {
+fn walk_back(l: &mut Links, mut fx: Effects, log: &[(u64, Vec<u8>)], from: u64) -> Result<(), String> {
     let mut below = 40;
     for _ in 0..40 {
         let asks = asks_of(&fx);
@@ -1348,8 +1352,9 @@ fn walk_back(l: &mut Links, mut fx: Effects, log: &[(u64, Vec<u8>)]) -> Result<(
         let (_, to, ask) = asks[0];
         if ask != Ask::Top {
             // The start is found: u1's 15th commit back is sequence 6, at
-            // 11, a whole row.
-            check((to, ask) == (40, Ask::From(11)), &format!("the feed from the start: {asks:?}"))?;
+            // 11, a whole row; below the row the feed begins at the whole
+            // row before it, at 9.
+            check((to, ask) == (40, Ask::From(from)), &format!("the feed from the start: {asks:?}"))?;
             return Ok(());
         }
         check(to == below, &format!("a top part below {below}: {to}"))?;
