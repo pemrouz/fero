@@ -46,8 +46,6 @@ export const ZERO16 = new Uint8Array(16)
  * messages a frame holds, so a frame always fits an empty window. Fixed, with no key (V5-93).
  */
 export const WINDOW = 2 * 1024 * 1024
-/** A free of this many bytes goes even while a frame of its link is in its fold (pick 6). */
-const QUARTER = WINDOW / 4
 
 /** One link to one server, or to a directory. */
 export class Link {
@@ -128,12 +126,9 @@ export class Link {
     this.#credit(WINDOW)
   }
 
-  /**
-   * Puts a `CREDIT` of what it freed, once a quarter of W is, or all it was sent (pick 6): all,
-   * but while a frame of it is in its fold (`folding`). Only on a link that is up.
-   */
-  credit(folding: boolean): void {
-    if (this.freed === 0 || (folding && this.freed < QUARTER)) return
+  /** Puts a `CREDIT` of what it freed, if it freed any, at each drain (pick 6). Only on a link that is up. */
+  credit(): void {
+    if (this.freed === 0) return
     this.#credit(this.freed)
     this.freed = 0
   }
@@ -308,15 +303,15 @@ export class Links {
 
   /**
    * The turn's output: each link that is up puts the `CREDIT` of what it freed, then seals its
-   * messages into its frame. `folding` is a link whose frame is in its fold, if any.
+   * messages into its frame.
    */
-  drain(folding: Link | null): Drained {
+  drain(): Drained {
     const out: Drained = { dial: this.#dial, frames: [], close: this.#close }
     this.#dial = []
     this.#close = []
     for (const link of this.#all.values()) {
       if (link.state !== 'up') continue
-      link.credit(link === folding)
+      link.credit()
       if (!link.waiting()) continue
       for (const bytes of link.seal()) out.frames.push({ link: link.id, bytes })
     }

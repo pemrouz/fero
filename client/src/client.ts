@@ -130,8 +130,6 @@ export class Client {
   #ended = false
   /** The session whose register went last: a register names a session never registered before. */
   #leaseSession: bigint | null = null
-  /** The link whose frame is in its fold, if any: what it was sent is not all freed (link.ts). */
-  #folding: Link | null = null
 
   constructor(opts: ClientOptions) {
     this.project = opts.project
@@ -635,14 +633,13 @@ export class Client {
 
   /**
    * A frame from the server on link `id`. The bytes of its `flow` messages are freed once its
-   * fold has returned, sinks included (spec/SURFACE.md 5.19 pick 6), so a slow sink paces its link.
-   * A drain before then, from a sink, sends what the link freed only past a quarter of W (link.ts).
+   * fold has returned, sinks included (spec/SURFACE.md 5.19 pick 6), so a slow sink paces its link;
+   * a drain from a sink sends what was freed before it.
    */
   deliver(id: number, bytes: Uint8Array): void {
     const link = this.#links.get(id)
     if (link === undefined || link.state === 'closed') return
     let freed = 0
-    this.#folding = link
     try {
       for (const m of link.read(bytes)) freed += this.#message(link, m)
     } catch (e) {
@@ -651,8 +648,6 @@ export class Client {
       this.#lose(link)
       this.#poke()
       return
-    } finally {
-      this.#folding = null
     }
     // Off, nothing is freed: the server sends no more past the window.
     if (freed > 0 && rule('subscribe.17', () => true, false)) {
@@ -730,7 +725,7 @@ export class Client {
     this.#opens.send()
     this.#attempts.send()
     this.#streams.letGo((s) => this.#attempts.rides(s))
-    const out = this.#links.drain(this.#folding)
+    const out = this.#links.drain()
     this.tally.frames += out.frames.length
     return out
   }

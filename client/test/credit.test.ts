@@ -67,9 +67,9 @@ test('C1: a link\'s first CREDIT is its window, 2 MiB, before its first SUB; SUB
   assert.ok(s.closed.includes(link), 'sub 0 is no subscription of the link')
 })
 
-// ---- C2: a free after the fold and its sinks, by quarters ----
+// ---- C2: a free after the fold and its sinks, at each drain ----
 
-test('C2: a message\'s bytes are freed once its frame\'s fold has returned, sinks included; a drain inside a fold sends a CREDIT once a quarter of W is freed, and after it all that was sent (subscribe.17)', async () => {
+test('C2: a message\'s bytes are freed once its frame\'s fold has returned, sinks included; each drain, inside a fold too, sends a CREDIT of what was freed before it (subscribe.17)', async () => {
   const { s, f } = await start()
   const frames = wrap(s)
   s.auto.deltas = false
@@ -83,15 +83,15 @@ test('C2: a message\'s bytes are freed once its frame\'s fold has returned, sink
   const link = ss.link
   const had = creditsOn(s, link).length
   const last = (): number => flowBytes((frames.at(-1) as { bytes: Uint8Array }).bytes)
-  // A: one DELTA past a quarter of W. Inside its sink nothing of it is freed; after, all of it.
+  // A: one DELTA of 600 KB. Inside its sink nothing of it is freed; after, all of it.
   deltaOn(s, ss, [[slot(K), 1]], [change(K, 1, big(600_000))])
   await go(s)
   const A = last()
-  assert.ok(A > WINDOW / 4)
+  assert.ok(A > 600_000 && A < WINDOW)
   assert.deepEqual(inside, [[]], 'no CREDIT while its frame\'s fold runs')
   assert.deepEqual(creditsOn(s, link, had), [A], 'after the fold, every byte of its messages')
-  // A2, B and C come with no drain between them. Inside B's sink A2's bytes, past a quarter,
-  // go; inside C's, B's do not, under a quarter; the drain after C sends B's and C's.
+  // A2, B and C come with no drain between them but their sinks'. Inside A2's sink nothing is
+  // freed; inside B's, A2's bytes go; inside C's, B's, though few; the drain after C sends C's.
   s.drive = false
   deltaOn(s, ss, [[slot(K), 2]], [change(K, 2, big(600_001))])
   s.flush()
@@ -102,9 +102,9 @@ test('C2: a message\'s bytes are freed once its frame\'s fold has returned, sink
   deltaOn(s, ss, [[slot(K), 4]], [change(K, 4, 'c')])
   s.flush()
   const C = last()
-  assert.deepEqual(inside.slice(1), [[], [A2], []], 'inside each sink: none, the quarter past, none')
+  assert.deepEqual(inside.slice(1), [[], [A2], [B]], 'inside each sink: what the fold before it freed')
   s.turn()
-  assert.deepEqual(creditsOn(s, link, had + 1), [B + C], 'the drain after: all that was sent')
+  assert.deepEqual(creditsOn(s, link, had + 1), [C], 'the drain after: the rest')
   s.drive = true
   assert.deepEqual(s.faults, [])
 })
