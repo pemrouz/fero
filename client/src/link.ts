@@ -13,7 +13,8 @@
 //
 // **Its credit** (spec/SURFACE.md 5.19 picks 1 and 6). Before its first `SUB` a link sends its
 // window, a `CREDIT` of W bytes, and then a `CREDIT` of the bytes of `flow`'s messages freed since
-// its last; client.ts frees them. A link that ends takes its count with it.
+// its last, once a quarter of W waits or at a tick that finds no free since the one before;
+// client.ts frees them. A link that ends takes its count with it.
 //
 // A directory link (spec/HEAL.md 2.13, "Finding") is one to a `rendezvous` address, apart from the
 // servers' links: its HELLO has role 3, and it carries only the client's LOOKUPs and the
@@ -47,6 +48,15 @@ export const ZERO16 = new Uint8Array(16)
  */
 export const WINDOW = 2 * 1024 * 1024
 
+/**
+ * What a drain's `CREDIT` waits for (pick 6): a quarter of W freed, so the server keeps three
+ * quarters to send into while a `CREDIT` is on its way, and a busy link sends a few a second, not
+ * one a frame. Below it the frees go at a tick that finds no free since the one before, so a
+ * quiet link frees all and a message past the rest of W waits two ticks at most. Fixed: it
+ * follows W (V5-93).
+ */
+export const CREDIT_AT = WINDOW / 4
+
 /** One link to one server, or to a directory. */
 export class Link {
   readonly id: number
@@ -70,6 +80,10 @@ export class Link {
   #windowed = false
   /** The bytes of `flow`'s messages freed since its last `CREDIT` (`subscribe.17`). */
   freed = 0
+  /** `freed` at the last tick; a tick that finds it the same sends it (pick 6). */
+  #ticked = 0
+  /** A tick found frees waiting and none since the tick before: the next drain sends them. */
+  #quiet = false
   /**
    * The subscriptions this link names now, by number, and a subscription's number before its
    * present one while a late frame for it may still come (subs.ts). An ended subscription's
@@ -127,12 +141,26 @@ export class Link {
   }
 
   /**
-   * Puts a `CREDIT` of what it freed, if it freed any, at each drain (pick 6); none on a link that
-   * put no window, so `subscribe.33` off sends no `CREDIT` at all. Only on a link that is up.
+   * A tick (pick 6): whether it finds frees waiting and none since the tick before, which the
+   * next drain sends.
+   */
+  tick(): boolean {
+    if (this.freed > 0 && this.freed === this.#ticked) this.#quiet = true
+    this.#ticked = this.freed
+    return this.#quiet
+  }
+
+  /**
+   * Puts a `CREDIT` of what it freed once a quarter of W waits, or a tick found its frees stopped
+   * (pick 6); none on a link that put no window, so `subscribe.33` off sends no `CREDIT` at all.
+   * Only on a link that is up.
    */
   credit(): void {
+    if (this.#windowed && this.freed < CREDIT_AT && !this.#quiet) return
     if (this.#windowed && this.freed > 0) this.#credit(this.freed)
     this.freed = 0
+    this.#ticked = 0
+    this.#quiet = false
   }
 
   /** One `CREDIT`, written in place among the turn's messages. */
@@ -294,6 +322,13 @@ export class Links {
   /** The driver is to close `link`'s socket. */
   close(link: Link): void { this.#close.push({ link: link.id }) }
 
+  /** A tick of each link that is up (pick 6): whether one has frees for the next drain to send. */
+  tick(): boolean {
+    let quiet = false
+    for (const link of this.#all.values()) if (link.state === 'up' && link.tick()) quiet = true
+    return quiet
+  }
+
   /** Every link but the line goes, and its socket closes. */
   closeAll(): void {
     for (const link of this.#all.values()) {
@@ -304,7 +339,7 @@ export class Links {
   }
 
   /**
-   * The turn's output: each link that is up puts the `CREDIT` of what it freed, then seals its
+   * The turn's output: each link that is up puts the `CREDIT` it owes, if any, then seals its
    * messages into its frame.
    */
   drain(): Drained {

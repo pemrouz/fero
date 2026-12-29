@@ -1,11 +1,13 @@
 // A link's credit, the client's half (spec/SURFACE.md 5.19 picks 1, 5 and 6; `subscribe.17`,
 // `.19`, `.33`, `.34`): its window before its first `SUB`, the bytes of `flow`'s messages freed
-// once their frame's fold has returned, sinks included, a left subscription's late messages freed
+// once their frame's fold has returned, sinks included, and sent once a quarter of W waits or at a
+// tick that finds no free since the one before, a left subscription's late messages freed
 // as they are dropped, a new link at the whole window, and a picture on a live subscription folded
 // as one change a row. C1 to C4.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type Drained, WINDOW } from '../src/link.ts'
+import { CREDIT_AT, type Drained, WINDOW } from '../src/link.ts'
+import { TICK_MS } from '../src/live.ts'
 import { AGAIN_MS } from '../src/net.ts'
 import { CREDIT, DELTA, END, MESSAGE_HEAD, SNAP, readFrame } from '../src/codec/frame.ts'
 import { END_CODE } from '../src/codec/code.ts'
@@ -42,6 +44,12 @@ const wrap = (s: Script): { link: number, bytes: Uint8Array }[] => {
 
 /** A string value of `n` bytes' text. */
 const big = (n: number): string => 'x'.repeat(n)
+
+/** Two ticks: the first finds the frees since the tick before, the second none, so what waits goes. */
+const quiet = (s: Script): void => {
+  s.tick(TICK_MS)
+  s.tick(TICK_MS)
+}
 
 // ---- C1: the window, and SUBs from 1 ----
 
@@ -87,9 +95,10 @@ test('C1: with `subscribe.33` off a link puts no window, and its frees put no CR
   }
 })
 
-// ---- C2: a free after the fold and its sinks, at each drain ----
+// ---- C2: a free after the fold and its sinks, at a quarter of W or a quiet tick ----
 
-test('C2: a message\'s bytes are freed once its frame\'s fold has returned, sinks included; each drain, inside a fold too, sends a CREDIT of what was freed before it (subscribe.17)', async () => {
+test('C2: a message\'s bytes are freed once its frame\'s fold has returned, sinks included; a drain, inside a fold too, sends a CREDIT of what was freed before it once a quarter of W waits, and a tick that finds no free since the one before sends the rest (subscribe.17)', async () => {
+  assert.equal(CREDIT_AT, WINDOW / 4, 'a quarter of W')
   const { s, f } = await start()
   const frames = wrap(s)
   s.auto.deltas = false
@@ -101,17 +110,19 @@ test('C2: a message\'s bytes are freed once its frame\'s fold has returned, sink
   await settle()
   ss = whole(s, 0)
   const link = ss.link
+  // The picture's few bytes go at the quiet tick, before what is counted here.
+  quiet(s)
   const had = creditsOn(s, link).length
   const last = (): number => flowBytes((frames.at(-1) as { bytes: Uint8Array }).bytes)
-  // A: one DELTA of 600 KB. Inside its sink nothing of it is freed; after, all of it.
+  // A: one DELTA of 600 KB, past a quarter of W. Inside its sink nothing of it is freed; after, all of it.
   deltaOn(s, ss, [[slot(K), 1]], [change(K, 1, big(600_000))])
   await go(s)
   const A = last()
-  assert.ok(A > 600_000 && A < WINDOW)
+  assert.ok(A > CREDIT_AT && A < WINDOW)
   assert.deepEqual(inside, [[]], 'no CREDIT while its frame\'s fold runs')
   assert.deepEqual(creditsOn(s, link, had), [A], 'after the fold, every byte of its messages')
   // A2, B and C come with no drain between them but their sinks'. Inside A2's sink nothing is
-  // freed; inside B's, A2's bytes go; inside C's, B's, though few; the drain after C sends C's.
+  // freed; inside B's, A2's bytes go; inside C's, B's few bytes wait, and after C too, for a tick.
   s.drive = false
   deltaOn(s, ss, [[slot(K), 2]], [change(K, 2, big(600_001))])
   s.flush()
@@ -122,10 +133,45 @@ test('C2: a message\'s bytes are freed once its frame\'s fold has returned, sink
   deltaOn(s, ss, [[slot(K), 4]], [change(K, 4, 'c')])
   s.flush()
   const C = last()
-  assert.deepEqual(inside.slice(1), [[], [A2], [B]], 'inside each sink: what the fold before it freed')
+  assert.deepEqual(inside.slice(1), [[], [A2], []], 'inside each sink: what the fold before it freed, once a quarter of W')
   s.turn()
-  assert.deepEqual(creditsOn(s, link, had + 1), [C], 'the drain after: the rest')
+  assert.deepEqual(creditsOn(s, link, had + 1), [], 'the drain after: the few bytes wait')
   s.drive = true
+  s.tick(TICK_MS)
+  assert.deepEqual(creditsOn(s, link, had + 1), [], 'a tick that finds frees since the one before sends none')
+  s.tick(TICK_MS)
+  assert.deepEqual(creditsOn(s, link, had + 1), [B + C], 'a tick that finds none since the one before: the rest')
+  quiet(s)
+  assert.deepEqual(creditsOn(s, link, had + 1), [B + C], 'and nothing more while nothing is freed')
+  assert.deepEqual(s.faults, [])
+})
+
+test('C2: a busy link sends a CREDIT a quarter of W, not one a drain: 40 DELTAs of 20 KB, each drained alone with a tick between, send one CREDIT once their bytes pass a quarter of W, and the rest at the first quiet tick (subscribe.17)', async () => {
+  const { s, f } = await start()
+  const frames = wrap(s)
+  s.auto.deltas = false
+  f.data.connect()
+  await settle()
+  const ss = whole(s, 0)
+  const link = ss.link
+  quiet(s)
+  const had = creditsOn(s, link).length
+  const sizes: number[] = []
+  for (let i = 0; i < 40; i++) {
+    const from = frames.length
+    deltaOn(s, ss, [[slot(K), i + 1]], [change(K, i + 1, big(20_000))])
+    await go(s)
+    sizes.push(sum(frames.slice(from).filter((x) => x.link === link).map((x) => flowBytes(x.bytes))))
+    // A tick between frees: each finds frees since the one before, so none of them sends.
+    s.tick(TICK_MS)
+  }
+  let n = 0
+  let upTo = 0
+  while (upTo < CREDIT_AT) upTo += sizes[n++] as number
+  assert.ok(n > 1 && n < 40, 'a quarter of W takes several of them')
+  assert.deepEqual(creditsOn(s, link, had), [upTo], 'one CREDIT, at the drain that passed a quarter of W')
+  quiet(s)
+  assert.deepEqual(creditsOn(s, link, had), [upTo, sum(sizes) - upTo], 'the rest at the quiet tick')
   assert.deepEqual(s.faults, [])
 })
 
@@ -143,11 +189,13 @@ test('C3: a subscription that leaves a server leaves no credit there: its late m
   deltaOn(s, ss, [[slot(K), 2]], [change(K, 2, 'gap')])
   await go(s)
   assert.ok(s.ends.some((e) => e.link === link && e.end.sub === ss.sub.sub), 'it left')
+  quiet(s)
   const had = creditsOn(s, link).length
   deltaOn(s, ss, [[slot(K), 3]], [change(K, 3, 'late')])
   deltaOn(s, ss, [[slot(J), 1]], [change(J, 1, 'late too')])
   await go(s)
   const late = flowBytes((frames.at(-1) as { bytes: Uint8Array }).bytes)
+  quiet(s)
   assert.deepEqual(creditsOn(s, link, had), [late], 'the late messages\' bytes are freed')
   assert.equal(s.client.reads.held('orders').includes(J), false, 'and the messages dropped')
   assert.deepEqual(s.faults, [])
@@ -164,6 +212,8 @@ test('C3: a link that ends takes its credit with it; a new link, to another memb
   const gone: number[] = []
   for (let round = 0; round < 3; round++) {
     const link = whole(s, 0).link
+    // What was freed before goes at the quiet tick; the round's frame alone is lost unfreed.
+    quiet(s)
     s.drive = false
     const from = frames.length
     s.put({ [K]: { n: round } })
@@ -177,6 +227,7 @@ test('C3: a link that ends takes its credit with it; a new link, to another memb
   }
   s.put({ [K]: { n: 'last' } })
   await settle()
+  quiet(s)
   const links = [...new Set(s.subs.map((x) => x.link))]
   assert.ok(links.length >= 4, 'four links carried the whole')
   for (const link of links) {

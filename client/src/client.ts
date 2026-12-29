@@ -698,7 +698,7 @@ export class Client {
       else this.#leaseWrite(due)
     }
     this.#attempts.tick()
-    if (this.#due()) this.#poke()
+    if (this.#links.tick() || this.#due()) this.#poke()
   }
 
   /** Whether a hint, an attempt or a subscription is due to go. */
@@ -716,7 +716,7 @@ export class Client {
   /**
    * The turn's output: what is due is put on its link, the subscriptions' `END`s and `SUB`s
    * first, then the hints and then the attempts in the order made; then each link that is up
-   * puts a `CREDIT` of what it freed and seals its messages into its frame.
+   * puts a `CREDIT` of what it freed, once it is owed, and seals its messages into its frame.
    */
   drain(): Drained {
     this.#woken = false
