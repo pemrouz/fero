@@ -20,6 +20,8 @@
 //!   `CREDIT` after the link's first `SUB`: form 13 to the sub's thread,
 //!   none to thread 0. Red with a thread noted only once the link has a
 //!   credit.
+//! - `a_frame_behind_a_held_one_waits`: a frame that would fit waits
+//!   behind one held, and both go in order. Red with it let past.
 //! - `the_close_sends_only_the_ends_that_wait`: at the kernel's close, of
 //!   the frames that wait and of one made after it, the `END`s alone go,
 //!   each a frame of its own, then the link's end. Red with the waits left
@@ -52,6 +54,7 @@ pub const CREDIT_ROWS: &[(&str, Row)] = &[
     ("a_credit_of_another_sub_closes_bad_shape", a_credit_of_another_sub_closes_bad_shape),
     ("forms_go_to_each_thread_with_a_sub", forms_go_to_each_thread_with_a_sub),
     ("a_window_after_the_sub_reaches_its_thread", a_window_after_the_sub_reaches_its_thread),
+    ("a_frame_behind_a_held_one_waits", a_frame_behind_a_held_one_waits),
     ("the_close_sends_only_the_ends_that_wait", the_close_sends_only_the_ends_that_wait),
     ("a_thread_whose_last_sub_ended_takes_no_form", a_thread_whose_last_sub_ended_takes_no_form),
     ("a_released_frame_waits_no_more", a_released_frame_waits_no_more),
@@ -160,6 +163,22 @@ fn a_frame_past_the_window_waits_and_one_goes_at_out_0() -> Result<(), String> {
     check!(side.until(WAIT_MS, |s| s.sent.get(&link) == Some(&handed)), "Sent {:?} of {handed}", side.sent.get(&link));
     told(&mut side, &mut c, &[])?;
     check!(!side.a.iter().any(|x| holds(x, CREDIT)), "a frame of CREDITs alone went up");
+    side.stop()
+}
+
+fn a_frame_behind_a_held_one_waits() -> Result<(), String> {
+    let mut side = Side::start(&ports(1), 0, QUIET, 64)?;
+    let (mut c, link) = client_up(&mut side)?;
+    told(&mut side, &mut c, &credit(0, 100))?;
+    let read = |c: &mut TcpStream| read_frame(c).map_err(|e| format!("no frame: {e}"));
+    side.send(Out::Frame { link, frame: Outgoing::whole(frame_of(&[delta(1, 60), delta(2, 60)])) });
+    check!(read(&mut c)? == frame_of(&[delta(1, 60)]), "not the message that fits");
+    // 30 more would fit 60 out of 100, but a frame waits.
+    side.send(Out::Frame { link, frame: Outgoing::whole(frame_of(&[delta(3, 30)])) });
+    check!(quiet(&mut c, 100), "a frame went past one held");
+    c.write_all(&credit(0, 60)).unwrap();
+    check!(read(&mut c)? == frame_of(&[delta(2, 60)]), "the held message did not go first");
+    check!(read(&mut c)? == frame_of(&[delta(3, 30)]), "the frame behind it did not go");
     side.stop()
 }
 
