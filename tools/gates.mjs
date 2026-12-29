@@ -25,11 +25,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 /** Some configurations of the world, 200 seeds each, each seed's line the kept one (world/sweep/). */
 const kept = (threads, configs, name = 'kept') => `node world/sweep.ts --kept --threads ${threads} --configs ${configs} --seeds 1..200 --jobs 3 --out target/world/${name}-${threads}`
 const FIRST = 'base,methods,lapse,disk,crash,two', REST = 'solo,derive,behind,cut,cut-one,churn,text-key'
-/** `short`, `quiet` and `directory`, the full disk's, quiet groups' and soft directory's worlds (spec/HEAL.md 5.1), 200 seeds green: their lines are not kept yet. */
+/** `grow`, `short`, `quiet` and `directory`, the worlds of growth, a full disk, quiet groups and the soft directory (spec/HEAL.md 5.1), 200 seeds green: their lines are not kept yet. */
 const green = (config, threads) => `node world/sweep.ts --threads ${threads} --configs ${config} --seeds 1..200 --jobs 3 --out target/world/${config}-${threads}`
-/** `io`'s form (spec/HEAL.md 2.1): each Node given only the disk ids its dir keeps; `wipe` red by `finish` alone while Node does not heal (5.1). */
+/** `io`'s form (spec/HEAL.md 2.1): each Node given only the disk ids its dir keeps; `wipe` red only at its end, by `finish` or `voters` (2), while Node does not heal (5.1). */
 const ioForm = (threads) => ['base', 'crash', 'quiet', 'wipe']
-  .map((c) => `cargo run -q --release -p sim-run -- full ${c} 1 200 --threads ${threads} --form io --every off${c === 'wipe' ? ' --may-fail finish' : ''}`)
+  .map((c) => `cargo run -q --release -p sim-run -- full ${c} 1 200 --threads ${threads} --form io --every off${c === 'wipe' ? " --may-fail 'finish,voters: at the end'" : ''}`)
   .join(' && ')
 /** The TypeScript tests `glob` names; with `bound`, a test that runs past it, in ms, is red. */
 const tsTests = (glob, bound) => `node --test${bound === undefined ? '' : ` --test-timeout=${bound}`} --experimental-strip-types '${glob}'`
@@ -69,6 +69,8 @@ const GATES = [
   { id: 'ts-world', set: 'full', cargo: true, run: tsTests('world/**/*.test.ts') },
   { id: 'world-group', set: 'full', cargo: true, run: kept('group', FIRST), ends: 'ok sweep' },
   { id: 'world-one', set: 'full', cargo: true, run: kept('one', FIRST), ends: 'ok sweep' },
+  { id: 'world-grow-group', set: 'full', cargo: true, run: green('grow', 'group'), ends: 'ok sweep' },
+  { id: 'world-grow-one', set: 'full', cargo: true, run: green('grow', 'one'), ends: 'ok sweep' },
   { id: 'world-short-group', set: 'full', cargo: true, run: green('short', 'group'), ends: 'ok sweep' },
   { id: 'world-short-one', set: 'full', cargo: true, run: green('short', 'one'), ends: 'ok sweep' },
   { id: 'world-quiet-group', set: 'full', cargo: true, run: green('quiet', 'group'), ends: 'ok sweep' },

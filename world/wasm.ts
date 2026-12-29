@@ -103,14 +103,14 @@ export const churns = (config: ConfigName): boolean => config === 'churn' || con
 export const namesOf = (config: ConfigName): number => CONFIG[config].names ?? CONFIG[config].servers
 
 /** The configurations later steps make green (spec/HEAL.md 5.1): out of a bare run and the sweep until then. */
-export const OWED: readonly ConfigName[] = ['grow', 'heal', 'wipe', 'dirhost']
+export const OWED: readonly ConfigName[] = ['heal', 'wipe', 'dirhost']
 
 /**
  * The configurations a bare run and the sweep take: all but `still`, whose seed is 10,000 sets
- * (RECORDER 5.4), `short`, `quiet` and `directory`, until their 1,000 seeds are kept
+ * (RECORDER 5.4), `grow`, `short`, `quiet` and `directory`, until their 1,000 seeds are kept
  * (spec/HEAL.md 5.1), and those `OWED`.
  */
-export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => !['still', 'short', 'quiet', 'directory'].includes(c) && !OWED.includes(c))
+export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => !['still', 'grow', 'short', 'quiet', 'directory'].includes(c) && !OWED.includes(c))
 
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */
 export const rustIndex = (config: ConfigName): number => MODULE_WORLDS.indexOf(CONFIG[config].world ?? config)

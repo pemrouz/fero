@@ -10,13 +10,14 @@ use std::time::Instant;
 
 /// `full <config> <start> <count> [--plant <id>] [--readers] [--every
 /// <n|off>] [--threads one|group|shared2|shared3|shared4] [--form world|io]
-/// [--may-fail <monitor>]`: seeds of the full-stack world
+/// [--may-fail <monitors>]`: seeds of the full-stack world
 /// (server/DESIGN.md 2.1) under the Rust driver. `--threads` is how a
 /// server's groups sit on its kernel threads, `group` unless given
 /// (spec/SHELL.md 2.15); `one` is one Node a server. `--form` is how a
 /// Node is given its hosts, the world's unless given (`sim::full::Form`).
 /// With `--may-fail`, a seed red by that monitor is counted, not printed,
-/// and the run goes on. `--every` is the
+/// and the run goes on; several go with commas, and one may name the start
+/// of its text after a colon (`finish,voters: at the end`). `--every` is the
 /// tapes' digest spacing, 1 unless given, `off` for tapes that record
 /// nothing (spec/RECORDER.md 5.1); the seed lines move with it, as they
 /// fold the tapes (2.7). One seed line each, `<config> <seed> <events>
@@ -28,7 +29,7 @@ use std::time::Instant;
 pub(crate) fn full(args: &[String]) -> ExitCode {
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
     let (Some(name), Some(start), Some(count)) = (args.get(1), num(2), num(3)) else {
-        eprintln!("usage: sim-run full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>] [--threads one|group|shared2|shared3|shared4] [--form world|io] [--may-fail <monitor>]");
+        eprintln!("usage: sim-run full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>] [--threads one|group|shared2|shared3|shared4] [--form world|io] [--may-fail <monitors>]");
         return ExitCode::from(2);
     };
     let every = match flag(args, "--every") {
@@ -55,7 +56,10 @@ pub(crate) fn full(args: &[String]) -> ExitCode {
         eprintln!("sim-run full: --form is world or io");
         return ExitCode::from(2);
     };
-    let may_fail = flag(args, "--may-fail").map(|m| format!("monitor: {m}: "));
+    // Each piece a monitor's name, or its name and the start of its text.
+    let may_fail: Vec<String> = flag(args, "--may-fail")
+        .map(|m| m.split(',').map(|p| format!("monitor: {p}{}", if p.contains(':') { "" } else { ":" })).collect())
+        .unwrap_or_default();
     let plant = match rule_off(args, "full", "--plant") {
         Ok(plant) => plant,
         Err(refused) => return refused,
@@ -102,7 +106,7 @@ pub(crate) fn full(args: &[String]) -> ExitCode {
             }
             Err(p) => {
                 let text = panic_text(p.as_ref());
-                if !may_fail.as_ref().is_some_and(|m| text.starts_with(m.as_str())) {
+                if !may_fail.iter().any(|m| text.starts_with(m.as_str())) {
                     println!("{}", full_red(name, seed, exec.now(), &text));
                     return ExitCode::from(1);
                 }
