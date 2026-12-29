@@ -78,7 +78,7 @@ fn a_seed_gives_the_same_trace_twice_and_in_a_world_used_before() {
     assert_eq!(run_full_seed(&mut s, &mut t, 5), solo, "solo, again");
 }
 
-/// `solo` seeds 18 and 167 (server/DESIGN.md 2.1, "No turn owed at the
+/// `solo` seeds 39 and 141 (server/DESIGN.md 2.1, "No turn owed at the
 /// end"): the heal restarts server 0, and its new life wakes its main
 /// thread for its kind 10 item in that same tick, so at the heal's start
 /// all else the world reads is settled but that turn. The heal must still
@@ -87,7 +87,7 @@ fn a_seed_gives_the_same_trace_twice_and_in_a_world_used_before() {
 fn a_life_the_heal_starts_gets_its_turn() {
     let cfg = FullConfig::SOLO;
     let (mut e, mut d) = world(cfg);
-    for seed in [18, 167] {
+    for seed in [39, 141] {
         e.begin(seed, cfg.chaos);
         d.reset(seed);
         d.run_to_end(&mut e);
