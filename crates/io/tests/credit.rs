@@ -16,8 +16,11 @@
 //!   cut by `flow`'s cap (`subscribe.31`): the kernel closes it, it reads
 //!   an `END` `backpressure`, then the link's end. Its tape holds no form.
 //! - `a_credited_watcher_reads_past_its_window`: `load --credit`'s watcher,
-//!   sent 4.9 MB of `DELTA`s, more than twice its window, gets every one,
-//!   so it frees as it reads.
+//!   which comes to 200 rows of 16 KiB, pictures of 3.3 MB past its
+//!   window, and is then sent 1.6 MB of `DELTA`s, gets every row and
+//!   every record, so it frees as it reads; the server held its link, form
+//!   13 on thread 0's tape and each followed by its 14. Red with a window
+//!   never kept.
 
 mod common;
 
@@ -214,6 +217,9 @@ fn credited_watcher() -> Result<(), String> {
     let halts: Halts = Arc::default();
     let hosts = ports(1);
     let s = common::server::led(Opts { threads: Threads::One, ..opts(&dir, &hosts, 0, &halts) });
+    let mut l = load::Opts::new("shop", &hosts, "orders", 0x41);
+    (l.bytes, l.rows) = (16 << 10, 200);
+    load_while_turning(&[&s], l.clone(), 200, 30_000)?;
     let o = watch::Opts {
         project: "shop".into(),
         host: hosts[0].clone(),
@@ -225,13 +231,17 @@ fn credited_watcher() -> Result<(), String> {
     let (w, _threads) = watch::start(&o)?;
     let mut room = Room::new(1 << 20);
     check!(turn_all(&[&s], &mut room, 10_000, || w.pictured.load(Ordering::Acquire) == 1), "both pictures");
-    let mut l = load::Opts::new("shop", &hosts, "orders", 0x41);
-    l.bytes = 16 << 10;
-    load_while_turning(&[&s], l, 300, 30_000)?;
-    let all = || w.delivered.load(Ordering::Acquire) == 300;
-    check!(turn_all(&[&s], &mut room, 10_000, all), "delivered {} of 300", w.delivered.load(Ordering::Acquire));
+    check!(w.rows.load(Ordering::Acquire) == 200, "pictures of {} rows", w.rows.load(Ordering::Acquire));
+    l.stream = 0x42;
+    load_while_turning(&[&s], l, 100, 30_000)?;
+    let all = || w.delivered.load(Ordering::Acquire) == 100;
+    check!(turn_all(&[&s], &mut room, 10_000, all), "delivered {} of 100", w.delivered.load(Ordering::Acquire));
     check!(w.broken.load(Ordering::Acquire) == 0 && w.ended.load(Ordering::Acquire) == 0, "a break or an END");
     check!(s.stop(), "a clean stop");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    let forms = forms(&dir)?;
+    let f = forms.iter().find(|(t, _)| *t == 0).map(|(_, f)| f.clone()).unwrap_or_default();
+    let turns = f.iter().enumerate().all(|(k, &p)| p == (k % 2 == 0));
+    check!(!f.is_empty() && turns && f.len() % 2 == 0, "thread 0's forms, 13 true: {f:?}");
     Ok(())
 }
