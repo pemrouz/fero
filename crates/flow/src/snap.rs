@@ -44,9 +44,11 @@
 //!
 //! A partition's link (selector kind 2) and a one-time read (kind 3) keep
 //! only the rows of their partition, a key whose first step is the
-//! partition's, and cover only its slot. A one-time read ends `END end`
-//! after its picture (`subscribe.28`). Any other subscription then gets
-//! each batch from its place in its group's ring.
+//! partition's, and cover only its slot; a log reader below a row keeps
+//! that row alone (`reader.rs`). A one-time read ends `END end` after its
+//! picture (`subscribe.28`). Any other subscription then gets each batch
+//! from its place in its group's ring, and a reader still looking for its
+//! start, or reading the log, goes on with that.
 //!
 //! Both of those rules are held by the event table with no switch (client
 //! DESIGN 4.2: "none").
@@ -312,7 +314,7 @@ impl Picture<'_> {
             if let Some(step) = first {
                 put_step(&mut self.step, step);
             }
-            if first.is_none() || self.step != s.key {
+            if first.is_none() || self.step != s.key || s.read.as_ref().is_some_and(|r| r.rows[..] != *key) {
                 return Took::Row;
             }
         }
@@ -530,7 +532,7 @@ impl Picture<'_> {
             // their way now.
             let cost: u64 = owed.iter().map(Item::cost).sum();
             // The last part, just queued, lists it for the next seal.
-            s.state = State::Live;
+            s.state = if crate::reader::seeks(s) { State::Log } else { State::Live };
             s.queue.extend(owed);
             if let Some(l) = self.links.links.get_mut(&link) {
                 l.kept = l.kept.saturating_sub(cost);

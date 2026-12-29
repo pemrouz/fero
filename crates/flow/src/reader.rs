@@ -5,6 +5,11 @@
 //! - **At once** it gets a `SNAP` of no row, one part, its place now; then
 //!   `DELTA`s as a partition's link gets them (its lens's partition's
 //!   part of each batch, `log-reader.6`), or whole batches for the root.
+//!   Below a row that `SNAP` holds the row, as a one-time read's picture
+//!   (`log-reader.7`). Node walks it, and the start is looked for
+//!   meanwhile: the reader stays in its picture's state till the last part
+//!   (`Sub::set`), its second `SNAP` and the runs it is owed go after that
+//!   part, and its asks of the log wait for it (`takes_log`).
 //! - **Its start**: a place or `'earliest'` joins as the local reader
 //!   does (`join`, `log.rs`). A count back, a version or a time is looked
 //!   for (pick 6): the ring is walked back from now, then the log a top
@@ -12,7 +17,10 @@
 //!   search, one entry a probe ([`Ask::From`] of one), then walked back to,
 //!   so the walk has met every entry from the start on. A second `SNAP` of
 //!   no row tells the place before the start: each lens slot's lowest
-//!   sequence the walk met, less one, or its sequence now.
+//!   sequence the walk met from now to the start, less one, or its
+//!   sequence now. Below a row, from a place before now, the walk goes on
+//!   to the last record at or before the start that gives the lens's whole
+//!   value, or to the log's start, and the feed begins there (pick 6).
 //! - **Its end** (`log-reader.5`): the first batch past its place, after
 //!   its version's commit, or stamped past its time is not sent, and
 //!   `END` `end` follows the last that is.
@@ -49,8 +57,10 @@ use crate::{GroupNo, LinkId, Links, State, Sub, EPOCH};
 #[derive(Debug)]
 pub(crate) struct Read {
     /// The lens's row key and field path, each a list of steps.
-    rows: Vec<u8>,
+    pub(crate) rows: Vec<u8>,
     path: Vec<u8>,
+    /// Whether the lens is below a row: a field path.
+    below: bool,
     /// The lens's slots: its partition's, or every slot of the group.
     slots: Vec<u16>,
     /// Where it ends.
@@ -73,9 +83,9 @@ struct Seek {
     /// Each lens slot's lowest sequence the walk met.
     firsts: Vec<(u16, u64)>,
     /// A commit that wrote a plain value above a field lens: its index, the
-    /// key it wrote and the value. It counts when the commit before it
-    /// wrote another there (`log-reader.8`).
-    pending: Option<(u64, Vec<u8>, Vec<u8>)>,
+    /// key it wrote, the value and the firsts to it. It counts when the
+    /// commit before it wrote another there (`log-reader.8`).
+    pending: Option<Pending>,
     /// The index the top part asked is below, and the part as fed.
     below: u64,
     part: Vec<(u64, Vec<u8>)>,
@@ -85,6 +95,11 @@ struct Seek {
     lo: u64,
     hi: u64,
 }
+
+/// A plain value from above a field lens, while the commit before it is
+/// looked for: its index, the key it wrote, the value, and the firsts the
+/// walk had met to it.
+type Pending = (u64, Vec<u8>, Vec<u8>, Vec<(u16, u64)>);
 
 /// What a walk looks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +112,10 @@ enum Find {
     Index(u64),
     /// The first batch stamped after this time, by a search.
     Time(u64),
+    /// Below a row, the last record at or before the start that gives the
+    /// lens's whole value: of a found start, or, past none, at or below a
+    /// place's sequence.
+    Whole(Option<u64>),
 }
 
 /// What a walk found: the index its start is at, or a version whose
@@ -108,7 +127,9 @@ enum Found {
 
 /// How a record stands to a lens.
 enum Reach<'a> {
-    /// At or below it.
+    /// At it.
+    At,
+    /// Below it.
     In,
     /// Above it, writing this value: none for a remove.
     Above(Option<&'a [u8]>),
@@ -126,7 +147,7 @@ fn reach<'a>(rows: &[u8], path: &[u8], rec: &Record<'a>) -> Option<Reach<'a>> {
     let mut key = change.rows().chain(change.path());
     loop {
         match (lens.next(), key.next()) {
-            (None, _) => return Some(Reach::In),
+            (None, b) => return Some(if b.is_none() { Reach::At } else { Reach::In }),
             (Some(_), None) => return Some(Reach::Above(change.value())),
             (Some(a), Some(b)) if a == b => {}
             _ => return None,
@@ -174,8 +195,9 @@ impl Links {
         let Some(me) = self.subs.get(&(link, sub)) else { return };
         let slots: Vec<u16> = if me.key.is_empty() { g.slots.clone() } else { alloc::vec![me.key_slot] };
         let now: Vec<(u16, u64)> = slots.iter().map(|&s| (s, g.seen(s))).collect();
+        let (me_slot, seen) = (me.key_slot, g.seen(me.key_slot));
         if let Start::Version(v) = body.start {
-            if v.epoch() != EPOCH || v.seq() > g.seen(me.key_slot) {
+            if v.epoch() != EPOCH || v.seq() > seen {
                 self.drop_sub(link, sub);
                 self.end_new(link, sub, no, BAD_CURSOR, None, fx);
                 return;
@@ -188,9 +210,15 @@ impl Links {
             Until::Version(v) => Until::Version(v),
             Until::Time(t) => Until::Time(t),
         };
+        // Below a row its first `SNAP` holds the row, as a one-time read's
+        // picture gives it, and the feed from a start before now begins at
+        // the lens's whole value. Off, the `SNAP` holds none, and the feed
+        // begins at the start.
+        let below = rule!("log-reader.7", body.path.left() > 0, off = false);
         let read = Read {
             rows: body.rows.bytes().to_vec(),
             path: body.path.bytes().to_vec(),
+            below,
             slots,
             end,
             window: None,
@@ -201,9 +229,17 @@ impl Links {
             me.read = Some(Box::new(read));
             self.readers += 1;
         }
-        self.read_snap(link, sub, &now);
-        let me_slot = self.subs.get(&(link, sub)).map_or(0, |s| s.key_slot);
+        if below {
+            self.need_picture(link, sub, fx);
+        } else {
+            self.read_snap(link, sub, &now);
+        }
+        // A place before now, below a row: the walk looks for the lens's
+        // whole value at or before it. At now, the picture's place is it.
+        let placed = s.cursor.into_iter().find(|c| c.0 == me_slot).map(|c| c.1.seq()).filter(|&q| q < seen);
         let find = match body.start {
+            Start::Place if below && placed.is_some() => Find::Whole(placed),
+            Start::Place if below => return,
             Start::Place => return self.join(link, sub, no, s.cursor, fx),
             Start::Earliest => return self.need_log(link, sub, no, s.cursor, fx),
             Start::Back(n) => Find::Back(n),
@@ -222,7 +258,12 @@ impl Links {
         let mut msg = Vec::new();
         let at = begin_snap(&mut msg, sub, true, true, &place);
         if end_snap(&mut msg, at, 0).is_ok() {
-            self.enqueue(link, sub, Item::Msg(msg));
+            // While its first `SNAP` is written, after its last part.
+            if self.subs.get(&(link, sub)).is_some_and(|s| s.state == State::Picture) {
+                self.owe(link, sub, Item::Msg(msg));
+            } else {
+                self.enqueue(link, sub, Item::Msg(msg));
+            }
         }
     }
 
@@ -238,7 +279,7 @@ impl Links {
         let seek =
             Seek { find, from, firsts, pending: None, below, part: Vec::new(), started: false, lo: 1, hi: below };
         r.seek = Some(Box::new(seek));
-        s.state = State::Log;
+        s.set(State::Log);
         g.join((link, sub), s.part());
         if let Find::Time(t) = find {
             // The ring's first batch stamped after the time; below the
@@ -308,17 +349,42 @@ impl Links {
     }
 
     /// One entry the walk meets, newest first: the index the reader
-    /// starts at, once found.
+    /// starts at, once found. Below a row, a start found is the walk's
+    /// next end: the last record at or before it that gives the lens's
+    /// whole value, the start itself first (pick 6).
     fn walk_one(&mut self, link: LinkId, sub: u64, index: u64, batch: &[u8]) -> Option<Found> {
+        let found = self.look(link, sub, index, batch)?;
+        let k = self.subs.get_mut(&(link, sub)).and_then(|s| s.read.as_mut()).filter(|r| r.below);
+        let Some(k) = k.and_then(|r| r.seek.as_mut()).filter(|k| !matches!(k.find, Find::Whole(_))) else {
+            return Some(found);
+        };
+        let Found::At(at) = found else { return Some(found) };
+        // A plain value from above, found a commit late, is a whole value.
+        let late = at > index && matches!(k.find, Find::Back(_));
+        k.find = Find::Whole(None);
+        late.then_some(found).or_else(|| self.look(link, sub, index, batch))
+    }
+
+    /// What one entry is to the walk: the index the reader starts at, once
+    /// found. Each lens slot's lowest sequence is taken from the entries
+    /// from now to the start.
+    fn look(&mut self, link: LinkId, sub: u64, index: u64, batch: &[u8]) -> Option<Found> {
         let s = self.subs.get_mut(&(link, sub))?;
         let mask = self.groups.get(&s.group)?.mask;
         let (key, r) = (&s.key, s.read.as_mut()?);
         let k = r.seek.as_mut()?;
         let b = read(batch, &mut self.keys).ok()?;
+        if let Find::Whole(most) = k.find {
+            // A whole row, a remove, or a write at or above the lens.
+            let whole = |rec: &Record<'_>| matches!(reach(&r.rows, &r.path, rec), Some(Reach::At | Reach::Above(_)));
+            return b.records().any(|rec| most.is_none_or(|q| rec.seq <= q) && whole(&rec)).then_some(Found::At(index));
+        }
         let (mut reached, mut related, mut plain, mut holds, mut past) = (false, false, None, None, false);
+        // An entry before a time's start, past it, is not met.
+        let before = matches!(k.find, Find::Index(at) if index < at);
         for rec in b.records().filter(|rec| !is_system(rec)) {
             let slot = slot_of(&rec, mask);
-            if let Some(f) = k.firsts.iter_mut().find(|f| Some(f.0) == slot) {
+            if let Some(f) = k.firsts.iter_mut().find(|f| !before && Some(f.0) == slot) {
                 f.1 = f.1.min(rec.seq);
             }
             past |= k.from.iter().any(|&(s, q)| Some(s) == slot && rec.seq > q);
@@ -328,7 +394,7 @@ impl Links {
                 holds = Some(rule!("positions.7", partition_of(&rec) == Some(&key[..]), off = true));
             }
             match reach(&r.rows, &r.path, &rec) {
-                Some(Reach::In) => (related, reached) = (true, true),
+                Some(Reach::At | Reach::In) => (related, reached) = (true, true),
                 // On a field, an object from above counts; a plain value
                 // counts once the value before it is met. Off, any does.
                 Some(Reach::Above(v)) if !r.path.is_empty() && v.is_none_or(|v| v.first() != Some(&OBJECT)) => {
@@ -360,10 +426,12 @@ impl Links {
             Find::Back(_) | Find::Time(_) if past => return None,
             _ => {}
         }
-        // The commit before a pending plain value: the value differs.
-        if let Some((at, key, value)) = k.pending.take_if(|_| related) {
+        // The commit before a pending plain value: the value differs. The
+        // start is the pending one, and the walk met the entries to it.
+        if let Some((at, key, value, met)) = k.pending.take_if(|_| related) {
             let same = !reached && plain.as_ref().is_some_and(|(k, v)| k[..] == key[..] && v[..] == value[..]);
             if !same && count(k) {
+                k.firsts = met;
                 return Some(Found::At(at));
             }
         }
@@ -373,7 +441,7 @@ impl Links {
             return Some(Found::At(index));
         }
         if let Some((key, value)) = plain.filter(|_| !reached) {
-            k.pending = Some((index, key, value));
+            k.pending = Some((index, key, value, k.firsts.clone()));
         }
         None
     }
@@ -391,8 +459,9 @@ impl Links {
         }
     }
 
-    /// The start is the entry at `index`: the second `SNAP`, then from the
-    /// ring, or from the log below it.
+    /// The feed begins at the entry at `index`: the second `SNAP`, then
+    /// from the ring, or from the log below it. A place's start, below a
+    /// row, has no second `SNAP`: the client's own place is it.
     fn started_at(&mut self, link: LinkId, sub: u64, index: u64, fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let no = s.group;
@@ -401,10 +470,12 @@ impl Links {
         let place: Vec<(u16, u64)> =
             k.firsts.iter().map(|&(slot, q)| (slot, if q == u64::MAX { g.seen(slot) } else { q - 1 })).collect();
         let (below, from) = (g.log_to(), g.ring.at_index(index));
-        self.read_snap(link, sub, &place);
+        if !matches!(k.find, Find::Whole(Some(_))) {
+            self.read_snap(link, sub, &place);
+        }
         if index >= below {
             if let Some(s) = self.subs.get_mut(&(link, sub)) {
-                s.state = State::Live;
+                s.set(State::Live);
             }
             return self.catch_up(link, sub, no, from, fx);
         }
@@ -417,7 +488,7 @@ impl Links {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let Some(g) = self.groups.get(&s.group) else { return };
         let to = g.log_to();
-        s.state = State::Log;
+        s.set(State::Log);
         s.feed = Some(Feed { to, next: None, started: true, cursor: Vec::new(), from: index.max(1) });
         fx.list.push(Effect::NeedLog { link, sub, group: s.group, to, ask: Ask::From(index.max(1)) });
     }
@@ -442,10 +513,13 @@ impl Links {
                 self.probe(link, sub, fx);
             }
             Find::Version(..) => self.log_expired(link, sub, no, fx),
+            // Below a row, the walk met the log's start first.
+            Find::Whole(_) => self.started_at(link, sub, first, fx),
             _ => {
                 // A plain value the walk met last counts: nothing was before.
-                if let Some((at, ..)) = k.pending.take() {
+                if let Some((at, _, _, met)) = k.pending.take() {
                     if count(k) {
+                        k.firsts = met;
                         self.started_at(link, sub, at, fx);
                         return true;
                     }
@@ -589,14 +663,16 @@ impl Links {
     }
 
     /// Whether a reader's feed of the log takes its next piece: always on
-    /// the local link; on a remote one while its queue holds no batch,
-    /// and neither its credit nor its link holds it.
+    /// the local link; on a remote one while its queue holds no batch, its
+    /// first `SNAP` is written, and neither its credit nor its link holds
+    /// it.
     #[must_use]
     pub fn takes_log(&self, link: LinkId, sub: u64) -> bool {
         let Some(s) = self.subs.get(&(link, sub)) else { return true };
         let paused = self.links.get(&link).is_some_and(|l| l.paused);
         link.local
             || !(paused
+                || s.state == State::Picture
                 || s.read.as_ref().is_some_and(|r| r.held())
                 || s.queue.iter().any(|i| matches!(i, Item::Run(_))))
     }
@@ -674,6 +750,12 @@ fn count(k: &mut Seek) -> bool {
     }
 }
 
+/// Whether a reader reads the log or looks for its start: the state its
+/// first `SNAP`'s end moves it to is `Log`, else `Live`.
+pub(crate) fn seeks(s: &Sub) -> bool {
+    s.feed.is_some() || s.read.as_ref().is_some_and(|r| r.seek.is_some())
+}
+
 /// Whether a ring's drop of the entry at `index`, which a live sub `s` is
 /// owed, is a reader's: it is read from the log again from there, so the
 /// reader never skips and its queue holds no copy (`subscribe.34`'s log
@@ -690,7 +772,7 @@ fn read_dropped(s: &mut Sub, index: u64) -> bool {
         return false;
     }
     // `log_dropped`, next, asks the log up to the ring's new first entry.
-    s.state = State::Log;
+    s.set(State::Log);
     s.feed = Some(Feed { to: 0, next: None, started: true, cursor: Vec::new(), from: index.max(1) });
     true
 }

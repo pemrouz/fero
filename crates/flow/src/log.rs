@@ -95,7 +95,7 @@ impl Links {
         seqs.sort_unstable();
         seqs.dedup_by_key(|c| c.0);
         let to = g.log_to();
-        s.state = State::Log;
+        s.set(State::Log);
         s.feed = Some(Feed { to, next: None, started: false, cursor: seqs, from: 0 });
         g.join((link, sub), s.part());
         fx.list.push(Effect::NeedLog { link, sub, group: no, to, ask: Ask::From(0) });
@@ -241,7 +241,7 @@ impl Links {
         let to = g.log_to();
         for &(link, sub) in &g.members {
             let Some(s) = self.subs.get_mut(&(link, sub)) else { continue };
-            let (State::Log, Some(f)) = (s.state, s.feed.as_mut()) else { continue };
+            let (State::Log | State::Picture, Some(f)) = (s.state, s.feed.as_mut()) else { continue };
             if to > f.to {
                 f.to = to;
                 fx.list.push(Effect::NeedLog { link, sub, group: no, to, ask: Ask::From(f.from) });

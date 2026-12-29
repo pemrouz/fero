@@ -314,6 +314,15 @@ impl Sub {
     pub(crate) fn part(&self) -> Option<(&[u8], u16)> {
         (self.selector == PARTITION).then_some((self.key.as_slice(), self.key_slot))
     }
+
+    /// It moves to `state`, but from `Picture`: a reader below a row
+    /// looks for its start while its first `SNAP` is written, and that
+    /// picture's end moves it on (`snap.rs`).
+    pub(crate) fn set(&mut self, state: State) {
+        if self.state != State::Picture {
+            self.state = state;
+        }
+    }
 }
 
 /// One group of a resource.
@@ -752,7 +761,9 @@ impl Links {
             self.retry(link, s.sub, no, fx);
             return;
         }
-        let key = key.map_or_else(Vec::new, |k| step_bytes(k.bytes()).to_vec());
+        // The partition, as its key's first step: a reader's lens may name
+        // a row at depth 2.
+        let key = key.and_then(|k| part::first_step(k.bytes())).map_or_else(Vec::new, <[u8]>::to_vec);
         let sub = Sub {
             group: no,
             mode: s.mode,
@@ -818,9 +829,6 @@ impl Links {
         let from = if cursor.left() == 0 && log {
             g.ring.end()
         } else if one_read || cursor.left() == 0 || (below && !log) {
-            if let (Some(g), Some(s)) = (self.groups.get_mut(&no), self.subs.get(&(link, sub))) {
-                g.join((link, sub), s.part());
-            }
             self.need_picture(link, sub, fx);
             return;
         } else if below {
@@ -837,15 +845,14 @@ impl Links {
 
     /// A subscription's picture is taken now: its place, and its place in
     /// its group's ring, the ring's end, so it gets every batch applied
-    /// after it, after its last part.
-    fn need_picture(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
+    /// after it, after its last part. It is one of its group's members.
+    pub(crate) fn need_picture(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
         let Some(s) = self.subs.get(&(link, sub)) else { return };
         let (no, whole, key_slot) = (s.group, s.selector == WHOLE, s.key_slot);
         let place = snap::place_now(self, no, whole, key_slot);
-        let end = self.groups.get(&no).map_or(0, |g| g.ring.end());
-        if let Some(s) = self.subs.get_mut(&(link, sub)) {
-            (s.state, s.next, s.pic) = (State::Picture, end, Some(snap::Pic::new(place)));
-        }
+        let (Some(g), Some(s)) = (self.groups.get_mut(&no), self.subs.get_mut(&(link, sub))) else { return };
+        g.join((link, sub), s.part());
+        (s.state, s.next, s.pic) = (State::Picture, g.ring.end(), Some(snap::Pic::new(place)));
         fx.list.push(Effect::NeedPicture { link, sub, group: no });
     }
 
@@ -890,15 +897,6 @@ impl Links {
         if self.links.remove(&link).is_some_and(|l| l.paused) {
             self.pauses -= 1;
         }
-    }
-}
-
-/// The bytes of a one-step key's step: the list's bytes after its count.
-fn step_bytes(list: &[u8]) -> &[u8] {
-    let mut r = wire::num::Reader::new(list);
-    match r.varint() {
-        Ok(_) => r.rest(),
-        Err(_) => &[],
     }
 }
 

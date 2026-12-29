@@ -40,6 +40,8 @@ const PLANTS: &[(&str, &str)] = &[
     ("log-reader.4", "a_reader_starts_where_each_start_lies"),
     ("log-reader.5", "a_reader_ends_at_each_end"),
     ("log-reader.6", "a_reader_starts_where_each_start_lies"),
+    ("log-reader.7", "a_first_snap_below_a_row_holds_its_row"),
+    ("log-reader.7", "a_feed_below_a_row_begins_at_its_whole_value"),
     ("log-reader.8", "a_count_back_on_a_field_counts_its_changes"),
     ("positions.5", "a_reader_starts_where_each_start_lies"),
     ("positions.7", "a_reader_past_the_log_or_of_another_partition"),

@@ -257,7 +257,12 @@ impl Links {
             self.enqueue(link, sub, Item::Run(run));
             return;
         }
-        let item = Item::Run(run);
+        self.owe(link, sub, Item::Run(run));
+    }
+
+    /// An item for after the last part of a picture being written, counted
+    /// in its link's queue, apart as not on its way.
+    pub(crate) fn owe(&mut self, link: LinkId, sub: u64, item: Item) {
         let cost = item.cost();
         if !self.charge(link, cost) {
             return;
@@ -482,9 +487,18 @@ impl Links {
 
 /// Whether a subscription is owed each batch its group applies, from its
 /// place in the ring: a live one, and one whose picture is being written
-/// but a one-time read's, which ends after its picture.
+/// but a one-time read's, which ends after its picture, and a reader's
+/// that is not to be live after it.
 fn owed_runs(s: &crate::Sub) -> bool {
-    s.state == State::Live || (s.state == State::Picture && s.pic.is_some() && s.selector != wire::flow::ONE_READ)
+    s.state == State::Live || (s.state == State::Picture && owed_after(s))
+}
+
+/// Whether a subscription whose picture is being written is owed each
+/// batch: out of line, so a live one's batch is handed as before.
+#[cold]
+#[inline(never)]
+fn owed_after(s: &crate::Sub) -> bool {
+    s.pic.is_some() && s.selector != wire::flow::ONE_READ && !crate::reader::seeks(s)
 }
 
 /// A run's time step: its writer time less the last one sent on the
