@@ -1,0 +1,703 @@
+//! The log over a link (spec/LOG.md picks 2, 3 and 6 to 8): a log reader
+//! on a remote link, a `SUB` of selector 4 in mode 2, its lens, start and
+//! end in field 7.
+//!
+//! - **At once** it gets a `SNAP` of no row, one part, its place now; then
+//!   `DELTA`s as a partition's link gets them (its lens's partition's
+//!   part of each batch, `log-reader.6`), or whole batches for the root.
+//! - **Its start**: a place or `'earliest'` joins as the local reader
+//!   does (`join`, `log.rs`). A count back, a version or a time is looked
+//!   for (pick 6): the ring is walked back from now, then the log a top
+//!   part at a time ([`Ask::Top`]); a time is first found by a halving
+//!   search, one entry a probe ([`Ask::From`] of one), then walked back to,
+//!   so the walk has met every entry from the start on. A second `SNAP` of
+//!   no row tells the place before the start: each lens slot's lowest
+//!   sequence the walk met, less one, or its sequence now.
+//! - **Its end** (`log-reader.5`): the first batch past its place, after
+//!   its version's commit, or stamped past its time is not sent, and
+//!   `END` `end` follows the last that is.
+//! - **Its credit** (pick 8): its own window and the bytes framed since,
+//!   counted at each seal, where a reader is framed alone; past its window
+//!   it is framed nothing, but a message alone at 0. It never skips: a
+//!   batch the ring drops that it is owed is read from the log again, from
+//!   there, once it takes more (`subscribe.34`'s log half).
+
+use alloc::boxed::Box;
+use alloc::rc::Rc;
+use alloc::vec::Vec;
+use core::cell::{Cell, RefCell};
+
+use rule::rule;
+use wire::batch::read;
+use wire::change::Steps;
+use wire::code::END;
+use wire::flow::{begin_snap, end_snap, Start, Until, BAD_CURSOR};
+use wire::num::len64;
+use wire::record::{Body, Record};
+use wire::value::OBJECT;
+use wire::{Reader, Refused, Version};
+
+use crate::delta::{is_system, slot_of};
+use crate::effect::{Ask, Effect, Effects};
+use crate::log::Feed;
+use crate::part::{partition_of, Part, Run};
+use crate::queue::Item;
+use crate::ring::{Entry, Touched};
+use crate::{GroupNo, LinkId, Links, State, Sub, EPOCH};
+
+/// A log reader on a remote link.
+#[derive(Debug)]
+pub(crate) struct Read {
+    /// The lens's row key and field path, each a list of steps.
+    rows: Vec<u8>,
+    path: Vec<u8>,
+    /// The lens's slots: its partition's, or every slot of the group.
+    slots: Vec<u16>,
+    /// Where it ends.
+    end: Until<Vec<(u16, u64)>>,
+    /// Its window, from its first `CREDIT`, and the bytes framed since
+    /// that it has not freed.
+    window: Option<u64>,
+    out: u64,
+    /// Its start, while it is looked for.
+    seek: Option<Box<Seek>>,
+}
+
+/// A start being looked for.
+#[derive(Debug)]
+struct Seek {
+    find: Find,
+    /// For a count back from a place: each slot's sequence there. An
+    /// entry past it is walked but not counted.
+    from: Vec<(u16, u64)>,
+    /// Each lens slot's lowest sequence the walk met.
+    firsts: Vec<(u16, u64)>,
+    /// A commit that wrote a plain value above a field lens: its index, the
+    /// key it wrote and the value. It counts when the commit before it
+    /// wrote another there (`log-reader.8`).
+    pending: Option<(u64, Vec<u8>, Vec<u8>)>,
+    /// The index the top part asked is below, and the part as fed.
+    below: u64,
+    part: Vec<(u64, Vec<u8>)>,
+    started: bool,
+    /// A time's search: the first index it may be, and the first it is
+    /// not past.
+    lo: u64,
+    hi: u64,
+}
+
+/// What a walk looks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Find {
+    /// This many commits more that reached the lens.
+    Back(u64),
+    /// The commit that holds this slot's sequence.
+    Version(u16, u64),
+    /// The entry at this index.
+    Index(u64),
+    /// The first batch stamped after this time, by a search.
+    Time(u64),
+}
+
+/// What a walk found: the index its start is at, or a version whose
+/// record is of another partition.
+enum Found {
+    At(u64),
+    Other,
+}
+
+/// How a record stands to a lens.
+enum Reach<'a> {
+    /// At or below it.
+    In,
+    /// Above it, writing this value: none for a remove.
+    Above(Option<&'a [u8]>),
+}
+
+/// The steps of a list as kept.
+fn steps(list: &[u8]) -> Option<Steps<'_>> {
+    Reader::new(list).steps().ok()
+}
+
+/// How `rec` stands to the lens `rows` and `path`: none beside it.
+fn reach<'a>(rows: &[u8], path: &[u8], rec: &Record<'a>) -> Option<Reach<'a>> {
+    let Body::Change { change, .. } = rec.body else { return None };
+    let mut lens = steps(rows)?.chain(steps(path)?);
+    let mut key = change.rows().chain(change.path());
+    loop {
+        match (lens.next(), key.next()) {
+            (None, _) => return Some(Reach::In),
+            (Some(_), None) => return Some(Reach::Above(change.value())),
+            (Some(a), Some(b)) if a == b => {}
+            _ => return None,
+        }
+    }
+}
+
+impl Read {
+    /// Whether its credit holds it: past its window, with bytes not freed.
+    fn held(&self) -> bool {
+        self.window.is_some_and(|w| self.out >= w && self.out > 0)
+    }
+
+    /// Whether the batch `b` of `time` is past its end.
+    fn past_end(&self, b: &wire::batch::Batch<'_>, mask: u16) -> bool {
+        match &self.end {
+            Until::Never => false,
+            Until::Time(t) => b.head().time > *t,
+            Until::Place(p) => b
+                .records()
+                .any(|r| slot_of(&r, mask).is_some_and(|s| p.iter().any(|&(slot, q)| slot == s && r.seq > q))),
+            Until::Version(v) => {
+                let (slot, q) = (self.slots.first().copied().unwrap_or(0), v.seq());
+                let mut of = b.records().filter(|r| slot_of(r, mask) == Some(slot)).peekable();
+                of.peek().is_some() && of.all(|r| r.seq > q)
+            }
+        }
+    }
+}
+
+impl Links {
+    /// A log reader's `SUB` that passed `sub`'s checks: its first `SNAP`,
+    /// then its start (module head). A version of another partition, or
+    /// past its slot's last change, ends `bad-cursor` (pick 3).
+    pub(crate) fn read_start(
+        &mut self,
+        link: LinkId,
+        sub: u64,
+        no: GroupNo,
+        s: &wire::flow::Sub<'_>,
+        fx: &mut Effects,
+    ) {
+        let Some(body) = s.log.and_then(|b| b.read().ok()) else { return };
+        let Some(g) = self.groups.get(&no) else { return };
+        let Some(me) = self.subs.get(&(link, sub)) else { return };
+        let slots: Vec<u16> = if me.key.is_empty() { g.slots.clone() } else { alloc::vec![me.key_slot] };
+        let now: Vec<(u16, u64)> = slots.iter().map(|&s| (s, g.seen(s))).collect();
+        if let Start::Version(v) = body.start {
+            if v.epoch() != EPOCH || v.seq() > g.seen(me.key_slot) {
+                self.drop_sub(link, sub);
+                self.end_new(link, sub, no, BAD_CURSOR, None, fx);
+                return;
+            }
+        }
+        let end = match body.end {
+            Until::Place(p) if p.left() == 0 => Until::Place(now.clone()),
+            Until::Place(p) => Until::Place(p.into_iter().map(|(s, v)| (s, v.seq())).collect()),
+            Until::Never => Until::Never,
+            Until::Version(v) => Until::Version(v),
+            Until::Time(t) => Until::Time(t),
+        };
+        let read = Read {
+            rows: body.rows.bytes().to_vec(),
+            path: body.path.bytes().to_vec(),
+            slots,
+            end,
+            window: None,
+            out: 0,
+            seek: None,
+        };
+        if let Some(me) = self.subs.get_mut(&(link, sub)) {
+            me.read = Some(Box::new(read));
+            self.readers += 1;
+        }
+        self.read_snap(link, sub, &now);
+        let me_slot = self.subs.get(&(link, sub)).map_or(0, |s| s.key_slot);
+        let find = match body.start {
+            Start::Place => return self.join(link, sub, no, s.cursor, fx),
+            Start::Earliest => return self.need_log(link, sub, no, s.cursor, fx),
+            Start::Back(n) => Find::Back(n),
+            Start::Version(v) => Find::Version(me_slot, v.seq()),
+            Start::Time(t) => Find::Time(t),
+        };
+        let from = s.cursor.into_iter().map(|(slot, v)| (slot, v.seq())).collect();
+        self.seek(link, sub, find, from, fx);
+    }
+
+    /// A `SNAP` of no row, one part, at `place`, last on the reader's
+    /// queue.
+    fn read_snap(&mut self, link: LinkId, sub: u64, place: &[(u16, u64)]) {
+        let place: Vec<(u16, Version)> =
+            place.iter().filter_map(|&(s, q)| Version::new(EPOCH, q).ok().map(|v| (s, v))).collect();
+        let mut msg = Vec::new();
+        let at = begin_snap(&mut msg, sub, true, true, &place);
+        if end_snap(&mut msg, at, 0).is_ok() {
+            self.enqueue(link, sub, Item::Msg(msg));
+        }
+    }
+
+    /// The walk begins: the ring back from now, then the log below it; a
+    /// time is searched for first.
+    fn seek(&mut self, link: LinkId, sub: u64, find: Find, from: Vec<(u16, u64)>, fx: &mut Effects) {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let no = s.group;
+        let Some(g) = self.groups.get_mut(&no) else { return };
+        let Some(r) = s.read.as_mut() else { return };
+        let firsts = r.slots.iter().map(|&s| (s, u64::MAX)).collect();
+        let below = g.log_to();
+        let seek =
+            Seek { find, from, firsts, pending: None, below, part: Vec::new(), started: false, lo: 1, hi: below };
+        r.seek = Some(Box::new(seek));
+        s.state = State::Log;
+        g.join((link, sub), s.part());
+        if let Find::Time(t) = find {
+            // The ring's first batch stamped after the time; below the
+            // ring when that is its first, or it is empty, and the log
+            // holds entries below it; else none, and it starts now.
+            let at = g.ring.from(g.ring.first()).find(|e| e.time > t).map(|e| (e.index, e.n == g.ring.first()));
+            match at {
+                Some((index, false)) => self.seek_to(link, sub, Find::Index(index), fx),
+                Some((index, true)) if below <= 1 => self.seek_to(link, sub, Find::Index(index), fx),
+                Some(_) => self.probe(link, sub, fx),
+                None if g.ring.len() == 0 && below > 1 => self.probe(link, sub, fx),
+                None => {
+                    let now = g.ring.from(g.ring.first()).last().map_or(below, |e| e.index + 1);
+                    self.started_at(link, sub, now, fx);
+                }
+            }
+            return;
+        }
+        self.walk_ring(link, sub, fx);
+    }
+
+    /// The walk, given what it now looks for.
+    fn seek_to(&mut self, link: LinkId, sub: u64, find: Find, fx: &mut Effects) {
+        if let Some(k) = self.subs.get_mut(&(link, sub)).and_then(|s| s.read.as_mut()).and_then(|r| r.seek.as_mut()) {
+            k.find = find;
+        }
+        self.walk_ring(link, sub, fx);
+    }
+
+    /// The ring's entries, back from now: the start, or the log's top part
+    /// below the ring.
+    fn walk_ring(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
+        let Some(s) = self.subs.get(&(link, sub)) else { return };
+        let no = s.group;
+        let Some(g) = self.groups.get(&no) else { return };
+        let entries: Vec<Rc<Entry>> = g.ring.from(g.ring.first()).cloned().collect();
+        for e in entries.iter().rev() {
+            if let Some(found) = self.walk_one(link, sub, e.index, &e.batch) {
+                return self.found(link, sub, found, fx);
+            }
+        }
+        let to = self.groups.get(&no).map_or(0, crate::Group::log_to);
+        self.ask_top(link, sub, to, fx);
+    }
+
+    /// Asks the log's top part below `to`.
+    fn ask_top(&mut self, link: LinkId, sub: u64, to: u64, fx: &mut Effects) {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let Some(k) = s.read.as_mut().and_then(|r| r.seek.as_mut()) else { return };
+        (k.below, k.started) = (to, false);
+        k.part.clear();
+        fx.list.push(Effect::NeedLog { link, sub, group: s.group, to, ask: Ask::Top });
+    }
+
+    /// A time's next probe, or the walk to the index it found.
+    fn probe(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let Some(k) = s.read.as_mut().and_then(|r| r.seek.as_mut()) else { return };
+        if k.lo >= k.hi {
+            let at = k.lo;
+            return self.seek_to(link, sub, Find::Index(at), fx);
+        }
+        let mid = k.lo + (k.hi - k.lo) / 2;
+        (k.below, k.started) = (mid + 1, false);
+        k.part.clear();
+        fx.list.push(Effect::NeedLog { link, sub, group: s.group, to: mid + 1, ask: Ask::From(mid) });
+    }
+
+    /// One entry the walk meets, newest first: the index the reader
+    /// starts at, once found.
+    fn walk_one(&mut self, link: LinkId, sub: u64, index: u64, batch: &[u8]) -> Option<Found> {
+        let s = self.subs.get_mut(&(link, sub))?;
+        let mask = self.groups.get(&s.group)?.mask;
+        let (key, r) = (&s.key, s.read.as_mut()?);
+        let k = r.seek.as_mut()?;
+        let b = read(batch, &mut self.keys).ok()?;
+        let (mut reached, mut related, mut plain, mut holds, mut past) = (false, false, None, None, false);
+        for rec in b.records().filter(|rec| !is_system(rec)) {
+            let slot = slot_of(&rec, mask);
+            if let Some(f) = k.firsts.iter_mut().find(|f| Some(f.0) == slot) {
+                f.1 = f.1.min(rec.seq);
+            }
+            past |= k.from.iter().any(|&(s, q)| Some(s) == slot && rec.seq > q);
+            if matches!(k.find, Find::Version(s, q) if Some(s) == slot && rec.seq == q) {
+                // The version's record is the lens's partition's. Off, any
+                // partition's is taken.
+                holds = Some(rule!("positions.7", partition_of(&rec) == Some(&key[..]), off = true));
+            }
+            match reach(&r.rows, &r.path, &rec) {
+                Some(Reach::In) => (related, reached) = (true, true),
+                // On a field, an object from above counts; a plain value
+                // counts once the value before it is met. Off, any does.
+                Some(Reach::Above(v)) if !r.path.is_empty() && v.is_none_or(|v| v.first() != Some(&OBJECT)) => {
+                    related = true;
+                    if rule!("log-reader.8", true, off = false) {
+                        let Body::Change { change, .. } = rec.body else { continue };
+                        plain = Some((change.bytes().to_vec(), v.unwrap_or_default().to_vec()));
+                    } else {
+                        reached = true;
+                    }
+                }
+                Some(Reach::Above(_)) => (related, reached) = (true, true),
+                None => {}
+            }
+        }
+        match k.find {
+            Find::Index(at) => return (index <= at).then_some(Found::At(at)),
+            // A reader that starts from a version starts at the commit that
+            // holds it. Off, after it.
+            Find::Version(..) => {
+                return holds.map(|mine| {
+                    if mine {
+                        Found::At(rule!("positions.5", index, off = index + 1))
+                    } else {
+                        Found::Other
+                    }
+                });
+            }
+            Find::Back(_) | Find::Time(_) if past => return None,
+            _ => {}
+        }
+        // The commit before a pending plain value: the value differs.
+        if let Some((at, key, value)) = k.pending.take_if(|_| related) {
+            let same = !reached && plain.as_ref().is_some_and(|(k, v)| k[..] == key[..] && v[..] == value[..]);
+            if !same && count(k) {
+                return Some(Found::At(at));
+            }
+        }
+        // A count back counts the commits that reached the lens. Off, every
+        // commit counts.
+        if rule!("log-reader.1", reached, off = true) && count(k) {
+            return Some(Found::At(index));
+        }
+        if let Some((key, value)) = plain.filter(|_| !reached) {
+            k.pending = Some((index, key, value));
+        }
+        None
+    }
+
+    /// What the walk found: the start, or a version of another partition,
+    /// which ends `bad-cursor` (`positions.7`).
+    fn found(&mut self, link: LinkId, sub: u64, found: Found, fx: &mut Effects) {
+        match found {
+            Found::At(at) => self.started_at(link, sub, at, fx),
+            Found::Other => {
+                let Some(no) = self.subs.get(&(link, sub)).map(|s| s.group) else { return };
+                self.drop_sub(link, sub);
+                self.end_new(link, sub, no, BAD_CURSOR, None, fx);
+            }
+        }
+    }
+
+    /// The start is the entry at `index`: the second `SNAP`, then from the
+    /// ring, or from the log below it.
+    fn started_at(&mut self, link: LinkId, sub: u64, index: u64, fx: &mut Effects) {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let no = s.group;
+        let Some(g) = self.groups.get(&no) else { return };
+        let Some(k) = s.read.as_mut().and_then(|r| r.seek.take()) else { return };
+        let place: Vec<(u16, u64)> =
+            k.firsts.iter().map(|&(slot, q)| (slot, if q == u64::MAX { g.seen(slot) } else { q - 1 })).collect();
+        let (below, from) = (g.log_to(), g.ring.at_index(index));
+        self.read_snap(link, sub, &place);
+        if index >= below {
+            if let Some(s) = self.subs.get_mut(&(link, sub)) {
+                s.state = State::Live;
+            }
+            return self.catch_up(link, sub, no, from, fx);
+        }
+        self.feed_from(link, sub, index, fx);
+    }
+
+    /// The reader is fed the log from `index` up to the ring: each batch
+    /// from there goes up.
+    pub(crate) fn feed_from(&mut self, link: LinkId, sub: u64, index: u64, fx: &mut Effects) {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let Some(g) = self.groups.get(&s.group) else { return };
+        let to = g.log_to();
+        s.state = State::Log;
+        s.feed = Some(Feed { to, next: None, started: true, cursor: Vec::new(), from: index.max(1) });
+        fx.list.push(Effect::NeedLog { link, sub, group: s.group, to, ask: Ask::From(index.max(1)) });
+    }
+
+    /// Node's `LogFrom` for a reader whose start is looked for: the first
+    /// index of the part asked. A top part from the log's start is the
+    /// end of the walk: a count back too far starts there if the log was
+    /// never cut, and ends `expired` if it was (`log-reader.3`); a version
+    /// it did not meet ends `expired`.
+    #[inline(never)]
+    pub(crate) fn seek_from(&mut self, link: LinkId, sub: u64, first: u64, cut: bool, fx: &mut Effects) -> bool {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return false };
+        let no = s.group;
+        let Some(k) = s.read.as_mut().and_then(|r| r.seek.as_mut()) else { return false };
+        k.started = true;
+        if first < k.below {
+            return true;
+        }
+        match k.find {
+            Find::Time(_) => {
+                k.lo = k.lo.max(k.below);
+                self.probe(link, sub, fx);
+            }
+            Find::Version(..) => self.log_expired(link, sub, no, fx),
+            _ => {
+                // A plain value the walk met last counts: nothing was before.
+                if let Some((at, ..)) = k.pending.take() {
+                    if count(k) {
+                        self.started_at(link, sub, at, fx);
+                        return true;
+                    }
+                }
+                // Too few commits start at the log's start when it was never
+                // cut. Off, they do when it was.
+                if rule!("log-reader.3", !cut, off = true) {
+                    self.started_at(link, sub, first, fx);
+                } else {
+                    self.log_expired(link, sub, no, fx);
+                }
+            }
+        }
+        true
+    }
+
+    /// Node's `Past` for a reader whose start is looked for: a probe's
+    /// entry, or one of the top part, walked back once all of it came.
+    #[inline(never)]
+    pub(crate) fn seek_past(&mut self, link: LinkId, sub: u64, batch: &[u8], applied: u64, fx: &mut Effects) -> bool {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return false };
+        let Some(k) = s.read.as_mut().and_then(|r| r.seek.as_mut()) else { return false };
+        if !k.started || applied >= k.below {
+            return true;
+        }
+        if let Find::Time(t) = k.find {
+            // An entry of Raft's own, with no time, reads as past it.
+            let after = read(batch, &mut self.keys).map_or(true, |b| b.head().time > t);
+            // The search keeps the first batch stamped after the time within
+            // its bounds. Off, it takes the batch after it.
+            let after = rule!("log-reader.4", after, off = false);
+            if after {
+                k.hi = applied;
+            } else {
+                k.lo = applied + 1;
+            }
+            self.probe(link, sub, fx);
+            return true;
+        }
+        k.part.push((applied, batch.to_vec()));
+        if applied + 1 < k.below {
+            return true;
+        }
+        let part = core::mem::take(&mut k.part);
+        let first = part.first().map_or(k.below, |e| e.0);
+        for (index, batch) in part.iter().rev() {
+            if let Some(found) = self.walk_one(link, sub, *index, batch) {
+                self.found(link, sub, found, fx);
+                return true;
+            }
+        }
+        self.ask_top(link, sub, first, fx);
+        true
+    }
+
+    /// A batch fed from the log for a remote reader: its run, last on its
+    /// queue, or its end.
+    #[inline(never)]
+    pub(crate) fn read_past(&mut self, link: LinkId, sub: u64, batch: &[u8], index: u64) -> Result<(), Refused> {
+        let Some(s) = self.subs.get(&(link, sub)) else { return Ok(()) };
+        let Some(g) = self.groups.get(&s.group) else { return Ok(()) };
+        let mask = g.mask;
+        let b = read(batch, &mut self.keys)?;
+        if s.read.as_ref().is_some_and(|r| r.past_end(&b, mask)) {
+            self.read_end(link, sub);
+            return Ok(());
+        }
+        self.scratch.clear();
+        for rec in b.records() {
+            if let Some(slot) = slot_of(&rec, mask) {
+                self.scratch.push((slot, rec.seq, matches!(rec.body, Body::Change { .. })));
+            }
+        }
+        self.scratch.sort_unstable();
+        let mut touched: Vec<Touched> = Vec::new();
+        for &(slot, seq, change) in &self.scratch {
+            match touched.last_mut() {
+                Some(t) if t.slot == slot => t.take(seq, change),
+                _ => touched.push(Touched::new(slot, seq, change)),
+            }
+        }
+        let time = b.head().time;
+        let run = if let Some((key, slot)) = s.part() {
+            let (mut bytes, mut count) = (Vec::new(), 0u32);
+            for rec in b.records().filter(|r| partition_of(r) == Some(key)) {
+                bytes.extend_from_slice(rec.bytes);
+                count += 1;
+            }
+            Part::new(key, bytes, count, slot, &touched, time).map(Run::Part)
+        } else {
+            (!touched.is_empty()).then(|| {
+                Run::Whole(Rc::new(Entry {
+                    n: u64::MAX,
+                    index,
+                    batch: batch.to_vec(),
+                    checked: b.checked(),
+                    records_at: u64::from(wire::batch::HEAD),
+                    records_len: len64(b.records_bytes()),
+                    count: b.count(),
+                    time,
+                    touched,
+                    crc: Cell::new(None),
+                    parts: RefCell::new(Vec::new()),
+                    walked: Cell::new(0),
+                    cost: Cell::new(len64(batch)),
+                }))
+            })
+        };
+        if let Some(run) = run {
+            self.enqueue(link, sub, Item::Run(run));
+        }
+        Ok(())
+    }
+
+    /// The reader's end: `END` `end` after what waits for it.
+    fn read_end(&mut self, link: LinkId, sub: u64) {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        if s.read.take().is_some() {
+            self.readers -= 1;
+        }
+        s.state = State::Ending;
+        let (no, part) = (s.group, s.part().map(|p| p.0.to_vec()));
+        if let Some(g) = self.groups.get_mut(&no) {
+            g.leave((link, sub), part.as_deref());
+        }
+        // Its end is fixed at the call and stops it there. Off, it reads on.
+        if rule!("log-reader.5", true, off = false) {
+            self.queue_end(link, sub, END, None);
+        }
+    }
+
+    /// A remote reader's own `CREDIT` (pick 8): its first is its window,
+    /// each later one frees bytes.
+    #[inline(never)]
+    pub(crate) fn credit(&mut self, link: LinkId, sub: u64, bytes: u64) {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let Some(r) = s.read.as_mut() else { return };
+        match r.window {
+            None => r.window = Some(bytes),
+            Some(_) => r.out = r.out.saturating_sub(bytes),
+        }
+        s.note((link, sub), &mut self.due);
+    }
+
+    /// Whether a reader's feed of the log takes its next piece: always on
+    /// the local link; on a remote one while its queue holds no batch,
+    /// and neither its credit nor its link holds it.
+    #[must_use]
+    pub fn takes_log(&self, link: LinkId, sub: u64) -> bool {
+        let Some(s) = self.subs.get(&(link, sub)) else { return true };
+        let paused = self.links.get(&link).is_some_and(|l| l.paused);
+        link.local
+            || !(paused
+                || s.read.as_ref().is_some_and(|r| r.held())
+                || s.queue.iter().any(|i| matches!(i, Item::Run(_))))
+    }
+
+    /// The seal's readers: each one's end once the ring holds a batch past
+    /// it, then each framed alone, within what its credit leaves, and its
+    /// bytes counted. One its credit or its link holds is framed nothing.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn seal_readers(&mut self, due: &mut Vec<(LinkId, u64)>, fx: &mut Effects) {
+        let mut readers = Vec::new();
+        due.retain(|at| {
+            let reads = self.subs.get(at).is_some_and(|s| s.read.is_some());
+            if reads {
+                readers.push(*at);
+            }
+            !reads
+        });
+        for (link, sub) in readers {
+            self.ends_in_ring(link, sub);
+            let Some(s) = self.subs.get_mut(&(link, sub)) else { continue };
+            let room = s.read.as_ref().map(|r| r.window.map_or(u64::MAX, |w| w.saturating_sub(r.out)));
+            if s.read.as_ref().is_some_and(|r| r.held()) {
+                s.due = false;
+                continue;
+            }
+            if self.links.get(&link).is_some_and(|l| l.paused && !l.closing) {
+                self.due.push((link, sub));
+                continue;
+            }
+            let (budget, before) = (self.dials.frame_budget, self.links.get(&link).map_or(0, |l| l.sent));
+            self.dials.frame_budget = budget.min(room.unwrap_or(u64::MAX));
+            self.frame(link, &[(link, sub)], fx);
+            self.dials.frame_budget = budget;
+            let sent = self.links.get(&link).map_or(0, |l| l.sent).saturating_sub(before);
+            // Counted from its first `CREDIT` on, as a link's credit is.
+            if let Some(r) =
+                self.subs.get_mut(&(link, sub)).and_then(|s| s.read.as_mut()).filter(|r| r.window.is_some())
+            {
+                r.out = r.out.saturating_add(sent);
+            }
+        }
+    }
+
+    /// A live reader whose end lies in the ring: the batches before it go
+    /// to its queue, then `END` `end`.
+    fn ends_in_ring(&mut self, link: LinkId, sub: u64) {
+        let Some(s) = self.subs.get(&(link, sub)) else { return };
+        let (Some(r), Some(g)) = (s.read.as_ref(), self.groups.get(&s.group)) else { return };
+        if s.state != State::Live || matches!(r.end, Until::Never) {
+            return;
+        }
+        let mut runs = Vec::new();
+        let mut ends = false;
+        for e in g.ring.from(s.next) {
+            let Ok(b) = read(&e.batch, &mut self.keys) else { return };
+            if r.past_end(&b, g.mask) {
+                ends = true;
+                break;
+            }
+            runs.extend(Run::of(s, e, g));
+        }
+        if ends {
+            for run in runs {
+                self.enqueue(link, sub, Item::Run(run));
+            }
+            self.read_end(link, sub);
+        }
+    }
+}
+
+/// One commit more counted back: whether it is the start.
+fn count(k: &mut Seek) -> bool {
+    match &mut k.find {
+        Find::Back(n) => {
+            *n = n.saturating_sub(1);
+            *n == 0
+        }
+        _ => false,
+    }
+}
+
+/// Whether a ring's drop of the entry at `index`, which a live sub `s` is
+/// owed, is a reader's: it is read from the log again from there, so the
+/// reader never skips and its queue holds no copy (`subscribe.34`'s log
+/// half). Off, it is kept as a state link's run is.
+#[inline]
+pub(crate) fn dropped(s: &mut Sub, index: u64) -> bool {
+    s.read.is_some() && read_dropped(s, index)
+}
+
+#[cold]
+#[inline(never)]
+fn read_dropped(s: &mut Sub, index: u64) -> bool {
+    if !rule!("subscribe.34", true, off = false) {
+        return false;
+    }
+    // `log_dropped`, next, asks the log up to the ring's new first entry.
+    s.state = State::Log;
+    s.feed = Some(Feed { to: 0, next: None, started: true, cursor: Vec::new(), from: index.max(1) });
+    true
+}

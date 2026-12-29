@@ -185,6 +185,7 @@ impl Links {
             s.queue.clear();
             s.pic = None;
             s.state = State::Ending;
+            self.readers -= u32::from(s.read.take().is_some());
             let mut msg = Vec::new();
             let _ = put_end(&mut msg, sub, BACKPRESSURE, None, None);
             queued += len64(&msg);
@@ -230,6 +231,7 @@ impl Links {
             feed: None,
             pic: None,
             due: false,
+            read: None,
         };
         self.subs.insert((link, sub), s);
         self.queue_end(link, sub, code, earliest);
@@ -260,6 +262,9 @@ impl Links {
         let mut due = core::mem::take(&mut self.due);
         due.sort_unstable();
         due.dedup();
+        if self.readers > 0 {
+            self.seal_readers(&mut due, fx);
+        }
         for of in due.chunk_by(|x, y| x.0 == y.0) {
             // A paused link is framed nothing, so what it has waits listed;
             // one past its cap sends its `END`s and closes (spec/SURFACE.md
@@ -316,7 +321,7 @@ impl Links {
 
     /// One link's frame, from the subscriptions `due` on it, in the order
     /// of their numbers.
-    fn frame(&mut self, link: LinkId, due: &[(LinkId, u64)], fx: &mut Effects) {
+    pub(crate) fn frame(&mut self, link: LinkId, due: &[(LinkId, u64)], fx: &mut Effects) {
         let budget = self.dials.frame_budget;
         let first_piece = len64(&fx.pieces);
         let mut used = 0u64;

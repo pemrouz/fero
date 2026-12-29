@@ -3,9 +3,12 @@
 //! entries below the ring by Node, `LogFrom` then `Past`, and joins the
 //! ring once it has them all. Each names the rule or the pick it holds.
 
-use flow::{Cause, Dials, Effect, Effects, Input, Links, RingAt};
-use wire::flow::{EXPIRED, RETRY};
+use flow::{Ask, Cause, Dials, Effect, Effects, Input, Links, RingAt};
+use wire::change::{put_steps, Step};
+use wire::flow::{put_log_read, Start, Until, BAD_CURSOR, EXPIRED, RETRY};
 use wire::num::len64;
+use wire::num::{put_u64, put_varint};
+use wire::Version;
 
 use alloc::collections::BTreeMap;
 
@@ -751,4 +754,327 @@ fn seeded_log(r: &mut Seeds, cap: u64) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// L2's rows (spec/LOG.md): a log reader over a link.
+pub const ROWS: Table = &[
+    ("a_reader_starts_where_each_start_lies", a_reader_starts_where_each_start_lies),
+    ("a_reader_ends_at_each_end", a_reader_ends_at_each_end),
+    ("a_reader_past_the_log_or_of_another_partition", a_reader_past_the_log_or_of_another_partition),
+    ("a_count_back_on_a_field_counts_its_changes", a_count_back_on_a_field_counts_its_changes),
+    ("a_walk_back_holds_one_top_part", a_walk_back_holds_one_top_part),
+];
+
+/// L2 (spec/LOG.md picks 2, 3 and 6): a log reader over a link, against a
+/// model log. The group's batches, each at its index: one record each,
+/// partition `u1` then `u2` in turn, times `T + index`; a ring of one
+/// batch, so all but the last are below it.
+fn model(n: u64, ring_cap: u64) -> (Links, Vec<(u64, Vec<u8>)>) {
+    let mut l = links_with(Dials { ring_cap, ..Dials::default() });
+    load(&mut l, &[(slot("u1"), 0), (slot("u2"), 0)]);
+    let mut log = Vec::new();
+    for i in 1..=n {
+        let key = if i % 2 == 1 { "u1" } else { "u2" };
+        let b = batch(&[rec(i.div_ceil(2), key, i64::try_from(i).unwrap_or(0))], T + i);
+        apply_at(&mut l, &b, i);
+        log.push((i, b));
+    }
+    (l, log)
+}
+
+/// A log reader's `SUB` on link L1: selector 4, its lens a row key and a
+/// field path, its start and end.
+pub(super) fn reader(
+    l: &mut Links,
+    sub: u64,
+    lens: (&[&str], &[&str]),
+    start: Start,
+    end: Until<&[(u16, Version)]>,
+    cursor: &[(u16, u64)],
+) -> Effects {
+    let rows: Vec<Step<'_>> = lens.0.iter().map(|k| Step::Text(k)).collect();
+    let path: Vec<Step<'_>> = lens.1.iter().map(|k| Step::Text(k)).collect();
+    let cursor: Vec<(u16, Version)> = cursor.iter().map(|&(s, q)| (s, Version::new(0, q).unwrap())).collect();
+    let mut msg = Vec::new();
+    put_log_read(&mut msg, sub, &RES, G.group, &cursor, (&rows, &path), start, end).unwrap();
+    let s = wire::flow::sub(body(&msg)).unwrap();
+    step(l, Input::Sub { link: L1, group: G, sub: s })
+}
+
+/// What a step asked of the log, for each reader on L1.
+fn asks_of(fx: &Effects) -> Vec<(u64, u64, Ask)> {
+    fx.list
+        .iter()
+        .filter_map(|e| match e {
+            Effect::NeedLog { link, sub, to, ask, .. } if *link == L1 => Some((*sub, *to, *ask)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Seals until nothing more goes on L1, the network taking each frame:
+/// the messages framed.
+pub(super) fn drain(l: &mut Links) -> Result<Vec<Msg>, String> {
+    let mut msgs = Vec::new();
+    for _ in 0..1000 {
+        let fx = seal(l);
+        let Some(span) = pieces_of(&fx, L1) else { return Ok(msgs) };
+        msgs.extend(decode(&frame_of(&fx, L1)?)?);
+        step(l, Input::Sent { link: L1, bytes: fx.frame_len(span) });
+    }
+    Err("the link never drained".into())
+}
+
+/// Plays Node and `io` for the readers on L1, as `io` serves the asks
+/// (pick 5): a top part is the last `top` entries below its index, the
+/// log starts at `log`'s first with the cut's places `cut`, and a reader
+/// is fed only while it takes more (pick 8), else the link drains. Gives
+/// each message framed for L1.
+pub(super) fn serve(
+    l: &mut Links,
+    fx: &Effects,
+    log: &[(u64, Vec<u8>)],
+    cut: &[(u16, u64)],
+    top: usize,
+) -> Result<Vec<Msg>, String> {
+    let (slots, seqs): (Vec<u16>, Vec<u64>) = cut.iter().copied().unzip();
+    let mut asks = asks_of(fx);
+    let mut msgs = Vec::new();
+    for _ in 0..10_000 {
+        // A later ask of a reader replaces its earlier one, as in Node.
+        let ask = asks.iter().position(|a| l.takes_log(L1, a.0)).map(|k| asks.remove(k));
+        if let Some((sub, to, ask)) = ask.filter(|a| !asks.iter().any(|b| b.0 == a.0)) {
+            let below = log.iter().filter(|e| e.0 < to);
+            let window: Vec<&(u64, Vec<u8>)> = match ask {
+                Ask::Top => {
+                    let all: Vec<_> = below.collect();
+                    all[all.len().saturating_sub(top)..].to_vec()
+                }
+                Ask::From(i) => below.filter(|e| e.0 >= i).collect(),
+            };
+            let first = window.first().map_or(to, |e| e.0);
+            let mut fx = step(l, Input::LogFrom { link: L1, sub, first, slots: &slots, seqs: &seqs });
+            asks.extend(asks_of(&fx));
+            for (index, b) in window {
+                fx = step(l, Input::Past { link: L1, sub, batch: b, applied: *index });
+                asks.extend(asks_of(&fx));
+            }
+            continue;
+        }
+        let got = drain(l)?;
+        if got.is_empty() && (asks.is_empty() || ask.is_none()) {
+            return if asks.is_empty() { Ok(msgs) } else { Err(format!("asks wait: {asks:?}")) };
+        }
+        msgs.extend(got);
+    }
+    Err("the feed never ended".into())
+}
+
+/// The sequences of `u1`'s records a reader got, and its `SNAP`s' places
+/// of `u1`'s slot, in order, and its end's code.
+pub(super) fn got(msgs: &[Msg], sub: u64) -> (Vec<u64>, Vec<Option<u64>>, Option<u8>) {
+    let a = slot("u1");
+    let snaps = msgs
+        .iter()
+        .filter_map(|m| match m {
+            Msg::Snap { sub: s, first: true, last: true, place, rows, .. } if *s == sub && rows.is_empty() => {
+                Some(place.as_ref().and_then(|p| p.iter().find(|x| x.0 == a).map(|x| x.1)))
+            }
+            _ => None,
+        })
+        .collect();
+    let end = msgs.iter().find_map(|m| match m {
+        Msg::End { sub: s, code, .. } if *s == sub => Some(*code),
+        _ => None,
+    });
+    (seqs_of(msgs, sub), snaps, end)
+}
+
+/// A start, the reader's cursor, and the first sequence it gets.
+type Case<'a> = (Start, &'a [(u16, u64)], u64);
+
+/// A slot at a version.
+type Slot = (u16, Version);
+
+/// Each start against the model, in the ring and below it: a place, the
+/// earliest, a count back, a version and a time, on `u1`'s partition. The
+/// reader gets `u1`'s records from its start on, no other's, after a
+/// `SNAP` of no row at now's place, and a found start's `SNAP` at the
+/// place before it. Red with a commit beside the lens counted, a version's
+/// start after its commit, or a time's search a batch off.
+fn a_reader_starts_where_each_start_lies() -> Result<(), String> {
+    let u1 = (&["u1"][..], &[][..]);
+    // u1's records are at odd indexes 1 to 19, sequences 1 to 10.
+    let cases: [Case<'_>; 9] = [
+        (Start::Place, &[(slot("u1"), 4)], 5),
+        (Start::Earliest, &[], 1),
+        (Start::Back(1), &[], 10),
+        (Start::Back(3), &[], 8),
+        (Start::Back(2), &[(slot("u1"), 6)], 5),
+        (Start::Version(Version::new(0, 7).unwrap()), &[], 7),
+        (Start::Version(Version::new(0, 10).unwrap()), &[], 10),
+        (Start::Time(T + 12), &[], 7),
+        (Start::Time(T + 18), &[], 10),
+    ];
+    for ring in [1 << 20, 1] {
+        for (k, (start, cursor, first)) in cases.into_iter().enumerate() {
+            let (mut l, log) = model(20, ring);
+            let fx = reader(&mut l, 1, u1, start, Until::Never, cursor);
+            let (seqs, snaps, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
+            let want: Vec<u64> = (first..=10).collect();
+            check(seqs == want, &format!("case {k}, ring {ring}: got {seqs:?}, want {want:?}"))?;
+            check(end.is_none(), &format!("case {k}: ended {end:?}"))?;
+            check(snaps.first() == Some(&Some(10)), &format!("case {k}: the first SNAP {snaps:?}"))?;
+            let found = matches!(start, Start::Back(_) | Start::Version(_) | Start::Time(_));
+            let second = if found { vec![Some(10), Some(first - 1)] } else { vec![Some(10)] };
+            check(snaps == second, &format!("case {k}, ring {ring}: the SNAPs {snaps:?}, want {second:?}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// `END` `end` at each end: a place, after a version's commit, and before
+/// the first batch stamped past a time; in the ring and below it. Red
+/// with an end a batch late.
+fn a_reader_ends_at_each_end() -> Result<(), String> {
+    let a = slot("u1");
+    let at = |q| [(a, Version::new(0, q).unwrap())];
+    let (p6, v8) = (at(6), Version::new(0, 8).unwrap());
+    let cases: [(Until<&[Slot]>, u64); 3] = [(Until::Place(&p6), 6), (Until::Version(v8), 8), (Until::Time(T + 9), 5)];
+    for ring in [1 << 20, 1] {
+        for (end, last) in cases {
+            let (mut l, log) = model(20, ring);
+            let fx = reader(&mut l, 1, (&["u1"], &[]), Start::Earliest, end, &[]);
+            let (seqs, _, code) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
+            let want: Vec<u64> = (1..=last).collect();
+            check(seqs == want && code == Some(wire::code::END), &format!("{end:?}: {seqs:?} then {code:?}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// A count back past what the log keeps: from the log's start when it was
+/// never cut; `expired` past a cut (`log-reader.3`). A version of another
+/// partition in its slot, or past its slot's last change, ends
+/// `bad-cursor` (pick 3, `positions.7`).
+fn a_reader_past_the_log_or_of_another_partition() -> Result<(), String> {
+    let (mut l, log) = model(20, 1);
+    let fx = reader(&mut l, 1, (&["u1"], &[]), Start::Back(40), Until::Never, &[]);
+    let (seqs, _, end) = got(&serve(&mut l, &fx, &log, &[], 3)?, 1);
+    check(seqs == (1..=10).collect::<Vec<_>>() && end.is_none(), &format!("never cut: {seqs:?}, {end:?}"))?;
+    let (mut l, log) = model(20, 1);
+    let fx = reader(&mut l, 1, (&["u1"], &[]), Start::Back(40), Until::Never, &[]);
+    let (seqs, _, end) = got(&serve(&mut l, &fx, &log[6..], &[(slot("u1"), 3)], 3)?, 1);
+    check(seqs.is_empty() && end == Some(EXPIRED), &format!("cut: {seqs:?}, {end:?}"))?;
+    // `twin`'s records share u1's slot: its sequence 2 is not u1's.
+    let (u1, other) = ("u1", twin("u1"));
+    let mut l = links();
+    load(&mut l, &[(slot(u1), 0)]);
+    for (i, key) in [u1, &other, u1].into_iter().enumerate() {
+        let i = u64::try_from(i).unwrap_or(0) + 1;
+        apply_at(&mut l, &batch(&[rec(i, key, 1)], T + i), i);
+    }
+    for (q, code) in [(2, BAD_CURSOR), (9, BAD_CURSOR)] {
+        let fx = reader(&mut l, q, (&[u1], &[]), Start::Version(Version::new(0, q).unwrap()), Until::Never, &[]);
+        let (_, _, end) = got(&serve(&mut l, &fx, &[], &[], 2)?, q);
+        check(end == Some(code), &format!("version {q}: {end:?}"))?;
+    }
+    Ok(())
+}
+
+/// A record of partition `key` at field path `path`, writing `value`, at
+/// sequence `seq`.
+fn rec_at(seq: u64, key: &str, path: &[&str], value: &[u8]) -> Vec<u8> {
+    let mut rest = vec![0u8];
+    put_varint(&mut rest, seq);
+    put_u64(&mut rest, 9);
+    put_varint(&mut rest, seq);
+    put_varint(&mut rest, seq);
+    put_steps(&mut rest, &[Step::Text(key)]);
+    let path: Vec<Step<'_>> = path.iter().map(|k| Step::Text(k)).collect();
+    put_steps(&mut rest, &path);
+    rest.extend_from_slice(value);
+    let mut out = Vec::new();
+    put_varint(&mut out, len64(&rest));
+    out.extend_from_slice(&rest);
+    out
+}
+
+/// A count back on a field (`log-reader.8`): a record at or below it
+/// counts, as does an object from above; a record beside it does not; a
+/// plain value from above counts when it differs from the value before.
+/// Red with a commit beside the lens counted, or a field's equal value
+/// counted.
+fn a_count_back_on_a_field_counts_its_changes() -> Result<(), String> {
+    let obj = [8u8, 0];
+    // Newest last: seq 6 at the field, 5 beside it, 4 the same plain value
+    // as 3 above it, 2 another plain value, 1 an object from above.
+    let recs: [Vec<u8>; 6] = [
+        rec_at(1, "u1", &[], &obj),
+        rec_at(2, "u1", &[], &int(4)),
+        rec_at(3, "u1", &[], &int(5)),
+        rec_at(4, "u1", &[], &int(5)),
+        rec_at(5, "u1", &["b"], &int(1)),
+        rec_at(6, "u1", &["a"], &int(1)),
+    ];
+    // Back 1: seq 6. Back 2: seq 3, as 4 and 5 count not. Back 3: seq 2.
+    for ring in [1 << 20, 1] {
+        for (n, first) in [(1, 6), (2, 3), (3, 2), (4, 1)] {
+            let mut l = links_with(Dials { ring_cap: ring, ..Dials::default() });
+            load(&mut l, &[(slot("u1"), 0)]);
+            let mut log = Vec::new();
+            for (i, r) in (1u64..).zip(&recs) {
+                let b = batch(core::slice::from_ref(r), T + i);
+                apply_at(&mut l, &b, i);
+                log.push((i, b));
+            }
+            let fx = reader(&mut l, 1, (&["u1"], &["a"]), Start::Back(n), Until::Never, &[]);
+            let (seqs, _, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
+            let want: Vec<u64> = (first..=6).collect();
+            check(seqs == want && end.is_none(), &format!("back {n}, ring {ring}: {seqs:?} {end:?}, want {want:?}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// `Err(why)` unless `ok`.
+fn check(ok: bool, why: &str) -> Result<(), String> {
+    if ok {
+        Ok(())
+    } else {
+        Err(why.into())
+    }
+}
+
+/// The bound (spec/LOG.md, "The lines"): a count back below the ring walks
+/// the log a top part at a time. Each ask is a top part below the first
+/// index of the one before, asked only once that one is walked, so one
+/// ask waits at a time and the reader's queue holds nothing till the
+/// start is found. Red with a top part asked before the last was walked.
+fn a_walk_back_holds_one_top_part() -> Result<(), String> {
+    let (mut l, log) = model(40, 1);
+    let mut fx = reader(&mut l, 1, (&["u1"], &[]), Start::Back(15), Until::Never, &[]);
+    drain(&mut l)?;
+    let mut below = 40;
+    for _ in 0..40 {
+        let asks = asks_of(&fx);
+        check(asks.len() == 1, &format!("one ask at a time: {asks:?}"))?;
+        let (_, to, ask) = asks[0];
+        if ask != Ask::Top {
+            // The start is found: u1's 15th commit back is sequence 6, at 11.
+            check((to, ask) == (40, Ask::From(11)), &format!("the feed from the start: {asks:?}"))?;
+            return Ok(());
+        }
+        check(to == below, &format!("a top part below {below}: {to}"))?;
+        check(l.waiting(L1) == 0, "nothing queued while the walk goes on")?;
+        let part: Vec<&(u64, Vec<u8>)> = log.iter().filter(|e| e.0 < to).rev().take(3).collect();
+        let first = part.last().map_or(to, |e| e.0);
+        fx = step(&mut l, Input::LogFrom { link: L1, sub: 1, first, slots: &[], seqs: &[] });
+        for (index, b) in part.into_iter().rev() {
+            check(asks_of(&fx).is_empty(), "no ask before the part is walked")?;
+            fx = step(&mut l, Input::Past { link: L1, sub: 1, batch: b, applied: *index });
+        }
+        below = first;
+    }
+    Err("the walk never found its start".into())
 }

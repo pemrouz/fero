@@ -1,6 +1,7 @@
 //! The F-flow event table (client DESIGN 5.3): every row green, then each
 //! of flow's rule markers switched off in turn (`rule::plants`; client
-//! DESIGN 4.2 and 5.4). The rows are in `common/rows.rs`.
+//! DESIGN 4.2 and 5.4). The rows are in `common/rows.rs` and the tables
+//! beside it.
 
 extern crate alloc;
 
@@ -33,6 +34,15 @@ const PLANTS: &[(&str, &str)] = &[
     ("positions.1", "partition_gets_its_records_only"),
     ("subscribe.33", "a_paused_link_frames_nothing"),
     ("subscribe.34", "a_drop_while_paused_skips_and_frees_the_owed_runs"),
+    ("subscribe.34", "a_reader_on_a_paused_link_reads_what_the_ring_dropped"),
+    ("log-reader.1", "a_reader_starts_where_each_start_lies"),
+    ("log-reader.3", "a_reader_past_the_log_or_of_another_partition"),
+    ("log-reader.4", "a_reader_starts_where_each_start_lies"),
+    ("log-reader.5", "a_reader_ends_at_each_end"),
+    ("log-reader.6", "a_reader_starts_where_each_start_lies"),
+    ("log-reader.8", "a_count_back_on_a_field_counts_its_changes"),
+    ("positions.5", "a_reader_starts_where_each_start_lies"),
+    ("positions.7", "a_reader_past_the_log_or_of_another_partition"),
 ];
 
 #[test]
@@ -40,7 +50,7 @@ fn every_row_is_green_and_each_marker_bites() {
     let plants = Plants {
         src: concat!(env!("CARGO_MANIFEST_DIR"), "/src"),
         plants: PLANTS,
-        tables: &[common::rows::ROWS, common::churn::ROWS, common::pause::ROWS],
+        tables: &[common::rows::ROWS, common::churn::ROWS, common::pause::ROWS, common::log::ROWS],
         ..Plants::NONE
     };
     plants.check();

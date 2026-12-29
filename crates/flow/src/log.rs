@@ -43,12 +43,13 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::batch::read;
-use wire::flow::EXPIRED;
+use wire::flow::{EXPIRED, PARTITION};
 use wire::num::ix;
 use wire::{Refused, Version};
 
 use crate::delta::{is_system, slot_of};
 use crate::effect::{Ask, Cause, Effect, Effects};
+use crate::part::partition_of;
 use crate::{GroupNo, LinkId, Links, State, EPOCH};
 
 /// A log reader's feed, while it reads below the ring.
@@ -64,6 +65,9 @@ pub(crate) struct Feed {
     /// The reader's cursor, each slot it names with its sequence, rising
     /// by slot.
     pub(crate) cursor: Vec<(u16, u64)>,
+    /// The index it reads from, a remote reader's (`reader.rs`); 0 from
+    /// the log's start, past its cursor.
+    pub(crate) from: u64,
 }
 
 impl Feed {
@@ -92,7 +96,7 @@ impl Links {
         seqs.dedup_by_key(|c| c.0);
         let to = g.log_to();
         s.state = State::Log;
-        s.feed = Some(Feed { to, next: None, started: false, cursor: seqs });
+        s.feed = Some(Feed { to, next: None, started: false, cursor: seqs, from: 0 });
         g.join((link, sub), s.part());
         fx.list.push(Effect::NeedLog { link, sub, group: no, to, ask: Ask::From(0) });
     }
@@ -108,9 +112,20 @@ impl Links {
         seqs: &[u64],
         fx: &mut Effects,
     ) {
+        if self.seek_from(link, sub, first, !slots.is_empty(), fx) {
+            return;
+        }
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let no = s.group;
         let (State::Log, Some(f)) = (s.state, s.feed.as_mut()) else { return };
+        // A feed from an index is fed from it, or the log no longer holds
+        // it.
+        if f.from > 0 && f.next.is_none() {
+            if first > f.from {
+                return self.log_expired(link, sub, no, fx);
+            }
+            f.next = Some(first);
+        }
         // The cut's places, each one a version can name, one for each
         // slot; else flow cannot read them, and the reader ends `retry`.
         let cut: Result<Vec<(u16, Version)>, Refused> = if slots.len() == seqs.len() {
@@ -155,6 +170,9 @@ impl Links {
     /// Node's `Past`: the committed entry at log index `applied`, below the
     /// ring.
     pub(crate) fn past(&mut self, link: LinkId, sub: u64, batch: &[u8], applied: u64, fx: &mut Effects) {
+        if self.seek_past(link, sub, batch, applied, fx) {
+            return;
+        }
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let no = s.group;
         let (State::Log, Some(f)) = (s.state, s.feed.as_mut()) else { return };
@@ -170,6 +188,7 @@ impl Links {
             return;
         }
         f.next = Some(next + 1);
+        let to = f.to;
         if !batch.is_empty() {
             let mask = self.groups.get(&no).map_or(0, |g| g.mask);
             match read(batch, &mut self.keys) {
@@ -177,15 +196,29 @@ impl Links {
                 // in the ring (`delta.rs`).
                 Ok(b) if b.records().all(|r| is_system(&r)) => {}
                 Ok(b) => {
+                    // A remote partition reader starts at its own
+                    // partition's first record past its cursor, which names
+                    // its slot alone.
+                    let key = (!link.local && s.selector == PARTITION).then_some(s.key.as_slice());
                     if !f.started {
-                        f.started = b.records().any(|r| slot_of(&r, mask).is_some_and(|slot| r.seq > f.at(slot)));
+                        f.started = b.records().any(|r| {
+                            key.is_none_or(|k| partition_of(&r) == Some(k))
+                                && slot_of(&r, mask).is_some_and(|slot| r.seq > f.at(slot))
+                        });
                     }
                     // Each fed batch from the first with a record past the
                     // cursor goes up whole. Off, none does.
-                    if f.started {
+                    let up = f.started;
+                    if up && link.local {
                         rule!("subscribe.6", {
                             fx.list.push(Effect::Past { link, sub });
                         });
+                    }
+                    // A remote reader's batch goes to its queue as its run.
+                    if up && !link.local {
+                        if let Err(why) = self.read_past(link, sub, batch, applied) {
+                            fx.list.push(Effect::Fault { group: no, why: Cause::Bytes(why) });
+                        }
                     }
                 }
                 Err(why) => {
@@ -195,7 +228,7 @@ impl Links {
                 }
             }
         }
-        if next + 1 >= f.to {
+        if next + 1 >= to {
             self.log_join(link, sub, fx);
         }
     }
@@ -211,7 +244,7 @@ impl Links {
             let (State::Log, Some(f)) = (s.state, s.feed.as_mut()) else { continue };
             if to > f.to {
                 f.to = to;
-                fx.list.push(Effect::NeedLog { link, sub, group: no, to, ask: Ask::From(0) });
+                fx.list.push(Effect::NeedLog { link, sub, group: no, to, ask: Ask::From(f.from) });
             }
         }
     }

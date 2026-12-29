@@ -6,13 +6,14 @@
 //! for it; a picture under way is kept and counts as before, so a reader
 //! too slow for it is still cut at the cap.
 
-use flow::{Dials, Effect, Input};
-use wire::flow::BACKPRESSURE;
+use flow::{Dials, Effect, Effects, Input};
+use wire::flow::{Start, Until, BACKPRESSURE};
 
+use super::log::{drain, reader, serve};
 use super::rows::{seqs_of, u1};
 use super::{
-    apply, batch, decode, frame_of, held, hold, joined, kinds, links, links_with, load, part_sub, picture, pieces_of,
-    rec, same, seal, sealed, slot, step, sub, Msg, Table, L1, L2, T,
+    apply, apply_at, batch, decode, frame_of, held, hold, joined, kinds, links, links_with, load, part_sub, picture,
+    pieces_of, rec, same, seal, sealed, slot, step, sub, Msg, Table, L1, L2, T,
 };
 
 pub const ROWS: Table = &[
@@ -21,6 +22,8 @@ pub const ROWS: Table = &[
     ("a_drop_skips_on_the_paused_link_alone", a_drop_skips_on_the_paused_link_alone),
     ("a_drop_of_another_partition_skips_nothing", a_drop_of_another_partition_skips_nothing),
     ("a_picture_under_way_is_cut_at_the_cap", a_picture_under_way_is_cut_at_the_cap),
+    ("a_reader_past_its_credit_is_framed_nothing", a_reader_past_its_credit_is_framed_nothing),
+    ("a_reader_on_a_paused_link_reads_what_the_ring_dropped", a_reader_on_a_paused_link_reads_what_the_ring_dropped),
 ];
 
 /// Form 13 holds a link's runs in the ring and counts nothing for them;
@@ -143,4 +146,56 @@ fn a_picture_under_way_is_cut_at_the_cap() -> Result<(), String> {
     let close = fx.list.iter().position(|e| *e == Effect::Close { link: L1 });
     let frame = fx.list.iter().position(|e| matches!(e, Effect::Frame { link: L1, .. }));
     hold(close.is_some() && frame < close, "the link closes after its frame")
+}
+
+/// L3 (spec/LOG.md pick 8): a log reader's own credit. Its first `CREDIT`
+/// is its window; past it the reader is framed nothing, but a message
+/// alone while nothing is out, so a window of 0 admits one; each later
+/// `CREDIT` frees bytes. Red with a window of 0 admitting nothing.
+fn a_reader_past_its_credit_is_framed_nothing() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    reader(&mut l, 1, (&["u1"], &[]), Start::Place, Until::Never, &[(a, 0)]);
+    same("the first SNAP, before any credit", drain(&mut l)?.len(), 1)?;
+    step(&mut l, Input::Credit { link: L1, sub: 1, bytes: 0 });
+    for seq in 1..=3 {
+        apply(&mut l, &u1(seq, T));
+    }
+    same("a message alone at 0", seqs_of(&drain(&mut l)?, 1), vec![1])?;
+    step(&mut l, Input::Credit { link: L1, sub: 1, bytes: 1 });
+    same("past its credit, nothing", seqs_of(&drain(&mut l)?, 1), Vec::<u64>::new())?;
+    step(&mut l, Input::Credit { link: L1, sub: 1, bytes: 1 << 20 });
+    same("all of it freed, one more", seqs_of(&drain(&mut l)?, 1), vec![2])?;
+    step(&mut l, Input::Credit { link: L1, sub: 1, bytes: 1 << 20 });
+    same("then the next", seqs_of(&drain(&mut l)?, 1), vec![3])
+}
+
+/// A log reader on a paused link never skips (`subscribe.34`'s log
+/// half): a batch the ring drops that it is owed is not copied to its
+/// queue, and at form 14 it reads that from the log, from its place, each
+/// record once and in order; a state sub beside it skips. Red with the
+/// reader skipping, or the dropped batch copied to its queue.
+fn a_reader_on_a_paused_link_reads_what_the_ring_dropped() -> Result<(), String> {
+    let mut l = links_with(Dials { ring_cap: held(&u1(1, T)), ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 2, &[(a, 0)]);
+    reader(&mut l, 1, (&["u1"], &[]), Start::Place, Until::Never, &[(a, 0)]);
+    drain(&mut l)?;
+    step(&mut l, Input::Paused { link: L1 });
+    let (mut log, mut asks) = (Vec::new(), Effects::new());
+    for seq in 1..=4 {
+        let b = u1(seq, T);
+        asks.list.extend(apply_at(&mut l, &b, seq).list);
+        log.push((seq, b));
+    }
+    same("the dropped batches wait in no queue", l.waiting(L1), 0)?;
+    hold(!l.takes_log(L1, 1), "a paused reader takes nothing from the log")?;
+    asks.list.extend(step(&mut l, Input::Go { link: L1 }).list);
+    hold(asks.list.iter().any(|e| matches!(e, Effect::NeedPicture { sub: 2, .. })), "the state sub skips")?;
+    let msgs = serve(&mut l, &asks, &log, &[], 2)?;
+    same("the reader gets each record once, in order", seqs_of(&msgs, 1), vec![1, 2, 3, 4])?;
+    apply_at(&mut l, &u1(5, T), 5);
+    same("then the ring's next", seqs_of(&drain(&mut l)?, 1), vec![5])
 }

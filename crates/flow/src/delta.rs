@@ -242,10 +242,10 @@ impl Links {
             });
         }
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
-        let Some(g) = self.groups.get(&s.group) else { return };
-        if link.local || !owed_runs(s) || s.next != d.n {
+        if link.local || !owed_runs(s) || s.next != d.n || crate::reader::dropped(s, d.index) {
             return;
         }
+        let Some(g) = self.groups.get(&s.group) else { return };
         s.next = d.n + 1;
         let Some(run) = Run::of(s, d, g) else { return };
         if s.state == State::Live {
@@ -281,7 +281,7 @@ impl Links {
         }
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let Some(g) = self.groups.get(&s.group) else { return };
-        if s.state != State::Live || s.next != d.n {
+        if s.state != State::Live || s.next != d.n || s.read.is_some() {
             return;
         }
         s.next = d.n + 1;
