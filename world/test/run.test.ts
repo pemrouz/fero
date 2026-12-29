@@ -106,6 +106,21 @@ test('directory seed 131 under group: the calm waits for a client\'s lookup due 
   }
 })
 
+test('churn seed 768 under group: a take made ahead that lets a row go pays the turn it wakes', async () => {
+  const r = new Runner(module, readArgs(['--threads', 'group'], {}))
+  try {
+    await r.load()
+    // Red before: server 0's thread 4 took two `APPEND`s at tick 131. The first woke the main thread
+    // and its take was made ahead; the second woke it again, its group owing a notice, while that
+    // take waited for form 25. The row was removed before the next take made ahead, which let it go
+    // and gave no item (spec/SURFACE.md 5.15), and the world counted rows let go only inside the
+    // take's call, so it judged that take's turn woken to nothing.
+    await r.seed('churn', 768)
+  } finally {
+    r.close()
+  }
+})
+
 test('short seed 12: client 0\'s stop does not take a session whose register was refused disk-full', async () => {
   // A low `#sessions` refused its first register `disk-full`; the stop must not take that session,
   // which has no lease to lapse (spec/HEAL.md 5.1).
