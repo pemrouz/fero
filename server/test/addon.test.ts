@@ -25,8 +25,8 @@ import { port, repo, until } from './real.ts'
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-addon-'))
 process.on('exit', () => { fs.rmSync(scratch, { recursive: true, force: true }) })
 
-/** A group row of call 4 (SHAPES 10.5, slice 1's least). */
-interface GroupRow { id: string, group: number, role: number, term: number, leader: number, commit: number, applied: number }
+/** A group row of call 4 (SHAPES 10.5's least). */
+interface GroupRow { id: string, group: number, role: number, term: number, leader: number, commit: number, applied: number, voters: number, learners: number }
 
 /** Call 4's rows: the journal's durable mark, each group's row, each member link up. */
 const health = (): { durable: number | null, groups: GroupRow[], links: number[] } => {
@@ -40,7 +40,7 @@ const health = (): { durable: number | null, groups: GroupRow[], links: number[]
     if (kind === 3) out.durable = body.varint()
     else if (kind === 1) {
       const id = hex(body.take(16))
-      out.groups.push({ id, group: body.u16(), role: body.u8(), term: body.varint(), leader: body.varint(), commit: body.varint(), applied: body.varint() })
+      out.groups.push({ id, group: body.u16(), role: body.u8(), term: body.varint(), leader: body.varint(), commit: body.varint(), applied: body.varint(), voters: body.u8(), learners: body.u8() })
     } else if (kind === 2) out.links.push(body.u32())
     else throw new Error(`addon test: a health row of kind ${kind}`)
     assert.ok(body.done(), `a health row of kind ${kind} read whole`)
@@ -99,6 +99,7 @@ test('outside a world the addon starts one server; its take room is one external
   const h = health()
   assert.ok(h.durable !== null, 'the journal row comes first')
   assert.deepEqual(h.links, [], 'one host: no member link')
+  assert.ok(h.groups.every((g) => g.voters === 1 && g.learners === 0), 'one host: each group names one voter and no learner')
   // A buffer over a SharedArrayBuffer, which another thread may write during the call, is refused.
   assert.throws(() => line().health(new Uint8Array(new SharedArrayBuffer(64))), /a Uint8Array over a SharedArrayBuffer/)
 })
