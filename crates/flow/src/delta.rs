@@ -263,13 +263,14 @@ impl Links {
     /// as a run, skips to the newest state (spec/SURFACE.md 5.19 pick 5).
     /// Its runs go, their bytes with them, it is owed nothing more, and it
     /// takes a fresh picture at form 14. Owed a batch that is no run for
-    /// it, it only passes it, as `keep` does. Out of line, and only asked
-    /// while some link is paused, so a batch's steps are built as they were
-    /// before pacing.
+    /// it, it only passes it, as `keep` does. The local link is never
+    /// paused: the kernel's forms name remote links. Out of line, and only
+    /// asked while some link is paused, so a batch's steps are built as
+    /// they were before pacing.
     #[cold]
     #[inline(never)]
     fn skip(&mut self, link: LinkId, sub: u64, d: &Rc<Entry>) {
-        if link.local || !self.links.get(&link).is_some_and(|l| l.paused) {
+        if !self.links.get(&link).is_some_and(|l| l.paused) {
             return;
         }
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
