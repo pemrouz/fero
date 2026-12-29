@@ -133,7 +133,8 @@ pub enum Refused {
     /// slot there than here.
     StepTooBig,
     /// A key whose row key has no step: every change names a row, its
-    /// partition first (`record-key.1`).
+    /// partition first (`record-key.1`); or a log read's lens with a field
+    /// path and no row key (SHAPES 7.6).
     EmptyKey,
     /// A code a reader must understand and this one does not know yet:
     /// change type 3, record kind 4 (a system record, which only its own
@@ -193,10 +194,10 @@ pub enum Refused {
     /// disk id (7.3 `HELLO` fields 5 and 7), a
     /// hint's fields 3, 6, 7, 10 and 19, a write's or a hint's path, a root
     /// call's fields 6, 7 and 10, an ask's or an answer's stage of 1 or 2,
-    /// not built yet (7.5, 11.6), a `CREDIT`'s sub number (7.6, `links.3`;
-    /// 0 is the link's), a resource check answer's method count,
+    /// not built yet (7.5, 11.6), a resource check answer's method count,
     /// and a layout run's slot version (7.5 field 12), until the slices
-    /// that give them their bytes. A hint's field 13, its count, is
+    /// that give them their bytes; and a log reader's `CREDIT` where a
+    /// link's is read. A hint's field 13, its count, is
     /// [`Refused::BadCount`].
     NotZero,
     /// A frame whose body is past the cap its reader's caller gives (SHAPES
@@ -218,19 +219,23 @@ pub enum Refused {
     /// A code its field does not name: a `HELLO`'s role, an ask's kind (3,
     /// an `alter`, and 4, a recover, have no fields drawn yet), a stage, an
     /// `ANSWER`'s code (0 or one 11.7 names), a selector kind other than 1
-    /// to 3, a mode, a partition's link or a one-time read in log mode, a
-    /// picture's format, an `END`'s code, a cursor's format (SHAPES 3.3, 7,
-    /// 11), or a group's leader hint past its members.
+    /// to 4, a mode, a partition's link or a one-time read in log mode, a
+    /// log read in state mode, its start or end past those drawn or a
+    /// version or count back on the root, a picture's format, an `END`'s
+    /// code, a cursor's format (SHAPES 3.3, 7, 11), or a group's leader
+    /// hint past its members.
     BadCode,
     /// A cursor's slots not in their one legal form (SHAPES 3.3): a count
     /// past 4,096, slots that do not strictly rise, a count of 0 where the
     /// shape gives at least one slot, or more than one slot in a
-    /// partition's `SUB` (7.6 field 6).
+    /// partition's `SUB` (7.6 field 6); or a log read's place in field 6
+    /// beside a start of its own.
     BadCursor,
     /// An ask whose count of writes does not fit its kind (SHAPES 7.5 field
     /// 13): 1 for a write, 0 for a call and a hint, in slice 1; a write's or
     /// a call's call id of 0 (field 19, a count of attempts from 1); a
-    /// `SUB`'s partition key of more than one step (7.6 field 7); a
+    /// `SUB`'s partition key of more than one step, or its log read's
+    /// lens of more than two row steps or count back of 0 (7.6); a
     /// picture's part of no row that is not its last; a `DELTA` of no
     /// run, or with a run of no record; or a `HELLO`'s code hash from a
     /// client or a directory's own, or its fold version from any but a

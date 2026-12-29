@@ -584,7 +584,7 @@ A row past its end is removed by the leader's own record (kind 3), which a reade
 | 5.3 | nothing | a batch, for a deriver's log reader in a server's process |
 | 7.1 to 7.3 | frames, `HELLO` | frames, `HELLO`, `PING` |
 | 7.5 | `ASK`: one write, a batch of writes, a room write, a call, a hint | `ANSWER`, whole |
-| 7.6 | `SUB` for a whole, a partition and a one-time read, in state mode; `END`; `CREDIT`, sub 0, the window and then the bytes freed (2.8). Log mode comes only from the deriver ([reader.ts](../server/derive/reader.ts)) | `SNAP`, `DELTA`, `END` |
+| 7.6 | `SUB` for a whole, a partition and a one-time read, in state mode; `END`; `CREDIT`, sub 0, the window and then the bytes freed (2.8). Log mode comes only from the deriver ([reader.ts](../server/derive/reader.ts)); the codec puts selector 4 and a sub's `CREDIT` (spec/LOG.md picks 1, 8), which nothing sends before `changes()` | `SNAP`, `DELTA`, `END` |
 | 11.11 | | its four rules for items a reader does not know (`subscribe.42`) |
 
 ### 3.2 How the client reads SHAPES where it leaves a choice

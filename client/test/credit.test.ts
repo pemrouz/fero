@@ -19,7 +19,7 @@ import { J, K, M, X, change, deltaOn, go, keeper, placeOf, slot, start, whole } 
 
 /** The CREDITs a drain the test made itself put on `link`, read back. */
 const creditsIn = (d: Drained, link: number): number[] =>
-  d.frames.filter((f) => f.link === link).flatMap((f) => readFrame(f.bytes).messages.filter((m) => m.verb === CREDIT).map((m) => readCredit(m.body)))
+  d.frames.filter((f) => f.link === link).flatMap((f) => readFrame(f.bytes).messages.filter((m) => m.verb === CREDIT).map((m) => readCredit(m.body).bytes))
 
 /** The bytes the CREDITs on `link` gave, from the `n`-th on. */
 const creditsOn = (s: Script, link: number, n = 0): number[] => s.credits.filter((c) => c.link === link).slice(n).map((c) => c.bytes)

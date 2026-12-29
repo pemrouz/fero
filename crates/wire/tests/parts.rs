@@ -264,9 +264,9 @@ fn a_directory_sends_pings_and_listings_and_nothing_else() {
     assert_eq!(read_as(&frame_of(&[bad], frame::VERSION), Role::Directory, &LIMITS), Err(Refused::Trailing));
 }
 
-/// A link's `CREDIT` (SHAPES 7.6; spec/SURFACE.md 5.19 pick 1): a client
-/// paces its own link, so a server takes one from a client alone, sub 0
-/// alone, and Node passes over it.
+/// A `CREDIT` (SHAPES 7.6; spec/SURFACE.md 5.19 pick 1): a client paces
+/// its own link, so a server takes one from a client alone, sub 0 for the
+/// link and any other for a log reader of it (spec/LOG.md pick 8).
 #[test]
 fn a_credit_comes_from_a_client_alone_and_names_the_link() {
     let mut window = Vec::new();
@@ -280,10 +280,14 @@ fn a_credit_comes_from_a_client_alone_and_names_the_link() {
     for role in [Role::Member, Role::Directory] {
         assert_eq!(read_as(&f, role, &LIMITS), Err(Refused::BadVerb));
     }
-    // Any other sub does not decode (`links.3`), nor does a flag.
+    // A log reader's own reads as a link's does; a flag does not decode
+    // (`links.3`).
     let mut sub = Vec::new();
     put_credit(&mut sub, 1, 64).unwrap();
-    assert_eq!(read_as(&frame_of(&[sub], frame::VERSION), Role::Client, &LIMITS), Err(Refused::NotZero));
+    let f = frame_of(&[sub.clone()], frame::VERSION);
+    let p = read_as(&f, Role::Client, &LIMITS).unwrap();
+    assert_eq!(p.body(&f, &p.messages[0]), &sub[6..]);
+    assert_eq!(read_as(&f, Role::Member, &LIMITS), Err(Refused::BadVerb));
     let flagged = msg(CREDIT, 1, &[0, 64]);
     assert_eq!(read_as(&frame_of(&[flagged], frame::VERSION), Role::Client, &LIMITS), Err(Refused::BadFlags));
 }

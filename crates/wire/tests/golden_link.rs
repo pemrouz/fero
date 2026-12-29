@@ -26,7 +26,7 @@ use wire::answer::{self, CheckAnswer};
 use wire::ask::{self, Item};
 use wire::change::{Change, Step, Steps, Type};
 use wire::cursor::{put_cursor, Slots};
-use wire::flow;
+use wire::flow::{self, Start, Until};
 use wire::frame::{self, begin, begin_message, end_message, seal, CAP};
 use wire::link::{self, put_hello, Hello, Role};
 use wire::raft::{self, Data, Kind, Raft};
@@ -237,7 +237,7 @@ const CASES: &[&str] = &[
     "bad-msg-answer-grant-short",
     "msg-credit-window",
     "msg-credit-free",
-    "bad-msg-credit-sub-1",
+    "msg-credit-sub",
     "bad-msg-credit-flag",
     "bad-msg-credit-trailing",
     "msg-sub-cursor",
@@ -253,7 +253,28 @@ const CASES: &[&str] = &[
     "bad-msg-sub-partition-two-slots",
     "bad-msg-sub-partition-two-steps",
     "bad-msg-sub-partition-two-slots-two-steps",
-    "bad-msg-sub-selector-4",
+    "msg-sub-log-read-now",
+    "msg-sub-log-read-place",
+    "msg-sub-log-read-earliest",
+    "msg-sub-log-read-version",
+    "msg-sub-log-read-back",
+    "msg-sub-log-read-back-now",
+    "msg-sub-log-read-time",
+    "bad-msg-sub-log-read-state",
+    "bad-msg-sub-selector-5",
+    "bad-msg-sub-log-read-root-back",
+    "bad-msg-sub-log-read-root-version",
+    "bad-msg-sub-log-read-root-until-version",
+    "bad-msg-sub-log-read-version-place",
+    "bad-msg-sub-log-read-earliest-place",
+    "bad-msg-sub-log-read-time-place",
+    "bad-msg-sub-log-read-back-0",
+    "bad-msg-sub-log-read-rows-3",
+    "bad-msg-sub-log-read-field-root",
+    "bad-msg-sub-log-read-start-5",
+    "bad-msg-sub-log-read-end-4",
+    "bad-msg-sub-log-read-trailing",
+    "bad-msg-sub-log-read-no-end",
     "bad-msg-sub-mode-3",
     "bad-msg-sub-one-read-log",
     "bad-msg-sub-key-empty",
@@ -594,11 +615,33 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 grant.map_or_else(String::new, |g| format!(",\"grant\":{}", num(g))),
             )
         }
-        frame::CREDIT => format!("{{\"form\":\"credit\",\"sub\":\"0\",\"bytes\":{}}}", num(flow::credit(m.body)?)),
+        frame::CREDIT => {
+            let (sub, bytes) = flow::sub_credit(m.body)?;
+            format!("{{\"form\":\"credit\",\"sub\":{},\"bytes\":{}}}", num(sub), num(bytes))
+        }
         frame::SUB => {
             let s = flow::sub(m.body)?;
+            // A log read's body prints only on a log read, so a file of
+            // before reads as it did.
+            let log = s.log.map(flow::LogBody::read).transpose()?.map_or_else(String::new, |l| {
+                let start = match l.start {
+                    Start::Place => "[\"place\"]".into(),
+                    Start::Earliest => "[\"earliest\"]".into(),
+                    Start::Version(v) => format!("[\"version\",{}]", version(v)),
+                    Start::Back(n) => format!("[\"back\",{}]", num(n)),
+                    Start::Time(t) => format!("[\"time\",{}]", num(t)),
+                };
+                let end = match l.end {
+                    Until::Never => "[\"never\"]".into(),
+                    Until::Place(p) => format!("[\"place\",{}]", slots(p)),
+                    Until::Version(v) => format!("[\"version\",{}]", version(v)),
+                    Until::Time(t) => format!("[\"time\",{}]", num(t)),
+                };
+                let (rows, path) = (steps_of(l.rows), steps_of(l.path));
+                format!(",\"log\":{{\"rows\":{rows},\"path\":{path},\"start\":{start},\"end\":{end}}}")
+            });
             format!(
-                "{{\"form\":\"sub\",\"sub\":{},\"resource\":{},\"selector\":{},\"mode\":{},\"group\":{},\"cursor\":{},\"key\":{}}}",
+                "{{\"form\":\"sub\",\"sub\":{},\"resource\":{},\"selector\":{},\"mode\":{},\"group\":{},\"cursor\":{},\"key\":{}{log}}}",
                 num(s.sub),
                 hex(&s.resource),
                 num(s.selector),

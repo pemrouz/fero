@@ -1,0 +1,14 @@
+= {"form":"sub","refused":"BadCount"}
+30                                               # SHAPES 7.2 field 1 verb: 0x30, SUB (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+23 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 35 bytes of body
+01                                               # SHAPES 7.6 SUB field 1 sub number: 1
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.6 SUB field 2 resource id: id16
+04                                               # SHAPES 7.6 SUB field 3 selector kind: 4 (11.8)
+02                                               # SHAPES 7.6 SUB field 4 mode: 2, log
+00 00                                            # SHAPES 7.6 SUB field 5 group number: u16, 0
+00                                               # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: count, 0
+03 01 02 65 75 02 07 01 01 78                    # SHAPES 7.6 SUB field 7 log read: the lens, as SHAPES 5.1 field 2: row key, 3 steps; a lens names a row at most; refused
+00                                               # SHAPES 7.6 SUB field 7 log read: the lens: field path, 0 steps
+00                                               # SHAPES 7.6 SUB field 7 log read: start, u8: 0, after field 6's place
+00                                               # SHAPES 7.6 SUB field 7 log read: end, u8: 0, none

@@ -40,7 +40,7 @@ const readBody = (m: Message): ((w: Writer) => void) => {
     case SUB: { const v = readSub(m.body); return (w) => putSub(w, v) }
     case SNAP: { const v = readSnap(m.flags, m.body); return (w) => putSnap(w, v) }
     case DELTA: { const v = readDelta(m.body); return (w) => putDelta(w, v) }
-    case CREDIT: { const v = readCredit(m.body); return (w) => putCredit(w, v) }
+    case CREDIT: { const v = readCredit(m.body); return (w) => putCredit(w, v.sub, v.bytes) }
     default: { const v = readEnd(m.body); return (w) => putEnd(w, v) }
   }
 }

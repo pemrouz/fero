@@ -31,7 +31,7 @@ Each file's head has its fields, its legal form and what it refuses.
 | `ask.rs`, `op.rs` | an `ASK` and the parts the judge reads; an op and its number work | 7.5 |
 | `again.rs` | an `ASK` with one meaning but not in its legal form, made legal (`links.5`) | 7.5 |
 | `answer.rs` | an `ANSWER`, and the resource check's answer | 7.5 |
-| `flow.rs` | `SUB`, `SNAP`, `DELTA`, `END` | 7.6 |
+| `flow.rs` | `SUB`, `SNAP`, `DELTA`, `END`, `CREDIT` | 7.6 |
 | **Disk, and the line to JavaScript** | | |
 | `file.rs`, `boot.rs` | the header each binary file starts with; the boot record | 6.2 |
 | `journal.rs`, `rows.rs` | a journal segment and its rows; repair, install and member change rows | 6.3 to 6.7 |
@@ -75,7 +75,7 @@ First the meaning, after `= `. Then hex bytes, each line with `#` and its SHAPES
 
 Run the second readers too. A new `form` fails the plain codec's test until its `ELSEWHERE` lists it, and a new value, text or varint moves a count in the world's test.
 
-**The meaning** is one JSON object: `form` names the bytes, then come its fields (as the tests print them), or `refused` and the reason. A whole number is a decimal string, since some pass 2^53; bytes are lowercase hex, a float its 64 bits in hex, text ASCII with `\u` escapes. A value, step, guard, op, outcome or record body is an array that starts with its kind: `["object",[["a",["int","5"]]]]`. An absent field is `null`, but rare ones (`ttl`, `op`, `room`, `whole`, `reason`, `cut`, `piece`) are left out. An `again-` file gives the legal message and the strict read's answer to it. A `heal-` file names its form in `shape`. A `change-` file starts with its record's kind byte.
+**The meaning** is one JSON object: `form` names the bytes, then come its fields (as the tests print them), or `refused` and the reason. A whole number is a decimal string, since some pass 2^53; bytes are lowercase hex, a float its 64 bits in hex, text ASCII with `\u` escapes. A value, step, guard, op, outcome or record body is an array that starts with its kind: `["object",[["a",["int","5"]]]]`. An absent field is `null`, but rare ones (`ttl`, `op`, `room`, `whole`, `reason`, `cut`, `piece`, `log`) are left out. An `again-` file gives the legal message and the strict read's answer to it. A `heal-` file names its form in `shape`. A `change-` file starts with its record's kind byte.
 
 ## Tests
 

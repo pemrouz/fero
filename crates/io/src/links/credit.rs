@@ -68,9 +68,12 @@ pub(super) fn offer(c: &mut Conn, link: u32, from: u64, f: Outgoing) -> Option<O
     None
 }
 
-/// A `CREDIT` read on the link: the first is its window; each later one
-/// frees bytes, one past `out` setting it to 0, and what then fits goes.
-pub(super) fn told(c: &mut Conn, link: u32, bytes: u64) {
+/// A `CREDIT` read on the link, by its body: the link's first is its
+/// window; each later one frees bytes, one past `out` setting it to 0, and
+/// what then fits goes. A log reader's own is no link's (spec/LOG.md pick
+/// 8).
+pub(super) fn told(c: &mut Conn, link: u32, body: &[u8]) {
+    let Ok(bytes) = wire::flow::credit(body) else { return };
     let cr = c.credit.get_or_insert_with(Box::default);
     if !cr.windowed {
         (cr.windowed, cr.window) = (true, bytes);

@@ -20,7 +20,7 @@ use wire::change::{put_change, put_key, Step, Type};
 use wire::crc::crc32;
 use wire::flow::{
     self, begin_delta, begin_part, begin_snap, end_snap, put_credit, put_cut_row, put_end, put_piece, put_row, put_run,
-    put_sub, SnapPart,
+    put_sub, SnapPart, Start, Until,
 };
 use wire::frame::{self, begin, end_message, seal, ANSWER, ASK, CAP, CREDIT, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{put_hello, put_ping, Hello, Ping, Role};
@@ -202,6 +202,26 @@ fn corpus() -> Vec<Vec<u8>> {
     all.push(core::mem::take(&mut m));
     put_sub(&mut m, 6, &RES, flow::PARTITION, flow::STATE, 0, &[], Some(&[Step::Text("eu")])).unwrap();
     all.push(core::mem::take(&mut m));
+    // Log reads over a link (spec/LOG.md pick 1): each start and each end,
+    // on the root, a partition, a row of two steps and a field.
+    let eu = [Step::Text("eu")];
+    let row = [Step::Text("eu"), Step::Number(7)];
+    let name = [Step::Text("name")];
+    let place = [(655, v(0, 12))];
+    type Read<'a> = (&'a [(u16, Version)], (&'a [Step<'a>], &'a [Step<'a>]), Start, Until<&'a [(u16, Version)]>);
+    let reads: [Read<'_>; 7] = [
+        (&[], (&[], &[]), Start::Place, Until::Never),
+        (&place, (&[], &[]), Start::Place, Until::Place(&[])),
+        (&[], (&[], &[]), Start::Earliest, Until::Place(&place)),
+        (&[], (&[], &[]), Start::Time(1_767_000_000_000), Until::Time(1_767_000_360_000)),
+        (&[], (&eu, &[]), Start::Version(v(0, 12)), Until::Version(v(1, 3))),
+        (&place, (&row, &name), Start::Back(5), Until::Never),
+        (&[], (&eu, &name), Start::Back(1_000), Until::Place(&[])),
+    ];
+    for (n, (cursor, lens, start, end)) in (7..).zip(reads) {
+        flow::put_log_read(&mut m, n, &RES, 0, cursor, lens, start, end).unwrap();
+        all.push(core::mem::take(&mut m));
+    }
 
     // Pictures: one part, and a first and a last part. A picture's place
     // is its rows' slots at their versions: "u1" is slot 2,035 and "u2"
@@ -307,6 +327,9 @@ fn corpus() -> Vec<Vec<u8>> {
     put_credit(&mut m, 0, 0).unwrap();
     all.push(core::mem::take(&mut m));
     put_credit(&mut m, 0, u64::MAX).unwrap();
+    all.push(core::mem::take(&mut m));
+    // A log reader's own (spec/LOG.md pick 8).
+    put_credit(&mut m, 9, 1 << 20).unwrap();
     all.push(core::mem::take(&mut m));
     all
 }
@@ -977,9 +1000,10 @@ fn each_refusal_is_named() {
     cases.push((ans(answer::HAS_GRANT, 50, &[0, 5, 0]), Refused::PastEnd));
     cases.push((ans(answer::HAS_GRANT, 0, &[0, 1, 0]), Refused::Trailing));
     assert!(again(&ans(answer::HAS_GRANT, 50, &[0, 5, 0, 1])).is_ok());
-    // CREDIT: sub 0 alone, the link's (`links.3`); its count, then nothing.
-    cases.push((msg(CREDIT, 0, &[1, 0]), Refused::NotZero));
-    cases.push((msg(CREDIT, 0, &[0x80, 0x01, 0]), Refused::NotZero));
+    // CREDIT: sub 0, the link's, or a log reader's own (spec/LOG.md pick
+    // 8); its count, then nothing.
+    assert!(again(&msg(CREDIT, 0, &[1, 0])).is_ok());
+    assert!(again(&msg(CREDIT, 0, &[0x80, 0x01, 0x80, 0x80, 0x01])).is_ok());
     cases.push((msg(CREDIT, 0, &[0]), Refused::PastEnd));
     cases.push((msg(CREDIT, 0, &[0, 5, 0]), Refused::Trailing));
     cases.push((msg(CREDIT, 0, &[0x80, 0, 5]), Refused::LongVarint));
@@ -1087,6 +1111,43 @@ fn each_refusal_is_named() {
     let mut many = Vec::new();
     put_varint(&mut many, 4097);
     cases.push((sub(1, 1, &many, &[]), Refused::BadCursor));
+    // A log read over a link (selector 4, spec/LOG.md pick 1): log mode
+    // alone; its lens, the root's (0, 0), a partition's, a row's of two
+    // steps or a field's; each start and end. A version or a count back on
+    // the root, a place beside a start that names its own, and codes past
+    // those drawn do not decode.
+    let (root, part, field) = (&[0u8, 0][..], &[1u8, 1, 1, b'a', 0][..], &[1u8, 1, 1, b'a', 1, 1, 1, b'n'][..]);
+    let row = &[2u8, 1, 1, b'a', 1, 1, b'b', 0][..];
+    let place = &[1u8, 3, 0, 0, 1][..];
+    let log = |cursor: &[u8], lens: &[u8], start_end: &[u8]| sub(4, 2, cursor, &[lens, start_end].concat());
+    for (cursor, lens, start_end) in [
+        (&[0u8][..], root, &[0u8, 0][..]),
+        (place, root, &[0, 1, 0]),
+        (&[0], root, &[1, 1, 1, 3, 0, 0, 9]),
+        (&[0], root, &[4, 0x80, 0x01, 3, 0x81, 0x01]),
+        (&[0], part, &[2, 0, 5, 2, 0, 9]),
+        (place, part, &[3, 5, 0]),
+        (&[0], field, &[3, 1, 1, 0]),
+        (&[0], row, &[2, 0, 5, 3, 7]),
+    ] {
+        assert!(again(&log(cursor, lens, start_end)).is_ok(), "{lens:?} {start_end:?}");
+    }
+    cases.push((sub(4, 1, &[0], &[0, 0, 0, 0]), Refused::BadCode));
+    cases.push((sub(5, 2, &[0], &[0, 0, 0, 0]), Refused::BadCode));
+    cases.push((log(&[0], root, &[5, 0]), Refused::BadCode));
+    cases.push((log(&[0], root, &[0, 4]), Refused::BadCode));
+    cases.push((log(&[0], root, &[2, 0, 5, 0]), Refused::BadCode));
+    cases.push((log(&[0], root, &[3, 5, 0]), Refused::BadCode));
+    cases.push((log(&[0], root, &[0, 2, 0, 9]), Refused::BadCode));
+    cases.push((log(place, part, &[1, 0]), Refused::BadCursor));
+    cases.push((log(place, part, &[2, 0, 5, 0]), Refused::BadCursor));
+    cases.push((log(place, part, &[4, 9, 0]), Refused::BadCursor));
+    cases.push((log(&[0], part, &[3, 0, 0]), Refused::BadCount));
+    cases.push((log(&[0], &[3, 1, 1, b'a', 1, 1, b'b', 1, 1, b'c', 0], &[0, 0]), Refused::BadCount));
+    cases.push((log(&[0], &[0, 1, 1, 1, b'n'], &[0, 0]), Refused::EmptyKey));
+    cases.push((log(&[0], part, &[0, 1, 2, 3, 0, 0, 9, 3, 0, 0, 9]), Refused::BadCursor));
+    cases.push((log(&[0], part, &[0, 0, 0]), Refused::Trailing));
+    cases.push((log(&[0], part, &[0]), Refused::PastEnd));
     // SNAP: a format of 2; a last part with no slot; a row's bytes that
     // hold two values.
     cases.push((msg(SNAP, 3, &[1, 2, 0, 1, 0, 0, 0, 0]), Refused::BadCode));

@@ -1308,7 +1308,7 @@ impl Worker {
                     }
                     if c.up == Some(Role::Client) {
                         for p in parts.messages.iter().filter(|p| p.verb == wire::frame::CREDIT) {
-                            credit::told(c, link, wire::flow::credit(parts.body(&frame, p)).unwrap_or(0));
+                            credit::told(c, link, parts.body(&frame, p));
                         }
                     }
                     let marked = u64::try_from(forbidden.len()).unwrap_or(u64::MAX);

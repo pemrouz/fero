@@ -165,7 +165,7 @@ export class Link {
 
   /** One `CREDIT`, written in place among the turn's messages. */
   #credit(bytes: number): void {
-    putCredit(this.#out, bytes)
+    putCredit(this.#out, 0, bytes)
     this.#ends.push(this.#out.n)
   }
 

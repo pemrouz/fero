@@ -1,5 +1,5 @@
-// SUB, SNAP, DELTA and END (SHAPES 7.6), beyond the golden files: each form round trips, each
-// refusal by name, in wire's order, and a DELTA's must-understand record under `subscribe.42`.
+// SUB, SNAP, DELTA, END and CREDIT (SHAPES 7.6), beyond the golden files: each form round trips,
+// each refusal by name, in wire's order, and a DELTA's must-understand record under `subscribe.42`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type Why } from '../src/codec/num.ts'
@@ -7,8 +7,8 @@ import { type SlotAt } from '../src/codec/cursor.ts'
 import { type LogRecord, putRecord } from '../src/codec/record.ts'
 import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
 import {
-  type Sub, type Snap, type Delta, type End, LOG, ONE_READ, PARTITION, STATE, WHOLE,
-  putSub, putSnap, putDelta, putEnd, readSub, readSnap, readDelta, readEnd,
+  type Sub, type Snap, type Delta, type End, type LogRead, LOG, LOG_READ, ONE_READ, PARTITION, STATE, WHOLE,
+  putSub, putSnap, putDelta, putEnd, putCredit, readSub, readSnap, readDelta, readEnd, readCredit,
 } from '../src/codec/flow.ts'
 import { again, hex, bytes, putRefuses, refuses, write } from './bytes.ts'
 
@@ -81,6 +81,81 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
   refuses(() => readSub(write((w) => { w.varintBig(2n ** 53n); w.raw(body('0101', '00').subarray(1)) })), 'UnsafeNumber')
   refuses(() => readSub(write((w) => { w.varintBig(2n ** 53n); w.raw(body('0101', '00' + '00').subarray(1)) })), 'Trailing')
   refuses(() => readSub(write((w) => { w.varintBig(2n ** 53n); w.raw(body('0301', '00' + '00').subarray(1)) })), 'EmptyKey')
+})
+
+test('SUB: a log read (selector 4) round trips with each start and end; its refusals by wire\'s names, in its order', () => {
+  const log = (over: Partial<LogRead>): LogRead => ({ rows: ['eu'], path: [], start: { kind: 'place' }, end: { kind: 'never' }, ...over })
+  const sub = (l: LogRead, over: Partial<Sub> = {}): Sub => ({ sub: 1, resource: R, selector: LOG_READ, mode: LOG, group: 0, cursor: [], key: null, log: l, ...over })
+  const placed = { cursor: [at(655, 0, 12)] }
+  for (const s of [
+    sub(log({})), sub(log({ rows: [] })), sub(log({ rows: ['eu', 7], path: ['name', 0] })), sub(log({}), placed),
+    sub(log({ start: { kind: 'earliest' }, end: { kind: 'place', place: [] } })),
+    sub(log({ start: { kind: 'version', version: { epoch: 1, seq: 9 } }, end: { kind: 'version', version: { epoch: 1, seq: 20 } } })),
+    sub(log({ start: { kind: 'back', count: 5 }, end: { kind: 'place', place: [at(655, 0, 40)] } }), placed),
+    sub(log({ start: { kind: 'back', count: 2 ** 53 - 1 } })),
+    sub(log({ rows: [], start: { kind: 'time', ms: 1767000000000 }, end: { kind: 'time', ms: 1767003600000 } })),
+    sub(log({ rows: [], start: { kind: 'earliest' } }), { group: 1, sub: 2 ** 53 - 1 }),
+  ]) assert.deepEqual(again(putSub, (_, b) => readSub(b), s), s)
+  const cases: [Sub, Why, string][] = [
+    [sub(log({}), { mode: STATE }), 'BadCode', 'a log read in state mode'],
+    [sub(log({}), { selector: 5 }), 'BadCode', 'selector 5'],
+    [sub(log({ rows: [], start: { kind: 'back', count: 3 } })), 'BadCode', 'a count back on the root'],
+    [sub(log({ rows: [], start: { kind: 'version', version: { epoch: 0, seq: 3 } } })), 'BadCode', 'a version on the root'],
+    [sub(log({ rows: [], end: { kind: 'version', version: { epoch: 0, seq: 3 } } })), 'BadCode', 'an end at a version on the root'],
+    [sub(log({ start: { kind: 'earliest' } }), placed), 'BadCursor', 'a place beside earliest'],
+    [sub(log({ start: { kind: 'version', version: { epoch: 0, seq: 3 } } }), placed), 'BadCursor', 'a place beside a version'],
+    [sub(log({ start: { kind: 'time', ms: 5 } }), placed), 'BadCursor', 'a place beside a time'],
+    // A version on the root is BadCode before the place beside it is BadCursor.
+    [sub(log({ rows: [], start: { kind: 'version', version: { epoch: 0, seq: 3 } } }), placed), 'BadCode', 'a version on the root, beside a place'],
+    [sub(log({ start: { kind: 'back', count: 0 } })), 'BadCount', 'a count back of 0'],
+    [sub(log({ rows: ['eu', 7, 'x'] })), 'BadCount', 'a lens of three row steps'],
+    [sub(log({ rows: [], path: ['name'] })), 'EmptyKey', 'a field path on the root'],
+    [sub(log({ rows: ['eu', 7, 'x'], path: ['name'] })), 'BadCount', 'three row steps before the field path'],
+    [sub(log({ end: { kind: 'place', place: [at(9, 0, 1), at(3, 0, 1)] } })), 'BadCursor', 'an end place that falls'],
+    [sub(log({ start: { kind: 'back', count: 1.5 } })), 'Unencodable', 'a count back of 1.5'],
+    [sub(log({ start: { kind: 'later' } as unknown as LogRead['start'] })), 'Unencodable', 'a start of no kind'],
+    [sub(log({ end: { kind: 'later' } as unknown as LogRead['end'] })), 'Unencodable', 'an end of no kind'],
+    [sub(log({}), { key: ['eu'] }), 'Unencodable', 'a key beside a log read'],
+    [sub(null as unknown as LogRead), 'Unencodable', 'a log read with no body'],
+    [{ ...sub(log({})), selector: WHOLE }, 'Unencodable', 'a log read\'s body on selector 1'],
+    [sub(log({ start: { kind: 'back', count: 2 ** 53 } })), 'UnsafeNumber', 'a count back past 2^53'],
+    [sub(log({ end: { kind: 'time', ms: 2 ** 53 } })), 'UnsafeNumber', 'an end time past 2^53'],
+    [sub(log({ start: { kind: 'back', count: 2 ** 53 }, end: { kind: 'place', place: [at(9, 0, 1), at(3, 0, 1)] } })), 'BadCursor', 'an end place that falls, after a count back past 2^53'],
+  ]
+  for (const [s, why, what] of cases) putRefuses(putSub, s, why, what)
+  // The read, in wire's order: the lens, the start's code, then its operand, the end, nothing after.
+  const body = (cursor: string, rest: string): Uint8Array => bytes('01' + '07'.repeat(16) + '0402' + '0000' + cursor + rest)
+  const eu = '0101026575' + '00'
+  const place = '01' + '8f02' + '000c'
+  assert.deepEqual(readSub(body('00', eu + '00' + '00')).log, log({}))
+  refuses(() => readSub(body('00', '00' + '00' + '0305' + '00')), 'BadCode')
+  refuses(() => readSub(body('00', '00' + '00' + '00' + '02' + '0003')), 'BadCode')
+  refuses(() => readSub(body('00', eu + '05' + '00')), 'BadCode')
+  refuses(() => readSub(body('00', eu + '00' + '04')), 'BadCode')
+  refuses(() => readSub(body(place, eu + '01' + '00')), 'BadCursor')
+  refuses(() => readSub(body(place, eu + '0400' + '00')), 'BadCursor')
+  refuses(() => readSub(body('00', eu + '0300' + '00')), 'BadCount')
+  refuses(() => readSub(body('00', '03' + '01026575' + '0207' + '010178' + '00' + '00' + '00')), 'BadCount')
+  refuses(() => readSub(body('00', '00' + '01' + '01046e616d65' + '00' + '00')), 'EmptyKey')
+  refuses(() => readSub(body('00', eu + '00' + '01' + '02' + '0900' + '0001' + '0300' + '0001')), 'BadCursor')
+  refuses(() => readSub(body('00', eu + '00' + '00' + '00')), 'Trailing')
+  refuses(() => readSub(body('00', eu + '00')), 'PastEnd')
+  refuses(() => readSub(body('00', eu + '03' + 'ffffffffffffffff7f' + '00')), 'UnsafeNumber')
+  refuses(() => readSub(body('00', eu + '03' + 'ffffffffffffffff7f' + '00' + '00')), 'Trailing')
+  refuses(() => readSub(body('00', eu + '03' + 'ffffffffffffffff7f' + '01' + '02' + '0900' + '0001' + '0300' + '0001')), 'BadCursor')
+})
+
+test('CREDIT: the link\'s and a log reader\'s round trip; a number past 2^53 is refused at the end', () => {
+  for (const c of [{ sub: 0, bytes: 0 }, { sub: 0, bytes: 1 << 20 }, { sub: 9, bytes: 1 << 20 }, { sub: 2 ** 53 - 1, bytes: 2 ** 53 - 1 }]) {
+    assert.deepEqual(again((w, v: typeof c) => putCredit(w, v.sub, v.bytes), (_, b) => readCredit(b), c), c)
+  }
+  putRefuses((w, v: number) => putCredit(w, v, 1), 2 ** 53, 'UnsafeNumber', 'a sub number past 2^53')
+  putRefuses((w, v: number) => putCredit(w, 1, v), 2 ** 53, 'UnsafeNumber', 'a count of bytes past 2^53')
+  putRefuses((w, v: number) => putCredit(w, v, 1), -1, 'Unencodable', 'a sub number of -1')
+  refuses(() => readCredit(bytes('09')), 'PastEnd')
+  refuses(() => readCredit(bytes('09' + '01' + '00')), 'Trailing')
+  refuses(() => readCredit(write((w) => { w.varintBig(2n ** 53n); w.u8(1) })), 'UnsafeNumber')
+  refuses(() => readCredit(write((w) => { w.varintBig(2n ** 53n); w.u8(1); w.u8(0) })), 'Trailing')
 })
 
 test('SNAP: each part round trips; the place rides with the last part alone', () => {
