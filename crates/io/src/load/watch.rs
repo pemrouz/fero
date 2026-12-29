@@ -14,10 +14,10 @@
 //!
 //! With `credit`, each link's first frame holds a `CREDIT` of [`WINDOW`]
 //! before its `SUB`s, and the link frees each frame's bytes of `flow`'s
-//! messages once it has counted the frame, sending a `CREDIT` once a
-//! quarter of the window is freed or it holds no part of a frame, as a
-//! client does (spec/SURFACE.md 5.19 picks 1 and 6). Without, it sends
-//! none, and the server's 8 MiB cap alone bounds its link.
+//! messages once it has counted the frame: a `CREDIT` after each read
+//! that freed any, as a client sends one at each drain that freed bytes
+//! (spec/SURFACE.md 5.19 picks 1 and 6). Without, it sends none, and the
+//! server's 8 MiB cap alone bounds its link.
 //!
 //! Each run's records are also counted by their age as read: this
 //! machine's wall clock less the run's writer time, kept a sub from the
@@ -196,13 +196,13 @@ struct Link {
     /// Each sub's last writer time, milliseconds since 1970; 0 before its
     /// first run.
     time: [u64; 2],
-    /// It frees what it reads: the bytes freed and not yet sent, if so.
-    freed: Option<u64>,
+    /// It frees what it reads.
+    credit: bool,
 }
 
 impl Link {
     fn new(k: usize, credit: bool) -> Link {
-        Link { k, keys: Keys::new(), last: [false; 2], ended: false, time: [0; 2], freed: credit.then_some(0) }
+        Link { k, keys: Keys::new(), last: [false; 2], ended: false, time: [0; 2], credit }
     }
 
     /// Reads until the link closes: whole frames by their head's length.
@@ -226,24 +226,19 @@ impl Link {
                 at += end;
             }
             inb.drain(..at);
-            self.free(s, freed, inb.is_empty())?;
+            self.free(s, freed)?;
         }
     }
 
-    /// Frees `n` bytes more, read whole and counted: a `CREDIT` of all
-    /// that are freed and not sent goes once they are a quarter of the
-    /// window, or once `all` it was sent is freed (pick 6).
-    fn free(&mut self, s: &mut ClientLink, n: u64, all: bool) -> Result<(), String> {
-        let Some(freed) = self.freed.as_mut() else { return Ok(()) };
-        *freed += n;
-        if *freed == 0 || (*freed < WINDOW / 4 && !all) {
+    /// Frees `n` bytes, read whole and counted, in a `CREDIT` (pick 6).
+    fn free(&mut self, s: &mut ClientLink, n: u64) -> Result<(), String> {
+        if !self.credit || n == 0 {
             return Ok(());
         }
         let mut f = Vec::new();
         begin(&mut f);
-        let _ = put_credit(&mut f, 0, *freed);
+        let _ = put_credit(&mut f, 0, n);
         let _ = seal(&mut f, VERSION, &[]);
-        *freed = 0;
         s.write_all(&f).map_err(|e| format!("load: watch link {}: a CREDIT: {e}", self.k))
     }
 
