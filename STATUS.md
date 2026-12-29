@@ -46,5 +46,5 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 Each is written out, with a lean, in section 7.3 of its page, and is asked when its step is near.
 
-- **Full API** ([spec/SURFACE.md](spec/SURFACE.md) 7.3): the words users read in hints and refusals, a room write's answer, which web pages may open a link, a live `ctx.now()`, whether a throw nothing catches ends the server, a time's start just past a cut.
+- **Full API** ([spec/SURFACE.md](spec/SURFACE.md) 7.3): the words users read in hints and refusals, a room write's answer, which web pages may open a link, a live `ctx.now()`, whether a throw nothing catches ends the server, a time's start just past a cut, a version a server's fold has not reached.
 - **Healing** ([spec/HEAL.md](spec/HEAL.md) 7.3): the recover call's words, the hint call, defaults users see, a power cut of a whole box.
