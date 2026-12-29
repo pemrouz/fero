@@ -53,6 +53,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.19", "a_dir_of_another_project_is_refused_naming_both"),
     ("dir-lease.19", "a_dir_of_another_project_is_left_as_it_was"),
     ("dir-lease.19", "a_first_open_writes_the_project"),
+    ("genesis-conditional-create.1", "a_taken_name_answers_the_stored_id"),
     ("input-recorder.5", "a_kernel_fault_leaves_its_input_last_on_the_tape"),
     ("journal.1", "rounds_keep_buffers_in_order"),
     ("journal.1", "two_threads_rows_take_chain_numbers_as_they_come"),
@@ -99,6 +100,8 @@ const PLANTS: &[(&str, &str)] = &[
     ("main-wake.1", "one_wake_until_a_take"),
     // `dir-lease.7`'s off form under `group`.
     ("dir-lease.7", "a_long_step_on_a_group_thread_keeps_the_lease"),
+    // The store thread's (`common/idrows.rs`).
+    ("store-calls.1", "a_create_in_flight_is_never_read_half_made"),
 ];
 
 /// Ids whose marker is the kernel's, and whose bite needs `io`'s threads:
@@ -135,6 +138,7 @@ fn every_row_is_green_and_each_marker_bites() {
             common::grows::GROUP_ROWS,
             common::calls::CALL_ROWS,
             common::drows::DIR_ROWS,
+            common::idrows::ID_ROWS,
         ],
         ..Plants::NONE
     };

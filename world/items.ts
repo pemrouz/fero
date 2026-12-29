@@ -28,6 +28,7 @@
 //      nothing after
 //   13 more: no body, and only last in a take that holds another item: the take
 //      left items behind (10.3)
+//   15 an open that waits for a holder: the resource number, then the wall time of its open
 //
 // Anything else is refused, naming the item and what failed, so the runner fails the seed.
 // `readHandIn` reads call 1's entries the same way: own asks, and runs' hand-ins
@@ -41,13 +42,14 @@ import { readAnswer } from '../client/src/codec/answer.ts'
 import { readAsk, readAskWrite } from '../client/src/codec/ask.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import { ANSWER, ASK } from '../client/src/codec/frame.ts'
+import { RETRY } from '../client/src/codec/code.ts'
 
-export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13
+export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13, WAITS = 15
 
 /** What a take held, for the runner: each item's kind, and what it named. */
 export interface Item {
   kind: number
-  /** Kinds 1 and 11: the sub number. Kinds 2 and 9: the ask number. Kind 10: the resource number. Kind 12: the point. */
+  /** Kinds 1 and 11: the sub number. Kinds 2 and 9: the ask number. Kinds 10 and 15: the resource number. Kind 12: the point. */
   number?: number
   /** Kinds 2 and 9: the link. */
   link?: number
@@ -57,6 +59,8 @@ export interface Item {
   method?: string
   /** Kind 9: the ANSWER's code. */
   code?: number
+  /** Kind 9: the ANSWER's retry-after in ms, or null for none (SHAPES 7.5 field 6). */
+  after?: number | null
   /** Kinds 1, 3, 7 and 8: the group's resource id, as hex, and its number. */
   group?: { id: string, group: number }
   /** Kind 7: whether something listened, so its notices carry bytes. */
@@ -68,6 +72,16 @@ export interface Item {
   /** Kind 12: whether the point was reached. */
   reached?: boolean
 }
+
+/** The early open's retry-after, in ms (HEAL 2.13, "An open that comes too early"; `route::EARLY_MS`). */
+export const EARLY_MS = 100
+
+/**
+ * The `turn` monitor's retry check on `methods` (server/DESIGN.md 2.9): an own ask answered `retry`
+ * but the early open's waited behind a call of its own writer (`stream-numbers.15`). Every `retry`
+ * carries a retry-after, 0 when the judge gives none.
+ */
+export const waitedBehind = (it: Item): boolean => it.kind === ANSWERS && it.run === 0 && it.code === RETRY && it.after !== EARLY_MS
 
 export const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
 
@@ -179,7 +193,7 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           if (len !== r.left()) fail(at, kind, `an ANSWER of ${len} bytes with ${r.left()} left in the item`)
           const said = readAnswer(flags, r.take(len))
           if (said.ask !== number) fail(at, kind, `ask ${number} with an ANSWER to ask ${said.ask}`)
-          items.push({ kind, number, link, run, code: said.code })
+          items.push({ kind, number, link, run, code: said.code, after: said.retryAfter })
           continue
         }
         case OPENED: {
@@ -217,6 +231,14 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           if (state > 1) fail(at, kind, `a state of ${state}, not 0 or 1`)
           if (!r.done()) fail(at, kind, 'bytes after the state')
           items.push({ kind, number, reached: state === 0 })
+          continue
+        }
+        case WAITS: {
+          const number = r.varint()
+          if (number === 0) fail(at, kind, 'resource number 0')
+          r.varint()
+          if (!r.done()) fail(at, kind, 'bytes after the time')
+          items.push({ kind, number })
           continue
         }
         case MORE:

@@ -33,7 +33,7 @@ export interface ResLine {
 }
 
 /** One kind 7 or kind 8 item of a take, for its resource's backing: its kind, and its body past the group. */
-export interface ToldItem { readonly kind: typeof NOTICES | typeof AGAIN, readonly body: Uint8Array }
+export interface ToldItem { readonly kind: typeof NOTICES | typeof AGAIN, readonly group: number, readonly body: Uint8Array }
 
 /**
  * What a tell came to: nothing told (`data` does not listen, or the take is lean), told, or told
@@ -142,6 +142,8 @@ export class Backing implements RowBacking {
   #closed = false
   /** Each told item's calls, flat: a kind 8 row is [-1, num, pat, plen], a notice [flags, num, ver, at, len, pat, plen]. */
   readonly #ops: number[] = []
+  /** Whether each group's items in the take being read are listened, by group number. */
+  readonly #groups = new Map<number, boolean>()
   /** The source made over this backing, once `backed()` gave it. */
   data: Data | null = null
 
@@ -302,67 +304,85 @@ export class Backing implements RowBacking {
   }
 
   /**
-   * Reads every item whole (pick 10), the listened ones into `#ops`: true when any is listened. A
-   * lean item beside a listened one is a group whose thread made its take before it heard `data`
-   * listen, and is passed over (server/DESIGN.md 2.8). A lean item's notice with a row before is
-   * Node's fault (pick 9).
+   * Reads every item whole into `#ops` (pick 10): true when a group's items are listened, false
+   * when all are lean. A group's items not all listened or all lean are Node's fault, and a lean
+   * group's are passed over beside a listened one's (pick 9).
    */
   #items(bytes: Uint8Array, items: readonly ToldItem[]): boolean {
     const ops = this.#ops
     ops.length = 0
+    const groups = this.#groups
+    groups.clear()
     let any = false
     for (const it of items) {
-      const from = it.body.byteOffset - bytes.byteOffset
-      if (it.body.buffer !== bytes.buffer || from < 0 || from + it.body.length > bytes.length) throw new Error('fero: a told item outside its take\'s bytes')
-      const r = new Reader(bytes, from, from + it.body.length)
-      if (it.kind === AGAIN) {
-        any = true
-        let last = -1
-        while (!r.done()) {
-          const num = r.varint()
-          if (num <= last) throw new Error(`fero: a read-again item names row ${num} after row ${last}`)
-          last = num
-          const there = r.u8()
-          if (there === 1) {
-            r.varintOrBig()
-            r.varintOrBig()
-            const at = r.at
-            skipValue(r)
-            ops.push(-1, num, at, r.at - at)
-          } else if (there === 0) {
-            ops.push(-1, num, r.at - 1, 0)
-          } else {
-            throw new Error(`fero: a read-again row of ${there}, not 0 or 1`)
-          }
-        }
-        continue
-      }
-      // An item is listened when its first notice carries the row before (SHAPES 10.6).
-      const listened = !r.done() && ((r.b[r.at] ?? 0) & BEFORE) !== 0
-      any ||= listened
-      while (!r.done()) {
-        const flags = r.u8()
-        const num = r.varint()
-        const ver = versionOf(r)
-        let at = -1, len = 0, pat = -1, plen = 0
-        if (listened && (flags & (SAME | OUT)) === 0) {
-          at = r.at
-          skipValue(r)
-          len = r.at - at
-        }
-        if ((flags & BEFORE) !== 0) {
-          if (!listened) throw new Error('fero: a lean take with a row before')
-          pat = r.at
-          if (r.b[r.at] === 0) r.at++
-          else {
-            skipValue(r)
-            plen = r.at - pat
-          }
-        }
-        if (listened) ops.push(flags, num, ver, at, len, pat, plen)
-      }
+      const from = ops.length
+      const listened = this.#item(bytes, it, groups)
+      if (listened) any = true
+      else ops.length = from
     }
     return any
+  }
+
+  /** One item read whole, its ops pushed; whether its group's items are listened. */
+  #item(bytes: Uint8Array, it: ToldItem, groups: Map<number, boolean>): boolean {
+    const ops = this.#ops
+    let listened = groups.get(it.group) ?? null
+    const agree = (l: boolean): void => {
+      if (listened !== null && listened !== l) throw new Error(`fero: a take of ${this.#name} with listened and lean items`)
+      listened = l
+      groups.set(it.group, l)
+    }
+    const from = it.body.byteOffset - bytes.byteOffset
+    if (it.body.buffer !== bytes.buffer || from < 0 || from + it.body.length > bytes.length) throw new Error('fero: a told item outside its take\'s bytes')
+    const r = new Reader(bytes, from, from + it.body.length)
+    if (it.kind === AGAIN) {
+      agree(true)
+      let last = -1
+      while (!r.done()) {
+        const num = r.varint()
+        if (num <= last) throw new Error(`fero: a read-again item names row ${num} after row ${last}`)
+        last = num
+        const there = r.u8()
+        if (there === 1) {
+          r.varintOrBig()
+          r.varintOrBig()
+          const at = r.at
+          skipValue(r)
+          ops.push(-1, num, at, r.at - at)
+        } else if (there === 0) {
+          ops.push(-1, num, r.at - 1, 0)
+        } else {
+          throw new Error(`fero: a read-again row of ${there}, not 0 or 1`)
+        }
+      }
+      return true
+    }
+    let first = true
+    while (!r.done()) {
+      const flags = r.u8()
+      // A take is listened when its first notice carries the row before (SHAPES 10.6).
+      if (first) agree((flags & BEFORE) !== 0)
+      first = false
+      const num = r.varint()
+      const ver = versionOf(r)
+      let at = -1, len = 0, pat = -1, plen = 0
+      if (listened === true && (flags & (SAME | OUT)) === 0) {
+        at = r.at
+        skipValue(r)
+        len = r.at - at
+      }
+      if ((flags & BEFORE) !== 0) {
+        if (listened !== true) throw new Error('fero: a lean take with a row before')
+        pat = r.at
+        if (r.b[r.at] === 0) r.at++
+        else {
+          skipValue(r)
+          plen = r.at - pat
+        }
+      }
+      ops.push(flags, num, ver, at, len, pat, plen)
+    }
+    return listened === true
   }
 
   tell(bytes: Uint8Array, items: readonly ToldItem[]): Telling {

@@ -113,6 +113,7 @@ impl Tape {
                 self.put(&Event::Free { free, written, reserve, threads, room });
             }
             NodeIn::Boot { first, last, end, .. } => self.put(&Event::Boot { first: *first, last: *last, end: *end }),
+            &NodeIn::Store { resource, form, id } => self.put(&Event::Store { resource, form, id }),
             NodeIn::Back { group, first, entries, chains } => {
                 let mut rows = Vec::new();
                 wire::tape::put_chains(&mut rows, chains);
@@ -346,6 +347,17 @@ impl Tape {
                 if let Some(g) = r.group {
                     d.fold(&g.to_le_bytes());
                 }
+            }
+        }
+        // The store asks, only when there are any (spec/HEAL.md 2.3).
+        if !out.stores.is_empty() {
+            d.fold_u64(len64(&out.stores));
+            for s in &out.stores {
+                d.fold_u64(s.resource);
+                d.fold(&[s.form]);
+                d.fold_u64(len64(s.name.as_bytes()));
+                d.fold(s.name.as_bytes());
+                d.fold(&s.id);
             }
         }
         self.inputs += 1;

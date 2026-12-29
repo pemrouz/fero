@@ -141,19 +141,6 @@ export const PARTS = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5'] as const
 /** The project every Node serves. */
 export const PROJECT = 'shop'
 
-/** A resource's id (the kernel's `resource_id`): FNV-1a 64 of project, 0, name, then 0 and 1. */
-export const resourceId = (project: string, name: string): Uint8Array => {
-  const text = new TextEncoder().encode(project + '\0' + name + '\0')
-  const id = new Uint8Array(16)
-  for (let half = 0; half < 2; half++) {
-    text[text.length - 1] = half
-    let h = 0xcbf29ce484222325n
-    for (const b of text) h = ((h ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn
-    for (let k = 0; k < 8; k++) id[half * 8 + k] = Number((h >> BigInt(8 * k)) & 0xffn)
-  }
-  return id
-}
-
 /** World time at tick 0, in milliseconds since 1970 (server/DESIGN.md 2.2). */
 export const START_MS = 1_700_000_000_000
 
@@ -205,6 +192,8 @@ interface Exports {
   full_hash_hi(): number
   full_count(which: number): number
   full_tape(server: number, life: number, thread: number): number
+  full_ids(server: number, life: number): number
+  full_id(len: number): number
   full_tapes(): number
   rule_off(len: number): void
   full_readers(on: number): void
@@ -405,15 +394,27 @@ export class Sim {
     const n = this.x.full_tape(server, life, thread)
     return n === 0 ? new Uint8Array(0) : this.output().slice()
   }
+  /** The id files a server's life made its front with, as text (SHAPES 6.1's `ids` field). */
+  ids(server: number, life: number): string {
+    this.x.full_ids(server, life)
+    return new TextDecoder().decode(this.output())
+  }
+  /**
+   * The id the world's store holds for `name`, which every copy of it opens with (spec/HEAL.md
+   * 2.3); null before one is created.
+   */
+  id(name: string): Uint8Array | null {
+    const n = this.x.full_id(this.input(new TextEncoder().encode(name))) >>> 0
+    return n === 0 ? null : this.output().slice()
+  }
   /** A server's stand-in journal whole (SHAPES 6.3, 6.6), copied. */
   journal(server: number): Uint8Array {
     this.x.full_journal(server)
     return this.output().slice()
   }
   /**
-   * `tape-read` on one server's trace of a run under `threads` (`lives` lives, each a u32 count of
-   * tapes, one a kernel thread, then each tape's u32 length and its bytes, then the journal): its
-   * digest, rows and pointers, or the red text.
+   * `tape-read` on one server's trace of a run under `threads`, in `layout`'s form (`lives`
+   * lives): its digest, rows and pointers, or the red text.
    */
   trace(server: number, lives: number, every: number, threads: Threads, bytes: Uint8Array): { digest: bigint, rows: number, pointers: number } | string {
     const n = this.x.full_trace(server, lives, every, THREADS.indexOf(threads), this.input(bytes))

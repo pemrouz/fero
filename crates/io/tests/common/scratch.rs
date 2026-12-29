@@ -12,18 +12,30 @@ use ::io::lease::Dials;
 /// each 5 ms (SHELL 2.4).
 pub const DIALS: Dials = Dials { lease_ns: 300_000_000, touch_ns: 15_000_000, poll_ns: 5_000_000 };
 
-/// A fresh empty folder, removed when dropped.
+/// A fresh empty folder, removed when dropped, in a folder of its own, so
+/// the store beside it (`objects`, spec/HEAL.md 2.3) is its own too.
 #[derive(Debug)]
 pub struct Scratch(pub PathBuf);
 
 impl Scratch {
     pub fn new() -> Scratch {
+        Scratch::cluster(1).pop().unwrap()
+    }
+
+    /// The dirs of `n` servers of one box, `m0` to `m<n-1>` of one fresh
+    /// folder, as the product lays them out: one store beside them.
+    pub fn cluster(n: usize) -> Vec<Scratch> {
         static N: AtomicU32 = AtomicU32::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("io-lease-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Scratch(dir)
+        let k = N.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("io-lease-{}-{k}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        (0..n)
+            .map(|m| {
+                let dir = root.join(format!("m{m}"));
+                fs::create_dir_all(&dir).unwrap();
+                Scratch(dir)
+            })
+            .collect()
     }
 
     pub fn path(&self) -> &Path {
@@ -36,7 +48,22 @@ impl Scratch {
 }
 
 impl Drop for Scratch {
+    /// Its dir goes, and the folder too once no other dir is left in it.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+        let Some(root) = self.0.parent() else { return };
+        let others = fs::read_dir(root).map(|r| r.flatten().any(|e| e.file_name() != "objects")).unwrap_or(false);
+        if !others {
+            let _ = fs::remove_dir_all(root);
+        }
     }
+}
+
+/// The id the store beside `dir` holds for `name` of `project`: the one
+/// founded (spec/HEAL.md 2.3; SHAPES 6.12's object).
+pub fn founded(dir: &Path, project: &str, name: &str) -> [u8; 16] {
+    let objects = dir.parent().unwrap_or(dir).join("objects");
+    let file = objects.join(format!("id-{}", ::io::store::name_hash(project, name)));
+    let bytes = fs::read(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    wire::ids::read_store_id(&bytes).expect("a store object reads").id
 }

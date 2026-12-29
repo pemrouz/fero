@@ -53,7 +53,7 @@ fn paths(dirs: &[Scratch]) -> Vec<&std::path::Path> {
 fn three_servers_keep_counting_through_twenty_kills() {
     let seed: u64 = std::env::var("IO_THREE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
     let mut draw = Draw::new(seed);
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let (hosts, mut procs) = cluster_up(&paths(&dirs), |_| Vec::new());
     let l = load_on(&hosts, 8, 0x7e57_0000 + seed, true);
     for round in 0..20 {
@@ -111,7 +111,7 @@ fn three_servers_keep_counting_through_twenty_kills() {
         }
         assert_eq!(u64::try_from(first.len()).unwrap(), lowest, "seed {seed}: group {} has a hole", g.1);
     }
-    let g0 = group0();
+    let g0 = group0(dirs[0].path());
     let lowest = logs.iter().map(|l| l[&g0].1).min().unwrap();
     let held = tokens(stream, logs[0][&g0].0.range(..=lowest).map(|(_, (_, b))| b.as_slice()));
     let twice: Vec<_> = held.iter().filter(|(_, c)| **c > 1).collect();
@@ -125,7 +125,7 @@ fn three_servers_keep_counting_through_twenty_kills() {
 /// once `answers` writes are answered: for each server, how many times
 /// its rows hold the last write answered.
 fn kill_all_after(answers: u64, plant: bool) -> Vec<u64> {
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let mut env = vec![("FERO_BARE_FLUSH_MS", "200")];
     if plant {
         env.push(("FERO_BARE_EARLY", "1"));
@@ -173,7 +173,7 @@ fn the_one_duty_holds_and_its_plant_loses_a_write() {
 #[test]
 fn both_leaders_go_to_the_server_the_switch_names() {
     for k in [1usize, 2] {
-        let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+        let dirs: Vec<Scratch> = Scratch::cluster(3);
         let lead = k.to_string();
         let env = [("FERO_BARE_LEAD", lead.as_str()), ("FERO_BARE_ASKS", "1")];
         let (hosts, mut procs) = cluster_up(&paths(&dirs), |_| env.to_vec());
@@ -296,7 +296,7 @@ fn bare_runs_with_its_tape_off_and_refuses_another_value() {
 fn a_start_on_a_taken_port_is_tried_again_on_fresh_ports() {
     let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let taken = held.local_addr().unwrap().to_string();
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let mut first = true;
     let tries = std::cell::Cell::new(0);
     let (hosts, procs) = cluster_up_on(
@@ -337,7 +337,7 @@ fn a_restart_that_meets_a_taken_port_is_tried_until_it_is_free() {
 
 #[test]
 fn two_servers_restarted_with_the_third_down_elect() {
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let (hosts, mut procs) = cluster_up(&paths(&dirs), |_| Vec::new());
     assert!(until(|| procs.iter().any(|p| p.leads0().is_some())), "a leader of group 0");
     assert!(until(|| procs.iter().all(|p| p.at()[1] > 0)), "each copy of group 0 hears its leader");

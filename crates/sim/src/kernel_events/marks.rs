@@ -112,7 +112,9 @@ fn open_records(b: &Bench, what: &str) -> Result<Vec<Put>, String> {
         let (numbers, slot) = match rec.body {
             Body::Change { numbers, .. } | Body::Outcome { numbers, .. } => (numbers, None),
             Body::Mark { numbers, slot } => (numbers, Some(slot)),
-            Body::Skipped { .. } => return Err(format!("{what}: a record of a kind a reader skips")),
+            // A system record (kind 4) names no stream: the first entry's
+            // records sit in the home group's open batch (spec/HEAL.md 2.3).
+            Body::Skipped { .. } => continue,
         };
         out.push((kind, (kind >> 2) & 0b111, numbers.stream, numbers.number, slot));
     }

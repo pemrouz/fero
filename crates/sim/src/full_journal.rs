@@ -116,18 +116,16 @@ impl Journal {
         self.mark();
     }
 
-    /// The resource ids of the rows before the last segment, rising, each
-    /// once: those its life's dir holds an id for, which the life's front
-    /// is made with, as `io`'s boot gives them (spec/HEAL.md 2.13); none for
-    /// any other thread (`front` false).
+    /// What the rows before the last segment hold of resource `id`'s home
+    /// group, as `io`'s boot reads it (spec/HEAL.md 2.3, "What the journal
+    /// holds of a group").
     #[must_use]
-    pub fn held(&self, front: bool) -> Vec<[u8; 16]> {
-        if !front {
-            return Vec::new();
+    pub fn home(&self, id: [u8; 16]) -> kernel::found::Held {
+        match self.offsets.0.get(&(id, 0)) {
+            None => kernel::found::Held::Nothing,
+            Some(k) if k.batch => kernel::found::Held::First,
+            Some(_) => kernel::found::Held::Copy,
         }
-        let mut ids: Vec<[u8; 16]> = self.offsets.0.keys().map(|k| k.0).collect();
-        ids.dedup();
-        ids
     }
 
     /// The chain number the next row takes: one past the last row of the
@@ -379,6 +377,8 @@ pub fn node_row(raw: &[u8]) -> Option<kernel::Row> {
 struct Kept {
     base: (u64, u64),
     above: VecDeque<(u64, u64)>,
+    /// Whether a row held an entry with a batch (spec/HEAL.md 2.3, `Held`).
+    batch: bool,
 }
 
 impl Kept {
@@ -405,6 +405,7 @@ impl Offsets {
         let k = self.0.entry((row.group.resource, row.group.group)).or_default();
         match &row.body {
             RowBody::Entry { index, batch, .. } => {
+                k.batch |= !batch.is_empty();
                 let before = k.through(index.saturating_sub(1));
                 k.above.retain(|(i, _)| i < index);
                 let through = last_offset(batch).unwrap_or(before);

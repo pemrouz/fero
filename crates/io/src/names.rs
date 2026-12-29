@@ -3,7 +3,7 @@
 //! Every member works out every other's name from the founding settings,
 //! the project and `hosts`, so a member's `HELLO` is checked with no
 //! exchange. A **member name** is two FNV-1a 64 hashes over the project and
-//! the member's address as `hosts` writes it: `kernel::resource_id`, the
+//! the member's address as `hosts` writes it: `kernel::name_hash`, the
 //! very function that makes a resource's id from its project and its name.
 //! A member's **peer id**, its Raft id, is made from its name and its dir's
 //! disk id (`kernel::members::peer_id`, SHAPES 2), as the dir's boot record
@@ -41,7 +41,7 @@ pub struct Cluster {
 /// The member name of `address` in `project`.
 #[must_use]
 pub fn name(project: &str, address: &str) -> [u8; 16] {
-    kernel::resource_id(project, address)
+    kernel::name_hash(project, address)
 }
 
 impl Cluster {
@@ -117,7 +117,7 @@ mod tests {
     fn a_name_is_the_resource_id_of_the_address() {
         let c = Cluster::new("shop", &HOSTS, 1).unwrap();
         for (m, h) in c.members.iter().zip(HOSTS) {
-            assert_eq!(m.name, kernel::resource_id("shop", h));
+            assert_eq!(m.name, kernel::name_hash("shop", h));
         }
         // Another project gives other names for the same addresses.
         let other = Cluster::new("shop2", &HOSTS, 1).unwrap();

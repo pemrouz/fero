@@ -11,7 +11,7 @@
 use alloc::collections::BTreeMap;
 
 use crate::common::peers::{self, framed, hello, key_of, lease, session, Key, Peers, Raft};
-use kernel::{resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{name_hash, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::{Member, DONE, LAPSED};
 use wire::ask::{begin_ask, put_ask_tied_write, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
@@ -22,6 +22,15 @@ use wire::record::{Body, Reason};
 use wire::tape::Header;
 use wire::value::{put_value, Value};
 use wire::Keys;
+
+/// The names these rows open, each founded in an earlier life, so each
+/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
+const KNOWN: &[kernel::Known<'static>] = &[kept("#sessions"), kept("orders")];
+
+/// The id file of `name`, kept, its id the name's hash.
+const fn kept(name: &'static str) -> kernel::Known<'static> {
+    kernel::Known::kept(name, name_hash("shop", name))
+}
 
 const MEMBERS: [Member<'static>; 3] = [
     Member { peer: 30, id: [1; 16], address: "me:1" },
@@ -80,7 +89,8 @@ impl N {
             election_ms: 10,
             consensus: peers::DIALS,
             threads: kernel::Threads::One,
-            held: &[],
+            ids: KNOWN,
+            one_box: true,
         };
         let mut n = N {
             node: Node::new(&o),
@@ -134,7 +144,7 @@ impl N {
             let head = AskHead {
                 ask,
                 kind: AskKind::Write,
-                resource: resource_id("shop", name),
+                resource: name_hash("shop", name),
                 check: None,
                 stream,
                 number,
@@ -171,7 +181,7 @@ impl N {
         let head = AskHead {
             ask,
             kind: AskKind::Write,
-            resource: resource_id("shop", name),
+            resource: name_hash("shop", name),
             check: None,
             stream,
             number,

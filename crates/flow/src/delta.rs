@@ -43,7 +43,7 @@ use wire::crc::{combine, crc32, update};
 use wire::flow::{begin_delta, begin_delta_of, put_delta_head, put_run, RETRY};
 use wire::frame::{end_message, MESSAGE_HEAD};
 use wire::num::{ix, ix64, len64, varint_len};
-use wire::record::{Body, Record};
+use wire::record::{Body, Record, KIND_SYSTEM};
 use wire::{Refused, Version};
 
 use crate::effect::{Cause, Effect, Effects, Of, Piece, Records, Rest};
@@ -111,7 +111,9 @@ impl Links {
         // The walk: each record's slot and sequence, and each record of a
         // partition held, into its part.
         self.scratch.clear();
+        let mut system = true;
         for rec in b.records() {
+            system &= is_system(&rec);
             if let Some(key) = partition_of(&rec).filter(|_| any_held) {
                 if let Some(h) = g.held.get(key) {
                     let p = parts.entry(key).or_insert_with(|| (Vec::new(), 0, h.slot));
@@ -131,6 +133,12 @@ impl Links {
                 }
                 self.scratch.push((slot, rec.seq, matches!(rec.body, Body::Change { .. })));
             }
+        }
+        // A batch of system records alone, the home group's first entry,
+        // is Node's: as an empty entry, it joins no ring and reaches no
+        // reader (spec/HEAL.md 2.3, "Wired in Node and `io`").
+        if system {
+            return;
         }
         self.scratch.sort_unstable();
         // One entry a slot, taking the slot's records in order.
@@ -592,6 +600,12 @@ impl Plan {
         self.last_time = Some(self.last_time.map_or(e.time(), |last| last.max(e.time())));
         self.runs += 1;
     }
+}
+
+/// Whether a record is a system record (kind 4), which a log's batch takes
+/// and no reader sees.
+pub(crate) fn is_system(rec: &Record<'_>) -> bool {
+    matches!(rec.body, Body::Skipped { kind: KIND_SYSTEM })
 }
 
 /// A record's slot, from the log's bytes: the partition's, hashed, for a

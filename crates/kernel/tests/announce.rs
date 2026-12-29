@@ -10,10 +10,11 @@
 extern crate alloc;
 
 mod common;
+use common::kept;
 
 use common::peers::{self, hello_to};
 use kernel::{
-    flow, resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, Threads, BAD_SHAPE, DIRECTORY, WRONG_PROJECT,
+    flow, name_hash, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, Threads, BAD_SHAPE, DIRECTORY, WRONG_PROJECT,
 };
 use rule::plants::{hold, same, Plants, Table};
 use wire::answer::Member;
@@ -21,6 +22,10 @@ use wire::frame::{self, ASK, LISTING, PING};
 use wire::link::{put_hello, Hello, Role};
 use wire::link_heal::{self, Link};
 use wire::tape::Header;
+
+/// The names these rows open, each founded in an earlier life, so each
+/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
+const KNOWN: &[kernel::Known<'static>] = &[kept("orders"), kept("items"), kept("gone")];
 
 /// Each id marked in `announce.rs`, and a row its off form must turn red.
 /// HEAL 4's tests: `.1`, "a live copy not found"; `.3`, "a new host's
@@ -79,7 +84,8 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     election_ms: 10,
     consensus: kernel::Dials { ping_ms: 100, ..peers::DIALS },
     threads: Threads::One,
-    held: &[],
+    ids: KNOWN,
+    one_box: true,
 };
 
 /// Two directory links, and a client's.
@@ -148,10 +154,7 @@ impl T {
                 }
                 told.push(match link_heal::read(verb, flags, &body).map_err(|e| format!("{e:?}"))? {
                     Link::AnnounceResource { name, id, address } => {
-                        format!(
-                            "announce {name} {} {address}",
-                            if id == resource_id("shop", name) { "id" } else { "?" }
-                        )
+                        format!("announce {name} {} {address}", if id == name_hash("shop", name) { "id" } else { "?" })
                     }
                     Link::WithdrawResource(name) => format!("withdraw {name}"),
                     other => format!("{other:?}"),

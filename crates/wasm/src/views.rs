@@ -51,11 +51,12 @@ pub extern "C" fn full_replay_views(
     len: u32,
 ) -> u32 {
     with_io(len, |bytes, output, plant| {
-        let (tapes, journal) = split(bytes, 1);
+        let (tapes, ids, journal) = split(bytes, 1);
         let tapes = tapes.first().map_or(&[][..], Vec::as_slice);
+        let ids = ids.first().copied().unwrap_or("-");
         let o = opts(config, whole(seed_lo, seed_hi), (server, every, ring_cap, threads), plant);
         let (mut sent, mut line) = (Vec::new(), Vec::new());
-        let r = AT.with_borrow_mut(|at| replay_views(&o, life, tapes, journal, at, Some(&mut sent), &mut line));
+        let r = AT.with_borrow_mut(|at| replay_views(&o, life, (tapes, ids), journal, at, Some(&mut sent), &mut line));
         output.clear();
         match r {
             Ok(_) => {
@@ -95,10 +96,11 @@ pub extern "C" fn full_replay_sent(
     len: u32,
 ) -> u32 {
     with_io(len, |bytes, output, plant| {
-        let (tapes, journal) = split(bytes, 1);
+        let (tapes, ids, journal) = split(bytes, 1);
         let tape = tapes.iter().flatten().next().copied().unwrap_or_default();
+        let ids = ids.first().copied().unwrap_or("-");
         let o = opts(config, whole(seed_lo, seed_hi), (server, every, ring_cap, threads), plant);
-        let r = AT.with_borrow_mut(|at| replay_sent(&o, (life, thread), tape, journal, at, output));
+        let r = AT.with_borrow_mut(|at| replay_sent(&o, (life, thread), (tape, ids), journal, at, output));
         match r {
             Ok(_) => 0,
             Err(text) => {

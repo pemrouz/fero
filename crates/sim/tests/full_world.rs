@@ -78,7 +78,7 @@ fn a_seed_gives_the_same_trace_twice_and_in_a_world_used_before() {
     assert_eq!(run_full_seed(&mut s, &mut t, 5), solo, "solo, again");
 }
 
-/// `solo` seeds 339 and 351 (server/DESIGN.md 2.1, "No turn owed at the
+/// `solo` seeds 18 and 167 (server/DESIGN.md 2.1, "No turn owed at the
 /// end"): the heal restarts server 0, and its new life wakes its main
 /// thread for its kind 10 item in that same tick, so at the heal's start
 /// all else the world reads is settled but that turn. The heal must still
@@ -87,7 +87,7 @@ fn a_seed_gives_the_same_trace_twice_and_in_a_world_used_before() {
 fn a_life_the_heal_starts_gets_its_turn() {
     let cfg = FullConfig::SOLO;
     let (mut e, mut d) = world(cfg);
-    for seed in [339, 351] {
+    for seed in [18, 167] {
         e.begin(seed, cfg.chaos);
         d.reset(seed);
         d.run_to_end(&mut e);
@@ -117,9 +117,9 @@ fn a_life_the_heal_starts_gets_its_turn() {
 #[test]
 fn the_first_seeds_keep_their_recorded_lines() {
     let want = [
-        (FullConfig::BASE, false, "base 1 7254 1ec6877a35766b46 heal 11 crashes 5 cuts 8 lost 395 gains 15"),
-        (FullConfig::SOLO, false, "solo 1 854 6d41fb877d5dc1a2 heal 0 crashes 7 cuts 0 lost 49 gains 14"),
-        (FullConfig::BASE, true, "base 1 7426 044fe07e76464807 heal 11 crashes 5 cuts 8 lost 395 gains 15"),
+        (FullConfig::BASE, false, "base 1 8840 32c4bd6249872629 heal 15 crashes 5 cuts 7 lost 461 gains 14"),
+        (FullConfig::SOLO, false, "solo 1 859 67f4a226e289af0b heal 0 crashes 8 cuts 0 lost 65 gains 14"),
+        (FullConfig::BASE, true, "base 1 9017 85346aed8b160a90 heal 15 crashes 5 cuts 7 lost 461 gains 14"),
     ];
     for (cfg, readers, line) in want {
         let (mut e, mut d) = world(cfg);

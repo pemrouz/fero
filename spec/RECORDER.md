@@ -146,6 +146,7 @@ A trace is the same thing from the world and from a real server:
 |---|---|---|
 | Each kernel thread's tape of each life | `s<k>/tape-<life>-<thread>` | `tape-<epoch>-<thread>-<first event>` |
 | The journal | `s<k>/journal-<life>-<first row>` | its segments |
+| The id files the dir held at each boot (`NodeOpts.ids`, [HEAL](HEAL.md) 2.3) | `s<k>/ids-<life>` | `e<epoch>/resource-<name hash>-<epoch>` |
 | What Node was made with | `run.txt` | `node-<epoch>-<thread>` (SHAPES 6.1) |
 | The clients' history | `history.jsonl` | none |
 | The seed's line, or its red text | `seed.txt` | none |
@@ -396,7 +397,7 @@ At each seed's end, in this order:
 
 1. Each tape reads strictly to its last byte, with no torn end.
 2. Its header names its life and its member.
-3. It holds no kind 2, 5 or 7, and under `one` none of 23 to 25.
+3. It holds no kind 2 or 7, and under `one` none of 23 to 25.
 4. The digest comes right after each input it is due at, and nowhere else.
 5. The journal has one segment a life. Its rows are in order, its batches read strictly, and each names its row's group. A segment begins at most one past the last row before it.
 6. Flush marks rise and name rows that exist. A restore's pieces run with no gap to the one marked last. Every pointer names entry rows of its own group, in the journal as that life saw it. Each frame in pointer form is put back whole, and reads.

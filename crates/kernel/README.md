@@ -42,20 +42,21 @@ Each file's head says how it works.
 | `live.rs` | Node with [flow](../flow/README.md): subscriptions, and pictures walked from the rows |
 | `sessions.rs`, `fresh.rs` | the leases of `#sessions`; fresh points |
 | `tape.rs` | the recorder's tape, and the digest of each step's effects |
-| `consensus/` | Node's Raft: the drive (`mod.rs`), its servers and voters, and the votes it drops (`peers.rs`), its log, its verbs, the pings, its quiet copies (`hush.rs`) |
+| `consensus/` | Node's Raft: the drive (`mod.rs`) and its dials (`dials.rs`), its servers and voters, the votes it drops and whether a copy may stand (`peers.rs`), its log, its verbs, the pings, its quiet copies (`hush.rs`) |
 | `hush.rs` | quiet groups in Node: each member's ping time, the `QUIET`s sent, and when a thread may park |
 | `hub.rs`, `hub/` | the line over several kernel threads, and which thread a group runs on (`seats.rs`) |
 | `handoff.rs` | what one kernel thread hands another |
 | `space.rs` | a thread's free space as `io` posts it, its share of the disk and the snapshot room; each group's level set from it |
 | `announce.rs` | the soft directory's links (numbered with `DIRECTORY`): a resource's home thread announces it at its open and on each new link and withdraws it at its close; the front pings each link ([HEAL](../../spec/HEAL.md) 2.13) |
 
-**Groups that heal** ([spec/HEAL.md](../../spec/HEAL.md)). Each is pure state with its own tests. Node feeds `full.rs` (`space.rs`, above), runs `quiet.rs` beside each copy (`hush.rs`, above) and keeps a table of `members.rs` (`machines.rs`); it calls none of the others yet.
+**Groups that heal** ([spec/HEAL.md](../../spec/HEAL.md)). Each is pure state with its own tests. Node feeds `full.rs` (`space.rs`, above), runs `quiet.rs` beside each copy (`hush.rs`, above) and keeps a table of `members.rs` (`machines.rs`), and founds through `found.rs`'s opener, its first entry and `home.rs`'s apply (`opens.rs`); it calls none of the others yet.
 
 | File | Holds | HEAL |
 |---|---|---|
 | `members.rs` | the table of machines: who is known, who is gone | 2.1 |
 | `home.rs` | the home table, and a group's own records | 2.2 |
 | `found.rs` | founding a resource, and whether a leader's frame may make a copy | 2.3, 2.5 |
+| `opens.rs` | Node's openers: each open's store asks and answers (tape kind 5), the ids held, the first entry and the keep, and each open that waits for a holder (kind 15) | 2.3 |
 | `heal/` | growth, healing, the hand-back and lead hints: the leader's step (`mod.rs`), each machine's word (`words.rs`), the preferred member's ask (`pull.rs`), the front's count of places (`cap.rs`) | 2.4 to 2.6 |
 | `stop.rs` | a clean stop, a drain and a leave | 2.7 |
 | `watch.rs` | the watchdog: is the main thread stalled | 2.8 |

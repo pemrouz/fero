@@ -165,8 +165,10 @@ test('a start that fails on the system throws config with the system\'s words, a
 
 test('a worker that starts the server and ends: the main thread\'s calls are refused, then its own server runs on the same dir, every take copied', LIMIT, async () => {
   // In a child process (crates/node/tests/envs.mjs), so a crash fails this row and not the suite.
-  const dir = path.join(scratch, 'envs')
-  fs.mkdirSync(dir)
+  // A folder of its own, so a store of its own (HEAL 2.3): the store beside the dir above holds
+  // shop's names, and a dir of that store adopts their ids, as a server joining them would.
+  const dir = path.join(scratch, 'apart', 'envs')
+  fs.mkdirSync(dir, { recursive: true })
   const file = process.env['FERO_ADDON'] ?? path.join(repo, 'target', 'release', 'libfero_node.so')
   const child = path.join(repo, 'crates', 'node', 'tests', 'envs.mjs')
   const r = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', child, dir, `127.0.0.1:${await port()}`, file], {

@@ -19,7 +19,8 @@
 // watchSteps(w) lets a timed run see each step's start and end (spec/SHELL.md 5.5, "The rows on
 // the addon"); the shell reads no clock for it, the watcher does.
 import { type Settings, line, lineRoom, startLine, stopLine } from './line.ts'
-import { Main, useMain } from './main.ts'
+import path from 'node:path'
+import { type Holder, Main, useMain } from './main.ts'
 import { lifeData } from './backing.ts'
 import { Client } from '../client/src/client.ts'
 import { Reader } from '../client/src/codec/num.ts'
@@ -131,6 +132,7 @@ export const startShell = (settings: Settings, ended: () => void = () => {}): Ma
       data: lifeData(),
       room: lineRoom(),
       poke: s.want,
+      store: (name) => storeFile(settings, name),
       closed: () => new Promise((done, fail) => {
         // The first macrotask ends the step that closed it; then only if nothing was opened since.
         soon(() => { soon(() => {
@@ -203,20 +205,40 @@ export interface GroupHealth {
   readonly applied: number
 }
 
-/** Call 4 read whole: the journal's durable mark, each group, each member link up. */
+/** Call 4 read whole: the journal's durable mark, each group, each member link up; and each open that waits for a holder. */
 export interface Health {
   readonly durable: number | null
   readonly groups: readonly GroupHealth[]
   readonly links: readonly number[]
+  readonly waits: readonly Holder[]
 }
+
+/** SHAPES 6.1's name hash of `name` in `project`, as file names carry it: 32 lower-case hex digits. */
+export const nameHash = (project: string, name: string): string => {
+  const on = (h: bigint, b: Uint8Array): bigint => b.reduce((x, c) => ((x ^ BigInt(c)) * 0x100000001b3n) & 0xffff_ffff_ffff_ffffn, h)
+  const text = new TextEncoder()
+  const head = on(on(on(0xcbf29ce484222325n, text.encode(project)), Uint8Array.of(0)), text.encode(name))
+  const low = (h: bigint): string => Array.from({ length: 8 }, (_, i) => Number((h >> BigInt(8 * i)) & 0xffn).toString(16).padStart(2, '0')).join('')
+  return low(on(head, Uint8Array.of(0))) + low(on(head, Uint8Array.of(1)))
+}
+
+/** The store's file for `name` (HEAL 2.3, step 3): `objects` beside the dir, as `io` keeps it. */
+export const storeFile = (s: Pick<Settings, 'project' | 'dir'>, name: string): string =>
+  path.join(path.dirname(path.resolve(s.dir)), 'objects', `id-${nameHash(s.project, name)}`)
+
+/** The opens that wait for a holder still: those whose group 0 names no leader. */
+export const waiting = (holders: readonly Holder[], groups: readonly GroupHealth[]): Holder[] =>
+  holders.filter((h) => !groups.some((g) => g.name === h.name && g.group === 0 && (g.leader !== 0 || g.role === 'leads')))
 
 const HEALTH_ROOM = 64 * 1024
 
-/** This server's health (call 4), decoded, read on its own main thread. Throws when no server runs. */
+/** This server's health (call 4), decoded, with the opens that wait for a holder, read on its own main thread. Throws when no server runs. */
 export const health = (): Health => {
   if (shell === null) throw new Error('fero: no server runs')
   const buf = new Uint8Array(HEALTH_ROOM)
-  return decodeHealth(buf.subarray(0, line().health(buf)), (id) => shell?.main.nameOf(id))
+  const main = shell.main
+  const h = decodeHealth(buf.subarray(0, line().health(buf)), (id) => main.nameOf(id))
+  return { ...h, waits: waiting(main.holders(), h.groups) }
 }
 
 /** Whether a server is up: it holds groups, and each knows its leader. */
@@ -227,7 +249,8 @@ export const isUp = (h: Health | null): h is Health =>
  * Call 4's bytes (SHAPES 10.5's least) read into a `Health`: a row of kind 3 is the durable
  * mark, kind 1 a group (its resource's id, its number, its role, then its term, leader, commit
  * and applied), kind 2 a member link up. `nameOf` names a resource by its id when this life has
- * it open. A row of a kind this reader does not know is passed over: call 4 may grow.
+ * it open. A row of a kind this reader does not know is passed over: call 4 may grow. No row
+ * names a wait: `health()` adds the main thread's.
  */
 export const decodeHealth = (bytes: Uint8Array, nameOf: (id: Uint8Array) => string | undefined): Health => {
   const r = new Reader(bytes)
@@ -250,6 +273,6 @@ export const decodeHealth = (bytes: Uint8Array, nameOf: (id: Uint8Array) => stri
       })
     } else if (kind === 2) links.push(body.u32())
   }
-  return { durable, groups, links }
+  return { durable, groups, links, waits: [] }
 }
 

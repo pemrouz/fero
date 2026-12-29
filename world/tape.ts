@@ -15,8 +15,9 @@
 //     same, life by life; a fault where the run had none is red too, and the instance is made
 //     fresh.
 // After a trap the trace is read as it stood through the trap table, with no call. A seed's trace
-// is written to a folder (`<config>-<seed>/s<k>/tape-<life>-<thread>` and `journal-<life>-<first
-// chain>`, `seed.txt`, `run.txt`, what its Node was made with, and
+// is written to a folder (`<config>-<seed>/s<k>/tape-<life>-<thread>`, `ids-<life>`, the id files
+// the life's front was made with, and `journal-<life>-<first chain>`, `seed.txt`, `run.txt`, what
+// its Node was made with, and
 // `history.jsonl`, the seed's history) and read back from one, and `firstDifference` names where
 // two traces part. With `--every off` the tapes record
 // nothing, and none of this runs.
@@ -57,7 +58,12 @@ const TRAP_ROW = 4
  * One server's trace: each life's tapes, life 1 first, one a kernel thread in thread order (the one
  * tape of a life under `one`), and its stand-in journal.
  */
-export interface ServerTrace { tapes: Uint8Array[][], journal: Uint8Array }
+export interface ServerTrace {
+  tapes: Uint8Array[][]
+  /** Each life's id files its front was made with, as text (`Sim.ids`); a life with none here held none. */
+  ids?: string[]
+  journal: Uint8Array
+}
 
 /**
  * A seed's trace: one entry a server, in server order, what its Node was made with, and
@@ -232,12 +238,17 @@ const u32 = (v: number): Uint8Array => {
   return n
 }
 
-/** `tape-read`'s input: each life a u32 count of tapes, then each tape a u32 length and its bytes; then the journal. */
+/**
+ * A replay's and `tape-read`'s input: each life a u32 count of tapes, each tape a u32 length and its
+ * bytes, then the life's ids, a u32 length and their text; then the journal.
+ */
 export const layout = (t: ServerTrace): Uint8Array => {
   const parts: Uint8Array[] = []
-  for (const life of t.tapes) {
+  for (const [l, life] of t.tapes.entries()) {
     parts.push(u32(life.length))
     for (const tape of life) parts.push(u32(tape.length), tape)
+    const ids = new TextEncoder().encode(t.ids?.[l] ?? '-')
+    parts.push(u32(ids.length), ids)
   }
   parts.push(t.journal)
   return concat(parts)
@@ -253,6 +264,8 @@ export class Recorder {
   #pieces: Uint8Array[][][][] = []
   /** Each server's line calls, by life. */
   #calls: Call[][][] = []
+  /** Each server's lives' ids, read at each life's start. */
+  #ids: string[][] = []
   /** Each server's life now; 0 before its first. */
   #lives: number[] = []
   /** The seed's trace, once read at its end; null before. */
@@ -271,6 +284,7 @@ export class Recorder {
     this.digest = ''
     this.#pieces = Array.from({ length: servers }, () => [])
     this.#calls = Array.from({ length: servers }, () => [])
+    this.#ids = Array.from({ length: servers }, () => [])
     this.#lives = new Array<number>(servers).fill(0)
     this.#run = sim.run()
     if (this.every !== null) this.#table = sim.tapes()
@@ -289,6 +303,8 @@ export class Recorder {
     const pieces = this.#pieces[server] as Uint8Array[][][], calls = this.#calls[server] as Call[][]
     while (pieces.length < life) pieces.push([])
     while (calls.length < life) calls.push([])
+    const ids = this.#ids[server] as string[]
+    while (ids.length < life) ids.push(sim.ids(server, ids.length + 1))
   }
 
   /** A line call that reached Node, in the server's life now. */
@@ -314,7 +330,7 @@ export class Recorder {
   #readAll(sim: Sim): SeedTrace {
     return this.#withRun(this.#lives.map((life, s) => {
       for (let l = 1; l <= life; l++) this.#read(sim, s, l)
-      return { tapes: (this.#pieces[s] ?? []).map((l) => l.map(concat)), journal: life === 0 ? new Uint8Array(0) : sim.journal(s) }
+      return { tapes: (this.#pieces[s] ?? []).map((l) => l.map(concat)), ids: this.#ids[s] ?? [], journal: life === 0 ? new Uint8Array(0) : sim.journal(s) }
     }))
   }
 
@@ -398,7 +414,7 @@ export class Recorder {
       tapes.push(threads)
       const j = new BigUint64Array(sim.x.memory.buffer, cell, 2)
       const from = Number(j[0])
-      return { tapes, journal: mem.slice(from, from + Number(j[1])) }
+      return { tapes, ids: this.#ids[s] ?? [], journal: mem.slice(from, from + Number(j[1])) }
     }))
   }
 }
@@ -510,6 +526,7 @@ export const writeTrace = (dir: string, config: string, seed: number, text: stri
     const s = path.join(at, `s${k}`)
     mkdirSync(s)
     for (const [l, life] of t.tapes.entries()) for (const [thread, tape] of life.entries()) writeFileSync(path.join(s, `tape-${l + 1}-${thread}`), tape)
+    for (const [l, ids] of (t.ids ?? []).entries()) writeFileSync(path.join(s, `ids-${l + 1}`), `${ids}\n`)
     for (const [l, seg] of segments(t.journal).entries()) writeFileSync(path.join(s, `journal-${l + 1}-${seg.first}`), seg.bytes)
   }
   return at
@@ -533,7 +550,12 @@ export const readTrace = (at: string): { text: string, trace: SeedTrace } => {
       .sort((a, b) => a.life - b.life || a.second - b.second)
     const tapes: Uint8Array[][] = []
     for (const t of read(/^tape-(\d+)-(\d+)$/)) (tapes[t.life - 1] ??= []).push(t.bytes)
-    return { tapes: Array.from(tapes, (l) => l ?? []), journal: concat(read(/^journal-(\d+)-(\d+)$/).map((x) => x.bytes)) }
+    const ids: string[] = []
+    for (const f of files) {
+      const m = /^ids-(\d+)$/.exec(f)
+      if (m !== null) ids[Number(m[1]) - 1] = readFileSync(path.join(at, dir, f), 'utf8').trim()
+    }
+    return { tapes: Array.from(tapes, (l) => l ?? []), ids: Array.from(ids, (x) => x ?? '-'), journal: concat(read(/^journal-(\d+)-(\d+)$/).map((x) => x.bytes)) }
   })
   const historyFile = path.join(at, HISTORY)
   const history = existsSync(historyFile) ? readFileSync(historyFile, 'utf8') : undefined

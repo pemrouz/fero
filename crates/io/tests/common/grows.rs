@@ -142,7 +142,6 @@ use ::io::load::{self, Load};
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::{Threads, Trace};
-use kernel::resource_id;
 use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{AskKind, Guard, NO_PATH};
 use wire::frame::{self, CAP};
@@ -435,7 +434,7 @@ fn a_call_number_used_again_across_groups_closes_the_link() -> Result<(), String
 fn answers_to_two_threads_forwards_on_one_member_link_reach_each() -> Result<(), String> {
     let hosts = ports(3);
     let halts: Halts = Arc::default();
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let mut started = Vec::new();
     for (me, dir) in dirs.iter().enumerate() {
         let mut o = opts(dir, &hosts, me, &halts);
@@ -479,7 +478,7 @@ fn answers_to_two_threads_forwards_on_one_member_link_reach_each() -> Result<(),
 fn a_thread_made_after_its_links_are_up_holds_them() -> Result<(), String> {
     let hosts = ports(3);
     let halts: Halts = Arc::default();
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let mut started = Vec::new();
     for (me, dir) in dirs.iter().enumerate() {
         started.push(Server::start(opts(dir, &hosts, me, &halts)).map_err(|e| e.to_string())?);
@@ -514,7 +513,7 @@ fn a_thread_made_after_its_links_are_up_holds_them() -> Result<(), String> {
 fn calls_forwarded_from_two_threads_keep_their_member_link() -> Result<(), String> {
     let hosts = ports(3);
     let halts: Halts = Arc::default();
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let mut started = Vec::new();
     for (me, dir) in dirs.iter().enumerate() {
         let mut o = opts(dir, &hosts, me, &halts);
@@ -762,7 +761,7 @@ fn a_sub_number_used_again_across_groups_drops_the_old_sub() -> Result<(), Strin
     let halts: Halts = Arc::default();
     let (s, hosts, mut room) = one_server(&dir, &halts)?;
     let mut c = Client::new(&hosts[0]);
-    let id = resource_id("shop", "orders");
+    let id = orders(&dir);
     let sub = |g: u16| {
         let mut m = Vec::new();
         wire::flow::put_sub(&mut m, 5, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).unwrap();
@@ -882,7 +881,7 @@ fn a_sub_number_used_again_in_one_frame_drops_the_old_sub() -> Result<(), String
     let halts: Halts = Arc::default();
     let (s, hosts, mut room) = one_server(&dir, &halts)?;
     let mut c = Client::new(&hosts[0]);
-    let id = resource_id("shop", "orders");
+    let id = orders(&dir);
     // A row in each group, so each group's picture names its group.
     let mut m = Vec::new();
     write(&mut m, 1, 1, 0);
@@ -938,7 +937,7 @@ fn an_end_then_a_sub_of_its_number_waits_for_the_old_thread() -> Result<(), Stri
     let halts: Halts = Arc::default();
     let (s, hosts, mut room) = one_server(&dir, &halts)?;
     let mut c = Client::new(&hosts[0]);
-    let id = resource_id("shop", "orders");
+    let id = orders(&dir);
     let mut m = Vec::new();
     write(&mut m, 1, 1, 0);
     write(&mut m, 2, 1, 1);
@@ -993,7 +992,7 @@ fn each_thread_hears_what_its_own_link_sent() -> Result<(), String> {
     open_orders(&s);
     check!(turn_all(&[&s], &mut room, 20_000, || leads(&s)), "both groups led");
     let mut c = Client::new(&hosts[0]);
-    let id = resource_id("shop", "orders");
+    let id = orders(&dir);
     let mut m = Vec::new();
     for g in [0u16, 1] {
         wire::flow::put_sub(&mut m, 5 + u64::from(g), &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).unwrap();
@@ -1056,7 +1055,7 @@ fn a_take_s_record_names_each_thread_it_gathered() -> Result<(), String> {
 fn a_late_thread_holds_each_member_s_last_ping() -> Result<(), String> {
     let hosts = ports(3);
     let halts: Halts = Arc::default();
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let mut started = Vec::new();
     for (me, dir) in dirs.iter().enumerate() {
         // Each front pings as its links come up, and then not for 20 s.
@@ -1098,7 +1097,7 @@ fn a_late_thread_holds_each_member_s_last_ping() -> Result<(), String> {
 fn a_late_thread_hears_each_link_down() -> Result<(), String> {
     let hosts = ports(3);
     let halts: Halts = Arc::default();
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let mut started = Vec::new();
     for (me, dir) in dirs.iter().enumerate() {
         started.push(Server::start(opts(dir, &hosts, me, &halts)).map_err(|e| e.to_string())?);
@@ -1193,7 +1192,7 @@ fn a_stop_with_a_client_leaving_ends_every_thread_as_a_stop() -> Result<(), Stri
 fn three_servers_stopped_in_a_flood_end_as_stops() -> Result<(), String> {
     let hosts = ports(3);
     let halts: Halts = Arc::default();
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let mut started = Vec::new();
     for (me, dir) in dirs.iter().enumerate() {
         started.push(Server::start(opts(dir, &hosts, me, &halts)).map_err(|e| e.to_string())?);
@@ -1363,7 +1362,7 @@ fn a_clean_stop_hands_out_a_frame_that_waits_at_a_sub() -> Result<(), String> {
     c.send(&sealed(&m));
     check!(turn_all(&[&s], &mut room, 10_000, || c.codes(1) == [DONE]), "the row is written");
     let mut m = Vec::new();
-    put_sub(&mut m, 5, 0);
+    put_sub(&mut m, &orders(&dir), 5, 0);
     c.send(&sealed(&m));
     let pictured = |c: &Client| c.flows().iter().any(|f| f.verb == frame::SNAP && f.sub == 5);
     check!(turn_all(&[&s], &mut room, 10_000, || pictured(&c)), "the sub's picture");
@@ -1371,7 +1370,7 @@ fn a_clean_stop_hands_out_a_frame_that_waits_at_a_sub() -> Result<(), String> {
     held_through(&held)?;
     let mut m = Vec::new();
     write(&mut m, 2, 1, 1);
-    put_sub(&mut m, 5, 1);
+    put_sub(&mut m, &orders(&dir), 5, 1);
     write(&mut m, 3, 2, 1);
     c.send(&sealed(&m));
     thread::sleep(Duration::from_millis(200));
@@ -1387,10 +1386,15 @@ fn a_clean_stop_hands_out_a_frame_that_waits_at_a_sub() -> Result<(), String> {
     Ok(())
 }
 
-/// A `SUB` of `orders`, sub `sub`, of group `g`'s state.
-fn put_sub(m: &mut Vec<u8>, sub: u64, g: u16) {
-    let id = resource_id("shop", "orders");
-    wire::flow::put_sub(m, sub, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).unwrap();
+/// A `SUB` of `orders`, whose id is `id`, sub `sub`, of group `g`'s state.
+fn put_sub(m: &mut Vec<u8>, id: &[u8; 16], sub: u64, g: u16) {
+    wire::flow::put_sub(m, sub, id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).unwrap();
+}
+
+/// The id the store beside `dir` holds for `orders`: the one founded
+/// (spec/HEAL.md 2.3).
+fn orders(dir: &Scratch) -> [u8; 16] {
+    super::scratch::founded(dir.path(), "shop", "orders")
 }
 
 /// Red before pick 7 (a): the frame's rest went with the link, and the
@@ -1402,7 +1406,7 @@ fn a_link_that_ends_hands_out_a_frame_that_waits_at_a_sub() -> Result<(), String
     let mut c = Client::new(&hosts[0]);
     for (sub, g) in [(5, 0), (6, 1)] {
         let mut m = Vec::new();
-        put_sub(&mut m, sub, g);
+        put_sub(&mut m, &orders(&dir), sub, g);
         c.send(&sealed(&m));
     }
     let pictured = |c: &Client| (5..7).all(|n| c.flows().iter().any(|f| f.verb == frame::SNAP && f.sub == n));
@@ -1411,7 +1415,7 @@ fn a_link_that_ends_hands_out_a_frame_that_waits_at_a_sub() -> Result<(), String
     held_through(&held)?;
     let mut m = Vec::new();
     write(&mut m, 2, 1, 1);
-    put_sub(&mut m, 5, 1);
+    put_sub(&mut m, &orders(&dir), 5, 1);
     write(&mut m, 3, 2, 1);
     c.send(&sealed(&m));
     check!(turn_all(&[&s], &mut room, 10_000, || c.codes(2) == [DONE]), "the frame's first write is done");
@@ -1456,7 +1460,7 @@ fn a_link_one_thread_closes_hands_out_what_waits_for_another() -> Result<(), Str
     check!(turn_all(&[&s], &mut room, 10_000, || leads(&s)), "the server leads both groups");
     let mut c = Client::new(&hosts[0]);
     let mut m = Vec::new();
-    put_sub(&mut m, 5, 0);
+    put_sub(&mut m, &orders(&dir), 5, 0);
     c.send(&sealed(&m));
     let pictured = |c: &Client| c.flows().iter().any(|f| f.verb == frame::SNAP && f.sub == 5);
     check!(turn_all(&[&s], &mut room, 10_000, || pictured(&c)), "the sub's picture");
@@ -1498,11 +1502,11 @@ fn a_call_behind_a_sub_used_again_keeps_its_link() -> Result<(), String> {
     let pictured =
         |c: &Client, g: u16| c.flows().iter().any(|f| f.verb == frame::SNAP && f.sub == 5 && f.group == Some(g));
     let mut m = Vec::new();
-    put_sub(&mut m, 5, 0);
+    put_sub(&mut m, &orders(&dir), 5, 0);
     c.send(&sealed(&m));
     check!(turn_all(&[&s], &mut room, 10_000, || pictured(&c, 0)), "the old sub's picture");
     let mut m = Vec::new();
-    put_sub(&mut m, 5, 1);
+    put_sub(&mut m, &orders(&dir), 5, 1);
     call(&mut m, 7, 1, 1);
     c.send(&sealed(&m));
     let up = turn_all(&[&s], &mut room, 10_000, || pictured(&c, 1) || c.ended().is_some());
@@ -1525,7 +1529,7 @@ fn a_frame_behind_two_that_wait_is_read() -> Result<(), String> {
     let (s, hosts, mut room) = one_server(&dir, &halts)?;
     let mut c = Client::new(&hosts[0]);
     let mut m = Vec::new();
-    put_sub(&mut m, 5, 0);
+    put_sub(&mut m, &orders(&dir), 5, 0);
     c.send(&sealed(&m));
     let pictured = |c: &Client| c.flows().iter().any(|f| f.verb == frame::SNAP && f.sub == 5);
     check!(turn_all(&[&s], &mut room, 10_000, || pictured(&c)), "the sub's picture");
@@ -1533,7 +1537,7 @@ fn a_frame_behind_two_that_wait_is_read() -> Result<(), String> {
     let mut all = Vec::new();
     for g in [1, 0] {
         let mut m = Vec::new();
-        put_sub(&mut m, 5, g);
+        put_sub(&mut m, &orders(&dir), 5, g);
         all.extend_from_slice(&sealed(&m));
     }
     let mut m = Vec::new();

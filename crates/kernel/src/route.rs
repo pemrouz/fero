@@ -67,7 +67,7 @@ use crate::judge::LEFT_OUT;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
 use crate::line::item;
 use crate::link::{self, BAD_SHAPE, VERSION};
-use crate::node::{resource_id, Held, Node, NodeOut, Resource, LOCAL};
+use crate::node::{Held, Node, NodeOut, Resource, LOCAL};
 use crate::sessions::LAPSE_LINK;
 
 /// Bit 0 of a reply's tag: the answer carries field 12.
@@ -493,61 +493,31 @@ impl Node {
         self.msg = msg;
     }
 
-    /// Whether `a`'s check, failed here, names a resource not open here
-    /// whose id the journal held at boot, so its open comes too early
-    /// (spec/HEAL.md 2.13): a check this server would pass once its app
-    /// opens the name, with field 3 zero or that id. A member's forward
-    /// carries no check (`relay.rs`), and its id alone will do: the server
-    /// that sent it has the name open. A client's id alone will not, since
-    /// the client may be of another cluster. A hash and a search, with no
+    /// Whether `a`'s check, failed here, names a name not open here whose
+    /// id the dir held at boot, or whose open waits for its id, so its open
+    /// comes too early (spec/HEAL.md 2.13): a check this server would pass
+    /// once the name opens, with field 3 zero or that id. A member's
+    /// forward carries no check (`relay.rs`), and its id alone will do: the
+    /// server that sent it has the name open. A client's id alone will
+    /// not, since the client may be of another cluster. A search, with no
     /// allocation and no disk read.
     fn early(&self, link: u32, a: &Ask<'_>) -> bool {
-        if self.held.is_empty() {
-            return false;
-        }
         let Some(c) = a.check else {
-            return self.links.role(link) == Some(Role::Member) && self.held.binary_search(&a.resource).is_ok();
+            return self.links.role(link) == Some(Role::Member) && self.opens.held.values().any(|h| *h == a.resource);
         };
-        if c.version != VERSION || c.incarnation != 0 {
-            return false;
-        }
-        // A name open here has this id too, so its check failed by field 3 and fails here.
-        let id = resource_id(&self.project, c.name);
-        (a.resource == [0; 16] || a.resource == id) && self.held.binary_search(&id).is_ok()
+        c.version == VERSION && c.incarnation == 0 && self.opens.early(c.name, &a.resource)
     }
 
-    /// A name closed in this life is held no longer (spec/HEAL.md 2.13's
-    /// pick).
-    pub(crate) fn unhold(&mut self, id: &[u8; 16]) {
-        if let Ok(i) = self.held.binary_search(id) {
-            self.held.remove(i);
-        }
-    }
-
-    /// The front's record of line call `call` (tape kind 24), with ids
-    /// held: as the hub does, an open of a name not open takes the next
-    /// number, and a close drops its name's id from those held
-    /// (spec/HEAL.md 2.13's pick). The id goes at the close alone, so a
-    /// check the links route here while an open is on its way is early.
-    pub(crate) fn called(&mut self, call: u8, input: &[u8]) {
-        if call != OPEN || self.held.is_empty() {
+    /// The front's record of line call `call` (tape kind 24): an open or
+    /// a close, as the hub numbers them (`opens.rs`).
+    pub(crate) fn called(&mut self, call: u8, input: &[u8], out: &mut NodeOut) {
+        if call != OPEN {
             return;
         }
         let bad = "kernel: a call 8 whose input does not read is the caller's fault (server/DESIGN.md 2.5)";
         match called(call, input).expect(bad) {
-            Event::Open { name, .. } => {
-                let id = resource_id(&self.project, name);
-                if !self.opened.iter().any(|o| o.1 == id) {
-                    self.opened.push((self.next, id));
-                    self.next += 1;
-                }
-            }
-            Event::Close { resource } => {
-                if let Some(i) = self.opened.iter().position(|o| o.0 == resource) {
-                    let (_, id) = self.opened.swap_remove(i);
-                    self.unhold(&id);
-                }
-            }
+            Event::Open { name, options } => self.front_called(Some((name, options)), None, out),
+            Event::Close { resource } => self.front_called(None, Some(resource), out),
             _ => panic!("{bad}"),
         }
     }

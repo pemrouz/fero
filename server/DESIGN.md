@@ -260,7 +260,7 @@ The order in a gather:
 | 3 | 9, answers to own asks | |
 | 4 | 12, fresh points | the changes up to the point are told before it |
 | 5 | 1 and 11, a local reader's batches and end | |
-| 6 | 10, an open done | |
+| 6 | 10, an open done; 15, an open that waits for a holder | |
 | 7 | 2, a call | only once its resource's kind 10 has gone, which gives the resource's id and layout |
 
 A resource's changes that do not fit the caller's buffer are given in parts, cut between entries. Any other item, or a single entry, that does not fit an empty buffer is the caller's fault, and Node panics.
@@ -399,7 +399,7 @@ If a resource is listened to now but was not for some moment since the take befo
 One gather's items of one resource, both groups', are told as one commit: `begin`, one `notice` a row the take changed or one `again` a row, `end` (one notice a row a take, V5-72).
 
 - They are told at the first item that is not that resource's notices, or at the turn's end, so always before a handler from the same take runs. Telling at each call 2's end would split one gather into two commits, so items not yet told then are copied: the next call fills the room again.
-- Only a listened take is told. A lean one is passed over: reads already show it, and the next listened one comes as kind 8. A lean take made ahead that reaches the main thread after `data` began to listen is passed over too: reads stay as of the take before, and its rows come again in that kind 8 ([ROWSTORE](../spec/ROWSTORE.md) part 2). So under several threads one gather may hold one group's lean take beside the other's listened one, and the lean one is passed over all the same. One item's notices are all listened or all lean, else it is Node's fault.
+- Only a listened take is told. A lean one is passed over: reads already show it, and the next listened one comes as kind 8. A lean take made ahead that reaches the main thread after `data` began to listen is passed over too: reads stay as of the take before, and its rows come again in that kind 8 ([ROWSTORE](../spec/ROWSTORE.md) part 2). The resource's other group can come listened in that gather, from a thread that made no take ahead. So a group's items in one gather are all listened or all lean, else it is Node's fault, and a lean group's items are passed over beside a listened group's, which are told as the commit.
 - Each item is read whole before `begin`. A row's bytes are walked by their tags, never made into a value: fero keeps numbers and bytes, never `data`'s rows (`fold-all.6`).
 - Every `begin` ends in `end` or `abort`. A throw between them aborts and goes up.
 - A throw from `end` with the source whole is a listener's, in a commit that completed: one fault line, and the turn goes on. With the source broken it goes up. `data` has no typed way to ask, so the seam reads the node's `broken` (open, 7.2).
@@ -514,7 +514,7 @@ A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, e
 
 - `call-ends`: each call ends. A `done` gives the right value, `boom` ends only `threw` with its reason, any other `threw` carries an `unknown`'s message, and none ends `no-such-method` or `bad-arg`.
 - `run-writes`: each write of a handler ends `done` and is in the log, or ends `unknown`, by the time the world has settled.
-- `turn`: a kind 2 comes only for a resource with methods, each kind 9 matches a write handed in, and no own ask is answered `retry` (`stream-numbers.15`, `.16`).
+- `turn`: a kind 2 comes only for a resource with methods, each kind 9 matches a write handed in, and no own ask is answered `retry` but with the early open's retry-after of 100 ms (`stream-numbers.15`, `.16`). Every `retry` carries a retry-after (SHAPES 7.5 field 6), 0 when the judge gives none. The 100 ms one answers an ask whose resource check names a resource whose open still waits for its id ([HEAL 2.13](../spec/HEAL.md), "An open that comes too early"): that partition is not open yet, and the ask waited behind no call.
 - `call-replay` (`world/calls.ts`): each call, run again alone, hands down the same bytes ([RECORDER 2.8](../spec/RECORDER.md)).
 
 `server/test/run.test.ts`, `server/test/hand.test.ts`, `server/test/outside.test.ts` (on a live server) and `crates/kernel/tests/nodes/call.rs` hold this section.
@@ -564,6 +564,8 @@ A server's own writes go through one client step object a life, the product's ow
 #### The server the opens share
 
 The first open that needs it starts the process's one server, and the close of the last resource ends it; [SHELL 2.12](../spec/SHELL.md) says how, for a client too. `Main` counts the handles of each resource, and a deriver's hold as one. When no app's resource is left it tells the shell, which stops a macrotask later if that still holds. So a handler or a deriver that closes the last handle in the middle of a step ends its step first, and an open made meanwhile keeps the server. A test world gives `Main` no such call: its runner ends each life.
+
+An open whose home copy has heard of no leader for 10 s while it may not stand (kind 15, HEAL 2.3) is said once in the server's log, as one line that names the store's file for the name (`objects` beside the dir, SHAPES 6.1's name hash): its words are `holderLine`'s in `server/main.ts`, the one place they are made. Until a leader of that group is known, `health()` lists the open under `waits`: its name, the state `waits for a holder`, since when, and that file.
 
 `server/config.ts` alone reads flags, `FERO_` variables and `fero.opt.ts` files (`config-cascade.1`, `.2`; [CONFIG.md](../spec/CONFIG.md) has the order, the refusals and the client pin).
 

@@ -206,7 +206,10 @@ fn lock_reads_whole_after_a_power_cut() -> Result<(), String> {
     let dir = Scratch::new();
     let w = World::new();
     let a = process(&w, who(ME));
-    a.cut_after(Op::SyncDir, "io-lease-*", Keep::Nothing);
+    // The cut is at the flush of the dir's own folder, which the lock's
+    // link changed.
+    let folder = dir.path().file_name().and_then(|n| n.to_str()).expect("a dir's name").to_owned();
+    a.cut_after(Op::SyncDir, &folder, Keep::Nothing);
     let r = open(&a, &dir);
     check!(r.is_err(), "the open ran past the cut");
     check!(lock_now(&dir).starts_with("fero-lock 1 pid=4101 "), "the lock holds {:?}", lock_now(&dir));

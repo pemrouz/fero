@@ -386,7 +386,7 @@ A `Ready` is told in this order: the lead lost, the lead gained (with the log's 
 
 #### What waits for the disk
 
-With async storage writes the leader sends its entries to the followers while its own flush runs, so a commit costs about one flush and one round trip (PERF-08's bar). The mode's rules:
+With async storage writes the leader sends its entries to the followers while its own flush runs, so a commit costs about one flush and one round trip (PERF-08's bar). The rules:
 
 - **Node never calls `advance`**, which panics in this mode. It takes entries, the hard state and committed entries only from the two local messages, `MsgStorageAppend` and `MsgStorageApply`. The `Ready`'s own fields repeat them.
 - **A storage append** gives its rows in order: a cut row first when its entries replace a tail (`journal.7`), one row an entry (Raft's own empty one too), then a hard-state row if it has one. The copy's log takes them in the same step. It asks a flush when `must_sync` says so.
@@ -467,7 +467,7 @@ The link threads close a member link silent for 10 times `ping_ms` (2.7).
 
 #### What a batch costs
 
-CP1's bar is one heap call a batch, the buffer Raft keeps ([kernel DESIGN 5.5](../crates/kernel/DESIGN.md)). It is missed, and it is not loosened (V5-63). An entry's data is a shared handle (`raft::Data`, an `Rc`), Node drains one kept `Ready` (`ready_into`, not Go's), and the drive's lists keep their room, so the port copies no batch's bytes. What is left is mostly the port's own short lists: a leader makes at least fifteen heap calls a batch and a follower at least ten. The bytes are copied once on a leader (the row) and twice on a follower (the frame and the row). The row's copy stays: a row crosses to the journal's thread, which an `Rc` cannot, and an `Arc` goes against CP7. `crates/kernel/tests/alloc.rs` lists the steady calls with their reasons (5.4).
+CP1's bar is one heap call a batch, the buffer Raft keeps ([kernel DESIGN 5.5](../crates/kernel/DESIGN.md)). It is missed, and not loosened (V5-63). An entry's data is a shared handle (`raft::Data`, an `Rc`), Node drains one kept `Ready` (`ready_into`, not Go's), and the drive's lists keep their room, so the port copies no batch's bytes. What is left is mostly the port's short lists: a leader makes at least fifteen heap calls a batch, a follower ten. The bytes are copied once on a leader (the row), twice on a follower (the frame and the row). The row's copy stays: a row crosses to the journal's thread, which an `Rc` cannot, and an `Arc` breaks CP7. `crates/kernel/tests/alloc.rs` lists the steady calls with their reasons (5.4).
 
 `crates/kernel/tests/raft_door.rs` holds the raft-door table (5.3), `cap.rs` the 1 MiB cap, and `crates/io/tests/restore.rs` a restore read by the real reader.
 
@@ -478,7 +478,7 @@ A server's links, to members and to clients, live on the link threads. `links.rs
 #### Names, peer ids and who dials
 
 - `hosts` is the member list, the same addresses in the same order on every server. Each entry is an IP address and a port; no name is looked up.
-- A **member name** is `kernel::resource_id(project, address)`, over the address as `hosts` writes it. Every member works out every other's, so a `HELLO` (field 5) is checked with no exchange. It is not the dir's member id, the random disk incarnation (2.4).
+- A **member name** is `kernel::name_hash(project, address)` (SHAPES 6.1), over the address as `hosts` writes it. Every member works out every other's, so a `HELLO` (field 5) is checked with no exchange. It is not the dir's member id, the random disk incarnation (2.4).
 - A **peer id**, the member's Raft id, is made from the name and the dir's disk id (SHAPES 2), so a wiped dir comes back as a new peer (`raft-config.15`). A server knows its own; another's comes with its first `HELLO` (HEAL 2.1).
 - Of two members, the one with the lower name dials, so two servers never dial each other at once.
 
@@ -676,7 +676,7 @@ A frame that carries batches is taped with pointers to the journal's rows in the
 
 #### What a life's Node was made with
 
-A replay must make the same Node. So each kernel thread's record `node-<epoch>-<thread>` is written before its first step, once, with no flush: one line that begins `fero-node 6` and names the seed, the index key, the cluster, the setting, the groups it holds, the ids the journal held and every dial (SHAPES 6.1). With it a dir is a trace as it stands. A new option of Node's goes into this record, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
+A replay must make the same Node, so each kernel thread's record `node-<epoch>-<thread>` is written once before its first step, with no flush: one line that begins `fero-node 6` and names the seed, the index key, the cluster, the setting, the groups it holds, the ids its id files held and every dial (SHAPES 6.1). So a dir is a trace as it stands. Each new option of Node's goes into it, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
 
 #### How a tape ends
 
@@ -911,7 +911,7 @@ One phase is not enough: another thread could end the session before this server
 
 The hub is `kernel::hub::Line`, pure code over a door to the threads. `io`'s door runs it on the calling thread, and the world and the replay run the same code.
 
-Every call is first left whole for the front to record (tape kind 24, `input-recorder.6`), before any part of it goes to a thread; a take's record names the threads it gathers from. The front records it at its next pass, with no wake for it, or before it hands its tape at a fault. So the front's tape is the life's whole line, in order, and a call that faults a thread is on it.
+Every call is first left whole for the front to record (tape kind 24, `input-recorder.6`), before any part of it goes to a thread; a take's record names the threads it gathers from. The front records it at its next pass, with no wake, or before it hands its tape at a fault. So the front's tape is the life's whole line, in order, and a call that faults a thread is on it.
 
 | Call | How it is split |
 |---|---|
@@ -925,11 +925,11 @@ Every call is first left whole for the front to record (tape kind 24, `input-rec
 | 9 close | out of the table first, then form 10's close to both |
 | a fresh point | form 11 to both |
 
-- **It waits** for a read, health and a local `SUB` or `END`, with every part queued before the first wait, and it fills the caller's buffer itself, from at most 16 rooms lent to the threads at once (`ROOMS`). It waits for nothing else, so a take, a hand-in, a listen, a close or a fresh point costs no round trip.
-- **A take made ahead.** A thread steps a gather when it passes the wake on, and leaves its items for the hub. It makes no other until form 25 has come, and a read in between is as of the take before ([ROWSTORE](ROWSTORE.md) part 2). A thread is woken only once its take is in its slot.
-- **The merge** keeps the order one Node gives its items (`hub::rank`; [server/DESIGN.md](../server/DESIGN.md) 2.5). A turn gathers at most once. A resource's two groups' notices stand side by side whatever threads they came from, so `data` gets one commit.
-- **A read, listen, close or fresh point of a resource that is not open** is the caller's fault, and the hub panics on it.
-- **Root calls.** While one is open, a hand-in waits until the front has stepped its record, then forgets each call whose link the front saw go down before it. The end of such a call goes to the front, which drops it. The replay draws the same line from the front's tape.
+- **It waits** for a read, health and a local `SUB` or `END`, with every part queued before the first wait, and it fills the caller's buffer itself, from at most 16 rooms lent to the threads at once (`ROOMS`). It waits for nothing else: a take, a hand-in, a listen, a close or a fresh point costs no round trip.
+- **A take made ahead.** A thread steps a gather when it passes the wake on, and leaves its items for the hub. It makes no other until form 25 has come, and a read in between is as of the take before ([ROWSTORE](ROWSTORE.md) part 2). A thread wakes only once its take is in its slot.
+- **The merge** keeps the order one Node gives its items (`hub::rank`; [server/DESIGN.md](../server/DESIGN.md) 2.5). A turn gathers at most once. A resource's two groups' notices stand side by side from whatever threads, so `data` gets one commit.
+- **A read, listen, close or fresh point of a resource not open** is the caller's fault; the hub panics on it.
+- **Root calls.** While one is open, a hand-in waits until the front has stepped its record, then forgets each call whose link the front saw go down first. Such a call's end goes to the front, which drops it. The replay draws the same line from the front's tape.
 - **A panic in the hub** is a kernel fault: every tape is written, then the process stops.
 
 #### Rows, marks and restores
@@ -1192,7 +1192,7 @@ It ends before any part 2 pin starts.
 
 #### Part 2: the pins
 
-What the server pins share: three `bare` servers on loopback, both groups' leaders on server 1, the recorder on, whole-row sets of 100-byte values, each row in a partition of its own over both groups. Three runs; the middle one is the reading. A command with no path is a pin of `sh perf/pins/run.sh`, or for the addon's rows a row of `sh perf/addon/run.sh`. **PERF-08, PERF-09, PERF-11 and P4 are read on shared threads (V5-71) with the held seal (V5-82), the take made ahead (V5-85), delivery's three steps (V5-91) and 5 ms wait (V5-92), and the smaller tape (V5-98)**, at `8f555bb8`; the per-writer half and the kernel step at `3cb44d19`; every other reading is of a server with one kernel thread.
+What the server pins share: three `bare` servers on loopback, both groups' leaders on server 1, the recorder on, whole-row sets of 100-byte values, each row in a partition of its own over both groups. Three runs; the middle is the reading. A command with no path is a pin of `sh perf/pins/run.sh`, or for the addon's rows of `sh perf/addon/run.sh`. **PERF-08, PERF-09, PERF-11 and P4 are read on shared threads (V5-71) with the held seal (V5-82), the take made ahead (V5-85), delivery's three steps (V5-91) and 5 ms wait (V5-92), and the smaller tape (V5-98)**, at `8f555bb8`; the per-writer half and the kernel step at `3cb44d19`; every other reading is of a server with one kernel thread.
 
 | Pin | Frame | Bar | Command | Laptop |
 |---|---|---|---|---|
@@ -1251,12 +1251,12 @@ With `one+meter` and `group+meter` or `shared+meter` it also says whether the wo
 
 The dials' values stand where they act (2.1 to 2.9). Each keeps its first value, provisional. No row has reached a cap, so the caps cost no time and only bound memory or disk. The ticks, pings, redial and lease set how fast a failure is found, not speed; a shorter lease would make a paused holder's takeover likelier.
 
-Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|spin` reads them: the link threads (2 in the code, then 1 and 4) on PERF-09 and PERF-11; `committed_per_ready` (64 KiB, then 16 KiB and 1 MiB) on PERF-09; the kernel thread's spin and the wake's window, `spin=` and `wake=` in µs (`FERO_BARE_DIALS`, the addon's `FERO_PINS_DIALS`; 50 and 500, then 0 and 0, then 500 and 500) on P4's plain case, PERF-08 and PERF-11. Three rounds, every value once a round. **The rule:** a value replaces the code's only if, on one row, each of its runs beats each of the code's, and on the other rows its middle is no worse than the code's worst. On P4 and PERF-08 lower is better, and a value's middle p50 must be no higher than the code's highest. Of two that pass, the higher PERF-09 wins, for the spin the lower P4. One run that is no pass voids the dial's reading, and the code's value stands. None has moved: on shared threads `threads` read void, and the spin's other values lost by the rule ([2026-12-23](../perf/laptop/results/2026-12-23/README.md)). A gain on PERF-11 may be larger batches, not cheaper delivery, so the judge shows them beside it.
+Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|spin` reads them: the link threads (2 in the code, then 1 and 4) on PERF-09 and PERF-11; `committed_per_ready` (64 KiB, then 16 KiB and 1 MiB) on PERF-09; the kernel thread's spin and the wake's window, `spin=` and `wake=` in µs (`FERO_BARE_DIALS`, the addon's `FERO_PINS_DIALS`; 50 and 500, then 0 and 0, then 500 and 500) on P4's plain case, PERF-08 and PERF-11. Three rounds, each value once a round. **The rule:** a value replaces the code's only if, on one row, each of its runs beats each of the code's, and on the other rows its middle is no worse than the code's worst. On P4 and PERF-08 lower is better, and a value's middle p50 must be no higher than the code's highest. Of two that pass, the higher PERF-09 wins; for the spin, the lower P4. One run that is no pass voids the dial's reading; the code's value stands. None has moved: on shared threads `threads` read void, and the spin's other values lost by the rule ([2026-12-23](../perf/laptop/results/2026-12-23/README.md)). A gain on PERF-11 may be larger batches, not cheaper delivery, so the judge shows them beside it.
 
 #### What is owed
 
 - **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 %, and the smaller tape 11 % more, both kept against the rule (V5-82, V5-98). The disk its servers share is its next limit ([probes/disk](../probes/disk/README.md)).
-- **PERF-11's round** (V5-63): every link gets a frame for every batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time. Two cuts at the work a frame read no better. Delivery's three steps ([client DESIGN](../client/DESIGN.md) 2.10) took PERF-11 from 611,556 to 837,694 on the laptop (V5-91), and a 5 ms wait before a delivery to 1,154,120 (V5-92; [2026-12-27](../perf/laptop/results/2026-12-27/README.md)).
+- **PERF-11's round** (V5-63): every link gets a frame a batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time. Two cuts at a frame's work read no better. Delivery's three steps ([client DESIGN](../client/DESIGN.md) 2.10) took PERF-11 from 611,556 to 837,694 on the laptop (V5-91), and a 5 ms wait before a delivery to 1,154,120 (V5-92; [2026-12-27](../perf/laptop/results/2026-12-27/README.md)).
 - **P4's round** (V5-63): takes filled 89 % of the main thread's windows, each waiting for its threads to be scheduled. Its cut, the take made ahead (2.15), read the plain case from 0.8235 to 0.3005 ms on the laptop, each run better, but PERF-11 5 % lower at smaller batches; V5-85 keeps it against the rule ([2026-12-25](../perf/laptop/results/2026-12-25/README.md)).
 - **Later** (V5-63): PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
 

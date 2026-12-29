@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fero, op, type ServerOpened } from '../index.ts'
-import { endAll, port } from './real.ts'
+import { endAll, ownDir, port } from './real.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-late-batch-'))
 after(() => {
@@ -16,7 +16,7 @@ after(() => {
 
 test('derivers stopped and started again while writes come leave the server running', { timeout: 60_000 }, async () => {
   const host = `127.0.0.1:${await port()}`
-  const events = await fero('events', { server: true, rows: false, project: 'late-batch', hosts: [host], me: 0, dir: scratch }) as ServerOpened
+  const events = await fero('events', { server: true, rows: false, project: 'late-batch', hosts: [host], me: 0, dir: ownDir(scratch) }) as ServerOpened
   const sums = await fero('sums', { server: true }) as ServerOpened
   const seen = await fero('seen', { server: true }) as ServerOpened
   fero.derive(events, sums, (e: { partition: string }) => { void sums.set([e.partition], op.incr(1), { from: e }) }, { name: 'sums' })

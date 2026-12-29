@@ -27,6 +27,7 @@
 //! binary, which must fail (RP1 to RP4; the kernel's DESIGN 5.4, gate 10).
 
 mod common;
+use common::kept;
 
 use common::golden::{golden, hex};
 use common::peers::{self, framed, hello, hello_to, Peers, Raft};
@@ -34,12 +35,16 @@ use common::peers::{self, framed, hello, hello_to, Peers, Raft};
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use kernel::{resource_id, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Row, RowBody, Tape};
+use kernel::{name_hash, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Row, RowBody, Tape};
 #[cfg(feature = "switch")]
 use rule::copy::{bites, bites_saying};
 use wire::answer::Member;
 use wire::link::Role;
 use wire::tape::{self, Event, Header};
+
+/// The names these rows open, each founded in an earlier life, so each
+/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
+const KNOWN: &[kernel::Known<'static>] = &[kept("orders")];
 
 /// The header of `tape-header.txt`.
 const HEADER: Header = Header { epoch: 3, member: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] };
@@ -68,7 +73,8 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     election_ms: 10,
     consensus: peers::DIALS,
     threads: kernel::Threads::One,
-    held: &[],
+    ids: KNOWN,
+    one_box: true,
 };
 
 /// `flow`'s own dials, as the world gives them.
@@ -486,7 +492,7 @@ fn the_fault_table_ends_with_the_input_that_panicked() {
     // 0's first entry, committed, in the journal a life began on: the
     // restore its open asks applies it at its last piece
     // (`batch-checksum.1`).
-    let id = resource_id("shop", "orders");
+    let id = name_hash("shop", "orders");
     let mut bad = sealed(&id);
     *bad.last_mut().unwrap() ^= 1;
     let group = tape::Group { resource: id, group: 0 };
@@ -673,7 +679,7 @@ fn rp4_input_recorder_6_off_bites() {
 fn the_digest_folds_frames_rows_and_filled_bytes() {
     use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
     let mut t = T::new(1);
-    let id = resource_id("shop", "orders");
+    let id = name_hash("shop", "orders");
     let part = (0u32..).map(|n| format!("p{n}")).find(|p| wire::slot::part_group(p.as_bytes()) == 0).unwrap();
     let mut msgs = Vec::new();
     for (ask, kind) in [(0u64, AskKind::Hint), (1, AskKind::Write)] {
@@ -731,7 +737,7 @@ fn the_digest_folds_frames_rows_and_filled_bytes() {
 #[test]
 fn the_digest_folds_a_fresh_points_read_indexes() {
     let mut t = T::new(1);
-    let id = resource_id("shop", "orders");
+    let id = name_hash("shop", "orders");
     t.step(NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }));
     let number = t.out.line;
     t.elect((id, 0), 1);

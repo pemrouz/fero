@@ -615,12 +615,13 @@ impl Tail {
     }
 
     /// E5: the open batch, of `rows` records, sealed in `term` with writer
-    /// time `time`. It takes the next local number.
-    pub(crate) fn seal(&mut self, term: u64, rows: u32, time: u64) {
+    /// time `time`, applied from its tail rows when `mine`. It takes the
+    /// next local number.
+    pub(crate) fn seal(&mut self, term: u64, rows: u32, time: u64, mine: bool) {
         let number = self.open;
         let runs = self.runs;
         self.runs = false;
-        self.batches.push_back(Batch { number, index: 0, term, mine: true, rows, time, runs });
+        self.batches.push_back(Batch { number, index: 0, term, mine, rows, time, runs });
         self.open += 1;
         touch!(self, batches, size::<Batch>());
     }

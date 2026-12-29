@@ -12,7 +12,7 @@ import { putAnswer } from '../../client/src/codec/answer.ts'
 import { beginAsk, encodeAskCall, encodeAskItem, putAskBody } from '../../client/src/codec/ask.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { putValue } from '../../client/src/codec/value.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, readHandIn, readItems } from '../items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, readHandIn, readItems, waitedBehind } from '../items.ts'
 import { putChange, putHandIn } from '../../server/hand.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -95,10 +95,11 @@ test('a listened kind 7 item and a kind 8 item read whole', () => {
   refused(AGAIN, body((w) => { w.raw(ID); w.u16(0); w.varint(4); w.u8(1); putPosition(w, 0, 5) }), /its body does not read/)
 })
 
-/** A kind 9 item's body: link `link`, ask number `ask`, number `run` in a run, then an ANSWER to ask `said`, done with a version. */
-const answered = (link: number, ask: number, said = ask, run = 0): Uint8Array => body((w) => {
+/** A kind 9 item's body: link `link`, ask number `ask`, number `run` in a run, then an ANSWER to ask `said`, done with a version, or `retry` after `after` ms. */
+const answered = (link: number, ask: number, said = ask, run = 0, after: number | null = null): Uint8Array => body((w) => {
   w.u32(link); w.varint(ask); w.varint(run)
-  putAnswer(w, { ask: said, stage: 0, code: 0, version: { epoch: 0, seq: 3 }, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null, home: null })
+  const code = after === null ? 0 : RETRY
+  putAnswer(w, { ask: said, stage: 0, code, version: after === null ? { epoch: 0, seq: 3 } : null, skipped: false, retryAfter: after, where: null, current: null, reason: null, result: null, methods: 0, check: null, home: null })
 })
 
 test('kind 9 reads whole, named by its ask number and its number in a run', () => {
@@ -107,6 +108,15 @@ test('kind 9 reads whole, named by its ask number and its number in a run', () =
   assert.deepEqual(items.map((i) => [i.kind, i.number, i.link, i.run]), [[NOTICES, undefined, undefined, undefined], [ANSWERS, 7, 0, 0], [ANSWERS, 300, 0, 0], [ANSWERS, 4, 9, 2]])
   // Its code is kept, for the turn monitor's retry check.
   assert.deepEqual(items.map((i) => i.code), [undefined, 0, 0, 0])
+  // So is its retry-after: the early `retry` after 100 ms is not the monitor's case (server/DESIGN.md 2.9).
+  const r = take([ANSWERS, answered(0, 8, 8, 0, 100)], [ANSWERS, answered(0, 9)])
+  assert.deepEqual(readItems(r, r.length).map((i) => [i.code, i.after]), [[RETRY, 100], [0, null]])
+})
+
+test('the turn monitor names a judge-shaped retry of an own ask, and not the early open', () => {
+  // The judge's `retry` carries field 6 as 0 (server/DESIGN.md 2.9); the early open's, 100 ms (HEAL 2.13).
+  const t = take([ANSWERS, answered(0, 8, 8, 0, 0)], [ANSWERS, answered(0, 9, 9, 0, 100)], [ANSWERS, answered(0, 10)], [ANSWERS, answered(4, 11, 11, 3, 0)])
+  assert.deepEqual(readItems(t, t.length).map(waitedBehind), [true, false, false, false])
 })
 
 test('kind 12 reads whole: a point from 1, then 0 reached or 1 not, and no byte after', () => {

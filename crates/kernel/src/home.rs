@@ -67,9 +67,13 @@ pub mod moved {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Applied {
     /// Nothing: an entry of a lower incarnation than the record's, a second
-    /// proposal, a late update, a founding record outside the first entry,
-    /// a record of a group with no record, or one the table already held.
+    /// proposal, a late update, a record of a group with no record, or one
+    /// the table already held.
     Nothing,
+    /// A founding record outside the first entry, or a second of one group:
+    /// the table changes nothing, and Node, which made a second first
+    /// entry, stops (HEAL 2.2, the apply's order rules).
+    Again,
     /// A record this table does not keep: one of a group's own log in the
     /// home table, one of the home log in a group's own, a recover of
     /// another group, or a code a reader may skip.
@@ -451,7 +455,13 @@ impl Home {
                 Applied::Version
             }
             Body::Group(g) => {
-                let moved = self.group(first, g);
+                // The record is written once: only in the first entry, only
+                // once (`growth.5`). Off, it is taken anywhere.
+                let made = self.groups.get(ix(u32::from(g.group))).is_some_and(|r| r.made);
+                if g.kind == GroupKind::Founding && !rule!("growth.5", first && !made, off = true) {
+                    return Applied::Again;
+                }
+                let moved = self.group(g);
                 if moved == 0 {
                     Applied::Nothing
                 } else {
@@ -498,17 +508,11 @@ impl Home {
     }
 
     /// A group record, by its kind (HEAL 2.2, "As built in the kernel"):
-    /// the bits of [`moved`] it changed, 0 for none. `first`: the record
-    /// is in the resource's first entry.
-    fn group(&mut self, first: bool, g: &GroupRead<'_>) -> u8 {
+    /// the bits of [`moved`] it changed, 0 for none. A founding record
+    /// comes here only to be made.
+    fn group(&mut self, g: &GroupRead<'_>) -> u8 {
         let at = ix(u32::from(g.group));
         if g.kind == GroupKind::Founding {
-            let made = self.groups.get(at).is_some_and(|r| r.made);
-            // The record is written once: only in the first entry, only
-            // once.
-            if !rule!("growth.5", first && !made, off = true) {
-                return 0;
-            }
             if self.groups.len() <= at {
                 self.groups.resize_with(at + 1, Rec::default);
             }

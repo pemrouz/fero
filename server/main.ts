@@ -35,7 +35,7 @@
 // (server/backing.ts, the one file that loads `data`); a resource's source is made at the first
 // read of a handle's `data`. This file names only its types.
 import { type Line, line } from './line.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, readItems } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, WAITS, readItems } from './items.ts'
 import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
 import { type Handler, type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'
@@ -121,7 +121,21 @@ interface Res {
   readonly system: boolean
   /** Its backed source, made at the first read of a handle's `data` (2.8). */
   backed: Backed | null
+  /** Once kind 15 named it: the wall time of its open, and the store's file for its name. */
+  holder: { readonly since: number, readonly file: string } | null
 }
+
+/** An open that waits for a holder, as health lists it (spec/HEAL.md 2.3, "Wired"). */
+export interface Holder { readonly name: string, readonly state: 'waits for a holder', readonly since: number, readonly file: string }
+
+/**
+ * The one line a server's log says of an open that waits for a holder (HEAL 2.3, "Wired"): the
+ * one place its words are made.
+ */
+export const holderLine = (name: string, file: string): string =>
+  `${name} is waiting for its data. This project's store says ${name} was made before, but no server running now holds it. ` +
+  `If the servers that hold it will come back, start them and ${name} opens. ` +
+  `If that data is really gone, stop every server, delete ${file}, and start again: ${name} is then made new and empty.`
 
 /** Where `nextSub` starts: app code may give its own local readers any number below. */
 export const SUB_BASE = 2 ** 31
@@ -200,6 +214,8 @@ export class Main {
   readonly #tickers = new Set<Ticker>()
   /** One line for the deriver's prints; the shell's, else the error stream. */
   readonly say: (line: string) => void
+  /** The store's file for a name: the shell's, by its settings; a world has none. */
+  readonly #store: (name: string) => string
 
   /** The live shell's ask for a step when the life's client wants a drain, or a run made something, outside one; none in a world. */
   readonly #poke: (() => void) | null
@@ -210,7 +226,7 @@ export class Main {
   /** A run's ask for a step, outside one (spec/SHELL.md 2.8): its write or end waits for none inside one. */
   readonly #runPoke = (): void => { if (!this.#stepping) this.#poke?.() }
 
-  constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, data?: MakeData, say?: (line: string) => void, room?: Uint8Array | null, poke?: () => void, closed?: () => Promise<void> }) {
+  constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, data?: MakeData, say?: (line: string) => void, store?: (name: string) => string, room?: Uint8Array | null, poke?: () => void, closed?: () => Promise<void> }) {
     if (!Number.isInteger(o.founding.voters) || o.founding.voters < 1) throw new Error('fero: a founding of no voter')
     if (o.founding.hosts !== undefined && o.founding.hosts.length !== o.founding.voters) throw new Error('fero: a founding whose voters are not its hosts')
     this.founding = o.founding
@@ -221,6 +237,7 @@ export class Main {
     this.#maker = o.client ?? null
     this.#dataMaker = o.data ?? null
     this.say = o.say ?? ((line) => { console.error(line) })
+    this.#store = o.store ?? ((name) => `the store's file for ${name}`)
   }
 
   /** The fault printer app code's throws go to. */
@@ -389,7 +406,7 @@ export class Main {
       const p = this.#pending
       if (p !== null) for (; p.copied < p.items.length; p.copied++) {
         const i = p.items[p.copied]!
-        p.items[p.copied] = { kind: i.kind, body: i.body.slice() }
+        p.items[p.copied] = { kind: i.kind, group: i.group, body: i.body.slice() }
       }
     }
     this.#tell()
@@ -427,7 +444,7 @@ export class Main {
         return
       case NOTICES:
       case AGAIN:
-        this.#notices(it.group, { kind: it.kind, body: it.kind === NOTICES ? it.notices : it.rows })
+        this.#notices(it.group, { kind: it.kind, group: it.group.group, body: it.kind === NOTICES ? it.notices : it.rows })
         return
       case ANSWERS: {
         if (it.number > 0) {
@@ -490,6 +507,14 @@ export class Main {
         p.settle(it.reached)
         return
       }
+      case WAITS: {
+        // Said once a life an open; one this life closed says nothing.
+        const r = this.#byNumber.get(it.number)
+        if (r === undefined || r.holder !== null) return
+        r.holder = { since: it.since, file: this.#store(r.name) }
+        this.say(holderLine(r.name, r.holder.file))
+        return
+      }
       case OPENED: {
         const r = this.#byNumber.get(it.number)
         if (r === undefined) throw new Error(`fero: resource ${it.number} opened, which this main thread never opened`)
@@ -538,7 +563,7 @@ export class Main {
       items = p.items.map((i) => {
         const body = bytes.subarray(at, at + i.body.length)
         at += i.body.length
-        return { kind: i.kind, body }
+        return { kind: i.kind, group: i.group, body }
       })
     }
     const said = b.tell(bytes, items)
@@ -652,7 +677,7 @@ export class Main {
     const opened = new Promise<void>((ok, no) => { done = ok; fail = no })
     // A system resource's open has no one waiting on it.
     opened.catch(() => {})
-    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null }
+    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null, holder: null }
     if (!this.#rows.has(name)) this.#rows.set(name, rows)
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
@@ -671,6 +696,11 @@ export class Main {
     if (r === undefined) throw new Error(`fero: methods for ${name}, which is not open`)
     if (r.methods !== null) throw new Error(`fero: ${name} was given its methods already`)
     r.methods = table
+  }
+
+  /** Each open kind 15 named, while it is open: health lists it until its home group names a leader. */
+  holders(): Holder[] {
+    return [...this.#byNumber.values()].flatMap((r) => (r.holder === null ? [] : [{ name: r.name, state: 'waits for a holder' as const, ...r.holder }]))
   }
 
   /** Whether app code has no resource open. */
@@ -803,7 +833,8 @@ export class Main {
    */
   point(name: string): Promise<boolean> {
     const r = this.#byName.get(name)
-    if (r === undefined) throw new Error(`fero: a fresh point of ${name}, which this life has not opened`)
+    // Before kind 10 the resource is not open: under several threads the hub still holds it.
+    if (r === undefined || !r.ready) throw new Error(`fero: a fresh point of ${name}, which this life has not opened`)
     const point = this.#line().fresh(r.number)
     if (point !== this.#pointsMade + 1) throw new Error(`fero: fresh point ${point} after ${this.#pointsMade}`)
     this.#pointsMade = point

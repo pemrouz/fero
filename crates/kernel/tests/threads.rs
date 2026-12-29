@@ -44,6 +44,7 @@ mod ahead;
 mod common;
 mod in_part;
 mod lapses;
+use common::KNOWN;
 
 extern crate alloc;
 
@@ -52,7 +53,7 @@ use std::panic::catch_unwind;
 
 use common::peers::{self, framed, group_of, hello, key_of, lease, part, session, Key, Peers, Raft};
 use kernel::hub::{self, merge, tag, Calls, Gathered, List};
-use kernel::{resource_id, HandTo, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
+use kernel::{name_hash, HandTo, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 #[cfg(feature = "switch")]
 use rule::copy::bites;
 use wire::answer::{Member, DONE, LAPSED};
@@ -103,7 +104,7 @@ const FRESH: u8 = 12;
 const MORE: u8 = 13;
 
 fn id(name: &str) -> [u8; 16] {
-    resource_id("shop", name)
+    name_hash("shop", name)
 }
 
 /// A write to `name`'s row `rows`, ask `ask`, number `number` in `stream`:
@@ -172,20 +173,26 @@ fn call_of(ask: u64, g: u16, stream: u64) -> Vec<u8> {
     let p = part(g);
     let mut path = Vec::new();
     wire::change::put_key(&mut path, &[Step::Text(&p), Step::Text("r")], &[]);
+    call_at(ask, stream, 1, &path)
+}
+
+/// Call `m` of `ORDERS` with the value 7, ask `ask`, with a check that
+/// passes: in stream `stream`, its number `number`, at `path`.
+fn call_at(ask: u64, stream: u64, number: u64, path: &[u8]) -> Vec<u8> {
     let head = AskHead {
         ask,
         kind: AskKind::Call,
         resource: [0; 16],
         check: Some(Check { name: ORDERS, version: 1, incarnation: 0 }),
         stream,
-        number: 1,
+        number,
         floor: 0,
         copy: 0,
         call_id: 1,
         time_left: 1000,
         before: 0,
         stage: 0,
-        path: &path,
+        path,
         count: 0,
     };
     let mut m = Vec::new();
@@ -286,7 +293,8 @@ impl T {
             election_ms: ELECTION_MS,
             consensus: dials,
             threads: Threads::Group { thread },
-            held: &[],
+            ids: KNOWN,
+            one_box: true,
         };
         let mut t = T {
             node: Node::new(&o),
@@ -334,7 +342,7 @@ impl T {
 
     /// Form 10: group `group` of `name`, numbered `number`.
     fn open(&mut self, number: u64, group: u16, name: &str) {
-        self.form(&Hand::Open { resource: number, group, name, options: &[8, 0] });
+        self.form(&Hand::Open { resource: number, group, id: id(name), founds: false, name, options: &[8, 0] });
         self.holds.push((number, group));
     }
 
@@ -469,6 +477,11 @@ struct World {
 }
 
 impl World {
+    /// Each thread's [`T::done`].
+    fn done(&self) {
+        self.ts.iter().for_each(T::done);
+    }
+
     /// Every hand-off made and not yet carried, carried to the threads it
     /// names, again until none is left: what went to `io` itself.
     fn carry(&mut self) -> Vec<Vec<u8>> {
@@ -532,7 +545,7 @@ fn row_1_a_resource_s_two_groups_are_never_on_one_thread() {
     assert!(a.node.group(ORDERS_NO, 0).is_some() && a.node.group(ORDERS_NO, 1).is_none());
     assert!(b.node.group(ORDERS_NO, 1).is_some() && b.node.group(ORDERS_NO, 0).is_none());
     // The other group on a thread that holds one.
-    let o = Hand::Open { resource: ORDERS_NO, group: 1, name: ORDERS, options: &[8, 0] };
+    let o = Hand::Open { resource: ORDERS_NO, group: 1, id: id(ORDERS), founds: false, name: ORDERS, options: &[8, 0] };
     let again = catch_unwind(AssertUnwindSafe(|| a.node.step(NodeIn::Hand(o), &mut a.tape, &mut a.out)));
     assert!(again.is_err(), "a thread that holds group 0 takes group 1 of the same resource");
     assert!(matches!(a.events().last(), Some(tape::Event::Hand(Hand::Open { group: 1, .. }))));
@@ -781,9 +794,7 @@ fn row_10_one_kind_10_a_resource_with_both_halves_and_no_kind_2_before_it() {
     }
     assert_eq!(r.varint().unwrap(), 2 + 3, "kind 10's rows: group 0's two and group 1's three");
     assert!(r.is_done());
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 // Form 1, and a form of an open not held.
@@ -815,9 +826,7 @@ fn form_1_field_12_names_the_other_group_s_leader() {
     let g = tape::Group { resource: id(ORDERS), group: 0 };
     w.ts[1].form(&Hand::Leader { resource: 9, group: g, term: 7, leader: 1 });
     assert_eq!(w.ts[1].hints(), [NONE, 0], "resource 9 is no open here");
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 // Forms 6 and 11: a fresh point.
@@ -882,9 +891,7 @@ fn forms_6_and_11_a_fresh_point_s_halves_and_one_kind_12() {
     assert_eq!(w.ts[0].fresh_ended(), [], "group 1's half has not come");
     w.carry();
     assert_eq!(w.ts[0].fresh_ended(), [(2, false)], "one half ended first: not reached");
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// The home thread keeps a fresh point's halves with its resource's
@@ -1255,9 +1262,7 @@ fn forms_2_3_4_and_7_a_lapse_in_two_phases() {
     w.ts[3].send(LINK, &write(5, ORDERS, &[&p, "r"], s, 3));
     w.ts[3].commit(ORDERS, 0);
     assert_eq!(w.ts[3].said(), [(LINK, 5, LAPSED)]);
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// A call is an attempt too (`client-sessions.5`): one of a session whose
@@ -1280,9 +1285,7 @@ fn a_call_of_a_session_whose_lapse_is_coming_is_held() {
     assert_eq!(w.ts[3].said(), [(LINK, 1, LAPSED)]);
     let (up, _) = w.ts[3].gather();
     assert!(!kinds(&up).contains(&CALL), "the call goes up to no handler");
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// Form 7 with 0: a lapse never applied in this life lets each held
@@ -1311,9 +1314,7 @@ fn form_7_never_applied_releases_the_holds_and_form_4_feeds() {
     late.commit(ITEMS, 0);
     assert_eq!(late.said(), [(LINK, 2, LAPSED)]);
     late.done();
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// A lost lead: a thread whose copy stops leading lets that resource's
@@ -1447,37 +1448,13 @@ fn a_stale_form_3_or_7_of_a_closed_sessions_open_does_nothing_on_its_reopen() {
     w.carry();
     w.ts[3].commit(ORDERS, 0);
     assert_eq!(w.ts[3].said(), [(LINK, 1, LAPSED)]);
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// A root call of `ORDERS`, ask `ask`, with a check that passes: a call
 /// with no row key.
 fn root_call(ask: u64) -> Vec<u8> {
-    let head = AskHead {
-        ask,
-        kind: AskKind::Call,
-        resource: [0; 16],
-        check: Some(Check { name: ORDERS, version: 1, incarnation: 0 }),
-        stream: 5,
-        number: 0,
-        floor: 0,
-        copy: 0,
-        call_id: 1,
-        time_left: 1000,
-        before: 0,
-        stage: 0,
-        path: NO_PATH,
-        count: 0,
-    };
-    let mut m = Vec::new();
-    let at = begin_ask(&mut m, &head);
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(7));
-    put_call(&mut m, "m", &v);
-    end_message(&mut m, at, 0).unwrap();
-    m
+    call_at(ask, 5, 0, NO_PATH)
 }
 
 /// Call 1's buffer: one hand-in of group "none", the end of root call
@@ -1555,9 +1532,7 @@ fn a_lead_lost_and_gained_while_a_lapse_entry_is_kept_folds_it_ahead() {
     w.ts[1].send(LINK, &write(2, SESSIONS, &[&lease(third)], third, 1));
     w.ts[1].commit(SESSIONS, 0);
     assert_eq!(w.ts[1].said(), [(LINK, 2, DONE)]);
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// Its twin at a drop: the copy keeps K, appends K + 1, and Raft drops
@@ -1586,9 +1561,7 @@ fn a_batch_dropped_while_a_lapse_entry_is_kept_folds_it_ahead() {
     assert_eq!(w.ts[1].handed().iter().filter(|h| h.1[0] == 7).count(), 1, "form 7, once");
     w.ts[1].commit(SESSIONS, 0);
     assert_eq!(w.ts[1].said(), [(LINK, 1, DONE)]);
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 #[cfg(feature = "switch")]
@@ -1751,9 +1724,7 @@ fn s5_a_lapse_reaches_every_resource_a_shared_thread_holds() {
         t.commit(name, 0);
         assert_eq!(t.said(), [(LINK, 6, LAPSED)]);
     }
-    for t in &w.ts {
-        t.done();
-    }
+    w.done();
 }
 
 /// S6, the kernel's half: a thread that holds two groups numbers both
@@ -2300,7 +2271,7 @@ impl hub::Door for Hubbed {
     fn threads(&mut self) -> Vec<u64> {
         (0..).zip(&self.w.ts).map(|(i, _)| i).collect()
     }
-    fn place(&mut self, number: u64, name: &str) -> [u64; 2] {
+    fn place(&mut self, number: u64, name: &str, _id: [u8; 16]) -> [u64; 2] {
         let seat = self.seats.open(number, name);
         for (g, (thread, made)) in (0..).zip(seat.threads.into_iter().zip(seat.made)) {
             if made {
@@ -2326,7 +2297,7 @@ impl hub::Door for Hubbed {
 /// with `rows` rows a group, `["<part(g)>", "r<k>"]`, each a write of the
 /// client's `LINK`, all taken.
 fn hubbed(rows: u64) -> (hub::Line, Hubbed) {
-    let mut line = hub::Line::new("shop");
+    let mut line = hub::Line::new(KNOWN);
     let mut door = Hubbed::new(None);
     assert_eq!(line.call(8, &open_input(ORDERS), &mut [], &mut door), 1);
     let form = |a: &hub::Ask| match a {
@@ -2560,45 +2531,50 @@ fn the_hub_s_marks_are_every_one_or_none() {
     door.w.ts.iter().for_each(T::done);
 }
 
+/// Each row of a health (SHAPES 10.5): its kind and its body.
+fn health_rows(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let (mut r, mut rows) = (wire::Reader::new(bytes), Vec::new());
+    while !r.is_done() {
+        let kind = r.u8().unwrap();
+        let len = r.varint().unwrap();
+        rows.push((kind, r.take(len).unwrap().to_vec()));
+    }
+    rows
+}
+
+/// Call 4 through the hub: its rows, whole in a room of any size.
+fn hub_health(line: &mut hub::Line, door: &mut Hubbed) -> Vec<(u8, Vec<u8>)> {
+    let read = |line: &mut hub::Line, door: &mut Hubbed, size: usize| {
+        let mut buf = vec![0; size];
+        let n = usize::try_from(line.call(4, &room(&buf), &mut buf, door)).unwrap();
+        buf.truncate(n);
+        buf
+    };
+    let whole = read(line, door, 1 << 10);
+    let rows = health_rows(&whole);
+    // Each row's start: a room that ends short of the row's end stops there.
+    let starts: Vec<usize> = rows.iter().scan(0, |e, r| Some(core::mem::replace(e, *e + 2 + r.1.len()))).collect();
+    for size in 0..whole.len() {
+        let end = *starts.iter().rev().find(|&&e| e <= size).unwrap();
+        assert_eq!(read(line, door, size), whole[..end], "health in {size} bytes");
+    }
+    rows
+}
+
 /// Call 4 through the hub: one journal row with the journal thread's mark,
-/// both groups' rows by group, the front's link and machine rows alone;
-/// whole rows in every room, the same ones a longer room starts with.
+/// both groups' rows by group, the front's link and machine rows alone.
 #[test]
 fn the_hub_s_health_is_one_server_s_rows() {
     let (mut line, mut door) = hubbed(1);
     for t in &mut door.w.ts {
         t.step(NodeIn::LinkUp { link: 7, hello: &hello(Role::Member, PEER) });
     }
-    let mut read = |room: usize| {
-        let mut buf = vec![0; room];
-        let mut i = Vec::new();
-        wire::num::put_varint(&mut i, u64::try_from(room).unwrap());
-        let n = usize::try_from(line.call(4, &i, &mut buf, &mut door)).unwrap();
-        buf.truncate(n);
-        buf
-    };
-    let whole = read(1 << 10);
-    let mut r = wire::Reader::new(&whole);
-    let mut rows = Vec::new();
-    while !r.is_done() {
-        let kind = r.u8().unwrap();
-        let len = r.varint().unwrap();
-        rows.push((kind, r.take(len).unwrap().to_vec()));
-    }
+    let rows = hub_health(&mut line, &mut door);
     assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), [3, 1, 1, 2, 5, 5]);
     assert_eq!(rows[0].1, [0xac, 0x02], "the journal thread's mark, 300");
     assert_eq!(rows[1].1[16..18], [0, 0]);
     assert_eq!(rows[2].1[16..18], [1, 0]);
     assert_eq!(rows[3].1, [7, 0, 0, 0, 1]);
-    // Every row's end is where a room that ends there stops.
-    let mut ends = vec![0];
-    for (_, body) in &rows {
-        ends.push(ends.last().unwrap() + 2 + body.len());
-    }
-    for room in 0..whole.len() {
-        let end = *ends.iter().rev().find(|&&e| e <= room).unwrap();
-        assert_eq!(read(room), whole[..end], "health in {room} bytes");
-    }
 }
 
 /// Call 4 through the hub gives the machine rows one thread gives (SHAPES
@@ -2610,24 +2586,14 @@ fn the_hub_s_health_names_each_other_machine_once() {
     for t in &mut door.w.ts {
         t.step(NodeIn::LinkUp { link: 7, hello: &hello(Role::Member, PEER) });
     }
-    let machines = |bytes: &[u8]| {
-        let (mut r, mut rows) = (wire::Reader::new(bytes), Vec::new());
-        while !r.is_done() {
-            let kind = r.u8().unwrap();
-            let len = r.varint().unwrap();
-            let body = r.take(len).unwrap().to_vec();
-            rows.extend((kind == wire::line::health::MACHINE).then_some(body));
-        }
-        rows
-    };
+    let machines =
+        |rows: Vec<(u8, Vec<u8>)>| rows.into_iter().filter(|r| r.0 == wire::line::health::MACHINE).collect::<Vec<_>>();
     let mut one = vec![0; 1 << 10];
     door.w.ts[0].step(NodeIn::Line(LineCall::Health(&mut one)));
     one.truncate(usize::try_from(door.w.ts[0].out.line).unwrap());
-    let mut all = vec![0; 1 << 10];
-    let n = line.call(4, &room(&all), &mut all, &mut door);
-    all.truncate(usize::try_from(n).unwrap());
-    assert!(!machines(&one).is_empty(), "the front knows another machine");
-    assert_eq!(machines(&all), machines(&one), "each other machine's row");
+    let front = machines(health_rows(&one));
+    assert!(!front.is_empty(), "the front knows another machine");
+    assert_eq!(machines(hub_health(&mut line, &mut door)), front, "each other machine's row");
 }
 
 /// Call 4 while a resource opened again waits for its journal: a group no
@@ -2644,27 +2610,9 @@ fn a_group_being_restored_leaves_the_other_rows_of_the_hub_s_health() {
     }
     line.call(8, &[2, 1], &mut [], &mut door);
     assert_eq!(line.call(8, &open_input(ORDERS), &mut [], &mut door), 2);
+    // Each row's kind, and a group row's group.
     let kinds = |line: &mut hub::Line, door: &mut Hubbed| {
-        let read = |line: &mut hub::Line, door: &mut Hubbed, size: usize| {
-            let mut buf = vec![0; size];
-            let n = usize::try_from(line.call(4, &room(&buf), &mut buf, door)).unwrap();
-            buf.truncate(n);
-            buf
-        };
-        let whole = read(line, door, 1 << 10);
-        let (mut r, mut rows, mut ends) = (wire::Reader::new(&whole), Vec::new(), vec![0]);
-        while !r.is_done() {
-            let kind = r.u8().unwrap();
-            let len = r.varint().unwrap();
-            let body = r.take(len).unwrap();
-            rows.push(if kind == 1 { (kind, body[16]) } else { (kind, 0) });
-            ends.push(ends.last().unwrap() + 2 + body.len());
-        }
-        for size in 0..whole.len() {
-            let end = *ends.iter().rev().find(|&&e| e <= size).unwrap();
-            assert_eq!(read(line, door, size), whole[..end], "health in {size} bytes");
-        }
-        rows
+        hub_health(line, door).into_iter().map(|(k, b)| (k, if k == 1 { b[16] } else { 0 })).collect::<Vec<_>>()
     };
     assert_eq!(kinds(&mut line, &mut door), [(3, 0), (2, 0), (5, 0), (5, 0)], "no copy on either thread");
     // Group 1's journal first, then group 0's.
@@ -2675,11 +2623,7 @@ fn a_group_being_restored_leaves_the_other_rows_of_the_hub_s_health() {
         t.step(NodeIn::Boot { first, last, end: true, rows: &rows });
     };
     boot(&mut door, 2);
-    assert_eq!(
-        kinds(&mut line, &mut door),
-        [(3, 0), (1, 1), (2, 0), (5, 0), (5, 0)],
-        "group 1's row, with group 0 being restored"
-    );
+    assert_eq!(kinds(&mut line, &mut door), [(3, 0), (1, 1), (2, 0), (5, 0), (5, 0)], "group 0 being restored");
     boot(&mut door, 1);
     assert_eq!(kinds(&mut line, &mut door), [(3, 0), (1, 0), (1, 1), (2, 0), (5, 0), (5, 0)]);
 }
@@ -2738,13 +2682,71 @@ fn the_hub_s_open_hands_its_options_to_both_groups() {
     for (rows, keeps) in [(None, true), (Some(false), false), (Some(true), true)] {
         let mut options = Vec::new();
         put_value(&mut options, &Value::Object(rows.map(|r| ("rows".into(), Value::Bool(r))).into_iter().collect()));
-        let (mut line, mut door) = (hub::Line::new("shop"), Hubbed::new(None));
+        let (mut line, mut door) = (hub::Line::new(KNOWN), Hubbed::new(None));
         assert_eq!(line.call(8, &open_with(ORDERS, &options), &mut [], &mut door), 1);
         for g in 0..2u16 {
             let held = door.w.ts[usize::from(g) + 1].node.group(1, g).map(|(g, _)| g.keeps_rows());
             assert_eq!(held, Some(keeps), "group {g}, rows {rows:?}");
         }
     }
+}
+
+/// The hub's held open (spec/HEAL.md 2.3, "The wait"): call 8 of a name
+/// whose id the dir did not hold gives its number at once, and no thread
+/// is placed or handed form 10 until the front's gather names its id; then
+/// each group's thread gets form 10 with that id, and only the home
+/// group's is told it founds; and so again at a reopen before the keep.
+#[test]
+fn the_hub_holds_an_open_until_the_front_names_its_id() {
+    let mut line = hub::Line::new(&[]);
+    let mut door = Hubbed::new(None);
+    assert_eq!(line.call(8, &open_input("fresh"), &mut [], &mut door), 1);
+    assert_eq!(line.router.threads(1), None, "nothing is placed before the id");
+    assert_eq!(door.w.ts.len(), 1, "no thread is made");
+    let asks: Vec<(u64, u8, [u8; 16])> = door.w.ts[0].out.stores.iter().map(|a| (a.resource, a.form, a.id)).collect();
+    let [(1, kernel::opens::WRITE, c)] = asks[..] else { panic!("the front's opener writes: {asks:?}") };
+    let mut buf = vec![0; 1 << 16];
+    for form in [kernel::opens::WRITE, kernel::opens::CREATE] {
+        door.w.ts[0].step(NodeIn::Store { resource: 1, form, id: c });
+        if door.w.ts[0].out.wake {
+            door.woken.insert(0);
+        }
+        if form == kernel::opens::WRITE {
+            line.call(2, &room(&buf), &mut buf, &mut door);
+            assert_eq!(line.router.threads(1), None, "written is not held: the open waits");
+        }
+    }
+    assert!(door.woken.contains(&0), "the front's named id wakes the main thread");
+    line.call(2, &room(&buf), &mut buf, &mut door);
+    let threads = line.router.threads(1).expect("once named, the open is placed");
+    let opens = |door: &Hubbed| -> Vec<(u64, u16, [u8; 16], bool)> {
+        let mut keys = Keys::new();
+        door.parts
+            .iter()
+            .filter_map(|(t, a)| match a {
+                hub::Ask::Hand(b) => match read_hand(b, &mut keys).expect("a hand-off reads") {
+                    Hand::Open { group, id, founds, .. } => Some((*t, group, id, founds)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    };
+    let want = [(threads[0], 0, c, true), (threads[1], 1, c, false)];
+    assert_eq!(opens(&door), want, "form 10 with the id; the home founds");
+    // Closed before its first entry applies, and opened again in the life:
+    // the open waits, the front's opener asks the store with the candidate
+    // written, and once it is named the home founds on it again.
+    line.call(8, &[2, 1], &mut [], &mut door);
+    assert_eq!(line.call(8, &open_input("fresh"), &mut [], &mut door), 2);
+    assert_eq!(line.router.threads(2), None, "not held: the open waits");
+    let asks: Vec<(u64, u8, [u8; 16])> = door.w.ts[0].out.stores.iter().map(|a| (a.resource, a.form, a.id)).collect();
+    assert_eq!(asks, [(2, kernel::opens::CREATE, c)], "the candidate written goes to the store at once");
+    door.w.ts[0].step(NodeIn::Store { resource: 2, form: kernel::opens::CREATE, id: c });
+    door.woken.insert(0);
+    line.call(2, &room(&buf), &mut buf, &mut door);
+    let t = line.router.threads(2).expect("once named, the open is placed");
+    assert_eq!(opens(&door), [(t[0], 0, c, true), (t[1], 1, c, false)], "form 10: the home founds on it again");
 }
 
 #[cfg(feature = "switch")]
@@ -2761,7 +2763,7 @@ fn stream_rows_1_off_at_the_hub_s_open_bites() {
 /// goes back to its threads.
 #[test]
 fn the_hub_s_line_over_threads_that_share_groups() {
-    let mut line = hub::Line::new("shop");
+    let mut line = hub::Line::new(KNOWN);
     let mut door = Hubbed::new(Some(2));
     let names = ["a", "b", "c"];
     let seats = [[1u64, 2], [2, 1], [1, 2]];

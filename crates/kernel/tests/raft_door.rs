@@ -16,7 +16,7 @@ extern crate alloc;
 
 use alloc::collections::{BTreeMap, VecDeque};
 
-use kernel::{resource_id, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape, BAD_SHAPE};
+use kernel::{name_hash, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape, BAD_SHAPE};
 #[cfg(feature = "switch")]
 use rule::copy::bites;
 use wire::answer::{Member, DONE};
@@ -33,6 +33,7 @@ use wire::{Keys, Refused};
 mod common;
 use common::golden::{golden_names, golden_said};
 use common::peers::{framed, hello};
+use common::KNOWN;
 
 /// This server, number 0, and its two peers, numbers 1 and 2.
 const ME: [u8; 16] = [1; 16];
@@ -56,8 +57,8 @@ const TO_OTHER: u32 = 3;
 
 const NAME: &str = "orders";
 
-fn id() -> [u8; 16] {
-    resource_id("shop", NAME)
+const fn id() -> [u8; 16] {
+    name_hash("shop", NAME)
 }
 
 fn g0() -> Group {
@@ -78,7 +79,8 @@ fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], raft: Dials) -> NodeOpt
         index_key: kernel::index::Key::FIXED,
         members,
         disks: &[],
-        held: &[],
+        ids: KNOWN,
+        one_box: true,
         dials: flow::Dials::default(),
         fresh_ms: 20,
         session_ms: 1_500,
@@ -209,8 +211,7 @@ struct T {
 }
 
 impl T {
-    /// This server with the dials `raft`, `NAME` open, its two peers' member
-    /// links up.
+    /// This server with the dials `raft`, `NAME` open, its two peers' member links up.
     fn new(raft: Dials) -> T {
         common::arm();
         let mut t = T {
@@ -300,8 +301,7 @@ impl T {
         self.out.closed.clone()
     }
 
-    /// One frame of `messages` from a member, which closes nothing; what
-    /// Node sent.
+    /// One frame of `messages` from a member, which closes nothing; what Node sent.
     fn heard(&mut self, link: u32, messages: &[u8]) -> Vec<(u32, V)> {
         assert_eq!(self.frame(link, messages), []);
         self.sent()
@@ -482,7 +482,7 @@ fn d4_a_mark_that_came_first_lets_a_later_append_s_answers_go_at_once() {
     assert_eq!(t.heard(TO_PEER, &one), [(TO_PEER, ok)]);
 }
 
-// D5: a candidate's own vote and a leader's own entry.
+// D5: a candidate's vote asks and its own vote, and a leader's own entry.
 
 /// Ticks from `from` ms on until Node sends something: what.
 fn until_sent(t: &mut T, from: u64) -> Vec<(u32, V)> {
@@ -564,7 +564,7 @@ fn d8_a_verb_for_a_group_not_here_is_dropped() {
     let mut t = T::usual();
     let mut other = Vec::new();
     let h = Head {
-        group: Group { resource: resource_id("shop", "carts"), group: 0 },
+        group: Group { resource: name_hash("shop", "carts"), group: 0 },
         incarnation: 0,
         from: PEER_ID,
         to: ME_ID,

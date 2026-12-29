@@ -88,7 +88,8 @@
 //!   bytes, one segment a life. `full_trace(server, lives, every, threads,
 //!   len) -> len` runs `tape-read` on the input buffer's first `len` bytes,
 //!   read as `lives` lives, each a `u32` count of tapes, one a kernel thread,
-//!   then each tape's `u32` length and its bytes, then the journal, of a run
+//!   then each tape's `u32` length and its bytes, then the `u32` length and
+//!   the bytes of the life's ids (`full_ids`); then the journal, of a run
 //!   under the setting `threads` (`full_threads`'s number): 0 when green,
 //!   with the trace digest, the rows and the pointers checked, three `u64`s,
 //!   in the output buffer; else the length of the red text it puts there. It
@@ -648,6 +649,43 @@ pub extern "C" fn full_tape(server: u32, life: u32, thread: u32) -> u32 {
     })
 }
 
+/// The id files a server's life made its front with, as text
+/// (`sim::full_found::ids_text`), in the output buffer; its length. A
+/// trace keeps it beside the life's tapes, for a replay.
+// SAFETY: the name `full_ids` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_ids(server: u32, life: u32) -> u32 {
+    with(|f| {
+        let k = f.current;
+        let (one, output) = (f.worlds[k].as_mut().expect("full: no seed begun"), &mut f.output);
+        let ids = one.exec.world().ids(server);
+        let text = ids.get(ix(life) - 1).expect("full: a life the server ran");
+        output.clear();
+        output.extend_from_slice(text.as_bytes());
+        len32(output.len())
+    })
+}
+
+/// The id the world's store holds for the name in the input buffer's first
+/// `len` bytes (UTF-8), its 16 bytes in the output buffer; 0 bytes before
+/// one is created. Gives the output's length.
+// SAFETY: the name `full_id` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_id(len: u32) -> u32 {
+    with(|f| {
+        let name = f.input.get(..ix(len)).expect("full: the name is in the input buffer").to_vec();
+        let name = core::str::from_utf8(&name).expect("full: a resource's name is UTF-8");
+        let id = f.one().exec.world().id(name);
+        f.output.clear();
+        if id != [0; 16] {
+            f.output.extend_from_slice(&id);
+        }
+        len32(f.output.len())
+    })
+}
+
 /// How many kernel threads a server's life made.
 // SAFETY: the name `full_life_threads` is unique in the module; see the note above.
 #[allow(unsafe_code)]
@@ -846,8 +884,8 @@ pub extern "C" fn full_journal(server: u32) -> u32 {
     })
 }
 
-/// `tape-read` on the input buffer's first `len` bytes: `lives` lives, each
-/// a count of tapes and each tape's length and bytes, then the journal. 0
+/// `tape-read` on the input buffer's first `len` bytes, in the layout
+/// `full_replay` reads (`replay::split`); the lives' ids are not read. 0
 /// when green, the trace digest, the rows and the pointers checked in the
 /// output buffer; else the length of the red text there. Bytes not so laid
 /// out trap.
@@ -857,7 +895,7 @@ pub extern "C" fn full_journal(server: u32) -> u32 {
 pub extern "C" fn full_trace(server: u32, lives: u32, every: u32, threads: u32, len: u32) -> u32 {
     with(|f| {
         let bytes = f.input.get(..ix(len)).expect("full_trace: the trace is in the input buffer");
-        let (tapes, journal) = split(bytes, lives);
+        let (tapes, _, journal) = split(bytes, lives);
         let out = sim::full_trace::read_server(server, (every, setting(threads)), &tapes, journal);
         f.output.clear();
         match out {

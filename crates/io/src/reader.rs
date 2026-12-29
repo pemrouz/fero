@@ -617,25 +617,16 @@ impl ReaderThread {
         self.answers.take().map(PortIn::new)
     }
 
-    /// Stops the thread; a read under way ends first.
-    pub fn stop(mut self) {
-        self.halt();
-    }
-
-    fn halt(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        self.tx = None;
-        self.joins = None;
-        if let Some(t) = self.thread.take() {
-            t.thread().unpark();
-            let _ = t.join();
-        }
-    }
+    /// Stops the thread, as a drop does; a read under way ends first.
+    pub fn stop(self) {}
 }
 
 impl Drop for ReaderThread {
     fn drop(&mut self) {
-        self.halt();
+        self.stop.store(true, Ordering::Release);
+        self.tx = None;
+        self.joins = None;
+        crate::port::finish(self.thread.take());
     }
 }
 

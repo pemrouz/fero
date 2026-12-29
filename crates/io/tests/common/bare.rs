@@ -335,6 +335,7 @@ pub fn tokens<'a>(stream: u64, batches: impl Iterator<Item = &'a [u8]>) -> BTree
     out
 }
 
-pub fn group0() -> Key {
-    (kernel::resource_id(PROJECT, NAME), 0)
+/// Group 0 of `orders`, by the id the store beside `dir` holds (HEAL 2.3).
+pub fn group0(dir: &Path) -> Key {
+    (super::scratch::founded(dir, PROJECT, NAME), 0)
 }

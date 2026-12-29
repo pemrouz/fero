@@ -49,32 +49,56 @@ use wire::{Reader, Refused};
 use crate::batch::ROOM_MOST;
 use crate::home::Home;
 
-/// What the dir's resource id file holds for the name (SHAPES 6.10's
-/// state).
+pub use wire::ids::{Dir, Held};
+
+/// One resource id file the dir held at boot, as `io` reads it
+/// (`NodeOpts.ids`; SHAPES 6.1's node settings): the name, what the file
+/// holds and, for its id, what the journal holds of its home group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dir {
-    /// No file: the dir holds nothing for the name.
-    Nothing,
-    /// State 1: a candidate this dir drew and has not yet seen stored.
-    Candidate([u8; 16]),
-    /// State 2: the resource's id, founded or adopted.
-    Id([u8; 16]),
+pub struct Known<'a> {
+    /// The name.
+    pub name: &'a str,
+    /// The file's state and id.
+    pub dir: Dir,
+    /// What the journal holds of the id's home group.
+    pub home: Held,
 }
 
-/// What the journal holds of one group, as Node reads it from the
-/// group's restored log (HEAL 2.3, "What the journal holds of a group").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Held {
-    /// No copy of the group.
-    Nothing,
-    /// A copy whose log holds no batch: made, and perhaps its leader's
-    /// empty entry or a config entry flushed, but not its first entry.
-    Copy,
-    /// A copy whose log or snapshot holds an entry with a batch,
-    /// committed or not: the group's first entry (the home group's first
-    /// entry, or another group's opening), since its leader proposes
-    /// nothing before it.
-    First,
+impl<'a> Known<'a> {
+    /// The id file of a name founded before: `id` kept, the journal
+    /// holding its home group's first entry.
+    #[must_use]
+    pub const fn kept(name: &'a str, id: [u8; 16]) -> Known<'a> {
+        Known { name, dir: Dir::Id(id), home: Held::First }
+    }
+}
+
+/// SHAPES 6.1's name hash of `name` in `project`: FNV-1a 64 over the
+/// project's UTF-8, the byte 0, the name's UTF-8 and the byte 0, then over
+/// the same bytes with that last byte 1, each hash low byte first. It names
+/// a resource id file and a store object, and a member by its address; a
+/// resource's id is the one founded or adopted (HEAL 2.3).
+/// A `const fn`, so a table of known ids may be a constant.
+#[must_use]
+pub const fn name_hash(project: &str, name: &str) -> [u8; 16] {
+    halves(on(on(on(0xcbf2_9ce4_8422_2325, project.as_bytes()), &[0]), name.as_bytes()))
+}
+
+/// FNV-1a 64 carried on from `h` over `b`.
+const fn on(mut h: u64, b: &[u8]) -> u64 {
+    let mut i = 0;
+    while i < b.len() {
+        h = (h ^ b[i] as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        i += 1;
+    }
+    h
+}
+
+/// FNV-1a 64 carried on from `head` over the byte 0, then over the byte
+/// 1, each hash low byte first: the 16 bytes of a name hash, an opener's
+/// draw and a link's nonce.
+pub(crate) const fn halves(head: u64) -> [u8; 16] {
+    (((on(head, &[1]) as u128) << 64) | (on(head, &[0]) as u128)).to_le_bytes()
 }
 
 /// The opener's times, in milliseconds.

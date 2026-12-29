@@ -392,3 +392,53 @@ fn random_bytes_are_read_strictly_as_a_batch() {
     }
     assert!(accepted > 100, "{accepted} accepted");
 }
+
+/// A batch with a version record (SHAPES 8, code 3) between two changes,
+/// sealed: the first entry's kind of batch (spec/HEAL.md 2.3).
+fn with_system(version: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    batch::begin(&mut out);
+    put_record(&mut out, 1, "a");
+    wire::system::put_record(&mut out, version, &[]);
+    put_record(&mut out, 2, "b");
+    batch::seal(&mut out, &H, 3).unwrap();
+    out
+}
+
+#[test]
+fn a_log_s_batch_takes_a_system_record_which_its_walk_skips() {
+    let mut version = Vec::new();
+    wire::system::put_version(&mut version, 1);
+    let entry = with_system(&version);
+    let b = batch::read(&entry, &mut Keys::new()).expect("a batch with a system record reads");
+    let records: Vec<_> = b.records().collect();
+    assert_eq!(records.len(), 3);
+    assert!(matches!(records[0].body, Body::Change { .. }) && matches!(records[2].body, Body::Change { .. }));
+    // Rows, `flow` and clients see a record they skip; the apply reads it
+    // again whole from its bytes.
+    assert_eq!(records[1].body, Body::Skipped { kind: 4 });
+    let s = Reader::new(records[1].bytes).system_record().expect("its bytes read as a system record");
+    assert_eq!(s.body, wire::system::Body::Version(1));
+}
+
+#[test]
+fn a_system_record_that_does_not_read_refuses_the_batch() {
+    // Body code 0 names nothing; a slot sequence that is not 0 is refused.
+    let entry = with_system(&[0]);
+    assert_eq!(batch::read(&entry, &mut Keys::new()).map(|_| ()), Err(Refused::BadCode));
+    let mut bad = Vec::new();
+    batch::begin(&mut bad);
+    bad.extend_from_slice(&[4, 0x10, 1, 3, 1]);
+    batch::seal(&mut bad, &H, 1).unwrap();
+    assert_eq!(batch::read(&bad, &mut Keys::new()).map(|_| ()), Err(Refused::NotZero));
+}
+
+#[test]
+fn a_client_s_record_reader_still_refuses_a_system_record() {
+    let mut rec = Vec::new();
+    let mut version = Vec::new();
+    wire::system::put_version(&mut version, 1);
+    wire::system::put_record(&mut rec, &version, &[]);
+    assert_eq!(Reader::new(&rec).record(&mut Keys::new()).map(|_| ()), Err(Refused::MustUnderstand));
+    assert!(Reader::new(&rec).logged_record(&mut Keys::new()).is_ok());
+}

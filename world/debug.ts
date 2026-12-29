@@ -23,12 +23,12 @@ import { spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import os from 'node:os'
 import path from 'node:path'
-import { readBatch } from '../client/src/codec/batch.ts'
 import { type LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { versionText } from '../client/src/codec/version.ts'
 import { codeName } from '../client/src/codec/code.ts'
 import { type Path, follow } from './follow.ts'
+import { readEntry } from './log.ts'
 import { type Arrival, type At, type Write, LOCAL, Trace, ZERO, idOf, joins, pos, readReal, realLives, whereOf, worldSource } from './trace.ts'
 import { sealLost } from './view.ts'
 import { type SeedTrace, events, isInput, layout, readTrace, replayed } from './tape.ts'
@@ -180,11 +180,9 @@ export const senderOf = (tr: Trace, path: Path, f: Arrival): Arrival | null => {
   const s = id === undefined ? undefined : serversOf(tr).get(id)
   if (s === undefined) return null
   const thread = Math.floor(f.ask / 2 ** 40)
-  const mine = path.arrivals.filter((a) => a.via !== 'member' && a.s === s && a.k === thread && a.copy === f.copy)
-  if (mine.length <= 1) return mine[0] ?? null
   const begun = startsOf(tr)
   const ran = (l: number): boolean => (begun.get(`${s}/${l}`) ?? Infinity) <= f.t && !((begun.get(`${s}/${l + 1}`) ?? Infinity) <= f.t)
-  return mine.find((a) => ran(a.l)) ?? null
+  return path.arrivals.find((a) => a.via !== 'member' && a.s === s && a.k === thread && a.copy === f.copy && ran(a.l)) ?? null
 }
 
 /** A lost hop's words: the candidate lives, each with its thread when it is not thread 0, or none. */
@@ -245,7 +243,7 @@ export const logOf = (tr: Trace): Log => {
     const first = bs[0]
     if (first === undefined) continue
     const split = bs.some((b) => b.key !== first.key)
-    const batch = readBatch(new Uint8Array(Buffer.from(first.key, 'base64')))
+    const batch = readEntry(new Uint8Array(Buffer.from(first.key, 'base64')))
     for (const [k, rec] of batch.records.entries()) {
       const line = recordLine(pl.resource, pl.name, rec)
       if (line.id !== null) logged.add(line.id)
@@ -452,7 +450,7 @@ export const replayRun = (o: Opened): { lines: string[], lives: number, same: nu
     for (const [s, t] of trace.entries()) {
       for (const [i, tapes] of t.tapes.entries()) {
         lives++
-        const r = replayed(sim, run, () => sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], journal: t.journal })))
+        const r = replayed(sim, run, () => sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], ids: [t.ids?.[i] ?? '-'], journal: t.journal })))
         if ('same' in r) same++
         lines.push(`server ${s} life ${i + 1}: ${'same' in r ? `same (${inputsOf(tapes)})` : r.differs}`)
       }

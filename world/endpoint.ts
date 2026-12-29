@@ -17,7 +17,7 @@ import { App, Draw, PART_LINK, type Still, TakeAway } from './app.ts'
 import { type History } from './history.ts'
 import { Watch, awayOf, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
-import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, churns, directs, namesOf, resourceId, rests } from './wasm.ts'
+import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, churns, directs, namesOf, rests } from './wasm.ts'
 
 /**
  * The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 5.1), and,
@@ -105,7 +105,7 @@ export class Endpoint {
     this.at = cfg.servers + index
     this.#sim = sim
     this.#history = history
-    this.watch = new Watch(this.at, () => history.at)
+    this.watch = new Watch(this.at, () => history.at, (name) => sim.id(name))
     this.watch.members = namesOf(config)
     this.watch.partCap = sim.flowDial(config, 1)
     const own = lifeSeedOf(seed, this.at, 1)
@@ -141,7 +141,7 @@ export class Endpoint {
     }
     // Client 0's stop draws from a fifth stream, so the other draws stay `base`'s.
     this.#stopAt = (config === 'lapse' || rests(config, seed)) && index === 0 ? STOP_FROM + new Draw(mix(mix(mix(mix(mix(own)))))).below(STOP_SPAN) : null
-    this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw, (config === 'base' || config === 'quiet') && sim.run().threads !== 'one' ? resourceId(PROJECT, 'orders') : null) : null
+    this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw, (config === 'base' || config === 'quiet') && sim.run().threads !== 'one') : null
   }
 
   /**

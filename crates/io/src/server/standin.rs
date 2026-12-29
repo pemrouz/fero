@@ -2,7 +2,9 @@
 //! its turn of takes, and the end it gives each call taken (spec/SHELL.md
 //! 2.2). Under Node the main thread is JavaScript.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
+use std::sync::PoisonError;
 use std::thread;
 use std::time::Duration;
 
@@ -44,10 +46,24 @@ impl Server {
         }
     }
 
+    /// Whether resource `number`'s open answered: its kind 10 came in a
+    /// turn, once its id was held (spec/HEAL.md 2.3, "The wait").
+    #[must_use]
+    pub fn is_open(&self, number: u64) -> bool {
+        self.opened.lock().unwrap_or_else(PoisonError::into_inner).came.contains(&number)
+    }
+
+    /// The id the kind 10 of `name`'s last open named, once it came.
+    #[must_use]
+    pub fn opened_id(&self, name: &str) -> Option<[u8; 16]> {
+        self.opened.lock().unwrap_or_else(PoisonError::into_inner).ids.get(name).copied()
+    }
+
     /// The stand-in main thread's turn after a wake (SHELL 2.2): takes
     /// into `room`, lent whole with each take and given back (2.8), until
     /// a take ends without kind 13, hands in one write for each call taken
-    /// (kind 2), as its handler's end, and drops every other item.
+    /// (kind 2), as its handler's end, keeps each kind 10's id, and drops
+    /// every other item.
     ///
     /// # Panics
     /// When the kernel thread has stopped, or a take does not read as
@@ -70,9 +86,14 @@ impl Server {
                 t.items += 1;
                 t.kinds |= 1u32.checked_shl(u32::from(kind)).unwrap_or(0);
                 more = kind == item::MORE;
+                let body = &buf[at + 5..end];
+                if kind == item::OPENED {
+                    self.opened.lock().unwrap_or_else(PoisonError::into_inner).came(body);
+                }
                 if kind == item::CALL {
                     t.calls += 1;
-                    hand_call(&buf[at + 5..end], &mut hands);
+                    let opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+                    hand_call(body, |name| opened.ids.get(name).copied(), &mut hands);
                 }
                 at = end;
             }
@@ -83,6 +104,29 @@ impl Server {
             if !more {
                 return t;
             }
+        }
+    }
+}
+
+/// What the stand-in knows of the opens: each call 8's name by the number
+/// it gave, and each name's id once its kind 10 came, so a call that names
+/// its resource by its check is handed in with its id (SHAPES 10.3 kind 2).
+#[derive(Debug, Default)]
+pub(super) struct Opened {
+    pub(super) names: BTreeMap<u64, String>,
+    ids: BTreeMap<String, [u8; 16]>,
+    /// The numbers whose kind 10 came.
+    came: std::collections::BTreeSet<u64>,
+}
+
+impl Opened {
+    /// A kind 10 item's body: its number, then its id.
+    fn came(&mut self, body: &[u8]) {
+        let mut r = wire::Reader::new(body);
+        let (Ok(number), Ok(id)) = (r.varint(), r.take(16)) else { return };
+        self.came.insert(number);
+        if let (Some(name), Ok(id)) = (self.names.get(&number), <[u8; 16]>::try_from(id)) {
+            self.ids.insert(name.clone(), id);
         }
     }
 }
@@ -106,7 +150,9 @@ pub struct Turn {
 /// link, then the whole `ASK`): its end with an undefined value, and one
 /// write, of `[partition, "called"]` to the call's number, in the group its
 /// partition's slot names; a root call ends with group "none" and no write.
-pub fn hand_call(item: &[u8], out: &mut Vec<u8>) {
+/// A call that names its resource by its check is handed in with the id
+/// `id_of` gives its name.
+pub fn hand_call(item: &[u8], id_of: impl Fn(&str) -> Option<[u8; 16]>, out: &mut Vec<u8>) {
     let bad = "io: a call taken that does not read (SHAPES 10.3 kind 2)";
     let mut r = wire::Reader::new(item);
     let link = r.u32().expect(bad);
@@ -121,7 +167,8 @@ pub fn hand_call(item: &[u8], out: &mut Vec<u8>) {
     let mut h = Vec::new();
     match (a.rows.slot(SLOT_MASK), a.rows.clone().next()) {
         (Some(slot), Some(part)) => {
-            let head = wire::hand::Head { resource: a.resource, group: slot_group(slot), link, ask: a.ask };
+            let resource = a.check.and_then(|c| id_of(c.name)).unwrap_or(a.resource);
+            let head = wire::hand::Head { resource, group: slot_group(slot), link, ask: a.ask };
             wire::hand::put_hand_in(&mut h, &head, wire::hand::Outcome::Ended(&undefined), 1);
             wire::hand::put_number(&mut h, 1);
             let mut v = Vec::new();

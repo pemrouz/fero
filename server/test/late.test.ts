@@ -10,7 +10,7 @@ import path from 'node:path'
 import { FeroError, fero, type ServerOpened } from '../index.ts'
 import type { Entry } from '../derive/derive.ts'
 import { health, stopShell } from '../shell.ts'
-import { endAll, port, until } from './real.ts'
+import { endAll, ownDir, port, until } from './real.ts'
 
 const PROJECT = 'late-test'
 const LIMIT = { timeout: 60_000 }
@@ -22,7 +22,7 @@ after(() => {
 
 /** A server of one host, on a dir of its own, with `name` open and led. */
 const serving = async (name: string): Promise<ServerOpened> => {
-  const h = await fero(name, { server: true, project: PROJECT, hosts: [`127.0.0.1:${await port()}`], me: 0, dir: fs.mkdtempSync(path.join(scratch, 'd-')) }) as ServerOpened
+  const h = await fero(name, { server: true, project: PROJECT, hosts: [`127.0.0.1:${await port()}`], me: 0, dir: ownDir(scratch) }) as ServerOpened
   await until('both groups led', () => health().groups.filter((g) => g.name === name && g.role === 'leads').length === 2)
   return h
 }
@@ -70,7 +70,7 @@ test('a fault in a step that a wake started stops the process, as one in any oth
   const src = `
     import { fero } from ${at('../index.ts')}
     import { Main } from ${at('../main.ts')}
-    const h = await fero('orders', { server: true, project: 'late-test', hosts: ['127.0.0.1:${await port()}'], me: 0, dir: ${JSON.stringify(fs.mkdtempSync(path.join(scratch, 'd-')))} })
+    const h = await fero('orders', { server: true, project: 'late-test', hosts: ['127.0.0.1:${await port()}'], me: 0, dir: ${JSON.stringify(ownDir(scratch))} })
     await h.set(['k'], 1)
     setTimeout(() => {
       Main.prototype.turn = () => { throw new Error('a planted fault') }

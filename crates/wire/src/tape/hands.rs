@@ -135,12 +135,18 @@ pub enum Hand<'a> {
         /// The sub number.
         sub: u64,
     },
-    /// Form 10, `u8` 1: a group's open.
+    /// Form 10, `u8` 1, or 3 when this server founds the name: a group's
+    /// open.
     Open {
         /// The resource number.
         resource: u64,
         /// The group's number, 0 or 1.
         group: u16,
+        /// The resource's id.
+        id: [u8; 16],
+        /// Whether this server founds it: on group 0 alone, whose thread
+        /// proposes the first entry (spec/HEAL.md 2.3).
+        founds: bool,
         /// The resource's name.
         name: &'a str,
         /// Its options, as a value (SHAPES 4).
@@ -238,7 +244,7 @@ impl Hand<'_> {
             Hand::Dropped { sub, .. } => 4 + v(*sub),
             Hand::Open { resource, name, options, .. } => {
                 let n = len64(name.as_bytes());
-                1 + v(*resource) + 2 + v(n) + n + len64(options)
+                1 + v(*resource) + 2 + 16 + v(n) + n + len64(options)
             }
             Hand::Close { resource } => 1 + v(*resource),
             Hand::Fresh { resource, point } => v(*resource) + v(*point),
@@ -292,10 +298,11 @@ pub fn put_hand(out: &mut Vec<u8>, h: &Hand<'_>) {
             put_u32(out, *link);
             put_varint(out, *sub);
         }
-        Hand::Open { resource, group, name, options } => {
-            out.push(1);
+        Hand::Open { resource, group, id, founds, name, options } => {
+            out.push(if *founds { 3 } else { 1 });
             put_varint(out, *resource);
             put_u16(out, *group);
+            out.extend_from_slice(id);
             put_text(out, name);
             out.extend_from_slice(options);
         }
@@ -364,10 +371,14 @@ pub(super) fn hand_body<'a>(b: &mut Reader<'a>, keys: &mut Keys) -> Result<Hand<
         hand::GONE => Hand::Gone { resource: b.varint()? },
         hand::DROPPED => Hand::Dropped { link: b.u32()?, sub: b.varint()? },
         hand::OPEN => match b.u8()? {
-            1 => {
+            flag @ (1 | 3) => {
                 let resource = b.varint()?;
                 let g = group(b)?;
-                Hand::Open { resource, group: g, name: b.text()?, options: b.value(keys)? }
+                if flag == 3 && g != 0 {
+                    return Err(Bad::HandOff);
+                }
+                let id = b.id16()?;
+                Hand::Open { resource, group: g, id, founds: flag == 3, name: b.text()?, options: b.value(keys)? }
             }
             2 => Hand::Close { resource: b.varint()? },
             _ => return Err(Bad::HandOff),

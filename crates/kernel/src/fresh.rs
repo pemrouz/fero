@@ -18,11 +18,10 @@
 use alloc::vec::Vec;
 
 use wire::num::{ix, put_varint};
-use wire::tape::MOST_TARGET;
+use wire::tape::{Hand, MOST_TARGET};
 
 use crate::line::item;
 use crate::node::{HandTo, Node, NodeOut, Resource};
-use wire::tape::Hand;
 
 /// One open fresh point.
 #[derive(Debug)]

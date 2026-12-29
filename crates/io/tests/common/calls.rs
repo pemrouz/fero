@@ -70,7 +70,6 @@ use std::time::{Duration, Instant};
 use ::io::kthread::{Call, Stats};
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
-use kernel::resource_id;
 use wire::answer::{DONE, LAPSED};
 use wire::ask::{AskKind, Check, Guard, NO_PATH};
 use wire::tape::{kind, put_hand, Group, Hand};
@@ -110,9 +109,21 @@ fn nth(k: u64) -> u64 {
     1 + beside().len() as u64 + k
 }
 
-/// The thread of each of an open resource's groups.
+/// The thread of each of an open resource's groups, once it is placed: at
+/// the take after its id is named (spec/HEAL.md 2.3, "The wait").
 fn seats(s: &Server, number: u64) -> Result<[usize; 2], String> {
-    let at = s.seats(number).ok_or(format!("no open {number}"))?;
+    let mut room = Room::new(1 << 20);
+    let end = Instant::now() + Duration::from_secs(10);
+    let at = loop {
+        if let Some(at) = s.seats(number) {
+            break at;
+        }
+        check!(Instant::now() < end, "no open {number}");
+        if s.woke() {
+            let _ = s.turn(&mut room);
+        }
+        thread::sleep(Duration::from_millis(2));
+    };
     Ok(at.map(|t| usize::try_from(t).unwrap()))
 }
 
@@ -176,22 +187,27 @@ fn kinds(items: &[(u8, Vec<u8>)], of: &[u8]) -> Vec<u8> {
 }
 
 /// An `ASK` message, ask `n`: write `number` of `stream` to `[key]` of
-/// resource `name`, a value or, with none, a remove, with a check of the
-/// resource when `checked`.
+/// resource `name`, a value or, with none, a remove, to the resource's
+/// `id`, or with a check of the resource when it is not given.
 fn write_to(
     n: u64,
     name: &str,
     key: &[&str],
     (stream, number): (u64, u64),
     value: Option<i32>,
-    checked: bool,
+    id: Option<[u8; 16]>,
 ) -> Vec<u8> {
     let mut m = Vec::new();
     let mut h = head(n, AskKind::Write, stream, number, NO_PATH, 1);
-    h.resource = if checked { [0; 16] } else { resource_id("shop", name) };
-    h.check = checked.then_some(Check { name, version: 1, incarnation: 0 });
+    h.resource = id.unwrap_or([0; 16]);
+    h.check = id.is_none().then_some(Check { name, version: 1, incarnation: 0 });
     write_under(&mut m, &h, key, value.map(Value::Int).as_ref(), Guard::None);
     m
+}
+
+/// The id the store beside `dir` founded for `name` (spec/HEAL.md 2.3).
+fn id(dir: &Scratch, name: &str) -> Option<[u8; 16]> {
+    Some(super::scratch::founded(dir.path(), "shop", name))
 }
 
 /// Each server's place among the members as an answer names them, in
@@ -228,7 +244,7 @@ fn two_ticks(s: &Server) -> Result<(), String> {
 fn an_answer_names_both_groups_leaders_after_one_changes() -> Result<(), String> {
     let hosts = ports(3);
     let halts: Halts = Arc::default();
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let mut started = Vec::new();
     for (me, dir) in dirs.iter().enumerate() {
         let mut o = opts(dir, &hosts, me, &halts);
@@ -251,7 +267,7 @@ fn an_answer_names_both_groups_leaders_after_one_changes() -> Result<(), String>
             let mut done = false;
             for _ in 0..400 {
                 n += 1;
-                c.send(&sealed(&write_to(n, "orders", &[&p, &row], (100 * round + u64::from(g), 1), Some(1), true)));
+                c.send(&sealed(&write_to(n, "orders", &[&p, &row], (100 * round + u64::from(g), 1), Some(1), None)));
                 check!(turn_all(servers, room, 10_000, || !c.codes(n).is_empty()), "ask {n} is answered");
                 done = c.codes(n) == [DONE];
                 if done {
@@ -299,7 +315,7 @@ fn a_closed_open_s_word_does_nothing_after_the_reopen() -> Result<(), String> {
     // A word that names a leader no one has, of the open `resource`.
     let word = |resource: u64, at: [usize; 2]| {
         for g in 0..2u16 {
-            let group = Group { resource: resource_id("shop", "orders"), group: g };
+            let group = Group { resource: super::scratch::founded(dir.path(), "shop", "orders"), group: g };
             let mut body = Vec::new();
             put_hand(&mut body, &Hand::Leader { resource, group, term: 1 << 40, leader: 9 });
             s.hand(at[1 - usize::from(g)] as u64, body);
@@ -310,7 +326,7 @@ fn a_closed_open_s_word_does_nothing_after_the_reopen() -> Result<(), String> {
         for g in 0..2u16 {
             let p = part(g);
             let code = told(&s, &mut c, room, &mut n, |a| {
-                write_to(a, "orders", &[&p, "r"], (stream + u64::from(g), 1), Some(1), true)
+                write_to(a, "orders", &[&p, "r"], (stream + u64::from(g), 1), Some(1), None)
             })?;
             check!(code == DONE, "a write to group {g} told {code}");
             out.append(&mut c.leaders(n));
@@ -371,15 +387,16 @@ fn between_the_phases(dir: &Scratch, halts: &Halts) -> Result<Between, String> {
     let mut c = Client::new(&hosts[0]);
     let mut n = 0;
     let lease = format!("{SESSION:016x}");
-    let code =
-        told(&s, &mut c, &mut room, &mut n, |a| write_to(a, "#sessions", &[&lease], (SESSION, 1), Some(1), false))?;
+    let code = told(&s, &mut c, &mut room, &mut n, |a| {
+        write_to(a, "#sessions", &[&lease], (SESSION, 1), Some(1), id(dir, "#sessions"))
+    })?;
     check!(code == DONE, "the lease told {code}");
     // Both `#sessions`' groups led and quiet, so nothing else waits.
     let _ = turn_all(&[&s], &mut room, 300, || false);
     let one = Arc::clone(&stats(&s)[held]);
     hold(&one)?;
     n += 1;
-    c.send(&sealed(&write_to(n, "#sessions", &[&lease], (0x77, 1), None, false)));
+    c.send(&sealed(&write_to(n, "#sessions", &[&lease], (0x77, 1), None, id(dir, "#sessions"))));
     // The remove is told at its commit; its apply waits, form 2 out.
     check!(turn_all(&[&s], &mut room, 5_000, || c.codes(n) == [DONE]), "the lease's remove told {:?}", c.codes(n));
     thread::sleep(Duration::from_millis(200));
@@ -402,11 +419,12 @@ fn a_lapse_waits_until_every_thread_holds_it() -> Result<(), String> {
     let mut n = remove + 10;
     for (name, p, ask) in [("orders", &p, held), ("later", &q, late)] {
         for number in 1..3 {
-            let code =
-                told(&s, &mut c, &mut room, &mut n, |a| write_to(a, name, &[p, "y"], (0x99, number), Some(1), false))?;
+            let code = told(&s, &mut c, &mut room, &mut n, |a| {
+                write_to(a, name, &[p, "y"], (0x99, number), Some(1), id(&dir, name))
+            })?;
             check!(code == DONE, "another session's write to {name} told {code}");
             if number == 1 {
-                c.send(&sealed(&write_to(ask, name, &[p, "x"], (SESSION, 1), Some(1), false)));
+                c.send(&sealed(&write_to(ask, name, &[p, "x"], (SESSION, 1), Some(1), id(&dir, name))));
             }
         }
     }
@@ -420,7 +438,10 @@ fn a_lapse_waits_until_every_thread_holds_it() -> Result<(), String> {
     // a thread made for it by form 4's lapsed set.
     let number = open(&s, "last");
     check!(number == nth(3), "`last` is open {number}");
-    let code = told(&s, &mut c, &mut room, &mut n, |a| write_to(a, "last", &[&p, "x"], (SESSION, 1), Some(1), false))?;
+    seats(&s, number)?;
+    let code = told(&s, &mut c, &mut room, &mut n, |a| {
+        write_to(a, "last", &[&p, "x"], (SESSION, 1), Some(1), id(&dir, "last"))
+    })?;
     check!(s.stop(), "a clean stop");
     // The thread that waits judges as before until it applies the lapse.
     let want = [own, own_late].map(between);
@@ -460,7 +481,7 @@ fn a_close_of_the_sessions_lets_the_held_attempts_go() -> Result<(), String> {
         between_the_phases(&dir, &halts)?;
     let (p, own) = free(&s, 1, slow, waits)?;
     let first = remove + 1;
-    c.send(&sealed(&write_to(first, "orders", &[&p, "x"], (SESSION, 1), Some(1), false)));
+    c.send(&sealed(&write_to(first, "orders", &[&p, "x"], (SESSION, 1), Some(1), id(&dir, "orders"))));
     let _ = turn_all(&[&s], &mut room, 200, || false);
     let early = c.codes(first);
     let _ = s.call(Call::Close { resource: sessions });
@@ -468,7 +489,7 @@ fn a_close_of_the_sessions_lets_the_held_attempts_go() -> Result<(), String> {
     let judged = turn_all(&[&s], &mut room, 5_000, || !c.codes(first).is_empty());
     let_go(&one)?;
     let next = remove + 2;
-    c.send(&sealed(&write_to(next, "orders", &[&p, "x"], (SESSION, 2), Some(2), false)));
+    c.send(&sealed(&write_to(next, "orders", &[&p, "x"], (SESSION, 2), Some(2), id(&dir, "orders"))));
     let goes_on = turn_all(&[&s], &mut room, 5_000, || !c.codes(next).is_empty());
     check!(s.stop(), "a clean stop");
     check!(early == between(own), "the attempt is told {early:?} between the phases");
@@ -485,7 +506,7 @@ fn a_word_before_the_close_of_the_sessions_applies() -> Result<(), String> {
         between_the_phases(&dir, &halts)?;
     let (p, own) = free(&s, 1, slow, waits)?;
     let first = remove + 1;
-    c.send(&sealed(&write_to(first, "orders", &[&p, "x"], (SESSION, 1), Some(1), false)));
+    c.send(&sealed(&write_to(first, "orders", &[&p, "x"], (SESSION, 1), Some(1), id(&dir, "orders"))));
     let _ = turn_all(&[&s], &mut room, 200, || false);
     let early = c.codes(first);
     // `#sessions`' group 0's thread, which waits to apply, is held; then
@@ -625,7 +646,7 @@ fn a_take_of_two_threads_is_one_list_in_any_room() -> Result<(), String> {
             let p = part(g);
             for (j, row) in [(0, "own"), (1, "two")] {
                 let k = 10 * round + 2 * u64::from(g) + j;
-                entries.extend(own(0, &write_to(k, "orders", &[&p, row], (0x600 + k, 1), Some(1), false)));
+                entries.extend(own(0, &write_to(k, "orders", &[&p, row], (0x600 + k, 1), Some(1), id(&dir, "orders"))));
             }
         }
         let _ = s.call(Call::HandIn(entries));
@@ -800,7 +821,7 @@ fn a_call_that_faults_a_group_s_thread_is_on_the_front_s_tape() -> Result<(), St
     let _ = turn_all(&[&s], &mut room, 100, || false);
     // An own ask on local link 1, which group 0's Node faults on. A hand-in
     // is queued and no more, so the call itself comes back.
-    let entries = own(1, &write_to(1, "orders", &[&part(0), "x"], (0x61, 1), Some(1), false));
+    let entries = own(1, &write_to(1, "orders", &[&part(0), "x"], (0x61, 1), Some(1), id(&dir, "orders")));
     // The front is held past its line read until the fault, so no pass of
     // its own steps the record left for it.
     let front = Arc::clone(&stats(&s)[0]);
@@ -885,7 +906,8 @@ fn a_fault_in_the_hub_stops_with_every_tape_written() -> Result<(), String> {
     let _ = takes(&s, &mut room, 300, |_| false);
     let late = Arc::clone(&stats(&s)[2]);
     hold(&late)?;
-    let _ = s.call(Call::HandIn(own(0, &write_to(1, "orders", &[&part(0), "x"], (0x61, 1), Some(1), false))));
+    let _ =
+        s.call(Call::HandIn(own(0, &write_to(1, "orders", &[&part(0), "x"], (0x61, 1), Some(1), id(&dir, "orders")))));
     thread::sleep(Duration::from_millis(100));
     let release = thread::spawn(move || {
         thread::sleep(Duration::from_millis(500));
@@ -990,7 +1012,8 @@ fn health_lends_sixteen_rooms_and_its_mark_moves() -> Result<(), String> {
     let halts: Halts = Arc::default();
     let (s, hosts, mut room) = one_server(&dir, &halts)?;
     for k in 2..=8 {
-        open(&s, &format!("r{k}"));
+        let n = open(&s, &format!("r{k}"));
+        seats(&s, n)?;
     }
     let threads = s.views().len();
     // A thread a group, or no more than the most shared ones.

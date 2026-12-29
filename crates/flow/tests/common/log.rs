@@ -9,7 +9,7 @@ use wire::num::len64;
 
 use alloc::collections::BTreeMap;
 
-use super::rows::{batches, ended, u1, Seeds};
+use super::rows::{batches, ended, seqs_of, u1, Seeds};
 use super::*;
 
 /// A ring that keeps one batch: slot `u1` at sequences 1 to 3, applied
@@ -300,6 +300,40 @@ pub fn log_feed_empty_entry_goes_nowhere() -> Result<(), String> {
     says(&past(&mut l, 1, &[], 2), &[])?;
     says(&past(&mut l, 1, &u1(2, T), 3), &["past 1"])?;
     says(&past(&mut l, 1, &[], 4), &["batch 2"])
+}
+
+/// A batch of system records alone, as the home group's first entry, is
+/// Node's (spec/HEAL.md 2.3, "Wired in Node and `io`"): flow keeps it out
+/// of its ring, as an empty entry, so no local reader gets it and no
+/// state subscriber a `DELTA`.
+pub fn system_only_batch_reaches_no_reader() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    log_sub(&mut l, 1, &[]);
+    let fx = apply(&mut l, &system_batch());
+    same("local", batches(&fx).len(), 0)?;
+    same("ring", l.ring(G).0, 0)?;
+    apply(&mut l, &u1(1, T));
+    let msgs = sealed(&mut l, L1)?;
+    same("next", seqs_of(&msgs, 1), vec![1])
+}
+
+/// A batch of system records alone goes to no log reader fed below the
+/// ring either, though its feed has started (spec/HEAL.md 2.3, "Wired in
+/// Node and `io`"); the ring holds none of it.
+pub fn log_feed_system_only_batch_goes_nowhere() -> Result<(), String> {
+    let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    apply_at(&mut l, &u1(1, T), 1);
+    apply_at(&mut l, &system_batch(), 2);
+    apply_at(&mut l, &u1(2, T), 3);
+    log_sub(&mut l, 1, &[(a, 0)]);
+    log_from(&mut l, 1, 1, &[]);
+    says(&past(&mut l, 1, &u1(1, T), 1), &["past 1"])?;
+    says(&past(&mut l, 1, &system_batch(), 2), &["batch 1"])
 }
 
 /// Node feeds `Applied` for every committed index, in order,

@@ -58,16 +58,20 @@ fn ix(n: u32) -> usize {
     usize::try_from(n).expect("a u32 fits a usize")
 }
 
-/// `full_trace`'s layout: `lives` lives, each a `u32` count of tapes and
-/// each tape's `u32` length and its bytes, then the journal.
-pub(crate) fn split(bytes: &[u8], lives: u32) -> (Vec<Vec<&[u8]>>, &[u8]) {
+/// A trace's lives, each its tapes and its ids as text, then its journal.
+pub(crate) type Split<'a> = (Vec<Vec<&'a [u8]>>, Vec<&'a str>, &'a [u8]);
+
+/// `full_trace`'s layout: `lives` lives, each a `u32` count of tapes, each
+/// tape's `u32` length and its bytes, then the `u32` length and the bytes
+/// of the life's ids as text (`full_ids`); then the journal.
+pub(crate) fn split(bytes: &[u8], lives: u32) -> Split<'_> {
     let mut at = 0usize;
     let number = |at: &mut usize| {
         let n = bytes.get(*at..*at + 4).expect("full: a trace's number");
         *at += 4;
         ix(u32::from_le_bytes(n.try_into().expect("four bytes")))
     };
-    let mut tapes = Vec::new();
+    let (mut tapes, mut ids) = (Vec::new(), Vec::new());
     for _ in 0..lives {
         let mut threads = Vec::new();
         for _ in 0..number(&mut at) {
@@ -76,8 +80,12 @@ pub(crate) fn split(bytes: &[u8], lives: u32) -> (Vec<Vec<&[u8]>>, &[u8]) {
             at += n;
         }
         tapes.push(threads);
+        let n = number(&mut at);
+        let text = bytes.get(at..at + n).expect("full: a life's ids");
+        ids.push(core::str::from_utf8(text).expect("full: a life's ids are text"));
+        at += n;
     }
-    (tapes, &bytes[at..])
+    (tapes, ids, &bytes[at..])
 }
 
 // Why each export below is sound: `no_mangle` gives the function a fixed
@@ -104,9 +112,9 @@ pub extern "C" fn full_replay(
     len: u32,
 ) -> u32 {
     with_io(len, |bytes, output, plant| {
-        let (tapes, journal) = split(bytes, lives);
+        let (tapes, ids, journal) = split(bytes, lives);
         let o = opts(config, whole(seed_lo, seed_hi), (server, every, ring_cap, threads), plant);
-        let r = AT.with_borrow_mut(|at| replay_server(&o, first, &tapes, journal, at));
+        let r = AT.with_borrow_mut(|at| replay_server(&o, first, (&tapes, &ids), journal, at));
         output.clear();
         match r {
             Ok(n) => {

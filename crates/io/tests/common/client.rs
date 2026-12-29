@@ -11,8 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use kernel::resource_id;
-use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
+use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, VERSION};
 use wire::link::{put_hello, Hello};
@@ -52,8 +51,9 @@ pub fn head<'a>(ask: u64, kind: AskKind, stream: u64, number: u64, path: &'a [u8
     AskHead {
         ask,
         kind,
-        resource: resource_id("shop", "orders"),
-        check: None,
+        // By name: the id is founded, not a hash (spec/HEAL.md 2.3).
+        resource: [0; 16],
+        check: Some(Check { name: "orders", version: 1, incarnation: 0 }),
         stream,
         number,
         floor: number.min(1),

@@ -131,7 +131,7 @@ for (const threads of THREADS) test(`a write's hops come by identity and cause: 
   assert.ok(checked > 20, `writes checked: ${checked}`)
 })
 
-/** A base seed with the tape of one leader life's thread cut after a digest, as a hard kill cuts it (8, row 4). */
+/** Base seed 5 with the tape of one leader life's thread cut after a digest, as a hard kill cuts it (8, row 4). */
 const cutTrace = (trace: SeedTrace, tr: Trace): { cut: SeedTrace, s: number, l: number, thread: number } => {
   // The life's thread that sealed the most batches, and its seals' inputs.
   const by = new Map<string, Map<string, number>>()
@@ -167,12 +167,10 @@ const cutTrace = (trace: SeedTrace, tr: Trace): { cut: SeedTrace, s: number, l: 
 }
 
 for (const threads of THREADS) test(`a tape cut after a digest, as a hard kill cuts it: the writes it sealed last read lost with that thread's tape, none fails, under ${threads}`, async () => {
-  // A seed whose cut tape still holds a seal of each term it leads: with none, no tape says who led.
-  const seed = threads === 'shared3' ? 4 : 8
-  const whole = await opened('base', seed, threads)
-  const { trace } = await seedTrace('base', seed, threads)
+  const whole = await opened('base', 5, threads)
+  const { trace } = await seedTrace('base', 5, threads)
   const { cut, s, l, thread } = cutTrace(trace, whole.tr)
-  const o = fromTrace(`base-${seed}-cut`, new Sim(module), cut)
+  const o = fromTrace('base-5-cut', new Sim(module), cut)
   // The cut tape still replays the same: the cut is a hard kill's, not a broken tape. But a world's
   // tapes lose no end, so with several threads the life's line view is red: a call's part is gone
   // (spec/SHELL.md 2.15).

@@ -97,7 +97,7 @@ const COPY_WORDS: [&str; 37] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 87] = [
+const COPY_SITES: [(&str, &str, usize, &str); 89] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -163,6 +163,18 @@ const COPY_SITES: [(&str, &str, usize, &str); 87] = [
         "put_u32",
         2,
         "the seal's checksum, brought in and written after the records: four bytes, not a change",
+    ),
+    (
+        "batch.rs",
+        "put_system",
+        1,
+        "`Group::put_system` itself, the home group's first entry (spec/HEAL.md 2.3): system records, no change",
+    ),
+    (
+        "batch.rs",
+        "extend_from_slice",
+        1,
+        "the first entry's system records into the empty open batch, once in a group's life: no change",
     ),
     (
         "calls.rs",
@@ -641,6 +653,8 @@ fn the_copy_scan_can_fail() {
             "batch.rs: `put_outcome_record_locked` 0 times, not 2",
             "batch.rs: `put_mark_record` 0 times, not 2",
             "batch.rs: `put_u32` 0 times, not 2",
+            "batch.rs: `put_system` 0 times, not 1",
+            "batch.rs: `extend_from_slice` 0 times, not 1",
         ]
     );
 }

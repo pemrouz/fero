@@ -52,7 +52,7 @@ use wire::{Reader, Version};
 use crate::chunks::Chunks;
 use crate::effect::Span;
 use crate::input::Input;
-use crate::node::{made, resource_id, HandTo, Held, Node, NodeOut, Resource, LOCAL};
+use crate::node::{made, HandTo, Held, Node, NodeOut, Resource, LOCAL};
 use crate::route::{reason, said, LAYOUT};
 
 /// The one local link call 1 serves in slice 1, as call 3 does.
@@ -186,6 +186,9 @@ impl Node {
             LineCall::Read { resource, form, operands, buf } => out.line = self.read(*resource, *form, operands, buf),
             LineCall::Listen { resource, on, .. } => self.listen(*resource, *on),
             LineCall::Open { name, options } => out.line = self.open(name, options, out),
+            // A close of an open that waits for its id drops its opener
+            // (spec/HEAL.md 2.3, "The wait"), as the hub's line does.
+            LineCall::Close { resource } if self.opens.waiting.remove(resource).is_some() => {}
             LineCall::Close { resource } => self.close(*resource, out),
             LineCall::Fresh { resource } => out.line = self.fresh(*resource, out),
         }
@@ -199,13 +202,13 @@ impl Node {
     /// applied indexes; each member link up, by link; each machine of the
     /// table but this server, by number (`machines.rs`). The bytes filled.
     fn health(&mut self, buf: &mut [u8]) -> u64 {
-        let mut rows = Vec::new();
-        let mut row = Vec::new();
-        let put = |kind: u8, row: &mut Vec<u8>, rows: &mut Vec<u8>| {
+        let (mut rows, mut row, mut ends) = (Vec::new(), Vec::new(), Vec::new());
+        let mut put = |kind: u8, row: &mut Vec<u8>, rows: &mut Vec<u8>| {
             rows.push(kind);
             put_varint(rows, len64(row));
             rows.extend_from_slice(row);
             row.clear();
+            ends.push(rows.len());
         };
         let d = self.drive.as_ref().expect(crate::node::IN);
         put_varint(&mut row, d.durable_mark());
@@ -229,19 +232,7 @@ impl Node {
         }
         self.machine_rows(&mut row, |row| put(health::MACHINE, row, &mut rows));
         // Whole rows that fit, in order: the first that does not ends it.
-        let mut rd = Reader::new(&rows);
-        let mut end = 0;
-        while !rd.is_done() {
-            let bad = "kernel: a health row Node wrote reads back";
-            rd.u8().expect(bad);
-            let len = rd.varint().expect(bad);
-            rd.take(len).expect(bad);
-            let at = ix64(len64(&rows) - rd.left());
-            if at > buf.len() {
-                break;
-            }
-            end = at;
-        }
+        let end = ends.into_iter().take_while(|&e| e <= buf.len()).last().unwrap_or(0);
         buf[..end].copy_from_slice(&rows[..end]);
         len64(&rows[..end])
     }
@@ -380,9 +371,11 @@ impl Node {
     }
 
     /// Call 8, an open: the resource's number, made the first time its
-    /// name is opened, with its id and its two groups over one `Chunks`.
-    /// Node reads `rows` in the options and nothing else ([`copy_of`]); a
-    /// second open of the name keeps the first's.
+    /// name is opened. It opens with its id, its two groups over one
+    /// `Chunks`, at once when the dir held the id, else once its opener
+    /// holds one (spec/HEAL.md 2.3). Node reads `rows` in the options and
+    /// nothing else ([`copy_of`]); a second open of the name keeps the
+    /// first's.
     fn open(&mut self, name: &str, options: &[u8], out: &mut NodeOut) -> u64 {
         assert!(
             self.thread.is_none(),
@@ -392,34 +385,78 @@ impl Node {
         if let Some(&number) = self.names.get(name) {
             return number;
         }
-        let id = resource_id(&self.project, name);
-        assert!(!self.ids.contains_key(&id), "kernel: two names of one project hash to one resource id");
+        if let Some((&number, _)) = self.opens.waiting.iter().find(|(_, w)| w.name == name) {
+            return number;
+        }
         let number = self.next;
         self.next += 1;
-        let groups = [Some(copy_of(id, 0, &self.index_key, options)), Some(copy_of(id, 1, &self.index_key, options))];
-        self.add_resource(number, id, name, groups);
-        // A copy of each group starts (spec/SHELL.md 2.6).
-        self.drive.as_mut().expect(crate::node::IN).open(id, None);
-        self.announce_opened(number, out);
+        if let Some((id, founds)) = self.open_name(number, name, options, out) {
+            self.open_with(number, id, name, options, founds, out);
+        }
         number
     }
 
-    /// Form 10's open (spec/SHELL.md 2.15): group `group` of `name`,
-    /// numbered `number` by the hub, held alone, over a chunk list and a
-    /// key index of its own, its `options` read as call 8's. A number this
-    /// thread holds already, or a name, is the hub's fault.
-    pub(crate) fn open_group(&mut self, number: u64, group: u16, name: &str, options: &[u8], out: &mut NodeOut) {
+    /// Opens `name` with `id` as resource `number`, both groups, founding
+    /// it when `founds`.
+    pub(crate) fn open_with(
+        &mut self,
+        number: u64,
+        id: [u8; 16],
+        name: &str,
+        options: &[u8],
+        founds: bool,
+        out: &mut NodeOut,
+    ) {
+        assert!(!self.ids.contains_key(&id), "kernel: two names of one project open with one resource id");
+        let groups = [Some(copy_of(id, 0, &self.index_key, options)), Some(copy_of(id, 1, &self.index_key, options))];
+        self.add_resource(number, id, name, groups);
+        let gate = self.home_gate(number, id, name, options, founds);
+        // A copy of each group starts (spec/SHELL.md 2.6).
+        self.drive.as_mut().expect(crate::node::IN).open(id, None, (gate, founds));
+        self.announce_opened(number, out);
+    }
+
+    /// Resource `number`'s home copy: it founds, so its first entry waits;
+    /// else, unless `NodeOpts.ids` says the journal holds its first entry,
+    /// it may not stand until its log holds a batch, which a log the
+    /// journal restores may hold (spec/HEAL.md 2.3, "The first entry"),
+    /// and waits for a holder until it hears of a leader. Whether it is
+    /// gated.
+    fn home_gate(&mut self, number: u64, id: [u8; 16], name: &str, options: &[u8], founds: bool) -> bool {
+        let first = self.opens.known.get(name).is_some_and(|k| k.1 == crate::found::Held::First);
+        if founds {
+            let r = self.resources.get_mut(&number).expect(crate::node::IN);
+            r.founds = crate::opens::Founds::First(options.to_vec());
+        } else if !first {
+            self.opens.unled.push((number, id, self.now, self.wall));
+        }
+        !founds && !first
+    }
+
+    /// Form 10's open (spec/SHELL.md 2.15): group `group` of `name`, of id
+    /// `id`, numbered `number` by the hub, held alone, over a chunk list
+    /// and a key index of its own, its `options` read as call 8's. A
+    /// number this thread holds already, or a name, is the hub's fault.
+    pub(crate) fn open_group(
+        &mut self,
+        number: u64,
+        group: u16,
+        (id, founds): ([u8; 16], bool),
+        name: &str,
+        options: &[u8],
+        out: &mut NodeOut,
+    ) {
         assert!(group < 2, "kernel: form 10 names group {group}: a resource has groups 0 and 1");
         assert!(
             !self.resources.contains_key(&number) && !self.names.contains_key(name),
             "kernel: form 10 opens resource {number} on a thread that holds it (spec/SHELL.md 2.15)"
         );
-        let id = resource_id(&self.project, name);
         let mut groups = [None, None];
         groups[ix(u32::from(group))] = Some(copy_of(id, group, &self.index_key, options));
         self.add_resource(number, id, name, groups);
         self.next = self.next.max(number + 1);
-        self.drive.as_mut().expect(crate::node::IN).open(id, Some(group));
+        let gate = group == 0 && self.home_gate(number, id, name, options, founds);
+        self.drive.as_mut().expect(crate::node::IN).open(id, Some(group), (gate, founds && group == 0));
         self.announce_opened(number, out);
     }
 
@@ -433,6 +470,9 @@ impl Node {
             groups,
             opened: false,
             other: crate::node::Other::default(),
+            founds: crate::opens::Founds::No,
+            woke: false,
+            homes: None,
         };
         self.resources.insert(number, r);
         self.touch(number);
@@ -455,7 +495,7 @@ impl Node {
         }
         self.ids.remove(&r.id);
         self.names.remove(&r.name);
-        self.unhold(&r.id);
+        self.opens.held.remove(&r.name);
         self.relays.closed(number);
         self.leads.retain(|l| l.resource != number);
         self.ups.retain(|_, (n, _)| *n != number);
@@ -829,6 +869,7 @@ impl Node {
                 put_varint(b, rows);
             });
         }
+        self.opens.said(&mut items);
         // Kind 2: each call whose resource's kind 10 has gone, the link as
         // Node names it, then the whole `ASK` message.
         let mut going = core::mem::take(&mut self.going);
@@ -846,6 +887,8 @@ impl Node {
         if two {
             self.closed.clone_from(&owing);
         }
+        // The front's ids named, last (SHAPES 10.3 kind 14).
+        self.opens.gather(&mut items);
         owing.clear();
         self.owing = owing;
         self.list.items = items;

@@ -32,6 +32,12 @@
 
 extern crate alloc;
 
+/// A version of epoch 0 at sequence `seq`: the in-crate tests' shorthand.
+#[cfg(test)]
+fn v(seq: u64) -> wire::Version {
+    wire::Version::new(0, seq).unwrap()
+}
+
 /// Counts one touch of a table in `$t`'s [`tally::Touched`], and the bytes
 /// it wrote outside the batch, when the tally is built (CP9). Off, it is
 /// nothing, and its bytes are never worked out.
@@ -79,6 +85,7 @@ mod live;
 mod machines;
 pub mod members;
 pub mod node;
+pub mod opens;
 mod overlay;
 pub mod place;
 pub mod quiet;
@@ -121,13 +128,14 @@ pub use effect::{Again, Answer, CallEnd, CallUp, Effects, HandAnswer, Notice, Re
 /// The live link's server half, which Node owns (server/DESIGN.md 2.11):
 /// its dials, causes and views, for Node's callers.
 pub use flow;
+pub use found::{name_hash, Known};
 pub use group::Group;
 pub use index::Index;
 pub use input::{Ask, CallAsk, Entry, GroupOpts, Held, Input, NoneHeld};
 pub use line::LineCall;
 pub use link::{Asks, BAD_SHAPE, DIRECTORY, ENDED, VERSION, WRONG_PROJECT};
 pub use live::{Feed, FlowFault};
-pub use node::{resource_id, HandTo, LogRead, Node, NodeIn, NodeOpts, NodeOut, Threads};
+pub use node::{HandTo, LogRead, Node, NodeIn, NodeOpts, NodeOut, Threads};
 pub use place::{KeyWords, Place};
 pub use route::EARLY_MS;
 #[cfg(feature = "tally")]

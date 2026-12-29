@@ -164,9 +164,9 @@ struct Scripted {
 }
 
 /// The scripted reuse's `SUB`: number 1, `orders`' group `group` whole, in
-/// state mode.
-fn sub_of(out: &mut Vec<u8>, cfg: &FullConfig, group: u16) {
-    let id = kernel::resource_id(PROJECT, cfg.resources[0]);
+/// state mode, by the id the store holds (spec/HEAL.md 2.3).
+fn sub_of(out: &mut Vec<u8>, cfg: &FullConfig, w: &FullWorld, group: u16) {
+    let id = w.id(cfg.resources[0]);
     wire::flow::put_sub(out, 1, &id, wire::flow::WHOLE, wire::flow::STATE, group, &[], None).expect("a SUB writes");
 }
 
@@ -263,7 +263,7 @@ impl Scripted {
                     let probe = c.probe;
                     if let Some(mut r) = self.reuse.filter(|r| r.link == Some(link)) {
                         let mut m = self.hello(PROJECT);
-                        sub_of(&mut m, cfg, 0);
+                        sub_of(&mut m, cfg, exec.world(), 0);
                         self.send(link, &m, exec);
                         r.second = Some(exec.now() + 5 + self.rng.below(36));
                         self.reuse = Some(r);
@@ -462,7 +462,7 @@ impl Scripted {
         }
         if let (Some(link), Some(_), false) = (r.link, r.second.filter(|at| *at <= now), r.done) {
             let mut m = Vec::new();
-            sub_of(&mut m, cfg, 1);
+            sub_of(&mut m, cfg, exec.world(), 1);
             self.send(link, &m, exec);
             steps.scripted += 1;
             r.done = true;
@@ -584,7 +584,7 @@ impl Scripted {
         }
         let Some((&link, _)) = self.links.iter().find(|(_, c)| c.up && !c.probe) else { return };
         self.sub_at = now + 10;
-        let id = kernel::resource_id(PROJECT, cfg.resources[0]);
+        let id = exec.world().id(cfg.resources[0]);
         let mut ms = Vec::new();
         let ask = self.ask_no(link);
         let head = AskHead {
@@ -852,7 +852,7 @@ impl Driver {
     /// A local reader for each group of `orders`: call 3, in log mode, from
     /// 0 on the slot of the first partition in the group.
     fn local_readers(&mut self, exec: &mut Exec<FullWorld>, server: u32) {
-        let id = kernel::resource_id(PROJECT, self.cfg.resources[0]);
+        let id = exec.world().id(self.cfg.resources[0]);
         for group in 0..2u16 {
             let mut slots = PARTS.iter().map(|p| slot_of(p.as_bytes(), SLOT_MASK));
             let Some(slot) = slots.find(|s| slot_group(*s) == group) else { continue };

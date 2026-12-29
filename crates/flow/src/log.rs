@@ -47,7 +47,7 @@ use wire::flow::EXPIRED;
 use wire::num::ix;
 use wire::{Refused, Version};
 
-use crate::delta::slot_of;
+use crate::delta::{is_system, slot_of};
 use crate::effect::{Cause, Effect, Effects};
 use crate::{GroupNo, LinkId, Links, State, EPOCH};
 
@@ -173,6 +173,9 @@ impl Links {
         if !batch.is_empty() {
             let mask = self.groups.get(&no).map_or(0, |g| g.mask);
             match read(batch, &mut self.keys) {
+                // A batch of system records alone goes to no reader, as
+                // in the ring (`delta.rs`).
+                Ok(b) if b.records().all(|r| is_system(&r)) => {}
                 Ok(b) => {
                     if !f.started {
                         f.started = b.records().any(|r| slot_of(&r, mask).is_some_and(|slot| r.seq > f.at(slot)));

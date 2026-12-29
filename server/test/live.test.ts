@@ -14,7 +14,7 @@ import { FeroError, fero, op, type ServerOpened } from '../index.ts'
 import { Main, currentMain } from '../main.ts'
 import { health, settingsNow } from '../shell.ts'
 import { liveClient } from '../../client/src/live.ts'
-import { endAll, port, until } from './real.ts'
+import { endAll, ownDir, port, until } from './real.ts'
 
 // What this machine's variables say is no part of these tests.
 for (const k of ['FERO_HOSTS', 'FERO_PROJECT', 'FERO_RENDEZVOUS', 'FERO_RUN']) Reflect.deleteProperty(process.env, k)
@@ -29,7 +29,7 @@ interface Lens { connect(fn: (value: unknown) => void): unknown }
 
 /** What a server of its own starts with: a dir and an address no other test has. */
 const place = async (): Promise<{ project: string, hosts: string[], me: number, dir: string }> =>
-  ({ project: 'live-test', hosts: [`127.0.0.1:${await port()}`], me: 0, dir: fs.mkdtempSync(path.join(scratch, 'd-')) })
+  ({ project: 'live-test', hosts: [`127.0.0.1:${await port()}`], me: 0, dir: ownDir(scratch) })
 const isConfig = (re: RegExp) => (e: unknown): boolean => e instanceof FeroError && e.code === 'config' && re.test(e.message)
 /** Waits until both groups of `name` are led here. */
 const led = (name: string): Promise<void> => until('both groups led here', () => health().groups.filter((g) => g.name === name && g.role === 'leads' && g.leader === 1).length === 2)

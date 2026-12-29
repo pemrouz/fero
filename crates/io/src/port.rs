@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, OnceLock};
-use std::thread::Thread;
+use std::thread::{JoinHandle, Thread};
 
 /// The thread at the other end hung up: it stopped or failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +61,16 @@ impl Taker {
                 let _ = w.wake();
             }
         }
+    }
+}
+
+/// Ends a thread that parks when it has nothing to take, once it has been
+/// told to stop: wakes it and waits for it. One that panicked has nothing
+/// left to stop.
+pub(crate) fn finish(thread: Option<JoinHandle<()>>) {
+    if let Some(t) = thread {
+        t.thread().unpark();
+        let _ = t.join();
     }
 }
 

@@ -3,7 +3,11 @@
 // live read, over the addon, is live.test.ts's.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decodeHealth } from '../shell.ts'
+import { decodeHealth, storeFile, waiting } from '../shell.ts'
+import { holderLine } from '../main.ts'
+import { fero } from '../open.ts'
+import { OPENED, WAITS } from '../items.ts'
+import { aroundMain, opened, take, waits } from './stub.ts'
 
 const id = (fill: number): Uint8Array => new Uint8Array(16).fill(fill)
 /** A row: its kind, its body's length as a varint under 128, and its body. */
@@ -31,5 +35,33 @@ test('call 4 is read by each row\'s kind: the durable mark, each group\'s number
 })
 
 test('call 4 with nothing in it is no durable mark, no group and no link', () => {
-  assert.deepEqual(decodeHealth(new Uint8Array(0), () => 'x'), { durable: null, groups: [], links: [] })
+  assert.deepEqual(decodeHealth(new Uint8Array(0), () => 'x'), { durable: null, groups: [], links: [], waits: [] })
+})
+
+test('the store\'s file for a name is `objects` beside the dir, named by SHAPES 6.1\'s name hash', () => {
+  // The kernel's row of the page's value: `shop`, `orders`.
+  assert.equal(storeFile({ project: 'shop', dir: '/r/m1' }, 'orders'), '/r/objects/id-8ef0e4e12b4121a641f2e4e12b4221a6')
+})
+
+test('an open that waits for a holder (kind 15) is said once in the log and listed until its home group names a leader', async () => {
+  const said: string[] = []
+  const file = (n: string): string => `/r/objects/id-${n}`
+  await aroundMain({ say: (l) => { said.push(l) }, store: file }, async (line, m) => {
+    void fero('orders', { server: true })
+    void fero('totals', { server: true })
+    const since = 1_700_000_000_005
+    line.takes.push(take([WAITS, waits(1, since)], [WAITS, waits(1, since)], [OPENED, opened(1)]))
+    m.turn()
+    assert.deepEqual(said, [holderLine('orders', file('orders'))])
+    assert.match(said[0] ?? '', /^orders is waiting for its data\. .* delete \/r\/objects\/id-orders, and start again: orders is then made new and empty\.$/)
+    const w = { name: 'orders', state: 'waits for a holder', since, file: file('orders') }
+    assert.deepEqual(m.holders(), [w])
+    const row = (leader: number, group = 0) => ({ name: 'orders', id: '01', group, role: 'follows' as const, term: 1, leader, commit: 0, applied: 0 })
+    assert.deepEqual(waiting(m.holders(), [row(0), row(2, 1)]), [w], 'no leader of group 0: it waits')
+    assert.deepEqual(waiting(m.holders(), [row(2)]), [], 'group 0 names a leader: it waits no longer')
+    // An item of a number this life never opened says nothing.
+    line.takes.push(take([WAITS, waits(7, since)]))
+    m.turn()
+    assert.equal(said.length, 1)
+  })
 })

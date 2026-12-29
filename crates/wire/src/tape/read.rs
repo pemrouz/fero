@@ -100,9 +100,11 @@ pub enum Bad {
     LogRead,
     /// A boot piece whose first chain number is past its last.
     Boot,
+    /// A store call done (kind 5) of a form other than 1 to 3.
+    Store,
     /// A hand-off (kind 23) of a form other than 1 to 14, 24 or 25, a form
-    /// 10 whose first byte is not 1 or 2, a group number past 1, or a list
-    /// of sessions that does not read.
+    /// 10 whose first byte is not 1, 2 or 3, or 3 with group 1, a group
+    /// number past 1, or a list of sessions that does not read.
     HandOff,
     /// A line call recorded (kind 24) whose number is not 1 to 9, or a
     /// take's threads that do not rise strictly.
@@ -309,7 +311,13 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
         kind::FREE => {
             Event::Free { free: b.u64()?, written: b.u64()?, reserve: b.u64()?, threads: b.u32()?, room: b.u64()? }
         }
-        kind::STORE => Event::Store { call: b.varint()?, code: b.u8()? },
+        kind::STORE => {
+            let (resource, form) = (b.varint()?, b.u8()?);
+            if !(1..=3).contains(&form) {
+                return Err(Bad::Store);
+            }
+            Event::Store { resource, form, id: b.id16()? }
+        }
         kind::BOOT => {
             let (first, last, end) = (b.u64()?, b.u64()?, b.flag()?);
             if first > last {

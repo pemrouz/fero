@@ -15,6 +15,7 @@
 //! - a `MsgStorageApply` gives its entries to apply, and its answer steps
 //!   back in once Node has applied them.
 
+mod dials;
 pub(crate) mod grant;
 pub(crate) mod hush;
 pub(crate) mod log;
@@ -32,86 +33,13 @@ use rule::rule;
 use wire::num::{ix, ix64, len64};
 use wire::tape::Group;
 
+pub use self::dials::Dials;
 use self::hush::{Hush, In};
 use self::log::Log;
+use self::peers::Gate;
 use crate::input::Entry;
 use crate::members::{Machines, Numbers};
 use crate::quiet::{Quiet, NEVER};
-
-/// The dials of Node's own Raft (spec/SHELL.md 2.6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Dials {
-    /// A Raft tick's length in milliseconds of the steady clock: 50 in the
-    /// shell, 1 under a test world.
-    pub tick_ms: u64,
-    /// The most bytes of committed entries one `Ready` hands out.
-    pub committed_per_ready: u64,
-    /// The most bytes in flight to one follower.
-    pub inflight_bytes: u64,
-    /// The most bytes of entries not yet committed.
-    pub uncommitted: u64,
-    /// The most writes a leader grants a client of a group at a time
-    /// (spec/SURFACE.md 5.19 pick 11): the server key `write.grant`.
-    pub grant: u64,
-    /// The most bytes of batches a copy keeps in memory above its floor:
-    /// past it the floor rises above the slowest voter's match, never
-    /// above the applied index.
-    pub memory_cap: u64,
-    /// How long a member link may go with no frame before Node sends it a
-    /// `PING`, in milliseconds (`link-pings.1`).
-    pub ping_ms: u64,
-    /// The longest a member link goes with no `PING`, whatever else went,
-    /// in milliseconds.
-    pub ping_most_ms: u64,
-    /// The number of the first row this Node hands out in this life, its
-    /// own numbers counting on from it (spec/SHELL.md 2.15): under
-    /// `Threads::One` the life's first chain number (1 for a new dir; a
-    /// boot gives the next one), so its own numbers are its chain numbers;
-    /// under `Threads::Group` 1, the journal thread giving each row its
-    /// chain number.
-    pub first_chain: u64,
-    /// Whether the journal held rows at boot: a life that began on such a
-    /// journal restores each resource's copies from it at its open, as a
-    /// reopen in one life does (spec/SHELL.md 5.1). Every maker under
-    /// `Threads::One` sets it to `first_chain > 1`.
-    pub held: bool,
-    /// A test's transfer: a group and a server, by its place in `hosts`; a
-    /// copy that gains that group of any resource transfers it there at
-    /// once, once that host is a voter (spec/HEAL.md 2.1). The
-    /// group [`Dials::EVERY_GROUP`] names every group (spec/SHELL.md 5.5,
-    /// "The server pins": both groups' leaders on one server).
-    pub transfer: Option<(u16, u32)>,
-    /// Whether Node pings every member link that is up, whether or not it
-    /// holds a group (`link-pings.1`; spec/SHELL.md 2.2): on in the shell,
-    /// so a member link does not fall silent before the first open; off
-    /// under the world, whose lines it would move.
-    pub ping_idle: bool,
-}
-
-impl Dials {
-    /// The transfer's group that names every group.
-    pub const EVERY_GROUP: u16 = u16::MAX;
-}
-
-impl Default for Dials {
-    /// The shell's first values.
-    fn default() -> Dials {
-        Dials {
-            tick_ms: 50,
-            committed_per_ready: 64 << 10,
-            inflight_bytes: 8 << 20,
-            uncommitted: 16 << 20,
-            grant: 256,
-            memory_cap: 64 << 20,
-            ping_ms: 100,
-            ping_most_ms: 1_000,
-            first_chain: 1,
-            held: false,
-            transfer: None,
-            ping_idle: false,
-        }
-    }
-}
 
 /// How many turns a Raft tick has under `Threads::Group`: with the shell's
 /// dials one each 5 ms, as often as it ticks.
@@ -302,6 +230,8 @@ struct Restoring {
     /// Under `Threads::Group`, the group restored: `last` is then an own
     /// number, and each piece holds that group's rows alone.
     group: Option<u16>,
+    /// Whether the home copy is gated ([`Gate`]).
+    gate: bool,
 }
 
 /// One group's state as its rows replay: the hard state (the commit the
@@ -315,6 +245,8 @@ struct Replay {
     applied: u64,
     applied_term: u64,
     tail: VecDeque<Owned>,
+    /// Whether an entry applied held a batch.
+    batch: bool,
 }
 
 /// An entry a copy hands Node: its index, its term and its bytes, the
@@ -388,6 +320,12 @@ struct Copy {
     applied: u64,
     /// Whether a batch proposed has not shown in the log yet.
     proposed: bool,
+    /// Whether it applied a batch: until then a founding leader sends an
+    /// append only once flushed, and a test's transfer waits (spec/HEAL.md
+    /// 2.3, "The first entry").
+    batched: bool,
+    /// Whether it may stand ([`Gate`]).
+    gate: Gate,
     /// Whether it is in [`Drive::stirred`]: its floor may have moved.
     stirred: bool,
     /// With the tally: what its last floor read ([`Copy::reads`]).
@@ -426,7 +364,8 @@ struct Pin {
     heard: u64,
 }
 
-/// An answer that waits for the durable mark.
+/// An answer, or a founding leader's append, that waits for the durable
+/// mark.
 #[derive(Debug)]
 struct Held {
     /// The chain number the mark must reach.
@@ -449,6 +388,10 @@ pub(crate) struct Drive {
     /// Each copy's voters, by Raft id: the hosts' peer ids, once each is
     /// known; empty before, when a copy starts with none (HEAL 2.1).
     voters: Vec<u64>,
+    /// The test's transfers owed ([`Dials::transfer`]), each with the tries
+    /// it has made, and the home copies that found.
+    owed: Vec<(Key, u8)>,
+    founding: Vec<Key>,
     /// This server's number.
     me: u32,
     /// The life's tag, the first 8 bytes of its seed, which each read
@@ -611,6 +554,8 @@ impl Drive {
             peers,
             numbers: t.numbers(),
             voters: Vec::new(),
+            owed: Vec::new(),
+            founding: Vec::new(),
             me: t.me(),
             life,
             seed,
@@ -749,27 +694,36 @@ impl Drive {
     /// the journal instead: a restore is asked, and its copies start at
     /// its last piece (spec/SHELL.md 2.6); so does every resource in a life
     /// that began on a journal holding rows (5.1). Only `group` starts, under `Threads::Group`;
-    /// both, under `Threads::One`, which names none.
-    pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>) {
+    /// both, under `Threads::One`, which names none. With `gate`, the home
+    /// group's copy is gated ([`Gate`]); with `founds`, it founds the
+    /// resource.
+    pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>, (gate, founds): (bool, bool)) {
         let held = group.map_or([true, true], |g| [g == 0, g == 1]);
+        let gate = gate && held[0];
+        if founds && held[0] && !self.founding.contains(&(resource, 0)) {
+            self.founding.push((resource, 0));
+        }
         if self.dials.held || self.wrote.contains_key(&resource) {
             let wrote = self.wrote.get(&resource).copied().unwrap_or(0);
             let last = if group.is_some() { wrote } else { self.next - 1 };
             let groups = [Replay::default(), Replay::default()];
-            self.restoring.push_back(Restoring { resource: Some(resource), last, next: None, groups, held, group });
+            let r = Restoring { resource: Some(resource), last, next: None, groups, held, group, gate };
+            self.restoring.push_back(r);
             self.restores.push(Restore { resource, last, group });
             return;
         }
         for group in (0..2u16).filter(|&g| held[ix(u32::from(g))]) {
             let key = (resource, group);
-            self.start(key, Log::new(&self.voters), 0);
+            let log = Log::new(&self.voters);
+            self.start(key, log, 0, if gate && group == 0 { Gate::Shut } else { Gate::Open });
             self.said.push((key, Said::Leader { term: 0, leader: None }));
             self.said.push((key, Said::Committed { index: 0 }));
         }
     }
 
-    /// A copy of `key` starts on `log`, applied to `applied`.
-    fn start(&mut self, key: Key, log: Log, applied: u64) {
+    /// A copy of `key` starts on `log`, applied to `applied`, its gate
+    /// `gate`.
+    fn start(&mut self, key: Key, log: Log, applied: u64, gate: Gate) {
         let seed = fnv(fnv(fnv(FNV_BASIS, &self.seed), &key.0), &key.1.to_le_bytes());
         let mut c = raft::seeded::config(self.id(), log.clone(), seed);
         c.election_tick = 10;
@@ -797,6 +751,8 @@ impl Drive {
             commit: st.hard_state.get_commit(),
             applied,
             proposed: false,
+            batched: false,
+            gate,
             // Its log may hold what a floor lets go: the next tick looks.
             stirred: true,
             #[cfg(feature = "tally")]
@@ -877,6 +833,7 @@ impl Drive {
             }
             while g.tail.front().is_some_and(|e| e.index <= g.commit) {
                 let Some(e) = g.tail.pop_front() else { break };
+                g.batch |= e.data.is_some();
                 g.applied = e.index;
                 g.applied_term = e.term;
                 self.said.push((key, Said::Apply(e)));
@@ -896,7 +853,14 @@ impl Drive {
                 .collect();
             let hard = pb::HardState { term: Some(g.term), vote: Some(g.vote), commit: Some(g.commit) };
             let log = Log::restored(&self.voters, (g.applied, g.applied_term), hard, &tail);
-            self.start(key, log, g.applied);
+            // Restored rows are flushed: a log that applied a batch or holds
+            // one may stand.
+            let shut = r.gate && group == 0 && !g.batch && log.bytes() == 0;
+            let gate = if shut { Gate::Shut } else { Gate::Open };
+            self.start(key, log, g.applied, gate);
+            if let Some(c) = self.copies.get_mut(&key) {
+                c.batched = g.batch;
+            }
             self.said.push((key, Said::Leader { term: g.term, leader: None }));
             self.said.push((key, Said::Committed { index: g.commit }));
             self.drain(key);
@@ -908,6 +872,8 @@ impl Drive {
         let led = self.copies.iter().filter(|(k, c)| k.0 == resource && c.lt.is_some()).count();
         self.led -= u32::try_from(led).expect("kernel: a count of copies fits a u32");
         self.copies.retain(|k, _| k.0 != resource);
+        self.owed.retain(|o| o.0 .0 != resource);
+        self.founding.retain(|k| k.0 != resource);
         for t in &mut self.turns {
             t.retain(|k| k.0 != resource);
         }
@@ -960,12 +926,13 @@ impl Drive {
             let keys = core::mem::take(&mut self.turns[ix64(t)]);
             for &key in &keys {
                 if let Some(c) = self.copies.get_mut(&key) {
+                    let tick = if c.stands(self.durable) { RawNode::tick } else { RawNode::tick_quiesced };
                     for _ in 0..due {
                         // Raft clears a voter's recent activity only
                         // inside a tick, so a look before each one misses
                         // no answer.
                         c.heard();
-                        c.node.tick();
+                        tick(&mut c.node);
                         c.ticks += 1;
                     }
                 }
@@ -1207,6 +1174,9 @@ impl Drive {
         }
         self.quiet_steps(key, &m);
         let Some(c) = self.copies.get_mut(&key) else { return };
+        if m.get_type() == pb::MsgTimeoutNow && !c.stands(self.durable) {
+            return;
+        }
         // A follower's read index keeps a leader busy until Raft answers it
         // (spec/HEAL.md 2.9, "What Node does").
         if m.get_type() == pb::MsgReadIndex && c.lt.is_some() {
@@ -1348,6 +1318,10 @@ impl Drive {
         }
         // A copy awake here stays so through its messages: a send only wakes.
         let hushed = !c.quiet.ticks();
+        // The founder's copy, until its first entry applies, sends an append
+        // only once the rows it carries are flushed (HEAL 2.3, "The first
+        // entry"); it waits with the vote asks, at the mark of this step's rows.
+        let hold = !c.batched && self.founding.contains(&key);
         let (mut asks, mut apply) = (Vec::new(), None);
         for m in rd.messages.drain(..) {
             match m.get_type() {
@@ -1357,6 +1331,7 @@ impl Drive {
                 // this copy just took (`raft-term-vote.1`): one that lost it
                 // in a crash could lead twice in one term.
                 pb::MsgVote => asks.push(m),
+                pb::MsgApp if hold => asks.push(m),
                 _ => self.send(key, &m, hushed),
             }
         }
@@ -1372,6 +1347,7 @@ impl Drive {
                 assert!(e.get_type() == pb::EntryNormal, "kernel: no member change is proposed yet (2.6)");
                 assert_eq!(e.get_index(), c.applied + 1, "kernel: committed entries come in order");
                 c.applied = e.get_index();
+                c.batched |= e.data.as_ref().is_some_and(|d| !d.is_empty());
                 self.given += 1;
                 self.said.push((key, Said::Apply(own(e))));
             }
@@ -1392,29 +1368,43 @@ impl Drive {
             }
             self.said.push((key, Said::Read { index: rs.index, point: u64::from_le_bytes(p) }));
         }
-        if gained {
-            self.transfer(key);
+        if gained && self.dials.transfer.is_some() {
+            self.owed.retain(|o| o.0 != key);
+            self.owed.push((key, 0));
         }
+        self.transfer(key);
         self.rd = rd;
         true
     }
 
-    /// A test's transfer: a copy that gains the dial's group hands it on.
+    /// A test's transfer: a copy that gains the dial's group hands it on,
+    /// while it leads and no transfer runs. A home copy that founds waits
+    /// for its first batch, since a copy that holds none may not stand
+    /// (HEAL 2.3, "The first entry"); each tries up to three times, as the
+    /// copy it goes to may not have flushed it.
     fn transfer(&mut self, key: Key) {
+        let Some(at) = self.owed.iter().position(|o| o.0 == key) else { return };
         let Some((group, to)) = self.dials.transfer else { return };
         // The voters come in `hosts`' order, so its place names the peer.
-        let Some(&id) = self.voters.get(ix(to)) else { return };
-        if (key.1 != group && group != Dials::EVERY_GROUP) || id == self.id() {
+        let me = self.id();
+        let id = self.voters.get(ix(to)).copied().filter(|&id| id != me);
+        let ours = (key.1 == group || group == Dials::EVERY_GROUP) && self.owed[at].1 < 3;
+        let c = self.copies.get_mut(&key).filter(|c| ours && c.lt.is_some());
+        let (Some(c), Some(id)) = (c, id) else {
+            self.owed.swap_remove(at);
             return;
-        }
-        if let Some(c) = self.copies.get_mut(&key) {
+        };
+        if c.node.basic_status().lead_transferee == 0 && (c.batched || !self.founding.contains(&key)) {
+            self.owed[at].1 += 1;
             c.node.transfer_leader(id);
         }
     }
 
     /// A storage append: its rows go out (a cut first if its entries
     /// replace a tail, one row an entry, then the hard state), the log
-    /// takes them, and its answers wait for the durable mark.
+    /// takes them, and its answers wait for the durable mark. A shut gate
+    /// waits for the append's last row once the log holds a batch
+    /// ([`Gate`]).
     fn append(&mut self, key: Key, m: pb::Message, must_sync: bool) {
         assert!(
             m.snapshot.as_ref().is_none_or(|s| s.get_metadata_index() == 0),
@@ -1465,6 +1455,9 @@ impl Drive {
             c.log.hard(hs);
             self.rows.push(Row { chain: self.next, group, body });
             self.next += 1;
+        }
+        if c.gate == Gate::Shut && c.log.bytes() > 0 {
+            c.gate = Gate::At(self.next - 1);
         }
         if self.next > before {
             *self.wrote.entry(key.0).or_default() += self.next - before;

@@ -32,6 +32,7 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 
+use kernel::found::{Dir, Held};
 use kernel::NodeOpts;
 use wire::num::len64;
 use wire::tape::Header;
@@ -202,26 +203,17 @@ impl TapeWriter {
         &self.counts
     }
 
-    /// Stops the thread once it has written every buffer it was given.
-    pub fn stop(mut self) {
-        self.halt();
-    }
-
-    fn halt(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        self.tx = None;
-        self.joins = None;
-        if let Some(t) = self.thread.take() {
-            t.thread().unpark();
-            // A writer that panicked has nothing left to stop.
-            let _ = t.join();
-        }
-    }
+    /// Stops the thread once it has written every buffer it was given, as
+    /// a drop does.
+    pub fn stop(self) {}
 }
 
 impl Drop for TapeWriter {
     fn drop(&mut self) {
-        self.halt();
+        self.stop.store(true, Ordering::Release);
+        self.tx = None;
+        self.joins = None;
+        crate::port::finish(self.thread.take());
     }
 }
 
@@ -573,10 +565,13 @@ pub struct Made {
     pub key: [u8; 16],
     /// Node's Raft dials, the life's first chain number among them.
     pub raft: kernel::Dials,
-    /// `NodeOpts.held`: the resource ids whose rows the journal held at
-    /// boot, rising, the front's and the one Node's; none for a thread
-    /// that holds groups (spec/HEAL.md 2.13).
-    pub names: Vec<[u8; 16]>,
+    /// `NodeOpts.one_box`: whether the settings name one box (spec/HEAL.md
+    /// 2.3, "The one-box check").
+    pub one_box: bool,
+    /// `NodeOpts.ids`: each resource id file the dir held at boot, rising
+    /// by name, the front's and the one Node's; none for a thread that
+    /// holds groups (spec/HEAL.md 2.3, "Wired in Node and `io`").
+    pub ids: Vec<Id>,
     /// `flow`'s dials.
     pub flow: kernel::flow::Dials,
     /// `NodeOpts.fresh_ms`.
@@ -597,6 +592,19 @@ pub struct Made {
     pub group: String,
     /// The setting the life runs.
     pub threads: Threads,
+}
+
+/// One resource id file the dir held at boot: the name, the file's state
+/// and id, and what the journal holds of the id's home group
+/// ([`kernel::Known`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Id {
+    /// The name.
+    pub name: String,
+    /// The file's state and id.
+    pub dir: Dir,
+    /// What the journal holds of the id's home group.
+    pub home: Held,
 }
 
 /// Where a server runs its groups (spec/SHELL.md 2.15): every group on one
@@ -708,13 +716,10 @@ impl Made {
         let transfer = r.transfer.map_or_else(|| "none".to_string(), |(g, s)| format!("{g}:{s}"));
         let cores = self.threads.most().map_or_else(String::new, |t| format!(" cores={t}"));
         let disks: Vec<String> = self.disks.iter().map(|d| d.as_ref().map_or_else(|| "-".into(), |d| hex(d))).collect();
-        let names = if self.names.is_empty() {
-            "-".to_string()
-        } else {
-            self.names.iter().map(|n| hex(n)).collect::<Vec<_>>().join(",")
-        };
+        let mut ids = String::new();
+        wire::ids::put_ids(&mut ids, self.ids.iter().map(|i| (i.name.as_str(), i.dir, i.home)));
         format!(
-            "{MADE_HEAD} every={} me={} hosts={} disks={} seed={} key={} held={} names={names} thread={} group={} threads={}{cores} first={} \
+            "{MADE_HEAD} every={} me={} hosts={} disks={} seed={} key={} held={} box={} ids={ids} thread={} group={} threads={}{cores} first={} \
              tick-ms={} committed={} inflight={} uncommitted={} grant={} memory={} ping-ms={} ping-most-ms={} \
              restore-at-open=1 ping-idle={} transfer={} ring={} queue={} part={} frame={} past={} fresh-ms={} \
              session-ms={} election-ms={} project={}\n",
@@ -725,6 +730,7 @@ impl Made {
             hex(&self.seed),
             hex(&self.key),
             u8::from(r.held),
+            u8::from(self.one_box),
             self.thread,
             self.group,
             self.threads.word(),
@@ -801,19 +807,10 @@ impl Made {
         let key = unhex("key", next("key")?)?;
         let key: [u8; 16] = key.try_into().map_err(|_| "node settings: a key not of 16 bytes".to_string())?;
         let held = flag("held", next("held")?)?;
-        let names = match next("names")? {
-            "-" => Vec::new(),
-            v => v
-                .split(',')
-                .map(|n| {
-                    let id = unhex("names", n)?;
-                    id.try_into().map_err(|_| format!("node settings: a resource id `{n}` not of 16 bytes"))
-                })
-                .collect::<Result<Vec<[u8; 16]>, String>>()?,
-        };
-        if !names.is_sorted_by(|a, b| a < b) {
-            return Err("node settings: `names` not rising".into());
-        }
+        let one_box = flag("box", next("box")?)?;
+        let ids = next("ids")?;
+        let ids = wire::ids::read_ids(ids).ok_or_else(|| format!("node settings: `ids={ids}`"))?;
+        let ids = ids.into_iter().map(|(name, dir, home)| Id { name, dir, home }).collect();
         let thread = num("thread", next("thread")?)?;
         let group = next("group")?.to_string();
         let threads = match next("threads")? {
@@ -871,7 +868,8 @@ impl Made {
             seed,
             key,
             raft,
-            names,
+            one_box,
+            ids,
             flow,
             fresh_ms,
             session_ms,
@@ -904,14 +902,22 @@ impl Made {
         Made::parse(&text).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))
     }
 
-    /// Node's options: these, with this server's member id, its disk id
-    /// and the cluster's members (`names::Cluster::for_node`).
+    /// `ids` as Node takes them, for [`Made::opts`].
+    #[must_use]
+    pub fn known(&self) -> Vec<kernel::Known<'_>> {
+        self.ids.iter().map(|i| kernel::Known { name: &i.name, dir: i.dir, home: i.home }).collect()
+    }
+
+    /// Node's options: these, with this server's member id, its disk id,
+    /// the cluster's members (`names::Cluster::for_node`) and `ids`
+    /// ([`Made::known`]).
     #[must_use]
     pub fn opts<'a>(
         &'a self,
         member: [u8; 16],
         disk: [u8; 16],
         members: &'a [wire::answer::Member<'a>],
+        ids: &'a [kernel::Known<'a>],
     ) -> NodeOpts<'a> {
         NodeOpts {
             project: &self.project,
@@ -930,7 +936,8 @@ impl Made {
                 Threads::One => kernel::Threads::One,
                 Threads::Group | Threads::Shared(_) => kernel::Threads::Group { thread: self.thread },
             },
-            held: &self.names,
+            ids,
+            one_box: self.one_box,
         }
     }
 
@@ -1202,7 +1209,11 @@ mod tests {
                 grant: 7,
                 ..kernel::Dials::default()
             },
-            names: vec![[0x11; 16], [0x22; 16]],
+            one_box: true,
+            ids: vec![
+                Id { name: "items".into(), dir: Dir::Candidate([0x11; 16]), home: Held::First },
+                Id { name: "orders".into(), dir: Dir::Id([0x22; 16]), home: Held::Copy },
+            ],
             flow: kernel::flow::Dials::default(),
             fresh_ms: 1000,
             session_ms: 1500,
@@ -1225,7 +1236,7 @@ mod tests {
         let group = "0f".repeat(16);
         let head = format!(
             "fero-node 6 every=1024 me=1 hosts=127.0.0.1:7001,127.0.0.1:7002 disks={},- seed={seed} key={key} held=1 \
-             names={},{} thread=2 group={group}:1 threads=group first=77 ",
+             box=1 ids=6974656d73:1:{}:2,6f7264657273:2:{}:1 thread=2 group={group}:1 threads=group first=77 ",
             "0e".repeat(16),
             "11".repeat(16),
             "22".repeat(16)
@@ -1234,18 +1245,18 @@ mod tests {
         assert!(none.line().ends_with(&format!("project={}\n", "612073686f70203d20c3bc")));
         assert!(none.line().contains(&format!(" uncommitted={} grant=7 memory=", m.raft.uncommitted)));
         assert_eq!(m.holds(), Some(([0x0f; 16], 1)));
-        let one = Made { thread: 0, group: "all".into(), threads: Threads::One, names: Vec::new(), ..m };
-        assert!(one.line().contains(" held=1 names=- thread=0 "), "{}", one.line());
+        let one = Made { thread: 0, group: "all".into(), threads: Threads::One, one_box: false, ids: Vec::new(), ..m };
+        assert!(one.line().contains(" held=1 box=0 ids=- thread=0 "), "{}", one.line());
         assert_eq!(Made::parse(&one.line()), Ok(one.clone()));
         assert_eq!(one.holds(), None);
-        assert!(matches!(one.opts([0; 16], [0; 16], &[]).threads, kernel::Threads::One));
+        assert!(matches!(one.opts([0; 16], [0; 16], &[], &[]).threads, kernel::Threads::One));
         // A shared thread's: its T beside the setting, and no group named
         // (spec/SHELL.md 2.15).
         let shared = Made { thread: 2, group: "opened".into(), threads: Threads::Shared(3), ..one };
         assert!(shared.line().contains(" thread=2 group=opened threads=shared cores=3 first=77 "), "{}", shared.line());
         assert_eq!(Made::parse(&shared.line()), Ok(shared.clone()));
         assert_eq!(shared.holds(), None);
-        assert!(matches!(shared.opts([0; 16], [0; 16], &[]).threads, kernel::Threads::Group { thread: 2 }));
+        assert!(matches!(shared.opts([0; 16], [0; 16], &[], &[]).threads, kernel::Threads::Group { thread: 2 }));
         for bad in ["", " cores=1", " cores=x"] {
             assert!(Made::parse(&shared.line().replace(" cores=3", bad)).is_err(), "a T that is `{bad}`");
         }
@@ -1258,10 +1269,14 @@ mod tests {
         for bad in [
             line.trim_end().to_string(),
             line.replace("fero-node 6", "fero-node 5"),
-            line.replace(&format!(" names={},{}", "11".repeat(16), "22".repeat(16)), " names="),
-            line.replace(&format!(" names={}", "11".repeat(16)), &format!(" names={}", "33".repeat(16))),
-            line.replace(&format!(",{}", "22".repeat(16)), ",22"),
-            line.replace(" names=", " names=,"),
+            line.replace(" box=1", " box=2"),
+            line.replace(" ids=6974656d73:", " ids=:"),
+            line.replace("6974656d73:1:", "6974656d73:3:"),
+            line.replace(":2,6f", ":3,6f"),
+            line.replace(&format!(":{}:1", "22".repeat(16)), ":22:1"),
+            line.replace(&format!(":{}:1", "22".repeat(16)), &format!(":{}:1:0", "22".repeat(16))),
+            line.replace(" ids=", " ids=,"),
+            line.replace("6f7264657273", "6161"),
             line.replace(",- ", " "),
             line.replace(",- ", ",0e "),
             line.replace(",- ", ",-,- "),

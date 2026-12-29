@@ -10,6 +10,7 @@ pub mod damage;
 pub mod drows;
 pub mod fault;
 pub mod grows;
+pub mod idrows;
 pub mod jr;
 pub mod jrows;
 pub mod jspace;

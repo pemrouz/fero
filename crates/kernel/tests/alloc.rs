@@ -177,6 +177,11 @@ fn a_record_runs_through_no_word_that_makes_a_heap_block() {
 #[cfg(feature = "tally")]
 mod common;
 
+/// The names these rows open, each founded in an earlier life, so each
+/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
+#[cfg(feature = "tally")]
+const KNOWN: &[kernel::Known<'static>] = &[common::kept("orders")];
+
 /// With the `tally` feature: the room of every buffer through steady
 /// records.
 #[cfg(feature = "tally")]
@@ -769,7 +774,7 @@ mod room {
     mod through_raft {
         use alloc::collections::VecDeque;
 
-        use kernel::{resource_id, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+        use kernel::{name_hash, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
         use wire::answer::{Member, DONE};
         use wire::ask::{begin_ask, AskHead, AskKind, NO_PATH};
         use wire::frame::{self, end_message, ANSWER};
@@ -826,7 +831,8 @@ mod room {
                         election_ms: 10,
                         consensus: Dials { tick_ms: 1, ..Dials::default() },
                         threads: kernel::Threads::One,
-                        held: &[],
+                        ids: crate::KNOWN,
+                        one_box: true,
                     };
                     nodes.push((Node::new(&o), Tape::off(), NodeOut::default()));
                 }
@@ -918,7 +924,7 @@ mod room {
         #[allow(clippy::print_stdout)]
         fn whole_batches_through_raft_grow_no_buffer_after_their_warm_up() {
             let mut ring = Ring::new();
-            let id = resource_id("shop", NAME);
+            let id = name_hash("shop", NAME);
             // The known keys' partition, and so its group.
             let slot = wire::slot::slot_of(b"part", 4095);
             let group = usize::from(slot >= 2048);
@@ -1058,7 +1064,7 @@ mod room {
 const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("mod.rs", "BTreeMap", 11, false, "the copies, and a leader's matches, pins and reads in flight, by key: grown at an open, a new voter or a read-back; how many rows each resource's copies handed out this life (2 of the 11): grown at a resource's first row"),
     ("mod.rs", "VecDeque::new", 2, false, "the held answers' queue and the restores' queue, made once; they grow to the most held at once"),
-    ("mod.rs", "Vec::new", 16, false, "the drive's lists, made once (12), the copies' voters, empty until they are known (1), and its turns, which grow at an open (1), each kept with its room; a tick's list of the voters' progress (1), once a tick; the votes an election asks for, held until its hard state is a row (1)"),
+    ("mod.rs", "Vec::new", 18, false, "the drive's lists, made once (12), the copies' voters, empty until they are known (1), the home copies that found, which grow at an open of one (1), the test's transfers owed, which grow only with its dial (1), and its turns, which grow at an open (1), each kept with its room; a tick's list of the voters' progress (1), once a tick; the votes an election asks for and a founder's first appends, held until the rows they rest on are flushed (1)"),
     ("mod.rs", "collect(", 5, false, "a tail at a gain or a drop (2), a read-back's entries (1), a restore's tail (1), the servers' Raft ids at the drive's making (1)"),
     ("mod.rs", ".clone()", 5, false, "a copy's log handle (1); a restore's batches, copied in (1), and its entries' handles (1); an applied entry's handle, a count and no heap block (1); with the tally only, once the world asks, each batch sealed, kept for its `after-lapse` monitor (1; no server's build has it)"),
     ("mod.rs", "to_vec", 2, true, "each entry row's batch, copied out of the entry's handle, since a row goes to the journal's thread and a handle cannot (1, steady, on every copy); a read-back's batches, copied in (1)"),
@@ -1113,7 +1119,7 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
     files.sort();
     assert_eq!(
         files,
-        ["grant.rs", "hush.rs", "log.rs", "mod.rs", "peers.rs", "ping.rs", "verbs.rs"],
+        ["dials.rs", "grant.rs", "hush.rs", "log.rs", "mod.rs", "peers.rs", "ping.rs", "verbs.rs"],
         "a new file of src/consensus/ joins the list"
     );
     let mut found: Vec<(String, &str, u32)> = Vec::new();

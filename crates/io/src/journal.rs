@@ -228,6 +228,9 @@ struct Kept {
     base: (u64, u64),
     /// The entries above it: index, last offset through it.
     above: VecDeque<(u64, u64)>,
+    /// Whether a row held an entry with a batch: the group's first entry
+    /// is held (spec/HEAL.md 2.3, `Held`).
+    batch: bool,
 }
 
 impl Kept {
@@ -253,6 +256,17 @@ impl Offsets {
         ids
     }
 
+    /// What the journal holds of resource `id`'s home group (spec/HEAL.md
+    /// 2.3, "What the journal holds of a group").
+    #[must_use]
+    pub fn home(&self, id: [u8; 16]) -> kernel::found::Held {
+        match self.0.get(&(id, 0)) {
+            None => kernel::found::Held::Nothing,
+            Some(k) if k.batch => kernel::found::Held::First,
+            Some(_) => kernel::found::Held::Copy,
+        }
+    }
+
     /// A cut from `from`: the last offset kept and the last index kept.
     #[must_use]
     pub fn cut(&self, group: &Group, from: u64) -> (u64, u64) {
@@ -266,6 +280,7 @@ impl Offsets {
         let k = self.0.entry((row.group.resource, row.group.group)).or_default();
         match &row.body {
             RowBody::Entry { index, batch, .. } => {
+                k.batch |= !batch.is_empty();
                 let before = k.through(index.saturating_sub(1));
                 k.above.retain(|(i, _)| i < index);
                 let through = last_offset(batch).unwrap_or(before);
@@ -531,30 +546,18 @@ impl Journal {
     }
 
     /// Stops both threads, once every row given is written (spec/SHELL.md
-    /// 2.15).
-    pub fn stop(mut self) {
-        self.halt();
-    }
-
-    fn halt(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        self.tx = None;
-        self.spare = None;
-        self.joins = None;
-        if let Some(t) = self.thread.take() {
-            t.thread().unpark();
-            // A journal thread that panicked has nothing left to stop.
-            let _ = t.join();
-        }
-        if let Some(m) = self.maker.take() {
-            m.stop();
-        }
-    }
+    /// 2.15), as a drop does.
+    pub fn stop(self) {}
 }
 
 impl Drop for Journal {
     fn drop(&mut self) {
-        self.halt();
+        self.stop.store(true, Ordering::Release);
+        self.tx = None;
+        self.spare = None;
+        self.joins = None;
+        crate::port::finish(self.thread.take());
+        self.maker = None;
     }
 }
 

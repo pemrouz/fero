@@ -19,6 +19,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `journal.rs`, `segment.rs` | the journal thread, which posts each kernel thread the disk's free space; the thread that makes each segment and the reserve ahead |
 | `boot.rs` | boot's read of the retired folders |
 | `reader.rs` | the reader thread: a group's restore, and Raft's read-backs |
+| `store.rs` | the store thread's work: the dir's resource id files, sealed, carried into each life; the store's exclusive create ([HEAL](../../spec/HEAL.md) 2.3); the store thread, which does each kernel thread's asks and answers them as tape kind 5 |
 | `tape.rs` | the tape writer thread; `Made`, what a Node was made with; `Trace`, a dir read back |
 | **The links** | |
 | `names.rs` | the members off `hosts`, their peer ids, and which of two dials |
@@ -100,6 +101,7 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `tests/` | What it holds |
 |---|---|
 | `rules.rs` | the walls below |
+| `disk.rs` | each call of the disk seam on the real file system |
 | `plants.rs` | the tables: the lock, the journal with a power cut at every disk call, the boot, the links on bytes and on real sockets, one server's threads, a kernel thread a group. Each row is green, and each rule marker, switched off, turns its named rows red ([rule](../rule/src/plants.rs); `PLANTS_SHOW=<id>` prints every row one id turns red) |
 | `procs.rs`, `restore.rs` | the lock between real processes; restores and read-backs |
 | `crash.rs` | a journal writer killed at drawn moments loses no row a mark covered |
@@ -107,6 +109,7 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `credit.rs` | P2: a client link's window and count, forms 13 and 14 under `one`, `group` and `shared`, the close's `END`s, a link with no `CREDIT` cut at 8 MiB, a credited watcher |
 | `e2e_credit.rs` | P2 end to end: a slow reader of a real server under `one`, `group` and `shared`, paced, skipping, its rows a fresh picture's, the memory held for it bounded |
 | `dirhost.rs` | a server hosts the directory and announces to it; another takes the host's place; a lookup's round trip, timed and ignored |
+| `store.rs` | the store's rows: an id file and a create, with a power cut, a crash or a pause at each step; the thread's answers, each to the thread that asked |
 | `server.rs`, `line.rs` | one server's threads in this process; the same driven as the addon drives it |
 | `shared.rs` | the rows of several kernel threads again, on shared ones (`IO_GROUP_ROW=<name>` runs one) |
 | `three.rs`, `watch.rs` | three `bare` processes: leaders killed (`IO_THREE_SEED` is the seed); subscribers served by a follower |

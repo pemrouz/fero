@@ -334,37 +334,15 @@ impl Calls {
         if self.ended == 0 {
             return;
         }
-        self.sweep(|s, r| {
-            let Some(e) = r.end.filter(|_| Calls::due(tail, r.on)) else { return false };
-            fx.end(r.answer(e.code), &s.values[ix(e.value)]);
-            s.release(e);
-            s.ended -= 1;
-            true
-        });
-    }
-
-    /// Each running call `gone` takes leaves; the others keep their order,
-    /// each as `gone` left it, and the count of fresh ones among them.
-    fn sweep(&mut self, mut gone: impl FnMut(&mut Self, &mut Run) -> bool) {
-        let all = self.runs.len();
-        let first_fresh = all - ix(self.fresh);
-        let (mut kept, mut fresh) = (0, 0u32);
-        for i in 0..all {
-            listed!(self, walked, 1);
-            let mut r = self.runs[i];
-            if gone(self, &mut r) {
-                continue;
+        self.retain(|c, r| match r.end {
+            Some(e) if Calls::due(tail, r.on) => {
+                fx.end(r.answer(e.code), &c.values[ix(e.value)]);
+                c.release(e);
+                c.ended -= 1;
+                None
             }
-            listed!(self, moved, u64::from(kept != i));
-            self.runs[kept] = r;
-            kept += 1;
-            fresh += u32::from(i >= first_fresh);
-        }
-        self.runs.truncate(kept);
-        self.fresh = fresh;
-        if kept < all {
-            self.close_up();
-        }
+            _ => Some(r),
+        });
     }
 
     /// E13: each call taken since the last take and still running goes up,
@@ -407,18 +385,39 @@ impl Calls {
     /// rest does, since the drop gives every batch left a new number.
     /// Called before the tail's batch rows go.
     pub(crate) fn dropped(&mut self, dropped: u64, tail: &Tail, fx: &mut Effects) {
-        self.sweep(|s, r| {
+        self.retain(|c, mut r| {
             if r.on & BATCH == 0 || r.on & !BATCH < dropped {
                 r.on = tail.index_of(r.on);
-                return false;
+                return Some(r);
             }
             fx.answers.push(r.unknown());
             if let Some(e) = r.end {
-                s.release(e);
-                s.ended -= 1;
+                c.release(e);
+                c.ended -= 1;
             }
-            true
+            None
         });
+    }
+
+    /// Keeps each run `keep` gives back, in the order taken, and closes up
+    /// behind the rest, which `keep` answered and let go.
+    fn retain(&mut self, mut keep: impl FnMut(&mut Self, Run) -> Option<Run>) {
+        let all = self.runs.len();
+        let first_fresh = all - ix(self.fresh);
+        let (mut kept, mut fresh) = (0, 0u32);
+        for i in 0..all {
+            listed!(self, walked, 1);
+            let Some(r) = keep(self, self.runs[i]) else { continue };
+            listed!(self, moved, u64::from(kept != i));
+            self.runs[kept] = r;
+            kept += 1;
+            fresh += u32::from(i >= first_fresh);
+        }
+        self.runs.truncate(kept);
+        self.fresh = fresh;
+        if kept < all {
+            self.close_up();
+        }
     }
 }
 

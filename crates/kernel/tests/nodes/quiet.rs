@@ -10,7 +10,7 @@
 use alloc::collections::VecDeque;
 
 use kernel::quiet::State;
-use kernel::{resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{name_hash, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::frame::{end_message, APPENDED, PING, QUIET};
@@ -508,7 +508,7 @@ fn a_leader_whose_wall_clock_runs_ahead_parks_until_a_lease_s_end() {
     let head = AskHead {
         ask: 1,
         kind: AskKind::Write,
-        resource: resource_id("shop", SESSIONS),
+        resource: name_hash("shop", SESSIONS),
         check: None,
         stream: s,
         number: 1,

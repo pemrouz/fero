@@ -55,7 +55,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use kernel::hub::{Ask, Calls, Door, Got, Line, Part, Router, Seats, FRONT};
-use kernel::{resource_id, Tape};
+use kernel::Tape;
 use rule::rule;
 use wire::line::call::TAKE;
 use wire::tape::{called, put_hand, put_rising, Event, Hand, Header};
@@ -251,6 +251,8 @@ pub struct Template {
     pub relay: Arc<Relay>,
     /// Whether each thread times its steps ([`Opts::time_steps`](crate::server::Opts::time_steps)).
     pub time_steps: bool,
+    /// The store thread, whose ends each thread takes.
+    pub store: crate::store::StoreThread,
 }
 
 impl std::fmt::Debug for Template {
@@ -336,6 +338,7 @@ impl Template {
                 downs: None,
             }),
             kept: Arc::clone(&self.kept),
+            store: self.store.ends(),
         };
         let (cluster, disk) = (self.cluster.clone(), self.header.member);
         let make = move || node_of(&made, &cluster, disk);
@@ -532,7 +535,6 @@ struct Kernels {
     made: Vec<Lane<Lined>>,
     answers: Receiver<Answer>,
     template: Template,
-    project: String,
     /// Form 12's body, a gather's, as the line hands it.
     gather: Vec<u8>,
     /// The rooms a read's and health's parts fill, at home.
@@ -570,11 +572,11 @@ impl Hub {
     /// other threads, and the hub's ends of what the front tells it
     /// ([`downs`]).
     #[must_use]
-    pub fn new(front: Kt, answers: Receiver<Answer>, template: Template, project: &str, told: Told) -> Hub {
+    pub fn new(front: Kt, answers: Receiver<Answer>, template: Template, front_made: &Made, told: Told) -> Hub {
         let mut gather = Vec::new();
         put_hand(&mut gather, &Hand::Gather);
         Hub {
-            line: Line::new(project),
+            line: Line::new(&front_made.known()),
             relay: Arc::clone(&template.relay),
             kernels: Kernels {
                 threads: vec![front],
@@ -583,7 +585,6 @@ impl Hub {
                 made: Vec::new(),
                 answers,
                 template,
-                project: project.to_string(),
                 gather,
                 rooms: Vec::new(),
                 operands: Vec::new(),
@@ -708,12 +709,13 @@ impl Hub {
         k.told(&line.router);
         // A call that names a resource not open goes whole to the front
         // behind its record: the front's Node faults on it, as a Node does
-        // under `one`.
+        // under `one`. A close of an open that waits for its id is the
+        // line's (spec/HEAL.md 2.3, "The wait").
         let named = match e {
-            Event::Read { resource, .. }
-            | Event::Listen { resource, .. }
-            | Event::Close { resource }
-            | Event::Fresh { resource } => Some(*resource),
+            Event::Read { resource, .. } | Event::Listen { resource, .. } | Event::Fresh { resource } => {
+                Some(*resource)
+            }
+            Event::Close { resource } if !line.waits(*resource) => Some(*resource),
             _ => None,
         };
         let threads = named.map(|n| line.router.threads(n));
@@ -853,8 +855,7 @@ impl Door for At<'_> {
         (0u64..).zip(&self.k.threads).map(|(t, _)| t).collect()
     }
 
-    fn place(&mut self, number: u64, name: &str) -> [u64; 2] {
-        let id = resource_id(&self.k.project, name);
+    fn place(&mut self, number: u64, name: &str, id: [u8; 16]) -> [u64; 2] {
         let threads = self.k.place(self.env, number, id, name);
         let first = *self.k.first.get_or_insert(id) == id;
         // Its two threads alone: a hand-off names its own step's resource.

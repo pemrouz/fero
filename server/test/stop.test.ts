@@ -9,11 +9,11 @@ import path from 'node:path'
 import { fero, type ServerOpened } from '../index.ts'
 import type { Ctx } from '../run.ts'
 import { stopShell } from '../shell.ts'
-import { endAll, port, until } from './real.ts'
+import { endAll, ownDir, port, until } from './real.ts'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-stop-'))
 /** A server's own keys: one host, and a dir of its own. */
-const own = (host: string): Record<string, unknown> => ({ server: true, project: 'stop-test', hosts: [host], me: 0, dir: fs.mkdtempSync(path.join(dir, 'd-')) })
+const own = (host: string): Record<string, unknown> => ({ server: true, project: 'stop-test', hosts: [host], me: 0, dir: ownDir(dir) })
 after(() => {
   endAll()
   fs.rmSync(dir, { recursive: true, force: true })

@@ -116,24 +116,15 @@ impl Maker {
         self.thread.as_ref().map_or_else(thread::current, |t| t.thread().clone())
     }
 
-    /// Stops the maker; a spare under way is made first, then removed.
-    pub fn stop(mut self) {
-        self.halt();
-    }
-
-    fn halt(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(t) = self.thread.take() {
-            t.thread().unpark();
-            // A maker that panicked has nothing left to stop.
-            let _ = t.join();
-        }
-    }
+    /// Stops the maker, as a drop does; a spare under way is made first,
+    /// then removed.
+    pub fn stop(self) {}
 }
 
 impl Drop for Maker {
     fn drop(&mut self) {
-        self.halt();
+        self.stop.store(true, Ordering::Release);
+        crate::port::finish(self.thread.take());
     }
 }
 

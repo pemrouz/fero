@@ -1,0 +1,77 @@
+//! The store thread's work (spec/HEAL.md 2.3, "Wired in Node and `io`"):
+//! the rows of `common/idrows.rs`, each a test here.
+
+mod common;
+
+/// Runs row `name` of the table.
+fn row(name: &str) {
+    let (_, r) = common::idrows::ID_ROWS.iter().find(|(n, _)| *n == name).expect("a row of the table");
+    if let Err(e) = r() {
+        panic!("{name}: {e}");
+    }
+}
+
+#[test]
+fn a_candidate_is_read_back_by_the_next_life() {
+    row("a_candidate_is_read_back_by_the_next_life");
+}
+
+#[test]
+fn a_kept_id_replaces_the_candidate() {
+    row("a_kept_id_replaces_the_candidate");
+}
+
+#[test]
+fn a_cut_before_the_rename_leaves_the_candidate() {
+    row("a_cut_before_the_rename_leaves_the_candidate");
+}
+
+#[test]
+fn a_cut_after_the_rename_reads_whole() {
+    row("a_cut_after_the_rename_reads_whole");
+}
+
+#[test]
+fn a_free_name_stores_the_candidate() {
+    row("a_free_name_stores_the_candidate");
+}
+
+#[test]
+fn a_taken_name_answers_the_stored_id() {
+    row("a_taken_name_answers_the_stored_id");
+}
+
+#[test]
+fn a_create_in_flight_is_never_read_half_made() {
+    row("a_create_in_flight_is_never_read_half_made");
+}
+
+#[test]
+fn a_crash_after_the_link_keeps_the_object() {
+    row("a_crash_after_the_link_keeps_the_object");
+}
+
+#[test]
+fn a_cut_before_the_link_leaves_the_name_free() {
+    row("a_cut_before_the_link_leaves_the_name_free");
+}
+
+#[test]
+fn another_project_s_object_is_refused() {
+    row("another_project_s_object_is_refused");
+}
+
+#[test]
+fn a_create_waits_for_the_lock() {
+    row("a_create_waits_for_the_lock");
+}
+
+#[test]
+fn the_thread_answers_each_ask_to_the_thread_that_asked() {
+    row("the_thread_answers_each_ask_to_the_thread_that_asked");
+}
+
+#[test]
+fn a_failed_ask_stops_the_thread() {
+    row("a_failed_ask_stops_the_thread");
+}

@@ -1314,3 +1314,34 @@ fn a_long_list_that_names_a_peer_twice_is_refused_as_a_short_one_is() {
         }
     }
 }
+
+/// SHAPES 6.1's `ids` field: each id file at boot as `<name in
+/// hex>:<state>:<id>:<home>`, a comma between, `-` for none; read back,
+/// and refused when a part is missing, past its list, or out of order.
+#[test]
+fn the_settings_ids_field_reads_as_it_writes_and_refuses_what_is_not_its_form() {
+    use wire::ids::{put_ids, read_ids, Dir, Held};
+    let ids = [("items", Dir::Candidate([0x11; 16]), Held::First), ("orders", Dir::Id([0x22; 16]), Held::Copy)];
+    let mut t = String::new();
+    put_ids(&mut t, ids.iter().copied().chain([("skipped", Dir::Nothing, Held::Nothing)]));
+    let want = format!("6974656d73:1:{}:2,6f7264657273:2:{}:1", "11".repeat(16), "22".repeat(16));
+    assert_eq!(t, want, "a name the dir holds no file of is left out");
+    let back: Vec<(String, Dir, Held)> = ids.iter().map(|&(n, d, h)| (n.to_string(), d, h)).collect();
+    assert_eq!(read_ids(&t), Some(back));
+    let mut none = String::new();
+    put_ids(&mut none, []);
+    assert_eq!((none.as_str(), read_ids("-")), ("-", Some(Vec::new())));
+    for bad in [
+        "",
+        ":1:00:0",
+        &want.replace("6974656d73:1", "6974656d73:3"),
+        &want.replace(":2,6f", ":3,6f"),
+        &want.replace(&format!(":{}:1", "22".repeat(16)), ":22:1"),
+        &want.replace(":1", ":1:0"),
+        &want.replace("6f7264657273", "6161"),
+        &want.replace("6974656d73", "697"),
+        &format!("{want},"),
+    ] {
+        assert_eq!(read_ids(bad), None, "`{bad}` was read");
+    }
+}

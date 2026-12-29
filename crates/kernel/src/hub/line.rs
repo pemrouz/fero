@@ -29,7 +29,7 @@ use wire::tape::{called, put_hand, put_sessions, Event, Hand, MOST_TARGET};
 use wire::Reader;
 
 use super::{join, one_group, split_read, take, Calls, Gathered, List, Routed, Router, FRONT};
-use crate::node::{resource_id, LOCAL};
+use crate::node::LOCAL;
 
 /// What goes before an entry's message in call 1's buffer: its local link.
 const ENTRY_LINK: u32 = 4;
@@ -145,11 +145,11 @@ pub trait Door {
     /// Every thread of the life, rising, the front first.
     fn threads(&mut self) -> Vec<u64>;
 
-    /// The threads of resource `number`'s two groups, `name` its name: made
-    /// at the name's first open in a life, each handed the links that are
-    /// up; the same ones at a reopen. The one place that says where a group
-    /// runs.
-    fn place(&mut self, number: u64, name: &str) -> [u64; 2];
+    /// The threads of resource `number`'s two groups, `name` its name and
+    /// `id` its id: made at the name's first open in a life, each handed
+    /// the links that are up; the same ones at a reopen. The one place that
+    /// says where a group runs.
+    fn place(&mut self, number: u64, name: &str, id: [u8; 16]) -> [u64; 2];
 
     /// Resource `number` closes: its groups no longer count on their
     /// threads, for a place that weighs them ([`super::Seats`]).
@@ -198,7 +198,18 @@ fn count(entries: &[u8]) -> u64 {
 /// One life's line under `group`.
 #[derive(Debug, Default)]
 pub struct Line {
-    project: String,
+    /// The names whose id the dir holds, each with its id: held at boot,
+    /// named by the front in the life with an id its opener kept, or
+    /// founded here once kept. Each opens at once (spec/HEAL.md 2.3, "The
+    /// wait").
+    held: alloc::collections::BTreeMap<String, [u8; 16]>,
+    /// The opens that wait for the front's opener to name their id, by
+    /// number: each name and its options.
+    waiting: alloc::collections::BTreeMap<u64, (String, Vec<u8>)>,
+    /// The opens this server founds, by number, each with its name, until
+    /// the home group's kind 10 says it is kept (spec/HEAL.md 2.3, "The
+    /// wait"): then it is held. A close drops it.
+    founding: alloc::collections::BTreeMap<u64, String>,
     /// The routing table, each link's sub numbers and the root calls handed
     /// up.
     pub router: Router,
@@ -207,13 +218,30 @@ pub struct Line {
     /// The last resource number given, and the last point's.
     resource: u64,
     point: u64,
+    /// The front's kind 14 items taken in the life: a take that takes one
+    /// gave the main thread's wake its answer, though no item reaches it
+    /// (spec/HEAL.md 2.3).
+    named: u64,
 }
 
 impl Line {
-    /// A life's line, for the project its resource ids are made in.
+    /// A life's line, with `NodeOpts.ids`, the id files the dir held.
     #[must_use]
-    pub fn new(project: &str) -> Line {
-        Line { project: String::from(project), ..Line::default() }
+    pub fn new(ids: &[crate::found::Known<'_>]) -> Line {
+        let held = ids.iter().rev().filter_map(|k| Some((String::from(k.name), k.dir.id()?)));
+        Line { held: held.collect(), ..Line::default() }
+    }
+
+    /// The front's kind 14 items taken in the life.
+    #[must_use]
+    pub fn named(&self) -> u64 {
+        self.named
+    }
+
+    /// Whether open `number` waits for the front to name its id.
+    #[must_use]
+    pub fn waits(&self, number: u64) -> bool {
+        self.waiting.contains_key(&number)
     }
 
     /// Whether every item gathered went: the next take gathers.
@@ -269,7 +297,11 @@ impl Line {
                 0
             }
             Event::Open { name, options } => self.open(name, options, door),
+            // A close of an open that waits for its id: the front's record
+            // drops its opener.
+            Event::Close { resource } if self.waiting.remove(&resource).is_some() => 0,
             Event::Close { resource } => {
+                self.founding.remove(&resource);
                 let threads = self.of(resource, "close of");
                 self.router.close(resource);
                 door.unplace(resource);
@@ -315,7 +347,20 @@ impl Line {
             let threads = door.woken();
             door.record(TAKE, input, &threads);
             let gather = Ask::hand(&Hand::Gather);
-            let got = door.step(threads.iter().map(|&thread| Part { thread, ask: gather.clone() }).collect());
+            let mut got = door.step(threads.iter().map(|&thread| Part { thread, ask: gather.clone() }).collect());
+            let mut named = Vec::new();
+            for (g, _) in got.iter_mut().zip(&threads).filter(|(_, &t)| t == FRONT) {
+                take_named(&mut g.items, &mut named);
+            }
+            // Only while an open founded here waits for its keep.
+            let look = if self.founding.is_empty() { &got[..0] } else { &got[..] };
+            for (_, body) in look.iter().flat_map(|g| each(&g.items)).filter(|i| i.0 == wire::line::item::OPENED) {
+                let mut r = Reader::new(body);
+                let bad = "kernel: a kind 10 item reads (SHAPES 10.3)";
+                if let Some(name) = self.founding.remove(&r.varint().expect(bad)) {
+                    self.held.insert(name, r.take(16).expect(bad).try_into().expect(bad));
+                }
+            }
             let mut parts: Vec<Gathered<'_>> = threads
                 .iter()
                 .zip(&got)
@@ -329,6 +374,17 @@ impl Line {
             self.router.merge(&mut parts, &mut self.list);
             let taken = Ask::hand(&Hand::Taken);
             door.step(threads.iter().map(|&thread| Part { thread, ask: taken.clone() }).collect());
+            self.named += len64(&named);
+            for (number, id, founds) in named {
+                if let Some((name, options)) = self.waiting.remove(&number) {
+                    self.open_id(number, (id, founds), &name, &options, door);
+                    if founds {
+                        self.founding.insert(number, name);
+                    } else {
+                        self.held.entry(name).or_insert(id);
+                    }
+                }
+            }
         } else {
             door.record(TAKE, input, &[]);
         }
@@ -519,9 +575,31 @@ impl Line {
         if let Some(number) = self.router.number(name) {
             return number;
         }
+        if let Some((&number, _)) = self.waiting.iter().find(|(_, w)| w.0 == name) {
+            return number;
+        }
         self.resource += 1;
         let number = self.resource;
-        let threads = door.place(number, name);
+        match self.held.get(name) {
+            Some(&id) => self.open_id(number, (id, false), name, options, door),
+            // The front's opener names its id (SHAPES 10.3 kind 14).
+            None => drop(self.waiting.insert(number, (String::from(name), options.to_vec()))),
+        }
+        number
+    }
+
+    /// Opens `name` as `number` with `id`, founded on the home group's
+    /// thread when `founds`: form 10 to each group's thread, then form 4
+    /// and 24, then the table.
+    fn open_id(
+        &mut self,
+        number: u64,
+        (id, founds): ([u8; 16], bool),
+        name: &str,
+        options: &[u8],
+        door: &mut impl Door,
+    ) {
+        let threads = door.place(number, name, id);
         let (lapsed, waiting) = door.lapses();
         let known = door.known();
         let (mut l, mut w, mut k) = (Vec::new(), Vec::new(), Vec::new());
@@ -530,7 +608,8 @@ impl Line {
         put_sessions(&mut k, &known);
         let mut parts = Vec::new();
         for (group, thread) in (0u16..).zip(threads) {
-            parts.push(Part { thread, ask: Ask::hand(&Hand::Open { resource: number, group, name, options }) });
+            let open = Hand::Open { resource: number, group, id, founds: founds && group == 0, name, options };
+            parts.push(Part { thread, ask: Ask::hand(&open) });
             if self.router.first(thread).is_none() {
                 parts.push(Part { thread, ask: Ask::hand(&Hand::Lapses { lapsed: &l, waiting: &w }) });
                 if !known.is_empty() {
@@ -539,8 +618,26 @@ impl Line {
             }
         }
         door.step(parts);
-        self.router.open(number, resource_id(&self.project, name), name, threads);
+        self.router.open(number, id, name, threads);
         door.routed(&self.router);
-        number
     }
+}
+
+/// Takes the front's kind 14 items, last in its gather, out of `items`:
+/// each open's number, its id and whether this server founds it.
+fn take_named(items: &mut Vec<u8>, named: &mut Vec<(u64, [u8; 16], bool)>) {
+    let (bad, mut cut) = ("kernel: the front's kind 14 item reads (SHAPES 10.3)", items.len());
+    for (_, body) in each(items).filter(|i| i.0 == wire::line::item::NAMED) {
+        cut -= 5 + body.len();
+        let mut r = Reader::new(body);
+        let (number, id) = (r.varint().expect(bad), r.take(16).expect(bad).try_into().expect(bad));
+        named.push((number, id, r.u8().expect(bad) == 1));
+    }
+    items.truncate(cut);
+}
+
+/// Each item of a gather's `items`, its kind and its body.
+fn each(items: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+    let mut r = Reader::new(items);
+    core::iter::from_fn(move || Some((r.u8().ok()?, r.u32().ok().and_then(|len| r.take(u64::from(len)).ok())?)))
 }

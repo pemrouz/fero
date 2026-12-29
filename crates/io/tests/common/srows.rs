@@ -161,7 +161,7 @@ fn silent_and_dials(servers: &[&Server]) -> (u64, u64) {
 fn a_quiet_cluster_loses_no_member_link() -> Result<(), String> {
     let hosts = ports(3);
     let halts: Halts = Arc::default();
-    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
     let raft =
         kernel::Dials { ping_ms: 20, transfer: Some((kernel::Dials::EVERY_GROUP, 0)), ..kernel::Dials::default() };
     let links = links::Dials { ping_ms: 20, ..links::Dials::default() };

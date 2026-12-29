@@ -14,6 +14,9 @@
 //! came. Run it alone, under the box's timing lock, with
 //! `cargo test --release -p io --test opens -- --ignored --nocapture`.
 //!
+//! `three_servers_opening_one_name_found_it_once`: spec/HEAL.md 2.3's
+//! store, one for the three dirs, through `io`.
+//!
 //! `a_kernel_thread_of_quiet_groups_parks_past_its_tick`: the bar of
 //! spec/HEAL.md 2.9's park. PERF-12's reading is the addon's
 //! (`crates/node/tests/idle.rs`), so it runs the kernel as it ships.
@@ -60,13 +63,17 @@ fn opens_answer_in_time() {
 /// each `PING` that comes stepping a `Tick` first.
 #[test]
 fn a_kernel_thread_of_quiet_groups_parks_past_its_tick() {
-    let (dirs, halts) = ([Scratch::new(), Scratch::new(), Scratch::new()], Halts::default());
+    let (dirs, halts) = (<[Scratch; 3]>::try_from(Scratch::cluster(3)).unwrap(), Halts::default());
     let hosts = ports(3);
     let mut all: Vec<Server> = (0..3).map(|me| start(&dirs[me], &hosts, me, Threads::Group, &halts)).collect();
     let s = all.remove(0);
     let mut room = Room::new(1 << 20);
     for other in &all {
-        open(other, "r1");
+        let n = open(other, "r1");
+        // Placed at the take after its id is named (spec/HEAL.md 2.3).
+        let placed =
+            turn_until(other, &mut room, Instant::now() + Duration::from_secs(20), || other.seats(n).is_some());
+        assert!(placed, "`r1` is placed");
     }
     open_and_answer(&s, &hosts, &mut room, 1, Instant::now() + Duration::from_secs(60)).unwrap();
     let _ = turn_until(&s, &mut room, Instant::now() + Duration::from_secs(3), || false);
@@ -78,6 +85,37 @@ fn a_kernel_thread_of_quiet_groups_parks_past_its_tick() {
     let ms = u64::try_from(t0.elapsed().as_millis()).unwrap();
     for (n, (b, a)) in before.iter().zip(&after).enumerate() {
         assert!((a - b) * 10 < ms, "kernel thread {n} ticked {} times in {ms} ms", a - b);
+    }
+    assert!(halts.lock().unwrap().is_empty());
+}
+
+/// Three servers in one process open one name at once, each dir beside
+/// one store: every server's open answers with the id the store holds, so
+/// one founded it and the others kept its id (spec/HEAL.md 2.3; `one-id`,
+/// 5.1).
+#[test]
+fn three_servers_opening_one_name_found_it_once() {
+    let (dirs, halts) = (<[Scratch; 3]>::try_from(Scratch::cluster(3)).unwrap(), Halts::default());
+    let hosts = ports(3);
+    let all: Vec<Server> = (0..3).map(|me| start(&dirs[me], &hosts, me, Threads::Group, &halts)).collect();
+    let numbers: Vec<u64> = all.iter().map(|s| open(s, "orders")).collect();
+    let mut rooms: Vec<Room> = (0..3).map(|_| Room::new(1 << 20)).collect();
+    let end = Instant::now() + Duration::from_secs(30);
+    while !all.iter().zip(&numbers).all(|(s, &n)| s.is_open(n)) {
+        assert!(Instant::now() < end, "each open answers");
+        for (s, room) in all.iter().zip(&mut rooms) {
+            if s.woke() {
+                let _ = s.turn(room);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let id = common::scratch::founded(dirs[0].path(), "shop", "orders");
+    for (k, s) in all.iter().enumerate() {
+        assert_eq!(s.opened_id("orders"), Some(id), "server {k} opens with the stored id");
+    }
+    for s in all {
+        assert!(s.stop(), "a clean stop");
     }
     assert!(halts.lock().unwrap().is_empty());
 }

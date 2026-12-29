@@ -199,6 +199,9 @@ export const opened = (number: number): Uint8Array => body((w) => {
   w.varint(0)
 })
 
+/** A kind 15 item's body: the open's number, then the wall time of its open (SHAPES 10.3). */
+export const waits = (number: number, since: number): Uint8Array => body((w) => { w.varint(number); w.varint(since) })
+
 /** A kind 7 item's body: the group, then `notices` as they are, read or not. */
 export const notices = (group: number, bytes: readonly number[]): Uint8Array => body((w) => { w.raw(ID); w.u16(group); w.raw(Uint8Array.from(bytes)) })
 

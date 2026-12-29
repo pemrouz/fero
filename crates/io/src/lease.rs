@@ -44,7 +44,7 @@ use nix::errno::Errno;
 use rule::rule;
 
 use crate::clock;
-use crate::disk::{Disk, FileId, Handle};
+use crate::disk::{found, Disk, FileId, Handle};
 use crate::Refused;
 
 /// The lease's dials (SHELL 2.4; guesses, set with SHELL 7.2's dials from
@@ -158,11 +158,7 @@ fn stat_of(bytes: &[u8]) -> Option<Stat> {
 
 /// A small file's text with its line break cut, or `None` if there is none.
 fn line_of(disk: &dyn Disk, path: &str) -> io::Result<Option<String>> {
-    match disk.read_small(Path::new(path)) {
-        Ok(b) => Ok(Some(String::from_utf8_lossy(&b).trim().to_string())),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
+    Ok(found(disk.read_small(Path::new(path)))?.map(|b| String::from_utf8_lossy(&b).trim().to_string()))
 }
 
 impl Me {
@@ -350,11 +346,7 @@ impl Taker<'_> {
     /// The file a name holds, open, with its line and its touch time, or
     /// `None` with no file.
     fn look(&self, path: &Path) -> io::Result<Option<Seen>> {
-        let handle = match self.disk.open_read(path) {
-            Ok(h) => h,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
-        };
+        let Some(handle) = found(self.disk.open_read(path))? else { return Ok(None) };
         let line = self.disk.read_all(&handle)?;
         let touched = self.disk.modified_ns(&handle)?;
         Ok(Some(Seen { handle, line, touched }))
@@ -442,11 +434,8 @@ impl Taker<'_> {
     /// name is gone or names another file.
     fn remove_named(&self, kind: Kind, epoch: u64, id: FileId) -> io::Result<bool> {
         let name = self.path(kind);
-        match self.disk.file_id_of(&name) {
-            Ok(now) if now == id => {}
-            Ok(_) => return Ok(false),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => return Err(e),
+        if found(self.disk.file_id_of(&name))? != Some(id) {
+            return Ok(false);
         }
         let side = self.side(kind, epoch);
         self.disk.rename(&name, &side)?;
@@ -485,14 +474,11 @@ impl Taker<'_> {
 
     /// Removes a name with no look, the dir flushed after.
     fn unlink(&self, kind: Kind) -> io::Result<bool> {
-        match self.disk.remove_file(&self.path(kind)) {
-            Ok(()) => {
-                self.disk.sync_dir(self.dir)?;
-                Ok(true)
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(e),
+        if found(self.disk.remove_file(&self.path(kind)))?.is_none() {
+            return Ok(false);
         }
+        self.disk.sync_dir(self.dir)?;
+        Ok(true)
     }
 
     /// How a record's holder is judged.
@@ -748,11 +734,8 @@ impl Taker<'_> {
     fn release_own(&self, own: &Handle, epoch: u64) -> io::Result<bool> {
         let id = self.disk.file_id(own)?;
         for _ in 0..ROUNDS {
-            match self.disk.file_id_of(&self.path(Kind::Lock)) {
-                Ok(now) if now == id => {}
-                Ok(_) => return Ok(false),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-                Err(e) => return Err(e),
+            if found(self.disk.file_id_of(&self.path(Kind::Lock)))? != Some(id) {
+                return Ok(false);
             }
             match self.claim_marker(epoch) {
                 Ok(Some(marker)) => {
@@ -1021,11 +1004,7 @@ impl Lease {
 
     fn stop_thread(&mut self) {
         self.inner.stop.store(true, Ordering::Release);
-        if let Some(t) = self.thread.take() {
-            t.thread().unpark();
-            // A lease thread that panicked has nothing left to stop.
-            let _ = t.join();
-        }
+        crate::port::finish(self.thread.take());
     }
 
     /// Stops the lease thread, then removes the lock if its record is still

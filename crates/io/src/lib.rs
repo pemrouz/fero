@@ -67,6 +67,8 @@ pub mod sock;
 #[cfg(target_os = "linux")]
 pub mod steps;
 #[cfg(target_os = "linux")]
+pub mod store;
+#[cfg(target_os = "linux")]
 pub mod tape;
 #[cfg(target_os = "linux")]
 pub mod timing;

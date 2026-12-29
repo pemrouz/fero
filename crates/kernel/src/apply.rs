@@ -270,7 +270,7 @@ impl Group {
         time.apply(head.time);
         touch!(self.tally, time, 8);
         if !*keeps_rows {
-            return self.rowless_bytes(e, &batch);
+            return self.rowless_bytes(e, &batch, fx);
         }
         // Two records in a row on one key, which a run needs
         // (spec/SURFACE.md 5.14), are seen by their hashes, in a pass of its
@@ -333,7 +333,10 @@ impl Group {
                 note(streams, sid, numbers.floor, kept(&rec.body, numbers.number, v, Version::ZERO, e.index));
                 continue;
             }
-            let Some((row, numbers, change)) = parts(&rec.body) else { continue };
+            let Some((row, numbers, change)) = parts(&rec.body) else {
+                system(&rec, fx);
+                continue;
+            };
             let h = room.hashes[ix(k)];
             k += 1;
             let v = version(e.index, rec.seq);
@@ -892,6 +895,15 @@ fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> 
     Kept::new(number, code, skipped, version, current, index)
 }
 
+/// A record that names no row: a system record (kind 4) goes whole to
+/// Node's home tables, the one test a data batch's apply does not make
+/// (spec/HEAL.md 2.3, "The apply").
+pub(crate) fn system(rec: &wire::record::Record<'_>, fx: &mut Effects) {
+    if matches!(rec.body, Body::Skipped { kind: wire::record::KIND_SYSTEM }) {
+        fx.system.extend_from_slice(rec.bytes);
+    }
+}
+
 /// A record's row steps, its numbers and its change, or `None` for a
 /// record with no row: a bare mark (stage M's), or a kind a reader skips.
 pub(crate) fn parts<'a>(body: &Body<'a>) -> Option<(Steps<'a>, Numbers, Option<Change<'a>>)> {
@@ -920,7 +932,7 @@ mod tests {
     use wire::value::{put_value, Value};
     use wire::{Keys, Reader, Version};
 
-    use crate::streams::Side;
+    use crate::{streams::Side, v};
     use crate::{Chunks, Effects, Entry, Group, GroupOpts, Input, Notice, Span};
 
     const OPTS: GroupOpts =
@@ -944,10 +956,6 @@ mod tests {
         let count = u32::try_from(recs.len()).unwrap();
         seal(&mut out, &Head { resource: OPTS.resource, group: 0, term: 1, base, time: 0 }, count).unwrap();
         out
-    }
-
-    fn v(seq: u64) -> Version {
-        Version::new(0, seq).unwrap()
     }
 
     /// A batch at `base` of term 1: one change on row `"r"`, then a

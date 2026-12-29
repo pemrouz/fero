@@ -243,6 +243,10 @@ pub struct Effects {
     pub listened: bool,
     /// With an `Apply`: how many notices it made.
     pub made: u32,
+    /// With an `Apply` from bytes: the entry's system records (kind 4),
+    /// each whole as the log holds it, length first, back to back, for
+    /// Node's home tables (spec/HEAL.md 2.3, "The apply").
+    pub system: Vec<u8>,
     /// With an `Apply` or an `Opened` from bytes: the mark of the strict
     /// read or the open it made, so a later reader of the same bytes opens
     /// them by it (`batch-checksum.1`); none from tail rows.
@@ -286,6 +290,7 @@ impl Effects {
         self.calls.clear();
         self.listened = false;
         self.made = 0;
+        self.system.clear();
         self.checked = None;
         self.full = None;
         self.hands.clear();

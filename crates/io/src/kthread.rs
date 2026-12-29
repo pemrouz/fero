@@ -233,6 +233,9 @@ pub struct Kit {
     /// The hosts' disk ids the dir keeps, each kept before Node takes the
     /// `HELLO` that names it (spec/HEAL.md 2.1).
     pub kept: Arc<Kept>,
+    /// The store thread's ends: Node's store asks, and their answers
+    /// (spec/HEAL.md 2.3, "Wired in Node and `io`").
+    pub store: crate::store::Ends,
 }
 
 impl std::fmt::Debug for Kit {
@@ -537,6 +540,14 @@ impl Run {
                     },
                 ),
                 Said::Stop(stop) => self.halt(Halt::Refused(stopped(stop))),
+            }
+            self.line();
+        }
+        while let Some(d) = self.take(|k| k.store.done.try_recv()) {
+            any = true;
+            match d {
+                Ok((resource, form, id)) => self.step(Input::Read, NodeIn::Store { resource, form, id }),
+                Err(h) => self.halt(h),
             }
             self.line();
         }
@@ -979,6 +990,9 @@ impl Run {
             self.k.stats.backs.fetch_add(1, Ordering::Relaxed);
             let chain = self.chain;
             self.ask_reader(ReadAsk::Back(b, chain));
+        }
+        for a in self.out.stores.drain(..) {
+            gone |= !self.k.store.ask(a, &self.k.bell);
         }
         let restores = std::mem::take(&mut self.out.restores);
         for r in restores {

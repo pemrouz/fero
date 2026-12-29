@@ -607,7 +607,7 @@ const withTeller = (over: Parameters<typeof fakeTeller>[0] = {}, broken: boolean
 /** The kind 7 and kind 8 items of a take, as the backing is told them. */
 const told = (bytes: Uint8Array): { bytes: Uint8Array, items: ToldItem[] } => ({
   bytes,
-  items: readItems(bytes, bytes.length).flatMap((it): ToldItem[] => it.kind === NOTICES ? [{ kind: NOTICES, body: it.notices }] : it.kind === AGAIN ? [{ kind: AGAIN, body: it.rows }] : []),
+  items: readItems(bytes, bytes.length).flatMap((it): ToldItem[] => it.kind === NOTICES ? [{ kind: NOTICES, group: it.group.group, body: it.notices }] : it.kind === AGAIN ? [{ kind: AGAIN, group: it.group.group, body: it.rows }] : []),
 })
 
 test('a call after the notices in one take sees data told first (the flush at the first item that is not a notice)', async () => {
@@ -653,35 +653,62 @@ test('a kind 8 item\'s rows must rise (SHAPES 10.3 kind 8)', () => {
   w.varint(2); w.u8(0)
   w.varint(1); w.u8(0)
   const bytes = w.copy()
-  assert.throws(() => k.tell(bytes, [{ kind: AGAIN, body: bytes }]), /names row 1 after row 2/)
+  assert.throws(() => k.tell(bytes, [{ kind: AGAIN, group: 0, body: bytes }]), /names row 1 after row 2/)
   const same = new Writer(16)
   same.varint(1); same.u8(0)
   same.varint(1); same.u8(0)
   const twice = same.copy()
-  assert.throws(() => k.tell(twice, [{ kind: AGAIN, body: twice }]), /names row 1 after row 1/)
+  assert.throws(() => k.tell(twice, [{ kind: AGAIN, group: 0, body: twice }]), /names row 1 after row 1/)
 })
 
-test('a lean item beside a listened one is passed over: its group\'s thread made its take before it heard data listen (DESIGN 2.8)', () => {
+test('a take with a listened item and a lean one of one group is Node\'s fault', () => {
+  const { k, log } = withTeller()
   const w = new Writer(32)
   w.u8(4); w.varint(0); putPosition(w, 0, 9); putValue(w, 3); w.u8(0)
   const at = w.n
   w.u8(0); w.varint(1024); putPosition(w, 0, 10)
   const bytes = w.copy()
-  const listened = { kind: NOTICES, body: bytes.subarray(0, at) } as const
-  const lean = { kind: NOTICES, body: bytes.subarray(at) } as const
+  assert.throws(() => k.tell(bytes, [{ kind: NOTICES, group: 0, body: bytes.subarray(0, at) }, { kind: NOTICES, group: 0, body: bytes.subarray(at) }]), /listened and lean items/)
+  assert.deepEqual(log, [], 'nothing was told: the items are read whole first')
+  // Of two groups, the lean one is passed over, in either order, and only the listened row is told.
+  const listened = { kind: NOTICES, group: 0, body: bytes.subarray(0, at) } as const
+  const lean = { kind: NOTICES, group: 1, body: bytes.subarray(at) } as const
   for (const items of [[listened, lean], [lean, listened]]) {
     const rows: number[] = []
-    const { k, log } = withTeller({ notice: ((_f: number, num: number) => { rows.push(num) }) as never })
-    k.tell(bytes, items)
-    assert.deepEqual(log, ['begin', 'end'])
+    const two = withTeller({ notice: ((_f: number, num: number) => { rows.push(num) }) as never })
+    two.k.tell(bytes, items)
+    assert.deepEqual(two.log, ['begin', 'end'])
     assert.deepEqual(rows, [0], 'only the listened item\'s row is told')
   }
-  const two = new Writer(32)
-  two.u8(0); two.varint(1024); putPosition(two, 0, 10)
-  two.u8(4); two.varint(1025); putPosition(two, 0, 11); putValue(two, 3); two.u8(0)
-  const bad = two.copy()
-  const { k } = withTeller()
-  assert.throws(() => k.tell(bad, [{ kind: NOTICES, body: bad }]), /a lean take with a row before/, 'one item\'s notices still agree')
+  // One item's notices agree too.
+  const one = new Writer(32)
+  one.u8(0); one.varint(1024); putPosition(one, 0, 10)
+  one.u8(4); one.varint(1025); putPosition(one, 0, 11); putValue(one, 3); one.u8(0)
+  const bad = one.copy()
+  assert.throws(() => withTeller().k.tell(bad, [{ kind: NOTICES, group: 0, body: bad }]), /a lean take with a row before/)
+})
+
+test('a lean group\'s items beside a listened group\'s are passed over, and the listened group\'s told as the commit', () => {
+  // Under `group` one thread's lean take made ahead before call 7 comes in the gather beside the
+  // other group's first listened take, its read-again (server/DESIGN.md 2.8, "Telling data").
+  const { k, log } = withTeller()
+  const w = new Writer(32)
+  w.u8(0); w.varint(0); putPosition(w, 0, 9)
+  const at = w.n
+  w.varint(1024); w.u8(0)
+  const bytes = w.copy()
+  assert.equal(k.tell(bytes, [{ kind: NOTICES, group: 0, body: bytes.subarray(0, at) }, { kind: AGAIN, group: 1, body: bytes.subarray(at) }]), 'told')
+  assert.deepEqual(log, ['begin', 'again', 'end'])
+  // A lean group alone is passed over, as a lean take is.
+  const lean = withTeller()
+  assert.equal(lean.k.tell(bytes, [{ kind: NOTICES, group: 0, body: bytes.subarray(0, at) }]), 'none')
+  assert.deepEqual(lean.log, [])
+  // A plant: one group's read-again beside its own lean notices, the other group lean too. The
+  // rule is a group's, so this is still Node's fault, and nothing is told.
+  const mixed = withTeller()
+  const items = [{ kind: NOTICES, group: 0, body: bytes.subarray(0, at) }, { kind: AGAIN, group: 1, body: bytes.subarray(at) }, { kind: NOTICES, group: 1, body: bytes.subarray(0, at) }] as const
+  assert.throws(() => mixed.k.tell(bytes, items), /listened and lean items/)
+  assert.deepEqual(mixed.log, [])
 })
 
 test('a pass whose cursor does not rise is refused, not made again for ever', () => {
@@ -772,7 +799,7 @@ test('a version past epoch 63 is a plain error, not the codec\'s (pick 26)', () 
   const n = new Writer(32)
   n.u8(4); n.varint(0); putPosition(n, 64, 9); putValue(n, 3); n.u8(0)
   const bytes = n.copy()
-  assert.throws(() => l.tell(bytes, [{ kind: NOTICES, body: bytes }]), /past epoch 63.*data/)
+  assert.throws(() => l.tell(bytes, [{ kind: NOTICES, group: 0, body: bytes }]), /past epoch 63.*data/)
 })
 
 test('a read grows its room on 0 alone: any other answer that is not a count within the room is a fault', () => {

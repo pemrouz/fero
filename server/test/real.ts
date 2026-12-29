@@ -1,6 +1,8 @@
-// What the tests over the real addon share: its build, a port, a wait and an end. The addon is the repo's
+// What the tests over the real addon share: its build, a port, a dir, a wait and an end. The addon is the repo's
 // release build, built here by cargo unless FERO_ADDON names one.
+import fs from 'node:fs'
 import net from 'node:net'
+import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { stopClient } from '../../client/src/live.ts'
@@ -21,6 +23,17 @@ export const port = (): Promise<number> => new Promise((ok, no) => {
     s.close(() => { ok(typeof a === 'object' && a !== null ? a.port : 0) })
   })
 })
+
+/**
+ * A dir of its own inside `scratch`. The store is `objects` beside the dir (spec/HEAL.md 2.3), so
+ * each such dir has a store of its own, which goes with the folder: a store another test or an
+ * earlier run left would name ids no live server holds, and the open would wait for a holder.
+ */
+export const ownDir = (scratch: string): string => {
+  const dir = path.join(fs.mkdtempSync(path.join(scratch, 'd-')), 'm0')
+  fs.mkdirSync(dir)
+  return dir
+}
 
 /** Waits until `f()` holds, or fails after `ms`. */
 export const until = async (what: string, f: () => boolean, ms = 20_000): Promise<void> => {

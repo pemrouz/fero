@@ -1,0 +1,11 @@
+= {"form":"tape-event","event":{"kind":"hand","form":"open","resource":"3","group":"0","id":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf","founds":true,"name":"orders","options":"0800"}}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+1e                       # SHAPES 10.4 field 2 length: varint, 30 bytes of body
+0a                       # SHAPES 10.4 body: form u8: 10, a group's open or close
+03                       # SHAPES 10.4 body: u8 3, to open on the home group's thread of a founding server
+03                       # SHAPES 10.4 body: the resource number varint, 3
+00 00                    # SHAPES 10.4 body: the group number u16, 0
+a0 a1 a2 a3 a4 a5 a6 a7  # SHAPES 10.4 body: the resource id, id16
+a8 a9 aa ab ac ad ae af  # SHAPES 10.4 body: (the id's last 8 bytes)
+06 6f 72 64 65 72 73     # SHAPES 10.4 body: the name, text: "orders"
+08 00                    # SHAPES 10.4 body: the options as a value, SHAPES 4: tag 8 object, no field

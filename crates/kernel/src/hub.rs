@@ -70,7 +70,7 @@ pub fn rank(kind: u8) -> u8 {
         item::ANSWERS => 2,
         item::FRESH => 3,
         item::BATCHES | item::ENDED => 4,
-        item::OPENED => 5,
+        item::OPENED | item::WAITS => 5,
         item::CALL => 6,
         k => panic!("kernel: a gathered item of kind {k} is not in pick 16's order (SHAPES 10.3)"),
     }
@@ -577,14 +577,11 @@ impl Router {
         let Some(o) = number.and_then(|n| self.open.get(n)) else { return FRONT };
         let home = o.threads[0];
         let slot = match (a.kind, a.parts()) {
-            (AskKind::Hint, _) => return home,
-            (AskKind::Call, _) => match a.rows.slot(SLOT_MASK) {
-                Some(slot) => slot,
-                None => return home,
-            },
-            (_, Some(p)) => p.item.slot(SLOT_MASK),
-            (_, None) => return home,
+            (AskKind::Call, _) => a.rows.slot(SLOT_MASK),
+            (AskKind::Hint, _) | (_, None) => None,
+            (_, Some(p)) => Some(p.item.slot(SLOT_MASK)),
         };
+        let Some(slot) = slot else { return home };
         o.threads[ix(u32::from(slot_group(slot)))]
     }
 

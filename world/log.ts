@@ -1,16 +1,20 @@
 // The committed log of the full-stack world at a seed's end, and the plain fold over it (client
 // DESIGN 5.1). The world gives each group's batches as server 0's copy applied them
 // (`full_log`), read after `finish`, when every copy holds the same rows. Each batch is read
-// strictly by the client's codec. Each record gets its group, its place in the group's log, its
-// batch's writer time, its slot (its key's, SHAPES 2) and its position: epoch 0, as slice 1
-// raises no epoch (client DESIGN 2.9), and its slot sequence.
+// strictly by the client's codec, but for the home group's first, whose system records no
+// reader is handed: they are counted and stepped over (`readEntry`). Each record gets its
+// group, its place in the group's log, its batch's writer time, its slot (its key's, SHAPES 2)
+// and its position: epoch 0, as slice 1 raises no epoch (client DESIGN 2.9), and its slot
+// sequence.
 //
 // The plain fold reads the changes the world's apps make and nothing else: a whole-row `set` or
 // a remove at a key of one step, a deriver's marked ones too. Any other change throws,
 // so a later app cannot pass unread.
 // "The fold at a place" is each row at its last version at or below its slot's position there.
-import { readBatch } from '../client/src/codec/batch.ts'
-import { type LogRecord } from '../client/src/codec/record.ts'
+import { type Batch, EMPTY, readBatch } from '../client/src/codec/batch.ts'
+import { crc32 } from '../client/src/codec/crc.ts'
+import { Reader, Refused, SAFE_END } from '../client/src/codec/num.ts'
+import { type LogRecord, recordKind } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts } from '../client/src/codec/version.ts'
 
@@ -95,6 +99,50 @@ export const withField = (row: unknown, path: readonly string[], value: unknown)
   return root
 }
 
+/** SHAPES 5.2's record kind 4, a system record (spec/HEAL.md 2.2). */
+const KIND_SYSTEM = 4
+/** SHAPES 5.3: a batch's checksum, and its head, which ends with the count. */
+const CRC_LEN = 4
+const HEAD = EMPTY - CRC_LEN
+
+/**
+ * One committed batch, read strictly, with its system records counted and stepped over: the log
+ * holds them and no reader is handed them (spec/HEAL.md 2.3, "The apply"), so the client's codec
+ * refuses them. A batch whose first record is one is read in `readBatch`'s order and must hold
+ * them alone, as the home group's first entry does; any other is `readBatch`'s.
+ */
+export const readEntry = (entry: Uint8Array): Batch & { readonly system: number } => {
+  if (!firstIsSystem(entry)) return { ...readBatch(entry), system: 0 }
+  if (crc32(entry, 0, entry.length - CRC_LEN) !== new Reader(entry, entry.length - CRC_LEN).u32()) throw new Refused('BadCrc')
+  const h = new Reader(entry, 4, entry.length - CRC_LEN)
+  const resource = h.take(16).slice()
+  const group = h.u16()
+  const term = h.u64OrBig()
+  const base = h.u64OrBig()
+  const time = h.u64OrBig()
+  if (h.u8() !== 0) throw new Refused('BadEntryKind')
+  const count = h.u32()
+  for (let i = 0; i < count; i++) {
+    if (recordKind(h.take(h.varintOrBig())[0] ?? 0) !== KIND_SYSTEM) throw new Refused('MustUnderstand', 'system records beside others')
+  }
+  if (!h.done()) throw new Refused('Trailing')
+  if (!(term < SAFE_END && base < SAFE_END && time < SAFE_END)) throw new Refused('UnsafeNumber', 'a term, base or time of 2^53 or more')
+  return { head: { resource, group, term, base, time }, records: [], system: count }
+}
+
+/** Whether a batch of its own length holds a record whose kind byte names a system record. */
+const firstIsSystem = (entry: Uint8Array): boolean => {
+  if (entry.length < EMPTY || new Reader(entry).u32() !== entry.length) return false
+  const r = new Reader(entry, HEAD - 4, entry.length - CRC_LEN)
+  try {
+    if (r.u32() === 0) return false
+    r.varintOrBig()
+    return recordKind(r.u8()) === KIND_SYSTEM
+  } catch {
+    return false
+  }
+}
+
 /**
  * Reads one group's committed batches, given one after another: each must read whole, name the
  * resource's id and the group, hold a record, start where the one before ended (the first at
@@ -111,18 +159,18 @@ export const readLog = (resource: string, id: Uint8Array, group: number, bytes: 
     if (len === 0 || at + len > bytes.length) throw new LogFault(`${resource} group ${group}: a batch of ${len} bytes at ${at} of ${bytes.length}`)
     let b
     try {
-      b = readBatch(bytes.subarray(at, at + len))
+      b = times.length === 0 && group === 0 ? readEntry(bytes.subarray(at, at + len)) : { ...readBatch(bytes.subarray(at, at + len)), system: 0 }
     } catch (e) {
       throw new LogFault(`${resource} group ${group}: batch ${times.length} does not read: ${e instanceof Error ? e.message : String(e)}`)
     }
     const n = times.length
     if (b.head.group !== group) throw new LogFault(`${resource} group ${group}: batch ${n} names group ${b.head.group}`)
     if (!b.head.resource.every((x, k) => x === id[k])) throw new LogFault(`${resource} group ${group}: batch ${n} names another resource's id`)
-    if (b.records.length === 0) throw new LogFault(`${resource} group ${group}: batch ${n} holds no record`)
+    if (b.records.length + b.system === 0) throw new LogFault(`${resource} group ${group}: batch ${n} holds no record`)
     if (b.head.base !== (next ?? 1)) throw new LogFault(`${resource} group ${group}: batch ${n} starts at offset ${b.head.base}, ${next === null ? 'not 1' : `after one that ends at ${next}`}`)
     const before = times[n - 1]
     if (before !== undefined && b.head.time < before) throw new LogFault(`${resource} group ${group}: batch ${n}'s writer time ${b.head.time} is before ${before}`)
-    next = b.head.base + b.records.length
+    next = b.head.base + b.records.length + b.system
     const batch = times.length
     times.push(b.head.time)
     for (const record of b.records) records.push(recOf(resource, group, records.length, batch, b.head.time, record))

@@ -143,12 +143,13 @@ fn the_first_entry_is_the_first_the_table_takes() -> Result<(), String> {
     }
     same("the first entry", h.first(), Some(7))?;
     hold(h.record(1).is_some(), "group 1 made at 7")?;
-    same("a founding record at 8", apply(&mut h, 8, &founding(2, &[A], &[A]))?, Applied::Nothing)?;
+    same("a founding record at 8", apply(&mut h, 8, &founding(2, &[A], &[A]))?, Applied::Again)?;
     hold(h.record(2).is_none(), "group 2 not made at 8")
 }
 
 /// `growth.5`: a group's record is written once. A founding record in a
-/// later entry changes nothing, however much the record has moved since.
+/// later entry changes nothing, however much the record has moved since,
+/// and the apply names it.
 fn a_founding_record_in_a_later_entry_changes_nothing() -> Result<(), String> {
     let mut h = founded(3)?;
     apply(&mut h, 2, &first_placement(1, 0, &[A, B, C]))?;
@@ -156,17 +157,17 @@ fn a_founding_record_in_a_later_entry_changes_nothing() -> Result<(), String> {
     // In the update's entry, so the table's index stays and the whole
     // table can be compared.
     let before = h.clone();
-    same("founding again", apply(&mut h, 3, &founding(1, &[B], &[B]))?, Applied::Nothing)?;
+    same("founding again", apply(&mut h, 3, &founding(1, &[B], &[B]))?, Applied::Again)?;
     same("the record", rec(&h, 1)?, rec(&before, 1)?)?;
     same("groups that prefer A", h.prefers(A), 1)?;
     same("the table", h == before, true)
 }
 
 /// `growth.5`: a second founding record of one group in the first entry
-/// changes nothing either.
+/// changes nothing either, and the apply names it.
 fn a_second_founding_record_of_one_group_changes_nothing() -> Result<(), String> {
     let mut h = founded(2)?;
-    same("founding group 1 again", apply(&mut h, FIRST, &founding(1, &[B], &[B, C]))?, Applied::Nothing)?;
+    same("founding group 1 again", apply(&mut h, FIRST, &founding(1, &[B], &[B, C]))?, Applied::Again)?;
     same("group 1's voters", rec(&h, 1)?.voters, &[A][..])?;
     same("group 1's placement", rec(&h, 1)?.placement, &[A][..])
 }

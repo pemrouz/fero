@@ -10,7 +10,7 @@ import os from 'node:os'
 import { join } from 'node:path'
 import { fero } from '../index.ts'
 import { health } from '../shell.ts'
-import { endAll, port, until } from './real.ts'
+import { endAll, ownDir, port, until } from './real.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { ANSWER, ASK, beginFrame, beginMessage, endMessage, readFrame, sealFrame } from '../../client/src/codec/frame.ts'
 import { putHello } from '../../client/src/codec/link.ts'
@@ -57,7 +57,7 @@ test('a write whose number is 2^53 or more keeps no other client from its resour
   const p = await port()
   const host = `127.0.0.1:${p}`
   opened.push(endAll)
-  await fero('orders', { server: true, project: 'wide', hosts: [host], me: 0, dir: scratch })
+  await fero('orders', { server: true, project: 'wide', hosts: [host], me: 0, dir: ownDir(scratch) })
   await until('both groups led here', () => health().groups.filter((g) => g.name === 'orders' && g.role === 'leads' && g.leader === 1).length === 2)
   const orders = await fero('orders', { hosts: host })
   let rows = ''

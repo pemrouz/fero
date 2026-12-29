@@ -19,6 +19,7 @@
 //! test at the end).
 
 mod common;
+use common::kept;
 
 use common::ask::{add, ask, batch, obj, op, remove, room, set, touch, v, Ask, What, DERIVER, G, O};
 use common::bench::{refused, Bench, Said};
@@ -33,6 +34,10 @@ use wire::snapshot::{put_snapshot, Row, Snapshot};
 use wire::tape::{self, Hand};
 use wire::value::Value;
 use wire::{Keys, Reader};
+
+/// The names these rows open, each founded in an earlier life, so each
+/// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
+const KNOWN: &[kernel::Known<'static>] = &[kept("orders")];
 
 /// A copy of a group that keeps no rows, told so as Node tells it at the
 /// open, before anything else.
@@ -438,7 +443,8 @@ fn node(threads: Threads) -> (Node, Tape, NodeOut) {
         index_key: kernel::index::Key::FIXED,
         members: &MEMBERS,
         disks: &[],
-        held: &[],
+        ids: KNOWN,
+        one_box: true,
         dials: flow::Dials::default(),
         fresh_ms: 20,
         session_ms: 1_500,
@@ -474,7 +480,8 @@ fn r3_node_reads_rows_in_call_8_s_options_and_in_form_10_s() {
         for g in 0..2 {
             let (mut n, mut tape, mut out) = node(Threads::Group { thread: u64::from(g) });
             n.step(NodeIn::Tick { steady_ns: 1_000_000, wall_ms: 1_700_000_000_001 }, &mut tape, &mut out);
-            let open = Hand::Open { resource: 1, group: g, name: "orders", options: bytes };
+            let id = kernel::name_hash("shop", "orders");
+            let open = Hand::Open { resource: 1, group: g, id, founds: false, name: "orders", options: bytes };
             n.step(NodeIn::Hand(open), &mut tape, &mut out);
             assert_eq!(n.group(1, g).map(|(g, _)| g.keeps_rows()), Some(*keeps), "form 10, group {g}, {bytes:?}");
         }

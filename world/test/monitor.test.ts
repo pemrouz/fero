@@ -6,8 +6,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Writer } from '../../client/src/codec/num.ts'
-import { putBatch } from '../../client/src/codec/batch.ts'
-import { type LogRecord } from '../../client/src/codec/record.ts'
+import { EMPTY, putBatch } from '../../client/src/codec/batch.ts'
+import { crc32 } from '../../client/src/codec/crc.ts'
+import { type LogRecord, putRecordLoose } from '../../client/src/codec/record.ts'
 import { type SlotAt } from '../../client/src/codec/cursor.ts'
 import { SLOTS, slotOfStep } from '../../client/src/codec/slot.ts'
 import { type Parts, versionText } from '../../client/src/codec/version.ts'
@@ -20,7 +21,6 @@ import { putCursor } from '../../client/src/codec/cursor.ts'
 import { Fold, LogFault, readLog, withField } from '../log.ts'
 import { type DiffEntry, History, Place, placeOfCursor } from '../history.ts'
 import { Watch, awayOf, callKey, rowBytes } from '../watch.ts'
-import { PROJECT, resourceId } from '../wasm.ts'
 import { type Final, MonitorRed, type SeedView, behindCalls, checkSeed, insideFault, rywFault } from '../monitor.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -58,6 +58,35 @@ const logBytes = (group: number, batches: readonly BatchIn[]): Uint8Array => {
     base = (b.base ?? base) + b.records.length
   }
   return w.copy()
+}
+
+/**
+ * A batch whose first `n` records are system records (kind 4), as the home group's first entry's
+ * are, each a kind byte and two body bytes the world steps over unread, then `data`.
+ */
+const systemBatch = (group: number, base: number, time: number, n: number, data: readonly LogRecord[] = []): Uint8Array => {
+  const records = new Writer(64)
+  for (let i = 0; i < n; i++) { records.varint(3); records.u8(4 << 2); records.u8(1); records.u8(i) }
+  for (const rec of data) putRecordLoose(records, rec)
+  const w = new Writer(256)
+  w.u32(EMPTY + records.n)
+  w.raw(ID)
+  w.u16(group)
+  w.u64n(1)
+  w.u64n(base)
+  w.u64n(time)
+  w.u8(0)
+  w.u32(n + data.length)
+  w.raw(records.bytes())
+  w.u32(crc32(w.b, 0, w.n))
+  return w.copy()
+}
+
+const joined = (...parts: Uint8Array[]): Uint8Array => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+  let at = 0
+  for (const p of parts) { out.set(p, at); at += p.length }
+  return out
 }
 
 // The seed's log: group 0 holds row p3, group 1 row p0.
@@ -355,6 +384,21 @@ test('the log is read strictly: another group, a gap in the offsets, bytes after
   deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'remove', rows: ['p3'], path: ['a'], at: null, value: undefined } }
   assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /a field's remove/.test(e.message))
   assert.throws(() => foldOf([{ time: 1, records: [change(2, S1, 1, 'p3', 5), change(2, S1, 2, 'p3', 6)] }]), (e: unknown) => e instanceof LogFault && /sequence 2 after 2/.test(e.message))
+})
+
+test('the log steps over the home group\'s first entry, system records alone, which no reader is handed; its records count in the offsets', () => {
+  const after = G0.map((b, i) => ({ ...b, base: 4 + i }))
+  const log = readLog('orders', ID, 0, joined(systemBatch(0, 1, 900, 3), logBytes(0, after)))
+  assert.deepEqual(log.records.map((r) => [r.at, r.batch, r.row]), [[0, 1, 'p3'], [1, 2, 'p3']])
+  assert.deepEqual(log.times, [900, 1000, 1010])
+  const fault = (group: number, bytes: Uint8Array, text: RegExp): void => {
+    assert.throws(() => readLog('orders', ID, group, bytes), (e: unknown) => e instanceof LogFault && text.test(e.message))
+  }
+  // In another group's log, after a data batch, or beside a data record, it does not read.
+  fault(1, systemBatch(1, 1, 900, 3), /batch 0 does not read: .*record kind 4/)
+  fault(0, joined(logBytes(0, [G0[0] as BatchIn]), systemBatch(0, 2, 1005, 3)), /batch 1 does not read: .*record kind 4/)
+  fault(0, systemBatch(0, 1, 900, 3, [change(1, S1, 1, 'p3', 5)]), /batch 0 does not read: .*system records beside others/)
+  fault(0, joined(systemBatch(0, 1, 900, 3), logBytes(0, G0)), /batch 1 starts at offset 1, after one that ends at 4/)
 })
 
 test('a field write: the fold sets the field as data 5 does; F-02 holds the record\'s field steps', () => {
@@ -963,13 +1007,15 @@ const checked = (n: number, id: Uint8Array) => (w: Writer) => putAnswer(w, {
 })
 
 test('directory (1): a check\'s answer naming another id than the world founded the resource with is red; its own id, green', () => {
+  // The id the world's store holds for `orders`.
+  const founded = Uint8Array.from({ length: 16 }, (_, i) => 0xa0 + i)
   const run = (id: Uint8Array): string | null => {
-    const w = new Watch(PROCESS, () => 0)
+    const w = new Watch(PROCESS, () => 0, (name) => (name === 'orders' ? founded : null))
     w.finds = true
     w.sent(6, frame(hint(20)))
     w.handed(6, frame(checked(20, id)))
     return w.fault ?? w.found
   }
   assert.match(run(ID) ?? '', /^monitor: directory: \(1\) client \d+: the check of orders on 6\/20 named another id than the world founded it with$/)
-  assert.equal(run(resourceId(PROJECT, 'orders')), null)
+  assert.equal(run(founded), null)
 })

@@ -1,6 +1,7 @@
 //! The drive's servers and voters, by Raft id: each server a row of Node's
 //! table of machines, numbered by its place there, and each copy's voters
-//! the hosts' peer ids, none until each is known (spec/HEAL.md 2.1).
+//! the hosts' peer ids, none until each is known (spec/HEAL.md 2.1); and
+//! whether a copy may stand.
 
 use alloc::vec::Vec;
 
@@ -8,7 +9,32 @@ use raft::raftpb as pb;
 use rule::rule;
 use wire::num::{ix, len32};
 
-use super::Drive;
+use super::{Copy, Drive};
+
+/// Whether a copy may stand. A home copy on a server not founding may
+/// not until its log holds a batch, flushed, so the founder leads first
+/// and its first entry is the log's first batch: it follows and votes by
+/// Raft's log rule, but takes `tick_quiesced` and no `TIMEOUT-NOW`
+/// (spec/HEAL.md 2.3, "The first entry").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Gate {
+    Open,
+    /// Its log holds no batch.
+    Shut,
+    /// Its log holds a batch: it may stand once the durable mark reaches
+    /// this chain number, its append's last row.
+    At(u64),
+}
+
+impl Copy {
+    /// Whether it may stand, at durable mark `durable`.
+    pub(super) fn stands(&self, durable: u64) -> bool {
+        match self.gate {
+            Gate::At(chain) => chain <= durable,
+            gate => gate == Gate::Open,
+        }
+    }
+}
 
 impl Drive {
     /// This server's Raft id.
@@ -49,15 +75,7 @@ impl Drive {
         hush.voters(voters.iter().filter(|&&p| p != id).map(|&p| (server(p), p)));
         // Each copy's progress moves, which its floor reads: it is stirred.
         for (&key, c) in copies.iter_mut() {
-            let mut conf_state = pb::ConfState::default();
-            for &v in voters.iter() {
-                let add =
-                    pb::ConfChange { r#type: Some(pb::ConfChangeAddNode), node_id: Some(v), ..Default::default() };
-                conf_state = c.node.apply_conf_change(&add);
-            }
-            // The log's stored config holds them too, so what is made from
-            // its storage names them.
-            c.log.config(conf_state);
+            take_voters(c, voters);
             hush.give(&mut c.quiet);
             c.stir(key, stirred);
         }
@@ -88,6 +106,18 @@ impl Drive {
         use raft::Storage;
         self.copies.get(&key).and_then(|c| c.log.initial_state().ok()).map(|(_, cs)| cs.voters)
     }
+}
+
+/// A copy that has none takes `voters`, one at a time, as Raft takes a
+/// change of one voter, and its log's stored config takes them too, so
+/// what is made from its storage names them.
+fn take_voters(c: &mut Copy, voters: &[u64]) {
+    let mut conf_state = pb::ConfState::default();
+    for &v in voters {
+        let add = pb::ConfChange { r#type: Some(pb::ConfChangeAddNode), node_id: Some(v), ..Default::default() };
+        conf_state = c.node.apply_conf_change(&add);
+    }
+    c.log.config(conf_state);
 }
 
 /// The number of the server whose Raft id is `id`, by the table's map,

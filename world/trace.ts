@@ -17,7 +17,6 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { type Answer, readAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
-import { readBatch } from '../client/src/codec/batch.ts'
 import { readDelta, readSnap, readSub } from '../client/src/codec/flow.ts'
 import { ANSWER, ASK, DELTA, HEAD, SNAP, SUB } from '../client/src/codec/frame.ts'
 import { readHello } from '../client/src/codec/link.ts'
@@ -28,6 +27,7 @@ import { readText } from '../client/src/codec/text.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import type { Parts } from '../client/src/codec/version.ts'
 import { frameEvent, messagesOf } from './frames.ts'
+import { readEntry } from './log.ts'
 import { type SeedTrace, TAPE, entriesOf, events, isInput, layout, lineView, readTrace, replayed } from './tape.ts'
 import { type RunInfo, type Sim, START_MS } from './wasm.ts'
 
@@ -390,13 +390,15 @@ export class Trace {
           for (const x of entriesOf(ev.body)) if (x.verb === ASK) this.#ask(at, x.link + LOCAL, 'hand-in', readAsk(x.flags, x.body), raw)
         } else {
           of.took.push({ at, body: ev.body })
-          // A group's open (form 10, 1) names the thread its group is on.
+          // A group's open (form 10, 1, or 3 where this server founds the name) names the thread its
+          // group is on, after the resource's id (SHAPES 10.4).
           if (r.u8() === 10) {
-            const opens = r.u8() === 1
+            const flag = r.u8()
             const number = r.varint()
-            if (opens) {
+            if (flag === 1 || flag === 3) {
               if (!of.first.has(k)) of.first.set(k, at)
               const group = r.u16()
+              r.take(16)
               const name = readText(r)
               of.route.set(`${number}/${group}`, k)
               if ((readValue(r) as { rows?: unknown }).rows === false) this.streams.add(name)
@@ -446,7 +448,7 @@ export class Trace {
     const key = base64(bytes)
     const had = this.#batches.get(key)
     if (had !== undefined) return had
-    const b = readBatch(bytes)
+    const b = readEntry(bytes)
     const resource = hex(b.head.resource)
     // A client's batch, a merge or a room write is one write of several records, each with its number.
     const writes = new Map<string, { id: string, slot: number, seq: number, seqs: number[], nothing: boolean, twice: string | null, rows: string[], part: string | null, first: LogRecord, names: Set<string> | null }>()
@@ -1012,10 +1014,10 @@ export const worldSource = (sim: Sim, folder: string, trace: SeedTrace): Source 
     threads: tapes.map((tape, k) => ({ k, tape })),
     shared: run.threads !== 'one' && run.threads !== 'group',
     views: () => {
-      const all = replay(() => sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], journal: st.journal })))
+      const all = replay(() => sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], ids: [st.ids?.[i] ?? '-'], journal: st.journal })))
       if (typeof all !== 'string') return { ...all, end: null }
       // A thread that does not replay the same leaves the others their views, and the life no line view.
-      return { sent: tapes.map((tape, k) => replay(() => sim.replaySent(run, s, i + 1, k, layout({ tapes: [[tape]], journal: st.journal })))), lines: all, end: null }
+      return { sent: tapes.map((tape, k) => replay(() => sim.replaySent(run, s, i + 1, k, layout({ tapes: [[tape]], ids: [st.ids?.[i] ?? '-'], journal: st.journal })))), lines: all, end: null }
     },
   })))
   return { run, history: trace.history, servers }

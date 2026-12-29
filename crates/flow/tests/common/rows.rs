@@ -48,6 +48,7 @@ pub const ROWS: Table = &[
     ("three_catch_ups_fit_one_link", three_catch_ups_fit_one_link),
     ("queue_never_passes_its_cap_on_real_bytes", queue_never_passes_its_cap_on_real_bytes),
     ("skippable_only_batch_makes_no_delta", skippable_only_batch_makes_no_delta),
+    ("system_only_batch_reaches_no_reader", log::system_only_batch_reaches_no_reader),
     ("a_busy_sub_does_not_starve_another", a_busy_sub_does_not_starve_another),
     ("gap_of_one_raises_the_floor", gap_of_one_raises_the_floor),
     ("loaded_one_past_raises_the_floor", loaded_one_past_raises_the_floor),
@@ -119,6 +120,7 @@ pub const ROWS: Table = &[
     ("log_feed_replay_is_passed_over", log::log_feed_replay_is_passed_over),
     ("log_feed_bad_batch_retries_and_faults", log::log_feed_bad_batch_retries_and_faults),
     ("log_feed_empty_entry_goes_nowhere", log::log_feed_empty_entry_goes_nowhere),
+    ("log_feed_system_only_batch_goes_nowhere", log::log_feed_system_only_batch_goes_nowhere),
     ("log_to_when_the_ring_is_empty", log::log_to_when_the_ring_is_empty),
     ("log_from_again_after_a_cut", log::log_from_again_after_a_cut),
     ("log_feed_for_a_reader_not_reading_is_passed_over", log::log_feed_for_a_reader_not_reading_is_passed_over),
@@ -166,13 +168,7 @@ pub(super) fn ended(fx: &Effects) -> Vec<Ended> {
 
 /// The local link's batches of a step.
 pub(super) fn batches(fx: &Effects) -> Vec<RingAt> {
-    fx.list
-        .iter()
-        .filter_map(|e| match e {
-            Effect::Batch { at, .. } => Some(*at),
-            _ => None,
-        })
-        .collect()
+    fx.list.iter().filter_map(|e| if let Effect::Batch { at, .. } = e { Some(*at) } else { None }).collect()
 }
 
 fn end(sub: u64, code: u8) -> Msg {

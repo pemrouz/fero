@@ -470,7 +470,7 @@ test('a real run\'s folder says how its groups sat on their threads, or is refus
   const u64 = (n: number): number[] => [...new Uint8Array(BigUint64Array.of(BigInt(n)).buffer)]
   const ev = (kind: number, body: number[]): number[] => [kind, body.length, ...body]
   const tick = (ms: number): number[] => ev(3, [...u64(ms * 1e6), ...u64(1e6 + ms)])
-  const open = (group: number): number[] => ev(23, [10, 1, 1, group, 0, 1, 111])
+  const open = (group: number): number[] => ev(23, [10, 1, 1, group, 0, ...new Array<number>(16).fill(7), 1, 111])
   const lapse = [2, 1, 1, ...u64(9)], end = ev(17, [...u64(63), ...u64(0)]), head = new Array<number>(HEADER).fill(0)
   const files: Record<string, number[]> = {
     '1-0.tape': [...head, ...tick(0), ...end],

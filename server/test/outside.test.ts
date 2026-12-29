@@ -11,7 +11,7 @@ import path from 'node:path'
 import { fero } from '../index.ts'
 import type { Ctx } from '../run.ts'
 import { health } from '../shell.ts'
-import { endAll, port, until } from './real.ts'
+import { endAll, ownDir, port, until } from './real.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-outside-'))
 after(() => {
@@ -38,7 +38,7 @@ const at = (ctx: Ctx): At => ctx.at as At
 test('a handler that awaits a 20 ms timer, then writes, batches or ends, is answered within 200 ms on a quiet server (spec/SHELL.md 2.8)', { timeout: 120_000 }, async (t) => {
   const host = `127.0.0.1:${await port()}`
   await fero('orders', {
-    server: true, project: 'outside-test', hosts: [host], me: 0, dir: scratch,
+    server: true, project: 'outside-test', hosts: [host], me: 0, dir: ownDir(scratch),
     methods: {
       // Its write and its end both come after the wait: the write is not waited for.
       both: async (n: unknown, ctx: Ctx) => {
