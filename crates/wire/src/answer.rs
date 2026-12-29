@@ -24,7 +24,7 @@
 //! `wrong-cluster` (124), since a failed check is answered with it clear.
 //! Flags that do not fit are refused ([`Refused::BadFlags`]).
 //!
-//! **Field 14**, the grant (V5-97; spec/SURFACE.md 5.19 pick 7): the most
+//! **Field 14**, the grant (V5-99; spec/SURFACE.md 5.19 pick 7): the most
 //! writes the client keeps unanswered to the answering group, which its
 //! leader puts on an answer to a write, whatever its code. It rides beside
 //! an [`Answer`], not in it ([`put_granted`] with a [`Grant`], [`granted`]),

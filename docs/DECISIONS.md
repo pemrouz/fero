@@ -1185,7 +1185,7 @@ Consequences:
 - The examples with one server are started by `node server.ts`. `fero run` comes in with the first one that needs it.
 - A server with some of the three set and not all is refused, never completed by a guess ([CONFIG.md](../spec/CONFIG.md) pick 18).
 
-## V5-97 — A write's answer carries the group's grant (2026-12-28; the owner's answer to SURFACE 7.3 item 31, the lean)
+## V5-99 — A write's answer carries the group's grant (2026-12-28; the owner's answer to SURFACE 7.3 item 31, the lean)
 
 Context: `admission-credits.3` has the server hand each client its grant for writes and shrink it under load. `ANSWER` had no field for it (SHAPES 7.5), and a field is a fixed byte shape. The ways were: a `varint` on each answer to a write; the grant once, in the resource check's answer, which can never shrink under load; or no byte, a fixed grant on the client, with the rule changed by a card.
 

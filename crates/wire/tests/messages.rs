@@ -275,7 +275,7 @@ fn corpus() -> Vec<Vec<u8>> {
     put_ping(&mut m, Ping { full: true, drained: true, ..Ping::at(2) }).unwrap();
     all.push(core::mem::take(&mut m));
     // A write's answers with their group's grant (SHAPES 7.5 field 14,
-    // V5-97): done at the most, a conflict at 1, a check's answer at 300.
+    // V5-99): done at the most, a conflict at 1, a check's answer at 300.
     let done = Answer {
         ask: 9,
         stage: 0,

@@ -1,5 +1,5 @@
 //! The grant a group's leader hands with each answer to a write
-//! (`admission-credits.3`; spec/SURFACE.md 5.19 pick 11, V5-97): how many
+//! (`admission-credits.3`; spec/SURFACE.md 5.19 pick 11, V5-99): how many
 //! writes a client may keep outstanding to the group. It is read from the
 //! leader's Raft as it stands, with no clock and no tape byte, so a replay
 //! hands the same grants.
