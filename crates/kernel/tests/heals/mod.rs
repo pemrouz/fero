@@ -207,9 +207,12 @@ pub struct W {
     /// How many groups the resource has: the group is group 0, and while
     /// it has no record, 1 here means the resource's table has none.
     pub groups: u16,
-    /// The group's config, as its last applied config entry left it.
+    /// The group's config, as its last applied config entry left it, and
+    /// whether it is joint: growth's joint change applied, Raft's leave of
+    /// it not yet.
     pub voters: Vec<u8>,
     pub learners: Vec<u8>,
+    pub joint: bool,
     /// Its stored placement, in its order.
     pub placement: Vec<u8>,
     /// Its record in the home table; none while the table has none.
@@ -252,6 +255,7 @@ pub fn healthy() -> W {
         groups: 1,
         voters: vec![A, B, C],
         learners: Vec::new(),
+        joint: false,
         placement: vec![A, B, C],
         record: Some(updated(&[A, B, C], &[], &[A, B, C], 10)),
         machines: BTreeMap::new(),
@@ -477,6 +481,7 @@ impl W {
             fx: Fx::new(),
             voters: peers(&self.voters),
             learners: peers(&self.learners),
+            joint: self.joint,
             config_at: self.config_at,
             applied: self.applied,
             commit: self.commit,
@@ -595,6 +600,7 @@ pub struct Built {
     pub fx: Fx,
     pub voters: Vec<u64>,
     pub learners: Vec<u64>,
+    pub joint: bool,
     pub config_at: u64,
     pub applied: u64,
     pub commit: u64,
@@ -608,6 +614,8 @@ pub enum Got {
     First(Vec<u8>),
     Learner(u8),
     Promote(u8),
+    /// Two learners made voters by one joint change.
+    Grow(u8, u8),
     Demote(u8),
     Remove(u8),
     Update(u64),
@@ -627,6 +635,7 @@ impl Built {
             now,
             voters: &self.voters,
             learners: &self.learners,
+            joint: self.joint,
             config_at: self.config_at,
             applied: self.applied,
             commit: self.commit,
@@ -644,6 +653,7 @@ impl Built {
             now,
             voters: &self.voters,
             learners: &self.learners,
+            joint: self.joint,
             config_at: self.config_at,
             applied: self.applied,
             commit: self.commit,
@@ -665,6 +675,7 @@ impl Built {
             now,
             voters: &self.voters,
             learners: &self.learners,
+            joint: self.joint,
             config_at: self.config_at,
             applied: self.applied,
             commit: self.commit,
@@ -687,6 +698,7 @@ impl Built {
             Some(Out::First) => Got::First(letters(&fx.placement)),
             Some(Out::Learner(p)) => Got::Learner(letter(p)),
             Some(Out::Promote(p)) => Got::Promote(letter(p)),
+            Some(Out::Grow([p, q])) => Got::Grow(letter(p), letter(q)),
             Some(Out::Demote(p)) => Got::Demote(letter(p)),
             Some(Out::Remove(p)) => Got::Remove(letter(p)),
             Some(Out::Update { at }) => Got::Update(at),
@@ -827,7 +839,8 @@ pub fn model(w: &W) -> Got {
     let live = u64::try_from(known.iter().filter(|&&x| counted(x) && !gone(x)).count()).unwrap();
     // A machine counted only by its listing: time alone takes it out.
     let timed = known.iter().any(|&x| counted(x) && !member(x) && gone(x));
-    let busy = w.busy.is_some_and(|b| w.applied < b);
+    // A joint config is in flight until Raft's leave of it is applied.
+    let busy = w.busy.is_some_and(|b| w.applied < b) || w.joint;
     let mut wait = busy;
     if !busy {
         if let Some(h) = &w.place_hint {
@@ -929,12 +942,17 @@ pub fn model(w: &W) -> Got {
                 }
             } else {
                 // From one voter: every placed machine but the voter that is
-                // not gone is a learner, not retiring; two back to back
-                // while none placed is gone, or one alone at two machines.
+                // not gone is a learner, not retiring; the first two at
+                // once, one joint change, while none placed is gone, or one
+                // alone at two machines.
                 let others: Vec<u8> = p.iter().copied().filter(|x| !v.contains(x)).collect();
                 let held = others.iter().any(|&x| if member(x) { retiring(x) } else { !gone(x) });
                 let passed = others.iter().any(|&x| !member(x) && gone(x));
-                if !held && ((p.len() >= 3 && !passed) || count <= 2) {
+                let together = p.len() >= 3 && !passed;
+                if !held && (together || count <= 2) {
+                    if let ([x, y, ..], true, false) = (&placed_learners[..], together, unready) {
+                        return Got::Grow(*x, *y);
+                    }
                     if let (Some(x), false) = (first, unready) {
                         return Got::Promote(x);
                     }
@@ -1126,12 +1144,16 @@ impl Draw {
         };
         let gone_hints = if !calm && self.one_in(6) { self.some(&others, 1, 1) } else { Vec::new() };
         let place_hint = if !calm && self.one_in(10) { Some(self.some(&all, 1, 4)) } else { None };
+        // A joint config, now and then: growth's joint change applied,
+        // Raft's leave of it not yet.
+        let joint = !calm && self.one_in(8);
         W {
             me,
             hosts: false,
             groups: if record.is_some() { 1 + u16::try_from(self.below(2)).unwrap() } else { 1 },
             voters,
             learners,
+            joint,
             placement,
             record,
             machines,

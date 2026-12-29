@@ -134,11 +134,14 @@ enum Flight {
     Proposed(Got, u64),
     /// A gain whose log ends at this index.
     Gain(u64),
+    /// A joint config, Raft's leave of it to be applied at this index or
+    /// later: in flight until then.
+    Leave(u64),
 }
 
 /// Whether a change goes into the group's log.
 fn logged(g: &Got) -> bool {
-    matches!(g, Got::Place(_) | Got::Learner(_) | Got::Promote(_) | Got::Demote(_) | Got::Remove(_))
+    matches!(g, Got::Place(_) | Got::Learner(_) | Got::Promote(_) | Got::Grow(..) | Got::Demote(_) | Got::Remove(_))
 }
 
 /// A change, with waiting and resting as one: nothing.
@@ -167,6 +170,7 @@ impl Run {
         let mut tw = w.clone();
         tw.gone_hints.retain(|&l| !matches!(w.m(l).st, St::Up(_)));
         let flight = match w.busy {
+            _ if w.joint => Flight::Leave(w.applied.max(w.busy.unwrap_or(0)) + 1),
             Some(b) if w.applied < b => Flight::Gain(b),
             _ => Flight::None,
         };
@@ -221,7 +225,7 @@ impl Run {
     fn in_flight(&self) -> bool {
         match self.flight {
             Flight::None => false,
-            Flight::Given(_) => true,
+            Flight::Given(_) | Flight::Leave(_) => true,
             Flight::Proposed(_, at) | Flight::Gain(at) => self.one.applied < at,
         }
     }
@@ -241,14 +245,14 @@ impl Run {
                 return Err(format!("2: voter {x} removed from {} voters", voters.len()));
             }
             Got::Remove(x) | Got::Demote(x) if x == me => return Err(format!("3: the leader taken by {got:?}")),
-            Got::Promote(x) => {
-                let holds = self.heard.get(&x).is_some_and(|&(matched, _)| matched >= self.one.commit);
-                if !learners.contains(&x) || !holds || !self.answers_now(x) {
-                    return Err(format!("4: {x} promoted, not a learner that holds the commit and answers now"));
+            Got::Promote(x) => self.promotable(&learners, x)?,
+            Got::Grow(x, y) => {
+                // Growth's joint change: only from one voter, two learners.
+                if voters.len() != 1 || x == y {
+                    return Err(format!("4: {got:?} from voters {voters:?}"));
                 }
-                if self.says(x, RETIRING) {
-                    return Err(format!("4: {x} promoted, retiring"));
-                }
+                self.promotable(&learners, x)?;
+                self.promotable(&learners, y)?;
             }
             Got::Learner(x) => {
                 if !placed.contains(&x) || member(x) {
@@ -290,6 +294,19 @@ impl Run {
     }
 
     /// Properties 9 to 13, on a transfer to `x`.
+    /// Property 4: a learner promoted holds the commit, answers now and is
+    /// not retiring.
+    fn promotable(&self, learners: &[u8], x: u8) -> Result<(), String> {
+        let holds = self.heard.get(&x).is_some_and(|&(matched, _)| matched >= self.one.commit);
+        if !learners.contains(&x) || !holds || !self.answers_now(x) {
+            return Err(format!("4: {x} promoted, not a learner that holds the commit and answers now"));
+        }
+        if self.says(x, RETIRING) {
+            return Err(format!("4: {x} promoted, retiring"));
+        }
+        Ok(())
+    }
+
     fn check_transfer(&self, x: u8, back: bool) -> Result<(), String> {
         let voters = letters(&self.one.voters);
         let holds = self.heard.get(&x).is_some_and(|&(matched, _)| matched >= self.one.commit);
@@ -347,6 +364,7 @@ impl Run {
             Got::First(_) => "first",
             Got::Learner(_) => "add",
             Got::Promote(_) => "promote",
+            Got::Grow(..) => "grow",
             Got::Demote(_) => "demote",
             Got::Remove(_) => "remove",
             Got::Update(_) => "update",
@@ -476,6 +494,18 @@ impl Run {
                         l.retain(|&y| y != x);
                         v.push(x);
                     }
+                    Got::Grow(x, y) => {
+                        l.retain(|&z| z != x && z != y);
+                        v.extend([x, y]);
+                        v.sort_unstable();
+                        l.sort_unstable();
+                        self.both(|b| {
+                            b.config(at, &v, &l);
+                            b.joint = true;
+                        });
+                        self.flight = Flight::Leave(at + 1);
+                        return;
+                    }
                     Got::Demote(x) => {
                         v.retain(|&y| y != x);
                         l.push(x);
@@ -489,6 +519,16 @@ impl Run {
                 v.sort_unstable();
                 l.sort_unstable();
                 self.both(|b| b.config(at, &v, &l));
+            }
+            Flight::Leave(at) => {
+                // Raft's leave of the joint config, applied: the same
+                // voters, no longer joint.
+                self.trail.push(format!("the leave applied at {at}"));
+                let (v, l) = (letters(&self.one.voters), letters(&self.one.learners));
+                self.both(|b| {
+                    b.config(at, &v, &l);
+                    b.joint = false;
+                });
             }
             other => self.flight = other,
         }
@@ -541,8 +581,9 @@ impl Run {
             8 => self.handle(d),
             9 => {
                 // The commit moves, and the group applies it, but never
-                // past a proposed change, which handle applies.
-                if !matches!(self.flight, Flight::Proposed(..)) {
+                // past a proposed change or Raft's leave, which handle
+                // applies.
+                if !matches!(self.flight, Flight::Proposed(..) | Flight::Leave(_)) {
                     self.both(|b| {
                         b.commit += 1;
                         b.applied = b.commit;
@@ -609,7 +650,14 @@ impl Run {
                 self.moved = None;
                 self.hinted_at = None;
                 self.stalled.clear();
-                self.flight = if last > self.one.applied { Flight::Gain(last) } else { Flight::None };
+                // A joint config is left by the new leader's Raft too.
+                self.flight = if self.one.joint {
+                    Flight::Leave(last.max(self.one.applied) + 1)
+                } else if last > self.one.applied {
+                    Flight::Gain(last)
+                } else {
+                    Flight::None
+                };
                 self.trail.push(format!("gain, last {last}"));
             }
             13 => self.handle(d),
@@ -687,7 +735,8 @@ pub fn hold(seeds: &[u64], worlds: u32, inputs: u32, least: u64, backs: bool) ->
             }
         }
     }
-    let mut kinds = vec!["place", "first", "add", "promote", "demote", "remove", "update", "dial", "stale hint"];
+    let mut kinds =
+        vec!["place", "first", "add", "promote", "grow", "demote", "remove", "update", "dial", "stale hint"];
     if backs {
         kinds.extend(["hand-back", "transfer", "hint"]);
     }

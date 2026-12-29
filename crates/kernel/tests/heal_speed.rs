@@ -391,6 +391,7 @@ impl World {
             now: black_box(self.now),
             voters: &self.voters,
             learners: &self.learners,
+            joint: false,
             config_at: self.config_at,
             applied: self.commit,
             commit: self.commit,

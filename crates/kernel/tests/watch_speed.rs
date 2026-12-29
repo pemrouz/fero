@@ -128,6 +128,7 @@ fn tick(b: &mut Built, now: u64) -> Option<Out> {
         now,
         voters: &b.voters,
         learners: &b.learners,
+        joint: false,
         config_at: b.config_at,
         applied: b.applied,
         commit: b.commit,

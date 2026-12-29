@@ -269,6 +269,7 @@ impl Node {
                 now: self.now,
                 voters: &config.voters,
                 learners: &config.learners,
+                joint: false,
                 config_at: config.at,
                 applied: view.applied,
                 commit: view.commit,
@@ -297,6 +298,7 @@ impl Node {
         match o {
             Out::Learner(p) | Out::Demote(p) => d.change(key, change(Change::Learner, p)),
             Out::Promote(p) => d.change(key, change(Change::Voter, p)),
+            Out::Grow(_) => {}
             Out::Remove(p) => d.change(key, change(Change::Remove, p)),
             Out::Place => {
                 let (mut body, mut bytes) = (Vec::new(), Vec::new());

@@ -17,6 +17,7 @@ use core::panic::AssertUnwindSafe;
 use sim::exec::{Change, Exec};
 use sim::full::{FullConfig, FullWorld};
 use sim::full_client::{run_full_seed, Driver};
+use sim::full_machines::Form;
 use sim::full_threads::Setting;
 use std::panic::catch_unwind;
 
@@ -25,8 +26,20 @@ use std::panic::catch_unwind;
 /// any. The red is not printed; the tests of this file run one at a time
 /// ([`each`]), so no other test's is lost.
 fn run(cfg: FullConfig, setting: Setting, seed: u64, plant: Option<&'static str>) -> (Exec<FullWorld>, Option<String>) {
+    run_in(cfg, setting, Form::World, seed, plant)
+}
+
+/// As [`run`], the peer ids of `form`.
+fn run_in(
+    cfg: FullConfig,
+    setting: Setting,
+    form: Form,
+    seed: u64,
+    plant: Option<&'static str>,
+) -> (Exec<FullWorld>, Option<String>) {
     let (mut e, mut d) = (Exec::new(FullWorld::new(cfg)), Driver::new(cfg));
     e.world_mut().set_threads(setting);
+    e.world_mut().machines.form = form;
     e.world_mut().set_plant(plant);
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
@@ -64,6 +77,7 @@ fn each() {
         heal_is_red_where_the_kill_takes_a_voter(setting);
         wipe_is_red_by_new_peer_at_the_first_raft_message_to_or_from_the_new_machine(setting);
         wipe_holds_new_peer_and_leaves_the_new_machine_behind(setting);
+        wipe_with_io_ids_keeps_each_groups_majority(setting);
         directory_is_green_and_red_by_three_with_a_marker_off(setting);
         dirhost_is_red_by_voters_and_by_three_with_a_marker_off(setting);
     }
@@ -211,5 +225,21 @@ fn wipe_holds_new_peer_and_leaves_the_new_machine_behind(setting: Setting) {
     for seed in 1..=20 {
         let (_, red) = run(FullConfig::WIPE, setting, seed, None);
         assert!(unhealed(&red.unwrap_or_default()), "seed {seed}");
+    }
+}
+
+/// `wipe` with `io`'s peer ids, on the seeds whose kill for good takes a
+/// new voter while growth runs: the group grows from one voter to three
+/// in one joint change (spec/HEAL.md 2.4), so it keeps a majority and
+/// answers every ask; red only at its end, by `voters` or `finish`. With
+/// two promotions back to back, each seed was red by `node-asks`.
+fn wipe_with_io_ids_keeps_each_groups_majority(setting: Setting) {
+    let seeds: &[u64] = if setting == Setting::One { &[31, 200] } else { &[13, 69, 80, 182] };
+    for &seed in seeds {
+        let (_, red) = run_in(FullConfig::WIPE, setting, Form::Io, seed, None);
+        let red = red.unwrap_or_default();
+        let end =
+            red.starts_with("monitor: voters: at the end ") || red.starts_with("monitor: finish: not settled after ");
+        assert!(end, "{setting:?} seed {seed}: {red}");
     }
 }

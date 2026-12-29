@@ -84,6 +84,9 @@ pub struct Facts<'a> {
     pub voters: &'a [u64],
     /// Its learners, rising by peer id, as that entry left them.
     pub learners: &'a [u64],
+    /// Whether that config is joint: growth's joint change applied, Raft's
+    /// leave of it not yet (HEAL 2.4, "The config").
+    pub joint: bool,
     /// The own-log index of that config entry.
     pub config_at: u64,
     /// The group's applied index.
@@ -127,6 +130,9 @@ pub enum Out {
     Learner(u64),
     /// A config entry that makes this learner a voter.
     Promote(u64),
+    /// One joint change that makes these two learners voters at once,
+    /// growth's from one voter (HEAL 2.4, `growth.2`).
+    Grow([u64; 2]),
     /// A config entry that makes this voter a learner again (`growth.3`).
     Demote(u64),
     /// A config entry that removes this peer.
