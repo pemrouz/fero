@@ -172,7 +172,7 @@ const cutTrace = (trace: SeedTrace, tr: Trace): { cut: SeedTrace, s: number, l: 
 for (const threads of THREADS) test(`a tape cut after a digest, as a hard kill cuts it: the writes it sealed last read lost with that thread's tape, none fails, under ${threads}`, async () => {
   // A seed that tells the story under each setting: its cut tape still holds a seal of each term
   // it leads, and a write whose seal the cut lost was answered on another tape.
-  const seed = { one: 2, group: 3, shared2: 5, shared3: 2, shared4: 1 }[threads]
+  const seed = { one: 2, group: 3, shared2: 5, shared3: 1, shared4: 3 }[threads]
   const whole = await opened('base', seed, threads)
   const { trace } = await seedTrace('base', seed, threads)
   const { cut, s, l, thread } = cutTrace(trace, whole.tr)

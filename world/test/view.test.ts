@@ -491,7 +491,7 @@ test('a real run\'s folder says how its groups sat on their threads, or is refus
 // read as a real run's, each tape ended as a clean stop ends it or cut: a seed
 // for each setting, whose run holds every case, the first from 1.
 for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tape ends excuse what they can hold alone: an ask, a hand-off and a seal, under ${threads}`, async (t) => {
-  const seed = threads === 'shared4' ? 9 : 5
+  const seed = threads === 'shared4' ? 6 : 12
   const r = runner(t, threads)
   const sim = new Sim(module)
   let trace: SeedTrace
