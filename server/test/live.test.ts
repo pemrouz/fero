@@ -124,6 +124,19 @@ test('an open that is refused, and a start that fails, leave no server, and the 
   await (await fero('orders', { server: true, ...at })).close()
 })
 
+test('a dir started at another address is refused, and starts again at its own (HEAL 2.4, "The config")', LIMIT, async () => {
+  const at = await place()
+  const first = await fero('orders', { server: true, ...at }) as ServerOpened
+  await first.set(['k'], 1)
+  await first.close()
+  // Its copies' configs name the peer of the address it had: at another, none would stand.
+  await assert.rejects(fero('orders', { server: true, ...at, hosts: [`127.0.0.1:${await port()}`] }), isConfig(/another address/))
+  assert.equal(settingsNow(), null)
+  const again = await fero('orders', { server: true, ...at }) as ServerOpened
+  await again.set(['k'], 2)
+  await again.close()
+})
+
 test('a client\'s open beside a server looks where that server is found', LIMIT, async () => {
   const served = await fero('orders', { server: true, ...await place(), rendezvous: `127.0.0.1:${await port()}` }) as ServerOpened
   await served.set(['k'], 1)
