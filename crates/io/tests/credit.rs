@@ -17,10 +17,11 @@
 //!   an `END` `backpressure`, then the link's end. Its tape holds no form.
 //! - `a_credited_watcher_reads_past_its_window`: `load --credit`'s watcher,
 //!   which comes to 200 rows of 16 KiB, pictures of 3.3 MB past its
-//!   window, and is then sent 1.6 MB of `DELTA`s, gets every row and
-//!   every record, so it frees as it reads; the server held its link, form
-//!   13 on thread 0's tape and each followed by its 14. Red with a window
-//!   never kept.
+//!   window, and is then sent 24 records of 300 KiB, 7.4 MB of `DELTA`s,
+//!   each batch's messages for its two subs past W together, on a ring
+//!   that drops nothing, gets every row and every record, so it frees as
+//!   it reads; the server held its link, form 13 on thread 0's tape and
+//!   each followed by its 14. Red with a window never kept.
 
 mod common;
 
@@ -216,7 +217,9 @@ fn credited_watcher() -> Result<(), String> {
     let dir = Scratch::new();
     let halts: Halts = Arc::default();
     let hosts = ports(1);
-    let s = common::server::led(Opts { threads: Threads::One, ..opts(&dir, &hosts, 0, &halts) });
+    // A ring that drops nothing, so every record comes as a `DELTA`.
+    let flow = kernel::flow::Dials { ring_cap: 64 << 20, ..kernel::flow::Dials::default() };
+    let s = common::server::led(Opts { threads: Threads::One, flow, ..opts(&dir, &hosts, 0, &halts) });
     let mut l = load::Opts::new("shop", &hosts, "orders", 0x41);
     (l.bytes, l.rows) = (16 << 10, 200);
     load_while_turning(&[&s], l.clone(), 200, 30_000)?;
@@ -232,10 +235,10 @@ fn credited_watcher() -> Result<(), String> {
     let mut room = Room::new(1 << 20);
     check!(turn_all(&[&s], &mut room, 10_000, || w.pictured.load(Ordering::Acquire) == 1), "both pictures");
     check!(w.rows.load(Ordering::Acquire) == 200, "pictures of {} rows", w.rows.load(Ordering::Acquire));
-    l.stream = 0x42;
-    load_while_turning(&[&s], l, 100, 30_000)?;
-    let all = || w.delivered.load(Ordering::Acquire) == 100;
-    check!(turn_all(&[&s], &mut room, 10_000, all), "delivered {} of 100", w.delivered.load(Ordering::Acquire));
+    (l.stream, l.bytes) = (0x42, 300 << 10);
+    load_while_turning(&[&s], l, 24, 30_000)?;
+    let all = || w.delivered.load(Ordering::Acquire) == 24;
+    check!(turn_all(&[&s], &mut room, 10_000, all), "delivered {} of 24", w.delivered.load(Ordering::Acquire));
     check!(w.broken.load(Ordering::Acquire) == 0 && w.ended.load(Ordering::Acquire) == 0, "a break or an END");
     check!(s.stop(), "a clean stop");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
