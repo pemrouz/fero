@@ -856,7 +856,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 **The picks.**
 
 *A link's credit:*
-1. **`CREDIT` keeps its two fields** (SHAPES 7.6): no byte changes. Sub number 0 names the link, and any other does not decode (`links.3`) until A6 frames a log reader's own credit. The client numbers its `SUB`s from 1; a server still takes a `SUB` 0, since that field is fixed.
+1. **`CREDIT` keeps its two fields** (SHAPES 7.6): no byte changes. Sub number 0 names the link; any other is a log reader's own ([LOG.md](LOG.md) pick 8). The client numbers its `SUB`s from 1; a server still takes a `SUB` 0, since that field is fixed.
    - The count is bytes. A link's first `CREDIT`, sent before its first `SUB`, is its **window**, W; each later one frees bytes. W is 2 MiB, the most of `flow`'s messages a frame holds (`FRAME_BUDGET`), so a frame always fits an empty window. It bounds memory: fixed (V5-93). API.md's 1 MB is a log reader's own `credit` (A6).
    - **What counts** is each of `flow`'s messages (`SNAP`, `DELTA`, `END`), verb to end, so a frame joined from two threads' counts the same on both sides.
    - A link with no `CREDIT` keeps the 8 MiB cap and cut (`subscribe.31`).
@@ -903,7 +903,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 ### 5.20 The log over a link
 
-On a page of its own, [LOG.md](LOG.md): A6's frame, before its code, with its picks, tests and lines under the same numbers.
+On a page of its own, [LOG.md](LOG.md): A6's frame, with its picks, tests and lines under the same numbers.
 
 
 ## 6. Order of work

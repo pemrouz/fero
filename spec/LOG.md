@@ -2,7 +2,7 @@
 
 Step A6 of the full API (slice 4), on a page of its own because [SURFACE.md](SURFACE.md) is at its size cap. SURFACE 5.20 points here, code and tests cite these picks as 5.20's, and every section number here is SURFACE's. Words are as its "Before you read" has them.
 
-**Not built yet**: A6's frame, before its code. A **log reader** is a `SUB` in mode 2. **Now** is the group's log end when the `SUB` reaches its kernel thread.
+**Built**: the build's steps 1 to 3, the bytes, the client's codec and positions, and the kernel's links by number. **Not built yet**: steps 4 to 7. A **log reader** is a `SUB` in mode 2. **Now** is the group's log end when the `SUB` reaches its kernel thread.
 
 **What each rule needs.**
 - *Built:* a reader in a server's own process (call 3, selector 1, local link 0) reads `flow`'s ring and, below its floor, the group's log (`log.rs`), and ends `expired` only where the log was cut (V5-49 item 4); the client's version and cursor texts (`codec/version.ts`, `positions.ts`). Only the world and tests feed `NodeIn::Log`: nothing in `io` serves it yet.
