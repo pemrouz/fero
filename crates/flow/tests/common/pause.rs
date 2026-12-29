@@ -2,21 +2,24 @@
 //! framed nothing; form 14 goes on from the ring; a batch the ring drops
 //! while a paused link's state subscription is owed it makes that
 //! subscription skip, freeing what it was owed, and take a fresh picture
-//! at form 14; a picture under way is kept and counts as before, so a
-//! reader too slow for it is still cut at the cap.
+//! at form 14, but on that link alone, and only for a batch that is a run
+//! for it; a picture under way is kept and counts as before, so a reader
+//! too slow for it is still cut at the cap.
 
 use flow::{Dials, Effect, Input};
 use wire::flow::BACKPRESSURE;
 
 use super::rows::{seqs_of, u1};
 use super::{
-    apply, decode, frame_of, held, hold, joined, kinds, links, links_with, load, picture, pieces_of, same, seal,
-    sealed, slot, step, sub, Msg, Table, L1, L2, T,
+    apply, batch, decode, frame_of, held, hold, joined, kinds, links, links_with, load, part_sub, picture, pieces_of,
+    rec, same, seal, sealed, slot, step, sub, Msg, Table, L1, L2, T,
 };
 
 pub const ROWS: Table = &[
     ("a_paused_link_frames_nothing", a_paused_link_frames_nothing),
     ("a_drop_while_paused_skips_and_frees_the_owed_runs", a_drop_while_paused_skips_and_frees_the_owed_runs),
+    ("a_drop_skips_on_the_paused_link_alone", a_drop_skips_on_the_paused_link_alone),
+    ("a_drop_of_another_partition_skips_nothing", a_drop_of_another_partition_skips_nothing),
     ("a_picture_under_way_is_cut_at_the_cap", a_picture_under_way_is_cut_at_the_cap),
 ];
 
@@ -77,6 +80,45 @@ fn a_drop_while_paused_skips_and_frees_the_owed_runs() -> Result<(), String> {
     same("no run up to the place", seqs_of(&msgs, 1), Vec::<u64>::new())?;
     apply(&mut l, &u1(5, T));
     same("the next batch, a run", seqs_of(&sealed(&mut l, L1)?, 1), vec![5])
+}
+
+/// A drop owed by a sub on each of two links, one of them paused: the
+/// paused link's sub skips and takes a picture at form 14; the other keeps
+/// the run in its queue and gets every run, in order. Red with a skip on a
+/// link not paused.
+fn a_drop_skips_on_the_paused_link_alone() -> Result<(), String> {
+    let mut l = links_with(Dials { ring_cap: held(&u1(1, T)), ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    sub(&mut l, L2, 1, &[(a, 0)]);
+    step(&mut l, Input::Paused { link: L1 });
+    apply(&mut l, &u1(1, T));
+    apply(&mut l, &u1(2, T));
+    same("the paused link's sub skips and frees its runs", l.waiting(L1), 0)?;
+    hold(l.waiting(L2) > 0, "the other link's sub keeps the run in its queue")?;
+    apply(&mut l, &u1(3, T));
+    same("the other link gets every run", seqs_of(&sealed(&mut l, L2)?, 1), vec![1, 2, 3])?;
+    same("the paused link's sub takes a picture", kinds(&step(&mut l, Input::Go { link: L1 })), vec!["picture"])
+}
+
+/// A paused link's partition sub owed a dropped batch of another
+/// partition alone, no run for it, passes it and stays live: form 14 asks
+/// no picture, and its partition's next batch goes as a run. Red with a
+/// skip for a batch that is no run.
+fn a_drop_of_another_partition_skips_nothing() -> Result<(), String> {
+    let other = |seq: u64| batch(&[rec(seq, "u2", 1)], T);
+    let mut l = links_with(Dials { ring_cap: held(&other(1)), ..Dials::default() });
+    let (a, b) = (slot("u1"), slot("u2"));
+    hold(a != b, "two partitions in two slots")?;
+    load(&mut l, &[(a, 0), (b, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    step(&mut l, Input::Paused { link: L1 });
+    apply(&mut l, &other(1));
+    apply(&mut l, &other(2));
+    same("form 14 asks no picture", kinds(&step(&mut l, Input::Go { link: L1 })), Vec::<&str>::new())?;
+    apply(&mut l, &u1(1, T));
+    same("its partition's next batch, a run", seqs_of(&sealed(&mut l, L1)?, 1), vec![1])
 }
 
 /// A paused link whose picture is under way: each batch the ring drops
