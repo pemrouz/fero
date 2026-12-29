@@ -2,10 +2,10 @@
 //! full-stack world by the monitor its row names, under the Rust driver.
 //! One test, so one rule is off at a time in this process.
 
+use core::ops::RangeInclusive;
 use sim::exec::Exec;
 use sim::full::{FullConfig, FullWorld};
 use sim::full_client::{run_full_seed, Driver};
-use core::ops::RangeInclusive;
 
 /// The plants, each with the monitor that must catch it and a piece of
 /// that monitor's text, so a row fails when another check of the same
