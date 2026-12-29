@@ -12,17 +12,26 @@
 //!   waits, with each after it, but for the messages that fit, cut at a
 //!   message's end into a frame of the same version. At `out` 0 one
 //!   message goes alone. Node's other frames never wait, so an answer
-//!   passes what waits. A link with no `CREDIT` holds nothing back.
+//!   passes what waits. A link with no `CREDIT` holds nothing back. What a
+//!   free releases goes at once: the world has no wait before a frame.
+//!   A frame of `CREDIT`s alone, or of nothing, on a link with a credit
+//!   stops at the link's stand-in and reaches no kernel thread.
 //! - **Forms 13 and 14.** When a frame is first left waiting, form 13 goes
-//!   to each kernel thread handed a `SUB` of the link (thread 0 while none
-//!   was, as under `one`), and to a thread handed one later, before that
-//!   `SUB`; once none waits, form 14. Each goes on its thread's queue at
-//!   once, in the link's order: `io` puts them on the inbox of the link's
-//!   kind beside its frames, behind those already there and before a `SUB`
-//!   handed after (spec/SHELL.md 2.15). A form is not one of a thread's
-//!   returns.
-//! - **Node's close** lets what waits go past W before the end, so the
-//!   client reads its `END`s; a close by the routing (`links.3`) drops it.
+//!   to each kernel thread with a sub of the link (thread 0 while none has
+//!   one, as under `one`), and to a thread handed a `SUB` later, before
+//!   that `SUB`; once none waits, form 14. Under `group` the threads are
+//!   noted from the link's first `SUB`, with no window too, each with its
+//!   count of subs not ended: one whose last sub ended takes no more forms,
+//!   but for its form 14 when it ended while the link was paused. Each
+//!   form goes on its thread's queue at once, in the link's order: `io`
+//!   puts them on the inbox of the link's kind beside its frames, behind
+//!   those already there and before a `SUB` handed after (spec/SHELL.md
+//!   2.15). A form is not one of a thread's returns.
+//! - **Node's close** lets what waits in the socket go, then of the frames
+//!   that wait for credit the `END`s alone, each a frame of its own, past
+//!   W, before the end; their `SNAP`s and `DELTA`s are dropped. The world
+//!   ends the link at Node's close, so no frame comes after it. A close by
+//!   the routing (`links.3`) drops all of it.
 //! - **The socket**, on `pace` alone: a client link carries at most 4 KiB
 //!   its client has not read, or one frame while it carries none; the rest
 //!   wait at the server's end, in order, and go at the server's tick once
@@ -35,7 +44,9 @@
 //! - **`credit`**, the monitor: a count of its own of each credited link,
 //!   read where the credit reads a `CREDIT` and where it lets a frame of
 //!   `flow`'s go, holds that no such frame takes the link past its window
-//!   but one of one message with nothing out, and none but at Node's close.
+//!   but one of one message with nothing out, and at Node's close one
+//!   `END` alone. Where a kernel thread takes a frame, it holds that none
+//!   of `CREDIT`s alone came from a credited link.
 //! - **`skip`**, the monitor: after a fresh picture on a live sub, the Rust
 //!   driver's reader's rows are the server's at the picture's place
 //!   ([`FullWorld::rows_at`]; the reader's fold is `full_client.rs`'s).
@@ -76,15 +87,19 @@ pub(crate) struct Pacing {
     check: BTreeMap<(u32, u32), (u64, u64)>,
     pace: Pace,
     stormed: bool,
-    /// `credit`'s plant ([`FullWorld::set_frame_alone`]).
+    /// `credit`'s plants ([`FullWorld::set_frame_alone`],
+    /// [`FullWorld::set_credits_up`], [`FullWorld::set_close_whole`]).
     frame_alone: bool,
+    credits_up: bool,
+    close_whole: bool,
 }
 
 impl Pacing {
     /// A new seed of `cfg`: all goes but the plant.
     pub(crate) fn reset(&mut self, cfg: &FullConfig, seed: u64) {
         let pace = if cfg.pace { Pace::of(seed) } else { Pace::default() };
-        *self = Pacing { pace, frame_alone: self.frame_alone, ..Pacing::default() };
+        let (frame_alone, credits_up, close_whole) = (self.frame_alone, self.credits_up, self.close_whole);
+        *self = Pacing { pace, frame_alone, credits_up, close_whole, ..Pacing::default() };
     }
 }
 
@@ -99,11 +114,14 @@ pub struct CreditCounts {
     pub checked: u64,
     pub socket: u64,
     pub storm: u64,
+    pub closed: u64,
 }
 
 /// A link's credit.
 #[derive(Debug, Default)]
 struct Credit {
+    /// Whether its first `CREDIT` came: with none, it paces nothing.
+    windowed: bool,
     /// W: the link's first `CREDIT`.
     window: u64,
     /// The bytes of `flow`'s messages let go and not freed.
@@ -112,8 +130,10 @@ struct Credit {
     waits: VecDeque<Wait>,
     /// Form 13 went to the threads, and 14 not yet.
     paused: bool,
-    /// The kernel threads handed a `SUB` of the link.
-    subs: Vec<u32>,
+    /// Under `group`, the kernel threads handed a `SUB` of the link, each
+    /// with its count of subs not ended: those that take forms 13 and 14.
+    /// With none, as under `one`, thread 0 takes them.
+    subs: Vec<(u32, u32)>,
 }
 
 /// A frame of `flow`'s that waits: its thread, and the bytes of its
@@ -144,17 +164,41 @@ struct Going {
     held: bool,
 }
 
-/// The `credit` monitor: a frame of `flow`'s of `n` bytes of messages, `one`
-/// whether it holds one message, let go on a credited link.
-fn checked(check: &mut BTreeMap<(u32, u32), (u64, u64)>, (server, link): (u32, u32), n: u64, one: bool) -> bool {
-    let Some((window, out)) = check.get_mut(&(server, link)) else { return false };
+/// The `credit` monitor: a frame of `flow`'s of `n` bytes of messages let
+/// go on a credited link, `one` whether it is one message, or at Node's
+/// close (`close`) one `END`. Past the window only such a one goes, with
+/// nothing out but at the close.
+fn checked(check: &mut BTreeMap<(u32, u32), (u64, u64)>, key: (u32, u32), n: u64, one: bool, close: bool) -> bool {
+    let Some((window, out)) = check.get_mut(&key) else { return false };
+    let (at, not) = if close { (" at Node's close", ", not an END alone") } else { ("", "") };
     assert!(
-        *out + n <= *window || (*out == 0 && one),
-        "monitor: credit: server {server} link {link}: a frame of {n} bytes of flow's went with {out} out, past the \
-         window of {window} the client granted"
+        *out + n <= *window || (one && (close || *out == 0)),
+        "monitor: credit: server {} link {}:{at} a frame of {n} bytes of flow's went with {out} out, past the window \
+         of {window} the client granted{not}",
+        key.0,
+        key.1
     );
     *out += n;
     true
+}
+
+/// The `credit` monitor where a kernel thread takes a frame: none of
+/// `CREDIT`s alone from a credited client link, since the link thread
+/// stops it.
+pub(crate) fn credits_reached(p: &Pacing, (server, thread, link): (u32, u32, u32), f: &[u8]) {
+    if !p.credits.contains_key(&(server, link)) || body(f) == 0 || credits(f).is_none_or(|(_, alone)| !alone) {
+        return;
+    }
+    assert!(
+        credits_read(f).is_none(),
+        "monitor: credit: server {server} thread {thread} link {link}: a frame of CREDITs alone reached a kernel thread"
+    );
+}
+
+/// The counts of a frame's `CREDIT`s, if it reads and each of them does.
+fn credits_read(f: &[u8]) -> Option<Vec<u64>> {
+    let f = frame::read(f, frame::CAP).ok()?;
+    f.messages().filter(|m| m.verb == frame::CREDIT).map(|m| wire::flow::credit(m.body).ok()).collect()
 }
 
 /// The socket's room: the bytes a client link on `pace` carries that its
@@ -233,19 +277,18 @@ fn body(f: &[u8]) -> u64 {
     len64(f).saturating_sub(HEAD)
 }
 
-/// Whether a frame's messages, walked by their heads, hold a `CREDIT`: the
-/// cheap look before a frame is read whole.
-fn has_credit(f: &[u8]) -> bool {
+/// Whether a frame's messages, walked by their heads, hold a `CREDIT`, and
+/// whether they are `CREDIT`s alone (or none): the cheap look before a
+/// frame is read whole. None for a walk that does not end at the frame's.
+fn credits(f: &[u8]) -> Option<(bool, bool)> {
     let total = body(f);
-    let mut at = 0;
+    let (mut at, mut any, mut alone) = (0, false, true);
     while at < total {
-        if f.get(ix64(HEAD + at)) == Some(&frame::CREDIT) {
-            return true;
-        }
-        let Some(len) = message_len(f, at) else { return false };
-        at += len;
+        let credit = f.get(ix64(HEAD + at)) == Some(&frame::CREDIT);
+        (any, alone) = (any || credit, alone && credit);
+        at += message_len(f, at)?;
     }
-    false
+    Some((any, alone))
 }
 
 /// Whether a frame is `flow`'s: its first message is.
@@ -307,6 +350,18 @@ impl FullWorld {
         self.pacing.frame_alone = on;
     }
 
+    /// `credit`'s plant, from the next seed on: a frame of `CREDIT`s alone
+    /// goes on to a kernel thread.
+    pub fn set_credits_up(&mut self, on: bool) {
+        self.pacing.credits_up = on;
+    }
+
+    /// `credit`'s plant, from the next seed on: at Node's close each frame
+    /// that waits goes whole, its `SNAP`s and `DELTA`s too.
+    pub fn set_close_whole(&mut self, on: bool) {
+        self.pacing.close_whole = on;
+    }
+
     /// This seed's draws of `pace`.
     #[must_use]
     pub fn pace(&self) -> Pace {
@@ -315,27 +370,26 @@ impl FullWorld {
 
     /// Under `one`, a frame of link `nl` before its thread takes it: on a
     /// client link, each `CREDIT` in it, read as the link thread reads it.
-    pub(crate) fn credits_in(&mut self, server: u32, nl: u32, bytes: &[u8], out: &mut Out<'_, Msg>) {
-        let client = nl & kernel::DIRECTORY == 0 && !self.links_member(server, nl);
-        if !client || !has_credit(bytes) {
-            return;
+    /// Whether the frame stops there: on a credited link, one that reads
+    /// and holds only `CREDIT`s, or nothing.
+    pub(crate) fn credits_in(&mut self, server: u32, nl: u32, bytes: &[u8], out: &mut Out<'_, Msg>) -> bool {
+        let client = nl & kernel::DIRECTORY == 0 && !self.is_member(server, nl);
+        let Some((any, alone)) = credits(bytes).filter(|_| client) else { return false };
+        if !any && !(alone && self.pacing.credits.contains_key(&(server, nl))) {
+            return false;
         }
-        let Ok(f) = frame::read(bytes, frame::CAP) else { return };
-        let told: Vec<u64> =
-            f.messages().filter(|m| m.verb == frame::CREDIT).map(|m| wire::flow::credit(m.body).unwrap_or(0)).collect();
+        // One that does not read goes on whole, as the link thread's reader
+        // refuses it (`links.3`).
+        let Some(told) = credits_read(bytes) else { return false };
         for n in told {
             self.credit_told(server, nl, n, out);
         }
-    }
-
-    /// Whether Node's link `nl` of `server` is a member link.
-    fn links_member(&self, server: u32, nl: u32) -> bool {
-        let wl = self.servers[ix(server)].ends.get(&nl);
-        wl.and_then(|wl| self.links.get(wl)).is_some_and(|l| l.member)
+        alone && !self.pacing.credits_up && self.pacing.credits.contains_key(&(server, nl))
     }
 
     /// Under `group`, the `CREDIT`s of a frame read on client link `nl`,
-    /// before the link thread routes it.
+    /// before the link thread routes it. Whether the frame stops there: on
+    /// a credited link, one of `CREDIT`s alone, or of nothing.
     pub(crate) fn route_credits(
         &mut self,
         server: u32,
@@ -343,13 +397,15 @@ impl FullWorld {
         parts: &wire::parts::Parts,
         bytes: &[u8],
         out: &mut Out<'_, Msg>,
-    ) {
+    ) -> bool {
         let of = |p: &&wire::parts::Part| p.verb == frame::CREDIT;
         let told: Vec<u64> =
             parts.messages.iter().filter(of).map(|p| wire::flow::credit(parts.body(bytes, p)).unwrap_or(0)).collect();
+        let alone = told.len() == parts.messages.len();
         for n in told {
             self.credit_told(server, nl, n, out);
         }
+        alone && !self.pacing.credits_up && self.pacing.credits.contains_key(&(server, nl))
     }
 
     /// A `CREDIT` of `bytes` read on client link `nl`: the first is its
@@ -362,28 +418,38 @@ impl FullWorld {
             }
             Some((_, out)) => *out = out.saturating_sub(bytes),
         }
-        match p.credits.get_mut(&(server, nl)) {
-            None => {
-                p.credits.insert((server, nl), Credit { window: bytes, ..Credit::default() });
-            }
-            Some(cr) => {
-                cr.out = cr.out.saturating_sub(bytes);
-                self.drain(server, nl, out);
-            }
+        let cr = p.credits.entry((server, nl)).or_default();
+        if !cr.windowed {
+            (cr.windowed, cr.window) = (true, bytes);
+            return;
         }
+        cr.out = cr.out.saturating_sub(bytes);
+        self.drain(server, nl, out);
     }
 
-    /// Kernel threads handed a `SUB` of link `nl`: from now each takes the
-    /// forms, and form 13 at once, before the `SUB`, while a frame waits.
-    pub(crate) fn subbed(&mut self, server: u32, nl: u32, threads: impl Iterator<Item = u32>) {
-        let Some(cr) = self.pacing.credits.get_mut(&(server, nl)) else { return };
-        for t in threads {
-            if !cr.subs.contains(&t) {
-                cr.subs.push(t);
-                if cr.paused {
-                    self.servers[ix(server)].threads[ix(t)].queue.push_back(In::Hand(form(nl, true)));
+    /// Under `group`, the kernel threads handed a `SUB` of link `nl`, or an
+    /// `END` of a sub they held, in order: noted with no window too, so a
+    /// window that comes later finds them. A thread with a sub takes the
+    /// forms, form 13 at once, before the `SUB`, while a frame waits; one
+    /// whose last sub ended takes none, but for its form 14 when it ended
+    /// while the link was paused.
+    pub(crate) fn subbed(&mut self, server: u32, nl: u32, noted: &[(u32, bool)]) {
+        if noted.is_empty() {
+            return;
+        }
+        let cr = self.pacing.credits.entry((server, nl)).or_default();
+        for &(t, ends) in noted {
+            match cr.subs.iter_mut().find(|s| s.0 == t) {
+                Some(s) => s.1 = if ends { s.1.saturating_sub(1) } else { s.1 + 1 },
+                None if ends => {}
+                None => {
+                    cr.subs.push((t, 1));
+                    if cr.paused {
+                        self.servers[ix(server)].threads[ix(t)].queue.push_back(In::Hand(form(nl, true)));
+                    }
                 }
             }
+            cr.subs.retain(|s| cr.paused || s.1 > 0);
         }
     }
 
@@ -405,14 +471,14 @@ impl FullWorld {
         let n = body(&f);
         let share = len64(&f);
         let p = &mut self.pacing;
-        let Some(cr) = p.credits.get_mut(&(server, nl)).filter(|_| flows(&f)) else {
+        let Some(cr) = p.credits.get_mut(&(server, nl)).filter(|cr| cr.windowed && flows(&f)) else {
             return self.socket_takes(server, nl, Going { bytes: f, from: thread, share, held: false }, out);
         };
         // Off, a frame goes past the window, as at `io`'s site.
         let fits = cr.out.saturating_add(n) <= cr.window || !rule::on(rule::hash("subscribe.33"));
         if cr.waits.is_empty() && fits {
             cr.out += n;
-            if checked(&mut p.check, (server, nl), n, one_message(&f, 0, n)) {
+            if checked(&mut p.check, (server, nl), n, one_message(&f, 0, n), false) {
                 self.counters.credit.checked += 1;
             }
             return self.socket_takes(server, nl, Going { bytes: f, from: thread, share, held: false }, out);
@@ -460,7 +526,7 @@ impl FullWorld {
                 self.counters.credit.pieces += 1;
                 Going { bytes, from, share, held: true }
             };
-            if checked(&mut p.check, (server, nl), to - at, one) {
+            if checked(&mut p.check, (server, nl), to - at, one, false) {
                 self.counters.credit.checked += 1;
             }
             self.socket_takes(server, nl, going, out);
@@ -472,7 +538,10 @@ impl FullWorld {
         let waits = !cr.waits.is_empty();
         if waits != cr.paused {
             cr.paused = waits;
-            let to = if cr.subs.is_empty() { alloc::vec![0] } else { cr.subs.clone() };
+            let to: Vec<u32> = if cr.subs.is_empty() { alloc::vec![0] } else { cr.subs.iter().map(|s| s.0).collect() };
+            // Only an unpause finds a thread with none left: while not
+            // paused one goes at its last `END`.
+            cr.subs.retain(|s| s.1 > 0);
             for t in to {
                 self.servers[ix(server)].threads[ix(t)].queue.push_back(In::Hand(form(nl, waits)));
             }
@@ -541,25 +610,36 @@ impl FullWorld {
         }
     }
 
-    /// Node closed client link `nl` (`by` its thread), or the routing did:
-    /// at Node's close what waits for the credit goes past W, and then what
-    /// waits in the socket, before the end; the routing's drops both.
+    /// Node closed client link `nl` (`by` its thread), or the routing did.
+    /// At Node's close what waits in the socket goes, and then, of the
+    /// frames that wait for the credit, the `END`s alone, each a frame of
+    /// its own, past W, before the end; their `SNAP`s and `DELTA`s are
+    /// dropped. The routing's close drops all of it.
     pub(crate) fn closing(&mut self, server: u32, nl: u32, by: Option<u32>, out: &mut Out<'_, Msg>) {
-        let p = &mut self.pacing;
-        p.check.remove(&(server, nl));
-        let cr = p.credits.remove(&(server, nl));
-        let Some(&wl) = self.servers[ix(server)].ends.get(&nl) else { return };
-        let waiting = p.sockets.remove(&wl).map(|s| s.waits).unwrap_or_default();
-        if by.is_none() {
-            return;
+        let cr = self.pacing.credits.remove(&(server, nl));
+        let wl = self.servers[ix(server)].ends.get(&nl).copied();
+        let socket = wl.and_then(|wl| self.pacing.sockets.remove(&wl));
+        if let (Some(wl), Some(_)) = (wl, by) {
+            for g in socket.map(|s| s.waits).unwrap_or_default() {
+                self.send_item(wl, server, Item::Frame(g.bytes), out);
+            }
+            for w in cr.map(|c| c.waits).unwrap_or_default() {
+                let (whole, total, mut at) = (self.pacing.close_whole, body(&w.frame), w.at);
+                while at < total {
+                    let len = message_len(&w.frame, at).filter(|_| !whole).unwrap_or(total - at);
+                    let end = w.frame.get(ix64(HEAD + at)) == Some(&END);
+                    if whole || end {
+                        let one = end && one_message(&w.frame, at, at + len);
+                        if checked(&mut self.pacing.check, (server, nl), len, one, true) {
+                            self.counters.credit.closed += 1;
+                        }
+                        self.send_item(wl, server, Item::Frame(piece(&w.frame, at, at + len)), out);
+                    }
+                    at += len;
+                }
+            }
         }
-        let mut bytes: Vec<Vec<u8>> = waiting.into_iter().map(|g| g.bytes).collect();
-        for w in cr.map(|c| c.waits).unwrap_or_default() {
-            bytes.push(if w.at == 0 { w.frame } else { piece(&w.frame, w.at, body(&w.frame)) });
-        }
-        for b in bytes {
-            self.send_item(wl, server, Item::Frame(b), out);
-        }
+        self.pacing.check.remove(&(server, nl));
     }
 
     /// The other end of client link `nl` is gone: its credit and its
@@ -705,12 +785,13 @@ mod tests {
     #[test]
     fn credit_holds_each_frame_to_the_window() {
         let mut c = BTreeMap::new();
-        assert!(!checked(&mut c, (0, 1), 1 << 30, false));
+        assert!(!checked(&mut c, (0, 1), 1 << 30, false, false));
         c.insert((0, 1), (100, 0));
-        assert!(checked(&mut c, (0, 1), 60, false));
+        assert!(checked(&mut c, (0, 1), 60, false, false));
         c.insert((0, 1), (100, 0));
-        assert!(checked(&mut c, (0, 1), 500, true));
-        assert_eq!(c.get(&(0, 1)), Some(&(100, 500)));
+        assert!(checked(&mut c, (0, 1), 500, true, false));
+        assert!(checked(&mut c, (0, 1), 20, true, true));
+        assert_eq!(c.get(&(0, 1)), Some(&(100, 520)));
     }
 
     #[test]
@@ -718,7 +799,15 @@ mod tests {
     fn credit_is_red_on_a_frame_past_the_window() {
         let mut c = BTreeMap::new();
         c.insert((0, 1), (100, 0));
-        checked(&mut c, (0, 1), 60, false);
-        checked(&mut c, (0, 1), 41, true);
+        checked(&mut c, (0, 1), 60, false, false);
+        checked(&mut c, (0, 1), 41, true, false);
+    }
+
+    #[test]
+    #[should_panic(expected = "at Node's close a frame of 41 bytes of flow's went with 60 out")]
+    fn credit_is_red_on_more_than_an_end_past_the_window_at_the_close() {
+        let mut c = BTreeMap::new();
+        c.insert((0, 1), (100, 60));
+        checked(&mut c, (0, 1), 41, false, true);
     }
 }

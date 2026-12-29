@@ -17,6 +17,7 @@ struct Sum {
     checked: u64,
     socket: u64,
     storm: u64,
+    closed: u64,
     paused: u64,
     go: u64,
     fresh: u64,
@@ -32,6 +33,7 @@ impl Sum {
         self.checked += w.credit.checked;
         self.socket += w.credit.socket;
         self.storm += w.credit.storm;
+        self.closed += w.credit.closed;
         self.paused += w.hands[13];
         self.go += w.hands[14];
         self.fresh += s.fresh;
@@ -103,6 +105,28 @@ fn first_red(plant: impl Fn(&mut FullWorld, &mut Driver)) -> Option<(u64, String
 fn skip_is_red_on_a_fold_that_keeps_a_row_s_older_version() {
     let (seed, text) = first_red(|_, d| d.set_keeps_old(true)).expect("no seed of 30 red");
     assert!(text.starts_with("monitor: skip:") && text.contains("after a fresh picture"), "seed {seed}: {text}");
+}
+
+/// `credit`'s plant: a frame of `CREDIT`s alone goes on to a kernel
+/// thread, as before the link thread stopped it.
+#[test]
+fn credit_is_red_on_a_frame_of_credits_alone_that_reaches_a_thread() {
+    let (seed, text) = first_red(|w, _| w.set_credits_up(true)).expect("no seed of 30 red");
+    assert!(
+        text.starts_with("monitor: credit:") && text.contains("a frame of CREDITs alone reached a kernel thread"),
+        "seed {seed}: {text}"
+    );
+}
+
+/// `credit`'s plant: at Node's close each frame that waits goes whole, not
+/// its `END`s alone.
+#[test]
+fn credit_is_red_on_a_close_that_sends_what_waits_whole() {
+    let (seed, text) = first_red(|w, _| w.set_close_whole(true)).expect("no seed of 30 red");
+    assert!(
+        text.starts_with("monitor: credit:") && text.contains("at Node's close") && text.contains("not an END alone"),
+        "seed {seed}: {text}"
+    );
 }
 
 /// `credit`'s plant: at `out` 0 a whole frame that waits goes, not one

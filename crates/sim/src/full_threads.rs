@@ -147,13 +147,15 @@ struct Carried {
 }
 
 /// Where a frame goes: each of its messages, each client ask by its number
-/// and the thread its slot names, and each `SUB` by its number and the
-/// thread it is for.
+/// and the thread its slot names, each `SUB` by its number and the thread
+/// it is for, and in order the thread of each `SUB` and `END`, whether an
+/// `END`, as the link's credit notes them.
 #[derive(Debug, Default)]
 struct Plan {
     to: Vec<Routed>,
     asks: Vec<(u64, u32)>,
     subs: Vec<(u64, u32)>,
+    noted: Vec<(u32, bool)>,
 }
 
 /// A frame held until each form 9 it owes has come back, with what came on
@@ -632,7 +634,7 @@ impl FullWorld {
         }
     }
 
-    fn is_member(&self, server: u32, link: u32) -> bool {
+    pub(crate) fn is_member(&self, server: u32, link: u32) -> bool {
         let wl = self.servers[ix(server)].ends.get(&link);
         wl.and_then(|wl| self.links.get(wl)).is_some_and(|l| l.member)
     }
@@ -641,8 +643,9 @@ impl FullWorld {
     /// it. Under `group` it is routed, behind one that waits.
     pub(crate) fn hear_frame(&mut self, server: u32, link: u32, bytes: Vec<u8>, out: &mut Out<'_, Msg>) {
         if self.setting == Setting::One {
-            self.credits_in(server, link, &bytes, out);
-            self.servers[ix(server)].threads[ix(FRONT)].queue.push_back(In::Frame { link, bytes });
+            if !self.credits_in(server, link, &bytes, out) {
+                self.servers[ix(server)].threads[ix(FRONT)].queue.push_back(In::Frame { link, bytes });
+            }
         } else if let Some(w) = self.servers[ix(server)].hub.waiting.get_mut(&link) {
             w.behind.push_back(bytes);
         } else {
@@ -670,15 +673,15 @@ impl FullWorld {
         let role = if link & kernel::DIRECTORY != 0 { Role::Directory } else { plain };
         let mut parts = core::mem::take(&mut s.hub.parts);
         let read = parts::read(&bytes, role, &limits, &mut s.hub.keys, &mut s.hub.room, &mut parts);
-        if read.is_err() || parts.messages.is_empty() {
+        let stops = read.is_ok() && role == Role::Client && self.route_credits(server, link, &parts, &bytes, out);
+        let s = &mut self.servers[ix(server)];
+        if stops || read.is_err() || parts.messages.is_empty() {
             s.hub.parts = parts;
-            s.threads[ix(FRONT)].queue.push_back(In::Frame { link, bytes });
+            if !stops {
+                s.threads[ix(FRONT)].queue.push_back(In::Frame { link, bytes });
+            }
             return;
         }
-        if role == Role::Client {
-            self.route_credits(server, link, &parts, &bytes, out);
-        }
-        let s = &mut self.servers[ix(server)];
         let calls = parts.messages.iter().filter(|p| p.ask.is_some_and(|a| a.0 == AskKind::Call));
         let mut rising = true;
         for p in calls {
@@ -703,7 +706,11 @@ impl FullWorld {
                 }
                 if let Routed::To(to) | Routed::Again { to, .. } = routed {
                     plan.subs.push((sub, thread(to)));
+                    plan.noted.push((thread(to), false));
                 }
+            }
+            if let (frame::END, Routed::To(to)) = (p.verb, routed) {
+                plan.noted.push((u32::try_from(to).expect("full: a thread of the server"), true));
             }
             if p.ask.is_some() && !member {
                 plan.asks.push((p.number, seat(&s.numbers, &s.places, &self.objects, p.flags, body)));
@@ -730,7 +737,7 @@ impl FullWorld {
     /// A frame handed on: whole to a thread that takes all of it, and with
     /// the places of its messages to one that takes a part.
     fn give(&mut self, server: u32, link: u32, bytes: &[u8], plan: &Plan) {
-        self.subbed(server, link, plan.subs.iter().map(|s| s.1));
+        self.subbed(server, link, &plan.noted);
         let to = &plan.to;
         let s = &mut self.servers[ix(server)];
         for (thread, t) in (0u64..).zip(&mut s.threads) {
