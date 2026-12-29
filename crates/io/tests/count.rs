@@ -18,8 +18,10 @@
 //!   client link that takes each before the next is sent;
 //! - `in <n>`: `n` frames from the client, each one `PING`, each taken off
 //!   the ask inbox before the next is written;
-//! - `credit <n>`: `out`'s frames on a link whose window is 2 MiB, each
-//!   frame's bytes freed once it is read.
+//! - `credit <n>`: `out`'s frames on a link whose window is 2 MiB, sent
+//!   with the `HELLO`, each frame's bytes freed once it is read; a frame of
+//!   `CREDIT`s alone stops at the link thread (5.19 pick 2), so none is
+//!   waited for, and `out` stays far below W.
 //!
 //! The wait before a frame of deliveries is off (`wait_ns` 0), so the
 //! count holds no timer's pass.
@@ -102,9 +104,6 @@ fn a_frames_count() {
     }
     c.write_all(&frame_of(&first)).unwrap();
     let Ok(Arrived::Up { link, .. }) = asks.recv_timeout(Duration::from_secs(60)) else { panic!("no up") };
-    if credit {
-        assert!(matches!(asks.recv_timeout(Duration::from_secs(60)), Ok(Arrived::Frame { .. })), "the credit's frame");
-    }
     let delta = frame_of(&[msg(DELTA, &[7; 1024])]);
     match words[0] {
         "out" | "credit" => {
@@ -116,7 +115,6 @@ fn a_frames_count() {
                     let mut m = Vec::new();
                     wire::flow::put_credit(&mut m, 0, u64::try_from(got.len() - 12).unwrap()).unwrap();
                     c.write_all(&frame_of(&[m])).unwrap();
-                    assert!(matches!(asks.recv_timeout(Duration::from_secs(60)), Ok(Arrived::Frame { .. })));
                 }
             }
         }

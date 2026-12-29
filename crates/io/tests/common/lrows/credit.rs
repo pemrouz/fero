@@ -14,13 +14,17 @@
 //!   (`links.3`).
 //! - `forms_go_to_each_thread_with_a_sub`: under `group`, a sub on thread
 //!   1: form 13 to it alone; a sub on thread 2 while a frame waits: form
-//!   13 to thread 2 before its `SUB`; form 14 to both. Thread 0, which
-//!   takes the `CREDIT`, takes no form.
+//!   13 to thread 2 before its `SUB`; form 14 to both. Thread 0 takes no
+//!   form.
+//!
+//! A frame of `CREDIT`s alone goes up to no thread (pick 2): each row
+//! knows the link thread has read one by a `PING` framed after it. Red
+//! with the frame handed on.
 
 use std::sync::mpsc::Receiver;
 
 use ::io::links::Ctl;
-use wire::frame::DELTA;
+use wire::frame::{CREDIT, DELTA, PING};
 use wire::tape::{read_hand, Hand};
 
 use super::*;
@@ -45,6 +49,26 @@ fn credit(sub: u64, bytes: u64) -> Vec<u8> {
 /// A `DELTA` message of `bytes` bytes, verb to end, each body byte `k`.
 fn delta(k: u8, bytes: usize) -> Vec<u8> {
     msg(DELTA, 0, &vec![k; bytes - 6])
+}
+
+/// Whether `x` is a frame, or a part of one, that holds a message of
+/// `verb`.
+fn holds(x: &Arrived, verb: u8) -> bool {
+    let parts = match x {
+        Arrived::Frame { parts, .. } | Arrived::Part { parts, .. } => parts,
+        _ => return false,
+    };
+    parts.messages.iter().any(|p| p.verb == verb)
+}
+
+/// Under `one`: writes `bytes`, then a frame of one `PING`, and waits
+/// for the `PING` on thread 0, so the link thread has read all before it.
+fn told(side: &mut Side, c: &mut TcpStream, bytes: &[u8]) -> Result<(), String> {
+    let pings = |s: &Side| s.a.iter().filter(|x| holds(x, PING)).count();
+    let before = pings(side);
+    c.write_all(&[bytes, &frame_of(&[ping(1)])].concat()).unwrap();
+    check!(side.until(WAIT_MS, |s| pings(s) > before), "the PING after them did not go up");
+    Ok(())
 }
 
 /// Whether the client reads nothing for `ms`.
@@ -74,8 +98,7 @@ fn forms(items: &[Arrived], link: u32) -> Vec<bool> {
 fn a_frame_past_the_window_waits_and_one_goes_at_out_0() -> Result<(), String> {
     let mut side = Side::start(&ports(1), 0, QUIET, 64)?;
     let (mut c, link) = client_up(&mut side)?;
-    c.write_all(&credit(0, 100)).unwrap();
-    check!(side.until(WAIT_MS, |s| s.a.len() == 2), "the CREDIT did not go up");
+    told(&mut side, &mut c, &credit(0, 100))?;
     let read = |c: &mut TcpStream| read_frame(c).map_err(|e| format!("no frame: {e}"));
     let mut handed = 0;
     let mut send = |side: &mut Side, f: Vec<u8>| {
@@ -98,8 +121,7 @@ fn a_frame_past_the_window_waits_and_one_goes_at_out_0() -> Result<(), String> {
     check!(read(&mut c)? == frame_of(&[delta(3, 30)]), "a free sent nothing");
     check!(side.until(WAIT_MS, |s| forms(&s.a, link) == [true, false]), "no form 14: {:?}", forms(&side.a, link));
     // A free past `out` sets it to 0, and at 0 a message past W goes alone.
-    c.write_all(&credit(0, 1000)).unwrap();
-    check!(side.until(WAIT_MS, |s| s.a.len() == 6), "the frees did not go up");
+    told(&mut side, &mut c, &credit(0, 1000))?;
     send(&mut side, frame_of(&[delta(4, 200), delta(5, 10)]));
     check!(read(&mut c)? == frame_of(&[delta(4, 200)]), "at out 0 the message past W did not go");
     check!(quiet(&mut c, 100), "a message went past W at 200 out");
@@ -108,6 +130,8 @@ fn a_frame_past_the_window_waits_and_one_goes_at_out_0() -> Result<(), String> {
     check!(side.until(WAIT_MS, |s| forms(&s.a, link).len() == 4), "forms: {:?}", forms(&side.a, link));
     check!(forms(&side.a, link) == [true, false, true, false], "forms: {:?}", forms(&side.a, link));
     check!(side.until(WAIT_MS, |s| s.sent.get(&link) == Some(&handed)), "Sent {:?} of {handed}", side.sent.get(&link));
+    told(&mut side, &mut c, &[])?;
+    check!(!side.a.iter().any(|x| holds(x, CREDIT)), "a frame of CREDITs alone went up");
     side.stop()
 }
 
