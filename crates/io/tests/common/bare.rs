@@ -26,11 +26,6 @@ pub const BARE: &str = env!("CARGO_BIN_EXE_bare");
 pub const PROJECT: &str = "shop";
 pub const NAME: &str = "orders";
 
-/// A lease of 300 ms, the lease table's: a server started again after a
-/// kill waits out the rest of the dead holder's lease (`dir-lease.6`),
-/// up to 10 s with the shell's dials.
-pub const LEASE: &[(&str, &str)] = &[("FERO_BARE_LEASE_MS", "300")];
-
 /// The longest any wait of a round takes.
 pub const WAIT: Duration = Duration::from_secs(30);
 

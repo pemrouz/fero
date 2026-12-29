@@ -46,14 +46,14 @@ sweep behind: seeds 1..1000, 1000 green, 0 red, 0 not run; 800.9 ms a seed (prov
   handoffs: 1 351217, 2 24105, 3 4821, 4 63246, 5 31199, 6 0, 7 24105, 8 30963, 9 0, 10 63246, 11 0, 12 1896159, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 1887770; at 0: 6, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
   lapse: removed 1643, ended 450, told lapsed 784
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 231; at 0: renewed late, answered late
-sweep cut: seeds 1..1000, 1000 green, 0 red, 0 not run; 837.8 ms a seed (provisional)
-  reach: a 1676, b 1918, c 28776, d 6926, e 18897, f 1847, g 38, h 71, i 21
-  client reach: a 117, b 117, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 32409, unknown 56085, no-leader 3947758, moved 504764, gap 133, lapsed 651
-  handoffs: 1 352847, 2 23250, 3 4650, 4 62928, 5 31040, 6 79611, 7 23250, 8 30808, 9 0, 10 62928, 11 165130, 12 2544955, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 2535427; at 0: 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
-  lapse: removed 1591, ended 380, told lapsed 651
+sweep cut: seeds 1..1000, 1000 green, 0 red, 0 not run; 876.4 ms a seed (provisional)
+  reach: a 1629, b 1850, c 28233, d 6892, e 17830, f 1817, g 23, h 185, i 45479
+  client reach: a 110, b 110, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 31790, unknown 55853, no-leader 3869416, moved 499014, gap 118, lapsed 657
+  handoffs: 1 352429, 2 23040, 3 4608, 4 62940, 5 31038, 6 79309, 7 23040, 8 30800, 9 0, 10 62940, 11 164340, 12 2533441, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 2523716; at 0: 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+  lapse: removed 1571, ended 387, told lapsed 657
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 223; at 0: renewed late, answered late
-  fresh: asked 82565, reached 27830, not 50915, another life's 0; at 0: another life's
+  fresh: asked 82170, reached 27700, not 50711, another life's 0; at 0: another life's
 sweep cut-one: seeds 1..1000, 1000 green, 0 red, 0 not run; 751.3 ms a seed (provisional)
   reach: a 1711, b 178, c 3942, d 7585, e 10564, f 2441, g 0, h 994, i 0; at 0: g, i
   client reach: a 139, b 139, c 0, d 0, e 0; at 0: c, d, e

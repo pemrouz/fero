@@ -1,21 +1,21 @@
 //! The log read below the ring (client DESIGN 2.10, F2's picks; V5-49
 //! item 4).
 //!
-//! A log reader whose cursor is below the ring's floor in some slot needs
-//! entries the ring no longer holds. Flow gives [`Effect::NeedLog`] with
-//! `to`, the log index of the ring's first entry (one past the last index
-//! applied when the ring holds none, 0 when none was), and Node feeds the
-//! group's committed entries below it from its log: first
-//! [`crate::Input::LogFrom`], the log's first kept index and each slot's
-//! last change below it, then each entry from that index up as
+//! A log reader whose cursor is below the last change the ring dropped in
+//! some slot needs entries the ring no longer holds. Flow gives
+//! [`Effect::NeedLog`] with `to`, the log index of the ring's first entry
+//! (one past the last index applied when the ring holds none, 0 when none
+//! was), and Node feeds the group's committed entries below it from its log:
+//! first [`crate::Input::LogFrom`], the log's first kept index and each
+//! slot's last change below it, then each entry from that index up as
 //! [`crate::Input::Past`], a few a step under [`crate::Dials::past_cap`].
 //!
 //! - **Expired**: a slot whose cursor (0 for a slot it leaves out) is
 //!   below its last change under the cut ends the reader `expired`, with
 //!   the cut's places. An outcome or a bare mark under the cut is no
 //!   change, so a reader past the changes has missed nothing. A log that
-//!   starts past `to` and names no place ends it too, with the ring's
-//!   floors.
+//!   starts past `to` and names no place ends it too, with the last
+//!   changes the ring dropped.
 //! - **The feed** is read as the ring's entries are: none goes up before
 //!   the first with a record past the cursor, and from it on each batch
 //!   goes up whole, in index order, as [`Effect::Past`] (`subscribe.6`);
@@ -74,8 +74,8 @@ impl Feed {
 }
 
 impl Links {
-    /// A log reader below the ring's floor: it waits for Node's feed of
-    /// the log below the ring, and is a member of its group meanwhile, so
+    /// A log reader below the ring: it waits for Node's feed of the log
+    /// below the ring, and is a member of its group meanwhile, so
     /// a batch the ring drops moves its feed's end.
     pub(crate) fn need_log(
         &mut self,
@@ -238,11 +238,11 @@ impl Links {
         self.catch_up(link, sub, no, from, fx);
     }
 
-    /// Ends a reader `expired`, with the ring's floors as the earliest
-    /// place still kept.
+    /// Ends a reader `expired`, with the last changes the ring dropped as the
+    /// earliest place still kept.
     pub(crate) fn log_expired(&mut self, link: LinkId, sub: u64, no: GroupNo, fx: &mut Effects) {
         let places: Vec<(u16, Version)> = self.groups.get(&no).map_or_else(Vec::new, |g| {
-            g.slots.iter().filter_map(|&s| Version::new(EPOCH, g.floor(s)).ok().map(|v| (s, v))).collect()
+            g.slots.iter().filter_map(|&s| Version::new(EPOCH, g.lost(s)).ok().map(|v| (s, v))).collect()
         });
         self.drop_sub(link, sub);
         self.end_new(link, sub, no, EXPIRED, Some(&places), fx);

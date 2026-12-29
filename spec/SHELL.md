@@ -210,7 +210,7 @@ A row needs one when an answer waits on it: an entry, a cut, and a hard state wh
 1. Take the rows queued, up to `cap` (4 MiB) and at least one.
 2. Write them at the segment's end with one positioned write. A short write goes on from where it stopped (`journal.6`).
 3. If a row written since the last flush came in a buffer marked "flush", one `fdatasync`.
-4. Look at the lock: `lock` must still name the file this life linked. If not, no mark, and the stop `dir-held`. So a holder that was paused and taken over never answers for rows a later life does not hold.
+4. Look at the lock: `lock` must still name this life's file. If not, no mark, and the stop `dir-held` (`dir-lease.8`). So a holder taken over never answers for rows a later life lacks.
 5. Post the mark: the last row written before the flush began (`journal.2`).
 
 Rows that come during a flush go into the next round: that is group commit. A round with no marked buffer flushes nothing, and the next flush covers its rows. So one write in flight costs one flush, not two, and PERF-08's bar rests on that.
@@ -252,12 +252,12 @@ The touch time is the file's modified time, not a field, so a touch never writes
 | The record's process | Judged by |
 |---|---|
 | another machine: neither its boot id nor its machine id is this one's | never taken over (`.3`) |
-| this boot, this pid namespace | its pid: live while `/proc/<pid>/stat` has the same start time and it is no zombie (`.4`) |
+| this boot, this pid namespace | its pid: live while `/proc/<pid>/stat` has the same start time and it is no zombie, else stale at once (`.4`) |
 | this machine, another pid namespace or an earlier boot | its lease alone (`.5`) |
 
 Both ids are needed. The boot id changes at a reboot, and some systems have no machine id.
 
-Before a holder is called stale its touch is watched for the rest of its lease (`.6`), a dead pid's too. One judged by its lease is watched for at least two touches and a poll, since a forward step of the wall clock makes a live holder's touch look old. The dials are `lease_ns` 10 s (at least 3 touches), `touch_ns` 1 s and `poll_ns` 0.5 s (at most a touch).
+A holder judged by its lease is watched before it is called stale: for the rest of its lease (`.6`), and at least two touches and a poll, since a forward step of the wall clock makes a live holder's touch look old. The dials are `lease_ns` 10 s (at least 3 touches), `touch_ns` 1 s and `poll_ns` 0.5 s (at most a touch).
 
 #### A takeover
 
@@ -266,19 +266,19 @@ Before a holder is called stale its touch is watched for the rest of its lease (
 3. Under the marker look at `lock` again (`.10`). If it is not the record judged stale, or was touched since, start again, at most 8 times, then refuse `dir-held`.
 4. Remove `lock`, link the own record, drop the marker.
 
-Two things here must not be undone. **The hold**: Linux cannot remove a name only while it names one file, and a bare "rename, look, put back" leaves the name empty for a moment, in which a third process can claim it. **Only the marker's holder removes `lock`**: a release (`.12`) claims the marker too, and removes `lock` only if it still names its own file. A release that meets a live marker tries 8 times, a poll apart, and then leaves the lock, which a later start takes as a dead pid's.
+Two things here must not be undone. **The hold**: Linux cannot remove a name only while it names one file, and a bare "rename, look, put back" leaves the name empty for a moment, in which a third process can claim it. **Only the marker's holder removes `lock`**: a release (`.12`) claims the marker too, and removes `lock` only if it still names its own file. A release that meets a live marker tries 8 times, a poll apart, and then leaves the lock for a later start.
 
 #### The lease thread
 
 It starts as soon as the lock is held and touches it each `touch_ns` (`.7`), so a long step cannot starve the lease. If `lock` is gone or holds another record, the process stops `dir-held` (`.8`). If the thread cannot start, the lock is let go.
 
-A known gap (V5-61): a holder judged by its lease that pauses past it and wakes can write into its retired folder until its next touch, up to one touch period. No answer rests on those rows (2.3, "A round") and no life reads them (`.17`).
+A known gap (V5-61): a live holder taken over, as one judged by its lease that paused past it, can write in its retired folder until its next touch or flush. It posts no mark (2.3, "A round"), so no answer rests on those rows; but the new life may read them, as rows flushed and unanswered before a crash: a segment is reserved whole (`journal.18`), so step 3's size cannot stop them (V5-97).
 
 #### The open, in order
 
 1. Take the lock with a new epoch, one more than any name in the dir, the lock or the marker carries (`.13`), and start the lease thread (`.2`). If a folder of that epoch or later came since, start again.
 2. Rename each `e<k>/` to `retired-<k>/` and flush the dir (`.15`).
-3. Take the size of each file in the retired folders, once. Every read of them in this life stops there, so what a paused holder adds later is never read.
+3. Take the size of each file in the retired folders, once. Every read of them in this life stops there.
 4. Read the member id (the disk incarnation, SHAPES 6.2 field 6): from the newest boot record that reads, else from the newest segment's header, else 16 random bytes, since then no row was ever written.
 5. Make `e<epoch>/` and write `boot-<epoch>`: the project, the folder just renamed (0 for none), the bound (that folder's segment sizes laid end to end) and the member id. Flush it, its folder and the dir (`.16`).
 6. Only then hand out the retired folders, read only, each segment of a named folder within its share of the bound in chain order (`.17`). A folder no boot record names is still bounded by the sizes of step 3.
@@ -670,7 +670,7 @@ Each kernel thread has its own files, `tape-<epoch>-<thread>-<n>`, `n` the numbe
 
 After a roll the life's oldest files go, over all its threads, until they fit the window; never a file still written. A file that cannot be removed is tried at the next roll. Earlier lives' tapes stay, since a retired folder is never written (`dir-lease.14`, `.17`).
 
-A frame that carries batches is taped with pointers to the journal's rows in their place (`input-recorder.3`). A digest of the effects goes on the tape every 1,024 inputs (`DIGEST_EVERY`). `flow` runs in Node, not on the link threads, so each of its inputs is on the tape.
+A frame that carries batches is taped with pointers to the journal's rows in their place (`input-recorder.3`). A frame taken in part is taped in part (kind 25). A digest of the effects goes on the tape every 1,024 inputs (`DIGEST_EVERY`). `flow` runs in Node, not on the link threads, so each of its inputs is on the tape.
 
 **A tape write that fails** ends the life's tape for every thread. The writer lets later buffers go, counted, and still hands them back. The server goes on: the tape serves a replay, not safety, and the journal stops the process when the disk is bad.
 
@@ -751,7 +751,7 @@ A process has one server and one client at most, and an app names neither. `serv
 - **The last close.** Once no resource is open, a deriver's hold counted, the server or the client ends and lets the process go: its timers, links, lines and listeners. `close()` resolves after that; what is in flight ends `closed`. An open made in the same step joins, and nothing ends.
 - **Both in one process** end apart. A client's open there uses a socket.
 - **Ctrl-C**, or `SIGTERM`, stops a server cleanly and ends its process with 0 (`open.7`), unless the app listens for that signal itself: then the app ends the process, and the server stops as it exits.
-- A start on a dir whose holder was killed holds the JavaScript thread for up to a whole lease, about 10.5 s (2.4).
+- A start on a dir whose holder is judged by its lease holds the JavaScript thread up to a lease, about 10.5 s (2.4).
 
 #### The live client
 
@@ -780,7 +780,7 @@ A client that reaches a server before that server's app has opened the resource 
 
 `spawn.1`, in `server/spawn.ts`: `node <file>` as a child, for scripts and checks.
 
-- `stop()` sends Ctrl-C and waits `GRACE`, 15 s, before `SIGKILL`. Do not shorten it: a restarted server reads its Ctrl-C only once its lease wait ends (above).
+- `stop()` sends Ctrl-C and waits `GRACE`, 15 s, before `SIGKILL`. Do not shorten it: a start may wait out a lease before it reads Ctrl-C (above).
 - `exited` resolves at the child's `close`, not its `exit`, so `out` is whole.
 - `{ stdin: 'pipe' }` keeps the input open for `write(line)`.
 - The parent's own Ctrl-C stops every live child, waits, and exits 0, unless the parent has a signal listener of its own. A parent that dies on an error kills its children; one killed by `SIGKILL` leaves them.
@@ -887,7 +887,7 @@ Each link thread has its own copy of the routing table (`kernel::hub::Router`), 
 | an `END` | the thread that holds the sub |
 
 - **A forward's ask number** carries its thread: thread × 2^40, plus a count from 1 on that link (`hub::tag`). An answer whose number names no thread of the table, or that comes on a client link, goes to the front.
-- **A frame in part.** A thread that takes every message of a frame gets the frame whole. Threads that share one get the same buffer with their places in it (kind 25), and the parts the link thread read (`links.8`).
+- **A frame in part.** A thread that takes every message of a frame gets the frame whole. Threads that share one get the same buffer with their places in it, and the parts the link thread read (`links.8`) (kind 25).
 - **Order.** What waits for room in an inbox stands in one queue a link, and the link is not read while anything waits. So each thread sees a link's items in the order they came, and its down last.
 - **Call numbers** must rise on a client link, over all its threads. On a member link they rise for each of the peer's threads apart, since those send side by side. The link thread checks this once, as it reads the frame (`links.3`), since no one kernel thread sees every number.
 - **A sub number used again** for a group on another thread would mix two subscriptions' frames. So the `SUB`, the rest of its frame and the link wait until form 9 has gone to the old thread and come back behind the last frames it sealed. The link thread remembers a link's last 64 ended subs for this (`ENDED_KEPT`). When a link ends meanwhile, the rest of the frame goes out before the downs.
@@ -967,7 +967,7 @@ If the wait in 1 runs out, a frame may be left in part. The viewer then says so.
 2.9 has the files. A thread's node file says how the life's groups sat: `threads=shared cores=<T>`, the thread, and whether it is the front.
 
 - Each thread replays alone. What the main thread was given is the hub run again over its threads' replays (`crates/sim/src/replay_hub.rs`), from the front's records.
-- A client frame for two threads is on two tapes, and a line call is on the front's tape and on each thread's that took a part.
+- A client frame for two threads is on two tapes, in part, and a line call is on the front's tape and on each thread's that took a part.
 - How the viewer and the debugger read several tapes a life is in [RECORDER.md](RECORDER.md) 2.10 and [DEBUGGER.md](DEBUGGER.md) 4.
 
 #### The two other settings
@@ -1037,7 +1037,7 @@ The bytes are in [SHAPES](SHAPES.md). This section says what the shell rests on 
 
 - **The durable mark** (kind 4) is the last row the flush covers, in the kernel thread's own numbers (2.15). A piece of rows read back (kind 6) is named by chain numbers. The rows stay in the journal.
 - **Raft's read-back** (kind 21, form 4) names each entry's row in a rising list, not by a first number and a count, since a group's rows sit among other groups' rows and hard-state rows.
-- **A member's frame** (kind 1, or kind 25 when a thread takes it in part) goes on the tape whole before its step (`input-recorder.1`, `.2`). If the step then wrote an entry row for every batch the thread took from it, in the frame's order, the event is put in its *pointer form* before the step's digest: bit 31 of the link set, a rising list that names those rows, their batches left out (`input-recorder.3`; `Tape::point`, `Tape::point_part`). If one batch got no row (Raft held it already, or refused the `APPEND`), the event stays whole, so the list never names a row that was not written. A received frame's link never has bit 31, so the bit tells the forms apart.
+- **A member's frame** (kind 1, or kind 25's part of it) goes on the tape before its step (`input-recorder.1`, `.2`). If the step then wrote an entry row for every batch the thread took from it, in the frame's order, the event is put in its *pointer form* before the step's digest: bit 31 of the link set, a rising list that names those rows, their batches left out (`input-recorder.3`; `Tape::point`). If one batch got no row (Raft held it already, or refused the `APPEND`), the event stays as it is, so the list names only rows written. A received frame's link never has bit 31, so the bit tells the forms apart.
 - **Kind 18** is retired. A tape that holds one is refused, and the number is not used again.
 
 ### 3.4 The line (SHAPES 10.1, 10.3, 10.7)
@@ -1052,7 +1052,7 @@ A take puts in whole items, in order, while kind 13's 5 bytes still fit after th
 
 | Ids | Marker | What bites |
 |---|---|---|
-| `dir-lease.1` to `.18` | `io/src/lease.rs`; `dir.rs` for `.2` and `.14` to `.18` | the lease table; for `.7`, a long step on a kernel thread, which must keep the lease |
+| `dir-lease.1` to `.18` | `io/src/lease.rs`; `dir.rs` for `.2` and `.14` to `.18`; `journal.rs` for `.8`'s look | the lease and journal tables; for `.7`, a long step on a kernel thread, which must keep the lease |
 | `journal.1` to `.8`, `.11`, `.12`, `.16` to `.18` | `io/src/journal.rs`, `segment.rs`, `boot.rs` | the journal and boot tables |
 | `journal.7` at its source | `kernel/src/consensus/mod.rs`: the cut row goes before the entries that replace the tail | raft-door row D26; `io`'s own marker holds only that the journal keeps Node's order |
 | `links.2` to `.7`, `cluster-version.1` | `io/src/link.rs`, `links.rs`, `links/write.rs` | the links table, and the rows of a thread a group |
@@ -1192,19 +1192,19 @@ It ends before any part 2 pin starts.
 
 #### Part 2: the pins
 
-What the server pins share: three `bare` servers on loopback, both groups' leaders on server 1, the recorder on, whole-row sets of 100-byte values, each row in a partition of its own over both groups. Three runs; the middle one is the reading. A command with no path is a pin of `sh perf/pins/run.sh`, or for the addon's rows a row of `sh perf/addon/run.sh`. **PERF-08, PERF-09, PERF-11 and P4 are read on shared threads (V5-71) with the held seal (V5-82), the take made ahead (V5-85) and delivery's three steps (V5-91)**, at `ca87d2e2`, and PERF-11 with a 5 ms wait (V5-92) at `5276396f`; the per-writer half and the kernel step at `3cb44d19`; every other reading is of a server with one kernel thread.
+What the server pins share: three `bare` servers on loopback, both groups' leaders on server 1, the recorder on, whole-row sets of 100-byte values, each row in a partition of its own over both groups. Three runs; the middle one is the reading. A command with no path is a pin of `sh perf/pins/run.sh`, or for the addon's rows a row of `sh perf/addon/run.sh`. **PERF-08, PERF-09, PERF-11 and P4 are read on shared threads (V5-71) with the held seal (V5-82), the take made ahead (V5-85), delivery's three steps (V5-91) and 5 ms wait (V5-92), and the smaller tape (V5-98)**, at `8f555bb8`; the per-writer half and the kernel step at `3cb44d19`; every other reading is of a server with one kernel thread.
 
 | Pin | Frame | Bar | Command | Laptop |
 |---|---|---|---|---|
-| **PERF-08** | One session, one write in flight; after each answer the next waits for the next 1 ms mark. 100,000 rows, all written once first, drawn at random. 5 s of warm-up, 60 s timed, from server 1's link thread reading the ask to its writing the answer | p99 within C + 0.5 ms (REQUIREMENTS) | `perf08` | p99 2.799 ms against 9.471: holds |
+| **PERF-08** | One session, one write in flight; after each answer the next waits for the next 1 ms mark. 100,000 rows, all written once first, drawn at random. 5 s of warm-up, 60 s timed, from server 1's link thread reading the ask to its writing the answer | p99 within C + 0.5 ms (REQUIREMENTS) | `perf08` | p99 4.228 ms against 9.471: holds |
 | Commit latency under load | PERF-08's rows and timing; 64 sessions, 782 writes a second each, up to 256 in flight | recorded | `perf08-load` | p50 6.3, p99 51.5 ms |
-| **PERF-09** | 64 sessions, each keeping 256 asks in flight, at most 64 a frame. 1,000,000 rows, written once first. 15 s; answered writes of seconds 3 to 13. If the wire holds a session under 256, connections are added until 16,384 are in flight | 500,000 a second (a SHOULD, held as the stop line) | `perf09` | 412,189: misses |
+| **PERF-09** | 64 sessions, each keeping 256 asks in flight, at most 64 a frame. 1,000,000 rows, written once first. 15 s; answered writes of seconds 3 to 13. If the wire holds a session under 256, connections are added until 16,384 are in flight | 500,000 a second (a SHOULD, held as the stop line) | `perf09` | 445,096: misses |
 | PERF-09, per writer | One session, 4,096 in flight, the same rows | 2M, recorded | `perf09-writer` | 277,002 |
-| **PERF-11** | 64 links to server 2, a follower, each a state-mode `SUB` of each group. One writer to server 1 at 20,000 a second over 100,000 rows, not filled. Deliveries of seconds 3 to 13 over the CPU seconds of all server 2's threads | 3M a core-second (REQUIREMENTS) | `perf11` | 1,154,120: misses |
+| **PERF-11** | 64 links to server 2, a follower, each a state-mode `SUB` of each group. One writer to server 1 at 20,000 a second over 100,000 rows, not filled. Deliveries of seconds 3 to 13 over the CPU seconds of all server 2's threads | 3M a core-second (REQUIREMENTS) | `perf11` | 1,137,041: misses |
 | **No lock, no wait** | Every run's `stopped` lines: a kernel thread's waits outside its one park (2.1), and its wakes more than 10 ms late; pauses recorded | 0 blocks | none of its own | 0 blocks, 0 pauses: holds |
 | RT1 | PERF-08 with the recorder on, off, on, off | recorded, no bar (V5-63) | `rt1` | on less off: p99 −0.59 ms, so no cost seen; the disk slowed during it |
 | TLS both ways | PERF-08 and PERF-11, plain and under `tls-timing` (2.11) | advice | `tls` | PERF-08 the same; PERF-11 about 5 % less |
-| **P4's batch line** | The rows on the addon (below): the main thread's time a turn, the wake counted, p99; plain, 10 % method calls, a running sum | 0.3 ms (V5-42) | `p4-real` | 0.3025, 0.9445, 1.589 ms; pooled, the plain case holds (0.268), the others miss |
+| **P4's batch line** | The rows on the addon (below): the main thread's time a turn, the wake counted, p99; plain, 10 % method calls, a running sum | 0.3 ms (V5-42) | `p4-real` | 0.252, 1.0245, 1.394 ms; pooled, the plain case holds (0.25), the others miss |
 | The kernel step at p99 | The plain case's load while the main thread passes over every row, and while pictures of a million rows go to a watcher one after another | recorded until P7 sets PERF-08's split | `kernel-step` | 0.298 and 0.368 ms |
 | The line, counted | The plain case: a wake at most a step, no take after one that left nothing, and with nothing listening a notice of only flags, place and version | counted | `line` | 0.0027 turns a write; 0 and 0 |
 | Reads | 100,000 drawn rows of a million, each once, nothing else running: by key, by number, through `data`, and from a plain object source | recorded | `reads` | 3.5, 3.2, 3.7 and 0.15 µs |
@@ -1255,7 +1255,7 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 
 #### What is owed
 
-- **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 % but slows P4's plain case, and is kept by V5-82 ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)). The disk its servers share is its next limit ([probes/disk](../probes/disk/README.md)).
+- **PERF-09 on shared threads** (V5-79): its round's one cut (2.2) lifts it 28 %, and the smaller tape 11 % more, both kept against the rule (V5-82, V5-98). The disk its servers share is its next limit ([probes/disk](../probes/disk/README.md)).
 - **PERF-11's round** (V5-63): every link gets a frame for every batch, so the ratio follows the writes a batch, and socket writes, one a frame, take about 40 % of server 2's time. Two cuts at the work a frame read no better. Delivery's three steps ([client DESIGN](../client/DESIGN.md) 2.10) took PERF-11 from 611,556 to 837,694 on the laptop (V5-91), and a 5 ms wait before a delivery to 1,154,120 (V5-92; [2026-12-27](../perf/laptop/results/2026-12-27/README.md)).
 - **P4's round** (V5-63): takes filled 89 % of the main thread's windows, each waiting for its threads to be scheduled. Its cut, the take made ahead (2.15), read the plain case from 0.8235 to 0.3005 ms on the laptop, each run better, but PERF-11 5 % lower at smaller batches; V5-85 keeps it against the rule ([2026-12-25](../perf/laptop/results/2026-12-25/README.md)).
 - **Later** (V5-63): PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
@@ -1334,4 +1334,4 @@ Two things stand in for a later slice's, by the owner's leave (V5-61):
 
 One is open, and 2.15 holds it: what the viewer's check takes when a killed leader's tape holds no seal of its term. Items 1 to 22 are answered (V5-47, V5-58 to V5-63, V5-67, V5-71, V5-79, V5-82).
 
-Two open owner points of [HEAL.md](HEAL.md) 7.3 change what this page says: item 10, a tainted copy that heals in place of the `group-tainted` stop (2.5, 2.14); item 12, a restart after a crash that waits out the lease (2.4).
+One open owner point of [HEAL.md](HEAL.md) 7.3 changes what this page says: item 10, a tainted copy that heals in place of the `group-tainted` stop (2.5, 2.14).

@@ -46,14 +46,14 @@ sweep behind: seeds 1..1000, 1000 green, 0 red, 0 not run; 475.5 ms a seed (prov
   handoffs: 1 0, 2 0, 3 0, 4 0, 5 0, 6 0, 7 0, 8 0, 9 0, 10 0, 11 0, 12 0, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 0; at 0: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25
   lapse: removed 1714, ended 410, told lapsed 697
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 230; at 0: renewed late, answered late
-sweep cut: seeds 1..1000, 1000 green, 0 red, 0 not run; 599.8 ms a seed (provisional)
-  reach: a 1771, b 1760, c 30713, d 7112, e 20030, f 1900, g 18, h 70, i 0; at 0: i
-  client reach: a 101, b 101, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 35042, unknown 53125, no-leader 3302166, moved 502890, lapsed 680
+sweep cut: seeds 1..1000, 1000 green, 0 red, 0 not run; 691.7 ms a seed (provisional)
+  reach: a 1772, b 1753, c 30464, d 7134, e 18934, f 1899, g 38, h 254, i 51607
+  client reach: a 102, b 102, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 34792, unknown 53058, no-leader 3300171, moved 502372, lapsed 680
   handoffs: 1 0, 2 0, 3 0, 4 0, 5 0, 6 0, 7 0, 8 0, 9 0, 10 0, 11 0, 12 0, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 0; at 0: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25
-  lapse: removed 1755, ended 408, told lapsed 680
+  lapse: removed 1756, ended 408, told lapsed 680
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 223; at 0: renewed late, answered late
-  fresh: asked 83925, reached 31637, not 49488, another life's 0; at 0: another life's
+  fresh: asked 84134, reached 31847, not 49488, another life's 0; at 0: another life's
 sweep cut-one: seeds 1..1000, 1000 green, 0 red, 0 not run; 586.7 ms a seed (provisional)
   reach: a 1630, b 160, c 5357, d 7988, e 13245, f 2216, g 0, h 995, i 0; at 0: g, i
   client reach: a 119, b 119, c 0, d 0, e 0; at 0: c, d, e

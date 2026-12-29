@@ -12,12 +12,13 @@
 //! the list as a read-back's and that the frame's header says at least an
 //! empty batch's 55 bytes more for each row named than the bytes left; the
 //! rest is the replay's, which puts each batch back from the journal and
-//! reads the frame whole.
+//! reads the frame whole. A frame taken in part has the same form, over its
+//! part ([`Event::PartPointed`]).
 
 use alloc::vec::Vec;
 
 use super::event::Event;
-use super::lists::{chains, rising, Rising};
+use super::lists::chains;
 use super::read::Bad;
 use crate::frame::{loose_message, whole_len, APPEND, HEAD};
 use crate::num::{ix, ix64, len64};
@@ -60,104 +61,26 @@ pub(super) fn pointed_parts<'a>(b: &mut Reader<'a>) -> Result<(u64, &'a [u8], &'
     Ok((count, rows, frame))
 }
 
-/// How many messages the frame of a [`Event::PartPointed`] holds, walked as
-/// it stands: a message on `list` that is an `APPEND` by its entries and its
-/// context (its batches are not there), any other by its length. `None`
-/// where the walk cannot go on.
-pub(super) fn pointed_messages(frame: &[u8], list: &[u8]) -> Option<u64> {
-    let mut named = Named::Listed(rising(list).peekable());
-    let mut r = Reader::new(frame.get(ix(HEAD)..)?);
-    let mut place = 0;
-    while !r.is_done() {
-        let verb = r.u8().ok()?;
-        let flags = r.u8().ok()?;
-        let len = u64::from(r.u32().ok()?);
-        if named.names(place) && verb == APPEND {
-            past_fields(&mut r).ok()?;
-            for _ in 0..r.varint().ok()? {
-                past_entry_head(&mut r).ok()?;
-            }
-            if flags & crate::raft::CONTEXT != 0 {
-                let c = r.varint().ok()?;
-                r.take(c).ok()?;
-            }
-        } else {
-            r.take(len).ok()?;
-        }
-        place += 1;
-    }
-    Some(place)
-}
-
-/// How many whole messages a frame holds, walked by their lengths from
-/// its header; where the walk cannot go on, it stops.
-#[must_use]
-pub fn messages(frame: &[u8]) -> u64 {
+/// Each batch of a frame's `APPEND`s, as offsets into the frame, in order:
+/// a loose walk of its messages by their lengths, as the frame's checksum's
+/// ([`crate::frame::body_crc`]). Where the walk cannot go on, it stops.
+fn batch_spans(frame: &[u8], mut on: impl FnMut(u64, u64)) {
     let mut r = Reader::new(frame.get(ix(HEAD)..).unwrap_or(&[]));
-    let mut n = 0;
-    while loose_message(&mut r).is_ok() {
-        n += 1;
-    }
-    n
-}
-
-/// The messages of a frame a pointer form names the batches of: every
-/// one (kind 1), or those whose places a rising list holds (kind 25).
-#[derive(Clone, Debug)]
-enum Named<'a> {
-    Every,
-    Listed(core::iter::Peekable<Rising<'a>>),
-}
-
-impl Named<'_> {
-    /// Whether the message at `place` is named; asked of each place in
-    /// turn, from 0.
-    fn names(&mut self, place: u64) -> bool {
-        match self {
-            Named::Every => true,
-            Named::Listed(list) => {
-                while list.next_if(|&p| p < place).is_some() {}
-                list.next_if_eq(&place).is_some()
-            }
-        }
-    }
-}
-
-/// Each batch of a frame's `APPEND`s that `named` names, as offsets into
-/// the whole frame, in order: a loose walk of its messages by their
-/// lengths, as the frame's checksum's ([`crate::frame::body_crc`]). Where
-/// the walk cannot go on, it stops.
-fn batch_spans(frame: &[u8], mut named: Named<'_>, mut on: impl FnMut(u64, u64)) {
-    let mut r = Reader::new(frame.get(ix(HEAD)..).unwrap_or(&[]));
-    let mut place = 0;
     while let Ok((verb, b)) = loose_message(&mut r) {
-        if named.names(place) && verb == APPEND {
+        if verb == APPEND {
             let at = len64(frame) - r.left() - len64(b);
             crate::raft::batches(b, |start, end| on(at + start, at + end));
         }
-        place += 1;
     }
 }
 
 /// Puts `frame` with each batch its `APPEND`s carry left out into `out`:
-/// the bytes [`Event::Pointed`] holds. How many batches it left out.
+/// the bytes [`Event::Pointed`] holds, and of a part ([`Event::Part`]) those
+/// [`Event::PartPointed`] holds. How many batches it left out.
 pub fn leave_out(frame: &[u8], out: &mut Vec<u8>) -> u64 {
-    leave_out_named(frame, Named::Every, out)
-}
-
-/// Puts `frame` with each batch left out that the `APPEND`s among the
-/// messages on `list` carry, a rising list of places from 0
-/// ([`put_rising`](super::put_rising)), into `out`: the bytes [`Event::PartPointed`] holds
-/// (spec/SHELL.md 2.15). The batches of the messages not on the list stay
-/// in. How many batches it left out.
-pub fn leave_out_listed(frame: &[u8], list: &[u8], out: &mut Vec<u8>) -> u64 {
-    leave_out_named(frame, Named::Listed(rising(list).peekable()), out)
-}
-
-fn leave_out_named(frame: &[u8], named: Named<'_>, out: &mut Vec<u8>) -> u64 {
     let mut done = 0;
     let mut count = 0;
-    batch_spans(frame, named, |start, end| {
+    batch_spans(frame, |start, end| {
         out.extend_from_slice(frame.get(ix64(done)..ix64(start)).unwrap_or(&[]));
         done = end;
         count += 1;
@@ -166,12 +89,12 @@ fn leave_out_named(frame: &[u8], named: Named<'_>, out: &mut Vec<u8>) -> u64 {
     count
 }
 
-/// Puts the frame of an [`Event::Pointed`] back together into `out`: its
-/// bytes, each type 1 entry of an `APPEND` followed by the batch `batch`
-/// gives for the next row of `rows` (the event's list); a member change's
-/// bytes are there. It walks the
-/// messages by their lengths, an `APPEND`'s by its entries, since its
-/// batches are not there.
+/// Puts the frame of an [`Event::Pointed`], or the part of an
+/// [`Event::PartPointed`], back together into `out`: its bytes, each type 1
+/// entry of an `APPEND` followed by the batch `batch` gives for the next
+/// row of `rows` (the event's list); a member change's bytes are there. It
+/// walks the messages by their lengths, an `APPEND`'s by its entries, since
+/// its batches are not there.
 ///
 /// # Errors
 /// [`Bad::NotOneFrame`] when the bytes do not walk so, when `batch` has no
@@ -180,33 +103,6 @@ fn leave_out_named(frame: &[u8], named: Named<'_>, out: &mut Vec<u8>) -> u64 {
 pub fn put_back<'b>(
     frame: &[u8],
     rows: &[u8],
-    batch: impl FnMut(u64) -> Option<&'b [u8]>,
-    out: &mut Vec<u8>,
-) -> Result<(), Bad> {
-    put_back_named(frame, Named::Every, rows, batch, out)
-}
-
-/// Puts the frame of an [`Event::PartPointed`] back together into `out`,
-/// as [`put_back`] does, but for the `APPEND`s among the messages on
-/// `list` alone (its places, [`put_rising`](super::put_rising)): every other message is
-/// there whole, its batches in it (spec/SHELL.md 2.15).
-///
-/// # Errors
-/// As [`put_back`]'s.
-pub fn put_back_listed<'b>(
-    frame: &[u8],
-    list: &[u8],
-    rows: &[u8],
-    batch: impl FnMut(u64) -> Option<&'b [u8]>,
-    out: &mut Vec<u8>,
-) -> Result<(), Bad> {
-    put_back_named(frame, Named::Listed(rising(list).peekable()), rows, batch, out)
-}
-
-fn put_back_named<'b>(
-    frame: &[u8],
-    mut named: Named<'_>,
-    rows: &[u8],
     mut batch: impl FnMut(u64) -> Option<&'b [u8]>,
     out: &mut Vec<u8>,
 ) -> Result<(), Bad> {
@@ -214,16 +110,13 @@ fn put_back_named<'b>(
     let mut list = chains(rows);
     let mut r = Reader::new(frame);
     out.extend_from_slice(r.take(u64::from(HEAD)).map_err(bad)?);
-    let mut place = 0;
     while !r.is_done() {
         let head = r;
         let verb = r.u8().map_err(bad)?;
         r.u8().map_err(bad)?;
         let len = u64::from(r.u32().map_err(bad)?);
         out.extend_from_slice(r.since(head));
-        let this = place;
-        place += 1;
-        if !named.names(this) || verb != APPEND {
+        if verb != APPEND {
             out.extend_from_slice(r.take(len).map_err(bad)?);
             continue;
         }

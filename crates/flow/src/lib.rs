@@ -322,6 +322,8 @@ pub(crate) struct Group {
     pub(crate) seen: Vec<u64>,
     /// Each slot's floor (see `ring`).
     pub(crate) floor: Vec<u64>,
+    /// Each slot's last change the ring may not hold (see `ring`).
+    pub(crate) lost: Vec<u64>,
     pub(crate) ring: Ring,
     /// Its subscriptions, in order.
     pub(crate) members: BTreeSet<(LinkId, u64)>,
@@ -360,6 +362,7 @@ impl Group {
             slots: Vec::new(),
             seen: vec![0; n],
             floor: vec![0; n],
+            lost: vec![0; n],
             ring: Ring::new(),
             members: BTreeSet::new(),
             applied: None,
@@ -421,6 +424,21 @@ impl Group {
         self.floor.get(ix(u32::from(slot))).copied().unwrap_or(0)
     }
 
+    /// The slot's last change the ring may not hold.
+    pub(crate) fn lost(&self, slot: u16) -> u64 {
+        self.lost.get(ix(u32::from(slot))).copied().unwrap_or(0)
+    }
+
+    /// The fold took records of the slot, up to `seq`, that flow never saw:
+    /// any may be a change.
+    pub(crate) fn unseen(&mut self, slot: u16, seq: u64) {
+        for list in [&mut self.floor, &mut self.lost] {
+            if let Some(p) = list.get_mut(ix(u32::from(slot))) {
+                *p = (*p).max(seq);
+            }
+        }
+    }
+
     /// The log index a reader below the ring is fed up to: the ring's first
     /// entry's, or one past the last index applied when the ring holds
     /// none, or 0 when none was.
@@ -450,8 +468,9 @@ pub struct Links {
     pub(crate) ends: Vec<(LinkId, u64)>,
     /// The room a batch's read keeps a wide object's keys in.
     pub(crate) keys: Keys,
-    /// Scratch: slots and sequences, for a walk or a merge.
-    pub(crate) scratch: Vec<(u16, u64)>,
+    /// Scratch: a walk's records, each its slot, its sequence and whether it
+    /// is a change.
+    pub(crate) scratch: Vec<(u16, u64, bool)>,
     /// Scratch: a cursor's sequence for each slot.
     pub(crate) cursor: Vec<u64>,
     /// The places' `DELTA`s the seal under way keeps.
@@ -630,18 +649,14 @@ impl Links {
         g.slots.clear();
         for (&slot, &seq) in slots.iter().zip(seqs) {
             let at = ix(u32::from(slot));
-            let (Some(owned), Some(seen), Some(floor)) = (g.owned.get_mut(at), g.seen.get_mut(at), g.floor.get_mut(at))
-            else {
-                continue;
-            };
+            let (Some(owned), Some(seen)) = (g.owned.get_mut(at), g.seen.get_mut(at)) else { continue };
             if !*owned {
                 g.slots.push(slot);
             }
             *owned = true;
-            if seq > *seen {
-                *floor = (*floor).max(seq);
+            if core::mem::replace(seen, seq) < seq {
+                g.unseen(slot, seq);
             }
-            *seen = seq;
         }
         g.slots.sort_unstable();
         g.loaded = true;
@@ -743,8 +758,10 @@ impl Links {
     ///   needs a picture, else it joins at the first batch with a record
     ///   past the cursor in that slot.
     /// - Log mode: an empty cursor joins at the ring's end, from now; a
-    ///   cursor at or above the floor in every slot joins as above; else it
-    ///   is fed the log below the ring ([`Effect::NeedLog`], `log`).
+    ///   cursor at or above the last change the ring dropped in every slot
+    ///   joins as above, since a dropped outcome or bare mark is nothing
+    ///   missed; else it is fed the log below the ring
+    ///   ([`Effect::NeedLog`], `log`).
     fn join(&mut self, link: LinkId, sub: u64, no: GroupNo, cursor: wire::cursor::Slots<'_>, fx: &mut Effects) {
         let Some(g) = self.groups.get(&no) else { return };
         let Some(s) = self.subs.get(&(link, sub)) else { return };
@@ -762,7 +779,8 @@ impl Links {
                 *c = v.seq();
             }
         }
-        let is_below = |slot: u16| self.cursor.get(ix(u32::from(slot))).is_some_and(|&c| c < g.floor(slot));
+        let kept = |slot| if log { g.lost(slot) } else { g.floor(slot) };
+        let is_below = |slot: u16| self.cursor.get(ix(u32::from(slot))).is_some_and(|&c| c < kept(slot));
         let below = own.map_or_else(|| g.slots.iter().any(|&slot| is_below(slot)), is_below);
         let from = if cursor.left() == 0 && log {
             g.ring.end()

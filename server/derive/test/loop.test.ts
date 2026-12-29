@@ -3,7 +3,7 @@
 // needs some test here red.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Script, opened, settle, settled } from '../../../client/test/script.ts'
+import { type Got, Script, opened, settle, settled } from '../../../client/test/script.ts'
 import { type Opened } from '../../../client/src/index.ts'
 import { EXPIRED, RETRY } from '../../../client/src/codec/code.ts'
 import { FeroError } from '../../../client/src/error.ts'
@@ -12,7 +12,7 @@ import { type Sub } from '../../../client/src/codec/flow.ts'
 import { soon } from '../../../client/src/world.ts'
 import { versionText } from '../../../client/src/codec/version.ts'
 import { slotOfText } from '../../../client/src/codec/slot.ts'
-import { QUEUE_MOST } from '../../../client/src/queue.ts'
+import { QUEUE_BYTES, QUEUE_MOST } from '../../../client/src/queue.ts'
 import { Copy } from './copy.ts'
 import { SRC, Source, field, set } from './source.ts'
 import { hid, homeSlot, namePart } from '../issue.ts'
@@ -385,6 +385,33 @@ test('no record runs while as many writes wait for their answers as a client may
   assert.equal(runs, QUEUE_MOST + 10)
   assert.equal(w.loop.lag, 0)
   assert.equal(w.loop.counts.lives, 1)
+  await w.loop.stop()
+})
+
+test('the loop waits by bytes too, and an answer that leaves the line full lets no record run (srchi-marks.13)', async () => {
+  let runs = 0
+  const big = 'v'.repeat(QUEUE_BYTES / 128)
+  const w = await world((e, x) => {
+    runs++
+    for (const k of [OUT, OUT]) x.t.set([k], big, { from: e }).then(undefined, () => undefined)
+  })
+  w.hold = true
+  w.src.commit(0, Array.from({ length: 66 }, (_, i) => set(A0, i)))
+  await go(w, 40)
+  // Each write holds a little more than a 128th of the bytes, so 128 are past the limit and 127 are not.
+  assert.equal(runs, 64, '64 records of two writes pass 64 MiB')
+  const marked = w.s.got.filter((g) => g.ask.numbers.mark === true && g.ask.item?.kind === 'write')
+  w.s.reply(marked[0] as Got, { code: 0, version: { epoch: 0, seq: 1 } })
+  w.s.flush()
+  await go(w, 8)
+  assert.equal(runs, 65, 'one answer makes room')
+  w.s.reply(marked[1] as Got, { code: 0, version: { epoch: 0, seq: 2 } })
+  w.s.flush()
+  await go(w, 8)
+  assert.equal(runs, 65, '128 still wait')
+  w.hold = false
+  await go(w, 24)
+  assert.equal(runs, 66)
   await w.loop.stop()
 })
 

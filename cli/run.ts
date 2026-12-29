@@ -228,7 +228,7 @@ const keep = async (s: Start): Promise<number> => {
         }
       } else if (!said && h === null && Date.now() - v.since > QUIET_MS) {
         said = true
-        tell(v.n, 'waiting', `not up yet: ${path.basename(s.file)} must open a resource with server: true, and the rows of a server that was killed are free after about 10 s`)
+        tell(v.n, 'waiting', `not up yet: ${path.basename(s.file)} must open a resource with server: true, and a server killed before a reboot or in another container frees its rows after about 10 s`)
       }
       await sleep(LOOK_MS)
     }
@@ -257,7 +257,9 @@ const keep = async (s: Start): Promise<number> => {
   const watch = (file: string): void => {
     if (files.has(file) || stopping) return
     files.add(file)
-    fs.watchFile(file, { interval: SEE_MS }, () => {
+    fs.watchFile(file, { interval: SEE_MS }, (now, was) => {
+      // Node calls this once for a file that is not there, though nothing changed.
+      if (now.nlink === 0 && was.nlink === 0) return
       changed.add(path.relative(s.home, file))
       if (gather !== null) clearTimeout(gather)
       gather = setTimeout(() => { gather = null; void roll() }, GATHER_MS)

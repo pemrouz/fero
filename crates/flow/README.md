@@ -65,8 +65,9 @@ Then:
   first batch with a record past the cursor. A partition's link reads its
   own slot alone, its floor and its cursor;
 - log mode: an empty cursor joins at the ring's end; a cursor at or above
-  the floor in every slot joins as above; else it needs the log below the
-  ring (`NeedLog`).
+  the last change the ring dropped in every slot joins as above, since a
+  dropped outcome or bare mark is nothing missed; else it needs the log
+  below the ring (`NeedLog`).
 
 **The ring** keeps a group's last batches under a byte cap, with each
 slot's floor: the highest sequence of the slot it may not hold. A floor
@@ -85,14 +86,14 @@ index of the ring's first entry, one past the last applied when the ring
 holds none, 0 when none was. `LogFrom` ends the reader `expired` when a
 cursor slot (0 for one it leaves out) is below its last change under the
 cut, with the cut's places, or when the log starts past `to` and names
-none, with the ring's floors. Each `Past` from `first` on is read strictly; none goes up
-before the first with a record past the cursor, and from it on each batch
-goes up whole (`subscribe.6`); an empty entry goes nowhere. A replayed
-index is passed over; one past the next, or a `Past` before `LogFrom`,
-ends the reader `retry` (`subscribe.7`); one that does not read, or a
-`LogFrom` whose cut flow cannot read, ends it `retry` with a `Fault`.
-Once every index below `to` is fed, the reader joins the ring at its
-first entry at or past `to`. A ring drop during the
+none, with the last changes the ring dropped. Each `Past` from `first` on is
+read strictly; none goes up before the first with a record past the cursor,
+and from it on each batch goes up whole (`subscribe.6`); an empty entry goes
+nowhere. A replayed index is passed over; one past the next, or a `Past`
+before `LogFrom`, ends the reader `retry` (`subscribe.7`); one that does not
+read, or a `LogFrom` whose cut flow cannot read, ends it `retry` with a
+`Fault`. Once every index below `to` is fed, the reader joins the ring at
+its first entry at or past `to`. A ring drop during the
 feed raises `to`, with `NeedLog` again; a later `LogFrom` that finds the
 log cut past the feed's next index ends a reader that had a batch go up
 `expired`, and checks one that had not as at the first. A `LogFrom` or

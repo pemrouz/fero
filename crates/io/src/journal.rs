@@ -1,5 +1,5 @@
 //! The journal thread (spec/SHELL.md 2.3 and 2.5): `journal.1`, `.2`,
-//! `.6`, `.7` and `.12`.
+//! `.6`, `.7` and `.12`, and `dir-lease.8`'s look at the lock.
 //!
 //! One thread a process writes the journal, one stream (`.1`). It takes a
 //! [`Buffer`] a step, Node's rows and the step's "flush", on a queue it
@@ -993,7 +993,8 @@ impl Writer {
 
     /// Flushes the segment being written and posts the mark: the last row
     /// written before the flush began (`.2`), once the lock still names
-    /// this life's file.
+    /// this life's file: a life taken over answers for no row a later life
+    /// does not hold (`dir-lease.8`).
     fn flush(&mut self) -> Result<(), Stop> {
         let Some(seg) = self.seg.as_ref() else { return Err(Stop::Condemned("no segment is open".into())) };
         let d = self.files.disk();
@@ -1010,7 +1011,7 @@ impl Writer {
         if let Err(e) = r {
             return Err(self.condemn(&format!("a journal flush failed: {e}")));
         }
-        if !self.look.holds() {
+        if !rule!("dir-lease.8", self.look.holds(), off = true) {
             return Err(Stop::Held(self.files.taken("no mark is posted")));
         }
         let (mark, owns) = rule!("journal.2", (self.written, self.written_owns()), off = self.queued_last());

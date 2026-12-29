@@ -1185,7 +1185,34 @@ Consequences:
 - The examples with one server are started by `node server.ts`. `fero run` comes in with the first one that needs it.
 - A server with some of the three set and not all is refused, never completed by a guess ([CONFIG.md](../spec/CONFIG.md) pick 18).
 
-## V5-99 — A write's answer carries the group's grant (2026-12-28; the owner's answer to SURFACE 7.3 item 31, the lean)
+## V5-97 — A dead pid in this boot and pid namespace is stale at once, and the page says what the open's bound holds (2026-12-28; the owner's pick, after the risk row)
+
+Context: a start after a hard kill waited out the rest of the dead holder's lease, about 10 s with the shell's dials (`dir-lease.6`; HEAL 7.3 item 12), even when the holder was in this boot and this pid namespace and its pid was seen dead (`dir-lease.4`). Before the pick, a row was asked for what a wrong judgment costs: a live holder judged dead and taken over at once. It answers for nothing after the takeover, since its journal looks at the lock after each flush and posts no mark once the lock is not its own (SHELL 2.3, "A round"; `dir-lease.8`). But the new life read the round the old life flushed after the open: a segment is reserved whole (`journal.18`), so the size taken at the open cannot stop a write inside it, and SHELL 2.4's "no life reads them" was not true.
+
+Decision:
+1. A holder in this boot and this pid namespace whose pid is seen dead is stale at once, with no watch for the rest of its lease. A holder judged by its lease keeps the watch of `dir-lease.6`.
+2. The page says what the row showed: a new life may read a round the old life flushed after the open but never answered, as after a crash between a flush and its answer. No answered write is lost, since the old life looks at the lock after each flush and posts no mark once the lock is not its own.
+
+REJECTED: keeping the watch (about 10 s a crash); bounding the newest segment at its last whole row at the open (it narrows the gap and does not close it).
+
+Consequences: a restart after a hard kill on the same box takes the dir at once. HEAL 7.3 item 12 is answered. The test switch that gave `bare` a short lease goes, since no restart waits on it.
+
+## V5-98 — The smaller tape is kept, though PERF-08 read worse (2026-12-28; the owner's answer to card 0031, the card's lean)
+
+Context: the disk round built designs side by side, each kept only by a rule fixed before the run: each run on PERF-09 better than each of the base's, and PERF-08, PERF-11 and P4's plain case no worse than the base's worst ([probes/disk](../probes/disk/README.md), "The pins"). In one of them each kernel thread's tape keeps only the messages it took of a frame that several threads share, where each kept the whole frame. The laptop's eighth sitting ([2026-12-28](../perf/laptop/results/2026-12-28/README.md)) read it at 445,096 writes a second on PERF-09 against 401,046, every run better. **It missed one row:** PERF-08's p99 read 4.23 ms, and the base's worst run 4.07 (its middle 1.92). So the rule did not keep it.
+
+Decision: **A.** The smaller tape goes in. This is the owner's exception to the rule fixed before the run, made after it, with the miss known.
+
+REJECTED: B, read PERF-08 once more, nine runs each, and let the rule decide; C, leave it out.
+
+Consequences:
+- PERF-08 is inside its bar (9.47 ms). The design changes nothing about its writes, by counts made on a cloud box; that its slow runs come from the disk is likely and not proved.
+- Two readings outside the rule were a little worse too: PERF-08's p50, 5 µs above the base's highest, and P4 with calls, 1.02 ms against a worst of 0.98.
+- PERF-09 still misses its bar of 500,000.
+- The tape's format version is 3, and a reader refuses an older tape. The shape is a draft one (SHAPES 10.4).
+- SHELL 5.5's rule is unchanged. This is the fourth looser reading of it (V5-82, V5-85, V5-91), each the owner's; none is an example a builder may follow.
+
+## V5-99 — A write's answer carries the group's grant (2026-12-28; the owner's answer to SURFACE 7.3 item 32, the lean)
 
 Context: `admission-credits.3` has the server hand each client its grant for writes and shrink it under load. `ANSWER` had no field for it (SHAPES 7.5), and a field is a fixed byte shape. The ways were: a `varint` on each answer to a write; the grant once, in the resource check's answer, which can never shrink under load; or no byte, a fixed grant on the client, with the rule changed by a card.
 
