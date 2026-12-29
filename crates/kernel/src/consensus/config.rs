@@ -8,7 +8,7 @@ use raft::raftpb as pb;
 use raft::{Error, Peer};
 use wire::rows::{Change, MemberChange};
 
-use super::{Drive, Key, Said};
+use super::{Drive, In, Key, Said};
 
 /// A copy's config as its last applied config entry left it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -102,6 +102,18 @@ pub(crate) fn entry(index: u64, term: u64, m: MemberChange) -> pb::Entry {
     }
 }
 
+impl super::Copy {
+    /// Whether its config is in flight for quiet's busy fact (spec/HEAL.md
+    /// 2.9, `Facts`): a change proposed or logged and not applied, or a
+    /// learner in the config, so a leader goes quiet with no learner left
+    /// behind.
+    pub(super) fn config_busy(&self) -> bool {
+        self.changing
+            || !self.config.learners.is_empty()
+            || self.confs.last().is_some_and(|&(at, _)| at > self.config.at)
+    }
+}
+
 impl Drive {
     /// A copy's config, as its last applied config entry left it.
     pub(crate) fn config(&self, key: Key) -> Option<&Config> {
@@ -126,6 +138,7 @@ impl Drive {
     /// Raft drops it or takes it as an empty entry, as it does while a
     /// change is in flight.
     pub(crate) fn change(&mut self, key: Key, m: MemberChange) {
+        self.feed(key, In::Write);
         let Some(c) = self.copies.get_mut(&key) else { return };
         match c.node.propose_conf_change(&conf_change(m)) {
             Ok(()) => c.changing = true,

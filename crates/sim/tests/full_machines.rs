@@ -1,8 +1,8 @@
 //! The full-stack world's machines as a set that changes (spec/HEAL.md
 //! 5.1), under the Rust driver, on seeds 1 to 20 under both thread
 //! settings: each change a seed plans reaches the world. `grow` is green,
-//! and red by `voters` with `growth.1` off and by `promote-now` with
-//! `learners.3` off. Node heals nothing yet (2.5), so a kill for good of
+//! with quiet copies too, and red by `voters` with `growth.1` off and by
+//! `promote-now` with `learners.3` off. Node heals nothing yet (2.5), so a kill for good of
 //! a placed machine leaves `heal`, `wipe` and `dirhost` red at their
 //! end, by `voters` where every group kept a majority, else by `finish`
 //! or `node-asks`, no other monitor red first; `wipe` by
@@ -60,6 +60,7 @@ fn kill(e: &Exec<FullWorld>) -> (u32, u32) {
 fn each() {
     for setting in [Setting::Group, Setting::One] {
         grow_is_green_and_red_with_a_marker_off(setting);
+        grow_with_quiet_copies_is_green(setting);
         heal_is_red_where_the_kill_takes_a_voter(setting);
         wipe_is_red_by_new_peer_at_the_first_raft_message_to_or_from_the_new_machine(setting);
         wipe_holds_new_peer_and_leaves_the_new_machine_behind(setting);
@@ -145,6 +146,19 @@ fn grow_is_green_and_red_with_a_marker_off(setting: Setting) {
         assert!(red.as_ref().is_some_and(|r| r.starts_with("monitor: voters: ")), "seed {seed}: {red:?}");
         let (_, red) = run(FullConfig::GROW, setting, seed, Some("learners.3"));
         assert!(red.as_ref().is_some_and(|r| r.starts_with("monitor: promote-now: ")), "seed {seed}: {red:?}");
+    }
+}
+
+/// `grow` with `quiet`'s pings (spec/HEAL.md 2.9, `Facts`): a change in
+/// flight wakes a quiet leader, and a learner in the config keeps it awake,
+/// so no learner is left behind a group gone quiet. Green on seeds 1 to 30;
+/// with neither counted busy, seed 26 is red.
+fn grow_with_quiet_copies_is_green(setting: Setting) {
+    let cfg = FullConfig { ping_ms: Some(2), ..FullConfig::GROW };
+    for seed in 1..=30 {
+        let (e, red) = run(cfg, setting, seed, None);
+        assert_eq!(red, None, "seed {seed}");
+        assert!(e.world().life(2) >= 1, "seed {seed}: machine 2 started");
     }
 }
 
