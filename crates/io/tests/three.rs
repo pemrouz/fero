@@ -34,6 +34,11 @@
 //! stands at once, so a lone server leads group 0 and then group 1, made
 //! at group 0's first entry, sooner than the shortest election timeout.
 //!
+//! `a_lone_founder_hands_both_groups_to_the_switch_once_they_grow` (HEAL
+//! 2.4, "The config"; SHELL 5.5): a server started alone leads both groups
+//! before it knows its peers; once the others start, both leaders go to
+//! the server `FERO_BARE_LEAD` names.
+//!
 //! `bare_s_threads_switch_picks_where_the_groups_run_and_meters_each`:
 //! `FERO_BARE_THREADS` (spec/SHELL.md 2.15), its node records and its
 //! meter lines under `group` and under `one`.
@@ -81,6 +86,21 @@ fn three_servers_started_one_by_one_grow_each_group_to_three_voters() {
         last.iter().all(|v| v.iter().map(|g| counts(g)).eq(["0:3/0", "1:3/0"]))
     });
     assert!(grown, "each group three voters on each server: {last:?}");
+    for p in procs {
+        p.stop();
+    }
+}
+
+#[test]
+fn a_lone_founder_hands_both_groups_to_the_switch_once_they_grow() {
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
+    let hosts = ports(3);
+    let env = [("FERO_BARE_LEAD", "1")];
+    let mut procs = vec![Proc::start_up(dirs[0].path(), &hosts, 0, &env)];
+    assert!(until(|| procs[0].leads(0) && procs[0].leads(1)), "the first server leads both groups alone");
+    procs.extend((1..3).map(|me| Proc::start_up(dirs[me].path(), &hosts, me, &env)));
+    let handed = until(|| procs[1].leads(0) && procs[1].leads(1));
+    assert!(handed, "server 1 leads both groups: {:?}", procs[0].lines());
     for p in procs {
         p.stop();
     }
