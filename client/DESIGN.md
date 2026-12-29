@@ -336,7 +336,7 @@ A client has one `data` Runtime and one store a resource (`whole-hold.1`), which
 
 **The fold.** Each run is one `lane()` call, with its versions as numbers, epoch × 2^47 + sequence (`data-lane.2`): exact below epoch 64, and one past 2^53 stops the subscription. A throw from `data` goes to the fault printer and the fold goes on (`fold-all.1`, `fold-all.4`). A run that changes no row makes no commit.
 
-**The commit object** `c` is one a selection a commit, shared by its links (`commit-object.1`, `commit-object.2`): `first`, `diff`, `time`, `version`, `cursor`. `diff` has one entry a changed row: `type`, `key`, `partition`, `row`, `prev` and `version` (`data-sink.4`; none for a remove that a picture makes). `c.version` is the row's version on a partition's link, absent on a whole. It and `c.cursor` are getters on the prototype, made at the first read (`connect.9`), so a spread or `JSON` leaves them out and nobody pays for a text nobody reads.
+**The commit object** `c` is one a selection a commit, shared by its links (`commit-object.1`, `commit-object.2`): `first`, `diff`, `time`, `version`, `cursor`. `diff` has one entry a changed row: `type`, `key`, `partition`, `row`, `prev` and `version` (`data-sink.4`; none for a remove that a picture makes). `c.version` is the row's version on a partition's link, absent on a whole. It and `c.cursor` are getters on the prototype, made at the first read (`connect.9`), so a spread or `JSON` leaves them out and nobody pays for a text nobody reads. `c.recs()` gives the commit's records as the log holds them, read from the frame, each frozen; on a first commit or a skip's picture, each row put as a whole-row set and each row gone as a remove (V5-102). `c.text()` is their JSON text, and `unencodable` where a value holds bytes. Each is made once, at its first call (`commit-object.4`). Where keys have two steps, a row's link and a field's link are handed the commit cut to their row, one object for the links of a row (`commit-object.3`); the client holds no such selection yet, so only a test reaches it.
 
 **`connect(fn?)`** throws its refusals at issue. The link's own first commit comes in a microtask, once `connect()` has returned and the selection is ready (`link-ends.4`); then `fn(value, c)` at every commit (`connect.3`). A field's link is called only when its value is another by `Object.is`. A callback that throws costs one line of the fault printer (`fault.1`). A callback may end its own selection; later runs of that message are then not folded.
 
@@ -503,7 +503,6 @@ Not built yet on the live link:
 - a loop over a link (`connect.4`), and `signal` and `until` (`link-ends.3`, `link-ends.5`, `connect.10`);
 - `closed` that rejects with the reason when a link stops (`connect.8`, with `connect.7`'s line), and a value that throws once its link has ended (`link-ends.7`): today `value` after `disconnect()` still reads the store;
 - `hold: 'all'` at the open (`open.3`), `at()` (`lens.4`) and `get({ when })` (`get.4`);
-- a commit cut to a row's link where keys have two steps, and `c.recs()` and `c.text()` (`commit-object.3`, `commit-object.4`);
 - the guards that a moved slot needs (`subscribe.38`, `whole-hold.2`);
 - reads inside a method, and user resources of two-step keys (SURFACE 7.2 item 19).
 
