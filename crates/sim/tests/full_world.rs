@@ -117,9 +117,9 @@ fn a_life_the_heal_starts_gets_its_turn() {
 #[test]
 fn the_first_seeds_keep_their_recorded_lines() {
     let want = [
-        (FullConfig::BASE, false, "base 1 6835 af33e6fcaa0ae070 heal 9 crashes 9 cuts 8 lost 429 gains 27"),
+        (FullConfig::BASE, false, "base 1 6010 58b79b75090e69aa heal 6 crashes 9 cuts 9 lost 371 gains 26"),
         (FullConfig::SOLO, false, "solo 1 816 39facbeeb9a68f96 heal 5 crashes 6 cuts 0 lost 40 gains 14"),
-        (FullConfig::BASE, true, "base 1 7306 c79c89a4f8f33867 heal 9 crashes 9 cuts 8 lost 429 gains 27"),
+        (FullConfig::BASE, true, "base 1 6497 1fc4926b531dc591 heal 6 crashes 9 cuts 9 lost 371 gains 26"),
     ];
     let got = want.iter().map(|&(cfg, readers, _)| {
         let (mut e, mut d) = world(cfg);

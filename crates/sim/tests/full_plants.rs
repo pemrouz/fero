@@ -30,10 +30,10 @@ const PLANTS: [(&str, &str, &str); 9] = [
 
 /// The kernel's site: a leader's answers go before their commit. A write
 /// told `done` and then lost is read by `finish` at the seed's end, as on
-/// seed 19, the first of 200 to show it. Its stream keeps a gap no later
+/// seed 32, the first of 200 to show it. Its stream keeps a gap no later
 /// write fills, so a seed may show the plant before that read, by the heal's
 /// one check: the client's newest copy still in a Node (`node-asks`), or in
-/// none and the write not settled (`finish`), as some of seeds 1 to 18 do;
+/// none and the write not settled (`finish`), as some of seeds 1 to 31 do;
 /// the rest are green. Which form a seed shows is where that copy is when
 /// the heal ends.
 const ANSWERS_EARLY: (&str, &str, &str) = ("writer-judging.10", "finish", "a write told `done`");
@@ -77,7 +77,7 @@ fn each_base_plant_is_caught_by_its_monitor() {
     let rows = PLANTS.iter().map(|r| (r, false, FullConfig::BASE, 1..=20));
     let rows = rows.chain(READER_PLANTS.iter().map(|r| (r, true, FullConfig::BASE, 1..=20)));
     let rows = rows.chain(PACE_PLANTS.iter().map(|r| (r, false, FullConfig::PACE, 1..=20)));
-    for (&(id, monitor, piece), readers, cfg, seeds) in rows.chain([(&ANSWERS_EARLY, false, FullConfig::BASE, 19..=19)])
+    for (&(id, monitor, piece), readers, cfg, seeds) in rows.chain([(&ANSWERS_EARLY, false, FullConfig::BASE, 32..=32)])
     {
         let red = first_red(cfg, id, seeds.clone(), readers);
         let (seed, text) = red.unwrap_or_else(|| panic!("{id}: no seed of {seeds:?} red"));
