@@ -5,7 +5,7 @@
 use sim::exec::Exec;
 use sim::full::{FullConfig, FullWorld};
 use sim::full_client::{run_full_seed, Driver};
-use std::ops::RangeInclusive;
+use core::ops::RangeInclusive;
 
 /// The plants, each with the monitor that must catch it and a piece of
 /// that monitor's text, so a row fails when another check of the same
