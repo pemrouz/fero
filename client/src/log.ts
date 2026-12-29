@@ -426,6 +426,9 @@ export class Reader implements Changes<Entry> {
     if (!rule('log-reader.7', () => true, false)) return give ? this.entry(c, rec, Reader.valueOf(c, rec), v, time, reason) : null
     const f = this.#folder as Folder
     const was = this.#value
+    // A feed from a place before now may begin at a write at or above the lens, on a row the store
+    // does not hold (LOG.md pick 6): the row is a clean object there, as the plain fold makes it.
+    if (c.path.length > 0 && f.store.row(this.key as string) === undefined) foldIn(f, pictureWrite([], [{ key: this.key as string, version: v, value: {} }]))
     foldIn(f, runWrite([{ change: c, version: v }]))
     const now = this.#value = valueHere(f.store, this.key as string, this.path)
     if (!give) return null

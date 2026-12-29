@@ -437,6 +437,21 @@ test('C3: below a row from a place before now the feed\'s records up to the star
   assert.deepEqual(entries.map((e) => [e.version, e.value]), [[versionText(0, 7), { x: 1 }], [versionText(0, 8), { x: 1, y: 2 }]])
 })
 
+test('C3: below a row from a place before now the feed may begin at a write at the lens, on a row the reader holds none of: the row is folded from a clean object, and the entries after the start carry the lens\'s value (log-reader.7; LOG.md pick 6\'s last point)', async () => {
+  const { s, data } = await start()
+  const { it } = reader(data[K].a, { from: -2 })
+  await settle()
+  const ss = lastLog(s)
+  snapOn(s, ss, [at(slot(K), 10)], { key: K, seq: 10, value: { a: 3, b: 1 } })
+  snapOn(s, ss, [at(slot(K), 6)])
+  feed(s, ss, [change(K, 5, 7, ['a']), change(K, 6, 8, ['a'])])
+  feed(s, ss, [change(K, 7, 9, ['a']), change(K, 8, { a: 3, b: 1 })])
+  await go(s)
+  assert.deepEqual(s.faults, [])
+  const { entries } = await drain(it)
+  assert.deepEqual(entries.map((e) => [e.version, e.value]), [[versionText(0, 7), 9], [versionText(0, 8), 3]])
+})
+
 test('C3: with log-reader.7 off a reader below a row gives an entry for each record on its path, with no value of its own', async (t) => {
   if (ruleRun(t)) return
   switchOff('log-reader.7')
