@@ -379,7 +379,7 @@ fn row_4_an_ask_for_a_resource_not_open_is_the_front_s_until_the_open_is_placed(
     let two = s.w().servers[0].places[&number];
     let asks = |s: &Small, t: u32| {
         s.events(0, t, |e| match e {
-            Event::Part { link: _, list, .. } => Some(tape::rising(list).collect::<Vec<u64>>()),
+            Event::Part { list, .. } => Some(tape::rising(list).collect::<Vec<u64>>()),
             Event::Frame { .. } => Some(vec![]),
             _ => None,
         })
@@ -476,11 +476,10 @@ fn row_7_a_thread_made_late_holds_every_link_and_reading_before_its_open() {
     assert_eq!(links.len(), 3, "both members' links and the client's");
     s.placed(0, "later");
     let pinged = |s: &Small, t: u32| {
-        let on = s.events(0, t, |e| {
+        s.events(0, t, |e| {
             let (Event::Frame { link, frame: f } | Event::Part { link, part: f, .. }) = e else { return None };
             frame::messages(f).any(|m| m.verb == PING).then_some(link)
-        });
-        on
+        })
     };
     for t in s.places(0, "later") {
         let steps = s.events(0, t, |e| match e {
