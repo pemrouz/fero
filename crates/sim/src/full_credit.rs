@@ -50,6 +50,11 @@
 //! - **`skip`**, the monitor: after a fresh picture on a live sub, the Rust
 //!   driver's reader's rows are the server's at the picture's place
 //!   ([`FullWorld::rows_at`]; the reader's fold is `full_client.rs`'s).
+//! - **The Rust reader's `CREDIT`s** come one a link after each delivery
+//!   that freed bytes, not as the client sends them (at a quarter of W, or
+//!   at a tick that finds its frees unchanged, 5.19 pick 6): the server
+//!   must take any cadence, the TypeScript clients carry the client's own,
+//!   and this one is the busier, so the count meets more `CREDIT`s.
 //!
 //! The credit reads `subscribe.33`'s switch as `io`'s site does, with no
 //! marker of its own (the crate's README): off, a frame goes past W.
