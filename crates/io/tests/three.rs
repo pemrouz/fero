@@ -24,6 +24,11 @@
 //! since each kept the others' disk ids, and their node records give them
 //! back.
 //!
+//! `three_servers_started_one_by_one_grow_each_group_to_three_voters`
+//! (HEAL 2.4): a server started alone founds both groups, and as the
+//! second and the third start, each group grows to three voters and no
+//! learner on each server, as call 4 says.
+//!
 //! `bare_s_threads_switch_picks_where_the_groups_run_and_meters_each`:
 //! `FERO_BARE_THREADS` (spec/SHELL.md 2.15), its node records and its
 //! meter lines under `group` and under `one`.
@@ -47,6 +52,34 @@ use kernel::RowBody;
 /// The dirs' paths, as `cluster_up` takes them.
 fn paths(dirs: &[Scratch]) -> Vec<&std::path::Path> {
     dirs.iter().map(Scratch::path).collect()
+}
+
+#[test]
+fn three_servers_started_one_by_one_grow_each_group_to_three_voters() {
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
+    let hosts = ports(3);
+    let mut procs: Vec<Proc> = Vec::new();
+    for (me, dir) in dirs.iter().enumerate() {
+        procs.push(Proc::start_up(dir.path(), &hosts, me, &[]));
+        if me == 0 {
+            assert!(until(|| procs[0].leads(0) && procs[0].leads(1)), "the first server leads both groups");
+            assert_eq!(
+                procs[0].voters().as_deref(),
+                Some(&["0:1/0", "1:1/0"].map(String::from)[..]),
+                "alone, one voter"
+            );
+        }
+    }
+    let three = ["0:3/0", "1:3/0"].map(String::from);
+    let mut last = Vec::new();
+    let grown = until(|| {
+        last = procs.iter_mut().map(|p| p.voters().unwrap_or_default()).collect();
+        last.iter().all(|v| v[..] == three[..])
+    });
+    assert!(grown, "each group three voters on each server: {last:?}");
+    for p in procs {
+        p.stop();
+    }
 }
 
 #[test]

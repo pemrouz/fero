@@ -152,6 +152,23 @@ impl Proc {
             .is_some_and(|l| l.starts_with("lead"))
     }
 
+    /// Each group row's `<group>:<voters>/<learners>`, from a `voters`
+    /// line asked now; none when it does not come in `WAIT`.
+    pub fn voters(&mut self) -> Option<Vec<String>> {
+        let seen = self.lines().len();
+        self.tell("voters");
+        let mut got = None;
+        until(|| {
+            let lines = self.lines();
+            got = lines[seen..]
+                .iter()
+                .find_map(|l| l.strip_prefix("voters"))
+                .map(|v| v.split_whitespace().map(String::from).collect());
+            got.is_some()
+        });
+        got
+    }
+
     /// The last `at` line: applied and commit of group 0, then of group 1.
     pub fn at(&self) -> [u64; 4] {
         let lines = self.lines();
