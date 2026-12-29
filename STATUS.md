@@ -27,7 +27,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 | PK1 to PK3 and PK6, the kernel beside the best probe | [kernel DESIGN](crates/kernel/DESIGN.md) 5.6 | missed; owed by the first release (V5-63) |
 | E-62, a version's text | 50 ns | 55 to 61 ns |
 
-**A rise to look into** (kernel DESIGN 5.6): on the cloud box at credits' first part, as built, the middle of three runs of PK2 reads 3.086, 3.833 and 4.951 times best's, each above the highest kept (3.041, 3.826, 4.900), and PK4 4.444 against its bar of 4.278 (4.36 before). The same build's counts moved −2.51 to +0.80 instructions a record, so its code costs what it did; one form's runs spread by up to 10 %. Not run with link-time optimisation. Those counts are `Group::step`'s; at Node's door V5-99's field costs a plain write 44.2 instructions (SURFACE 5.19, "The lines").
+**A rise to look into** (kernel DESIGN 5.6), on the cloud box as built: at credits' first part PK2 read 3.086, 3.833 and 4.951 times best's, the middle of three, each above the highest kept (3.041, 3.826, 4.900), and PK4 4.444 against its bar of 4.278, while the counts moved −2.51 to +0.80 instructions a record. After v5 747ac3b4's merge, two runs each in turn in one folder, v5 reads alike: PK2 3.131 and 3.149, 3.818 and 3.801, 5.164 and 4.770 against the tip's 3.123 and 3.134, 3.848 and 3.813, 5.172 and 4.896; PK4 4.462 and 4.370 against 4.402 and 4.435; a record 5,205 instructions against 5,195. So the rise is v5's, not credits'. Not run with link-time optimisation. At Node's door V5-99's field costs a plain write 44.2 instructions (SURFACE 5.19, "The lines").
 
 ## Next
 

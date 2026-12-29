@@ -4,7 +4,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
-- **Built**, each with its picks and tests: a row's version on every read, and a row's `absent` and `present` guards (5.5); the leader's read at the log end, a field's guards, ops (5.6); config (5.7); batches (5.8); merges and rooms (5.9); size limits, `set(fn)`, the limit on waiting writes (5.10); `equals` (5.11); `ttl`, `touch` and expiry (5.13); one notice for each changed row in a take (5.15); locks and fences (5.16); rows tied to a session (5.17); credits, but for the test world's part (5.19). 5.12 and 5.14 hold the speed of merges and of a client's streams.
+- **Built**, each with its picks and tests: section 6's list.
 - **Not built yet**: the rest of the judge (2.1), app rules (2.2), the log over a link (2.4), most read options (2.5), methods in full (2.7) and methods that act alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
@@ -912,12 +912,12 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 - **P5**, with V5-99's field (`crates/kernel/tests/credit.rs`): the grant at each uncommitted size, down to 1 and back. Plant: a grant not shrunk under load.
 - **The world**, another lane's, as a patch to `world/` and `crates/sim`: the stand-in's count and forms; the `slow` link (client DESIGN 7.2 item 1); 5.1's `pace`, W drawn from 0 to 64 KiB. Monitors: `credit` (5.1); `skip`, a reader's rows after a skip are the server's at its picture's place. Seeds 1 to 200 twice, the same lines; each plant it can make turns a seed red.
 
-**The lines**, set before any run:
-- **PERF-09, PERF-11 and P4** by `perf/pins/turns.sh` against a kept base of v5 (e4f83a78): each middle no worse than the base's worst, three runs. PERF-11 also with credits on (`load --credit`), its middle no worse than the same build's worst without, in one sitting.
-- **`kernel-vs-best`**: every line as before, PK1 and PK2 over, as accepted.
+**The lines**, set before any run, and read *(measured)* after v5 747ac3b4's merge:
+- **PERF-09, PERF-11 and P4** by `perf/pins/turns.sh` against a kept base of v5 (e4f83a78): each middle no worse than the base's worst, three runs. PERF-11 also with credits on (`load --credit`), its middle no worse than the same build's worst without, in one sitting. PERF-09 met in one sitting (249,106 against 235,284) and missed in another (243,977 against 247,913); PERF-11 met in both (1,233,192 against 1,198,584), and with credits (1,226,056 against 1,188,920). P4 not read: on v5 747ac3b4 a filled run's second life does not open.
+- **`kernel-vs-best`**: every line as before, PK1 and PK2 over, as accepted. Against v5 747ac3b4, two runs each in one folder: PK1 to PK5 over on both alike; PK6 over on the tip alone, 1.285 and 1.310 against 1.239 and 1.243 (bar 1.268), its counts equal (5,195 a record against 5,205).
 - **A plain write's count**: within 5 instructions of the base (V5-70 item 3, V5-73), as 5.13 counts it, V5-99's field too. Met *(counted)*: −0.06 to +0.25; at Node's door the field costs 44.2 a write (`Node::run`).
-- **A link with no `CREDIT` costs what it did** (callgrind, `tests/count.rs`, against c33c1c3c). Met: a batch's `step` 34,800 to 34,811, `seal` 11,640 to 11,615; a link thread's frame out 3,921 to 3,894, in 4,903–4,923 to 4,911–4,923; a credited one 8,875 to 7,847–8,033.
-- **Recorded, not bars**: a reader that stops for 1, 10 and 60 s under PERF-11's writer: its time to catch up, whether it skipped, its picture's bytes, and the most memory the server holds for it.
+- **A link with no `CREDIT` costs what it did** (callgrind, `tests/count.rs`, against c33c1c3c). Met, and against v5 747ac3b4: `step` 35,244 to 35,232, `seal` 11,641 to 11,612; a frame out 3,920 to 3,919, in 4,914–4,923 to 4,931–4,937 (5 to 10 the look for a `CREDIT`, the rest `wire`'s reading of one); a credited one 8,499–8,602.
+- **Recorded, not bars**: a reader that stops for 1, 10 and 60 s under PERF-11's writer: its time to catch up, whether it skipped, its picture's bytes, and the most memory the server holds for it. Read on 64 links: at 1 s no skip, live in about 1 s, the server at most 112 MB; at 10 and 60 s a skip (at 60 s all 64), 11.1 and 11.8 MB of pictures a link, live 5 s after waking, at most 325 and 342 MB. v5 at 60 s: links cut, 1,146 MB.
 
 ## 6. Order of work
 
@@ -999,7 +999,6 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **39. A server with no copy of a `#sessions` group** never knows that group's sessions, so it refuses their tied writes `retry`, and it is fed no lapse of them either. In slice 1 every server holds every group. Closes with slice 2's placement (`presence-rows.6`'s one follow a process).
 - **40. A client cannot tell a stream** (5.18 pick 5): its `get` and `connect` read no rows where `stream-rows.2` refuses them. It needs the settings record to reach a client (7.3 item 22).
 - **41. Two servers that open one name with other `rows`** fold it differently, until an open is checked against the settings record (`version::open`, HEAL 2.14).
-- **42. A skip's picture is the whole selection** (5.19 pick 5). One of the slots touched alone costs less; a `SNAP`'s cursor names its slots, but SHAPES 7.6 says a picture clears the view (the owner's). Closes after A5's readings.
 
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).
@@ -1064,7 +1063,6 @@ Still to make, each with its step:
 - **client/DESIGN.md 2.11**: each line of its list of what is left out goes as its step lands.
 - **`tools/walls.mjs` (wall 7), `tools/clock-lint.mjs` and client/DESIGN.md 1** forbid `FinalizationRegistry`, which `link-ends.6`'s line in development needs. Either one file may name it, or the rule changes, which is a card (A7).
 - **`tools/walls.mjs`** and CLAUDE.md's layout: the `debug/` folder (A15).
-- **client/DESIGN.md, SHELL 2.15 and RECORDER**: 5.19's picks as they land (A5).
 - **API.md 6**: `LogLens.set` takes `PlainOpts`, whose `ttl` and `while` a stream refuses (5.18 pick 3). Narrowing the type is the owner's.
 
 ## Sources
