@@ -1,6 +1,7 @@
 //! L2's rows the test world found (spec/LOG.md, the build's step 7): a
 //! log reader over a link whose walk meets a cut, an empty entry, a batch
-//! applied while it walks, or an end at the last entry the log feeds.
+//! applied while it walks, or an end at the last entry the log feeds; a
+//! version past the fold; a time past every batch.
 
 use flow::Dials;
 use wire::change::{put_steps, Step};
@@ -21,6 +22,9 @@ pub const ROWS: Table = &[
     ("a_time_past_a_cut_is_never_skipped_ahead", a_time_past_a_cut_is_never_skipped_ahead),
     ("a_start_below_a_row_is_fed_the_value_before_it", a_start_below_a_row_is_fed_the_value_before_it),
     ("a_version_past_the_fold_waits_for_it", a_version_past_the_fold_waits_for_it),
+    ("a_time_past_every_batch_waits_for_its_start", a_time_past_every_batch_waits_for_its_start),
+    ("a_time_over_raft_entries_alone_waits", a_time_over_raft_entries_alone_waits),
+    ("a_time_below_raft_entries_at_the_top_is_found", a_time_below_raft_entries_at_the_top_is_found),
 ];
 
 /// A time's search below the ring meets Raft's own entries, which have no
@@ -228,4 +232,95 @@ fn a_version_past_the_fold_waits_for_it() -> Result<(), String> {
         seqs == [11] && snaps == [Some(11), Some(10)] && end.is_none(),
         &format!("after: {seqs:?}, {snaps:?}, {end:?}"),
     )
+}
+
+/// A time past every batch: the reader waits at now for the first batch
+/// stamped after it, its start (`log-reader.4`; LOG.md pick 6), and its
+/// second `SNAP` comes then, at the place before it. The batches between,
+/// stamped at or before the time, are not read: u1's 11 at `T + 22`, then
+/// u2's at `T + 26`, the start, then u1's 12. Red when it starts at now
+/// and reads u1's 11.
+fn a_time_past_every_batch_waits_for_its_start() -> Result<(), String> {
+    let (mut l, mut log) = model(20, 1 << 20);
+    let fx = reader(&mut l, 1, (&["u1"], &[]), Start::Time(T + 25), Until::Never, &[]);
+    let (seqs, snaps, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
+    check(seqs.is_empty() && snaps == [Some(10)] && end.is_none(), &format!("at first: {seqs:?}, {snaps:?}, {end:?}"))?;
+    let mut fx = Vec::new();
+    for (i, q, key, time) in [(21, 11, "u1", 22), (22, 11, "u2", 26), (23, 12, "u1", 27)] {
+        let b = batch(&[rec(q, key, 0)], T + time);
+        fx.push(apply_at(&mut l, &b, i));
+        log.push((i, b));
+    }
+    let mut msgs = Vec::new();
+    for fx in &fx {
+        msgs.extend(serve(&mut l, fx, &log, &[], 2)?);
+    }
+    let (seqs, snaps, end) = got(&msgs, 1);
+    check(seqs == [12] && snaps == [Some(11)] && end.is_none(), &format!("then: {seqs:?}, {snaps:?}, {end:?}"))
+}
+
+/// A time's search over a log of Raft's own entries alone, as a group
+/// that has taken no write holds: none is past the time, so the reader
+/// waits at now (`log-reader.4`). With the batches after it applied
+/// while the search waits on the log, and the ring of one byte dropping
+/// the first to the log, the search goes on over the log grown since.
+/// u1's 1 is stamped `T + 3`, before the time, its 2 at `T + 7`. Red
+/// when an empty entry at the search's top reads as past the time, which
+/// starts the reader at now, so it reads u1's 1.
+fn a_time_over_raft_entries_alone_waits() -> Result<(), String> {
+    for late in [false, true] {
+        let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
+        load(&mut l, &[(slot("u1"), 0), (slot("u2"), 0)]);
+        let mut log: Vec<(u64, Vec<u8>)> = (1..=4).map(|i| (i, Vec::new())).collect();
+        for (i, b) in &log {
+            apply_at(&mut l, b, *i);
+        }
+        let fx = reader(&mut l, 1, (&["u1"], &[]), Start::Time(T + 5), Until::Never, &[]);
+        let mut msgs = if late { Vec::new() } else { serve(&mut l, &fx, &log, &[], 2)? };
+        let mut more = Vec::new();
+        for (i, q, time) in [(5, 1, 3), (6, 2, 7)] {
+            let b = batch(&[rec(q, "u1", 0)], T + time);
+            more.push(apply_at(&mut l, &b, i));
+            log.push((i, b));
+        }
+        if late {
+            msgs.extend(serve(&mut l, &fx, &log, &[], 2)?);
+        }
+        for fx in &more {
+            msgs.extend(serve(&mut l, fx, &log, &[], 2)?);
+        }
+        let (seqs, snaps, end) = got(&msgs, 1);
+        let ok = seqs == [2] && snaps == [Some(0), Some(1)] && end.is_none();
+        check(ok, &format!("applied late {late}: {seqs:?}, the SNAPs {snaps:?}, {end:?}"))?;
+    }
+    Ok(())
+}
+
+/// A time's search over a log whose top holds Raft's own entries alone,
+/// below the ring's first batch: u1's 1 to 3 at `T + 1` to `T + 3`, six
+/// empty entries, then u1's 4 at `T + 20` in the ring. A probe among the
+/// empty entries meets none past the time up to the search's top, which
+/// says nothing of the entries below the probe (`log-reader.4`). Red when
+/// it reads as before the time, which starts the reader at the ring's
+/// first batch and skips the batches below it stamped after the time.
+fn a_time_below_raft_entries_at_the_top_is_found() -> Result<(), String> {
+    for (time, want) in [(0, &[1, 2, 3, 4][..]), (1, &[2, 3, 4]), (2, &[3, 4]), (3, &[4]), (19, &[4])] {
+        let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
+        load(&mut l, &[(slot("u1"), 0), (slot("u2"), 0)]);
+        let mut log = Vec::new();
+        for i in 1..=10u64 {
+            let b = match i {
+                1..=3 => batch(&[rec(i, "u1", 0)], T + i),
+                10 => batch(&[rec(4, "u1", 0)], T + 20),
+                _ => Vec::new(),
+            };
+            apply_at(&mut l, &b, i);
+            log.push((i, b));
+        }
+        let fx = reader(&mut l, 1, (&["u1"], &[]), Start::Time(T + time), Until::Never, &[]);
+        let (seqs, snaps, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
+        let ok = seqs == want && snaps == [Some(4), Some(want[0] - 1)] && end.is_none();
+        check(ok, &format!("time {time}: {seqs:?}, the SNAPs {snaps:?}, {end:?}, want {want:?}"))?;
+    }
+    Ok(())
 }

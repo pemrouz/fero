@@ -17,7 +17,8 @@
 //!   search, one entry a probe ([`Ask::From`] of one), then walked back to,
 //!   so the walk has met every entry from the start on; a search that ends
 //!   at the log's first kept entry past a cut where the reader reads ends
-//!   `expired`, since the cut's times are not known (`subscribe.8`). A
+//!   `expired`, since the cut's times are not known (`subscribe.8`); one
+//!   past every batch waits at now for the first stamped after it. A
 //!   second `SNAP` of no row tells the place before the start: each lens
 //!   slot's lowest sequence the walk met from now to the start, less one,
 //!   or its sequence now. Below a row, from a place before now, the walk
@@ -101,6 +102,12 @@ struct Seek {
     /// The log's first kept index, once a probe met a cut where the
     /// reader reads; 0 before.
     gone: u64,
+    /// The index from which the search knows of no entry past the time:
+    /// the log's end as the search began, lowered to a probe whose entries
+    /// up to it are all empty. An `hi` there is not known to be past it.
+    end: u64,
+    /// The log's end as the search began.
+    top: u64,
 }
 
 /// A plain value from above a field lens, while the commit before it is
@@ -119,6 +126,8 @@ enum Find {
     Index(u64),
     /// The first batch stamped after this time, by a search.
     Time(u64),
+    /// That batch, past every one at the search: waited for at now.
+    Wait(u64),
     /// Below a row, the last record before the start that gives the lens's
     /// whole value: of a found start, or, past none, at or below a place's
     /// sequence.
@@ -286,25 +295,20 @@ impl Links {
         let at = |s: u16| from.iter().find(|f| f.0 == s).map_or_else(|| g.seen(s), |f| f.1).saturating_add(1);
         let firsts = r.slots.iter().map(|&s| (s, at(s))).collect();
         let below = g.log_to();
-        let seek =
-            Seek { find, from, firsts, pending: None, below, part: vec![], started: false, lo: 1, hi: below, gone: 0 };
+        let (lo, hi, gone, end, top, part, started) = (1, below, 0, below, below, vec![], false);
+        let seek = Seek { find, from, firsts, pending: None, below, part, started, lo, hi, gone, end, top };
         r.seek = Some(Box::new(seek));
         s.set(State::Log);
         g.join((link, sub), s.part());
         if let Find::Time(t) = find {
-            // The ring's first batch stamped after the time; below the
-            // ring when that is its first, or it is empty, and the log
-            // holds entries below it; else none, and it starts now.
+            // The ring's first batch stamped after the time, past its first;
+            // past every batch in it, none yet, and it waits; else searched
+            // for in the log below it, then the ring.
             let at = g.ring.from(g.ring.first()).find(|e| e.time > t).map(|e| (e.index, e.n == g.ring.first()));
             match at {
                 Some((index, false)) => self.seek_to(link, sub, Find::Index(index), fx),
-                Some((index, true)) if below <= 1 => self.seek_to(link, sub, Find::Index(index), fx),
-                Some(_) => self.probe(link, sub, fx),
-                None if g.ring.len() == 0 && below > 1 => self.probe(link, sub, fx),
-                None => {
-                    let now = g.ring.from(g.ring.first()).last().map_or(below, |e| e.index + 1);
-                    self.started_at(link, sub, now, fx);
-                }
+                None if g.ring.len() > 0 => self.time_at(link, sub, below, fx),
+                _ => self.probe(link, sub, fx),
             }
             return;
         }
@@ -353,8 +357,49 @@ impl Links {
             // may have been stamped after the time: the start is gone, as a
             // count back too far is (`log-reader.3`), and never skipped past.
             lo if lo == k.gone => self.log_expired(link, sub, s.group, fx),
-            lo => self.seek_to(link, sub, Find::Index(lo), fx),
+            lo => self.time_at(link, sub, lo, fx),
         }
+    }
+
+    /// A time's search ends at index `lo`: the walk goes back to it, where
+    /// a probe met it past the time. At the search's end, the log grown
+    /// since is searched on; past it, the start is the ring's first batch
+    /// stamped after the time, or, with none yet, the reader waits at now
+    /// for one (`log-reader.4`).
+    fn time_at(&mut self, link: LinkId, sub: u64, lo: u64, fx: &mut Effects) {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let Some(g) = self.groups.get(&s.group) else { return };
+        let Some(k) = s.read.as_mut().and_then(|r| r.seek.as_mut()) else { return };
+        let Find::Time(t) = k.find else { return };
+        if lo >= k.end && g.log_to() > k.top {
+            (k.lo, k.hi, k.end, k.top) = (k.top, g.log_to(), g.log_to(), g.log_to());
+            return self.probe(link, sub, fx);
+        }
+        let at = if lo < k.end { Some(lo) } else { g.ring.from(g.ring.first()).find(|e| e.time > t).map(|e| e.index) };
+        let Some(at) = at else { return k.find = Find::Wait(t) };
+        self.time_came_at(link, sub, at, fx);
+    }
+
+    /// A batch the group applied while a reader waits for its time: the
+    /// first stamped after it is the start.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn time_came(&mut self, link: LinkId, sub: u64, e: &Entry, fx: &mut Effects) {
+        let k = self.subs.get(&(link, sub)).and_then(|s| s.read.as_ref()?.seek.as_ref());
+        if k.is_some_and(|k| matches!(k.find, Find::Wait(t) if e.time > t)) {
+            self.time_came_at(link, sub, e.index, fx);
+        }
+    }
+
+    /// A time's start found at index `at`: walked back to from now, each
+    /// lens slot's place taken from now as the walk lowers it, since
+    /// batches may have come since the call.
+    fn time_came_at(&mut self, link: LinkId, sub: u64, at: u64, fx: &mut Effects) {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let Some(g) = self.groups.get(&s.group) else { return };
+        let Some(k) = s.read.as_mut().and_then(|r| r.seek.as_mut()) else { return };
+        k.firsts.iter_mut().for_each(|f| f.1 = g.seen(f.0).saturating_add(1));
+        self.seek_to(link, sub, Find::Index(at), fx);
     }
 
     /// One entry the walk meets, newest first: the index the reader
@@ -567,7 +612,7 @@ impl Links {
         }
         if let Find::Time(t) = k.find {
             // An entry of Raft's own has no time: it reads as the entry after
-            // it, so the search stays in order; at its top, as past it.
+            // it, so the search stays in order; at its top, as the top does.
             if batch.is_empty() && applied + 1 < k.hi {
                 self.ask_log(link, sub, applied + 2, Ask::From(applied + 1), fx);
                 return true;
@@ -576,10 +621,13 @@ impl Links {
             // The search keeps the first batch stamped after the time within
             // its bounds. Off, it takes the batch after it.
             let after = rule!("log-reader.4", past, off = false);
-            if after {
-                k.hi = applied;
-            } else {
-                k.lo = applied + 1;
+            let mid = k.lo + (k.hi - k.lo) / 2;
+            match (after, batch.is_empty() && k.hi == k.end) {
+                // From the probe to the top every entry is empty, and what the
+                // top reads as is not known: nor is what the probe reads as.
+                (true, true) => (k.hi, k.end) = (mid, mid),
+                (true, false) => k.hi = applied,
+                (false, _) => k.lo = applied + 1,
             }
             self.probe(link, sub, fx);
             return true;
@@ -774,6 +822,11 @@ fn count(k: &mut Seek) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a reader waits at now for its time's first batch.
+pub(crate) fn waits(s: &Sub) -> bool {
+    s.read.as_ref().and_then(|r| r.seek.as_ref()).is_some_and(|k| matches!(k.find, Find::Wait(_)))
 }
 
 /// Whether a reader reads the log or looks for its start: the state its

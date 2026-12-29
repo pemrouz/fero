@@ -217,6 +217,10 @@ impl Links {
     pub(crate) fn hand(&mut self, link: LinkId, sub: u64, no: GroupNo, e: &Rc<Entry>, gets: bool, fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         if !owed_runs(s) || s.group != no {
+            // A reader that waits for its time meets each batch.
+            if s.group == no && crate::reader::waits(s) {
+                self.time_came(link, sub, e, fx);
+            }
             return;
         }
         if link.local {
