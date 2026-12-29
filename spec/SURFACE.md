@@ -128,27 +128,10 @@ The fold version is to be `data`'s build digest (`fold-version.2`, `data-contrac
 
 ### 2.3 Credits and pacing
 
-**Built** (5.19). What bounds a slow side:
-- a client link that falls 8 MiB behind in `flow`'s queue ends `backpressure` (`subscribe.31`);
-- a kernel thread whose outbox is past 8 MiB takes no ask until down to half (SHELL 2.1, "Back-pressure");
-- a client with 512 writes or 64 MiB unanswered refuses the next plain write `backpressure` (`write-surface.12`; 5.10).
-
-Pick 5: a reader grants each link credit in bytes, so a slow reader is paced, not cut; a state link behind skips to a fresh picture. A client keeps at most a grant of writes outstanding to each group.
-
+**Built** (5.19; the write queue's limit, 5.10; a kernel thread's outbox, which takes no ask past 8 MiB until down to half, SHELL 2.1's "Back-pressure"). Pick 5: a reader grants each link credit in bytes, so a slow reader is paced, not cut; a state link behind skips to a fresh picture. A client keeps at most a grant of writes outstanding to each group.
 ### 2.4 The log over a link
 
-**Not built yet.** `changes`, `past` and `scan` on a lens are refused `no-such-method` today. Inside a server's own process a reader already reads the log over the local link: from `flow`'s ring, and below the ring's floor from the group's log. It ends `expired` only where the log was cut (V5-49 item 4). A reader over a link is to be served the same way (pick 6): a `SUB` in mode 2 with selector 4 reads records from a place (SHAPES 11.8).
-
-- **Where it starts** (`log-reader.1` to `.5`, `positions.5`, `position-args.2`) is fixed at the call.
-  - A version starts at the commit that holds it. A cursor starts after it.
-  - `-N` counts back N commits that reached the lens. Only a lens inside one partition takes it, else `bad-position`.
-  - A `Date` starts just before the first batch stamped after it, found for each group by a search over group segments; until slice 2 has those, over the journal's rows for the group (7.2 item 4).
-  - A start past what history keeps answers `expired`, with the earliest cursor kept.
-- **What it gives** (`log-reader.6` to `.8`): records at, above or below the lens, never one beside it. Below a row an entry comes only when that part's value changed.
-- **Positions** (`positions.4`, `.6`, `.7`). A frame inside one partition carries its last record's version. A cursor's text is longer than a version's, since it carries the resource's id, and so the two are told apart. A version of another partition is `bad-position`.
-- **`changes()`** (`changes.1`, `.2`) opens when it is called, from `'latest'` if nothing is said. This process's later writes to that selection wait until the open is answered, so the reader sees them. An entry's `value` is the whole row its record wrote, else `undefined`: it is never looked up.
-- **The commit object** (`commit-object.3`, `.4`). At depth 2 a commit is cut to a row link's or a field link's own rows. `c.recs()` gives the records from the frame's bytes, and `c.text()` their JSON.
-
+**Not built yet**; its frame is 5.20. Pick 6: a reader over a link is served as one in a server's own process is, from `flow`'s ring and below its floor from the group's log, by a `SUB` in mode 2 with selector 4 (SHAPES 11.8).
 ### 2.5 Reads
 
 **Built, in part.** A version comes with every read of a row (5.5): `get({ version: true })`, each entry of a commit's diff, and `c.version` on a link inside one partition. Without it an app had to keep a mirror resource only to learn a row's version. client/DESIGN.md 2.11 lists what each read refuses today.
@@ -170,7 +153,7 @@ Already so in the code: positions are made only when read (`connect.9`); links o
 
 ### 2.6 Writes at any path
 
-**Built** on the client: size limits, `set(fn)`, the queue's limit and `methods-only` (5.10), batches (5.8), merges and rooms (5.9), a field's `equals` under `set(fn)` (5.11). A marked write takes no `once`, and `set(fn)`, a batch and a room write take no mark (`srchi-marks.15`). client/DESIGN.md 2.3 and 2.23 to 2.29 say what each verb takes and refuses.
+**Built** on the client (5.8 to 5.11). A marked write takes no `once`. client/DESIGN.md 2.3 and 2.23 to 2.29 say what each verb takes and refuses.
 
 **Not built yet:**
 - *The server's half of `methods-only`* (`write-surface.14`, `.15`; 7.2 item 22). A resource with methods takes no plain write, bare mark or claim from a client. The client refuses them from its method table, which is empty until an open's answer brings it (2.7). The server is to refuse one sent anyway.
@@ -212,8 +195,7 @@ What follows is what every method gets (step A9 of section 6). The point on read
 
 ### 2.9 Config
 
-**Built** (`config-cascade.1` to `.3`; 5.7). One file, [server/config.ts](../server/config.ts), reads flags, `FERO_` variables and `fero.opt` files. Each key names the layers that may carry it; one met elsewhere, or a process key unlike this process's, is refused `config`. An app calls no entry of its own for them: they are read at each open (V5-95).
-
+**Built** (`config-cascade.1` to `.3`): [CONFIG.md](CONFIG.md), 5.7. An app calls no entry of its own for keys: they are read at each open (V5-95).
 ### 2.10 The test world
 
 **Not built yet.** The world itself is slice 1's ([world/README.md](../world/README.md)). Slice 4 adds:
@@ -266,7 +248,7 @@ Open: how a one-box store deletes only if equal, which needs a lock where its cr
 
 - **No cargo.** The list, a write's steps and a call run again read the files alone. The proof that a recording is whole replays the kernel through the WASM build of `sim`, which gains one export, `real_replay`: a life's `node-<E>-<k>` files and each kernel thread's tape, each replayed alone, then the line's view made again from the front thread's record (SHELL 2.9, 2.15). So the package carries `debug/` and one `.wasm` file.
 - **Calls on a real run** need nothing new on the tape: each is held to its own order of events. They need the run's stream id drawn from the call (pick 9), and `ctx`'s ids and times as 2.7 has them.
-- **The last call.** **Built.** An error nothing catches ends the server's process (7.3 item 30); the shell first stops the server cleanly, so the tape keeps the call that threw it (SHELL 2.8).
+- **The last call.** **Built** (SHELL 2.8; 7.3 item 30).
 - **A call tree.** Running a call again runs the calls it made and those that made it. Each callee's new end is fed to its caller until nothing moves, with a cap on the passes that names what did not settle.
 - **Repeatable or not.** Each call is run twice first; the words are the owner's (7.3 item 5).
 
@@ -297,7 +279,7 @@ What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any
 3. **An expiry and a remove that fero made.** Built (5.13): record kind 3 with a reason byte, `ttl`, `max`, `where` or `session`. An entry of `changes()` is to show the reason.
 4. **A room write's `ASK`.** Built (5.9).
 5. **`CREDIT`** (7.6). Built (5.19 pick 1): its fields stay, sub number 0 the link and the count bytes. A write's answer carries its group's grant (V5-99).
-6. **Mode 2 over a link and selector 4** (7.6 field 4, 11.8). Not drawn: the start as a version, a cursor, a count back or a time; the end place. And for `get({ fresh: true })`, a flag on a selector 3 `SUB` that makes the copy wait for a read index first.
+6. **Mode 2 over a link and selector 4** (7.6 field 4, 11.8): 5.20 pick 1. Not drawn: for `get({ fresh: true })`, a flag on a selector 3 `SUB` that makes the copy wait for a read index first.
 7. **The method table** (7.5 field 12 part 4, and field 11). Not drawn: the names, each with its declared place and kind, and the table's version.
 8. **A drop.** Not drawn: an ask kind of its own; a system body code in SHAPES 8 for the drop entry and the last home entry; `END` code `end` on each subscription of a dropped group, one of the codes a client acts on by itself (11.7); and code 92, `closed`, on an `ANSWER`. No byte in the dir: a copy that was down asks the store.
 9. **A WebSocket frame.** Settled: one frame a binary message.
@@ -314,7 +296,7 @@ Slice 4 holds **160 rules, its cap** ([card 0023](cards/0023-methods-act-alone.m
 1.1 has each rule's part and section. The code that holds a rule carries its id. Before the slice closes, each of its rules is switched off in turn, where it can be, and at least 85 % of them must turn a test red.
 ## 5. What is built, and its tests
 
-5.1 to 5.4 say how the whole slice is tested; most of that is not built yet. 5.5 to 5.18 hold one built part each, and 5.19 a frame: how it works, the picks that keep it so, and its tests. A **pick** is a choice with its reason. Code and tests cite a pick by its number.
+5.1 to 5.4 say how the whole slice is tested; most of that is not built yet. 5.5 to 5.18 hold one built part each, 5.19 a frame as built, and 5.20 one before its code: how it works, the picks that keep it so, and its tests. A **pick** is a choice with its reason. Code and tests cite a pick by its number.
 
 ### 5.1 The world
 
@@ -919,6 +901,11 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 - **A link with no `CREDIT` costs what it did** (callgrind, `tests/count.rs`, against c33c1c3c). Met, and against v5 747ac3b4: `step` 35,244 to 35,232, `seal` 11,641 to 11,612; a frame out 3,920 to 3,919, in 4,914–4,923 to 4,931–4,937 (5 to 10 the look for a `CREDIT`, the rest `wire`'s reading of one); a credited one 8,499–8,602.
 - **Recorded, not bars**: a reader that stops for 1, 10 and 60 s under PERF-11's writer: its time to catch up, whether it skipped, its picture's bytes, and the most memory the server holds for it. Read on 64 links: at 1 s no skip, live in about 1 s, the server at most 112 MB; at 10 and 60 s a skip (at 60 s all 64), 11.1 and 11.8 MB of pictures a link, live 5 s after waking, at most 325 and 342 MB. v5 at 60 s: links cut, 1,146 MB.
 
+### 5.20 The log over a link
+
+On a page of its own, [LOG.md](LOG.md): A6's frame, before its code, with its picks, tests and lines under the same numbers.
+
+
 ## 6. Order of work
 
 Each step has a short code, which comments, tests and other pages use.
@@ -947,7 +934,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
 | A5 | P4's reading (5.19's lines) | P4 by `turns.sh` | a filled run's second life opening on v5 |
-| A6 | the log over a link, positions, `changes()` with a remove's `reason`, the commit object (2.4) | `log`; `log-exact` | |
+| A6 | the log over a link, positions, `changes()` with a remove's `reason`, the commit object (5.20) | `log`; `log-exact` | |
 | A7 | reads, but for the versions of 5.5 (2.5) | the client's tables; `fresh` at a leader | A6, AD; slice 2's settings record for `open.5` |
 | A8 | `methods-only` by the server that receives the write (7.2 item 22); a row past 64 MiB refused where it is issued (`write-surface.4`'s row half, 5.10); a write's `timeout` option (2.6) | the client's and the server's tables | A9's method table |
 | A9 | methods in full (2.7): the method table; reads, `touch`, `set(fn)` and own-group room writes in a handler (7.2 items 20 and 28); `ctx.now()` and `ctx.id()`; the run's stream; leases. Then a method on a row or a partition as a step (2.17) | `methods` for TEST-09; J12, the server page's test of `ctx.now()` and `ctx.id()`; `steps` and `alone` | A7; for the step, A4's hold and AN |
@@ -977,7 +964,6 @@ A6 is next: A7 and A9 wait on it. A9 can be built in two halves: 2.7 first, and 
 The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is the plan a step writes, with its tests, before its code.
 
 - **3. The hold's clock** (`app-judging.4`): a time tied to the watchdog's wait (slice 2). Closes at A4's frame.
-- **4. A start by time before group segments** (2.4): a search over the journal's rows for the group. Closes at A6, or moves to A13 if slice 2 is built by then.
 - **5. The bounds of the WebSocket upgrade** (2.11): 8 KiB and 2 s. Closes at A12's frame.
 - **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
@@ -1002,6 +988,7 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).
+- **4.** A start by time before group segments: a search over the group's log (5.20 pick 6).
 - **2.** The grant's first rule (5.19 picks 7 and 11).
 - **14.** The rules no world draws are pinned `undrawn` (`crates/sim-run/tests/kernel.rs`), each biting in the kernel's own tests.
 - **16.** A plain field write's row is checked, and a merge's (5.16 pick 5).
@@ -1052,6 +1039,11 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **33. What the 512 counts** (5.19 pick 9). API.md: 512 waiting "on top of" a client's grant. Built: 512 unanswered, those sent among them, so it refuses sooner. Lean: as built, one bound on memory.
 - **34. What users see of credits** (5.19 pick 13). Lean: nothing new. Other ways: a link's pauses and skips in its health row (SHAPES 10.5), a group's grant in `f.cluster`. Before A10.
 
+- **35. The words of `changes()`** (5.20), the builder's: the hints of `bad-position` (another partition's version, a version or count back on a wider lens, a number that is no count back, a `Date` that is not valid), of `bad-cursor` and `expired` on a log read, of `credit`'s `bad-arg`, and of `past()` and `scan()`, still `no-such-method`.
+- **36. What `credit` takes** (5.20 pick 8). API.md: a `Size`, "1 MB by default". Lean: 1 KB is 1,024 bytes, as 5.19 reads the queue's 64 MB; 1 MiB unset, 64 KiB to 64 MiB *(a guess)*, else `bad-arg`. The other ways: 1 KB as 1,000, or a number of bytes too. Before A6's client step.
+- **37. What `c.recs()` gives where no record made the commit**: a first commit, and a skip's picture (5.20 pick 11). Lean: each row put as a whole-row set and each row gone as a remove, as `data` 5's first call gives them. The other ways: an empty list, or a throw that names the picture. Before A6's client step.
+- **38. Where `changes()` may part from API.md** (5.20 pick 9). API.md has every open hold this process's later writes to its selection until it is answered, and so it is to be built (`changes.1`). A reader that starts at a place before now reads on to the log's end and sees those writes anyway, while a long search holds them toward their 10 s deadline. Lean: hold only for a reader that starts or ends at now or counts back. And `e.rec` is shared by the readers of one `SUB`, not by every reader; lean: so. Before A6's client step.
+
 Answered, and cited by number: 1, steps beside slice 2 (V5-66); 32, a write's grant in each answer (V5-99); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72).
 
 ### 7.4 Edits to other pages
@@ -1060,6 +1052,8 @@ Still to make, each with its step:
 - **[SHAPES](SHAPES.md) 8** (and `HELLO` field 9 in 7.3): the fold version entry names `data`'s build id, as `fold-version.2` says, not its schedule version. Before slice 2 builds the entry.
 - **server/DESIGN.md**: J12 gets its site (A9).
 - **[RECORDER](RECORDER.md) 2.8**: a run's stream drawn from its call, a live tape's call, and reads stepped as the replay walks (A9).
+- **[SHAPES](SHAPES.md) 7.6 and 10.4**: selector 4's body, a `SNAP` in mode 2, a sub's `CREDIT`; kind 21's link and the window asks (A6's first step).
+- **client/DESIGN.md 2.10 and 2.11, server/DESIGN.md 2.11 and SHELL**: what they say of log reads as not built, as A6 lands.
 - **client/DESIGN.md 2.11**: each line of its list of what is left out goes as its step lands.
 - **`tools/walls.mjs` (wall 7), `tools/clock-lint.mjs` and client/DESIGN.md 1** forbid `FinalizationRegistry`, which `link-ends.6`'s line in development needs. Either one file may name it, or the rule changes, which is a card (A7).
 - **`tools/walls.mjs`** and CLAUDE.md's layout: the `debug/` folder (A15).
