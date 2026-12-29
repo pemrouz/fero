@@ -320,7 +320,7 @@ A cursor is each slot's position as the server gave it, never a count of what ca
 
 #### The link's credit
 
-[SURFACE.md](../spec/SURFACE.md) 5.19 picks 1 and 6. A link's first `CREDIT`, put just before its first `SUB`, is its window, W: 2 MiB (`WINDOW`, `flow`'s `FRAME_BUDGET`), fixed (`subscribe.33`). A link that carries no `SUB`, as the line's or a directory's, sends none. Each of `flow`'s messages (`SNAP`, `DELTA`, `END`) counts from its verb to its end. Its bytes are freed once its frame's fold has returned, the sinks it called included (`subscribe.17`), and a late one is freed as it is dropped, so a sub that left a server leaves no credit there (`subscribe.19`). The link keeps one count (`freed`), with no allocation a message. At each drain it puts a `CREDIT` of that count, last in its frame: between frames the count is all the link was sent, so a turn that freed bytes sends one; a drain from inside a sink sends it once it reaches a quarter of W. A link that ends takes its count with it; a new link, to the same address too, starts with its window. The server in this checkout paces nothing by it: Node passes over a `CREDIT` (pick 2 is not built).
+[SURFACE.md](../spec/SURFACE.md) 5.19 picks 1 and 6. A link's first `CREDIT`, put just before its first `SUB`, is its window, W: 2 MiB (`WINDOW`, `flow`'s `FRAME_BUDGET`), fixed (`subscribe.33`). A link that carries no `SUB`, as the line's or a directory's, sends none. Each of `flow`'s messages (`SNAP`, `DELTA`, `END`) counts from its verb to its end. Its bytes are freed once its frame's fold has returned, the sinks it called included (`subscribe.17`), and a late one is freed as it is dropped, so a sub that left a server leaves no credit there (`subscribe.19`). The link keeps one count (`freed`), with no allocation a message. At each drain that freed bytes it puts a `CREDIT` of that count, last in its frame, a drain from inside a sink too, of what was freed before it; a link that put no window sends none, so `subscribe.33` off sends no `CREDIT` at all. A link that ends takes its count with it; a new link, to the same address too, starts with its window. The server paces the link by it: its link thread keeps the count and holds `flow`'s frames past W (pick 2); Node passes over a `CREDIT`.
 
 #### The handover
 
@@ -645,7 +645,7 @@ Rules with a half elsewhere:
 - Kernel's page: `client-sessions.5`, `.7`, `stream-numbers.6`, `.9`, `fold-all.1`, `presence-rows.5`.
 - Deriver's page: `subscribe.21`, `.22`.
 - One half in `client/` and one in `flow`: `subscribe.27`, `.37`, `.41`.
-- One half in `client/` and one in `io` or `flow` not built yet ([SURFACE.md](../spec/SURFACE.md) 5.19): `subscribe.17`, `.19`, `.33`, `.34`.
+- One half in `client/` and one in `io` or `flow` ([SURFACE.md](../spec/SURFACE.md) 5.19): `subscribe.17`, `.19`, `.33`, `.34`.
 
 `world.1`'s client half is `binds` in [world.ts](src/world.ts), the one client file that may ask what a world binds; the open on Node reads it (2.2). The write surface's later ids (`write-surface.4` to `.9`, `.12`, `.14`, `.15`, `srchi-marks.15`, `field-records.2`, `get.3`, `connect.9`) are designed in [SURFACE](../spec/SURFACE.md) 5.5 to 5.13.
 

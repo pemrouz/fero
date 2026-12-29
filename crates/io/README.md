@@ -41,7 +41,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `dials.rs` | the dials' test switch, read by `bare` and the addon's test build |
 | `bin/bare.rs`, `bin/load.rs` | the two programs below |
 
-Three cargo features, none in a build that ships: `switch` (rule markers can go off), `pins` (the addon reads `line.rs`'s `FERO_PINS_` switches) and `tls-timing` (`rustls` under the links, 2.11).
+Four cargo features, none in a build that ships: `switch` (rule markers can go off), `pins` (the addon reads `line.rs`'s `FERO_PINS_` switches), `tls-timing` (`rustls` under the links, 2.11) and `peaks` (the most a credited link held, and `flow`'s, for `tests/e2e_credit.rs`; the tests turn it on through their dev-dependencies).
 
 ## Run a server and a client by hand
 
@@ -105,7 +105,8 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `procs.rs`, `restore.rs` | the lock between real processes; restores and read-backs |
 | `crash.rs` | a journal writer killed at drawn moments loses no row a mark covered |
 | `links.rs` | the links' rows under TLS, and out of handles |
-| `credit.rs` | P2: a client link's window and count, forms 13 and 14 under `one`, `group` and `shared`, a link with no `CREDIT` cut at 8 MiB, a credited watcher |
+| `credit.rs` | P2: a client link's window and count, forms 13 and 14 under `one`, `group` and `shared`, the close's `END`s, a link with no `CREDIT` cut at 8 MiB, a credited watcher |
+| `e2e_credit.rs` | P2 end to end: a slow reader of a real server under `one`, `group` and `shared`, paced, skipping, its rows a fresh picture's, the memory held for it bounded |
 | `dirhost.rs` | a server hosts the directory and announces to it; another takes the host's place; a lookup's round trip, timed and ignored |
 | `server.rs`, `line.rs` | one server's threads in this process; the same driven as the addon drives it |
 | `shared.rs` | the rows of several kernel threads again, on shared ones (`IO_GROUP_ROW=<name>` runs one) |
