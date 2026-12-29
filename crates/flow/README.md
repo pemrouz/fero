@@ -220,7 +220,8 @@ above.
 ## Tests
 
 `tests/plants.rs` runs the F-flow event table (`tests/common/rows.rs`, the
-log read's rows in `tests/common/log.rs`, a paused link's in
+log read's rows in `tests/common/log.rs` and `tests/common/found.rs`
+(the rows the test world found), a paused link's in
 `tests/common/pause.rs`, and question 27's in
 `tests/common/cut.rs`, which join each picture's cut rows as a client
 does, strictly, and run 300 seeded pictures of rows of many sizes, values

@@ -52,7 +52,7 @@ fn every_row_is_green_and_each_marker_bites() {
     let plants = Plants {
         src: concat!(env!("CARGO_MANIFEST_DIR"), "/src"),
         plants: PLANTS,
-        tables: &[common::rows::ROWS, common::churn::ROWS, common::pause::ROWS, common::log::ROWS],
+        tables: &[common::rows::ROWS, common::churn::ROWS, common::pause::ROWS, common::log::ROWS, common::found::ROWS],
         ..Plants::NONE
     };
     plants.check();
