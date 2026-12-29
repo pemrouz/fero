@@ -895,7 +895,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 - **The world**, another lane's, as a patch to `world/` and `crates/sim`: the stand-in's count and forms; the `slow` link (client DESIGN 7.2 item 1); 5.1's `pace`, W drawn from 0 to 64 KiB. Monitors: `credit` (5.1); `skip`, a reader's rows after a skip are the server's at its picture's place. Seeds 1 to 200 twice, the same lines; each plant it can make turns a seed red.
 
 **The lines**, set before any run, and read *(measured)* after v5 747ac3b4's merge:
-- **PERF-09, PERF-11 and P4** by `perf/pins/turns.sh` against a kept base of v5 (e4f83a78): each middle no worse than the base's worst, three runs. PERF-11 also with credits on (`load --credit`), its middle no worse than the same build's worst without, in one sitting. PERF-09 met in one sitting (249,106 against 235,284) and missed in another (243,977 against 247,913); PERF-11 met in both (1,233,192 against 1,198,584), and with credits (1,226,056 against 1,188,920). P4 not read: on v5 747ac3b4 a filled run's second life does not open.
+- **PERF-09, PERF-11 and P4** by `perf/pins/turns.sh` against a kept base of v5 (e4f83a78): each middle no worse than the base's worst, three runs. PERF-11 also with credits on (`load --credit`), its middle no worse than the same build's worst without, in one sitting. PERF-09 met in one sitting (249,106 against 235,284) and missed in another (243,977 against 247,913); PERF-11 met in both (1,233,192 against 1,198,584), and with credits (1,226,056 against 1,188,920). P4, read once the pins start each run on a fresh store (v5 e5a7fd6c): its calls' middle 1.1235 ms against 1.3445 and its sum's 1.0935 against 1.3095 met; its plain case's 0.5615 against 0.5255 missed, above the base's in each round; one run of the tip's nine void (its tape blocked once at a stop). Whether that miss is credits' or v5's own is read next against v5 747ac3b4's build.
 - **`kernel-vs-best`**: every line as before, PK1 and PK2 over, as accepted. Against v5 747ac3b4, two runs each in one folder: PK1 to PK5 over on both alike; PK6 over on the tip alone, 1.285 and 1.310 against 1.239 and 1.243 (bar 1.268), its counts equal (5,195 a record against 5,205).
 - **A plain write's count**: within 5 instructions of the base (V5-70 item 3, V5-73), as 5.13 counts it, V5-99's field too. Met *(counted)*: −0.06 to +0.25; at Node's door the field costs 44.2 a write (`Node::run`).
 - **A link with no `CREDIT` costs what it did** (callgrind, `tests/count.rs`, against c33c1c3c). Met, and against v5 747ac3b4: `step` 35,244 to 35,232, `seal` 11,641 to 11,612; a frame out 3,920 to 3,919, in 4,914–4,923 to 4,931–4,937 (5 to 10 the look for a `CREDIT`, the rest `wire`'s reading of one); a credited one 8,499–8,602.
@@ -920,7 +920,7 @@ Each step has a short code, which comments, tests and other pages use.
 - A3, all but the row below: rooms (5.9); ttl, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17); streams (5.18).
 - A8, all but the row below: `too-large`, the root, `set(fn)`, the write queue's limit, and `methods-only` on a client (5.10).
 - One notice a row a take (5.15).
-- A5, but for P4's reading: credits and pacing (5.19).
+- A5, but for P4's plain case, which missed: credits and pacing (5.19).
 - AD, in `data` 5 (2.15), all but the schedule version's raise: the lens, paths found by key, two levels, bytes a row, owned views, the commit object and versions in the diff, three fixes and the build id. fero pins it in [tools/data.mjs](../tools/data.mjs).
 
 **Not built yet:**
@@ -933,7 +933,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A2 | `shape-rule.1` (7.2 item 13); a merge as a batch's item (7.2 item 17); `op.max` and `op.min` on texts, `op.push` and `op.now` (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
 | A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
-| A5 | P4's reading (5.19's lines) | P4 by `turns.sh` | a filled run's second life opening on v5 |
+| A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
 | A6 | the log over a link, positions, `changes()` with a remove's `reason`, the commit object (5.20) | `log`; `log-exact` | |
 | A7 | reads, but for the versions of 5.5 (2.5) | the client's tables; `fresh` at a leader | A6, AD; slice 2's settings record for `open.5` |
 | A8 | `methods-only` by the server that receives the write (7.2 item 22); a row past 64 MiB refused where it is issued (`write-surface.4`'s row half, 5.10); a write's `timeout` option (2.6) | the client's and the server's tables | A9's method table |
