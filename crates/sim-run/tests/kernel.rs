@@ -63,11 +63,11 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // nothing. Node's ids, in its own files, reach no group table: each is
     // pinned as turning none red, and bites in a switched copy of
     // `tests/node.rs`, `tests/tape.rs`, `tests/sessions.rs`,
-    // `tests/members.rs`, `tests/announce.rs` or `tests/credit.rs` instead (the kernel's README, "Node, the tape and
+    // `tests/members.rs`, `tests/announce.rs`, `tests/credit.rs` or `tests/log.rs` instead (the kernel's README, "Node, the tape and
     // the links"; no world runs a directory yet). The source has a
     // folder, `src/consensus/`, walked too; its ids are Node's, and bite in
     // a switched copy of `tests/raft_door.rs`.
-    let node_only: [&str; 30] = [
+    let node_only: [&str; 31] = [
         "admission-credits.3",
         "client-sessions.14",
         "cluster-version.1",
@@ -95,6 +95,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "soft-directory.1",
         "soft-directory.3",
         "soft-directory.5",
+        "subscribe.34",
         "subscribe.4",
         "subscribe.6",
         "writer-time.6",
