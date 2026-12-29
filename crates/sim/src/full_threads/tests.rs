@@ -801,7 +801,10 @@ fn two_threads_full() -> (Small, u32) {
     let _ = s.line(0, &Event::HandIn(&own));
     s.send(link, &[write(1, "orders", &[&part(0)], 5, 1), write(2, "orders", &[&part(1)], 6, 1)]);
     s.run(30);
-    assert_eq!(s.codes(link), [(1, DONE), (2, DONE)]);
+    // Each group's thread answers its own write; either may be first.
+    let mut codes = s.codes(link);
+    codes.sort_unstable();
+    assert_eq!(codes, [(1, DONE), (2, DONE)]);
     assert_eq!(s.turned, [], "one wake until a take");
     assert_eq!(s.w().servers[0].hub.woken, [1, 2].into(), "both threads woke");
     (s, link)
