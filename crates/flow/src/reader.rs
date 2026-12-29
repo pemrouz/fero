@@ -491,9 +491,10 @@ impl Links {
 
     /// Node's `LogFrom` for a reader whose start is looked for: the first
     /// index of the part asked. A top part from the log's start is the
-    /// end of the walk: a count back too far starts there if the log was
-    /// never cut, and ends `expired` if it was (`log-reader.3`); a version
-    /// it did not meet ends `expired`.
+    /// end of the walk: a count back too far, or a walk below a row for
+    /// the lens's whole value, starts there if the log was never cut where
+    /// the reader reads (`cut` false), and ends `expired` if it was
+    /// (`log-reader.3`); a version it did not meet ends `expired`.
     #[inline(never)]
     pub(crate) fn seek_from(&mut self, link: LinkId, sub: u64, first: u64, cut: bool, fx: &mut Effects) -> bool {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return false };
@@ -509,8 +510,11 @@ impl Links {
                 self.probe(link, sub, fx);
             }
             Find::Version(..) => self.log_expired(link, sub, no, fx),
-            // Below a row, the walk met the log's start first.
-            Find::Whole(_) => self.started_at(link, sub, first, fx),
+            // Below a row, the walk met the log's start first: the lens's
+            // whole value is there if the log was never cut where the reader
+            // reads, else it is gone, as for a count back too far.
+            Find::Whole(_) if !cut => self.started_at(link, sub, first, fx),
+            Find::Whole(_) => self.log_expired(link, sub, no, fx),
             _ => {
                 // A plain value the walk met last counts: nothing was before.
                 if let Some((at, _, _, met)) = k.pending.take() {

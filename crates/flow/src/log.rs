@@ -112,12 +112,15 @@ impl Links {
         seqs: &[u64],
         fx: &mut Effects,
     ) {
-        if self.seek_from(link, sub, first, !slots.is_empty(), fx) {
+        // A row's reader over a link reads its own slot alone (`log-reader.6`):
+        // a cut of other slots alone takes nothing it reads.
+        let Some(s) = self.subs.get(&(link, sub)) else { return };
+        let own = (s.selector == PARTITION).then_some(s.key_slot);
+        if self.seek_from(link, sub, first, slots.iter().any(|&c| own.is_none_or(|o| o == c)), fx) {
             return;
         }
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
-        // A row's reader over a link reads its own slot alone (`log-reader.6`).
-        let (no, own) = (s.group, (s.selector == PARTITION).then_some(s.key_slot));
+        let no = s.group;
         let (State::Log, Some(f)) = (s.state, s.feed.as_mut()) else { return };
         // A feed from an index is fed from it, or the log no longer holds
         // it.
@@ -177,15 +180,12 @@ impl Links {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let no = s.group;
         let (State::Log, Some(f)) = (s.state, s.feed.as_mut()) else { return };
-        let Some(next) = f.next else {
+        // A feed not begun, or an entry past the next one, is out of order.
+        let Some(next) = f.next.filter(|&n| applied <= n) else {
             self.retry(link, sub, no, fx);
             return;
         };
         if applied < next {
-            return;
-        }
-        if applied > next {
-            self.retry(link, sub, no, fx);
             return;
         }
         f.next = Some(next + 1);

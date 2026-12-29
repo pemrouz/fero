@@ -762,6 +762,7 @@ pub const ROWS: Table = &[
     ("a_reader_ends_at_each_end", a_reader_ends_at_each_end),
     ("a_time_search_reads_an_empty_entry_as_the_next", a_time_search_reads_an_empty_entry_as_the_next),
     ("a_row_reader_past_the_cut_in_its_slot_reads_on", a_row_reader_past_the_cut_in_its_slot_reads_on),
+    ("a_walk_that_meets_a_cut_ends_expired", a_walk_that_meets_a_cut_ends_expired),
     ("a_reader_past_the_log_or_of_another_partition", a_reader_past_the_log_or_of_another_partition),
     ("a_count_back_on_a_field_counts_its_changes", a_count_back_on_a_field_counts_its_changes),
     ("a_walk_back_holds_one_top_part", a_walk_back_holds_one_top_part),
@@ -1180,6 +1181,42 @@ fn field_log(ring_cap: u64) -> (Links, Vec<(u64, Vec<u8>)>) {
         rec_at(9, "u1", &[], &int(6)),
     ];
     logged(ring_cap, &["u1", "u2"], &recs)
+}
+
+/// A walk that meets the log's start: below a row, for the lens's whole
+/// value from a place before now, it ends `expired` where the log was cut
+/// in the reader's slot, since the value is gone, whether the place lies
+/// below the cut or only the value does; a count back too far does too.
+/// Where the cut holds other slots alone, both start at the log's start.
+/// Red when the walk below a row starts at the log's start past a cut
+/// (it skips what was cut without a word), or when a cut of another slot
+/// ends a row's reader.
+fn a_walk_that_meets_a_cut_ends_expired() -> Result<(), String> {
+    let lens = (&["u1"][..], &["a"][..]);
+    let cut = [(slot("u1"), 3), (slot("u2"), 1)];
+    for (start, cursor) in [(Start::Place, 1), (Start::Place, 5)] {
+        let (mut l, log) = field_log(1);
+        let fx = reader(&mut l, 1, lens, start, Until::Never, &[(slot("u1"), cursor)]);
+        let (seqs, _, end) = got(&serve_with(&mut l, &fx, &log[4..], &cut, 2, &field_rows())?, 1);
+        check(seqs.is_empty() && end == Some(EXPIRED), &format!("from {cursor} past the cut: {seqs:?} then {end:?}"))?;
+    }
+    // The whole value above the cut: read as without it.
+    let (mut l, log) = field_log(1);
+    let fx = reader(&mut l, 1, lens, Start::Back(1), Until::Never, &[]);
+    let (seqs, _, end) = got(&serve_with(&mut l, &fx, &log[4..], &cut, 2, &field_rows())?, 1);
+    check(seqs == [9] && end.is_none(), &format!("a count back of 1 past the cut: {seqs:?} then {end:?}"))?;
+    // u2's two records alone are cut: u1's reader misses nothing.
+    let recs = [rec_at(1, "u2", &[], &int(1)), rec_at(2, "u2", &[], &int(2)), rec_at(1, "u1", &[], &int(3))];
+    let recs = [&recs[..], &[rec_at(2, "u1", &["a"], &int(4))]].concat();
+    for (lens, start, cursor) in
+        [((&["u1"][..], &[][..]), Start::Back(5), &[][..]), (lens, Start::Place, &[(slot("u1"), 0)][..])]
+    {
+        let (mut l, log) = logged(1, &["u1", "u2"], &recs);
+        let fx = reader(&mut l, 1, lens, start, Until::Never, cursor);
+        let (seqs, _, end) = got(&serve_with(&mut l, &fx, &log[2..], &[(slot("u2"), 2)], 2, &[])?, 1);
+        check(seqs == [1, 2] && end.is_none(), &format!("{start:?}, u2 cut alone: {seqs:?} then {end:?}"))?;
+    }
+    Ok(())
 }
 
 /// A group of the partitions `keys`, a ring of `ring_cap`, that applied
