@@ -28,7 +28,7 @@ use crate::common::{
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use flow::{Cause, Dials, GroupNo, LinkId};
+use flow::{Ask, Cause, Dials, GroupNo, LinkId};
 use kernel::{
     name_hash, Feed, FlowFault, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Notice, Row, RowBody, Tape,
     BAD_SHAPE, ENDED, WRONG_PROJECT,

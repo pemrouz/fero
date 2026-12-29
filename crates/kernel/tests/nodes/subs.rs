@@ -431,7 +431,7 @@ fn n_flow_a_reader_below_the_ring_is_fed_the_log() {
     let b: Vec<Vec<u8>> = (1..4).map(|n| t.commit(3, &p, n)).collect();
     let s = slot(&p);
     t.call3(&reader(3, &[(s, 0)]));
-    let feed = |sub, next, owed| Feed { link: 0, sub, resource: 1, group: 0, to: 4, next, owed };
+    let feed = |sub, next, owed| Feed { link: 0, sub, resource: 1, group: 0, to: 4, next, owed, ask: Ask::From(0) };
     assert_eq!(t.feeds(), [feed(3, None, true)]);
     t.log(3, LogRead::From { first: 2, cut: &[] });
     assert_eq!(t.feeds(), [feed(3, Some(2), false)]);
@@ -628,7 +628,7 @@ fn n_flow_a_feed_ends_at_an_end_and_starts_fresh_at_a_sub() {
     let p = part(0);
     let b: Vec<Vec<u8>> = (1..4).map(|n| t.commit(3, &p, n)).collect();
     let s = slot(&p);
-    let feed = |next, owed| Feed { link: 0, sub: 3, resource: 1, group: 0, to: 4, next, owed };
+    let feed = |next, owed| Feed { link: 0, sub: 3, resource: 1, group: 0, to: 4, next, owed, ask: Ask::From(0) };
     t.call3(&reader(3, &[(s, 0)]));
     t.call3(&end_msg(3));
     assert_eq!(t.feeds(), [], "an END ends the feed");
@@ -674,7 +674,10 @@ fn n_flow_a_second_need_log_moves_the_feed_and_owes_a_log_from() {
     t.call3(&reader(3, &[(slot(&p), 0)]));
     t.log(3, LogRead::From { first: 2, cut: &[] });
     t.commit(3, &p, 4);
-    assert_eq!(t.feeds(), [Feed { link: 0, sub: 3, resource: 1, group: 0, to: 5, next: Some(2), owed: true }]);
+    assert_eq!(
+        t.feeds(),
+        [Feed { link: 0, sub: 3, resource: 1, group: 0, to: 5, next: Some(2), owed: true, ask: Ask::From(0) }]
+    );
     t.done();
 }
 
@@ -694,7 +697,10 @@ fn n_flow_a_log_from_past_the_next_index_moves_the_feed() {
     t.log(3, LogRead::From { first: 2, cut: &[] });
     t.commit(3, &p, 4);
     t.log(3, LogRead::From { first: 3, cut: &[(s, 1)] });
-    assert_eq!(t.feeds(), [Feed { link: 0, sub: 3, resource: 1, group: 0, to: 5, next: Some(3), owed: false }]);
+    assert_eq!(
+        t.feeds(),
+        [Feed { link: 0, sub: 3, resource: 1, group: 0, to: 5, next: Some(3), owed: false, ask: Ask::From(0) }]
+    );
     t.done();
 }
 

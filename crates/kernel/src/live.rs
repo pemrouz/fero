@@ -21,7 +21,7 @@ use alloc::collections::btree_map::Entry as Slot;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
-use flow::{Cause, Effect, GroupNo, GroupOpts as FlowOpts, Input as FlowIn, LinkId, Took};
+use flow::{Ask, Cause, Effect, GroupNo, GroupOpts as FlowOpts, Input as FlowIn, LinkId, Took};
 use rule::rule;
 use wire::batch::Checked;
 use wire::flow::{put_end, BACKPRESSURE};
@@ -113,6 +113,8 @@ pub struct Feed {
     pub next: Option<u64>,
     /// Whether a `LogFrom` is owed: one is given at each `NeedLog`.
     pub owed: bool,
+    /// Which entries below `to` it asks for (spec/LOG.md pick 5).
+    pub ask: Ask,
 }
 
 /// A fault `flow` gave: Node gave it what it cannot take.
@@ -348,17 +350,14 @@ impl Node {
                     put_ended(&mut self.local, sub, code, earliest.map(|s| fx.places(s)));
                 }
                 Effect::NeedPicture { link, sub, group } => self.picture(link, sub, group),
-                Effect::NeedLog { link, sub, group, to } => {
-                    let fresh = Feed {
-                        link: link.no,
-                        sub,
-                        resource: u64::from(group.res),
-                        group: group.group,
-                        to,
-                        next: None,
-                        owed: true,
-                    };
+                Effect::NeedLog { link, sub, group, to, ask } => {
+                    let (res, group) = (u64::from(group.res), group.group);
+                    let fresh = Feed { link: link.no, sub, resource: res, group, to, next: None, owed: true, ask };
+                    // Another ask, or a top part, is a feed of its own.
                     let f = self.feeds.entry((link.no, sub)).or_insert(fresh);
+                    if f.ask != ask || ask == Ask::Top {
+                        *f = fresh;
+                    }
                     f.to = f.to.max(to);
                     f.owed = true;
                 }

@@ -70,17 +70,22 @@ pub(super) fn offer(c: &mut Conn, link: u32, from: u64, f: Outgoing) -> Option<O
 
 /// A `CREDIT` read on the link, by its body: the link's first is its
 /// window; each later one frees bytes, one past `out` setting it to 0, and
-/// what then fits goes. A log reader's own is no link's (spec/LOG.md pick
-/// 8).
-pub(super) fn told(c: &mut Conn, link: u32, body: &[u8]) {
-    let Ok(bytes) = wire::flow::credit(body) else { return };
+/// what then fits goes. A log reader's own is no link's: true, it goes on
+/// to the sub's thread (spec/LOG.md pick 8).
+pub(super) fn told(c: &mut Conn, link: u32, body: &[u8]) -> bool {
+    let bytes = match wire::flow::sub_credit(body) {
+        Ok((0, bytes)) => bytes,
+        Ok(_) => return true,
+        Err(_) => return false,
+    };
     let cr = c.credit.get_or_insert_with(Box::default);
     if !cr.windowed {
         (cr.windowed, cr.window) = (true, bytes);
-        return;
+        return false;
     }
     cr.out = cr.out.saturating_sub(bytes);
     drain(c, link);
+    false
 }
 
 /// Under `group`, kernel thread `t` was handed a `SUB` of the link, or

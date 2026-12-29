@@ -31,6 +31,7 @@ mod common;
 use alloc::collections::BTreeMap;
 
 use common::peers::{self, framed, hello, key_of, part, Peers, Raft};
+use kernel::flow::Ask;
 use kernel::hub::{Routed, Router, FRONT};
 use kernel::{name_hash, Feed, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 #[cfg(feature = "switch")]
@@ -276,7 +277,7 @@ fn a_remote_link_s_log_read_is_not_link_0_s() {
     assert_eq!(b.iter().map(|b| b.0).collect::<Vec<_>>(), [2, 3, 4], "three batches, from index 2");
     let s = wire::slot::slot_of(part(0).as_bytes(), 4095);
     t.step(NodeIn::Line(LineCall::Sub { link: LOCAL, message: &sub_msg(3, 0, true, &[(s, 0)]) }));
-    let owed = Feed { link: LOCAL, sub: 3, resource: 1, group: 0, to: 4, next: None, owed: true };
+    let owed = Feed { link: LOCAL, sub: 3, resource: 1, group: 0, to: 4, next: None, owed: true, ask: Ask::From(0) };
     assert_eq!(t.feeds(), [owed], "the local reader below the ring");
     let mut feeds = Vec::new();
     let remote = [LogRead::From { first: 2, cut: &[] }, LogRead::Past { index: 2, batch: &b[0].1, chain: b[0].2 }];

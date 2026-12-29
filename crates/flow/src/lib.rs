@@ -70,7 +70,7 @@ use wire::slot::SLOTS;
 use wire::value::Keys;
 use wire::Refused;
 
-pub use effect::{Cause, Effect, Effects, Piece, Records, Span};
+pub use effect::{Ask, Cause, Effect, Effects, Piece, Records, Span};
 pub use snap::{Picture, Took, PART_HEAD};
 
 use queue::{Item, Link};

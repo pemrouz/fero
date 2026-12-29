@@ -48,7 +48,7 @@ use wire::num::ix;
 use wire::{Refused, Version};
 
 use crate::delta::{is_system, slot_of};
-use crate::effect::{Cause, Effect, Effects};
+use crate::effect::{Ask, Cause, Effect, Effects};
 use crate::{GroupNo, LinkId, Links, State, EPOCH};
 
 /// A log reader's feed, while it reads below the ring.
@@ -94,7 +94,7 @@ impl Links {
         s.state = State::Log;
         s.feed = Some(Feed { to, next: None, started: false, cursor: seqs });
         g.join((link, sub), s.part());
-        fx.list.push(Effect::NeedLog { link, sub, group: no, to });
+        fx.list.push(Effect::NeedLog { link, sub, group: no, to, ask: Ask::From(0) });
     }
 
     /// Node's `LogFrom`: the log's first kept index, and each slot's last
@@ -211,7 +211,7 @@ impl Links {
             let (State::Log, Some(f)) = (s.state, s.feed.as_mut()) else { continue };
             if to > f.to {
                 f.to = to;
-                fx.list.push(Effect::NeedLog { link, sub, group: no, to });
+                fx.list.push(Effect::NeedLog { link, sub, group: no, to, ask: Ask::From(0) });
             }
         }
     }

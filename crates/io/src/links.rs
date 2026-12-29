@@ -1306,16 +1306,18 @@ impl Worker {
                             c.asked.insert(p.number, at);
                         }
                     }
+                    let mut on = false;
                     if c.up == Some(Role::Client) {
                         for p in parts.messages.iter().filter(|p| p.verb == wire::frame::CREDIT) {
-                            credit::told(c, link, parts.body(&frame, p));
+                            on |= credit::told(c, link, parts.body(&frame, p));
                         }
                     }
                     let marked = u64::try_from(forbidden.len()).unwrap_or(u64::MAX);
                     self.counts.forbidden.fetch_add(marked, Ordering::Relaxed);
-                    // A frame of `CREDIT`s alone stops here (5.19 pick 2): its
-                    // first made the link's credit.
-                    if c.credit.is_some() && parts.messages.iter().all(|p| p.verb == wire::frame::CREDIT) {
+                    // A frame of the link's `CREDIT`s alone stops here (5.19
+                    // pick 2): its first made the link's credit. One with a
+                    // log reader's goes on to its thread (spec/LOG.md pick 8).
+                    if !on && c.credit.is_some() && parts.messages.iter().all(|p| p.verb == wire::frame::CREDIT) {
                         continue;
                     }
                     if self.routing.is_none() {

@@ -42,7 +42,8 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use kernel::{Back, Restore, Row, RowBody};
+use kernel::flow::Ask;
+use kernel::{Back, Feed, Restore, Row, RowBody};
 use wire::tape::Group;
 use wire::Reader;
 
@@ -392,6 +393,64 @@ impl JournalReader {
         Ok(None)
     }
 
+    /// A piece of a group's log for a reader below `flow`'s ring
+    /// (spec/LOG.md pick 5), given the durable mark `mark`. A top part is
+    /// [`JournalReader::back`]'s, below `to`. A feed's is the entries from
+    /// its first (or from the feed's next, once fed) up, before `to`, at
+    /// most [`BACK_MOST`] bytes and at least one, read from the oldest
+    /// segment that holds them on, a segment past the piece passed by the
+    /// index, so a feed does not read the whole log again for each piece.
+    /// Below 1, the log holds nothing: an empty read whose first is `to`.
+    /// `None` when the journal does not hold the first under the mark.
+    ///
+    /// # Errors
+    /// As [`JournalReader::back`].
+    pub fn log(&mut self, a: &LogAsk, mark: u64) -> io::Result<Option<BackRead>> {
+        let f = &a.feed;
+        let (first, top) = match (f.owed, f.ask) {
+            (true, Ask::Top) => (1, true),
+            (true, Ask::From(from)) => (from.max(1), false),
+            (false, _) => (f.next.unwrap_or(1).max(1), false),
+        };
+        if f.to <= first {
+            return Ok(Some(BackRead { first: f.to, entries: Vec::new(), chains: Vec::new() }));
+        }
+        let b = Back { group: a.group, voter: 0, first, last: f.to - 1 };
+        if top {
+            return self.back(&b, mark);
+        }
+        let (mut kept, mut end) = (BTreeMap::new(), b.last);
+        for seg in self.segments(mark)? {
+            if let Some(spans) = self.index.get(&(seg.folder, seg.name.clone())) {
+                match spans.get(&key_of(b.group)) {
+                    Some(&(lo, hi)) if lo <= end && hi >= b.first => {}
+                    _ => continue,
+                }
+            }
+            for row in self.read_seg(&seg, mark)?.into_iter().filter(|r| r.group == b.group) {
+                match row.body {
+                    RowBody::Entry { index, term, batch } if (b.first..=end).contains(&index) => {
+                        kept.insert(index, (term, row.chain, batch));
+                    }
+                    RowBody::Cut { from } => drop(kept.split_off(&from)),
+                    _ => {}
+                }
+            }
+            end = bottom(&kept, end);
+            drop(kept.split_off(&(end + 1)));
+        }
+        let Some(&first) = kept.keys().next() else { return Ok(None) };
+        let (mut entries, mut chains) = (Vec::new(), Vec::new());
+        for (i, (term, chain, batch)) in kept.into_iter().take_while(|e| e.0 >= first) {
+            if i != first + wire::num::len64(&entries) {
+                break;
+            }
+            entries.push((i, term, batch));
+            chains.push(chain);
+        }
+        Ok(Some(BackRead { first, entries, chains }))
+    }
+
     /// The segments a read-back opened since the reader began: a view for
     /// tests.
     #[must_use]
@@ -492,6 +551,18 @@ pub enum ReadAsk {
     Restore(Restore, u64),
     /// A read-back.
     Back(Back, u64),
+    /// A piece of a group's log for a reader (spec/LOG.md pick 5).
+    Log(LogAsk, u64),
+}
+
+/// A reader's feed, as Node held it at the ask, and its group by the
+/// resource's id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LogAsk {
+    /// The feed.
+    pub feed: Feed,
+    /// Its group.
+    pub group: Group,
 }
 
 impl Weigh for ReadAsk {
@@ -507,6 +578,8 @@ pub enum ReadAnswer {
     Restore(Restore, Vec<Piece>),
     /// A read-back's entries.
     Back(Back, BackRead),
+    /// A piece of a group's log, or none held under the mark.
+    Log(LogAsk, Option<BackRead>),
     /// A read the journal could not answer: the process must stop, since
     /// a restore or a read-back left unanswered holds its copy for ever.
     /// It stops as `journal-unreadable` (132, SHELL 2.14).
@@ -745,7 +818,7 @@ pub fn answer_all(reader: &mut JournalReader, asks: Vec<ReadAsk>) -> Vec<ReadAns
         .iter()
         .filter_map(|a| match a {
             ReadAsk::Restore(r, mark) => Some((r.clone(), *mark)),
-            ReadAsk::Back(..) => None,
+            ReadAsk::Back(..) | ReadAsk::Log(..) => None,
         })
         .collect();
     let mut restored = if restores.is_empty() { Vec::new() } else { reader.restores(&restores) }.into_iter();
@@ -770,6 +843,12 @@ pub fn answer_all(reader: &mut JournalReader, asks: Vec<ReadAsk>) -> Vec<ReadAns
                     "the journal could not be read for a read-back: {e}"
                 ))),
             },
+            ReadAsk::Log(a, mark) => match reader.log(&a, mark) {
+                Ok(read) => ReadAnswer::Log(a, read),
+                Err(e) => ReadAnswer::Failed(Refused::journal_unreadable(format!(
+                    "the journal could not be read for a reader of the log: {e}"
+                ))),
+            },
         });
     }
     out
@@ -787,6 +866,25 @@ fn top(kept: &BTreeMap<u64, (u64, u64, Vec<u8>)>, b: &Back) -> Option<u64> {
         }
     }
     Some(b.first)
+}
+
+/// Where a feed's piece in `kept` ends: up from its first with no index
+/// missing, at the last entry before one more would pass [`BACK_MOST`];
+/// `end` while `kept` cannot say.
+fn bottom(kept: &BTreeMap<u64, (u64, u64, Vec<u8>)>, end: u64) -> u64 {
+    let mut bytes = 0;
+    let mut next = None;
+    for (&i, e) in kept {
+        if next.is_some_and(|n| n != i) {
+            return end;
+        }
+        bytes += wire::num::len64(&e.2);
+        if next.is_some() && bytes > BACK_MOST {
+            return i - 1;
+        }
+        next = Some(i + 1);
+    }
+    end
 }
 
 /// The rows of one segment's bytes from chain `from` to `to`, appended.
