@@ -1224,3 +1224,14 @@ Decision:
 Consequences:
 - The client keeps at most the last grant it was handed outstanding to a group, and 256 until a server hands one (5.19 picks 7 and 8).
 - The plain write's speed line holds with the field, counted as 5.13 counts (`Group::step`): within 5 instructions of the base (5.19, "The lines"). At Node's door the field costs 44.2 instructions a write (`tieds/time.rs`).
+
+## V5-100 — The 512 counts every unanswered write (2026-12-29; the owner's answer to SURFACE 7.3 item 33, the lean)
+
+Context: API.md has a client hold up to 512 writes waiting "on top of" its grant. As built (SURFACE 5.19 pick 9), the client counts 512 app writes unanswered, those already sent among them, with 64 MiB beside it, so it refuses sooner than API.md reads. The ways were: count every unanswered write, as built; or count only the writes not yet sent, so the bound grows with the grant.
+
+Decision: the 512 counts every write of the client that has no answer yet, sent or waiting for a grant, as built.
+
+Consequences:
+- One bound holds a client's memory for writes, whatever the grants: at most 512 writes and 64 MiB unanswered.
+- With a grant of 256 to each of two groups, a client can have every one of its 512 out at once and none waiting; a full queue is refused `backpressure` as it is today.
+- API.md's "on top of" reads as this record says; no code changes.
