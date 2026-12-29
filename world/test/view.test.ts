@@ -489,9 +489,10 @@ test('a real run\'s folder says how its groups sat on their threads, or is refus
 // What a hard kill's lost tape ends excuse on a real run (spec/SHELL.md 2.15; spec/DEBUGGER.md 4,
 // rule 1): what the ends of the tapes that lost them can hold, and no more. The runs are a seed's,
 // read as a real run's, each tape ended as a clean stop ends it or cut: a seed
-// for each setting, whose run holds every case.
+// for each setting, whose run holds every case, the first from 1 since frames of `CREDIT`s alone
+// stop at the link thread.
 for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tape ends excuse what they can hold alone: an ask, a hand-off and a seal, under ${threads}`, async (t) => {
-  const seed = threads === 'shared4' ? 9 : 10
+  const seed = threads === 'shared4' ? 1 : 3
   const r = runner(t, threads)
   const sim = new Sim(module)
   let trace: SeedTrace
