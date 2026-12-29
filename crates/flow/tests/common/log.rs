@@ -763,6 +763,7 @@ pub const ROWS: Table = &[
     ("a_time_search_reads_an_empty_entry_as_the_next", a_time_search_reads_an_empty_entry_as_the_next),
     ("a_row_reader_past_the_cut_in_its_slot_reads_on", a_row_reader_past_the_cut_in_its_slot_reads_on),
     ("a_walk_that_meets_a_cut_ends_expired", a_walk_that_meets_a_cut_ends_expired),
+    ("a_found_start_is_placed_as_at_the_call", a_found_start_is_placed_as_at_the_call),
     ("a_reader_past_the_log_or_of_another_partition", a_reader_past_the_log_or_of_another_partition),
     ("a_count_back_on_a_field_counts_its_changes", a_count_back_on_a_field_counts_its_changes),
     ("a_walk_back_holds_one_top_part", a_walk_back_holds_one_top_part),
@@ -1215,6 +1216,27 @@ fn a_walk_that_meets_a_cut_ends_expired() -> Result<(), String> {
         let fx = reader(&mut l, 1, lens, start, Until::Never, cursor);
         let (seqs, _, end) = got(&serve_with(&mut l, &fx, &log[2..], &[(slot("u2"), 2)], 2, &[])?, 1);
         check(seqs == [1, 2] && end.is_none(), &format!("{start:?}, u2 cut alone: {seqs:?} then {end:?}"))?;
+    }
+    Ok(())
+}
+
+/// A found start's `SNAP` places each slot the walk did not meet where
+/// the walk began, at the call: a batch applied while the log is read is
+/// past that place, so the reader takes it. u1 has no record at the
+/// call; its first comes while the walk reads the log below the ring.
+/// Red when the place is the slot's as the start is found: the reader
+/// would be placed past u1's first record and drop it.
+fn a_found_start_is_placed_as_at_the_call() -> Result<(), String> {
+    let recs: Vec<Vec<u8>> = (1..=4).map(|q| rec(q, "u2", 0)).collect();
+    for start in [Start::Back(3), Start::Time(T)] {
+        let (mut l, mut log) = logged(1, &["u1", "u2"], &recs);
+        let fx = reader(&mut l, 1, (&["u1"], &[]), start, Until::Never, &[]);
+        let b = batch(&[rec(1, "u1", 0)], T + 5);
+        apply_at(&mut l, &b, 5);
+        log.push((5, b));
+        let (seqs, snaps, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
+        let ok = seqs == [1] && snaps == [Some(0), Some(0)] && end.is_none();
+        check(ok, &format!("{start:?}: fed {seqs:?}, the SNAPs' places {snaps:?}, {end:?}"))?;
     }
     Ok(())
 }

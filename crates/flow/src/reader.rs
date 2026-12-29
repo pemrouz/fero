@@ -80,7 +80,8 @@ struct Seek {
     /// For a count back from a place: each slot's sequence there. An
     /// entry past it is walked but not counted.
     from: Vec<(u16, u64)>,
-    /// Each lens slot's lowest sequence the walk met.
+    /// Each lens slot's lowest sequence the walk met, at most one past its
+    /// place at the call.
     firsts: Vec<(u16, u64)>,
     /// A commit that wrote a plain value above a field lens: its index, the
     /// key it wrote, the value and the firsts to it. It counts when the
@@ -274,7 +275,10 @@ impl Links {
         let no = s.group;
         let Some(g) = self.groups.get_mut(&no) else { return };
         let Some(r) = s.read.as_mut() else { return };
-        let firsts = r.slots.iter().map(|&s| (s, u64::MAX)).collect();
+        // Each slot's place where the walk counts from, at the call, plus
+        // one: a record past it came after, and leaves the place as it is.
+        let at = |s: u16| from.iter().find(|f| f.0 == s).map_or_else(|| g.seen(s), |f| f.1).saturating_add(1);
+        let firsts = r.slots.iter().map(|&s| (s, at(s))).collect();
         let below = g.log_to();
         let seek =
             Seek { find, from, firsts, pending: None, below, part: Vec::new(), started: false, lo: 1, hi: below };
@@ -463,8 +467,7 @@ impl Links {
         let no = s.group;
         let Some(g) = self.groups.get(&no) else { return };
         let Some(k) = s.read.as_mut().and_then(|r| r.seek.take()) else { return };
-        let place: Vec<(u16, u64)> =
-            k.firsts.iter().map(|&(slot, q)| (slot, if q == u64::MAX { g.seen(slot) } else { q - 1 })).collect();
+        let place: Vec<(u16, u64)> = k.firsts.iter().map(|&(slot, q)| (slot, q - 1)).collect();
         let (below, from) = (g.log_to(), g.ring.at_index(index));
         if !matches!(k.find, Find::Whole(Some(_))) {
             self.read_snap(link, sub, &place);
