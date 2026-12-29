@@ -126,6 +126,8 @@ fn drain(c: &mut Conn, link: u32) {
             }
             q
         };
+        // What waited for the client's credit waits no more.
+        c.prompt = true;
         c.queued += q.frame.len();
         c.queue.push_back(q);
         if to < total {

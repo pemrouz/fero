@@ -24,6 +24,10 @@
 //!   whose last sub ended takes no form; one whose last sub ends while the
 //!   link is paused takes its form 14. Red with a thread kept past its
 //!   last `END`, and with one let go at an `END` while paused.
+//! - `a_released_frame_waits_no_more`: with the wait before a frame of
+//!   deliveries on (client DESIGN 2.10), what a free releases goes at
+//!   once: it waited for the credit already. Red with the link not made
+//!   prompt.
 //!
 //! A frame of `CREDIT`s alone goes up to no thread (pick 2): each row
 //! knows the link thread has read one by a `PING` framed after it. Red
@@ -44,6 +48,7 @@ pub const CREDIT_ROWS: &[(&str, Row)] = &[
     ("forms_go_to_each_thread_with_a_sub", forms_go_to_each_thread_with_a_sub),
     ("a_window_after_the_sub_reaches_its_thread", a_window_after_the_sub_reaches_its_thread),
     ("a_thread_whose_last_sub_ended_takes_no_form", a_thread_whose_last_sub_ended_takes_no_form),
+    ("a_released_frame_waits_no_more", a_released_frame_waits_no_more),
 ];
 
 /// The resource the routed row opens.
@@ -149,6 +154,21 @@ fn a_frame_past_the_window_waits_and_one_goes_at_out_0() -> Result<(), String> {
     check!(side.until(WAIT_MS, |s| s.sent.get(&link) == Some(&handed)), "Sent {:?} of {handed}", side.sent.get(&link));
     told(&mut side, &mut c, &[])?;
     check!(!side.a.iter().any(|x| holds(x, CREDIT)), "a frame of CREDITs alone went up");
+    side.stop()
+}
+
+fn a_released_frame_waits_no_more() -> Result<(), String> {
+    const W: u64 = 500;
+    let mut side = Side::start(&ports(1), 0, Dials { wait_ns: W * 1_000_000, ..QUIET }, 64)?;
+    let (mut c, link) = client_up(&mut side)?;
+    told(&mut side, &mut c, &credit(0, 100))?;
+    side.send(Out::Frame { link, frame: Outgoing::whole(frame_of(&[delta(1, 60), delta(2, 60)])) });
+    check!(read_frame(&mut c).ok() == Some(frame_of(&[delta(1, 60)])), "the message that fits did not go");
+    // The link wrote just now, so a frame of deliveries would wait W.
+    let freed = Instant::now();
+    c.write_all(&credit(0, 60)).unwrap();
+    check!(read_frame(&mut c).ok() == Some(frame_of(&[delta(2, 60)])), "a free sent nothing");
+    check!(freed.elapsed() < Duration::from_millis(W / 2), "the released frame waited {:?}", freed.elapsed());
     side.stop()
 }
 
