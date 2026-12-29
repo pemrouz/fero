@@ -1673,8 +1673,12 @@ impl FullWorld {
                 (NodeIn::LinkUp { link: *link, hello }, room_for(len64(hello)))
             }
             In::LinkDown { link } => (NodeIn::LinkDown { link: *link }, 64),
-            In::Frame { link, bytes } => (NodeIn::Frame { link: *link, bytes }, room_for(len64(bytes))),
+            In::Frame { link, bytes } => {
+                crate::full_credit::credits_reached(&self.pacing, (server, thread, *link), bytes);
+                (NodeIn::Frame { link: *link, bytes }, room_for(len64(bytes)))
+            }
             In::Part { link, list, bytes } => {
+                crate::full_credit::credits_reached(&self.pacing, (server, thread, *link), bytes);
                 (NodeIn::Part { link: *link, list, bytes }, room_for(len64(bytes) + len64(list)))
             }
             In::Hand(body) => (NodeIn::Hand(threads::hand(body)), room_for(len64(body))),
