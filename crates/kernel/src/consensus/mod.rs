@@ -812,9 +812,11 @@ impl Drive {
             let shut = r.gate && group == 0 && !g.batch && log.bytes() == 0;
             let gate = if shut { Gate::Shut } else { Gate::Open };
             self.start(key, log, (g.applied, config), gate);
+            let me = self.id();
             if let Some(c) = self.copies.get_mut(&key) {
                 c.batched = g.batch;
                 c.confs = g.members;
+                c.alone(me, self.durable);
             }
             self.said.push((key, Said::Leader { term: g.term, leader: None }));
             self.said.push((key, Said::Committed { index: g.commit }));
@@ -1205,11 +1207,14 @@ impl Drive {
             return false;
         }
         // A drain below may add answers: they go to the other list.
+        let me = self.id();
         let mut now = core::mem::take(&mut self.stepping);
         core::mem::swap(&mut now, &mut self.applied);
         for (key, m) in now.drain(..) {
             if let Some(c) = self.copies.get_mut(&key) {
                 let _ = c.node.step(m);
+                // Its config entries are applied once their answers step.
+                c.alone(me, self.durable);
             }
             self.drain(key);
         }

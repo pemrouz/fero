@@ -5,7 +5,7 @@
 use alloc::vec::Vec;
 
 use raft::raftpb as pb;
-use raft::{Error, Peer};
+use raft::{Error, Peer, StateType};
 use wire::rows::{Change, MemberChange};
 
 use super::{Drive, In, Key, Said};
@@ -111,6 +111,18 @@ impl super::Copy {
         self.changing
             || !self.config.learners.is_empty()
             || self.confs.last().is_some_and(|&(at, _)| at > self.config.at)
+    }
+
+    /// A copy whose applied config names this server, `me`, its only
+    /// voter stands at once, not an election timeout later: its own vote
+    /// is the majority, and the votes are still Raft's (HEAL 2.4, "The
+    /// config"). Only a follower that may stand does, so no election
+    /// begins again.
+    pub(super) fn alone(&mut self, me: u64, durable: u64) {
+        let lone = self.lt.is_none() && self.config.voters[..] == [me] && self.stands(durable);
+        if lone && self.node.basic_status().soft_state.raft_state == StateType::StateFollower {
+            let _ = self.node.campaign();
+        }
     }
 }
 
