@@ -473,10 +473,10 @@ impl Links {
         }
         if let Find::Time(t) = k.find {
             // An entry of Raft's own, with no time, reads as past it.
-            let after = read(batch, &mut self.keys).map_or(true, |b| b.head().time > t);
+            let past = read(batch, &mut self.keys).map_or(true, |b| b.head().time > t);
             // The search keeps the first batch stamped after the time within
             // its bounds. Off, it takes the batch after it.
-            let after = rule!("log-reader.4", after, off = false);
+            let after = rule!("log-reader.4", past, off = false);
             if after {
                 k.hi = applied;
             } else {
