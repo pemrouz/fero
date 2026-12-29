@@ -24,6 +24,11 @@ pins = []
 # packed addon: `tools/pack.mjs` refuses an addon whose bytes name
 # `rustls`, and `node` names no such feature.
 tls-timing = ["dep:rustls"]
+# A test build: the most bytes a credited link held on a link thread, and
+# `flow`'s most for any link (crates/io/tests/e2e_credit.rs). The tests
+# turn it on through the dev-dependencies below; never in a build that
+# ships.
+peaks = []
 
 [dependencies]
 # The rule marker (`dir-lease.*`), free in a build without `switch`.
@@ -68,6 +73,10 @@ scan = { path = "../scan" }
 # kernel's `switch` and `tally` into the test build, never into a build
 # that ships, and io's wall does not read test dependencies.
 sim = { path = "../sim" }
+# The tests' own build of io and flow with `peaks` on (above); flow under
+# another name, so the tests still name it as the kernel's.
+io = { path = ".", features = ["peaks"] }
+flow_peaks = { package = "flow", path = "../flow", features = ["peaks"] }
 
 # The workspace's strict list without its no_std lines: io is the shell,
 # on the standard library (spec/SHELL.md 1.1).

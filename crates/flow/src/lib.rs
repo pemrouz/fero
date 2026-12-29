@@ -73,6 +73,11 @@ use wire::Refused;
 pub use effect::{Cause, Effect, Effects, Piece, Records, Span};
 pub use snap::{Picture, Took, PART_HEAD};
 
+/// A test build's most bytes any link held, over every `Links` of the
+/// process (the feature `peaks`).
+#[cfg(feature = "peaks")]
+pub static PEAK: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
 use queue::{Item, Link};
 use ring::Ring;
 

@@ -219,6 +219,16 @@ fn piece(f: &Outgoing, from: u64, (at, to): (u64, u64)) -> Queued {
     Queued { frame: Outgoing::whole(bytes), own: false, from, owners: vec![(from, share)] }
 }
 
+/// A test build's note of what a credited link holds, its queue and its
+/// waits, after each frame Node made for it (the feature `peaks`).
+#[cfg(feature = "peaks")]
+pub(super) fn peak(c: &Conn) {
+    if let Some(cr) = &c.credit {
+        let held = c.queued + cr.waits.iter().map(|w| w.0.len()).sum::<usize>();
+        super::PEAK.fetch_max(u64::try_from(held).unwrap_or(u64::MAX), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Form 13 for `link` when `paused`, else form 14, as a thread's inbox
 /// takes it.
 fn form(link: u32, paused: bool) -> Arrived {
