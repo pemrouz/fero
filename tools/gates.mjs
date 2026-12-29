@@ -54,6 +54,8 @@ const GATES = [
   { id: 'test', set: 'full', cargo: true, run: 'cargo test -q --release --no-fail-fast' },
   { id: 'test-kernel', set: 'full', cargo: true, run: 'cargo test -q --release -p kernel' },
   { id: 'alloc', set: 'full', cargo: true, run: 'cargo test -q --release -p kernel --features switch,tally --test alloc' },
+  // flow's tables with its check that a seal passes over no subscription with work, as the world builds it.
+  { id: 'flow-tally', set: 'full', cargo: true, run: 'cargo test -q --release -p flow --features tally' },
   { id: 'raft', set: 'full', cargo: true, run: 'cargo run -q --release -p raft-harness --bin raft-datadriven', ends: 'ok raft: 41 of 41 etcd files' },
   // The simulator, native and as WASM.
   { id: 'wasm', set: 'full', cargo: true, run: 'sh crates/wasm/compare.sh', ends: 'ok wasm compare' },

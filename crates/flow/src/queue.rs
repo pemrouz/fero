@@ -291,7 +291,9 @@ impl Links {
     /// it.
     #[cfg(feature = "tally")]
     fn none_missed(&self) {
-        for (at, s) in self.subs.iter().filter(|(at, _)| !at.0.local) {
+        // A reader its credit holds is left out until its next `CREDIT`
+        // lists it again (spec/LOG.md pick 8).
+        for (at, s) in self.subs.iter().filter(|(at, s)| !at.0.local && !s.read.as_ref().is_some_and(|r| r.held())) {
             let work = !s.queue.is_empty() || s.state == State::Ending || self.has_runs(at.0, at.1);
             assert!(!work || self.due.contains(at), "flow: {at:?} has something to send and is not listed");
             assert!(!s.due || self.due.contains(at), "flow: {at:?} says it is listed and is not");

@@ -157,7 +157,7 @@ fn reach<'a>(rows: &[u8], path: &[u8], rec: &Record<'a>) -> Option<Reach<'a>> {
 
 impl Read {
     /// Whether its credit holds it: past its window, with bytes not freed.
-    fn held(&self) -> bool {
+    pub(crate) fn held(&self) -> bool {
         self.window.is_some_and(|w| self.out >= w && self.out > 0)
     }
 
