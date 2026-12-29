@@ -79,13 +79,14 @@ fn pace_seeds_are_green_and_reach_credit_sockets_the_storm_and_skips() {
     assert!(pieces > 0, "no frame cut");
 }
 
-/// The first seed of `pace` of the first 30 a plant turns red, and its text.
-fn first_red(plant: impl Fn(&mut FullWorld, &mut Driver)) -> Option<(u64, String)> {
+/// The first seed of `pace` of the first `to` a plant turns red, and its
+/// text.
+fn first_red(to: u64, plant: impl Fn(&mut FullWorld, &mut Driver)) -> Option<(u64, String)> {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let cfg = FullConfig::PACE;
     let mut red = None;
-    for seed in 1..=30 {
+    for seed in 1..=to {
         let (mut e, mut d) = (Exec::new(FullWorld::new(cfg)), Driver::new(cfg));
         plant(e.world_mut(), &mut d);
         let r = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| run_full_seed(&mut e, &mut d, seed)));
@@ -103,7 +104,7 @@ fn first_red(plant: impl Fn(&mut FullWorld, &mut Driver)) -> Option<(u64, String
 /// version.
 #[test]
 fn skip_is_red_on_a_fold_that_keeps_a_row_s_older_version() {
-    let (seed, text) = first_red(|_, d| d.set_keeps_old(true)).expect("no seed of 30 red");
+    let (seed, text) = first_red(30, |_, d| d.set_keeps_old(true)).expect("no seed of 30 red");
     assert!(text.starts_with("monitor: skip:") && text.contains("after a fresh picture"), "seed {seed}: {text}");
 }
 
@@ -111,7 +112,7 @@ fn skip_is_red_on_a_fold_that_keeps_a_row_s_older_version() {
 /// thread, as before the link thread stopped it.
 #[test]
 fn credit_is_red_on_a_frame_of_credits_alone_that_reaches_a_thread() {
-    let (seed, text) = first_red(|w, _| w.set_credits_up(true)).expect("no seed of 30 red");
+    let (seed, text) = first_red(30, |w, _| w.set_credits_up(true)).expect("no seed of 30 red");
     assert!(
         text.starts_with("monitor: credit:") && text.contains("a frame of CREDITs alone reached a kernel thread"),
         "seed {seed}: {text}"
@@ -119,10 +120,11 @@ fn credit_is_red_on_a_frame_of_credits_alone_that_reaches_a_thread() {
 }
 
 /// `credit`'s plant: at Node's close each frame that waits goes whole, not
-/// its `END`s alone.
+/// its `END`s alone. Such a close is rare: seed 33 is the first under `one`
+/// that holds one, and none of 1 to 100 does under `group` or `shared2`.
 #[test]
 fn credit_is_red_on_a_close_that_sends_what_waits_whole() {
-    let (seed, text) = first_red(|w, _| w.set_close_whole(true)).expect("no seed of 30 red");
+    let (seed, text) = first_red(33, |w, _| w.set_close_whole(true)).expect("no seed of 33 red");
     assert!(
         text.starts_with("monitor: credit:") && text.contains("at Node's close") && text.contains("not an END alone"),
         "seed {seed}: {text}"
@@ -133,7 +135,7 @@ fn credit_is_red_on_a_close_that_sends_what_waits_whole() {
 /// message of it.
 #[test]
 fn credit_is_red_on_a_whole_frame_let_go_at_out_0() {
-    let (seed, text) = first_red(|w, _| w.set_frame_alone(true)).expect("no seed of 30 red");
+    let (seed, text) = first_red(30, |w, _| w.set_frame_alone(true)).expect("no seed of 30 red");
     assert!(
         text.starts_with("monitor: credit:") && text.contains("with 0 out, past the window"),
         "seed {seed}: {text}"
