@@ -182,11 +182,8 @@ fn fits(f: &Outgoing, at: u64, room: u64, alone: bool) -> u64 {
 
 /// The length of the message at `at` of a frame's messages, its head too.
 fn message_len(f: &Outgoing, at: u64) -> Option<u64> {
-    let mut len = [0u8; 4];
-    for (k, b) in len.iter_mut().enumerate() {
-        *b = byte_at(f, HEAD + at + 2 + k as u64)?;
-    }
-    Some(u64::from(frame::MESSAGE_HEAD) + u64::from(u32::from_le_bytes(len)))
+    let b = |k: u64| byte_at(f, HEAD + at + 2 + k);
+    Some(u64::from(frame::MESSAGE_HEAD) + u64::from(u32::from_le_bytes([b(0)?, b(1)?, b(2)?, b(3)?])))
 }
 
 /// The `END`s of a frame's messages from `at` on, each a frame of its own
