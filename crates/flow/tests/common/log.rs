@@ -760,6 +760,7 @@ fn seeded_log(r: &mut Seeds, cap: u64) -> Result<(), String> {
 pub const ROWS: Table = &[
     ("a_reader_starts_where_each_start_lies", a_reader_starts_where_each_start_lies),
     ("a_reader_ends_at_each_end", a_reader_ends_at_each_end),
+    ("a_time_search_reads_an_empty_entry_as_the_next", a_time_search_reads_an_empty_entry_as_the_next),
     ("a_reader_past_the_log_or_of_another_partition", a_reader_past_the_log_or_of_another_partition),
     ("a_count_back_on_a_field_counts_its_changes", a_count_back_on_a_field_counts_its_changes),
     ("a_walk_back_holds_one_top_part", a_walk_back_holds_one_top_part),
@@ -994,6 +995,35 @@ fn a_reader_starts_where_each_start_lies() -> Result<(), String> {
             let second = if found { vec![Some(10), Some(first - 1)] } else { vec![Some(10)] };
             check(snaps == second, &format!("case {k}, ring {ring}: the SNAPs {snaps:?}, want {second:?}"))?;
         }
+    }
+    Ok(())
+}
+
+/// A time's search below the ring meets Raft's own entries, which have no
+/// time: each reads as the entry after it, so the search finds the first
+/// batch stamped after the time wherever the empty entries lie
+/// (`log-reader.4`). The model's log with the entry at `gap` empty: red
+/// when an empty entry reads as past the time, which starts the reader
+/// at it with batches stamped before the time after it.
+fn a_time_search_reads_an_empty_entry_as_the_next() -> Result<(), String> {
+    let u1 = (&["u1"][..], &[][..]);
+    for (gap, time, first) in [(10, 13, 8), (12, 13, 8), (14, 12, 7), (19, 15, 9)] {
+        let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
+        load(&mut l, &[(slot("u1"), 0), (slot("u2"), 0)]);
+        let mut log = Vec::new();
+        for i in 1..=20u64 {
+            let key = if i % 2 == 1 { "u1" } else { "u2" };
+            let b = if i == gap { Vec::new() } else { batch(&[rec(i.div_ceil(2), key, 0)], T + i) };
+            apply_at(&mut l, &b, i);
+            log.push((i, b));
+        }
+        let fx = reader(&mut l, 1, u1, Start::Time(T + time), Until::Never, &[]);
+        let (seqs, _, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
+        let want: Vec<u64> = (first..=10).filter(|&q| gap % 2 == 0 || q != gap.div_ceil(2)).collect();
+        check(
+            seqs == want && end.is_none(),
+            &format!("empty at {gap}, time {time}: got {seqs:?} then {end:?}, want {want:?}"),
+        )?;
     }
     Ok(())
 }

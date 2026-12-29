@@ -322,30 +322,26 @@ impl Links {
             }
         }
         let to = self.groups.get(&no).map_or(0, crate::Group::log_to);
-        self.ask_top(link, sub, to, fx);
+        self.ask_log(link, sub, to, Ask::Top, fx);
     }
 
-    /// Asks the log's top part below `to`.
-    fn ask_top(&mut self, link: LinkId, sub: u64, to: u64, fx: &mut Effects) {
+    /// Asks the log below `to`: its top part, or the entries from an index.
+    fn ask_log(&mut self, link: LinkId, sub: u64, to: u64, ask: Ask, fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let Some(k) = s.read.as_mut().and_then(|r| r.seek.as_mut()) else { return };
         (k.below, k.started) = (to, false);
         k.part.clear();
-        fx.list.push(Effect::NeedLog { link, sub, group: s.group, to, ask: Ask::Top });
+        fx.list.push(Effect::NeedLog { link, sub, group: s.group, to, ask });
     }
 
     /// A time's next probe, or the walk to the index it found.
     fn probe(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
-        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
-        let Some(k) = s.read.as_mut().and_then(|r| r.seek.as_mut()) else { return };
+        let Some(k) = self.subs.get(&(link, sub)).and_then(|s| s.read.as_ref()?.seek.as_ref()) else { return };
         if k.lo >= k.hi {
-            let at = k.lo;
-            return self.seek_to(link, sub, Find::Index(at), fx);
+            return self.seek_to(link, sub, Find::Index(k.lo), fx);
         }
         let mid = k.lo + (k.hi - k.lo) / 2;
-        (k.below, k.started) = (mid + 1, false);
-        k.part.clear();
-        fx.list.push(Effect::NeedLog { link, sub, group: s.group, to: mid + 1, ask: Ask::From(mid) });
+        self.ask_log(link, sub, mid + 1, Ask::From(mid), fx);
     }
 
     /// One entry the walk meets, newest first: the index the reader
@@ -546,7 +542,12 @@ impl Links {
             return true;
         }
         if let Find::Time(t) = k.find {
-            // An entry of Raft's own, with no time, reads as past it.
+            // An entry of Raft's own has no time: it reads as the entry after
+            // it, so the search stays in order; at its top, as past it.
+            if batch.is_empty() && applied + 1 < k.hi {
+                self.ask_log(link, sub, applied + 2, Ask::From(applied + 1), fx);
+                return true;
+            }
             let past = read(batch, &mut self.keys).map_or(true, |b| b.head().time > t);
             // The search keeps the first batch stamped after the time within
             // its bounds. Off, it takes the batch after it.
@@ -571,7 +572,7 @@ impl Links {
                 return true;
             }
         }
-        self.ask_top(link, sub, first, fx);
+        self.ask_log(link, sub, first, Ask::Top, fx);
         true
     }
 
