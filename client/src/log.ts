@@ -31,7 +31,7 @@ import { SLOTS, slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
 import { store as newStore } from './data.ts'
 import { Places, type Pos as Parsed, cursorOfOther, cursorText, logReadOf, past, posOf } from './positions.ts'
-import { type Folder, type Rec, fold, pictureWrite, recOf, runWrite, timeOf } from './fold.ts'
+import { type Folder, type Rec, foldIn, pictureWrite, recOf, runWrite, timeOf } from './fold.ts'
 import { valueHere } from './get.ts'
 import { FeroError, fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
@@ -407,9 +407,9 @@ export class Reader implements Changes<Entry> {
   seed(row: { version: Parts, value: unknown } | null): void {
     const { net } = this.#logs
     const fault = (e: unknown): void => { net.fault(-1, e) }
-    const f = (this.#folder ??= { store: newStore(net.rt, fault), tally: net.tally, fault })
+    const f = (this.#folder ??= { store: newStore(net.rt, fault, false), tally: net.tally, fault })
     const key = this.key as string
-    fold(f, row !== null ? pictureWrite([], [{ key, version: row.version, value: row.value }]) : pictureWrite(f.store.row(key) === undefined ? [] : [key], []))
+    foldIn(f, row !== null ? pictureWrite([], [{ key, version: row.version, value: row.value }]) : pictureWrite(f.store.row(key) === undefined ? [] : [key], []))
     this.#value = valueHere(f.store, key, this.path)
   }
 
@@ -426,7 +426,7 @@ export class Reader implements Changes<Entry> {
     if (!rule('log-reader.7', () => true, false)) return give ? this.entry(c, rec, Reader.valueOf(c, rec), v, time, reason) : null
     const f = this.#folder as Folder
     const was = this.#value
-    fold(f, runWrite([{ change: c, version: v }]))
+    foldIn(f, runWrite([{ change: c, version: v }]))
     const now = this.#value = valueHere(f.store, this.key as string, this.path)
     if (!give) return null
     const changed = c.path.length === this.path.length || (c.path.length > this.path.length ? !Object.is(was, now)

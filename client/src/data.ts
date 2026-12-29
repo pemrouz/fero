@@ -47,8 +47,11 @@ export interface Store {
   keys(): string[]
 }
 
-/** A new store on `rt`; `refused` takes each record `data` refuses, with why. */
-export const store = (rt: Rt, refused: (why: unknown) => void): Store => {
+/**
+ * A new store on `rt`; `refused` takes each record `data` refuses, with why. Not `watched`, it
+ * keeps no commit and `changed()` is empty: a log reader's row below its lens, which no diff reads.
+ */
+export const store = (rt: Rt, refused: (why: unknown) => void, watched = true): Store => {
   const d = $({} as Record<string, unknown>, { runtime: rt, name: 'fero' })
   // `onReject` runs inside the `lane()` call, after its commit: a `refused` that folded into
   // this store again would let go of that commit (kept below), and the outer fold would read
@@ -59,7 +62,7 @@ export const store = (rt: Rt, refused: (why: unknown) => void): Store => {
   // by `connect(fn)` one commit object a commit, and its diff carries each row's version
   // (`data-sink.4`).
   let last: Commit<unknown> | null = null
-  d.connect((_v, c) => { if (!c.first) last = c })
+  if (watched) d.connect((_v, c) => { if (!c.first) last = c })
   // A row is read with `rowOf(d, key)`, `data`'s read by key: the row `d.at(key).get()` gives, by
   // reference, with no lens made, no node made and nothing subscribed. Before `data`'s lens,
   // `d.get(key)` kept a child handle for the source's life, one for each key ever read, so a store

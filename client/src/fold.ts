@@ -220,6 +220,12 @@ export const fold = (f: Folder, w: Write, places?: (Parts | undefined)[]): Entry
   return entries
 }
 
+/** One write into a store whose diff no one reads, a log reader's row below its lens (`log-reader.7`): one `lane()` call, no entries. */
+export const foldIn = (f: Folder, w: Write): void => {
+  f.tally.lanes++
+  try { f.store.apply(w.recs, w.versions, true) } catch (e) { f.fault(e) }
+}
+
 /**
  * A run's writer time (2.5; `subscribe.41`): a subscription's first run's step is milliseconds
  * since 1970, and each later run's adds to the last. Off, every step reads 0.
