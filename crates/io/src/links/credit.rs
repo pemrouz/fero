@@ -192,9 +192,8 @@ fn message_len(f: &Outgoing, at: u64) -> Option<u64> {
 /// The `END`s of a frame's messages from `at` on, each a frame of its own
 /// on the socket's queue, past W.
 fn ends(c: &mut Conn, f: &Outgoing, from: u64, mut at: u64) {
-    let total = body(f);
-    while at < total {
-        let len = message_len(f, at).unwrap_or(total - at);
+    while at < body(f) {
+        let len = message_len(f, at).unwrap_or(body(f) - at);
         if byte_at(f, HEAD + at) == Some(END) {
             c.queue.push_back(piece(f, from, (at, at + len)));
             c.queued += c.queue.back().map_or(0, |q| q.frame.len());
