@@ -47,13 +47,6 @@ export interface LinkSource {
 /** An end by the app (spec/READS.md pick 12). */
 export type By = 'disconnect' | 'signal' | 'until' | 'close'
 
-/**
- * The ends by the app that reject `ready` `aborted` before the first picture (`connect.10`). 7.3
- * item 47's lean: each of them, so `await h.ready` never waits for good. Its other way, a
- * signal's alone: `new Set<By>(['signal'])`.
- */
-const ABORTS_READY: ReadonlySet<By> = new Set<By>(['disconnect', 'signal', 'until', 'close'])
-
 const ENDED_BY: Readonly<Record<By, string>> = { disconnect: 'disconnect()', signal: 'its signal', until: 'its until', close: 'close()' }
 
 /**
@@ -258,11 +251,13 @@ export class LiveLink {
 
   /**
    * Ends the link by the app, once: no call comes after it, `closed` resolves, and `ready`, if
-   * the picture had not come, rejects `aborted` (`connect.10`; off, it waits for good).
+   * the picture had not come, rejects `aborted` (`connect.10`; off, it waits for good). At every
+   * end by the app, 7.3 item 47's lean, so `await h.ready` never waits for good; its other way,
+   * a signal's alone, would test `by === 'signal'` here too.
    */
   end(by: By): void {
     if (this.#ended) return
-    if (!this.#readied && ABORTS_READY.has(by) && rule('connect.10', on, false)) {
+    if (!this.#readied && rule('connect.10', on, false)) {
       this.#noReady = refused('aborted', this.#source.resource, {
         key: [...this.#source.key, ...this.path].map(String),
         detail: `the link ended by ${ENDED_BY[by]} before its first picture`,

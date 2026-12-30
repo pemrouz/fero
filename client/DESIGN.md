@@ -343,7 +343,7 @@ A client has one `data` Runtime and one store a resource (`whole-hold.1`), which
 The handle has:
 
 - `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is one live view. A handle kept after its end still says the place it ended at.
-- `ready`, which resolves behind the callback's first call, so code that waited for it finds what the callback wrote. A link that ends before its picture rejects it: `aborted` at an end by the app, any of them (`connect.10`; SURFACE 7.3 item 47's lean, in `ABORTS_READY`), else with the reason.
+- `ready`, which resolves behind the callback's first call, so code that waited for it finds what the callback wrote. A link that ends before its picture rejects it: `aborted` at an end by the app, any of them (`connect.10`; SURFACE 7.3 item 47's lean), else with the reason.
 - `closed`, which resolves when the app ends the link (`disconnect()`, its signal, its `until`, its resource's `close()`) and rejects with the reason at any other end (`connect.8`): a stop's code, or a name into an array's `bad-path`. Each promise is made when first read, with a quiet handler, so no rejection is ever unhandled; an end for a reason with `closed` never read prints one fault line (`connect.7`), one a stop however many links it ends.
 - a bound `disconnect`, safe twice.
 - no `then` (`connect.5`).

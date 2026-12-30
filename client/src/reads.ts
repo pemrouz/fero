@@ -485,8 +485,8 @@ export class Reads {
         go()
         h?.disconnect()
       }
+      // Once it is done its link has ended, so no call comes.
       h = this.connect(rows, path, (v) => {
-        if (done) return
         let pass: unknown
         try {
           pass = test(v)
