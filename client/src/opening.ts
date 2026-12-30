@@ -22,10 +22,14 @@ const lingerOf = (v: unknown, text: boolean): number | string => {
   return Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= 60_000 ? n as number : 'it must be a whole number of milliseconds from 0 to 60000'
 }
 
-/** `connect.wait`: a Duration from 100 ms to 10 minutes, as milliseconds, its text from any layer; else why not. */
+/**
+ * `connect.wait`: a Duration from 100 ms to 10 minutes, as milliseconds, its text from any layer;
+ * else why not. The range is the Duration's as given, before it is rounded up to whole
+ * milliseconds: 99.5 ms is short of 100, and 100.5 is taken as 101.
+ */
 const waitOf = (v: unknown): number | string => {
-  const ms = durationOf('', v)
-  return typeof ms === 'number' && ms >= 100 && ms <= 600_000 ? ms : 'it must be a Duration from 100 ms to 10 minutes, as 10000 or \'10s\''
+  const [ms, low] = [durationOf('', v), durationOf('', v, 'wait', false)]
+  return typeof ms === 'number' && typeof low === 'number' && low >= 100 && ms <= 600_000 ? ms : 'it must be a Duration from 100 ms to 10 minutes, as 10000 or \'10s\''
 }
 
 /**
