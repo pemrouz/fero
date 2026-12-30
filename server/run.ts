@@ -25,15 +25,21 @@
 // once each of its own asks has ended (`writer-judging.10`'s half here). A root call's end names
 // group "none".
 //
-// Not built yet, each refused `bad-arg` where it is called: `get` and `connect` in a handler
-// (the backing's), and `touch` (spec/SURFACE.md 7.2 item 28).
+// A run's `get()` is a read of this server's own copy, by call 6, in the turn it is made
+// (rows.ts; spec/METHODS.md pick 6): it takes no trip and keeps nothing. It may be behind another
+// server's leader, as every copy may.
+//
+// Not built yet, each refused `bad-arg` where it is called: `get({ when })`, `connect`, and
+// `touch` (spec/SURFACE.md 7.2 item 28).
 import { lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
 import { DONE, THREW, UNENCODABLE, UNKNOWN, codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, fromWire, refused } from '../client/src/error.ts'
 import { type Ack, Handle, ended } from '../client/src/handle.ts'
 import { type Unread, wordOf } from '../client/src/unread.ts'
-import { depthOf, stepOf } from '../client/src/key.ts'
+import { depthOf, keyToRead, stepOf } from '../client/src/key.ts'
+import { NAMED, aborted, getArgs, leafAt, namedStep, withVersion } from '../client/src/get.ts'
+import { freeze } from '../client/src/data.ts'
 import { IN_HANDLER, type Tally, ackOf, encodeWrite, itemAtIssue, optsOf, refusalOf } from '../client/src/write.ts'
 import { batchAtIssue } from '../client/src/batch.ts'
 import type { Step } from '../client/src/codec/change.ts'
@@ -42,6 +48,8 @@ import type { Answer } from '../client/src/codec/answer.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
+import { versionText } from '../client/src/codec/version.ts'
+import { type Room, everyRow, rowOf } from './rows.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
 import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'
@@ -89,6 +97,8 @@ export interface Place {
   readonly groupOf: (slot: number) => number
   /** Where its own asks go; null when the shell gave the life no client. */
   readonly own: () => Own | null
+  /** What its reads fill, over call 6 of its resource; null once the resource closed. */
+  readonly room: () => Room | null
   /** Where what its handler asked and never read is said (`error-shape.2`). */
   readonly unread: Unread
   /**
@@ -239,7 +249,7 @@ export class Run {
       // so not built in a handler yet (spec/SURFACE.md 7.2 item 28).
       touch: (steps) => this.#given<Ack>(later('touch()'), 'touch', steps),
       call: (steps, method, arg, opts) => this.#given(this.#call(steps, method, arg, opts), wordOf(method), steps),
-      get: () => ended(name, false, later('get()')),
+      get: (steps, args) => this.#get(steps, args),
       connect: () => { throw later('connect()') },
       changes: () => { throw later('changes()') },
     }
@@ -248,6 +258,33 @@ export class Run {
   /** What the handler's issue gave, as its handle, said once it fails unread (`error-shape.2`). */
   #given<T>(r: Handle<T> | Error, verb: string, steps: readonly unknown[], assigned = false): Handle<T> {
     return this.place.unread.given(r, this.place.name, verb, steps, assigned)
+  }
+
+  /**
+   * `get()` at `steps`, or of every row on the root: this server's own copy as of the last take
+   * (spec/METHODS.md pick 6), its options, its key and its answer as a client's `get()`'s. One
+   * made after the run ended is answered too, while the resource is open: it changes nothing.
+   */
+  #get(steps: readonly unknown[], args: readonly unknown[]): Promise<unknown> {
+    const name = this.place.name
+    const room = this.place.room()
+    if (room === null) return Promise.reject(refused('closed', name, { detail: 'get() in a handler, after its resource closed' }))
+    const opts = getArgs(name, args, steps.length === 0)
+    if (opts instanceof FeroError) return Promise.reject(opts)
+    const key = keyToRead(name, steps)
+    if (key instanceof FeroError) return Promise.reject(key)
+    if (opts.signal?.aborted === true) return Promise.reject(aborted(name, [...key.rows, ...key.path], opts.when !== null, null))
+    if (opts.when !== null) return Promise.reject(refused('bad-arg', name, { detail: 'get({ when }) in a handler', hint: 'Leave when out of the handler\'s get(): it is not built there yet.' }))
+    try {
+      const row = key.rows[0]
+      if (row === undefined) return Promise.resolve(everyRow(room))
+      const got = rowOf(room, row)
+      const v = got === null ? undefined
+        : opts.version ? withVersion(got.value, key.path, versionText(got.at.epoch, got.at.seq)) : leafAt(freeze(got.value), key.path)
+      return v === NAMED ? Promise.reject(namedStep(name, [row, ...key.path])) : Promise.resolve(v)
+    } catch (e) {
+      return Promise.reject(e)
+    }
   }
 
   /** The refusal of a `what` made after the run ended, which never leaves; null while it runs. */

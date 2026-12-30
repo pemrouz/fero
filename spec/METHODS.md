@@ -2,7 +2,7 @@
 
 Step A9 of the full API (slice 4), but for the method that acts alone, which is [STEPS.md](STEPS.md). It was section 2.7 of [SURFACE.md](SURFACE.md), whose words it uses. This page is the frame: what is not under **Built** is not built yet.
 
-**Built.** What runs today is slice 1's form ([server DESIGN](../server/DESIGN.md) 2.9): a handler is `(arg, ctx)`, `ctx` holds `at`, `data` and `batch`, and each of its writes lands on its own. A run that ends by an uncaught `FeroError` hands down that error's code and reason, so a caller two levels up sees why (`methods.10`). In a handler, reads, `connect`, `touch`, `set(fn)` and a write to a room of its own group are refused `bad-arg`. Picks 1 to 5 below are built: a method's place and its name, `call()`, a call's `timeout` and `retry` ([client DESIGN](../client/DESIGN.md) 2.6), and the line of a failure nobody reads (its 2.1).
+**Built.** What runs today is slice 1's form ([server DESIGN](../server/DESIGN.md) 2.9): a handler is `(arg, ctx)`, `ctx` holds `at`, `data` and `batch`, and each of its writes lands on its own. A run that ends by an uncaught `FeroError` hands down that error's code and reason, so a caller two levels up sees why (`methods.10`). In a handler, `connect`, `touch`, `set(fn)` and a write to a room of its own group are refused `bad-arg`. Picks 1 to 6 below are built: a method's place and its name, `call()`, a call's `timeout` and `retry` ([client DESIGN](../client/DESIGN.md) 2.6), the line of a failure nobody reads (its 2.1), and a handler's `get()` but for its waits (server DESIGN 2.9).
 
 ```ts
 const shop = await fero('shop', { methods: {
@@ -52,7 +52,7 @@ await shop.data.tea.call('sell', 2)
 
 ## A9b: inside a handler
 
-6. **A read goes to this server's own copy** (SURFACE pick 7): `ctx.at.get()` and `ctx.data...get()` are call 6 on the line, one a read, answered in the same turn, the value frozen (V5-43). No trip, no subscription, and nothing kept. The options are the client's, by the same reader (`getArgs`): `version`, `when`, `signal`, `timeout`, and `fresh`. On the root it is a pass over every row. An array stepped into by a name is `bad-path`, by the client's `leafAt`.
+6. **A read goes to this server's own copy** (SURFACE pick 7): `ctx.at.get()` and `ctx.data...get()` are call 6 on the line, one a read, answered in the same turn, the value frozen (V5-43). No trip, no subscription, and nothing kept. The options are the client's, by the same reader (`getArgs`): `version`, `when`, `signal`, `timeout`, and `fresh`. On the root it is a pass over every row. An array stepped into by a name is `bad-path`, by the client's `leafAt`. A read made after the run ended is answered while the resource is open; after a close it is `closed`.
 7. **Never behind what the handler has seen** (`positions.2`, on the server). A copy that follows may lag an answer the run already has: its own write to the other group's row, or a nested call's. So a read holds the place it must be at: the highest the life's client has seen in the row's slot.
    - The row comes with its version. At or past the place: that is the answer, and nothing waits, which is every read of the run's own group.
    - Else the run asks a **point at a place**, a second form of call 9: the resource, the slot and the version. Node ends it, by kind 12 as any point, at the first gather whose rows hold that slot at or past that version. It takes no Raft round. Then the row is read.

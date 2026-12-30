@@ -144,15 +144,21 @@ export const namedStep = (resource: string, key: readonly Step[]): FeroError =>
 export const valueHere = (store: Store, key: string, path: readonly Step[], strict = true): unknown => leafAt(freeze(store.row(key)), path, strict)
 
 /**
- * A plain object of every row the store holds, frozen with each row: a ready whole resource's
- * `get()`. A key is set as an own property, so a key such as `__proto__` is a row, not the
- * object's prototype.
+ * A plain object of the rows `each` puts, frozen with each row. Every key is an own property: the
+ * one a plain assignment would not make so, `__proto__`, is defined.
  */
-export const everyRow = (store: Store): Record<string, unknown> => {
+export const rowsObject = (each: (put: (key: string, row: unknown) => void) => void): Record<string, unknown> => {
   const out: Record<string, unknown> = {}
-  for (const k of store.keys()) Object.defineProperty(out, k, { value: freeze(store.row(k)), enumerable: true, writable: false, configurable: false })
+  each((key, row) => {
+    if (key === '__proto__') Object.defineProperty(out, key, { value: freeze(row), enumerable: true })
+    else out[key] = freeze(row)
+  })
   return Object.freeze(out)
 }
+
+/** Every row the store holds: a ready whole resource's `get()`. */
+export const everyRow = (store: Store): Record<string, unknown> =>
+  rowsObject((put) => { for (const k of store.keys()) put(k, store.row(k)) })
 
 /** The refusal of `get()` on the root with no whole resource held (7.3 item 6). */
 export const notHeld = (resource: string): FeroError =>

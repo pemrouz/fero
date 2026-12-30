@@ -375,7 +375,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         if (byCall.has(key)) throw new Error(`call ${ask.ask} on link ${it.link} came up twice`)
         byCall.set(key, c)
         calls.push(c)
-        const place: Place = { link: it.link, ask: ask.ask, name: r.name, id, group, term, groupOf, own: () => own(c), unread, poke: () => {} }
+        const place: Place = { link: it.link, ask: ask.ask, name: r.name, id, group, term, groupOf, own: () => own(c), room: () => null, unread, poke: () => {} }
         const handler = feed.tables(r.name)?.[call.method]
         c.run = new Run(place)
         if (handler === undefined) c.run.deny(NO_SUCH_METHOD, call.method)

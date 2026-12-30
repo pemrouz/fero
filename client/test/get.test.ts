@@ -3,6 +3,7 @@
 // refusals. Each test goes red on the mistake it names.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { rowsObject } from '../src/get.ts'
 import { AGAIN_MS, Timers } from '../src/net.ts'
 import { BAD_CURSOR, EXPIRED, MOVED, RETRY, VIEW_TOO_BIG } from '../src/codec/code.ts'
 import { CAP } from '../src/codec/frame.ts'
@@ -14,6 +15,14 @@ import { versionText } from '../src/codec/version.ts'
 import { type ServerSub, Script, EPOCH_MS, frameOf, groupOfSlot, settle, settled } from './script.ts'
 import { K, J, M, slot, start, go, whole, subOf, seqIn, change, deltaOn } from './reading.ts'
 import { putSnap } from './server-half.ts'
+
+test('the object of every row: each key an own property, `__proto__` among them; frozen with each row, a key put twice its last row', () => {
+  const v = rowsObject((put) => { put('a', { n: 1 }); put('__proto__', { n: 2 }); put('a', { n: 3 }); put('toString', 4) })
+  assert.deepEqual(Object.entries(v), [['a', { n: 3 }], ['__proto__', { n: 2 }], ['toString', 4]])
+  assert.equal(Object.getPrototypeOf(v), Object.prototype)
+  assert.equal((v as { n?: unknown }).n, undefined, 'no row is the object\'s prototype')
+  for (const d of Object.values(Object.getOwnPropertyDescriptors(v))) assert.deepEqual([d.writable, d.configurable, Object.isFrozen(d.value)], [false, false, true])
+})
 
 // ---- A row ----
 

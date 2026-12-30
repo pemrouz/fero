@@ -380,7 +380,7 @@ Any other line call, a close too, may come between turns. It is the next input.
 | `listen(on, fields)` | call 7 | below |
 
 - A read never takes, so it is as of the last take (`row-store.3`), and gives a frozen value made then (`data-backing.6`).
-- The read room starts at 64 KiB (`ROOM`) and doubles when a row does not fit, up to 128 MiB (`ROOM_MAX`; a row may reach 64 MB, `write-surface.4`). Past that it throws.
+- The read room ([rows.ts](rows.ts)) starts at 64 KiB (`ROOM`) and doubles when a row does not fit, up to 128 MiB (`ROOM_MAX`; a row may reach 64 MB, `write-surface.4`). Past that it throws.
 - `data` keys its tables by row number (`data-backing.2`), and no number leaves it: every key, order and tie uses the row's text key (`data-backing.5`). A key that is not exactly one text step breaks the source.
 - A removed row keeps its number, and so its key, and a key removed and added again in one take has the same number.
 - A row's version reaches `data` as one number, epoch x 2^47 + seq. Past epoch 63 that is no longer exact, so it throws an error that names the limit (open, 7.2).
@@ -459,7 +459,16 @@ The table is given once while the resource is open: a second open that names `me
 - Code cannot see an `await`. So at each `finish()` a run hands down the writes made since the last one, with outcome 0. A write, a batch or an end made after an `await` that left the step asks the live shell for a step ([SHELL 2.8](../spec/SHELL.md), "The live main thread"); one made in a step waits for that step's `finish()`.
 - The end goes down only once every own ask of the run has ended (`writer-judging.10`). Its value is encoded then.
 
-**Not built yet**, and refused `bad-arg` in a handler: `get`, `connect`, `touch` and `set(fn)`. `ctx.now()` and `ctx.id()` (`world.5`) come with [SURFACE](../spec/SURFACE.md) step A9. A method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
+**Not built yet**, and refused `bad-arg` in a handler: `get({ when })`, `connect`, `touch` and `set(fn)`. `ctx.now()` and `ctx.id()` (`world.5`) come with [SURFACE](../spec/SURFACE.md) step A9. A method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
+
+#### A handler's reads
+
+`ctx.at.get()` and `ctx.data...get()` read this server's own copy, as of the last take ([METHODS](../spec/METHODS.md) pick 6). Each is one call 6 by key, in the turn it is made; on the root it is a pass. There is no trip to another server and no subscription, and nothing is kept but the read room, one a resource ([rows.ts](rows.ts), which `data`'s backing reads through too).
+
+- The value is made for that read and frozen. `{ version: true }` gives the row's version beside it. The options, the key and the refusals are a client's, by the same code (`getArgs`, `keyToRead`, `leafAt`).
+- A copy that follows may be behind the row's leader, and so behind a write of this run's to the other group's row: *not built yet*, the wait for it (METHODS pick 7).
+- A read made after the run ended is answered while the resource is open, since it changes nothing. After a close it rejects `closed`, and the line is not asked.
+- **Cost.** Call 6's trip to the kernel's thread and back, 3.5 µs on the owner's laptop (2.8), and 1 µs of JavaScript for a row of three fields. Every row is 0.8 µs of JavaScript a row (cloud box, busy).
 
 #### A handler's writes
 

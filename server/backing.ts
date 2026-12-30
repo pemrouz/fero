@@ -16,12 +16,13 @@
 // (`fold-all.6`).
 import { Runtime, backed, node, type ReadonlyData, type RowBacking, type RowNumber, type RowRead, type Teller } from 'data'
 import { rule } from '../client/src/rule.ts'
-import { Reader, Writer } from '../client/src/codec/num.ts'
-import { type Step, putSteps, readSteps } from '../client/src/codec/change.ts'
+import { Reader } from '../client/src/codec/num.ts'
+import { type Step, readSteps } from '../client/src/codec/change.ts'
 import { type Parts, readPosition, versionNumber } from '../client/src/codec/version.ts'
 import { ARRAY, BYTES, DEPTH_MAX, FALSE, FLOAT, INT, NULL, OBJECT, PAST_BASE, TEXT, TRUE, UNDEFINED } from '../client/src/codec/value.ts'
 import { AGAIN, NOTICES } from './items.ts'
-import type { FieldList, FieldPath, ReadQuery, RowKey } from './line.ts'
+import type { FieldList, FieldPath, ReadQuery } from './line.ts'
+import { Room, keyBytes, textKeyOf } from './rows.ts'
 
 /** A server resource's rows as app code reads them: `data`'s handle, read-only, keyed by text. */
 export type Data = ReadonlyData<Record<string, unknown>>
@@ -59,19 +60,8 @@ export interface Backed {
 /** Makes `name`'s backed source over its calls 6 and 7. */
 export type MakeData = (name: string, io: ResLine) => Backed
 
-/** A read's room at first, and the most it grows to: a row may reach 64 MB. */
-const ROOM = 64 << 10
-const ROOM_MAX = 128 << 20
-
 /** SHAPES 10.6 field 1's bits: the row before follows, the row left as it was, the row taken out. */
 const BEFORE = 4, SAME = 8, OUT = 32
-
-/** A row key of one text step, as SHAPES 5.1's row-key list. */
-const keyBytes = (key: string): RowKey => {
-  const w = new Writer(key.length + 8)
-  putSteps(w, [key])
-  return w.copy()
-}
 
 /** A field path of one text step (pick 7). */
 const fieldPath = (f: string): FieldPath => keyBytes(f)
@@ -81,10 +71,7 @@ const fieldPath = (f: string): FieldPath => keyBytes(f)
  * other shape throws: `data` breaks the source, naming it.
  */
 const rowText = (steps: readonly Step[], num: number): string => {
-  const k = steps[0]
-  if (steps.length !== 1 || typeof k !== 'string') {
-    throw new Error("fero: a row's key is not one text step: a backed resource's keys are (SHAPES 5.1)")
-  }
+  const k = textKeyOf(steps)
   // Off, the key given out is the row number's text, which differs from server to server.
   return rule('data-backing.5', () => k, String(num))
 }
@@ -133,9 +120,10 @@ export class Backing implements RowBacking {
   readonly #name: string
   readonly #io: ResLine
   #teller: Teller | null = null
-  #room = new Uint8Array(ROOM)
-  /** A pass's buffer, and whether a pass holds it now (a pass inside a visit gets its own). */
-  #passRoom = new Uint8Array(ROOM)
+  /** What a read by key, by number or of the count fills, and what a pass does: a pass's visits read too. */
+  readonly #room: Room
+  readonly #passRoom: Room
+  /** Whether a pass holds `#passRoom` now: a pass inside a visit gets a room of its own. */
   #passing = false
   /** Whether `data` listens, as its last `listen` said; whether the resource is closed. */
   #on = false
@@ -150,25 +138,19 @@ export class Backing implements RowBacking {
   constructor(name: string, io: ResLine) {
     this.#name = name
     this.#io = io
+    this.#room = this.#newRoom()
+    this.#passRoom = this.#newRoom()
+  }
+
+  #newRoom(): Room {
+    return new Room(this.#name, (q, buf) => {
+      this.#open()
+      return this.#io.read(q, buf)
+    })
   }
 
   #open(): void {
     if (this.#closed) throw new Error(`fero: ${this.#name} is closed: its backing reads no more`)
-  }
-
-  /** Call 6, into the room, grown while nothing fits; gives the bytes filled. */
-  #read(q: ReadQuery, pass = false): Uint8Array {
-    this.#open()
-    for (;;) {
-      const room = pass ? this.#passRoom : this.#room
-      const n = this.#io.read(q, room)
-      if (n > 0 && n <= room.length && Number.isInteger(n)) return room.subarray(0, n)
-      // Only 0 says the room was too small (SHAPES 10.1, call 6); any other answer is a fault of the line.
-      if (n !== 0) throw new Error(`fero: call 6 gave ${n} bytes into a room of ${room.length}, where a count within it or 0 is the answer`)
-      if (room.length >= ROOM_MAX) throw new Error(`fero: a read of ${this.#name} past ${ROOM_MAX} bytes`)
-      if (pass) this.#passRoom = new Uint8Array(room.length * 2)
-      else this.#room = new Uint8Array(room.length * 2)
-    }
   }
 
   /** Binds a source's teller: once, or again when user code disposed the source before it (pick 23). */
@@ -196,24 +178,10 @@ export class Backing implements RowBacking {
 
   /** Form 4: the rows there as of the last take, both groups'. */
   size(): number {
-    const b = this.#read({ form: 'count' })
-    const r = new Reader(b)
+    const r = new Reader(this.#room.read({ form: 'count' }))
     const n = r.varint()
     if (!r.done()) throw new Error('fero: bytes after call 6\'s count')
     return n
-  }
-
-  /** Form 1 for one key: the reader at its row number, or null for no row. */
-  #byKey(key: string): Reader | null {
-    const b = this.#read({ form: 'key', keys: [keyBytes(key)] })
-    const r = new Reader(b)
-    const there = r.u8()
-    if (there === 0) {
-      if (!r.done()) throw new Error('fero: bytes after call 6\'s "no row"')
-      return null
-    }
-    if (there !== 1) throw new Error(`fero: call 6 form 1 gave ${there}, not 0 or 1`)
-    return r
   }
 
   /** Fills `out` with the row the reader is at: its version, then its bytes, to the end. */
@@ -227,7 +195,7 @@ export class Backing implements RowBacking {
   }
 
   find(key: string, out: RowRead): boolean {
-    const r = this.#byKey(key)
+    const r = this.#room.byKey(key)
     if (r === null) return false
     out.num = r.varint() as RowNumber
     this.#fill(r, out)
@@ -236,13 +204,13 @@ export class Backing implements RowBacking {
   }
 
   numOf(key: string): RowNumber | -1 {
-    const r = this.#byKey(key)
+    const r = this.#room.byKey(key)
     return r === null ? -1 : r.varint() as RowNumber
   }
 
   /** Form 2 for one number: the place's key (null for no place), and the reader at what follows. */
   #byNumber(num: number): { key: string | null, r: Reader } {
-    const r = new Reader(this.#read({ form: 'number', numbers: [num] }))
+    const r = new Reader(this.#room.read({ form: 'number', numbers: [num] }))
     const steps = readSteps(r)
     return { key: steps.length === 0 ? null : rowText(steps, num), r }
   }
@@ -264,33 +232,23 @@ export class Backing implements RowBacking {
     return this.#byNumber(num).key ?? undefined
   }
 
-  /** Form 3 over the whole resource, from cursor 0 until a cursor of 0, each row visited in turn. */
+  /** Form 3 over the whole resource, each row visited in turn. */
   pass(out: RowRead, visit: () => void): void {
     const own = !this.#passing
-    const keep = this.#passRoom
     // A pass inside a visit reads into a room of its own, so it writes over no row of the outer pass.
-    if (!own) this.#passRoom = new Uint8Array(ROOM)
+    const room = own ? this.#passRoom : this.#newRoom()
     this.#passing = true
     try {
-      let cursor = 0
-      do {
-        const r = new Reader(this.#read({ form: 'pass', cursor, partition: null }, true))
-        while (r.u8() === 1) {
-          const steps = readSteps(r)
-          const num = r.varint()
-          out.num = num as RowNumber
-          out.key = rowText(steps, num)
-          this.#fill(r, out)
-          visit()
-        }
-        const next = r.varint()
-        if (!r.done()) throw new Error('fero: bytes after call 6\'s cursor')
-        if (next !== 0 && next <= cursor) throw new Error(`fero: a pass went from cursor ${cursor} to ${next}`)
-        cursor = next
-      } while (cursor !== 0)
+      room.pass((r) => {
+        const steps = readSteps(r)
+        const num = r.varint()
+        out.num = num as RowNumber
+        out.key = rowText(steps, num)
+        this.#fill(r, out)
+        visit()
+      })
     } finally {
       if (own) this.#passing = false
-      else this.#passRoom = keep
     }
   }
 

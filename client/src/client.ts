@@ -33,7 +33,7 @@ import { type Holder, type OpenEvent, Opens, type Resource, SESSIONS } from './o
 import { type Attempt } from './attempt.ts'
 import { Stream, Streams } from './stream.ts'
 import { Ack, Handle, ended } from './handle.ts'
-import { depthOf, noKey, textKey } from './key.ts'
+import { depthOf, keyToRead, noKey } from './key.ts'
 import { GIVEN, MARKED, NO_LEASE, type NoTie, READ, type Tally, encodeMark, encodeWrite, hookOf, type Issued, type Item, itemAtIssue, optsOf, touchAtIssue } from './write.ts'
 import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
@@ -49,10 +49,6 @@ import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { VERSIONED, aborted, getArgs } from './get.ts'
 import { runSetFn, setFnAtIssue } from './setfn.ts'
 import { FeroError, refused } from './error.ts'
-
-/** A read's key: none on the root; else a row and a path, checked as a write's key is. */
-const readKey = (resource: string, steps: readonly unknown[]): { rows: string[], path: string[] } | FeroError =>
-  steps.length === 0 ? { rows: [], path: [] } : textKey(resource, steps, { type: 'remove', value: undefined }, 'a read')
 
 /** What makes a client. */
 export interface ClientOptions {
@@ -461,7 +457,7 @@ export class Client {
     const { res } = to
     const opts = linkArgs(res.name, args)
     if (opts instanceof FeroError) throw opts
-    const key = readKey(res.name, steps)
+    const key = keyToRead(res.name, steps)
     if (key instanceof FeroError) throw key
     const link = this.reads.connect(res, key.rows, key.path, opts.fn, opts)
     const h = new LinkHandle(link)
@@ -476,7 +472,7 @@ export class Client {
   changes(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): unknown {
     const to = this.#to(at, 'changes()', null)
     if (to instanceof FeroError) throw to
-    const key = readKey(to.res.name, steps)
+    const key = keyToRead(to.res.name, steps)
     if (key instanceof FeroError) throw key
     return this.reads.logs.open(to.res, key.rows, key.path, args[0])
   }
@@ -488,7 +484,7 @@ export class Client {
     const { res } = to
     const opts = getArgs(res.name, args, steps.length === 0)
     if (opts instanceof FeroError) return Promise.reject(opts)
-    const key = readKey(res.name, steps)
+    const key = keyToRead(res.name, steps)
     if (key instanceof FeroError) return Promise.reject(key)
     // A signal that has aborted ends the read before anything is sent (spec/READS.md pick 7).
     if (opts.signal?.aborted === true) return Promise.reject(aborted(res.name, [...key.rows, ...key.path], opts.when !== null, null))

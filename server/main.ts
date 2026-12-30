@@ -39,6 +39,7 @@ import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADE
 import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
 import { type Methods, fits } from './methods.ts'
 import { type Own, Run } from './run.ts'
+import { Room } from './rows.ts'
 import { rule } from '../client/src/rule.ts'
 import { mono } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
@@ -125,6 +126,8 @@ interface Res {
   readonly system: boolean
   /** Its backed source, made at the first read of a handle's `data` (2.8). */
   backed: Backed | null
+  /** What a handler's reads fill, made at the first (2.9). */
+  room: Room | null
   /** Once kind 15 named it: the wall time of its open, and the store's file for its name. */
   holder: { readonly since: number, readonly file: string } | null
 }
@@ -616,7 +619,7 @@ export class Main {
       term = lead.term
     }
     const name = r.name
-    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), unread: this.unread, poke: this.#runPoke }
+    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), room: () => this.#readRoom(r), unread: this.unread, poke: this.#runPoke }
     const method = r.methods?.[call.method]
     this.counts.calls++
     this.#reacting = true
@@ -626,6 +629,12 @@ export class Main {
     // Its path is checked before its handler runs (`call-path.1`). Off, it runs on any path.
     else if (rule('call-path.1', () => !fits(method, ask.rows.length, ask.path.length, depthOf(name)), false)) run.deny(BAD_PATH, call.method)
     else run.start(method.run, call.arg, [...ask.rows, ...ask.path])
+  }
+
+  /** What a handler's reads of `r` fill (2.9); null once it closed. */
+  #readRoom(r: Res): Room | null {
+    if (this.#ended || this.#byNumber.get(r.number) !== r) return null
+    return r.room ??= new Room(r.name, (q, buf) => this.#line().read(r.number, q, buf))
   }
 
   /**
@@ -678,7 +687,7 @@ export class Main {
     const opened = new Promise<void>((ok, no) => { done = ok; fail = no })
     // A system resource's open has no one waiting on it.
     opened.catch(() => {})
-    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null, holder: null }
+    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null, room: null, holder: null }
     if (!this.#rows.has(name)) this.#rows.set(name, rows)
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
