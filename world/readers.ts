@@ -218,34 +218,29 @@ export class Readers {
 /** Whether two values read the same. */
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
-/** A record's place in the lens: whether it gives an entry, whether it reaches the lens for a count back, and the entry's value. */
-interface OnLens { rec: Rec, gives: boolean, reaches: boolean, value: unknown }
+/** A record's place in the lens: whether it gives an entry, so a count back counts its commit, and the entry's value. */
+interface OnLens { rec: Rec, gives: boolean, value: unknown }
 
 /** A group's records on `r`'s lens, in log order, folded as world/log.ts folds them. */
 const onLens = (r: Read, records: readonly Rec[]): OnLens[] => {
   const out: OnLens[] = []
   let row: unknown
-  let last: Rec | undefined
   for (const rec of records) {
     if (rec.kind !== 'change' || (r.row !== null && rec.row !== r.row)) continue
     if (!r.deep) {
-      out.push({ rec, gives: true, reaches: true, value: rec.path.length === 0 ? rec.value : undefined })
+      out.push({ rec, gives: true, value: rec.path.length === 0 ? rec.value : undefined })
       continue
     }
     const lensOf = (v: unknown): unknown => typeof v === 'object' && v !== null ? (v as Record<string, unknown>)[FIELD] : undefined
     const was = lensOf(row)
     row = rec.path.length === 0 ? rec.value : withField(row, rec.path, rec.value)
     const now = lensOf(row)
-    // `log-reader.7`: an entry at the lens always; from above, an object, or a value not the one before.
+    // `log-reader.7`: an entry at the lens always; from above, an object, or a value not the one before. A count back
+    // counts the commits that give one (`.8`, LOG.md pick 6).
     const at = rec.path.length === 1 && rec.path[0] === FIELD
     if (rec.path.length > 0 && !at) continue
     const object = typeof now === 'object' && now !== null
-    // `.8` as LOG.md pick 3 counts: at the lens, an object from above, or a plain value or a remove from above unless
-    // the record before it on the lens wrote the same there (a remove's value is none).
-    const isObject = (v: unknown): boolean => typeof v === 'object' && v !== null
-    const again = last !== undefined && last.path.length === 0 && !isObject(last.value) && same(last.value, rec.value)
-    out.push({ rec, gives: at || object || !same(was, now), reaches: at || isObject(rec.value) || !again, value: now })
-    last = rec
+    out.push({ rec, gives: at || object || !same(was, now), value: now })
   }
   return out
 }
@@ -296,7 +291,7 @@ const check = (r: Read, fold: Fold, cuts: readonly Cut[], paused: boolean): stri
         first = after?.batch ?? Infinity
       } else if (s.kind === 'back') {
         if (now === undefined) continue
-        const reached = [...new Set(lens.filter((x) => x.reaches && atOrBelow(nowSeq)(x.rec)).map((x) => x.rec.batch))]
+        const reached = [...new Set(lens.filter((x) => x.gives && atOrBelow(nowSeq)(x.rec)).map((x) => x.rec.batch))]
         first = reached.length >= -s.n ? reached[reached.length + s.n] as number : 0
         if (reached.length < -s.n) expirable ||= cuts.some((c) => c.group === log.group)
       }
