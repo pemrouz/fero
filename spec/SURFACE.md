@@ -131,7 +131,7 @@ The fold version is to be `data`'s build digest (`fold-version.2`, `data-contrac
 **Built** (5.19; the write queue's limit, 5.10; a kernel thread's outbox, which takes no ask past 8 MiB until down to half, SHELL 2.1's "Back-pressure"). Pick 5: a reader grants each link credit in bytes, so a slow reader is paced, not cut; a state link behind skips to a fresh picture. A client keeps at most a grant of writes outstanding to each group.
 ### 2.4 The log over a link
 
-**Not built yet**; its frame is 5.20. Pick 6: a reader over a link is served as one in a server's own process is, from `flow`'s ring and below its floor from the group's log, by a `SUB` in mode 2 with selector 4 (SHAPES 11.8).
+**Built** (5.20, on [LOG.md](LOG.md)). Pick 6: a reader over a link is served as one in a server's own process is, from `flow`'s ring and below its floor from the group's log, by a `SUB` in mode 2 with selector 4 (SHAPES 11.8), each with its own window.
 ### 2.5 Reads
 
 **Built, in part.** A version comes with every read of a row (5.5): `get({ version: true })`, each entry of a commit's diff, and `c.version` on a link inside one partition. Without it an app had to keep a mirror resource only to learn a row's version. client/DESIGN.md 2.11 lists what each read refuses today.
@@ -1042,6 +1042,7 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **38. Whose `e.rec` is shared** (5.20 pick 9). `e.rec` is shared by the readers of one `SUB`, not by every reader; lean: so. Before A6's client step.
 - **39. A time's start just past a cut** (LOG.md pick 6, `log-reader.4`). `LogFrom` names the cut's places, not its times, so a time's search that ends at the log's first kept entry past a cut where the reader reads cannot tell whether the cut took a batch stamped after the time. Built: it ends `expired`, since a reader is never skipped ahead (`subscribe.8`). Where the start is that entry, nothing was lost, and `log-exact` calls it red. The other way: `LogFrom` also names the writer time of the cut's last batch, a byte shape. Slice 1 never cuts, so only a test meets it. Before slice 2's trim.
 - **40. A version a server's fold has not reached** (LOG.md pick 3, `subscribe.2`). A node behind the commit that gave it cannot tell it from one past its slot's last change. Built: `retry`, as for a cursor past the fold: `ack.version` opens once a node has it, and a version no commit gave is retried, never `bad-position`. The other way needs the group's last place, which `flow` is not told. Before A7.
+- **41. A reader the cut passes** (LOG.md pick 6, `log-exact`). A reader with a small window whose loop is slow, while the log is cut past the place it has read, ends `expired`, as V5-49 item 4 says. `log-exact` judges an `expired` by the reader's start alone, so it calls this red: the log world's seed 108 under one. Built: red. The other way: `log-exact` holds such an `expired` true where the cut took a batch past the reader's place, a looser check. Before the log world's seeds are kept.
 
 Answered, and cited by number: 1, steps beside slice 2 (V5-66); 32, a write's grant in each answer (V5-99); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72).
 
@@ -1051,7 +1052,6 @@ Still to make, each with its step:
 - **[SHAPES](SHAPES.md) 8** (and `HELLO` field 9 in 7.3): the fold version entry names `data`'s build id, as `fold-version.2` says, not its schedule version. Before slice 2 builds the entry.
 - **server/DESIGN.md**: J12 gets its site (A9).
 - **[RECORDER](RECORDER.md) 2.8**: a run's stream drawn from its call, a live tape's call, and reads stepped as the replay walks (A9).
-- **client/DESIGN.md 2.10 and 2.11, server/DESIGN.md 2.11 and SHELL**: what they say of log reads as not built, as A6 lands.
 - **client/DESIGN.md 2.11**: each line of its list of what is left out goes as its step lands.
 - **`tools/walls.mjs` (wall 7), `tools/clock-lint.mjs` and client/DESIGN.md 1** forbid `FinalizationRegistry`, which `link-ends.6`'s line in development needs. Either one file may name it, or the rule changes, which is a card (A7).
 - **`tools/walls.mjs`** and CLAUDE.md's layout: the `debug/` folder (A15).
