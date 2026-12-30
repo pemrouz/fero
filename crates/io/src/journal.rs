@@ -27,11 +27,13 @@
 //! mark and stops the journal (`.12`).
 //!
 //! **The look** (spec/DISK.md 2.5; `dir-lease.8`). After a flush, for each
-//! group with a row it covered in a buffer marked "flush": the segment being
-//! written still has its name, else `data/` was deleted or moved and the
-//! journal stops; then each such group's hold, by its table's [`Watch`]. A
-//! table whose hold is gone is lost: every kernel thread is told
-//! ([`Said::Lost`]) before a mark of that look. A round with none looks at
+//! group with a row it covered in a buffer marked "flush", and before the
+//! next write for the groups a buffer names whose fresh reads wait
+//! ([`Buffer::looks`]), with no flush for those: the segment being written
+//! still has its name, else `data/` was deleted or moved and the journal
+//! stops; then each such group's hold, by its table's [`Watch`]. A table
+//! whose hold is gone is lost: every kernel thread is told ([`Said::Lost`])
+//! before a mark or an answer of that look. A round with neither looks at
 //! nothing.
 //!
 //! **Segments.** A round never crosses a segment: the dials hold a margin of
@@ -151,6 +153,9 @@ pub struct Buffer {
     /// Whether the step asked for a flush. A buffer with no rows that
     /// asks for one flushes the rows handed before it.
     pub flush: bool,
+    /// The groups whose fresh reads wait for a look (spec/DISK.md 2.5),
+    /// answered by one [`Said::Looked`].
+    pub looks: Vec<Group>,
     /// The thread's snapshot room now, in bytes: its largest group's, 0
     /// with none (spec/HEAL.md 2.11). The disk's is its threads' largest.
     pub room: u64,
@@ -214,8 +219,10 @@ pub enum Said {
     /// A thread's free space, ahead of the marks of the round it was read
     /// at.
     Free(Free),
+    /// The look a thread's buffer asked was made ([`Buffer::looks`]).
+    Looked,
     /// The table of this name was lost, to the live server start at the
-    /// address, `""` for none; ahead of the marks of its look.
+    /// address, `""` for none; ahead of the marks and answers of its look.
     Lost(String, String),
     /// The journal stopped and takes no more rows.
     Stop(Stop),
@@ -726,6 +733,8 @@ struct Writer {
     owed: bool,
     /// The groups the next look is for, some more than once.
     due: Vec<Group>,
+    /// The threads whose fresh reads wait for a look, once a buffer.
+    readers: Vec<u64>,
     /// The next segment is asked for.
     asked: bool,
     /// The maker's answer to that ask, when it came before the switch.
@@ -777,6 +786,7 @@ impl Writer {
             marked: next - 1,
             owed: false,
             due: Vec::new(),
+            readers: Vec::new(),
             asked: false,
             ready: None,
             queue: VecDeque::new(),
@@ -804,6 +814,10 @@ impl Writer {
                 return;
             }
             let up = self.take_queued();
+            if let Err(stop) = self.look_for_reads() {
+                self.give(Said::Stop(stop));
+                return;
+            }
             if self.queue.is_empty() {
                 if self.owed {
                     if let Err(stop) = self.flush() {
@@ -940,6 +954,10 @@ impl Writer {
     /// Queues one buffer's rows, each given the next chain number.
     fn queue_buffer(&mut self, b: Buffer) {
         self.rooms.insert(b.thread, b.room);
+        if !b.looks.is_empty() {
+            self.due.extend(b.looks);
+            self.readers.push(b.thread);
+        }
         // A buffer with no rows that asks for a flush flushes what came
         // before it: the reader's wait for a mark on rows that needed none.
         if b.rows.is_empty() && b.flush {
@@ -1135,6 +1153,19 @@ impl Writer {
             self.tell(m.thread, Said::Mark(m));
         }
         self.post();
+        Ok(())
+    }
+
+    /// The fresh reads that wait, answered by a look: before the next write,
+    /// so a read waits for no flush.
+    fn look_for_reads(&mut self) -> Result<(), Stop> {
+        if self.readers.is_empty() {
+            return Ok(());
+        }
+        self.look()?;
+        for thread in std::mem::take(&mut self.readers) {
+            self.tell(thread, Said::Looked);
+        }
         Ok(())
     }
 

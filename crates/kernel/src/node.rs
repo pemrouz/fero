@@ -350,6 +350,10 @@ pub struct NodeOut {
     /// a resource whose copies handed out a row in this life
     /// (spec/SHELL.md 2.6).
     pub restores: Vec<Restore>,
+    /// The groups whose folders the journal looks at for this step's fresh
+    /// reads (spec/DISK.md 2.5); any at all are answered by one `Durable`
+    /// of the thread's last mark again, once each look passed.
+    pub looks: Vec<wire::tape::Group>,
     /// The store asks (spec/HEAL.md 2.3), each answered by a `Store`.
     pub stores: Vec<crate::opens::StoreAsk>,
     /// Under `Threads::Group`, each hand-off this step made: where it goes
@@ -401,6 +405,7 @@ impl NodeOut {
         self.flush = false;
         self.backs.clear();
         self.restores.clear();
+        self.looks.clear();
         self.stores.clear();
         self.hands.clear();
         self.items.clear();
@@ -1431,6 +1436,7 @@ impl Node {
         out.flush |= core::mem::take(&mut d.flush);
         out.backs.append(&mut d.backs);
         out.restores.append(&mut d.restores);
+        d.looks_out(&mut out.looks);
         #[cfg(feature = "tally")]
         d.sample_end();
         self.drive = Some(d);

@@ -122,7 +122,7 @@ fn child() {
             match s {
                 Said::Mark(m) => writeln!(out, "mark {}", chain_of(&m)).unwrap(),
                 Said::Stop(s) => panic!("the journal stopped: {s:?}"),
-                Said::Free(_) | Said::Lost(..) => {}
+                Said::Free(_) | Said::Looked | Said::Lost(..) => {}
             }
             out.flush().unwrap();
         }

@@ -25,6 +25,7 @@ pub(crate) mod ping;
 mod replay;
 mod rows;
 pub(crate) mod verbs;
+mod voice;
 
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec;
@@ -313,6 +314,8 @@ pub(crate) struct Drive {
     /// The last row needing a flush handed out so far.
     needs: u64,
     held: VecDeque<Held>,
+    /// What waits for a fresh read's looks (`voice.rs`).
+    voices: voice::Voices,
     /// What the copies said since Node last took it, in order.
     pub(crate) said: Vec<(Key, Said)>,
     /// The list Node swaps with [`Drive::said`] to read it, empty, so both
@@ -461,6 +464,7 @@ impl Drive {
             durable: dials.first_chain.saturating_sub(1),
             needs: 0,
             held: VecDeque::new(),
+            voices: voice::Voices::default(),
             said: Vec::new(),
             heard: Vec::new(),
             sends: Vec::new(),
@@ -519,6 +523,7 @@ impl Drive {
             + cap(&self.stirred)
             + cap(&self.backs)
             + cap(&self.restores)
+            + self.voices.room()
             + cap(&rd.messages)
             + cap(&rd.entries)
             + cap(&rd.read_states)
@@ -695,6 +700,7 @@ impl Drive {
             r.resource = None;
         }
         self.held.retain(|h| h.key.0 != resource);
+        self.voices.close(resource);
         self.applied.retain(|a| a.0 .0 != resource);
         self.said.retain(|s| s.0 .0 != resource);
         self.quiet_close(resource);
@@ -982,10 +988,14 @@ impl Drive {
         self.feed(key, In::Write);
         let Some(c) = self.copies.get_mut(&key) else { return };
         c.reading += 1;
+        let leads = c.lt.is_some();
         let mut ctx = Vec::with_capacity(16);
         ctx.extend_from_slice(&self.life);
         ctx.extend_from_slice(&point.to_le_bytes());
         c.node.read_index(Some(ctx));
+        if leads {
+            self.look(key);
+        }
         self.drain(key);
     }
 
@@ -1003,15 +1013,18 @@ impl Drive {
         }
         // A follower's read index keeps a leader busy until Raft answers it
         // (spec/HEAL.md 2.9, "What Node does").
-        if m.get_type() == pb::MsgReadIndex && c.lt.is_some() {
-            c.reading += 1;
-        }
+        let read = m.get_type() == pb::MsgReadIndex && c.lt.is_some();
+        c.reading += u32::from(read);
         let _ = c.node.step(m);
+        if read {
+            self.look(key);
+        }
         self.drain(key);
     }
 
     /// The durable mark reached chain number `chain`: each answer it was
-    /// waiting for goes, in order.
+    /// waiting for goes, in order. The last mark again says that the oldest
+    /// looks asked passed ([`Drive::looks_out`]).
     ///
     /// # Panics
     /// When the mark falls, or names a row not handed out: the caller's
@@ -1024,6 +1037,10 @@ impl Drive {
             self.durable,
             self.next.saturating_sub(1)
         );
+        // The last mark again: a fresh read's looks passed (DISK 2.5).
+        if chain == self.durable {
+            return self.looked();
+        }
         self.durable = chain;
         let mut touched = core::mem::take(&mut self.touched);
         self.release(&mut touched, None);
@@ -1159,6 +1176,13 @@ impl Drive {
                 // in a crash could lead twice in one term.
                 pb::MsgVote => asks.push(m),
                 pb::MsgApp if hold => asks.push(m),
+                // Both speak for the folder (DISK 2.5): the leader looks as
+                // the read comes, a follower as it answers.
+                pb::MsgReadIndexResp => self.voice_peer(key, m),
+                pb::MsgHeartbeatResp if !m.get_context().is_empty() => {
+                    self.look(key);
+                    self.voice_peer(key, m);
+                }
                 _ => self.send(key, &m, hushed),
             }
         }
@@ -1201,7 +1225,7 @@ impl Drive {
             if let Some(c) = self.copies.get_mut(&key) {
                 c.reading = c.reading.saturating_sub(1);
             }
-            self.said.push((key, Said::Read { index: rs.index, point: u64::from_le_bytes(p) }));
+            self.voice_read(key, rs.index, u64::from_le_bytes(p));
         }
         if gained && self.dials.transfer.is_some() {
             self.owed.retain(|o| o.0 != key);

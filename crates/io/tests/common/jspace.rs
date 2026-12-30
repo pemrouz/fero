@@ -67,7 +67,7 @@ fn said(j: &Journal, chain: u64, free: usize) -> Vec<Said> {
                     Said::Mark(m) => chain != 0 && m.chain >= chain,
                     Said::Free(_) => chain == 0 && out.len() + 1 == free,
                     Said::Stop(_) => true,
-                    Said::Lost(..) => false,
+                    Said::Looked | Said::Lost(..) => false,
                 };
                 out.push(s);
                 if done {
@@ -155,7 +155,7 @@ fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
                 }
                 Some(Said::Stop(s)) => return Err(format!("the journal stopped: {s:?}")),
                 Some(Said::Mark(m)) => marked |= m.chain >= chain,
-                Some(Said::Lost(..)) => {}
+                Some(Said::Looked | Said::Lost(..)) => {}
                 None => thread::sleep(Duration::from_millis(1)),
             }
         }
@@ -197,7 +197,7 @@ fn frees(said: &::io::port::PortIn<Said>, wait: Duration) -> Result<Vec<Free>, S
         match said.try_recv().map_err(|_| "the queue is gone")? {
             Some(Said::Free(f)) => out.push(f),
             Some(Said::Stop(s)) => return Err(format!("the journal stopped: {s:?}")),
-            Some(Said::Mark(_) | Said::Lost(..)) => {}
+            Some(Said::Mark(_) | Said::Looked | Said::Lost(..)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -229,7 +229,8 @@ fn a_thread_s_snapshot_room_is_posted_to_every_thread() -> Result<(), String> {
     let first = (rooms(&said1, Duration::from_millis(300))?, rooms(&said2, Duration::from_millis(1))?);
     check!(first == (vec![0], vec![0]), "the first posts name {first:?}");
     for room in [3 << 20, 0] {
-        one.try_send(Buffer { thread: 1, rows: Vec::new(), flush: false, room }).map_err(|_| "the journal is gone")?;
+        one.try_send(Buffer { thread: 1, rows: Vec::new(), flush: false, looks: Vec::new(), room })
+            .map_err(|_| "the journal is gone")?;
         check!(one.flush().map_err(|_| "the journal is gone")?, "the queue is full");
         let got = (rooms(&said1, Duration::from_millis(300))?, rooms(&said2, Duration::from_millis(1))?);
         check!(got == (vec![room], vec![room]), "thread 1's room {room} gave the posts {got:?}");
@@ -284,7 +285,8 @@ fn a_post_counts_no_room_of_the_reserve() -> Result<(), String> {
         }
         let rows = r.entries(GA, 1, 100);
         let last = rows[0].chain;
-        j.send(Buffer { thread: 0, rows, flush: true, room: 64 << 10 }).map_err(|_| "the journal is gone")?;
+        j.send(Buffer { thread: 0, rows, flush: true, looks: Vec::new(), room: 64 << 10 })
+            .map_err(|_| "the journal is gone")?;
         said(&j, last, 0);
         let free: Vec<u64> = posts(&said(&j, 0, 1)).iter().map(|f| f.free).collect();
         check!(matches!(free[..], [f] if f <= 1000), "the post once the reserve was opened: {free:?}");

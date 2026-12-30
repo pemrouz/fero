@@ -1447,6 +1447,12 @@ impl FullWorld {
             self.servers[k].threads[ix(thread)].queue.push_back(In::Back { group: b.group, entries });
         }
         self.serve_restores(server, out);
+        // No server of a world takes another's folder: each look passes at
+        // once, the thread's mark again (spec/DISK.md 2.5).
+        if !o.looks.is_empty() {
+            let t = &mut self.servers[k].threads[ix(thread)];
+            t.queue.push_back(In::Durable { own: t.posted });
+        }
     }
 
     /// A thread's own mark, for a flush that covers the rows to chain

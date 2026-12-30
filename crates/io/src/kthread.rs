@@ -598,6 +598,8 @@ impl Run {
                     self.durable(own);
                 }
             }
+            // A look is told as the last mark again (SHAPES 10.4, kind 4).
+            Said::Looked => self.step(Input::Mark, NodeIn::Durable { chain: self.mark }),
             Said::Lost(name, address) => {
                 if let Some(resource) = self.node.resource(&name) {
                     self.step(Input::Mark, NodeIn::Hand(Hand::Holder { resource, address: &address }));
@@ -1015,16 +1017,17 @@ impl Run {
         // bytes.
         let mut gone = self.k.writer.after(&mut self.k.tape.buf).is_err();
         let room = self.node.snapshot_room();
-        if !self.out.rows.is_empty() || self.out.flush || room != self.room {
+        if !self.out.rows.is_empty() || self.out.flush || !self.out.looks.is_empty() || room != self.room {
             self.room = room;
             let rows = std::mem::take(&mut self.out.rows);
+            let looks = std::mem::take(&mut self.out.looks);
             self.handed = rows.last().map_or(self.handed, |r| r.chain);
             if self.k.early {
                 if let Some(last) = rows.last() {
                     self.planted = self.planted.max(last.chain);
                 }
             }
-            let b = Buffer { thread: self.k.thread, rows, flush: self.out.flush, room };
+            let b = Buffer { thread: self.k.thread, rows, flush: self.out.flush, looks, room };
             gone |= self.k.journal.try_send(b).is_err();
         }
         // Under `group` each frame names its thread, whose `Sent` it is,

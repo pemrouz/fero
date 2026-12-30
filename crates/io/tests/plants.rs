@@ -99,6 +99,7 @@ const PLANTS: &[(&str, &str)] = &[
 /// the switch is one number for the process, so it reaches the kernel's
 /// markers here too (SHELL 2.2).
 const KERNEL_PLANTS: &[(&str, &str)] = &[
+    ("dir-lease.8/read", "a_fresh_point_of_a_beaten_holder_is_not_reached"),
     ("link-pings.1", "a_quiet_cluster_loses_no_member_link"),
     ("link-pings.2", "appends_with_no_ping_keep_a_member_heard_with_a_real_node"),
     ("soft-directory.1", "a_server_hosts_the_directory_and_announces_what_it_opens"),

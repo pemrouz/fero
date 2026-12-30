@@ -869,7 +869,7 @@ mod room {
                 let (node, tape, out) = &mut self.nodes[n as usize];
                 node.step(i, tape, out);
                 assert_eq!(out.closed, [], "server {n} closed a link");
-                let last = out.rows.last().map(|r| r.chain);
+                let (last, looks) = (out.rows.last().map(|r| r.chain), !out.looks.is_empty());
                 for (link, f) in &out.frames {
                     let messages = frame::read(f, frame::CAP).unwrap();
                     if *link == CLIENT {
@@ -892,10 +892,14 @@ mod room {
                     self.wire.push_back((link - 1, n + 1, f.clone()));
                 }
                 // Each flush lands at once: the mark moves to the last row
-                // handed out, if it is past the mark.
+                // handed out, if it is past the mark. So does each look, the
+                // mark once more.
                 if let Some(chain) = last.filter(|&c| c > self.durable[n as usize]) {
                     self.durable[n as usize] = chain;
                     self.one(n, NodeIn::Durable { chain });
+                }
+                if looks {
+                    self.one(n, NodeIn::Durable { chain: self.durable[n as usize] });
                 }
             }
 
@@ -1086,6 +1090,7 @@ const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("verbs.rs", "to_vec", 3, true, "each entry's batch copied out of its frame, whose buffer the link reuses, into the entry's handle: the copy and the handle, two heap calls a batch (1, steady on a follower); a context (2)"),
     ("verbs.rs", "collect(", 1, true, "an APPEND's entries, one list a message (steady on a follower)"),
     ("verbs.rs", "vec!", 2, false, "a read index's one entry, asked or given"),
+    ("voice.rs", "Box", 3, false, "a word to a peer about a fresh read, boxed while it waits for its look: once a read a peer asks (2, and its import)"),
     ("peers.rs", "Default::default", 1, false, "a voter's change's absent fields, once a copy that started with none at its voters' coming: no heap block"),
     ("ping.rs", "BTreeMap", 2, false, "the member links' times, grown at a new link"),
     ("hush.rs", "Box", 3, false, "the quiet copies' shared part, boxed once at the drive's making so the drive moves no more bytes at each settle"),
@@ -1135,7 +1140,8 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
             "ping.rs",
             "replay.rs",
             "rows.rs",
-            "verbs.rs"
+            "verbs.rs",
+            "voice.rs"
         ],
         "a new file of src/consensus/ joins the list"
     );

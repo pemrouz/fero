@@ -178,7 +178,7 @@ fn let_go(stats: &Stats) -> Result<(), String> {
 }
 
 /// Takes for `ms`, or until `what` holds of the items so far.
-fn takes(s: &Server, room: &mut Room, ms: u64, what: impl Fn(&[(u8, Vec<u8>)]) -> bool) -> Vec<(u8, Vec<u8>)> {
+pub fn takes(s: &Server, room: &mut Room, ms: u64, what: impl Fn(&[(u8, Vec<u8>)]) -> bool) -> Vec<(u8, Vec<u8>)> {
     let end = Instant::now() + Duration::from_millis(ms);
     let mut got = Vec::new();
     while !what(&got) && Instant::now() < end {

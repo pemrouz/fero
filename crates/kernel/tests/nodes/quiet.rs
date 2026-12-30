@@ -53,6 +53,8 @@ struct C {
     now: u64,
     /// Whether a server is cut off: its frames go nowhere and none reach it.
     cut: [bool; 3],
+    /// The last row each server handed out, marked durable in its turn.
+    marks: [u64; 3],
     /// The resource number `NAME` has on each server.
     res: u64,
     /// The verbs each server sent on its member links since the last
@@ -105,6 +107,7 @@ impl C {
             queue: VecDeque::new(),
             now: 0,
             cut: [false; 3],
+            marks: [0; 3],
             res: 0,
             sent: Default::default(),
             deaf: None,
@@ -154,7 +157,12 @@ impl C {
             }
         }
         if let Some(chain) = out.rows.iter().map(|r| r.chain).max() {
+            self.marks[n] = chain;
             self.queue.push_back((n, In::Durable(chain)));
+        }
+        // Each look passes: the mark once more.
+        if !out.looks.is_empty() {
+            self.queue.push_back((n, In::Durable(self.marks[n])));
         }
     }
 

@@ -291,7 +291,7 @@ fn refused_before_a_quota_stops(call: Call) -> Result<(), String> {
             match j.said() {
                 Some(Said::Free(f)) => _ = space.told(f.free, f.written, f.reserve, f.threads, f.room),
                 Some(Said::Mark(m)) => marked = m.chain,
-                Some(Said::Lost(..)) => {}
+                Some(Said::Looked | Said::Lost(..)) => {}
                 Some(Said::Stop(s)) => return Err(format!("none refused in {wrote} bytes of data, and then {s:?}")),
                 None => thread::sleep(Duration::from_millis(1)),
             }

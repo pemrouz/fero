@@ -105,7 +105,7 @@ pub fn framed(messages: &[u8]) -> Vec<u8> {
     f
 }
 
-fn head(key: Key, from: u64, to: u64, term: u64) -> Head {
+pub fn head(key: Key, from: u64, to: u64, term: u64) -> Head {
     Head { group: Group { resource: key.0, group: key.1 }, incarnation: 0, from, to, term }
 }
 
@@ -376,6 +376,12 @@ pub trait Raft {
             self.peers().marked = last;
             self.input(NodeIn::Durable { chain: last });
         }
+    }
+
+    /// The oldest looks asked passed: the last mark once more.
+    fn looked(&mut self) {
+        let chain = self.peers().marked;
+        self.input(NodeIn::Durable { chain });
     }
 
     /// A frame of `messages` from server `from`, on its member link; the

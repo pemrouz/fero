@@ -7,7 +7,8 @@
 //! an error of the disk's too, says the hold is lost.
 //!
 //! [`Watch`] is a table's looks for the journal's thread, which makes them
-//! after a flush and before its marks (`journal.rs`).
+//! after a flush and before its marks, and before it answers a fresh read
+//! (`journal.rs`).
 
 use std::io;
 use std::path::PathBuf;

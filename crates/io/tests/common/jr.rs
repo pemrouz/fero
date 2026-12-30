@@ -302,7 +302,7 @@ pub fn until_up(j: &Journal, chain: u64, up: impl Fn() -> bool) -> (Vec<u64>, Op
                 }
             }
             Some(Said::Stop(s)) => return (marks, Some(s)),
-            Some(Said::Free(_) | Said::Lost(..)) => {}
+            Some(Said::Free(_) | Said::Looked | Said::Lost(..)) => {}
             None => {
                 if !down && !up() {
                     down = true;

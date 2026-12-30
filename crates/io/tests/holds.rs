@@ -72,6 +72,11 @@ fn each_order_of_the_look_and_the_deletes_gives_way() {
 }
 
 #[test]
+fn a_fresh_point_of_a_beaten_holder_is_not_reached() {
+    row("a_fresh_point_of_a_beaten_holder_is_not_reached");
+}
+
+#[test]
 fn a_create_whose_look_fails_takes_the_table_again() {
     row("a_create_whose_look_fails_takes_the_table_again");
 }

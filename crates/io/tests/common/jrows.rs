@@ -263,7 +263,7 @@ fn own_marks(j: &Journal, want: &[(u64, u64)]) -> Result<Vec<::io::journal::Mark
         match j.said() {
             Some(::io::journal::Said::Mark(m)) => marks.push(m),
             Some(::io::journal::Said::Stop(s)) => return Err(format!("the journal stopped ({marks:?}): {s:?}")),
-            Some(::io::journal::Said::Free(_) | ::io::journal::Said::Lost(..)) => {}
+            Some(::io::journal::Said::Free(_) | ::io::journal::Said::Looked | ::io::journal::Said::Lost(..)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -354,7 +354,7 @@ fn two_threads_marks_cover_only_what_was_flushed() -> Result<(), String> {
         match j.said() {
             Some(Said::Mark(mk)) => marks.push(mk),
             Some(Said::Stop(_)) => break,
-            Some(Said::Free(_) | Said::Lost(..)) => {}
+            Some(Said::Free(_) | Said::Looked | Said::Lost(..)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -1156,7 +1156,7 @@ fn landed(j: &Journal, d: &FaultDisk, folder: &std::path::Path, chain: u64, mark
             match j.said() {
                 Some(::io::journal::Said::Mark(m)) => marks.push(chain_of(&m)),
                 Some(::io::journal::Said::Stop(_)) => return false,
-                Some(::io::journal::Said::Free(_) | ::io::journal::Said::Lost(..)) => {}
+                Some(::io::journal::Said::Free(_) | ::io::journal::Said::Looked | ::io::journal::Said::Lost(..)) => {}
                 None => break,
             }
         }

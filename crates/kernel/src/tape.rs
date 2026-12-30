@@ -366,6 +366,14 @@ impl Tape {
                 }
             }
         }
+        // The looks asked, only when there are any.
+        if !out.looks.is_empty() {
+            d.fold_u64(len64(&out.looks));
+            for g in &out.looks {
+                d.fold(&g.resource);
+                d.fold(&g.group.to_le_bytes());
+            }
+        }
         // The store asks, only when there are any (spec/HEAL.md 2.3).
         if !out.stores.is_empty() {
             d.fold_u64(len64(&out.stores));

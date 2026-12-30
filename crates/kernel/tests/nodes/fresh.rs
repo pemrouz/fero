@@ -199,17 +199,77 @@ fn n_fresh_a_close_drops_a_point_ended_but_not_yet_taken() {
 
 #[test]
 fn n_fresh_a_point_on_a_leader_is_reached() {
-    // A copy that leads both groups asks its own read index, and is reached
-    // once Raft gives it.
+    // A copy that leads both groups asks its own read index and a look at
+    // each group's folder, and is reached once Raft gives the one and the
+    // journal the other (spec/DISK.md 2.5).
     let mut t = T::cluster();
     t.gain(0, 1);
     t.gain(1, 1);
     assert_eq!(t.fresh(), (1, vec![(0, 1), (1, 1)]));
+    assert_eq!(t.out.looks, [0, 1].map(|group| tape::Group { resource: id(), group }));
     t.read_index(0, 0, 1);
-    assert_eq!(t.ended(), []);
     t.read_index(1, 0, 1);
+    assert_eq!(t.ended(), [], "no look passed yet");
+    t.looked();
     assert_eq!(t.ended(), [(1, true)]);
     t.done();
+}
+
+/// What Node says to a peer about a read speaks for its folder, so it waits
+/// for a look asked after the ask came (spec/DISK.md 2.5): a leader's read
+/// index, and a follower's word that its leader still leads.
+#[test]
+fn n_fresh_a_word_to_a_peer_about_a_read_waits_for_a_look() {
+    let words = |t: &T| {
+        let mut out = Vec::new();
+        for (_, f) in &t.out.frames {
+            for m in frame::read(f, frame::CAP).unwrap().messages() {
+                if let Ok(wire::raft::Raft::Appended(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) {
+                    out.extend(a.context.map(|_| a.kind));
+                }
+            }
+        }
+        out
+    };
+    let ctx = [9; 16];
+    let ask = |t: &T, from: u32, kind| {
+        let term = t.node.copies().find(|c| c.0 == T::key(0)).unwrap().1.term;
+        let head = peers::head(T::key(0), t.peers.id(from), t.peers.me_id(), term);
+        let a = wire::raft::AppendHead { head, prev_term: 0, prev_index: 0, commit: 0, kind, context: Some(&ctx) };
+        let mut m = Vec::new();
+        let at = wire::raft::begin_append(&mut m, &a, 0);
+        wire::raft::end_append(&mut m, at, &a).unwrap();
+        m
+    };
+    // A leader, asked by a follower: its peers say it leads, and still it
+    // says nothing before the look.
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    let from = t.peers.helper();
+    let m = ask(&t, from, Kind::ReadIndex);
+    t.by_peer(from, &m);
+    assert_eq!(t.out.looks, [tape::Group { resource: id(), group: 0 }]);
+    t.read_index(0, 0, 0);
+    assert_eq!(words(&t), [], "no look passed yet");
+    t.looked();
+    assert_eq!(words(&t), [Kind::ReadIndex]);
+    t.done();
+    // A follower, asked by its leader's heartbeat.
+    let mut t = followed();
+    let m = ask(&t, 1, Kind::Heartbeat);
+    t.by_peer(1, &m);
+    assert_eq!(t.out.looks, [tape::Group { resource: id(), group: 0 }]);
+    assert_eq!(words(&t), [], "no look passed yet");
+    t.looked();
+    assert_eq!(words(&t), [Kind::Heartbeat]);
+    t.done();
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn n_dir_lease_8_read_off_bites() {
+    bites("dir-lease.8/read", "nodes::fresh::n_fresh_a_word_to_a_peer_about_a_read_waits_for_a_look");
+    bites("dir-lease.8/read", "nodes::fresh::n_fresh_a_point_on_a_leader_is_reached");
 }
 
 #[test]

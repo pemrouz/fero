@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use ::io::disk::{Disk, Op, RealDisk};
 use ::io::journal;
-use ::io::kthread;
+use ::io::kthread::{self, Call};
 use ::io::line::TAKE_ROOM;
 use ::io::load::{self, Load};
 use ::io::room::Room;
@@ -28,6 +28,7 @@ use ::io::server::{Opts, Server};
 use ::io::tape::Threads;
 
 use super::bare::{logs, tokens};
+use super::calls::takes;
 use super::fault::{FaultDisk, Keep, Pause, Who, World};
 use super::server::{halted, leads, open, ports, Halts};
 use super::{who, who_ns2, Row, Scratch, DIALS};
@@ -58,6 +59,7 @@ pub const HOLD_ROWS: &[(&str, Row)] = &[
     ),
     ("one_table_s_folder_deleted_loses_that_table_alone", one_table_s_folder_deleted_loses_that_table_alone),
     ("each_order_of_the_look_and_the_deletes_gives_way", each_order_of_the_look_and_the_deletes_gives_way),
+    ("a_fresh_point_of_a_beaten_holder_is_not_reached", a_fresh_point_of_a_beaten_holder_is_not_reached),
     ("a_create_whose_look_fails_takes_the_table_again", a_create_whose_look_fails_takes_the_table_again),
     ("an_idle_group_beside_a_busy_one_keeps_the_log_bounded", an_idle_group_beside_a_busy_one_keeps_the_log_bounded),
     ("a_missing_file_found_once_gives_way", a_missing_file_found_once_gives_way),
@@ -73,6 +75,7 @@ pub const LOOK_ROWS: &[(&str, Row)] = &[
     ),
     ("a_hung_holder_that_wakes_answers_nothing_more", a_hung_holder_that_wakes_answers_nothing_more),
     ("each_order_of_the_look_and_the_deletes_gives_way", each_order_of_the_look_and_the_deletes_gives_way),
+    ("a_fresh_point_of_a_beaten_holder_is_not_reached", a_fresh_point_of_a_beaten_holder_is_not_reached),
 ];
 
 /// The table most rows use, and the other one.
@@ -829,6 +832,30 @@ fn one_order(order: &str) -> Result<(), String> {
     let after = w.end();
     check!(after.len() == before, "A answered {} writes with holds made above its own", after.len() - before);
     check!(!leads(&a.s), "A, beaten, leads on");
+    Ok(())
+}
+
+/// DISK 2.5: a fresh point waits for a look. A holds the table with
+/// nothing to write; a hold is made above its own; a point asked after that
+/// is not reached, since another server may have answered newer rows.
+fn a_fresh_point_of_a_beaten_holder_is_not_reached() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let a = start(r, &FaultDisk::new(who(41), &World::new()), 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "A never holds the table");
+    // The item's body: the point's number, then 0 for reached, 1 for not.
+    let point = || {
+        let _ = a.s.call(Call::Fresh { resource: na });
+        let items = takes(&a.s, &mut Room::new(TAKE_ROOM), 2_000, |i| i.iter().any(|x| x.0 == 12));
+        items.into_iter().find(|x| x.0 == 12).and_then(|x| x.1.last().copied())
+    };
+    check!(point() == Some(0), "a point of a table held is not reached");
+    plant_hold(r, TABLE, 0, 2, NOBODY)?;
+    let after = point();
+    check!(after == Some(1), "a point asked under a higher hold ended {after:?}, not 1");
+    check!(!leads(&a.s), "A, beaten, leads on");
+    check!(a.stopped().is_empty(), "A stopped whole for one table: {:?}", a.stopped());
     Ok(())
 }
 

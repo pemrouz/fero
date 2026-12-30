@@ -255,8 +255,8 @@ impl Hash {
                 self.bytes(&point.to_le_bytes());
             }
         }
-        // The rows and whether one needs a flush, the read-backs and
-        // the restores, each only when there are any.
+        // The rows and whether one needs a flush, the read-backs, the
+        // restores and the looks, each only when there are any.
         if !out.rows.is_empty() {
             self.bytes(&u64::try_from(out.rows.len()).unwrap().to_le_bytes());
             for r in &out.rows {
@@ -312,6 +312,13 @@ impl Hash {
             for r in &out.restores {
                 self.bytes(&r.resource);
                 self.bytes(&r.last.to_le_bytes());
+            }
+        }
+        if !out.looks.is_empty() {
+            self.bytes(&u64::try_from(out.looks.len()).unwrap().to_le_bytes());
+            for g in &out.looks {
+                self.bytes(&g.resource);
+                self.bytes(&g.group.to_le_bytes());
             }
         }
     }

@@ -254,17 +254,26 @@ impl Run {
     /// one.
     fn step(&mut self, i: NodeIn<'_>) {
         self.node.step(i, &mut self.tape, &mut self.out);
+        let mut looks = 0;
         loop {
             self.restores.extend(self.out.restores.iter().cloned());
+            looks += u32::from(!self.out.looks.is_empty());
             let rows = std::mem::take(&mut self.out.rows);
-            let Some(last) = rows.last().map(|r| r.chain) else { return };
-            let flush = self.out.flush;
-            self.handed.extend(rows.iter().cloned());
-            send(&self.journal, rows, flush).unwrap();
-            if !flush {
-                return;
+            let (last, flush) = (rows.last().map(|r| r.chain), self.out.flush);
+            if let Some(last) = last {
+                self.handed.extend(rows.iter().cloned());
+                send(&self.journal, rows, flush).unwrap();
+                if flush {
+                    self.mark = *mark(&self.journal, last).unwrap().last().unwrap();
+                }
             }
-            self.mark = *mark(&self.journal, last).unwrap().last().unwrap();
+            if last.is_none() || !flush {
+                // A look asked, answered by the last mark again.
+                if looks == 0 {
+                    return;
+                }
+                looks -= 1;
+            }
             self.node.step(NodeIn::Durable { chain: self.mark }, &mut self.tape, &mut self.out);
         }
     }
@@ -715,7 +724,7 @@ fn a_resource_s_two_restores_read_the_table_once() {
         match j.said() {
             Some(Said::Mark(mk)) => stream = stream.max(mk.chain),
             Some(Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
-            Some(Said::Free(_) | Said::Lost(..)) => {}
+            Some(Said::Free(_) | Said::Looked | Said::Lost(..)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -799,7 +808,7 @@ impl Shared {
                     self.marks.insert(m.thread, m);
                 }
                 Some(::io::journal::Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
-                Some(::io::journal::Said::Free(_) | ::io::journal::Said::Lost(..)) => {}
+                Some(::io::journal::Said::Free(_) | ::io::journal::Said::Looked | ::io::journal::Said::Lost(..)) => {}
                 None => thread::sleep(Duration::from_millis(1)),
             }
         }
@@ -872,18 +881,27 @@ impl GRun {
     /// a flush needs back as `Durable`, by its own number.
     fn step(&mut self, s: &mut Shared, i: NodeIn<'_>) {
         self.node.step(i, &mut self.tape, &mut self.out);
+        let mut looks = 0;
         loop {
             self.restores.extend(self.out.restores.iter().cloned());
+            looks += u32::from(!self.out.looks.is_empty());
             let rows = std::mem::take(&mut self.out.rows);
-            let Some(last) = rows.last().map(|r| r.chain) else { return };
-            let flush = self.out.flush;
-            self.handed.extend(rows.iter().cloned());
-            s.journal.send(Buffer { thread: self.thread, rows, flush, ..Buffer::default() }).unwrap();
-            if !flush {
-                return;
+            let (last, flush) = (rows.last().map(|r| r.chain), self.out.flush);
+            if let Some(last) = last {
+                self.handed.extend(rows.iter().cloned());
+                s.journal.send(Buffer { thread: self.thread, rows, flush, ..Buffer::default() }).unwrap();
+                if flush {
+                    s.wait(self.thread, last);
+                    self.mark = s.marks[&self.thread].own;
+                }
             }
-            s.wait(self.thread, last);
-            self.mark = s.marks[&self.thread].own;
+            if last.is_none() || !flush {
+                // A look asked, answered by the last mark again.
+                if looks == 0 {
+                    return;
+                }
+                looks -= 1;
+            }
             self.node.step(NodeIn::Durable { chain: self.mark }, &mut self.tape, &mut self.out);
         }
     }
