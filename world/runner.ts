@@ -493,14 +493,12 @@ export class Runner {
       this.counts.calls += p.app.callsEnded()
       this.counts.scripted += p.scripted?.sent ?? 0
     }
-    // Every write told `done` is read for `finish`, which takes those `keepOf` keeps (all but on `churn`), and `base` has some, and so has each made from it.
+    // Every write told `done` is read for `finish`, which takes those `keepOf` keeps (all but on `churn`, where each may be on a row removed later).
     const done = this.counts.tally.done - done0
     if (seen !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${seen} read for finish`)
     // Where no client sent a remove, `keepOf` keeps every write, so each told `done` is handed.
     const removes = this.#history.writes.some((x) => x.value === undefined && x.stream !== null)
     if (!removes && handed !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${handed} handed to finish`)
-    // On `churn` a right seed's every one may be on a row removed later, so none is handed.
-    if (config !== 'solo' && this.#o.clients === 'typescript' && done === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no write was told done')
     // And every server life's own write told `done`, the lives a crash ended too.
     for (const a of this.#apps) {
       this.counts.ownDone += a.acked(w, keep)
@@ -665,10 +663,13 @@ export class Runner {
       if (this.#endpoints.some((p) => p.readers?.behind(fold) === true)) return false
     }
     this.#lag = null
-    this.#lag = this.#history.timed(() => this.#lagging())
+    this.#lag = this.#owesWrite() ? 'monitor: world: no write was told done' : this.#history.timed(() => this.#lagging())
     if (this.#lag === null && this.#derivation !== null) this.#lag = this.#history.timed(() => this.#derivedBehind())
     return this.#lag === null
   }
+
+  /** Whether none of the clients' writes was told `done` yet: every seed but `solo`'s has one, in its heal where the opens resolve no sooner, so its apps write on there and it has not healed. */
+  #owesWrite(): boolean { return this.#config !== 'solo' && !this.#endpoints.some((p) => p.app.hasDone()) }
 
   /** Whether a deriver of a server's life runs: made, and not stopped for good by `expired`. */
   #running(): boolean {
@@ -758,7 +759,7 @@ export class Runner {
         const p = this.#endpoints[s.at - CONFIG[this.#config].servers]
         if (p === undefined) throw new Error(`world: a step of endpoint ${s.at}, no client's`)
         this.#current = p
-        p.app.writeInHeal = this.#healing && this.#config !== 'solo' && (!this.#endpoints.some((q) => q.app.hasDone()) || p.stopOwed)
+        p.app.writeInHeal = this.#healing && (this.#owesWrite() || (this.#config !== 'solo' && p.stopOwed))
         p.step(s.kind, s.at, this.#now, this.#tick, this.#healing)
         this.#check(p)
         if (p.started()) {
