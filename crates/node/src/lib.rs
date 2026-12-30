@@ -1,5 +1,5 @@
 //! The addon (spec/SHELL.md 2.8): the boundary between a server's
-//! JavaScript and its Rust. It gives four functions:
+//! JavaScript and its Rust. It gives five functions:
 //!
 //! - `start(settings, wake)`: the server, from one SHAPES 4 object of
 //!   `project`, `hosts`, `me` and `dir`, and the function the kernel
@@ -9,6 +9,7 @@
 //! - `room()`: one external `ArrayBuffer` over the take room, or `null`
 //!   when V8 refuses it (7.1, risk 9) or it was given already: once a
 //!   process;
+//! - `why(name)`: why a table's open waits, in four lines, or `null`;
 //! - `stop()`: the server stopped cleanly, then the wake let go.
 //!
 //! The server belongs to the Node environment that started it, the main
@@ -119,10 +120,9 @@ fn owned<'a>(p: &'a mut Process, env: usize, what: &str) -> Result<&'a mut Live,
 /// server started, its wake `wake` and `let_go` kept beside it.
 ///
 /// # Errors
-/// A server already started, by any environment; the settings', the
-/// start's or boot's refusal, by name (boot's since V5-59:
-/// `dir-condemned`, `group-tainted`, `dir-version`); the disk's or the
-/// system's error, as `config` (V5-61). Then `let_go` is dropped uncalled: no kernel thread began.
+/// A server already started, by any environment; the settings' or the
+/// start's refusal, by name; the disk's or the system's error, as
+/// `config` (V5-61). Then `let_go` is dropped uncalled: no kernel thread began.
 pub(crate) fn start(env: usize, settings: &[u8], wake: Wake, let_go: LetGo) -> Result<(), Fault> {
     static HOOK: Once = Once::new();
     let mut p = process();
@@ -224,6 +224,17 @@ pub(crate) fn step(env: usize, kind: u8, input: &[u8], buf: Buf<'_>) -> Result<u
         return Err(fault(format!("fero: a line call's result {n} is past 2^53")));
     }
     Ok(n)
+}
+
+/// Why the table `name`'s open waits, for the server's log and health
+/// (server/DESIGN.md 2.10), as `io` words it.
+///
+/// # Errors
+/// No server runs, or another environment started it.
+pub(crate) fn why(env: usize, name: &[u8]) -> Result<Option<String>, Fault> {
+    let mut p = process();
+    let l = owned(&mut p, env, "why()")?;
+    Ok(std::str::from_utf8(name).ok().and_then(|n| l.shell.why(n)))
 }
 
 /// Stops the server cleanly for the environment that started it, then

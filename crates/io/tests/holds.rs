@@ -148,3 +148,18 @@ fn a_condemned_start_s_mark_refuses_its_tables_alone() {
 fn a_read_back_asked_before_a_loss_stops_no_server() {
     row("a_read_back_asked_before_a_loss_stops_no_server");
 }
+
+#[test]
+fn a_table_lost_while_closed_is_taken_again_before_it_answers() {
+    row("a_table_lost_while_closed_is_taken_again_before_it_answers");
+}
+
+#[test]
+fn an_id_s_write_into_a_deleted_folder_stops_no_server() {
+    row("an_id_s_write_into_a_deleted_folder_stops_no_server");
+}
+
+#[test]
+fn a_table_another_start_holds_is_known_and_waits_alone() {
+    row("a_table_another_start_holds_is_known_and_waits_alone");
+}

@@ -65,7 +65,7 @@ pub enum Bad {
     Collision(String),
     /// A file that does not read.
     Unread(String),
-    /// The table's take was refused.
+    /// The table's take met this start's own disk.
     Refused(Refused),
 }
 
@@ -262,7 +262,8 @@ pub enum Stored {
     /// An ask's answer: tape kind 5's resource, form and id.
     Id(u64, u8, [u8; 16]),
     /// The live server that holds the table an open waits for, by its
-    /// address: the open's number (DISK 2.10), as hand-off form 15.
+    /// address, `""` for a table that is broken: the open's number (DISK
+    /// 2.3, 2.10), as hand-off form 15.
     Holder(u64, String),
 }
 
@@ -410,6 +411,10 @@ fn serve(mut store: Store, rx: &Receiver<Asked>, parts: usize) {
                     tell(&w.asked, Ok(Stored::Holder(ask.resource, address)));
                     k += 1;
                 }
+                Step::Broken => {
+                    tell(&w.asked, Ok(Stored::Holder(ask.resource, String::new())));
+                    waiting.remove(k);
+                }
                 Step::Lost if ask.form == KEEP => {
                     waiting.remove(k);
                 }
@@ -445,6 +450,8 @@ enum Step {
     Told(String),
     /// Its table is lost.
     Lost,
+    /// Its table is broken, for the life of this start.
+    Broken,
     /// Answered: the answer's form and id, or what stops the server.
     Done(Result<(u8, [u8; 16]), Bad>),
 }
@@ -459,7 +466,8 @@ impl Store {
                 holder.clone().map_or(Step::Wait, Step::Told)
             }
             Table::Taking(_) => Step::Wait,
-            Table::Failed(r) => Step::Done(Err(Bad::Refused(r.clone()))),
+            Table::Broken(_) => Step::Broken,
+            Table::Stopped(r) => Step::Done(Err(Bad::Refused(r.clone()))),
             Table::Lost => Step::Lost,
             Table::Held(holds, ..) => match self.ask(a, holds).transpose() {
                 Some(done) => Step::Done(done),
@@ -475,7 +483,8 @@ impl Store {
 
     /// One ask of a kernel thread on a table this start holds by `holds`:
     /// the form and id its answer names (the module's page), or `None` when
-    /// a create's look at group 0's hold (DISK 2.9) finds the table lost.
+    /// a create's look at group 0's hold (DISK 2.9), or one after a mark
+    /// that failed, finds the table lost.
     ///
     /// # Errors
     /// As [`Store::create`], and the disk's error for a mark.
@@ -486,7 +495,9 @@ impl Store {
             (WRITE | CREATE, Mark::Kept(id)) => (KEEP, id),
             (WRITE, Mark::Candidate(c)) => (WRITE, c),
             (WRITE, Mark::None) => {
-                takes.mark(&a.name, holds, Mark::Candidate(a.id))?;
+                if !takes.mark(&a.name, holds, Mark::Candidate(a.id))? {
+                    return Ok(None);
+                }
                 (WRITE, a.id)
             }
             (CREATE, _) => {
@@ -496,7 +507,9 @@ impl Store {
                 (CREATE, self.create(&a.name, a.id)?)
             }
             (KEEP, _) => {
-                takes.mark(&a.name, holds, Mark::Kept(a.id))?;
+                if !takes.mark(&a.name, holds, Mark::Kept(a.id))? {
+                    return Ok(None);
+                }
                 (KEEP, a.id)
             }
             (form, _) => return Err(Bad::Unread(format!("a store ask of form {form}"))),

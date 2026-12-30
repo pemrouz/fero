@@ -381,15 +381,27 @@ pub fn judge_start(disk: &dyn Disk, me: &Me, dials: Dials, path: &Path) -> io::R
     })
 }
 
-/// The address of the server start whose record is `path`, if it looks
-/// live now, with no wait: its record reads and names another machine
-/// (`.3`), or its pid lives (`.4`), or, judged by its lease (`.5`), it was
-/// touched within one. For what a boot may skip and whom a client is sent
-/// to, never for a take.
+/// A server start that looks live: its address, its machine's id and its
+/// record's file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holder {
+    /// The address clients reach it at.
+    pub address: String,
+    /// Its machine's id ([`Me::host`]).
+    pub machine: String,
+    /// Its record.
+    pub record: PathBuf,
+}
+
+/// The server start whose record is `path`, if it looks live now, with no
+/// wait: its record reads and names another machine (`.3`), or its pid
+/// lives (`.4`), or, judged by its lease (`.5`), it was touched within
+/// one. For whose files a start may delete and whom a client is sent to,
+/// never for a take.
 ///
 /// # Errors
 /// The disk's error.
-pub fn live_now(disk: &dyn Disk, me: &Me, dials: Dials, path: &Path) -> io::Result<Option<String>> {
+pub fn live_now(disk: &dyn Disk, me: &Me, dials: Dials, path: &Path) -> io::Result<Option<Holder>> {
     let j = Judge { disk, me, dials };
     let Some(seen) = j.look(path)? else { return Ok(None) };
     let Some((r, address)) = Record::read_start(&seen.line) else { return Ok(None) };
@@ -398,7 +410,7 @@ pub fn live_now(disk: &dyn Disk, me: &Me, dials: Dials, path: &Path) -> io::Resu
         Way::Pid => j.alive(r.who.pid, r.who.start)?,
         Way::Lease => clock::wall_ns().saturating_sub(seen.touched) < dials.lease_ns,
     };
-    Ok(live.then_some(address))
+    Ok(live.then(|| Holder { address, machine: r.who.host, record: path.into() }))
 }
 
 /// What a lost record calls: the product stops the process.

@@ -446,6 +446,12 @@ impl Shell {
         (self.take.0.as_mut_ptr(), self.take.0.len())
     }
 
+    /// Why the table `name`'s open waits ([`crate::tables::Tables::why`]).
+    #[must_use]
+    pub fn why(&self, name: &str) -> Option<String> {
+        self.server.why(name)
+    }
+
     /// One line call: its tape kind and its input in SHAPES 10.1's bytes,
     /// and the buffer it fills. Node's word for it: for a call that fills a
     /// buffer, the bytes filled.

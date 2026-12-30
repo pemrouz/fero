@@ -246,6 +246,16 @@ fn null(env: napi_env) -> napi_value {
     out
 }
 
+/// A JavaScript string of `t`.
+#[allow(unsafe_code)] // a call into Node; the block says why it is sound
+fn text(env: napi_env, t: &str) -> Option<napi_value> {
+    let mut out = ptr::null_mut();
+    // SAFETY: `t` is valid for its length, and Node copies it; `out` is a
+    // local Node writes one value into.
+    let st = unsafe { napi_create_string_utf8(env, t.as_ptr().cast(), t.len(), &mut out) };
+    (st == OK).then_some(out)
+}
+
 /// The JavaScript function that wakes the main thread, called by the
 /// server's kernel threads through `io`'s wake hook.
 #[derive(Clone, Copy, Debug)]
@@ -294,13 +304,7 @@ impl Tsfn {
 /// it, let go once, after every kernel thread has ended.
 #[allow(unsafe_code)] // calls into Node; each block says why it is sound
 fn wake_of(env: napi_env, f: napi_value) -> Option<Tsfn> {
-    let label = b"fero-wake";
-    let mut name = ptr::null_mut();
-    // SAFETY: `label` is valid for its length; `name` is a local.
-    let st = unsafe { napi_create_string_utf8(env, label.as_ptr().cast(), label.len(), &mut name) };
-    if st != OK {
-        return None;
-    }
+    let name = text(env, "fero-wake")?;
     let mut t = ptr::null_mut();
     // SAFETY: `f` is the call's argument (Node checks that it is a
     // function); the name is the string made above; no finalizer, no
@@ -443,6 +447,23 @@ extern "C" fn room(env: napi_env, _info: napi_callback_info) -> napi_value {
     }
 }
 
+/// `why(name)`: why the open of the table whose name `name` holds, a
+/// `Uint8Array` of UTF-8, waits; `null` when `io` knows nothing.
+extern "C" fn why(env: napi_env, info: napi_callback_info) -> napi_value {
+    let named = args(env, info).and_then(|argv| {
+        bytes(env, argv[0], |a| match a {
+            Arg::Own(b) => Some(b.to_vec()),
+            Arg::Room => None,
+        })
+    });
+    let Some(Ok(Some(name))) = named else { return thrown(env, "fero: why's name is a Uint8Array of its own") };
+    match crate::why(env.addr(), &name) {
+        Ok(Some(t)) => text(env, &t).unwrap_or_else(|| thrown(env, "fero: could not make a string")),
+        Ok(None) => null(env),
+        Err(f) => throw(env, &f),
+    }
+}
+
 /// `stop()`: the server stopped, then its wake let go, then this env's
 /// cleanup hook taken away.
 extern "C" fn stop(env: napi_env, _info: napi_callback_info) -> napi_value {
@@ -477,7 +498,7 @@ fn define(
 
 // SAFETY: Node finds the module's start by this exact name, and calls it
 // each time an environment loads the addon, on that environment's thread,
-// with the env and exports of that load; the body makes only the four
+// with the env and exports of that load; the body makes only the five
 // functions.
 #[allow(unsafe_code)]
 #[no_mangle]
@@ -485,6 +506,7 @@ pub extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value) ->
     define(env, exports, b"start\0", start);
     define(env, exports, b"step\0", step);
     define(env, exports, b"room\0", room);
+    define(env, exports, b"why\0", why);
     define(env, exports, b"stop\0", stop);
     exports
 }

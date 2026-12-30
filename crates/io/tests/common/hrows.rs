@@ -969,7 +969,8 @@ fn a_missing_file_found_once_gives_way() -> Result<(), String> {
 /// DISK 2.3, a missing file found twice: A held the table and died, B
 /// took it and died, and A's log files, which B's `start` names, are
 /// deleted by hand. C finds one missing, looks at its hold, reads the
-/// newest `start` again, finds it still named: the table stops `broken`.
+/// newest `start` again, finds it still named: the table is broken and
+/// stops alone. C goes on, answers another table's writes, and says why.
 fn a_missing_file_found_twice_stops_the_table_broken() -> Result<(), String> {
     let world = World::new();
     let (root, _) = a_dead_holder(&world, 41, 10)?;
@@ -990,7 +991,19 @@ fn a_missing_file_found_twice_stops_the_table_broken() -> Result<(), String> {
     let c = start(r, &FaultDisk::new(who(43), &world), 43)?;
     let nc = open(&c.s, TABLE);
     check!(!turn(&[&c], 3_000, || c.s.is_open(nc)), "C holds a table whose start names log files that are gone");
-    let why = c.stopped();
-    check!(why.iter().any(|h| h.contains("broken")), "the table did not stop broken: {why:?}");
+    broken(&c, "journal-unreadable")?;
+    let no = open(&c.s, OTHER);
+    check!(turn(&[&c], 10_000, || c.holds(no)), "the other table is never held");
+    let w = Writer::new(&c.host, OTHER, 0xc3, 0);
+    check!(turn(&[&c], 10_000, || w.count() >= 10), "the other table answers {} of 10 writes", w.count());
+    let _ = w.end();
+    broken(&c, "journal-unreadable")
+}
+
+/// `up` runs on, and says that the table is broken by the refusal `name`.
+fn broken(up: &Up, name: &str) -> Result<(), String> {
+    let (why, stopped) = (up.s.why(TABLE).unwrap_or_default(), up.stopped());
+    check!(stopped.is_empty(), "the server stopped: {stopped:?}");
+    check!(why.starts_with(&format!("broken\n{name}\n")), "the table is not broken by {name}: {why:?}");
     Ok(())
 }

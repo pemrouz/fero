@@ -3,10 +3,21 @@
 
 use std::cell::Cell;
 
-use super::*;
+use ::io::kthread::Call;
+use wire::code::{MOVED, RETRY};
 
-pub const LOST_ROWS: &[(&str, Row)] =
-    &[("a_read_back_asked_before_a_loss_stops_no_server", a_read_back_asked_before_a_loss_stops_no_server)];
+use super::*;
+use crate::common::client::{self, Client};
+
+pub const LOST_ROWS: &[(&str, Row)] = &[
+    ("a_read_back_asked_before_a_loss_stops_no_server", a_read_back_asked_before_a_loss_stops_no_server),
+    (
+        "a_table_lost_while_closed_is_taken_again_before_it_answers",
+        a_table_lost_while_closed_is_taken_again_before_it_answers,
+    ),
+    ("a_table_another_start_holds_is_known_and_waits_alone", a_table_another_start_holds_is_known_and_waits_alone),
+    ("an_id_s_write_into_a_deleted_folder_stops_no_server", an_id_s_write_into_a_deleted_folder_stops_no_server),
+];
 
 /// How a server loses its table.
 #[derive(Clone, Copy, Debug)]
@@ -118,5 +129,109 @@ fn read_back_across(loss: Loss) -> Result<(), String> {
     again.iter().for_each(Pause::go);
     let _ = turn(&all, 500, || false);
     check!(all[0].stopped().is_empty(), "the server stopped for an old read-back: {:?}", all[0].stopped());
+    Ok(())
+}
+
+/// DISK 2.6: a table lost while no copy of it is open here has no copy to
+/// tell. Opened again, it is lost first and taken again: no copy starts on
+/// a folder this server does not hold, which would answer under another's
+/// hold, with an empty log.
+fn a_table_lost_while_closed_is_taken_again_before_it_answers() -> Result<(), String> {
+    for threads in [Threads::One, Threads::Group] {
+        lost_while_closed(threads).map_err(|e| format!("{threads:?}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn lost_while_closed(threads: Threads) -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let r = root.path();
+    let d = FaultDisk::new(who(41), &world);
+    let a = start_on(r, &d, 41, (journal::Dials::SHELL, threads), thread::current())?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the server never holds the table");
+    let w = Writer::new(&a.host, TABLE, FIRST, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= 10), "the server answers {} of 10 writes", w.count());
+    // Closed with a flush of its lines held up; the look after it finds a
+    // hold above, of a start with no record.
+    let flush = d.pause(&[Op::SyncData], &format!("{}-*", hold_word(r, TABLE, 0, 1)?));
+    check!(turn(&[&a], 2_000, || flush.try_arrived()), "the journal never came to a flush");
+    let _ = a.s.call(Call::Close { resource: na });
+    plant_hold(r, TABLE, 0, 2, NOBODY)?;
+    flush.go();
+    let first = w.end();
+    let _ = turn(&[&a], 200, || false);
+    let again = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(again)), "the table opened again is never held: {:?}", a.stopped());
+    check!(top(r, TABLE, 0) == Some(3), "it is led under hold-{:?}, not its own hold-3", top(r, TABLE, 0));
+    let w = Writer::new(&a.host, TABLE, 0xb1, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= 10), "the server answers {} of 10 writes after", w.count());
+    let after = w.end();
+    check!(a.stop(), "the server's stop is not clean");
+    kept(r, TABLE, &[(FIRST, first), (0xb1, after)])
+}
+
+/// DISK 2.9 and 2.10: the start after one that was killed on a machine
+/// where only its lease judges it, and so looks live a while yet, knows its
+/// table: a client that asks before the app's open is told `retry`, never
+/// that no such table is here. The open waits, and says who holds it;
+/// another table's open goes on beside it; and the table is held once the
+/// lease is judged.
+fn a_table_another_start_holds_is_known_and_waits_alone() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let r = root.path();
+    let a = start(r, &FaultDisk::new(who_ns2(41), &world), 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "A never holds the table");
+    let w = Writer::new(&a.host, TABLE, FIRST, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= 10), "A answers {} of 10 writes", w.count());
+    let (word, at) = (hold_word(r, TABLE, 0, 1)?, a.host.clone());
+    let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
+    let mut c = Client::new(&b.host);
+    let code = |c: &mut Client, ask: u64| {
+        let mut m = Vec::new();
+        client::write(&mut m, ask, 1, 0);
+        c.send(&client::sealed(&m));
+        let _ = turn(&[&a, &b], 2_000, || !c.codes(ask).is_empty());
+        c.codes(ask)
+    };
+    let before = code(&mut c, 1);
+    check!(before == [RETRY], "a client that asks before the open is told {before:?}");
+    let (nb, no) = (open(&b.s, TABLE), open(&b.s, OTHER));
+    check!(turn(&[&a, &b], 5_000, || b.s.is_open(no)), "the other table's open waits too");
+    let record = r.join("data").join("#log").join(&word);
+    let who = format!("held\n{at}\n{}\n{}", who_ns2(41).host.unwrap_or_default(), record.display());
+    check!(b.s.why(TABLE) == Some(who.clone()), "B says {:?}, not {who:?}", b.s.why(TABLE));
+    let held = code(&mut c, 2);
+    check!(held == [MOVED], "a client that asks while A holds the table is told {held:?}");
+    let answered = w.end();
+    a.die(&world);
+    check!(turn(&[&b], 10_000, || b.holds(nb)), "B never holds the table: {:?}", b.stopped());
+    check!(b.s.why(TABLE).is_none(), "a table held says {:?}", b.s.why(TABLE));
+    check!(b.stop(), "B's stop is not clean");
+    kept(r, TABLE, &[(FIRST, answered)])
+}
+
+/// DISK 2.6 and 2.9: the table's folder is deleted while the store thread
+/// writes its id there. That write fails, and a look says why: the table is
+/// lost, not the disk. It is taken again, and the open goes on.
+fn an_id_s_write_into_a_deleted_folder_stops_no_server() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let r = root.path();
+    let d = FaultDisk::new(who(41), &world);
+    let a = start(r, &d, 41)?;
+    // Each group's `start` is written by the take, then again with the id.
+    let mut write = d.pause(&[Op::Rename], "start-*.new");
+    let na = open(&a.s, TABLE);
+    for k in 1..=2 {
+        check!(turn(&[&a], 5_000, || write.try_arrived()), "the take writes {} start files, not 2", k - 1);
+        let next = d.pause(&[Op::Rename], "start-*.new");
+        std::mem::replace(&mut write, next).go();
+    }
+    check!(turn(&[&a], 5_000, || write.try_arrived()), "the id is never written");
+    rm_all(&r.join("data").join(TABLE)).map_err(|e| e.to_string())?;
+    write.go();
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the open never ends: {:?}", a.stopped());
+    check!(a.stop(), "the server's stop is not clean");
     Ok(())
 }

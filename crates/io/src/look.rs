@@ -79,12 +79,7 @@ impl Watch {
     /// when none is seen.
     #[must_use]
     pub fn holder(&self) -> String {
-        let t = &self.takes;
-        let of = |g| {
-            let folder = t.folder(&self.table, g);
-            t.live_holder(&folder, &t.disk.list(&folder).ok()?).ok()?
-        };
-        (0..2).find_map(of).unwrap_or_default()
+        self.takes.holder(&self.table).map(|h| h.address).unwrap_or_default()
     }
 
     /// Whether the table was lost.

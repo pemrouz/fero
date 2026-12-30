@@ -126,8 +126,10 @@ fn hurt_log(hurt: Hurt, lives: u64) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     let c = start(r, &FaultDisk::new(who(43), &world), 43)?;
     let nc = open(&c.s, TABLE);
-    check!(turn(&[&c], 10_000, || c.holds(nc) || !c.stopped().is_empty()), "the open never ends and says nothing");
-    check!(!c.stopped().is_empty(), "the table is led, and nothing is said: {:?}", kept(r, TABLE, &answered));
+    let said = || c.s.why(TABLE).is_some() || !c.stopped().is_empty();
+    check!(turn(&[&c], 10_000, || c.holds(nc) || said()), "the open never ends and says nothing");
+    check!(!c.holds(nc), "the table is led, and nothing is said: {:?}", kept(r, TABLE, &answered));
+    check!(c.stopped().is_empty(), "the server stopped: {:?}", c.stopped());
     Ok(())
 }
 

@@ -259,6 +259,10 @@ pub struct Feed {
     offsets: Mutex<Offsets>,
     fresh: AtomicBool,
     watches: Mutex<BTreeMap<[u8; 16], Arc<Watch>>>,
+    /// The tables a reader found not to be there: each looked at by the
+    /// journal's thread, which alone tells a loss, so no mark of a table
+    /// lost comes before it.
+    suspects: Mutex<Vec<Arc<Watch>>>,
 }
 
 impl Feed {
@@ -287,6 +291,12 @@ impl Feed {
     /// The journal looks at the table of id `id` by `w` from here.
     pub fn watch(&self, id: [u8; 16], w: Arc<Watch>) {
         self.watches().insert(id, w);
+    }
+
+    /// The journal looks at `w`'s table before its next round, or within
+    /// [`IDLE_NS`].
+    pub fn suspect(&self, w: Arc<Watch>) {
+        self.suspects.lock().unwrap_or_else(PoisonError::into_inner).push(w);
     }
 
     fn watches(&self) -> MutexGuard<'_, BTreeMap<[u8; 16], Arc<Watch>>> {
@@ -837,6 +847,8 @@ impl Writer {
                 return;
             }
             let up = self.take_queued();
+            let suspects = std::mem::take(&mut *self.feed.suspects.lock().unwrap_or_else(PoisonError::into_inner));
+            suspects.iter().for_each(|w| self.watch(w, &[0, 1]));
             if let Err(stop) = self.look_for_reads() {
                 self.give(Said::Stop(stop));
                 return;
@@ -1215,12 +1227,18 @@ impl Writer {
         let watches = feed.watches();
         for g in due {
             let Some(w) = watches.get(&g.resource) else { continue };
-            if !w.lost() && !w.holds(g.group) {
-                let lost = Said::Lost(w.table().into(), w.holder());
-                w.lose(|| self.give(lost));
-            }
+            self.watch(w, &[g.group]);
         }
         Ok(())
+    }
+
+    /// One look at `groups` of the table `w` watches: lost, every thread is
+    /// told.
+    fn watch(&mut self, w: &Watch, groups: &[u16]) {
+        if !w.lost() && !groups.iter().all(|&g| w.holds(g)) {
+            let lost = Said::Lost(w.table().into(), w.holder());
+            w.lose(|| self.give(lost));
+        }
     }
 
     /// Each thread's own number of its last row written.

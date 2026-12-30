@@ -60,7 +60,7 @@ use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::meter::{self, Meter};
 use crate::port::{Bell, Lane, PortBack, PortIn, PortOut, NONE};
-use crate::reader::{Asked, Piece, ReadAnswer, ReadAsk};
+use crate::reader::{spread, Asked, Piece, ReadAnswer, ReadAsk};
 use crate::steps::{Input, StepTimes};
 use crate::store::Stored;
 use crate::tape::TapeEnd;
@@ -549,11 +549,19 @@ impl Run {
         }
         while let Some(a) = self.take(|k| k.answers.try_recv()) {
             any = true;
-            // An answer of a table lost has nothing in it: the loss is
+            // A loss the journal told before this answer was made is
             // stepped first (`reader.rs`).
             while self.said() {}
             match a {
-                ReadAnswer::Restore(r, pieces) => self.pieces.extend(self.asked.answer(&r, pieces)),
+                ReadAnswer::Restore(r, mut pieces) => {
+                    if pieces.is_empty() {
+                        // Its table is not held here, and may have been lost
+                        // while no copy of it was open: no copy starts.
+                        self.lost(Input::Read, self.node.held(&r.resource), "");
+                        pieces = spread(Vec::new(), 0, 1, 0);
+                    }
+                    self.pieces.extend(self.asked.answer(&r, pieces));
+                }
                 ReadAnswer::Back(b, read) => {
                     let entries: Vec<kernel::input::Entry<'_>> = read
                         .entries
@@ -567,6 +575,7 @@ impl Run {
                 // One asked before its table was lost went with the copy that
                 // asked, whether or not the table is held again.
                 ReadAnswer::Short(b, _) if !self.node.reads_back(&b) => {}
+                ReadAnswer::Lost((name, address)) => self.lost(Input::Read, self.node.resource(&name), &address),
                 ReadAnswer::Short(_, r) | ReadAnswer::Failed(r) => self.halt(Halt::Refused(r)),
             }
             self.line();
@@ -603,12 +612,7 @@ impl Run {
             }
             // A look is told as the last mark again (SHAPES 10.4, kind 4).
             Said::Looked => self.step(Input::Mark, NodeIn::Durable { chain: self.mark }),
-            Said::Lost(name, address) => {
-                if let Some(resource) = self.node.resource(&name) {
-                    self.step(Input::Mark, NodeIn::Hand(Hand::Holder { resource, address: &address }));
-                    self.unled(resource);
-                }
-            }
+            Said::Lost(name, address) => self.lost(Input::Mark, self.node.resource(&name), &address),
             // A post rides with the marks, and is timed as one.
             Said::Free(f) => self.step(
                 Input::Mark,
@@ -617,6 +621,14 @@ impl Run {
             Said::Stop(stop) => self.halt(Halt::Refused(stopped(stop))),
         }
         true
+    }
+
+    /// The table of the open resource `resource`, if it is open here, is
+    /// lost, the live server at `address` its holder, `""` for none.
+    fn lost(&mut self, by: Input, resource: Option<u64>, address: &str) {
+        let Some(resource) = resource else { return };
+        self.step(by, NodeIn::Hand(Hand::Holder { resource, address }));
+        self.unled(resource);
     }
 
     /// The next piece of a restore, if one waits. Under `shared` the other

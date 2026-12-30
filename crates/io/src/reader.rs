@@ -21,10 +21,12 @@
 //! thread of its own ([`ReaderThread`]), so a read holds up neither the
 //! kernel thread nor a flush.
 //!
-//! A restore of a table lost (DISK 2.6) is answered with no rows, and a
-//! read-back as one the journal cannot answer: its copy is closed, and the
-//! thread that asked was told so first.
+//! An ask of a table broken or held by another server is answered once
+//! every kernel thread is told so ([`Told`]), as the journal's thread tells
+//! of one lost: that closes the copy that asked. A restore is then answered
+//! with no piece, since each one asked must end, and a read-back is short.
 
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,7 +40,6 @@ use wire::journal::ROW_HEAD;
 use wire::start::Start;
 
 use crate::clock;
-use crate::lease::Error;
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
 use crate::tables::{Table, Tables};
 use crate::Refused;
@@ -76,13 +77,18 @@ pub struct BackRead {
 
 /// What the reader has of the groups an ask names.
 enum Got {
-    /// Their table's take runs.
+    /// Their table's take runs, or it is lost and not yet told so.
     Taking,
-    /// Their table is lost.
+    /// This start does not hold their table.
     Lost,
     /// Each one's rows.
     Rows(Vec<Vec<Row>>),
 }
+
+/// A table every kernel thread is told is lost, by its name, and the
+/// address of the live server that holds it, `""` for a broken one
+/// (spec/DISK.md 2.3, 2.10).
+pub type Told = (String, String);
 
 /// The journal reader of one server start.
 #[derive(Debug)]
@@ -90,13 +96,27 @@ pub struct JournalReader {
     tables: Arc<Tables>,
     /// A piece's cap, in bytes of bodies.
     piece: u64,
+    /// Told before any answer made since goes.
+    tells: RefCell<Vec<Told>>,
+    /// Whether an ask waits for the journal's thread to tell a loss, which
+    /// wakes no reader.
+    soon: Cell<bool>,
 }
 
 impl JournalReader {
     /// The reader of this start's tables, with the pieces' cap.
     #[must_use]
     pub fn new(tables: Arc<Tables>, piece: u64) -> JournalReader {
-        JournalReader { tables, piece }
+        JournalReader { tables, piece, tells: RefCell::default(), soon: Cell::default() }
+    }
+
+    /// What every kernel thread must be told before the answers made so
+    /// far, each once.
+    pub fn tells(&self) -> Vec<Told> {
+        let mut told = self.tells.take();
+        told.sort_unstable();
+        told.dedup();
+        told
     }
 
     /// The rows of resource `id`'s `groups` up to chain `mark`, each
@@ -108,10 +128,16 @@ impl JournalReader {
             return Err(Refused::journal_unreadable(format!("no table this server start opened has the id {id}")));
         };
         self.tables.want(&name).map_err(|e| Refused::dir_condemned(format!("the take of the table {name}: {e}")))?;
+        let away = |address: &str| {
+            self.tells.borrow_mut().push((name.clone(), address.into()));
+            Ok(Got::Lost)
+        };
         let held = self.tables.with(&name, |t| match t {
-            Table::Taking(_) => Err(Ok(Got::Taking)),
+            Table::Taking(None) => Err(Ok(Got::Taking)),
+            Table::Taking(Some(address)) => Err(away(address)),
             Table::Lost => Err(Ok(Got::Lost)),
-            Table::Failed(r) => Err(Err(r.clone())),
+            Table::Broken(_) => Err(away("")),
+            Table::Stopped(r) => Err(Err(r.clone())),
             Table::Held(holds, rows, _) => {
                 let starts: Vec<Start> = holds.iter().map(|h| h.start.clone()).collect();
                 let got = groups.iter().map(|&g| (g, if fresh { rows[usize::from(g.min(1))].take() } else { None }));
@@ -127,10 +153,16 @@ impl JournalReader {
             [Vec::new(), Vec::new()]
         } else {
             self.tables.read_once();
-            self.tables.takes().rows(&starts, id, &missing, mark).map_err(|e| match e {
-                Error::Refused(r) => r,
-                Error::Disk(e) => Refused::journal_unreadable(format!("the table {name} could not be read: {e}")),
-            })?
+            match self.tables.takes().rows(&starts, id, &missing, mark) {
+                Ok(read) => read,
+                Err(e) => {
+                    if self.tables.unread(&name, e) {
+                        return away("");
+                    }
+                    self.soon.set(true);
+                    return Ok(Got::Taking);
+                }
+            }
         };
         let out =
             got.into_iter().map(|(g, rows)| rows.unwrap_or_else(|| std::mem::take(&mut read[usize::from(g.min(1))])));
@@ -139,20 +171,20 @@ impl JournalReader {
 
     /// Answers restores of one resource asked together, given each one's
     /// durable mark: its rows, both groups' under `one` and its group's
-    /// under `group`, numbered from 1, in kind 6's pieces; `None` while
-    /// its take runs, one piece of no row for a table lost. One pass reads
-    /// them all, to the highest mark: no line of a group is written before
-    /// its restore.
+    /// under `group`, numbered from 1, in kind 6's pieces, or no piece for a
+    /// table not held here; `None` while its take runs. One pass reads them
+    /// all, to the highest mark: no line of a group is written before its
+    /// restore.
     ///
     /// # Errors
-    /// What stops the server: the take's refusal, or a read that failed.
+    /// What stops the server: this start's own disk.
     pub fn restores(&self, asks: &[(&Restore, u64)]) -> Result<Option<Vec<Vec<Piece>>>, Refused> {
         let Some((first, _)) = asks.first() else { return Ok(Some(Vec::new())) };
         let groups: Vec<u16> = asks.iter().flat_map(|(r, _)| r.group.map_or(vec![0, 1], |g| vec![g])).collect();
         let mark = asks.iter().map(|(_, m)| *m).max().unwrap_or(0);
         let mut rows = match self.rows(first.resource, &groups, mark, true)? {
             Got::Taking => return Ok(None),
-            Got::Lost => Vec::new(),
+            Got::Lost => return Ok(Some(vec![Vec::new(); asks.len()])),
             Got::Rows(rows) => rows,
         }
         .into_iter();
@@ -175,7 +207,7 @@ impl JournalReader {
     /// ([`JournalReader::restores`]).
     ///
     /// # Errors
-    /// What stops the server: the take's refusal, or a read that failed.
+    /// As [`JournalReader::restores`].
     pub fn restore(&self, r: &Restore, mark: u64) -> Result<Option<Vec<Piece>>, Refused> {
         Ok(self.restores(&[(r, mark)])?.and_then(|mut p| p.pop()))
     }
@@ -185,11 +217,11 @@ impl JournalReader {
     /// index's last row, cuts applied), the top part of them, whole
     /// entries that end at `b.last`, at most [`BACK_MOST`] bytes of
     /// batches and at least one entry. `Ok(None)` while its take runs;
-    /// `Some(None)` for a table lost, or when an index it reaches, down from
-    /// the last, is not in its rows.
+    /// `Some(None)` for a table not held here, or when an index it reaches,
+    /// down from the last, is not in its rows.
     ///
     /// # Errors
-    /// What stops the server: the take's refusal, or a read that failed.
+    /// As [`JournalReader::restores`].
     pub fn back(&self, b: &Back, mark: u64) -> Result<Option<Option<BackRead>>, Refused> {
         let rows = match self.rows(b.group.resource, &[b.group.group], mark, false)? {
             Got::Taking => return Ok(None),
@@ -317,17 +349,19 @@ impl Weigh for ReadAsk {
 /// What the reader's thread gives back.
 #[derive(Debug)]
 pub enum ReadAnswer {
-    /// A restore's rows, in kind 6's pieces.
+    /// A restore's rows, in kind 6's pieces: no piece for a table not held
+    /// here, whose copy must close before the restore ends.
     Restore(Restore, Vec<Piece>),
     /// A read-back's entries.
     Back(Back, BackRead),
     /// The table does not hold a read-back's entries, or was lost. It stops
-    /// the process as [`ReadAnswer::Failed`] does, when the copy that asked
-    /// still waits for them (`kernel`'s `Node::reads_back`).
+    /// the process as `journal-unreadable` (132, SHELL 2.14) when the copy
+    /// that asked still waits for them (`kernel`'s `Node::reads_back`),
+    /// which one left unanswered would for ever.
     Short(Back, Refused),
-    /// A read the journal could not answer: the process must stop, since
-    /// a restore or a read-back left unanswered holds its copy for ever.
-    /// It stops as `journal-unreadable` (132, SHELL 2.14).
+    /// The table is lost, for every thread.
+    Lost(Told),
+    /// This start's own disk failed: the process must stop.
     Failed(Refused),
 }
 
@@ -581,13 +615,21 @@ fn serve(reader: &JournalReader, first: Joined, joins: &Receiver<Joined>, stop: 
         let due = pairs.due(&mut asks, now);
         let (done, wait) = answer_due(reader, due);
         asks.extend(wait);
+        for told in reader.tells() {
+            for (_, tx, bell) in &queues {
+                if tx.send(ReadAnswer::Lost(told.clone())).is_ok() {
+                    bell.ring();
+                }
+            }
+        }
         for (i, answer) in done {
             let (_, tx, bell) = &queues[i];
             if tx.send(answer).is_ok() {
                 bell.ring();
             }
         }
-        match asks.iter().map(|w| w.until).filter(|u| *u > now).min() {
+        let soon = reader.soon.take().then(|| now + crate::journal::IDLE_NS);
+        match asks.iter().map(|w| w.until).filter(|u| *u > now).chain(soon).min() {
             Some(end) => thread::park_timeout(Duration::from_nanos(end.saturating_sub(clock::steady_ns()))),
             None => thread::park(),
         }

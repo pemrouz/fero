@@ -26,7 +26,7 @@ use wire::Reader;
 use super::fault::{FaultDisk, Keep, Tear, World};
 use super::jr::*;
 use super::jrows::{first, flip, offset_of, reads_as, unflushed_then_cut, wait_row, write_all};
-use super::server::{opts as server_opts, ports, Halts};
+use super::server::{leads, opts as server_opts, ports, Halts};
 use super::{hook, named, opts, who, Scratch};
 use crate::check;
 
@@ -97,9 +97,9 @@ fn an_older_folder_whose_first_row_is_bad_taints() -> Result<(), String> {
 }
 
 /// `.12`: a take's own flush of a segment it read fails. The server stops
-/// `dir-condemned` at the take, and so does the next one's: a flush is
-/// never tried again, since the system may report the second one good with
-/// the bytes lost.
+/// `dir-condemned` at the take, and the next one's take refuses the table
+/// (DISK 2.3): a flush is never tried again, since the system may report
+/// the second one good with the bytes lost.
 fn a_boot_flush_that_fails_condemns() -> Result<(), String> {
     let dir = Scratch::new();
     let hosts = ports(1);
@@ -122,27 +122,26 @@ fn a_boot_flush_that_fails_condemns() -> Result<(), String> {
     let s = start(60, None).map_err(|e| format!("the first start: {e}"))?;
     let word = s.word();
     super::server::open(&s, "orders");
-    check!(super::server::turn_until(&s, 10_000, super::server::leads), "this server leads both groups");
+    check!(super::server::turn_until(&s, 10_000, leads), "this server leads both groups");
     check!(s.stop(), "the first stop");
-    // What a start came to once it opened the table: its refusal, or the
-    // stop it halted with.
+    // What a start came to once it opened the table: its refusal, the stop
+    // it halted with, or why the table is broken.
     let said = |r: Result<Server, ::io::Refused>| match r {
         Err(r) => r.to_string(),
         Ok(s) => {
             let before = super::server::halted(&halts).len();
             super::server::open(&s, "orders");
-            let stopped = |_: &Server| super::server::halted(&halts).len() > before;
-            if super::server::turn_until(&s, 10_000, stopped) {
-                super::server::halted(&halts)[before].clone()
-            } else {
-                "a server that took the table".into()
-            }
+            let ends =
+                |s: &Server| super::server::halted(&halts).len() > before || s.why("orders").is_some() || leads(s);
+            let _ = super::server::turn_until(&s, 10_000, ends);
+            let stopped = super::server::halted(&halts).get(before).cloned();
+            stopped.or_else(|| s.why("orders")).unwrap_or_else(|| "a server that took the table".into())
         }
     };
     let failed = said(start(61, Some(word)));
     let next = said(start(62, None));
     check!(
-        failed.contains("dir-condemned") && next.contains("dir-condemned"),
+        failed.contains("dir-condemned") && next.starts_with("broken\ndir-condemned"),
         "the start whose flush failed gave {failed}; the next one {next}"
     );
     Ok(())

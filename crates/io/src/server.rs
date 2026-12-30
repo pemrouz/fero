@@ -731,6 +731,12 @@ impl Server {
         self.tables.as_ref().map_or(0, |t| t.reads())
     }
 
+    /// Why the table `name`'s open waits ([`Tables::why`]).
+    #[must_use]
+    pub fn why(&self, name: &str) -> Option<String> {
+        self.tables.as_ref()?.why(name)
+    }
+
     /// Under `group`, a hand-off's body on thread `t`'s line queue, as
     /// another thread's step puts it there: a test's, to have one come late.
     pub fn hand(&self, t: u64, body: Vec<u8>) {

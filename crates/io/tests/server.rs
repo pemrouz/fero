@@ -1228,19 +1228,17 @@ fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
     }
 }
 
-/// 2.14's rows at the process: a refusal of a table's take stops the
-/// server with the refusal's name, never a server on files it cannot read.
-/// The take's own rows (`tests/common/jrows.rs`) hold each stop at the
-/// reader; this holds that the server passes it on by its SHAPES 11.7 name
-/// (V5-59), for a condemned start and a file of another root
-/// (`dir-condemned`, 129) and a file whose version it cannot read
-/// (`dir-version`, 131). A tainted group (`group-tainted`, 130) is held at
-/// the take's rows, which read the name the server passes on.
+/// 2.14's rows in a live server: a table whose take is refused is broken
+/// and stops alone (spec/DISK.md 2.3). The server says why by the
+/// refusal's SHAPES 11.7 name, the table's folder and its words, for a
+/// condemned start and a file of another root (`dir-condemned`) and a file
+/// whose version it cannot read (`dir-version`), and answers another table.
+/// The holds rows hold `group-tainted` and `journal-unreadable` so.
 #[test]
-fn a_take_that_refuses_stops_the_server_with_its_name() {
+fn a_table_whose_take_is_refused_stops_alone_and_says_why() {
     // One start that leads the table, stopped cleanly: its files are in
     // the table's `start`, read by the next start's take (spec/DISK.md 2.3).
-    let life = |plant: &dyn Fn(&std::path::Path, u64, [u8; 16])| -> String {
+    let life = |plant: &dyn Fn(&std::path::Path, u64, [u8; 16])| -> Vec<String> {
         let dir = Scratch::new();
         let hosts = ports(1);
         let halts: Halts = Arc::default();
@@ -1250,14 +1248,16 @@ fn a_take_that_refuses_stops_the_server_with_its_name() {
         plant(&folder, word, member);
         let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
         open(&s, NAME);
-        assert!(turn_until(&s, 10_000, |_| !server::halted(&halts).is_empty()), "the take's refusal stops the server");
-        server::halted(&halts).remove(0)
+        let stock = open(&s, "stock");
+        assert!(turn_until(&s, 10_000, |s| s.why(NAME).is_some() && s.is_open(stock)), "{:?}", s.why(NAME));
+        assert!(server::halted(&halts).is_empty(), "the server stopped: {:?}", server::halted(&halts));
+        let why: Vec<String> = s.why(NAME).unwrap().split('\n').map(String::from).collect();
+        assert_eq!(why[2], dir.path().join("data").join(NAME).display().to_string());
+        assert!(s.stop());
+        why
     };
-    // The halt as the test's stand-in writes it: the refusal, by name and code.
-    let by =
-        |h: &str, name: &str, code: u8| h.starts_with(&format!("Refused(Refused {{ name: {name:?}, code: {code}, "));
     let condemned = life(&|folder, w, _| std::fs::write(folder.join(format!("{w:016x}-condemned")), b"").unwrap());
-    assert!(by(&condemned, "dir-condemned", 129) && condemned.contains("flush failed"), "{condemned}");
+    assert!(condemned[..2] == ["broken", "dir-condemned"] && condemned[3].contains("flush failed"), "{condemned:?}");
     // A whole header that names a version the take cannot read (a torn one
     // is read past): a segment of format version 1, whose records' ends
     // had no length (SHAPES 6.6, 5.2 field 15).
@@ -1267,7 +1267,7 @@ fn a_take_that_refuses_stops_the_server_with_its_name() {
         head.extend_from_slice(&[0u8; 64]);
         std::fs::write(folder.join(format!("{word:016x}-1")), head).unwrap();
     });
-    assert!(by(&version, "dir-version", 131) && version.contains("data/#log/"), "{version}");
+    assert!(version[..2] == ["broken", "dir-version"] && version[3].contains("data/#log/"), "{version:?}");
     // A segment of another root's id (SHAPES 6.2 field 6).
     let other = life(&|folder, word, member| {
         let mut other = member;
@@ -1277,7 +1277,7 @@ fn a_take_that_refuses_stops_the_server_with_its_name() {
         wire::journal::put_segment(&mut seg, &wire::journal::Segment { header, first: 1, reserve: false });
         std::fs::write(folder.join(format!("{word:016x}-1")), seg).unwrap();
     });
-    assert!(by(&other, "dir-condemned", 129) && other.contains("another dir"), "{other}");
+    assert!(other[..2] == ["broken", "dir-condemned"] && other[3].contains("another dir"), "{other:?}");
 }
 
 /// A start that fails on the system is refused `config` (V5-61, SHELL 7.3
@@ -1302,44 +1302,6 @@ fn a_start_that_fails_on_the_system_is_refused_config() {
     o.dir = file;
     let Err(r) = Server::start(o) else { panic!("a start on a file is a refusal") };
     assert_eq!((r.name, r.code), ("config", 120), "{r}");
-}
-
-/// The product's stop on a dir boot refuses, in a real `bare` process
-/// (SHELL 2.14, V5-59): its sentence on the error stream with the name and
-/// the number, `dir-condemned (129): ...`, and status 1 (V5-61: every named
-/// stop exits 1; the number is in the sentence). A
-/// first start stopped cleanly; a flush failure planted by its word; the
-/// second start refuses.
-#[test]
-fn a_real_process_on_a_condemned_dir_exits_1_with_the_name_and_129_in_its_sentence() {
-    use common::bare::{until, Proc};
-    let dir = Scratch::new();
-    let hosts = ports(1);
-    let first = Proc::start_up(dir.path(), &hosts, 0, &[]);
-    first.stop();
-    // The clean stop deleted its record (spec/DISK.md 2.6): its word is in
-    // its first segment's name.
-    let log = dir.path().join("data").join("#log");
-    let names = std::fs::read_dir(&log).unwrap().filter_map(|e| e.ok()?.file_name().into_string().ok());
-    let words: Vec<String> = names.filter_map(|n| Some(n.strip_suffix("-1")?.to_owned())).collect();
-    assert_eq!(words.len(), 1, "one start's first segment: {words:?}");
-    std::fs::write(log.join(format!("{}-condemned", words[0])), b"").unwrap();
-    let mut second = Proc::start(dir.path(), &hosts, 0, &[]);
-    let end = Instant::now() + Duration::from_secs(30);
-    let status = loop {
-        if let Some(status) = second.child.try_wait().unwrap() {
-            break status;
-        }
-        assert!(Instant::now() < end, "the second life did not stop");
-        thread::sleep(Duration::from_millis(10));
-    };
-    assert_eq!(status.code(), Some(1), "the exit status: 1 for every named stop");
-    assert!(
-        until(|| second.errs().iter().any(|l| l.starts_with("dir-condemned (129): "))),
-        "the error stream: {:?}",
-        second.errs()
-    );
-    assert!(!second.up(), "a server came up on a condemned dir");
 }
 
 /// A real process on a root whose table a live first one holds, at

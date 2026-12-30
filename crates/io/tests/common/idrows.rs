@@ -59,11 +59,7 @@ fn life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Open
 }
 
 /// The same, and its tables.
-fn life_of(
-    disk: &Arc<FaultDisk>,
-    dir: &Scratch,
-    objects: &Scratch,
-) -> Result<(Opened, Arc<Tables>, Store), String> {
+fn life_of(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Opened, Arc<Tables>, Store), String> {
     let life = open(disk, dir).map_err(|e| format!("not opened: {e}"))?;
     let d: Arc<dyn Disk> = Arc::clone(disk) as Arc<dyn Disk>;
     let o = Opened::new(life, d, dir.path().to_path_buf(), 1);

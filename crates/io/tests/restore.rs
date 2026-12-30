@@ -498,12 +498,13 @@ fn a_restore_gives_its_table_s_rows_to_its_mark() {
 /// The restore checks each entry's batch under its own checksum, as the
 /// take does (spec/SHELL.md 2.5): this life's own lines were never read
 /// before, and a row head's checksum does not cover its batch. A byte of
-/// an own row's batch flipped on disk, after its mark: the restore that
-/// reaches it is refused.
+/// an own row's batch flipped on disk, after its mark: the table whose
+/// restore reaches it is broken (spec/DISK.md 2.3): the restore gives
+/// nothing, and every thread is told that the table is lost.
 #[test]
 fn a_restore_checks_each_batch() {
     let mut m = Machine::new();
-    let (o, j, reader, _) = this(&mut m, TINY);
+    let (o, j, reader, tables) = this(&mut m, TINY);
     opened(&reader, &[GA, GB, GC]);
     let (rows, mark) = three_resources(&j, &mut Rows::from(o.next), 2);
     let r = Restore { resource: GA.resource, last: rows[1].chain, group: None };
@@ -515,8 +516,11 @@ fn a_restore_checks_each_batch() {
     let at = usize::try_from(::io::segment::HEAD).unwrap() + 40 + 17 + 10;
     bytes[at] ^= 0x5a;
     std::fs::write(&seg, bytes).unwrap();
-    let e = restore(&reader, &r, mark).expect_err("a restore over a batch that fails its checksum");
-    assert_eq!(e.name, "group-tainted", "{e}");
+    let gone = restore(&reader, &r, mark).unwrap();
+    assert!(gone.is_empty(), "a restore over a batch that fails its checksum gives {gone:?}");
+    assert_eq!(reader.tells(), [("a".to_string(), String::new())]);
+    let why = tables.why("a").unwrap_or_default();
+    assert!(why.starts_with("broken\ngroup-tainted\n"), "{why}");
     j.stop();
 }
 

@@ -203,8 +203,8 @@ fn starts_at_one_moment_on_an_empty_root_all_open_it() -> Result<(), String> {
 }
 
 /// `journal.12`, DISK 2.3 step 3: a mark says that a flush of its own start
-/// failed. A take that finds one refuses that table, and marks nothing: the
-/// opener's other table is read by the next start.
+/// failed. A take that finds one refuses that table alone, and marks
+/// nothing: the opener's other table goes on, and is read by the next start.
 fn a_condemned_start_s_mark_refuses_its_tables_alone() -> Result<(), String> {
     let world = World::new();
     let (root, _) = a_dead_holder(&world, 41, 10)?;
@@ -217,9 +217,13 @@ fn a_condemned_start_s_mark_refuses_its_tables_alone() -> Result<(), String> {
     check!(turn(&[&b], 10_000, || b.holds(nb)), "the other table is never held");
     let w = Writer::new(&b.host, OTHER, 0xb2, 0);
     check!(turn(&[&b], 10_000, || w.count() >= 10), "the other table answers {} of 10 writes", w.count());
-    let answered = w.end();
     let _ = open(&b.s, TABLE);
-    check!(turn(&[&b], 10_000, || !b.stopped().is_empty()), "a table whose holder is condemned is taken");
+    let said = turn(&[&b], 10_000, || b.s.why(TABLE).is_some());
+    check!(said, "a table whose holder is condemned is taken");
+    broken(&b, "dir-condemned")?;
+    let before = w.count();
+    check!(turn(&[&b], 10_000, || w.count() >= before + 10), "the other table answers no more writes");
+    let answered = w.end();
     b.die(&world);
     let marks: Vec<String> = fs::read_dir(&log)
         .map_err(|e| e.to_string())?

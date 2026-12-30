@@ -47,7 +47,7 @@ use crate::clock;
 use crate::dir::{chain_of, segments};
 use crate::disk::{found, read_pieces, Disk, FileId, Handle};
 use crate::journal::Offsets;
-use crate::lease::{judge_start, live_now, Dials, Error, Judged, Me};
+use crate::lease::{judge_start, live_now, Dials, Error, Holder, Judged, Me};
 use crate::look::Eye;
 use crate::read::{head_of, read_segment, Found, Head, Read, Refusal};
 use crate::root::{folder_name, make_dir, make_file, own, word_name, word_of, DATA, LOG};
@@ -205,14 +205,15 @@ impl Takes {
 
     /// `journal.12` in a take whose own flush failed: this start's
     /// `<word>-condemned` made and flushed, so a later take of a table it
-    /// held or was taking refuses too; the refusal.
+    /// held or was taking refuses too; the disk's error, which stops the
+    /// server.
     fn condemn(&self, why: &str) -> Error {
         let log = self.log();
         // One there already says the same.
         if let Ok(h) = self.disk.create_new(&log.join(format!("{}-condemned", word_name(self.word)))) {
             let _ = self.disk.sync_all(&h).and_then(|()| self.disk.sync_dir(&log));
         }
-        Refused::dir_condemned(format!("{why}; the dir {} is condemned", self.root.display())).into()
+        io::Error::other(format!("{why}; the dir {} is condemned", self.root.display())).into()
     }
 
     /// Refuses a table that stands on start `w`, once that one is marked
@@ -259,10 +260,11 @@ impl Takes {
     /// asked once the groups are held ([`crate::journal::Feed::place`]).
     ///
     /// # Errors
-    /// `journal-unreadable` for a broken table (a file its `start` names
-    /// gone, or a `start` that does not read); `group-tainted`,
-    /// `dir-version` or `dir-condemned` for a log file read as boot judges
-    /// it; the disk's error.
+    /// A refusal breaks this table alone (DISK 2.3): `journal-unreadable`
+    /// for a file its `start` names gone, or a `start` or a log that does
+    /// not read; `group-tainted`, `dir-version` or `dir-condemned` for a
+    /// log file read as boot judges it; `config` for two names in one
+    /// folder. The disk's error stops the server.
     pub fn take(
         &self,
         table: &str,
@@ -440,8 +442,11 @@ impl Takes {
         }
     }
 
-    /// A look (DISK 2.5) at each hold of `eyes`.
-    fn looks<'a>(&self, eyes: impl IntoIterator<Item = &'a Eye>) -> io::Result<bool> {
+    /// A look (DISK 2.5) at each hold of `eyes`: whether all still hold.
+    ///
+    /// # Errors
+    /// The disk's error.
+    pub fn looks<'a>(&self, eyes: impl IntoIterator<Item = &'a Eye>) -> io::Result<bool> {
         for eye in eyes {
             if !eye.holds(&*self.disk)? {
                 return Ok(false);
@@ -495,8 +500,14 @@ impl Takes {
         let names = found(self.disk.list(folder))?.unwrap_or_default();
         let Some(&(m, w)) = starts(&names).iter().rev().find(|(m, _)| *m <= n) else { return Ok(None) };
         let path = folder.join(start_name(m, w));
-        let Some(h) = found(self.disk.open_read(&path))? else { return Err(Lack::missing(&path)) };
-        match read_start(&self.disk.read_all(&h)?) {
+        let read = found(self.disk.open_read(&path).and_then(|h| self.disk.read_all(&h)));
+        let bytes = match read {
+            Ok(None) => return Err(Lack::missing(&path)),
+            Ok(Some(bytes)) => bytes,
+            // One the disk cannot read is one that does not read.
+            Err(_) => Vec::new(),
+        };
+        match read_start(&bytes) {
             Ok(s) if s.name != table => Err(alias(folder.parent().unwrap_or(folder), &s.name, table).into()),
             Ok(s) if s.hold == m && s.word == w => Ok(Some(s)),
             _ => {
@@ -636,9 +647,8 @@ impl Takes {
 
     /// The tables of this root and each one's id as group 0's newest
     /// `start` marks it, read at a server start's boot for the ids it
-    /// knows (DISK 2.9), rising by name. A table whose highest hold of
-    /// group 0 another start holds and that looks live now is left out:
-    /// its open waits on the take, which says who holds it (2.10).
+    /// knows (DISK 2.9), rising by name: a table another start holds with
+    /// them, whose take waits (2.10).
     ///
     /// # Errors
     /// The disk's error.
@@ -656,44 +666,48 @@ impl Takes {
                 Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(20) => continue,
                 Err(e) => return Err(e),
             };
+            // One that does not read is its table's fault, which the take
+            // finds (2.3).
             let Some(&(m, w)) = starts(&names).last() else { continue };
-            let Some(h) = found(self.disk.open_read(&folder.join(start_name(m, w))))? else { continue };
-            let Ok(s) = read_start(&self.disk.read_all(&h)?) else { continue };
-            if self.live_holder(&folder, &names)?.is_some() {
-                continue;
-            }
+            let path = folder.join(start_name(m, w));
+            let Ok(bytes) = self.disk.open_read(&path).and_then(|h| self.disk.read_all(&h)) else { continue };
+            let Ok(s) = read_start(&bytes) else { continue };
             out.push((s.name, s.table));
         }
         out.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(out)
     }
 
-    /// The address of the server start that holds the highest hold among
-    /// `folder`'s `names` and looks live now, if another's.
-    ///
-    /// # Errors
-    /// The disk's error.
-    pub fn live_holder(&self, folder: &Path, names: &[String]) -> io::Result<Option<String>> {
-        let Some(&top) = holds(names).last() else { return Ok(None) };
-        let line = found(self.disk.read_small(&folder.join(format!("hold-{top}"))))?;
-        match line.as_deref().and_then(read_hold) {
-            Some((w, None)) if w != self.word => {
-                live_now(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w)))
+    /// Another server start that holds a group of `table` and looks live
+    /// now; none seen for a folder that does not read.
+    #[must_use]
+    pub fn holder(&self, table: &str) -> Option<Holder> {
+        (0..2).find_map(|g| {
+            let folder = self.folder(table, g);
+            let top = *holds(&self.disk.list(&folder).ok()?).last()?;
+            match read_hold(&self.disk.read_small(&folder.join(format!("hold-{top}"))).ok()?)? {
+                (w, None) if w != self.word => {
+                    live_now(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w))).ok()?
+                }
+                _ => None,
             }
-            _ => Ok(None),
-        }
+        })
     }
 
-    /// Writes the table's id `t` into each group's `start` (DISK 2.9).
+    /// Writes the table's id `t` into each group's `start` (DISK 2.9); false
+    /// when that failed and a look finds the table lost, as one whose folder
+    /// was deleted.
     ///
     /// # Errors
-    /// The disk's error.
-    pub fn mark(&self, table: &str, holds: &mut [Hold], t: Table) -> io::Result<()> {
+    /// The disk's error, on a table still held.
+    pub fn mark(&self, table: &str, holds: &mut [Hold], t: Table) -> io::Result<bool> {
         for (g, h) in (0u16..).zip(holds.iter_mut()) {
             h.start.table = t;
-            self.put(&self.folder(table, g), &h.start)?;
+            if let Err(e) = self.put(&self.folder(table, g), &h.start) {
+                return if self.looks(holds.iter().map(|h| &h.eye))? { Err(e) } else { Ok(false) };
+            }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Lets `h` go: `let-go <ns> upto=<chain>` after its line, flushed
@@ -803,7 +817,15 @@ impl Reads {
         let k = match self.done.iter().position(|(d, _)| d == r) {
             Some(k) => k,
             None => {
-                self.done.push((*r, read_range(d, log, member, r, id, &mut self.files)?));
+                // A file the disk cannot read breaks this table alone (2.3).
+                let read = read_range(d, log, member, r, id, &mut self.files).map_err(|e| match e {
+                    Lack::Stop(Error::Disk(e)) => {
+                        let why = format!("the log of the server start {} does not read: {e}", word_name(r.word));
+                        Lack::Stop(Refused::journal_unreadable(why).into())
+                    }
+                    e => e,
+                })?;
+                self.done.push((*r, read));
                 self.done.len() - 1
             }
         };

@@ -10,6 +10,10 @@
 //! A table the journal's thread lost (2.6) is let go of as it stands, its
 //! holds closed. It is taken again once the threads that hold it ask, each
 //! when every row it wrote is flushed (2.4, `store.rs`).
+//!
+//! A table whose take is refused, or whose lines do not read while it is
+//! held, is broken (2.3): it stays so for the life of this start, every
+//! thread that holds it is told it is lost, and the other tables go on.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,8 +38,10 @@ pub enum Table {
     Held(Vec<Hold>, [Option<Vec<Row>>; 2], Arc<Watch>),
     /// Lost: another server start took it, or its folder went.
     Lost,
-    /// Its take failed: what stops the server.
-    Failed(Refused),
+    /// Broken, and why.
+    Broken(Refused),
+    /// Its take met this start's own disk: what stops the server.
+    Stopped(Refused),
 }
 
 #[derive(Debug, Default)]
@@ -124,7 +130,7 @@ impl Tables {
         }
     }
 
-    /// Starts `name`'s take, unless it is under way, held or failed.
+    /// Starts `name`'s take, unless it is under way, held or broken.
     ///
     /// # Errors
     /// The system's error when its thread cannot start.
@@ -148,6 +154,49 @@ impl Tables {
         self.state().tables.remove(name);
         self.takes.forget(name);
         self.want(name)
+    }
+
+    /// A read of `name`'s lines failed with `why` while it was held. A look
+    /// says whether it is broken, `true`, or lost, which the journal's
+    /// thread then finds and tells ([`Feed::suspect`]).
+    pub fn unread(&self, name: &str, why: Error) -> bool {
+        let why = match why {
+            Error::Refused(r) => r,
+            Error::Disk(e) => Refused::journal_unreadable(format!("the table {name} does not read: {e}")),
+        };
+        let broken = self.with(name, |t| {
+            let Table::Held(holds, _, watch) = t else { return matches!(t, Table::Broken(_)) };
+            if self.takes.looks(holds.iter().map(|h| &h.eye)).unwrap_or(false) {
+                *t = Table::Broken(why);
+                return true;
+            }
+            self.feed.suspect(Arc::clone(watch));
+            false
+        });
+        broken.unwrap_or(false)
+    }
+
+    /// Why `name`'s open waits (spec/SHELL.md 2.8), in four lines: `held`,
+    /// its live holder's address, machine id and record; or `broken`, the
+    /// refusal's name, the table's folder and the refusal's words. `None`
+    /// for neither.
+    #[must_use]
+    pub fn why(&self, name: &str) -> Option<String> {
+        let broken = self.with(name, |t| match t {
+            Table::Taking(_) => Some(None),
+            Table::Broken(r) => Some(Some((r.name, r.why.replace('\n', " ")))),
+            _ => None,
+        })??;
+        Some(match broken {
+            Some((code, why)) => {
+                let folder = self.takes.folder(name, 0);
+                format!("broken\n{code}\n{}\n{why}", folder.parent().unwrap_or(&folder).display())
+            }
+            None => {
+                let h = self.takes.holder(name)?;
+                format!("held\n{}\n{}\n{}", h.address, h.machine, h.record.display())
+            }
+        })
     }
 
     /// Runs `f` on `name`'s table, if this start has it.
@@ -185,8 +234,8 @@ impl Tables {
                 self.watched(name, taken.holds.first().and_then(|h| id_of(h.start.table)), &watch);
                 Table::Held(taken.holds, [Some(g0), Some(g1)], watch)
             }
-            Err(Error::Refused(r)) => Table::Failed(r),
-            Err(Error::Disk(e)) => Table::Failed(Refused::dir_condemned(format!("the take of the table {name}: {e}"))),
+            Err(Error::Refused(r)) => Table::Broken(r),
+            Err(Error::Disk(e)) => Table::Stopped(Refused::dir_condemned(format!("the take of the table {name}: {e}"))),
         };
         let mut st = self.state();
         st.tables.insert(String::from(name), t);
