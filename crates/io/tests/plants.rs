@@ -11,6 +11,7 @@ use rule::plants::Plants;
 const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.1", "record_goes_whole_by_a_side_file"),
     ("dir-lease.1", "crash_while_writing_leaves_no_lock"),
+    ("dir-lease.1", "a_hold_made_at_the_same_number_stands_and_the_take_waits"),
     ("dir-lease.2", "live_holder_refuses_before_any_read"),
     ("dir-lease.3", "foreign_machine_refused_however_old"),
     ("dir-lease.3", "two_machines_with_no_id_are_never_one"),
@@ -38,9 +39,12 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.13", "epoch_is_one_past_every_name_and_record"),
     ("dir-lease.13", "epoch_is_one_past_a_markers_claim"),
     ("dir-lease.13", "a_paused_start_takes_no_epoch_behind_a_life_that_ended"),
+    ("dir-lease.13", "a_hold_made_above_before_the_second_list_wins_and_the_take_waits"),
     ("dir-lease.14", "only_own_word_names_are_made"),
+    ("dir-lease.16", "a_start_outlives_a_power_cut_after_the_take"),
     ("dir-lease.17", "earlier_reads_stop_at_the_sizes_taken_once"),
     ("dir-lease.17", "two_earlier_starts_are_each_read_to_their_sizes"),
+    ("dir-lease.17", "a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table"),
     ("dir-lease.18", "roll_leaves_a_reader_whole"),
     ("dir-lease.18", "roll_survives_a_power_cut"),
     ("dir-lease.19", "a_root_of_another_project_is_refused_naming_both"),
@@ -134,6 +138,7 @@ fn every_row_is_green_and_each_marker_bites() {
             common::calls::CALL_ROWS,
             common::drows::DIR_ROWS,
             common::idrows::ID_ROWS,
+            common::trows::TAKE_ROWS,
         ],
         ..Plants::NONE
     };

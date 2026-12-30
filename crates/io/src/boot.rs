@@ -145,7 +145,7 @@ impl From<io::Error> for Error {
 
 /// What a file's header reads as.
 #[derive(Debug, PartialEq, Eq)]
-enum Head {
+pub(crate) enum Head {
     /// It does not read whole: torn, or no header.
     Torn,
     /// It reads, of the kind and version boot reads.
@@ -156,7 +156,7 @@ enum Head {
 
 /// Reads a header strictly; one that reads whole with another kind or
 /// version is [`Head::Other`] (`.17`; its off form takes it as good).
-fn head_of(bytes: &[u8], kind: u8, version: u16) -> Head {
+pub(crate) fn head_of(bytes: &[u8], kind: u8, version: u16) -> Head {
     match Reader::new(bytes).file_header(kind, version) {
         Ok(h) => Head::Good(h),
         Err(wire::file::Bad::FileKind | wire::file::Bad::Version) => {
@@ -205,24 +205,24 @@ fn group_of_head(bytes: &[u8]) -> Option<Group> {
 }
 
 /// One segment as boot found it.
-struct Found {
-    folder: usize,
-    name: String,
-    n: u64,
-    bytes: Vec<u8>,
+pub(crate) struct Found {
+    pub(crate) folder: usize,
+    pub(crate) name: String,
+    pub(crate) n: u64,
+    pub(crate) bytes: Vec<u8>,
     /// Its head reads with chain number `n`, and so does its first row.
-    has_row: bool,
+    pub(crate) has_row: bool,
 }
 
 /// Rows read so far, and the rows that could not be read.
 #[derive(Default)]
-struct Read {
-    rows: Vec<Row>,
-    bad: Vec<(u64, Option<Group>)>,
+pub(crate) struct Read {
+    pub(crate) rows: Vec<Row>,
+    pub(crate) bad: Vec<(u64, Option<Group>)>,
     /// The groups of rows the look found past a bad row, by its chain
     /// number.
-    past: Vec<(u64, ([u8; 16], u16))>,
-    spans: Vec<Span>,
+    pub(crate) past: Vec<(u64, ([u8; 16], u16))>,
+    pub(crate) spans: Vec<Span>,
 }
 
 /// The least row's bytes: a cut row's head and body (SHAPES 6.3, 6.5).
@@ -282,7 +282,7 @@ fn look(bytes: &[u8], start: usize, (low, base): (u64, u64), groups: &mut BTreeS
 /// segment has one, else to where its chain stops, with a look past that
 /// place through the rest and the folder's `later` segments. Gives the
 /// next chain.
-fn read_segment(seg: &Found, from: u64, ends: Option<u64>, later: &[Found], read: &mut Read) -> u64 {
+pub(crate) fn read_segment(seg: &Found, from: u64, ends: Option<u64>, later: &[Found], read: &mut Read) -> u64 {
     let mut r = Reader::new(seg.bytes.get(usize::try_from(HEAD).unwrap_or(45)..).unwrap_or_default());
     let mut next = from;
     let end = rule!("journal.4", ends, off = None);

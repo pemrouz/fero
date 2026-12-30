@@ -187,11 +187,13 @@ pub fn run(disk: &dyn Disk, root: &Path, made: u64) -> io::Result<PathBuf> {
 }
 
 /// The rows of every group of `table` under `root`, each group's as its
-/// newest `start` names them, read through `disk`.
+/// newest `start` names them, read through `disk` as a taker reads them,
+/// with no hold made and nothing deleted; read again when a take came
+/// meanwhile (DISK 2.11).
 ///
 /// # Errors
-/// The disk's, and `Unsupported` while a group's `start` is not read.
+/// The disk's; `InvalidData` for a `start` that does not read, a file it
+/// names that is gone, or a log file boot would refuse.
 pub fn read(disk: &dyn Disk, root: &Path, table: &str) -> io::Result<Vec<Row>> {
-    let _ = (disk, root, table);
-    Err(io::Error::new(io::ErrorKind::Unsupported, "a root's groups are not read yet (spec/DISK.md 2.11)"))
+    crate::hold::read(disk, root, table)
 }

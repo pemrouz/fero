@@ -533,8 +533,8 @@ impl Taker<'_> {
         Ok(rule!("dir-lease.4", s.start == start && !matches!(s.state, 'Z' | 'X'), off = true))
     }
 
-    /// Watches the touch time of `kind`'s name for `rest_ns`.
-    fn watch(&self, kind: Kind, line: &[u8], touched: u64, rest_ns: u64) -> io::Result<Watched> {
+    /// Watches the touch time of the record at `path` for `rest_ns`.
+    fn watch(&self, path: &Path, line: &[u8], touched: u64, rest_ns: u64) -> io::Result<Watched> {
         let end = clock::steady_ns().saturating_add(rest_ns);
         loop {
             let now = clock::steady_ns();
@@ -542,7 +542,7 @@ impl Taker<'_> {
                 return Ok(Watched::Quiet);
             }
             thread::sleep(Duration::from_nanos(self.dials.poll_ns.min(end - now)));
-            match self.look(&self.path(kind))? {
+            match self.look(path)? {
                 Some(s) if s.line != line => return Ok(Watched::Changed),
                 Some(s) if s.touched != touched => return Ok(Watched::Touched),
                 Some(_) => {}
@@ -555,7 +555,7 @@ impl Taker<'_> {
     /// whose holder is judged by its lease is watched before it is called
     /// stale (`.6`). A dead pid of this boot and namespace is stale at once
     /// (`.4`), and so is a marker, since nothing touches a marker.
-    fn judge(&self, kind: Kind, r: &Record, line: &[u8], touched: u64) -> io::Result<Verdict> {
+    fn judge(&self, kind: Kind, path: &Path, r: &Record, line: &[u8], touched: u64) -> io::Result<Verdict> {
         let pid = r.who.pid;
         let dir = self.dir.display();
         let now = clock::wall_ns();
@@ -594,7 +594,7 @@ impl Taker<'_> {
             Way::Lease => rest.max(self.dials.touch_ns.saturating_mul(2).saturating_add(self.dials.poll_ns)),
             _ => rest,
         };
-        let watched = rule!("dir-lease.6", self.watch(kind, line, touched, rest)?, off = Watched::Quiet);
+        let watched = rule!("dir-lease.6", self.watch(path, line, touched, rest)?, off = Watched::Quiet);
         Ok(match watched {
             Watched::Quiet => Verdict::Stale,
             Watched::Touched => Verdict::Live(Refused::dir_held(format!("{what}, which touched its lock just now"))),
@@ -617,7 +617,7 @@ impl Taker<'_> {
             let why = format!("the dir {} has a takeover marker this process cannot read", self.dir.display());
             return Err(Refused::dir_held(why).into());
         };
-        match self.judge(Kind::Marker, &r, &seen.line, seen.touched)? {
+        match self.judge(Kind::Marker, &self.path(Kind::Marker), &r, &seen.line, seen.touched)? {
             Verdict::Live(refused) => Err(refused.into()),
             Verdict::Changed => Ok(None),
             Verdict::Stale => {
@@ -729,7 +729,7 @@ impl Taker<'_> {
         if r.epoch >= epoch {
             return Ok(None);
         }
-        match self.judge(Kind::Lock, &r, &seen.line, seen.touched)? {
+        match self.judge(Kind::Lock, &self.path(Kind::Lock), &r, &seen.line, seen.touched)? {
             Verdict::Live(refused) => Err(refused.into()),
             Verdict::Changed => Ok(None),
             Verdict::Stale => self.takeover(epoch, &seen, line),
@@ -808,6 +808,37 @@ impl Held {
 pub fn take(disk: &dyn Disk, dir: &Path, me: &Me, dials: Dials) -> Result<Held, Error> {
     dials.check()?;
     Taker { disk, dir, me, dials }.take()
+}
+
+/// What a judge of a server start's record found (spec/DISK.md 2.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Judged {
+    /// It lives: its address.
+    Live(String),
+    /// It is dead or hung, or has no record that reads: a hold of it may be
+    /// taken.
+    Gone,
+    /// The record changed under the look: judge again.
+    Changed,
+}
+
+/// Judges the server start whose record is `path` (DISK 2.2), as a lock's
+/// holder is judged: on another machine never gone (`.3`); in this boot
+/// and pid namespace by its pid (`.4`); else by its touch, watched for the
+/// rest of its lease (`.5`, `.6`). A start with no record that reads is
+/// gone. A judgment never makes a take safe; it says only when to take.
+///
+/// # Errors
+/// The disk's error.
+pub fn judge_start(disk: &dyn Disk, me: &Me, dials: Dials, path: &Path) -> io::Result<Judged> {
+    let t = Taker { disk, dir: path.parent().unwrap_or(path), me, dials };
+    let Some(seen) = t.look(path)? else { return Ok(Judged::Gone) };
+    let Some((r, address)) = Record::read_start(&seen.line) else { return Ok(Judged::Gone) };
+    Ok(match t.judge(Kind::Lock, path, &r, &seen.line, seen.touched)? {
+        Verdict::Live(_) => Judged::Live(address),
+        Verdict::Stale => Judged::Gone,
+        Verdict::Changed => Judged::Changed,
+    })
 }
 
 /// What a lost lease calls: the product stops the process.

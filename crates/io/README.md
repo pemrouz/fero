@@ -15,11 +15,12 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `port.rs` | a kernel thread's ends of its queues, with no call that waits; `Bell`, which wakes it |
 | **The dir and the journal** | |
 | `lease.rs` | the dir's lock, its takeover, and the lease thread |
+| `hold.rs` | taking a table ([DISK](../../spec/DISK.md) 2.3): the holds, the read of what the newest `start` names, the new `start`, the let-go line; and the same read with no server (2.11) |
 | `dir.rs` | the open of a dir, this life's own files, the retired folders |
 | `journal.rs`, `segment.rs` | the journal thread, which posts each kernel thread the disk's free space; the thread that makes each segment and the reserve ahead |
 | `boot.rs` | boot's read of the retired folders |
 | `reader.rs` | the reader thread: a group's restore, and Raft's read-backs |
-| `root.rs` | a root read with no server ([DISK](../../spec/DISK.md) 2.11): each group by its newest `start`; it refuses while the disk form is not built |
+| `root.rs` | the root's tree: `data/`, `data/log/`, the root's id, a start's `runs/` folder, and `read`, the root read with no server ([DISK](../../spec/DISK.md) 2.11) |
 | `store.rs` | the store thread's work: the dir's resource id files, sealed, carried into each life; the store's exclusive create ([HEAL](../../spec/HEAL.md) 2.3); the store thread, which does each kernel thread's asks and answers them as tape kind 5 |
 | `tape.rs` | the tape writer thread; `Made`, what a Node was made with; `Trace`, a dir read back |
 | **The links** | |
@@ -103,13 +104,14 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 |---|---|
 | `rules.rs` | the walls below |
 | `disk.rs` | each call of the disk seam on the real file system |
-| `plants.rs` | the tables: the lock, the journal with a power cut at every disk call, the boot, the links on bytes and on real sockets, one server's threads, a kernel thread a group. Each row is green, and each rule marker, switched off, turns its named rows red ([rule](../rule/src/plants.rs); `PLANTS_SHOW=<id>` prints every row one id turns red) |
+| `plants.rs` | the tables: the lock, the take, the journal with a power cut at every disk call, the boot, the links on bytes and on real sockets, one server's threads, a kernel thread a group. Each row is green, and each rule marker, switched off, turns its named rows red ([rule](../rule/src/plants.rs); `PLANTS_SHOW=<id>` prints every row one id turns red) |
 | `procs.rs`, `restore.rs` | the lock between real processes; restores and read-backs |
 | `crash.rs` | a journal writer killed at drawn moments loses no row a mark covered |
 | `links.rs` | the links' rows under TLS, and out of handles |
 | `credit.rs` | P2: a client link's window and count, forms 13 and 14 under `one`, `group` and `shared`, the close's `END`s, a link with no `CREDIT` cut at 8 MiB, a credited watcher |
 | `e2e_credit.rs` | P2 end to end: a slow reader of a real server under `one`, `group` and `shared`, paced, skipping, its rows a fresh picture's, the memory held for it bounded |
 | `dirhost.rs` | a server hosts the directory and announces to it; another takes the host's place; a lookup's round trip, timed and ignored |
+| `takes.rs` | the take as a library ([DISK](../../spec/DISK.md) 2.3): holds made, judged, beaten and let go, a `start` through a power cut, the read of what a `start` names and a missing file |
 | `holds.rs` | the disk form's rows ([DISK](../../spec/DISK.md) 5): servers sharing a root, the take killed and held up at each call, `data/` deleted under them, each order of the look and the deletes; red while the disk form is not built |
 | `store.rs` | the store's rows: an id file and a create, with a power cut, a crash or a pause at each step; the thread's answers, each to the thread that asked |
 | `server.rs`, `line.rs` | one server's threads in this process; the same driven as the addon drives it |

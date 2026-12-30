@@ -22,6 +22,7 @@ pub mod rows;
 pub mod scratch;
 pub mod server;
 pub mod srows;
+pub mod trows;
 
 use std::fs;
 use std::path::{Path, PathBuf};

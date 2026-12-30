@@ -1,0 +1,290 @@
+//! The take as a library (spec/DISK.md 2.3, 2.6, 2.11): `hold::Takes` on
+//! the real disk, each server start a word of this process, and the root
+//! read back with no server. The runner is `tests/takes.rs`; a row that
+//! panics is red.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+
+use ::io::disk::{Disk, Hooked, Op, RealDisk};
+use ::io::hold::{hold_line, Taken, Takes};
+use ::io::lease::{Me, Record};
+use ::io::root;
+use kernel::{Row as KRow, RowBody};
+use wire::file::Header;
+use wire::journal::{kind, put_entry, put_row, put_segment, Entry, Row as WireRow, Segment};
+use wire::start::{read_start, Range, Table};
+use wire::tape::Group;
+
+use super::fault::{FaultDisk, Keep, Who, World};
+use super::{who, Row, Scratch, DIALS};
+use crate::check;
+
+pub const TAKE_ROWS: &[(&str, Row)] = &[
+    (
+        "a_new_table_is_taken_at_hold_1_and_a_let_go_one_above_it_the_old_files_gone",
+        a_new_table_is_taken_at_hold_1_and_a_let_go_one_above_it_the_old_files_gone,
+    ),
+    (
+        "a_hold_whose_line_is_torn_or_whose_start_has_no_record_is_taken_above",
+        a_hold_whose_line_is_torn_or_whose_start_has_no_record_is_taken_above,
+    ),
+    (
+        "a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go",
+        a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go,
+    ),
+    (
+        "a_hold_made_at_the_same_number_stands_and_the_take_waits",
+        a_hold_made_at_the_same_number_stands_and_the_take_waits,
+    ),
+    (
+        "a_hold_made_above_before_the_second_list_wins_and_the_take_waits",
+        a_hold_made_above_before_the_second_list_wins_and_the_take_waits,
+    ),
+    ("a_start_outlives_a_power_cut_after_the_take", a_start_outlives_a_power_cut_after_the_take),
+    (
+        "a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table",
+        a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table,
+    ),
+];
+
+const TABLE: &str = "orders";
+const MEMBER: [u8; 16] = [7; 16];
+const ID: [u8; 16] = [9; 16];
+
+fn takes(root: &Path, word: u64, disk: Arc<dyn Disk>) -> Takes {
+    let me = Me::read(&RealDisk).expect("this process");
+    Takes { disk, root: root.to_path_buf(), word, member: MEMBER, me, dials: DIALS }
+}
+
+fn take(t: &Takes) -> Result<Taken, String> {
+    t.take(TABLE, &|| 1, &|_| {}).map_err(|e| format!("a take: {e}"))
+}
+
+fn folder(root: &Path, g: u16) -> PathBuf {
+    root.join("data").join(TABLE).join(g.to_string())
+}
+
+fn names(root: &Path, g: u16) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(folder(root, g))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    out.sort();
+    out
+}
+
+fn numbers(t: &Taken) -> Vec<u64> {
+    t.holds.iter().map(|h| h.n()).collect()
+}
+
+/// A record of this process in `data/log/` for `word`: a live start.
+fn record(root: &Path, word: u64, address: &str) {
+    let me = Me::read(&RealDisk).expect("this process");
+    let line = Record { who: me, epoch: 1, made: 1 }.start_line(address);
+    let log = root.join("data").join("log");
+    fs::create_dir_all(&log).expect("data/log");
+    fs::write(log.join(format!("{word:016x}")), line).expect("a record");
+}
+
+/// A log segment of `word` from chain 1: each row its group and, for an
+/// entry, its index; a hard row (term 3, vote 1, commit 2) has none.
+fn segment(root: &Path, word: u64, rows: &[(Group, Option<u64>)]) {
+    let mut out = Vec::new();
+    put_segment(&mut out, &Segment { header: Header { epoch: word, member: MEMBER }, first: 1, reserve: false });
+    for (chain, (group, index)) in (1..).zip(rows) {
+        match index {
+            Some(index) => put_entry(&mut out, chain, group, &Entry { index: *index, term: 1, batch: None }),
+            None => {
+                let body: Vec<u8> = [3u64, 1, 2].iter().flat_map(|v| v.to_le_bytes()).collect();
+                put_row(&mut out, &WireRow { kind: kind::TERM_VOTE, chain, group: *group, body: &body });
+            }
+        }
+    }
+    let log = root.join("data").join("log");
+    fs::create_dir_all(&log).expect("data/log");
+    fs::write(log.join(format!("{word:016x}-1")), out).expect("a segment");
+}
+
+fn chains(rows: &[KRow]) -> Vec<(u16, u64)> {
+    rows.iter().map(|r| (r.group.group, r.chain)).collect()
+}
+
+fn let_go(t: &Takes, taken: &Taken, upto: u64) -> Result<(), String> {
+    taken.holds.iter().try_for_each(|h| t.let_go(h, upto)).map_err(|e| format!("a let-go: {e}"))
+}
+
+/// A new table: `hold-1` and `start-1` in each group, no id. Let go, the
+/// next take holds `hold-2`, and the old hold and `start` go.
+fn a_new_table_is_taken_at_hold_1_and_a_let_go_one_above_it_the_old_files_gone() -> Result<(), String> {
+    let root = Scratch::new();
+    let a = takes(root.path(), 0xa, Arc::new(RealDisk));
+    let ta = take(&a)?;
+    check!(numbers(&ta) == [1, 1], "the first take holds {:?}", numbers(&ta));
+    check!(ta.rows.is_empty() && ta.holds[0].start.table == Table::None, "a new table has rows or an id");
+    for g in 0..2 {
+        check!(
+            names(root.path(), g) == ["hold-1", "start-1-000000000000000a"],
+            "group {g}: {:?}",
+            names(root.path(), g)
+        );
+    }
+    let_go(&a, &ta, 0)?;
+    let tb = take(&takes(root.path(), 0xb, Arc::new(RealDisk)))?;
+    check!(numbers(&tb) == [2, 2], "the take after a let-go holds {:?}", numbers(&tb));
+    for g in 0..2 {
+        let left = names(root.path(), g);
+        check!(left == ["hold-2", "start-2-000000000000000b"], "group {g} keeps old files: {left:?}");
+    }
+    Ok(())
+}
+
+/// Decided: a hold whose first line does not read whole is judged free:
+/// its maker died before its flush, or is still before its second list,
+/// where the hold above makes it give way. A hold whose start has no
+/// record is free (DISK 2.2).
+fn a_hold_whose_line_is_torn_or_whose_start_has_no_record_is_taken_above() -> Result<(), String> {
+    let root = Scratch::new();
+    for g in 0..2 {
+        fs::create_dir_all(folder(root.path(), g)).map_err(|e| e.to_string())?;
+    }
+    let line = hold_line(0xa, 1);
+    fs::write(folder(root.path(), 0).join("hold-1"), &line[..line.len() - 5]).map_err(|e| e.to_string())?;
+    fs::write(folder(root.path(), 1).join("hold-4"), &line).map_err(|e| e.to_string())?;
+    let t = take(&takes(root.path(), 0xb, Arc::new(RealDisk)))?;
+    check!(numbers(&t) == [2, 5], "the take holds {:?}", numbers(&t));
+    Ok(())
+}
+
+/// A live holder: the take waits, says the holder's address, and takes
+/// once it is let go; the wait's end is told too.
+fn a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go() -> Result<(), String> {
+    let root = Scratch::new();
+    let a = takes(root.path(), 0xa, Arc::new(RealDisk));
+    record(root.path(), 0xa, "127.0.0.1:4001");
+    let ta = take(&a)?;
+    let b = takes(root.path(), 0xb, Arc::new(RealDisk));
+    let told: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+    let t = Arc::clone(&told);
+    let waiter = thread::spawn(move || {
+        b.take(TABLE, &|| 1, &|w| t.lock().unwrap_or_else(PoisonError::into_inner).push(w.map(str::to_string)))
+    });
+    while told.lock().unwrap_or_else(PoisonError::into_inner).is_empty() {
+        thread::yield_now();
+    }
+    check!(!waiter.is_finished(), "the take went on while its holder lives");
+    let_go(&a, &ta, 0)?;
+    let tb = waiter.join().map_err(|_| "the take panicked".to_string())?.map_err(|e| format!("a take: {e}"))?;
+    check!(numbers(&tb) == [2, 2], "the take once let go holds {:?}", numbers(&tb));
+    let told = told.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    check!(told.first() == Some(&Some("127.0.0.1:4001".to_string())), "the holder's address is not told: {told:?}");
+    check!(told.last() == Some(&None), "the wait's end is not told: {told:?}");
+    Ok(())
+}
+
+/// A live start C makes `hold-<plant>` of group 0 just as this take
+/// makes `hold-1` there, and lets it go once the take waits: whether the
+/// take had written a `start` by then, and the hold it took.
+fn beaten(plant: u64) -> Result<(Option<bool>, u64), String> {
+    let root = Scratch::new();
+    let r = root.path().to_path_buf();
+    record(&r, 0xc, "127.0.0.1:4002");
+    let planted = Arc::new(AtomicBool::new(false));
+    let (p, at) = (Arc::clone(&planted), r.clone());
+    let hook = move |op: Op, path: &Path| -> io::Result<()> {
+        if matches!(op, Op::CreateNew) && path.ends_with("0/hold-1") && !p.swap(true, Ordering::AcqRel) {
+            fs::write(folder(&at, 0).join(format!("hold-{plant}")), hold_line(0xc, 1))?;
+        }
+        Ok(())
+    };
+    let b = takes(&r, 0xb, Arc::new(Hooked { hook, free: None }));
+    let started = Mutex::new(None);
+    let t = b
+        .take(TABLE, &|| 1, &|w| {
+            let mut s = started.lock().unwrap_or_else(PoisonError::into_inner);
+            if w.is_some() && s.is_none() {
+                *s = Some(names(&r, 0).iter().any(|n| n.starts_with("start-")));
+                let line = format!("{}let-go 2 upto=0\n", hold_line(0xc, 1));
+                let _ = fs::write(folder(&r, 0).join(format!("hold-{plant}")), line);
+            }
+        })
+        .map_err(|e| format!("a take: {e}"))?;
+    check!(planted.load(Ordering::Acquire), "no hold was planted");
+    let n = t.holds[0].n();
+    Ok((started.into_inner().unwrap_or_else(PoisonError::into_inner), n))
+}
+
+/// `.1`: a hold another start made at the number this take makes stands;
+/// the take waits for it, and takes above it once it is let go.
+fn a_hold_made_at_the_same_number_stands_and_the_take_waits() -> Result<(), String> {
+    let got = beaten(1)?;
+    check!(got == (Some(false), 2), "the take wrote a start, or held {:?}, under another's hold-1: {got:?}", got.1);
+    Ok(())
+}
+
+/// `.13`: a live start's hold made above this take's between its make
+/// and its second list wins: the take closes its file and waits, with no
+/// read and no `start` written.
+fn a_hold_made_above_before_the_second_list_wins_and_the_take_waits() -> Result<(), String> {
+    let got = beaten(2)?;
+    check!(got == (Some(false), 3), "the take went on below a live hold-2: {got:?}");
+    Ok(())
+}
+
+/// `.16`: a `start` is written whole and flushed before the take goes on,
+/// so a power cut right after the take keeps it.
+fn a_start_outlives_a_power_cut_after_the_take() -> Result<(), String> {
+    let root = Scratch::new();
+    let world = World::new();
+    let d = FaultDisk::new(who(41), &world);
+    d.track();
+    let _ = take(&takes(root.path(), 0xa, Arc::clone(&d) as Arc<dyn Disk>))?;
+    d.power_cut_now(Keep::Nothing);
+    let after = FaultDisk::after(&d, Who { boot: "boot-b".into(), ..who(42) });
+    for g in 0..2 {
+        let bytes = after.read_small(&folder(root.path(), g).join("start-1-000000000000000a"));
+        let read = bytes.ok().and_then(|b| read_start(&b).ok());
+        check!(read.is_some_and(|s| s.hold == 1), "group {g}'s start is lost or torn by a power cut after the take");
+    }
+    Ok(())
+}
+
+/// `.17`: a taker reads the ranges the newest `start` names and its
+/// holder's lines from where they begin to its let-go line; the lines
+/// before and after count for nothing. The take keeps the table's id and
+/// the term from the rows, a reader with no server reads the same rows,
+/// and a file the `start` names, deleted, breaks the table.
+fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let (g0, g1) = (Group { resource: ID, group: 0 }, Group { resource: ID, group: 1 });
+    let a = takes(r, 0xa, Arc::new(RealDisk));
+    // A's own lines begin at chain 2: chain 1 was queued before its take.
+    let mut ta = a.take(TABLE, &|| 2, &|_| {}).map_err(|e| format!("a take: {e}"))?;
+    a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
+    let other = Group { resource: [1; 16], group: 0 };
+    segment(r, 0xa, &[(g0, Some(1)), (g0, Some(1)), (other, Some(1)), (g1, None), (g0, Some(2))]);
+    let_go(&a, &ta, 4)?;
+    let b = takes(r, 0xb, Arc::new(RealDisk));
+    let tb = take(&b)?;
+    check!(chains(&tb.rows) == [(0, 2), (1, 4)], "the take read {:?}", chains(&tb.rows));
+    let (s0, s1) = (&tb.holds[0].start, &tb.holds[1].start);
+    check!(s0.table == Table::Kept(ID), "the table's id is not kept: {:?}", s0.table);
+    check!(s0.ranges == [Range { word: 0xa, lo: 2, hi: 4 }], "group 0's start names {:?}", s0.ranges);
+    check!((s1.term, s1.vote) == (3, 1), "group 1's term and vote are {:?}", (s1.term, s1.vote));
+    let read = root::read(&RealDisk, r, TABLE).map_err(|e| e.to_string())?;
+    check!(chains(&read) == [(0, 2), (1, 4)], "the reader with no server read {:?}", chains(&read));
+    check!(tb.rows.iter().all(|row| !matches!(row.body, RowBody::Entry { index: 2, .. })), "a line past the let-go");
+    let_go(&b, &tb, 0)?;
+    fs::remove_file(r.join("data").join("log").join("000000000000000a-1")).map_err(|e| e.to_string())?;
+    let broken = takes(r, 0xc, Arc::new(RealDisk)).take(TABLE, &|| 1, &|_| {});
+    check!(broken.as_ref().is_err_and(|e| e.to_string().contains("broken")), "the table is not broken: {broken:?}");
+    check!(root::read(&RealDisk, r, TABLE).is_err(), "the reader with no server reads a table whose file is gone");
+    Ok(())
+}
