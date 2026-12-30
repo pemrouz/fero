@@ -32,12 +32,12 @@
   project                         the project, made once (dir-lease.19)
   <table>.json                    the table's settings, for people
   data/
-    id                            the root's id: 16 random bytes, made once by exclusive create
-    <table>/<g>/                  group g's copy
+    #id                           the root's id: 16 random bytes, made once by exclusive create
+    <table>/<g>/                  group g's copy, the table's name written as below
       hold-<n>                    taken by number n: its server start's word; "let go" appended on a clean stop
       start-<n>-<word>            what number n stands on (2.4), written whole
       rows/rows-<n>-<word>-<index> saved rows at an index (2.7)
-    log/
+    #log/
       <word>                      a server start's record: pid, start time, boot id, pid namespace, host, address; touched each second
       <word>-<chain>              its log segments, by their first row's chain number
       <word>-spare-<n>, <word>-reserve, <word>-condemned
@@ -47,15 +47,17 @@
 
 Every name a server start makes carries its word, a random `u64` drawn at the start, written as 16 hex digits. Only `hold-<n>` carries a bare number, since the exclusive create needs a name every taker can guess. The word takes the place of today's epoch: there is no root-wide lock to count epochs under, and a word stays unique when someone deletes `data/` and the numbers start again *(modelled: `ShareWipe.tla` breaks in 14 steps with the number alone; finished clean at 3,003,805 states with the word)*.
 
+**Names in `data/`.** fero's own entries begin with `#`, as fero's own tables do (`#sessions`), and a name an app opens may not (`bad-name`); fero opens no table named `#id` or `#log`, and a server refuses either name from a link, so no table meets them. A table's folder is its name with `/`, `\`, `:`, `%` and every byte below 0x20 written `%` and two hex digits, and a leading `.` too; so any name an app may open has a folder, and two names never share one. A name past 200 bytes so written keeps its first 180 and ends `%~` and the 16 hex digits of its hash (no written name has `%~` otherwise). `<table>.json` takes the same form. A file system that does not tell two names apart (letters that differ in case or form, as macOS does by default) would still give two tables one folder: so `start` names its table, a server never takes one folder for two tables, and a take that finds another table's name there is refused `config`, naming both *(the builder's pick; reasoned)*.
+
 Gone from today's tree: `lock`, `takeover`, the side files, `e<epoch>/`, `retired-<epoch>/`, `boot-<epoch>`, `resource-<hash>-<epoch>`. Beside the roots, today's founding store `objects/` stays until a computer has one root (2.9).
 
 ### 2.2 A server start
 
-A server start draws its word, writes `log/<word>` whole (a side name, then a rename) and flushes it and `log/`. Its lease thread touches that one file each `touch_ns` (1 s), not each hold, so a thousand groups cost one touch a second *(the builder's pick)*. A taker judges a holder by this record, as the lock record is judged today: on another machine never; in this boot and pid namespace by its pid, dead at once; else by its touch, hung after `lease_ns` (10 s) and two more touches and a poll (`dir-lease.3` to `.6`). A judgment never makes a take safe; it only says when to take. Safety comes from the hold and the look (2.3, 2.5).
+A server start draws its word, writes `#log/<word>` whole (a side name, then a rename) and flushes it and `#log/`. Its lease thread touches that one file each `touch_ns` (1 s), not each hold, so a thousand groups cost one touch a second *(the builder's pick)*. A taker judges a holder by this record, as the lock record is judged today: on another machine never; in this boot and pid namespace by its pid, dead at once; else by its touch, hung after `lease_ns` (10 s) and two more touches and a poll (`dir-lease.3` to `.6`). A judgment never makes a take safe; it only says when to take. Safety comes from the hold and the look (2.3, 2.5).
 
-Its journal is today's: one stream, rounds, group commit, segments made at full size ahead, the reserve (SHELL 2.3). Chain numbers start at 1 each server start. Several server starts write their own files in `log/` at once.
+Its journal is today's: one stream, rounds, group commit, segments made at full size ahead, the reserve (SHELL 2.3). Chain numbers start at 1 each server start. Several server starts write their own files in `#log/` at once.
 
-It reads the hosts' disk ids from every `<word>-hosts-<n>` in `log/` that reads, of any word, with a record or not: each host's from the oldest such file that names it, by its modified time, so the first one kept stands, and none goes when a record is deleted or two starts keep at once *(the builder's pick)*.
+It reads the hosts' disk ids from every `<word>-hosts-<n>` in `#log/` that reads, of any word, with a record or not: each host's from the oldest such file that names it, by its modified time, so the first one kept stands, and none goes when a record is deleted or two starts keep at once *(the builder's pick)*.
 
 Before it holds anything, the start raises its soft file limit to the hard one, since it keeps one open hold file a group *(reasoned: 2,000 groups pass a soft limit of 1,024)*.
 
@@ -75,7 +77,7 @@ Take first, read second: with the order reversed a write is lost in 1,345 states
 
 ### 2.4 What `start` says
 
-`start-<n>-<word>` names, for its group: the copy's id, the table's id (before the first entry, a candidate or a kept one, 2.9), the hold number and word; the term, vote and commit at the take or the last save; the newest saved rows (file, index, term, or none); for each older hold whose lines are still needed, in the order of the holds, its server start's word and a range of chain numbers that count (one server start may appear more than once); and the chain number from which this holder's own lines begin.
+`start-<n>-<word>` names, for its group: the table's name, the copy's id, the table's id (before the first entry, a candidate or a kept one, 2.9), the hold number and word; the term, vote and commit at the take or the last save; the newest saved rows (file, index, term, or none); for each older hold whose lines are still needed, in the order of the holds, its server start's word and a range of chain numbers that count (one server start may appear more than once); and the chain number from which this holder's own lines begin.
 
 **Where its own lines begin** is after everything this server start has queued for the journal, not after what it has written: the journal thread gives the place, asked through the same queue as the rows. A server start that lost or let go a table and takes it again may still have the older hold's lines in the queue; inside the new range, the next taker would read an old line at an index already filled, which either replaces an answered write (Raft's rule) or stops the restore (the kernel's check that a restore's entry rows follow each other) *(searched: broken in 16 steps with "after the last line written", clean at 857,059 states with "after the last line queued")*.
 
@@ -101,7 +103,7 @@ Take first, read second: with the order reversed a write is lost in 1,345 states
 
 **Gone** (the round's look of the segment fails): `data/` was deleted or moved. The server stops whole, since its log has no name and a table it took again would be written into a deleted file *(modelled: `ShareWipe.tla`, 9 steps without the stop)*. If only one table's folder went, the log still has its name, so only that table is lost.
 
-**A clean stop** flushes, then appends "let go" to each highest hold it has, with the chain number where its own lines stop, flushes those, and only then deletes its record `log/<word>`, last. A start with no record is gone (2.2, 2.8). The next server takes at once, with no wait for a lease. The hold itself stays: deleted, the numbers would start again. The same "let go" line, with where the lines stop, ends a table a server lets go while it runs on (the tidier; later the hand-over), so no open range is left over its own log.
+**A clean stop** flushes, then appends "let go" to each highest hold it has, with the chain number where its own lines stop, flushes those, and only then deletes its record `#log/<word>`, last. A start with no record is gone (2.2, 2.8). The next server takes at once, with no wait for a lease. The hold itself stays: deleted, the numbers would start again. The same "let go" line, with where the lines stop, ends a table a server lets go while it runs on (the tidier; later the hand-over), so no open range is left over its own log.
 
 **A hung holder that wakes** may write more lines into its own files. No `start` names them, and its next look ends the group or the server. The client sends the write again; the write's id keeps it from counting twice.
 
@@ -121,7 +123,7 @@ In this order, all of them:
 
 ### 2.9 Founding on one computer, and the ids
 
-**The root's id.** `data/id` is made once, by a side file hard-linked onto the name, so two servers that start at once agree on it. It is the copy's id for every group on this root, and the peer id is the first eight bytes of its hash (HEAL 2.1 changes to say so). A server at a new address with the same root is the same peer; a root whose `data/` was deleted is a new one, as a wiped dir is today.
+**The root's id.** `data/#id` is made once, by a side file hard-linked onto the name, so two servers that start at once agree on it. It is the copy's id for every group on this root, and the peer id is the first eight bytes of its hash (HEAL 2.1 changes to say so). A server at a new address with the same root is the same peer; a root whose `data/` was deleted is a new one, as a wiped dir is today.
 
 **Founding, while a computer may have several roots.** The opener of a table with no folder makes `data/<table>/` and group 0's folder, and takes `hold-1` there. A taker of group 0 whose read finds an empty log founds as HEAL 2.3 says: its candidate id is the table's id in its `start`, marked a candidate and written whole before the store is asked; the store is today's, `objects/` beside the roots, one for the computer; the store thread looks at group 0's hold before the create, as it looks at the lock today. An adopted id is kept the same way, marked kept. A taker that finds a first entry takes the id in it. A server start's read of `start` at boot, for the ids it knows, may be old by the time it takes the table, as other starts share the root; so the take's answer to the opener (HEAL 2.3) is what the take found: a write is answered with the candidate `start` holds, if any, and the opener goes on with that one; a write or a create is answered kept when `start` holds the id or the take read the first entry, and the opener opens with that id and asks nothing more (`genesis-conditional-create.6`) *(the builder's pick: else a server whose boot read a candidate another then founded asks the store, hears its own candidate and founds a second first entry)*. *(Checked: `HealFound`'s sixth reading. The take alone founds once for each root, not once for each computer: two roots of one computer each find an empty log and found, `OneId` broken in 5 states; with one store for the computer every run holds.)*
 
@@ -147,7 +149,7 @@ A person, the debugger or `unpack` reads a group by its newest `start`, as a tak
 ## 3. Bytes
 
 - `hold-<n>`: a line `fero-hold 1 word=<16 hex> made=<ns>`, and a second line `let-go <ns> upto=<chain>` once let go, `upto` the chain number where the holder's own lines stop; a torn second line, or one with no `upto`, counts as not let go (SHAPES 6.1 gains it).
-- `log/<word>`: today's lock record's line, with the address (SHAPES 6.1).
+- `#log/<word>`: today's lock record's line, with the address (SHAPES 6.1).
 - `start-<n>-<word>`: a file of SHAPES 6.2's header form (kind `start`), then the fields of 2.4, under one checksum.
 - Segments keep SHAPES 6.2 and 6.3 byte for byte; the header's epoch field holds the word and its member field the root's id. The journal's format version goes from 2 to 3, so an old dir is refused and not misread.
 
