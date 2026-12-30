@@ -199,7 +199,8 @@ impl Node {
     /// first that does not fit: the journal row, the durable mark; each
     /// copy's group row, by resource id and group, its role, term, the
     /// leader it knows (its place in `hosts` plus 1, 0 for none), its commit and
-    /// applied indexes; each member link up, by link; each machine of the
+    /// applied indexes, its config's voter and learner counts (slice 2's);
+    /// each member link up, by link; each machine of the
     /// table but this server, by number (`machines.rs`). The bytes filled.
     fn health(&mut self, buf: &mut [u8]) -> u64 {
         let (mut rows, mut row, mut ends) = (Vec::new(), Vec::new(), Vec::new());
@@ -221,6 +222,9 @@ impl Node {
             put_varint(&mut row, v.leader.and_then(|s| self.machines.place(s)).map_or(0, |k| u64::from(k) + 1));
             put_varint(&mut row, v.commit);
             put_varint(&mut row, v.applied);
+            let c = d.config((id, group)).expect("kernel: a copy viewed has a config");
+            let count = |l: &[u64]| u8::try_from(l.len()).unwrap_or(u8::MAX);
+            row.extend_from_slice(&[count(&c.voters), count(&c.learners)]);
             put(health::GROUP, &mut row, &mut rows);
         }
         let mut links: Vec<u32> = self.member_links().map(|(_, l)| l).collect();

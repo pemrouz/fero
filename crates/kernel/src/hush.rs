@@ -100,15 +100,20 @@ impl Node {
     }
 
     /// At a tick, a `PING` to each member whose link is due one
-    /// (`link-pings.1`, in `consensus/ping.rs`), carrying this server's
-    /// wall clock and its disk's level ([`Node::ping`]).
+    /// (`link-pings.1`, in `consensus/ping.rs`), or to each when its full
+    /// flag changed (spec/HEAL.md 2.11), carrying this server's wall clock
+    /// and its disk's level ([`Node::ping`]).
     pub(crate) fn pings(&mut self, out: &mut NodeOut) {
         let Some((ping_ms, most_ms)) = self.ping_dials() else { return };
+        let flipped = self.full_flipped();
         let me = self.machines.me();
         let d = self.drive.as_mut().expect(IN);
         let mut due = Vec::new();
         for link in self.machines.rows().filter(|&(n, _)| n != me).filter_map(|(_, m)| m.link) {
-            if d.pings.due(link, self.now, ping_ms, most_ms) {
+            if flipped {
+                d.pings.went_ping(link, self.now);
+                due.push(link);
+            } else if d.pings.due(link, self.now, ping_ms, most_ms) {
                 due.push(link);
             }
         }

@@ -491,7 +491,7 @@ test('a real run\'s folder says how its groups sat on their threads, or is refus
 // read as a real run's, each tape ended as a clean stop ends it or cut: a seed
 // for each setting, whose run holds every case, the first from 1.
 for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tape ends excuse what they can hold alone: an ask, a hand-off and a seal, under ${threads}`, async (t) => {
-  const seed = threads === 'shared4' ? 16 : 12
+  const seed = threads === 'shared4' ? 6 : 1
   const r = runner(t, threads)
   const sim = new Sim(module)
   let trace: SeedTrace
@@ -635,7 +635,7 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
   assert.deepEqual(lostOf(beside, quiet(seal.k))?.lives, [])
 })
 
-test('a frame in its pointer form is walked past an APPEND\'s context too, and one taken in part has its list\'s places', () => {
+test('a frame in its pointer form is walked past an APPEND\'s context and config changes too, and one taken in part has its list\'s places', () => {
   const APPEND = 0x12, CONTEXT = 1 << 4
   const u32 = (n: number): number[] => [n & 255, (n >> 8) & 255, (n >> 16) & 255, n >>> 24]
   const message = (verb: number, flags: number, len: number, body: number[]): number[] => [verb, flags, ...u32(len), ...body]
@@ -658,6 +658,13 @@ test('a frame in its pointer form is walked past an APPEND\'s context too, and o
   const wide = [...fields.slice(0, 18), 0xac, 0x02, ...fields.slice(19), 2, ...new Array<number>(8).fill(9), 2, 3,
     ...new Array<number>(8).fill(9), ...new Array<number>(8).fill(9), 1]
   assert.deepEqual(messagesOf(Uint8Array.from([...head, ...message(APPEND, 0, wide.length + 500, wide), ...ask]), true), [{ ...want[0], place: 1 }])
+  // Growth's joint change, a count of 2 then a kind and a peer id for each, and Raft's leave of it, a count of 0,
+  // each in an `APPEND` of its own before a batch, so a wrong step past either loses the ask after.
+  const term = new Array<number>(8).fill(9), change = [0, ...new Array<number>(8).fill(6)]
+  const joint = [...fields, 2, ...term, 3, 2, ...change, ...change, ...term, 1]
+  const leave = [...fields, 2, ...term, 3, 0, ...term, 1]
+  const both = [...message(APPEND, 0, joint.length + 900, joint), ...message(APPEND, 0, leave.length + 900, leave)]
+  assert.deepEqual(messagesOf(Uint8Array.from([...head, ...both, ...ask]), true), [{ ...want[0], place: 2 }])
 })
 
 test('what only a server says is read, a member\'s PING and what a directory is told, and a flag or a verb no page names is still refused', () => {
@@ -715,7 +722,7 @@ test('the lines, the page, --write and the command', async (t) => {
   let tr: Trace, line: string, trace: SeedTrace
   try {
     await r.load()
-    ;({ tr, line, trace } = await seedTrace(r, sim, 'base', 2))
+    ;({ tr, line, trace } = await seedTrace(r, sim, 'base', 1))
   } finally {
     r.close()
   }
@@ -728,7 +735,7 @@ test('the lines, the page, --write and the command', async (t) => {
   assert.throws(() => pick(tr, 'x'), /--write is /)
   assert.throws(() => pick(tr, '3:9999'), /client 3 has no write 9999/)
   const lines = text(tr, follow(tr, w))
-  assert.match(lines[0] as string, /^view base-2: config base seed 2$/)
+  assert.match(lines[0] as string, /^view base-1: config base seed 1$/)
   // A place on a group's thread names it, and one on the front does not.
   assert.equal(whereOf({ s: 0, l: 1, k: 0 }), 'server 0 life 1')
   assert.ok(lines.some((l) => /  server \d life \d+ thread \d+  judged and sealed in a batch/.test(l)))
@@ -741,7 +748,7 @@ test('the lines, the page, --write and the command', async (t) => {
   assert.match(html, /^<!DOCTYPE html>\n/)
   assert.ok(html.includes('a &lt;b&gt; &amp; &quot;c&quot;') && !/<script|src=|href=/.test(html))
   // The command, on the trace as `--keep` writes it.
-  const at = writeTrace(dir, 'base', 2, line, trace)
+  const at = writeTrace(dir, 'base', 1, line, trace)
   const run = (args: string[]): { code: number | null, out: string } => {
     const x = spawnSync(process.execPath, [path.join(ROOT, 'world', 'view.ts'), ...args], { encoding: 'utf8', env: { ...process.env, FERO_WASM: wasm } })
     return { code: x.status, out: x.stdout + x.stderr }

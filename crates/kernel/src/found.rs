@@ -883,10 +883,12 @@ pub fn born(frame: Frame, term: u64, incarnation: u64, known: Option<u64>, linke
         && room
 }
 
-/// Whether a copy may vote and stand: only once its last applied config,
-/// `voters` rising, names it a voter. A born copy has no config, so it
-/// neither votes nor stands until one names it.
+/// Whether a copy may answer a `VOTE`: only once its last applied config,
+/// `voters` and `learners` rising, names it. A born copy has no config,
+/// so it answers none until one names it; a learner answers, as etcd's
+/// does, since its promotion may be committed and not yet applied here.
+/// Standing is Raft's own: only a voter campaigns.
 #[must_use]
-pub fn votes(voters: &[u64], me: u64) -> bool {
-    voters.binary_search(&me).is_ok()
+pub fn votes(voters: &[u64], learners: &[u64], me: u64) -> bool {
+    voters.binary_search(&me).is_ok() || learners.binary_search(&me).is_ok()
 }

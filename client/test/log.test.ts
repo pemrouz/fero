@@ -181,7 +181,7 @@ test('C1: the root reads one SUB a group, each its group\'s; its cursor\'s slots
   assert.deepEqual([subCredits(s, a), subCredits(s, b)], [[2 ** 20], [2 ** 20]])
 })
 
-test('C1: credit is a size in binary units, 1KB 1,024 bytes, from 64KB to 64MB; anything else is bad-arg at the call, nothing sent (V5-101; LOG.md pick 8)', async () => {
+test('C1: credit is a size in binary units, 1KB 1,024 bytes, from 64KB to 64MB; anything else is bad-arg at the call, nothing sent (V5-102; LOG.md pick 8)', async () => {
   const { s, data } = await start()
   for (const [credit, bytes] of [['64KB', 65_536], ['1MB', 2 ** 20], ['64MB', 2 ** 26], ['1.5MB', 1_572_864], ['65536B', 65_536], ['0.0625MB', 65_536], ['64 KB', 65_536]] as const) {
     data[K].changes({ credit })
@@ -248,7 +248,7 @@ test('C2: a write to the reader\'s partition made after the call waits until its
   assert.deepEqual(sent(), ['before', 'beside', 'other group', 'after'], 'it goes once the SNAP says the reader is open')
 })
 
-test('C2: a reader that starts and ends at fixed places holds no write: a cursor, \'earliest\', a version, a time (changes.1, V5-103)', async () => {
+test('C2: a reader that starts and ends at fixed places holds no write: a cursor, \'earliest\', a version, a time (changes.1, V5-104)', async () => {
   const { s, f, data } = await start()
   const writes = (): number => s.kind('write').length
   const n = writes()
@@ -262,7 +262,7 @@ test('C2: a reader that starts and ends at fixed places holds no write: a cursor
   assert.equal(writes(), n + 2, 'no reader holds them')
 })
 
-test('C2: a part that starts or ends at now holds the writes to its own group until its first SNAP: \'latest\' on the root, a count back, an end at now, a cursor naming none of a group\'s slots (changes.1, V5-103)', async () => {
+test('C2: a part that starts or ends at now holds the writes to its own group until its first SNAP: \'latest\' on the root, a count back, an end at now, a cursor naming none of a group\'s slots (changes.1, V5-104)', async () => {
   const { s, f, data } = await start()
   const all = (): unknown[] => s.kind('write').map((g) => g.ask.item?.kind === 'write' ? g.ask.item.write.change.value : null)
   const n = all().length
@@ -751,7 +751,7 @@ test('C5: a connect commit\'s c.recs() is its run\'s records as Rec, frozen, mad
   assert.deepEqual(row.got.at(-1)!.c.recs(), [{ type: 'update', key: [K, 'n'], value: 5 }, { type: 'remove', key: [K, 'gone'], value: undefined }], 'its row\'s records alone')
 })
 
-test('C5: where no record made the commit, each row put is a whole-row set and each row gone a remove: a first commit, and a skip\'s picture (V5-102); text() refuses bytes', async () => {
+test('C5: where no record made the commit, each row put is a whole-row set and each row gone a remove: a first commit, and a skip\'s picture (V5-103); text() refuses bytes', async () => {
   const s = new Script()
   const f: Any = await opened(s)
   s.put({ [K]: { n: 1 }, [J]: { n: 2 } })

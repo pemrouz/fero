@@ -136,6 +136,11 @@ impl Node {
                 // A member's Raft verb goes to its copy
                 // after the routing.
                 v if crate::consensus::verbs::is_verb(v) => continue,
+                // A member's group record, for the home group's leader.
+                _ if wire::system::is_system_ask(body) => {
+                    self.system_ask_in(k.link, k.flags, body, out);
+                    continue;
+                }
                 _ => {}
             }
             let mut keys = core::mem::take(&mut self.keys);

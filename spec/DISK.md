@@ -1,0 +1,173 @@
+# The disk form: a group's copy in a folder any server may take
+
+*Nothing on this page is built yet: SHELL 1.3, 2.3 to 2.5 and HEAL 2.1, 2.3 and 2.10 still say what runs today, and each step in 6 moves its part of them here as it lands. "Checked", "modelled", "measured" and "reasoned" mean what they say elsewhere in the spec, and "searched" that a small program walked every order of steps; the models named below are in [models/disk-form/](../models/disk-form/README.md).*
+
+## 0. The picks, one line each
+
+1. A table's group has one copy on a computer, in its own folder. The folder is the voter, not a server. *(agreed)*
+2. Every group a server start holds writes into that start's one log, as the journal does today. The measured write path stays. *(measured: the laptop's timing of a log a group against one shared log)*
+3. A server takes a group by making the next hold file, exclusively. It takes first and reads second.
+4. After each flush, and before any other use of the folder's voice, it looks whether its hold is still the highest: two `stat` calls, in a fixed order.
+5. A table is held whole until groups can be handed over: group 0 first, and only its holder takes the others. A table taken away ends that table alone. A log file that lost its name, as when `data/` is deleted, stops the whole server.
+6. What a holder stands on is one file, `start`, written whole: the saved rows, ranges of older log lines, and the term, vote and commit.
+7. A log file is deleted only under four rules, in order.
+8. On one computer, a table is founded by the server that takes its home group and finds its log empty. No object store is asked.
+9. A copy's id is its root's, drawn once when `data/` is made. It no longer depends on a server's address.
+10. Build order: the folder and the take on one computer (D1), saves and deletes (D2), handing groups between servers (D3), a follower in memory (D4), a second form in the test world (D5), then several machines.
+
+## 1. Where it sits
+
+**The storage part's face.** fero asks the storage part two things for each group: who holds it now, and what its newest safe state is. Its calls are `make`, `find`, `join`, `add`, `fresh`, `pass`, `read`, `rows`, `need` and `leave`; it says `start`, `safe`, `holder`, `gained`, `placed`, `dropped`, `lost`, `write`, `want rows`, `room`, `waits` and `broken`. *(The face was tried against Postgres as a second form; it is written down in kernel DESIGN 2.11, not here.)*
+
+**The line goes above replication.** The kernel's core hears `Gained`, `Appended`, `Committed`, `Apply`, `Dropped` and `Lost` and hands out a sealed batch; only `kernel/src/consensus/` names Raft *(checked: `kernel/src/input.rs`)*. So the disk form is that part of the kernel (Raft, the copy's config, healing's records) together with `io`'s journal and its folders. This page is the disk form's files on one computer. Raft stays in the kernel, so no commit gains a thread hop and the test world still replays it *(reasoned)*.
+
+**What a root is.** A root is the folder a server is given (`.fero/<project>/` by default). Every server started with that root on one computer shares it. In tests, each extra root plays an extra computer. Today's three servers, each with its own dir, become three roots: three computers, so three copies, and growth from one voter to three works as it does now *(reasoned)*.
+
+## 2. How it works
+
+### 2.1 The tree
+
+```
+<root>/
+  project                         the project, made once (dir-lease.19)
+  <table>.json                    the table's settings, for people
+  data/
+    id                            the root's id: 16 random bytes, made once by exclusive create
+    <table>/<g>/                  group g's copy
+      hold-<n>                    taken by number n: its server start's word; "let go" appended on a clean stop
+      start-<n>-<word>            what number n stands on (2.4), written whole
+      rows/rows-<n>-<word>-<index> saved rows at an index (2.7)
+    log/
+      <word>                      a server start's record: pid, start time, boot id, pid namespace, host, address; touched each second
+      <word>-<chain>              its log segments, by their first row's chain number
+      <word>-spare-<n>, <word>-reserve, <word>-condemned
+  runs/<time>/                    output, node and tape files (recording); safe to delete
+```
+
+Every name a server start makes carries its word, a random `u64` drawn at the start, written as 16 hex digits. Only `hold-<n>` carries a bare number, since the exclusive create needs a name every taker can guess. The word takes the place of today's epoch: there is no root-wide lock to count epochs under, and a word stays unique when someone deletes `data/` and the numbers start again *(modelled: `ShareWipe.tla` breaks in 14 steps with the number alone; finished clean at 3,003,805 states with the word)*.
+
+Gone from today's tree: `lock`, `takeover`, the side files, `e<epoch>/`, `retired-<epoch>/`, `boot-<epoch>`, `resource-<hash>-<epoch>` and `objects/` on one computer.
+
+### 2.2 A server start
+
+A server start draws its word, writes `log/<word>` whole (a side name, then a rename) and flushes it and `log/`. Its lease thread touches that one file each `touch_ns` (1 s), not each hold, so a thousand groups cost one touch a second *(the builder's pick)*. A taker judges a holder by this record, as the lock record is judged today: on another machine never; in this boot and pid namespace by its pid, dead at once; else by its touch, hung after `lease_ns` (10 s) and two more touches and a poll (`dir-lease.3` to `.6`). A judgment never makes a take safe; it only says when to take. Safety comes from the hold and the look (2.3, 2.5).
+
+Its journal is today's: one stream, rounds, group commit, segments made at full size ahead, the reserve (SHELL 2.3). Chain numbers start at 1 each server start. Several server starts write their own files in `log/` at once.
+
+Before it holds anything, the start raises its soft file limit to the hard one, since it keeps one open hold file a group *(reasoned: 2,000 groups pass a soft limit of 1,024)*.
+
+### 2.3 Taking a group
+
+A server takes a group nobody holds: no hold yet, the highest hold let go, or its holder dead or hung. In order (`dir-lease.2`, `.13`):
+
+1. **Take.** Make `hold-<n+1>` by exclusive create, n the highest listed, with its word in it; flush it, the group folder, and the parent of every folder made (`data/`, `data/<table>/`). Keep the file open for the life of the hold. On "exists", list and judge again. **Then list the folder again:** a hold above n+1 means this take lost, so close the file and judge again. Listing and making are two steps, and old holds are deleted, so a taker held up between them can make an old number beside the true holder *(searched: three servers up to `hold-5`, broken in 19 steps without the second list, clean at 9,484,042 states with it)*.
+2. **Read.** Read the newest `start` below n+1 (by the word `hold-<n>` names), the saved rows it names, the older ranges it names, and the lines of holder n from where its start says they begin to where its chain stops. A torn end and a bad row in the file of a start whose process is gone are judged as boot judges them today (SHELL 2.5), for this group's rows. A holder that is not proven gone may be writing while the file is read, so a bad row with whole rows after it can be a round half seen: read again from the bad row before judging.
+3. **Flush what was read.** `fdatasync` each log file read, by a read-only handle, before anything names it. A killed holder's last lines may be in the page cache alone *(read: today's boot does this, SHELL 2.5)*.
+4. **Write `start-<n+1>-<word>`** whole (a side name, a rename, a flush of the file and the folder) before the holder adds anything (`dir-lease.16`).
+5. **Lead.** Give the kernel the rows and the log as read; with one copy it stands at once (HEAL 2.4).
+
+Take first, read second: with the order reversed a write is lost in 1,345 states *(modelled: `Take.tla`)*. Two servers that split a dead one's groups each do this for their own groups, both read the dead start's files, and neither changes them. A line an old holder writes later is in no `start`, so it counts for nothing.
+
+**A missing file.** A file that a `start` names and that is not there: look at the hold, read the newest `start` again. If this server is still the highest and the `start` still names the file, the table stops `broken` and says so *(reasoned: a guard; `Share.tla` finishes clean with or without it)*.
+
+### 2.4 What `start` says
+
+`start-<n>-<word>` names, for its group: the copy's id, the table's id, the hold number and word; the term, vote and commit at the take or the last save; the newest saved rows (file, index, term, or none); for each older hold whose lines are still needed, in the order of the holds, its server start's word and a range of chain numbers that count (one server start may appear more than once); and the chain number from which this holder's own lines begin.
+
+**Where its own lines begin** is after everything this server start has queued for the journal, not after what it has written: the journal thread gives the place, asked through the same queue as the rows. A server start that lost or let go a table and takes it again may still have the older hold's lines in the queue; inside the new range, the next taker would read an old line at an index already filled, which either replaces an answered write (Raft's rule) or stops the restore (the kernel's check that a restore's entry rows follow each other) *(searched: broken in 16 steps with "after the last line written", clean at 857,059 states with "after the last line queued")*.
+
+**Ranges, not a number in each row** *(the builder's pick)*. One server start may hold a group, let it go and take it again inside one file. A range of chain numbers says exactly which of its rows count, so no row needs a holder number and the journal row keeps its shape (SHAPES 6.3). The term, vote and commit in `start` are why a group taken in the middle of a file never needs that file's head: after a save, `start` names no older lines, and the vote is still there.
+
+### 2.5 The look
+
+**When.** After each flush, for each group with an answer waiting on rows that flush covered; and before the folder's voice is used any other way: a vote, an append's acknowledgement, a leader counting its own copy, and a fresh read, its own or a leader's (`dir-lease.8`). *(Modelled: `Speak.tla`, three computers with real voting and two servers on the first that may take its folder at any moment: finished at 5,450,558 states with no answered write lost and no stale fresh read. With no look before a fresh read it shows old rows in 21 steps.)*
+
+**How: two `stat` calls a group, in order, and one a round.** First `hold-<n+1>` must be absent. Then `hold-<n>` must have the device and inode of the hold file this server keeps open. And once a round, the segment being written must still have its name, with the device and inode of the open file: `rm -rf data/` deletes one file at a time, so a server that makes a table's folder anew after the delete passed it has a good hold and a log file with no name *(searched: broken in 6 steps in either order of the delete; clean with the third `stat`)*. An inode that is open is never reused, so a `hold-<n>` made anew after `data/` was deleted or moved aside has another one; no read of the word is needed *(reasoned)*. The order is a rule: look for `hold-<n+1>` first. *(Checked: `look.py` walks every order of the two looks and the two deletes; it breaks in each of the other three ways.)*
+
+**Old holds** are deleted lowest number first, and never the highest. With the other order, C at 3 deletes `hold-2` before `hold-1`, and A at 1 finds no `hold-2` and its own file, and answers a write C never read *(checked: `look.py`)*. Old holds, old `start` files and old `rows/` files go only after this holder's own new `start` is written and flushed, and then a look passed: without the look, a beaten holder that saves deletes the rows the next taker read of in the old `start`; without the `start` first, a holder that dies there leaves nothing to stand on.
+
+**A lost table reaches its kernel thread before the mark of the same flush**, since a mark covers all of that thread's groups: a mark first would release the lost table's answers with the others'.
+
+**A fresh read** waits for a look: Node marks it as it marks a restore today, by an empty buffer marked "flush", and the journal thread's next round looks for it, with no `fdatasync` if it wrote nothing since its last one. Many reads share one look.
+
+**Its cost** is to be measured before D1 is called done: the look at 1, 16 and 1,000 groups with an answer waiting, against a round's flush; and a fresh read's added wait. PERF-08's bar stands.
+
+### 2.6 Lost, gone and let go
+
+**Beaten** (a group's look fails): the table is lost. In D1 a table is held whole (2.10), so losing any of its groups lets the others go too. Its answers that wait are never given; its copy is closed whole, as `Drive::close` closes a resource today; a client asking is told `moved`, with the new holder's address from its record. Other tables go on *(modelled: `Share.tla`, losing one group leaves the others alone)*.
+
+**Gone** (the round's look of the segment fails): `data/` was deleted or moved. The server stops whole, since its log has no name and a table it took again would be written into a deleted file *(modelled: `ShareWipe.tla`, 9 steps without the stop)*. If only one table's folder went, the log still has its name, so only that table is lost.
+
+**A clean stop** flushes, then appends "let go" to each highest hold it has, with the chain number where its own lines stop, flushes those, and only then deletes its record `log/<word>`, last. A start with no record is gone (2.2, 2.8). The next server takes at once, with no wait for a lease. The hold itself stays: deleted, the numbers would start again. The same "let go" line, with where the lines stop, ends a table a server lets go while it runs on (the tidier; later the hand-over), so no open range is left over its own log.
+
+**A hung holder that wakes** may write more lines into its own files. No `start` names them, and its next look ends the group or the server. The client sends the write again; the write's id keeps it from counting twice.
+
+### 2.7 Saving
+
+A save writes the group's rows (HEAL 2.10's cut, built in `snap.rs`) to `rows/rows-<n>-<word>-<index>`, flushes it and the folder, then replaces this holder's `start` by one that names the rows and no lines below them. It saves when the log since its last save is as big as all the server's saved rows together and 64 MiB at least, or when a learner needs one; and a taker saves at once when what it read is small, or when its `start` would name more than a few server starts' ranges, as every save under `fero run` is a new server start *(the builder's pick)*. A group with nothing new since its save is never saved again for the log's sake; but before a delete, an idle group's `start` is written again with a later place for its own lines and the same rows file, with no rows written, so its open range never pins the log for ever.
+
+### 2.8 Deleting a log file
+
+In this order, all of them:
+1. The file is an older one of this start's own, or one of a server start whose process is **gone**. Hung is not gone.
+2. For every group, its highest hold has a `start`, and that `start` names no range in the file. A hold with no `start` yet means a taker is reading: keep the file.
+3. No recording points into it (`input-recorder.4`); a log file stays while its server start's recording is there, and the tidying of `runs/` by size counts both.
+4. No reader, pin or history window of a group in this server still reads it (`tier.10`).
+
+*(Modelled: `Share.tla`, one computer, two groups, two or three servers, takes at any moment, kills, hangs, two log files each, saves and late deletes: finished clean at 1,306,703 and 400,031 states. Deleting a hung server's file loses a write in 9 steps; deleting while a taker reads, in 15.)* A table nobody opens would keep old files for ever, so the server that tidies takes such a group, saves it and lets it go; that needs no app code.
+
+### 2.9 Founding on one computer, and the ids
+
+**The root's id.** `data/id` is made once, by a side file hard-linked onto the name, so two servers that start at once agree on it. It is the copy's id for every group on this root, and the peer id is the first eight bytes of its hash (HEAL 2.1 changes to say so). A server at a new address with the same root is the same peer; a root whose `data/` was deleted is a new one, as a wiped dir is today.
+
+**Founding.** The opener of a table with no folder makes `data/<table>/` and group 0's folder, and takes `hold-1` there. A taker of group 0 whose read finds an empty log founds: it writes the first entry, with an id it draws (HEAL 2.3, steps 4 and 5). A taker that finds a first entry adopts the id in it. So the founding store's put-if-absent is the take itself, and the candidate id needs no file: a founder that dies before its first entry is flushed answered nobody, and the next taker founds with its own id *(reasoned on the take's model; the founding model's `Cand` and `Put` become one step here, and are run again before D1's code)*. Several machines still found only where the settings name one computer (`genesis-conditional-create.7`).
+
+### 2.10 A table is held whole, until D3
+
+In D1 a server takes a table's group 0 first, and only group 0's holder takes the others; who loses group 0 lets the others go. A second group would need the table's id, which only group 0's log has, and a half-held table is a state nothing needs yet. So the kernel closes a whole table, as now, and a group's own close comes with D3.
+
+**What the second server's own code sees.** An open of a table that a live server holds waits, and says who holds it, by its address; it takes the table the moment that server stops or dies, and its open then goes on. A client asking the second server is told `moved`. D3 adds the hand-over, a group at a time, with this rule: a server that takes another group reads the table's id from group 0, flushes what it read, and looks at group 0's highest hold once more.
+
+**`fero run --servers 3` keeps three roots** until D3 and D4 are both in: shared by three servers, one root would give one that works and two that wait.
+
+### 2.11 Reading a root with no server
+
+A person, the debugger or `unpack` reads a group by its newest `start`, as a taker does, but never makes a hold and never deletes. It reads only files a `start` names, so it never reads an old holder's late lines as the group's. After reading, it looks at the highest hold again; if it changed, a take came meanwhile, and it reads again.
+
+### 2.12 Refused, and open
+
+- **A network or synced folder** is refused at the start: another machine's new file may be seen late, so the look could lie. The start checks the filesystem kind of `data/` *(reasoned)*.
+- **A copied root** (another computer, or two containers from one image) is one voter twice, and no number or word catches it. With one copy it is a fork nobody mixes up until the two meet; with three it could break the vote. Open, to be settled before several machines, not before D1 (7).
+
+## 3. Bytes
+
+- `hold-<n>`: a line `fero-hold 1 word=<16 hex> made=<ns>`, and a second line `let-go <ns> upto=<chain>` once let go, `upto` the chain number where the holder's own lines stop; a torn second line, or one with no `upto`, counts as not let go (SHAPES 6.1 gains it).
+- `log/<word>`: today's lock record's line, with the address (SHAPES 6.1).
+- `start-<n>-<word>`: a file of SHAPES 6.2's header form (kind `start`), then the fields of 2.4, under one checksum.
+- Segments keep SHAPES 6.2 and 6.3 byte for byte; the header's epoch field holds the word and its member field the root's id. The journal's format version goes from 2 to 3, so an old dir is refused and not misread.
+
+## 4. Rules
+
+The `dir-lease` family is said again of holds, in place: `.1` (a hold made in one atomic step), `.2` (take before read), `.3` to `.7` (the start record judged and touched as the lock is today), `.8` (the look, per group), `.13` (a new, higher number), `.14` (names carry the word), `.16` (`start` written whole before any add), `.17` (older lines read only within a `start`'s ranges), `.18` (roll by a new file). `.9` to `.12` (the takeover marker) and `.15` (retired folders) retire, since an exclusive create of the next hold does their work. New: the second list after a take; own lines begin after what is queued; the look's order, and the segment's name once a round; old holds deleted lowest first, and old files only after a new `start` and a look; a lost table reaches its thread before the mark; beaten ends the table; gone stops the server; let go, with where the lines stop; a table held whole. `journal.9` and `.10` become the delete rule of 2.8; `disk-incarnation.2` is said of the root's id; `genesis-conditional-create.7` and `store-calls.1` of the take. The count stays inside slice 2's budget plus its 5 % (ledger-gate).
+
+## 5. Tests
+
+- **Rows tables** in `io` over `FaultDisk`: each step of the take killed at each point; a taker held up between the list and the make; a table let go and taken again by one server with lines still queued; a hung holder that wakes; `data/` deleted and moved aside under a live server, and `rm -rf data/` one file at a time under two servers; one table's folder deleted; each order of the look and of the deletes, the three bad ones red (`look.py`'s cases); an idle group beside a busy one, the log staying bounded; a missing file found once and twice.
+- **The test world** gains roots shared by several servers, a server that hangs past the lease, and `data/` deleted under a live server. Its monitors: no answer from a beaten holder; nothing answered is lost; a reader sees only what a `start` names. Every kept line moves once, with the file names and the start order.
+- **The models** (`models/disk-form/`): `Take.tla`, `Wipe.tla`, `Share.tla`, `ShareWipe.tla`, `Speak.tla`, and the searches `look.py`, `names.py`, `ranges.py`, `wipe.py`, run again with the page; `HealFound`'s founding runs again with `Cand` and `Put` folded into the take.
+- **Timing**: the look (2.5), a take with and without saved rows, and a clean stop's hand to the next server.
+
+## 6. Order of work
+
+- **D1.** The tree, the server start, the take of a whole table, the look, lost and gone, let go, the restore from `start`, founding by the take, an open that waits for a table held elsewhere and `moved` for its clients. Kernel: a fresh read waits for a look; a lost table closes before its flush's mark. `io`: `dir.rs`, `lease.rs`, `boot.rs`, `store.rs` and `reader.rs` give way to the hold, the start and reads by range.
+- **D2.** Saves into `rows/` (`snap.rs` wired), the delete rule, the tidier for tables nobody opens.
+- **D3.** Handing a group to another server of the root, one at a time, and the client following it.
+- **D4.** A follower with no folder, in memory, so a take reads only the tail.
+- **D5.** A tiny second form in the test world (a map with a conditional write) that passes the same answer tests.
+- Then several machines, each with its own root.
+
+## 7. Open points
+
+1. A copied root (2.12). Before several machines.
+2. How many groups a table starts with. Measure open time, memory and idle cost at 2, 6 and 12 groups a table, with ten tables open. If 6 costs little it is the builder's pick, with a line to the owner; if it costs much, it is the owner's, with the numbers. The test world keeps 2, with one setting at 6.
+3. Who gives a group to a joining server, and how a save does not move every group away and back (D3).

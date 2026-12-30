@@ -31,7 +31,7 @@ use wire::frame::{self, begin, begin_message, end_message, seal, CAP};
 use wire::link::{self, put_hello, Hello, Role};
 use wire::raft::{self, Data, Kind, Raft};
 use wire::record::{Body, Record, HAS_MARK};
-use wire::rows::Change as MemberKind;
+use wire::rows::{Change as MemberKind, Conf};
 use wire::{Keys, Reader, Refused};
 
 /// Every link file: `good` ones hold a meaning, the others a refusal.
@@ -360,8 +360,11 @@ const CASES: &[&str] = &[
     "raft-append-read-index",
     "raft-append-most",
     "raft-append-member",
+    "raft-append-joint",
     "bad-raft-append-member-kind-2",
     "bad-raft-append-member-kind-4",
+    "bad-raft-append-joint-count-1",
+    "bad-raft-append-joint-kind-3",
     "bad-raft-append-term-2-62",
     "bad-raft-append-prev-term-2-62",
     "bad-raft-append-prev-index-2-62",
@@ -373,7 +376,7 @@ const CASES: &[&str] = &[
     "bad-raft-append-context-empty",
     "bad-raft-append-heartbeat-entry",
     "bad-raft-append-read-index-entry",
-    "bad-raft-append-entry-type-3",
+    "bad-raft-append-entry-type-4",
     "bad-raft-append-batch-short",
     "bad-raft-append-count-past",
     "raft-appended",
@@ -751,9 +754,11 @@ fn raft_line(bytes: &[u8]) -> Result<String, Refused> {
                 let data = match e.data {
                     Data::Empty => "\"batch\":null".to_string(),
                     Data::Batch(b) => format!("\"batch\":{}", hex(b)),
-                    Data::Member(m) => {
+                    Data::Member(Conf::Simple(m)) => {
                         format!("\"member\":{{\"change\":\"{}\",\"peer\":{}}}", member_kind(m.change), num(m.peer))
                     }
+                    Data::Member(Conf::Enter([p, q])) => format!("\"joint\":[{},{}]", num(p), num(q)),
+                    Data::Member(Conf::Leave) => "\"leave\":true".to_string(),
                 };
                 format!("{{\"index\":{},\"term\":{},{data}}}", num(e.index), num(e.term))
             }));

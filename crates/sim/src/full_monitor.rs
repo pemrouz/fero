@@ -112,8 +112,7 @@ struct Of {
     now: Option<u64>,
     /// Member links up, each its peer id, from its `HELLO`.
     members: BTreeMap<u32, u64>,
-    /// Bytes of `out.frames` handed out on each link the world knows, since
-    /// the last `Sent` the world owes for it.
+    /// Bytes of `out.frames` handed out on each link the world knows, since the last `Sent` the world owes for it.
     handed: BTreeMap<u32, u64>,
     /// Of those, the bytes a client link's credit or socket holds back.
     held: BTreeMap<u32, u64>,
@@ -145,8 +144,7 @@ struct Life {
     open: BTreeMap<(u32, u64), Open>,
     /// The keys of asks that came on a member link.
     hops: BTreeSet<HopKey>,
-    /// The keys of the copies sent on a member link: a client's copy is
-    /// forwarded once (server/DESIGN.md 2.5, step 6).
+    /// The keys of the copies sent on a member link: a client's copy is forwarded once (server/DESIGN.md 2.5, step 6).
     forwarded: BTreeSet<HopKey>,
     /// The tick of the first wake Node set since the server's last turn.
     woken: Option<u32>,
@@ -163,8 +161,7 @@ struct Life {
     /// number and its number in the run, until the main thread takes its
     /// kind 9 item.
     hands: BTreeSet<(u32, u64, u64)>,
-    /// The lapses this life applied, for `after-lapse`'s Node half
-    /// (`full_lapse.rs`).
+    /// The lapses this life applied, for `after-lapse`'s Node half (`full_lapse.rs`).
     lapses: Lapses,
     /// The last index each copy was seen to apply (`raft`).
     applied: BTreeMap<([u8; 16], u16), u64>,
@@ -180,8 +177,7 @@ pub enum Seen<'a> {
     LinkDown {
         link: u32,
     },
-    /// A frame; with the places of the messages the thread takes, as kind
-    /// 25 lists them, when it takes a part.
+    /// A frame; with the places of the messages the thread takes, as kind 25 lists them, when it takes a part.
     Frame {
         link: u32,
         bytes: &'a [u8],
@@ -265,8 +261,7 @@ pub struct Monitor {
     split: bool,
     /// Counts for the seed line and the tests.
     pub counts: Counts,
-    /// How many answers a client link or a kind 9 item carried with each
-    /// refusal code (spec/SHELL.md 2.15).
+    /// How many answers a client link or a kind 9 item carried with each refusal code (spec/SHELL.md 2.15).
     pub refused: BTreeMap<u8, u64>,
     /// The head of each Raft message the step sent, for `new-peer`: its
     /// link, field 2 (the sender's peer id), field 3 (the receiver's), and
@@ -320,11 +315,14 @@ fn expect(bytes: &[u8], role: Role, list: Option<&[u8]>, keys: &mut Keys) -> Opt
         let ok = match m.verb {
             HELLO | SNAP | DELTA => false,
             ANSWER => role == Role::Member && answer(m.flags, m.body, keys).is_ok(),
+            // A group record, taken from a member alone (SHAPES 7.5), kept as it came.
+            ASK if role == Role::Member && wire::system::system_ask(m.flags, m.body).is_ok() => {
+                asks.extend(mine.then(|| (m.flags, m.body.to_vec())));
+                true
+            }
             ASK => match wire::ask::ask(m.flags, m.body, keys) {
                 Ok(_) => {
-                    if mine {
-                        asks.push((m.flags, m.body.to_vec()));
-                    }
+                    asks.extend(mine.then(|| (m.flags, m.body.to_vec())));
                     true
                 }
                 Err(Refused::LongVarint | Refused::IntAsFloat | Refused::OtherNan) => {
@@ -366,8 +364,7 @@ fn key_of(a: &wire::ask::Ask<'_>) -> HopKey {
 }
 
 impl Monitor {
-    /// A new seed, whose Nodes have `past_cap` as their dial; `split` when
-    /// its servers have several kernel threads.
+    /// A new seed, whose Nodes have `past_cap` as their dial; `split` when its servers have several kernel threads.
     pub fn reset(&mut self, past_cap: u64, split: bool) {
         self.split = split;
         self.lives.clear();
@@ -404,8 +401,7 @@ impl Monitor {
         *to.entry(link).or_insert(0) += m;
     }
 
-    /// An answer that carried a refusal, `code`; one that says `done` is
-    /// none.
+    /// An answer that carried a refusal, `code`; one that says `done` is none.
     fn refusal(&mut self, code: u8) {
         if code != DONE {
             *self.refused.entry(code).or_insert(0) += 1;
@@ -491,8 +487,7 @@ impl Monitor {
         applied
     }
 
-    /// How many terms of a group a copy was seen leading in, after a step:
-    /// the seed line's gains.
+    /// How many terms of a group a copy was seen leading in, after a step: the seed line's gains.
     #[must_use]
     pub fn leads_seen(&self) -> u64 {
         self.led.keys().map(|_| 1u64).sum()
@@ -772,7 +767,8 @@ impl Monitor {
                         }
                     }
                     for (l, flags, body) in node.asks() {
-                        if l != *link {
+                        // A member's group record is no write nor call.
+                        if l != *link || wire::system::is_system_ask(body) {
                             continue;
                         }
                         let a = wire::ask::ask(flags, body, &mut self.keys).expect("an ask taken reads");
@@ -906,6 +902,11 @@ impl Monitor {
                         } else if r == Some(Role::Member) && a.code == DISK_FULL {
                             self.disk_full += 1;
                         }
+                    }
+                    // A group record for the home group's leader, on a
+                    // member link alone (SHAPES 7.5).
+                    ASK if r != Some(Role::Client) && wire::system::is_system_ask(m.body) => {
+                        reads(server, "a group record's ASK", wire::system::system_ask(m.flags, m.body));
                     }
                     ASK => {
                         let a = wire::ask::ask(m.flags, m.body, &mut self.keys).unwrap_or_else(|e| {

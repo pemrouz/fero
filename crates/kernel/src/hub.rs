@@ -574,6 +574,12 @@ impl Router {
     /// thread; one that names no open resource, or does not read, to the
     /// front, which answers it as Node does.
     fn ask(&mut self, flags: u8, body: &[u8]) -> u64 {
+        // A member's group record goes to its home group's thread (SHAPES
+        // 7.5).
+        if wire::system::is_system_ask(body) {
+            let Ok(a) = wire::system::system_ask(flags, body) else { return FRONT };
+            return self.ids.get(&a.resource).and_then(|n| self.open.get(n)).map_or(FRONT, |o| o.threads[0]);
+        }
         let Ok(a) = read_ask(flags, body, &mut self.keys) else { return FRONT };
         let number = match a.check {
             Some(c) => self.names.get(c.name),

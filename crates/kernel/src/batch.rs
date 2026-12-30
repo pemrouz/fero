@@ -450,14 +450,20 @@ impl Group {
         self.tail.seal(term, if system { 0 } else { count }, time, !system);
     }
 
-    /// The home group's first entry: `records`, back to back, `count` of
-    /// them, into the open batch, which holds nothing yet, sealed at the
-    /// step's end as any batch (spec/HEAL.md 2.3, "The first entry").
+    /// Whether the open batch holds nothing, so system records may go in.
+    pub(crate) fn takes_system(&self) -> bool {
+        self.open.count == 0
+    }
+
+    /// System records: `records`, back to back, `count` of them, into the
+    /// open batch, which holds nothing yet, sealed at the step's end as any
+    /// batch (spec/HEAL.md 2.3, "The first entry"; 2.5, "What Node does
+    /// with the output").
     ///
     /// # Panics
     /// When the open batch holds a record: the caller's fault.
     pub(crate) fn put_system(&mut self, records: &[u8], count: u32) {
-        assert!(self.open.count == 0, "kernel: a founding's first entry goes in an empty batch (spec/HEAL.md 2.3)");
+        assert!(self.takes_system(), "kernel: system records go in an empty batch (spec/HEAL.md 2.3)");
         begin(&mut self.open.bytes);
         self.open.bytes.extend_from_slice(records);
         self.open.count = count;

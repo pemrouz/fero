@@ -1112,7 +1112,15 @@ fn a_late_thread_hears_each_link_down() -> Result<(), String> {
             open(s, "orders");
         }
         let led = |g: usize| servers.iter().any(|s| s.stats().leads[g].load(Ordering::Acquire));
-        check!(turn_all(&servers, &mut room, 20_000, || led(0) && led(1)), "both groups elect a leader");
+        // A group may be founded on another server and grow to this one
+        // (spec/HEAL.md 2.4): each server's threads are made once its open
+        // ends there. `orders` alone is open, so three: the front and a
+        // thread for each of its groups, under every setting.
+        let held = || servers.iter().all(|s| s.views().len() == 3);
+        check!(
+            turn_all(&servers, &mut room, 20_000, || led(0) && led(1) && held()),
+            "both groups elect a leader, and each server holds both"
+        );
     }
     // Server 2 stops: each of the others' links to it goes down.
     let last = started.pop().ok_or("no server 2")?;
@@ -1204,7 +1212,13 @@ fn three_servers_stopped_in_a_flood_end_as_stops() -> Result<(), String> {
             open_orders(s);
         }
         let led = |g: usize| servers.iter().any(|s| s.stats().leads[g].load(Ordering::Acquire));
-        check!(turn_all(&servers, &mut room, 20_000, || led(0) && led(1)), "both groups elect a leader");
+        // A group may be founded on another server and grow to server 0
+        // (spec/HEAL.md 2.4): its threads are made once its open ends there.
+        let held = || servers[0].views().len() == 1 + holders();
+        check!(
+            turn_all(&servers, &mut room, 20_000, || led(0) && led(1) && held()),
+            "both groups elect a leader, and server 0 holds both"
+        );
     }
     // Server 0's group 0 thread holds, the gap at 3, a client's write
     // answered at once first on its inbox.

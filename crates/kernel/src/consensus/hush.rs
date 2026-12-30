@@ -175,7 +175,7 @@ impl Drive {
                 commit: st.hard_state.get_commit(),
                 last,
                 last_term: c.log.term(last).unwrap_or(0),
-                busy: c.reading > 0 || st.lead_transferee != 0,
+                busy: c.reading > 0 || st.lead_transferee != 0 || c.config_busy(),
                 matches: &h.matches,
             };
         }

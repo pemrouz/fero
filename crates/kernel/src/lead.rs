@@ -303,7 +303,7 @@ impl Group {
             return base;
         }
         // Only this copy writes entries of the term it leads in.
-        let mine = self.term == Some(e.term);
+        let ours = self.term == Some(e.term);
         let Group {
             opts,
             index,
@@ -475,6 +475,10 @@ impl Group {
             tail.push_silent(Row { spot, path, value, version: kind.named(v, before), ..row });
             rows += 1;
         }
+        // One of ours applies from its tail rows only when each record made
+        // one, as its seal had it: system records make none, and go to
+        // Node from the bytes (`row-store.2`).
+        let mine = ours && rows == batch.count();
         tail.fold_batch(e.index, e.term, rows, head.time, mine);
         base + u64::from(batch.count())
     }
@@ -610,5 +614,40 @@ mod tests {
         assert_eq!(batch(&fb), batch(&lb));
         assert_eq!((lb.mine, fb.mine), (true, false), "the folded entry applies from its bytes");
         assert_eq!((f.next_end, lead.next_end), (9, 9));
+    }
+
+    /// A drop's fold of an entry of system records this copy wrote in the
+    /// term it leads in gives it the batch row its seal gave: applied from
+    /// its bytes, so its records reach Node and count in the group's
+    /// offsets. They make no tail row, and an apply from rows skipped them
+    /// both: the next record's offset fell one behind the leader that
+    /// followed, whose batch then did not start where this copy's apply
+    /// stood (a real run's fault, in a leader transfer).
+    #[test]
+    fn a_drops_fold_applies_system_records_from_their_bytes() {
+        let mut lead = Group::new(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
+        lead.step(&mut c, Input::Gained { term: 1, tail: &[] }, &mut fx);
+        let mut body = Vec::new();
+        wire::system::put_placement(&mut body, &[1, 2, 3]);
+        let mut records = Vec::new();
+        wire::system::put_record(&mut records, &body, &[]);
+        lead.put_system(&records, 1);
+        lead.step(&mut c, Input::Seal { clock: 5 }, &mut fx);
+        let first = core::mem::take(&mut fx.batch);
+        lead.step(&mut c, Input::Appended { index: 1, term: 1 }, &mut fx);
+        assert!(!lead.tail.front().unwrap().mine, "its seal applies it from its bytes");
+        // A batch sealed behind it, which Raft drops.
+        lead.put_system(&records, 1);
+        lead.step(&mut c, Input::Seal { clock: 6 }, &mut fx);
+        let entry = Entry { index: 1, term: 1, data: &first };
+        lead.step(&mut c, Input::Dropped { target: Some(2), tail: &[entry] }, &mut fx);
+        let b = lead.tail.front().unwrap();
+        assert_eq!((b.index, b.term, b.rows, b.mine), (1, 1, 0, false), "the fold applies it from its bytes too");
+        fx.system.clear();
+        lead.step(&mut c, Input::Committed { index: 1 }, &mut fx);
+        lead.step(&mut c, Input::Apply(entry), &mut fx);
+        assert_eq!(fx.system, records, "its records reach Node");
+        assert_eq!((lead.next, lead.next_end), (2, 2), "and count in the offsets");
     }
 }

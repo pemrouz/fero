@@ -106,7 +106,7 @@ fn chains_in(path: &std::path::Path) -> Vec<u64> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    while let Ok(row) = r.journal_row() {
+    while let Ok(row) = r.log_row() {
         out.push(row.chain);
     }
     out
@@ -131,7 +131,7 @@ pub fn offset_of(path: &std::path::Path, chain: u64) -> Option<usize> {
     r.journal_segment().ok()?;
     loop {
         let at = bytes.len() - usize::try_from(r.left()).ok()?;
-        let row = r.journal_row().ok()?;
+        let row = r.log_row().ok()?;
         if row.chain == chain {
             return Some(at);
         }

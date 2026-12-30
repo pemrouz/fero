@@ -249,7 +249,7 @@ pub(crate) fn read_segments(journal: &[u8]) -> Result<Segs<'_>, String> {
         while r.rest().first().is_some_and(|&b| b != MAGIC[0]) {
             let at = len64(journal) - r.left();
             let rest = r.rest();
-            r.journal_row().map_err(|b| format!("the journal's row at byte {at} does not read: {b:?}"))?;
+            r.log_row().map_err(|b| format!("the journal's row at byte {at} does not read: {b:?}"))?;
             rows.push(&rest[..rest.len() - ix64(r.left())]);
         }
         segs.push((seg.header.epoch, seg.first, rows));
@@ -281,7 +281,7 @@ pub(crate) fn rows_of<'j>(segs: &Segs<'j>, life: u32) -> Result<(Rows<'j>, u64),
 /// A row's batch: an entry's, empty for an entry with none; none for a row
 /// of another kind.
 fn batch_of(raw: &[u8]) -> Option<&[u8]> {
-    Some(Reader::new(raw).journal_row().ok()?.entry()?.batch.unwrap_or_default())
+    Some(Reader::new(raw).log_row().ok()?.entry()?.batch.unwrap_or_default())
 }
 
 /// The whole row at chain `c` of a life's view.
@@ -373,7 +373,7 @@ impl<'a> Map<'a> {
 
     /// Whether a row is the thread's.
     fn holds(&self, raw: &[u8]) -> bool {
-        self.own == Own::Chain || Reader::new(raw).journal_row().is_ok_and(|r| self.of(&r.group))
+        self.own == Own::Chain || Reader::new(raw).log_row().is_ok_and(|r| self.of(&r.group))
     }
 
     /// Whether the thread holds group `g`.
@@ -787,11 +787,16 @@ fn sent_records(view: &mut Vec<u8>, n: u64, out: &NodeOut) {
     }
 }
 
-/// An entry row of a life's view as a read-back's entry.
+/// An entry row of a life's view as a read-back's entry: a member
+/// change's with no bytes, as `io`'s reader gives it.
 fn entry_at<'j>(rows: &[&'j [u8]], c: u64, n: u64) -> Result<Entry<'j>, String> {
-    let row = Reader::new(row_at(rows, c, n)?).journal_row().map_err(|b| format!("input {n}: chain {c}: {b:?}"))?;
-    let e = row.entry().ok_or_else(|| format!("input {n} names chain {c}, not an entry"))?;
-    Ok(Entry { index: e.index, term: e.term, data: e.batch.unwrap_or_default() })
+    use wire::rows::Body;
+    let row = Reader::new(row_at(rows, c, n)?).log_row().map_err(|b| format!("input {n}: chain {c}: {b:?}"))?;
+    match row.any_body() {
+        Some(Body::Entry(e)) => Ok(Entry { index: e.index, term: e.term, data: e.batch.unwrap_or_default() }),
+        Some(Body::Member { index, term, .. }) => Ok(Entry { index, term, data: &[] }),
+        _ => Err(format!("input {n} names chain {c}, not an entry")),
+    }
 }
 
 /// A copy's key: its resource id and group.
@@ -813,7 +818,7 @@ impl Copies {
     /// Indexes the entry rows of the thread's groups in the life's view.
     fn index(&mut self, rows: &[&[u8]], map: &Map<'_>) {
         for (chain, raw) in (1u64..).zip(rows) {
-            let Ok(row) = Reader::new(raw).journal_row() else { continue };
+            let Ok(row) = Reader::new(raw).log_row() else { continue };
             if !map.of(&row.group) {
                 continue;
             }

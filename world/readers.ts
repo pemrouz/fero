@@ -141,7 +141,7 @@ export class Readers {
       r.state = e instanceof FeroError ? e.code : String(e)
       return
     }
-    // Under the API's floor of 64 KB (V5-101): the world's own reach, before the drain sends the SUB.
+    // Under the API's floor of 64 KB (V5-102): the world's own reach, before the drain sends the SUB.
     if (typeof r.window === 'number') (r.reader as unknown as { credit: number }).credit = r.window
     r.loop = r.reader[Symbol.asyncIterator]() as unknown as Loop
   }

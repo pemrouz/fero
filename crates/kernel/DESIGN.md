@@ -16,6 +16,7 @@ What sits above a group or beside it has its own page. Below, each goes by the s
 | HEAL | [spec/HEAL.md](../../spec/HEAL.md) | groups that heal |
 | SURFACE | [spec/SURFACE.md](../../spec/SURFACE.md) | ops, guards, batches, merges, ttls: the frames and the speed readings |
 | ROWSTORE | [spec/ROWSTORE.md](../../spec/ROWSTORE.md) | how the row store keeps its rows, and why |
+| DISK | [spec/DISK.md](../../spec/DISK.md) | a group's copy in a folder any server may take |
 | NOTES | [spec/NOTES.md](../../spec/NOTES.md) | the open questions |
 
 Three names used throughout:
@@ -476,7 +477,7 @@ Raft may drop the batch just sealed, at a leader transfer for one. A drop with n
 | an answer to a copy of a call: a repeat waiting on its take record, or a `skipped` judged on its log end; and the answer of a call that ended a lapsed session, or was told `lapsed` | `unknown`: only a plain write's answer names the target |
 | a running call whose newest record, its take record or a handed-in write's, is in it | `unknown`, and it leaves the running calls, ended or not (2.5) |
 
-Every other waiting answer stays, as a rest on its entry's index. Then the log end is built again: what the tail names is reset, the overlay and the tail go, and the log's tail is folded as at a gain, with no walk of the streams and slots. A drop is rare, so this beats keeping overlay ids alive. An entry of the term this copy leads in folds as its own and applies from the rows the fold gave, which are the rows its judge gave.
+Every other waiting answer stays, as a rest on its entry's index. Then the log end is built again: what the tail names is reset, the overlay and the tail go, and the log's tail is folded as at a gain, with no walk of the streams and slots. A drop is rare, so this beats keeping overlay ids alive. An entry of the term this copy leads in folds as its own and applies from the rows the fold gave, which are the rows its judge gave. One whose records did not each make a row, as system records make none, applies from its bytes, as its seal had it, so its records reach Node and count in the group's offsets.
 
 The full-stack world never judges between a seal and its `Appended`; the runs beside the plain model do. Node refuses a write that comes during a transfer before the judge (4.3).
 
@@ -487,6 +488,44 @@ The full-stack world never judges between a seal and its `Appended`; the runs be
 - **The slots a group holds** (`slot-table.1`). `GroupOpts.held` is one run of slots, and an ask for a slot outside it is `moved` at once. Node gives group 0 slots 0 to 2,047 and group 1 the rest (the server's DESIGN 2.4).
 - **A deriver's marks** (the deriver's DESIGN 2.9). A bare mark writes a record of kind 2 with its output slot, and makes no notice (2.5, "Marks"). A stream with bit 63 set is always a deriver reader's.
 - **A session's lapse** (`lapse.rs`; V5-54). Once `#sessions` has committed a lapse, Node feeds the session's id to every other group it holds, by `Input::Lapsed`, and each group ends the session in its own log (2.5, "Sessions that lapsed"). The set fed is not in the group's log: Node feeds it again as it replays `#sessions`.
+
+### 2.11 The storage part's face
+
+*Not built as one piece yet; DISK 6 is the order.* fero asks the storage part two things for each group: who holds it now, and what its newest safe state is. How is the form's own affair. The disk form (DISK) is the one planned for building; a second, tiny form in the test world (DISK D5) holds the face honest. A **place** is where a batch sits in a group's log; a **number** is a holder's, higher than every one before it; a batch is **safe** once no failure the form is built for can lose it, and only then is a write answered.
+
+| fero asks | What it means |
+|---|---|
+| `make(table, id, groups)` | The id that stands: this one, or the one already there. |
+| `find(table)` | Each group's holder, its number and address, and who else could hold it. |
+| `join(group, willing)` | Follow the group; if `willing`, the form may make this server its holder. |
+| `add(group, number, batch)` | Put a batch at the log's end. |
+| `fresh(group)` | A place at or above every batch safe before the ask; the read is answered once this server applied it. Or no. |
+| `pass(group, number, to)` | Give the group to a server that follows it. |
+| `read(group, from)` | The log's first place and each slot's last change below it, then the safe batches. |
+| `rows(group, place, pieces)` | The rows at a place, with each slot's last change, kept in one step. |
+| `need(group, from)` | This server needs nothing below the place. |
+| `leave(group)` | Stop following and holding. |
+
+| The form says | What it means |
+|---|---|
+| `start(rows, place, upto)` | The newest saved rows; ready once `upto`, the newest safe place known, is applied. Again, whole, if the log this server needs is gone. |
+| `safe(place, batch)` | The next safe place, in order, to every server that joined. |
+| `holder(server, number)` | Who holds it now, at each change. |
+| `gained(number, tail)` | This server holds it; `tail` is every batch past what it was told is safe. |
+| `placed(place)` | In the same step as `add`, before anything is written. After it only `safe` or `lost` ends the batch. |
+| `dropped(rest)` | In place of `placed`: the batch is surely not stored. |
+| `lost()` | No longer the holder, found by the form itself within seconds, before any later `gained`. A batch placed and not safe is then unknown. |
+| `write(records)` | The form's own records (a copy added, a machine gone), for the next batch. |
+| `want rows(since)` | Hand over the rows, or those changed after a place. |
+| `room(level)` | Enough; short (removes, sessions and calls); low (removes only). |
+| `waits(for whom)` | It cannot go on; adds stay where they are. |
+| `broken(why)` | Gone back in time or damaged; the group stops until a person acts. |
+
+**What every form promises.** (1) Once a server gained number n, an `add` with a lower number is safe only if n was given its batch, and a `fresh` only if asked before n was gained. (2) Whoever gains a group is given every batch ever told safe, at the same places. (3) Nothing appears later at a place the new holder had not seen, or below its own. (4) A safe place has every place before it safe, and half a batch is never seen. (5) A place is never free twice, also after old log is deleted. (6) A lost answer is not a no: the form looks and compares, and until it knows says nothing or `lost`, never `dropped`. (7) `start` and the places after it fit, with no hole and none twice; of two `rows`, the higher place wins. (8) One name, one table: unsure, `make` waits. (9) It waits rather than guesses; only a person says "go on without".
+
+**What fero promises back.** It adds only with the number it was last given, applies only what is `safe`, gives each write an id so a write sent twice counts once, never answers a client before `safe`, and never sends a placed batch again as a new one. Who should hold what is fero's (`willing`, `pass`), not the form's.
+
+**Where it is in the code today.** A group's core hears `Gained`, `Appended`, `Committed`, `Apply`, `Dropped` and `Lost` (`input.rs`), and `Fact::Leader` is `holder`. `Drive` (`consensus/mod.rs`) has `propose` for `add` and `read_index` for `fresh`; Raft's term is the number, and no file above `consensus/` names the Raft crate. `NodeOut.rows`, `backs`, `restores`, `NodeIn::Durable`, `Boot` and `Back` run between the disk form's voting half, here, and its files in `io`, and stay inside the form. `NodeOut.stores` is `make`; `NodeIn::Free` is where `room` comes from; `read` is `NodeIn::Log`, fed only by the test world; `snap.rs`'s `Cut` is `rows`, not called yet. What does not fit yet: the look after a flush is one a server (DISK makes it one a group); a lost hold stops the process (DISK: `lost` for one table); a copy's id comes from the server's name and disk (DISK 2.9: from the root); `find` has three homes; a follower with no copy of its own is not built (DISK D4). The voting half stays in the kernel: it is replayed with everything else here, and moving it would add a thread hop to each commit.
 
 ## 3. Bytes
 

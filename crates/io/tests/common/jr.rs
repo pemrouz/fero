@@ -16,7 +16,7 @@ use kernel::{Row, RowBody};
 use wire::tape::Group;
 
 use super::fault::{FaultDisk, World};
-use super::{open, who, Scratch};
+use super::{open_as, who, Scratch, NAME};
 
 /// The tables' dials: segments of 64 KiB, a margin of 16 KiB, rounds of
 /// 4 KiB, rows of 8 KiB at most, pieces of 4 KiB.
@@ -75,8 +75,14 @@ impl Machine {
 
     /// The next life: a process, the dir opened.
     pub fn life(&mut self) -> Result<(Arc<FaultDisk>, Opened), String> {
+        self.life_as(NAME)
+    }
+
+    /// The same, as the member `name`: a server's own dir is opened under
+    /// its own name (HEAL 2.4, "The config").
+    pub fn life_as(&mut self, name: [u8; 16]) -> Result<(Arc<FaultDisk>, Opened), String> {
         let d = self.process();
-        let o = open(&d, &self.dir).map_err(|e| format!("the open: {e}"))?;
+        let (o, _) = open_as(&d, &self.dir, name).map_err(|e| format!("the open: {e}"))?;
         Ok((d, o))
     }
 

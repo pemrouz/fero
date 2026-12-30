@@ -51,7 +51,8 @@ fn crc_of(f: &[u8]) -> u32 {
 /// reading of the page: message by message, by each one's length; an
 /// `APPEND`'s batches left out, each found past its fields (the group's 18
 /// bytes, the incarnation, 48 bytes), its count, and each entry's term and
-/// type and a member change's 9 bytes, by its own length. Where a message
+/// type and a config change's bytes (a member change's 9, a joint one's
+/// count and 9 for each), by its own length. Where a message
 /// or an `APPEND` cannot be walked so, the rest of it is covered.
 fn model_covered(body: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -92,12 +93,20 @@ fn model_append(m: &[u8], out: &mut Vec<u8>) {
             }
             let ty = m[at + 8];
             at += 9;
-            if ty == 2 {
-                if m.len() < at + 9 {
-                    break;
-                }
-                at += 9;
+            // A member change's 9 bytes; a joint one's count, then 9 bytes
+            // for each change.
+            let change = match ty {
+                2 => 9,
+                3 => match m.get(at) {
+                    Some(&n) => 1 + 9 * usize::from(n),
+                    None => break,
+                },
+                _ => 0,
+            };
+            if m.len() < at + change {
+                break;
             }
+            at += change;
             if ty != 1 {
                 continue;
             }
@@ -414,8 +423,15 @@ fn append(entries: &[(u64, Data<'_>)]) -> Vec<u8> {
 }
 
 /// A member change: an entry whose 9 bytes the checksum covers.
-const CHANGE: Data<'static> =
-    Data::Member(wire::rows::MemberChange { change: wire::rows::Change::Learner, peer: 0x0a0b_0c0d });
+const CHANGE: Data<'static> = Data::Member(wire::rows::Conf::Simple(wire::rows::MemberChange {
+    change: wire::rows::Change::Learner,
+    peer: 0x0a0b_0c0d,
+}));
+
+/// Growth's joint change and Raft's leave of it: entries of type 3, a
+/// count then 9 bytes for each change, which the loose walk steps past.
+const JOINT: Data<'static> = Data::Member(wire::rows::Conf::Enter([5, 6]));
+const LEAVE: Data<'static> = Data::Member(wire::rows::Conf::Leave);
 
 /// A batch-like run of `len` bytes, its first four its length: the frame
 /// reads no batch, so its records need not be good.
@@ -427,17 +443,22 @@ fn batch_like(len: u32, fill: u8) -> Vec<u8> {
 
 #[test]
 fn the_checksum_leaves_out_each_append_s_batches() {
-    let (one, two) = (batch_like(60, 0xaa), batch_like(55, 0xbb));
-    let app = append(&[(6, Data::Batch(&one)), (7, Data::Empty), (7, CHANGE), (7, Data::Batch(&two))]);
+    let (one, two, three) = (batch_like(60, 0xaa), batch_like(55, 0xbb), batch_like(40, 0xcc));
+    // A joint change and Raft's leave each right before a batch, so a
+    // wrong step past either puts that batch in the wrong place.
+    let entries = [(6, Data::Batch(&one)), (7, Data::Empty), (7, CHANGE), (7, JOINT), (7, Data::Batch(&two))];
+    let app = append(&[&entries[..], &[(8, LEAVE), (8, Data::Batch(&three))]].concat());
     let f = whole(&[msg(PING, 0, &[1; 8]), app.clone(), msg(END, 0, &[1, 143])]);
-    // The checksum is the CRC of the frame with both batches cut out, put
+    // The checksum is the CRC of the frame with the batches cut out, put
     // together by hand here from where they sit.
     let start = f.windows(one.len()).position(|w| w == one.as_slice()).unwrap();
     let start2 = f.windows(two.len()).position(|w| w == two.as_slice()).unwrap();
+    let start3 = f.windows(three.len()).position(|w| w == three.as_slice()).unwrap();
     let mut covered = f[..8].to_vec();
     covered.extend_from_slice(&f[12..start]);
     covered.extend_from_slice(&f[start + one.len()..start2]);
-    covered.extend_from_slice(&f[start2 + two.len()..]);
+    covered.extend_from_slice(&f[start2 + two.len()..start3]);
+    covered.extend_from_slice(&f[start3 + three.len()..]);
     assert_eq!(u32::from_le_bytes(f[8..12].try_into().unwrap()), crc32(&covered));
     assert_eq!(crc_of(&f), crc32(&covered));
     assert_eq!(frame::body_crc(crc32(&f[..8]), &f[12..]), crc32(&covered));

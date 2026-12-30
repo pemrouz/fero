@@ -21,6 +21,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::num::{ix64, len64, put_varint, varint_len};
+use wire::rows::Conf;
 use wire::tape::{put_cut, put_event, put_header, Event, Fnv, Header};
 
 use crate::consensus::{Row, RowBody};
@@ -315,6 +316,22 @@ impl Tape {
                         d.fold(&[1]);
                         d.fold_u64(*from);
                     }
+                    RowBody::Member { index, term, change } => {
+                        // A simple change folds as it always did; a joint
+                        // one, or Raft's leave, by its own first byte, the
+                        // count of its changes, then each peer.
+                        let (first, code, peers): (u8, u8, &[u64]) = match change {
+                            Conf::Simple(m) => (3, m.change.code(), core::slice::from_ref(&m.peer)),
+                            Conf::Enter(two) => (4, 2, two),
+                            Conf::Leave => (4, 0, &[]),
+                        };
+                        d.fold(&[first, code]);
+                        d.fold_u64(*index);
+                        d.fold_u64(*term);
+                        for &p in peers {
+                            d.fold_u64(p);
+                        }
+                    }
                     RowBody::Hard { term, vote, commit } => {
                         d.fold(&[2]);
                         d.fold_u64(*term);
@@ -369,5 +386,46 @@ impl Tape {
     /// Puts the digest so far on the tape (event 17).
     fn put_digest(&mut self) {
         put_event(&mut self.buf, &Event::Digest { inputs: self.inputs, digest: self.digest.value() });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use wire::rows::{Change, MemberChange};
+    use wire::tape::Group;
+
+    /// A simple change's row folds as it always did: 3, its code, its index,
+    /// term and peer; a joint change's and Raft's leave by 4, the count of
+    /// their changes, the index and term, then each peer. FNV-1a 64 written
+    /// here apart from `wire`'s, over the bytes the step's effects make.
+    #[test]
+    fn config_rows_fold_by_their_kind() {
+        let group = Group { resource: [7; 16], group: 1 };
+        let row = |chain, index, change| Row { chain, group, body: RowBody::Member { index, term: 2, change } };
+        let simple = Conf::Simple(MemberChange { change: Change::Voter, peer: 5 });
+        let rows = vec![row(1, 8, simple), row(2, 9, Conf::Enter([5, 6])), row(3, 10, Conf::Leave)];
+        let mut tape = Tape::new(&Header { epoch: 1, member: [0; 16] }, 1 << 20);
+        tape.seen(&NodeOut { rows, ..NodeOut::default() }, &[]);
+        let mut want: Vec<u8> = [0u64, 0, 0, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        want.extend_from_slice(&[0]);
+        want.extend_from_slice(&3u64.to_le_bytes());
+        for (chain, index, head, peers) in
+            [(1u64, 8u64, [3, Change::Voter.code()], &[5u64][..]), (2, 9, [4, 2], &[5, 6]), (3, 10, [4, 0], &[])]
+        {
+            want.extend_from_slice(&chain.to_le_bytes());
+            want.extend_from_slice(&[7; 16]);
+            want.extend_from_slice(&1u16.to_le_bytes());
+            want.extend_from_slice(&head);
+            want.extend_from_slice(&index.to_le_bytes());
+            want.extend_from_slice(&2u64.to_le_bytes());
+            for p in peers {
+                want.extend_from_slice(&p.to_le_bytes());
+            }
+        }
+        want.push(0);
+        let fnv = want.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        assert_eq!(tape.digest(), fnv);
     }
 }

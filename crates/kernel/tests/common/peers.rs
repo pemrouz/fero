@@ -34,7 +34,8 @@ use wire::tape::Group;
 
 /// The harness's Raft dials: the shell's first values (2.6), but a Raft
 /// tick and a member's `PING` past any row's clock, the `PING`s too far
-/// apart for Node to run quiet copies (spec/HEAL.md 2.9, "What Node does").
+/// apart for Node to run quiet copies (spec/HEAL.md 2.9, "What Node does"),
+/// and each copy's members its voters, with no heal (2.4, "The config").
 pub const DIALS: Dials = Dials {
     tick_ms: 1 << 40,
     committed_per_ready: 64 << 10,
@@ -48,6 +49,7 @@ pub const DIALS: Dials = Dials {
     held: false,
     transfer: None,
     ping_idle: false,
+    members_vote: true,
 };
 
 /// The harness brings up a member link of its own for server `n`, when a
@@ -320,6 +322,9 @@ impl Peers {
                 RowBody::Cut { from } => held.retain(|i, _| i < from),
                 RowBody::Entry { index, term, batch } => {
                     held.insert(*index, (*term, batch.clone()));
+                }
+                RowBody::Member { index, term, .. } => {
+                    held.insert(*index, (*term, Vec::new()));
                 }
                 RowBody::Hard { .. } => {}
             }

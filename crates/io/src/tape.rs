@@ -1150,7 +1150,7 @@ impl Trace {
             loop {
                 let rest = file.bytes.get(at..).unwrap_or_default();
                 let mut r = wire::Reader::new(rest);
-                let short = match r.journal_row() {
+                let short = match r.log_row() {
                     Ok(row) if row.chain == next && whole(&row) => {
                         let len = rest.len() - usize::try_from(r.left()).unwrap_or(0);
                         rows.push(rest.get(..len).unwrap_or_default().to_vec());

@@ -50,84 +50,95 @@ test('a batch a kernel thread had applied for a reader before the main thread en
   const r = new Runner(module, readArgs(['--threads', 'shared2'], {}))
   try {
     await r.load()
-    assert.match(await r.seed('cut-one', 28), /^cut-one 28 /)
+    assert.match(await r.seed('cut-one', 1), /^cut-one 1 /)
   } finally {
     r.close()
   }
 })
 
-test('base seed 355: the clients\' opens resolve after the heal begins, and the heal still writes until one write is done', async () => {
+test('base seed 233: the heal still writes until a client write is done', async () => {
   const r = new Runner(module, readArgs([], {}))
   try {
     await r.load()
-    // Red before: no client write was told done, so none was handed to finish.
-    await r.seed('base', 355)
+    // Red before: no client write was told done before the heal, so none was handed to finish.
+    await r.seed('base', 233)
     assert.ok(r.counts.tally.done > 0)
   } finally {
     r.close()
   }
 })
 
-test('base seed 296: a write told done while client 0\'s whole link has no picture yet reads no cursor of it', async () => {
-  // The 1,000-seed reading (client DESIGN 5.1): a get's read held the row before the whole link's
-  // first picture, and M-ryw read that link's cursor, which is not-ready then.
+test('base seed 1: a write told done while client 0\'s whole link has no picture yet reads no cursor of it', async () => {
+  // Red before: a read held the row before the whole link's first picture, and M-ryw read that
+  // link's cursor, which is not-ready then (client DESIGN 5.1).
   const r = new Runner(module, readArgs([], {}))
   try {
     await r.load()
-    await r.seed('base', 296)
+    await r.seed('base', 1)
   } finally {
     r.close()
   }
 })
 
-test('lapse seed 903: the heal waits for client 0\'s stop, held back by a lease ask out past the calm', async () => {
-  // The 1,000-seed reading: its register had no answer for 2 s, the world settled first, and
-  // client 0 never stopped.
+test('base seed 513 under group: a learner\'s answer on a member link gone since counts as answering now', async () => {
+  // Red with `promote-now` reading only frames of links still up: machine 0 made peer 3 a voter of
+  // group 0 at tick 76 on an APPENDED from a part of a frame whose link had gone, and the monitor
+  // held that the leader never knew peer 3 had caught up. No seed below 513 reaches it.
+  const r = new Runner(module, readArgs(['--threads', 'group'], {}))
+  try {
+    await r.load()
+    await r.seed('base', 513)
+  } finally {
+    r.close()
+  }
+})
+
+test('methods seed 643 under shared2: an answer to a restarted leader\'s last life raises no learner\'s match', async () => {
+  // Red before: server 2 restarted, stood at once as group 1's only voter in term 3 and wrote its
+  // own entry at index 10; at tick 79 it stepped peer 2's answers to its last life's appends, up
+  // to that life's entry 10, and promoted peer 2, which did not hold the commit (`promote-now`).
+  const r = new Runner(module, readArgs(['--threads', 'shared2'], {}))
+  try {
+    await r.load()
+    await r.seed('methods', 643)
+  } finally {
+    r.close()
+  }
+})
+
+test('lapse seed 37: the heal waits for client 0\'s owed stop', async () => {
+  // Red before: the world settled while client 0's stop was still owed, and client 0 never
+  // stopped.
   const r = new Runner(module, readArgs([], {}))
   try {
     await r.load()
-    await r.seed('lapse', 903)
+    await r.seed('lapse', 37)
     assert.equal(r.counts.lease.stopped, 1)
   } finally {
     r.close()
   }
 })
 
-test('directory seed 131 under group: the calm waits for a client\'s lookup due after its one listed seed failed', async () => {
-  const r = new Runner(module, readArgs(['--threads', 'group'], {}))
+test('churn seed 479 under shared3: a take made ahead that lets a row go pays the turn it wakes', async () => {
+  const r = new Runner(module, readArgs(['--threads', 'shared3'], {}))
   try {
     await r.load()
-    // Red before: client 4's #sessions lost its link to s0, the one address its listing named,
-    // and its lookup 100 ms later dialled the directory in the calm's own tick, so the world
-    // filed an event no step took.
-    await r.seed('directory', 131)
+    // Red with the world counting rows let go only inside a take's call: a take made ahead let a
+    // removed row go and gave no item (spec/SURFACE.md 5.15), so at tick 35 the world judged that
+    // server 1 woke to nothing. No churn seed of 1 to 1000 under group, shared2 or shared4 reaches it.
+    await r.seed('churn', 479)
   } finally {
     r.close()
   }
 })
 
-test('churn seed 768 under group: a take made ahead that lets a row go pays the turn it wakes', async () => {
-  const r = new Runner(module, readArgs(['--threads', 'group'], {}))
-  try {
-    await r.load()
-    // Red before: server 0's thread 4 took two `APPEND`s at tick 131. The first woke the main thread
-    // and its take was made ahead; the second woke it again, its group owing a notice, while that
-    // take waited for form 25. The row was removed before the next take made ahead, which let it go
-    // and gave no item (spec/SURFACE.md 5.15), and the world counted rows let go only inside the
-    // take's call, so it judged that take's turn woken to nothing.
-    await r.seed('churn', 768)
-  } finally {
-    r.close()
-  }
-})
-
-test('short seed 12: client 0\'s stop does not take a session whose register was refused disk-full', async () => {
+test('short seed 40: client 0\'s stop does not take a session whose register was refused disk-full', async () => {
   // A low `#sessions` refused its first register `disk-full`; the stop must not take that session,
   // which has no lease to lapse (spec/HEAL.md 5.1).
   const r = new Runner(module, readArgs([], {}))
   try {
     await r.load()
-    await r.seed('short', 12)
+    await r.seed('short', 40)
     assert.equal(r.counts.lease.stopped, 1)
     assert.ok((r.counts.refused[71] ?? 0) > 0, 'a write refused disk-full')
   } finally {
@@ -135,14 +146,14 @@ test('short seed 12: client 0\'s stop does not take a session whose register was
   }
 })
 
-test('base seed 92: a stop on a session whose register ended unknown begins, its line the kept one', async () => {
-  // Its register's last copy was answered `unknown` at tick 277, so it may have committed: the stop
-  // takes the session at tick 843, once its next lease write is told `done` (spec/HEAL.md 5.1).
+test('base seed 412: a stop on a session whose register ended unknown begins, its line the kept one', async () => {
+  // Its register's last copy was answered `unknown` at tick 216, so it may have committed: the stop
+  // takes the session at tick 840, once its next lease write is told `done` (spec/HEAL.md 5.1).
   const r = new Runner(module, readArgs([], {}))
   try {
     await r.load()
-    const kept = readFileSync(path.join(ROOT, 'world', 'sweep', 'base.txt'), 'utf8').split('\n')[91]
-    assert.equal(await r.seed('base', 92), kept)
+    const kept = readFileSync(path.join(ROOT, 'world', 'sweep', 'base.txt'), 'utf8').split('\n')[411]
+    assert.equal(await r.seed('base', 412), kept)
     assert.equal(r.counts.lease.stopped, 1)
   } finally {
     r.close()
@@ -165,11 +176,11 @@ test('crash seed 5: points are reached across crashes, and a read state of anoth
   }
 })
 
-test('solo seeds 39 and 141 with the Rust stand-in: a life the heal starts gets its turn, and its open resolves', async () => {
+test('solo seeds 108 and 199 with the Rust stand-in: a life the heal starts gets its turn, and its open resolves', async () => {
   const r = new Runner(module, readArgs(['--clients', 'rust'], {}))
   try {
     await r.load()
-    for (const seed of [39, 141]) {
+    for (const seed of [108, 199]) {
       // Red before (server/DESIGN.md 2.1, "No turn owed at the end"): the heal restarted server 0 and ended in that tick, before the turn that
       // takes its kind 10 item, so `the open of orders never resolved by the end`. On these
       // two seeds the restarted life is owed its turn at the heal's

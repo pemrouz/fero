@@ -40,6 +40,7 @@ use kernel::{name_hash, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Row,
 use rule::copy::{bites, bites_saying};
 use wire::answer::Member;
 use wire::link::Role;
+use wire::rows::Conf;
 use wire::tape::{self, Event, Header};
 
 /// The names these rows open, each founded in an earlier life, so each
@@ -272,6 +273,19 @@ impl Hash {
                     RowBody::Cut { from } => {
                         self.bytes(&[1]);
                         self.bytes(&from.to_le_bytes());
+                    }
+                    RowBody::Member { index, term, change } => {
+                        let (first, code, peers): (u8, u8, &[u64]) = match change {
+                            Conf::Simple(m) => (3, m.change.code(), core::slice::from_ref(&m.peer)),
+                            Conf::Enter(two) => (4, 2, two),
+                            Conf::Leave => (4, 0, &[]),
+                        };
+                        self.bytes(&[first, code]);
+                        self.bytes(&index.to_le_bytes());
+                        self.bytes(&term.to_le_bytes());
+                        for p in peers {
+                            self.bytes(&p.to_le_bytes());
+                        }
                     }
                     RowBody::Hard { term, vote, commit } => {
                         self.bytes(&[2]);

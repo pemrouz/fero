@@ -56,6 +56,7 @@ use std::thread::{self, JoinHandle, Thread};
 use kernel::{Row, RowBody};
 use rule::rule;
 use wire::journal::{kind, last_offset, put_entry, put_row, Entry, Row as WireRow, ENTRY_HEAD, ROW_HEAD};
+use wire::rows::put_member;
 use wire::tape::Group;
 
 use crate::clock;
@@ -238,6 +239,15 @@ impl Kept {
     fn through(&self, index: u64) -> u64 {
         self.above.iter().rev().find(|(i, _)| *i <= index).map_or(self.base.1, |(_, o)| *o)
     }
+
+    /// Entry `index`, of `batch`, empty for Raft's own entry or a member
+    /// change: it replaces the entries from its index up.
+    fn entry(&mut self, index: u64, batch: &[u8]) {
+        self.batch |= !batch.is_empty();
+        let before = self.through(index.saturating_sub(1));
+        self.above.retain(|(i, _)| *i < index);
+        self.above.push_back((index, last_offset(batch).unwrap_or(before)));
+    }
 }
 
 /// Each group's offsets: SHAPES 5.3's last record offset through each
@@ -279,13 +289,8 @@ impl Offsets {
     pub fn see(&mut self, row: &Row) {
         let k = self.0.entry((row.group.resource, row.group.group)).or_default();
         match &row.body {
-            RowBody::Entry { index, batch, .. } => {
-                k.batch |= !batch.is_empty();
-                let before = k.through(index.saturating_sub(1));
-                k.above.retain(|(i, _)| i < index);
-                let through = last_offset(batch).unwrap_or(before);
-                k.above.push_back((*index, through));
-            }
+            RowBody::Entry { index, batch, .. } => k.entry(*index, batch),
+            RowBody::Member { index, .. } => k.entry(*index, &[]),
             RowBody::Cut { from } => k.above.retain(|(i, _)| i < from),
             RowBody::Hard { commit, .. } => {
                 while k.above.front().is_some_and(|(i, _)| i <= commit) {
@@ -306,6 +311,7 @@ pub fn put(out: &mut Vec<u8>, row: &Row, offsets: &mut Offsets) {
             let e = Entry { index: *index, term: *term, batch: (!batch.is_empty()).then_some(batch.as_slice()) };
             put_entry(out, row.chain, &row.group, &e);
         }
+        RowBody::Member { index, term, change } => put_member(out, row.chain, &row.group, *index, *term, *change),
         RowBody::Hard { term, vote, commit } => {
             let body: Vec<u8> = [term, vote, commit].iter().flat_map(|v| v.to_le_bytes()).collect();
             put_row(out, &WireRow { kind: kind::TERM_VOTE, chain: row.chain, group: row.group, body: &body });
@@ -338,7 +344,9 @@ fn cut_after_its_entries(mut rows: Vec<Row>) -> Vec<Row> {
         let is_cut = matches!(rows.get(k).map(|r| &r.body), Some(RowBody::Cut { .. }));
         let group = rows.get(k).map(|r| r.group);
         let mut end = k + 1;
-        while rows.get(end).is_some_and(|r| Some(r.group) == group && matches!(r.body, RowBody::Entry { .. })) {
+        let entry =
+            |r: &Row| Some(r.group) == group && matches!(r.body, RowBody::Entry { .. } | RowBody::Member { .. });
+        while rows.get(end).is_some_and(entry) {
             end += 1;
         }
         if is_cut && end > k + 1 {

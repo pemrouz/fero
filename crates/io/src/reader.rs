@@ -47,7 +47,7 @@ use kernel::{Back, Feed, Restore, Row, RowBody};
 use wire::tape::Group;
 use wire::Reader;
 
-use crate::boot::{node_row, pieces, read_whole, whole, Booted, Piece, Span};
+use crate::boot::{pieces, read_whole, whole, Booted, Piece, Span};
 use crate::clock;
 use crate::dir::{chain_of, Files, Retired};
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
@@ -370,6 +370,10 @@ impl JournalReader {
                     RowBody::Entry { index, term, batch } if (b.first..=b.last).contains(&index) => {
                         own.insert(index, (term, row.chain, batch));
                     }
+                    // A member change's entry reads back with no bytes (spec/HEAL.md 2.4).
+                    RowBody::Member { index, term, .. } if (b.first..=b.last).contains(&index) => {
+                        own.insert(index, (term, row.chain, Vec::new()));
+                    }
                     RowBody::Cut { from } => {
                         own.split_off(&from);
                         cut = cut.min(from);
@@ -510,7 +514,7 @@ impl JournalReader {
             let mut spans = Spans::new();
             for row in &rows {
                 let (lo, hi) = match row.body {
-                    RowBody::Entry { index, .. } => (index, index),
+                    RowBody::Entry { index, .. } | RowBody::Member { index, .. } => (index, index),
                     RowBody::Cut { from } => (from, u64::MAX),
                     RowBody::Hard { .. } => continue,
                 };
@@ -892,9 +896,9 @@ fn take(bytes: &[u8], from: u64, to: u64, rows: &mut Vec<Row>) -> io::Result<()>
     let mut r = Reader::new(bytes.get(usize::try_from(HEAD).unwrap_or(45)..).unwrap_or_default());
     let mut next = from;
     while next <= to {
-        match r.journal_row() {
+        match r.log_row() {
             Ok(row) if row.chain == next && whole(&row) => {
-                rows.push(node_row(&row).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?);
+                rows.push(Row::of(&row).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?);
                 next += 1;
             }
             _ => return Err(io::Error::new(io::ErrorKind::InvalidData, format!("chain {next} does not read"))),

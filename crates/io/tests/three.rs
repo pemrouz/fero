@@ -24,6 +24,21 @@
 //! since each kept the others' disk ids, and their node records give them
 //! back.
 //!
+//! `three_servers_started_one_by_one_grow_each_group_to_three_voters`
+//! (HEAL 2.4): a server started alone founds both groups, and as the
+//! second and the third start, each group grows to three voters and no
+//! learner on each server, as call 4 says.
+//!
+//! `a_server_alone_leads_both_groups_before_an_election_timeout` (HEAL
+//! 2.4, "The config"): a copy whose config names itself the only voter
+//! stands at once, so a lone server leads group 0 and then group 1, made
+//! at group 0's first entry, sooner than the shortest election timeout.
+//!
+//! `a_lone_founder_hands_both_groups_to_the_switch_once_they_grow` (HEAL
+//! 2.4, "The config"; SHELL 5.5): a server started alone leads both groups
+//! before it knows its peers; once the others start, both leaders go to
+//! the server `FERO_BARE_LEAD` names.
+//!
 //! `bare_s_threads_switch_picks_where_the_groups_run_and_meters_each`:
 //! `FERO_BARE_THREADS` (spec/SHELL.md 2.15), its node records and its
 //! meter lines under `group` and under `one`.
@@ -38,7 +53,7 @@ use std::time::{Duration, Instant};
 
 use ::io::load::{self, Load};
 use common::bare::{
-    boot_dir, cluster_up, cluster_up_on, group0, load_on, logs, tokens, until, Draw, Proc, NAME, PROJECT, WAIT,
+    boot_dir, cluster_up, cluster_up_on, counts, group0, load_on, logs, tokens, until, Draw, Proc, NAME, PROJECT, WAIT,
 };
 use common::server::ports;
 use common::Scratch;
@@ -47,6 +62,71 @@ use kernel::RowBody;
 /// The dirs' paths, as `cluster_up` takes them.
 fn paths(dirs: &[Scratch]) -> Vec<&std::path::Path> {
     dirs.iter().map(Scratch::path).collect()
+}
+
+#[test]
+fn three_servers_started_one_by_one_grow_each_group_to_three_voters() {
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
+    let hosts = ports(3);
+    let mut procs: Vec<Proc> = Vec::new();
+    for (me, dir) in dirs.iter().enumerate() {
+        procs.push(Proc::start_up(dir.path(), &hosts, me, &[]));
+        if me == 0 {
+            assert!(until(|| procs[0].leads(0) && procs[0].leads(1)), "the first server leads both groups");
+            assert_eq!(
+                procs[0].voters().as_deref(),
+                Some(&["0:1/0:lead", "1:1/0:lead"].map(String::from)[..]),
+                "alone, one voter"
+            );
+        }
+    }
+    let mut last = Vec::new();
+    let grown = until(|| {
+        last = procs.iter_mut().map(|p| p.voters().unwrap_or_default()).collect();
+        last.iter().all(|v| v.iter().map(|g| counts(g)).eq(["0:3/0", "1:3/0"]))
+    });
+    assert!(grown, "each group three voters on each server: {last:?}");
+    for p in procs {
+        p.stop();
+    }
+}
+
+#[test]
+fn a_lone_founder_hands_both_groups_to_the_switch_once_they_grow() {
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
+    let hosts = ports(3);
+    let env = [("FERO_BARE_LEAD", "1")];
+    let mut procs = vec![Proc::start_up(dirs[0].path(), &hosts, 0, &env)];
+    assert!(until(|| procs[0].leads(0) && procs[0].leads(1)), "the first server leads both groups alone");
+    procs.extend((1..3).map(|me| Proc::start_up(dirs[me].path(), &hosts, me, &env)));
+    let handed = until(|| procs[1].leads(0) && procs[1].leads(1));
+    assert!(handed, "server 1 leads both groups: {:?}", procs[0].lines());
+    for p in procs {
+        p.stop();
+    }
+}
+
+/// The shortest election timeout `bare` draws: 10 Raft ticks of 50 ms.
+const ELECTION: Duration = Duration::from_millis(500);
+
+#[test]
+fn a_server_alone_leads_both_groups_before_an_election_timeout() {
+    let dirs: Vec<Scratch> = Scratch::cluster(1);
+    let hosts = ports(1);
+    // Each life is timed from its start: the founding one, then a restart
+    // on the same dir, whose copies come back naming it alone.
+    for life in ["founds", "restarts"] {
+        let at = Instant::now();
+        let p = Proc::start(dirs[0].path(), &hosts, 0, &[]);
+        let end = at + WAIT;
+        while !(p.leads(0) && p.leads(1)) && Instant::now() < end {
+            thread::sleep(Duration::from_millis(2));
+        }
+        let took = at.elapsed();
+        assert!(p.leads(0) && p.leads(1), "a lone server that {life} leads both groups: {:?}", p.lines());
+        assert!(took < ELECTION, "a lone server that {life} leads both groups in {took:?}, not within {ELECTION:?}");
+        p.stop();
+    }
 }
 
 #[test]
@@ -121,16 +201,29 @@ fn three_servers_keep_counting_through_twenty_kills() {
     assert!(done.len() > 200, "seed {seed}: only {} writes answered", done.len());
 }
 
-/// Three servers on a 200 ms flush, `env` set on each, killed together
-/// once `answers` writes are answered: for each server, how many times
-/// its rows hold the last write answered.
+/// Three servers on a 200 ms flush, killed together once `answers` writes
+/// are answered, with the plant on if `plant`: for each server, how many
+/// times its rows hold the last write answered.
+///
+/// The duty is a majority of three, so the plant goes on only once each
+/// group has grown to three voters (HEAL 2.4), each server started again
+/// with it: a learner catching up reads old entries back from the
+/// leader's journal, and with the mark posted early that read can name
+/// rows not yet on disk.
 fn kill_all_after(answers: u64, plant: bool) -> Vec<u64> {
     let dirs: Vec<Scratch> = Scratch::cluster(3);
-    let mut env = vec![("FERO_BARE_FLUSH_MS", "200")];
-    if plant {
-        env.push(("FERO_BARE_EARLY", "1"));
-    }
+    let env = vec![("FERO_BARE_FLUSH_MS", "200")];
     let (hosts, mut procs) = cluster_up(&paths(&dirs), |_| env.clone());
+    if plant {
+        let planted = [env.as_slice(), &[("FERO_BARE_EARLY", "1")]].concat();
+        for p in &mut procs {
+            p.kill();
+        }
+        procs = (0..3).map(|i| Proc::start(dirs[i].path(), &hosts, i, &planted)).collect();
+        assert!(until(|| procs.iter().all(Proc::up)), "the three up again, planted");
+        let up = until(|| procs.iter_mut().all(|p| p.grown(3)));
+        assert!(up, "each group holds three voters again: {:?}", procs.iter().map(Proc::errs).collect::<Vec<_>>());
+    }
     assert!(until(|| procs.iter().any(|p| p.leads0().is_some())), "a leader of group 0");
     let l = load_on(&hosts, 1, 0xd07e, false);
     let shown = Arc::clone(&l.shown);

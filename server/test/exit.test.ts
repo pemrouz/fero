@@ -80,9 +80,10 @@ console.log('up')
   return file
 }
 /** Runs it, sends it `signal` once it is up, and gives its exit code, or `null` when it has not ended within 10 s. */
-const run = async (file: string, signal: NodeJS.Signals | null): Promise<{ code: number | null, out: string[], dir: string }> => {
+const run = async (file: string, signal: NodeJS.Signals | null): Promise<{ code: number | null, out: string[], dir: string, host: string }> => {
   const dir = ownDir(scratch)
-  const child = spawn(process.execPath, ['--no-warnings', file, dir, `127.0.0.1:${await port()}`], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const host = `127.0.0.1:${await port()}`
+  const child = spawn(process.execPath, ['--no-warnings', file, dir, host], { stdio: ['ignore', 'pipe', 'inherit'] })
   let out = ''
   child.stdout.on('data', (b: Buffer) => { out += b.toString() })
   const exited = new Promise<number | null>((ok) => { child.once('exit', ok) })
@@ -90,11 +91,10 @@ const run = async (file: string, signal: NodeJS.Signals | null): Promise<{ code:
   if (signal !== null) child.kill(signal)
   const code = await Promise.race([exited, new Promise<null>((ok) => { setTimeout(() => { ok(null) }, 10_000).unref() })])
   child.kill('SIGKILL')
-  return { code, out: out.trim().split('\n'), dir }
+  return { code, out: out.trim().split('\n'), dir, host }
 }
-/** Whether the server's stop was clean: its dir's journal says so, and so the next start waits for no lease. */
-const clean = async (dir: string): Promise<boolean> => {
-  const host = `127.0.0.1:${await port()}`
+/** Whether the server's stop was clean: its dir's journal says so, and so the next start, at its address (HEAL 2.4), waits for no lease. */
+const clean = async ({ dir, host }: { dir: string, host: string }): Promise<boolean> => {
   const t0 = performance.now()
   const orders = await fero('orders', { server: true, project: 'exit-test', hosts: [host], me: 0, dir }) as ServerOpened
   await orders.set(['k'], 2)
@@ -105,19 +105,19 @@ const clean = async (dir: string): Promise<boolean> => {
 test('the last close lets the server\'s process end by itself', { timeout: 60_000 }, async () => {
   const r = await run(script('last', 'await orders.close()'), null)
   assert.equal(r.code, 0)
-  assert.ok(await clean(r.dir))
+  assert.ok(await clean(r))
 })
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   test(`${signal} stops the server cleanly and ends its process with 0 (open.7)`, { timeout: 60_000 }, async () => {
     const r = await run(script('signal', ''), signal)
     assert.equal(r.code, 0)
-    assert.ok(await clean(r.dir))
+    assert.ok(await clean(r))
   })
 }
 
 test('an app that listens for the signal ends its process itself, after a write of its own, and the server still stops cleanly (open.7)', { timeout: 60_000 }, async () => {
   const r = await run(script('own', `process.on('SIGINT', async () => { await orders.set(['last'], 1); console.log('wrote'); process.exit(3) })`), 'SIGINT')
   assert.deepEqual([r.code, r.out], [3, ['up', 'wrote']])
-  assert.ok(await clean(r.dir))
+  assert.ok(await clean(r))
 })

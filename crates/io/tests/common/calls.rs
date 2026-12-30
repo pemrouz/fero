@@ -147,6 +147,12 @@ fn between(own: bool) -> Vec<u8> {
     }
 }
 
+/// Of the held attempt and the late one, the ones tried: the late one only
+/// when its resource is `up`.
+fn tried<T>(up: bool, list: [T; 2]) -> Vec<T> {
+    list.into_iter().take(1 + usize::from(up)).collect()
+}
+
 /// Holds the thread of `stats` between its line read and its inbox take
 /// until it is let go ([`let_go`]), at most 10 s.
 fn hold(stats: &Stats) -> Result<(), String> {
@@ -412,12 +418,18 @@ fn a_lapse_waits_until_every_thread_holds_it() -> Result<(), String> {
     let number = open(&s, "later");
     check!(number == nth(2), "`later` is open {number}");
     let ((p, own), (q, own_late)) = (free(&s, 1, slow, waits)?, free(&s, number, slow, waits)?);
-    let there = seats(&s, number)?.contains(&waits);
+    let at = seats(&s, number)?;
+    let there = at.contains(&waits);
+    // A resource comes up through its home group (spec/HEAL.md 2.3,
+    // `growth.5`): on two shared threads its home may be the held one, and
+    // then no group of it is led until the thread goes on.
+    let up = at[0] != slow;
+    check!(up || !beside().is_empty(), "`later`'s home is on the held thread under `group`");
     let (held, late) = (remove + 1, remove + 2);
     // Another session's write before each says its group is led, and one
     // behind it that its thread has stepped it.
     let mut n = remove + 10;
-    for (name, p, ask) in [("orders", &p, held), ("later", &q, late)] {
+    for (name, p, ask) in tried(up, [("orders", &p, held), ("later", &q, late)]) {
         for number in 1..3 {
             let code = told(&s, &mut c, &mut room, &mut n, |a| {
                 write_to(a, name, &[p, "y"], (0x99, number), Some(1), id(&dir, name))
@@ -428,12 +440,12 @@ fn a_lapse_waits_until_every_thread_holds_it() -> Result<(), String> {
             }
         }
     }
-    let early = [c.codes(held), c.codes(late)];
+    let early = tried(up, [c.codes(held), c.codes(late)]);
     let_go(&one)?;
-    let all = || [held, late].iter().all(|&a| !c.codes(a).is_empty());
+    let all = || tried(up, [held, late]).iter().all(|&a| !c.codes(a).is_empty());
     check!(turn_all(&[&s], &mut room, 10_000, all), "the attempts held are answered");
     let _ = turn_all(&[&s], &mut room, 100, || false);
-    let codes = [c.codes(held), c.codes(late)];
+    let codes = tried(up, [c.codes(held), c.codes(late)]);
     // A resource opened after the lapse applied refuses the session too:
     // a thread made for it by form 4's lapsed set.
     let number = open(&s, "last");
@@ -444,9 +456,9 @@ fn a_lapse_waits_until_every_thread_holds_it() -> Result<(), String> {
     })?;
     check!(s.stop(), "a clean stop");
     // The thread that waits judges as before until it applies the lapse.
-    let want = [own, own_late].map(between);
+    let want = tried(up, [own, own_late].map(between));
     check!(early == want, "told between the phases (held, late): {early:?}, not {want:?}");
-    let want = [own, own_late].map(|o| vec![if o { DONE } else { LAPSED }]);
+    let want = tried(up, [own, own_late].map(|o| vec![if o { DONE } else { LAPSED }]));
     check!(codes == want, "told after (held, late): {codes:?}, not {want:?}");
     check!(code == LAPSED, "an attempt at a resource opened after the lapse told {code}");
     // Every other thread held it before `#sessions`' own applied it, and

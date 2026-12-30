@@ -479,7 +479,7 @@ fn a_frame_begun_and_sealed_around_a_part_keeps_the_buffer_s_block() {
 #[test]
 fn the_raft_writers_keep_the_buffer_s_block_and_the_reads_make_none() {
     use wire::raft::{self, AppendHead, Appended, Data, Head, Kind, Raft, TimeoutNow, Vote, Voted};
-    use wire::rows::{Change, MemberChange};
+    use wire::rows::{Change, Conf, MemberChange};
     let head =
         Head { group: wire::tape::Group { resource: [7; 16], group: 1 }, incarnation: 0, from: 1, to: 2, term: 5 };
     let mut batch = 60u32.to_le_bytes().to_vec();
@@ -504,7 +504,7 @@ fn the_raft_writers_keep_the_buffer_s_block_and_the_reads_make_none() {
         let at = raft::begin_append(&mut buf, &fields, 3);
         raft::put_entry(&mut buf, 5, Data::Empty);
         raft::put_entry(&mut buf, 5, Data::Batch(&batch));
-        raft::put_entry(&mut buf, 5, Data::Member(MemberChange { change: Change::Remove, peer: 3 }));
+        raft::put_entry(&mut buf, 5, Data::Member(Conf::Simple(MemberChange { change: Change::Remove, peer: 3 })));
         raft::end_append(&mut buf, at, &fields).unwrap();
         let at = raft::begin_append(&mut buf, &beat, 0);
         raft::end_append(&mut buf, at, &beat).unwrap();

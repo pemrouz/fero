@@ -454,7 +454,7 @@ fn a_first_hello_after_a_takeover_stops_dir_held() -> Result<(), String> {
     let came = (0..5).any(|_| kept.arrived());
     // The whole process is paused, its lease thread too.
     let lease = d.pause(&[Call::ReadSmall], "lock");
-    let taken = m.life().map(|_| ());
+    let taken = m.life_as(::io::names::name("shop", &hosts[0])).map(|_| ());
     kept.go();
     let halted = super::server::turn_until(&s, 10_000, |_| !super::server::halted(&halts).is_empty());
     let stop = super::server::halted(&halts);
@@ -492,7 +492,7 @@ fn starts(bytes: &[u8]) -> Vec<usize> {
     if r.journal_segment().is_ok() {
         loop {
             out.push(bytes.len() - usize::try_from(r.left()).unwrap_or(0));
-            if r.journal_row().is_err() {
+            if r.log_row().is_err() {
                 break;
             }
         }
@@ -738,6 +738,7 @@ fn the_reader_keeps_up_with_the_segments() -> Result<(), String> {
         for row in held.iter().filter(|r| r.group == GA) {
             match &row.body {
                 RowBody::Entry { index, term, batch } => log.push((*index, *term, batch.clone())),
+                RowBody::Member { index, term, .. } => log.push((*index, *term, Vec::new())),
                 RowBody::Cut { from } => log.retain(|e| e.0 < *from),
                 RowBody::Hard { .. } => {}
             }

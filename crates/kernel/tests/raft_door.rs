@@ -67,7 +67,7 @@ fn g0() -> Group {
 
 /// The shell's dials, with a Raft tick of 1 ms, as a test world's.
 fn dials() -> Dials {
-    Dials { tick_ms: 1, ..Dials::default() }
+    Dials { tick_ms: 1, members_vote: true, ..Dials::default() }
 }
 
 fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], raft: Dials) -> NodeOpts<'a> {
@@ -264,9 +264,8 @@ impl T {
         for r in self.journal.values().filter(|r| r.group == *group) {
             match &r.body {
                 RowBody::Cut { from } => held.retain(|i, _| i < from),
-                RowBody::Entry { index, term, batch } => {
-                    held.insert(*index, (*term, batch.clone(), r.chain));
-                }
+                RowBody::Entry { index, term, batch } => _ = held.insert(*index, (*term, batch.clone(), r.chain)),
+                RowBody::Member { index, term, .. } => _ = held.insert(*index, (*term, Vec::new(), r.chain)),
                 RowBody::Hard { .. } => {}
             }
         }
@@ -623,27 +622,27 @@ fn d9_links_7_a_term_or_an_index_at_2_62_closes_the_link() {
     }
 }
 
-/// D36 (spec/HEAL.md 6, "Owed to Node"): of what slice 2 adds to slice 1's
-/// Raft verbs, an `APPEND` that carries a member change closes its member
-/// link `bad-shape`, since Node steps no config entry yet; an `APPENDED`
-/// with bit 5, a `TIMEOUT-NOW` with bit 0 and an incarnation above 0 are
-/// taken, and close nothing. The golden files' bytes, through Node's read.
+/// D36 (spec/HEAL.md 2.4, "The config"): what slice 2 adds to slice 1's
+/// Raft verbs is taken and closes nothing: an `APPEND` that carries a
+/// member change, an `APPENDED` with bit 5, a `TIMEOUT-NOW` with bit 0 and
+/// an incarnation above 0. The golden files' bytes, through Node's read.
 #[test]
-fn d36_a_member_change_closes_the_link_and_the_new_bits_do_not() {
+fn d36_a_member_change_and_the_new_bits_close_nothing() {
     common::arm();
-    for (name, closes) in [
-        ("raft-append-member", true),
-        ("raft-appended-unhealthy", false),
-        ("raft-appended-refused-unhealthy", false),
-        ("raft-timeout-now-hand-back", false),
-        ("raft-timeout-now-incarnation-2", false),
+    for name in [
+        "raft-append-member",
+        "raft-appended-unhealthy",
+        "raft-appended-refused-unhealthy",
+        "raft-timeout-now-hand-back",
+        "raft-timeout-now-incarnation-2",
     ] {
         let (_, bytes) = golden_said(name);
         let mut t = golden_peer();
-        let closed = t.frame(TO_PEER, &bytes);
-        assert_eq!(closed.len(), usize::from(closes), "{name}: {closed:?}");
-        assert!(closed.iter().all(|&c| c == (TO_PEER, BAD_SHAPE)), "{name}: {closed:?}");
-        assert_eq!(t.rows(), (vec![], false), "{name}");
+        assert_eq!(t.frame(TO_PEER, &bytes), [], "{name}");
+        // The `APPEND` is stepped as any is: its term taken, its entries past this copy's log refused.
+        let want =
+            if name == "raft-append-member" { vec![RowBody::Hard { term: 6, vote: 0, commit: 0 }] } else { vec![] };
+        assert_eq!(t.rows().0.into_iter().map(|r| r.body).collect::<Vec<_>>(), want, "{name}");
     }
 }
 
@@ -2443,9 +2442,9 @@ fn health_rows(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
 }
 
 /// Call 4 (SHAPES 10.5; spec/SHELL.md 2.8): the journal row, each copy's
-/// group row by resource id and group, each member link up by link, then
-/// each other machine (HEAL 2.1), whole rows only, and on the tape as kind
-/// 16 with its buffer's size.
+/// group row by resource id and group with its voter and learner counts
+/// (all voters here), each member link up by link, then each other machine
+/// (HEAL 2.1), whole rows only, and on the tape as kind 16 with its buffer's size.
 #[test]
 fn d36_call_4_reads_health_in_whole_rows() {
     let (mut t, ms) = T::leader(dials());
@@ -2459,6 +2458,7 @@ fn d36_call_4_reads_health_in_whole_rows() {
         b.extend_from_slice(&g.to_le_bytes());
         b.push(role);
         [term, leader, commit, applied].iter().for_each(|&v| wire::num::put_varint(&mut b, v));
+        b.extend_from_slice(&[3, 0]);
         (1, b)
     };
     let copies = t.node.copies().map(|((_, g), v)| (g, v.commit, v.applied)).collect::<Vec<_>>();

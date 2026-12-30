@@ -24,6 +24,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("empty_dir_takes_epoch_1_and_draws_a_member", empty_dir_takes_epoch_1_and_draws_a_member),
     ("a_dir_of_another_project_is_refused_naming_both", a_dir_of_another_project_is_refused_naming_both),
     ("a_dir_of_another_project_is_left_as_it_was", a_dir_of_another_project_is_left_as_it_was),
+    ("a_dir_of_another_address_is_refused", a_dir_of_another_address_is_refused),
     ("a_first_open_writes_the_project", a_first_open_writes_the_project),
     ("bad_dials_are_refused_before_the_disk", bad_dials_are_refused_before_the_disk),
     ("record_goes_whole_by_a_side_file", record_goes_whole_by_a_side_file),
@@ -1116,6 +1117,31 @@ fn a_dir_of_another_project_is_refused_naming_both() -> Result<(), String> {
         }
         Err(e) => return Err(format!("refused, but not by name: {e}")),
         Ok(_) => return Err(String::from("the dir of another project was opened")),
+    }
+    check!(!dir.join("e4").exists(), "the open made its own folder");
+    Ok(())
+}
+
+/// HEAL 2.4, "The config": a dir whose newest boot record names another
+/// peer id than its disk id and this start's member name make, as when the
+/// server's address moved, is refused `config` at its open before the open
+/// writes a thing of its own, as one of another project is: its copies'
+/// configs name the old peer, so none would stand.
+fn a_dir_of_another_address_is_refused() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let f = dir.join("e3");
+    fs::create_dir_all(&f).unwrap();
+    let mut b = Vec::new();
+    let peer = kernel::members::peer_id(&[8; 16], &M3);
+    put_boot(&mut b, &Boot { header: Header { epoch: 3, member: M3 }, project: "shop", retired: 0, end: 0, peer });
+    fs::write(f.join("boot-3"), b).unwrap();
+    plant(&dir, "lock", &lock_line(&who(4100), 3), OLD);
+    let a = process(&w, who(ME));
+    match open(&a, &dir) {
+        Err(Error::Refused(r)) => check!(r.name == "config" && r.why.contains("another address"), "refused {r:?}"),
+        Err(e) => return Err(format!("refused, but not by name: {e}")),
+        Ok(_) => return Err(String::from("the dir of another address was opened")),
     }
     check!(!dir.join("e4").exists(), "the open made its own folder");
     Ok(())

@@ -59,7 +59,6 @@ use alloc::vec::Vec;
 use kernel::{Back, NodeIn, Restore, Row, RowBody};
 use wire::ask::{Ask, AskKind, Item, Write};
 use wire::change::Type;
-use wire::journal::{CUT_LEN, ENTRY_HEAD, TERM_VOTE_LEN};
 
 /// The most bytes of row bodies in one kind 6 piece, and of batches in one
 /// read-back's answer: 1 MiB, as `io`'s reader gives them.
@@ -82,7 +81,7 @@ impl GroupLog {
             RowBody::Cut { from } => {
                 let _ = self.entries.split_off(from);
             }
-            RowBody::Entry { index, term, .. } => {
+            RowBody::Entry { index, term, .. } | RowBody::Member { index, term, .. } => {
                 let _ = self.entries.split_off(index);
                 self.entries.insert(*index, (*term, row.chain));
             }
@@ -125,6 +124,7 @@ pub fn first_applied(rows: &[Row], resource: [u8; 16], fresh: impl Fn(u64) -> bo
             RowBody::Hard { commit, .. } => g.0 = g.0.max(*commit),
             RowBody::Cut { from } => g.1.retain(|e| e.0 < *from),
             RowBody::Entry { index, batch, .. } => g.1.push((*index, row.chain, !batch.is_empty())),
+            RowBody::Member { index, .. } => g.1.push((*index, row.chain, false)),
         }
         let commit = g.0;
         let applied = g.1.iter().take_while(|e| e.0 <= commit).count();
@@ -299,11 +299,7 @@ pub struct Piece {
 
 /// A row's body length in the journal's bytes (SHAPES 6.3).
 fn body_len(row: &Row) -> u64 {
-    match &row.body {
-        RowBody::Entry { batch, .. } => u64::from(ENTRY_HEAD) + len64(batch),
-        RowBody::Cut { .. } => u64::from(CUT_LEN),
-        RowBody::Hard { .. } => u64::from(TERM_VOTE_LEN),
-    }
+    row.bytes() - u64::from(wire::journal::ROW_HEAD)
 }
 
 /// Rows in kind 6's pieces, as `io`'s reader cuts them: at most `cap` bytes

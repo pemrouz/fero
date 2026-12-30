@@ -1138,8 +1138,8 @@ pub fn run_full_seed(exec: &mut Exec<FullWorld>, d: &mut Driver, seed: u64) -> O
 }
 
 /// The heal: every cut ended, each server down restarted, then calm ticks,
-/// one at a time, until every write is answered and every copy of a group is
-/// at one index.
+/// one at a time, until every write is answered, every copy of a group is
+/// at one index and `voters` (2) holds.
 ///
 /// # Panics
 /// When it does not settle in the configuration's calm ticks.
@@ -1168,15 +1168,15 @@ pub fn heal_start(exec: &mut Exec<FullWorld>, d: &mut Driver) {
 /// index, and every write the clients made with its final answer.
 #[must_use]
 pub fn settled(exec: &Exec<FullWorld>, d: &Driver) -> bool {
-    exec.world().unsettled().is_none() && d.settled()
+    exec.world().unsettled().is_none() && d.settled() && voters_end(exec.world()).is_none()
 }
 
 /// The heal's `n`th calm tick, from 1. Then a driver steps to `End`.
 ///
 /// # Panics
 /// Past the configuration's calm ticks: `directory`'s (3) if the world is
-/// calm and it fails, else `node-asks` if an ask is still open, else
-/// `finish`.
+/// calm and it fails, else `voters` (2) if all else is calm, else
+/// `node-asks` if an ask is still open, else `finish`.
 pub fn heal_more(exec: &mut Exec<FullWorld>, d: &Driver, n: u32) {
     let cfg = *exec.world().config();
     if n > cfg.heal_ticks {
@@ -1184,6 +1184,10 @@ pub fn heal_more(exec: &mut Exec<FullWorld>, d: &Driver, n: u32) {
         // other end check (spec/HEAL.md 5.1).
         let world = exec.world().unsettled();
         if let Some(red) = exec.world().directory_end().filter(|_| world.is_none()) {
+            panic!("{red}");
+        }
+        // `voters` (2) once all else is calm (spec/HEAL.md 5.1).
+        if let Some(red) = voters_end(exec.world()).filter(|_| world.is_none() && d.settled()) {
             panic!("{red}");
         }
         let open = exec.world().open_asks();
@@ -1251,7 +1255,7 @@ pub fn finish_trace(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
 /// (spec/HEAL.md 5.1): what is wrong, in words.
 #[must_use]
 pub fn voters_end(w: &FullWorld) -> Option<String> {
-    w.machines.end(w.config().names())
+    w.voters_calm()
 }
 
 /// The seed line's hash (spec/RECORDER.md 2.7): FNV-1a 64 over the

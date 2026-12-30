@@ -276,10 +276,11 @@ const CASES: &[(&str, Case)] = &[
     ("tape-hand-go", Case::Event(Event::Hand(Hand::Go { link: u32::MAX }))),
     ("tape-hand-known", Case::Event(Event::Hand(Hand::Known { sessions: SESSIONS_TWO }))),
     ("tape-hand-taken", Case::Event(Event::Hand(Hand::Taken))),
+    ("tape-hand-records", Case::Event(Event::Hand(Hand::Records { resource: 3, index: 300, records: &[9, 8, 7] }))),
     ("bad-tape-hand-form-0", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-form-15", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-form-23", BadEvent(Bad::HandOff)),
-    ("bad-tape-hand-form-26", BadEvent(Bad::HandOff)),
+    ("bad-tape-hand-form-27", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-open-code-4", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-group-2", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-half-reserved", BadEvent(Bad::HandOff)),
@@ -558,6 +559,12 @@ mod json {
             Hand::Paused { link } => format!("\"form\":\"paused\",\"link\":{}", num(link)),
             Hand::Go { link } => format!("\"form\":\"go\",\"link\":{}", num(link)),
             Hand::Taken => "\"form\":\"taken\"".to_string(),
+            Hand::Records { resource, index, records } => format!(
+                "\"form\":\"records\",\"resource\":{},\"index\":{},\"records\":{}",
+                num(resource),
+                num(index),
+                hex(records)
+            ),
             Hand::Known { sessions } => format!("\"form\":\"known\",\"sessions\":{}", hex(sessions)),
         };
         format!("{{\"kind\":\"hand\",{body}}}")
@@ -1074,7 +1081,7 @@ fn a_read_back_s_rows_are_written_and_walked_as_chain_numbers() {
 /// over one byte for it loses its place.
 fn member_frame() -> (Vec<u8>, Vec<Vec<u8>>) {
     use wire::raft::{self, AppendHead, Appended, Data, Head, Kind};
-    use wire::rows::{Change, MemberChange};
+    use wire::rows::{Change, Conf, MemberChange};
     let batch = |len: u32, fill: u8| {
         let mut b = len.to_le_bytes().to_vec();
         b.resize(usize::try_from(len).unwrap(), fill);
@@ -1088,7 +1095,7 @@ fn member_frame() -> (Vec<u8>, Vec<Vec<u8>>) {
     let at = raft::begin_append(&mut f, &fields, 4);
     raft::put_entry(&mut f, 5, Data::Batch(&batches[0]));
     raft::put_entry(&mut f, 5, Data::Empty);
-    raft::put_entry(&mut f, 5, Data::Member(MemberChange { change: Change::Learner, peer: 3 }));
+    raft::put_entry(&mut f, 5, Data::Member(Conf::Simple(MemberChange { change: Change::Learner, peer: 3 })));
     raft::put_entry(&mut f, 5, Data::Batch(&batches[1]));
     raft::end_append(&mut f, at, &fields).unwrap();
     let a = Appended {

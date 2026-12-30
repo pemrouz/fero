@@ -60,7 +60,7 @@ export const recOf = (c: Change): Rec => {
 
 /**
  * A row a picture put, as a whole-row set, and a row it removed, as a remove: what `c.recs()`
- * holds where no record made the commit, a first one or a skip's picture (V5-102; owner's
+ * holds where no record made the commit, a first one or a skip's picture (V5-103; owner's
  * 7.3 item 37, answered as a lean).
  */
 const rowRec = (e: Entry): Rec => Object.freeze({ type: e.type === 'remove' ? 'remove' as const : 'update' as const, key: Object.freeze([e.key]), value: e.type === 'remove' ? undefined : e.row })

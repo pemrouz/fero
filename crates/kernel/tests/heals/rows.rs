@@ -25,7 +25,11 @@ pub const ROWS: Table = &[
         growth_adds_the_second_learner_while_the_first_catches_up,
     ),
     ("one_voter_waits_for_both_learners", one_voter_waits_for_both_learners),
-    ("one_voter_promotes_the_first_of_two_ready_learners", one_voter_promotes_the_first_of_two_ready_learners),
+    (
+        "one_voter_promotes_both_ready_learners_in_one_joint_change",
+        one_voter_promotes_both_ready_learners_in_one_joint_change,
+    ),
+    ("a_joint_config_proposes_nothing_until_raft_leaves_it", a_joint_config_proposes_nothing_until_raft_leaves_it),
     ("two_voters_promote_the_second", two_voters_promote_the_second),
     ("a_two_machine_resource_promotes_its_one_learner", a_two_machine_resource_promotes_its_one_learner),
     ("a_third_machine_known_keeps_one_voter", a_third_machine_known_keeps_one_voter),
@@ -222,8 +226,21 @@ fn one_voter_waits_for_both_learners() -> Result<(), String> {
     expect(&one_voter_two_learners().answer(C, 4, Some(0)), Got::Wait)
 }
 
-fn one_voter_promotes_the_first_of_two_ready_learners() -> Result<(), String> {
-    expect(&one_voter_two_learners(), Got::Promote(B))
+fn one_voter_promotes_both_ready_learners_in_one_joint_change() -> Result<(), String> {
+    // Two back to back would leave two voters while a third machine
+    // exists: one of them killed for good inside it stops the group.
+    expect(&one_voter_two_learners(), Got::Grow(B, C))
+}
+
+fn a_joint_config_proposes_nothing_until_raft_leaves_it() -> Result<(), String> {
+    // C is gone with a spare D: a new placement, but not while the config
+    // is joint; time does not move it, Raft's leave does.
+    let mut b = W { joint: true, ..c_gone() }.build();
+    same("while joint", b.step(NOW), Got::Wait)?;
+    same("a tick", b.tick(NOW + 1), Got::Wait)?;
+    b.joint = false;
+    b.config(11, &[A, B, C], &[]);
+    same("once left", b.step(NOW + 2), Got::Place(vec![A, B, D]))
 }
 
 fn two_voters_promote_the_second() -> Result<(), String> {
@@ -440,15 +457,15 @@ fn growth_walks_from_one_voter_to_three() -> Result<(), String> {
     b.home.apply(3, &group(0, Update, &[A], &[B, C], &[A, B, C], 4)).unwrap();
     same("7", b.step(NOW), Got::Wait)?;
     b.heal.answer(peer(C), 4, false, NOW);
-    same("8", b.step(NOW), Got::Promote(B))?;
+    same("8", b.step(NOW), Got::Grow(B, C))?;
     b.heal.proposed(5);
-    b.config(5, &[A, B], &[C]);
-    b.heal.answer(peer(C), 5, false, NOW);
-    same("9", b.step(NOW), Got::Promote(C))?;
-    b.heal.proposed(6);
+    b.config(5, &[A, B, C], &[]);
+    b.joint = true;
+    same("9", b.step(NOW), Got::Update(5))?;
+    b.home.apply(4, &group(0, Update, &[A, B, C], &[], &[A, B, C], 5)).unwrap();
+    same("10", b.step(NOW), Got::Wait)?;
     b.config(6, &[A, B, C], &[]);
-    same("10", b.step(NOW), Got::Update(6))?;
-    b.home.apply(4, &group(0, Update, &[A, B, C], &[], &[A, B, C], 6)).unwrap();
+    b.joint = false;
     same("11", b.step(NOW), Got::Rest)
 }
 

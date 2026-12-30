@@ -1,0 +1,17 @@
+= {"form":"journal-row","shape":"row","refused":"RowCrc"}
+01                        # SHAPES 6.3 field 1 kind: 1 (11.5)
+00 00 00                  # SHAPES 6.3 field 2 reserved: zero
+24 00 00 00               # SHAPES 6.3 field 3 body length: u32, 36
+0a 00 00 00 00 00 00 00   # SHAPES 6.3 field 4 chain number: u64, 10
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.3 field 5 group, SHAPES 2: the resource id, 16 bytes
+01 00                     # SHAPES 6.3 field 5 group, SHAPES 2: the group number u16, 1
+00 00                     # SHAPES 6.3 field 6 reserved: zero, bringing the head to 40 bytes
+bd 2c 7e ac               # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6 and 36 bytes of the body, 0xac7e2cbd, one bit off
+06 00 00 00 00 00 00 00   # SHAPES 6.3 field 8 body, an entry: its index, u64, 6
+03 00 00 00 00 00 00 00   # SHAPES 6.3 field 8 body, an entry: its term, u64, 3
+03                        # SHAPES 6.3 field 8 body, an entry: its type, u8, 3, a joint change
+02                        # SHAPES 7.4 a joint change: its count of changes, u8, 2
+00                        # SHAPES 7.4 a joint change: change 1 kind, u8, 0
+88 77 66 55 44 33 22 11   # SHAPES 7.4 a joint change: change 1 peer id, u64
+00                        # SHAPES 7.4 a joint change: change 2 kind, u8, 0
+11 22 33 44 55 66 77 88   # SHAPES 7.4 a joint change: change 2 peer id, u64

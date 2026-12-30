@@ -169,6 +169,9 @@ impl Journal {
                 let e = Entry { index: *index, term: *term, batch: (!batch.is_empty()).then_some(batch.as_slice()) };
                 put_entry(&mut self.bytes, row.chain, &row.group, &e);
             }
+            RowBody::Member { index, term, change } => {
+                wire::rows::put_member(&mut self.bytes, row.chain, &row.group, *index, *term, *change);
+            }
             RowBody::Hard { term, vote, commit } => {
                 let body: Vec<u8> = [term, vote, commit].iter().flat_map(|v| v.to_le_bytes()).collect();
                 put_row(
@@ -233,8 +236,8 @@ impl Journal {
     }
 
     /// An entry row's resource, group, index, term and batch, read from its
-    /// bytes; none for a row of another kind. The row is not checked: a
-    /// rotten one reads as it is.
+    /// bytes, a config change's batch empty; none for a row of another
+    /// kind. The row is not checked: a rotten one reads as it is.
     fn part(&self, chain: u64) -> Option<Part<'_>> {
         let raw = self.raw(chain)?;
         let (head, body) = raw.split_at_checked(ix64(u64::from(ROW_HEAD)))?;
@@ -246,6 +249,8 @@ impl Journal {
         let (fields, batch) = body.split_at_checked(17)?;
         let index = u64::from_le_bytes(fields.get(..8)?.try_into().ok()?);
         let term = u64::from_le_bytes(fields.get(8..16)?.try_into().ok()?);
+        let config = matches!(fields.get(16), Some(&(wire::rows::MEMBER | wire::rows::JOINT)));
+        let batch = if config { &[] } else { batch };
         Some((resource, group, (index, term), batch))
     }
 
@@ -347,26 +352,7 @@ impl Journal {
 /// kind's fields, so a batch gone bad reads as it is.
 #[must_use]
 pub fn node_row(raw: &[u8]) -> Option<kernel::Row> {
-    let mut r = wire::Reader::new(raw);
-    let row = r.journal_row().ok()?;
-    let body = match row.kind {
-        kind::ENTRY => {
-            let e = row.entry()?;
-            RowBody::Entry { index: e.index, term: e.term, batch: e.batch.map(<[u8]>::to_vec).unwrap_or_default() }
-        }
-        kind::TERM_VOTE => {
-            let f = |k: u64| {
-                row.body.get(ix64(k * 8)..ix64(k * 8 + 8)).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes)
-            };
-            RowBody::Hard { term: f(0)?, vote: f(1)?, commit: f(2)? }
-        }
-        kind::CUT => {
-            let kept = row.body.get(8..16).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes)?;
-            RowBody::Cut { from: kept + 1 }
-        }
-        _ => return None,
-    };
-    Some(kernel::Row { chain: row.chain, group: row.group, body })
+    kernel::Row::of(&wire::Reader::new(raw).log_row().ok()?)
 }
 
 /// One group's record offsets, for a cut row's field 1: the last offset
@@ -386,6 +372,16 @@ impl Kept {
     fn through(&self, index: u64) -> u64 {
         self.above.iter().rev().find(|(i, _)| *i <= index).map_or(self.base.1, |(_, o)| *o)
     }
+
+    /// Entry `index`, of `batch`, empty for Raft's own entry or a member
+    /// change: it replaces the entries from its index up.
+    fn entry(&mut self, index: u64, batch: &[u8]) {
+        self.batch |= !batch.is_empty();
+        let before = self.through(index.saturating_sub(1));
+        self.above.retain(|(i, _)| *i < index);
+        let through = last_offset(batch).unwrap_or(before);
+        self.above.push_back((index, through));
+    }
 }
 
 /// Each group's offsets, kept as rows go by.
@@ -404,13 +400,8 @@ impl Offsets {
     fn see(&mut self, row: &kernel::Row) {
         let k = self.0.entry((row.group.resource, row.group.group)).or_default();
         match &row.body {
-            RowBody::Entry { index, batch, .. } => {
-                k.batch |= !batch.is_empty();
-                let before = k.through(index.saturating_sub(1));
-                k.above.retain(|(i, _)| i < index);
-                let through = last_offset(batch).unwrap_or(before);
-                k.above.push_back((*index, through));
-            }
+            RowBody::Entry { index, batch, .. } => k.entry(*index, batch),
+            RowBody::Member { index, .. } => k.entry(*index, &[]),
             RowBody::Cut { from } => k.above.retain(|(i, _)| i < from),
             RowBody::Hard { commit, .. } => {
                 while k.above.front().is_some_and(|(i, _)| i <= commit) {
@@ -526,8 +517,27 @@ mod tests {
         assert!(!j.rot(0) && !j.rot(3));
         let mut r = wire::Reader::new(j.bytes());
         assert!(r.journal_segment().is_ok());
-        let batch = r.journal_row().ok().and_then(|x| x.entry()).and_then(|e| e.batch);
+        let batch = r.log_row().ok().and_then(|x| x.entry()).and_then(|e| e.batch);
         assert_eq!(batch, Some(&[b'a', b'b', b'c' ^ 0xff][..]));
+    }
+
+    /// A config change's row, simple or joint or the leave, reads as an
+    /// entry with no batch, as `#sessions`' monitor takes its entries: the
+    /// change's bytes are no batch.
+    #[test]
+    fn a_config_change_s_row_has_no_batch() {
+        use wire::rows::{Change, Conf, MemberChange};
+        let mut j = Journal::default();
+        segment(&mut j, 1, [1; 16]);
+        let simple = Conf::Simple(MemberChange { change: Change::Learner, peer: 5 });
+        for (k, change) in [simple, Conf::Enter([5, 6]), Conf::Leave].into_iter().enumerate() {
+            let chain = j.next();
+            let index = 4 + u64::try_from(k).unwrap();
+            let body = RowBody::Member { index, term: 2, change };
+            j.put_node_row(&kernel::Row { chain, group: Group { resource: [1; 16], group: 0 }, body });
+            assert_eq!(j.batch(chain), Some(&[][..]), "{change:?}");
+            assert_eq!(j.row(chain).map(|r| (r.index, r.term)), Some((index, 2)));
+        }
     }
 
     #[test]
@@ -565,7 +575,7 @@ mod tests {
             assert_eq!((seg.header.epoch, seg.header.member, seg.reserve), (life, [7; 16], false));
             assert_eq!(seg.first, [1, 3, 3][ix64(life - 1)]);
             while r.rest().first().is_some_and(|&b| b != wire::file::MAGIC[0]) {
-                let row = r.journal_row().expect("a row");
+                let row = r.log_row().expect("a row");
                 assert_eq!(row.kind, kind::ENTRY);
                 let e = row.entry().expect("an entry");
                 seen.push((row.chain, row.group.group, e.index, e.batch.unwrap_or_default().to_vec()));
@@ -651,7 +661,7 @@ mod tests {
             let seg = r.journal_segment().expect("a segment");
             chains.push(seg.first);
             while r.rest().first().is_some_and(|&b| b != wire::file::MAGIC[0]) {
-                chains.push(r.journal_row().expect("a row").chain);
+                chains.push(r.log_row().expect("a row").chain);
             }
         }
         assert_eq!(chains, [1, 1, 2, 3, 4, 5, 4, 4, 5], "the lost rows' bytes stay in life 1's segment");

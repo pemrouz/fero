@@ -585,6 +585,9 @@ pub(crate) struct Srv {
     pub(crate) next_link: u32,
     /// Node's links, each its world link.
     pub(crate) ends: BTreeMap<u32, u32>,
+    /// Node's member links of this life, gone ones too: a thread may step
+    /// a frame of one, or its part, after the link went.
+    members: BTreeSet<u32>,
     /// The resources whose kind 10 a take has given in this life.
     pub(crate) opened: BTreeSet<u64>,
     /// Node's links given `LinkUp`.
@@ -665,8 +668,8 @@ pub struct Counters {
     pub restores: u64,
     pub backs: u64,
     /// Under `group`, the hand-offs of each form of kind 23 a Node stepped,
-    /// by the form's number, 1 to 25 (spec/SHELL.md 2.15).
-    pub hands: [u64; 26],
+    /// by the form's number, 1 to 26 (spec/SHELL.md 2.15).
+    pub hands: [u64; 27],
     /// Tables of the directory host its machine's crash ended.
     pub host_ends: u64,
     /// The client links' credit and sockets (`full_credit.rs`).
@@ -760,6 +763,8 @@ pub struct FullWorld {
     again: Vec<(u32, u32, Msg)>,
     /// This seed's machines: their names, changes and kills.
     pub machines: Machines,
+    /// The config monitors' state (`full_voters.rs`).
+    pub(crate) configs: crate::full_voters::Configs,
     /// The soft directory, in a configuration that runs one.
     pub(crate) dirs: crate::full_directory::Dirs,
     /// The store and each machine's id files (spec/HEAL.md 2.3).
@@ -814,6 +819,7 @@ impl FullWorld {
             fresh: BTreeMap::new(),
             again: Vec::new(),
             machines: Machines::default(),
+            configs: crate::full_voters::Configs::default(),
             dirs: crate::full_directory::Dirs::default(),
             objects: crate::full_found::Objects::default(),
             pacing: crate::full_credit::Pacing::default(),
@@ -1048,6 +1054,7 @@ impl FullWorld {
     /// A new life of `server`: a new seed, and its first kernel thread,
     /// which holds every group under `one` and is the front under `group`.
     fn new_life(&mut self, server: u32, now: u32) {
+        self.configs.churned(server);
         let s = &mut self.servers[ix(server)];
         s.life += 1;
         (s.life_seed, _) = life_seed_of(self.seed, server, s.life);
@@ -1090,7 +1097,7 @@ impl FullWorld {
         assert!(thread < TRAP_THREADS, "monitor: world: server {server}'s life made more than {TRAP_THREADS} threads");
         let (_, seed) = life_seed_of(self.seed, server, s.life);
         let member = member_id(self.machines.name(server));
-        self.machines.made(server, self.cfg.names());
+        self.machines.made(server);
         let d = raft_dials(s.first, self.setting, self.cfg.ping_ms);
         let raft = kernel::Dials { memory_cap: self.memory_cap.unwrap_or(d.memory_cap), ..d };
         let mut node = Node::new(&NodeOpts {
@@ -1145,7 +1152,6 @@ impl FullWorld {
     /// its monitors, then what it handed out.
     pub(crate) fn node_step(&mut self, server: u32, thread: u32, input: NodeIn<'_>, room: u64, out: &mut Out<'_, Msg>) {
         self.arm();
-        self.machines.voters_started();
         self.told(server, thread, &input);
         let kind = kind_of(&input);
         let seen = Seen::of(&input);
@@ -1168,11 +1174,13 @@ impl FullWorld {
                 .collect()
         };
         // A member frame's bytes, for the `journal` monitor's check of its
-        // pointer form after the step (R12).
-        // Of one taken in part, the part (SHAPES 10.4, kind 25).
+        // pointer form after the step (R12) and `promote-now`'s answers, on
+        // a link gone since too. Of one taken in part, the part (SHAPES
+        // 10.4, kind 25).
+        let members = &self.servers[ix(server)].members;
         let member_frame = match &input {
-            NodeIn::Frame { link, bytes } if roles.get(link) == Some(&Role::Member) => Some(bytes.to_vec()),
-            NodeIn::Part { link, list, bytes } if roles.get(link) == Some(&Role::Member) => {
+            NodeIn::Frame { link, bytes } if members.contains(link) => Some(bytes.to_vec()),
+            NodeIn::Part { link, list, bytes } if members.contains(link) => {
                 let mut part = Vec::new();
                 wire::tape::part_of(bytes, list, &mut part).expect("a frame routed in part has the messages listed");
                 Some(part)
@@ -1218,6 +1226,7 @@ impl FullWorld {
         out.trace.u64(tape.digest());
         let role = |l: u32| roles.get(&l).copied();
         self.monitor.step((server, thread), &seen, waiting, nout, node, &role);
+        self.configs_step(server, thread, member_frame.as_deref());
         if self.setting == Setting::One {
             self.start_copies(server);
         }
@@ -1359,24 +1368,6 @@ impl FullWorld {
             }
         }
         self.counters.gains = self.monitor.leads_seen();
-    }
-
-    /// `durable` (spec/SHELL.md 5.1): an entry a copy applied, of group
-    /// `key` at `index` in `term`, is flushed on a majority of the names,
-    /// each read at its first machine, which keeps its flush when killed
-    /// (spec/HEAL.md 5.1). Checked at each apply, crash and seed's end.
-    ///
-    /// # Panics
-    /// `monitor: durable: ...` when it is not.
-    fn durable(&self, key: ([u8; 16], u16), index: u64, term: u64) {
-        let held = |d: &Store| d.flushed.get(&key).and_then(|l| l.entries.get(&index)).is_some_and(|e| e.0 == term);
-        let names = self.cfg.names();
-        let n = len64(&self.store.iter().take(ix(names)).filter(|d| held(d)).collect::<Vec<_>>());
-        assert!(
-            2 * n > u64::from(names),
-            "monitor: durable: group {} index {index} of term {term}, applied, is in the flushed log of {n} of {names} servers",
-            key.1,
-        );
     }
 
     /// The view of each copy up on `server`, on `thread` alone when it
@@ -1929,7 +1920,9 @@ impl FullWorld {
             s.next_link += 1;
             let wl = self
                 .new_link([EndAt::Server { server, link: Some(nl) }, EndAt::Server { server: peer, link: None }], true);
-            self.servers[ix(server)].ends.insert(nl, wl);
+            let s = &mut self.servers[ix(server)];
+            s.ends.insert(nl, wl);
+            s.members.insert(nl);
             out.trace.u8(T_DIAL);
             out.trace.varint(u64::from(wl));
             out.trace.varint(u64::from(server));
@@ -1970,6 +1963,9 @@ impl FullWorld {
         s.next_link += 1;
         l.ends[1] = EndAt::Server { server, link: Some(nl) };
         s.ends.insert(nl, wl);
+        if l.member {
+            s.members.insert(nl);
+        }
         self.say_hello(server, nl, wl, out);
     }
 
@@ -2529,7 +2525,13 @@ impl FullWorld {
             if *opened.get_or_insert(n) != n {
                 return Some(format!("server {k} has not opened every resource"));
             }
-            for (group, at, _) in copies {
+            // A copy no config names, as a placed machine's before it is
+            // added, holds nothing yet (spec/HEAL.md 5.1).
+            let peer = self.machines.peer_id(k);
+            let s = &self.servers[ix(k)];
+            let named =
+                |g: &([u8; 16], u16)| s.threads.iter().any(|t| t.node.config(*g).is_some_and(|c| c.names(peer)));
+            for (group, at, _) in copies.into_iter().filter(|c| named(&c.0)) {
                 match last.get(&group) {
                     Some(&(other, a)) if a != at => {
                         return Some(format!("group {}: server {other} applied {a}, server {k} {at}", group.1));
@@ -2637,7 +2639,7 @@ impl FullWorld {
             let number = number.expect("monitor: flow: a reader's resource is open");
             let held = s.holder(number, w.group).and_then(|n| n.group(number, w.group));
             let applied = held.expect("an open resource has two groups").0.applied();
-            let has = |i: u64| self.entry_data(k, w.id, w.group, i).is_some_and(|e| !e.is_empty());
+            let has = |i: u64| self.entry_data(k, w.id, w.group, i).is_some_and(|e| !e.is_empty() && !system_only(&e));
             let last = (1..=applied).rev().find(|&i| has(i)).unwrap_or(0);
             assert!(
                 w.last == last,
@@ -3047,6 +3049,7 @@ impl World for FullWorld {
         self.applied.clear();
         self.trap.fill(0);
         self.machines.reset(&self.cfg, seed);
+        self.configs = crate::full_voters::Configs::default();
         self.objects.reset(self.cfg.servers);
         self.directory_reset();
         self.pacing.reset(&self.cfg, seed);
@@ -3147,6 +3150,7 @@ impl World for FullWorld {
 
     fn crash(&mut self, server: u32) {
         self.counters.crashes += 1;
+        self.configs.churned(server);
         // What it had to send again is lost with it.
         self.again.retain(|(from, _, _)| *from != server);
         self.directory_crash(server);
@@ -3192,6 +3196,7 @@ impl World for FullWorld {
         s.places.clear();
         s.opened.clear();
         s.ends.clear();
+        s.members.clear();
         s.upped.clear();
         s.woke = false;
         s.hub = Hub::default();

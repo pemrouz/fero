@@ -67,7 +67,10 @@
 //! one a processor this process may use when unset; any other value, a T
 //! under 2, or a T with `one` or `group` stops it with status 2.
 //! `FERO_BARE_MORE=<name>[,<name>...]` opens those resources too, after
-//! the first, in that order, under any setting.
+//! the first, in that order, under any setting. Each line `voters` on the
+//! standard input prints, from call 4 (SHAPES 10.5), `voters` and for
+//! each group row `<group>:<voters>/<learners>:<role>`, its config's
+//! counts and `lead` or `follow`.
 //! Under `group` and `shared` it prints `seats <number> <k> <k>` once a
 //! resource is open, its number and its groups' two threads, and the meter
 //! prints a line a kernel thread, `meter thread=<k> group=<g> at=<ns> ...`,
@@ -124,6 +127,27 @@ mod linux {
         let mut out = io::stdout().lock();
         let _ = writeln!(out, "{line}");
         let _ = out.flush();
+    }
+
+    /// Call 4's group rows, a `voters` line: each row's group, its
+    /// config's voter and learner counts, its last two bytes, and whether
+    /// this server leads it, its role byte (SHAPES 10.5).
+    fn say_voters(s: &Server, room: Room) -> Room {
+        let a = s.call(Call::Health(room));
+        let room = a.room.expect("health lends its room back");
+        let mut r = wire::Reader::new(room.filled(a.line));
+        let mut line = String::from("voters");
+        while let (Ok(kind), Ok(len)) = (r.u8(), r.varint()) {
+            let Ok(body) = r.take(len) else { break };
+            if let (wire::line::health::GROUP, Some(g), Some(&role), [.., v, l]) =
+                (kind, body.get(16..18), body.get(18), body)
+            {
+                let role = if role == 1 { "lead" } else { "follow" };
+                line.push_str(&format!(" {}:{v}/{l}:{role}", u16::from_le_bytes([g[0], g[1]])));
+            }
+        }
+        say(&line);
+        room
     }
 
     fn usage() -> ! {
@@ -237,6 +261,8 @@ mod linux {
         let views = Arc::new(Mutex::new(s.views()));
         let seen = Arc::clone(&views);
         let grouped = threads != tape::Threads::One;
+        let voters = Arc::new(AtomicBool::new(false));
+        let asked = Arc::clone(&voters);
         thread::spawn(move || {
             // Read in small pieces, a line kept to its first 16 bytes, so
             // input with no line end costs no room.
@@ -254,6 +280,7 @@ mod linux {
                                 say("timing");
                             }
                         }
+                        asked.fetch_or(line.trim_ascii() == b"voters", Ordering::AcqRel);
                         if line.trim_ascii() == b"meter" && meter.is_some() {
                             let at = clock::steady_ns();
                             let vs = seen.lock().map(|v| v.clone()).unwrap_or_default();
@@ -342,6 +369,9 @@ mod linux {
             }
             if woke {
                 let _ = s.turn(&mut room);
+            }
+            if voters.swap(false, Ordering::AcqRel) {
+                room = say_voters(&s, room);
             }
             let st = s.stats();
             for (g, was) in leads.iter_mut().enumerate() {

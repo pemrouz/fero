@@ -386,17 +386,21 @@ test('the log is read strictly: another group, a gap in the offsets, bytes after
   assert.throws(() => foldOf([{ time: 1, records: [change(2, S1, 1, 'p3', 5), change(2, S1, 2, 'p3', 6)] }]), (e: unknown) => e instanceof LogFault && /sequence 2 after 2/.test(e.message))
 })
 
-test('the log steps over the home group\'s first entry, system records alone, which no reader is handed; its records count in the offsets', () => {
+test('the log steps over system batches, records alone, which no reader is handed; their records count in the offsets', () => {
   const after = G0.map((b, i) => ({ ...b, base: 4 + i }))
   const log = readLog('orders', ID, 0, joined(systemBatch(0, 1, 900, 3), logBytes(0, after)))
   assert.deepEqual(log.records.map((r) => [r.at, r.batch, r.row]), [[0, 1, 'p3'], [1, 2, 'p3']])
   assert.deepEqual(log.times, [900, 1000, 1010])
+  // A group's opening, and growth's placement and group records after data batches, in either group (spec/HEAL.md 2.3, 2.4).
+  const g1 = G1.map((b, i) => ({ ...b, base: 2 + i }))
+  assert.deepEqual(readLog('orders', ID, 1, joined(systemBatch(1, 1, 900, 1), logBytes(1, g1))).records.map((r) => [r.at, r.batch, r.row]), [[0, 1, 'p0'], [1, 2, 'p0']])
+  const later = readLog('orders', ID, 0, joined(logBytes(0, [G0[0] as BatchIn]), systemBatch(0, 2, 1005, 2), logBytes(0, [{ ...(G0[1] as BatchIn), base: 4 }])))
+  assert.deepEqual(later.records.map((r) => [r.at, r.batch, r.row]), [[0, 0, 'p3'], [1, 2, 'p3']])
+  assert.deepEqual(later.times, [1000, 1005, 1010])
   const fault = (group: number, bytes: Uint8Array, text: RegExp): void => {
     assert.throws(() => readLog('orders', ID, group, bytes), (e: unknown) => e instanceof LogFault && text.test(e.message))
   }
-  // In another group's log, after a data batch, or beside a data record, it does not read.
-  fault(1, systemBatch(1, 1, 900, 3), /batch 0 does not read: .*record kind 4/)
-  fault(0, joined(logBytes(0, [G0[0] as BatchIn]), systemBatch(0, 2, 1005, 3)), /batch 1 does not read: .*record kind 4/)
+  // Beside a data record, or out of the offsets, it does not read.
   fault(0, systemBatch(0, 1, 900, 3, [change(1, S1, 1, 'p3', 5)]), /batch 0 does not read: .*system records beside others/)
   fault(0, joined(systemBatch(0, 1, 900, 3), logBytes(0, G0)), /batch 1 starts at offset 1, after one that ends at 4/)
 })

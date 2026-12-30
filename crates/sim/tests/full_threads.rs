@@ -57,11 +57,11 @@ fn each_setting_gives_its_own_trace_whatever_ran_before() {
 #[test]
 fn the_first_seeds_keep_their_recorded_lines_a_thread_a_group() {
     let want = [
-        (FullConfig::BASE, false, "base 1 18547 7c5bb798b83405d6 heal 24 crashes 5 cuts 8 lost 605 gains 17"),
-        (FullConfig::SOLO, false, "solo 1 1962 8a642dfe22a0d3d2 heal 4 crashes 5 cuts 0 lost 34 gains 11"),
-        (FullConfig::BASE, true, "base 1 16332 bcfddb565275baed heal 10 crashes 12 cuts 7 lost 512 gains 24"),
+        (FullConfig::BASE, false, "base 1 18149 876c22399ee75529 heal 9 crashes 9 cuts 7 lost 667 gains 20"),
+        (FullConfig::SOLO, false, "solo 1 1892 cf2a25cd971c8568 heal 2 crashes 3 cuts 0 lost 17 gains 8"),
+        (FullConfig::BASE, true, "base 1 19662 b739d0a362093118 heal 10 crashes 5 cuts 7 lost 646 gains 17"),
     ];
-    for (cfg, readers, line) in want {
+    let got = want.iter().map(|&(cfg, readers, _)| {
         let (mut e, mut d) = world(cfg, Setting::Group);
         if readers {
             e.world_mut().set_ring_cap(1);
@@ -69,12 +69,13 @@ fn the_first_seeds_keep_their_recorded_lines_a_thread_a_group() {
         }
         let o = run_full_seed(&mut e, &mut d, 1);
         let c = e.world().counters;
-        let got = format!(
+        format!(
             "{} 1 {} {:016x} heal {} crashes {} cuts {} lost {} gains {}",
             cfg.name, o.events, o.hash, c.heal, c.crashes, c.cuts, c.lost, c.gains
-        );
-        assert_eq!(got, line, "readers {readers}");
-    }
+        )
+    });
+    // All three at once, so a change that moves them shows each.
+    assert_eq!(got.collect::<Vec<_>>(), want.map(|w| w.2));
 }
 
 /// Seeds 1 to 30 of `base` step the forms these clients reach: who leads a

@@ -1,0 +1,34 @@
+Take nolook: violated (Kept, 9 states in the trace); 634 generated, 265 distinct; 1 s
+Take noorder: violated (Kept, 9 states in the trace); 1384 generated, 475 distinct; 1 s
+Wipe noword: violated (Kept, 8 states in the trace); 900 generated, 347 distinct; 2 s
+Take ok: pass; 297728 generated, 85184 distinct; 3 s
+Take reach: violated (Reach, 14 states in the trace); 11095 generated, 3925 distinct; 1 s
+Wipe word: pass; 1184397 generated, 287944 distinct; 7 s
+Share nobegun2: violated (Kept, 16 states in the trace); 65087 generated, 19934 distinct; 3 s
+Share nodead: violated (Kept, 10 states in the trace); 6047 generated, 1948 distinct; 1 s
+Share nolook: violated (Kept, 12 states in the trace); 5570 generated, 1994 distinct; 1 s
+Share noretry2: pass; 5285370 generated, 1306703 distinct; 79 s
+Share ok2: pass; 5285370 generated, 1306703 distinct; 76 s
+Share ok3: pass; 1864169 generated, 400031 distinct; 44 s
+Share reach: violated (Reach, 18 states in the trace); 355653 generated, 91020 distinct; 9 s
+ShareWipe nostop: violated (Kept, 10 states in the trace); 8404 generated, 3175 distinct; 1 s
+ShareWipe noword: violated (Kept, 15 states in the trace); 183191 generated, 62615 distinct; 5 s
+ShareWipe word: pass; 13655229 generated, 3003805 distinct; 239 s
+Speak led_nolook: violated (Agree, 25 states in the trace); 2838900 generated, 786066 distinct; 41 s
+Speak led_noreadlook: violated (NotStale, 22 states in the trace); 10342980 generated, 2331118 distinct; 117 s
+Speak led_ok: pass; 26912056 generated, 5450558 distinct; 363 s
+Speak led_reach: violated (Reach, 18 states in the trace); 529418 generated, 150515 distinct; 9 s
+search look.py: stat hold-(n+1) first | clean the lowest first | 252 states | fine
+search look.py: stat hold-(n+1) first | clean the highest first | 276 states | BROKEN
+search look.py: stat hold-n first | clean the lowest first | 244 states | BROKEN
+search look.py: stat hold-n first | clean the highest first | 252 states | BROKEN
+search names.py: list again after the make: False| holds left below its own: 0 | 553987 states | BROKEN in 19 steps
+search names.py: list again after the make: False| holds left below its own: 1 | 1720176 states | BROKEN in 23 steps
+search names.py: list again after the make: True | holds left below its own: 0 | 9484042 states | fine
+search names.py: list again after the make: True | holds left below its own: 1 | 4679100 states | fine
+search ranges.py: own lines begin after the last line written | 48366 states | BROKEN in 16 steps
+search ranges.py: own lines begin after the last line queued | 857059 states | fine
+search wipe.py: log file asked after | table first | 44 states | BROKEN in 6 steps
+search wipe.py: log file asked after | log first | 19 states | BROKEN in 6 steps
+search wipe.py: log file asked round | table first | 109 states | fine
+search wipe.py: log file asked round | log first | 39 states | fine

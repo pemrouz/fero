@@ -1,6 +1,6 @@
 //! The full-stack world's machines as a set that changes (spec/HEAL.md 5.1):
 //! the changes a configuration's seeds make to it, the name each machine
-//! runs under, and the `voters` monitor.
+//! runs under, and the `new-peer` monitor.
 //!
 //! A machine is one endpoint of the fake network with one dir. Its name is
 //! the member it runs as: the number whose id ([`crate::full::member_id`])
@@ -17,8 +17,10 @@
 //! sent under that id, which a follower forwards to its leader as it came;
 //! and none is sent one to a peer id (field 3) that is another machine's:
 //! the machine at the member link's other end. Read as `frames` reads the
-//! verb, in the sender's step, so a wiped dir back under its old name is
-//! red before it takes the message ([`Machines::sent`]).
+//! verb, in the sender's step ([`Machines::sent`]); and after each step no
+//! Node's table names a member link's far machine by another machine's
+//! peer id, so a wiped dir back under its old name is red at the step that
+//! takes its `HELLO`, before any Raft message names it.
 //!
 //! The world gives a Node its hosts in one of two forms ([`Form`]): its
 //! own, each founder's peer id and disk id, as the world makes every dir;
@@ -27,16 +29,8 @@
 //! (`io/src/hosts.rs`, spec/HEAL.md 2.1). A replay makes the world's form
 //! alone.
 //!
-//! `voters` (spec/HEAL.md 5.1; growth.1, .2, .5 and healing-self.2, .5,
-//! .7, .9, .15), read from the members a Node is made with, which every
-//! copy of that Node holds as its config's voters:
-//! 1. each voter of a copy's config is a name a machine has started under.
-//!    Nothing changes a life's members, and a name once started stays so,
-//!    so this is read at each Node's first step: the same as after every
-//!    step ([`Machines::voters_started`]);
-//! 2. at a seed's end, after every other monitor: three voters, or every
-//!    live machine while fewer than three live, none the name of a machine
-//!    killed for good ([`Machines::end`]).
+//! `voters` reads each copy's config, its peers' machines named here
+//! ([`Machines::machine_of`]); it is `full_voters.rs`'s.
 
 use crate::exec::Change;
 use crate::full::{member_id, FullConfig, FullWorld, Link, ADDRESSES};
@@ -173,9 +167,6 @@ pub struct Machines {
     pub disks: Disks,
     started: Vec<bool>,
     gone: Vec<bool>,
-    /// `voters` (1): each Node made and not yet stepped: its machine and
-    /// how many names it was made with.
-    made: Vec<(u32, u32)>,
     /// `new-peer`: each peer id a Raft message named so far, and its
     /// machine.
     peers: Vec<(u64, u32)>,
@@ -191,7 +182,6 @@ impl Machines {
         self.names = (0..n).collect();
         self.changes.clear();
         self.gone = vec![false; ix(n)];
-        self.made.clear();
         self.peers.clear();
         self.asked.clear();
         self.disks = Disks::plan(cfg, seed);
@@ -271,32 +261,39 @@ impl Machines {
         }
     }
 
-    /// A Node of `machine` made with `members` names, the voters of each
-    /// of its copies' configs: its machine has started.
-    pub(crate) fn made(&mut self, machine: u32, members: u32) {
+    /// A Node of `machine` made: its machine has started.
+    pub(crate) fn made(&mut self, machine: u32) {
         self.started[ix(machine)] = true;
-        self.made.push((machine, members));
     }
 
-    /// `voters` (1), before any Node's step: the Nodes made since are read.
-    ///
-    /// # Panics
-    /// `monitor: voters: ...` at a voter no machine has started under.
-    pub(crate) fn voters_started(&mut self) {
-        if self.made.is_empty() {
-            return;
+    /// Whether a machine has started.
+    #[must_use]
+    pub fn started(&self, machine: u32) -> bool {
+        self.started[ix(machine)]
+    }
+
+    /// A machine's peer id as its Node is given it: its name's number from
+    /// 1 under the world's form ([`crate::full::members`]), its name's
+    /// member id on its own disk under `io`'s.
+    #[must_use]
+    pub fn peer_id(&self, machine: u32) -> u64 {
+        let name = self.name(machine);
+        match self.form {
+            Form::World => u64::from(name) + 1,
+            Form::Io => kernel::members::peer_id(&member_id(name), &disk_id(machine)),
         }
-        let n = len32(&self.names);
-        let started = |v: u32| (0..n).any(|k| self.started[ix(k)] && self.name(k) == v);
-        for &(machine, members) in &self.made {
-            if let Some(v) = (0..members).find(|&v| !started(v)) {
-                panic!(
-                    "monitor: voters: machine {machine}'s copies hold voter {}, the peer of no machine started",
-                    u64::from(v) + 1
-                );
-            }
-        }
-        self.made.clear();
+    }
+
+    /// The machine whose peer id is `peer`, started or not.
+    #[must_use]
+    pub fn machine_of(&self, peer: u64) -> Option<u32> {
+        (0..len32(&self.names)).find(|&k| self.peer_id(k) == peer)
+    }
+
+    /// Whether `peer` is the peer of a machine that has started.
+    #[must_use]
+    pub fn started_peer(&self, peer: u64) -> bool {
+        self.machine_of(peer).is_some_and(|k| self.started[ix(k)])
     }
 
     /// `new-peer`: peer id `peer` is machine `machine`'s; `how` says how
@@ -329,36 +326,6 @@ impl Machines {
             self.asked.push((far, from));
         }
     }
-
-    /// `voters` (2), at a seed's end: each live machine's copies hold
-    /// `members` names as their voters. Gives what is wrong, in words.
-    #[must_use]
-    pub fn end(&self, members: u32) -> Option<String> {
-        let n = len32(&self.names);
-        let live: Vec<u32> = (0..n).filter(|&k| !self.gone[ix(k)] && self.started[ix(k)]).collect();
-        let first = *live.first()?;
-        let killed = |v: u32| (0..n).find(|&k| self.gone[ix(k)] && self.name(k) == v);
-        if let Some((v, k)) = (0..members).find_map(|v| killed(v).map(|k| (v, k))) {
-            return Some(format!(
-                "monitor: voters: at the end machine {first}'s copies hold voter {}, the peer of machine {k}, killed \
-                 for good",
-                u64::from(v) + 1
-            ));
-        }
-        let want = len32(&live).min(3);
-        if members != want {
-            return Some(format!(
-                "monitor: voters: at the end machine {first}'s copies hold {members} voters, with {} machines live: want {want}",
-                live.len()
-            ));
-        }
-        if let Some(k) = live.iter().find(|&&k| self.name(k) >= members).filter(|_| want < 3) {
-            return Some(format!(
-                "monitor: voters: at the end live machine {k} is not a voter, with fewer than three live"
-            ));
-        }
-        None
-    }
 }
 
 impl Link {
@@ -369,9 +336,18 @@ impl Link {
 }
 
 impl FullWorld {
-    /// `new-peer` on the Raft messages machine `server`'s step sent, as
-    /// `frames` read them.
+    /// `new-peer` after a step of machine `server`: the peer id each of
+    /// its Nodes' tables gives the machine at a member link's other end,
+    /// then the Raft messages the step sent, as `frames` read them.
     pub(crate) fn new_peers(&mut self, server: u32) {
+        let s = &self.servers[ix(server)];
+        for (&link, wl) in &s.ends {
+            let Some(far) = self.links.get(wl).map(|l| l.far(server)).filter(|&f| f != server) else { continue };
+            for peer in s.threads.iter().filter_map(|t| t.node.link_peer(link)) {
+                let how = || format!("machine {server}'s table names it for its link to machine {far}");
+                self.machines.peer(peer, far, &how);
+            }
+        }
         if self.monitor.raft_heads.is_empty() {
             return;
         }
@@ -443,51 +419,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "monitor: voters: machine 0's copies hold voter 2, the peer of no machine started")]
-    fn a_voter_not_started_is_red() {
-        let mut g = seeded(&FullConfig::GROW, 1);
-        g.made(0, 3);
-        g.voters_started();
-    }
-
-    #[test]
-    fn voters_all_started_are_green() {
-        let mut g = seeded(&FullConfig::GROW, 1);
-        for (machine, members) in [(0, 1), (1, 2), (0, 2), (2, 3), (1, 3)] {
-            g.made(machine, members);
-            g.voters_started();
-        }
-        // Nodes made together are read together: machine 0's first step
-        // comes once machine 1 has started too.
-        let mut h = seeded(&FullConfig::GROW, 1);
-        h.made(1, 2);
-        h.made(0, 2);
-        h.voters_started();
-    }
-
-    #[test]
-    fn the_end_wants_three_voters_none_killed() {
-        let mut b = seeded(&FullConfig::BASE, 1);
-        (0..3).for_each(|k| b.made(k, 3));
-        assert_eq!(b.end(3), None);
-        let mut s = seeded(&FullConfig::SOLO, 1);
-        s.made(0, 1);
-        assert_eq!(s.end(1), None, "one live machine, one voter");
-        let mut h = seeded(&FullConfig::HEAL, 1);
-        (0..4).for_each(|k| h.made(k, 4));
-        assert!(h.end(4).is_some_and(|t| t.contains("4 voters, with 4 machines live: want 3")), "{:?}", h.end(4));
-        h.kill(2);
-        let red = h.end(4).expect("a killed machine's peer is a voter");
-        assert!(red.contains("hold voter 3, the peer of machine 2, killed for good"), "{red}");
-        assert_eq!(h.end(3).map(|t| t.contains("voter 3")), Some(true));
-        // Put right: three voters, none killed (the names of machines 0, 1, 3).
-        let mut put = seeded(&FullConfig::HEAL, 1);
-        (0..4).for_each(|k| put.made(k, 3));
-        put.kill(3);
-        assert_eq!(put.end(3), None);
-    }
-
-    #[test]
     #[should_panic(expected = "monitor: new-peer: peer 2 is machine 1's, and machine 0 sent a Raft message to it on \
                                a link to machine 3")]
     fn new_peer_fails_a_peer_id_on_a_second_machine() {
@@ -532,17 +463,6 @@ mod tests {
             w.peer(peer, machine, &String::new);
         }
         assert_eq!(w.peers, [(1, 0), (2, 1), (4, 3)]);
-    }
-
-    #[test]
-    fn the_end_wants_every_live_machine_while_fewer_than_three() {
-        let mut two = seeded(&FullConfig { servers: 2, ..FullConfig::BASE }, 1);
-        (0..2).for_each(|k| two.made(k, 2));
-        assert_eq!(two.end(2), None);
-        assert!(two.end(1).is_some_and(|r| r.contains("1 voters, with 2 machines live: want 2")));
-        two.kill(1);
-        assert!(two.end(2).is_some_and(|r| r.contains("voter 2, the peer of machine 1")));
-        assert_eq!(two.end(1), None);
     }
 
     /// Member links 5 and 6 up on server 0, from member id 1 on disks

@@ -69,8 +69,15 @@ pub(crate) enum Founds {
 /// log's, fed by group 0's apply, and each group's own.
 #[derive(Debug)]
 pub(crate) struct Homes {
-    home: Home,
-    own: [Own; 2],
+    pub(crate) home: Home,
+    pub(crate) own: [Own; 2],
+}
+
+impl Homes {
+    /// Tables that hold nothing yet.
+    pub(crate) fn new() -> Homes {
+        Homes { home: Home::new(), own: [Own::new(0), Own::new(1)] }
+    }
 }
 
 /// One open waiting for its id.
@@ -171,7 +178,7 @@ fn drawn(seed: &[u8; 16], number: u64) -> [u8; 16] {
 }
 
 /// Each record of `bytes`, whole: its varint length, then that many bytes.
-fn records(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub(crate) fn records(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut r = Reader::new(bytes);
     core::iter::from_fn(move || {
         let from = r;
@@ -274,9 +281,7 @@ impl Node {
             Fact::Apply { entry } => {
                 let fx = &self.fx;
                 let Some(r) = self.resources.get_mut(&number).filter(|_| !fx.system.is_empty()) else { return };
-                let homes = r.homes.get_or_insert_with(|| {
-                    alloc::boxed::Box::new(Homes { home: Home::new(), own: [Own::new(0), Own::new(1)] })
-                });
+                let homes = r.homes.get_or_insert_with(|| alloc::boxed::Box::new(Homes::new()));
                 for rec in records(&fx.system) {
                     let bad = "kernel: a system record a log holds reads (spec/HEAL.md 2.2)";
                     if group == 0 {
@@ -291,6 +296,7 @@ impl Node {
                     r.founds = Founds::Keep;
                     out.stores.push(StoreAsk { resource: number, form: KEEP, name: r.name.clone(), id: r.id });
                 }
+                self.grow_records(number, group, entry.index);
             }
             _ => {}
         }

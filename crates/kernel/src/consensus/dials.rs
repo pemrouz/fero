@@ -49,6 +49,11 @@ pub struct Dials {
     /// so a member link does not fall silent before the first open; off
     /// under the world, whose lines it would move.
     pub ping_idle: bool,
+    /// Whether every member is each copy's voter from the start, as slice
+    /// 1's Raft took them, and no heal is made: on only in the kernel's
+    /// rows that play peers by hand; off, a group starts at its founder
+    /// alone and grows (spec/HEAL.md 2.4, "The config").
+    pub members_vote: bool,
 }
 
 impl Dials {
@@ -72,6 +77,7 @@ impl Default for Dials {
             held: false,
             transfer: None,
             ping_idle: false,
+            members_vote: false,
         }
     }
 }

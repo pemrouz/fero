@@ -1,8 +1,9 @@
 // The committed log of the full-stack world at a seed's end, and the plain fold over it (client
 // DESIGN 5.1). The world gives each group's batches as server 0's copy applied them
 // (`full_log`), read after `finish`, when every copy holds the same rows. Each batch is read
-// strictly by the client's codec, but for the home group's first, whose system records no
-// reader is handed: they are counted and stepped over (`readEntry`). Each record gets its
+// strictly by the client's codec, but for a system batch (the home group's first entry, a
+// group's opening, and growth's placement and group records, spec/HEAL.md 2.3 and 2.4), whose
+// records no reader is handed: they are counted and stepped over (`readEntry`). Each record gets its
 // group, its place in the group's log, its batch's writer time, its slot (its key's, SHAPES 2)
 // and its position: epoch 0, as slice 1 raises no epoch (client DESIGN 2.9), and its slot
 // sequence.
@@ -109,7 +110,7 @@ const HEAD = EMPTY - CRC_LEN
  * One committed batch, read strictly, with its system records counted and stepped over: the log
  * holds them and no reader is handed them (spec/HEAL.md 2.3, "The apply"), so the client's codec
  * refuses them. A batch whose first record is one is read in `readBatch`'s order and must hold
- * them alone, as the home group's first entry does; any other is `readBatch`'s.
+ * them alone, as a system batch does (spec/HEAL.md 2.5); any other is `readBatch`'s.
  */
 export const readEntry = (entry: Uint8Array): Batch & { readonly system: number } => {
   if (!firstIsSystem(entry)) return { ...readBatch(entry), system: 0 }
@@ -159,7 +160,7 @@ export const readLog = (resource: string, id: Uint8Array, group: number, bytes: 
     if (len === 0 || at + len > bytes.length) throw new LogFault(`${resource} group ${group}: a batch of ${len} bytes at ${at} of ${bytes.length}`)
     let b
     try {
-      b = times.length === 0 && group === 0 ? readEntry(bytes.subarray(at, at + len)) : { ...readBatch(bytes.subarray(at, at + len)), system: 0 }
+      b = readEntry(bytes.subarray(at, at + len))
     } catch (e) {
       throw new LogFault(`${resource} group ${group}: batch ${times.length} does not read: ${e instanceof Error ? e.message : String(e)}`)
     }

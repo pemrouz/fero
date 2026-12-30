@@ -873,6 +873,7 @@ impl World {
                 now,
                 voters: &b.voters,
                 learners: &b.learners,
+                joint: false,
                 config_at: b.config_at,
                 applied: c.commit,
                 commit: c.commit,

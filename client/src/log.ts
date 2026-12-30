@@ -7,7 +7,7 @@
 // `SNAP` of no row, its place now; a start the server finds (a version, a count back, a time) by
 // a second, its place. Where a group's part starts or ends at now, this process's later writes to
 // the reader's selection in that group wait in the attempts until its first `SNAP` is in
-// (`Logs.holdOf`, V5-103); a fixed start or end holds none. Then come `DELTA`s, whose records
+// (`Logs.holdOf`, V5-104); a fixed start or end holds none. Then come `DELTA`s, whose records
 // past the reader's place become entries, frozen, made once (`changes.2`; `positions.4`), and an `END end` at its end.
 //
 // What the loop has not taken waits here, an entry for each record and, behind each message's
@@ -49,7 +49,7 @@ export interface Steer<Msg extends string> { readonly 'fero: write this instead'
 export type Version = string & { readonly __fero: 'version' }
 /** A cursor's text, as fero gives it. */
 export type Cursor = string & { readonly __fero: 'cursor' }
-/** A size: a number and a binary unit, 1KB 1,024 bytes (V5-101). */
+/** A size: a number and a binary unit, 1KB 1,024 bytes (V5-102). */
 export type Size = `${number}${'B' | 'KB' | 'MB' | 'GB' | 'TB'}`
 /** A place on any lens. */
 export type Place = Cursor | When | 'earliest' | 'latest'
@@ -77,7 +77,7 @@ export type ChangesOf<O extends boolean, E = Entry> = <const F extends Pos<O> | 
 
 // ---- Its options ----
 
-/** `credit`'s units, binary (V5-101; owner's 7.3 item 36, answered as a lean): 1KB is 1,024 bytes. */
+/** `credit`'s units, binary (V5-102; owner's 7.3 item 36, answered as a lean): 1KB is 1,024 bytes. */
 const UNITS: Readonly<Record<string, number>> = { B: 1, KB: 2 ** 10, MB: 2 ** 20, GB: 2 ** 30, TB: 2 ** 40 }
 const SIZE = /(KB|MB|GB|TB|B)$/
 const ARGS = 'changes() takes from, to, credit, signal and until.'
@@ -143,7 +143,7 @@ export class LogPart {
   now: SlotAt[] | null = null
   /** Its first `SNAP` came: the reader is open in its group. */
   open = false
-  /** It starts or ends at now: until it is open, this process's later writes to its group wait (`changes.1`, V5-103). */
+  /** It starts or ends at now: until it is open, this process's later writes to its group wait (`changes.1`, V5-104). */
   holds = false
   ended = false
   /** Its cursor's place is known: a cursor's, the start's from its `SNAP`, or the log's start. */
@@ -349,7 +349,7 @@ export class Reader implements Changes<Entry> {
   readonly disconnect = (): void => { this.end() }
 
   /**
-   * Whether it holds a write to `slot` made now (`changes.1`, V5-103): its part in the slot's group
+   * Whether it holds a write to `slot` made now (`changes.1`, V5-104): its part in the slot's group
    * starts or ends at now and its first `SNAP` is not in. A reader waiting for its promise holds them all.
    */
   holds(slot: number): boolean { return !this.#ending && !this.#done && this.covers(slot) && (this.plan === null || this.parts.some((p) => p.holds && !p.open && !p.ended && p.covers(slot))) }
@@ -612,7 +612,7 @@ export class Logs {
   remove(r: Reader): void { this.#all.delete(r) }
 
   /**
-   * What holds a write of `res` in `slot` made now (`changes.1`, V5-103): each reader of it whose
+   * What holds a write of `res` in `slot` made now (`changes.1`, V5-104): each reader of it whose
    * part in the slot's group starts or ends at now and is not open yet, until none is; null when none is.
    */
   holdOf(res: string, slot: number | null): (() => boolean) | null {

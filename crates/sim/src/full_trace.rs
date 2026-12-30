@@ -169,7 +169,7 @@ fn read_segments(member: [u8; 16], lives: u64, journal: &[u8]) -> Result<Vec<(u6
         let mut rows = Vec::new();
         while r.rest().first().is_some_and(|&b| b != MAGIC[0]) {
             let at = len64(journal) - r.left();
-            let row = r.journal_row().map_err(|b| format!("life {life}: the journal's row at byte {at}: {b:?}"))?;
+            let row = r.log_row().map_err(|b| format!("life {life}: the journal's row at byte {at}: {b:?}"))?;
             let chain = seg.first + len64(&rows);
             if row.chain != chain || !(1..=3).contains(&row.kind) {
                 return Err(format!(
@@ -185,11 +185,15 @@ fn read_segments(member: [u8; 16], lives: u64, journal: &[u8]) -> Result<Vec<(u6
                     return Err(format!("life {life}: chain {chain}'s batch names another group than its row"));
                 }
             }
+            let (index, term) = match row.any_body() {
+                Some(wire::rows::Body::Member { index, term, .. }) => (index, term),
+                _ => entry.map_or((0, 0), |e| (e.index, e.term)),
+            };
             rows.push(Held {
                 group: row.group,
                 kind: row.kind,
-                index: entry.map_or(0, |e| e.index),
-                term: entry.map_or(0, |e| e.term),
+                index,
+                term,
                 batch: entry.and_then(|e| e.batch).unwrap_or_default(),
             });
         }
@@ -537,7 +541,7 @@ mod tests {
                 r.journal_segment().unwrap();
             }
             let at = j.len() - usize::try_from(r.left()).unwrap();
-            let row = r.journal_row().unwrap();
+            let row = r.log_row().unwrap();
             if row.entry().and_then(|e| e.batch).is_some() {
                 break (at, row);
             }
@@ -641,7 +645,7 @@ mod tests {
             let seg = r.journal_segment().unwrap();
             out.retain(|&c, _| c < seg.first);
             while r.rest().first().is_some_and(|&b| b != wire::file::MAGIC[0]) {
-                let row = r.journal_row().unwrap();
+                let row = r.log_row().unwrap();
                 out.insert(row.chain, (row.group, row.kind, life));
             }
         }

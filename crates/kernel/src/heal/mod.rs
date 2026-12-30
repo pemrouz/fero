@@ -9,6 +9,8 @@
 //!   gives at most one change ([`Out`]), and none for the group's log while
 //!   one is in flight. After healing's changes it hands the leadership to
 //!   a lead hint's machine or to the preferred member that asked for it.
+//! - [`Facts`], [`Out`] and their kin (`door.rs`): what a step reads and
+//!   the one change it gives.
 //! - [`Words`] (`words.rs`): what each machine said of itself, by server
 //!   number, kept beside the table of machines; a pick and an add take only
 //!   a machine that can run one of the resource's allowed hashes.
@@ -25,8 +27,8 @@
 //! promotion, a removal and a surplus removal are each a config entry
 //! (`healing-self.5`, `.9`, `.13`).
 //!
-//! Node does not call it yet: the wiring is owed (HEAL 6, "Owed to Node
-//! and the front").
+//! Node steps it in `grow.rs` (HEAL 2.5); what Node does not take of it
+//! yet is owed (HEAL 6, "Owed to Node and the front").
 
 use alloc::vec::Vec;
 
@@ -34,16 +36,17 @@ use rule::rule;
 use wire::num::{ix, len64};
 
 use crate::full;
-use crate::home::{Home, Own};
-use crate::members::{Machine, Machines, DRAINING, RETIRING};
+use crate::members::{Machine, DRAINING, RETIRING};
 use crate::stop::{self, sites};
 use crate::version;
 
 mod cap;
+mod door;
 mod pull;
 mod words;
 
 pub use cap::{Cap, Key};
+pub use door::{Facts, Fx, Opts, Out};
 pub use pull::{Pull, PullFacts, PullOut, PullState};
 pub use words::Words;
 
@@ -53,144 +56,6 @@ const PENDING: u64 = u64::MAX;
 
 /// The most gone hints kept; the oldest goes first.
 const HINTS: u64 = 16;
-
-/// The leader's step's times, in milliseconds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Opts {
-    /// `evict.after`: a pick or an add takes only a machine the leader's
-    /// own link reached within it (`healing-self.16`).
-    pub evict_ms: u64,
-    /// How recent a follower's last answer must be for it to answer now:
-    /// two heartbeat intervals (HEAL 2.4, "Answering now").
-    pub answer_ms: u64,
-    /// How long a record ask or a dial waits before it is asked again: a
-    /// dial's time.
-    pub again_ms: u64,
-    /// `won`: `election.ms` plus the most of Raft's jitter, as [`Pull`]
-    /// holds a place. A leader keeps a hand-back ask at most half this
-    /// long, so a transfer it starts reaches its asker while the place is
-    /// held (HEAL 2.6, "Why half of `won`"), and gives no transfer within
-    /// it of the last.
-    pub won_ms: u64,
-}
-
-/// What a step reads: the group's state and the facts Node holds.
-#[derive(Clone, Copy, Debug)]
-pub struct Facts<'a> {
-    /// The time, in milliseconds of the steady clock.
-    pub now: u64,
-    /// The group's voters, rising by peer id, as its last applied config
-    /// entry left them.
-    pub voters: &'a [u64],
-    /// Its learners, rising by peer id, as that entry left them.
-    pub learners: &'a [u64],
-    /// The own-log index of that config entry.
-    pub config_at: u64,
-    /// The group's applied index.
-    pub applied: u64,
-    /// Its commit index.
-    pub commit: u64,
-    /// The table of machines, this server's own row among them
-    /// ([`Machines::me`]).
-    pub machines: &'a Machines,
-    /// What each machine said of itself.
-    pub words: &'a Words,
-    /// The resource's home table.
-    pub home: &'a Home,
-    /// The group's own records: its stored placement and its incarnation.
-    pub own: &'a Own,
-}
-
-impl Facts<'_> {
-    /// Whether row `n` is this server's own: the first only when `hosts`
-    /// does not name another machine before it (HEAL 2.1, "The table's
-    /// rows").
-    #[inline]
-    fn mine(&self, n: u32) -> bool {
-        n == self.machines.me()
-    }
-
-    /// This server's peer id.
-    #[inline]
-    fn me(&self) -> u64 {
-        self.machines.get(self.machines.me()).map_or(0, |m| m.peer)
-    }
-}
-
-/// The one change a step gives.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Out {
-    /// A placement entry for the group's own log (SHAPES 8, code 132):
-    /// [`Fx::placement`], in its order.
-    Place,
-    /// A config entry that adds this peer as a learner.
-    Learner(u64),
-    /// A config entry that makes this learner a voter.
-    Promote(u64),
-    /// A config entry that makes this voter a learner again (`growth.3`).
-    Demote(u64),
-    /// A config entry that removes this peer.
-    Remove(u64),
-    /// A first placement of the group's record for the home group (SHAPES
-    /// 8, kind 2): [`Fx::placement`].
-    First,
-    /// An update of the group's record for the home group (kind 3), its
-    /// `at` this own-log index.
-    Update {
-        /// The own-log index the update reflects.
-        at: u64,
-    },
-    /// A dial of this machine, by its server number (`Machines::reach`).
-    Dial(u32),
-    /// A transfer of the group's leadership to this voter (HEAL 2.6):
-    /// Raft's `transfer_leader`, each `TIMEOUT-NOW` it sends carrying the
-    /// hand-back bit when `hand_back` is set (`handback.3`).
-    Transfer {
-        /// The voter that is to lead.
-        to: u64,
-        /// Whether it answers the preferred member's ask, not a lead hint.
-        hand_back: bool,
-    },
-    /// A lead hint's record for the home group (SHAPES 8, kind 4), naming
-    /// this machine the group's preferred member (`planner-hints.3`).
-    Hint(u64),
-}
-
-impl Out {
-    /// Whether it goes into the group's own log, so it is in flight until
-    /// applied.
-    fn logged(self) -> bool {
-        !matches!(self, Out::First | Out::Update { .. } | Out::Dial(_) | Out::Transfer { .. } | Out::Hint(_))
-    }
-}
-
-/// A step's room: the placement a [`Out::Place`] or an [`Out::First`]
-/// names.
-#[derive(Clone, Debug, Default)]
-pub struct Fx {
-    /// The placement, in its order.
-    pub placement: Vec<u64>,
-}
-
-impl Fx {
-    /// A room that holds nothing.
-    #[must_use]
-    pub fn new() -> Fx {
-        Fx::default()
-    }
-
-    /// Empties it, keeping its room.
-    pub fn clear(&mut self) {
-        self.placement.clear();
-    }
-
-    /// The room it holds, in bytes.
-    #[cfg(feature = "tally")]
-    #[must_use]
-    pub fn room(&self) -> u64 {
-        crate::tally::cap(&self.placement)
-    }
-}
 
 /// The resource's machines as `growth.2` and `.3` count them (HEAL 2.5,
 /// "Counting machines").
@@ -531,7 +396,8 @@ impl Heal {
         if self.hint != 0 {
             self.hint_stands(f);
         }
-        let mut wait = self.busy.is_some();
+        // A joint config is in flight until Raft's leave of it applies.
+        let mut wait = self.busy.is_some() || f.joint;
         if !wait {
             // HEAL 2.7: a leaving only voter promotes a learner before
             // anything else, so that it can hand the group over.
@@ -781,7 +647,7 @@ impl Heal {
         // `healing-self.4`: a promotion from three voters to four, never
         // from four. Off, from any count.
         if rule!("healing-self.4", len64(v) <= 3, off = true) {
-            let mut first = None;
+            let (mut first, mut second) = (None, None);
             // A placed machine outside the config and not gone, or a
             // retiring learner, holds back a promotion from one voter; a
             // gone one is passed over; a learner not ready waits.
@@ -810,27 +676,29 @@ impl Heal {
                     unready = true;
                     continue;
                 }
+                second = second.or(first.and(Some(x)));
                 first = first.or(Some(x));
             }
             // `growth.2`: from one voter, only once every placed machine
             // but the voter that is not gone is a learner ready to promote,
-            // two back to back while none placed is gone, and only alone
-            // while the resource has two machines. Off, one at once.
-            let (shaped, together) = if len64(v) < 2 && rule!("growth.2", true, off = false) {
+            // the first two at once, one joint change, while none placed is
+            // gone, and one alone only while the resource has two machines.
+            // Off, one at once.
+            let (shaped, one) = if len64(v) < 2 && rule!("growth.2", true, off = false) {
                 (!held && ((len64(p) >= 3 && !passed) || count <= 2), true)
             } else {
                 (true, false)
             };
             // A promotion waits on an answer only when the answers alone
             // would let it go.
-            if shaped {
-                if let Some(x) = first.filter(|_| !(together && unready)) {
-                    return Some(Out::Promote(x));
-                }
-                if unready {
-                    *wait = true;
+            if shaped && !(one && unready) {
+                match (one && len64(p) >= 3 && !passed, first, second) {
+                    (true, Some(x), Some(y)) => return Some(Out::Grow([x, y])),
+                    (_, Some(x), _) => return Some(Out::Promote(x)),
+                    _ => {}
                 }
             }
+            *wait |= shaped && unready;
         }
         for &x in p {
             // `healing-self.1`: only a machine outside the config is

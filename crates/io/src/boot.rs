@@ -188,26 +188,6 @@ pub(crate) fn read_whole(f: &Retired, file: &RetiredFile) -> io::Result<Vec<u8>>
     Ok(out)
 }
 
-/// A wire row as Node's row.
-pub(crate) fn node_row(r: &WireRow<'_>) -> Option<Row> {
-    let body = match r.kind {
-        kind::ENTRY => {
-            let e = r.entry()?;
-            RowBody::Entry { index: e.index, term: e.term, batch: e.batch.map(<[u8]>::to_vec).unwrap_or_default() }
-        }
-        kind::TERM_VOTE => {
-            let f = |k: usize| r.body.get(k * 8..k * 8 + 8).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
-            RowBody::Hard { term: f(0)?, vote: f(1)?, commit: f(2)? }
-        }
-        kind::CUT => {
-            let kept = r.body.get(8..16).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes)?;
-            RowBody::Cut { from: kept + 1 }
-        }
-        _ => return None,
-    };
-    Some(Row { chain: r.chain, group: r.group, body })
-}
-
 /// The group a row's head names, when its head reads: 40 bytes there and
 /// a kind boot knows.
 fn group_of_head(bytes: &[u8]) -> Option<Group> {
@@ -259,7 +239,7 @@ fn rows_past(rest: &[u8], bad: u64, later: &[Found]) -> Vec<([u8; 16], u16)> {
     let mut r = Reader::new(rest);
     let mut start = 1;
     for chain in bad.. {
-        match r.journal_row() {
+        match r.log_row() {
             Ok(row) if row.chain == chain && !whole(&row) => {
                 start = rest.len() - usize::try_from(r.left()).unwrap_or(0);
             }
@@ -284,7 +264,7 @@ fn look(bytes: &[u8], start: usize, (low, base): (u64, u64), groups: &mut BTreeS
         let rest = bytes.get(at..).unwrap_or_default();
         let mut r = Reader::new(rest);
         let reach = base.saturating_add(u64::try_from(at).unwrap_or(u64::MAX) / LEAST);
-        match r.journal_row() {
+        match r.log_row() {
             Ok(row) if (low..=reach).contains(&row.chain) && whole(&row) => {
                 groups.insert((row.group.resource, row.group.group));
                 at += rest.len() - usize::try_from(r.left()).unwrap_or(0);
@@ -304,9 +284,9 @@ fn read_segment(seg: &Found, from: u64, ends: Option<u64>, later: &[Found], read
     let end = rule!("journal.4", ends, off = None);
     while end.is_none_or(|e| next <= e) {
         let mut probe = r;
-        match probe.journal_row() {
+        match probe.log_row() {
             Ok(row) if row.chain == next && whole(&row) => {
-                if let Some(row) = node_row(&row) {
+                if let Some(row) = Row::of(&row) {
                     read.rows.push(row);
                 }
                 r = probe;
@@ -429,7 +409,7 @@ pub fn boot(retired: &[Retired], member: [u8; 16], piece: u64) -> Result<Booted,
             let bytes = read_whole(f, &file)?;
             let mut r = Reader::new(&bytes);
             let head_ok = r.journal_segment().is_ok_and(|s| s.first == *n);
-            let has_row = head_ok && r.journal_row().is_ok_and(|row| row.chain == *n);
+            let has_row = head_ok && r.log_row().is_ok_and(|row| row.chain == *n);
             found.push(Found { folder: *fi, name: name.clone(), n: *n, bytes, has_row });
         }
         // A folder whose end is named past its first chain number held rows
@@ -462,21 +442,16 @@ pub fn boot(retired: &[Retired], member: [u8; 16], piece: u64) -> Result<Booted,
     for row in &read.rows {
         let key = (row.group.resource, row.group.group);
         let at = last.entry(key).or_insert(0);
-        match &row.body {
-            RowBody::Entry { index, .. } => {
-                if *index != *at + 1 {
-                    tainted.insert(key);
-                }
-                *at = *index;
-            }
-            RowBody::Cut { from } if check_cuts => {
-                if *from > *at + 1 {
-                    tainted.insert(key);
-                }
-                *at = from.saturating_sub(1);
-            }
-            _ => {}
+        // Whether the row breaks the group's run of indexes, and where it leaves it.
+        let (breaks, next) = match &row.body {
+            RowBody::Entry { index, .. } | RowBody::Member { index, .. } => (*index != *at + 1, *index),
+            RowBody::Cut { from } if check_cuts => (*from > *at + 1, from.saturating_sub(1)),
+            _ => continue,
+        };
+        if breaks {
+            tainted.insert(key);
         }
+        *at = next;
     }
     for &(chain, group) in &read.bad {
         if let Some(g) = group {

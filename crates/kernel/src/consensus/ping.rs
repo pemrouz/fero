@@ -31,6 +31,11 @@ impl Pings {
         self.links.entry(link).or_insert((now, now)).0 = now;
     }
 
+    /// A `PING` went out on `link` at `now`.
+    pub(crate) fn went_ping(&mut self, link: u32, now: u64) {
+        self.links.insert(link, (now, now));
+    }
+
     /// A link is gone: it starts again from its next frame.
     pub(crate) fn gone(&mut self, link: u32) {
         self.links.remove(&link);

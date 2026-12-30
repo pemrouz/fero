@@ -38,6 +38,8 @@ pub(crate) struct Gauge {
     /// Whether the bound may be above the largest: its resource fell by
     /// less than a step.
     stale: bool,
+    /// The full flag the last `PING`s said.
+    said: bool,
 }
 
 impl Node {
@@ -128,6 +130,13 @@ impl Node {
         if let Some(r) = self.resources.get_mut(&number) {
             set(r, level, sessions);
         }
+    }
+
+    /// Whether the full flag changed since the last `PING`s said it: then
+    /// each member link gets one at once (spec/HEAL.md 2.11).
+    pub(crate) fn full_flipped(&mut self) -> bool {
+        let full = self.gauge.space.level() != Level::Room;
+        core::mem::replace(&mut self.gauge.said, full) != full
     }
 
     /// This server's `PING` now, on each of `links`: its wall clock, and

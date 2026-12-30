@@ -1195,9 +1195,11 @@ fn a_snapshot_message_is_read_as_its_frame() -> Result<(), String> {
 }
 
 fn a_born_copy_votes_only_once_a_config_names_it() -> Result<(), String> {
-    hold(!votes(&[], B), "a copy with no config votes")?;
-    hold(!votes(&[A, C], B), "a copy its config leaves out votes")?;
-    hold(votes(&[A, B, C], B), "a voter its config names does not vote")
+    hold(!votes(&[], &[], B), "a copy with no config votes")?;
+    hold(!votes(&[A, C], &[], B), "a copy its config leaves out votes")?;
+    hold(votes(&[A, B, C], &[], B), "a voter its config names does not vote")?;
+    // A learner may be a voter whose promotion it has not applied yet.
+    hold(votes(&[A], &[B, C], B), "a learner its config names does not vote")
 }
 
 // ---- Drawn runs ----

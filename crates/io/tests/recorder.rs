@@ -218,7 +218,7 @@ fn a_clean_stop_s_rows_all_reach_the_journal() {
         let mut keys = wire::Keys::new();
         let mut writes = 0;
         for row in trace.journals.iter().flat_map(|j| &j.2) {
-            let r = wire::Reader::new(row).journal_row().unwrap();
+            let r = wire::Reader::new(row).log_row().unwrap();
             if let Some(batch) = r.entry().and_then(|e| e.batch) {
                 writes += wire::batch::read(batch, &mut keys).unwrap().records().count();
             }
@@ -659,8 +659,10 @@ fn one_that_panics(dir: &Scratch, switch: &str, said: &str) -> (std::process::Ex
     let still = STILL.to_string();
     let mut p = Proc::start_up(dir.path(), &hosts, 0, &[(switch, file.as_str()), ("FERO_BARE_FREE", still.as_str())]);
     // A moment of life, so the tape holds inputs, and then of quiet, so no
-    // buffer handed by its age (SHELL 2.9) ends near the panic.
-    assert!(until(|| p.leads0().is_some()), "the server leads");
+    // buffer handed by its age (SHELL 2.9) ends near the panic. The quiet
+    // starts once both groups lead: group 1 is made once group 0's first
+    // entry applies (spec/HEAL.md 2.4), so it stands an election later.
+    assert!(until(|| p.leads(0) && p.leads(1)), "the server leads both groups");
     thread::sleep(QUIET);
     std::fs::write(&file, b"").unwrap();
     let mut status = None;

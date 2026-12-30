@@ -873,7 +873,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 7. **A write's answer carries its group's grant** (V5-99): a `varint` after its last field, behind the next free flag bit (SHAPES 7.5 field 14). A refusal before judging carries none, nor does a relayed answer sent `unknown` for its length. The client holds a **grant** of 256 writes a group, half the queue, until a server hands one; then the last handed.
 8. **At most the grant outstanding to a group** (`attempts.ts`), counting an app's write and a marked one, not a call, a bare mark or the lease's. Past it a write waits in the state `grant`, as for a lease: each later attempt of its stream, resource and slot waits behind it, so none meets `gap`. Each end frees a place for the group's oldest waiting write.
-9. **The queue stays one count for the whole client**: 512 app writes unanswered, those waiting for a grant too, and 64 MiB. The 512 counts the writes out too (V5-100).
+9. **The queue stays one count for the whole client**: 512 app writes unanswered, those waiting for a grant too, and 64 MiB. The 512 counts the writes out too (V5-101).
 10. **The deadline.** A write that has not left within 10 s (`WRITE_MS`) ends `timeout`, outcome `refused`, never sent (client DESIGN 2.4), and so does one waiting for its grant or in line.
 11. **The server's half** (`admission-credits.3`; V5-99). A group's leader puts its grant in each answer to a write, from its own state, with no clock or tape byte: the most while its uncommitted bytes are at most a quarter of Raft's cap (16 MiB, SHELL 2.6), then down in a line to 1 at the cap, and back as the commit catches up. The most is the key `write.grant`: 256 unset, 1 to 512 (past it the queue binds).
 

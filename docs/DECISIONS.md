@@ -1225,7 +1225,22 @@ Consequences:
 - The client keeps at most the last grant it was handed outstanding to a group, and 256 until a server hands one (5.19 picks 7 and 8).
 - The plain write's speed line holds with the field, counted as 5.13 counts (`Group::step`): within 5 instructions of the base (5.19, "The lines"). At Node's door the field costs 44.2 instructions a write (`tieds/time.rs`).
 
-## V5-100 — The 512 counts every unanswered write (2026-12-29; the owner's answer to SURFACE 7.3 item 33, the lean)
+## V5-100 — Growth goes from one voter to three by one joint change (2026-12-29; the owner's answer to HEAL 7.3 item 25, the lean)
+
+Context: a group founded on one server adds the other two placed machines as learners, then promoted them back to back (HEAL 2.4), so for a moment it had two voters. A voter killed for good in that moment left the group no majority, for good: `wipe` in `io`'s form showed it on 6 of 400 seeds. A simple change moves one voter at a time, so every path of simple changes from one voter to three passes through two.
+
+Decision: both promotions are one joint change, Raft's (etcd's second config change type, with two changes), which the leader's Raft leaves by itself once it applies. The joint config commits only by the one voter and two of the three, so a new voter killed for good inside the change still leaves a majority.
+
+REJECTED: the two simple promotions, the risk named on the page.
+
+Consequences:
+- An `APPEND` entry and a journal row of type 3, a joint change: a count, 2 or 0, then the changes as type 2's; 0 is the leave (SHAPES 6.3, 7.4).
+- A copy's config keeps the voters a joint config leaves, beside its own; healing proposes nothing while a config is joint (HEAL 2.5, "Never two at once").
+- A snapshot's members draw no joint config yet: owed before G6 sends a snapshot (SHAPES 9).
+- HEAL pick 4 keeps simple changes for everything else; `growth.2` says the two go at once.
+- A resource of two machines still promotes its one learner alone, and rests at two voters (`growth.3`).
+
+## V5-101 — The 512 counts every unanswered write (2026-12-29; the owner's answer to SURFACE 7.3 item 33, the lean)
 
 Context: API.md has a client hold up to 512 writes waiting "on top of" its grant. As built (SURFACE 5.19 pick 9), the client counts 512 app writes unanswered, those already sent among them, with 64 MiB beside it, so it refuses sooner than API.md reads. The ways were: count every unanswered write, as built; or count only the writes not yet sent, so the bound grows with the grant.
 
@@ -1236,7 +1251,7 @@ Consequences:
 - With a grant of 256 to each of two groups, a client can have every one of its 512 out at once and none waiting; a full queue is refused `backpressure` as it is today.
 - API.md's "on top of" reads as this record says; no code changes.
 
-## V5-101 — `credit` reads 1 MB as 1,048,576 bytes (2026-12-29; the owner's answer to SURFACE 7.3 item 36, the lean)
+## V5-102 — `credit` reads 1 MB as 1,048,576 bytes (2026-12-29; the owner's answer to SURFACE 7.3 item 36, the lean)
 
 Context: API.md has `changes()` take `credit`, a `Size`, "1 MB by default", the bytes a log reader may have unread before the server pauses it (spec/LOG.md pick 8). A size's units were not fixed for it. The ways were: binary units, as the client's 64 MB queue already reads (SURFACE 5.19 pick 9); decimal units, 1 MB as 1,000,000 bytes; or binary units and a plain number of bytes too.
 
@@ -1246,7 +1261,7 @@ Consequences:
 - Every size fero takes reads one way, so `'64 MB'` means the same in the queue and in a reader's credit.
 - The range is a first guess; a later step that measures readers may widen it, by the owner's call.
 
-## V5-102 — `c.recs()` on a commit made from rows gives them as sets and removes (2026-12-29; the owner's answer to SURFACE 7.3 item 37, the lean)
+## V5-103 — `c.recs()` on a commit made from rows gives them as sets and removes (2026-12-29; the owner's answer to SURFACE 7.3 item 37, the lean)
 
 Context: a commit's `c.recs()` maps the records that made it to API.md's `Rec` (spec/LOG.md pick 11). A first commit, and the fresh picture a paused state link gets after it skips (5.19), are made from rows, not from records. The ways were: each row there as a whole-row set and each row gone as a remove, as `data` 5's first call gives them; an empty list; or a throw that names the picture.
 
@@ -1255,7 +1270,7 @@ Decision: where no record made the commit, `c.recs()` gives each row there as a 
 Consequences:
 - An app that replays records needs no case for a first commit or a skip: replaying them gives the rows the commit holds.
 
-## V5-103 — `changes()` holds this process's writes only where a reader starts or ends at now (2026-12-30; the owner's answer to SURFACE 7.3 item 38's first point, the lean)
+## V5-104 — `changes()` holds this process's writes only where a reader starts or ends at now (2026-12-30; the owner's answer to SURFACE 7.3 item 38's first point, the lean)
 
 Context: API.md had every open `changes()` hold this process's later writes to its selection until the server answered it (`changes.1`), so the reader sees them. A start at a cursor, `'earliest'`, a version or a time is a place fixed at the call: the reader reads on from it to the log's end and sees those writes anyway, while a long search for its start held them toward their deadline. "Now" is fixed only when the `SUB` reaches the server, and a write sent after the call can reach its group's leader first by another link. The ways were: hold for every reader, as API.md had it; hold only where a group's part starts or ends at now; or hold none and let the reader read back from before each of this process's writes that landed first.
 

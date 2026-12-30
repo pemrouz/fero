@@ -651,6 +651,9 @@ pub struct SystemAsk<'a> {
     pub time_left: u64,
     /// The group record it carries.
     pub group: GroupRead<'a>,
+    /// Its body code and body, as a system record holds them
+    /// ([`put_record`]'s `body`).
+    pub record: &'a [u8],
 }
 
 /// Appends an `ASK` of kind 6 that carries the group record `g`.
@@ -664,6 +667,31 @@ pub fn put_system_ask(
     time_left: u64,
     g: &GroupRecord<'_>,
 ) -> Result<(), Refused> {
+    let at = begin_system_ask(out, ask, resource, time_left);
+    put_group(out, g);
+    end_message(out, at, 0)
+}
+
+/// Appends an `ASK` of kind 6 that carries `record`, a group record's
+/// body code and body as [`put_group`] writes them.
+///
+/// # Errors
+/// As [`end_message`].
+pub fn put_system_ask_of(
+    out: &mut Vec<u8>,
+    ask: u64,
+    resource: &[u8; 16],
+    time_left: u64,
+    record: &[u8],
+) -> Result<(), Refused> {
+    let at = begin_system_ask(out, ask, resource, time_left);
+    out.extend_from_slice(record);
+    end_message(out, at, 0)
+}
+
+/// A kind 6 `ASK`'s head and fields up to its one write's kind byte; the
+/// message's start.
+fn begin_system_ask(out: &mut Vec<u8>, ask: u64, resource: &[u8; 16], time_left: u64) -> u64 {
     let at = begin_message(out, ASK, 0);
     put_varint(out, ask);
     out.push(ASK_SYSTEM);
@@ -674,9 +702,14 @@ pub fn put_system_ask(
     put_varint(out, time_left);
     out.extend_from_slice(&[0, 0, 0, 0, 1]);
     out.push(KIND_BYTE);
-    out.push(code::GROUP);
-    put_group_body(out, g);
-    end_message(out, at, 0)
+    at
+}
+
+/// Whether an `ASK`'s body is of kind 6: its kind byte, after field 1.
+#[must_use]
+pub fn is_system_ask(body: &[u8]) -> bool {
+    let mut r = Reader::new(body);
+    r.varint().is_ok() && r.u8() == Ok(ASK_SYSTEM)
 }
 
 /// Reads the body of an `ASK` of kind 6, `flags` as the message's head
@@ -735,6 +768,7 @@ pub fn system_ask(flags: u8, body: &[u8]) -> Result<SystemAsk<'_>, Refused> {
     if r.u8()? != KIND_BYTE {
         return Err(Refused::BadKind);
     }
+    let from = r;
     if r.u8()? != code::GROUP {
         return Err(Refused::BadCode);
     }
@@ -742,5 +776,5 @@ pub fn system_ask(flags: u8, body: &[u8]) -> Result<SystemAsk<'_>, Refused> {
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(SystemAsk { ask, resource, time_left, group })
+    Ok(SystemAsk { ask, resource, time_left, group, record: r.since(from) })
 }

@@ -78,7 +78,7 @@ fn a_seed_gives_the_same_trace_twice_and_in_a_world_used_before() {
     assert_eq!(run_full_seed(&mut s, &mut t, 5), solo, "solo, again");
 }
 
-/// `solo` seeds 39 and 141 (server/DESIGN.md 2.1, "No turn owed at the
+/// `solo` seeds 108 and 199 (server/DESIGN.md 2.1, "No turn owed at the
 /// end"): the heal restarts server 0, and its new life wakes its main
 /// thread for its kind 10 item in that same tick, so at the heal's start
 /// all else the world reads is settled but that turn. The heal must still
@@ -87,7 +87,7 @@ fn a_seed_gives_the_same_trace_twice_and_in_a_world_used_before() {
 fn a_life_the_heal_starts_gets_its_turn() {
     let cfg = FullConfig::SOLO;
     let (mut e, mut d) = world(cfg);
-    for seed in [39, 141] {
+    for seed in [108, 199] {
         e.begin(seed, cfg.chaos);
         d.reset(seed);
         d.run_to_end(&mut e);
@@ -117,11 +117,11 @@ fn a_life_the_heal_starts_gets_its_turn() {
 #[test]
 fn the_first_seeds_keep_their_recorded_lines() {
     let want = [
-        (FullConfig::BASE, false, "base 1 8686 4366c453795c288c heal 10 crashes 4 cuts 6 lost 443 gains 12"),
-        (FullConfig::SOLO, false, "solo 1 907 98aa606820a8f316 heal 16 crashes 6 cuts 0 lost 40 gains 12"),
-        (FullConfig::BASE, true, "base 1 8874 ab1f25862c368f98 heal 10 crashes 4 cuts 6 lost 443 gains 12"),
+        (FullConfig::BASE, false, "base 1 6010 58b79b75090e69aa heal 6 crashes 9 cuts 9 lost 371 gains 26"),
+        (FullConfig::SOLO, false, "solo 1 816 39facbeeb9a68f96 heal 5 crashes 6 cuts 0 lost 40 gains 14"),
+        (FullConfig::BASE, true, "base 1 6497 1fc4926b531dc591 heal 6 crashes 9 cuts 9 lost 371 gains 26"),
     ];
-    for (cfg, readers, line) in want {
+    let got = want.iter().map(|&(cfg, readers, _)| {
         let (mut e, mut d) = world(cfg);
         if readers {
             e.world_mut().set_ring_cap(1);
@@ -129,12 +129,13 @@ fn the_first_seeds_keep_their_recorded_lines() {
         }
         let o = run_full_seed(&mut e, &mut d, 1);
         let c = e.world().counters;
-        let got = format!(
+        format!(
             "{} 1 {} {:016x} heal {} crashes {} cuts {} lost {} gains {}",
             cfg.name, o.events, o.hash, c.heal, c.crashes, c.cuts, c.lost, c.gains
-        );
-        assert_eq!(got, line, "readers {readers}");
-    }
+        )
+    });
+    // All three at once, so a change that moves them shows each.
+    assert_eq!(got.collect::<Vec<_>>(), want.map(|w| w.2));
 }
 
 #[test]

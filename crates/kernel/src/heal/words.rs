@@ -82,13 +82,16 @@ impl Words {
     }
 
     /// Whether machine `n` said it can run one of `allowed`, 16 bytes
-    /// each, back to back. False for a machine that said nothing.
+    /// each, back to back. False for a machine that said nothing; true
+    /// for every machine when `allowed` is empty, which allows every build
+    /// (spec/HEAL.md 2.4, "With no directory").
     #[must_use]
     pub fn runs(&self, n: u32, allowed: &[u8]) -> bool {
         // Compared as arrays of 16 bytes, two words, not as slices, which
         // would call `memcmp` for each.
         let allowed = allowed.as_chunks::<16>().0;
-        self.rows.get(ix(n)).is_some_and(|w| w.hashes.as_chunks::<16>().0.iter().any(|h| allowed.contains(h)))
+        allowed.is_empty()
+            || self.rows.get(ix(n)).is_some_and(|w| w.hashes.as_chunks::<16>().0.iter().any(|h| allowed.contains(h)))
     }
 
     /// Machine `n`'s `HELLO` of the life it runs now said it speaks

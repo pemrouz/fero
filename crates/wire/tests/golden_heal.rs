@@ -34,7 +34,7 @@ use wire::link_heal::{self, HintKind, Link, Machine};
 use wire::marks::{self, BadMarks};
 use wire::raft;
 use wire::raft_heal::{self, Leave, Message, Peers, Quiet, Snapshot, Verb};
-use wire::rows::{put_any_row, Body, Change};
+use wire::rows::{put_any_row, Body, Change, Conf};
 use wire::snapshot;
 use wire::system::{self, Gate, GroupKind, GroupRead, GroupRecord};
 use wire::tape::Group;
@@ -49,8 +49,10 @@ const CASES: &[&str] = &[
     "heal-row-member-learner",
     "heal-row-member-remove",
     "heal-row-member-voter",
+    "heal-row-joint",
+    "heal-row-leave",
     "heal-row-repair",
-    "bad-heal-row-entry-type-3",
+    "bad-heal-row-entry-type-4",
     "bad-heal-row-install-kept-2",
     "bad-heal-row-install-length",
     "bad-heal-row-install-short",
@@ -59,6 +61,9 @@ const CASES: &[&str] = &[
     "bad-heal-row-member-kind-2",
     "bad-heal-row-member-kind-4",
     "bad-heal-row-member-length",
+    "bad-heal-row-joint-count-1",
+    "bad-heal-row-joint-crc",
+    "bad-heal-row-joint-kind-3",
     "bad-heal-row-repair-crc",
     "bad-heal-row-repair-no-batch",
     "bad-heal-row-repair-short",
@@ -343,13 +348,23 @@ fn body(b: &Body<'_>) -> String {
             num(e.term),
             e.batch.map_or("null".into(), hex)
         ),
-        Body::Member { index, term, change: c } => format!(
+        Body::Member { index, term, change: Conf::Simple(c) } => format!(
             "[\"member\",{{\"index\":{},\"term\":{},\"change\":\"{}\",\"peer\":{}}}]",
             num(index),
             num(term),
             change(c.change),
             num(c.peer)
         ),
+        Body::Member { index, term, change: Conf::Enter([p, q]) } => format!(
+            "[\"joint\",{{\"index\":{},\"term\":{},\"voters\":[{},{}]}}]",
+            num(index),
+            num(term),
+            num(p),
+            num(q)
+        ),
+        Body::Member { index, term, change: Conf::Leave } => {
+            format!("[\"leave\",{{\"index\":{},\"term\":{}}}]", num(index), num(term))
+        }
         Body::HardState { term, vote, commit } => {
             format!("[\"hard-state\",{{\"term\":{},\"vote\":{},\"commit\":{}}}]", num(term), num(vote), num(commit))
         }
@@ -1023,7 +1038,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 83 && bad == 196, "{good} good and {bad} bad files");
+    assert!(good == 85 && bad == 199, "{good} good and {bad} bad files");
 }
 
 #[test]

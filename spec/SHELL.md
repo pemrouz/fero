@@ -172,7 +172,7 @@ A restore goes to the reader only once every row the thread has handed out is du
 
 A read-back (Raft's entries below a copy's floor, 2.6) goes to the reader at once: its entries are at or under the applied index, so they are flushed. The answer is the top part of the range, at most 1 MiB of batches and at least one entry.
 
-A log reader's read of the log (`Node::feeds`) goes to the reader at once too and comes back as tape kind 21: at most 1 MiB of batches and at least one entry, asked only while the reader takes more.
+A log reader's read (`Node::feeds`, kind 21) goes at once too, as large, while the reader takes more.
 
 #### What the link thread has read already
 
@@ -287,7 +287,7 @@ A step that fails releases the lock, as does a later one of the start (2.5). One
 
 The life's own files go through `Files`, which refuses any name that does not carry the epoch before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`). Every file and folder `io` makes is its owner's alone (0600, 0700): they hold the rows and the server's secrets (2.9).
 
-A dir of another project is refused `config`, naming both (`dir-lease.19`): by `project` before step 1, or by step 4's boot record in a dir with none, which step 5 writes.
+A dir of another project is refused `config`, naming both (`dir-lease.19`): by `project` before step 1, or by step 4's boot record in a dir with none, which step 5 writes. So is one whose boot record names another peer id, as at a new address (HEAL 2.4).
 
 ### 2.5 Boot
 
@@ -448,7 +448,7 @@ While a voter catches up, its whole gap can be in memory at once, past `memory_c
 
 #### A transfer
 
-Only a test setting starts a transfer: `Dials.transfer` names a group, or all of them, and a server, and a copy that gains the group hands it there at once (`FERO_BARE_LEAD`, `FERO_PINS_LEAD`). Not built yet: the hand-back and the hand-overs that start one in production (HEAL 2.6, 2.7).
+Only a test setting starts a transfer: `Dials.transfer` names a group, or all of them, and a server, and a copy that gains the group hands it there once the target votes (`FERO_BARE_LEAD`, `FERO_PINS_LEAD`). Not built yet: the hand-back and the hand-overs that start one in production (HEAL 2.6, 2.7).
 
 While Raft's `lead_transferee` names a server, the leader refuses each write and each bare mark `moved`, naming it, and never drops or holds one (`raft-leader-transfer.2`, in `route.rs`). A method call is not refused there: its record goes into the open batch, Raft drops that batch while the transfer runs, and the call is answered `unknown` (`writer-judging.11`). A call is never sent again, so that is final for its caller (`stream-numbers.14`).
 
@@ -640,7 +640,7 @@ An own ask has no other server to go to. One refused `retry`, `no-leader` or `mo
 
 #### Health
 
-Call 4 fills whole rows, in order, until one does not fit: the journal's durable mark, each group (role, term, the leader known, commit, applied), then each member link that is up. The shell reads it by `health()`: a leader is its place in `hosts` plus 1, or 0 for none known, and a row kind it does not know is passed over, since call 4 may grow (SHAPES 10.5). Health in full is slice 2's (HEAL 2.17).
+Call 4 fills whole rows, in order, until one does not fit: the journal's durable mark, each group (role, term, the leader known, commit, applied, its config's voter and learner counts), then each member link that is up. The shell reads it by `health()`: a leader is its place in `hosts` plus 1, or 0 for none known, and a row kind it does not know is passed over, since call 4 may grow (SHAPES 10.5). Health in full is slice 2's (HEAL 2.17).
 
 #### A main thread that falls behind
 
@@ -885,7 +885,7 @@ Each link thread has its own copy of the routing table (`kernel::hub::Router`), 
 | a Raft verb | its group's thread; none here, the front, which drops it |
 | a `SUB` | its group's thread |
 | an `END` | the thread that holds the sub |
-| a sub's own `CREDIT` | the thread that holds the sub ([LOG.md](LOG.md) pick 8); a link's, the front |
+| a sub's own `CREDIT` | its sub's thread; a link's, the front |
 
 - **A forward's ask number** carries its thread: thread × 2^40, plus a count from 1 on that link (`hub::tag`). An answer whose number names no thread of the table, or that comes on a client link, goes to the front.
 - **A frame in part.** A thread that takes every message of a frame gets the frame whole. Threads that share one get the same buffer with their places in it, and the parts the link thread read (`links.8`) (kind 25).

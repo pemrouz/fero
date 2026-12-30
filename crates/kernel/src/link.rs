@@ -353,9 +353,10 @@ impl Links {
     }
 
     /// An `ASK`, read already: kept in its legal form, its kind and its
-    /// number from its part.
+    /// number from its part. One with no kind is a member's of kind 6,
+    /// a group record for the home group's leader (SHAPES 7.5).
     fn take_ask(&mut self, link: u32, p: &Part, body: &[u8]) -> bool {
-        let Some((kind, _)) = p.ask else { return false };
+        let Some((kind, _)) = p.ask else { return self.keep(link, ASK, p.flags, body) };
         // A link's calls come with rising ask numbers (SHAPES 7.5 field
         // 1); one that repeats or falls breaks the link's rule, and the
         // link closes as for any bad frame (`links.3`).

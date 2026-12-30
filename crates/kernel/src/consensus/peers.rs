@@ -69,13 +69,15 @@ impl Drive {
     pub(crate) fn voters(&mut self, voters: impl Iterator<Item = u64>) {
         assert!(self.voters.is_empty(), "kernel: a drive's voters are given once (HEAL 2.1)");
         self.voters.extend(voters);
-        let Drive { peers, numbers, voters, hush, me, copies, stirred, .. } = self;
+        let Drive { peers, numbers, voters, hush, me, copies, stirred, dials, .. } = self;
         let id = peers[ix(*me)];
         let server = |p: u64| number(numbers, peers, p).expect("kernel: a voter's Raft id is a server's (HEAL 2.1)");
         hush.voters(voters.iter().filter(|&&p| p != id).map(|&p| (server(p), p)));
         // Each copy's progress moves, which its floor reads: it is stirred.
         for (&key, c) in copies.iter_mut() {
-            take_voters(c, voters);
+            if dials.members_vote {
+                take_voters(c, voters);
+            }
             hush.give(&mut c.quiet);
             c.stir(key, stirred);
         }
@@ -118,6 +120,7 @@ fn take_voters(c: &mut Copy, voters: &[u64]) {
         conf_state = c.node.apply_conf_change(&add);
     }
     c.log.config(conf_state);
+    c.config = super::Config::of(voters);
 }
 
 /// The number of the server whose Raft id is `id`, by the table's map,

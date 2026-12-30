@@ -7,7 +7,7 @@
 use wire::frame::{begin_message, end_message, APPEND, APPENDED, ASK, TIMEOUT_NOW, VOTE, VOTED};
 use wire::num::{put_u64, put_varint};
 use wire::raft::{self, AppendHead, Appended, Data, Head, Kind, Raft, TimeoutNow, Vote, Voted, MOST};
-use wire::rows::{Change, MemberChange};
+use wire::rows::{Change, Conf, MemberChange};
 use wire::tape::Group;
 use wire::Refused;
 
@@ -176,12 +176,22 @@ fn each_refusal_is_named() {
     let one = append(&fields(3, 2, 10, 9), &[(3, Data::Empty)]);
     cases.push((msg(APPEND, raft::HEARTBEAT, body(&one)), Refused::BadCount));
     cases.push((msg(APPEND, raft::READ_INDEX, body(&one)), Refused::BadCount));
-    // An entry's type other than 0, 1 or 2; a member change of etcd's
-    // update (2), or of a kind past learner (4).
+    // An entry's type other than 0 to 3; a member change of etcd's
+    // update (2), or of a kind past learner (4); a joint change of one
+    // change, or of a change that is not to a voter, or with no count.
     let mut ty = body(&one).to_vec();
-    *ty.last_mut().unwrap() = 3;
+    *ty.last_mut().unwrap() = 4;
     cases.push((msg(APPEND, 0, &ty), Refused::BadCode));
-    let change = MemberChange { change: Change::Voter, peer: 5 };
+    *ty.last_mut().unwrap() = 3;
+    cases.push((msg(APPEND, 0, &ty), Refused::PastEnd));
+    let joint = append(&fields(3, 2, 10, 9), &[(3, Data::Member(Conf::Enter([5, 6])))]);
+    for (at, byte) in [(19, 1), (18, 3), (9, 1)] {
+        let mut b = body(&joint).to_vec();
+        let at = b.len() - at;
+        b[at] = byte;
+        cases.push((msg(APPEND, 0, &b), Refused::BadCode));
+    }
+    let change = Conf::Simple(MemberChange { change: Change::Voter, peer: 5 });
     let member = append(&fields(3, 2, 10, 9), &[(3, Data::Member(change))]);
     for kind in [2, 4] {
         let mut b = body(&member).to_vec();
@@ -227,7 +237,7 @@ fn each_refusal_is_named() {
 #[test]
 fn an_append_s_entries_are_walked_with_their_index_and_what_they_hold() {
     let (one, two) = (batch(55), batch(80));
-    let change = MemberChange { change: Change::Learner, peer: 0x0102_0304 };
+    let change = Conf::Simple(MemberChange { change: Change::Learner, peer: 0x0102_0304 });
     let f = AppendHead { context: None, ..fields(9, 8, 100, 99) };
     let m = append(&f, &[(8, Data::Batch(&one)), (9, Data::Empty), (9, Data::Member(change)), (9, Data::Batch(&two))]);
     let Ok(Raft::Append(a)) = raft::read(m[0], m[1], body(&m), MOST) else { panic!("it reads") };

@@ -98,12 +98,13 @@ const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 /// spec/SHELL.md 5.1), the server of several kernel threads
 /// (`full_threads.rs`, spec/SHELL.md 2.15), the world's soft directory
 /// (`full_directory.rs`, spec/HEAL.md 5.1) and its store (`full_found.rs`,
-/// 2.3), a client link's credit and socket (`full_credit.rs`,
-/// spec/SURFACE.md 5.19), and the log a kernel thread's Node feeds on
-/// (`full_feed.rs`, spec/LOG.md pick 5), and no other. So no other file
-/// can hand a plain-side file `wire`'s or the kernel's code, whatever the
-/// manifest says.
-const DRIVES_THE_KERNEL: [&str; 17] = [
+/// 2.3), its machines' peer ids (`full_machines.rs`), its config
+/// monitors (`full_voters.rs`, 5.1), a client link's credit and socket
+/// (`full_credit.rs`, spec/SURFACE.md 5.19), and the log a kernel
+/// thread's Node feeds on (`full_feed.rs`, spec/LOG.md pick 5), and no
+/// other. So no other file can hand a plain-side file `wire`'s or the
+/// kernel's code, whatever the manifest says.
+const DRIVES_THE_KERNEL: [&str; 19] = [
     "beside/kernel_copy.rs",
     "kernel_events.rs",
     "full.rs",
@@ -118,7 +119,9 @@ const DRIVES_THE_KERNEL: [&str; 17] = [
     "full_directory.rs",
     "full_found.rs",
     "full_journal.rs",
+    "full_machines.rs",
     "full_trace.rs",
+    "full_voters.rs",
     "replay.rs",
     "replay_hub.rs",
 ];

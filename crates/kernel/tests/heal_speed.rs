@@ -28,7 +28,8 @@
 //!   placement with two picks, every machine ranked twice, the clock a
 //!   dial's time on;
 //! - `from one`: a group of one voter placed on three, the two others
-//!   learners caught up, giving the first promotion, the machines counted;
+//!   learners caught up, giving both promotions as one joint change, the
+//!   machines counted;
 //! - `dial`: a group whose third voter is gone and whose spares a directory
 //!   listed but no link reached, giving a dial of the quietest, the clock a
 //!   dial's time on each time;
@@ -391,6 +392,7 @@ impl World {
             now: black_box(self.now),
             voters: &self.voters,
             learners: &self.learners,
+            joint: false,
             config_at: self.config_at,
             applied: self.commit,
             commit: self.commit,
@@ -525,7 +527,7 @@ fn speed() {
         step("promote", Shape::Learning, Some(Out::Promote(peer(3))), Yard::Reads),
         step("update", Shape::Behind, Some(Out::Update { at: 10 }), Yard::Reads),
         step("first", Shape::Founding, Some(Out::First), Yard::Walk),
-        step("from one", Shape::OneVoter, Some(Out::Promote(peer(1))), Yard::Walk),
+        step("from one", Shape::OneVoter, Some(Out::Grow([peer(1), peer(2)])), Yard::Walk),
         step("dial", Shape::Unreached, Some(Out::Dial(0)), Yard::Walk),
         step("dial wait", Shape::Unreached, None, Yard::Walk),
         Case {

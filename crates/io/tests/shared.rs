@@ -709,7 +709,17 @@ fn bare_shares_as_many_threads_as_it_is_told() {
     // loaded: `stock`'s group 1 to thread 1, then `users`' two.
     let seats: Vec<String> = p.lines().into_iter().filter(|l| l.starts_with("seats ")).collect();
     assert_eq!(seats, ["seats 1 1 2", "seats 2 3 1", "seats 3 2 3"]);
-    assert!(until(|| p.leads(0) && p.leads(1)), "it leads both groups");
+    // Each of the six groups leads, and the placement and group records
+    // its growth puts (spec/HEAL.md 2.4), a step or two after its lead,
+    // are in before the counts are read: they hold still.
+    assert!(until(|| p.leads_all(6)), "it leads each group: {:?}", p.voters());
+    let mut was = metered(&mut p, 4);
+    let still = until(|| {
+        thread::sleep(Duration::from_millis(300));
+        let now = metered(&mut p, 4);
+        std::mem::replace(&mut was, now) == now
+    });
+    assert!(still, "the counts hold still");
     // Whichever resource is written, both counts move with its writes: 20
     // rows in both groups, two writes each, one in flight.
     for (name, stream) in [("orders", 0x7363), ("stock", 0x7364), ("users", 0x7365)] {
