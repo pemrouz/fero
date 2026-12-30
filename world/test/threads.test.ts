@@ -14,13 +14,13 @@ import { type LifeIn, Trace } from '../trace.ts'
 import { checkTrace } from '../view.ts'
 import { putAnswer } from '../../client/src/codec/answer.ts'
 import { type Ask, type AskItem, putAsk } from '../../client/src/codec/ask.ts'
-import { putBatch } from '../../client/src/codec/batch.ts'
-import { PARTITION, STATE, type SnapOut, WHOLE, putDelta, putSnap, putSub } from '../../client/src/codec/flow.ts'
+import { PARTITION, STATE, WHOLE, putSub } from '../../client/src/codec/flow.ts'
 import { HEAD, MESSAGE_HEAD, beginFrame, readFrame, sealFrame } from '../../client/src/codec/frame.ts'
-import { putHello, putPing } from '../../client/src/codec/link.ts'
+import { putHello } from '../../client/src/codec/link.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { type Body, type LogRecord } from '../../client/src/codec/record.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
+import { type SnapOut, putBatch, putDelta, putPing, putSnap } from '../../client/test/server-half.ts'
 
 const { frame: FRAME, tick: TICK, linkUp: LINK_UP, digest: DIGEST, hand: HAND, part: PART } = TAPE
 /** A batch sealed, and a group's facts of it: on the leader's disk, committed and applied (the sent view's words). */

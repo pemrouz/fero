@@ -9,10 +9,11 @@ import { CAP } from '../src/codec/frame.ts'
 import { FeroError } from '../src/error.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { Writer } from '../src/codec/num.ts'
-import { ONE_READ, PARTITION, STATE, putSnap } from '../src/codec/flow.ts'
+import { ONE_READ, PARTITION, STATE } from '../src/codec/flow.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type ServerSub, Script, EPOCH_MS, frameOf, groupOfSlot, settle, settled } from './script.ts'
 import { K, J, M, slot, start, go, whole, subOf, seqIn, change, deltaOn } from './reading.ts'
+import { putSnap } from './server-half.ts'
 
 // ---- A row ----
 

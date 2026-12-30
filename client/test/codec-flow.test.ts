@@ -4,13 +4,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type Why } from '../src/codec/num.ts'
 import { type SlotAt } from '../src/codec/cursor.ts'
-import { type LogRecord, putRecord } from '../src/codec/record.ts'
+import { type LogRecord } from '../src/codec/record.ts'
 import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
-import {
-  type Sub, type Snap, type Delta, type End, type LogRead, LOG, LOG_READ, ONE_READ, PARTITION, STATE, WHOLE,
-  putSub, putSnap, putDelta, putEnd, putCredit, readSub, readSnap, readDelta, readEnd, readCredit,
-} from '../src/codec/flow.ts'
+import { type Sub, type Snap, type Delta, type End, type LogRead, LOG, LOG_READ, ONE_READ, PARTITION, STATE, WHOLE, putSub, putEnd, putCredit, readSub, readSnap, readDelta, readEnd } from '../src/codec/flow.ts'
 import { again, hex, bytes, putRefuses, refuses, write } from './bytes.ts'
+import { putDelta, putRecord, putSnap, readCredit } from './server-half.ts'
 
 const R = new Uint8Array(16).fill(7)
 const at = (slot: number, epoch: number, seq: number): SlotAt => ({ slot, at: { epoch, seq } })

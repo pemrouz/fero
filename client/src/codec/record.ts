@@ -62,21 +62,12 @@
 // after every check wire makes, so bytes wire refuses get wire's name. A plain stream's number
 // and floor are numbers too, and bigints from 2^53 on, never refused: a client of another make may
 // write one, no reader here uses it, and a refusal would keep every client off that group.
-//
-// **The writer** puts the record whole, its length first, and refuses what the read refuses:
-// numbers that say `mark` on a stream without bit 63, or a stream with bit 63 in numbers that
-// do not, are refused BadMark, as is a bare mark on a plain stream (wire's writer puts that one
-// without bit 6, and wire's read refuses it as BadKind). A slot sequence, or a number or floor
-// given as a JavaScript number, of 2^53 or more is refused UnsafeNumber only once every other check
-// has passed, as the read does: `putRecordLoose` writes 0 in its place and says so, and a caller that puts records
-// inside a batch or a DELTA refuses at its own end, so a later record's fault, or the
-// message's own, is named first.
-import { Reader, Writer, Refused, SAFE_END, isWide, varintLen } from './num.ts'
+import { Reader, Refused, SAFE_END } from './num.ts'
 import { SLOTS } from './slot.ts'
 import { readText } from './text.ts'
 import { type Parts, readPosition } from './version.ts'
 import { rule } from '../rule.ts'
-import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChange, putSteps, readChange, readKey, typeOf } from './change.ts'
+import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, readChange, readKey, typeOf } from './change.ts'
 
 export const KIND_CHANGE = 0
 export const KIND_OUTCOME = 1
@@ -92,10 +83,10 @@ export const MORE_LOCK = 0x04
 
 /** Why fero removed a row: an expiry's reason (SHAPES 5.2 field 11 of kind 3), by its byte from 1. */
 export type Reason = 'ttl' | 'max' | 'where' | 'session'
-const REASONS: readonly Reason[] = ['ttl', 'max', 'where', 'session']
+export const REASONS: readonly Reason[] = ['ttl', 'max', 'where', 'session']
 
 /** An expiry's one kind byte: change type 2, a remove, and record kind 3. */
-const EXPIRY_KIND = 2 | (KIND_EXPIRY << 2)
+export const EXPIRY_KIND = 2 | (KIND_EXPIRY << 2)
 
 /** The record kind of a kind byte: bits 2 to 4. */
 export const recordKind = (kind: number): number => (kind >> 2) & 7
@@ -203,7 +194,7 @@ const mayTie = (numbers: Numbers, c: Change): boolean =>
  * remove of nothing only bit 2, no other outcome nor a bare mark any (BadKind). A skipped kind is
  * not checked.
  */
-const checkMoreFields = (more: Uint8Array, body: Body, tail: Uint8Array): void => {
+export const checkMoreFields = (more: Uint8Array, body: Body, tail: Uint8Array): void => {
   if (more.length === 0 || body.kind === 'skipped') return
   const may = body.kind === 'change' ? MORE_EXPIRY | MORE_LOCK | (mayTie(body.numbers, body.change) ? MORE_TIE : 0)
     : body.kind === 'outcome' && body.outcome.kind === 'nothing' && body.outcome.room !== true ? MORE_LOCK : 0
@@ -230,44 +221,18 @@ const checkMoreFields = (more: Uint8Array, body: Body, tail: Uint8Array): void =
   }
 }
 
-const OUTCOME_REFUSAL = 1
-const OUTCOME_NOTHING = 2
-const OUTCOME_CALL_TAKEN = 3
-const OUTCOME_ROOM_NOTHING = 4
+export const OUTCOME_REFUSAL = 1
+export const OUTCOME_NOTHING = 2
+export const OUTCOME_CALL_TAKEN = 3
+export const OUTCOME_ROOM_NOTHING = 4
 
 /** Outcome 4's key is a room, one step (SHAPES 5.2 field 11): a key of more steps names a row. */
-const NOT_A_ROOM = 'a room write\'s outcome whose key is not one step'
+export const NOT_A_ROOM = 'a room write\'s outcome whose key is not one step'
 
 const NONE = new Uint8Array(0)
 
 /** The bits of a skipped record's kind byte kept with it: the change's type, `at` and the mark. */
-const SKIPPED_BITS = 3 | HAS_AT | HAS_MARK
-
-/** An outcome's field 11: the row's key with no field path, then the outcome. */
-export const putOutcome = (w: Writer, rows: readonly Step[], o: Outcome): void => {
-  if (rows.length === 0) throw new Refused('EmptyKey')
-  const n = w.n
-  try {
-    putSteps(w, rows)
-    w.varint(0)
-    switch (o.kind) {
-      case 'refusal':
-        if (!(Number.isInteger(o.code) && o.code >= 1 && o.code <= 255)) throw new Refused('BadOutcome', `refusal code ${o.code}`)
-        w.u8(OUTCOME_REFUSAL)
-        w.u8(o.code)
-        return
-      case 'nothing':
-        if (o.room === true && rows.length !== 1) throw new Refused('BadOutcome', NOT_A_ROOM)
-        w.u8(o.room === true ? OUTCOME_ROOM_NOTHING : OUTCOME_NOTHING)
-        return
-      case 'call-taken': w.u8(OUTCOME_CALL_TAKEN); return
-      default: throw new Refused('BadOutcome')
-    }
-  } catch (e) {
-    w.n = n
-    throw e
-  }
-}
+export const SKIPPED_BITS = 3 | HAS_AT | HAS_MARK
 
 /** An outcome's field 11, read strictly. */
 export const readOutcome = (r: Reader): { rows: Step[], outcome: Outcome } => {
@@ -296,138 +261,6 @@ export const readOutcome = (r: Reader): { rows: Step[], outcome: Outcome } => {
   } catch (e) {
     r.at = at
     throw e
-  }
-}
-
-/** Checks more-flags bytes: at least one, each but the last with bit 7 set, the last not 0. */
-const checkMore = (more: Uint8Array): void => {
-  const n = more.length
-  for (let i = 0; i < n; i++) {
-    const b = more[i] as number
-    const last = i === n - 1
-    if (last ? b & HAS_MORE : !(b & HAS_MORE)) throw new Refused('Unencodable', 'more flags that do not end at their last byte')
-    if (last && b === 0) throw new Refused('EmptyFlags')
-  }
-}
-
-/** A bare mark's output slot: a whole number below 4,096. */
-const checkSlot = (slot: number): void => {
-  if (!(Number.isInteger(slot) && slot >= 0)) throw new Refused('Unencodable', `an output slot of ${slot}`)
-  if (slot >= SLOTS) throw new Refused('BadSlot')
-}
-
-/** A number or floor kept as a bigint: from 0 below 2^64. */
-const checkMarkNumber = (v: bigint, what: string): void => {
-  if (!(typeof v === 'bigint' && v >= 0n && v < 1n << 64n)) throw new Refused('Unencodable', `a mark's ${what} of ${String(v)}`)
-}
-
-/** Puts a plain stream's number or floor, a bigint as it is. Gives true, and puts 0, for a number of 2^53 or more. */
-const putPlain = (w: Writer, v: number | bigint, what: string): boolean => {
-  if (typeof v === 'bigint') {
-    checkMarkNumber(v, what)
-    w.varintBig(v)
-    return false
-  }
-  const wide = isWide(v, what)
-  w.varint(wide ? 0 : v)
-  return wide
-}
-
-/**
- * Puts a record whole, its length first, as putRecord does, but for a slot sequence, or a plain
- * stream's number or floor given as a number, of 2^53 or more: it writes 0 in its place and gives true, for its
- * caller to refuse UnsafeNumber once the caller's own checks pass. A refusal leaves the writer
- * as it was; so does the caller's, which drops these bytes.
- */
-export const putRecordLoose = (w: Writer, rec: LogRecord): boolean => {
-  const start = w.n
-  try {
-    const body = rec.body
-    let kind: number
-    let reason = 0
-    if (rec.reason !== undefined) {
-      // An expiry: the remove of a whole row, on a plain stream, with no more flags.
-      reason = REASONS.indexOf(rec.reason) + 1
-      if (reason === 0) throw new Refused('BadOutcome', `a reason of ${String(rec.reason)}`)
-      if (body.kind !== 'change' || body.change.type !== 'remove' || body.change.at !== null || body.numbers.mark === true || rec.more.length > 0) throw new Refused('BadKind', 'an expiry that is not the remove of a row')
-      if (body.change.path.length !== 0) throw new Refused('BadOutcome', 'an expiry with a field path')
-      kind = EXPIRY_KIND
-    } else if (body.kind === 'change') kind = changeBits(body.change)
-    else if (body.kind === 'outcome') kind = KIND_OUTCOME << 2
-    else if (body.kind === 'mark') kind = KIND_MARK << 2
-    else {
-      if (body.code !== 5 && body.code !== 6) throw new Refused('MustUnderstand', `record kind ${body.code}`)
-      if (!(Number.isInteger(body.bits) && (body.bits & ~SKIPPED_BITS) === 0)) throw new Refused('Unencodable', `kind byte bits ${body.bits}`)
-      if ((body.bits & 3) === 3) throw new Refused('MustUnderstand', 'change type 3')
-      kind = (body.code << 2) | body.bits
-    }
-    if (rec.more.length > 0) {
-      checkMore(rec.more)
-      kind |= HAS_MORE
-    }
-    if (body.kind !== 'skipped') {
-      const nb = body.numbers
-      if (!(typeof nb.stream === 'bigint' && nb.stream >= 0n && nb.stream < 1n << 64n)) throw new Refused('Unencodable', `a stream of ${String(nb.stream)}`)
-      // Bit 6 from the numbers, which must say what the stream is: a deriver reader's stream
-      // marks its records, and only it.
-      if (isMarkStream(nb.stream) !== (nb.mark === true)) throw new Refused('BadMark', 'numbers whose mark is not the stream\'s bit 63')
-      if (body.kind === 'mark' && nb.mark !== true) throw new Refused('BadMark', 'a bare mark on a stream without bit 63')
-      if (nb.mark === true) kind |= HAS_MARK
-      if (body.kind === 'mark') checkSlot(body.slot)
-    }
-    let wide = isWide(rec.seq, 'slot sequence')
-    // One byte kept for the length, which is most often one byte; moved over if it is longer.
-    w.room(1)
-    w.n++
-    w.u8(kind)
-    w.raw(rec.more)
-    w.varint(wide ? 0 : rec.seq)
-    if (body.kind !== 'skipped') {
-      const nb = body.numbers
-      w.u64(nb.stream)
-      if (nb.mark === true) {
-        checkMarkNumber(nb.number, 'number')
-        checkMarkNumber(nb.floor, 'floor')
-        w.varintBig(nb.number)
-        w.varintBig(nb.floor)
-      } else {
-        wide = putPlain(w, nb.number, 'number') || wide
-        wide = putPlain(w, nb.floor, 'floor') || wide
-      }
-      if (body.kind === 'change') {
-        putChange(w, body.change)
-        if (reason !== 0) w.u8(reason)
-      } else if (body.kind === 'outcome') putOutcome(w, body.rows, body.outcome)
-      else w.u16(body.slot)
-    }
-    // After the body, where the read checks them.
-    checkMoreFields(rec.more, body, rec.tail)
-    w.raw(rec.tail)
-    const len = w.n - start - 1
-    const k = varintLen(len)
-    if (k > 1) {
-      w.room(k - 1)
-      w.b.copyWithin(start + k, start + 1, w.n)
-      w.n += k - 1
-    }
-    w.varintAt(start, len)
-    return wide
-  } catch (e) {
-    w.n = start
-    throw e
-  }
-}
-
-/**
- * Puts a record whole, its length first. A skipped kind writes fields 1 to 4 and its tail. A
- * slot sequence, or a number or floor given as a number, of 2^53 or more is refused UnsafeNumber once the record's
- * other checks pass. A refusal leaves the writer as it was.
- */
-export const putRecord = (w: Writer, rec: LogRecord): void => {
-  const start = w.n
-  if (putRecordLoose(w, rec)) {
-    w.n = start
-    throw new Refused('UnsafeNumber', 'a slot sequence, number or floor of 2^53 or more')
   }
 }
 
@@ -525,15 +358,3 @@ export const checkSafe = (rec: LogRecord): void => {
   if (!(rec.seq < SAFE_END)) throw new Refused('UnsafeNumber', 'a slot sequence of 2^53 or more')
 }
 
-/** One record, read strictly. A refused read leaves the reader where it was. */
-export const readRecord = (r: Reader): LogRecord => {
-  const at = r.at
-  const rec = readRecordLoose(r)
-  try {
-    checkSafe(rec)
-  } catch (e) {
-    r.at = at
-    throw e
-  }
-  return rec
-}

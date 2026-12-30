@@ -21,68 +21,24 @@
 // and one at 2^53 or more, like a record's slot sequence,
 // is refused UnsafeNumber once every check wire makes has passed. A batch given holds only
 // records that read; nothing is read twice.
-//
-// **The writer** puts the head, the records and the checksum, and refuses what the read
-// refuses, in the read's order: a term, base or time, or a record's number, of 2^53 or more is
-// refused UnsafeNumber only once every record is put. The 1 MB cap is not checked here (SHAPES
-// question 27), nor whether the group, term, offset or time are right, which the leader judges.
-import { Reader, Writer, Refused, SAFE_END, checkList, isWide } from './num.ts'
+import { Reader, Refused, SAFE_END } from './num.ts'
 import { crc32 } from './crc.ts'
-import { type LogRecord, putRecordLoose, readRecordLoose, checkSafe } from './record.ts'
+import { type LogRecord, readRecordLoose, checkSafe } from './record.ts'
 
 /** Bytes of a batch's head, fields 1 to 8 (4 + 18 + 8 + 8 + 8 + 1 + 4). */
-const HEAD = 51
+export const HEAD = 51
 /** Bytes of the checksum. */
-const CRC_LEN = 4
+export const CRC_LEN = 4
 /** Bytes of an empty batch. */
 export const EMPTY = HEAD + CRC_LEN
 
-const ENTRY_RECORDS = 0
+export const ENTRY_RECORDS = 0
 
 /** A batch's head fields that its writer gives: 2, 3, 5 and 6. */
 export interface Head { resource: Uint8Array, group: number, term: number, base: number, time: number }
 
 /** A batch, read strictly. */
 export interface Batch { head: Head, records: LogRecord[] }
-
-const U32_MAX = 0xffffffff
-
-/** Puts a batch whole: its head, its records and its checksum. A refusal leaves the writer as it was. */
-export const putBatch = (w: Writer, head: Head, records: readonly LogRecord[]): void => {
-  const start = w.n
-  try {
-    if (!(head.resource instanceof Uint8Array && head.resource.length === 16)) throw new Refused('Unencodable', 'a resource id that is not 16 bytes')
-    if (!(Number.isInteger(head.group) && head.group >= 0 && head.group <= 0xffff)) throw new Refused('Unencodable', `a group of ${head.group}`)
-    const term = isWide(head.term, 'term')
-    const base = isWide(head.base, 'base offset')
-    const time = isWide(head.time, 'writer time')
-    let wide = term || base || time
-    checkList(records, 'records')
-    if (records.length > U32_MAX) throw new Refused('BadLength')
-    w.room(HEAD)
-    w.n += HEAD
-    for (const rec of records) wide = putRecordLoose(w, rec) || wide
-    const len = w.n - start + CRC_LEN
-    if (len > U32_MAX) throw new Refused('BadLength')
-    if (wide) throw new Refused('UnsafeNumber', 'a term, base, time, slot sequence, number or floor of 2^53 or more')
-    // The head's room is inside what is written, so these writes grow nothing.
-    const end = w.n
-    w.n = start
-    w.u32(len)
-    w.raw(head.resource)
-    w.u16(head.group)
-    w.u64n(head.term)
-    w.u64n(head.base)
-    w.u64n(head.time)
-    w.u8(ENTRY_RECORDS)
-    w.u32(records.length)
-    w.n = end
-    w.u32(crc32(w.b, start, end))
-  } catch (e) {
-    w.n = start
-    throw e
-  }
-}
 
 /** One batch: one entry's bytes, read strictly. */
 export const readBatch = (entry: Uint8Array): Batch => {

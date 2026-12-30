@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { Writer } from '../src/codec/num.ts'
 import { CAP, HEAD, readFrame } from '../src/codec/frame.ts'
-import { putHello, putPing } from '../src/codec/link.ts'
+import { putHello } from '../src/codec/link.ts'
 import { putAsk } from '../src/codec/ask.ts'
 import { PARTITION, putEnd } from '../src/codec/flow.ts'
 import { BAD_CURSOR, END_CODE, EXPIRED, REDEPLOYED, VIEW_TOO_BIG, codeName } from '../src/codec/code.ts'
@@ -17,6 +17,7 @@ import { type Answer } from '../src/codec/answer.ts'
 import { type Handle } from '../src/handle.ts'
 import { answerBytes, frameOf, frameRaw, keyIn, opened, PROJECT, rejection, Script, settle, settled, type Any, type Got, type ServerSub } from './script.ts'
 import { J, K, change, go, slot, start, subOf, whole } from './reading.ts'
+import { putPing } from './server-half.ts'
 
 /** A message's bytes, from its writer. */
 const bytesOf = (put: (w: Writer) => void): Uint8Array => {

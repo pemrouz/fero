@@ -82,7 +82,8 @@ export const checkNumberStep = (s: unknown): void => {
   if (s >= SAFE_END) throw new Refused('StepTooBig')
 }
 
-const step = (w: Writer, s: Step): void => {
+/** One step: its tag, then a text or a varint. */
+export const step = (w: Writer, s: Step): void => {
   if (typeof s === 'string') {
     w.u8(STEP_TEXT)
     putText(w, s)
@@ -100,7 +101,7 @@ const steps = (w: Writer, list: readonly Step[]): void => {
 }
 
 /** Runs `put` on `w`, leaving `w` as it was if `put` refuses. */
-const whole = (w: Writer, put: () => void): void => {
+export const whole = (w: Writer, put: () => void): void => {
   const n = w.n
   try {
     put()
@@ -110,18 +111,8 @@ const whole = (w: Writer, put: () => void): void => {
   }
 }
 
-/** One step: its tag, then a text or a varint. */
-export const putStep = (w: Writer, s: Step): void => whole(w, () => step(w, s))
-
 /** One list of steps: its count, then each step. */
 export const putSteps = (w: Writer, list: readonly Step[]): void => whole(w, () => steps(w, list))
-
-/** A key: the row key's steps, which must name a row, then the field path's. */
-export const putKey = (w: Writer, rows: readonly Step[], path: readonly Step[]): void => {
-  checkList(rows, 'steps')
-  if (rows.length === 0) throw new Refused('EmptyKey')
-  whole(w, () => { steps(w, rows); steps(w, path) })
-}
 
 /**
  * A change's bytes (fields 2 to 4): the key, `at` when there is one, the value unless it is a

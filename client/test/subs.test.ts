@@ -10,10 +10,11 @@ import { BACKPRESSURE, BAD_CURSOR, END_CODE, EXPIRED, MOVED, REDEPLOYED, RETRY, 
 import { FeroError } from '../src/error.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { Writer } from '../src/codec/num.ts'
-import { ONE_READ, PARTITION, putDelta, putSnap } from '../src/codec/flow.ts'
+import { ONE_READ, PARTITION } from '../src/codec/flow.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { EPOCH_MS, Script, frameOf, groupOfSlot, keyIn, opened, rejection, settle, settled, type Any, type ServerSub } from './script.ts'
 import { K, J, M, X, slot, NONE, start, go, whole, subOf, cursorOf, seqIn, keeper, change, deltaOn, placeOf, plain } from './reading.ts'
+import { putDelta, putSnap } from './server-half.ts'
 
 // ---- Sent again ----
 

@@ -11,11 +11,11 @@ import { TICK_MS } from '../src/live.ts'
 import { AGAIN_MS } from '../src/net.ts'
 import { CREDIT, DELTA, END, MESSAGE_HEAD, SNAP, readFrame } from '../src/codec/frame.ts'
 import { END_CODE } from '../src/codec/code.ts'
-import { readCredit } from '../src/codec/flow.ts'
 import { switchAllOn, switchOff } from '../src/rule.ts'
 import { versionText } from '../src/codec/version.ts'
 import { Script, keyIn, settle, type Any, type ServerSub } from './script.ts'
 import { J, K, M, X, change, deltaOn, go, keeper, placeOf, slot, start, whole } from './reading.ts'
+import { readCredit } from './server-half.ts'
 
 /** The CREDITs a drain the test made itself put on `link`, read back. */
 const creditsIn = (d: Drained, link: number): number[] =>

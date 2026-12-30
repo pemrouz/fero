@@ -28,7 +28,7 @@
 // Each writer puts a whole message, its head and its length included, refuses what the read
 // refuses, and leaves the writer as it was. Each reader takes a message's flags and body as the
 // frame's walk gave them, and must take the whole body (Trailing).
-import { Reader, Writer, Refused, SAFE_END, checkList, checkUint, isWide } from './num.ts'
+import { Reader, Writer, Refused, SAFE_END, checkList, checkUint } from './num.ts'
 import { readText, putText } from './text.ts'
 import { HELLO, PING, beginMessage, checkFlags, endMessage } from './frame.ts'
 import { checkId16, isZeroId, readId16 } from './cursor.ts'
@@ -100,15 +100,6 @@ export const putHello = (w: Writer, h: Hello): void => {
     w.n = start
     throw e
   }
-}
-
-/** Puts a PING message. A refusal leaves the writer as it was. */
-export const putPing = (w: Writer, p: Ping): void => {
-  if (typeof p.draining !== 'boolean' || typeof p.retiring !== 'boolean') throw new Refused('Unencodable', 'a state that is not true or false')
-  if (isWide(p.clock, 'clock')) throw new Refused('UnsafeNumber', 'a clock of 2^53 or more')
-  const at = beginMessage(w, PING, (p.draining ? DRAINING : 0) | (p.retiring ? RETIRING : 0))
-  w.u64n(p.clock)
-  endMessage(w, at)
 }
 
 /** A client, and a directory as it answers on its own link, name no machine (SHAPES 7.3). */

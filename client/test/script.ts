@@ -42,8 +42,9 @@ import { type Change, type Step } from '../src/codec/change.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { type Parts, putPosition } from '../src/codec/version.ts'
 import { type SlotAt } from '../src/codec/cursor.ts'
-import { type Delta, type End as EndMsg, type SnapOut, type Sub as SubMsg, ONE_READ, PARTITION, putDelta, putEnd, putSnap, readCredit, readEnd, readSub } from '../src/codec/flow.ts'
+import { type Delta, type End as EndMsg, type Sub as SubMsg, ONE_READ, PARTITION, putEnd, readEnd, readSub } from '../src/codec/flow.ts'
 import { hex } from './bytes.ts'
+import { type SnapOut, putDelta, putSnap, readCredit } from './server-half.ts'
 
 export const PROJECT = 'shop'
 export const MEMBERS = ['a', 'b', 'c'] as const

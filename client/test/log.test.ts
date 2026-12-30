@@ -5,7 +5,7 @@
 // line's gate; and the bound: the client holds at most a reader's window and one message.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { LOG, LOG_READ, putDelta } from '../src/codec/flow.ts'
+import { LOG, LOG_READ } from '../src/codec/flow.ts'
 import { BAD_CURSOR, END_CODE, EXPIRED, RETRY } from '../src/codec/code.ts'
 import { Writer } from '../src/codec/num.ts'
 import { type LogRecord, MARK_STREAM } from '../src/codec/record.ts'
@@ -22,6 +22,7 @@ import { open } from '../src/index.ts'
 import { switchAllOn, switchOff } from '../src/rule.ts'
 import { EPOCH_MS, Script, opened, settle, type Any, type ServerSub } from './script.ts'
 import { J, K, M, X, change, go, keeper, slot } from './reading.ts'
+import { putDelta } from './server-half.ts'
 
 // A run that switches a rule off itself (RULE_OFF, tools/bite.mjs) keeps it off for the file: a
 // test that switches one off for itself skips.

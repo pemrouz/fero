@@ -37,7 +37,7 @@ client/src/   index.ts (the open)  opening.ts (what a server's open checks too)
               lens key size write op batch room setfn call handle error (the verbs)
               select reads subs picture fold connect get positions (the reads)
               codec/ num text crc version slot value change record batch frame cursor link ask answer code flow
-client/test/  node --test; golden.test.ts reads crates/wire/golden
+client/test/  node --test; golden.test.ts reads crates/wire/golden; server-half.ts, the messages the kernel writes
 crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  snap.rs  queue.rs
 ```
 
@@ -637,7 +637,7 @@ The client's half of [spec/LOG.md](../spec/LOG.md) (SURFACE 5.20), picks 9 to 13
 
 ### 3.3 The codec and its golden files
 
-[client/src/codec/](src/codec) is the client's own codec. Each file is the twin of a file of `wire`, reader and writer both. The tests' scripted server, the test world and the deriver use the forms the client itself does not (3.1).
+[client/src/codec/](src/codec) is the client's own codec. Each file is the twin of a file of `wire`: what a client or a server's TypeScript puts and reads. What only the kernel writes (a record, a batch, a `SNAP`, a `DELTA`, a `PING`) is put by [client/test/server-half.ts](test/server-half.ts), with a `CREDIT`'s read, for the scripted server, the test world and the golden files, so no app loads it.
 
 - **The oracle is `wire`'s golden files.** `golden.test.ts` writes each good file's meaning, compares the bytes and reads them back; each `bad-` file must be refused by the name it gives. A file of a form the client does not build (the tape, the journal) is counted, not failed; raise `BUILT_AT_LEAST` with each form added. `codec-mutate.test.ts` changes every good link file byte by byte: each change is refused by name or reads in its one legal form.
 - **Refusals** carry `wire`'s names, found in `wire`'s order. Three names are the client's own: `UnsafeNumber`, `Unencodable` and `BadVersionText`.

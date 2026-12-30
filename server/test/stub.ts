@@ -7,7 +7,6 @@ import { Main, useMain } from '../main.ts'
 import { installLine, uninstallLine, type FieldList, type Line, type ReadQuery } from '../line.ts'
 import { install, seeded, uninstall } from '../../client/src/world.ts'
 import { Writer } from '../../client/src/codec/num.ts'
-import { putBatch } from '../../client/src/codec/batch.ts'
 import { putEnd, putSub, LOG, WHOLE } from '../../client/src/codec/flow.ts'
 import { Reader } from '../../client/src/codec/num.ts'
 import { type Ask, type AskWrite, beginAsk, encodeAskCall, putAskBody, readAsk, readAskWrite } from '../../client/src/codec/ask.ts'
@@ -17,6 +16,7 @@ import { readValue } from '../../client/src/codec/value.ts'
 import type { Step } from '../../client/src/codec/change.ts'
 import { THREW, codeName } from '../../client/src/codec/code.ts'
 import { MORE } from '../items.ts'
+import { putBatch } from '../../client/test/server-half.ts'
 
 /** One call the line took: its name and what it was given. */
 export type Call =
