@@ -249,22 +249,15 @@ Rules that depend on it: `batch-checksum`, `journal`, `raft-log`, `raft-commit`,
 
 Shape state: **draft**. The journal, the lock file and the boot record are built in slice 1. Group segments and local snapshots come in slice 2. The store's objects come later still.
 
-Every file name carries the lease epoch of the process that wrote it, but `lock`, `takeover` and `project`. The first two keep fixed names, since a claim by hard link works only onto a name every contender knows, and their side files carry the epoch being claimed; `project` is read before any lock. A holder writes only files of its own epoch. Files roll by a new file and an unlink, never by cutting in place *(checked: `dir-lease.14`, `dir-lease.18`)*.
-
-**The live folder** (SHELL 1.3). A holder of epoch E keeps its own files in a folder of its own, `e<E>/`: its boot record, its journal segments, its spare segment, its tapes, node settings and hosts files, and its condemned file if it writes one. The next holder renames that folder to `retired-<E>/` before it reads it (`dir-lease.15`). `lock`, `takeover`, their side files and `project` sit in the dir itself.
+*Under the disk form (DISK 2.1 to 2.6, 3) the takeover marker, the live and retired folders and the boot record (6.2) go, the lock's line is the record in `#log/`, and a server start's word is where these names say epoch.* Files roll by a new file and an unlink, never by cutting in place *(checked: `dir-lease.14`, `dir-lease.18`)*.
 
 | File | Name (draft pick) | Holds | State |
 |---|---|---|---|
 | lock | `lock` | The holder, put in place in one atomic step: one line of text (SHELL 2.4), `fero-lock 1 pid=<pid> start=<ticks> boot=<boot id> ns=<pid namespace> host=<machine id> epoch=<epoch> made=<ns>`; its touch time is the file's modified time, never a write of the line | S (fields), O question 16 for the encoding |
-| side file | `lock.<epoch>.<pid>.<n>`, `takeover.<epoch>.<pid>.<n>` | A lock record or a takeover marker, written whole, then hard-linked onto `lock` or `takeover`, then removed (`dir-lease.1`, `dir-lease.9`) | S (field, `dir-lease.1`), P (name) |
-| takeover marker | `takeover` | The heir taking over a stale lock (`dir-lease.9`), put in place as the lock is: the lock's line, starting `fero-takeover 1` (SHELL 2.4) | S (field, `dir-lease.9`), P (name) |
 | project | `project` | The project's name in hex, one line, written and flushed at the dir's first open; read before the lock (`dir-lease.19`, SHELL 2.4) | P |
-| live folder | `e<epoch>/` | This holder's own files, under the names below | S (the folder, `dir-lease.15`), P (name) |
-| boot record | `boot-<epoch>` | 6.2 | S (fields), P (name) |
 | journal segment | `journal-<epoch>-<first chain number>` | Journal rows, 6.4 | S (epoch in the name), P (the rest) |
 | spare segment | `spare-<epoch>-<n>` | The next journal segment, made ahead at full size with its header, flushed, and not yet named; renamed to its segment's name when the journal reaches it (SHELL 2.3) | S (made ahead, `journal.18`), P (name) |
 | condemned file | `condemned-<epoch>` | Written, if it can be, when a write or a flush failed (`journal.12`). A boot that finds one in any retired folder refuses the dir | S (field, `journal.12`), P (name) |
-| retired folder | `retired-<epoch>/` | The old holder's files, read-only, never past the end the boot record names (6.2, field 3, a bound) | S |
 | resource id | `resource-<name hash>-<epoch>`. *Slice 2's draft (HEAL 1.3, 3.1):* inside the live folder `e<epoch>/`, so a paused old holder cannot write it after the rename; `<name hash>` is `kernel::name_hash` of the project and the name, as 32 lowercase hex digits: FNV-1a 64 over the project's UTF-8, the byte 0, the name's UTF-8 and the byte 0, then the same with that last byte 1, each hash low byte first; not the resource's id (HEAL 2.3) | Per resource: nothing, a candidate id, an adopted id, or the id of a copy held. In bytes, 6.10 | S (content), P (name and bytes; question 16, closed for it) |
 | group folder | `groups/<resource id>-<group>/`, inside the live folder: the resource id as 32 lowercase hex digits, the group number in decimal | *Slice 2's draft (HEAL 1.3):* one folder a group copy, holding its group segments, its snapshots, its part files and its marks | P |
 | group segment | `seg-<epoch>-<incarnation>-<first>`, in the group's folder: the group's incarnation (section 2) and the Raft index of its first entry, in decimal | *Slice 2's draft (HEAL 2.10, 3.1):* a group's own journal rows, copied out of flushed ones, with an index by entry (6.9) | S (field, `journal.9`), P (name and bytes; question 3, closed) |
