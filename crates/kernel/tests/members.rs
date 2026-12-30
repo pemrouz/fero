@@ -22,7 +22,8 @@ use rule::plants::Plants;
 /// orders;
 /// `raft-config.15`'s plant at G4, a wiped dir read as its old peer by its
 /// member name, by a `HELLO` alone and against the members record (the
-/// kernel's wall reads the port's word outside strings).
+/// kernel's wall reads the port's word outside strings);
+/// `disk-incarnation.2`'s, a root at a new address read as two machines.
 const PLANTS: &[(&str, &str)] = &[
     ("link-pings.2", "any_frame_is_a_sign_of_life"),
     ("link-pings.2", "a_hello_is_a_sign_of_life"),
@@ -37,6 +38,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("raft-config.15", "a_wiped_dir_under_a_numbered_hosts_name_is_a_new_peer"),
     ("links.1", "of_two_links_one_side_dialled_the_higher_number_stays"),
     ("links.1", "two_tables_fed_two_orders_close_the_same_link"),
+    ("disk-incarnation.2", "a_root_at_a_new_address_is_the_same_peer"),
 ];
 
 #[test]

@@ -13,6 +13,8 @@ pub const ROWS: Table = &[
     ("a_hello_makes_a_row_with_its_peer_id", a_hello_makes_a_row_with_its_peer_id),
     ("a_machine_back_with_its_disk_keeps_its_number", a_machine_back_with_its_disk_keeps_its_number),
     ("a_wiped_dir_is_a_new_peer", a_wiped_dir_is_a_new_peer),
+    ("a_root_at_a_new_address_is_the_same_peer", a_root_at_a_new_address_is_the_same_peer),
+    ("another_server_on_this_server_s_root_is_refused", another_server_on_this_server_s_root_is_refused),
     (
         "a_hello_with_another_disk_than_the_record_is_a_new_peer",
         a_hello_with_another_disk_than_the_record_is_a_new_peer,
@@ -203,6 +205,36 @@ fn a_machine_back_with_its_disk_keeps_its_number() -> Result<(), String> {
     same("told", told(&mut fx), vec![])?;
     same("count", t.count(), 2)?;
     same("link", t.get(1).ok_or("no row 1")?.link, Some(11))
+}
+
+/// `disk-incarnation.2` (spec/DISK.md 2.9): the root of machine 2 comes
+/// back at another address, the place `hosts` gives member 3, with its
+/// disk the same. It is the same peer: its row and number, now under the
+/// new name and at the new address, and nothing is told.
+fn a_root_at_a_new_address_is_the_same_peer() -> Result<(), String> {
+    let (mut t, mut fx) = table();
+    up(&mut t, &mut fx, 10, who(2, 20), T0)?;
+    t.down(1, 10);
+    fx.clear();
+    same("number at the new address", up(&mut t, &mut fx, 11, who(3, 20), T0 + 5)?, 1)?;
+    same("told", told(&mut fx), vec![])?;
+    same("count", t.count(), 2)?;
+    let m = t.get(1).ok_or("no row 1")?;
+    same("who", m.who, Some(who(3, 20)))?;
+    same("address", m.address.as_str(), A3)?;
+    same("link", m.link, Some(11))?;
+    same("found by peer id", t.server(peer(who(3, 20))), Some(1))
+}
+
+/// Another server on this server's own root, at another address: its disk
+/// is this server's, so it would be read as this server. Refused, and the
+/// table is as it was.
+fn another_server_on_this_server_s_root_is_refused() -> Result<(), String> {
+    let (mut t, mut fx) = table();
+    let got = t.up(10, who(2, 1), T0, &mut fx);
+    same("refused", got, Err(Refused::TwoMachines))?;
+    same("count", t.count(), 1)?;
+    same("who I am", t.get(0).ok_or("no row 0")?.who, Some(who(1, 1)))
 }
 
 /// `raft-config.15`: a machine whose dir was wiped comes back with another

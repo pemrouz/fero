@@ -413,7 +413,9 @@ impl Machines {
     /// [`Refused::Me`] when it names this server's own member name,
     /// whatever its disk id, as `io`'s slice-1 check refuses this server
     /// itself; [`Refused::TwoMachines`] when the peer id it makes names a
-    /// row of another name or disk id. Nothing changes then.
+    /// row of another disk id, or this server's own row under another
+    /// name. Nothing changes then. A known disk under another name takes
+    /// its row (`disk-incarnation.2`).
     pub fn up(&mut self, link: u32, who: Who, now: u64, fx: &mut Fx) -> Result<u32, Refused> {
         let peer = peer_id(&who.disk);
         if peer == 0 {
@@ -429,7 +431,13 @@ impl Machines {
         let hosted = host.and_then(|k| self.hosts[k].row).filter(|&n| self.rows[ix(n)].who.is_none_or(|w| w == who));
         let n = match self.numbers.get(peer).or(hosted) {
             Some(n) => {
-                self.fill(n, who)?;
+                // A root at a new address is the same peer (spec/DISK.md
+                // 2.9): at the address `hosts` gives its new name, if any.
+                // This server's own disk under another name is another
+                // server on its root: two machines.
+                if self.fill(n, who, n != self.me)? {
+                    self.rows[ix(n)].address = host.map_or(String::new(), |k| self.hosts[k].address.clone());
+                }
                 n
             }
             // `raft-config.15`: a `HELLO` that names a known machine with
@@ -648,7 +656,7 @@ impl Machines {
             }
             let n = match self.numbers.get(m.peer) {
                 Some(n) => {
-                    if self.fill(n, who).is_err() {
+                    if self.fill(n, who, false).is_err() {
                         refused += 1;
                         continue;
                     }
@@ -814,17 +822,21 @@ impl Machines {
     }
 
     /// Row `n`, found by its peer id, is `who`: a row a listing made
-    /// learns it; one that knows another is refused.
-    fn fill(&mut self, n: u32, who: Who) -> Result<(), Refused> {
+    /// learns it; one that knows another is refused, but where `moves`, one
+    /// that knows its disk under another name takes the new name, and
+    /// gives true.
+    fn fill(&mut self, n: u32, who: Who, moves: bool) -> Result<bool, Refused> {
         let m = &mut self.rows[ix(n)];
+        let moved = m.who.is_some_and(|w| w.disk == who.disk && w.name != who.name);
         match m.who {
-            Some(w) if w == who => Ok(()),
-            Some(_) => Err(Refused::TwoMachines),
-            None => {
-                m.who = Some(who);
-                Ok(())
-            }
+            Some(w) if w == who => return Ok(false),
+            // `disk-incarnation.2`: the peer id is the root's id alone, so
+            // a known disk under another name is that root at another
+            // address. Off, it is refused as two machines.
+            Some(_) if !(moves && rule!("disk-incarnation.2", moved, off = false)) => return Err(Refused::TwoMachines),
+            _ => m.who = Some(who),
         }
+        Ok(moved)
     }
 
     /// Row `n`'s address is `address`, unless that is empty. Its room is
