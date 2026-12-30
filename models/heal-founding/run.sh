@@ -60,6 +60,8 @@ aswritten-count:F:any aswritten-grow:F:any aswritten-big:F:any
 slot22-off:F:any slot22-on:F:any
 home-picks:F:any home-hint1:F:any home-crash:F:any home-small:F:any home-join:F:any
 home-hint:F:any home-spread:F:any home-big:F:any home-big2:F:any
+fold-small:F:pass fold-home-small:F:pass fold-home-crash:F:pass fold-big:F:pass
+fold-root:F:any fold-root-home:F:any
 reach-home-done:F:violated reach-home-done-big:F:violated reach-home-spread:F:violated
 reach-home-picked:F:violated reach-home-window:F:violated reach-home-retaken:F:violated
 reach-home-hint:F:violated reach-home-kept:F:violated reach-home-after:F:violated

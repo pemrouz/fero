@@ -86,3 +86,10 @@ HealFound reach-home-after: violated (NotHintAfter, 12 states in the trace); 495
 HealFound home-join: pass; 376377 generated, 78624 distinct; 101 s
 HealFound aswritten-count: violated (Rest, 37 states in the trace); 19331111 generated, 2966738 distinct; 1837 s
 HealFound home-hint: pass; 2790811 generated, 621464 distinct; 556 s
+HealFound small: pass; 226861 generated, 55240 distinct; 46 s
+HealFound fold-small: pass; 226831 generated, 55230 distinct; 48 s
+HealFound fold-home-small: pass; 267383 generated, 65294 distinct; 53 s
+HealFound fold-home-crash: pass; 155091 generated, 45756 distinct; 22 s
+HealFound fold-big: pass; 2030774 generated, 392520 distinct; 276 s
+HealFound fold-root: violated (OneId, 5 states in the trace); 46 generated, 32 distinct; 1 s
+HealFound fold-root-home: violated (OneId, 5 states in the trace); 46 generated, 32 distinct; 1 s

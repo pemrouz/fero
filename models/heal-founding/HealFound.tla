@@ -61,10 +61,16 @@ CONSTANTS N,          \* machines 1..N; a peer id's order is the number's
                       \*   which promotes from one voter to two only while the
                       \*   resource has two machines (see the README)
           MaxChg,     \* the churn bound: config changes with no outside event
-          MaxHint     \* the world: groups that get a lead hint (home form only)
+          MaxHint,    \* the world: groups that get a lead hint (home form only)
+          Store       \* the put-if-absent (the sixth reading): "file" (HEAL 2.3:
+                      \*   a candidate file, then a box's store), "box" (DISK
+                      \*   2.9: one step, the take of a box's one home group)
+                      \*   or "root" (one step, the take of each machine's own
+                      \*   root's home group)
 
 ASSUME (PickRule = "home") <=> (CountFrom = "home")
 ASSUME MaxHint > 0 => PickRule = "home"
+ASSUME Store \in {"file", "box", "root"}
 
 M      == 1..N
 Groups == 0..(G - 1)
@@ -72,6 +78,9 @@ Box(m) == IF m \in Box2 THEN 2 ELSE 1
 \* Every machine's rendezvous names box 1's directory.  So a machine's
 \* settings name one box only when it is on box 1 (genesis-conditional-create.7).
 OneBox(m) == Box(m) = 1
+\* The folder whose put-if-absent m asks: its box's, or its own root's.
+Where(m) == IF Store = "root" THEN m ELSE Box(m)
+Stores == IF Store = "root" THEN M ELSE 1..2
 
 Min(a, b) == IF a < b THEN a ELSE b
 Set(s) == {s[i] : i \in 1..Len(s)}
@@ -82,7 +91,8 @@ Upd(old, new) == new
 VARIABLES
   st,        \* st[m]: "off" (not started yet), "up" or "down"
   disk,      \* disk[m]: the dir's file for the name: none, a candidate, or an id
-  store,     \* store[b]: the id box b's store holds for the name (0: none)
+  store,     \* store[b]: the id folder b holds for the name (0: none): a
+             \* box's store, or the first entry its home group's take reads
   holds,     \* holds[m]: the groups m holds a copy of (files)
   voters, learners,
   caught,    \* caught[g]: learners that hold the commit index and answer now
@@ -164,7 +174,7 @@ IdHolders == {m \in M : disk[m].k = "id"}
 
 Init == /\ st = [m \in M |-> IF m \in Late THEN "off" ELSE "up"]
         /\ disk = [m \in M |-> [k |-> "none", v |-> 0]]
-        /\ store = [b \in 1..2 |-> 0]
+        /\ store = [b \in Stores |-> 0]
         /\ holds = [m \in M |-> {}]
         /\ voters = [g \in Groups |-> {}]
         /\ learners = [g \in Groups |-> {}]
@@ -194,6 +204,7 @@ Init == /\ st = [m \in M |-> IF m \in Late THEN "off" ELSE "up"]
 \* Step 2: the candidate, sealed in the life's folder before the store is asked.
 Cand(m) ==
   /\ Up(m)                                                        \* env
+  /\ Store = "file"                                               \* env
   /\ OneBox(m)                                                    \* @rule genesis-conditional-create.7
   /\ disk[m].k = "none"                                           \* @rule genesis-conditional-create.2
   /\ disk' = [disk EXCEPT ![m] = [k |-> "cand", v |-> m]]         \* @rule genesis-conditional-create.2 candidate
@@ -202,10 +213,25 @@ Cand(m) ==
 \* Step 3: the store's conditional create, one exclusive file create on the box.
 Put(m) ==
   /\ Up(m)                                                        \* env
+  /\ Store = "file"                                               \* env
   /\ disk[m].k = "cand"                                           \* @rule line:ask-after-candidate
-  /\ store[Box(m)] = 0                                            \* @rule genesis-conditional-create.1
-  /\ store' = [store EXCEPT ![Box(m)] = disk[m].v]                \* @rule store-calls.1
+  /\ store[Where(m)] = 0                                            \* @rule genesis-conditional-create.1
+  /\ store' = [store EXCEPT ![Where(m)] = disk[m].v]                \* @rule store-calls.1
   /\ UNCHANGED <<hint, win, hpl, st, disk, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+
+\* Steps 2 and 3 as one (spec/DISK.md 2.9; the sixth reading).  On one
+\* computer the take of the home group is the put-if-absent: the opener
+\* takes group 0 and reads its log; an empty log takes the id it draws now,
+\* and a first entry keeps the one there.  The candidate is in memory, in no
+\* file, so a crash loses it (Crash).
+Take(m) ==
+  /\ Up(m)                                                        \* env
+  /\ Store # "file"                                               \* env
+  /\ OneBox(m)                                                    \* @rule genesis-conditional-create.7
+  /\ disk[m].k = "none"                                           \* @rule genesis-conditional-create.2
+  /\ disk' = [disk EXCEPT ![m] = [k |-> "cand", v |-> m]]         \* @rule genesis-conditional-create.2 candidate
+  /\ store' = IF store[Where(m)] = 0 THEN [store EXCEPT ![Where(m)] = m] ELSE store   \* @rule store-calls.1
+  /\ UNCHANGED <<hint, win, hpl, st, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
 
 \* Steps 4 and 5: on the answer or after a restart it reads the stored id; it
 \* is the candidate, so it founds: the home group with itself as the only
@@ -215,7 +241,7 @@ Put(m) ==
 Found(m) ==
   /\ Up(m)                                                        \* env
   /\ disk[m].k = "cand"                                           \* @rule line:read-candidate
-  /\ store[Box(m)] = disk[m].v                                    \* @rule genesis-conditional-create.3
+  /\ store[Where(m)] = disk[m].v                                    \* @rule genesis-conditional-create.3
   /\ disk' = [disk EXCEPT ![m] = [k |-> "id", v |-> disk[m].v]]   \* @rule genesis-conditional-create.3 founds
   /\ voters' = [voters EXCEPT ![0] = {m}]                         \* @rule genesis-conditional-create.4
   /\ lead' = [lead EXCEPT ![0] = m]                               \* @rule genesis-conditional-create.4 lead
@@ -232,9 +258,9 @@ Found(m) ==
 Drop(m) ==
   /\ Up(m)                                                        \* env
   /\ disk[m].k = "cand"                                           \* @rule line:read-candidate-other
-  /\ store[Box(m)] # 0                                            \* @rule line:adopt-stored
-  /\ store[Box(m)] # disk[m].v                                    \* @rule genesis-conditional-create.3 other
-  /\ disk' = [disk EXCEPT ![m] = [k |-> "id", v |-> store[Box(m)]]]   \* @rule genesis-conditional-create.5
+  /\ store[Where(m)] # 0                                            \* @rule line:adopt-stored
+  /\ store[Where(m)] # disk[m].v                                    \* @rule genesis-conditional-create.3 other
+  /\ disk' = [disk EXCEPT ![m] = [k |-> "id", v |-> store[Where(m)]]]   \* @rule genesis-conditional-create.5
   /\ UNCHANGED <<hint, win, hpl, st, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
 
 \* Across boxes: an opener whose settings name another box finds the name
@@ -552,6 +578,7 @@ Crash(m) ==
   /\ Up(m) /\ crashes < MaxCrash
   /\ st' = [st EXCEPT ![m] = "down"]
   /\ crashes' = crashes + 1
+  /\ disk' = [disk EXCEPT ![m] = IF Store # "file" /\ @.k = "cand" THEN [k |-> "none", v |-> 0] ELSE @]
   /\ win' = win \cup {g \in Groups : lead[g] = m /\ Len(hpl[g]) > Len(place[g])}
   /\ caught' = [g \in Groups |-> caught[g] \ {m}]
   /\ chg' = 0
@@ -562,7 +589,7 @@ Crash(m) ==
           /\ old' = IF dl[m] THEN old \cup {m} ELSE old
           /\ eno' = IF dl[m] THEN eno \cup (en \cap {m}) ELSE eno
           /\ UNCHANGED <<dhost, en, xs>>
-  /\ UNCHANGED <<hint, hpl, disk, store, holds, voters, learners, place, pref, lead, rec, table, opened, rch, gone, made, cuts>>
+  /\ UNCHANGED <<hint, hpl, store, holds, voters, learners, place, pref, lead, rec, table, opened, rch, gone, made, cuts>>
 
 Restart(m) ==
   /\ st[m] = "down"
@@ -591,7 +618,7 @@ Cut(m) ==
 
 \* The design's own steps and the world's timers: no fault, no outside event.
 Calm ==
-  \/ \E m \in M : \/ Cand(m) \/ Put(m) \/ Found(m) \/ Drop(m) \/ Dial(m)
+  \/ \E m \in M : \/ Cand(m) \/ Put(m) \/ Take(m) \/ Found(m) \/ Drop(m) \/ Dial(m)
                   \/ Host(m) \/ Link(m) \/ Notice(m) \/ Gone(m)
   \/ \E m \in Box2, a \in M \cup X : Join(m, a)
   \/ \E g \in Groups : Open(g) \/ RecWrite(g) \/ TakePlace(g) \/ TakePref(g)
@@ -625,9 +652,11 @@ Grown(g) == /\ Len(place[g]) = Min(3, N)
 \* OneId: no two copies of one name hold two ids, and each holds the id box
 \* 1's store holds; no box that is not alone in its settings ever asks the
 \* store (none of its machines holds a candidate, and its store stays empty).
-OneId == /\ \A m \in IdHolders : disk[m].v = store[1]
+\* With a take a root (the sixth reading) the first part alone: ids agree.
+OneId == /\ \A m, n \in IdHolders : disk[m].v = disk[n].v
+         /\ Store # "root" => \A m \in IdHolders : disk[m].v = store[1]
          /\ \A m \in M : ~OneBox(m) => disk[m].k # "cand"
-         /\ store[2] = 0
+         /\ Store # "root" => store[2] = 0
 
 \* Each group's log is made once.
 OneLog == \A g \in Groups : made[g] <= 1
@@ -643,7 +672,7 @@ HomeFirst == [][(voters[0] = {} /\ voters'[0] # {}) =>
                 \E m \in M : /\ voters'[0] = {m} /\ lead'[0] = m
                              /\ place'[0] = <<m>> /\ table'
                              /\ \A g \in Groups : rec'[g].fv = m /\ rec'[g].p = 0
-                             /\ disk'[m] = [k |-> "id", v |-> store[1]]]_vars
+                             /\ disk'[m] = [k |-> "id", v |-> store[Where(m)]]]_vars
 
 \* A leader is a voter; the preferred member is placed; only a machine that
 \* holds the id is placed, a voter or a learner.
