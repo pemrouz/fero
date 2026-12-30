@@ -570,6 +570,10 @@ fn read_range(
     id: [u8; 16],
     files: &mut Vec<Handle>,
 ) -> Result<Result<Got, Missing>, Error> {
+    if r.hi < r.lo {
+        // A holder let go with no line of its own: nothing to read.
+        return Ok(Ok(Got { rows: Vec::new(), last: r.hi }));
+    }
     let names = segments(d, log, r.word)?;
     let segs: Vec<(u64, &String)> = names.iter().filter_map(|n| Some((chain_of(n, r.word)?, n))).collect();
     let missing = |c: u64| Ok(Err(Missing(log.join(format!("{}-{c}", word_name(r.word))).display().to_string())));

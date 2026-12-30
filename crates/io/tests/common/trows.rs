@@ -281,9 +281,14 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() -> Re
     let read = root::read(&RealDisk, r, TABLE).map_err(|e| e.to_string())?;
     check!(chains(&read) == [(0, 2), (1, 4)], "the reader with no server read {:?}", chains(&read));
     check!(tb.rows.iter().all(|row| !matches!(row.body, RowBody::Entry { index: 2, .. })), "a line past the let-go");
+    // B let go having written nothing: its own range is empty.
     let_go(&b, &tb, 0)?;
+    let c = takes(r, 0xc, Arc::new(RealDisk));
+    let tc = take(&c)?;
+    check!(chains(&tc.rows) == [(0, 2), (1, 4)], "the take after an empty let-go read {:?}", chains(&tc.rows));
+    let_go(&c, &tc, 0)?;
     fs::remove_file(r.join("data").join("log").join("000000000000000a-1")).map_err(|e| e.to_string())?;
-    let broken = takes(r, 0xc, Arc::new(RealDisk)).take(TABLE, &|| 1, &|_| {});
+    let broken = takes(r, 0xd, Arc::new(RealDisk)).take(TABLE, &|| 1, &|_| {});
     check!(broken.as_ref().is_err_and(|e| e.to_string().contains("broken")), "the table is not broken: {broken:?}");
     check!(root::read(&RealDisk, r, TABLE).is_err(), "the reader with no server reads a table whose file is gone");
     Ok(())
