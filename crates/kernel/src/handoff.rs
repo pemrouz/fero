@@ -228,7 +228,7 @@ impl Node {
                 hand(&mut self.handing, HandTo::Io, h);
             }
             Hand::Paused { link } | Hand::Go { link } => self.paused(link, matches!(h, Hand::Paused { .. })),
-            Hand::Holder { resource, address } => self.opens.held_by(resource, address),
+            Hand::Holder { resource, address } => self.holder(resource, address, out),
             Hand::Open { resource, group, id, founds, name, options } => {
                 self.open_group(resource, group, (id, founds), name, options, out);
             }
@@ -424,6 +424,12 @@ impl Node {
     pub(crate) fn lapse_closed(&mut self, number: u64) {
         self.lapse.held.retain(|h| h.0 != number);
         self.lapse.lost.retain(|&n| n != number);
+        self.unkept(number);
+    }
+
+    /// The copies of resource `number` closed: the entries kept of a
+    /// `#sessions` are not applied from here.
+    pub(crate) fn unkept(&mut self, number: u64) {
         if self.sessions.is(number) {
             self.lapse.kept.clear();
             self.lapse.coming.clear();

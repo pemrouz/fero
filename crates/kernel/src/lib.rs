@@ -83,6 +83,7 @@ mod lead;
 pub mod line;
 mod link;
 mod live;
+mod lost;
 mod machines;
 pub mod members;
 pub mod node;

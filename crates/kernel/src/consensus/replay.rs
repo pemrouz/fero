@@ -35,6 +35,9 @@ pub(super) struct Restoring {
     /// Which groups were made while it ran, each made at its last piece
     /// ([`Drive::bootstrap`]).
     pub(super) made: [bool; 2],
+    /// The last entry each group applied before its table was lost (`lost.rs`),
+    /// 0 for one opened anew: none up to it is applied again.
+    pub(super) floor: [u64; 2],
 }
 
 /// One group's state as its rows replay: the hard state (the commit the
@@ -55,6 +58,25 @@ pub(super) struct Replay {
     members: Vec<(u64, wire::rows::Conf)>,
 }
 
+impl Replay {
+    /// Every entry held up to the commit is applied, in order: the config
+    /// takes its change, and `apply` takes each past `floor`.
+    fn advance(&mut self, floor: u64, mut apply: impl FnMut(Owned)) {
+        while self.tail.front().is_some_and(|e| e.index <= self.commit) {
+            let Some(e) = self.tail.pop_front() else { break };
+            if let Some(&(_, m)) = self.members.iter().find(|m| m.0 == e.index) {
+                self.config.take(m, e.index);
+            }
+            self.batch |= e.data.is_some();
+            self.applied = e.index;
+            self.applied_term = e.term;
+            if e.index > floor {
+                apply(e);
+            }
+        }
+    }
+}
+
 impl Drive {
     /// One piece of a restore's rows (tape kind 6): every row from chain
     /// `first` to `last`, `end` on the last piece. Node takes the rows of
@@ -62,7 +84,8 @@ impl Drive {
     /// state's row gives the term and the vote, and the commit is the
     /// highest any row gave; a cut drops the entries from its index on; an
     /// entry is added. Each entry up to the commit known so far is applied,
-    /// and only those above it are kept. At the last piece each copy starts
+    /// and only those above it are kept; one the group applied before its
+    /// table was lost is passed over. At the last piece each copy starts
     /// with its hard state, applied at the last entry applied, its storage
     /// from just after it; then its group hears the leader known (the hard
     /// state's term, none) and the commit.
@@ -124,24 +147,24 @@ impl Drive {
             if let RowBody::Cut { from } = row.body {
                 g.members.retain(|m| m.0 < from);
             }
-            while g.tail.front().is_some_and(|e| e.index <= g.commit) {
-                let Some(e) = g.tail.pop_front() else { break };
-                if let Some(&(_, m)) = g.members.iter().find(|m| m.0 == e.index) {
-                    g.config.take(m, e.index);
-                }
-                g.batch |= e.data.is_some();
-                g.applied = e.index;
-                g.applied_term = e.term;
-                self.said.push((key, Said::Apply(e)));
-            }
+            g.advance(r.floor[ix(u32::from(row.group.group))], |e| self.said.push((key, Said::Apply(e))));
         }
         if !end {
             return;
         }
         let Some(r) = self.restoring.pop_front() else { return };
         let Some(resource) = r.resource else { return };
-        for (group, g) in (0u16..).zip(r.groups).filter(|(g, _)| r.held[ix(u32::from(*g))]) {
+        for (group, mut g) in (0u16..).zip(r.groups).filter(|(g, _)| r.held[ix(u32::from(*g))]) {
             let key = (resource, group);
+            // What the group applied before was committed, whatever the last
+            // hard state's row says. A log that ends below it is another
+            // table's in the folder of one deleted: no copy starts on it.
+            let floor = r.floor[ix(u32::from(group))];
+            g.commit = g.commit.max(floor);
+            g.advance(floor, |e| self.said.push((key, Said::Apply(e))));
+            if g.applied < floor {
+                continue;
+            }
             let member = |i: u64| g.members.iter().find(|m| m.0 == i).map(|m| m.1);
             let tail: Vec<pb::Entry> = g
                 .tail

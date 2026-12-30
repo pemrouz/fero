@@ -248,6 +248,17 @@ impl Node {
             return;
         };
         let owed = a.check.is_some();
+        // A table lost: the client goes to the server that holds it, if one
+        // lives (spec/DISK.md 2.6).
+        if let Some(l) = &self.resources[&number].lost {
+            let holder = l.holder.clone();
+            let said = match holder.as_str() {
+                "" => said(a.ask, NO_LEADER),
+                to => Said { moved_to: Some(to), ..said(a.ask, MOVED) },
+            };
+            self.answer_with(link, &said, owed.then_some(number), None, out);
+            return;
+        }
         // 2. A hint: done, with field 12.
         if a.kind == AskKind::Hint {
             self.answer_code(link, a.ask, DONE, owed.then_some(number), out);

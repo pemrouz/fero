@@ -588,8 +588,15 @@ impl Drive {
     /// that began on a journal holding rows (5.1). Only `group` starts, under `Threads::Group`;
     /// both, under `Threads::One`, which names none. With `gate`, the home
     /// group's copy is gated ([`Gate`]); with `founds`, it founds the
-    /// resource.
-    pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>, (gate, founds): (bool, bool)) {
+    /// resource. A lost table's groups had `applied` that far, and its
+    /// restore passes over what they applied.
+    pub(crate) fn open(
+        &mut self,
+        resource: [u8; 16],
+        group: Option<u16>,
+        (gate, founds): (bool, bool),
+        applied: [u64; 2],
+    ) {
         let held = group.map_or([true, true], |g| [g == 0, g == 1]);
         let gate = gate && held[0];
         if founds && held[0] && !self.founding.contains(&(resource, 0)) {
@@ -597,7 +604,8 @@ impl Drive {
         }
         if self.dials.held || self.wrote.contains_key(&resource) {
             let last = if group.is_some() { self.wrote.get(&resource).copied().unwrap_or(0) } else { self.next - 1 };
-            let r = Restoring { resource: Some(resource), last, held, group, gate, ..Restoring::default() };
+            let r =
+                Restoring { resource: Some(resource), last, held, group, gate, floor: applied, ..Restoring::default() };
             self.restoring.push_back(r);
             self.restores.push(Restore { resource, last, group });
             return;

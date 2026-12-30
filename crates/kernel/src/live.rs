@@ -229,9 +229,11 @@ impl Node {
     }
 
     /// The group a `SUB` names: the number of its resource, 0 for one not
-    /// open, which names no `flow` group, so `flow` ends it `retry`.
+    /// open, or lost, which names no `flow` group, so `flow` ends it
+    /// `retry`.
     fn named(&self, s: &wire::flow::Sub<'_>) -> GroupNo {
-        let res = self.ids.get(&s.resource).map_or(0, |&n| group_no(n, s.group).res);
+        let held = self.ids.get(&s.resource).filter(|n| self.resources[n].lost.is_none());
+        let res = held.map_or(0, |&n| group_no(n, s.group).res);
         GroupNo { res, group: s.group }
     }
 

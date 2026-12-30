@@ -7,6 +7,7 @@ mod call;
 mod fresh;
 mod held;
 mod link;
+mod lost;
 mod machines;
 mod opener;
 mod own;

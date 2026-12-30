@@ -475,6 +475,8 @@ pub(crate) struct Resource {
     /// Ready at a wake: its kind 10 stays owed to the next take, though a
     /// commit comes before its apply in between (`main-wake.1`).
     pub(crate) woke: bool,
+    /// Set while another server start holds the table (`lost.rs`).
+    pub(crate) lost: Option<crate::lost::Lost>,
 }
 
 /// The other group of a resource, as its thread's hand-offs tell it
@@ -1160,7 +1162,7 @@ impl Node {
 
     /// What a copy said, as a fact into its group (server/DESIGN.md 2.5,
     /// "Raft facts into groups").
-    fn fact(&mut self, d: Option<&Drive>, id: &[u8; 16], group: u16, fact: &Fact<'_>, out: &mut NodeOut) {
+    pub(crate) fn fact(&mut self, d: Option<&Drive>, id: &[u8; 16], group: u16, fact: &Fact<'_>, out: &mut NodeOut) {
         self.fact_marked(d, id, group, fact, None, out);
     }
 
@@ -1466,8 +1468,9 @@ impl Node {
             Said::Leader { term, leader } => {
                 // `fact` below notes the resource touched.
                 let r = self.ids.get(resource).and_then(|n| self.resources.get_mut(n));
-                if let Some(h) = r.and_then(|r| r.groups[ix(u32::from(group))].as_mut()) {
-                    h.heard = *term;
+                if let Some(r) = r {
+                    r.lost = None;
+                    r.groups[ix(u32::from(group))].as_mut().expect(HELD).heard = *term;
                 }
                 self.fact(d, resource, group, &Fact::Leader { leader: *leader }, out);
             }

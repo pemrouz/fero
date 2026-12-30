@@ -140,7 +140,7 @@ impl Opens {
     /// thread does each in order and drops none, so a reopen's opener
     /// reads it (HEAL 2.3, "The wait"). What the journal holds stays as
     /// boot said.
-    fn holds(&mut self, name: &str, dir: Dir) {
+    pub(crate) fn holds(&mut self, name: &str, dir: Dir) {
         self.known.entry(String::from(name)).or_insert((dir, Held::Nothing)).0 = dir;
     }
 
@@ -276,7 +276,9 @@ impl Node {
             let name = r.name.clone();
             self.opens.holds(&name, Dir::Id(id));
             self.touch(number);
+            return;
         }
+        self.taken_again(number, form, id);
     }
 
     /// After a copy's fact (HEAL 2.3, "The first entry" and "The apply").
