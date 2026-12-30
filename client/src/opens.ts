@@ -160,6 +160,13 @@ export class Opens {
   /** Whether a hint is due: new, its wait passed, or its copy out with no answer in the resend span. */
   due(): boolean { return this.#hints.some((h) => this.#isDue(h)) }
 
+  /** The earliest time a hint that waits out the line wait goes again, or null. */
+  nextWait(): number | null {
+    let at: number | null = null
+    for (const h of this.#hints) if (this.#net.lineWait > 0 && h.state === 'again' && (at === null || h.at < at)) at = h.at
+    return at
+  }
+
   #isDue(h: Hint): boolean { return h.state === 'new' || ((h.state === 'again' || h.state === 'out') && h.at <= this.#net.now) }
 
   /** Puts each hint that is due on its link. */
@@ -251,7 +258,7 @@ export class Opens {
         h.to = null
         h.turn++
       }
-      this.#again(h, h.fixed === null ? ans.retryAfter ?? 0 : Math.max(ans.retryAfter ?? 0, AGAIN_MS))
+      this.#again(h, Math.max(ans.retryAfter ?? 0, h.fixed === null ? this.#net.lineWait : AGAIN_MS))
       if (h.at <= this.#net.now) this.#net.poke()
       return
     }

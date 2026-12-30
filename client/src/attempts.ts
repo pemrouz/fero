@@ -87,8 +87,6 @@ export class Attempts {
   readonly #tally: Tally
   /** The app's writes among them: each holds its bytes in `queued` until its end. */
   readonly #queue = new Queue()
-  /** On the line, how long a copy refused not now waits (2.4, "The wait after not now"). */
-  readonly #lineWait: number
   #open: Attempt[] = []
   /** The copies waiting out a not-now wait. */
   readonly #notNow = new Set<Attempt>()
@@ -109,7 +107,7 @@ export class Attempts {
   /** Told once the line is short. */
   #short: (() => void)[] = []
 
-  constructor(net: Net, links: Links, opens: Opens, streams: Streams, reads: Selections, behind: Behind, tally: Tally, lineWait: number) {
+  constructor(net: Net, links: Links, opens: Opens, streams: Streams, reads: Selections, behind: Behind, tally: Tally) {
     this.#net = net
     this.#links = links
     this.#opens = opens
@@ -117,7 +115,6 @@ export class Attempts {
     this.#reads = reads
     this.#behind = behind
     this.#tally = tally
-    this.#lineWait = lineWait
   }
 
   /** The attempts not ended, in the order made. */
@@ -634,7 +631,7 @@ export class Attempts {
     if (a.state === 'done') return
     this.#notNow.delete(a)
     if (this.#links.line !== null) {
-      ms = notNow ? this.#lineWait : 0
+      ms = notNow ? this.#net.lineWait : 0
       if (ms > 0) this.#notNow.add(a)
     } else if (notNow && ms === 0) {
       ms = NOT_NOW_MS

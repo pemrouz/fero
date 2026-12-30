@@ -208,7 +208,7 @@ An answer that the ask cannot get is a link fault: `end`, `stale-attempt` or `em
 - A copy told `retry` or `no-leader` waits its retry-after when that is above 0. The kernel gives none, so it waits 50 ms (`NOT_NOW_MS`), one Raft tick.
 - That wait ends at once when a check's answer or a `moved` names another leader for the group than the one held, the answering copy included. A retry-after above 0 is waited in full, and a root call has no group, so it waits too.
 - Without the wait, a group with no leader was sent hundreds of copies of one write.
-- On the line (2.15) the wait is `lineWait`, 50 ms on the live shell. It covers `retry`, `no-leader`, `moved` and `unknown`, and `resend()` ends it, which the main thread calls when it hears that a leader moved. Every other answer sends a line copy again at once.
+- On the line (2.15) the wait is `lineWait`, 50 ms on the live shell. It covers `retry`, `no-leader`, `moved` and `unknown`, and `resend()` ends it, which the main thread calls when it hears that a leader moved. A hint told `retry`, `no-leader` or `moved` there waits as long, as for a resource that another server of a shared root holds; `resend()` leaves its wait. Every other answer sends a line copy again at once.
 
 #### The wait after `unknown`
 
