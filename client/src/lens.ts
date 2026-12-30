@@ -106,7 +106,11 @@ export const optionsOf = (o: Record<string | symbol, unknown>, names: readonly s
 /** What a lens asks of its resource. */
 export interface LensHost {
   readonly name: string
-  /** Whether this process holds every row on purpose, as a server does (`line.2`). */
+  /**
+   * Whether `line.2`'s `not-held` is not this host's refusal: so on a server, which serves the
+   * resource, though it may host some of its groups only, and on a client opened with
+   * `hold: 'all'` once that is built (spec/READS.md pick 18).
+   */
   readonly every: boolean
   /** A write: `set` or `remove` at `steps`. An assignment gets no handle, and throws a refusal at issue. */
   write(steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown

@@ -222,7 +222,8 @@ export class Run {
       refused('bad-arg', name, { detail: `${what} in a handler`, hint: `Leave ${what} out of the handler: it is not built there yet.` })
     return {
       name,
-      // A server holds every row its handler reads (line.2).
+      // `every`: line.2's not-held is not a server's refusal, since a server serves the resource,
+      // though it may host some of its groups only and so not hold every row (READS.md pick 18).
       every: true,
       write: (steps, verb, value, opts, assign) => {
         // A room's verbs, on a lens of one step of a resource held at depth 2: an own ask, refused

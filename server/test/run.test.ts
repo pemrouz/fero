@@ -217,7 +217,7 @@ test('a write after its run ended, or with a from, is refused at issue; get and 
   })
 })
 
-test('left of connect() in a handler, whose server holds every row: an operator on ctx.data is no-such-method, not built yet, and not not-held; a function as its argument, and limit(), are unencodable (line.1, .2; spec/READS.md pick 18)', async () => {
+test('left of connect() in a handler, on a server, which serves the resource: an operator on ctx.data is no-such-method, not built yet, and not not-held; a function as its argument, and limit(), are unencodable (line.1, .2; spec/READS.md pick 18)', async () => {
   await withMain(async (line, m) => {
     const got: string[] = []
     await open(line, m, {

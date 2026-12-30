@@ -17,7 +17,7 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 - `closed` and `ready` (`connect.7`, `.8`, `.10`; pick 10, 7.3 item 47 as its lean): a stop ends its links with its code, or `ended`, and the selection with its last;
 - the loop over `connect()` (`connect.4`; pick 9), the link's own callback in `connect.ts`: one commit kept as it came, more merged a row when the turn is made, a microtask after the call that it waits for;
 - ended reads (`link-ends.7`; pick 13): `h.value` after the end, and a read through the root's view taken before, throw `ended`; the view, `View` in `reads.ts`, is the link's own;
-- left of `connect()` (`line.1`, `.2`; pick 18), `lens.ts`'s `leftOf`, at run time: a host that holds every row, a server's handler's, is `LensHost.every`;
+- left of `connect()` (`line.1`, `.2`; pick 18), `lens.ts`'s `leftOf`, at run time: a host whose refusal is not `not-held`, a server's handler's, is `LensHost.every`;
 - the linger (`share.2`'s first half; pick 16), in `reads.ts`: a selection's `END` by the client's ticks, a link inside it with no trip, `close()` and a stop at once; and the keys' reader (pick 15), the names, defaults and ranges 7.3 item 46's lean in `opening.ts`, `server/config.ts` reading the layers on Node.
 
 **What each rule needs.** Each id was looked for in the code; where it has no site, nothing of it is built.
