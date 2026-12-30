@@ -121,7 +121,7 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `three.rs`, `watch.rs` | three `bare` processes: leaders killed (`IO_THREE_SEED` is the seed); subscribers served by a follower |
 | `tape.rs`, `recorder.rs`, `lines.rs` | the tape writer; real tapes replay the same, after a fault too; a life's line view is what its main thread got |
 | `count.rs` | ignored: a frame's instructions on a link thread, run alone under callgrind (its head says how) |
-| `flush_time.rs`, `opens.rs` | timed readings, ignored: run each alone, with `-- --ignored --nocapture`; and in `opens.rs`, the bar of a thread of quiet groups' park (PERF-12's reading is the addon's, `crates/node/tests/idle.rs`) |
+| `flush_time.rs`, `look_time.rs`, `opens.rs` | timed readings, ignored: run each alone, with `-- --ignored --nocapture`; and in `opens.rs`, the bar of a thread of quiet groups' park (PERF-12's reading is the addon's, `crates/node/tests/idle.rs`) |
 
 ## Walls
 
