@@ -56,6 +56,9 @@ export class Selections {
   /** The positions seen of `res`. */
   positions(res: Resource): Positions { return this.#of(res).positions }
 
+  /** The positions seen of the resource named, or null while nothing here has read or written it. */
+  seen(name: string): Positions | null { return this.#reads.get(name)?.positions ?? null }
+
   /** Who holds `key`'s row in `slot` on this client, as `Reads.holding` says; a pending picture holds a write too. */
   heldAt(res: string, slot: number, key: string, lingering = false): { at: Parts | null } | null {
     return this.#reads.get(res)?.holding(key, slot, lingering) ?? null

@@ -40,11 +40,12 @@ import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
 import { type Methods, fits } from './methods.ts'
 import { type Own, Run } from './run.ts'
 import { Room } from './rows.ts'
+import { Copy } from './reads.ts'
 import { rule } from '../client/src/rule.ts'
 import { mono } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { refused } from '../client/src/error.ts'
-import { soonest } from '../client/src/net.ts'
+import { Timers, soonest } from '../client/src/net.ts'
 import { Unread } from '../client/src/unread.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
@@ -126,8 +127,8 @@ interface Res {
   readonly system: boolean
   /** Its backed source, made at the first read of a handle's `data` (2.8). */
   backed: Backed | null
-  /** What a handler's reads fill, made at the first (2.9). */
-  room: Room | null
+  /** What a handler's reads are answered from, made at the first (2.9). */
+  copy: Copy | null
   /** Once kind 15 named it: the wall time of its open, and the store's file for its name. */
   holder: { readonly since: number, readonly file: string } | null
 }
@@ -217,6 +218,10 @@ export class Main {
   readonly #pointsClosed = new Set<number>()
   /** Who waits for the next turn whose takes gave bytes. */
   #takers: (() => void)[] = []
+  /** The copies with a read that waits, told of a group in this turn (2.9). */
+  readonly #copies = new Set<Copy>()
+  /** The deadlines of what waits here, on the steps' time. */
+  readonly #timers = new Timers()
   /** What each step's `begin()` ticks with the step's time: each deriver's runner. */
   readonly #tickers = new Set<Ticker>()
   /** One line for the deriver's prints; the shell's, else the error stream. */
@@ -293,6 +298,7 @@ export class Main {
    */
   end(): void {
     this.#ended = true
+    for (const r of this.#byNumber.values()) r.copy?.close()
     for (const run of this.#runs.values()) run.closed('closed', 'the server\'s stop while it was in flight')
     this.#runs.clear()
     this.#client?.end('the server\'s stop')
@@ -310,6 +316,10 @@ export class Main {
     this.#stepping = true
     const now = mono()
     this.unread.tick(now)
+    if ((this.#timers.next() ?? Infinity) <= now) {
+      this.#timers.tick(now)
+      this.#reacting = true
+    }
     for (const t of this.#tickers) if (t.tick(now)) this.#reacting = true
   }
 
@@ -317,12 +327,12 @@ export class Main {
   get ticking(): number { return this.#tickers.size }
 
   /**
-   * The earliest time a ticker, the life's client or a failure no one has read wants a step, or
+   * The earliest time a ticker, the life's client, a wait or a failure no one has read wants a step, or
    * null: a shell that steps a server only on a wake gives one then. The client's is its lease's
    * next renew.
    */
   due(): number | null {
-    return soonest(this.tickersDue(), this.#client?.due() ?? null, this.unread.due())
+    return soonest(this.tickersDue(), this.#client?.due() ?? null, this.unread.due(), this.#timers.next())
   }
 
   /** The earliest time a ticker wants a step, or null: `due()` without the client's lease. */
@@ -415,6 +425,12 @@ export class Main {
       }
     }
     this.#tell()
+    if (this.#copies.size > 0) {
+      const copies = [...this.#copies]
+      this.#copies.clear()
+      for (const c of copies) c.taken()
+      this.#reacting = true
+    }
     if (!took || this.#takers.length === 0) return
     const t = this.#takers
     this.#takers = []
@@ -542,6 +558,7 @@ export class Main {
     const res = this.#withId(group.id)
     const p = this.#pending
     if (p !== null && p.res !== res) this.#tell()
+    if (res?.copy?.told(group.group) === true) this.#copies.add(res.copy)
     if (res === undefined || res.backed === null) return
     if (this.#pending === null) this.#pending = { res, items: [], copied: 0 }
     this.#pending.items.push(told)
@@ -619,7 +636,7 @@ export class Main {
       term = lead.term
     }
     const name = r.name
-    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), room: () => this.#readRoom(r), unread: this.unread, poke: this.#runPoke }
+    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), copy: () => this.#copy(r, groupOf), unread: this.unread, poke: this.#runPoke }
     const method = r.methods?.[call.method]
     this.counts.calls++
     this.#reacting = true
@@ -631,10 +648,17 @@ export class Main {
     else run.start(method.run, call.arg, [...ask.rows, ...ask.path])
   }
 
-  /** What a handler's reads of `r` fill (2.9); null once it closed. */
-  #readRoom(r: Res): Room | null {
+  /** What a handler's reads of `r` are answered from (2.9); null once it closed. */
+  #copy(r: Res, groupOf: (slot: number) => number): Copy | null {
     if (this.#ended || this.#byNumber.get(r.number) !== r) return null
-    return r.room ??= new Room(r.name, (q, buf) => this.#line().read(r.number, q, buf))
+    return r.copy ??= new Copy({
+      name: r.name,
+      room: new Room(r.name, (q, buf) => this.#line().read(r.number, q, buf)),
+      seen: () => this.#client?.reads.seen(r.name) ?? null,
+      groupOf,
+      point: () => this.point(r.name),
+      after: (ms, fire) => this.#timers.add(mono() + ms, fire),
+    })
   }
 
   /**
@@ -687,7 +711,7 @@ export class Main {
     const opened = new Promise<void>((ok, no) => { done = ok; fail = no })
     // A system resource's open has no one waiting on it.
     opened.catch(() => {})
-    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null, room: null, holder: null }
+    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null, copy: null, holder: null }
     if (!this.#rows.has(name)) this.#rows.set(name, rows)
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
@@ -815,6 +839,7 @@ export class Main {
     } finally {
       // Whether or not that threw, the resource closes (2.8). A close ends the resource's runs,
       // and the writes they handed in, whose group goes with it.
+      r.copy?.close()
       for (const [k, run] of this.#runs) {
         if (run.place.name !== name) continue
         run.closed()

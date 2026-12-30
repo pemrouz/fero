@@ -32,8 +32,7 @@ import { type Store, freeze, store as newStore } from './data.ts'
 import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
 import { type Entry, type Folder, type Put, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, foldIn, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
 import { type Callback, type LinkArgs, type LinkSource, LiveLink, says } from './connect.ts'
-import { listen } from './ends.ts'
-import { type GetOpts, NAMED, aborted, answersHere, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
+import { type Ends, type GetOpts, NAMED, answersHere, endsOf, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
 import { type FeroError, fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
 import { type Net } from './net.ts'
@@ -602,29 +601,9 @@ export class Reads {
     })
   }
 
-  /**
-   * A wait's ends (spec/READS.md pick 7): `ok` and `err` as given, and with a `signal` or a
-   * `timeout`, an end at either, which lets go of what the wait holds (`drop`) and rejects
-   * `aborted`. Settled either way, its listener and its timer are dropped.
-   */
-  #ends<T>(opts: GetOpts, key: readonly Step[], when: boolean, drop: () => void, ok: (v: T) => void, err: (e: unknown) => void): { ok: (v: T) => void, err: (e: unknown) => void } {
-    const { signal, timeout } = opts
-    if (signal === null && timeout === null) return { ok, err }
-    let off = (): void => {}
-    const end = (ms: number | null): void => {
-      off()
-      drop()
-      err(aborted(this.name, key, when, ms))
-    }
-    // The signal's one listener, shared with every read that names it (`link-ends.5`).
-    const unlisten = listen(signal, null, () => { end(null) })
-    const untime = timeout === null ? null : this.#net.after(timeout, () => { end(timeout) })
-    off = () => {
-      off = () => {}
-      unlisten?.()
-      untime?.()
-    }
-    return { ok: (v) => { off(); ok(v) }, err: (e) => { off(); err(e) } }
+  /** A wait's ends, on this client's clock (get.ts). */
+  #ends<T>(opts: GetOpts, key: readonly Step[], when: boolean, drop: () => void, ok: (v: T) => void, err: (e: unknown) => void): Ends<T> {
+    return endsOf(this.name, (ms, fire) => this.#net.after(ms, fire), opts, key, when, drop, ok, err)
   }
 
   /**

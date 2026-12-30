@@ -189,16 +189,16 @@ test('a loss, or a gain in a later term, ends the group\'s runs: their writes wa
   })
 })
 
-test('a write after its run ended, or with a from, is refused at issue; get({ when }) and connect are not built in a handler', async () => {
+test('a write after its run ended, or with a from, is refused at issue; touch() and connect() are not built in a handler', async () => {
   await withMain(async (line, m) => {
     let late: (() => unknown) | null = null
     const got: string[] = []
     await open(line, m, {
       tries(_v: unknown, ctx: Ctx) {
-        const root = ctx.data as Record<string, { set(v: unknown, o?: unknown): PromiseLike<Ack>, get(o: unknown): PromiseLike<unknown>, connect(): unknown }>
-        const mine = root[P0] as { set(v: unknown, o?: unknown): PromiseLike<Ack>, get(o: unknown): PromiseLike<unknown>, connect(): unknown }
-        got.push('from', 'get', 'connect')
-        const results = [mine.set(1, { from: {} }), mine.get({ when: () => true })]
+        const root = ctx.data as Record<string, { set(v: unknown, o?: unknown): PromiseLike<Ack>, touch(o: unknown): PromiseLike<unknown>, connect(): unknown }>
+        const mine = root[P0] as { set(v: unknown, o?: unknown): PromiseLike<Ack>, touch(o: unknown): PromiseLike<unknown>, connect(): unknown }
+        got.push('from', 'touch', 'connect')
+        const results = [mine.set(1, { from: {} }), mine.touch('1s')]
         try { mine.connect() } catch (e) { got.push(code(e)) }
         late = () => mine.set(2)
         return Promise.all(results.map((r) => outcome(r).then(code)))

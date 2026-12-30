@@ -37,9 +37,7 @@ import { DONE, THREW, UNENCODABLE, UNKNOWN, codeNumber } from '../client/src/cod
 import { FeroError, fromWire, refused } from '../client/src/error.ts'
 import { type Ack, Handle, ended } from '../client/src/handle.ts'
 import { type Unread, wordOf } from '../client/src/unread.ts'
-import { depthOf, keyToRead, stepOf } from '../client/src/key.ts'
-import { NAMED, aborted, getArgs, leafAt, namedStep, withVersion } from '../client/src/get.ts'
-import { freeze } from '../client/src/data.ts'
+import { depthOf, stepOf } from '../client/src/key.ts'
 import { IN_HANDLER, type Tally, ackOf, encodeWrite, itemAtIssue, optsOf, refusalOf } from '../client/src/write.ts'
 import { batchAtIssue } from '../client/src/batch.ts'
 import type { Step } from '../client/src/codec/change.ts'
@@ -48,8 +46,7 @@ import type { Answer } from '../client/src/codec/answer.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
-import { versionText } from '../client/src/codec/version.ts'
-import { type Room, everyRow, rowOf } from './rows.ts'
+import { type Asker, type Copy } from './reads.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
 import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'
@@ -97,8 +94,8 @@ export interface Place {
   readonly groupOf: (slot: number) => number
   /** Where its own asks go; null when the shell gave the life no client. */
   readonly own: () => Own | null
-  /** What its reads fill, over call 6 of its resource; null once the resource closed. */
-  readonly room: () => Room | null
+  /** This server's copy of the resource, which its reads are answered from; null once the resource closed. */
+  readonly copy: () => Copy | null
   /** Where what its handler asked and never read is said (`error-shape.2`). */
   readonly unread: Unread
   /**
@@ -186,8 +183,16 @@ export class Run {
   #stream: Stream | null = null
   /** Its own asks' handles not yet seen ended. */
   #asks: { readonly settled: boolean }[] = []
+  /** Its nested calls not yet seen ended, and how many have. */
+  readonly #calls = new Set<{ readonly settled: boolean }>()
+  #ended = 0
+  /** The run as its reads know it. */
+  readonly #asker: Asker
 
-  constructor(place: Place) { this.place = place }
+  constructor(place: Place) {
+    this.place = place
+    this.#asker = { group: place.group, called: () => this.#called(), over: () => this.#over || this.#end !== null, held: 0, waits: new Set() }
+  }
 
   /** Ends the run at once with `code`, its handler never called: no such `method`, or one not called there. */
   deny(code: number, method: string): void { this.#end = { kind: 'refuse', code, reason: method } }
@@ -207,10 +212,12 @@ export class Run {
       then = got !== null && (typeof got === 'object' || typeof got === 'function') ? (got as { then?: unknown }).then : undefined
     } catch (e) {
       this.#end = { kind: 'error', error: e }
+      this.#finish()
       return
     }
     if (typeof then !== 'function') {
       this.#end = { kind: 'value', value: got }
+      this.#finish()
       return
     }
     Promise.resolve(got).then(
@@ -222,6 +229,7 @@ export class Run {
   #settle(end: End): void {
     if (this.#end !== null || this.#over) return
     this.#end = end
+    this.#finish()
     this.place.poke?.()
   }
 
@@ -260,32 +268,21 @@ export class Run {
     return this.place.unread.given(r, this.place.name, verb, steps, assigned)
   }
 
-  /**
-   * `get()` at `steps`, or of every row on the root: this server's own copy as of the last take
-   * (spec/METHODS.md pick 6), its options, its key and its answer as a client's `get()`'s. One
-   * made after the run ended is answered too, while the resource is open: it changes nothing.
-   */
+  /** `get()` at `steps`, or of every row on the root: this server's own copy (reads.ts). */
   #get(steps: readonly unknown[], args: readonly unknown[]): Promise<unknown> {
-    const name = this.place.name
-    const room = this.place.room()
-    if (room === null) return Promise.reject(refused('closed', name, { detail: 'get() in a handler, after its resource closed' }))
-    const opts = getArgs(name, args, steps.length === 0)
-    if (opts instanceof FeroError) return Promise.reject(opts)
-    const key = keyToRead(name, steps)
-    if (key instanceof FeroError) return Promise.reject(key)
-    if (opts.signal?.aborted === true) return Promise.reject(aborted(name, [...key.rows, ...key.path], opts.when !== null, null))
-    if (opts.when !== null) return Promise.reject(refused('bad-arg', name, { detail: 'get({ when }) in a handler', hint: 'Leave when out of the handler\'s get(): it is not built there yet.' }))
-    try {
-      const row = key.rows[0]
-      if (row === undefined) return Promise.resolve(everyRow(room))
-      const got = rowOf(room, row)
-      const v = got === null ? undefined
-        : opts.version ? withVersion(got.value, key.path, versionText(got.at.epoch, got.at.seq)) : leafAt(freeze(got.value), key.path)
-      return v === NAMED ? Promise.reject(namedStep(name, [row, ...key.path])) : Promise.resolve(v)
-    } catch (e) {
-      return Promise.reject(e)
-    }
+    const copy = this.place.copy()
+    if (copy === null) return Promise.reject(refused('closed', this.place.name, { detail: 'get() in a handler, after its resource closed' }))
+    return copy.get(this.#asker, steps, args)
   }
+
+  /** How many of its nested calls have ended, each counted once. */
+  #called(): number {
+    for (const h of this.#calls) if (h.settled) { this.#calls.delete(h); this.#ended++ }
+    return this.#ended
+  }
+
+  /** The run's end, whichever it is: a read that waits ends with it. */
+  #finish(): void { for (const end of [...this.#asker.waits]) end() }
 
   /** The refusal of a `what` made after the run ended, which never leaves; null while it runs. */
   #late(what: 'call' | 'write' | 'batch'): FeroError | null {
@@ -313,7 +310,9 @@ export class Run {
    * client's: none is built yet, so any is refused `bad-arg` (client/src/call.ts).
    */
   #call(steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown): Handle<unknown> | Error {
-    return this.#late('call') ?? this.#ownAsk((c, res, stream) => c.call(res, steps, method, arg, opts, stream))
+    const h = this.#late('call') ?? this.#ownAsk((c, res, stream) => c.call(res, steps, method, arg, opts, stream))
+    if (h instanceof Handle && !h.settled) this.#calls.add(h)
+    return h
   }
 
   /**
@@ -414,6 +413,7 @@ export class Run {
     if (this.#over) return []
     const end = this.#end
     this.#asks = this.#asks.filter((h) => !h.settled)
+    this.#called()
     // The end waits for each own ask to end (`writer-judging.10`'s half here); the writes waiting
     // go down meanwhile. Off, it goes at once (J3).
     const waits = end !== null && rule('writer-judging.10', () => this.#asks.length > 0, false)
@@ -553,6 +553,7 @@ export class Run {
   lose(code: 'unknown' | 'closed' = 'unknown', detail = 'the call\'s server lost its group before the write left'): void {
     if (this.#over) return
     this.#over = true
+    this.#finish()
     for (const m of this.#take()) {
       if (m.whole === null) m.handle.end(false, refused(code, this.place.name, { key: m.key, detail, hint: 'Call again: this write never left.' }))
       else m.whole.handle.end(false, refused(code, this.place.name, { detail, hint: 'Call again: this batch never left.' }))

@@ -97,14 +97,14 @@ test('{ version: true } gives the row\'s version beside the value; the root give
   })
 })
 
-test('what a handler\'s get() refuses, each with no call 6: its options, its key, an aborted signal, a name into an array, a wait', async () => {
+test('what a handler\'s get() refuses, each with no call 6: its options, its key, an aborted signal, fresh on the root, a name into an array', async () => {
   const got: unknown[] = []
   await withRows(async (ctx) => {
     const l = at(ctx, P0)
     const gone = new AbortController()
     gone.abort()
     got.push(await said(l.get({ versio: true })), await said(l.get(1)), await said(l.get({ version: 1 })), await said(l.get({ version: true, when: () => true })))
-    got.push(await said(at(ctx, 'a', '').get()), await said(l.get({ signal: gone.signal })), await said(l.get({ when: () => true })))
+    got.push(await said(at(ctx, 'a', '').get()), await said(l.get({ signal: gone.signal })), await said((ctx.data as Lens).get({ fresh: true })))
   }, async ({ line, m, rows, reads }) => {
     rows.put(P0, { tags: ['a'] })
     await call(line, m, 1, 'go', null)

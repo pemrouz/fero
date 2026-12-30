@@ -17,13 +17,15 @@ import { type Store, freeze } from './data.ts'
 import { type Step } from './codec/change.ts'
 import { FeroError, refused } from './error.ts'
 import { type Stop } from './world.ts'
-import { signalOf } from './ends.ts'
+import { listen, signalOf } from './ends.ts'
 import { isFn, isLens, isPlainObject, optionsOf } from './lens.ts'
 import { durationOf } from './write.ts'
 
 /** What a `get()` asks (spec/READS.md pick 7): its value, with the row's version or not; a test to wait for; what ends a wait. */
 export interface GetOpts {
   readonly version: boolean
+  /** The newest row there is, by a point asked now: a handler's alone until a link can ask it. */
+  readonly fresh: boolean
   /** `get({ when })`'s test (`get.4`): read once it gives a truthy answer. */
   readonly when: ((value: unknown) => unknown) | null
   readonly signal: Stop | null
@@ -32,7 +34,7 @@ export interface GetOpts {
 }
 
 /** A `get()` with no options. */
-export const PLAIN: GetOpts = Object.freeze({ version: false, when: null, signal: null, timeout: null })
+export const PLAIN: GetOpts = Object.freeze({ version: false, fresh: false, when: null, signal: null, timeout: null })
 /** `get({ version: true })`, as `set(fn)` reads its row. */
 export const VERSIONED: GetOpts = Object.freeze({ ...PLAIN, version: true })
 
@@ -48,7 +50,7 @@ const TAKES = 'get() takes version: true, when: a function, signal: an AbortSign
  * the other way returns its opts here). Anything else is `bad-arg`. Off, `version` is read as
  * absent (`get.3`).
  */
-export const getArgs = (resource: string, args: readonly unknown[], root: boolean): GetOpts | FeroError => {
+export const getArgs = (resource: string, args: readonly unknown[], root: boolean, handler = false): GetOpts | FeroError => {
   const bad = (detail: string, hint = TAKES): FeroError => refused('bad-arg', resource, { detail, hint })
   const o = args[0]
   if (args.every((a) => a === undefined)) return PLAIN
@@ -83,9 +85,10 @@ export const getArgs = (resource: string, args: readonly unknown[], root: boolea
   if (when !== null && (version || fresh)) {
     return bad(`get() given when beside ${version ? 'version' : 'fresh'}`, 'Wait with when alone; then read the version with get({ version: true }): when gives the value alone.')
   }
-  if (fresh) return bad('get({ fresh: true })', 'Leave fresh out: it is not built yet. get() reads a copy that is never behind what this process saw.')
+  if (fresh && !handler) return bad('get({ fresh: true })', 'Leave fresh out: it is not built yet. get() reads a copy that is never behind what this process saw.')
   if (version && root) return bad('get({ version: true }) of every row', 'Call it on a row\'s lens, get({ version: true }): each row has its own version, so the root has no one version to give.')
-  return { version: version && rule('get.3', on, false), when, signal, timeout }
+  if (fresh && root) return bad('get({ fresh: true }) of every row', 'Call it on a row\'s lens, get({ fresh: true }).')
+  return { version: version && rule('get.3', on, false), fresh, when, signal, timeout }
 }
 
 /** A get's wait ended by its signal (`ms` null) or by its timeout of `ms` (spec/READS.md pick 7). */
@@ -94,6 +97,35 @@ export const aborted = (resource: string, key: readonly Step[], when: boolean, m
   detail: `${when ? 'get({ when })' : 'get()'} ${ms === null ? 'ended by its signal' : `waited past its timeout of ${ms} ms`}`,
   hint: ms === null ? 'Its signal was aborted: call get() again with a signal that is not.' : 'Call get() again with a longer timeout, or with none.',
 })
+
+/** How a `get()` that waits settles. */
+export interface Ends<T> { readonly ok: (v: T) => void, readonly err: (e: unknown) => void }
+
+/**
+ * A wait's ends (spec/READS.md pick 7), a client's or a handler's: `ok` and `err` as given, and
+ * with a `signal` or a `timeout`, an end at either, which lets go of what the wait holds (`drop`)
+ * and rejects `aborted`. Settled either way, its listener and its timer are dropped. `after` is a
+ * timer on the caller's clock.
+ */
+export const endsOf = <T>(resource: string, after: (ms: number, fire: () => void) => () => void, opts: GetOpts, key: readonly Step[], when: boolean, drop: () => void, ok: (v: T) => void, err: (e: unknown) => void): Ends<T> => {
+  const { signal, timeout } = opts
+  if (signal === null && timeout === null) return { ok, err }
+  let off = (): void => {}
+  const end = (ms: number | null): void => {
+    off()
+    drop()
+    err(aborted(resource, key, when, ms))
+  }
+  // The signal's one listener, shared with every read that names it (`link-ends.5`).
+  const unlisten = listen(signal, null, () => { end(null) })
+  const untime = timeout === null ? null : after(timeout, () => { end(timeout) })
+  off = () => {
+    off = () => {}
+    unlisten?.()
+    untime?.()
+  }
+  return { ok: (v) => { off(); ok(v) }, err: (e) => { off(); err(e) } }
+}
 
 /** A `get({ version: true })`'s answer: `{ value, version }`, or undefined with no row there; `NAMED` as `leafAt` gives it. */
 export const withVersion = (row: unknown, path: readonly Step[], version: string | undefined): { value: unknown, version: string } | undefined | typeof NAMED => {
