@@ -82,6 +82,11 @@ fn the_thread_answers_each_ask_to_the_thread_that_asked() {
 }
 
 #[test]
+fn an_open_of_a_lost_table_is_answered_under_threads() {
+    row("an_open_of_a_lost_table_is_answered_under_threads");
+}
+
+#[test]
 fn an_ask_made_again_takes_the_place_of_the_one_that_waits() {
     row("an_ask_made_again_takes_the_place_of_the_one_that_waits");
 }

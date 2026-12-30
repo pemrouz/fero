@@ -13,7 +13,7 @@ use ::io::disk::Disk;
 use ::io::journal::{Journal, Start};
 use ::io::port::Bell;
 use ::io::store::{self, name_hash, Bad, Ends, Store, StoreThread, Stored};
-use ::io::tables::Tables;
+use ::io::tables::{Table as Taken, Tables};
 use kernel::opens::{StoreAsk, CREATE, KEEP, WRITE};
 use wire::start::Table;
 
@@ -42,6 +42,7 @@ pub const ID_ROWS: &[(&str, Row)] = &[
         "an_ask_made_again_takes_the_place_of_the_one_that_waits",
         an_ask_made_again_takes_the_place_of_the_one_that_waits,
     ),
+    ("an_open_of_a_lost_table_is_answered_under_threads", an_open_of_a_lost_table_is_answered_under_threads),
     ("a_failed_ask_stops_the_thread", a_failed_ask_stops_the_thread),
 ];
 
@@ -51,8 +52,18 @@ const OTHER: u32 = 4203;
 const C1: [u8; 16] = [0xc1; 16];
 const C2: [u8; 16] = [0xc2; 16];
 
-/// A life of `dir` on `disk`, its tables and its store at `objects`.
+/// A life of `dir` on `disk`, and its store at `objects`.
 fn life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Opened, Store), String> {
+    let (o, _, s) = life_of(disk, dir, objects)?;
+    Ok((o, s))
+}
+
+/// The same, and its tables.
+fn life_of(
+    disk: &Arc<FaultDisk>,
+    dir: &Scratch,
+    objects: &Scratch,
+) -> Result<(Opened, Arc<Tables>, Store), String> {
     let life = open(disk, dir).map_err(|e| format!("not opened: {e}"))?;
     let d: Arc<dyn Disk> = Arc::clone(disk) as Arc<dyn Disk>;
     let o = Opened::new(life, d, dir.path().to_path_buf(), 1);
@@ -61,8 +72,9 @@ fn life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Open
     let feed = Journal::start(o.files(), Start { next: 1, ..Start::default() }, JD).map_err(|e| e.to_string())?.feed();
     check!(feed.place() == Some(1), "the journal named no file");
     let tables = Tables::new(o.takes.clone(), feed, &[]);
-    let s = Store::open(tables, o.files(), &objects.join("objects"), "shop").map_err(|e| format!("no store: {e}"))?;
-    Ok((o, s))
+    let s = Store::open(Arc::clone(&tables), o.files(), &objects.join("objects"), "shop")
+        .map_err(|e| format!("no store: {e}"))?;
+    Ok((o, tables, s))
 }
 
 /// The same, with the store on its thread and one kernel thread's ends.
@@ -399,6 +411,27 @@ fn an_ask_made_again_takes_the_place_of_the_one_that_waits() -> Result<(), Strin
     };
     let (one, two) = (done(&one)?, done(&two)?);
     check!(one == [50] && two == [9], "one's asks answered {one:?}, two's {two:?}");
+    Ok(())
+}
+
+/// The store thread: a table lost while its open waits for its id here, no
+/// copy of it running yet, is taken again for that open's one ask, however
+/// many kernel threads hold the groups of an open table.
+fn an_open_of_a_lost_table_is_answered_under_threads() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let a = process(&w, who(ME));
+    let (_o, tables, s) = life_of(&a, &dir, &objects)?;
+    let t = StoreThread::start(s, 2).map_err(|e| format!("no thread: {e}"))?;
+    let ends = t.ends();
+    check!(asked(&ends, WRITE, C1)? == Some((WRITE, C1)), "the first ask");
+    let hold = |n: u64| dir.path().join("data").join("orders").join("0").join(format!("hold-{n}"));
+    fs::write(hold(2), "fero-hold 1 word=00000000000000aa made=1700000000000000000\n").map_err(|e| e.to_string())?;
+    tables.with("orders", |t| match t {
+        Taken::Held(_, _, watch) => watch.lose(|| {}),
+        t => panic!("the table is {t:?}"),
+    });
+    check!(asked(&ends, WRITE, C2)? == Some((WRITE, C1)), "the ask after the loss");
+    check!(hold(3).exists(), "the table is not taken again");
     Ok(())
 }
 

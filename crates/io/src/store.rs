@@ -19,12 +19,13 @@
 //!   holder, the asking thread is told the holder's address once each time
 //!   it changes (DISK 2.10).
 //!
-//! **A table lost** (2.6) is taken again: for a create whose look failed,
-//! at once, since no row of its table was written; a table open in the
-//! kernel, once a write is asked by each thread that holds a group of it,
-//! each asked when that thread's rows are all flushed (`kthread.rs`), so this start's own lines begin after every line it
-//! wrote before (2.4). A keep asked before the loss is dropped: the take
-//! then answers what the table holds.
+//! **A table lost** (2.6) is taken again: for an open that waits for its
+//! id, at once, since no copy of the table runs here; for a table open in
+//! the kernel ([`Ends::ask_again`]), once each thread that holds a group of
+//! it asked, each when its rows are all flushed (`kthread.rs`), so this
+//! start's own lines begin after every line it wrote before (2.4). A keep
+//! asked before the loss is dropped: the take then answers what the table
+//! holds.
 //!
 //! The name hash is SHAPES 6.1's: [`kernel::name_hash`]'s two FNV-1a 64
 //! hashes over the project and the name, as 32 lowercase hex digits.
@@ -244,9 +245,16 @@ fn make_folder(d: &dyn Disk, path: &Path) -> io::Result<()> {
     up.map_or(Ok(()), |up| d.sync_dir(up))
 }
 
-/// A kernel thread's ask to the store thread: the ask, where its answer
-/// goes and the thread's bell.
-pub type Asked = (StoreAsk, Sender<Done>, Bell);
+/// A kernel thread's ask to the store thread.
+#[derive(Clone, Debug)]
+pub struct Asked {
+    ask: StoreAsk,
+    /// Whether the table is open in the kernel, and was lost.
+    open: bool,
+    /// Where its answer goes, and the thread's bell.
+    to: Sender<Done>,
+    bell: Bell,
+}
 
 /// What the store thread tells a kernel thread.
 #[derive(Debug)]
@@ -315,7 +323,18 @@ impl Ends {
     /// Hands `ask` to the store thread, its answer rung on `bell`; false
     /// once the thread is gone.
     pub fn ask(&self, ask: StoreAsk, bell: &Bell) -> bool {
-        let sent = self.asks.as_ref().is_some_and(|tx| tx.send((ask, self.to.clone(), bell.clone())).is_ok());
+        self.hand(ask, false, bell)
+    }
+
+    /// As [`Ends::ask`], for a table open in the kernel that was lost, once
+    /// every row this thread wrote of it is flushed.
+    pub fn ask_again(&self, ask: StoreAsk, bell: &Bell) -> bool {
+        self.hand(ask, true, bell)
+    }
+
+    fn hand(&self, ask: StoreAsk, open: bool, bell: &Bell) -> bool {
+        let asked = Asked { ask, open, to: self.to.clone(), bell: bell.clone() };
+        let sent = self.asks.as_ref().is_some_and(|tx| tx.send(asked).is_ok());
         self.thread.unpark();
         sent
     }
@@ -339,8 +358,8 @@ struct Waiting {
 /// that one's was closed, and nothing waits for its answer.
 fn wait(waiting: &mut Vec<Waiting>, asked: Asked) {
     let same = |w: &&mut Waiting| {
-        let (old, _, bell) = &w.asked;
-        old.form == asked.0.form && old.name == asked.0.name && bell.is(&asked.2)
+        let (old, new) = (&w.asked.ask, &asked.ask);
+        old.form == new.form && old.name == new.name && w.asked.bell.is(&asked.bell)
     };
     match waiting.iter_mut().find(same) {
         Some(w) => *w = Waiting { asked, told: None },
@@ -349,9 +368,9 @@ fn wait(waiting: &mut Vec<Waiting>, asked: Asked) {
 }
 
 /// Tells the thread that asked, and rings its bell.
-fn tell((_, to, bell): &Asked, done: Done) {
-    if to.send(done).is_ok() {
-        bell.ring();
+fn tell(asked: &Asked, done: Done) {
+    if asked.to.send(done).is_ok() {
+        asked.bell.ring();
     }
 }
 
@@ -366,7 +385,7 @@ fn serve(mut store: Store, rx: &Receiver<Asked>, parts: usize) {
         loop {
             match rx.try_recv() {
                 Ok(asked) => {
-                    if let Err(e) = store.tables.want(&asked.0.name) {
+                    if let Err(e) = store.tables.want(&asked.ask.name) {
                         return tell(&asked, Err(Bad::Disk(e).halt()));
                     }
                     wait(&mut waiting, asked);
@@ -384,7 +403,7 @@ fn serve(mut store: Store, rx: &Receiver<Asked>, parts: usize) {
         let mut k = 0;
         while k < waiting.len() {
             let w = &mut waiting[k];
-            let ask = &w.asked.0;
+            let ask = &w.asked.ask;
             match store.step(ask, &mut w.told) {
                 Step::Wait => k += 1,
                 Step::Told(address) => {
@@ -395,10 +414,10 @@ fn serve(mut store: Store, rx: &Receiver<Asked>, parts: usize) {
                     waiting.remove(k);
                 }
                 Step::Lost => {
-                    let ask = ask.clone();
-                    let same = |w: &&Waiting| w.asked.0.form == WRITE && w.asked.0.name == ask.name;
-                    if ask.form == CREATE || waiting.iter().filter(same).count() >= parts {
-                        if let Err(e) = store.tables.retake(&ask.name) {
+                    let (name, open) = (ask.name.clone(), w.asked.open);
+                    let same = |w: &&Waiting| w.asked.open && w.asked.ask.name == name;
+                    if !open || waiting.iter().filter(same).count() >= parts {
+                        if let Err(e) = store.tables.retake(&name) {
                             return tell(&waiting[k].asked, Err(Bad::Disk(e).halt()));
                         }
                     }

@@ -270,8 +270,8 @@ fn take_mark(me: u64, m: &Mark, chain: &mut u64) -> Option<u64> {
 enum Held {
     /// To the reader, which reads them.
     Restore(Restore),
-    /// To the store thread, for a table lost and opened again: its new hold's
-    /// lines begin after them (spec/DISK.md 2.4).
+    /// To the store thread, for a table open here that was lost: its new
+    /// hold's lines begin after them (spec/DISK.md 2.4).
     Store(StoreAsk),
 }
 
@@ -657,7 +657,7 @@ impl Run {
                 let chain = self.chain;
                 self.ask_reader(ReadAsk::Restore(r, chain));
             }
-            Held::Store(a) => self.ask_store(a),
+            Held::Store(a) => self.ask_store(a, true),
         }
     }
 
@@ -1051,7 +1051,7 @@ impl Run {
             let lost = a.form == WRITE && self.node.id(a.resource).is_some();
             match rule!("dir-lease.16/place", lost, off = false) {
                 true => self.once_flushed(Held::Store(a)),
-                false => self.ask_store(a),
+                false => self.ask_store(a, false),
             }
         }
         for r in std::mem::take(&mut self.out.restores) {
@@ -1135,8 +1135,10 @@ impl Run {
         false
     }
 
-    fn ask_store(&mut self, ask: StoreAsk) {
-        if !self.k.store.ask(ask, &self.k.bell) {
+    /// Asks the store thread; `again` for a table open here that was lost.
+    fn ask_store(&mut self, ask: StoreAsk, again: bool) {
+        let (store, bell) = (&self.k.store, &self.k.bell);
+        if !(if again { store.ask_again(ask, bell) } else { store.ask(ask, bell) }) {
             self.gone();
         }
     }
