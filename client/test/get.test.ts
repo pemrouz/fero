@@ -343,6 +343,42 @@ test('C2 a one-time read that waits ends at its signal or its timeout, aborted, 
   assert.deepEqual(s.faults, [])
 })
 
+test('C2 a wait lets go of its signal\'s listener and its timeout at its end: at its answer, and at its signal with a timeout set (spec/READS.md pick 7)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 }, [J]: { n: 5 } })
+  // An AbortSignal by its shape, which counts its listeners.
+  const fns = new Set<() => void>()
+  const sig = {
+    aborted: false,
+    addEventListener: (_ev: string, fn: () => void) => { fns.add(fn) },
+    removeEventListener: (_ev: string, fn: () => void) => { fns.delete(fn) },
+    abort() { this.aborted = true; for (const fn of [...fns]) fn() },
+  }
+  // Answered: a when, and a one-time read of a row not held.
+  const t0 = s.now
+  const p = f.data[K].n.get({ when: (v: unknown) => v === 2, signal: sig, timeout: '1m' })
+  await settle()
+  assert.equal(fns.size, 1, 'it waits: its listener')
+  assert.equal(s.client.due(), t0 + 60_000, 'it waits: its timeout')
+  await f.set([K, 'n'], 2)
+  assert.equal(await p, 2)
+  assert.equal(fns.size, 0, 'answered: its listener dropped')
+  assert.equal(s.client.due() === t0 + 60_000, false, 'answered: its timeout dropped')
+  assert.deepEqual(await f.data[J].get({ signal: sig, timeout: '3m' }), { n: 5 })
+  assert.equal(fns.size, 0, 'a one-time read answered: its listener dropped')
+  assert.equal(s.client.due() === s.now + 180_000, false, 'a one-time read answered: its timeout dropped')
+  // Ended by its signal: its timeout goes too.
+  const t1 = s.now
+  const q = f.data[K].n.get({ when: () => false, signal: sig, timeout: '2m' })
+  await settle()
+  assert.equal(s.client.due(), t1 + 120_000)
+  sig.abort()
+  assert.equal((await rejection(q)).code, 'aborted')
+  assert.equal(s.client.due() === t1 + 120_000, false, 'ended by its signal: its timeout dropped')
+  assert.equal(fns.size, 0)
+  assert.deepEqual(s.faults, [])
+})
+
 test('C2 get({ when }): the test at ready, then at each commit that changes the lens, never for one beside it; its first true resolves with that value and lets go; it shares a link\'s SUB (get.4; spec/READS.md pick 8)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1, m: 1 } })
