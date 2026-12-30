@@ -45,10 +45,11 @@ use rule::rule;
 use wire::batch::read;
 use wire::change::Steps;
 use wire::code::END;
+use wire::edit::{leaf_at, Leaf};
 use wire::flow::{begin_snap, end_snap, Start, Until, BAD_CURSOR};
 use wire::num::len64;
 use wire::record::{Body, Record};
-use wire::value::OBJECT;
+use wire::value::{by_value, put_value, Value, BYTES, OBJECT, UNDEFINED};
 use wire::{Reader, Refused, Version};
 
 use crate::delta::{is_system, slot_of};
@@ -89,9 +90,10 @@ struct Seek {
     /// Each lens slot's lowest sequence the walk met, at most one past its
     /// place at the call.
     firsts: Vec<(u16, u64)>,
-    /// A commit that wrote a plain value above a field lens: its index, the
-    /// key it wrote, the value and the firsts to it. It counts when the
-    /// commit before it wrote another there (`log-reader.8`).
+    /// A commit whose first record on a field lens's path is from above and
+    /// leaves the lens no object: its index, the lens's value after that
+    /// record ([`after`]) and the firsts to it. It counts when the commit
+    /// before it left the lens another value (`log-reader.8`).
     pending: Option<Pending>,
     /// The index the top part asked is below, and the part as fed.
     below: u64,
@@ -112,10 +114,10 @@ struct Seek {
     top: u64,
 }
 
-/// A plain value from above a field lens, while the commit before it is
-/// looked for: its index, the key it wrote, the value, and the firsts the
-/// walk had met to it.
-type Pending = (u64, Vec<u8>, Vec<u8>, Vec<(u16, u64)>);
+/// A commit from above a field lens, while the commit before it on the
+/// lens's path is looked for: its index, the lens's value after it, and
+/// the firsts the walk had met to it.
+type Pending = (u64, Option<Vec<u8>>, Vec<(u16, u64)>);
 
 /// What a walk looks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,13 +146,13 @@ enum Found {
 }
 
 /// How a record stands to a lens.
-enum Reach<'a> {
+enum Reach {
     /// At it.
     At,
     /// Below it.
     In,
-    /// Above it, writing this value: none for a remove.
-    Above(Option<&'a [u8]>),
+    /// Above it.
+    Above,
 }
 
 /// The steps of a list as kept.
@@ -159,18 +161,51 @@ fn steps(list: &[u8]) -> Option<Steps<'_>> {
 }
 
 /// How `rec` stands to the lens `rows` and `path`: none beside it.
-fn reach<'a>(rows: &[u8], path: &[u8], rec: &Record<'a>) -> Option<Reach<'a>> {
+fn reach(rows: &[u8], path: &[u8], rec: &Record<'_>) -> Option<Reach> {
     let Body::Change { change, .. } = rec.body else { return None };
     let mut lens = steps(rows)?.chain(steps(path)?);
     let mut key = change.rows().chain(change.path());
     loop {
         match (lens.next(), key.next()) {
             (None, b) => return Some(if b.is_none() { Reach::At } else { Reach::In }),
-            (Some(_), None) => return Some(Reach::Above(change.value())),
+            (Some(_), None) => return Some(Reach::Above),
             (Some(a), Some(b)) if a == b => {}
             _ => return None,
         }
     }
+}
+
+/// The steps of the lens's `path` past those of a record's `on`, which
+/// lies on it: a row key is whole, so the record's row is the lens's.
+fn rest<'a>(path: &'a [u8], on: Steps<'_>) -> Option<Steps<'a>> {
+    let mut rest = steps(path)?;
+    on.for_each(|_| _ = rest.next());
+    Some(rest)
+}
+
+/// The lens's value after a record that wrote `v`, at the steps `rest` in
+/// it, as the client reads it: none for a remove, undefined, or a value
+/// that holds nothing there, else its bytes, as `Object.is` and the
+/// client's byte compare see them, but a lone [`OBJECT`] for a value new
+/// each time: an object, an array, or one the walk cannot read alone (an
+/// ordered insert, or a step JavaScript reads from a prototype).
+fn after(v: Option<&[u8]>, rest: Option<Steps<'_>>) -> Option<Vec<u8>> {
+    let v = v?;
+    let value = match rest.map(|rest| leaf_at(v, rest)) {
+        Some(Ok(Leaf::Undefined)) => return None,
+        Some(Ok(Leaf::Value(v))) if by_value(v) || v.first() == Some(&BYTES) => {
+            return (v != [UNDEFINED]).then(|| v.to_vec())
+        }
+        Some(Ok(Leaf::Number(n))) => i32::try_from(n).ok().map(Value::Int),
+        Some(Ok(Leaf::Unit(u))) => char::from_u32(u.into()).map(|c| Value::Text(c.into())),
+        _ => None,
+    };
+    let mut out = vec![OBJECT];
+    if let Some(v) = value {
+        out.clear();
+        put_value(&mut out, &v);
+    }
+    Some(out)
 }
 
 impl Read {
@@ -451,10 +486,14 @@ impl Links {
         let b = read(batch, &mut self.keys).ok()?;
         if let Find::Whole(most) = k.find {
             // A whole row, a remove, or a write at or above the lens.
-            let whole = |rec: &Record<'_>| matches!(reach(&r.rows, &r.path, rec), Some(Reach::At | Reach::Above(_)));
+            let whole = |rec: &Record<'_>| matches!(reach(&r.rows, &r.path, rec), Some(Reach::At | Reach::Above));
             return b.records().any(|rec| most.is_none_or(|q| rec.seq <= q) && whole(&rec)).then_some(Found::At(index));
         }
-        let (mut reached, mut related, mut plain, mut holds, mut past) = (false, false, None, None, false);
+        let (mut reached, mut holds, mut past) = (false, None, false);
+        // On a field, the lens's value after the entry's first record on its
+        // path, when that one gives no entry before the value ahead of it is
+        // met, and after its last.
+        let (mut open, mut last) = (None, None);
         // An entry before a time's start, past it, is not met.
         let before = matches!(k.find, Find::Index(at) if index < at);
         for rec in b.records().filter(|rec| !is_system(rec)) {
@@ -468,22 +507,27 @@ impl Links {
                 // partition's is taken.
                 holds = Some(rule!("positions.7", partition_of(&rec) == Some(&key[..]), off = true));
             }
-            match reach(&r.rows, &r.path, &rec) {
-                Some(Reach::At | Reach::In) => (related, reached) = (true, true),
-                // On a field, an object from above counts; a plain value
-                // counts once the value before it is met. Off, any does.
-                Some(Reach::Above(v)) if !r.path.is_empty() && v.is_none_or(|v| v.first() != Some(&OBJECT)) => {
-                    related = true;
-                    if rule!("log-reader.8", true, off = false) {
-                        let Body::Change { change, .. } = rec.body else { continue };
-                        plain = Some((change.bytes().to_vec(), v.unwrap_or_default().to_vec()));
-                    } else {
-                        reached = true;
-                    }
-                }
-                Some(Reach::Above(_)) => (related, reached) = (true, true),
-                None => {}
+            let (Some(on), Body::Change { change, .. }) = (reach(&r.rows, &r.path, &rec), rec.body) else { continue };
+            if r.path.is_empty() {
+                reached = true;
+                continue;
             }
+            let now = match on {
+                Reach::In => Some(vec![OBJECT]),
+                _ => after(change.value(), change.at().is_none().then(|| rest(&r.path, change.path())).flatten()),
+            };
+            // On a field, a record at or below it gives an entry, as does one
+            // from above that leaves it an object or a value not the one
+            // before. Off, any record from above does.
+            let gives = !matches!(on, Reach::Above)
+                || now.as_deref() == Some(&[OBJECT])
+                || last.as_ref().is_some_and(|was| *was != now)
+                || !rule!("log-reader.8", true, off = false);
+            if last.is_none() && !gives {
+                open = Some(now.clone());
+            }
+            reached |= gives;
+            last = Some(now);
         }
         match k.find {
             Find::Index(at) => return (index <= at).then_some(Found::At(at)),
@@ -501,11 +545,11 @@ impl Links {
             Find::Back(_) | Find::Time(_) if past => return None,
             _ => {}
         }
-        // The commit before a pending plain value: the value differs. The
-        // start is the pending one, and the walk met the entries to it.
-        if let Some((at, key, value, met)) = k.pending.take_if(|_| related) {
-            let same = !reached && plain.as_ref().is_some_and(|(k, v)| k[..] == key[..] && v[..] == value[..]);
-            if !same && count(k) {
+        // The commit before a pending one, on the lens's path: the pending
+        // one gave an entry if it left the lens another value. The start is
+        // the pending one, and the walk met the entries to it.
+        if let Some((at, value, met)) = k.pending.take_if(|_| last.is_some()) {
+            if last.as_ref() != Some(&value) && count(k) {
                 k.firsts = met;
                 return Some(Found::At(at));
             }
@@ -515,8 +559,8 @@ impl Links {
         if rule!("log-reader.1", reached, off = true) && count(k) {
             return Some(Found::At(index));
         }
-        if let Some((key, value)) = plain.filter(|_| !reached) {
-            k.pending = Some((index, key, value, k.firsts.clone()));
+        if let Some(value) = open.filter(|_| !reached) {
+            k.pending = Some((index, value, k.firsts.clone()));
         }
         None
     }
@@ -602,9 +646,10 @@ impl Links {
             Find::Whole(_) if !cut => self.started_at(link, sub, first, fx),
             Find::Whole(_) => self.log_expired(link, sub, no, fx),
             _ => {
-                // A plain value the walk met last counts: nothing was before.
-                if let Some((at, _, _, met)) = k.pending.take() {
-                    if count(k) {
+                // The commit the walk met last gave an entry if it left the
+                // lens a value: the client folds the feed from none there.
+                if let Some((at, value, met)) = k.pending.take() {
+                    if value.is_some() && count(k) {
                         k.firsts = met;
                         self.started_at(link, sub, at, fx);
                         return true;

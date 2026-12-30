@@ -8,6 +8,7 @@ use wire::change::{put_steps, Step};
 use wire::flow::{put_log_read, Start, Until, BAD_CURSOR, EXPIRED, RETRY};
 use wire::num::len64;
 use wire::num::{put_u64, put_varint};
+use wire::value::{put_value, Value};
 use wire::Version;
 
 use alloc::collections::BTreeMap;
@@ -1072,44 +1073,75 @@ fn rec_in(seq: u64, rows: &[&str], path: &[&str], value: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A count back on a field (`log-reader.8`): a record at or below it
-/// counts, as does an object from above; a record beside it does not; a
-/// plain value from above counts when it differs from the value before.
-/// Red with a commit beside the lens counted, or a field's equal value
-/// counted.
+/// A count back on a field (`log-reader.8`; LOG.md pick 6) counts the
+/// commits the client gives an entry for: at or below the field, or from
+/// above with the field an object after it, or a value not the one
+/// before. Newest last, against `[u1].a`, one commit an index: 1 `{a: 1}`
+/// (1 after none), 2 `{a: 1}` again (the same field twice), 3 a plain 4
+/// (none after 1), 4 a plain 5 (plain over plain: none after none), 5
+/// `{b: 2}` (an object without the field after a plain), 6 `a` at 3, 7 a
+/// remove of the row (none after 3), 8 another (a remove after a remove),
+/// 9 `b` beside, 10 `a` at 7; 11 one commit of `{a: 7}` (7 after 7) and
+/// a plain 4 (none after 7); 12 a plain 6 (none after none). So 1, 3, 6,
+/// 7, 10 and 11 count. Red with a commit beside the lens, or one that
+/// leaves the field as it was, counted.
 fn a_count_back_on_a_field_counts_its_changes() -> Result<(), String> {
-    let obj = [8u8, 0];
-    // Newest last: seq 6 at the field, 5 beside it, 4 the same plain value
-    // as 3 above it, 2 another plain value, 1 an object from above.
-    let recs: [Vec<u8>; 6] = [
-        rec_at(1, "u1", &[], &obj),
-        rec_at(2, "u1", &[], &int(4)),
-        rec_at(3, "u1", &[], &int(5)),
-        rec_at(4, "u1", &[], &int(5)),
-        rec_at(5, "u1", &["b"], &int(1)),
-        rec_at(6, "u1", &["a"], &int(1)),
+    let field = |k: &str, v: i32| {
+        let mut out = Vec::new();
+        put_value(&mut out, &Value::Object(vec![(k.into(), Value::Int(v))]));
+        out
+    };
+    let one = |seq: u64, path: &[&str], value: &[u8]| vec![rec_at(seq, "u1", path, value)];
+    let mut commits: Vec<Vec<Vec<u8>>> = vec![
+        one(1, &[], &field("a", 1)),
+        one(2, &[], &field("a", 1)),
+        one(3, &[], &int(4)),
+        one(4, &[], &int(5)),
+        one(5, &[], &field("b", 2)),
+        one(6, &["a"], &int(3)),
+        vec![gone(7, "u1")],
+        vec![gone(8, "u1")],
+        one(9, &["b"], &int(1)),
+        one(10, &["a"], &int(7)),
+        vec![rec_at(11, "u1", &[], &field("a", 7)), rec_at(12, "u1", &[], &int(4))],
     ];
-    // Back 1: seq 6. Back 2: seq 3, as 4 and 5 count not. Back 3: seq 2.
-    // The second `SNAP` names the place before the start; the feed begins
-    // at the last whole value before it (pick 6).
+    commits.push(one(13, &[], &int(6)));
+    // A count back, the start's first sequence, and the sequence the feed
+    // begins at: the last whole value before the start, or the log's first.
+    let cases = [(1, 11, 10), (2, 10, 8), (3, 7, 6), (4, 6, 5), (5, 3, 2), (6, 1, 1), (7, 1, 1)];
     for ring in [1 << 20, 1] {
-        for (n, first, whole) in [(1, 6, 4), (2, 3, 2), (3, 2, 1), (4, 1, 1)] {
+        for (n, first, whole) in cases {
             let mut l = links_with(Dials { ring_cap: ring, ..Dials::default() });
             load(&mut l, &[(slot("u1"), 0)]);
             let mut log = Vec::new();
-            for (i, r) in (1u64..).zip(&recs) {
-                let b = batch(core::slice::from_ref(r), T + i);
+            for (i, recs) in (1u64..).zip(&commits) {
+                let b = batch(recs, T + i);
                 apply_at(&mut l, &b, i);
                 log.push((i, b));
             }
             let fx = reader(&mut l, 1, (&["u1"], &["a"]), Start::Back(n), Until::Never, &[]);
             let (seqs, snaps, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
-            let want: Vec<u64> = (whole..=6).collect();
-            let ok = seqs == want && snaps == [Some(6), Some(first - 1)] && end.is_none();
+            let want: Vec<u64> = (whole..=13).collect();
+            let ok = seqs == want && snaps == [Some(13), Some(first - 1)] && end.is_none();
             check(ok, &format!("back {n}, ring {ring}: {seqs:?} {snaps:?} {end:?}, want {want:?} from {first}"))?;
         }
     }
     Ok(())
+}
+
+/// A record that removes the row `key`, at sequence `seq`.
+pub(super) fn gone(seq: u64, key: &str) -> Vec<u8> {
+    let mut rest = vec![2u8];
+    put_varint(&mut rest, seq);
+    put_u64(&mut rest, 9);
+    put_varint(&mut rest, seq);
+    put_varint(&mut rest, seq);
+    put_steps(&mut rest, &[Step::Text(key)]);
+    put_steps(&mut rest, &[]);
+    let mut out = Vec::new();
+    put_varint(&mut out, len64(&rest));
+    out.extend_from_slice(&rest);
+    out
 }
 
 /// The field log of picks 2 and 6's last point: one record a batch at
@@ -1243,11 +1275,11 @@ fn a_feed_below_a_row_begins_at_its_whole_value() -> Result<(), String> {
     // A start, its cursor, the first sequence fed (10: none) and the
     // second `SNAP`'s place, if it has one.
     let cases: [(Start, &[Seq], u64, Option<u64>); 18] = [
-        (Start::Back(1), &[], 8, Some(8)),
-        (Start::Back(2), &[], 2, Some(7)),
-        (Start::Back(3), &[], 2, Some(5)),
-        (Start::Back(4), &[], 2, Some(3)),
-        (Start::Back(5), &[], 1, Some(1)),
+        (Start::Back(1), &[], 2, Some(7)),
+        (Start::Back(2), &[], 2, Some(5)),
+        (Start::Back(3), &[], 2, Some(3)),
+        (Start::Back(4), &[], 1, Some(1)),
+        (Start::Back(5), &[], 1, Some(0)),
         (Start::Back(6), &[], 1, Some(0)),
         (Start::Back(7), &[], 1, Some(0)),
         (Start::Back(2), &[(a, 6)], 2, Some(3)),
@@ -1331,10 +1363,12 @@ pub(super) fn check(ok: bool, why: &str) -> Result<(), String> {
 /// the log a top part at a time, on a row and below it. Each ask is a top
 /// part below the first index of the one before, asked only once that one
 /// is walked, so one ask waits at a time and the reader's queue holds
-/// nothing till the start is found. Red with a top part asked before the
-/// last was walked.
+/// nothing till the start is found. Below the row no commit gives an
+/// entry, as each writes a plain row, which leaves `a` no value: the walk
+/// goes to the log's start, and starts there. Red with a top part asked
+/// before the last was walked.
 fn a_walk_back_holds_one_top_part() -> Result<(), String> {
-    for (path, from) in [(&[][..], 11), (&["a"][..], 9)] {
+    for (path, from) in [(&[][..], 11), (&["a"][..], 1)] {
         let (mut l, log) = model(40, 1);
         let fx = reader(&mut l, 1, (&["u1"], path), Start::Back(15), Until::Never, &[]);
         drain(&mut l)?;
@@ -1352,8 +1386,7 @@ fn walk_back(l: &mut Links, mut fx: Effects, log: &[(u64, Vec<u8>)], from: u64) 
         let (_, to, ask) = asks[0];
         if ask != Ask::Top {
             // The start is found: u1's 15th commit back is sequence 6, at
-            // 11, a whole row; below the row the feed begins at the whole
-            // row before it, at 9.
+            // 11, a whole row; below the row, the log's first.
             check((to, ask) == (40, Ask::From(from)), &format!("the feed from the start: {asks:?}"))?;
             return Ok(());
         }

@@ -5,12 +5,10 @@
 //! an end that no later write passes.
 
 use flow::Dials;
-use wire::change::{put_steps, Step};
 use wire::flow::{Start, Until, EXPIRED, RETRY};
-use wire::num::{len64, put_u64, put_varint};
 use wire::Version;
 
-use super::log::{check, drain, field_log, field_rows, got, logged, model, reader, rec_at, serve, serve_with};
+use super::log::{check, drain, field_log, field_rows, gone, got, logged, model, reader, rec_at, serve, serve_with};
 use super::*;
 
 /// The rows, beside `log.rs`'s in tests/plants.rs.
@@ -80,9 +78,10 @@ fn a_row_reader_past_the_cut_in_its_slot_reads_on() -> Result<(), String> {
 }
 
 /// A walk that meets the log's start: below a row, for the lens's whole
-/// value from a place before now, it ends `expired` where the log was cut
-/// in the reader's slot, since the value is gone, whether the place lies
-/// below the cut or only the value does; a count back too far does too.
+/// value from a place before now or before a found start, it ends
+/// `expired` where the log was cut in the reader's slot, since the value
+/// is gone, whether the place lies below the cut or only the value does;
+/// a count back too far does too.
 /// Where the cut holds other slots alone, both start at the log's start.
 /// Red when the walk below a row starts at the log's start past a cut
 /// (it skips what was cut without a word), or when a cut of another slot
@@ -96,11 +95,16 @@ fn a_walk_that_meets_a_cut_ends_expired() -> Result<(), String> {
         let (seqs, _, end) = got(&serve_with(&mut l, &fx, &log[4..], &cut, 2, &field_rows())?, 1);
         check(seqs.is_empty() && end == Some(EXPIRED), &format!("from {cursor} past the cut: {seqs:?} then {end:?}"))?;
     }
-    // The whole value above the cut: read as without it.
-    let (mut l, log) = field_log(1);
-    let fx = reader(&mut l, 1, lens, Start::Back(1), Until::Never, &[]);
-    let (seqs, _, end) = got(&serve_with(&mut l, &fx, &log[4..], &cut, 2, &field_rows())?, 1);
-    check(seqs == [8, 9] && end.is_none(), &format!("a count back of 1 past the cut: {seqs:?} then {end:?}"))?;
+    // The whole value above the cut: read as without it. A count back of 1
+    // starts at the plain value 5 from above, as the 6 after it leaves the
+    // field as it was, and its whole value before it is cut.
+    let v9 = Start::Version(Version::new(0, 9).map_err(|e| format!("{e:?}"))?);
+    for (start, want, code) in [(v9, &[8, 9][..], None), (Start::Back(1), &[], Some(EXPIRED))] {
+        let (mut l, log) = field_log(1);
+        let fx = reader(&mut l, 1, lens, start, Until::Never, &[]);
+        let (seqs, _, end) = got(&serve_with(&mut l, &fx, &log[4..], &cut, 2, &field_rows())?, 1);
+        check(seqs == want && end == code, &format!("{start:?} past the cut: {seqs:?} then {end:?}"))?;
+    }
     // u2's two records alone are cut: u1's reader misses nothing.
     let recs = [rec_at(1, "u2", &[], &int(1)), rec_at(2, "u2", &[], &int(2)), rec_at(1, "u1", &[], &int(3))];
     let recs = [&recs[..], &[rec_at(2, "u1", &["a"], &int(4))]].concat();
@@ -197,21 +201,6 @@ fn a_start_below_a_row_is_fed_the_value_before_it() -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// A record that removes the row `key`, at sequence `seq`.
-fn gone(seq: u64, key: &str) -> Vec<u8> {
-    let mut rest = vec![2u8];
-    put_varint(&mut rest, seq);
-    put_u64(&mut rest, 9);
-    put_varint(&mut rest, seq);
-    put_varint(&mut rest, seq);
-    put_steps(&mut rest, &[Step::Text(key)]);
-    put_steps(&mut rest, &[]);
-    let mut out = Vec::new();
-    put_varint(&mut out, len64(&rest));
-    out.extend_from_slice(&rest);
-    out
 }
 
 /// A version past what the fold has applied in its slot, as a node behind
@@ -361,7 +350,7 @@ fn an_end_no_write_passes_ends_at_once() -> Result<(), String> {
         }
         // Below a row: a count back of 1 is fed from the whole value before
         // it, and one from now has nothing to be fed.
-        for (start, want) in [(Start::Back(1), &[8, 9][..]), (Start::Place, &[])] {
+        for (start, want) in [(Start::Back(1), &[2, 3, 4, 5, 6, 7, 8, 9][..]), (Start::Place, &[])] {
             let (mut l, log) = field_log(ring);
             let fx = reader(&mut l, 1, (&["u1"], &["a"]), start, now, &[]);
             let (seqs, _, code) = got(&serve_with(&mut l, &fx, &log, &[], 2, &field_rows())?, 1);
