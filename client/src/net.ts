@@ -45,6 +45,13 @@ export interface Net {
   after(ms: number, fire: () => void): () => void
 }
 
+/** The least of `times`, null for no time; null when none is. */
+export const soonest = (...times: readonly (number | null)[]): number | null => {
+  let at: number | null = null
+  for (const t of times) if (t !== null && (at === null || t < at)) at = t
+  return at
+}
+
 /** A deadline: `fire` runs at the first tick at or past `at`. */
 interface Timer { readonly at: number, readonly fire: () => void }
 

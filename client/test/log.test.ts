@@ -16,6 +16,7 @@ import { DEEP } from '../src/key.ts'
 import { type Commit, type Entry as Diffed, commit, deliver } from '../src/fold.ts'
 import { LiveLink } from '../src/connect.ts'
 import { AGAIN_MS } from '../src/net.ts'
+import { ended } from '../src/handle.ts'
 import { FROM, type Issued } from '../src/write.ts'
 import { FeroError } from '../src/error.ts'
 import { open } from '../src/index.ts'
@@ -910,7 +911,7 @@ const nearFull = async (s: Script, f: Any): Promise<string> => {
 /** A marked write whose `from` is `e`, through the write's hook, issued on a deriver's stream: it waits in line. */
 const markedFrom = (s: Script, f: Any, e: Any, huge: string, stream: bigint): void => {
   let took: Issued | null = null
-  assert.equal(f.set([M], huge, { from: { ...e, [FROM]: (w: Issued) => { took = w; return 'held' } } }), 'held')
+  f.set([M], huge, { from: { ...e, [FROM]: (w: Issued) => { took = w; return ended('orders', true, null) } } })
   const h = s.client.writeGiven(s.client.resource('orders', []), took as unknown as Issued, { stream: s.client.stream(MARK_STREAM | stream), number: 256n })
   assert.ok(!(h instanceof FeroError))
 }

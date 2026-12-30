@@ -2,7 +2,7 @@
 
 Step A9 of the full API (slice 4), but for the method that acts alone, which is [STEPS.md](STEPS.md). It was section 2.7 of [SURFACE.md](SURFACE.md), whose words it uses. This page is the frame: what is not under **Built** is not built yet.
 
-**Built.** What runs today is slice 1's form ([server DESIGN](../server/DESIGN.md) 2.9): a handler is `(arg, ctx)`, `ctx` holds `at`, `data` and `batch`, and each of its writes lands on its own. A run that ends by an uncaught `FeroError` hands down that error's code and reason, so a caller two levels up sees why (`methods.10`). In a handler, reads, `connect`, `touch`, `set(fn)` and a write to a room of its own group are refused `bad-arg`. Picks 1 to 4 below are built: a method's place and its name, `call()`, and a call's `timeout` and `retry` ([client DESIGN](../client/DESIGN.md) 2.6).
+**Built.** What runs today is slice 1's form ([server DESIGN](../server/DESIGN.md) 2.9): a handler is `(arg, ctx)`, `ctx` holds `at`, `data` and `batch`, and each of its writes lands on its own. A run that ends by an uncaught `FeroError` hands down that error's code and reason, so a caller two levels up sees why (`methods.10`). In a handler, reads, `connect`, `touch`, `set(fn)` and a write to a room of its own group are refused `bad-arg`. Picks 1 to 5 below are built: a method's place and its name, `call()`, a call's `timeout` and `retry` ([client DESIGN](../client/DESIGN.md) 2.6), and the line of a failure nobody reads (its 2.1).
 
 ```ts
 const shop = await fero('shop', { methods: {
@@ -41,11 +41,14 @@ await shop.data.tea.call('sell', 2)
    - `timeout`, a Duration as a wait's is, from 1 ms to 24 h: the call's deadline in place of 10 s (`error-shape.3`).
    - `retry: true` (`methods.11`, `.13`): where the call would end `unknown` because its server or its link was lost, it goes again as a new ask with a new number, until its deadline. An `unknown` that the call's own handler let through is `threw` (V5-55), so it never goes again. The attempt that is lost is a hole, as today. A call sent twice may run twice, which is what the word says.
    - A handler's own nested calls take both.
-5. **A failure nobody reads is one line** (`error-shape.2`). A write or a call that ends refused or unknown, whose handle no one has awaited, prints one line of the fault printer: the verb, the path, the code and the hint. It never stops the process.
-   - *When.* 1 s after it ended, by the client's ticks, so that `const a = ..., b = ...; await a; await b` prints nothing. A handle read by then is let go. `then`, `catch` and `finally` count as reading.
-   - *Bound.* A client keeps at most 64 such handles; past that the oldest are counted, and the line says how many more there were.
+5. **A failure nobody reads is one line** (`error-shape.2`; `client/src/unread.ts`). A write or a call that ends refused or unknown, whose handle no one has awaited, prints one line on stderr: the verb, the path, the code and the hint. It never stops the process.
+   - *When.* 1 s after it ended, by the ticks of the client or the server's main thread, so that `const a = ..., b = ...; await a; await b` prints nothing. A handle read by then is let go. `then`, `catch` and `finally` count as reading.
+   - *An assignment and a `delete`* have no handle, so no one can read them: theirs prints at the next tick. Until now only an assignment's `set(fn)` said how it ended.
+   - *Alike, once.* Failures of one verb, resource and code that fall due at one tick are one line, which names the first and says how many more there were. A loop that fails on every row is a line a second, not a line a row.
+   - *Bound.* At most 64 failures wait. Those read since make room; past that a new one is only counted, and the line of the last that waits says so. The first ones wait and not the last: a loop that fails faster than 64 a second would push each out before its second had passed, and never print.
    - In a handler it is the same: the run ends with its value, and the line says what its unread write came to. The run does not fail for it: `methods.10` says what ends a run.
-   - An assignment prints at once, as today.
+   - *At the end.* A failure that no one has read holds the process, a second at most. After a last `close()`, a client's or a server's, no tick comes: what waits is said once the code that closed it has had its turn, and what fails later so too.
+   - Not a deriver's marked write, which has its own line (`derive-loop.3`), nor a `get()`, whose promise is the host's own.
 
 ## A9b: inside a handler
 
@@ -75,7 +78,7 @@ Written before the code; each plant turns its test red, and each new marker bite
 - **D1** (`server/test/door.test.ts`): each `at` against each place, at depth 1 and at the test-only depth 2; a call elsewhere is `bad-path` and its handler never ran; each wrong form of a method. Plants: a field's lens taken as a row for `'row'`; the check after the handler has begun.
 - **D2** (same file): each word of each list, on each place, `bad-name` with the method named, and no server started; the lists against the lens's own switch, so that a new verb cannot be left out. Plant: a verb missing from the list.
 - **D3** (`client/test/call.test.ts`): `call()` against the call by name, byte for byte; `timeout` at, below and past its range; `retry` over a lost link before and after a copy left, over `unknown`, over `threw`, past the deadline; numbers never used again. Plants: the lost number sent again; a retry after `threw`; a retry past the deadline.
-- **D4** (`client/test/unread.test.ts`): awaited late within 1 s, never awaited, past 64, a refused and an unknown one, a call, a batch, a `set(fn)`; none for a done write. In a live process: the line comes and the process runs on. Plants: the line at once; the list without its bound.
+- **D4** (`client/test/unread.test.ts`): awaited late within 1 s, never awaited, past 64, a refused and an unknown one, a call, a batch, a `set(fn)`; none for a done write; an assignment and a `delete` at the next tick; those alike as one line; a flood that never lets up still prints; a handler's own, of its group and of the other. In a live process: the line comes, the process runs on, and one with nothing left ends after the line. Plants: the line at once; the list without its bound; the oldest let go, not the newest.
 - **H1** (`server/test/reads.test.ts`): each form of `get` against a model of the rows, seeded, both groups; the value frozen; a line call a read and none after. Plant: a read of the take before.
 - **H2** (same file, and `crates/kernel/tests/nodes/`): a write to the other group, then a read, the copy held back: the read waits and gives the write. One row at the place asks no point. The point's rows: reached already, reached by a later apply, a slot of the other group, a closed resource, a group that goes, both thread settings. Plants: a point ended at the commit and not at the gather; a read that skips the place.
 - **H3**: `when` over a row that comes, goes and changes back; a wait ended by each end; `set(fn)`'s table F1 to F7 run in a handler. Plant: a wait left after the run ended.

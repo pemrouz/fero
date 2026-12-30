@@ -25,7 +25,8 @@ import { type Client } from './client.ts'
 import { type Holder, type OpenEvent, shut } from './opens.ts'
 import { type LensHost, at, isPlainObject, lens, optionsOf } from './lens.ts'
 import { FeroError, refused } from './error.ts'
-import { type Ack, type Handle, asHandle, ended } from './handle.ts'
+import { type Ack, type Handle } from './handle.ts'
+import { wordOf } from './unread.ts'
 import { depthOf, pathOf } from './key.ts'
 import { type Keys, type Size, KEYS, READING, SERVER_KEYS, badName, holdOf, serverKey } from './opening.ts'
 import { RENDEZVOUS } from './find.ts'
@@ -172,13 +173,13 @@ export const open = (name: string, opts?: OpenOptions, client: Client | (() => C
 const handleOf = (c: Client, holder: Holder): Opened => {
   const { name, holds } = holder.res
   if (holder.all !== null) holder.all.opening = false
+  const given = <T>(r: Handle<T> | Error, verb: string, steps: readonly unknown[], assigned = false): Handle<T> => c.unread.given(r, name, verb, steps, assigned)
   const plain = (steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown => {
-    const r = c.write(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts, undefined, undefined, assign)
-    if (!(r instanceof FeroError)) return r
-    if (assign) throw r
-    return ended(name, false, r)
+    const r = c.write(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts)
+    if (assign && r instanceof FeroError) throw r
+    return given(r, verb, steps, assign)
   }
-  const touch = (steps: readonly unknown[], opts: unknown): Handle<Ack> => asHandle(name, c.touch(holder, steps, opts))
+  const touch = (steps: readonly unknown[], opts: unknown): Handle<Ack> => given(c.touch(holder, steps, opts), 'touch', steps)
   const host: LensHost = {
     name,
     // A client holds every row on purpose while an open's hold: 'all' does (line.2).
@@ -187,10 +188,10 @@ const handleOf = (c: Client, holder: Holder): Opened => {
       // A room's verbs, on a lens of one step of a resource held at depth 2 (room.ts). Any other
       // way to write a whole room, an assignment or `delete` among them, is `bad-path` at its key.
       if (assign || steps.length !== 1 || depthOf(name) !== 2) return plain(steps, verb, value, opts, assign)
-      return asHandle(name, c.room(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts))
+      return given(c.room(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts), verb, steps)
     },
     touch,
-    call: (steps, method, arg, opts) => asHandle(name, c.call(holder, steps, method, arg, opts)),
+    call: (steps, method, arg, opts) => given(c.call(holder, steps, method, arg, opts), wordOf(method), steps),
     get: (steps, args) => c.get(holder, steps, args),
     connect: (steps, args) => c.connect(holder, steps, args),
     changes: (steps, args) => c.changes(holder, steps, args),
@@ -198,7 +199,7 @@ const handleOf = (c: Client, holder: Holder): Opened => {
   const write = (path: unknown, verb: 'set' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
     const steps = pathOf(name, path)
     // The array form is never a room's verb: `f.set([room], v)` is `bad-path` at its key.
-    return (steps instanceof FeroError ? ended(name, false, steps) : plain(steps, verb, value, opts, false)) as Handle<Ack>
+    return steps instanceof FeroError ? given<Ack>(steps, verb, []) : plain(steps, verb, value, opts, false) as Handle<Ack>
   }
   return {
     name,
@@ -208,9 +209,9 @@ const handleOf = (c: Client, holder: Holder): Opened => {
     remove: (path, opts) => write(path, 'remove', undefined, opts),
     touch: (path, opts) => {
       const steps = pathOf(name, path)
-      return steps instanceof FeroError ? ended(name, false, steps) : touch(steps, opts)
+      return steps instanceof FeroError ? given<Ack>(steps, 'touch', []) : touch(steps, opts)
     },
-    batch: (writes, opts) => asHandle(name, c.batch(holder, writes, opts)),
+    batch: (writes, opts) => given(c.batch(holder, writes, opts), 'batch', []),
     close: () => {
       // Off, the writes and calls in flight are left waiting.
       rule('open.6', () => c.answerClosed(holder))

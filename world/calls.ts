@@ -35,7 +35,8 @@ import { type Answer, putAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, encodeAskCall, encodeAskItem, putAsk, readAsk, readAskWrite } from '../client/src/codec/ask.ts'
 import { ASK, beginFrame, readFrame, sealFrame } from '../client/src/codec/frame.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
-import { install, uninstall } from '../client/src/world.ts'
+import { Unread } from '../client/src/unread.ts'
+import { install, mono, uninstall } from '../client/src/world.ts'
 import { readCall } from './bytes.ts'
 import { CALL_KINDS, type SeedTrace, type ServerTrace, TAPE, calledOf, entriesOf, events, isInput, layout, lineView } from './tape.ts'
 import { type RunInfo, type Sim, type Threads, PROJECT } from './wasm.ts'
@@ -312,6 +313,8 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
   }
 
   /** The place the main thread gives a run, its own asks through the call's own client. */
+  // What a handler never read was said in the run itself: no step ticks this one.
+  const unread = new Unread(mono, () => {})
   const own = (c: Replayed): Own | null => {
     if (c.client === null) {
       // Made as the life's client stood: its clock the life's step before, or this step's when the
@@ -372,7 +375,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         if (byCall.has(key)) throw new Error(`call ${ask.ask} on link ${it.link} came up twice`)
         byCall.set(key, c)
         calls.push(c)
-        const place: Place = { link: it.link, ask: ask.ask, name: r.name, id, group, term, groupOf, own: () => own(c), poke: () => {} }
+        const place: Place = { link: it.link, ask: ask.ask, name: r.name, id, group, term, groupOf, own: () => own(c), unread, poke: () => {} }
         const handler = feed.tables(r.name)?.[call.method]
         c.run = new Run(place)
         if (handler === undefined) c.run.deny(NO_SUCH_METHOD, call.method)

@@ -31,7 +31,8 @@ import { lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
 import { DONE, THREW, UNENCODABLE, UNKNOWN, codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, fromWire, refused } from '../client/src/error.ts'
-import { type Ack, Handle, asHandle, ended } from '../client/src/handle.ts'
+import { type Ack, Handle, ended } from '../client/src/handle.ts'
+import { type Unread, wordOf } from '../client/src/unread.ts'
 import { depthOf, stepOf } from '../client/src/key.ts'
 import { IN_HANDLER, type Tally, ackOf, encodeWrite, itemAtIssue, optsOf, refusalOf } from '../client/src/write.ts'
 import { batchAtIssue } from '../client/src/batch.ts'
@@ -88,6 +89,8 @@ export interface Place {
   readonly groupOf: (slot: number) => number
   /** Where its own asks go; null when the shell gave the life no client. */
   readonly own: () => Own | null
+  /** Where what its handler asked and never read is said (`error-shape.2`). */
+  readonly unread: Unread
   /**
    * Told when the run makes a write or a batch, or its end settles: the live shell steps soon if no
    * step runs, else it waits for the next wake (spec/SHELL.md 2.8). None in a world or a replay,
@@ -185,7 +188,7 @@ export class Run {
     const root = lens(host, [])
     // Off, ctx.at is the root (J1).
     const at = rule('methods.2', () => lens(host, path.map(String)), root)
-    const ctx: Ctx = Object.freeze({ at, data: root, batch: (writes: readonly unknown[], opts?: unknown) => this.#batch(writes, opts) })
+    const ctx: Ctx = Object.freeze({ at, data: root, batch: (writes: readonly unknown[], opts?: unknown) => this.#given(this.#batch(writes, opts), 'batch', []) })
     let got: unknown
     let then: unknown
     try {
@@ -225,21 +228,26 @@ export class Run {
         // A room's verbs, on a lens of one step of a resource held at depth 2: an own ask, refused
         // on a room of the run's own group (`#room`; spec/SURFACE.md 5.9, the client's room
         // forms, item 4). An assignment is `bad-path`.
-        if (!assign && steps.length === 1 && depthOf(name) === 2) return this.#room(steps, verb === 'set' ? 'update' : 'remove', value, opts)
-        const made = this.#write(steps, verb === 'set' ? 'update' : 'remove', value, opts)
+        const room = !assign && steps.length === 1 && depthOf(name) === 2
+        const type = verb === 'set' ? 'update' : 'remove'
+        const made = room ? this.#room(steps, type, value, opts) : this.#write(steps, type, value, opts)
         // A refusal at issue: an assignment throws it, a verb's handle ends with it.
-        if (!assign) return asHandle(name, made)
-        if (made instanceof Error) throw made
-        return undefined
+        if (assign && made instanceof Error) throw made
+        return this.#given(made, verb, steps, assign)
       },
       // A hand-in's cap is reckoned from its bytes, and a touch's record holds the row's value:
       // so not built in a handler yet (spec/SURFACE.md 7.2 item 28).
-      touch: () => ended(name, false, later('touch()')),
-      call: (steps, method, arg, opts) => this.#call(steps, method, arg, opts),
+      touch: (steps) => this.#given<Ack>(later('touch()'), 'touch', steps),
+      call: (steps, method, arg, opts) => this.#given(this.#call(steps, method, arg, opts), wordOf(method), steps),
       get: () => ended(name, false, later('get()')),
       connect: () => { throw later('connect()') },
       changes: () => { throw later('changes()') },
     }
+  }
+
+  /** What the handler's issue gave, as its handle, said once it fails unread (`error-shape.2`). */
+  #given<T>(r: Handle<T> | Error, verb: string, steps: readonly unknown[], assigned = false): Handle<T> {
+    return this.place.unread.given(r, this.place.name, verb, steps, assigned)
   }
 
   /** The refusal of a `what` made after the run ended, which never leaves; null while it runs. */
@@ -267,8 +275,8 @@ export class Run {
    * A method call from the handler, on a path or the root: an own ask. Its options are checked as a
    * client's: none is built yet, so any is refused `bad-arg` (client/src/call.ts).
    */
-  #call(steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown): Handle<unknown> {
-    return asHandle(this.place.name, this.#late('call') ?? this.#ownAsk((c, res, stream) => c.call(res, steps, method, arg, opts, stream)))
+  #call(steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown): Handle<unknown> | Error {
+    return this.#late('call') ?? this.#ownAsk((c, res, stream) => c.call(res, steps, method, arg, opts, stream))
   }
 
   /**
@@ -292,16 +300,16 @@ export class Run {
    * stream and slot, numbered in the order made (spec/SURFACE.md 5.9, the client's room forms,
    * item 4).
    */
-  #room(steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown): Handle<Ack> {
+  #room(steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown): Handle<Ack> | Error {
     const name = this.place.name
     const late = this.#late('write')
-    if (late !== null) return ended(name, false, late)
+    if (late !== null) return late
     // A step the room path refuses (not text or a number) goes on to its refusal there.
     const room = stepOf(steps[0])
     if ((typeof room === 'string' || typeof room === 'number') && !this.#outside(room)) {
-      return ended(name, false, refused('bad-arg', name, { key: [String(room)], detail: 'a room write in a handler of the room\'s own group', hint: ROOM_OWN }))
+      return refused('bad-arg', name, { key: [String(room)], detail: 'a room write in a handler of the room\'s own group', hint: ROOM_OWN })
     }
-    return asHandle(name, this.#ownAsk((c, res, stream) => c.room(res, steps, type, rows, opts, stream)))
+    return this.#ownAsk((c, res, stream) => c.room(res, steps, type, rows, opts, stream))
   }
 
   /** One write, checked and encoded at issue as a client's, in the same order (client DESIGN 2.3). */
@@ -333,20 +341,20 @@ export class Run {
    * whole: each item a change with the run's next number, encoded as one write. A root call's
    * run, or rows of the other group, send the batch as an own ask, one ask of its items (pick 1).
    */
-  #batch(writes: unknown, opts: unknown): Handle<Ack[]> {
+  #batch(writes: unknown, opts: unknown): Handle<Ack[]> | Error {
     const name = this.place.name
     const late = this.#late('batch')
-    if (late !== null) return ended(name, false, late)
+    if (late !== null) return late
     const b = batchAtIssue(name, writes, opts, this.#tally, IN_HANDLER)
-    if (b instanceof FeroError) return ended(name, false, b)
+    if (b instanceof FeroError) return b
     const first = b.items[0]
     if (first === undefined) return ended(name, true, [])
-    if (this.#outside(first.key.rows[0])) return asHandle(name, this.#ownAsk((c, res, stream) => c.batchChecked(res, b, stream)))
+    if (this.#outside(first.key.rows[0])) return this.#ownAsk((c, res, stream) => c.batchChecked(res, b, stream))
     // The items were encoded together for their bounds (`write-surface.4`); a hand-in takes each alone.
     const bodies: AskBody[] = []
     for (const i of b.items) {
       const body = encodeWrite(name, i, false, this.#tally)
-      if (body instanceof FeroError) return ended(name, false, body)
+      if (body instanceof FeroError) return body
       bodies.push(body)
     }
     const whole: Whole = { handle: new Handle<Ack[]>(name), items: [], acks: [], left: b.items.length }

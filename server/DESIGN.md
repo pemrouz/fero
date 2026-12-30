@@ -347,6 +347,7 @@ A client's plain write makes no line call. With nothing listening, all it costs 
 
 - **App code inside a turn**, a local reader's callback or a listener on `data`, runs in a fault boundary: one line of the fault printer, and the turn goes on (`fault.1`). The kernel folds the rows and runs no app code, so no throw stops the fold (`fold-all.4`).
 - **A handler's throw** answers its caller (2.9), and prints nothing.
+- **What a handler or a server's own code asked and never read**, a write or a call that failed, is one line a second later, and the run ends with its value (`error-shape.2`; client page 2.1). The main thread keeps them for the whole life, `Main.unread`, and says them at a step's start; `Main.due()` names the time. What still waits at the server's stop is said once the code that stopped it has had its turn.
 - **A throw nothing catches**, in a timer a handler set say, ends the process as Node.js ends any. The shell first stops the server cleanly at the process's `exit`, so the tape keeps that call ([SHELL 2.8](../spec/SHELL.md), "The live main thread").
 - **An item that does not read**, or names something never made, is Node's fault or the line's. It throws out of the turn, and the live process stops.
 

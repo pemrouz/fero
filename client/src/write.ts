@@ -16,7 +16,7 @@ import { type Answer } from './codec/answer.ts'
 import { BAD_ARG, FENCED, NO_ROWS } from './codec/code.ts'
 import { type Parts, readVersionText, versionText } from './codec/version.ts'
 import { type AttemptName, type ErrorParts, FeroError, fromWire, refused } from './error.ts'
-import { Ack } from './handle.ts'
+import { Ack, type Handle } from './handle.ts'
 import { type Key, depthOf, keyAtIssue } from './key.ts'
 import { type Attempt } from './attempt.ts'
 import { isFn } from './lens.ts'
@@ -345,9 +345,9 @@ export const bodyOf = ({ body }: Pick<Attempt, 'body'>, tally: Tally): AskBody =
 }
 
 /** The deriver's hook on `from`, if it carries one. */
-export const hookOf = (from: unknown): ((w: Issued) => unknown) | null => {
+export const hookOf = (from: unknown): ((w: Issued) => Handle<Ack> | FeroError) | null => {
   const hook = from !== null && typeof from === 'object' ? (from as { [FROM]?: unknown })[FROM] : undefined
-  return typeof hook === 'function' ? hook as (w: Issued) => unknown : null
+  return typeof hook === 'function' ? hook as (w: Issued) => Handle<Ack> | FeroError : null
 }
 
 /**

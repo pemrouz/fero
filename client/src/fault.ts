@@ -110,6 +110,13 @@ export const placeIn = (stack: string, own: readonly string[]): string => {
   return ''
 }
 
+/** `, at <place>`: the app's place in a thrown Error's stack, or '' where there is none. */
+export const placeOf = (e: unknown, own: readonly string[]): string => {
+  const stack = isError(e) ? read(e, 'stack') : undefined
+  const place = typeof stack === 'string' ? placeIn(stack, own) : ''
+  return place === '' ? '' : `, at ${clean(place)}`
+}
+
 /** fero's client files, as their URL's prefix. */
 export const CLIENT_ROOT: string = new URL('./', import.meta.url).href
 
@@ -129,8 +136,7 @@ export const printer = (write: Sink = stderr, own: readonly string[] = [CLIENT_R
         const n = (stacks.get(head) ?? 0) + 1
         stacks.set(head, n)
         if (n <= STACK_READS || Math.imul(n, 0x9e3779b1) >>> PICK_SHIFT === 0) {
-          const stack = read(thrown, 'stack')
-          if (typeof stack === 'string') place = placeIn(stack, own)
+          place = placeOf(thrown, own)
         } else {
           return
         }
@@ -139,7 +145,7 @@ export const printer = (write: Sink = stderr, own: readonly string[] = [CLIENT_R
       if (seen.has(key)) return
       if (seen.size >= KEYS_MAX) seen.clear()
       seen.add(key)
-      write(`fero: ${clean(where, 80)} threw (${clean(errText(thrown))}${place !== '' ? `, at ${clean(place)}` : ''}); fero carried on`)
+      write(`fero: ${clean(where, 80)} threw (${clean(errText(thrown))}${place}); fero carried on`)
     } catch {
       try {
         const key = `${typeof where === 'string' ? where.slice(0, 80) : ''}\0unprintable`

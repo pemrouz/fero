@@ -368,36 +368,39 @@ test('F7: a throw from fn rejects with it; fn giving a function is bad-arg; an a
   await settle()
 })
 
-test('F7: an assignment\'s set(fn) has no reader, so a throw from its fn, and the refusal that ends it, each go to the fault printer; a verb\'s go to its handle alone (fault.1)', async () => {
+test('F7: an assignment\'s set(fn) has no reader, so a throw from its fn, and the refusal that ends it, are each said at the next tick; a verb\'s go to its handle alone (error-shape.2)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
   const data = f.data as Any
   const boom = new Error('boom')
+  const said = (n: number, what: RegExp): void => {
+    s.tick(1)
+    assert.equal(s.said.length, n)
+    assert.match(s.said.at(-1) ?? '', what)
+  }
   data[K] = () => { throw boom }
   await settle()
-  assert.deepEqual(s.printed, [boom], 'the throw, printed')
+  said(1, /^fero: set\(\) on orders\/\S+ failed and nothing read its answer: Error: boom, at \S+setfn\.test\.ts:/)
   // A fn that gives a function ends it bad-arg, nothing written.
   data[K].n = () => () => 2
   await settle()
-  assert.equal(s.printed.length, 2)
-  const e = s.printed[1]
-  assert.ok(e instanceof FeroError)
-  assert.equal(e.code, 'bad-arg', 'the refusal, printed')
-  // Giving up after 8 conflicts is printed once, at the end.
+  said(2, /\/n failed and nothing read its answer: bad-arg \(refused\): /)
+  // Giving up after 8 conflicts is said once, at the end.
   data[K] = (now: { n: number }) => ({ n: now.n + 1 })
   for (let i = 1; i <= TRIES; i++) {
     await settle()
     await answer(s, writes(s)[i - 1]!, { code: CONFLICT, current: at(s.put({ [K]: { n: i } })) })
   }
   await settle()
-  assert.equal(s.printed.length, 3)
-  assert.equal((s.printed[2] as FeroError).code, 'conflict')
-  // A verb's handle is the app's to read: nothing is printed for it.
+  said(3, / failed and nothing read its answer: conflict \(refused\)/)
+  // A verb's handle is the app's to read: nothing is said for it.
   const h = f.set([K], () => { throw boom })
   assert.equal(await rejection(h), boom)
   data[K] = () => undefined
   await settle()
-  assert.equal(s.printed.length, 3, 'nothing more printed')
+  s.tick(1_000)
+  assert.equal(s.said.length, 3, 'nothing more said')
+  assert.deepEqual(s.printed, [], 'nor by the fault printer')
   assert.equal(writes(s).length, TRIES)
 })
 

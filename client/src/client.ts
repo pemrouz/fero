@@ -18,6 +18,7 @@
 import { rule } from './rule.ts'
 import { type Collected, collected, randomBytes } from './world.ts'
 import { type Printer, type Sink, printer, stderr } from './fault.ts'
+import { Unread } from './unread.ts'
 import { EMPTY, END_CODE, STALE_ATTEMPT } from './codec/code.ts'
 import { type Answer, readAnswer } from './codec/answer.ts'
 import { ANSWER, DELTA, END, HELLO, LISTING, MESSAGE_HEAD, PING, SNAP, type Message } from './codec/frame.ts'
@@ -38,7 +39,7 @@ import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
 import { isFn } from './lens.ts'
-import { AGAIN_MS, type Net, Timers } from './net.ts'
+import { AGAIN_MS, type Net, Timers, soonest } from './net.ts'
 import { KEYS } from './opening.ts'
 import { Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
@@ -52,9 +53,6 @@ import { FeroError, refused } from './error.ts'
 /** A read's key: none on the root; else a row and a path, checked as a write's key is. */
 const readKey = (resource: string, steps: readonly unknown[]): { rows: string[], path: string[] } | FeroError =>
   steps.length === 0 ? { rows: [], path: [] } : textKey(resource, steps, { type: 'remove', value: undefined }, 'a read')
-
-/** The sooner of two times, or the one there is. */
-const soonest = (a: number | null, b: number | null): number | null => a === null || (b !== null && b < a) ? b : a
 
 /** What makes a client. */
 export interface ClientOptions {
@@ -106,6 +104,8 @@ export class Client {
   readonly rt: Rt = runtime()
   /** Its selections, over every resource it reads (select.ts). */
   readonly reads: Selections
+  /** Its failures that wait to be read (`error-shape.2`). */
+  readonly unread: Unread
   /** A write's resend span, drawn once per client from the world's bytes, 1,000 to 2,000 ms. */
   readonly span: number
   readonly #wake: () => void
@@ -170,6 +170,7 @@ export class Client {
       after: (ms, fire) => this.#timers.add(this.#now + ms, fire),
     }
     this.#net = net
+    this.unread = new Unread(clock, net.say)
     this.#lost = opts.development === true ? collected((l) => { l.lost(net.say) }) : null
     const lineWait = opts.lineWait ?? 0
     if (!(lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
@@ -274,17 +275,16 @@ export class Client {
    * A set, a remove, an assignment or an op. Gives its handle; a FeroError when a check at issue
    * refuses it, so a verb's handle rejects and an assignment throws; or, for a deriver's `from`,
    * what the deriver's hook gives. `given` is a caller's stream and its number; with none the
-   * client takes the number on its session. `assign`: an assignment made it, so no one reads its
-   * handle.
+   * client takes the number on its session.
    */
   write(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
-    given?: { stream: Stream, number: bigint }, told?: Told, assign = false): unknown {
+    given?: { stream: Stream, number: bigint }, told?: Told): Handle<unknown> | FeroError {
     const to = this.#to(at, 'a write', 'write')
     if (to instanceof FeroError) return to
     const name = to.res.name
     // An app's set(fn). A caller's stream, the lease's write and the line take none: itemAtIssue refuses it.
     if (type === 'update' && isFn(value) && given === undefined && told === undefined && this.#links.line === null) {
-      return this.#setFn(to, steps, value, opts, assign)
+      return this.#setFn(to, steps, value, opts)
     }
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
@@ -329,10 +329,9 @@ export class Client {
   /**
    * `set(fn)` (2.27; setfn.ts): its handle, and its first read. Each try reads as `get({ version:
    * true })` does, calls `fn` and writes through `write`, guarded by what it read, so a write of
-   * it is checked and counted as a set's. An assignment's has no reader, so what ends it refused
-   * goes to the fault printer instead (`fault.1`).
+   * it is checked and counted as a set's.
    */
-  #setFn({ res, holder }: To, steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown, assign: boolean): Handle<unknown> | FeroError {
+  #setFn({ res, holder }: To, steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown): Handle<unknown> | FeroError {
     const name = res.name
     const key = setFnAtIssue(name, steps, opts)
     if (key instanceof FeroError) return key
@@ -357,7 +356,7 @@ export class Client {
       },
       over: () => { this.#setFns-- },
       print: (where, e) => { this.#net.print(where, e) },
-    }, handle, assign)
+    }, handle)
     return handle
   }
 
@@ -708,13 +707,13 @@ export class Client {
 
   /**
    * Whether app code waits on this client: an open neither resolved nor refused, a write or a
-   * call not ended, a write's `done` held for a selection, a `get()` with no answer, or a
-   * `connect()` link not ended. The lease's own writes in `#sessions` are no wait. A live shell
+   * call not ended, or a failure of one not said yet, a write's `done` held for a selection, a
+   * `get()` with no answer, or a `connect()` link not ended. The lease's own writes in `#sessions` are no wait. A live shell
    * holds its process while it is true (spec/SHELL.md 2.12). It changes nothing.
    */
   waits(): boolean {
     if (this.#opens.waiting() || this.#attempts.waiting()) return true
-    return this.#behind.any || this.#setFns > 0 || this.reads.waiting() || this.reads.watching()
+    return this.#behind.any || this.#setFns > 0 || this.unread.waits || this.reads.waiting() || this.reads.watching()
   }
 
   /** Whether no resource is left of those it had: a live process's client ends then (live.ts). False before the first. */
@@ -725,8 +724,7 @@ export class Client {
    * client only on a wake ticks it then too (the server page's 2.12).
    */
   due(): number | null {
-    const at = soonest(soonest(this.#lease?.due ?? null, this.#attempts.nextWait()), this.#timers.next())
-    return this.#finds ? soonest(at, this.#finder.next()) : at
+    return soonest(this.#lease?.due ?? null, this.#attempts.nextWait(), this.#timers.next(), this.unread.due(), this.#finds ? this.#finder.next() : null)
   }
 
   /** Whether a lookup through the directory is due or out (find.ts). */
@@ -749,6 +747,7 @@ export class Client {
     }
     this.#attempts.tick()
     this.#timers.tick(this.#now)
+    this.unread.tick(this.#now)
     if (this.#links.tick() || this.#due()) this.#poke()
   }
 

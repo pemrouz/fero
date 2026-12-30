@@ -179,6 +179,7 @@ export const startClient = (project: string, development = false): Client => {
     stop: () => {
       untick()
       sockets.closeAll()
+      client.unread.end()
       if (release !== null) { release(); release = null }
     },
   }

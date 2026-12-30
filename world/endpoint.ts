@@ -139,6 +139,8 @@ export class Endpoint {
         fault: (link, e) => { this.fault ??= `monitor: frames: client ${this.at} link ${link}: ${textOf(e)}` },
         now,
         print: (where, e) => { this.fault ??= `client ${this.at}: app code threw (${where}): ${textOf(e)}` },
+        // Its app reads every handle, so no failure is left to say.
+        say: (line) => { this.fault ??= `client ${this.at}: ${line}` },
       })
     } finally {
       setCurrent(null)

@@ -3,6 +3,7 @@
 // one of C-answer's that goes red with it switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { ended } from '../src/handle.ts'
 import { FROM, type Issued } from '../src/write.ts'
 import { NOT_NOW_MS } from '../src/route.ts'
 import { versionText } from '../src/codec/version.ts'
@@ -173,9 +174,9 @@ test('a deriver\'s from hands the write, checked and encoded, to its hook; nothi
   const s = new Script()
   const f = await opened(s)
   let got: Issued | null = null
-  const e = { [FROM]: (w: Issued) => { got = w; return 'taken' } }
-  const r = f.set(['k', 'n'], 2, { from: e }) as unknown
-  assert.equal(r, 'taken')
+  const taken = ended('orders', true, null)
+  const e = { [FROM]: (w: Issued) => { got = w; return taken } }
+  assert.equal(f.set(['k', 'n'], 2, { from: e }), taken)
   const w = got as unknown as Issued
   assert.deepEqual(w.change, { type: 'update', rows: ['k'], path: ['n'], at: null, value: 2 })
   assert.equal(w.body.kind, 'item')

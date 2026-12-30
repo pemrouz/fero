@@ -43,6 +43,8 @@ import { rule } from '../client/src/rule.ts'
 import { mono } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { refused } from '../client/src/error.ts'
+import { soonest } from '../client/src/net.ts'
+import { Unread } from '../client/src/unread.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { BAD_PATH, END_CODE, NO_SUCH_METHOD } from '../client/src/codec/code.ts'
@@ -216,6 +218,8 @@ export class Main {
   readonly #tickers = new Set<Ticker>()
   /** One line for the deriver's prints; the shell's, else the error stream. */
   readonly say: (line: string) => void
+  /** The failures of app code's writes and calls here, its handlers' among them, that wait to be read (`error-shape.2`). */
+  readonly unread: Unread
   /** The store's file for a name: the shell's, by its settings; a world has none. */
   readonly #store: (name: string) => string
 
@@ -239,6 +243,7 @@ export class Main {
     this.#maker = o.client ?? null
     this.#dataMaker = o.data ?? null
     this.say = o.say ?? ((line) => { console.error(line) })
+    this.unread = new Unread(mono, this.say, [CLIENT_ROOT, SERVER_ROOT])
     this.#store = o.store ?? ((name) => `the store's file for ${name}`)
   }
 
@@ -301,6 +306,7 @@ export class Main {
   begin(): void {
     this.#stepping = true
     const now = mono()
+    this.unread.tick(now)
     for (const t of this.#tickers) if (t.tick(now)) this.#reacting = true
   }
 
@@ -308,23 +314,17 @@ export class Main {
   get ticking(): number { return this.#tickers.size }
 
   /**
-   * The earliest time a ticker or the life's client wants a step, or null: a shell that steps a
-   * server only on a wake gives one then. The client's is its lease's next renew.
+   * The earliest time a ticker, the life's client or a failure no one has read wants a step, or
+   * null: a shell that steps a server only on a wake gives one then. The client's is its lease's
+   * next renew.
    */
   due(): number | null {
-    const lease = this.#client?.due() ?? null
-    const at = this.tickersDue()
-    return at === null || (lease !== null && lease < at) ? lease : at
+    return soonest(this.tickersDue(), this.#client?.due() ?? null, this.unread.due())
   }
 
   /** The earliest time a ticker wants a step, or null: `due()` without the client's lease. */
   tickersDue(): number | null {
-    let at: number | null = null
-    for (const t of this.#tickers) {
-      const d = t.due()
-      if (d !== null && (at === null || d < at)) at = d
-    }
-    return at
+    return soonest(...[...this.#tickers].map((t) => t.due()))
   }
 
   /**
@@ -616,7 +616,7 @@ export class Main {
       term = lead.term
     }
     const name = r.name
-    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), poke: this.#runPoke }
+    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), unread: this.unread, poke: this.#runPoke }
     const method = r.methods?.[call.method]
     this.counts.calls++
     this.#reacting = true

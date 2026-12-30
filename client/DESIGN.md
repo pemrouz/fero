@@ -32,6 +32,7 @@ client/src/   index.ts (the open)  opening.ts (what a server's open checks too)
               client.ts (the step object)  live.ts (drives one on Node's sockets)
               world.ts (clock, ids, timers, collector)  node.ts (sockets, child processes)
               rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
+              unread.ts (failures nobody read)
               data.ts (the one seam onto data 5)
               net link opens route stream attempt attempts queue behind lease (each keeps its part's state)
               lens key size write op batch room setfn call handle error (the verbs)
@@ -69,9 +70,11 @@ A write asks for one drain through `wake`: a microtask on a live client, the ste
 
 A process has one client and one session, shared by every resource. `useClient` names it, and `open`'s third argument names another; with neither, `open` rejects with a fault.
 
-`live.ts` drives one client on Node's sockets (`startClient`, `stopClient`; [SHELL](../spec/SHELL.md) 2.12). It ticks every 10 ms (`TICK_MS`) and keeps the process alive while `waits()` says so: an open, a write or a call, a held answer, a `get()`, a `set(fn)` or an open `connect()` link. The lease's own writes do not hold the process. A shell that ticks only when something is due asks `due()`: the lease's next renew, the earliest wait of 2.4, or the next lookup of find.ts. The client counts its frames, encodes, `lane()` calls and commit objects in a tally that the counted pins read (5.5).
+`live.ts` drives one client on Node's sockets (`startClient`, `stopClient`; [SHELL](../spec/SHELL.md) 2.12). It ticks every 10 ms (`TICK_MS`) and keeps the process alive while `waits()` says so: an open, a write or a call, a failure of one that no one has read yet, a held answer, a `get()`, a `set(fn)` or an open `connect()` link. The lease's own writes do not hold the process. A shell that ticks only when something is due asks `due()`: the lease's next renew, the earliest wait of 2.4, a failure's second, or the next lookup of find.ts. The client counts its frames, encodes, `lane()` calls and commit objects in a tally that the counted pins read (5.5).
 
 Two printers are options: `fault` for a link's faults (link -1 is a fault of no link), and `print` for what app callbacks throw. The second is the fault printer (`fault.ts`): one line for each place and kind of throw, never the message or a row. It reads the stack of the first 64 throws of a place and kind, then of one in 64, picked by a hash of the count, so a second bug in the same place still shows.
+
+**A failure nobody reads** (`error-shape.2`; [METHODS](../spec/METHODS.md) pick 5; `unread.ts`). Every handle app code gets comes through the client's one `Unread`, whose `given` asks the handle to tell it of an error that no one awaits. It keeps the first 64 for a second each, on the client's ticks, and says those still unread through `say`, the ones alike as one line. An assignment's and a `delete`'s are said at the next tick, since no one can read them. At a done write it costs one closure, some 25 ns *(measured, provisional)*. A server's main thread has one of its own, for its handles and its handlers' (server page 2.9). A deriver's marked write tells its own maker first, so `derive-loop.3`'s line is the only one.
 
 #### Links
 
@@ -582,7 +585,7 @@ The rules on the bytes and the kernel's expansion are [SURFACE](../spec/SURFACE.
 - On `conflict` it reads again, at or past the refusal's `current`, and calls `fn` again: from the store when a selection holds the row and has folded that far, else by a one-time read. After 8 tries (`TRIES`) the last `conflict` rejects.
 - `fn` may run several times, so it must only work out a value. A promise is `unencodable`, and a function as its result `bad-arg`.
 - It takes no `if`, `from`, `ttl` or `while` (`bad-arg`), and does not run on a server's line, a caller's stream or the lease. A full queue refuses it before its first read.
-- An assignment of a function is `set(fn)` too. It has no handle, so its failure goes to the fault printer.
+- An assignment of a function is `set(fn)` too. It has no handle, so its failure is a line at once (2.1, "A failure nobody reads").
 
 ### 2.29 `ttl` and `touch`
 
