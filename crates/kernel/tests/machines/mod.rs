@@ -121,9 +121,11 @@ pub fn listed(bytes: &[u8]) -> List<'_> {
     }
 }
 
-/// The changes the table told since `fx` was last cleared, then cleared.
+/// The changes of rows the table told since `fx` was last cleared, then
+/// cleared: the hosts with no row, told gone as one `Unheard`, are the
+/// row `a_host_with_no_row_is_gone_past_evict_after_from_the_first_tick`'s.
 pub fn told(fx: &mut Fx) -> Vec<Change> {
-    let c = fx.changes.clone();
+    let c = fx.changes.iter().copied().filter(|&c| c != Change::Unheard).collect();
     fx.clear();
     c
 }

@@ -44,6 +44,10 @@ pub const ROWS: Table = &[
     ("a_short_cut_link_is_no_change_at_all", a_short_cut_link_is_no_change_at_all),
     ("a_long_cut_link_is_gone_once_and_back_once", a_long_cut_link_is_gone_once_and_back_once),
     ("silence_counts_from_the_first_tick", silence_counts_from_the_first_tick),
+    (
+        "a_host_with_no_row_is_gone_past_evict_after_from_the_first_tick",
+        a_host_with_no_row_is_gone_past_evict_after_from_the_first_tick,
+    ),
     ("a_row_a_record_or_a_listing_made_is_not_reached", a_row_a_record_or_a_listing_made_is_not_reached),
     ("reached_is_when_the_last_frame_came", reached_is_when_the_last_frame_came),
     ("a_frame_before_the_first_tick_is_reached_at_it", a_frame_before_the_first_tick_is_reached_at_it),
@@ -559,6 +563,26 @@ fn a_long_cut_link_is_gone_once_and_back_once() -> Result<(), String> {
 
 /// A row made before the life's first tick, at Node's clock of 0, counts
 /// its silence from that tick, not from 0.
+/// `link-pings.3` (HEAL 2.5, "Counting machines"): a host `hosts` names
+/// with no row yet is unheard, and counts, until `evict.after` past the
+/// first tick, as a row made before it would; then it is gone, told once
+/// as `Unheard`, though no row falls due then. One whose `HELLO` came is
+/// a row.
+fn a_host_with_no_row_is_gone_past_evict_after_from_the_first_tick() -> Result<(), String> {
+    let (mut t, mut fx) = table();
+    same("two hosts with no row", t.unheard(), 2)?;
+    up(&mut t, &mut fx, 10, who(2, 20), T0 + 5_000)?;
+    same("one, once the other's HELLO came", t.unheard(), 1)?;
+    fx.clear();
+    t.tick(T0 + EVICT, &mut fx);
+    same("at evict.after", (t.unheard(), fx.changes.clone()), (1, vec![]))?;
+    t.tick(T0 + EVICT + 1, &mut fx);
+    same("past it", (t.unheard(), fx.changes.clone()), (0, vec![Change::Unheard]))?;
+    fx.clear();
+    t.tick(T0 + EVICT + 4_000, &mut fx);
+    same("told once", fx.changes.clone(), vec![])
+}
+
 fn silence_counts_from_the_first_tick() -> Result<(), String> {
     let (mut t, mut fx) = unclocked(who(1, 1));
     up(&mut t, &mut fx, 10, who(2, 20), 0)?;
