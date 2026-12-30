@@ -4,11 +4,12 @@
 //
 // A reader opens at the call (`changes.1`): one `SUB` of selector 4 in mode 2 a group it covers,
 // each followed by the sub's own window, its `credit` (pick 8). Each `SUB` is answered by a
-// `SNAP` of no row, its place now; a start the server finds (a version, a count back, a time) by
-// a second, its place. Where a group's part starts or ends at now, this process's later writes to
-// the reader's selection in that group wait in the attempts until its first `SNAP` is in
-// (`Logs.holdOf`, V5-104); a fixed start or end holds none. Then come `DELTA`s, whose records
-// past the reader's place become entries, frozen, made once (`changes.2`; `positions.4`), and an `END end` at its end.
+// `SNAP` of no row, its place now; a start the server finds (a version, a count back, a time,
+// `'earliest'` past a cut) by a second, its place. Where a group's part starts or ends at now,
+// this process's later writes to the reader's selection in that group wait in the attempts
+// until its first `SNAP` is in (`Logs.holdOf`, V5-104); a fixed start or end holds none. Then
+// come `DELTA`s, whose records past the reader's place become entries, frozen, made once
+// (`changes.2`; `positions.4`), and an `END end` at its end.
 //
 // What the loop has not taken waits here, an entry for each record and, behind each message's
 // entries, its bytes: freed of the sub's credit once the loop has taken them all, so a slow loop
@@ -181,7 +182,7 @@ export class LogPart {
     const placed = this.at.count > 0
     const start: Start = placed ? { kind: 'place' } : plan.log.start
     const cursor = placed ? this.at.slots() : start.kind === 'back' && this.now !== null ? this.now : []
-    this.expect = start.kind === 'version' || start.kind === 'back' || start.kind === 'time' ? 2 : 1
+    this.expect = start.kind === 'place' ? 1 : 2
     this.version = start.kind === 'version'
     const until = plan.log.end
     const end: Until = until.kind !== 'place' ? until
@@ -229,7 +230,8 @@ export class LogPart {
       this.fromSnap = mine !== null && p !== undefined && !past(p, mine) && !past(mine, p)
       if (this.snaps === 1 || this.fromSnap) r.seed(this.fromSnap ? this.first.row : null)
     }
-    if (this.snaps === this.expect && !this.placed) r.place(this, this.at.slots())
+    // A found start's place, `'earliest'`'s too: where a cut left it (pick 2).
+    if (this.snaps === this.expect && (this.snaps === 2 || !this.placed)) r.place(this, this.at.slots())
     r.opened(this)
   }
 
