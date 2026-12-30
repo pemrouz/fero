@@ -3,10 +3,12 @@
 import { fero, type ServerOpened } from '../open.ts'
 import type { Main } from '../main.ts'
 import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
-import { answer, answerItem, aroundMain, callItem, leadership, opened, settle, take, type Hand, type Script } from './stub.ts'
+import { answer, answerItem, aroundMain, callItem, leadership, opened, settle, take, type Hand, type Own, type Script } from './stub.ts'
 import { Client } from '../../client/src/client.ts'
 import { CONFLICT, DONE, FENCED } from '../../client/src/codec/code.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
+import { FeroError } from '../../client/src/error.ts'
+import { layout } from '../../client/test/script.ts'
 
 /** A row step whose slot is in group `g` of the stub's layout, split at slot 2,048. */
 const rowOf = (g: number, from = 0): string => {
@@ -58,3 +60,28 @@ export const answerWrite = async (line: Script, m: Main, ask: number, number: nu
   m.turn()
   await settle()
 }
+
+/** The step's end: the runs' hand-ins and the own asks made in it. */
+export const step = (line: Script, m: Main): { hands: Hand[], own: Own[] } => {
+  const from = line.calls.length
+  m.finish()
+  const calls = line.calls.slice(from)
+  return { hands: calls.flatMap((c) => (c.call === 'handIn' ? c.hands : [])), own: calls.flatMap((c) => (c.call === 'handIn' ? c.own : [])) }
+}
+
+/** A turn that answers own asks: a hint with the layout, a write done at a version, a call done with `result`. */
+export const answerOwn = async (line: Script, m: Main, asks: Own[], result: unknown = null): Promise<void> => {
+  line.takes.push(take(...asks.map((o): [number, Uint8Array] => {
+    const a = o.ask
+    const more = a.kind === 'hint' ? { check: layout() } : a.kind === 'call' ? { result: { value: result } } : { version: { epoch: 0, seq: 1 + a.ask } }
+    return [ANSWERS, answerItem(0, answer(a.ask, DONE, more))]
+  })))
+  m.turn()
+  await settle()
+}
+
+/** An own write's row, or null for any other ask. */
+export const rowOfOwn = (o: Own): unknown => (o.ask.item?.kind === 'write' ? o.ask.item.write.change.rows[0] : null)
+
+/** A read's, a write's or a call's error by its code and outcome. */
+export const code = (x: unknown): string => (x instanceof FeroError ? `${x.code} ${x.outcome}` : x instanceof Error ? `error: ${x.message}` : String(x))
