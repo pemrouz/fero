@@ -5,7 +5,8 @@
 //!   of 1 KiB, entries of two groups between them, and a cut: the feed as
 //!   built from the log's first index, a feed again from its next, the
 //!   entry at an index, the top part below an index, nothing below 1, and
-//!   none for an index the journal does not hold.
+//!   none for an index the journal does not hold. A member change's entry
+//!   is read as any other, with no bytes, the log's first among them.
 //! - `each_piece_is_at_most_a_mebibyte`: entries of 300 KiB, so three fit
 //!   in 1 MiB and four do not: a feed comes in pieces of three, each read
 //!   from the next; a top part is the three below its index; one entry is
@@ -16,6 +17,9 @@
 //!   server's readers over a link from each start, on a row and below it,
 //!   with the ring holding every batch and with it holding the last alone,
 //!   so each read of the log goes through the journal reader.
+//! - `a_grown_groups_reader_from_each_start` and `..._below_the_ring`: the
+//!   same on three servers that start together, whose log begins with the
+//!   member changes that grew it.
 
 mod common;
 
@@ -28,12 +32,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ::io::dir::Opened;
 use ::io::journal::{Dials as JDials, Journal};
+use ::io::kthread::Call;
 use ::io::reader::{BackRead, JournalReader, LogAsk};
 use ::io::room::Room;
-use ::io::server::Opts;
+use ::io::server::Server;
 use common::client::{head, hello, part, sealed, Client, Frames};
 use common::jr::{booted, mark, send, Machine, Rows, GA, GB};
-use common::server::{halted, led, opts, ports, turn_all, Halts};
+use common::server::{halted, leads, open, opts, ports, turn_all, Halts};
 use common::Scratch;
 use kernel::flow::Ask;
 use kernel::{Feed, Row, RowBody};
@@ -42,8 +47,9 @@ use wire::ask::{begin_ask, put_ask_write, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::flow::{delta, end, put_log_read, snap, Start, Until};
 use wire::frame::{self, end_message, CAP, DELTA, END, SNAP};
+use wire::line::health;
 use wire::value::{equals, put_value, Value};
-use wire::{Keys, Version};
+use wire::{Keys, Reader, Version};
 
 /// Segments of 1 KiB: a few rows each.
 const TINY: JDials = JDials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256 };
@@ -70,6 +76,7 @@ fn want(rows: &[Row], from: u64, to: u64) -> Vec<(u64, Vec<u8>)> {
     for r in rows.iter().filter(|r| r.group == GA) {
         match &r.body {
             RowBody::Entry { index, batch, .. } => drop(by.insert(*index, batch.clone())),
+            RowBody::Member { index, .. } => drop(by.insert(*index, Vec::new())),
             RowBody::Cut { from } => drop(by.split_off(from)),
             _ => {}
         }
@@ -93,9 +100,15 @@ fn each_ask_reads_across_segments_as_the_journal_holds_it() {
     let (j, mut r) = reader(&mut m, TINY);
     let mut rows = Rows::from(1);
     let mut all = Vec::new();
-    for _ in 0..20 {
+    for k in 0..20 {
         for g in [GA, GB] {
-            let b = rows.entries(g, 2, 60);
+            // The log's first entry and one more of `GA`'s, 1 and 21, and
+            // the last below its cut, 34, are a member change's.
+            let b = match (g == GA, k) {
+                (true, 0 | 10) => [vec![rows.member(g)], rows.entries(g, 1, 60)].concat(),
+                (true, 16) => [rows.entries(g, 1, 60), vec![rows.member(g)]].concat(),
+                _ => rows.entries(g, 2, 60),
+            };
             send(&j, b.clone(), true).unwrap();
             all.extend(b);
         }
@@ -115,8 +128,9 @@ fn each_ask_reads_across_segments_as_the_journal_holds_it() {
     // From an index: 30 to 33, the feed's end.
     let read = r.log(&feed(Ask::From(30), 34, None), mark).unwrap().unwrap();
     assert_eq!(got(&read), want(&all, 30, 33));
-    // The entry at an index, the cut's own and one before it.
-    for at in [36, 9] {
+    // The entry at an index: the cut's own, one before it, and a member
+    // change's, the log's first among them.
+    for at in [36, 9, 34, 21, 1] {
         let read = r.log(&feed(Ask::From(at), at + 1, None), mark).unwrap().unwrap();
         assert_eq!(got(&read), want(&all, at, at), "the entry at {at}");
     }
@@ -259,21 +273,52 @@ fn now_ms() -> u64 {
 /// (LOG.md pick 2).
 type Case = (&'static [&'static str], Start, Option<u64>, u64, Option<u64>);
 
-/// The row: a server whose ring holds `ring_cap`, and eight writes to
+/// Whether server `s` says group 0 has `n` voters and no learner (call 4).
+fn grown(s: &Server, n: u8) -> bool {
+    let a = s.call(Call::Health(Room::new(1 << 16)));
+    let room = a.room.expect("call 4 lends its room back");
+    let group = |body: &[u8]| body.get(16..18) == Some(&[0, 0]) && body.ends_with(&[n, 0]);
+    let mut r = Reader::new(room.filled(a.line));
+    while let (Ok(kind), Ok(len)) = (r.u8(), r.varint()) {
+        let Ok(body) = r.take(len) else { break };
+        if kind == health::GROUP && group(body) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The row: `n` servers that start together, their rings holding
+/// `ring_cap`, their groups grown to `n` voters, so on three the log
+/// begins with member changes; server 0 leads. Eight writes to
 /// partition `p` of group 0, one a batch, sequences 1 to 8: 1 the row
 /// `[p, r]` an object, 2 its `a` an object, 3 its `b`, 4 `a.x`, 5 `b`, 6
-/// `a.x`, 7 `b`, 8 another row `[p, r2]`; a time between 4 and 5. Then a
-/// reader link, a `SUB` of selector 4 for each start: at the row as
-/// built, and below it, at `[p, r].a`, its first `SNAP` the row at 7 and
-/// its feed from the last whole value at or before its start, here 2.
-fn each_start(ring_cap: u64) -> Result<(), String> {
-    let dir = Scratch::new();
+/// `a.x`, 7 `b`, 8 another row `[p, r2]`; a time between 4 and 5, and one
+/// before the servers' first start. Then a reader link, a `SUB` of selector
+/// 4 for each start: at the row as built, and below it, at `[p, r].a`, its
+/// first `SNAP` the row at 7 and its feed from the last whole value at or
+/// before its start, here 2.
+fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
+    let dirs = Scratch::cluster(n.into());
     let halts: Halts = Arc::default();
-    let hosts = ports(1);
-    let flow = kernel::flow::Dials { ring_cap, ..kernel::flow::Dials::default() };
-    let s = led(Opts { flow, ..opts(&dir, &hosts, 0, &halts) });
-    let id = common::scratch::founded(dir.path(), "shop", "orders");
+    let hosts = ports(n.into());
+    let started: Vec<Server> = (0..)
+        .zip(&dirs)
+        .map(|(me, dir)| {
+            let mut o = opts(dir, &hosts, me, &halts);
+            o.flow.ring_cap = ring_cap;
+            o.raft.transfer = Some((kernel::Dials::EVERY_GROUP, 0));
+            Server::start(o).unwrap()
+        })
+        .collect();
+    let all: Vec<&Server> = started.iter().collect();
+    for s in &all {
+        open(s, "orders");
+    }
     let mut room = Room::new(1 << 20);
+    let ready = || leads(all[0]) && grown(all[0], n);
+    check!(turn_all(&all, &mut room, 30_000, ready), "server 0 leads groups of {n} voters");
+    let id = common::scratch::founded(dirs[0].path(), "shop", "orders");
     let p = part(0);
     let slot = wire::slot::slot_of(p.as_bytes(), wire::slot::SLOT_MASK);
     let (int, a, b) = (|n| Value::Int(n), &["a"][..], &["b"][..]);
@@ -293,7 +338,7 @@ fn each_start(ring_cap: u64) -> Result<(), String> {
         let mut m = Vec::new();
         put(&mut m, n, &[&p, row[0]], path, v);
         c.send(&sealed(&m));
-        check!(turn_all(&[&s], &mut room, 10_000, || !c.codes(n).is_empty()), "write {n} answered");
+        check!(turn_all(&all, &mut room, 10_000, || !c.codes(n).is_empty()), "write {n} answered");
         check!(c.codes(n) == [0], "write {n}: {:?}", c.codes(n));
         if n == 4 {
             // A batch is stamped with its thread's last tick, 5 ms back or
@@ -304,17 +349,19 @@ fn each_start(ring_cap: u64) -> Result<(), String> {
         }
     }
     let v = |q| Start::Version(Version::new(0, q).unwrap());
-    let cases: [Case; 10] = [
+    let cases: [Case; 12] = [
         (&[], Start::Place, Some(4), 5, None),
         (&[], Start::Earliest, None, 1, Some(0)),
         (&[], Start::Back(2), None, 6, Some(5)),
         (&[], v(3), None, 3, Some(2)),
         (&[], Start::Time(time), None, 5, Some(4)),
+        (&[], Start::Time(1), None, 1, Some(0)),
         (a, Start::Place, Some(4), 2, None),
         (a, Start::Earliest, None, 1, Some(0)),
         (a, Start::Back(2), None, 2, Some(3)),
         (a, v(6), None, 2, Some(5)),
         (a, Start::Time(time), None, 2, Some(4)),
+        (a, Start::Time(1), None, 1, Some(0)),
     ];
     let mut m = Vec::new();
     for (sub, (path, start, cursor, ..)) in (1u64..).zip(&cases) {
@@ -332,9 +379,9 @@ fn each_start(ring_cap: u64) -> Result<(), String> {
         let s = seen.lock().unwrap();
         s.1.is_some() || (0..cases.len()).all(|k| s.0.get(&(k as u64 + 1)).is_some_and(|h| h.seqs == fed(k)))
     };
-    let all = turn_all(&[&s], &mut room, 20_000, done);
+    let fed_all = turn_all(&all, &mut room, 20_000, done);
     let (had, why) = seen.lock().unwrap().clone();
-    check!(s.stop(), "a clean stop");
+    check!(started.into_iter().all(Server::stop), "a clean stop");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     check!(why.is_none(), "the reader link: {why:?}");
     // The row `[p, r]` now, at 7.
@@ -344,7 +391,7 @@ fn each_start(ring_cap: u64) -> Result<(), String> {
     put_value(&mut now, &obj(&[("a", obj(&[("x", int(6))])), ("b", int(7))]));
     for (k, (path, start, _, _, second)) in cases.iter().enumerate() {
         let h = had.get(&(k as u64 + 1)).cloned().unwrap_or_default();
-        let at = format!("ring {ring_cap}, lens path {path:?}, {start:?}");
+        let at = format!("{n} servers, ring {ring_cap}, lens path {path:?}, {start:?}");
         check!(h.ends.is_empty(), "{at}: ended {:?}", h.ends);
         check!(h.seqs == fed(k), "{at}: fed {:?}, want {:?}", h.seqs, fed(k));
         let places: Vec<Option<u64>> = h.snaps.iter().map(|x| x.1).collect();
@@ -356,16 +403,26 @@ fn each_start(ring_cap: u64) -> Result<(), String> {
         check!(if path.is_empty() { first.is_empty() } else { holds }, "{at}: the first SNAP's rows {first:?}");
         check!(h.snaps.iter().skip(1).all(|x| x.0.is_empty()), "{at}: a second SNAP of rows");
     }
-    check!(all, "not every reader was fed");
+    check!(fed_all, "not every reader was fed");
     Ok(())
 }
 
 #[test]
 fn a_real_servers_reader_from_each_start() {
-    each_start(kernel::flow::RING_CAP).unwrap();
+    each_start(kernel::flow::RING_CAP, 1).unwrap();
 }
 
 #[test]
 fn a_real_servers_reader_from_each_start_below_the_ring() {
-    each_start(1).unwrap();
+    each_start(1, 1).unwrap();
+}
+
+#[test]
+fn a_grown_groups_reader_from_each_start() {
+    each_start(kernel::flow::RING_CAP, 3).unwrap();
+}
+
+#[test]
+fn a_grown_groups_reader_from_each_start_below_the_ring() {
+    each_start(1, 3).unwrap();
 }
