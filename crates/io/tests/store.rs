@@ -62,6 +62,11 @@ fn a_cut_before_the_link_leaves_the_name_free() {
 }
 
 #[test]
+fn a_store_s_folder_found_there_stands_a_cut() {
+    row("a_store_s_folder_found_there_stands_a_cut");
+}
+
+#[test]
 fn another_project_s_object_is_refused() {
     row("another_project_s_object_is_refused");
 }

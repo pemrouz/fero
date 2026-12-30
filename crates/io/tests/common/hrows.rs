@@ -34,6 +34,8 @@ use super::server::{halted, leads, open, ports, Halts};
 use super::{who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
+pub mod left;
+
 pub const HOLD_ROWS: &[(&str, Row)] = &[
     ("a_second_server_waits_and_takes_when_the_first_dies", a_second_server_waits_and_takes_when_the_first_dies),
     ("a_take_killed_at_each_call_loses_no_answered_write", a_take_killed_at_each_call_loses_no_answered_write),

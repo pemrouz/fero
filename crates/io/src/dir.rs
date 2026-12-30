@@ -78,8 +78,9 @@ fn project_file(disk: &dyn Disk, dir: &Path) -> io::Result<Option<String>> {
     Ok(name.and_then(|n| String::from_utf8(n).ok()))
 }
 
-/// Writes the root's `project` file, whole, and flushes it and the root: a
-/// file there that does not read is left by a cut write, and goes first.
+/// Writes the root's `project` file, whole, and flushes it; the root's
+/// flush is [`root::make`]'s. A file there that does not read is left by a
+/// cut write, and goes first.
 fn put_project(disk: &dyn Disk, dir: &Path, project: &str) -> io::Result<()> {
     let path = dir.join("project");
     found(disk.remove_file(&path))?;
@@ -87,8 +88,7 @@ fn put_project(disk: &dyn Disk, dir: &Path, project: &str) -> io::Result<()> {
     line.push('\n');
     let h = disk.create_new(&path)?;
     disk.write_all_at(&h, 0, line.as_bytes())?;
-    disk.sync_all(&h)?;
-    disk.sync_dir(dir)
+    disk.sync_all(&h)
 }
 
 /// Opens the root at `dir` for this process: see the module's page.

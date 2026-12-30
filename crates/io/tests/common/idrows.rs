@@ -33,6 +33,7 @@ pub const ID_ROWS: &[(&str, Row)] = &[
     ("a_create_in_flight_is_never_read_half_made", a_create_in_flight_is_never_read_half_made),
     ("a_crash_after_the_link_keeps_the_object", a_crash_after_the_link_keeps_the_object),
     ("a_cut_before_the_link_leaves_the_name_free", a_cut_before_the_link_leaves_the_name_free),
+    ("a_store_s_folder_found_there_stands_a_cut", a_store_s_folder_found_there_stands_a_cut),
     ("another_project_s_object_is_refused", another_project_s_object_is_refused),
     ("a_create_looks_at_group_0_s_hold_first", a_create_looks_at_group_0_s_hold_first),
     ("the_thread_answers_each_ask_to_the_thread_that_asked", the_thread_answers_each_ask_to_the_thread_that_asked),
@@ -258,6 +259,25 @@ fn a_cut_before_the_link_leaves_the_name_free() -> Result<(), String> {
     let (_on, mut sn) = life(&n, &dir, &objects)?;
     let got = sn.create("orders", C2).map_err(|e| format!("next: {e:?}"))?;
     check!(got == C2, "the next life was answered {got:?}");
+    Ok(())
+}
+
+/// A start killed before it flushed the store's new folder into its parent
+/// leaves it there: the next start flushes it, so the object it creates
+/// stands a power cut.
+fn a_store_s_folder_found_there_stands_a_cut() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let a = process(&w, who(ME));
+    a.track();
+    a.create_dir(&objects.join("objects")).map_err(|e| e.to_string())?;
+    w.kill(ME);
+    let n = FaultDisk::after(&a, who(NEXT));
+    let (_on, mut sn) = life(&n, &dir, &objects)?;
+    let got = sn.create("orders", C1).map_err(|e| format!("next: {e:?}"))?;
+    check!(got == C1, "the create was answered {got:?}");
+    n.power_cut_now(Keep::Nothing);
+    let names = objects_of(&objects);
+    check!(names == [format!("id-{}", name_hash("shop", "orders"))], "the cut left {names:?}");
     Ok(())
 }
 

@@ -281,6 +281,8 @@ fn a_start_outlives_a_power_cut_after_the_take() -> Result<(), String> {
     let world = World::new();
     let d = FaultDisk::new(who(41), &world);
     d.track();
+    // As the server start does before any take: `data/` in the root, flushed.
+    root::make(&*d, root.path()).map_err(|e| e.to_string())?;
     let _ = take(&takes(root.path(), 0xa, Arc::clone(&d) as Arc<dyn Disk>))?;
     d.power_cut_now(Keep::Nothing);
     let after = FaultDisk::after(&d, Who { boot: "boot-b".into(), ..who(42) });

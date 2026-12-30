@@ -134,28 +134,38 @@ pub fn refuse_shared(disk: &dyn Disk, root: &Path) -> Result<(), Refused> {
     }
 }
 
-/// Makes `data/` and `data/#log/` where they are not there, each flushed
-/// into its parent (`journal.11`). Gives `data/#log/`.
+/// Makes the folder `path` where it is not there.
+///
+/// # Errors
+/// The disk's error.
+pub fn make_dir(disk: &dyn Disk, path: &Path) -> io::Result<()> {
+    match disk.create_dir(path) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        made => made,
+    }
+}
+
+/// Makes `data/` and `data/#log/` where they are not there, and flushes
+/// the root, found there or not: a start killed before its flush leaves a
+/// name the power may still take (`journal.11`). `data/` is flushed with
+/// its id ([`id`]). Gives `data/#log/`.
 ///
 /// # Errors
 /// The disk's error.
 pub fn make(disk: &dyn Disk, root: &Path) -> io::Result<PathBuf> {
     let data = root.join(DATA);
     let log = data.join(LOG);
-    for (folder, parent) in [(&data, root), (&log, data.as_path())] {
-        match disk.create_dir(folder) {
-            Ok(()) => disk.sync_dir(parent)?,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e),
-        }
-    }
+    make_dir(disk, &data)?;
+    make_dir(disk, &log)?;
+    disk.sync_dir(root)?;
     Ok(log)
 }
 
 /// The root's id (`disk-incarnation.2`): `data/#id` as it is, or, with none
-/// yet, 16 random bytes written to a side file named by `word`, flushed,
-/// hard-linked onto `data/#id` and `data/` flushed. A link that finds the
-/// name taken reads the one another start made first.
+/// yet, 16 random bytes written to a side file named by `word`, flushed and
+/// hard-linked onto `data/#id`. A link that finds the name taken reads the
+/// one another start made first. `data/` is flushed whoever made it, as
+/// [`make`] flushes the root.
 ///
 /// # Errors
 /// `dir-condemned` for an id file that does not hold 16 bytes; the disk's
@@ -164,6 +174,7 @@ pub fn id(disk: &dyn Disk, root: &Path, word: u64) -> Result<[u8; 16], Refused> 
     let data = root.join(DATA);
     let path = data.join(ID);
     if let Some(bytes) = found(disk.read_small(&path))? {
+        disk.sync_dir(&data)?;
         return id_of(&path, &bytes);
     }
     let made = clock::random16()?;
@@ -219,10 +230,7 @@ pub fn raise_files() -> io::Result<()> {
 /// The disk's error.
 pub fn run(disk: &dyn Disk, root: &Path, made: u64) -> io::Result<PathBuf> {
     let runs = root.join(RUNS);
-    match disk.create_dir(&runs) {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
-        _ => {}
-    }
+    make_dir(disk, &runs)?;
     let folder = runs.join(made.to_string());
     disk.create_dir(&folder)?;
     Ok(folder)

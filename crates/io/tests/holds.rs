@@ -1,11 +1,12 @@
 //! The disk form's rows (spec/DISK.md 5): the rows of
-//! `common/hrows.rs`, each a test here. They wait on the disk form's code.
+//! `common/hrows.rs` and `common/hrows/left.rs`, each a test here.
 
 mod common;
 
 /// Runs row `name` of the table.
 fn row(name: &str) {
-    let (_, r) = common::hrows::HOLD_ROWS.iter().find(|(n, _)| *n == name).expect("a row of the table");
+    let mut rows = common::hrows::HOLD_ROWS.iter().chain(common::hrows::left::LEFT_ROWS);
+    let (_, r) = rows.find(|(n, _)| *n == name).expect("a row of the table");
     if let Err(e) = r() {
         panic!("{name}: {e}");
     }
@@ -95,4 +96,9 @@ fn a_missing_file_found_once_gives_way() {
 #[test]
 fn a_missing_file_found_twice_stops_the_table_broken() {
     row("a_missing_file_found_twice_stops_the_table_broken");
+}
+
+#[test]
+fn a_first_start_killed_at_each_call_then_a_power_cut_loses_no_answered_write() {
+    row("a_first_start_killed_at_each_call_then_a_power_cut_loses_no_answered_write");
 }

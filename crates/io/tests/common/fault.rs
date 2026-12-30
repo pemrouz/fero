@@ -593,7 +593,8 @@ impl FaultDisk {
         }
         for folder in &folders {
             let Ok(entries) = fs::read_dir(folder) else { continue };
-            for e in entries.flatten() {
+            // A folder may carry the id of a file removed before it was made.
+            for e in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())) {
                 let Ok(id) = self.real.file_id_of(&e.path()) else { continue };
                 if d.dirty.contains(&id) {
                     let now = fs::read(e.path()).unwrap_or_default();
@@ -815,6 +816,7 @@ impl Disk for FaultDisk {
             let id = self.real.file_id(h)?;
             self.follow(|d| {
                 d.flushed.insert(id, Vec::new());
+                d.dirty.remove(&id);
             });
             self.made(path, false, Undo::Remove(path.to_path_buf()));
         }

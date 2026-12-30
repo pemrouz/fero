@@ -10,8 +10,9 @@
 //!    torn, or its server start gone, and the group is free; a live start
 //!    makes the take wait, its address told, and judge again. Then make
 //!    `hold-<n+1>` by exclusive create with this start's word, flush it
-//!    and the folder (every folder made flushed into its parent), and list
-//!    the folder again: a hold above it means this take lost (`.13`).
+//!    and the folder, and list the folder again: a hold above it means this
+//!    take lost (`.13`). The folders are made and flushed before
+//!    ([`Takes::make`]).
 //! 2. **Read.** The newest `start` below the hold, the ranges it names and
 //!    the lines of its holder from where they begin to its let-go line or
 //!    to where its chain stops (`.17`), each read once for both groups.
@@ -49,7 +50,7 @@ use crate::journal::Offsets;
 use crate::lease::{judge_start, live_now, Dials, Error, Judged, Me};
 use crate::look::Eye;
 use crate::read::{head_of, read_segment, Found, Head, Read, Refusal};
-use crate::root::{folder_name, own, word_name, word_of, DATA, LOG};
+use crate::root::{folder_name, make_dir, own, word_name, word_of, DATA, LOG};
 use crate::Refused;
 
 /// A hold line's head (DISK 3).
@@ -258,7 +259,7 @@ impl Takes {
             let why = format!("no table is named {table}: data/{table} is fero's own (DISK 2.1)");
             return Err(Refused::config(why).into());
         }
-        self.make(&self.folder(table, 0))?;
+        self.make(table)?;
         self.claim(table)?;
         let taken = self.taking(table, own_from, waiting);
         if taken.is_err() {
@@ -284,25 +285,30 @@ impl Takes {
         }
     }
 
-    /// Makes `data/`, the table's folder and `folder` where they are not
-    /// there, each flushed into its parent.
-    fn make(&self, folder: &Path) -> io::Result<()> {
-        let data = self.root.join(DATA);
-        let table = folder.parent().unwrap_or(folder);
-        for (f, parent) in [(data.as_path(), self.root.as_path()), (table, data.as_path()), (folder, table)] {
-            match self.disk.create_dir(f) {
-                Ok(()) => self.disk.sync_dir(parent)?,
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e),
-            }
+    /// Makes `table`'s folder and its groups' where they are not there, and
+    /// flushes each into its parent, one found there too: a taker killed
+    /// before its flush leaves a name the power may still take. Nothing for
+    /// a table with a `start` in each group, which is written after this.
+    fn make(&self, table: &str) -> io::Result<()> {
+        let (d, data) = (&*self.disk, self.root.join(DATA));
+        let own = data.join(folder_name(table));
+        let mut flushed = true;
+        for g in 0..2 {
+            flushed &= found(d.list(&self.folder(table, g)))?.is_some_and(|names| !starts(&names).is_empty());
         }
-        Ok(())
+        if flushed {
+            return Ok(());
+        }
+        for folder in [&data, &own, &self.folder(table, 0), &self.folder(table, 1)] {
+            make_dir(d, folder)?;
+        }
+        d.sync_dir(&data)?;
+        d.sync_dir(&own)
     }
 
     /// Step 1 for group `g`: its new hold.
     fn hold(&self, table: &str, g: u16, waiting: &dyn Fn(Option<&str>)) -> Result<Made, Error> {
         let folder = self.folder(table, g);
-        self.make(&folder)?;
         loop {
             let n = holds(&self.disk.list(&folder)?).last().copied().unwrap_or(0);
             if n > 0 {

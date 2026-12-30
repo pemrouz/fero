@@ -48,7 +48,7 @@ use crate::kthread::Halt;
 use crate::lease::live_now;
 use crate::port::{Bell, PortIn};
 use crate::refuse::Refused;
-use crate::root::{word_name, LOG};
+use crate::root::{make_dir, word_name, LOG};
 use crate::tables::{Table, Tables};
 
 /// What a store ask may meet that is not the disk's error.
@@ -231,18 +231,18 @@ fn side_of(name: &str, own: &str) -> Option<u64> {
     whole.then(|| crate::root::word_of(word)).flatten()
 }
 
-/// Makes `path` and each folder above it that is not there.
+/// Makes `path` and each folder above it that is not there, and flushes
+/// `path` into its parent, one found there too (see [`crate::root::make`]).
 fn make_folder(d: &dyn Disk, path: &Path) -> io::Result<()> {
-    match d.create_dir(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            if let Some(up) = path.parent() {
-                make_folder(d, up)?;
-            }
-            d.create_dir(path)
+    let up = path.parent().filter(|p| !p.as_os_str().is_empty());
+    match (make_dir(d, path), up) {
+        (Err(e), Some(up)) if e.kind() == io::ErrorKind::NotFound => {
+            make_folder(d, up)?;
+            make_dir(d, path)?;
         }
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        r => r,
+        (made, _) => made?,
     }
+    up.map_or(Ok(()), |up| d.sync_dir(up))
 }
 
 /// A kernel thread's ask to the store thread: the ask, where its answer
