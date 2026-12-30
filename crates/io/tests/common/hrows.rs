@@ -669,13 +669,25 @@ fn a_hung_holder_that_wakes_answers_nothing_more() -> Result<(), String> {
 /// DISK 2.6, gone: `data/` deleted under a live server. Its log has no
 /// name, so it stops whole and answers nothing after.
 fn data_deleted_under_a_live_server_stops_it() -> Result<(), String> {
-    gone(|r| fs::remove_dir_all(r.join("data")))
+    gone(|r| rm_all(&r.join("data")))
 }
 
 /// The same with `data/` moved aside: the server's files keep their
 /// names, but under another folder.
 fn data_moved_aside_under_a_live_server_stops_it() -> Result<(), String> {
     gone(|r| fs::rename(r.join("data"), r.join("data-aside")))
+}
+
+/// The folder at `path` deleted whole: again while a server that takes the
+/// table anew puts a folder back under the delete.
+fn rm_all(path: &Path) -> io::Result<()> {
+    let end = Instant::now() + Duration::from_secs(2);
+    loop {
+        match fs::remove_dir_all(path) {
+            Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty && Instant::now() < end => {}
+            r => return r,
+        }
+    }
 }
 
 fn gone(how: fn(&Path) -> io::Result<()>) -> Result<(), String> {
@@ -747,7 +759,7 @@ fn rm_rf(tables_first: bool) -> Result<(), String> {
         let _ = if f.is_dir() { fs::remove_dir(f) } else { fs::remove_file(f) };
         let _ = turn(&[&a, &b], 20, || false);
     }
-    let _ = fs::remove_dir_all(r.join("data"));
+    let _ = rm_all(&r.join("data"));
     let (la, lb) = (Writer::new(&a.host, TABLE, 0x9a, 0), Writer::new(&b.host, OTHER, 0x9b, 0));
     let both = turn(&[&a, &b], 3_000, || !a.stopped().is_empty() && !b.stopped().is_empty());
     let late = la.end().len() + lb.end().len();
@@ -771,7 +783,7 @@ fn one_table_s_folder_deleted_loses_that_table_alone() -> Result<(), String> {
     hold_word(r, OTHER, 0, 1)?;
     let ws = Writer::new(&a.host, OTHER, 0x51, 0);
     check!(turn(&[&a], 10_000, || ws.count() >= 5), "stock answers {} of 5 writes", ws.count());
-    fs::remove_dir_all(r.join("data").join(TABLE)).map_err(|e| format!("orders' folder: {e}"))?;
+    rm_all(&r.join("data").join(TABLE)).map_err(|e| format!("orders' folder: {e}"))?;
     let lo = Writer::new(&a.host, TABLE, 0x52, 0);
     let before = ws.count();
     let on = turn(&[&a], 3_000, || ws.count() >= before + 10);

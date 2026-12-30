@@ -96,7 +96,7 @@ fn read_back_across(loss: Loss) -> Result<(), String> {
                 plant_hold(r, table, 0, 2, NOBODY)?;
             }
             Loss::Deleted => {
-                fs::remove_dir_all(r.join("data").join(table)).map_err(|e| format!("{table}'s folder: {e}"))?;
+                rm_all(&r.join("data").join(table)).map_err(|e| format!("{table}'s folder: {e}"))?;
             }
         }
     }

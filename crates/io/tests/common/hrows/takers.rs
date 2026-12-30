@@ -137,7 +137,7 @@ fn a_folder_deleted_under_a_waiting_take_is_made_again() -> Result<(), String> {
     // A's process lives, and so its record does.
     let b = Taker::start(r, &FaultDisk::new(who(42), &world), "127.0.0.1:4002")?;
     check!(within(5_000, || b.waits_for().is_some()), "B does not wait for A");
-    fs::remove_dir_all(r.join("data").join(TABLE)).map_err(|e| e.to_string())?;
+    rm_all(&r.join("data").join(TABLE)).map_err(|e| e.to_string())?;
     check!(within(5_000, || b.thread.is_finished()), "B still waits for {:?}", b.waits_for());
     check!(b.done()?() && !a(), "B holds nothing, or A still holds a table whose folder went");
     Ok(())
