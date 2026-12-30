@@ -1279,3 +1279,21 @@ Decision: a write waits only for the first `SNAP` of a reader's part in the writ
 Consequences:
 - A reader from a fixed place, and a write to another group than the part not yet open, wait for nothing.
 - Holding none was not taken: a write whose answer never comes (it ends `unknown` after a link fault) may have committed before the reader's now, and nothing would tell the reader where, so it would miss it without an error.
+
+## V5-105 — The seven choices left in `changes()` (2026-12-30; the owner's answer to SURFACE 7.3 items 35 and 38 to 42, the leans)
+
+Context: seven points of the log over a link (spec/LOG.md) were built one way and left to the owner. Three of them kept runs of the `log` world red: a reader ended `expired`, the safe end, where the world's check, `log-exact`, judged it by its start alone.
+
+Decision:
+1. **A time's start just past a cut** (item 39) ends `expired`, as built, and `log-exact` takes that end. When slice 2's trim lands, `LogFrom` also names the writer time of the last batch the cut took, so such a reader goes on where nothing it asked for was lost.
+2. **A version a server's fold has not reached** (item 40) is answered `retry`, as built; so is one no commit gave.
+3. **A reader the cut passes** (item 41) ends `expired`, as V5-49 item 4 says, and `log-exact` takes that end where the cut took a batch past the place the reader had read.
+4. **`e.rec`** (item 38) is one frozen object for the readers of one `SUB`; two readers with a `SUB` each have one each.
+5. **The names users see** stay: `e.earliest` on an `expired`, the config key `write.grant`, and the hints of `changes()`'s refusals (item 35).
+6. **Two readers on one link** are framed each alone, as built. Looked at again when a real app has many readers on one link.
+7. **A reader below a row sent again after a lost link** (item 42) ends `expired` where the cut took the lens's whole value it looks back for, as built, and `log-exact` takes that end.
+
+Consequences:
+- `log-exact` takes `expired` in three more cases, each named in LOG.md and each only after a cut of the group's log; every other `expired` stays red.
+- The `log` world's lines are kept, as the other worlds' are.
+- Item 1's byte shape is slice 2's to build (SURFACE 7.2 item 42).
