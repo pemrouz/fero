@@ -13,7 +13,7 @@ import { beginAsk, encodeAskCall, encodeAskItem, putAskBody } from '../../client
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { putValue } from '../../client/src/codec/value.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, readHandIn, readItems, waitedBehind } from '../items.ts'
-import { putChange, putHandIn } from '../../server/hand.ts'
+import { putChange, putHandIn } from '../../server/handler/hand.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
 

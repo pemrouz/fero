@@ -57,7 +57,7 @@
 // throw there is the life's fault.
 import { fero, type ServerOpened } from '../server/open.ts'
 import { type Main } from '../server/main.ts'
-import type { Ctx } from '../server/run.ts'
+import type { Ctx } from '../server/handler/run.ts'
 import { FeroError } from '../client/src/error.ts'
 import { type Ack, type Handle } from '../client/src/handle.ts'
 import { Writer } from '../client/src/codec/num.ts'

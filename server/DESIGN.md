@@ -34,7 +34,7 @@ The same server code runs in two places. **In the test world** one Node process 
 | `crates/kernel/src/` | `node.rs`, Node's step; `route.rs`, an ask's way; `relay.rs`, forwards; `link.rs`, links and frames; `line.rs`, the line's calls; `live.rs`, `flow`; `fresh.rs`, fresh points; `sessions.rs`, leases; `handoff.rs` and `hub.rs`, several threads; `consensus/`, Raft |
 | `crates/sim/src/` | `exec.rs`, the executive; `full*.rs`, the world, its disk, threads, stand-in clients and monitors; `replay*.rs`, replays |
 | `crates/wasm/src/` | the world as WASM: `full.rs`, `replay.rs`, `views.rs` |
-| `server/` | `line.ts` and `calls.ts`, the line; `main.ts`, the turn; `items.ts`, a take's reader; `open.ts`, `fero()`; `run.ts` and `hand.ts`, method runs; `backing.ts`, the seam to `data`; `shell.ts`, the live main thread; `shared.ts`, what a process shares among its opens; `folder.ts`, a server's place in its project's folder; `signals.ts`, Ctrl-C; `config.ts`; `index.ts`, the package's entry; `derive/` |
+| `server/` | `line.ts` and `calls.ts`, the line; `main.ts`, the turn; `items.ts`, a take's reader; `open.ts`, `fero()`; `backing.ts`, the seam to `data`; `shell.ts`, the live main thread; `shared.ts`, what a process shares among its opens; `folder.ts`, a server's place in its project's folder; `signals.ts`, Ctrl-C; `config.ts`; `index.ts`, the package's entry; `handler/`, a method's run: its table (`methods.ts`), the run, its reads, what it is given (`given.ts`) and its hand-in's bytes (`hand.ts`); `derive/` |
 | `world/` | test code, never shipped: the runner, the line over WASM, the client endpoints, the apps, the monitors |
 
 #### Walls
@@ -432,7 +432,7 @@ On other configurations a listened notice or a kind 8 is red, but on `still` wit
 
 ### 2.9 The method, whole
 
-A method is app code that runs on the leader of its path's group. `server/run.ts`'s `Run` is one call's run, and `server/hand.ts` writes what it hands down ([SHAPES 10.2](../spec/SHAPES.md)).
+A method is app code that runs on the leader of its path's group. `server/handler/run.ts`'s `Run` is one call's run, and `server/handler/hand.ts` writes what it hands down ([SHAPES 10.2](../spec/SHAPES.md)).
 
 #### In Node: a call on a path
 
@@ -448,7 +448,7 @@ An end for a root call Node does not hold is the caller's fault on one kernel th
 
 #### The method table
 
-`methods` in the open's options is an object, each of its own keys a method ([methods.ts](methods.ts)). A method is a function, called on the root, or `{ at, run }`, called where `at` says: `'row'`, `'partition'` (at depth 1, the row) or `'any'`, which takes a field's lens too. Any other form is `config`. A name that is one of fero's own words on the lens it would be called on is `bad-name` (`methods.5`); the words stand in the client's `lens.ts`. The open copies the table, and checks it before it starts anything.
+`methods` in the open's options is an object, each of its own keys a method ([methods.ts](handler/methods.ts)). A method is a function, called on the root, or `{ at, run }`, called where `at` says: `'row'`, `'partition'` (at depth 1, the row) or `'any'`, which takes a field's lens too. Any other form is `config`. A name that is one of fero's own words on the lens it would be called on is `bad-name` (`methods.5`); the words stand in the client's `lens.ts`. The open copies the table, and checks it before it starts anything.
 
 The table is given once while the resource is open: a second open that names `methods` is `config`, and one without joins. Servers that name different methods (`methods.7`) are [METHODS](../spec/METHODS.md) piece A9c's.
 
@@ -459,7 +459,7 @@ The table is given once while the resource is open: a second open that names `me
 - Code cannot see an `await`. So at each `finish()` a run hands down the writes made since the last one, with outcome 0. A write, a batch or an end made after an `await` that left the step asks the live shell for a step ([SHELL 2.8](../spec/SHELL.md), "The live main thread"); one made in a step waits for that step's `finish()`.
 - The end goes down only once every own ask and every `set(fn)` of the run has ended (`writer-judging.10`). Its value is encoded then.
 - **`ctx.signal`** (`methods.3`) is an `AbortSignal`, made at its first read. It aborts once: when the handler has settled, or when the run's group or resource goes first. Its reason is a `FeroError` `aborted`.
-- **`ctx.now()` and `ctx.id()`** (`world.5`; METHODS pick 12). The time is read at the first ask and is the same until the handler next waits. An id is new at each call. Each is written down as a note of the run (SHAPES 10.2), with the id of its stream and how its reads that waited went ([given.ts](given.ts)): the notes ride the step's hand-in, so the tape holds them, and the replay of a call gives them back ([RECORDER](../spec/RECORDER.md) 2.8).
+- **`ctx.now()` and `ctx.id()`** (`world.5`; METHODS pick 12). The time is read at the first ask and is the same until the handler next waits. An id is new at each call. Each is written down as a note of the run (SHAPES 10.2), with the id of its stream and how its reads that waited went ([given.ts](handler/given.ts)): the notes ride the step's hand-in, so the tape holds them, and the replay of a call gives them back ([RECORDER](../spec/RECORDER.md) 2.8).
 
 **Not built yet**, and refused `bad-arg` in a handler: `connect`, `changes` and `touch`. A method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
 
@@ -468,7 +468,7 @@ The table is given once while the resource is open: a second open that names `me
 `ctx.at.get()` and `ctx.data...get()` read this server's own copy, as of the last take ([METHODS](../spec/METHODS.md) pick 6). Each is one call 6 by key, in the turn it is made; on the root it is a pass. There is no trip to another server and no subscription, and nothing is kept but the read room, one a resource ([rows.ts](rows.ts), which `data`'s backing reads through too).
 
 - The value is made for that read and frozen. `{ version: true }` gives the row's version beside it. The options, the key and the refusals are a client's, by the same code (`getArgs`, `keyToRead`, `leafAt`).
-- **Never behind what the handler was told** (`positions.2`; METHODS pick 7; [reads.ts](reads.ts)). This copy may lag an answer the run already has: one that leads too, which answers a write once two others hold its record and applies it once its own disk does. A read holds the row's version against the highest place this server was told in its slot, by a run's hand-in or by the life's client. At or past it, the read is answered at once. Else it waits for the row to come, looked at after each take that told of its group, or for a fresh point (2.13) asked as the wait began, whichever is first. Another row of a slot a run wrote is answered at once when the written row is here. After a nested call, whose answer says no version, the next read waits for a point. What a point or a row proved is kept for its slot.
+- **Never behind what the handler was told** (`positions.2`; METHODS pick 7; [reads.ts](handler/reads.ts)). This copy may lag an answer the run already has: one that leads too, which answers a write once two others hold its record and applies it once its own disk does. A read holds the row's version against the highest place this server was told in its slot, by a run's hand-in or by the life's client. At or past it, the read is answered at once. Else it waits for the row to come, looked at after each take that told of its group, or for a fresh point (2.13) asked as the wait began, whichever is first. Another row of a slot a run wrote is answered at once when the written row is here. After a nested call, whose answer says no version, the next read waits for a point. What a point or a row proved is kept for its slot.
 - `{ fresh: true }` waits for a point always. `{ when }` calls its test on each new version of the row.
 - A wait ends `aborted` at its signal, its timeout or the run's end, and `closed` with the resource.
 - A read made after the run ended is answered while the resource is open, since it changes nothing. After a close it rejects `closed`, and the line is not asked.

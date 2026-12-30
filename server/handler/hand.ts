@@ -17,7 +17,7 @@
 // Like wire's, the writer writes what it is given, legal or not; the kernel's strict read is the
 // check. Values come already encoded, since a value the codec cannot encode is the run's to
 // answer (`unencodable`), and each change's write is the item a client's write encodes once.
-import type { Writer } from '../client/src/codec/num.ts'
+import type { Writer } from '../../client/src/codec/num.ts'
 
 /** Fields 3 to 5: how the turn ended. A value is its bytes, as SHAPES 4 holds it. */
 export type HandOutcome =

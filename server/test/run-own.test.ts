@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ANSWERS, CALL, LEADERSHIP } from '../items.ts'
-import type { Ctx } from '../run.ts'
+import type { Ctx } from '../handler/run.ts'
 import { answer, answerItem, callItem, leadership, outcome, settle, take, type Hand, type Own } from './stub.ts'
 import { DONE, UNKNOWN } from '../../client/src/codec/code.ts'
 import { FeroError } from '../../client/src/error.ts'
@@ -14,7 +14,7 @@ import { versionText } from '../../client/src/codec/version.ts'
 import { type Ack } from '../../client/src/handle.ts'
 import { DEEP } from '../../client/src/key.ts'
 import { type Answer, hasReason } from '../../client/src/codec/answer.ts'
-import { ROOM_OWN } from '../run.ts'
+import { ROOM_OWN } from '../handler/run.ts'
 import { P0, P1, answerOwn, answerWrite, brief, call, code, open, rowOfOwn, step, withMain } from './runs.ts'
 
 test('a write to the other group\'s row is an own ask in the run\'s stream, not the life\'s; the end waits for its answer', async () => {

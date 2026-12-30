@@ -352,7 +352,7 @@ export const hookOf = (from: unknown): ((w: Issued) => Handle<Ack> | FeroError) 
 
 /**
  * A write's checks at issue once its options are read (2.3, "What is checked at issue"): its ttl,
- * its tie, its guard, its op and its key. A client's write and a handler's (server/run.ts) both
+ * its tie, its guard, its op and its key. A client's write and a handler's (server/handler/run.ts) both
  * make them. A function comes here only where `set(fn)` is not built: a client and a handler run
  * their own (2.27). `noTie` says why this write may tie no row, null where it may (spec/SURFACE.md 5.17
  * pick 1): a tie on a remove or a merge is refused first, then `noTie`'s.

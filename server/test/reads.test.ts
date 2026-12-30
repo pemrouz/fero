@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Main } from '../main.ts'
-import type { Ctx } from '../run.ts'
+import type { Ctx } from '../handler/run.ts'
 import type { ReadQuery } from '../line.ts'
 import { settle, take, type Script } from './stub.ts'
 import { OUT, Rows } from './rowstore.ts'

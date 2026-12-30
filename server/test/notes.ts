@@ -1,6 +1,6 @@
 // The notes' entry read back (SHAPES 10.2, "Notes"), for tests and the world alone: what the main
-// thread gave its runs by itself, as server/given.ts writes it. No product file reads one.
-import { NOTE } from '../given.ts'
+// thread gave its runs by itself, as server/handler/given.ts writes it. No product file reads one.
+import { NOTE } from '../handler/given.ts'
 import { Reader } from '../../client/src/codec/num.ts'
 
 /** Call 1's verb for the notes. */

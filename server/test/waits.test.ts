@@ -4,7 +4,7 @@
 // nested call's end, the root. Then `{ fresh: true }`, `{ when }`, and each end of a wait.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Ctx } from '../run.ts'
+import type { Ctx } from '../handler/run.ts'
 import { LEADERSHIP } from '../items.ts'
 import { aroundMain, leadership, settle } from './stub.ts'
 import { OUT, Rows } from './rowstore.ts'

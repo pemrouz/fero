@@ -15,7 +15,7 @@
 // loaded with it. Each ASK the client seals goes into the step's one hand-in as the local link
 // and the whole message; each kind 9 item comes back to the client as a frame of its message.
 //
-// Runs (2.9; server/run.ts): a call up, kind 2, starts a run of its method's handler, from the
+// Runs (2.9; server/handler/run.ts): a call up, kind 2, starts a run of its method's handler, from the
 // table its resource's open gave, bound to the term its group's copy leads in. At finish() each
 // run hands down what it made, as call 1 entries before the own asks; each kind 9 item with a
 // number goes to the run's write it names. A loss of the group, or a later term, ends the
@@ -37,11 +37,11 @@
 import { type Line, line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, WAITS, readItems } from './items.ts'
 import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
-import { type Methods, fits } from './methods.ts'
-import { type Own, Run } from './run.ts'
+import { type Methods, fits } from './handler/methods.ts'
+import { type Own, Run } from './handler/run.ts'
 import { Room } from './rows.ts'
-import { Copy } from './reads.ts'
-import { type Given, Noted, Notes } from './given.ts'
+import { Copy } from './handler/reads.ts'
+import { type Given, Noted, Notes } from './handler/given.ts'
 import { rule } from '../client/src/rule.ts'
 import { mono } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
@@ -189,7 +189,7 @@ export class Main {
   /** The step's own asks for its hand-in, each the local link and a whole ASK, and their count. */
   readonly #out = new Writer(0)
   #asks = 0
-  /** What the runs were given since the last hand-in (given.ts). */
+  /** What the runs were given since the last hand-in (handler/given.ts). */
   readonly #notes = new Notes()
   /** The life's client for own asks, made at its first own write, and its maker. */
   readonly #maker: MakeClient | null

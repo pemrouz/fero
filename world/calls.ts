@@ -8,7 +8,7 @@
 // has more than one (spec/SHELL.md 2.15), and walks the life's steps as the main thread took
 // them: a turn's takes until one leaves nothing behind, then app code's calls, then at most one
 // hand-in. Each kind 2 item starts a call of its own: a fresh handler table, a fresh `Run`
-// (server/run.ts) with the place the main thread gives it, and, at its first own ask, a `Client`
+// (server/handler/run.ts) with the place the main thread gives it, and, at its first own ask, a `Client`
 // of its own on the line, made as the life's client stood then. Only the call's own items reach
 // it: its writes' answers, its group's leadership, its resource's close, and the answers to its
 // own stream's asks, each with the ask number its own client gave that copy. At each step's end,
@@ -22,7 +22,7 @@
 // is a step of its own, its client due (its lease's renew, a copy to send again). A step with
 // neither, a reader's due or a deriver's pause, shows nowhere, and no configuration that has one
 // runs a method.
-import { Run, type Handler, type Own, type Place } from '../server/run.ts'
+import { Run, type Handler, type Own, type Place } from '../server/handler/run.ts'
 import { ANSWERS, CALL, LEADERSHIP, MORE, OPENED, type Group, type Item, readItems } from '../server/items.ts'
 import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'

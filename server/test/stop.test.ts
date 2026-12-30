@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fero, type ServerOpened } from '../index.ts'
-import type { Ctx } from '../run.ts'
+import type { Ctx } from '../handler/run.ts'
 import { stopShell } from '../shell.ts'
 import { endAll, ownDir, port, until } from './real.ts'
 

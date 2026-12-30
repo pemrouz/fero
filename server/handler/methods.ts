@@ -3,9 +3,9 @@
 //
 // A method is a function, called on the root, or `{ at, run }`, called where `at` says. The table
 // is checked whole before the open starts anything, and copied, so app code cannot change it after.
-import { rule } from '../client/src/rule.ts'
-import { FeroError, refused } from '../client/src/error.ts'
-import { isFn, isPlainObject, isTaken, optionsOf } from '../client/src/lens.ts'
+import { rule } from '../../client/src/rule.ts'
+import { FeroError, refused } from '../../client/src/error.ts'
+import { isFn, isPlainObject, isTaken, optionsOf } from '../../client/src/lens.ts'
 import type { Handler } from './run.ts'
 
 /** Where a method may be called (`call-path.1`): the root alone, as a bare function is; a row; a partition; or any of them. */

@@ -13,19 +13,19 @@
 // nested call has ended, whose answer says no version though its handler may have written. A copy
 // that leads may be behind too: it answers a write once two others hold it, and applies it once its
 // own disk does.
-import { rule } from '../client/src/rule.ts'
-import { type SlotAt } from '../client/src/codec/cursor.ts'
-import { slotOfText } from '../client/src/codec/slot.ts'
-import { type Parts, versionText } from '../client/src/codec/version.ts'
-import { type Step } from '../client/src/codec/change.ts'
-import { freeze } from '../client/src/data.ts'
-import { FeroError, refused } from '../client/src/error.ts'
-import { type GetOpts, NAMED, aborted, endsOf, getArgs, leafAt, namedStep, withVersion } from '../client/src/get.ts'
-import { keyToRead } from '../client/src/key.ts'
-import { TIMEOUT } from '../client/src/codec/code.ts'
+import { rule } from '../../client/src/rule.ts'
+import { type SlotAt } from '../../client/src/codec/cursor.ts'
+import { slotOfText } from '../../client/src/codec/slot.ts'
+import { type Parts, versionText } from '../../client/src/codec/version.ts'
+import { type Step } from '../../client/src/codec/change.ts'
+import { freeze } from '../../client/src/data.ts'
+import { FeroError, refused } from '../../client/src/error.ts'
+import { type GetOpts, NAMED, aborted, endsOf, getArgs, leafAt, namedStep, withVersion } from '../../client/src/get.ts'
+import { keyToRead } from '../../client/src/key.ts'
+import { TIMEOUT } from '../../client/src/codec/code.ts'
 import { type Given } from './given.ts'
-import { Places, type Positions, atOrPast, past } from '../client/src/positions.ts'
-import { type Room, type Row, everyRow, placeOf, rowOf } from './rows.ts'
+import { Places, type Positions, atOrPast, past } from '../../client/src/positions.ts'
+import { type Room, type Row, everyRow, placeOf, rowOf } from '../rows.ts'
 
 /** A point not reached is asked again this long after, while a read waits for it (server/DESIGN.md 2.13). */
 export const POINT_AGAIN_MS = 200

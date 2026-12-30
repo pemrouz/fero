@@ -3,7 +3,7 @@
 // the run's writes, on a row of the run's group and on one of the other's; and `ctx.signal`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Ctx } from '../run.ts'
+import type { Ctx } from '../handler/run.ts'
 import { LEADERSHIP } from '../items.ts'
 import { type Hand, type Own, leadership, settle } from './stub.ts'
 import { P0, P1, code } from './runs.ts'

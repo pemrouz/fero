@@ -66,7 +66,7 @@ export const roomAtIssue = (resource: string, steps: readonly unknown[], type: '
   const text = made.map(textOf)
   const o = optsFault(resource, opts)
   if (o !== null) return o
-  // Defensive: both callers (index.ts's lens host and server/run.ts's) come here only for a lens of one
+  // Defensive: both callers (index.ts's lens host and server/handler/run.ts's) come here only for a lens of one
   // step, so no test reaches this line; it keeps a room write's key one step if a caller changes.
   if (made.length !== 1) return refused('bad-path', resource, { key: text, detail: `a room of ${made.length} steps` })
   const bad = stepFault(resource, steps, made, text)

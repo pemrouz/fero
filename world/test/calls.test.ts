@@ -5,7 +5,7 @@
 // that writes another value its own ask, a `look` that asks a time or a row its run did not, that.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Ctx, Handler } from '../../server/run.ts'
+import type { Ctx, Handler } from '../../server/handler/run.ts'
 import { readArgs } from '../options.ts'
 import { Runner } from '../runner.ts'
 import { type CallsResult, type Tables, heldOf, replayCalls, worldTables } from '../calls.ts'

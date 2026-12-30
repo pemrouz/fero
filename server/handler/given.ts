@@ -3,10 +3,10 @@
 // the tape shows them, so each is written down as a note that names its run (SHAPES 10.2, "Notes").
 // The notes made since the last hand-in ride the next one, as one entry the kernel only counts; a
 // replay (world/calls.ts) gives them back in the run's order.
-import { idBytes } from '../client/src/id.ts'
-import { handlerNow } from '../client/src/world.ts'
-import { freshStreamId } from '../client/src/stream.ts'
-import { Writer } from '../client/src/codec/num.ts'
+import { idBytes } from '../../client/src/id.ts'
+import { handlerNow } from '../../client/src/world.ts'
+import { freshStreamId } from '../../client/src/stream.ts'
+import { Writer } from '../../client/src/codec/num.ts'
 
 /** A note's kind. */
 export const NOTE = { time: 1, id: 2, stream: 3, waits: 4, ended: 5 } as const

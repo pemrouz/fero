@@ -15,7 +15,7 @@
 // last closes the resource (`open.6`), its source disposed first, and the last of a process's
 // server ends the server before it resolves.
 //
-// `methods` (2.9; methods.ts): the resource's table, given once a life: a later open of the name
+// `methods` (2.9; handler/methods.ts): the resource's table, given once a life: a later open of the name
 // that gives `methods` too is refused `config`, and one that gives none joins the first.
 //
 // `rows` (spec/SURFACE.md 5.18): `false` makes a stream, a resource that keeps no rows, and
@@ -37,7 +37,7 @@ import { liveClient } from '../client/src/live.ts'
 import { pathOf } from '../client/src/key.ts'
 import { type Ack, type Handle } from '../client/src/handle.ts'
 import { type Founding, type Main, currentMain } from './main.ts'
-import { type Methods, methodsOf } from './methods.ts'
+import { type Methods, methodsOf } from './handler/methods.ts'
 import { clientFor, runsNow, startServer, startsNow } from './shared.ts'
 import { settingsNow } from './shell.ts'
 import type { Data } from './backing.ts'

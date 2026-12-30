@@ -8,9 +8,9 @@
 // Past the life's last hand-in no note is known, since notes ride hand-ins, and none is needed: a
 // run made nothing after it, or a hand-in would have carried that. So there a read waits for ever,
 // and a time or an id is nothing.
-import { Copy, type Seams } from '../server/reads.ts'
+import { Copy, type Seams } from '../server/handler/reads.ts'
 import { Room } from '../server/rows.ts'
-import { type Given } from '../server/given.ts'
+import { type Given } from '../server/handler/given.ts'
 import { readInput } from '../server/calls.ts'
 import { NOTES, type Note, readNotes } from '../server/test/notes.ts'
 import { Reader } from '../client/src/codec/num.ts'

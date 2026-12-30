@@ -1312,7 +1312,7 @@ fn b7_a_whole_hand_ins_equals_guard_reads_its_own_changes() {
 /// answered `unknown`, each named by its number in the run, not only the
 /// first, on a drop of the batch that holds them (`writer-judging.11`), on
 /// a loss, and when it is late (`stream-numbers.13`). The run that handed
-/// it in must wait for every one of those answers (server/run.ts).
+/// it in must wait for every one of those answers (server/handler/run.ts).
 #[test]
 fn b7_each_change_of_a_whole_hand_in_is_unknown_on_a_drop_a_loss_and_late() {
     let unknown = |call: Call| refused(call, UNKNOWN);

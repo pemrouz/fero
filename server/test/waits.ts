@@ -3,7 +3,7 @@
 // thing that may come: an own ask's answer, a take of rows, a point's end, time.
 import assert from 'node:assert/strict'
 import type { Main } from '../main.ts'
-import type { Ctx } from '../run.ts'
+import type { Ctx } from '../handler/run.ts'
 import { ANSWERS, FRESH } from '../items.ts'
 import { type Own, type Script, answer, answerItem, aroundMain, freshEnded, settle, take } from './stub.ts'
 import { Rows } from './rowstore.ts'
