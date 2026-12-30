@@ -38,7 +38,7 @@ const readBody = (m: Message): ((w: Writer) => void) => {
     case PING: { const v = readPing(m.flags, m.body); return (w) => putPing(w, v) }
     case ASK: { const v = readAsk(m.flags, m.body); return (w) => putAsk(w, v) }
     case ANSWER: { const v = readAnswer(m.flags, m.body); return (w) => putAnswer(w, v) }
-    case SUB: { const v = readSub(m.body); return (w) => putSub(w, v) }
+    case SUB: { const v = readSub(m.body, m.flags); return (w) => putSub(w, v) }
     case SNAP: { const v = readSnap(m.flags, m.body); return (w) => putSnap(w, v) }
     case DELTA: { const v = readDelta(m.body); return (w) => putDelta(w, v) }
     case CREDIT: { const v = readCredit(m.body); return (w) => putCredit(w, v.sub, v.bytes) }

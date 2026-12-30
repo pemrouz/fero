@@ -66,6 +66,7 @@ pub fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
         }
         SUB => {
             let s = flow::sub(msg.body)?;
+            let fresh = s.fresh(msg.flags)?;
             let cursor: Vec<_> = s.cursor.collect();
             let key: Option<Vec<Step<'_>>> = s.key.map(Iterator::collect);
             match s.log {
@@ -86,6 +87,8 @@ pub fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
                 }
                 None => put_sub(&mut out, s.sub, &s.resource, s.selector, s.mode, s.group, &cursor, key.as_deref())?,
             }
+            // Its writers put none: the client's codec is the one that asks.
+            out[1] = u8::from(fresh);
         }
         SNAP => {
             let s = flow::snap(msg.flags, msg.body, &mut keys)?;

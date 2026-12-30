@@ -829,7 +829,7 @@ fn each_refusal_is_named() {
         (PING, 0x10),
         (ASK, 2),
         (ANSWER, 0x20),
-        (SUB, 1),
+        (SUB, 2),
         (SNAP, 16),
         (DELTA, 1),
         (END, 0x80),
@@ -1070,6 +1070,16 @@ fn each_refusal_is_named() {
         msg(SUB, 0, &b)
     };
     assert!(again(&sub(1, 1, &[0], &[])).is_ok());
+    // Flag bit 0, fresh (V5-107), beside a one-time read alone.
+    let fresh = |mut m: Vec<u8>| {
+        m[1] = flow::FRESH;
+        m
+    };
+    assert!(again(&fresh(sub(3, 1, &[0], &[1, 1, 1, b'a']))).is_ok());
+    cases.push((fresh(sub(1, 1, &[0], &[])), Refused::BadFlags));
+    cases.push((fresh(sub(1, 2, &[0], &[])), Refused::BadFlags));
+    cases.push((fresh(sub(2, 1, &[0], &[1, 1, 1, b'a'])), Refused::BadFlags));
+    cases.push((fresh(sub(4, 2, &[0], &[0, 0, 0, 0])), Refused::BadFlags));
     cases.push((sub(4, 1, &[0], &[]), Refused::BadCode));
     // A partition's link (V5-49 item 3): state mode, its key, its cursor
     // its one slot or none; its log read is not built, and a cursor of two

@@ -21,7 +21,7 @@ fn read(b: &[u8], keys: &mut Keys) -> Result<(), Refused> {
         PING => link::ping(m.flags, m.body).map(|_| ()),
         ASK => ask::ask(m.flags, m.body, keys).map(|_| ()),
         ANSWER => answer::answer(m.flags, m.body, keys).map(|_| ()),
-        SUB => flow::sub(m.body).map(|_| ()),
+        SUB => flow::sub(m.body)?.fresh(m.flags).map(|_| ()),
         SNAP => flow::snap(m.flags, m.body, keys).map(|_| ()),
         DELTA => flow::delta(m.body, keys).map(|_| ()),
         END => flow::end(m.body).map(|_| ()),

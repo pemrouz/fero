@@ -22,7 +22,8 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
     sub({ selector: PARTITION, key: ['eu'] }), sub({ selector: PARTITION, key: ['eu'], cursor: [at(4095, 2, 9)] }),
     // A one-time read's cursor may name many slots; only a partition's link holds one at most.
     sub({ selector: ONE_READ, key: ['u1'], cursor: [at(3, 0, 1), at(9, 0, 1)] }),
-  ]) assert.deepEqual(again(putSub, (_, b) => readSub(b), s), s)
+    sub({ selector: ONE_READ, key: ['u1'], cursor: [at(3, 0, 1)], fresh: true }),
+  ]) assert.deepEqual(again(putSub, (f, b) => readSub(b, f), s), s)
   const cases: [Sub, Why, string][] = [
     [sub({ selector: 4 }), 'BadCode', 'selector 4'],
     [sub({ selector: PARTITION, key: ['eu'], mode: LOG }), 'BadCode', 'a partition\'s link in log mode'],
@@ -47,12 +48,21 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
     [sub({ cursor: [at(9, 0, 1), at(3, 0, 1)] }), 'BadCursor', 'slots that fall'],
     [sub({ sub: 2 ** 53 }), 'UnsafeNumber', 'a sub number past 2^53'],
     [sub({ sub: 2 ** 53, selector: 4 }), 'BadCode', 'wire\'s name before UnsafeNumber'],
+    [sub({ fresh: true }), 'BadFlags', 'a whole resource asked fresh'],
+    [sub({ selector: PARTITION, key: ['eu'], fresh: true }), 'BadFlags', 'a partition\'s link asked fresh'],
+    [sub({ sub: 2 ** 53, mode: LOG, fresh: true }), 'BadFlags', 'a log asked fresh, before UnsafeNumber'],
   ]
   for (const [s, why, what] of cases) putRefuses(putSub, s, why, what)
   // The read: the selector and mode, then the cursor, then the key, then nothing after.
   const body = (selmode: string, rest: string): Uint8Array => bytes('01' + '07'.repeat(16) + selmode + '0000' + rest)
   refuses(() => readSub(body('0401', '00')), 'BadCode')
   refuses(() => readSub(body('0302', '00' + '0101027531')), 'BadCode')
+  // Flag bit 0, fresh, beside a one-time read alone; no other bit.
+  refuses(() => readSub(body('0301', '00' + '0101027531'), 2), 'BadFlags')
+  for (const [selmode, rest] of [['0101', '00'], ['0102', '00'], ['0201', '00' + '0101027531'], ['0402', '00' + '00000000']] as const) {
+    readSub(body(selmode, rest))
+    refuses(() => readSub(body(selmode, rest), 1), 'BadFlags')
+  }
   refuses(() => readSub(body('0202', '00' + '0101027531')), 'BadCode')
   // A partition's link (selector 2): a cursor of one slot at most, checked as it is read, before
   // the key, as wire checks it; a one-time read's cursor may name many.

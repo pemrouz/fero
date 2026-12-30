@@ -467,7 +467,7 @@ One link joins a pair of machines and serves every group and resource they share
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | verb | `u8` | Section 11.1 | S (20 verbs; slice 2's draft adds 7), P (codes) |
-| 2 | flags | `u8` | By verb. A bit a verb does not name must be zero: a message with one does not decode (`links.3`). A `SUB` names none in slice 1; a `SNAP` names bits 0 to 3 (7.6 field 3) | P |
+| 2 | flags | `u8` | By verb. A bit a verb does not name must be zero: a message with one does not decode (`links.3`). A `SUB` names bit 0 (7.6 field 3), a `SNAP` bits 0 to 3 | P |
 | 3 | length | `u32` | Bytes of the body. Fixed size, so it can be filled in last | P |
 | 4 | body | by verb | Sections 7.3 to 7.6 | |
 
@@ -626,8 +626,8 @@ Slice 1 builds three selectors: the whole resource, one partition (since V5-49 i
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | sub number | `varint` | This link's count of its subscriptions. Later frames name it | N |
-| 2 | resource id | `id16` | Which resource. In slice 1 no resource check rides a `SUB`: a hint `ASK` goes first on a new link (7.5 field 4), and a `SUB` with a flag bit set does not decode (`links.3`) | S (field) |
-| 3 | selector kind | `u8` | Section 11.8: the whole resource, a partition, and later kinds | S (the kinds), P (codes) |
+| 2 | resource id | `id16` | Which resource. In slice 1 no resource check rides a `SUB`: a hint `ASK` goes first on a new link (7.5 field 4) | S (field) |
+| 3 | selector kind | `u8` | Section 11.8. Flag bit 0, `fresh` (V5-107), beside kind 3 alone, or the message does not decode: the leader answers at or past Raft's read index (`get.3`) | S (the kinds), P (codes) |
 | 4 | mode | `u8` | 1 `state`: a picture, then changes. 2 `log`: records from a place, by selector 1 in the server's own process (10.1 call 3), by 4 over a link. Selectors 2 and 3 are state mode alone, 4 log mode alone: another pair does not decode. Only a place the log no longer holds ends `expired` | S (a mode), P (codes) |
 | 5 | group number | `u16` | Which group's part of the resource this link serves | N, question 6 |
 | 6 | cursor | as 3.3 fields 4 to 6 | Where the reader is. Empty for "from now". For a partition (kind 2), it names the partition's slot alone: a cursor of two or more slots does not decode, refused as the cursor is read, before field 7's key. A slot that is not the key's slot decodes; the server ends that `SUB` `bad-cursor`, as a one-time read of a partition not the group's | S |

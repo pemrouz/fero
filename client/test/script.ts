@@ -311,7 +311,7 @@ export class Script {
       }
       if (m.verb === SUB || m.verb === END || m.verb === CREDIT) {
         if (end.hello === null) throw new Error('the client sent a live link\'s message before its HELLO')
-        if (m.verb === SUB) this.#sub(link, end, readSub(m.body))
+        if (m.verb === SUB) this.#sub(link, end, readSub(m.body, m.flags))
         else if (m.verb === END) this.#unsub(link, end, readEnd(m.body))
         else this.credits.push({ link, address: end.address, ...readCredit(m.body), subs: this.subs.filter((x) => x.link === link).length })
         continue

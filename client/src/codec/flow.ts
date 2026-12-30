@@ -3,7 +3,8 @@
 // **SUB**: the sub number (varint), the resource id (id16), the selector kind (u8), the mode
 // (u8), the group number (u16), the cursor's slots (3.3 fields 4 to 6, empty for "from now"),
 // then the selector's body: for kinds 2 and 3, a partition's key as 5.1's row-key list of exactly
-// one step, the partition (`record-key.1`; BadCount for more); for kind 4, a log read's. No flag.
+// one step, the partition (`record-key.1`; BadCount for more); for kind 4, a log read's. Flag bit 0, `fresh`, asks a
+// one-time read of the partition's leader, and stands beside kind 3 alone (V5-107).
 // Selector kinds read here (11.8): 1 the whole resource, 2 one partition's link (since V5-49 item
 // 3), 3 a one-time read and 4 a log read over a link; modes 1 `state` and 2 `log`. Kinds 2 and 3
 // are state mode alone, kind 4 log mode alone (BadCode otherwise); kind 1 in log mode is the
@@ -102,7 +103,7 @@ const END_CODES: readonly number[] = [MOVED, EXPIRED, RETRY, END_CODE, BACKPRESS
  * partition's, one step, for kinds 2 and 3; `log` is kind 4's body, and there only.
  */
 export interface Sub {
-  sub: number, resource: Uint8Array, selector: number, mode: number, group: number, cursor: SlotAt[], key: Step[] | null, log?: LogRead
+  sub: number, resource: Uint8Array, selector: number, mode: number, group: number, cursor: SlotAt[], key: Step[] | null, log?: LogRead, fresh?: true
 }
 
 /** Where a log read starts (spec/LOG.md pick 1): after field 6's place (or now), all the log keeps, a version, a count back, a time. */
@@ -267,7 +268,7 @@ export const putRowKey = (w: Writer, key: readonly Step[]): void => {
 export const putSub = (w: Writer, s: Sub): void => {
   const start = w.n
   try {
-    const at = beginMessage(w, SUB, 0)
+    const at = beginMessage(w, SUB, s.fresh ? 1 : 0)
     const wide = isWide(s.sub, 'sub number')
     w.varint(wide ? 0 : s.sub)
     w.raw(checkId16(s.resource, 'resource id'))
@@ -294,6 +295,7 @@ export const putSub = (w: Writer, s: Sub): void => {
     } else if (s.log != null) {
       throw new Refused('Unencodable', `a log read's body on selector ${selector}`)
     }
+    if (s.fresh && selector !== ONE_READ) throw new Refused('BadFlags')
     if (wide || big) throw new Refused('UnsafeNumber', wide ? 'a sub number of 2^53 or more' : 'a count back or a time of 2^53 or more')
     endMessage(w, at)
   } catch (e) {
@@ -302,8 +304,9 @@ export const putSub = (w: Writer, s: Sub): void => {
   }
 }
 
-/** A SUB's body, read strictly. It has no flag in slice 1: the frame's walk refused any. */
-export const readSub = (body: Uint8Array): Sub => {
+/** A SUB's body and flags, read strictly. */
+export const readSub = (body: Uint8Array, flags = 0): Sub => {
+  checkFlags(SUB, flags)
   const r = new Reader(body)
   const sub = r.varintOrBig()
   const resource = readId16(r)
@@ -318,8 +321,9 @@ export const readSub = (body: Uint8Array): Sub => {
   const key = selector === PARTITION || selector === ONE_READ ? readPartitionKey(r) : null
   const log = selector === LOG_READ ? readLogRead(r, cursor.length > 0) : null
   if (!r.done()) throw new Refused('Trailing')
+  if (flags !== 0 && selector !== ONE_READ) throw new Refused('BadFlags')
   if (!(sub < SAFE_END)) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
-  if (log === null) return { sub, resource, selector, mode, group, cursor, key }
+  if (log === null) return { sub, resource, selector, mode, group, cursor, key, ...(flags === 0 ? {} : { fresh: true as const }) }
   if (wideLog(log)) throw new Refused('UnsafeNumber', 'a count back or a time of 2^53 or more')
   return { sub, resource, selector, mode, group, cursor, key, log }
 }

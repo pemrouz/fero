@@ -39,7 +39,7 @@ const says = (b: Uint8Array): string => {
       case LISTING: readListing(m.body); break
       case ASK: readAsk(m.flags, m.body); break
       case ANSWER: readAnswer(m.flags, m.body); break
-      case SUB: readSub(m.body); break
+      case SUB: readSub(m.body, m.flags); break
       case SNAP: readSnap(m.flags, m.body); break
       case DELTA: readDelta(m.body); break
       default: readEnd(m.body)
