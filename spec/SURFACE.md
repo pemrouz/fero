@@ -134,22 +134,7 @@ The fold version is to be `data`'s build digest (`fold-version.2`, `data-contrac
 **Built** (5.20). Pick 6: a reader over a link is served as one in a server's own process is, from `flow`'s ring and below its floor from the group's log, by a `SUB` in mode 2 with selector 4 (SHAPES 11.8).
 ### 2.5 Reads
 
-**Built, in part.** A version comes with every read of a row (5.5): `get({ version: true })`, each entry of a commit's diff, and `c.version` on a link inside one partition. Without it an app had to keep a mirror resource only to learn a row's version. client/DESIGN.md 2.11 lists what each read refuses today.
-
-**Not built yet:**
-- **`get({ fresh: true })`** (`get.3`) goes to the partition's leader and answers after a read index, once the leader's fold has reached it (`raft-readindex.4`). A server's own main thread can already ask for this fresh point (call 9, server DESIGN 2.13). A remote client's form is a flag on its one-time read (section 3 item 6).
-- **`get({ when: test })`** (`get.4`) holds the partition live until the test passes, then reads and lets go. Its signal or timeout ends the wait with `aborted`. **`get({ version: true })` on the root** is refused until its answer is settled (7.2 item 12).
-- **`at(...keys)`** (`lens.4` to `.6`) builds a lens with no Proxy. A number becomes its text; another kind of key, or `__proto__`, is `bad-key`. A step into an array by a name is `bad-path` when it is read. `String(lens)` already gives the path.
-- **The state rule** (`state-rule.1`): one rule for what a write gives every state form.
-- **`connect`** (`connect.4`, `.7`, `.8`, `.10`): a loop over it, which merges the changes since the last turn; `closed` rejecting with its code at an end that is not the app's own, with one line printed when nobody reads it (today it stays unsettled then); `aborted` for a signal before the first picture.
-- **How a link ends** (`link-ends.2`, `.3`, `.5` to `.7`): every end safe to run twice; `until`, only for a thing that can say it has closed, else `bad-target`; one listener for a signal, however many links name it; in development, one line that names a lost link nothing can end; `ended` for a read of a partition's value after its link's end.
-- **Sharing** (`share.2`, `.3`): the unsubscribe sent `linger.ms` after the last link ends (today it goes at once); under a hold given as a size, closed selections kept for a resume, and never read from.
-- **Left of `connect()`** (`line.1`, `.2`) only plain data may stand, else `unencodable`. An operator over every row, on a process that does not hold them, is `not-held`, and its hint names the two ways.
-- **The open** (`open.3` to `.5`). With `hold: 'all'` it resolves once every group's first picture is folded. With no server within `connect.wait` it prints who is missing and resolves anyway: writes and `get()`s wait, and nothing reads as empty. A resource key unlike the stored one is `config-differs`.
-- **A group that is down** (`selection.6`): a read over every row waits, and health names the group.
-- **A cursor** that is not one, or that names another resource or an earlier one of its name, is `bad-cursor` (`subscribe.35`). The half on slot epochs waits for slice 3.
-
-Already so in the code: positions are made only when read (`connect.9`); links on one selection share one `SUB`, one decode and one fold (`share.1`, under `hold.1`'s marker); a link on a field skips a value that is `Object.is` the last (`state-rule.2`); and a `get` whose first argument is not options (`get.5`) and a `connect` whose callback is not a function (`connect.6`) are refused `bad-arg`.
+**Built, in part**: a version with every read of a row (5.5). The rest is A7's, framed on a page of its own, [READS.md](READS.md) (5.21): `get({ fresh })` and `get({ when })`, `at()`, the state rule, the loop over `connect()`, how a link ends, sharing, left of `connect()`, the open, a group that is down, and a cursor.
 
 ### 2.6 Writes at any path
 
@@ -905,6 +890,10 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 On a page of its own, [LOG.md](LOG.md): A6's frame, with its picks, tests and lines under the same numbers.
 
+### 5.21 Reads
+
+On a page of its own, [READS.md](READS.md): A7's frame, with its picks, tests and lines. None of it is built yet.
+
 
 ## 6. Order of work
 
@@ -936,7 +925,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
 | A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
 | A6 | the log world's last red seeds (7.3 items 39, 41, 42) | `log` whole, then kept | the owner |
-| A7 | reads, but for the versions of 5.5 (2.5) | the client's tables; `fresh` at a leader | A6, AD; slice 2's settings record for `open.5` |
+| A7 | reads, but for the versions of 5.5 (5.21): A7a, the client's; A7b, `fresh` at a leader | the client's tables; `fresh` at a leader | A6, AD; for A7b, 7.3 item 43; slice 2's settings record for `open.5` |
 | A8 | `methods-only` by the server that receives the write (7.2 item 22); a row past 64 MiB refused where it is issued (`write-surface.4`'s row half, 5.10); a write's `timeout` option (2.6) | the client's and the server's tables | A9's method table |
 | A9 | methods in full (2.7): the method table; reads, `touch`, `set(fn)` and own-group room writes in a handler (7.2 items 20 and 28); `ctx.now()` and `ctx.id()`; the run's stream; leases. Then a method on a row or a partition as a step (2.17) | `methods` for TEST-09; J12, the server page's test of `ctx.now()` and `ctx.id()`; `steps` and `alone` | A7; for the step, A4's hold and AN |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
@@ -948,7 +937,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A16 | the ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | A1 to A15 |
 | A17 | the slice's end: each rule's switch turns a named test red, for at least 85 % of them (section 4); the map, the simplify review | the pins on the laptop, and every earlier pin again | all |
 
-A6 is next: A7 and A9 wait on it. A9 can be built in two halves: 2.7 first, and the step (2.17) once A4 is in. A2 and A5 need nothing of each other. A12 can run beside A6 to A9, and A15 beside A10 to A14 once A9 is done.
+A7 is next (5.21), A7a first: A9 and A10 wait on it. A9 can be built in two halves: 2.7 first, and the step (2.17) once A4 is in. A2 and A5 need nothing of each other. A12 can run beside A6 to A9, and A15 beside A10 to A14 once A9 is done.
 
 ## 7. Risks, open points and owner points
 
@@ -970,7 +959,6 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
 - **8. How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
 - **9. Where `ctx.now()`'s time comes from on a real tape** (2.7): the last tick's time before the take, if a real tape's ticks carry it, else the take's own. Closes at A9's frame, before J12's run.
-- **12. What `get({ version: true })` answers on the root.** API.md allows it on every lens and does not say what the root gives. Until it is built it is `bad-arg`, its hint saying it is not built on the root yet (5.5 pick 3). Closes at A7's frame. An answer that is a new name or value users read goes to 7.3.
 - **13. `shape-rule.1`, not built yet.** A field write whose parent is missing is to be refused `absent-path`. The kernel, the simulator's plain model (`crates/sim/src/beside/plain.rs`) and the kernel's event tables learn it in one change. The seed lines then move once, and are read against a reading written before that run.
 - **17. A merge as a batch's item, not built yet**: left out at the judge, `bad-arg` where it is issued. The way: the judge expands it inside the batch's own undo, and the batch's answer list gives it one entry, its last record's version. Closes before A16's tour.
 - **18. A room write walks every row of its group**, as does a server's read of one partition, since no index goes from a partition to its rows. It is not timed. Closes before any bar reads a room write: an index by partition that the apply keeps, or a reading that shows the walk is cheap enough at the sizes the owner names.
@@ -989,6 +977,7 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).
+- **12.** The root's `get({ version: true })`: an owner point now (7.3 item 44).
 - **4.** A start by time before group segments: a search over the group's log (5.20 pick 6).
 - **2.** The grant's first rule (5.19 picks 7 and 11).
 - **14.** The rules no world draws are pinned `undrawn` (`crates/sim-run/tests/kernel.rs`), each biting in the kernel's own tests.
@@ -1045,6 +1034,12 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **40. A version a server's fold has not reached** (LOG.md pick 3, `subscribe.2`). A node behind the commit that gave it cannot tell it from one past its slot's last change. Built: `retry`, as for a cursor past the fold: `ack.version` opens once a node has it, and a version no commit gave is retried, never `bad-position`. The other way needs the group's last place, which `flow` is not told. Before A7.
 - **41. A reader the cut passes** (LOG.md pick 6, `log-exact`). One with a small window and a slow loop, which the cut passes, ends `expired`, as V5-49 item 4 says; `log-exact` judges an `expired` by the start alone, so calls it red. Built: red. Other way: a looser check, true where the cut took a batch past the reader's place. Before the log world's seeds are kept.
 - **42. A reader sent again below a row** (LOG.md pick 6, `log-exact`). Sent again from its cursor after a lost link, it may meet a later now and walk for the lens's whole value, which the cut may have taken: then it ends `expired`, as pick 6 says. `log-exact` judges a walk by each open's first `SUB` alone, so calls it red (seed 195 under one). Built: red. Other ways: a looser check, or the client keeping the value across a send again (a byte shape). Before the log world's seeds are kept.
+- **43. The byte that asks a fresh read** ([READS.md](READS.md) pick 1, which gives each way's cost). Lean: a `SUB` flag, bit 0, legal beside selector 3 alone. Other ways: selector 11, with selector 3's body; no byte, every one-time read waiting for a read index, which costs every remote `get()` a heartbeat round; a write as a barrier, rejected. Before A7b.
+- **44. What `get({ version: true })` gives on the root** (was 7.2 item 12). API.md allows it on every lens and does not say. Built: `bad-arg`, its hint saying it is not built on the root yet (5.5 pick 3). Lean: `bad-arg` for good, its hint naming a row's `get({ version: true })`. Other ways: `{ value, cursor }`, the whole's cursor text, which `changes({ from })` takes; or each row's version, a second object as large as the keys. Before A7a's step 4.
+- **45. How a process knows it is in development, and the words of its line** (READS.md pick 14). Lean: `process.env.NODE_ENV` is not `'production'`, read once by `server/config.ts`; off in a browser until A12 says how a page asks. Other ways: a key, or always on, since it only prints. The words, the builder's: "fero: a link on `<path>` was collected while open, with no signal, until or parent; it still runs. End it with disconnect(), a signal or until." Before A7a's step 13.
+- **46. A7's keys** (READS.md picks 15 to 17): `linger.ms` and `connect.wait`, with API.md 9's names, defaults and layers. Lean ranges, new: `linger.ms` whole ms from 0 (the unsubscribe at once) to 60,000; `connect.wait` a Duration from 100 ms to 10 min, in a flag or a variable as a Duration's text. And a hold's size: a Size's text, as a credit's (`'200MB'`; 1MB is 1,048,576 bytes), from 1MB. Before A7a's step 9.
+- **47. What `ready` and `closed` give at an end** (READS.md pick 10). Lean: `ready` rejects `aborted` at any end by the app before the first picture, not only a signal's, so `await h.ready` never waits for good; `closed` rejects `ended` at a stop with no code, as a one-time read does. Other way: `ready` stays unsettled after a `disconnect()`, as today. Before A7a's step 6.
+- **48. A7's words**, the builder's, read by the owner as items 18, 19, 21 and 35 are: the hints and details of `at()`'s `bad-key`, `lens.6`'s `bad-path`, `get`'s option refusals, `when`'s `aborted`, `until`'s `bad-target`, `line.2`'s `not-held`, `line.1`'s `unencodable`, the open's line naming who is missing, and the fault line of a `closed` never read. Before A16.
 
 Answered, and cited by number: 1, steps beside slice 2 (V5-66); 32, a write's grant in each answer (V5-99); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72).
 
@@ -1055,7 +1050,7 @@ Still to make, each with its step:
 - **server/DESIGN.md**: J12 gets its site (A9).
 - **[RECORDER](RECORDER.md) 2.8**: a run's stream drawn from its call, a live tape's call, and reads stepped as the replay walks (A9).
 - **client/DESIGN.md 2.11**: each line of its list of what is left out goes as its step lands.
-- **`tools/walls.mjs` (wall 7), `tools/clock-lint.mjs` and client/DESIGN.md 1** forbid `FinalizationRegistry`, which `link-ends.6`'s line in development needs. Either one file may name it, or the rule changes, which is a card (A7).
+- **`tools/walls.mjs` (wall 7), `tools/clock-lint.mjs` and client/DESIGN.md 1** forbid `FinalizationRegistry`, which `link-ends.6`'s line in development needs. Either one file may name it, as READS.md pick 14 takes, or the rule changes, which is a card (A7).
 - **`tools/walls.mjs`** and CLAUDE.md's layout: the `debug/` folder (A15).
 - **API.md 6**: `LogLens.set` takes `PlainOpts`, whose `ttl` and `while` a stream refuses (5.18 pick 3). Narrowing the type is the owner's.
 
