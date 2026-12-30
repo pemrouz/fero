@@ -348,34 +348,28 @@ class Turn {
 type Next = IteratorResult<readonly [unknown, Turn], undefined>
 const DONE: Next = Object.freeze({ done: true, value: undefined })
 
-/** A row changed twice or more since the last turn: its first `prev`, and its last entry. */
-class Merged {
-  readonly prev: unknown
-  last: Entry
-  constructor(prev: unknown, last: Entry) { this.prev = prev; this.last = last }
-}
+/** A row's changes since the last turn, past one commit: its first `prev` and its last entry. */
+interface Span { readonly prev: unknown, last: Entry }
 
-/** A row's change since the last turn: its first entry, kept as it came, or past one, merged. */
-const merge = (rows: Map<string, Entry | Merged>, e: Entry): void => {
+const merge = (rows: Map<string, Span>, e: Entry): void => {
   const was = rows.get(e.key)
-  if (was === undefined) rows.set(e.key, e)
-  else if (was instanceof Merged) was.last = e
-  else rows.set(e.key, new Merged(was.prev, e))
+  if (was === undefined) rows.set(e.key, { prev: e.prev, last: e })
+  else was.last = e
 }
 
 /**
  * The turn's entries (`connect.4`): a row changed once keeps its entry; one changed again is the
  * first `prev` and the last row, and an add then a remove leave none. Off, it keeps its last entry.
  */
-const merged = (rows: Map<string, Entry | Merged>): readonly Entry[] => {
+const merged = (rows: Map<string, Span>): readonly Entry[] => {
   const out: Entry[] = []
-  for (const x of rows.values()) {
-    if (!(x instanceof Merged)) {
-      out.push(x)
+  for (const { prev: first, last: e } of rows.values()) {
+    const prev = rule('connect.4', on, false) ? first : e.prev
+    // A row changed once, or back to its first prev, keeps its last entry: a new one would say the same.
+    if (Object.is(prev, e.prev)) {
+      out.push(e)
       continue
     }
-    const e = x.last
-    const prev = rule('connect.4', on, false) ? x.prev : e.prev
     if (prev === undefined && e.row === undefined) continue
     const type = prev === undefined ? 'add' : e.row === undefined ? 'remove' : 'update'
     out.push(Object.freeze({ type, key: e.key, partition: e.partition, row: e.row, prev, version: e.version }))
@@ -394,11 +388,10 @@ const merged = (rows: Map<string, Entry | Merged>): readonly Entry[] => {
  */
 class Loop implements AsyncIterableIterator<readonly [unknown, Turn], undefined> {
   readonly #link: LiveLink
-  /** The changes since the last turn: none, one commit as it came, or merged a row. */
-  #one: Commit | null = null
-  #rows: Map<string, Entry | Merged> | null = null
-  /** The last commit taken: its time, version and cursor are the turn's. */
+  /** The last commit since the last turn, none once the turn is made: its time, version and cursor are the turn's. */
   #last: Commit | null = null
+  /** Past one commit, the changes merged a row; with one, its diff is the turn's, as it came. */
+  #rows: Map<string, Span> | null = null
   /** The changes held start at the picture: the next turn is the first. */
   #first = false
   #value: unknown = undefined
@@ -414,18 +407,14 @@ class Loop implements AsyncIterableIterator<readonly [unknown, Turn], undefined>
 
   take(v: unknown, c: Commit): void {
     this.#value = v
-    this.#last = c
     if (c.first) this.#first = true
-    if (this.#rows !== null) {
-      for (const e of c.diff) merge(this.#rows, e)
-    } else if (this.#one === null) {
-      this.#one = c
-    } else {
-      const rows = this.#rows = new Map()
-      for (const e of this.#one.diff) rows.set(e.key, e)
-      for (const e of c.diff) merge(rows, e)
-      this.#one = null
+    const was = this.#last
+    this.#last = c
+    if (was !== null && this.#rows === null) {
+      this.#rows = new Map()
+      for (const e of was.diff) merge(this.#rows, e)
     }
+    if (this.#rows !== null) for (const e of c.diff) merge(this.#rows, e)
     if (this.#waits.length > 0 && !this.#due) {
       this.#due = true
       queueMicrotask(() => {
@@ -439,17 +428,17 @@ class Loop implements AsyncIterableIterator<readonly [unknown, Turn], undefined>
   /** The next turn, made from the changes held; none where they give none. */
   #turn(): readonly [unknown, Turn] | null {
     const last = this.#last
-    if (last === null || (this.#one === null && this.#rows === null)) return null
-    const diff = this.#one?.diff ?? merged(this.#rows as Map<string, Entry | Merged>)
+    if (last === null) return null
+    const diff = this.#rows === null ? last.diff : merged(this.#rows)
     if (!this.#first) {
       if (diff.length === 0) {
-        this.#one = this.#rows = null
+        this.#last = this.#rows = null
         return null
       }
       if (!moved(this.#link.path, this.#turned, this.#value)) return null
     }
     const t = [this.#value, new Turn(this.#first, diff, last)] as const
-    this.#one = this.#rows = null
+    this.#last = this.#rows = null
     this.#first = false
     this.#turned = this.#value
     return t
@@ -457,7 +446,7 @@ class Loop implements AsyncIterableIterator<readonly [unknown, Turn], undefined>
 
   ended(why: Error | null): void {
     this.#done = true
-    this.#one = this.#rows = null
+    this.#last = this.#rows = null
     const waits = this.#waits
     this.#waits = []
     if (waits.length === 0) this.#why = why
