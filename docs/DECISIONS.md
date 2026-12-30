@@ -1254,3 +1254,13 @@ Decision: where no record made the commit, `c.recs()` gives each row there as a 
 
 Consequences:
 - An app that replays records needs no case for a first commit or a skip: replaying them gives the rows the commit holds.
+
+## V5-103 — `changes()` holds this process's writes only where a reader starts or ends at now (2026-12-30; the owner's answer to SURFACE 7.3 item 38's first point, the lean)
+
+Context: API.md had every open `changes()` hold this process's later writes to its selection until the server answered it (`changes.1`), so the reader sees them. A start at a cursor, `'earliest'`, a version or a time is a place fixed at the call: the reader reads on from it to the log's end and sees those writes anyway, while a long search for its start held them toward their deadline. "Now" is fixed only when the `SUB` reaches the server, and a write sent after the call can reach its group's leader first by another link. The ways were: hold for every reader, as API.md had it; hold only where a group's part starts or ends at now; or hold none and let the reader read back from before each of this process's writes that landed first.
+
+Decision: a write waits only for the first `SNAP` of a reader's part in the write's group that starts at now (`'latest'`, a count back, a cursor naming none of the group's slots) or ends at now (`'latest'`, a cursor naming none); a reader whose promise of a cursor is not in yet holds every write to its selection.
+
+Consequences:
+- A reader from a fixed place, and a write to another group than the part not yet open, wait for nothing.
+- Holding none was not taken: a write whose answer never comes (it ends `unknown` after a link fault) may have committed before the reader's now, and nothing would tell the reader where, so it would miss it without an error.

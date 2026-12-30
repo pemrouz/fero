@@ -583,7 +583,7 @@ The client's half of [spec/LOG.md](../spec/LOG.md) (SURFACE 5.20), picks 9 to 13
 
 **The bound.** The client holds a reader's window and one message: a message's bytes are freed once the loop has taken its entries, a `SNAP`'s and an `END`'s at once, and a drain puts the sub's `CREDIT` of them once they reach a quarter of the window.
 
-**The write hold** (`changes.1`, pick 9). A write issued while a reader of its slot (any slot, for a reader of the root) has not had its first `SNAP` waits unsent, in the state `new`, until every such reader is open or ended, so the reader sees it. The readers are taken at the write's issue; a later reader holds no write already issued.
+**The write hold** (`changes.1`, pick 9, V5-103). A write issued while a reader of its slot (any slot, for a reader of the root) waits for the first `SNAP` of a part that starts or ends at now in the write's group waits unsent, in the state `new`, until each such part is open or ended, so the reader sees it, and an end at now leaves it out. A part starts at now from `'latest'`, a count back, or a cursor naming none of its group's slots; it ends at now at `'latest'`, or at a cursor naming none. A reader whose promise of a cursor is not in yet holds every write to its selection. The readers are taken at the write's issue; a later reader holds no write already issued.
 
 **The line's gate** (`srchi-marks.13`'s reader, pick 13). An entry names its reader. A reader whose entry is the `from` of a marked write that waits in line (2.3, "The line") gives nothing more until the line is short; other readers go on.
 
