@@ -33,7 +33,7 @@ Each file's head has its fields, its legal form and what it refuses.
 | `answer.rs` | an `ANSWER`, and the resource check's answer | 7.5 |
 | `flow.rs` | `SUB`, `SNAP`, `DELTA`, `END` | 7.6 |
 | **Disk, and the line to JavaScript** | | |
-| `file.rs`, `boot.rs` | the header each binary file starts with; the boot record | 6.2 |
+| `file.rs` | the header each binary file starts with | 6.2 |
 | `journal.rs`, `rows.rs` | a journal segment and its rows; repair, install and member change rows | 6.3 to 6.7 |
 | `snapshot.rs`, `groupseg.rs` | a local snapshot; a group's own segment | 6.8, 6.9, 9 |
 | `ids.rs`, `marks.rs` | the resource id files; a copy's bad marks and unsure mark | 6.10 to 6.12 |
@@ -71,7 +71,7 @@ First the meaning, after `= `. Then hex bytes, each line with `#` and its SHAPES
 | `frame-`, `msg-`, `cursor-` | `golden_link.rs` | the client's codec |
 | `raft-` | `golden_link.rs` | none |
 | `tape-` | `tape.rs` | the world's, for line calls |
-| `again-`, `boot-`, `journal-` | `again.rs` (keeps no list), `boot.rs`, `journal.rs` | none |
+| `again-`, `journal-` | `again.rs` (keeps no list), `journal.rs` | none |
 | `heal-` | `golden_heal.rs` | none |
 
 Run the second readers too. A new `form` fails the plain codec's test until its `ELSEWHERE` lists it, and a new value, text or varint moves a count in the world's test.

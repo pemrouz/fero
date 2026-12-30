@@ -233,8 +233,6 @@ const ELSEWHERE: &[&str] = &[
     "bad-again-",   // tests/again.rs
     "journal-",     // tests/journal.rs: a journal segment and its rows (SHAPES 6.3, 6.6)
     "bad-journal-", // tests/journal.rs
-    "boot-",        // tests/boot.rs: the boot record (SHAPES 6.2)
-    "bad-boot-",    // tests/boot.rs
     "heal-",        // tests/golden_heal.rs: slice 2's new shapes (spec/HEAL.md 6, step GW)
     "bad-heal-",    // tests/golden_heal.rs
 ];

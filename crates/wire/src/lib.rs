@@ -29,7 +29,6 @@ pub mod again;
 pub mod answer;
 pub mod ask;
 pub mod batch;
-pub mod boot;
 pub mod change;
 pub mod code;
 pub mod crc;
