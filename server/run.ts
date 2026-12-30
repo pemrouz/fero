@@ -215,7 +215,7 @@ export class Run {
 
   constructor(place: Place) {
     this.place = place
-    this.#asker = { group: place.group, called: () => this.#called(), held: 0, reads: 0, given: place.given }
+    this.#asker = { called: () => this.#called(), held: 0, reads: 0, given: place.given }
   }
 
   /** Ends the run at once with `code`, its handler never called: no such `method`, or one not called there. */
@@ -419,8 +419,7 @@ export class Run {
     this.#asks.push(handle)
     runSetFn(name, key.text, key.path.length > 0, fn, {
       read: () => this.#get(at, [{ version: true }], this.#whole),
-      // A refusal comes once what it was judged on has committed (`writer-judging.2`), so this
-      // copy holds its `current` where it leads, and waits for it in the read where it follows.
+      // The read itself waits until this copy holds the refusal's `current` (reads.ts).
       wait: () => false,
       write: (value, cond, told) => {
         const h = this.#write(at, 'update', value, { if: cond }, true)
@@ -600,6 +599,9 @@ export class Run {
     const m = this.#sent.get(number)
     if (m === undefined) return false
     this.#sent.delete(number)
+    // The copy may not hold it yet, and the handler's next read is not behind it (`positions.2`).
+    const at = said.version ?? said.current
+    if (at !== null) this.place.copy()?.tell(m.key[0] as string, at)
     if (m.whole !== null) {
       this.#wholeAnswered(m, said)
       return true

@@ -14,6 +14,8 @@ import { slotOfText } from '../../client/src/codec/slot.ts'
 
 /** A row of `P1`'s slot, and not `P1`. */
 const BESIDE = ((): string => { for (let k = 0; ; k++) if (`q${k}` !== P1 && slotOfText(`q${k}`) === slotOfText(P1)) return `q${k}` })()
+/** A row of `P0`'s slot, and not `P0`. */
+const MINE = ((): string => { for (let k = 0; ; k++) if (`m${k}` !== P0 && slotOfText(`m${k}`) === slotOfText(P0)) return `m${k}` })()
 /** A row of `P1`'s group in another slot. */
 const APART = ((): string => { for (let k = 0; ; k++) if (slotOfText(`r${k}`) >= 2048 && slotOfText(`r${k}`) !== slotOfText(P1)) return `r${k}` })()
 
@@ -77,7 +79,7 @@ test('H2: where no record can say it, the point does: a row removed, another row
   }
 })
 
-test('H2: after a nested call the next read outside the run\'s group waits for a point, once; one of its own group does not', async () => {
+test('H2: after a nested call the next read waits for a point, once, in the run\'s own group too', async () => {
   const got: unknown[] = []
   await withRig(async (ctx) => {
     await (at(ctx, P1) as unknown as { other(): PromiseLike<unknown> }).other()
@@ -89,11 +91,51 @@ test('H2: after a nested call the next read outside the run\'s group waits for a
     x.rows.put(APART, 'a')
     const [c] = await x.start()
     await x.done(c)
-    assert.deepEqual([got, x.points], [['mine'], 1], 'the first of the other group waits')
-    await x.rowsCome([P1, 2])
-    assert.equal(got.length, 1)
+    assert.deepEqual([got, x.points], [[], 1], 'the first waits')
+    await x.rowsCome([P0, 'mine 2'])
+    assert.equal(got.length, 0)
     await x.point(1)
-    assert.deepEqual([got, x.points], [['mine', 'a', 2], 1])
+    assert.deepEqual([got, x.points], [['mine 2', 'a', 1], 1])
+  })
+})
+
+test('H2: a write handed in is answered before the copy that leads has it: the row, another row of its slot and a set(fn) wait for it; once it is here nothing asks a point', async () => {
+  const got: unknown[] = []
+  const add = (n: unknown): number => (n as number) + 1
+  await withRig(async (ctx) => {
+    await at(ctx, P0).set(2)
+    got.push('told')
+    got.push(await at(ctx, P0).get())
+    await at(ctx, P0).set(add)
+    got.push(await at(ctx, MINE).get())
+    const last = at(ctx, P0).set(9)
+    await last
+    got.push(await Promise.all([at(ctx, MINE).get(), root(ctx).get()]))
+  }, async (x) => {
+    x.rows.put(P0, 1) // seq 1
+    x.rows.put(MINE, 'm') // seq 2
+    await x.start()
+    await x.handed(1, true, 3)
+    assert.deepEqual([got, x.points], [['told'], 1], 'its own record is not here yet')
+    await x.rowsCome([P0, 2]) // seq 3
+    assert.deepEqual(got, ['told', 2])
+    x.step()
+    // Another writer was first: judged on sequence 4, which this copy has not applied.
+    await x.handed(2, false, 4)
+    assert.equal(x.step().hands.length, 0, 'no second write on the row of before')
+    await x.rowsCome([P0, 10]) // seq 4
+    const again = x.step().hands[0]
+    assert.deepEqual(again?.changes.map((c) => c.write.change.value), [11])
+    const points = x.points
+    await x.handed(3, true, 5, [P0, 11])
+    assert.deepEqual([got.slice(2), x.points], [['m'], points], 'the row written says it for its slot')
+    x.step()
+    await x.handed(4, true, 6)
+    assert.deepEqual([got.length, x.points], [3, points + 1], 'and until it is here, a point does')
+    await x.rowsCome([P0, 9]) // seq 6
+    assert.equal(got.length, 3, 'neither read is of that row')
+    await x.point(points + 1)
+    assert.deepEqual(got[3], ['m', { [P0]: 9, [MINE]: 'm' }])
   })
 })
 

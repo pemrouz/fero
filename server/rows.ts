@@ -98,6 +98,13 @@ export const rowOf = (room: Room, key: string): Row | null => {
   return { value, at }
 }
 
+/** The version of the row `key`, or null with no row there. */
+export const placeOf = (room: Room, key: string): Parts | null => {
+  const r = room.byKey(key)
+  r?.varint()
+  return r === null ? null : readPosition(r)
+}
+
 /** Every row, by its text key: a handler's `get()` on the root. */
 export const everyRow = (room: Room): Record<string, unknown> => rowsObject((put) => {
   room.pass((r) => {
