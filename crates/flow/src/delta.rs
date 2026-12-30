@@ -140,12 +140,11 @@ impl Links {
         if system {
             return;
         }
-        let touched = crate::ring::touched(&mut self.scratch);
         // The slots touched are read from this batch's records. Off, they
         // are the batch before's.
         let touched = rule!(
             "positions.1",
-            touched,
+            crate::ring::touched(&mut self.scratch),
             off = g.ring.end().checked_sub(1).and_then(|n| g.ring.get(n)).map_or_else(Vec::new, |e| e.touched.clone())
         );
         let mut made: Vec<Rc<Part>> = parts
