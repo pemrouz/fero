@@ -33,6 +33,7 @@ pub const ROWS: Table = &[
     ("two_voters_promote_the_second", two_voters_promote_the_second),
     ("a_two_machine_resource_promotes_its_one_learner", a_two_machine_resource_promotes_its_one_learner),
     ("a_third_machine_known_keeps_one_voter", a_third_machine_known_keeps_one_voter),
+    ("a_host_not_started_keeps_one_voter_until_it_is_gone", a_host_not_started_keeps_one_voter_until_it_is_gone),
     ("two_voters_step_back_while_a_gone_machine_is_listed", two_voters_step_back_while_a_gone_machine_is_listed),
     (
         "two_voters_rest_once_the_gone_machine_is_no_longer_listed",
@@ -278,6 +279,53 @@ fn a_third_machine_known_keeps_one_voter() -> Result<(), String> {
         ..founding()
     };
     expect(&w.says(C, FULL), Got::Rest)
+}
+
+/// HEAL 2.5, "Counting machines": `hosts` names `A`, `B` and `C` as `io`
+/// gives them to a dir that heard none, founding names no allowed hash,
+/// and `C` never starts, so it has no row. It counts while it is not gone:
+/// the group rests at one voter and a learner, and promotes `B` alone only
+/// once the table tells it gone, `evict.after` past the first tick.
+fn a_host_not_started_keeps_one_voter_until_it_is_gone() -> Result<(), String> {
+    let w = W {
+        voters: vec![A],
+        learners: vec![B],
+        placement: vec![A, B],
+        config_at: 4,
+        applied: 4,
+        commit: 4,
+        record: Some(updated(&[A], &[B], &[A, B], 4)),
+        ..founding()
+    };
+    let mut b = w.build();
+    let named = |l: u8, peer: u64, disk| Host { name: who(l).name, address: "", peer, disk };
+    let hosts = [named(A, peer(A), Some(who(A).disk)), named(B, 0, None), named(C, 0, None)];
+    let opts = members::Opts { me: who(A), address: "me:7000", hosts: &hosts, evict_ms: EVICT, dial_ms: AGAIN };
+    let (mut t, mut mfx) = (Machines::new(&opts), members::Fx::new());
+    t.tick(T0, &mut mfx);
+    t.up(1, who(B), T0 + 1_000, &mut mfx).map_err(|e| format!("B's HELLO refused: {e:?}"))?;
+    b.machines = t;
+    let options = [wire::value::OBJECT, 0];
+    let mut body = Vec::new();
+    put_settings(&mut body, &Settings { version: 1, options: &options, hashes: &[], gate: Gate::Open });
+    b.home = Home::new();
+    b.home.apply(1, &record(&body)).map_err(|e| format!("the settings: {e:?}"))?;
+    for (at, kind, v, l, p, of) in [
+        (1, GroupKind::Founding, &[A][..], &[][..], &[A][..], 0),
+        (2, GroupKind::FirstPlacement, &[], &[], &[A, B], 0),
+        (3, GroupKind::Update, &[A], &[B], &[A, B], 4),
+    ] {
+        b.home.apply(at, &group(0, kind, v, l, p, of)).map_err(|e| format!("a group record: {e:?}"))?;
+    }
+    let now = T0 + 5_000;
+    b.heal = Heal::new(OPTS);
+    b.heal.lead(4);
+    b.heal.answer(peer(B), 4, false, now);
+    same("C not started", b.step(now), Got::Rest)?;
+    b.machines_tick(T0 + EVICT + 1);
+    let now = T0 + EVICT + 2;
+    b.heal.answer(peer(B), 4, false, now);
+    same("C gone", b.step(now), Got::Promote(B))
 }
 
 /// Two voters, `A` and `B`, placed with `C`, which is not in the config.

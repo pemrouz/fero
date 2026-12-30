@@ -1210,7 +1210,8 @@ impl Heal {
     /// them are live (HEAL 2.5, "Counting machines"): the config's
     /// members, and each other machine not retiring, able to run an
     /// allowed hash, and not gone nor gone by a hint or listed by a
-    /// directory within `evict.after`; the live ones are those not gone.
+    /// directory within `evict.after`, and each host with no row yet; the
+    /// live ones are those not gone.
     ///
     /// The walk stops once three live machines are counted: then neither
     /// rule can hold, whatever the rest of the table says.
@@ -1232,6 +1233,14 @@ impl Heal {
             c.all += u64::from(live || timed);
             c.live += u64::from(live);
             c.timed |= timed;
+        }
+        // A host `hosts` names with no row yet counts as a row that said
+        // nothing would: live until the table tells it gone, and able to
+        // run a build only while every build is allowed.
+        if c.live < 3 && allowed.is_empty() {
+            let k = f.machines.unheard();
+            c.all += k;
+            c.live += k;
         }
         c
     }

@@ -29,6 +29,12 @@
 //! second and the third start, each group grows to three voters and no
 //! learner on each server, as call 4 says.
 //!
+//! `two_of_three_hosts_rest_at_one_voter_and_grow_at_the_third` (HEAL
+//! 2.5, "Counting machines"): with the second of three hosts started each
+//! group rests at one voter and a learner, the third host counted though
+//! it has no row, and grows to three voters at the third, never through
+//! two.
+//!
 //! `a_server_alone_leads_both_groups_before_an_election_timeout` (HEAL
 //! 2.4, "The config"): a copy whose config names itself the only voter
 //! stands at once, so a lone server leads group 0 and then group 1, made
@@ -86,6 +92,34 @@ fn three_servers_started_one_by_one_grow_each_group_to_three_voters() {
         last.iter().all(|v| v.iter().map(|g| counts(g)).eq(["0:3/0", "1:3/0"]))
     });
     assert!(grown, "each group three voters on each server: {last:?}");
+    for p in procs {
+        p.stop();
+    }
+}
+
+#[test]
+fn two_of_three_hosts_rest_at_one_voter_and_grow_at_the_third() {
+    let dirs: Vec<Scratch> = Scratch::cluster(3);
+    let hosts = ports(3);
+    let mut procs = vec![Proc::start_up(dirs[0].path(), &hosts, 0, &[])];
+    assert!(until(|| procs[0].leads(0) && procs[0].leads(1)), "the first server leads both groups");
+    procs.push(Proc::start_up(dirs[1].path(), &hosts, 1, &[]));
+    // Each count the first server says, as group:voters/learners.
+    let mut seen = std::collections::BTreeSet::new();
+    let mut look = |p: &mut Proc| -> Vec<String> {
+        let v: Vec<String> = p.voters().unwrap_or_default().iter().map(|g| counts(g).to_owned()).collect();
+        seen.extend(v.iter().cloned());
+        v
+    };
+    assert!(until(|| look(&mut procs[0]) == ["0:1/1", "1:1/1"]), "one voter and a learner: {seen:?}");
+    let rest = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < rest {
+        look(&mut procs[0]);
+        thread::sleep(Duration::from_millis(20));
+    }
+    procs.push(Proc::start_up(dirs[2].path(), &hosts, 2, &[]));
+    assert!(until(|| look(&mut procs[0]) == ["0:3/0", "1:3/0"]), "three voters: {seen:?}");
+    assert!(seen.iter().all(|c| !c.contains(":2/")), "never two voters: {seen:?}");
     for p in procs {
         p.stop();
     }
