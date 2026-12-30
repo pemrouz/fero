@@ -212,14 +212,16 @@ impl Read {
         self.window.is_some_and(|w| self.out >= w && self.out > 0)
     }
 
-    /// Whether the batch `b` of `time` is past its end.
+    /// Whether the batch `b` is past its end. At a place, a change alone
+    /// ends it: an outcome past it may have left the ring unread.
     fn past_end(&self, b: &Batch<'_>, mask: u16) -> bool {
         match &self.end {
             Until::Never => false,
             Until::Time(t) => b.head().time > *t,
-            Until::Place(p) => b
-                .records()
-                .any(|r| slot_of(&r, mask).is_some_and(|s| p.iter().any(|&(slot, q)| slot == s && r.seq > q))),
+            Until::Place(p) => b.records().any(|r| match r.body {
+                Body::Change { change, .. } => p.iter().any(|&(slot, q)| slot == change.slot(mask) && r.seq > q),
+                _ => false,
+            }),
             Until::Version(v) => {
                 let (slot, q) = (self.slots.first().copied().unwrap_or(0), v.seq());
                 let mut of = b.records().filter(|r| slot_of(r, mask) == Some(slot)).peekable();
