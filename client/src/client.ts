@@ -175,7 +175,10 @@ export class Client {
     if (!(lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
     this.reads = new Selections(net)
     this.#behind = new Behind(this.reads)
-    this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => { this.#attempts.learned(res, fresh) }, (res, why) => {
+    this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => {
+      this.reads.learned(res)
+      this.#attempts.learned(res, fresh)
+    }, (res, why) => {
       this.reads.closed(res, why)
       this.#attempts.drop((a) => a.resource === res.name, why.code, 'the open\'s check')
     }, () => { this.#over() })

@@ -185,15 +185,11 @@ export class Reads {
     const refused = (why: unknown): void => { net.fault(-1, why) }
     this.#store = newStore(net.rt, refused)
     this.#folder = { store: this.#store, tally: net.tally, fault: refused }
-    // Made before the layout is known (`open.4`): what it asked for goes once it is.
-    if (res.routes === null) void res.known.then(() => { this.#learned() })
   }
 
-  /** The layout is known now: each partition has its group, and the whole its SUBs. */
-  #learned(): void {
-    const { routes } = this.res
-    if (routes === null) return
-    for (const p of this.#parts.values()) p.group = routes.groupOf(p.slot)
+  /** The layout is known, maybe only now (`open.4`): each partition has its group, and the whole its SUBs. */
+  learned(): void {
+    for (const p of this.#parts.values()) if (p.group < 0) p.group = this.#groupOf(p.slot)
     if (this.#whole?.subs.size === 0) this.#subscribe(this.#whole)
     this.#net.poke()
   }

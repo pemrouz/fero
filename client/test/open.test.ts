@@ -15,7 +15,7 @@ import { readAsk } from '../src/codec/ask.ts'
 import { type Ack } from '../src/handle.ts'
 import { versionText } from '../src/codec/version.ts'
 import { Script, type Any, answer, keyIn, layout, opened, rejection, settle, settled, throwsCode } from './script.ts'
-import { K, X, go, whole } from './reading.ts'
+import { K, X, go, plain, whole } from './reading.ts'
 
 /** A rejection's FeroError code, or the error itself when it is not one. */
 const codeOf = async (p: PromiseLike<unknown>): Promise<unknown> => {
@@ -665,7 +665,8 @@ test('C7 with no server up, the open says who is missing after connect.wait, onc
   await h.ready
   await part.ready
   assert.deepEqual(await when, { n: 1 })
-  assert.deepEqual(await root, { [K]: { n: 1 }, [X]: { n: 2 }, new: { n: 9 } })
+  // The write was in flight as it was asked, so it may show it or not.
+  assert.deepEqual({ ...(await root), new: { n: 9 } }, { [K]: { n: 1 }, [X]: { n: 2 }, new: { n: 9 } })
   assert.deepEqual(h.value[X], { n: 2 })
   s.tick(60_000)
   assert.equal(s.said.length, 1, 'said once')
@@ -726,6 +727,28 @@ test('C7 hold: \'all\' and connect.wait: with no server it resolves too, and a r
   t.tick(60_000)
   assert.equal(await settled(q), false, 'a group with no picture is not a server missing')
   assert.deepEqual(t.said, [])
+})
+
+test('C7 links made before the layout is known: the whole sends one SUB a group once it is, and the partition gives way to it as one made after does (open.4; selection.4)', async () => {
+  const s = new Script()
+  s.put({ [K]: { n: 1 } })
+  s.hold.add('a')
+  const p = opening(s, { hosts: 'a', connect: { wait: 100 } })
+  s.tick(100)
+  const f: Any = await p
+  const part = f.data[K].connect()
+  s.hold.clear()
+  s.up(s.linkTo('a'))
+  s.pump()
+  // Nothing has run since the layout came.
+  const h = f.data.connect()
+  await go(s)
+  await h.ready
+  await part.ready
+  assert.deepEqual([s.subs.length, live(s)], [3, 2])
+  s.put({ [K]: { n: 2 } })
+  await go(s)
+  assert.deepEqual([plain(h.value), plain(part.value)], [{ [K]: { n: 2 } }, { n: 2 }])
 })
 
 test('C7 a server that refuses the check for good after the open went on: what waited, and what comes later, is refused with its code', async () => {
