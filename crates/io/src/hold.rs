@@ -9,9 +9,9 @@
 //! 1. **Take.** Judge the highest hold: none, let go, its maker's line
 //!    torn, or its server start gone, and the group is free; a live start
 //!    makes the take wait, its address told, and judge again. Then make
-//!    `hold-<n+1>` by exclusive create with this start's word, flush it
-//!    and the folder, and list the folder again: a hold above it means this
-//!    take lost (`.13`). The folders are made and flushed before
+//!    `hold-<n+1>` with this start's word, whole or not at all
+//!    ([`make_file`]), flush the folder, and list it again: a hold above it
+//!    means this take lost (`.13`). The folders are made and flushed before
 //!    ([`Takes::make`]).
 //! 2. **Read.** The newest `start` below the hold, the ranges it names and
 //!    the lines of its holder from where they begin to its let-go line or
@@ -50,7 +50,7 @@ use crate::journal::Offsets;
 use crate::lease::{judge_start, live_now, Dials, Error, Judged, Me};
 use crate::look::Eye;
 use crate::read::{head_of, read_segment, Found, Head, Read, Refusal};
-use crate::root::{folder_name, make_dir, own, word_name, word_of, DATA, LOG};
+use crate::root::{folder_name, make_dir, make_file, own, word_name, word_of, DATA, LOG};
 use crate::Refused;
 
 /// A hold line's head (DISK 3).
@@ -329,24 +329,13 @@ impl Takes {
                 }
             }
             let path = folder.join(format!("hold-{}", n + 1));
+            let line = hold_line(self.word, clock::wall_ns());
             // `dir-lease.1`: one atomic step. Off, a hold another start
             // made at the name is written over.
-            let made = rule!(
-                "dir-lease.1",
-                self.disk.create_new(&path),
-                off = match self.disk.create_new(&path) {
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => self.disk.open_write(&path),
-                    made => made,
-                }
-            );
-            let handle = match made {
-                Ok(h) => h,
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e.into()),
-            };
-            let line = hold_line(self.word, clock::wall_ns());
-            self.disk.write_all_at(&handle, 0, line.as_bytes())?;
-            self.disk.sync_all(&handle)?;
+            let over = rule!("dir-lease.1", false, off = true);
+            // A start that judged this one hung may delete its side file.
+            let made = found(make_file(&*self.disk, &path, self.word, line.as_bytes(), over))?;
+            let Some(handle) = made.flatten() else { continue };
             self.disk.sync_dir(&folder)?;
             // `.13`: listing and making are two steps, and old holds are
             // deleted, so a make can land below the true holder: the file
@@ -373,9 +362,8 @@ impl Takes {
             Some((w, _)) if w != self.word && self.is_condemned(w)? => {
                 return Err(self.condemn(&format!("a flush failed in the server start {} that held it", word_name(w))));
             }
-            // A first line that does not read whole: its maker died before
-            // its flush, or is still before its second list, where this
-            // take's hold above makes it give way.
+            // A hold is made whole, so one that does not read is damaged,
+            // and names no holder to wait for.
             None | Some((_, Some(_))) => Judged::Gone,
             Some((w, None)) if w == self.word => Judged::Gone,
             Some((w, None)) => judge_start(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w)))?,
@@ -555,19 +543,24 @@ impl Takes {
 
     /// The old holds and `start` files below hold `n`, deleted lowest
     /// number first, never the highest (`dir-lease.18`: highest first, a
-    /// holder at a lower number would find no hold above its own).
+    /// holder at a lower number would find no hold above its own), and the
+    /// side files of starts that do not look live.
     fn tidy(&self, folder: &Path, n: u64) -> io::Result<()> {
         let names = self.disk.list(folder)?;
-        let mut old: Vec<String> = Vec::new();
-        let mut numbered: Vec<(u64, u8, String)> = starts(&names)
+        let mut old: Vec<(u64, u8, String)> = starts(&names)
             .into_iter()
             .filter(|&(m, _)| m < n)
             .map(|(m, w)| (m, 0, start_name(m, w)))
             .chain(holds(&names).into_iter().filter(|&m| m < n).map(|m| (m, 1, format!("hold-{m}"))))
             .collect();
-        numbered.sort_unstable();
-        old.extend(numbered.into_iter().map(|(_, _, name)| name));
-        for name in &old {
+        for name in names {
+            let Some(w) = name.strip_suffix(".new").and_then(|s| word_of(s.rsplit_once('-')?.1)) else { continue };
+            if live_now(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w)))?.is_none() {
+                old.push((0, 0, name));
+            }
+        }
+        old.sort_unstable();
+        for (_, _, name) in &old {
             found(self.disk.remove_file(&folder.join(name)))?;
         }
         if !old.is_empty() {

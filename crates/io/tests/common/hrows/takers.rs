@@ -12,8 +12,10 @@ use ::io::lease::Error;
 use super::*;
 use crate::common::first_file;
 
-pub const TAKER_ROWS: &[(&str, Row)] =
-    &[("starts_at_one_moment_on_an_empty_root_all_open_it", starts_at_one_moment_on_an_empty_root_all_open_it)];
+pub const TAKER_ROWS: &[(&str, Row)] = &[
+    ("a_hold_half_made_is_never_judged_free", a_hold_half_made_is_never_judged_free),
+    ("starts_at_one_moment_on_an_empty_root_all_open_it", starts_at_one_moment_on_an_empty_root_all_open_it),
+];
 
 /// A take of `TABLE` by a start of its own, on its own thread: the holders
 /// it was told it waits for, as they come.
@@ -63,6 +65,35 @@ fn within(ms: u64, what: impl Fn() -> bool) -> bool {
         thread::sleep(Duration::from_millis(1));
     }
     true
+}
+
+/// DISK 2.3 step 1: a hold is whole or not there. A is held up as it writes
+/// its hold's line, and B takes the table meanwhile, held up in turn before
+/// it makes a hold above A's, if it finds one: no take done by a live start
+/// is ever taken from it.
+fn a_hold_half_made_is_never_judged_free() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let r = root.path();
+    let (da, db) = (FaultDisk::new(who(41), &world), FaultDisk::new(who(42), &world));
+    let line = da.pause(&[Op::WriteAllAt], "hold-1*");
+    let a = Taker::start(r, &da, "127.0.0.1:4001")?;
+    check!(line.arrived(), "A never writes its hold");
+    let above = db.pause(&[Op::CreateNew, Op::HardLink], "hold-2*");
+    let b = Taker::start(r, &db, "127.0.0.1:4002")?;
+    let mut met = false;
+    check!(
+        within(8_000, || b.thread.is_finished()) || {
+            met = above.try_arrived();
+            met
+        },
+        "B neither takes the table nor makes a hold"
+    );
+    line.go();
+    let first = if met { a.done()? } else { b.done()? };
+    above.go();
+    thread::sleep(Duration::from_millis(500));
+    check!(first(), "a hold is made above a live start's: group 0's holds are {:?}", holds(r, TABLE, 0));
+    Ok(())
 }
 
 /// DISK 2.2: starts at the same moment on an empty root all open it, with

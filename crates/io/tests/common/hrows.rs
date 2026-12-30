@@ -545,7 +545,7 @@ fn a_taker_held_up_between_list_and_make_gives_way() -> Result<(), String> {
     let (root, first) = a_dead_holder(&world, 41, 10)?;
     let r = root.path();
     let db = FaultDisk::new(who(42), &world);
-    let held = db.pause(&[Op::CreateNew], "hold-2");
+    let held = db.pause(&[Op::HardLink], "hold-2");
     let b = start_off(r, &db, 42);
     check!(held.arrived(), "B never came to make hold-2");
     let c = start(r, &FaultDisk::new(who(43), &world), 43)?;

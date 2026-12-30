@@ -115,6 +115,11 @@ fn a_start_file_waits_for_the_first_log_file_s_name() {
 }
 
 #[test]
+fn a_hold_half_made_is_never_judged_free() {
+    row("a_hold_half_made_is_never_judged_free");
+}
+
+#[test]
 fn starts_at_one_moment_on_an_empty_root_all_open_it() {
     row("starts_at_one_moment_on_an_empty_root_all_open_it");
 }

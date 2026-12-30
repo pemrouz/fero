@@ -38,6 +38,7 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
         "a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go",
         a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go,
     ),
+    ("a_dead_start_s_side_files_go_with_the_old_holds", a_dead_start_s_side_files_go_with_the_old_holds),
     (
         "a_hold_made_at_the_same_number_stands_and_the_take_waits",
         a_hold_made_at_the_same_number_stands_and_the_take_waits,
@@ -96,6 +97,10 @@ fn names(root: &Path, g: u16) -> Vec<String> {
         .collect();
     out.sort();
     out
+}
+
+fn start_of(n: u64, word: u64) -> String {
+    format!("start-{n}-{word:016x}")
 }
 
 fn numbers(t: &Taken) -> Vec<u64> {
@@ -167,10 +172,9 @@ fn a_new_table_is_taken_at_hold_1_and_a_let_go_one_above_it_the_old_files_gone()
     Ok(())
 }
 
-/// Decided: a hold whose first line does not read whole is judged free:
-/// its maker died before its flush, or is still before its second list,
-/// where the hold above makes it give way. A hold whose start has no
-/// record is free (DISK 2.2).
+/// Decided: a hold whose first line does not read whole is judged free: it
+/// is made whole, so it is damaged, and names no holder to wait for. A hold
+/// whose start has no record is free (DISK 2.2).
 fn a_hold_whose_line_is_torn_or_whose_start_has_no_record_is_taken_above() -> Result<(), String> {
     let root = Scratch::new();
     for g in 0..2 {
@@ -181,6 +185,24 @@ fn a_hold_whose_line_is_torn_or_whose_start_has_no_record_is_taken_above() -> Re
     fs::write(folder(root.path(), 1).join("hold-4"), &line).map_err(|e| e.to_string())?;
     let t = take(&takes(root.path(), 0xb, Arc::new(RealDisk)))?;
     check!(numbers(&t) == [2, 5], "the take holds {:?}", numbers(&t));
+    Ok(())
+}
+
+/// DISK 2.3 step 1: the side files a start that is gone left in a group's
+/// folder go with the old holds; a live start's stay, as it may be about to
+/// link one.
+fn a_dead_start_s_side_files_go_with_the_old_holds() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let_go(&takes(r, 0xa, Arc::new(RealDisk)), &take(&takes(r, 0xa, Arc::new(RealDisk)))?, 0)?;
+    record(r, 0xc, "127.0.0.1:4003");
+    let side = |of: &str, word: u64| format!("{of}-{word:016x}.new");
+    for name in [side("hold-2", 0xd), side("start-1", 0xd), side("hold-2", 0xc)] {
+        fs::write(folder(r, 0).join(name), b"fero").map_err(|e| e.to_string())?;
+    }
+    take(&takes(r, 0xb, Arc::new(RealDisk)))?;
+    let left = names(r, 0);
+    check!(left == ["hold-2".into(), side("hold-2", 0xc), start_of(2, 0xb)], "group 0's folder holds {left:?}");
     Ok(())
 }
 
@@ -248,7 +270,7 @@ fn beaten(plant: u64) -> Result<(Option<bool>, u64), String> {
     let planted = Arc::new(AtomicBool::new(false));
     let (p, at) = (Arc::clone(&planted), r.clone());
     let hook = move |op: Op, path: &Path| -> io::Result<()> {
-        if matches!(op, Op::CreateNew) && path.ends_with("0/hold-1") && !p.swap(true, Ordering::AcqRel) {
+        if matches!(op, Op::HardLink) && path.ends_with("0/hold-1") && !p.swap(true, Ordering::AcqRel) {
             fs::write(folder(&at, 0).join(format!("hold-{plant}")), hold_line(0xc, 1))?;
         }
         Ok(())
