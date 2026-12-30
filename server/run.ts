@@ -271,7 +271,7 @@ export class Run {
    * A method call from the handler, on a path or the root: an own ask. Its options are checked as a
    * client's: none is built yet, so any is refused `bad-arg` (client/src/call.ts).
    */
-  #call(steps: readonly unknown[], method: string, arg: unknown, opts: unknown): Handle<unknown> {
+  #call(steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown): Handle<unknown> {
     return asHandle(this.place.name, this.#late('call') ?? this.#ownAsk((c, res, stream) => c.call(res, steps, method, arg, opts, stream)))
   }
 

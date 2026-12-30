@@ -22,6 +22,40 @@ test('a path call goes to its slot\'s leader; a root call to any linked server, 
   assert.deepEqual([s.last().address, root.numbers.stream, root.numbers.number, root.numbers.floor, root.numbers.before, root.rows], ['a', s.client.session.id, 0, 0, 0, []])
 })
 
+test('call(name, arg, opts) is the call by that name, byte for byte, on the root, a row and a field (methods.4)', async () => {
+  const one = async (go: (data: Any, k: string) => unknown): Promise<unknown[]> => {
+    const s = new Script()
+    const f = await opened(s)
+    const got = await go(f.data as Any, keyIn(1))
+    const { ask, address } = s.last()
+    return [got, address, ask.rows, ask.path, ask.numbers.number, ask.call, s.got.length]
+  }
+  for (const [byName, held] of [
+    [(d: Any) => d.ping(1), (d: Any) => d.call('ping', 1)],
+    [(d: Any, k: string) => d[k].ping({ n: 1 }), (d: Any, k: string) => d[k].call('ping', { n: 1 })],
+    [(d: Any, k: string) => d[k].a.b.ping(), (d: Any, k: string) => d[k].a.b.call('ping')],
+    // A name that is no plain word, and one of fero's, which no server declares.
+    [(d: Any, k: string) => d[k]['a b'](2, {}), (d: Any, k: string) => d[k].call('a b', 2, {})],
+  ] as const) assert.deepEqual(await one(held), await one(byName))
+})
+
+test('call() given a name that is not text, or an empty one, is bad-arg with nothing sent; `call` is a verb where it is called alone (methods.4)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const from = s.got.length
+  for (const odd of [undefined, null, 7, '', ['ping'], (f.data as Any).ping]) {
+    const e = await rejection((f.data as Any)[keyIn(0)].call(odd, 1) as Handle<unknown>)
+    assert.ok(e instanceof FeroError, String(e))
+    assert.deepEqual([e.code, e.outcome, e.key], ['bad-arg', 'refused', [keyIn(0)]])
+  }
+  assert.equal((await rejection((f.data as Any)['']() as Handle<unknown>) as FeroError).code, 'bad-arg', 'a call of an empty step too')
+  assert.equal((await rejection((f.data as Any)[keyIn(0)].call('ping', 1, { once: 'x' }) as Handle<unknown>) as FeroError).code, 'bad-arg', 'its options are checked as a call by name\'s')
+  await settle()
+  assert.equal(s.got.length, from)
+  await (f.data as Any).call.set({ n: 1 })
+  assert.deepEqual(await (f.data as Any).call.get(), { n: 1 }, 'a row of that name')
+})
+
 test('a wrong method name is sent, and comes back no-such-method', async () => {
   const { s, f } = await manual()
   const c = (f.data as Any).nope(1) as Handle<unknown>

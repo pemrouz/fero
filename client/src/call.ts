@@ -65,12 +65,14 @@ const encodeCall = (resource: string, key: readonly string[], steps: number, met
 }
 
 /**
- * A call's checks at issue (2.6): its path, as a write's key is checked; its options; and that
- * the codec can put its steps. Gives its key, and its method and argument encoded once.
+ * A call's checks at issue (2.6): its path, as a write's key is checked; its method's name, text
+ * and not empty, whichever way it was called (`methods.4`); its options; and that the codec can
+ * put its steps. Gives its key, and its method and argument encoded once.
  */
-export const callAtIssue = (resource: string, steps: readonly unknown[], method: string, arg: unknown, opts: unknown, tally: Tally): { key: Key, body: AskBody } | FeroError => {
+export const callAtIssue = (resource: string, steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown, tally: Tally): { key: Key, body: AskBody } | FeroError => {
   const key = steps.length === 0 ? noKey() : keyAtIssue(resource, steps, { type: 'remove', value: undefined })
   if (key instanceof FeroError) return key
+  if (typeof method !== 'string' || method === '') return refused('bad-arg', resource, { key: key.text, detail: `a method's name that is ${method === '' ? 'empty' : 'not text'}`, hint: 'Give the method\'s name as text: call(\'sell\', arg).' })
   const bad = callOpts(resource, key.text, opts)
   if (bad !== null) return bad
   // A step the codec cannot put (one with no UTF-8 form) is refused here, never thrown.

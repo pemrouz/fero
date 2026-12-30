@@ -445,7 +445,7 @@ export class Client {
    * A method call (2.6; call.ts), numbered in the session's stream, or not at all on the root.
    * `stream` is the session's but for a server's run stream (the server page's 2.9).
    */
-  call(at: Resource | Holder, steps: readonly unknown[], method: string, arg: unknown, opts: unknown, stream: Stream = this.session): Handle<unknown> | FeroError {
+  call(at: Resource | Holder, steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown, stream: Stream = this.session): Handle<unknown> | FeroError {
     const to = this.#to(at, 'a call', null)
     if (to instanceof FeroError) return to
     const c = callAtIssue(to.res.name, steps, method, arg, opts, this.tally)

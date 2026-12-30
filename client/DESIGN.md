@@ -121,7 +121,7 @@ Not built yet: a group's incarnation read from an answer, and a link again after
 
 ### 2.3 The lens and a write
 
-`f.data` is a `Proxy` over a frozen path. A step makes a new lens, and sends and keeps nothing (`lens.1`). A call reads its last step as the verb (`lens.2`): `set`, `remove`, `touch`, `get`, `connect`, `changes`, `at`; any other name is a method call (2.6). Seven names that other code probes for (`then`, `toJSON`, `constructor`, `$$typeof`, `asymmetricMatch`, `nodeType`, `subscribe`) read `undefined` (`lens.3`). `String(lens)` is the resource and its path, dot-joined. `at(...keys)`, on the handle and on every lens, builds the lens the steps build, with no `Proxy` (`lens.4`): a finite number key is its text, a probe name a key like any other, and any other kind, or `__proto__`, is `bad-key` at the call. An assignment is a `set` and `delete` a `remove`; with no handle to give, a refusal at issue throws there.
+`f.data` is a `Proxy` over a frozen path. A step makes a new lens, and sends and keeps nothing (`lens.1`). A call reads its last step as the verb (`lens.2`): `set`, `remove`, `touch`, `get`, `connect`, `changes`, `at`, `call`; any other name is a method call (2.6). Seven names that other code probes for (`then`, `toJSON`, `constructor`, `$$typeof`, `asymmetricMatch`, `nodeType`, `subscribe`) read `undefined` (`lens.3`). `String(lens)` is the resource and its path, dot-joined. `at(...keys)`, on the handle and on every lens, builds the lens the steps build, with no `Proxy` (`lens.4`): a finite number key is its text, a probe name a key like any other, and any other kind, or `__proto__`, is `bad-key` at the call. An assignment is a `set` and `delete` a `remove`; with no handle to give, a refusal at issue throws there.
 
 #### What is checked at issue
 
@@ -254,7 +254,7 @@ A client stamps nothing; the leader stamps each batch (`writer-time.3`). A run i
 
 ### 2.6 One method call
 
-A name on a lens that is not one of its verbs is a method call: an `ASK` of kind 2. On a path it goes to its slot's leader, numbered in the session's stream. On the root it goes to any linked server, with 0 in the numbers' fields (`methods.1`).
+A name on a lens that is not one of its verbs is a method call: an `ASK` of kind 2. On a path it goes to its slot's leader, numbered in the session's stream. On the root it goes to any linked server, with 0 in the numbers' fields (`methods.1`). `lens.call(name, arg, opts)` is the call `lens.name(arg, opts)`, for a name held in a variable (`methods.4`); a name that is not text, or is empty, is `bad-arg`.
 
 A call goes again only after an answer that says it was not taken (`retry`, `no-leader`, `moved`, `gap`), since a second copy could run it twice.
 

@@ -6,10 +6,11 @@
 //
 // The verbs: `set(value, opts)`, `remove(opts)` and, on a row, `touch(opts)` (a row's new end, its
 // value kept) write; `get()` reads once, `connect()` keeps a value live (client.ts, reads.ts) and
-// `changes()` reads the log (log.ts); `at(...keys)` steps by keys app code holds (`lens.4`); `past`
-// and `scan` are refused `no-such-method` with no trip (2.11), and so is `batch`, which is the
-// handle's (`f.batch`, batch.ts), its hint naming it there. Any other called step is a method call
-// (2.6), its first argument the method's and its second the call's options, which the host checks
+// `changes()` reads the log (log.ts); `at(...keys)` steps by keys app code holds (`lens.4`), and
+// `call(name, arg, opts)` calls a method by a name it holds (`methods.4`); `past` and `scan` are
+// refused `no-such-method` with no trip (2.11), and so is `batch`, which is the handle's
+// (`f.batch`, batch.ts), its hint naming it there. Any other called step is a method call (2.6),
+// its first argument the method's and its second the call's options, which the host checks
 // (call.ts: none is built yet). An assignment is `set` with no answer, and `delete` is `remove`: a
 // refusal at issue throws there and then. `String(lens)` and a template give the lens's path, its
 // resource's name first, dot-joined (API 3.4), and send nothing. A hint a user reads names no build
@@ -21,7 +22,7 @@ import { type FeroError, refused } from './error.ts'
 const PROBES = new Set(['then', 'toJSON', 'constructor', '$$typeof', 'asymmetricMatch', 'nodeType', 'subscribe'])
 
 /** The verbs a lens knows; any other called step is a method call. */
-const VERBS = new Set(['set', 'remove', 'touch', 'get', 'connect', 'changes', 'at'])
+const VERBS = new Set(['set', 'remove', 'touch', 'get', 'connect', 'changes', 'at', 'call'])
 
 /**
  * Verbs not built yet, refused where they are called, with no trip (2.11), each hint naming what
@@ -116,8 +117,8 @@ export interface LensHost {
   write(steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown
   /** `touch(opts)` at `steps` (spec/SURFACE.md 5.13 pick 7): a row's new end, its value kept. */
   touch(steps: readonly unknown[], opts: unknown): unknown
-  /** A method call at `steps`: its argument, and its options, the call's second argument. */
-  call(steps: readonly unknown[], method: string, arg: unknown, opts: unknown): unknown
+  /** A method call at `steps`: its name, which app code may give (`call`), its argument, and its options, the call's second argument. */
+  call(steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown): unknown
   /** `get()` at `steps`: a promise of the value. */
   get(steps: readonly unknown[], args: readonly unknown[]): unknown
   /** `connect()` at `steps`: a live link's handle. A refusal at issue throws. */
@@ -192,6 +193,8 @@ export const lens = (host: LensHost, path: readonly string[]): unknown => {
         case 'connect': return host.connect(steps, args)
         case 'changes': return host.changes(steps, args)
         case 'at': return at(host, steps, args)
+        // `lens.call(name, arg, opts)` is `lens.name(arg, opts)` (`methods.4`). Off, it calls a method named `call`.
+        case 'call': return rule('methods.4', on, false) ? host.call(steps, args[0], args[1], args[2]) : host.call(steps, verb, args[0], args[1])
         default: {
           if (verb === 'batch') throw refused('no-such-method', host.name, { key: steps, detail: 'batch() on a lens', hint: 'Call batch() on the resource\'s handle: f.batch([{ key: [k], value }]).' })
           const later = LATER.get(verb)
