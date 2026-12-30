@@ -531,6 +531,39 @@ test('C6 a lingering selection is not held on purpose: get() never answers from 
   assert.ok(isCode(await rejection(f.data.get()), 'not-held'), 'a root get(): no whole is held')
 })
 
+test('C6 a root get() that waits for the floor is refused not-held as the whole\'s last link ends, at the linger\'s start (share.2)', async () => {
+  const { s, f } = await lingering(500)
+  s.put({ [K]: { n: 1 } })
+  const h = f.data.connect()
+  await h.ready
+  // A write's answer is past the whole's place: a root get() waits for its DELTA.
+  s.auto.deltas = false
+  void f.set([K], { n: 2 })
+  await settle()
+  const g = f.data.get()
+  assert.equal(await settled(g), false, 'it waits for the whole to reach the floor')
+  h.disconnect()
+  await settle()
+  assert.ok(isCode(await rejection(g), 'not-held'), 'refused at once: the whole is held on purpose no more')
+  assert.ok(s.client.reads.live > 0, 'and it lingers')
+})
+
+test('C6 a live partition that reads a lingering whole\'s rows holds its row: get() answers from it with no trip (share.2; selection.4)', async () => {
+  const { s, f } = await lingering(500)
+  s.put({ [K]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  const h = f.data[K].connect()
+  await h.ready
+  assert.equal(s.subs.filter((x) => x.sub.selector === PARTITION).length, 0, 'the partition reads the whole\'s rows')
+  w.disconnect()
+  await settle()
+  assert.equal(s.client.reads.live, 2, 'the whole lingers')
+  const reads = s.subs.filter((x) => x.sub.selector === ONE_READ).length
+  assert.deepEqual(await f.data[K].get(), { n: 1 })
+  assert.equal(s.subs.filter((x) => x.sub.selector === ONE_READ).length, reads, 'no trip')
+})
+
 test('C6 share.2 bites switched off: the END goes at the last disconnect', async () => {
   try {
     switchOff('share.2')

@@ -134,6 +134,7 @@ test('the reading keys: linger: { ms } and connect: { wait } in the call, each i
     [{ linger: { ms: -1 } }, /linger\.ms -1: it must be a whole number of milliseconds from 0 to 60000/], [{ linger: { ms: 60_001 } }, /linger\.ms 60001/],
     [{ linger: { ms: 1.5 } }, /linger\.ms 1\.5/], [{ linger: { ms: '5' } }, /linger\.ms "5"/],
     [{ connect: { wait: 99 } }, /connect\.wait 99: it must be a Duration from 100 ms to 10 minutes/], [{ connect: { wait: '11m' } }, /connect\.wait "11m"/],
+    [{ connect: { wait: 600_001 } }, /connect\.wait 600001/],
     [{ connect: { wait: '500' } }, /connect\.wait "500"/], [{ connect: 'soon' }, /connect "soon": it must be \{ wait \}/],
   ] as const) {
     const e = await open('other', { hosts: 'a', ...opts } as never, s.client).then(() => null, (x: unknown) => x)

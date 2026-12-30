@@ -9,6 +9,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { type Step } from '../src/codec/change.ts'
 import { BAD_CURSOR } from '../src/codec/code.ts'
 import { PARTITION } from '../src/codec/flow.ts'
@@ -189,6 +191,35 @@ test('C5 a slow loop skips to the newest: what came between two turns is one tur
   void g.return()
 })
 
+test('C5 a merged turn is the last commit\'s: its time, its version and its cursor, and each merged entry has its last version, as a callback is handed them (connect.4)', async () => {
+  for (const on of ['row', 'root'] as const) {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    const lens = (): Any => (on === 'row' ? f.data[K] : f.data)
+    const commits: Any[] = []
+    const cb = lens().connect((_v: unknown, c: Any) => { commits.push(c) })
+    await cb.ready
+    const it = lens().connect()[Symbol.asyncIterator]()
+    await it.next()
+    // Three commits, apart in time, before the loop reads.
+    for (let i = 2; i <= 4; i++) {
+      s.tick(10)
+      s.put({ [K]: { n: i } })
+    }
+    await settle()
+    const [, c] = (await it.next()).value
+    const [first, last] = [commits.at(-3), commits.at(-1)]
+    assert.notEqual(first.time, last.time, `${on}: the commits are apart in time`)
+    assert.notEqual(first.cursor, last.cursor, `${on}: and in place`)
+    assert.deepEqual([c.time, c.version, c.cursor], [last.time, last.version, last.cursor], `${on}: the turn's time, version and cursor are the last commit's`)
+    if (on === 'row') assert.equal(c.version, last.diff[0].version, 'row: its version is its row\'s')
+    assert.deepEqual(c.diff.map((e: Any) => [e.type, e.key, e.prev, e.row, e.version]), [['update', K, { n: 1 }, { n: 4 }, last.diff[0].version]], `${on}: merged, the first prev and the last row at its last version`)
+    assert.equal(typeof c.diff[0].version, 'string', `${on}: a version`)
+    void it.return()
+    cb.disconnect()
+  }
+})
+
 test('C5 a field\'s loop: a turn only where the field\'s value is another than the last turn\'s; a write beside it gives none (connect.4; state-rule.1)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1, o: 1 } })
@@ -311,6 +342,30 @@ test('C5 a loop ends at each end by the app; an end for a reason rejects its nex
     h.disconnect()
     assert.deepEqual(await h[Symbol.asyncIterator]().next(), { done: true, value: undefined })
   }
+  {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    const h = f.data[K].connect()
+    await h.ready
+    void h.closed
+    const ss = subOf(s, PARTITION, K)
+    s.end(ss.link, { sub: ss.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+    await go(s)
+    const it = h[Symbol.asyncIterator]()
+    assert.ok(isCode(await rejection(it.next()), 'bad-cursor'), 'a loop made after an end for a reason: its first turn rejects with it')
+    assert.deepEqual(await it.next(), { done: true, value: undefined }, 'then it is done')
+  }
+})
+
+// READS.md's bounds: a loop holds one merged entry a changed row. Read in a fresh process, run
+// with --expose-gc, whose heap holds nothing else.
+test('C5 a slow loop holds one merged entry a changed row: the rows of the commits between its first prev and its last entry are let go (connect.4)', () => {
+  const probe = fileURLToPath(new URL('./loop-bound.ts', import.meta.url))
+  const run = spawnSync(process.execPath, ['--expose-gc', '--experimental-strip-types', '--no-warnings', probe], { encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
+  const [held, between] = run.stdout.trim().split(' ').map(Number)
+  assert.equal(between, 198, 'the rows between')
+  assert.equal(held, 0, `the loop holds ${held} of the ${between} rows between`)
 })
 
 // Last in the file: a test that switches a rule off resets every rule after it.

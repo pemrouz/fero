@@ -466,6 +466,8 @@ test('C4 after a link\'s end its value throws ended, on a row, a field and the r
     ended(() => view[J], `${by}: a row read through the view taken before`)
     ended(() => Object.keys(view), `${by}: the view's keys`)
     ended(() => K in view, `${by}: a key's test`)
+    ended(() => Object.getOwnPropertyDescriptor(view, K), `${by}: a row's descriptor`)
+    ended(() => Object.hasOwn(view, J), `${by}: an own key's test`)
     ended(() => ({ ...view }), `${by}: a spread of the view`)
     assert.deepEqual(kept, { n: 1, m: { x: 2 } }, `${by}: a row taken from the view stays the app's`)
     if (by === 'disconnect') {
