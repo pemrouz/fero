@@ -15,7 +15,8 @@ use alloc::vec::Vec;
 use kernel::found::{Dir, Held};
 use kernel::opens::{StoreAsk, CREATE, KEEP, WRITE};
 
-use crate::full::{FullWorld, In};
+use crate::exec::Out;
+use crate::full::{FullWorld, In, Msg};
 use crate::full_journal::Journal;
 use crate::num::ix;
 
@@ -37,7 +38,7 @@ impl Objects {
     }
 
     /// One ask of `machine`'s Node, done whole: the id its answer names.
-    fn ask(&mut self, machine: u32, a: &StoreAsk) -> [u8; 16] {
+    pub(crate) fn ask(&mut self, machine: u32, a: &StoreAsk) -> [u8; 16] {
         let file = match a.form {
             WRITE => Dir::Candidate(a.id),
             KEEP => Dir::Id(a.id),
@@ -94,9 +95,20 @@ impl FullWorld {
         }
     }
 
+    /// The id files a life of `server` boots with.
+    pub(crate) fn boot_ids(&self, server: u32) -> Vec<(String, Dir, Held)> {
+        if self.root.on {
+            return self.root_ids(server);
+        }
+        self.objects.ids(server, self.journal(server))
+    }
+
     /// A step's store asks: each done, its answer into the asking thread's
     /// queue, after the step.
-    pub(crate) fn store_out(&mut self, server: u32, thread: u32, asks: &mut Vec<StoreAsk>) {
+    pub(crate) fn store_out(&mut self, server: u32, thread: u32, asks: &mut Vec<StoreAsk>, out: &mut Out<'_, Msg>) {
+        if self.root.on {
+            return self.root_asks(server, thread, asks, out);
+        }
         for a in asks.drain(..) {
             let id = self.objects.ask(server, &a);
             let t = &mut self.servers[ix(server)].threads[ix(thread)];

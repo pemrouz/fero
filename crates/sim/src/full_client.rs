@@ -61,7 +61,10 @@ const RESEND_TICKS: u32 = 60;
 const TIME_LEFT_MS: u64 = 40;
 
 /// The options of every open: an empty object (SHAPES 4).
-const OPTIONS: [u8; 2] = [8, 0];
+pub(crate) const OPTIONS: [u8; 2] = [8, 0];
+
+/// A write told `done`: its resource's name, its row key and its version.
+type Acked = (String, Vec<u8>, Version);
 
 /// What the driver did, for the seed line and the drain's share.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -107,6 +110,8 @@ struct Write {
     out: Option<(u32, u64)>,
     /// The tick the latest copy went, or when to send again.
     at: u32,
+    /// The tick it was made at.
+    made: u32,
     /// Sent again at `at`, not waiting for an answer.
     again: bool,
     done: bool,
@@ -169,7 +174,8 @@ struct Scripted {
     /// The scripted frames still to send, each at its tick.
     script: Vec<(u32, u8)>,
     reuse: Option<Reuse>,
-    acked: Vec<(String, Vec<u8>, Version)>,
+    /// Each write told `done`, and the tick it was made at.
+    acked: Vec<(Acked, u32)>,
     keys: Keys,
     /// The subs whose picture came whole, by link and number, until their
     /// `END` or their link's end: a `SNAP` on one is a fresh picture.
@@ -535,7 +541,7 @@ impl Scripted {
                     let v = version.expect("monitor: node-asks: a write told `done` has no version");
                     let mut key = Vec::new();
                     put_steps(&mut key, &[Step::Text(PARTS[ix(w.part)]), Step::Text("r")]);
-                    self.acked.push((String::from(cfg.resources[ix(w.resource)]), key, v));
+                    self.acked.push(((String::from(cfg.resources[ix(w.resource)]), key, v), w.made));
                     self.lead.insert((w.resource, group), w.target);
                 } else {
                     steps.refused += 1;
@@ -658,6 +664,7 @@ impl Scripted {
             target,
             out: None,
             at: now,
+            made: now,
             again: false,
             done: false,
             codes: Vec::new(),
@@ -893,7 +900,7 @@ pub struct Driver {
     /// The writes told `done` to a client outside this driver (the
     /// TypeScript ones), for `finish`: each its resource, row key and
     /// version.
-    outside: Vec<(String, Vec<u8>, Version)>,
+    outside: Vec<Acked>,
     /// `skip`'s plant (`set_keeps_old`).
     keeps_old: bool,
     pub steps: Steps,
@@ -1001,10 +1008,11 @@ impl Driver {
     }
 
     /// Each write told `done`, its own clients' and those added from
-    /// outside: its resource's name, its row key and its version.
-    #[must_use]
-    pub fn acked(&self) -> Vec<(String, Vec<u8>, Version)> {
-        self.clients.iter().flat_map(|c| c.acked.iter().cloned()).chain(self.outside.iter().cloned()).collect()
+    /// outside: its resource's name, its row key and its version. One made
+    /// before its table was deleted is left out (spec/DISK.md 5.1).
+    fn acked(&self, w: &FullWorld) -> Vec<Acked> {
+        let kept = self.clients.iter().flat_map(|c| &c.acked).filter(|(a, made)| !w.root.let_off(&a.0, *made));
+        kept.map(|a| a.0.clone()).chain(self.outside.iter().cloned()).collect()
     }
 
     /// One line call through the world, as its tape event's bytes.
@@ -1221,7 +1229,7 @@ pub fn finish(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
 /// # Panics
 /// A monitor's failure, by its name.
 pub fn finish_trace(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
-    exec.world().finish(&d.acked());
+    exec.world().finish(&d.acked(exec.world()));
     if d.readers {
         // A life's start sets its readers due; a turn at or after that tick
         // makes them, and leaves none due. A wake owed a turn at or after

@@ -78,7 +78,7 @@ use alloc::vec::Vec;
 use kernel::{LineCall, LogRead, Node, NodeIn, NodeOut, BAD_SHAPE, WRONG_PROJECT};
 use wire::answer::{answer, DONE};
 use wire::ask::AskKind;
-use wire::code::{DISK_FULL, MOVED};
+use wire::code::{CONFLICT, DISK_FULL, LAPSED, MOVED};
 use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::line::HAND_IN_VERB;
 use wire::link::{hello, ping};
@@ -408,6 +408,11 @@ impl Monitor {
         }
     }
 
+    /// The asks a judge refused so far, by the codes only a judge gives.
+    pub(crate) fn judged(&self) -> u64 {
+        self.refused.range(CONFLICT..=LAPSED).map(|c| c.1).sum()
+    }
+
     /// A resource closed: its copies go.
     pub fn copies_end(&mut self, server: u32, resource: [u8; 16]) {
         if let Some(life) = self.lives.get_mut(&server) {
@@ -563,6 +568,21 @@ impl Monitor {
         if woken {
             life.woken = None;
             life.turn = Some(now);
+        }
+    }
+
+    /// Table `id` begins again, in a new folder (`root-gone`).
+    pub(crate) fn forget(&mut self, id: [u8; 16]) {
+        self.raft.retain(|g, _| g.0 != id);
+        self.led.retain(|(g, _), _| g.0 != id);
+        self.rows.retain(|(g, _, _), _| g.0 != id);
+    }
+
+    /// A server that hung runs again at tick `now`: a turn owed from before
+    /// is owed from here.
+    pub(crate) fn wakes_late(&mut self, server: u32, now: u32) {
+        if let Some(at) = self.lives.get_mut(&server).and_then(|l| l.woken.as_mut()) {
+            *at = now;
         }
     }
 

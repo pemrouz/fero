@@ -424,6 +424,12 @@ impl FullWorld {
     /// keeps, 0 and none before (`Machines::kept`).
     pub(crate) fn hosts(&self, server: u32) -> (Vec<Member<'static>>, Vec<Option<[u8; 16]>>) {
         let names = self.cfg.names();
+        if self.root.on {
+            // A server on this one's own root is no member (`TwoMachines`).
+            let own = members(names)[ix(server)];
+            let own = Member { peer: self.machines.peer_id(server), ..own };
+            return (alloc::vec![own], alloc::vec![Some(self.machines.disk(server))]);
+        }
         let Some(kept) = self.machines.kept(server) else { return (members(names), disks(names)) };
         let own = self.machines.name(server);
         let disk = |k: u32| if k == own { Some(disk_id(server)) } else { kept[ix(k)] };

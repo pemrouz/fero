@@ -191,6 +191,17 @@ impl Disk {
         self.last = self.durable;
     }
 
+    /// A server start of a shared root, its first row `first`: none of the
+    /// lives before is its own (`full_root.rs`).
+    pub(crate) fn begin(&mut self, first: u64) {
+        *self = Disk { last: first - 1, durable: first - 1, count: self.count, ..Disk::default() };
+    }
+
+    /// Whether a flush is under way.
+    pub(crate) const fn flushing(&self) -> bool {
+        self.flush.is_some()
+    }
+
     /// Rows a step handed out, written.
     pub fn wrote(&mut self, rows: &[Row]) {
         for row in rows {
@@ -271,13 +282,13 @@ impl Disk {
     /// row's chain number. None when the log does not hold every index
     /// asked: the next tick asks again.
     #[must_use]
-    pub fn back(&self, b: &Back, journal: &Journal) -> Option<Vec<Held>> {
+    pub fn back<'a>(&self, b: &Back, batch: impl Fn(u64) -> Option<&'a [u8]>) -> Option<Vec<Held>> {
         let log = self.written.get(&(b.group.resource, b.group.group))?;
         let mut out: Vec<Held> = Vec::new();
         let mut bytes = 0u64;
         for index in (b.first..=b.last).rev() {
             let &(term, chain) = log.entries.get(&index)?;
-            let batch = journal.batch(chain)?;
+            let batch = batch(chain)?;
             if !out.is_empty() && bytes + len64(batch) > PIECE {
                 break;
             }
@@ -508,6 +519,7 @@ impl FullWorld {
         let k = ix(server);
         let ticks = flush_ticks(self.cfg.e01, self.seed, server, self.store[k].count());
         if let Some(covers) = self.store[k].ask(self.now, ticks) {
+            self.root_writes(server, covers);
             self.counters.flushes += 1;
             out.trace.u8(T_FLUSH);
             out.trace.varint(u64::from(server));
@@ -526,8 +538,18 @@ impl FullWorld {
         out.trace.u8(T_LANDED);
         out.trace.varint(u64::from(server));
         out.trace.varint(covers);
-        for t in self.drawn_order(server) {
-            self.post(server, t, covers);
+        // On a shared root, the look before the marks (spec/DISK.md 2.5).
+        let marks = self.drawn_order(server);
+        if self.root.dials.mark_first {
+            marks.iter().for_each(|&t| self.post(server, t, covers));
+        }
+        if !self.root_lands(server, covers) {
+            return;
+        }
+        marks.iter().for_each(|&t| self.post(server, t, covers));
+        if self.root.on {
+            self.root_looked(server);
+            self.root_serve(server, self.now);
         }
         if self.store[k].again() || self.store[k].owed() {
             self.start_flush(server, out);
@@ -541,6 +563,9 @@ impl FullWorld {
     /// `group`) is given that group's rows alone, in pieces that tile the
     /// chain numbers.
     pub(crate) fn serve_restores(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        if self.root.on {
+            return self.root_restores(server, out);
+        }
         let k = ix(server);
         for (thread, upto, r) in self.store[k].ready() {
             let mine = |row: &Row| r.group.is_none_or(|group| row.group == Group { resource: r.resource, group });
@@ -561,14 +586,19 @@ impl FullWorld {
             }
             let rows = read(&self.journals[k]);
             let ps = if r.group.is_none() { pieces(rows, PIECE) } else { spread(rows, PIECE, 1, upto) };
-            out.trace.u8(T_RESTORE);
-            out.trace.varint(u64::from(server));
-            out.trace.varint(upto);
-            out.trace.varint(len64(&ps));
-            self.counters.restores += 1;
-            for p in ps {
-                self.servers[k].threads[ix(thread)].queue.push_back(In::Boot(p));
-            }
+            self.restored(server, thread, upto, ps, out);
+        }
+    }
+
+    /// A restore's pieces into its thread's queue.
+    pub(crate) fn restored(&mut self, server: u32, thread: u32, upto: u64, ps: Vec<Piece>, out: &mut Out<'_, Msg>) {
+        out.trace.u8(T_RESTORE);
+        out.trace.varint(u64::from(server));
+        out.trace.varint(upto);
+        out.trace.varint(len64(&ps));
+        self.counters.restores += 1;
+        for p in ps {
+            self.servers[ix(server)].threads[ix(thread)].queue.push_back(In::Boot(p));
         }
     }
 
@@ -789,10 +819,10 @@ mod tests {
         let mut d = Disk::default();
         d.wrote(&rows);
         let b = Back { group: G, voter: 1, first: 1, last: 4 };
-        let got: Vec<(u64, u64)> = d.back(&b, &j).unwrap().iter().map(|e| (e.0, e.3)).collect();
+        let got: Vec<(u64, u64)> = d.back(&b, |c| j.batch(c)).unwrap().iter().map(|e| (e.0, e.3)).collect();
         assert_eq!(got, [(2, 2), (3, 3), (4, 4)], "the top part under 1 MiB");
         let b = Back { group: G, voter: 1, first: 4, last: 5 };
-        assert_eq!(d.back(&b, &j), None, "an index not held");
+        assert_eq!(d.back(&b, |c| j.batch(c)), None, "an index not held");
     }
 
     #[test]

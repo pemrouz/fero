@@ -1,0 +1,1175 @@
+//! A root shared by several servers (spec/DISK.md 5.1): `shared-root`, and
+//! `root-gone`, where `data/` or one table's folder is deleted under them.
+//!
+//! The world's stand-in for `io`'s take, look and let go (DISK 2.3 to 2.6),
+//! in a small form of its own: what a server hands Node is what `io` hands
+//! it. Each server keeps the journal it has in every configuration
+//! ([`crate::full_journal::Journal`]), its chain numbers going on over its
+//! lives, so a row has one name on the root, its server and chain number
+//! ([`at`]). A server start ([`Start`]) says how far its lines reached its
+//! file and were flushed; a table ([`Folder`]) has numbered holds, each with
+//! the `start` written for it; a server ([`Mine`]) goes through a take by
+//! steps ([`Step`]), one a tick or later.
+//!
+//! **The monitor `root`** (DISK 5.1) reads three things kept apart from what
+//! the stand-in's rules read: each hold's true span of lines
+//! ([`Folder::spans`]), the entries the newest `start` names
+//! ([`Folder::named`]), and every entry any copy applied
+//! (`FullWorld::applied`).
+//!
+//! Every draw here is the root's own stream's, so no other configuration
+//! draws or hashes otherwise; in those [`Root::on`] is false and nothing
+//! here runs.
+
+use crate::exec::Out;
+use crate::full::{FullConfig, FullWorld, In, Msg, Setting, ADDRESSES};
+use crate::full_client::OPTIONS;
+use crate::full_disk::{spread, GroupLog, Held, PIECE};
+use crate::full_journal::Journal;
+use crate::full_machines::Changes;
+use crate::num::{ix, ix64, len64};
+use crate::rng::{mix, Rng};
+use alloc::collections::btree_map::Entry;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use kernel::found::{Dir, Held as Home};
+use kernel::opens::{StoreAsk, CREATE, KEEP, WRITE};
+use kernel::Back;
+use rule::rule;
+use wire::tape::{put_event, put_hand, Event, Group, Hand};
+
+impl FullConfig {
+    /// `shared-root` (spec/DISK.md 5.1): three servers of one computer on
+    /// one root, `base`'s chaos, its crashes kills and clean stops, with
+    /// servers that hang and crashes of the computer.
+    pub const SHARED_ROOT: FullConfig =
+        FullConfig { name: "shared-root", scripted: false, e01: true, changes: Changes::Shared, ..FullConfig::BASE };
+
+    /// `root-gone`: `shared-root`, with `data/` or one table's folder
+    /// deleted under live servers.
+    pub const ROOT_GONE: FullConfig =
+        FullConfig { name: "root-gone", changes: Changes::SharedGone, ..FullConfig::SHARED_ROOT };
+}
+
+/// Where the root's draws come from: `mix(seed ^ STREAM)`.
+const STREAM: u64 = 0x726f_6f74_7368_6172;
+
+/// How long a server's record goes untouched before it is hung, in ticks.
+const LEASE: u32 = 20;
+
+/// A row's name on the root: its server and its chain number there. A chain
+/// number alone is the reading server's own.
+const fn at(server: u32, chain: u64) -> u64 {
+    ((server as u64 + 1) << 48) | chain
+}
+
+/// The row that `chain` names in `server`'s logs: its journal, and its chain
+/// number there.
+pub(crate) fn row_in(journals: &[Journal], server: u32, chain: u64) -> (&Journal, u64) {
+    let of = (chain >> 48).checked_sub(1).map_or(ix(server), ix64);
+    (&journals[of], chain & ((1 << 48) - 1))
+}
+
+/// One server start.
+#[derive(Debug)]
+struct Start {
+    server: u32,
+    /// The last chain number in its file, and the last one flushed.
+    written: u64,
+    flushed: u64,
+    /// The `data/` its log is in.
+    data: u32,
+    up: bool,
+    /// The tick its record was last touched at; none once deleted.
+    touched: Option<u32>,
+}
+
+/// Rows of a server start that count for a table: chain numbers `lo` to
+/// `hi`, `u64::MAX` for a holder's own, to where they stop.
+#[derive(Clone, Copy, Debug)]
+struct Range {
+    start: usize,
+    lo: u64,
+    hi: u64,
+}
+
+/// A table's id as its `start` marks it (DISK 2.9).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Mark {
+    #[default]
+    None,
+    Candidate([u8; 16]),
+    Kept([u8; 16]),
+}
+
+impl Mark {
+    fn id(self) -> Option<[u8; 16]> {
+        match self {
+            Mark::None => None,
+            Mark::Candidate(id) | Mark::Kept(id) => Some(id),
+        }
+    }
+}
+
+/// What a hold's `start` says: the older ranges, where its own lines begin,
+/// the table's mark, and whether it is flushed.
+#[derive(Debug)]
+struct Stands {
+    ranges: Vec<Range>,
+    own: u64,
+    mark: Mark,
+    flushed: bool,
+}
+
+/// One hold file: its inode, its server start, where its lines stop once
+/// let go, and its `start`, once written.
+#[derive(Debug)]
+struct Hold {
+    ino: u64,
+    start: usize,
+    upto: Option<u64>,
+    stands: Option<Stands>,
+}
+
+/// A table's folder.
+#[derive(Debug, Default)]
+struct Folder {
+    holds: BTreeMap<u64, Hold>,
+    /// For the monitor: each written `start`'s true lines: its hold, its
+    /// server start, its first chain number, and the last one the `start`
+    /// of a hold above could read.
+    spans: Vec<(Name, usize, u64, u64)>,
+    /// For the monitor: each entry the newest written `start` names, by
+    /// group and index, its term; and that `start`'s hold.
+    named: BTreeMap<(u16, u64), u64>,
+    newest: u64,
+}
+
+/// The step a take makes next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// Judge the highest hold.
+    Judge,
+    /// Make the hold with this number, then list again.
+    Make(u64),
+    List,
+    /// Read, and write `start`.
+    Read,
+    /// Look, delete the old holds, and hold the table.
+    Look,
+}
+
+/// A hold as its holder names it: its number and its inode.
+type Name = (u64, u64);
+
+/// A take under way.
+#[derive(Clone, Copy, Debug)]
+struct Take {
+    /// The next step, and its tick.
+    step: Step,
+    due: u32,
+    /// The live holder it waits for.
+    holder: Option<&'static str>,
+    /// How the holder before went, by its name in [`Reach`].
+    from: &'static str,
+    hold: Name,
+    /// Where this start's own lines begin, as the rule gives it, and truly.
+    own: (u64, u64),
+}
+
+/// A table as a server has it: held, or lost, the hold it had.
+#[derive(Clone, Copy, Debug)]
+enum Table {
+    Taking(Take),
+    Held(Name),
+    Lost(Name),
+}
+
+/// What a read of a table finds: its mark, the ranges that held a row of
+/// it, and each group's rows in the order read.
+type Found = (Mark, Vec<Range>, [Vec<u64>; 2]);
+
+/// A store ask that waits (`io`'s store thread): the thread, the chain
+/// number its flush must reach, the ask, and the holder it was told.
+#[derive(Debug)]
+struct Asking {
+    thread: u32,
+    upto: u64,
+    ask: StoreAsk,
+    told: Option<&'static str>,
+}
+
+/// One server's side of the root, for one life.
+#[derive(Debug, Default)]
+struct Mine {
+    tables: BTreeMap<String, Table>,
+    /// Each table's id this start knows, and its name.
+    ids: BTreeMap<[u8; 16], String>,
+    asks: Vec<Asking>,
+    /// The restores that wait for a take: the thread, the chain number its
+    /// rows go to, and the restore.
+    reads: Vec<(u32, u64, kernel::Restore)>,
+    /// The resources with a row in a step that asked a flush: since the
+    /// last flush started, and those the flush under way covers.
+    due: [BTreeSet<[u8; 16]>; 2],
+    /// The threads whose fresh reads wait for a look.
+    readers: Vec<u32>,
+    /// The tick it hangs until, and what came to it meanwhile; whether it
+    /// woke with lines no flush covered, until its next look.
+    hangs: u32,
+    kept: Vec<(u32, u32, Msg)>,
+    late: bool,
+    /// With `dir-lease.2` off, what each take read before its hold.
+    early: BTreeMap<String, Found>,
+    /// `data/` went: the process stops, as of the next tick.
+    shut: bool,
+    /// The names lost that the life's app has not opened again.
+    again: Vec<String>,
+}
+
+/// A fault a seed plans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fault {
+    /// This server hangs, for so many ticks.
+    Hang(u32, u32),
+    /// The computer crashes.
+    Crash,
+    /// `data/` is deleted, or this table's folder.
+    Delete(Option<&'static str>),
+}
+
+/// How often a seed reached each case (DISK 5.1, *Reach*), by its name.
+pub type Reach = BTreeMap<&'static str, u64>;
+
+/// The world's own dials on a shared root (DISK 5.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Dials {
+    /// A plant: the mark handed before the loss.
+    pub mark_first: bool,
+    /// A plant: the holder's address never told.
+    pub untold: bool,
+    /// The two answers `io` owes (*Found*): a server looks at each table it
+    /// holds every half lease, asked or not, and a restore whose take waits
+    /// for a live holder is answered as a table lost.
+    pub owed: bool,
+}
+
+/// The root of one seed.
+#[derive(Debug, Default)]
+pub(crate) struct Root {
+    /// Whether the configuration's servers share one.
+    pub(crate) on: bool,
+    rng: Rng,
+    starts: Vec<Start>,
+    /// Each server's start, its last the live one.
+    live: Vec<usize>,
+    mine: Vec<Mine>,
+    folders: BTreeMap<String, Folder>,
+    /// How many times `data/` was made, and the last inode given.
+    data: u32,
+    ino: u64,
+    plan: Vec<(u32, Fault)>,
+    /// The tick the plan was last read at, the servers that go down in it,
+    /// and whether the computer crashes in it.
+    asked: Option<u32>,
+    falls: Vec<(u32, u32)>,
+    dark: bool,
+    /// The last tick each table was deleted at, for the writes let off.
+    deleted: BTreeMap<String, u32>,
+    pub(crate) reach: Reach,
+    pub(crate) dials: Dials,
+}
+
+/// How a server's life ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    Killed,
+    Stopped,
+    Dark,
+}
+
+impl Mine {
+    /// Starts the take of `name`, unless it is under way, held or lost.
+    fn want(&mut self, name: &str, now: u32) {
+        let fresh = Take { step: Step::Judge, due: now, holder: None, from: "", hold: (0, 0), own: (0, 0) };
+        self.tables.entry(String::from(name)).or_insert(Table::Taking(fresh));
+    }
+}
+
+impl Root {
+    /// The root of `seed`, its faults planned; the dials stay.
+    pub(crate) fn reset(&mut self, cfg: &FullConfig, seed: u64) {
+        let on = cfg.changes.shared();
+        *self = Root { on, dials: self.dials, ..Root::default() };
+        if !on {
+            return;
+        }
+        self.rng = Rng::new(mix(seed ^ STREAM));
+        self.mine.resize_with(ix(cfg.servers), Mine::default);
+        self.live = vec![0; ix(cfg.servers)];
+        let r = &mut self.rng;
+        for s in 0..cfg.servers {
+            for _ in 0..r.below(3) {
+                self.plan.push((20 + r.below(360), Fault::Hang(s, 5 + r.below(80))));
+            }
+        }
+        if r.chance(500) {
+            self.plan.push((100 + r.below(200), Fault::Crash));
+        }
+        if cfg.changes == Changes::SharedGone {
+            let what = if r.chance(500) { None } else { Some(cfg.resources[ix(r.below(2))]) };
+            self.plan.push((100 + r.below(200), Fault::Delete(what)));
+        }
+    }
+
+    /// The look (DISK 2.5): whether hold `n` of `name` has no hold one above
+    /// it, and is still this file.
+    fn looks(&self, name: &str, (n, ino): Name) -> bool {
+        let Some(f) = self.folders.get(name) else { return false };
+        !f.holds.contains_key(&(n + 1)) && f.holds.get(&n).is_some_and(|h| h.ino == ino)
+    }
+
+    /// The highest hold of `name`, 0 for none.
+    fn top(&self, name: &str) -> u64 {
+        self.folders.get(name).and_then(|f| f.holds.last_key_value()).map_or(0, |h| *h.0)
+    }
+
+    /// The address of the live server that holds `name` by its highest
+    /// hold, another than `server`'s start, at tick `now`; and how its
+    /// holder went, by its name in [`Reach`], when none is live.
+    fn holder(&self, name: &str, server: u32, now: u32) -> Result<&'static str, &'static str> {
+        let Some((_, h)) = self.folders.get(name).and_then(|f| f.holds.last_key_value()) else {
+            return Err("taken new");
+        };
+        let s = &self.starts[h.start];
+        match s.touched {
+            _ if h.upto.is_some() => Err("taken let go"),
+            None => Err("taken killed"),
+            Some(_) if !s.up || self.live[ix(server)] == h.start => Err("taken killed"),
+            Some(t) if now - t >= LEASE => Err("taken hung"),
+            Some(_) => Ok(ADDRESSES[ix(s.server)]),
+        }
+    }
+
+    /// The rows of `name` that a reader finds below hold `top` (DISK 2.3
+    /// step 2, 2.11), each group's in the order read, with the table's mark
+    /// and the ranges that held any.
+    fn read(&self, name: &str, top: u64, journals: &[Journal]) -> Found {
+        let mut rows = [Vec::new(), Vec::new()];
+        let holds = self.folders.get(name).into_iter().flat_map(|f| f.holds.range(..=top).rev());
+        let Some((h, s)) = holds.filter_map(|(_, h)| Some((h, h.stands.as_ref()?))).next() else {
+            return (Mark::None, Vec::new(), rows);
+        };
+        let Some(id) = s.mark.id() else { return (s.mark, Vec::new(), rows) };
+        let own = Range { start: h.start, lo: s.own, hi: h.upto.unwrap_or(u64::MAX) };
+        let mut named = Vec::new();
+        for r in s.ranges.iter().chain([&own]) {
+            let last = self.lines(r, id, journals, &mut rows);
+            named.extend(last.map(|hi| Range { hi, ..*r }));
+        }
+        (s.mark, named, rows)
+    }
+
+    /// The rows of table `id` that range `r` counts, each in its group's
+    /// list; the last one's chain number, if any.
+    fn lines(&self, r: &Range, id: [u8; 16], journals: &[Journal], rows: &mut [Vec<u64>; 2]) -> Option<u64> {
+        let s = &self.starts[r.start];
+        if s.data != self.data {
+            return None;
+        }
+        // `dir-lease.17`: a range says exactly which rows count. Off, a
+        // start's lines are read to their end.
+        let hi = rule!("dir-lease.17", r.hi, off = u64::MAX).min(s.written);
+        let mut last = None;
+        for chain in r.lo..=hi {
+            if let Some(g) = journals[ix(s.server)].group_of(chain).filter(|g| g.resource == id && g.group < 2) {
+                rows[ix(u32::from(g.group))].push(at(s.server, chain));
+                last = Some(chain);
+            }
+        }
+        last
+    }
+
+    /// The seed reached case `what`, `n` times.
+    fn hit(&mut self, what: &'static str, n: u64) {
+        *self.reach.entry(what).or_default() += n;
+    }
+
+    /// The delay before a take's next step: 0 to 3 ticks.
+    fn next(&mut self, now: u32) -> u32 {
+        now + 1 + self.rng.below(4)
+    }
+
+    /// Whether `server`'s copy of table `id` stands on a hold of a folder
+    /// deleted since: no monitor reads it, until its look stops it.
+    pub(crate) fn stale(&self, server: u32, id: [u8; 16]) -> bool {
+        let Some(m) = self.mine.get(ix(server)) else { return false };
+        let Some(name) = m.ids.get(&id) else { return false };
+        let Some(Table::Held(hold) | Table::Lost(hold)) = m.tables.get(name) else { return false };
+        !self.folders.get(name).is_some_and(|f| f.spans.iter().any(|s| s.0 == *hold))
+    }
+
+    /// Whether `server` holds table `id`, by its own word and the root's.
+    pub(crate) fn held(&self, server: u32, id: [u8; 16]) -> bool {
+        let Some(m) = self.mine.get(ix(server)).filter(|_| self.on) else { return true };
+        let Some(name) = m.ids.get(&id) else { return false };
+        matches!(m.tables.get(name), Some(Table::Held(hold)) if self.looks(name, *hold))
+    }
+
+    /// Whether `server` does nothing at tick `now`: it hangs, or its
+    /// process stopped.
+    pub(crate) fn idle(&self, server: u32, now: u32) -> bool {
+        self.mine.get(ix(server)).is_some_and(|m| m.shut || m.hangs > now)
+    }
+
+    /// `server` gave `n` refusals only a judge gives.
+    pub(crate) fn refused(&mut self, server: u32, n: u64) {
+        let Some(m) = self.mine.get(ix(server)).filter(|_| n > 0) else { return };
+        if m.tables.iter().any(|(name, t)| matches!(t, Table::Held(h) if !self.looks(name, *h))) {
+            self.hit("late refusals", n);
+        }
+    }
+
+    /// Whether a write of `name` made at tick `made` may be lost: the table
+    /// was deleted after.
+    pub(crate) fn let_off(&self, name: &str, made: u32) -> bool {
+        self.deleted.get(name).is_some_and(|&t| made <= t)
+    }
+}
+
+impl FullWorld {
+    /// A life of `server` on a shared root: its server start, its record
+    /// written; the tables it knows at boot, but those another live server
+    /// holds (DISK 2.10). Gives its first chain number.
+    pub(crate) fn root_starts(&mut self, server: u32, now: u32) -> u64 {
+        self.now = now;
+        let first = self.journals[ix(server)].next();
+        self.store[ix(server)].begin(first);
+        let r = &mut self.root;
+        r.live[ix(server)] = r.starts.len();
+        let (data, touched) = (r.data, Some(now));
+        r.starts.push(Start { server, written: first - 1, flushed: first - 1, data, up: true, touched });
+        r.mine[ix(server)] = Mine::default();
+        let ids = self.root_ids(server).into_iter().filter_map(|(name, dir, _)| match dir {
+            Dir::Candidate(id) | Dir::Id(id) => Some((id, name)),
+            Dir::Nothing => None,
+        });
+        self.root.mine[ix(server)].ids = ids.collect();
+        first
+    }
+
+    /// The ids a life of `server` knows at boot, by name.
+    pub(crate) fn root_ids(&self, server: u32) -> Vec<(String, Dir, Home)> {
+        let r = &self.root;
+        let known = r.folders.iter().filter(|(name, _)| r.holder(name, server, self.now).is_err());
+        known
+            .filter_map(|(name, f)| {
+                let s = f.holds.values().rev().find_map(|h| h.stands.as_ref())?;
+                let dir = match s.mark {
+                    Mark::None => return None,
+                    Mark::Candidate(id) => Dir::Candidate(id),
+                    Mark::Kept(id) => Dir::Id(id),
+                };
+                Some((name.clone(), dir, Home::Nothing))
+            })
+            .collect()
+    }
+
+    /// The servers that go down at tick `now` by the root's own faults, one
+    /// a call, each with the tick it is down until: the plan's crash of the
+    /// computer, and a server whose `data/` went. A deletion is done here
+    /// too.
+    pub(crate) fn root_falls(&mut self, now: u32) -> Option<(u32, u32)> {
+        if !self.root.on {
+            return None;
+        }
+        if self.root.asked != Some(now) {
+            self.root.asked = Some(now);
+            let c = self.cfg.chaos;
+            let down = |r: &mut Root, s| {
+                let until = now + c.crash_min + r.rng.below(c.crash_span);
+                r.falls.push((s, until));
+            };
+            for s in (0..self.cfg.servers).filter(|&s| self.root.mine[ix(s)].shut).collect::<Vec<_>>() {
+                down(&mut self.root, s);
+            }
+            for (_, f) in self.root.plan.clone().into_iter().filter(|p| p.0 == now) {
+                match f {
+                    Fault::Hang(s, ticks) if self.servers[ix(s)].up => self.root.mine[ix(s)].hangs = now + ticks,
+                    Fault::Hang(..) => {}
+                    Fault::Crash => {
+                        self.root.dark = true;
+                        (0..self.cfg.servers).for_each(|s| down(&mut self.root, s));
+                    }
+                    Fault::Delete(what) => self.root_deleted(what, now),
+                }
+            }
+        }
+        let next = self.root.falls.pop();
+        if next.is_none() && core::mem::take(&mut self.root.dark) {
+            self.root_dark();
+        }
+        next
+    }
+
+    /// The computer crashed, every server down: each line no flush covered
+    /// goes, and each `start` not flushed; what is left reads whole.
+    fn root_dark(&mut self) {
+        let r = &mut self.root;
+        for s in &mut r.starts {
+            *r.reach.entry("lines lost").or_default() += s.written - s.flushed;
+            s.written = s.flushed;
+        }
+        for h in r.folders.values_mut().flat_map(|f| f.holds.values_mut()) {
+            h.stands = h.stands.take().filter(|s| s.flushed);
+        }
+        self.root_reads("after a crash of the computer");
+    }
+
+    /// Clauses (2) and (4) for a reader with no server (DISK 2.11), on every
+    /// table.
+    pub(crate) fn root_reads(&self, when: &str) {
+        for name in self.root.folders.keys() {
+            let (mark, _, rows) = self.root.read(name, u64::MAX, &self.journals);
+            if let Some(id) = mark.id() {
+                self.root_whole(name, id, &rows, when);
+            }
+        }
+    }
+
+    /// `data/` goes whole, or one table's folder: the monitors begin those
+    /// tables again.
+    fn root_deleted(&mut self, what: Option<&str>, now: u32) {
+        let gone = self.root.folders.keys().filter(|name| what.is_none_or(|w| w == *name)).cloned().collect::<Vec<_>>();
+        if what.is_none() {
+            self.root.data += 1;
+            for s in &mut self.root.starts {
+                s.touched = None;
+            }
+        }
+        for name in gone {
+            self.root.folders.remove(&name);
+            let id = self.id(&name);
+            self.root.deleted.insert(name, now);
+            self.applied.retain(|((r, _), _), _| *r != id);
+            self.monitor.forget(id);
+            self.configs.forget(id);
+            for d in &mut self.store {
+                d.written.retain(|(r, _), _| *r != id);
+            }
+        }
+    }
+
+    /// A server's life ends: its record and its tables, as a kill, a clean
+    /// stop or a crash of the computer leaves them.
+    pub(crate) fn root_ends(&mut self, server: u32) {
+        if !self.root.on {
+            return;
+        }
+        let idle = self.root.idle(server, self.now);
+        let r = &mut self.root;
+        let stops = r.rng.below(3) == 0;
+        let end = match (r.dark, stops && !idle) {
+            (true, _) => End::Dark,
+            (_, true) => End::Stopped,
+            _ => End::Killed,
+        };
+        let s = &mut r.starts[r.live[ix(server)]];
+        s.up = false;
+        let m = core::mem::take(&mut r.mine[ix(server)]);
+        if end == End::Stopped {
+            let last = self.store[ix(server)].last();
+            (s.written, s.flushed, s.touched) = (last, last, None);
+            for (name, t) in &m.tables {
+                let Table::Held(hold) = t else { continue };
+                let h = r.folders.get_mut(name).and_then(|f| f.holds.get_mut(&hold.0));
+                if let Some(h) = h.filter(|h| h.ino == hold.1) {
+                    h.upto = Some(last);
+                }
+            }
+        }
+    }
+
+    /// The root at a server's tick, before the rest: false while it hangs
+    /// or its process stopped. A server that wakes takes what came to it.
+    /// Each take whose time has come makes a step.
+    pub(crate) fn root_tick(&mut self, server: u32, out: &mut Out<'_, Msg>) -> bool {
+        if !self.root.on {
+            return true;
+        }
+        if self.root.idle(server, out.now) {
+            return false;
+        }
+        if core::mem::take(&mut self.root.mine[ix(server)].hangs) > 0 {
+            self.monitor.wakes_late(server, out.now);
+            let d = &self.store[ix(server)];
+            self.root.mine[ix(server)].late = d.last() > d.durable();
+            for (from, to, msg) in core::mem::take(&mut self.root.mine[ix(server)].kept) {
+                crate::exec::World::deliver(self, from, to, msg, out);
+            }
+        }
+        for name in self.root.mine[ix(server)].tables.keys().cloned().collect::<Vec<_>>() {
+            self.root_step(server, &name, out.now);
+        }
+        self.root_serve(server, out.now);
+        // The app of the life opens each lost name again, once (DISK 5.1).
+        for name in core::mem::take(&mut self.root.mine[ix(server)].again) {
+            let mut e = Vec::new();
+            put_event(&mut e, &Event::Open { name: &name, options: &OPTIONS });
+            let _ = self.line(server, &e, &mut Vec::new(), out);
+        }
+        if self.root.dials.owed && out.now.is_multiple_of(LEASE / 2) {
+            let m = &mut self.root.mine[ix(server)];
+            m.due[1].extend(m.ids.keys());
+            self.root_look(server);
+        }
+        !self.root.idle(server, out.now)
+    }
+
+    /// The end of a server's tick: its record touched, or found gone.
+    pub(crate) fn root_touch(&mut self, server: u32, now: u32) {
+        if !self.root.on {
+            return;
+        }
+        let r = &mut self.root;
+        let s = &mut r.starts[r.live[ix(server)]];
+        if s.data == r.data {
+            s.touched = Some(now);
+        } else {
+            self.root_gone(server);
+        }
+    }
+
+    /// `data/` went from under `server`: its process stops.
+    fn root_gone(&mut self, server: u32) {
+        let m = &mut self.root.mine[ix(server)];
+        if !core::mem::replace(&mut m.shut, true) {
+            self.root.hit("gone", 1);
+        }
+    }
+
+    /// A message to a server that hangs, kept until it wakes.
+    pub(crate) fn root_keeps(&mut self, from: u32, to: u32, msg: Msg) {
+        self.root.mine[ix(to)].kept.push((from, to, msg));
+    }
+
+    /// One step of `server`'s take of `name`, if its time has come.
+    fn root_step(&mut self, server: u32, name: &str, now: u32) {
+        let k = ix(server);
+        let r = &mut self.root;
+        let Some(&Table::Taking(was)) =
+            r.mine[k].tables.get(name).filter(|t| matches!(t, Table::Taking(t) if t.due <= now))
+        else {
+            return;
+        };
+        let mut t = Take { step: Step::Judge, due: r.next(now), holder: None, ..was };
+        match was.step {
+            Step::Judge => {
+                // `dir-lease.2`: every hold made before anything is read.
+                // Off, the table is read first.
+                if !rule!("dir-lease.2", true, off = false) && !r.mine[k].early.contains_key(name) {
+                    let early = r.read(name, u64::MAX, &self.journals);
+                    r.mine[k].early.insert(String::from(name), early);
+                }
+                match r.holder(name, server, now) {
+                    Ok(address) => (t.due, t.holder) = (now + 1, Some(address)),
+                    Err(from) => {
+                        (t.step, t.from) = (Step::Make(r.top(name) + 1), from);
+                        if r.rng.below(8) == 0 {
+                            t.due = now + 20 + r.rng.below(80);
+                        }
+                    }
+                }
+            }
+            Step::Make(n) => {
+                if let Entry::Vacant(e) = r.folders.entry(String::from(name)).or_default().holds.entry(n) {
+                    r.ino += 1;
+                    e.insert(Hold { ino: r.ino, start: r.live[k], upto: None, stands: None });
+                    (t.step, t.hold) = (Step::List, (n, r.ino));
+                } else {
+                    r.hit("beaten", 1);
+                }
+            }
+            // `dir-lease.13`: a make can land below the true holder. Off,
+            // the take holds whatever came above it.
+            Step::List if rule!("dir-lease.13", r.top(name) > was.hold.0, off = false) => r.hit("gave way", 1),
+            Step::List => {
+                // `dir-lease.16`: after every row queued. Off, after the last
+                // one flushed.
+                let queued = self.journals[k].next();
+                let place = rule!("dir-lease.16/place", queued, off = self.store[k].durable() + 1);
+                (t.step, t.own) = (Step::Read, (place, queued));
+            }
+            Step::Read => {
+                self.root_read(server, name, &was);
+                t.step = Step::Look;
+            }
+            Step::Look if r.looks(name, was.hold) => {
+                r.hit(was.from, 1);
+                self.root_holds(server, name, was.hold);
+                self.root.mine[k].tables.insert(String::from(name), Table::Held(was.hold));
+                return;
+            }
+            Step::Look => {}
+        }
+        self.root.mine[k].tables.insert(String::from(name), Table::Taking(t));
+    }
+
+    /// Steps 2 to 4 of a take (DISK 2.3): the lines read and flushed, and
+    /// `start` written; the monitor's look at them.
+    fn root_read(&mut self, server: u32, name: &str, t: &Take) {
+        let r = &mut self.root;
+        let early = r.mine[ix(server)].early.remove(name);
+        let (mark, ranges, rows) = early.unwrap_or_else(|| r.read(name, t.hold.0, &self.journals));
+        for range in &ranges {
+            let s = &mut r.starts[range.start];
+            s.flushed = s.written;
+        }
+        let first = |c: &u64| {
+            let (j, chain) = row_in(&self.journals, server, *c);
+            j.batch(chain).is_some_and(|b| !b.is_empty())
+        };
+        let mark = match mark {
+            // A take that reads its candidate's first entry keeps the id.
+            Mark::Candidate(id) if rows[0].iter().any(first) => Mark::Kept(id),
+            mark => mark,
+        };
+        // One beaten already reads what it may: its look stops it.
+        if let Some(id) = mark.id().filter(|_| self.root.looks(name, t.hold)) {
+            self.root_whole(name, id, &rows, &format!("read by server {server} for hold {}", t.hold.0));
+        }
+        let named = self.root_logs(server, &rows);
+        let r = &mut self.root;
+        let Some(f) = r.folders.get_mut(name) else { return };
+        let Some(h) = f.holds.get_mut(&t.hold.0).filter(|h| h.ino == t.hold.1) else { return };
+        // `dir-lease.16`: `start` flushed before the holder adds anything.
+        let flushed = rule!("dir-lease.16", true, off = false);
+        h.stands = Some(Stands { ranges, own: t.own.0, mark, flushed });
+        // The monitor: a line written by now was read or counts for nothing,
+        // and this hold's lines begin.
+        for s in f.spans.iter_mut().filter(|s| s.0 .0 < t.hold.0) {
+            s.3 = s.3.min(r.starts[s.1].written);
+        }
+        f.spans.push((t.hold, r.live[ix(server)], t.own.1, u64::MAX));
+        if t.hold.0 > f.newest {
+            let entries = (0u16..).zip(&named).flat_map(|(g, l)| l.entries.iter().map(move |(i, e)| ((g, *i), e.0)));
+            (f.named, f.newest) = (entries.collect(), t.hold.0);
+        }
+    }
+
+    /// Each group's log as rows hold it, read in order.
+    fn root_logs(&self, server: u32, rows: &[Vec<u64>; 2]) -> [GroupLog; 2] {
+        rows.each_ref().map(|rows| {
+            let mut log = GroupLog::default();
+            for &c in rows {
+                let (j, chain) = row_in(&self.journals, server, c);
+                let row = j.node_row(chain).expect("full: a row read is in its journal");
+                log.take(&kernel::Row { chain: c, ..row });
+            }
+            log
+        })
+    }
+
+    /// Clauses (2) and (4) of `root`: the rows a reader counts of a table
+    /// were each written under the hold it counts them for, before the next
+    /// one's take read; and every entry any copy applied is among them.
+    fn root_whole(&self, name: &str, id: [u8; 16], rows: &[Vec<u64>; 2], when: &str) {
+        let Some(f) = self.root.folders.get(name) else { return };
+        for &c in rows.iter().flatten() {
+            let (server, chain) = ((c >> 48) - 1, c & ((1 << 48) - 1));
+            let of = |s: usize| Some(&self.root.starts[s]).filter(|s| u64::from(s.server) == server);
+            let counts = f.spans.iter().any(|s| of(s.1).is_some_and(|t| (s.2..=s.3.min(t.written)).contains(&chain)));
+            assert!(
+                counts,
+                "monitor: root: {name}, {when}: a row counted, server {server}'s line {chain}, was written under a hold \
+                 after the next one's take had read"
+            );
+        }
+        let logs = self.root_logs(0, rows);
+        for (&((_, group), index), &term) in self.applied.iter().filter(|a| a.0 .0 .0 == id) {
+            let got = logs[ix(u32::from(group))].entries.get(&index).map(|e| e.0);
+            assert!(
+                got == Some(term),
+                "monitor: root: {name}, {when}: entry {index} of group {group}, applied in term {term}, reads {got:?}"
+            );
+        }
+    }
+
+    /// Clause (1) of `root`: `server` applied entry `index` of a group, so
+    /// it may answer from it; the newest written `start` names it, unless
+    /// that `start` is its own hold's.
+    pub(crate) fn root_applied(&self, server: u32, (id, group): ([u8; 16], u16), index: u64, term: u64) {
+        let Some(m) = self.root.mine.get(ix(server)) else { return };
+        let Some(name) = m.ids.get(&id) else { return };
+        let (Some(Table::Held(hold) | Table::Lost(hold)), Some(f)) = (m.tables.get(name), self.root.folders.get(name))
+        else {
+            return;
+        };
+        let named = f.newest <= hold.0 || f.named.get(&(group, index)) == Some(&term);
+        assert!(
+            named,
+            "monitor: root: server {server}, beaten at hold {} of {name}, applied entry {index} of group {group}, which \
+             the start of hold {} does not name",
+            hold.0, f.newest
+        );
+    }
+
+    /// A take done: the old holds deleted, lowest first, and the table's
+    /// logs as read, for the world's readers of them.
+    fn root_holds(&mut self, server: u32, name: &str, hold: Name) {
+        let f = self.root.folders.get_mut(name).expect("full: a look that passed has its folder");
+        f.holds.retain(|n, _| *n >= hold.0);
+        let Some(id) = f.holds[&hold.0].stands.as_ref().and_then(|s| s.mark.id()) else { return };
+        self.root.mine[ix(server)].ids.insert(id, String::from(name));
+        let (_, _, rows) = self.root.read(name, hold.0, &self.journals);
+        let logs = self.root_logs(server, &rows);
+        for (g, log) in (0u16..).zip(logs) {
+            self.store[ix(server)].written.insert((id, g), log);
+        }
+    }
+
+    /// A step's store asks, as `io`'s store thread takes them: one for a
+    /// table open there waits for every row its thread handed out to be
+    /// flushed, and asks that flush (2.4).
+    pub(crate) fn root_asks(&mut self, server: u32, thread: u32, asks: &mut Vec<StoreAsk>, out: &mut Out<'_, Msg>) {
+        let last = self.servers[ix(server)].lives.last().and_then(|l| l[ix(thread)].chains.last().copied());
+        for ask in asks.drain(..) {
+            let open =
+                self.servers[ix(server)].threads[ix(thread)].node.id(ask.resource).is_some() && ask.form == WRITE;
+            let upto = if open { rule!("dir-lease.16/place", last.unwrap_or(0), off = 0) } else { 0 };
+            self.root.mine[ix(server)].asks.push(Asking { thread, upto, ask, told: None });
+            if upto > self.store[ix(server)].durable() {
+                self.start_flush(server, out);
+            }
+        }
+        self.root_serve(server, self.now);
+    }
+
+    /// The store thread's loop (`io`'s `store.rs`): each ask's table taken,
+    /// and each ask answered once it is; meanwhile its thread told the
+    /// holder, once each time it changes.
+    pub(crate) fn root_serve(&mut self, server: u32, now: u32) {
+        let durable = self.store[ix(server)].durable();
+        let parts = if self.setting == Setting::One { 1 } else { 2 };
+        let mut k = 0;
+        while k < self.root.mine[ix(server)].asks.len() {
+            let r = &mut self.root;
+            let m = &mut r.mine[ix(server)];
+            let a = &m.asks[k];
+            if a.upto > durable {
+                k += 1;
+                continue;
+            }
+            let (name, form, thread, resource) = (a.ask.name.clone(), a.ask.form, a.thread, a.ask.resource);
+            let same = m.asks.iter().filter(|b| b.ask.form == WRITE && b.ask.name == name && b.upto <= durable).count();
+            match m.tables.get(&name) {
+                None => m.want(&name, now),
+                Some(&Table::Taking(Take { holder, .. })) => {
+                    let told = core::mem::replace(&mut m.asks[k].told, holder);
+                    if let Some(address) = holder.filter(|h| told != Some(h) && !r.dials.untold) {
+                        self.root_tells(server, thread, resource, address);
+                    }
+                    k += 1;
+                }
+                Some(Table::Lost(_)) if form == KEEP => _ = m.asks.remove(k),
+                Some(Table::Lost(_)) => {
+                    if form == CREATE || same >= parts {
+                        m.tables.remove(&name);
+                        r.hit("retaken", 1);
+                    } else {
+                        k += 1;
+                    }
+                }
+                Some(&Table::Held(hold)) => {
+                    let ask = m.asks.remove(k).ask;
+                    if let Some((form, id)) = self.root_answers(server, &ask, hold) {
+                        self.root.mine[ix(server)].ids.insert(id, ask.name);
+                        let t = &mut self.servers[ix(server)].threads[ix(thread)];
+                        t.queue.push_back(In::Store { resource, form, id });
+                    } else {
+                        // The look before a create failed: taken again.
+                        let m = &mut self.root.mine[ix(server)];
+                        m.tables.insert(ask.name.clone(), Table::Lost(hold));
+                        m.asks.insert(k, Asking { thread, upto: 0, ask, told: None });
+                    }
+                }
+            }
+        }
+    }
+
+    /// One ask on a table held (`io`'s `Store::ask`): the answer's form and
+    /// id; none when a create's look finds the table lost.
+    fn root_answers(&mut self, server: u32, a: &StoreAsk, hold: Name) -> Option<(u8, [u8; 16])> {
+        let looks = self.root.looks(&a.name, hold);
+        let h = self.root.folders.get_mut(&a.name).and_then(|f| f.holds.get_mut(&hold.0)).filter(|h| h.ino == hold.1);
+        let stands = h.and_then(|h| h.stands.as_mut());
+        let mark = stands.as_ref().map_or(Mark::None, |s| s.mark);
+        let put = |mark| {
+            if let Some(s) = stands {
+                s.mark = mark;
+            }
+        };
+        let (form, id) = match (a.form, mark) {
+            (WRITE | CREATE, Mark::Kept(id)) => (KEEP, id),
+            (WRITE, Mark::Candidate(c)) => (WRITE, c),
+            (WRITE, Mark::None) => {
+                put(Mark::Candidate(a.id));
+                (WRITE, a.id)
+            }
+            (CREATE, _) if !looks => return None,
+            (CREATE, _) => {
+                let id = self.objects.ask(server, a);
+                if id == a.id && self.root.deleted.contains_key(&a.name) {
+                    self.root.hit("refounded", 1);
+                }
+                (CREATE, id)
+            }
+            (KEEP, _) => {
+                put(Mark::Kept(a.id));
+                (KEEP, a.id)
+            }
+            (form, _) => panic!("monitor: one-id: a store ask of form {form}"),
+        };
+        Some((form, id))
+    }
+
+    /// Form 15 (SHAPES 10.4) into a thread's queue: the live server at
+    /// `address` holds the table numbered `resource`, `""` for none.
+    fn root_tells(&mut self, server: u32, thread: u32, resource: u64, address: &str) {
+        let mut body = Vec::new();
+        put_hand(&mut body, &Hand::Holder { resource, address });
+        self.servers[ix(server)].threads[ix(thread)].queue.push_back(In::Hand(body));
+    }
+
+    /// A step's rows handed to the journal, and the fresh reads it asked a
+    /// look for: made at once when no flush is under way, else as it lands.
+    pub(crate) fn root_wrote(&mut self, server: u32, thread: u32, rows: &[kernel::Row], flush: bool, looks: &[Group]) {
+        let busy = self.store[ix(server)].flushing();
+        let m = &mut self.root.mine[ix(server)];
+        if flush {
+            m.due[0].extend(rows.iter().map(|r| r.group.resource));
+        }
+        if !looks.is_empty() {
+            m.due[1].extend(looks.iter().map(|g| g.resource));
+            m.readers.push(thread);
+            if !busy && self.root_look(server) {
+                self.root_looked(server);
+            }
+        }
+    }
+
+    /// A flush starts: what it covers is in the file.
+    pub(crate) fn root_writes(&mut self, server: u32, covers: u64) {
+        let r = &mut self.root;
+        if r.on {
+            r.starts[r.live[ix(server)]].written = covers;
+            let m = &mut r.mine[ix(server)];
+            let due = core::mem::take(&mut m.due[0]);
+            m.due[1].extend(due);
+        }
+    }
+
+    /// A flush landed: the look, before its marks; false when the process
+    /// stops at it.
+    pub(crate) fn root_lands(&mut self, server: u32, covers: u64) -> bool {
+        if !self.root.on {
+            return true;
+        }
+        let r = &mut self.root;
+        let s = &mut r.starts[r.live[ix(server)]];
+        s.flushed = s.flushed.max(covers);
+        self.root_look(server)
+    }
+
+    /// The fresh reads that waited for a look: each thread's last mark
+    /// again.
+    pub(crate) fn root_looked(&mut self, server: u32) {
+        for thread in core::mem::take(&mut self.root.mine[ix(server)].readers) {
+            let t = &mut self.servers[ix(server)].threads[ix(thread)];
+            t.queue.push_back(In::Durable { own: t.posted });
+        }
+    }
+
+    /// The look (DISK 2.5), for the tables due: the log's name, then each
+    /// table's hold. One that fails loses its table, told to each thread
+    /// that has it, before any mark. False when `data/` went.
+    fn root_look(&mut self, server: u32) -> bool {
+        let m = &mut self.root.mine[ix(server)];
+        let (due, late) = (core::mem::take(&mut m.due[1]), core::mem::take(&mut m.late));
+        // `dir-lease.8`. Off, no look is made.
+        if due.is_empty() || !rule!("dir-lease.8", true, off = false) {
+            return true;
+        }
+        let r = &self.root;
+        if r.starts[r.live[ix(server)]].data != r.data {
+            self.root_gone(server);
+            return false;
+        }
+        for id in due {
+            let m = &self.root.mine[ix(server)];
+            let Some(name) = m.ids.get(&id).cloned() else { continue };
+            let Some(&Table::Held(hold)) = m.tables.get(&name) else { continue };
+            if self.root.looks(&name, hold) {
+                continue;
+            }
+            self.root.hit("lost", 1);
+            self.root.hit("lost by one that woke", u64::from(late));
+            self.root_loses(server, &name, hold);
+        }
+        true
+    }
+
+    /// `server` lost `name`, held by `hold`: each thread that has it told.
+    fn root_loses(&mut self, server: u32, name: &str, hold: Name) {
+        let address = self.root.holder(name, server, self.now).unwrap_or("");
+        let m = &mut self.root.mine[ix(server)];
+        m.tables.insert(String::from(name), Table::Lost(hold));
+        m.again.push(String::from(name));
+        for thread in 0..crate::num::len32(&self.servers[ix(server)].threads) {
+            if let Some(n) = self.servers[ix(server)].threads[ix(thread)].node.resource(name) {
+                self.root_tells(server, thread, n, address);
+            }
+        }
+    }
+
+    /// The restores whose thread's rows are flushed: each asks for its
+    /// table's take and waits while it runs, and a thread's are answered in
+    /// the order asked, as `io`'s reader does (SHELL 2.6, 2.15). The rows of
+    /// its groups, each group's in turn, that the table's `start` names,
+    /// then this start's own, numbered from 1; one empty last piece for a
+    /// table lost.
+    pub(crate) fn root_restores(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        let ready = self.store[ix(server)].ready();
+        let m = &mut self.root.mine[ix(server)];
+        for (_, _, r) in &ready {
+            if let Some(name) = m.ids.get(&r.resource).cloned() {
+                m.want(&name, self.now);
+            }
+        }
+        m.reads.extend(ready);
+        if self.root.dials.owed {
+            let m = &self.root.mine[ix(server)];
+            let waits = |n: &String| matches!(m.tables.get(n), Some(Table::Taking(Take { holder: Some(_), .. })));
+            let names = m.reads.iter().filter_map(|w| m.ids.get(&w.2.resource)).filter(|n| waits(n));
+            for name in names.cloned().collect::<BTreeSet<String>>() {
+                self.root_loses(server, &name, (0, 0));
+            }
+        }
+        let m = &mut self.root.mine[ix(server)];
+        let mut waits = BTreeSet::new();
+        for (thread, upto, r) in core::mem::take(&mut m.reads) {
+            let Some(rows) = self.root_rows(server, r.resource, upto).filter(|_| !waits.contains(&thread)) else {
+                waits.insert(thread);
+                self.root.mine[ix(server)].reads.push((thread, upto, r));
+                continue;
+            };
+            let of = (0u16..).zip(rows).filter(|(g, _)| r.group.is_none_or(|only| only == *g));
+            let rows = (1..).zip(of.flat_map(|(_, rows)| rows)).map(|(n, c)| {
+                let (j, chain) = row_in(&self.journals, server, c);
+                kernel::Row { chain: n, ..j.node_row(chain).expect("full: a row read is in its journal") }
+            });
+            let rows: Vec<kernel::Row> = rows.collect();
+            let last = len64(&rows);
+            self.restored(server, thread, upto, spread(rows, PIECE, 1, last), out);
+        }
+    }
+
+    /// A read-back's answer ([`crate::full_disk::Disk::back`]); on a shared
+    /// root its rows are numbered as a restore's are.
+    pub(crate) fn back(&self, server: u32, b: &Back) -> Option<Vec<Held>> {
+        let batch = |c| {
+            let (j, chain) = row_in(&self.journals, server, c);
+            j.batch(chain)
+        };
+        let mut got = self.store[ix(server)].back(b, batch)?;
+        if self.root.on {
+            let rows = self.root_rows(server, b.group.resource, u64::MAX)?;
+            let rows = &rows[ix(u32::from(b.group.group))];
+            for e in &mut got {
+                let c = if e.3 >> 48 == 0 { at(server, e.3) } else { e.3 };
+                e.3 = (1..).zip(rows).find(|r| *r.1 == c)?.0;
+            }
+        }
+        Some(got)
+    }
+
+    /// Each group's rows of table `id` as this start's reader finds them,
+    /// its own to `upto`.
+    pub(crate) fn root_rows(&self, server: u32, id: [u8; 16], upto: u64) -> Option<[Vec<u64>; 2]> {
+        let m = &self.root.mine[ix(server)];
+        let name = m.ids.get(&id)?;
+        let mut rows = [Vec::new(), Vec::new()];
+        match m.tables.get(name)? {
+            Table::Taking(_) => return None,
+            Table::Lost(_) => {}
+            Table::Held(hold) => {
+                let h = self.root.folders.get(name).and_then(|f| f.holds.get(&hold.0)).filter(|h| h.ino == hold.1);
+                if let Some(s) = h.and_then(|h| h.stands.as_ref()) {
+                    let own = Range { start: self.root.live[ix(server)], lo: s.own, hi: upto };
+                    for r in s.ranges.iter().chain([&own]) {
+                        let _ = self.root.lines(r, id, &self.journals, &mut rows);
+                    }
+                }
+            }
+        }
+        Some(rows)
+    }
+
+    /// Clause (5) of `root`: what is still to come on the root, if anything.
+    pub(crate) fn root_unsettled(&self, led: &BTreeSet<([u8; 16], u16)>) -> Option<String> {
+        for (k, m) in (0u32..).zip(&self.root.mine) {
+            if self.root.idle(k, self.now) {
+                return Some(format!("server {k} hangs or stops"));
+            }
+            for (name, t) in &m.tables {
+                match t {
+                    Table::Held(hold) if self.root.looks(name, *hold) => {
+                        let id = self.id(name);
+                        if let Some(g) = (0..2).find(|g| !led.contains(&(id, *g))) {
+                            return Some(format!("group {g} of {name}, held by server {k}, has no copy that leads"));
+                        }
+                    }
+                    // A restore of a table known at boot waits untold (2.10).
+                    Table::Taking(Take { holder: Some(a), .. })
+                        if m.asks.iter().any(|w| w.ask.name == *name && w.told == Some(a))
+                            || m.reads.iter().any(|w| m.ids.get(&w.2.resource) == Some(name)) => {}
+                    t => return Some(format!("server {k}'s table {name} is {t:?}")),
+                }
+            }
+            let waits =
+                |a: &&Asking| !matches!(m.tables.get(&a.ask.name), Some(Table::Taking(Take { holder: Some(_), .. })));
+            if let Some(a) = m.asks.iter().find(waits) {
+                return Some(format!("server {k} waits for {a:?}"));
+            }
+        }
+        None
+    }
+
+    /// What this seed reached of the root's cases.
+    #[must_use]
+    pub const fn reach(&self) -> &Reach {
+        &self.root.reach
+    }
+
+    /// The root's dials, from the next seed's reset to the one after they
+    /// are set again.
+    pub const fn set_root_dials(&mut self, dials: Dials) {
+        self.root.dials = dials;
+    }
+
+    /// The root in words, for a seed that does not settle.
+    #[must_use]
+    pub fn root_words(&self) -> String {
+        let mut t = String::new();
+        for (k, m) in self.root.mine.iter().enumerate() {
+            t.push_str(&format!("root: server {k} {:?} asks {:?}\n", m.tables, m.asks));
+        }
+        for (name, f) in &self.root.folders {
+            t.push_str(&format!("root: {name} {:?}\n", f.holds));
+        }
+        t
+    }
+}

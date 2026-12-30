@@ -281,6 +281,13 @@ impl Journal {
         node_row(raw)
     }
 
+    /// The group a row names, read from its head alone.
+    pub(crate) fn group_of(&self, chain: u64) -> Option<Group> {
+        let raw = self.raw(chain)?;
+        let group = u16::from_le_bytes(raw.get(32..34)?.try_into().ok()?);
+        Some(Group { resource: raw.get(16..32)?.try_into().ok()?, group })
+    }
+
     /// Every row from chain 1 to `last`, as the journal is read now; none
     /// when one is missing.
     #[must_use]

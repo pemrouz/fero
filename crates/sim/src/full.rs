@@ -52,6 +52,7 @@ use crate::full_found::known;
 use crate::full_journal::{Journal, Rot};
 pub use crate::full_machines::{disk_id, disks, Changes, Form, Machines};
 use crate::full_monitor::{Monitor, Role, Seen};
+use crate::full_root::row_in;
 use crate::full_threads::{self as threads, Heard, Hub};
 use crate::num::{ix, ix64, len64};
 use crate::rng::mix;
@@ -330,7 +331,7 @@ impl FullConfig {
     }
 
     /// The configurations, in the WASM build's order.
-    pub const ALL: [FullConfig; 20] = [
+    pub const ALL: [FullConfig; 22] = [
         Self::BASE,
         Self::SOLO,
         Self::DERIVE,
@@ -351,6 +352,8 @@ impl FullConfig {
         Self::DIRECTORY,
         Self::DIRHOST,
         Self::PACE,
+        Self::SHARED_ROOT,
+        Self::ROOT_GONE,
     ];
 
     /// A configuration by its name.
@@ -531,7 +534,7 @@ pub(crate) struct Track {
     /// `one`, 1 under `group`.
     first: u64,
     /// The chain number of each of its own rows, in order.
-    chains: Vec<u64>,
+    pub(crate) chains: Vec<u64>,
 }
 
 impl Track {
@@ -551,7 +554,7 @@ impl Track {
 /// One server: what stays one a process, and its kernel threads.
 #[derive(Debug, Default)]
 pub(crate) struct Srv {
-    up: bool,
+    pub(crate) up: bool,
     pub(crate) life: u32,
     life_seed: u64,
     /// Its kernel threads while it is up.
@@ -760,6 +763,8 @@ pub struct FullWorld {
     pub(crate) objects: crate::full_found::Objects,
     /// The client links' credit and sockets, and `pace`'s draws.
     pub(crate) pacing: crate::full_credit::Pacing,
+    /// The root its servers share, in a configuration where they do.
+    pub(crate) root: crate::full_root::Root,
 }
 
 /// A local reader in log mode the `flow` monitor watches: each batch it
@@ -812,6 +817,7 @@ impl FullWorld {
             dirs: crate::full_directory::Dirs::default(),
             objects: crate::full_found::Objects::default(),
             pacing: crate::full_credit::Pacing::default(),
+            root: crate::full_root::Root::default(),
         };
         w.reset(0);
         w
@@ -1044,12 +1050,13 @@ impl FullWorld {
     /// which holds every group under `one` and is the front under `group`.
     fn new_life(&mut self, server: u32, now: u32) {
         self.configs.churned(server);
+        // A life starts one past the last row a flush covered: a crash lost
+        // the rest (spec/SHELL.md 5.1).
+        let durable = self.store[ix(server)].durable();
+        let first = if self.root.on { self.root_starts(server, now) } else { durable + 1 };
         let s = &mut self.servers[ix(server)];
         s.life += 1;
         (s.life_seed, _) = life_seed_of(self.seed, server, s.life);
-        // A life starts one past the last row a flush covered: a crash lost
-        // the rest (spec/SHELL.md 5.1).
-        let first = self.store[ix(server)].durable() + 1;
         s.first = first;
         s.lives.push(Vec::new());
         s.up = true;
@@ -1058,7 +1065,7 @@ impl FullWorld {
         // A life numbers its points from 1: the last life's are gone.
         self.fresh.retain(|&(at, _), _| at != server);
         self.journals[ix(server)].segment_at(life, member_id(self.machines.name(server)), first);
-        let ids = self.objects.ids(server, &self.journals[ix(server)]);
+        let ids = self.boot_ids(server);
         self.servers[ix(server)].hub = Hub::new(&known(&ids));
         self.servers[ix(server)].ids.push(crate::full_found::ids_text(&ids));
         for t in 0..TRAP_THREADS {
@@ -1076,7 +1083,7 @@ impl FullWorld {
         // The front, or the one Node, takes the id files the dir held at
         // boot (spec/HEAL.md 2.3, "Wired in Node and `io`").
         let front = self.servers[ix(server)].threads.is_empty();
-        let ids = if front { self.objects.ids(server, &self.journals[ix(server)]) } else { Vec::new() };
+        let ids = if front { self.boot_ids(server) } else { Vec::new() };
         let ids = known(&ids);
         let s = &mut self.servers[ix(server)];
         let thread = crate::num::len32(&s.threads);
@@ -1084,12 +1091,15 @@ impl FullWorld {
         let (_, seed) = life_seed_of(self.seed, server, s.life);
         let member = member_id(self.machines.name(server));
         self.machines.made(server);
-        let d = raft_dials(s.first, self.setting, self.cfg.ping_ms);
+        let d = match self.root.on {
+            true => shared_dials(),
+            false => raft_dials(s.first, self.setting, self.cfg.ping_ms),
+        };
         let raft = kernel::Dials { memory_cap: self.memory_cap.unwrap_or(d.memory_cap), ..d };
         let mut node = Node::new(&NodeOpts {
             project: PROJECT,
             member,
-            disk: disk_id(server),
+            disk: self.machines.disk(server),
             seed,
             index_key: kernel::index::Key::FIXED,
             members: &members,
@@ -1210,7 +1220,10 @@ impl FullWorld {
         out.trace.u8(kind);
         out.trace.u64(tape.digest());
         let role = |l: u32| roles.get(&l).copied();
+        let refused = self.monitor.judged();
         self.monitor.step((server, thread), &seen, waiting, nout, node, &role);
+        let judged = self.monitor.judged() - refused;
+        self.root.refused(server, judged);
         self.configs_step(server, thread, member_frame.as_deref());
         if self.setting == Setting::One {
             self.start_copies(server);
@@ -1331,12 +1344,14 @@ impl FullWorld {
     /// The monitors that read a thread's copies after its step and the
     /// world's write of its rows (`raft`, `after-lapse`).
     fn watch_copies(&mut self, server: u32, thread: u32, o: &NodeOut) {
-        let views = self.views(server, Some(thread));
+        let mut views = self.views(server, Some(thread));
+        views.retain(|v| !self.root.stale(server, v.0 .0));
         let done = self.servers[ix(server)].threads[ix(thread)].node.take_done();
-        let (store, journal) = (&self.store[ix(server)], &self.journals[ix(server)]);
+        let (store, journals) = (&self.store[ix(server)], &self.journals);
         let entry = |(id, group): ([u8; 16], u16), index: u64| {
             let &(term, chain) = store.written.get(&(id, group))?.entries.get(&index)?;
-            Some((term, journal.batch(chain)?))
+            let (journal, at) = row_in(journals, server, chain);
+            Some((term, journal.batch(at)?))
         };
         // How far each copy really applied: a `#sessions` thread keeps a
         // lapse's entry unapplied through its first phase, and one that is
@@ -1348,6 +1363,7 @@ impl FullWorld {
             held.map_or(0, |(g, _)| g.applied())
         };
         for (key, index, term) in self.monitor.copies(server, &views, &entry, &o.rows, &done, &real) {
+            self.root_applied(server, key, index, term);
             if self.applied.insert((key, index), term).is_none() {
                 self.durable(key, index, term);
             }
@@ -1395,7 +1411,7 @@ impl FullWorld {
             );
             row.chain = self.journals[k].put_node_row(row);
             assert!(
-                self.setting != Setting::One || row.chain == own,
+                self.setting != Setting::One || row.chain == own || self.root.on,
                 "full: under one a Node's own row number is its chain number"
             );
             track.chains.push(row.chain);
@@ -1425,6 +1441,9 @@ impl FullWorld {
             self.store[k].restore(thread, upto, r);
         }
         self.wrote(server, thread, &o.rows);
+        if self.root.on {
+            self.root_wrote(server, thread, &o.rows, o.flush, &core::mem::take(&mut o.looks));
+        }
         if o.flush || self.store[k].owed() {
             self.start_flush(server, out);
         }
@@ -1432,9 +1451,9 @@ impl FullWorld {
         if o.flush && self.early_mark {
             self.post(server, thread, self.store[k].last());
         }
-        self.store_out(server, thread, &mut o.stores);
+        self.store_out(server, thread, &mut o.stores, out);
         for b in o.backs.drain(..) {
-            let Some(entries) = self.store[k].back(&b, &self.journals[k]) else { continue };
+            let Some(entries) = self.back(server, &b) else { continue };
             out.trace.u8(T_BACK);
             out.trace.varint(u64::from(server));
             out.trace.varint(u64::from(b.group.group));
@@ -1467,7 +1486,8 @@ impl FullWorld {
     /// written: its term, its batch and its row's chain number.
     fn held(&self, server: u32, id: [u8; 16], group: u16, index: u64) -> Option<(u64, &[u8], u64)> {
         let &(term, chain) = self.store[ix(server)].written.get(&(id, group))?.entries.get(&index)?;
-        Some((term, self.journals[ix(server)].batch(chain)?, chain))
+        let (journal, at) = row_in(&self.journals, server, chain);
+        Some((term, journal.batch(at)?, chain))
     }
 
     /// The commit index of a group's hard state on `server`'s disk.
@@ -1831,6 +1851,10 @@ impl FullWorld {
     /// The lower server of each pair dials the higher, when both are up,
     /// neither is cut and the pair has no link.
     fn dial_members(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        // Servers of one root are no members of each other (spec/DISK.md 2.10).
+        if self.root.on {
+            return;
+        }
         for peer in server + 1..self.cfg.servers {
             if !self.servers[ix(peer)].up || self.is_cut(server) || self.is_cut(peer) {
                 continue;
@@ -2014,7 +2038,7 @@ impl FullWorld {
         let mut want = [0; 2];
         let Some(&id) = self.servers[ix(server)].numbers.get(&number) else { return (number, want) };
         for (g, w) in (0u16..).zip(&mut want) {
-            for s in 0..self.cfg.servers {
+            for s in (0..self.cfg.servers).filter(|&s| !self.root.stale(s, id)) {
                 if let Some(commit) = self.hard_commit(s, id, g) {
                     *w = (*w).max(commit);
                 }
@@ -2449,6 +2473,9 @@ impl FullWorld {
             if self.store[ix(k)].busy() {
                 return Some(format!("server {k}'s disk has a flush or a restore under way"));
             }
+            if self.root.on {
+                continue;
+            }
             let copies = self.copies_of(k);
             let n = len64(&copies);
             if *opened.get_or_insert(n) != n {
@@ -2473,7 +2500,7 @@ impl FullWorld {
         }
         let mut led = BTreeSet::new();
         for k in 0..self.cfg.servers {
-            for (group, v) in self.views(k, None).into_iter().filter(|c| c.1.leads) {
+            for (group, v) in self.views(k, None).into_iter().filter(|c| c.1.leads && self.root.held(k, c.0 .0)) {
                 let held = self.store[ix(k)].written.get(&group).and_then(|l| l.entries.keys().last().copied());
                 let held = held.unwrap_or(0);
                 if v.applied < held {
@@ -2488,7 +2515,7 @@ impl FullWorld {
         if let Some(group) = last.keys().find(|g| !led.contains(*g)) {
             return Some(format!("group {}: no copy leads", group.1));
         }
-        self.directory_unsettled()
+        self.root_unsettled(&led).or_else(|| self.directory_unsettled())
     }
 
     /// Each server's copies in words, for a seed that does not settle.
@@ -2513,6 +2540,7 @@ impl FullWorld {
         for (k, c) in self.clients.iter().enumerate() {
             t.push_str(&format!("client {k} links {:?} inbox {}\n", c.links, c.inbox.len()));
         }
+        t.push_str(&self.root_words());
         for (wl, l) in &self.links {
             t.push_str(&format!(
                 "link {wl} {:?} member {} sent {:?} next {:?} opened {:?} gone {:?} early {} {}\n",
@@ -2542,7 +2570,7 @@ impl FullWorld {
         for k in (0..self.cfg.servers).filter(|&k| !self.machines.is_gone(k)) {
             let s = &self.servers[ix(k)];
             assert!(s.up, "monitor: finish: a server is down");
-            for (number, id) in &s.numbers {
+            for (number, id) in s.numbers.iter().filter(|n| self.root.held(k, *n.1)) {
                 for group in 0..2u16 {
                     let held = s.holder(*number, group).and_then(|n| n.group(*number, group));
                     let (g, chunks) = held.expect("an open resource has two groups");
@@ -2586,6 +2614,7 @@ impl FullWorld {
             );
         }
         self.directory_check();
+        self.root_reads("at the end");
     }
 
     /// `flow`, at `finish` with readers on: a server that made its local
@@ -2625,7 +2654,7 @@ impl FullWorld {
     pub fn log(&self, name: &str, group: u16, out: &mut Vec<u8>) -> Result<(), String> {
         out.clear();
         let id = self.id(name);
-        let k = (0..self.cfg.servers).find(|&k| !self.machines.is_gone(k)).unwrap_or(0);
+        let k = (0..self.cfg.servers).find(|&k| !self.machines.is_gone(k) && self.root.held(k, id)).unwrap_or(0);
         let s = &self.servers[ix(k)];
         if !s.up {
             return Err(format!("server {k} is down"));
@@ -2748,7 +2777,8 @@ impl FullWorld {
                 continue;
             };
             for &(_, chain) in log.entries.range(log.hard.2 + 1..).map(|e| e.1) {
-                let Some(batch) = self.journals[ix(server)].batch(chain) else { continue };
+                let (journal, at) = row_in(&self.journals, server, chain);
+                let Some(batch) = journal.batch(at) else { continue };
                 let Ok(b) = wire::batch::read(batch, &mut keys) else { continue };
                 if b.records().any(|r| record_marked(&r)) {
                     return true;
@@ -2861,6 +2891,13 @@ pub fn raft_dials(first_chain: u64, setting: Setting, ping_ms: Option<u64>) -> k
     let own = if setting == Setting::One { first_chain } else { 1 };
     let (held, d) = (first_chain > 1, kernel::Dials::default());
     kernel::Dials { tick_ms: 1, first_chain: own, held, ping_ms: ping_ms.unwrap_or(d.ping_ms), ..d }
+}
+
+/// As [`raft_dials`], on a shared root, as `io` makes them (`server.rs`): each server start's rows count from 1, its
+/// copies restored from their table's take.
+#[must_use]
+pub fn shared_dials() -> kernel::Dials {
+    kernel::Dials { tick_ms: 1, first_chain: 1, held: true, ping_idle: true, ..kernel::Dials::default() }
 }
 
 /// An input's tape kind (SHAPES 10.4), for the trace.
@@ -2982,6 +3019,7 @@ impl World for FullWorld {
         self.objects.reset(self.cfg.servers);
         self.directory_reset();
         self.pacing.reset(&self.cfg, seed);
+        self.root.reset(&self.cfg, seed);
         let first: Vec<u32> = (0..self.cfg.servers).filter(|&s| self.machines.starts_at_once(s)).collect();
         for s in first {
             self.new_life(s, 0);
@@ -2996,6 +3034,10 @@ impl World for FullWorld {
         self.directory_kill(server)
     }
 
+    fn falls(&mut self, now: u32) -> Option<(u32, u32)> {
+        self.root_falls(now)
+    }
+
     fn gone(&mut self, server: u32) {
         self.machines.kill(server);
     }
@@ -3003,6 +3045,9 @@ impl World for FullWorld {
     fn tick(&mut self, server: u32, out: &mut Out<'_, Msg>) {
         self.now = out.now;
         let now = self.now;
+        if !self.root_tick(server, out) {
+            return;
+        }
         self.monitor.turn_due(server, now);
         let heard: Vec<u32> = self
             .links
@@ -3021,6 +3066,9 @@ impl World for FullWorld {
         self.land_hands(server, out);
         if self.setting == Setting::One || self.draw(server).is_multiple_of(2) {
             self.land(server, out);
+        }
+        if self.root.idle(server, now) {
+            return;
         }
         self.post_free(server);
         self.directory_tick(server, now, out);
@@ -3047,14 +3095,18 @@ impl World for FullWorld {
             self.monitor.told(server, g, c.told, (c.term, c.leader));
         }
         self.dial_members(server, out);
+        self.root_touch(server, now);
     }
 
     fn tick_client(&mut self, _client: u32, out: &mut Out<'_, Msg>) {
         self.storm(out.now);
     }
 
-    fn deliver(&mut self, _from: u32, to: u32, msg: Msg, out: &mut Out<'_, Msg>) {
+    fn deliver(&mut self, from: u32, to: u32, msg: Msg, out: &mut Out<'_, Msg>) {
         self.now = out.now;
+        if self.root.idle(to, out.now) {
+            return self.root_keeps(from, to, msg);
+        }
         match msg {
             Msg::Dial { link } => {
                 if to < self.cfg.servers {
@@ -3106,6 +3158,7 @@ impl World for FullWorld {
             }
         }
         // The flush under way and what no flush covered are lost.
+        self.root_ends(server);
         let d = &mut self.store[ix(server)];
         self.counters.rows_lost += d.last() - d.durable();
         d.crash();
@@ -3148,6 +3201,9 @@ impl World for FullWorld {
     }
 
     fn woken(&mut self, server: u32) -> bool {
+        if self.root.idle(server, self.now) {
+            return false;
+        }
         let s = &mut self.servers[ix(server)];
         let woken = core::mem::take(&mut s.woke);
         // A step the main thread asked for, at or past its tick, is a turn

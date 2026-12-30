@@ -106,6 +106,19 @@ pub enum Changes {
     /// machine that hosts at its tick
     /// ([`crate::full::FullWorld::directory_kill`]).
     DirHost,
+    /// `shared-root`: each machine is a server of one computer, all on one
+    /// root ([`crate::full_root`]).
+    Shared,
+    /// `root-gone`: as `shared-root`, `data/` or a table deleted.
+    SharedGone,
+}
+
+impl Changes {
+    /// Whether the servers share one root.
+    #[must_use]
+    pub const fn shared(self) -> bool {
+        matches!(self, Changes::Shared | Changes::SharedGone)
+    }
 }
 
 /// Where the plan's draws come from: `mix(seed ^ PLAN)`.
@@ -148,7 +161,7 @@ impl FullConfig {
         match self.changes {
             Changes::Wipe => self.servers - 1,
             Changes::None | Changes::Grow | Changes::Heal | Changes::Short => self.servers,
-            Changes::Directory | Changes::DirHost => self.servers,
+            Changes::Directory | Changes::DirHost | Changes::Shared | Changes::SharedGone => self.servers,
         }
     }
 }
@@ -159,6 +172,8 @@ impl FullConfig {
 pub struct Machines {
     /// How a Node is given its hosts; a seed's reset keeps it.
     pub form: Form,
+    /// Whether every server runs on machine 0's root.
+    shared: bool,
     /// Under `io`'s form, each machine's dir's disk id of each host, by
     /// name.
     kept: Vec<Vec<Option<[u8; 16]>>>,
@@ -181,6 +196,7 @@ impl Machines {
         let n = cfg.servers;
         self.names = (0..n).collect();
         self.changes.clear();
+        self.shared = cfg.changes.shared();
         self.gone = vec![false; ix(n)];
         self.peers.clear();
         self.asked.clear();
@@ -188,7 +204,7 @@ impl Machines {
         self.kept = vec![vec![None; ix(cfg.names())]; ix(n)];
         let mut rng = Rng::new(mix(seed ^ PLAN));
         match cfg.changes {
-            Changes::None | Changes::Short | Changes::Directory => {}
+            Changes::None | Changes::Short | Changes::Directory | Changes::Shared | Changes::SharedGone => {}
             Changes::DirHost => self.changes.push(Change::Kill { server: 0, at: 100 + rng.below(200) }),
             Changes::Grow => {
                 self.changes.push(Change::Start { server: 1, at: 20 + rng.below(100) });
@@ -278,10 +294,20 @@ impl Machines {
     #[must_use]
     pub fn peer_id(&self, machine: u32) -> u64 {
         let name = self.name(machine);
+        if self.shared {
+            return kernel::members::peer_id(&self.disk(machine));
+        }
         match self.form {
             Form::World => u64::from(name) + 1,
             Form::Io => kernel::members::peer_id(&disk_id(machine)),
         }
+    }
+
+    /// The disk id of the root a machine's Node runs on: its dir's own, or
+    /// the one root's.
+    #[must_use]
+    pub fn disk(&self, machine: u32) -> [u8; 16] {
+        disk_id(if self.shared { 0 } else { machine })
     }
 
     /// The machine whose peer id is `peer`, started or not.

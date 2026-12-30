@@ -4,6 +4,7 @@ use crate::args::{flag, panic_text, quiet_hook, rule_off};
 use sim::exec::Exec;
 use sim::full::{Form, FullConfig, FullWorld, Setting};
 use sim::full_client::{run_full_seed, Driver};
+use sim::full_root::{Dials, Reach};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -20,7 +21,8 @@ use std::time::Instant;
 /// of its text after a colon (`finish,voters: at the end`). `--every` is the
 /// tapes' digest spacing, 1 unless given, `off` for tapes that record
 /// nothing (spec/RECORDER.md 5.1); the seed lines move with it, as they
-/// fold the tapes (2.7). One seed line each, `<config> <seed> <events>
+/// fold the tapes (2.7). `--owed` gives a shared root the two answers `io`
+/// owes (spec/DISK.md 5.1, *Found*). One seed line each, `<config> <seed> <events>
 /// <hash> heal <n>` and the chaos drawn, then [`full_ok`]'s line; a red
 /// seed stops the run with [`full_red`]'s line, which names the tick it
 /// reached. On its error stream: the sums, and the Rust half's share of the
@@ -29,7 +31,7 @@ use std::time::Instant;
 pub(crate) fn full(args: &[String]) -> ExitCode {
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
     let (Some(name), Some(start), Some(count)) = (args.get(1), num(2), num(3)) else {
-        eprintln!("usage: sim-run full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>] [--threads one|group|shared2|shared3|shared4] [--form world|io] [--may-fail <monitors>]");
+        eprintln!("usage: sim-run full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>] [--threads one|group|shared2|shared3|shared4] [--form world|io] [--owed] [--may-fail <monitors>]");
         return ExitCode::from(2);
     };
     let every = match flag(args, "--every") {
@@ -65,12 +67,14 @@ pub(crate) fn full(args: &[String]) -> ExitCode {
         Err(refused) => return refused,
     };
     let readers = args.iter().any(|a| a == "--readers");
+    let dials = Dials { owed: args.iter().any(|a| a == "--owed"), ..Dials::default() };
     quiet_hook();
     let new = || {
         let mut w = FullWorld::new(cfg);
         w.set_threads(threads);
         w.machines.form = form;
         w.set_plant(plant);
+        w.set_root_dials(dials);
         w.set_every(every);
         if readers {
             w.set_ring_cap(1);
@@ -83,10 +87,15 @@ pub(crate) fn full(args: &[String]) -> ExitCode {
     let (mut outside, mut node_steps, mut events) = (0u64, 0u64, 0u64);
     let mut refused = std::collections::BTreeMap::<u8, u64>::new();
     let mut hands = [0u64; 13];
+    let mut reach = Reach::default();
     let mut failed = 0u64;
     let started = Instant::now();
     for seed in start..start + count {
-        match catch_unwind(AssertUnwindSafe(|| run_full_seed(&mut exec, &mut d, seed))) {
+        let ran = catch_unwind(AssertUnwindSafe(|| run_full_seed(&mut exec, &mut d, seed)));
+        for (what, n) in exec.world().reach() {
+            *reach.entry(what).or_default() += n;
+        }
+        match ran {
             Ok(o) => {
                 let c = exec.world().counters;
                 println!(
@@ -131,6 +140,10 @@ pub(crate) fn full(args: &[String]) -> ExitCode {
     eprintln!("refused {name}: {}", codes.join(", "));
     let forms: Vec<String> = (1..hands.len()).map(|f| format!("{f} {}", hands[f])).collect();
     eprintln!("handoffs {name}: {}", forms.join(", "));
+    if cfg.changes.shared() {
+        // spec/DISK.md 5.1, *Reach*.
+        eprintln!("reach {name}: {reach:?}");
+    }
     if let Some(m) = flag(args, "--may-fail") {
         eprintln!("may fail {name}: {failed} of {count} seeds red by {m}");
     }
