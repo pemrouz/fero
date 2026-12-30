@@ -337,7 +337,6 @@ class Turn {
     this.first = first
     this.diff = diff
     this.#last = last
-    Object.freeze(this)
   }
 
   get time(): number | undefined { return this.#last.time }
