@@ -74,6 +74,14 @@ impl Node {
         }
     }
 
+    /// The open resource whose id is `id`, but one lost that waits for its
+    /// folder: a restore of it that finds the folder not held says it is
+    /// lost. A view.
+    #[must_use]
+    pub fn held(&self, id: &[u8; 16]) -> Option<u64> {
+        self.ids.get(id).copied().filter(|n| self.resources[n].lost.as_ref().is_none_or(|l| l.held))
+    }
+
     /// The store's answer of `form` to [`Node::holder`]'s ask: `io`
     /// holds the table, whose id is `id`. A folder that is another table's
     /// by now stays lost.

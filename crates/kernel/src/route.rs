@@ -254,8 +254,8 @@ impl Node {
             if self.early(link, a) {
                 // An open that waits for a table a live server holds sends
                 // the client there (spec/DISK.md 2.10).
-                let holder = a.check.and_then(|c| self.opens.holder(c.name)).unwrap_or_default();
-                let holder = alloc::string::String::from(holder);
+                let holder: alloc::string::String =
+                    a.check.and_then(|c| self.opens.holder(c.name)).unwrap_or_default().into();
                 self.answer_with(link, &self.sent_on(a.ask, &holder), None, None, out);
             } else {
                 self.answer_code(link, a.ask, WRONG_CLUSTER, None, out);
