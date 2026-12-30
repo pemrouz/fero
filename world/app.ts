@@ -45,6 +45,7 @@ import { type History, type ReadOp, type WriteOp, placeOfCursor } from './histor
 import { past } from './log.ts'
 import { type Final, insideFault, rywFault } from './monitor.ts'
 import { type Reads } from './reads.ts'
+import type { Wrote } from './server-app.ts'
 import { PARTS } from './wasm.ts'
 
 /** A seeded draw of whole numbers. */
@@ -193,7 +194,7 @@ export class App {
    * partition subscription (selector 2) against the client, for M-flow (7.2 item 16).
    */
   #part: Link | null = null
-  /** The highest version of each row the client has seen: a `done`'s, a `conflict`'s current, a callback entry's. */
+  /** The highest version of each row the client has seen: a `done`'s, a `conflict`'s current, a callback entry's, and where a method it called says it wrote. */
   readonly #seen = new Map<string, Parts>()
   readonly #opened = new Map<string, Opened>()
   /** Opens made whose promise has not settled. */
@@ -327,10 +328,14 @@ export class App {
         if (typeof o !== 'object' || o === null || o.at !== path || o.ended !== true || Object.keys(o).length !== 2) {
           this.fault ??= `${where} gave ${JSON.stringify(value)}, not { at: its own path, ended: true }`
         }
-      } else if (method === 'look') {
-        const o = value as { at?: unknown, moved?: unknown, now?: unknown, id?: unknown } | null
-        if (typeof o !== 'object' || o === null || o.at !== path || typeof o.moved !== 'boolean' || typeof o.now !== 'number' || typeof o.id !== 'string' || o.id.length !== 26) {
-          this.fault ??= `${where} gave ${JSON.stringify(value)}, not { at: its own path, moved, now, id }`
+      } else if (method === 'look' || method === 'bump') {
+        const o = value as { at?: unknown, moved?: unknown, now?: unknown, id?: unknown, wrote?: readonly Wrote[] } | null
+        const looked = method === 'bump' || (typeof o?.moved === 'boolean' && typeof o.now === 'number' && typeof o.id === 'string' && o.id.length === 26)
+        if (o?.at !== path || !looked || o.wrote?.length !== 2) this.fault ??= `${where} gave ${JSON.stringify(value)}, not its own path, the two rows it wrote${method === 'look' ? ', moved, now and id' : ''}`
+        else {
+          // M-mono holds its next reads to where the method wrote (spec/METHODS.md pick 20); one goes at once.
+          for (const [row, version] of o.wrote) this.saw(CALLED, row, version)
+          this.#readRow(CALLED, (o.wrote[v % 2] as Wrote)[0])
         }
       } else if (value !== path) this.fault ??= `${where} gave ${JSON.stringify(value)}, not ${root ? `${path}, its value's partition` : 'its own path'}`
     }, (e: unknown) => {
@@ -483,13 +488,16 @@ export class App {
     return this.#writes.some((w) => w.resource === name && this.#key(w.part) === key && !w.handle.settled)
   }
 
-  /** A read of a row, with a chance of 50 in 1,000, while none waits. */
+  /** A read of a drawn row, with a chance of 50 in 1,000, while none waits. */
   #read(): void {
     if (this.#reading !== null || !this.#reads.chance(50)) return
     const name = this.#resources[this.#reads.below(this.#resources.length)] as string
-    const key = PARTS[this.#reads.below(PARTS.length)] as string
+    this.#readRow(name, PARTS[this.#reads.below(PARTS.length)] as string)
+  }
+
+  #readRow(name: string, key: string): void {
     const f = this.#opened.get(name)
-    if (f === undefined) return
+    if (f === undefined || this.#reading !== null) return
     const op = this.#history.invokeRead({ process: this.#process, resource: name, row: key, slot: slotOfText(key), floor: this.seen(name, key) })
     this.#reading = op
     const lens = f.data as Record<string, { get(): Promise<unknown> }>

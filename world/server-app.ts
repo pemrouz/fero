@@ -137,6 +137,10 @@ const otherOf = (row: string): string => PARTS.find((p) => groupOfRow(p) !== gro
 /** The row a lens's path names: its text's second step. */
 const rowOfLens = (at: unknown): string => String(at).split('.')[1] as string
 
+/** A row a method wrote and the version it was told: its caller's next read of it is at or past that. */
+export type Wrote = readonly [row: string, version: string]
+const wroteAt = (at: At, ack: Ack): Wrote => [rowOfLens(at), ack.version as string]
+
 /**
  * The handlers of `totals` on `methods`, each on the row it is called on, every write a handler
  * makes through `write`, and each read of a row one was told `ack` of through `read`. A life's table
@@ -177,15 +181,21 @@ export const methodTable = (write: (at: At, v: unknown) => Handle<Ack>, read: (a
     const at = ctx.at as At, far = (ctx.data as Record<string, At>)[otherOf(rowOfLens(at))] as At
     const told = await write(at, v)
     await read(at, told)
-    await read(far, await write(far, v))
+    const there = await write(far, v)
+    await read(far, there)
     const moved = await read(at, told, { when: (is) => is !== v, timeout: LOOK_MS }).then(() => true, () => false)
-    return { at: String(at), moved, now: ctx.now(), id: ctx.id() }
+    return { at: String(at), moved, now: ctx.now(), id: ctx.id(), wrote: [wroteAt(at, told), wroteAt(far, there)] }
   },
   bump: async (v, ctx) => {
     const at = ctx.at as At, far = (ctx.data as Record<string, At>)[otherOf(rowOfLens(at))] as At
     const add = (is: unknown): number => 2000 + ((typeof is === 'number' ? is : 0) + v) % 1000
-    for (const row of [at, far]) await read(row, await write(row, add))
-    return String(at)
+    const wrote = []
+    for (const row of [at, far]) {
+      const told = await write(row, add)
+      await read(row, told)
+      wrote.push(wroteAt(row, told))
+    }
+    return { at: String(at), wrote }
   },
 })
 
