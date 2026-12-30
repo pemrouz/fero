@@ -231,7 +231,8 @@ fn wipe_holds_new_peer_and_leaves_the_new_machine_behind(setting: Setting) {
 /// `wipe` with `io`'s peer ids, on the seeds whose kill for good takes a
 /// new voter while growth runs: the group grows from one voter to three
 /// in one joint change (spec/HEAL.md 2.4), so it keeps a majority and
-/// answers every ask; red only at its end, by `voters` or `finish`. With
+/// answers every ask; red only at its end, by `voters` or `finish`, and
+/// never by a config still joint. With
 /// two promotions back to back, each seed was red by `node-asks`.
 fn wipe_with_io_ids_keeps_each_groups_majority(setting: Setting) {
     let seeds: &[u64] = if setting == Setting::One { &[31, 200] } else { &[13, 69, 80, 182] };
@@ -240,6 +241,6 @@ fn wipe_with_io_ids_keeps_each_groups_majority(setting: Setting) {
         let red = red.unwrap_or_default();
         let end =
             red.starts_with("monitor: voters: at the end ") || red.starts_with("monitor: finish: not settled after ");
-        assert!(end, "{setting:?} seed {seed}: {red}");
+        assert!(end && !red.contains(" is joint, "), "{setting:?} seed {seed}: {red}");
     }
 }

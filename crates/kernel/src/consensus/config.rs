@@ -6,7 +6,7 @@
 use alloc::vec::Vec;
 
 use raft::raftpb as pb;
-use raft::{Error, Peer, RawNode, StateType};
+use raft::{Error, Peer, StateType};
 use wire::rows::{Change, Conf, MemberChange};
 
 use super::{Drive, In, Key, Said};
@@ -90,6 +90,18 @@ impl Config {
     }
 }
 
+/// Whether two of Raft's configs are one, a set for a set: the kernel's
+/// own, of [`Config::conf_state`], is Raft's after each config entry
+/// applies (spec/HEAL.md 2.4), the leave to come with it while joint.
+pub(crate) fn same(a: &pb::ConfState, b: &pb::ConfState) -> bool {
+    let set = |x: &[u64], y: &[u64]| x.len() == y.len() && x.iter().all(|p| y.contains(p));
+    set(&a.voters, &b.voters)
+        && set(&a.learners, &b.learners)
+        && set(&a.voters_outgoing, &b.voters_outgoing)
+        && set(&a.learners_next, &b.learners_next)
+        && a.auto_leave.unwrap_or(false) == b.auto_leave.unwrap_or(false)
+}
+
 /// A member change's Raft form: etcd's simple change.
 pub(crate) fn conf_change(m: MemberChange) -> pb::ConfChange {
     let t = match m.change {
@@ -100,22 +112,16 @@ pub(crate) fn conf_change(m: MemberChange) -> pb::ConfChange {
     pb::ConfChange { r#type: Some(t), node_id: Some(m.peer), ..Default::default() }
 }
 
-/// A joint change's Raft form, etcd's second (spec/HEAL.md 2.4): two
-/// voters added, left by Raft itself; and the leave, with no change. A
-/// simple change is never sent so.
-fn joint_change(c: Conf) -> pb::ConfChangeV2 {
+/// A change's Raft form, etcd's second (spec/HEAL.md 2.4): a joint
+/// change's two voters added, left by Raft itself; the leave, with no
+/// change; and a simple change as Raft applies one. A simple change is
+/// proposed in its own form ([`conf_change`]).
+pub(crate) fn joint_change(c: Conf) -> pb::ConfChangeV2 {
     let add = |peer| pb::ConfChangeSingle { r#type: Some(pb::ConfChangeAddNode), node_id: Some(peer) };
     match c {
+        Conf::Simple(m) => pb::ConfChangeI::as_v2(&conf_change(m)),
         Conf::Enter([p, q]) => pb::ConfChangeV2 { changes: alloc::vec![add(p), add(q)], ..Default::default() },
-        Conf::Simple(_) | Conf::Leave => pb::ConfChangeV2::default(),
-    }
-}
-
-/// Applies `c` on `node`, as etcd's apply does: Raft's config after it.
-pub(crate) fn apply<S: raft::Storage>(node: &mut RawNode<S>, c: Conf) -> pb::ConfState {
-    match c {
-        Conf::Simple(m) => node.apply_conf_change(&conf_change(m)),
-        Conf::Enter(_) | Conf::Leave => node.apply_conf_change(&joint_change(c)),
+        Conf::Leave => pb::ConfChangeV2::default(),
     }
 }
 

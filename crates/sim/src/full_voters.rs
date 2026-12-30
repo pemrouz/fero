@@ -90,6 +90,9 @@ struct Seen {
     flight: Vec<u64>,
 }
 
+/// A config's voters, and while it is joint the voters it leaves.
+type Voters = [Vec<u64>; 2];
+
 /// The config monitors' state for one seed.
 #[derive(Debug, Default)]
 pub struct Configs {
@@ -103,9 +106,9 @@ pub struct Configs {
     heard: BTreeMap<(u32, Key, u64), (u32, u64)>,
     /// `durable`: each group's commits seen, rising: the highest index,
     /// and the config's voters before and after the step, by their place
-    /// in `sets`.
+    /// in `sets`: its voters, and while joint the voters it leaves.
     commits: BTreeMap<Key, Vec<(u64, u32, u32)>>,
-    sets: Vec<Vec<u64>>,
+    sets: Vec<Voters>,
 }
 
 impl Configs {
@@ -117,11 +120,11 @@ impl Configs {
     }
 
     /// The place of `voters` in `sets`.
-    fn set(&mut self, voters: &[u64]) -> u32 {
-        if let Some(at) = self.sets.iter().position(|s| s == voters) {
+    fn set(&mut self, voters: [&[u64]; 2]) -> u32 {
+        if let Some(at) = self.sets.iter().position(|s| s[0] == voters[0] && s[1] == voters[1]) {
             return len32(&self.sets[..at]);
         }
-        self.sets.push(voters.to_vec());
+        self.sets.push(voters.map(<[u64]>::to_vec));
         len32(&self.sets) - 1
     }
 
@@ -129,8 +132,8 @@ impl Configs {
     /// config: kept when it is past every commit seen of its group. A copy
     /// with no voter yet commits nothing: a founding copy's first config
     /// entry is committed by Raft's bootstrap, before it applies it.
-    fn committed(&mut self, key: Key, commit: u64, before: &[u64], after: &[u64]) {
-        if after.is_empty() || self.commits.get(&key).and_then(|c| c.last()).is_some_and(|l| l.0 >= commit) {
+    fn committed(&mut self, key: Key, commit: u64, before: [&[u64]; 2], after: [&[u64]; 2]) {
+        if after[0].is_empty() || self.commits.get(&key).and_then(|c| c.last()).is_some_and(|l| l.0 >= commit) {
             return;
         }
         let (b, a) = (self.set(before), self.set(after));
@@ -143,7 +146,7 @@ impl Configs {
 
     /// The configs' voters the entry of `key` at `index` was committed
     /// under: before and after the step that first saw it committed.
-    pub(crate) fn under(&self, key: Key, index: u64) -> Option<(&[u64], &[u64])> {
+    pub(crate) fn under(&self, key: Key, index: u64) -> Option<(&Voters, &Voters)> {
         let list = self.commits.get(&key)?;
         let &(_, b, a) = list.get(list.partition_point(|c| c.0 < index))?;
         Some((&self.sets[ix(b)], &self.sets[ix(a)]))
@@ -286,7 +289,8 @@ impl FullWorld {
                 seen.flight
             );
             let before = core::mem::replace(&mut seen.config, c.clone());
-            self.configs.committed(key, view.commit, &before.voters, &c.voters);
+            let (was, now) = ([&before.voters[..], &before.outgoing[..]], [&c.voters[..], &c.outgoing[..]]);
+            self.configs.committed(key, view.commit, was, now);
             if view.leads {
                 self.promotes(server, key, rows, view.commit);
             }
@@ -362,7 +366,9 @@ impl FullWorld {
             let k = self.machines.machine_of(*p);
             k.and_then(|k| self.store[ix(k)].flushed.get(&key)?.entries.get(&index)).is_some_and(|e| e.0 == term)
         };
-        let most = |voters: &[u64]| 2 * len64(&voters.iter().filter(|p| held(p)).collect::<Vec<_>>()) > len64(voters);
+        let half = |voters: &[u64]| 2 * len64(&voters.iter().filter(|p| held(p)).collect::<Vec<_>>()) > len64(voters);
+        // A joint config commits by a majority of each of its two.
+        let most = |[voters, leaving]: &Voters| half(voters) && (leaving.is_empty() || half(leaving));
         assert!(
             most(before) || most(after),
             "monitor: durable: group {} index {index} of term {term}, applied, is in the flushed log of no majority of \
@@ -437,15 +443,23 @@ mod tests {
     fn a_commit_is_read_under_the_configs_of_its_step() {
         let mut c = Configs::default();
         let k = ([7; 16], 0);
-        c.committed(k, 1, &[], &[1]);
-        c.committed(k, 4, &[1], &[1]);
-        c.committed(k, 3, &[1, 2], &[1, 2]);
-        c.committed(k, 6, &[1], &[1, 2]);
-        assert_eq!(c.under(k, 1), Some((&[][..], &[1][..])));
-        assert_eq!(c.under(k, 2), Some((&[1][..], &[1][..])));
-        assert_eq!(c.under(k, 5), Some((&[1][..], &[1, 2][..])));
-        assert_eq!(c.under(k, 7), None);
-        assert_eq!(c.commits[&k].len(), 3, "a commit below one seen is not kept");
+        let (none, one, two, three): (&[u64], &[u64], &[u64], &[u64]) = (&[], &[1], &[1, 2], &[1, 2, 3]);
+        c.committed(k, 1, [none, none], [one, none]);
+        c.committed(k, 4, [one, none], [one, none]);
+        c.committed(k, 3, [two, none], [two, none]);
+        c.committed(k, 6, [one, none], [two, none]);
+        c.committed(k, 9, [two, none], [three, two]);
+        let v = |a: &[u64], b: &[u64]| [a.to_vec(), b.to_vec()];
+        assert_eq!(c.under(k, 1), Some((&v(none, none), &v(one, none))));
+        assert_eq!(c.under(k, 2), Some((&v(one, none), &v(one, none))));
+        assert_eq!(c.under(k, 5), Some((&v(one, none), &v(two, none))));
+        assert_eq!(
+            c.under(k, 8),
+            Some((&v(two, none), &v(three, two))),
+            "a joint config, the voters it leaves with it"
+        );
+        assert_eq!(c.under(k, 10), None);
+        assert_eq!(c.commits[&k].len(), 4, "a commit below one seen is not kept");
     }
 
     #[test]

@@ -1322,8 +1322,9 @@ impl Drive {
                 if let Some(change) = config::change_of(e) {
                     // In force once applied, as etcd's are; the group applies
                     // an empty entry, so its indexes stay whole.
-                    let cs = config::apply(&mut c.node, change);
+                    let cs = c.node.apply_conf_change(&config::joint_change(change));
                     c.config.take(change, e.get_index());
+                    assert!(config::same(&c.config.conf_state(), &cs), "kernel: a copy's config is Raft's (HEAL 2.4)");
                     c.log.config(cs);
                     self.said.push((key, Said::Config));
                 }
