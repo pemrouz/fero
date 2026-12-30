@@ -137,7 +137,8 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: 
                 dials: DIALS,
                 held: Arc::default(),
             };
-            let taken = takes.take(TABLE, &|| 1, &|_| {}).map_err(|e| e.to_string())?;
+            let taken =
+                takes.take(TABLE, &|| common::first_file(&life.files(), 1), &|_| {}).map_err(|e| e.to_string())?;
             Ok::<_, String>((life, takes, taken))
         });
         if let Some((p, long)) = pause {
@@ -206,7 +207,9 @@ fn random_races_keep_every_life_in_order() {
             dials: DIALS,
             held: Arc::default(),
         };
-        let taken = takes.take(TABLE, &|| 1, &|_| {}).unwrap_or_else(|e| panic!("seed {seed}: the last take: {e}"));
+        let taken = takes
+            .take(TABLE, &|| common::first_file(&life.files(), 1), &|_| {})
+            .unwrap_or_else(|e| panic!("seed {seed}: the last take: {e}"));
         let lives = lives.into_inner().unwrap();
         check(&taken, life.member(), &lives, seed);
         opens += lives.ended.len();

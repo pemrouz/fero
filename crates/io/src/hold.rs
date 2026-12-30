@@ -242,7 +242,7 @@ impl Takes {
     /// Takes `table` whole (the module's page): waits while a live start
     /// holds it, telling `waiting` its address, and `None` once it is
     /// free. `own_from` gives where this start's own lines will begin,
-    /// asked once the groups are held.
+    /// asked once the groups are held ([`crate::journal::Feed::place`]).
     ///
     /// # Errors
     /// `journal-unreadable` for a broken table (a file its `start` names
@@ -252,7 +252,7 @@ impl Takes {
     pub fn take(
         &self,
         table: &str,
-        own_from: &dyn Fn() -> u64,
+        own_from: &dyn Fn() -> Option<u64>,
         waiting: &dyn Fn(Option<&str>),
     ) -> Result<Taken, Error> {
         if own(table) {
@@ -268,7 +268,12 @@ impl Takes {
         taken
     }
 
-    fn taking(&self, table: &str, own_from: &dyn Fn() -> u64, waiting: &dyn Fn(Option<&str>)) -> Result<Taken, Error> {
+    fn taking(
+        &self,
+        table: &str,
+        own_from: &dyn Fn() -> Option<u64>,
+        waiting: &dyn Fn(Option<&str>),
+    ) -> Result<Taken, Error> {
         loop {
             // `dir-lease.2`: every group held before anything of it is
             // read. Off, the groups are read first and held after, so the
@@ -279,7 +284,8 @@ impl Takes {
                 made.push(self.hold(table, g, waiting)?);
             }
             waiting(None);
-            if let Some(t) = self.stand(table, made, own_from(), early)? {
+            let own_from = own_from().ok_or_else(|| io::Error::other("the journal stopped"))?;
+            if let Some(t) = self.stand(table, made, own_from, early)? {
                 return Ok(t);
             }
         }
@@ -771,10 +777,11 @@ impl Reads {
 
 /// The rows of resource `id` among start `r.word`'s lines from chain
 /// `r.lo` to `r.hi`, read as boot reads (SHELL 2.5): each segment's end
-/// from the next one's name, trailing segments whose first row is not
-/// their own passed over, the last read to where its chain stops; an open
-/// range's torn end is cut. Each file read kept in `files`. A range whose
-/// first line or a later one is in no file is [`Lack::Missing`].
+/// from the next one's name; an open range's trailing segments with no
+/// row passed over, and the last one read to where its chain stops, its
+/// torn end cut. Each file read kept in `files`. A range with no file,
+/// whose first line is below its first file, or whose rows stop short in a
+/// file with nothing after them, is [`Lack::Missing`].
 fn read_range(
     d: &dyn Disk,
     log: &Path,
@@ -791,9 +798,7 @@ fn read_range(
     let names = segments(d, log, r.word)?;
     let segs: Vec<(u64, &String)> = names.iter().filter_map(|n| Some((chain_of(n, r.word)?, n))).collect();
     let missing = |c: u64| Err(Lack::missing(&log.join(format!("{}-{c}", word_name(r.word)))));
-    let Some(k0) = segs.iter().rposition(|(n, _)| *n <= r.lo) else {
-        return if open && segs.is_empty() { Ok(Got::default()) } else { missing(r.lo) };
-    };
+    let Some(k0) = segs.iter().rposition(|(n, _)| *n <= r.lo) else { return missing(r.lo) };
     // A closed range's rows end at `hi`, so its files are read to their
     // first piece of zeros, where a file made ahead has its last row; one
     // whose rows do not read so (a value may hold as many zeros) is read
@@ -826,12 +831,10 @@ fn read_range(
     for &seg in segs.iter().skip(k0).take_while(|(n, _)| *n <= past) {
         segs_read.push(read(seg, files, !open)?);
     }
-    // The trailing segments whose head or first row is not their own are
-    // passed over as empty: a cut can leave a named empty one after a
-    // torn one. A closed range's first one, with no row, is damage.
-    let Some(last) = segs_read.iter().rposition(Found::has_row).or((!open).then_some(0)) else {
-        return Ok(Got { rows: [Vec::new(), Vec::new()], last: r.lo.saturating_sub(1) });
-    };
+    // An open range's trailing segments with no first row are passed over
+    // when no whole row is in them: a cut can leave a named empty one after
+    // a torn one. A closed range has a row in each.
+    let last = if open { segs_read.iter().rposition(Found::has_row).unwrap_or(0) } else { segs_read.len() - 1 };
     let mut got = Got { rows: [Vec::new(), Vec::new()], last: r.lo.saturating_sub(1) };
     let ours = |row: &Row| row.chain >= r.lo && row.group.resource == id && row.group.group < 2;
     // The first row that cannot be read, its file and the groups the look
@@ -846,17 +849,22 @@ fn read_range(
         };
         let later = if k == last { segs_read.get(last + 1..).unwrap_or_default() } else { &[] };
         let mut one = Read::default();
-        let mut to = read_segment(seg, seg.n, ends, later, &mut one);
-        if !one.bad.is_empty() && (!open || ends.is_none()) {
+        let mut to = read_segment(seg, ends, later, &mut one);
+        let short = |to| ends.is_some_and(|e| to <= e);
+        if (!one.bad.is_empty() || short(to)) && (!open || ends.is_none()) {
             // A holder not proven gone may be writing as the file is read:
             // a bad row with whole rows after it in an open range is read
             // again once before it is judged (DISK 2.3 step 2).
             let again = read(segs[k0 + k], files, false)?;
             one = Read::default();
-            to = read_segment(&again, seg.n, ends, later, &mut one);
+            to = read_segment(&again, ends, later, &mut one);
         }
-        if let (None, Some(&(chain, g))) = (&bad, one.bad.first()) {
-            bad = Some((chain, g, k, one.past.iter().map(|(_, g)| *g).collect()));
+        match one.bad.first() {
+            Some(&(chain, g)) if bad.is_none() => {
+                bad = Some((chain, g, k, one.past.iter().map(|(_, g)| *g).collect()));
+            }
+            None if short(to) => return missing(to),
+            _ => {}
         }
         for row in one.rows.into_iter().filter(ours) {
             got.rows[usize::from(row.group.group)].push(row);
@@ -879,9 +887,6 @@ fn read_range(
         groups.dedup();
         let why = format!("the row at chain {chain} of {} cannot be read", log.join(segs[k0 + k].1).display());
         return Err(Refusal::Tainted { groups, why }.named().into());
-    }
-    if !open && got.last < r.hi {
-        return missing(got.last + 1);
     }
     Ok(got)
 }

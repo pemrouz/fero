@@ -4,10 +4,17 @@
 
 use super::*;
 
-pub const LEFT_ROWS: &[(&str, Row)] = &[(
-    "a_first_start_killed_at_each_call_then_a_power_cut_loses_no_answered_write",
-    a_first_start_killed_at_each_call_then_a_power_cut_loses_no_answered_write,
-)];
+pub const LEFT_ROWS: &[(&str, Row)] = &[
+    (
+        "a_first_start_killed_at_each_call_then_a_power_cut_loses_no_answered_write",
+        a_first_start_killed_at_each_call_then_a_power_cut_loses_no_answered_write,
+    ),
+    (
+        "a_dead_holder_s_log_gone_or_damaged_is_never_read_as_empty",
+        a_dead_holder_s_log_gone_or_damaged_is_never_read_as_empty,
+    ),
+    ("a_start_file_waits_for_the_first_log_file_s_name", a_start_file_waits_for_the_first_log_file_s_name),
+];
 
 /// Segments of 1 MiB, since a cut that is followed reads each file whole.
 const SMALL: journal::Dials =
@@ -68,4 +75,80 @@ fn first_start_killed_at(k: u64) -> Result<(), String> {
     check!(turn(&[&c], 5_000, || c.holds(nc)), "{}", at("none holds the table after the cut".into()));
     check!(c.stop(), "{}", at("the last stop is not clean".into()));
     kept(r, TABLE, &[(FIRST, answered)]).map_err(at)
+}
+
+/// What happens to a dead holder's log: its files are deleted, or a byte
+/// of the first one is changed.
+#[derive(Clone, Copy, Debug)]
+enum Hurt {
+    Gone,
+    Byte(usize),
+}
+
+/// DISK 2.3: a log whose files are gone, or whose first file's head or
+/// first row does not read with whole rows after it, is no empty log: the
+/// next server does not lead the table without what its holder answered,
+/// and says why. The holder hurt is the table's only one so far, or the
+/// second.
+fn a_dead_holder_s_log_gone_or_damaged_is_never_read_as_empty() -> Result<(), String> {
+    // A byte of the file's header, of its first chain number, and of the
+    // first row's body.
+    for hurt in [Hurt::Gone, Hurt::Byte(10), Hurt::Byte(37), Hurt::Byte(87)] {
+        for lives in 1..=2 {
+            hurt_log(hurt, lives).map_err(|e| format!("{hurt:?}, holder {lives}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn hurt_log(hurt: Hurt, lives: u64) -> Result<(), String> {
+    let world = World::new();
+    let (root, first) = a_dead_holder(&world, 41, 30)?;
+    let r = root.path();
+    let mut answered = vec![(FIRST, first)];
+    if lives == 2 {
+        let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
+        let nb = open(&b.s, TABLE);
+        check!(turn(&[&b], 10_000, || b.holds(nb)), "the second holder never holds the table");
+        let w = Writer::new(&b.host, TABLE, 0xb2, 0);
+        check!(turn(&[&b], 10_000, || w.count() >= 30), "the second holder answers {} of 30 writes", w.count());
+        answered.push((0xb2, w.end()));
+        b.die(&world);
+    }
+    let log = segments(r, &hold_word(r, TABLE, 0, lives)?);
+    match hurt {
+        Hurt::Gone => log.iter().try_for_each(fs::remove_file),
+        Hurt::Byte(at) => fs::read(&log[0]).and_then(|mut bytes| {
+            bytes[at] ^= 0xff;
+            fs::write(&log[0], bytes)
+        }),
+    }
+    .map_err(|e| e.to_string())?;
+    let c = start(r, &FaultDisk::new(who(43), &world), 43)?;
+    let nc = open(&c.s, TABLE);
+    check!(turn(&[&c], 10_000, || c.holds(nc) || !c.stopped().is_empty()), "the open never ends and says nothing");
+    check!(!c.stopped().is_empty(), "the table is led, and nothing is said: {:?}", kept(r, TABLE, &answered));
+    Ok(())
+}
+
+/// DISK 2.3 step 4: no `start` names a server start whose first log file
+/// has no name yet, so a range with no file is a missing file.
+fn a_start_file_waits_for_the_first_log_file_s_name() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let r = root.path();
+    let d = FaultDisk::new(who(41), &world);
+    let named = d.pause(&[Op::Rename], "*-spare-1");
+    let a = start(r, &d, 41)?;
+    let na = open(&a.s, TABLE);
+    check!(named.arrived(), "no log file is named");
+    check!(turn(&[&a], 2_000, || top(r, TABLE, 1) == Some(1)), "the take never makes its holds");
+    let start_there = || {
+        let word = hold_word(r, TABLE, 0, 1).unwrap_or_default();
+        group(r, TABLE, 0).join(format!("start-1-{word}")).exists()
+    };
+    check!(!turn(&[&a], 300, start_there), "a start file names a server start with no log file");
+    named.go();
+    check!(turn(&[&a], 5_000, || a.holds(na)), "the table is never held once the file is named");
+    check!(start_there(), "the table is held with no start file");
+    Ok(())
 }

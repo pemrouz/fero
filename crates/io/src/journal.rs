@@ -61,7 +61,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle, Thread};
 
 use kernel::{Row, RowBody};
@@ -238,24 +238,44 @@ pub struct Start {
     pub offsets: Offsets,
 }
 
+/// Whether this start's first segment has its name on the disk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Named {
+    #[default]
+    Yes,
+    Waited,
+    Never,
+}
+
 /// What the journal shares with the takes (spec/DISK.md 2.3): where this
 /// start's own lines begin next, the chain number it gives next (a take's
-/// `own_from`), the offsets of the groups a take read, which the journal
-/// takes in before its next row, for a cut row's field 1, and the looks at
-/// each table held, by its id.
+/// `own_from`), once the first segment is named, the offsets of the groups
+/// a take read, which the journal takes in before its next row, for a cut
+/// row's field 1, and the looks at each table held, by its id.
 #[derive(Debug, Default)]
 pub struct Feed {
     place: AtomicU64,
+    named: (Mutex<Named>, Condvar),
     offsets: Mutex<Offsets>,
     fresh: AtomicBool,
     watches: Mutex<BTreeMap<[u8; 16], Arc<Watch>>>,
 }
 
 impl Feed {
-    /// The chain number the journal gives next.
+    /// The chain number the journal gives next, once its first segment is
+    /// named: a `start` names no server start with no file (DISK 2.3).
+    /// `None` when the journal stopped before that.
     #[must_use]
-    pub fn place(&self) -> u64 {
-        self.place.load(Ordering::Acquire)
+    pub fn place(&self) -> Option<u64> {
+        let (named, told) = &self.named;
+        let named = named.lock().unwrap_or_else(PoisonError::into_inner);
+        let named = told.wait_while(named, |n| *n == Named::Waited).unwrap_or_else(PoisonError::into_inner);
+        (*named == Named::Yes).then(|| self.place.load(Ordering::Acquire))
+    }
+
+    fn name(&self, to: Named) {
+        *self.named.0.lock().unwrap_or_else(PoisonError::into_inner) = to;
+        self.named.1.notify_all();
     }
 
     /// Adds the offsets of groups just taken.
@@ -484,6 +504,7 @@ impl Journal {
         let durable = Arc::new(AtomicU64::new(start.next.max(1) - 1));
         let d = Arc::clone(&durable);
         let feed = Arc::new(Feed { place: AtomicU64::new(start.next.max(1)), ..Feed::default() });
+        feed.name(Named::Waited);
         let f = Arc::clone(&feed);
         let (ask_tx, ask_rx) = mpsc::channel();
         let (made_tx, made_rx) = mpsc::channel();
@@ -802,9 +823,11 @@ impl Writer {
     fn run(&mut self) {
         let first = self.next;
         if let Err(stop) = self.ask_for(first).and_then(|()| self.switch()) {
+            self.feed.name(Named::Never);
             self.give(Said::Stop(stop));
             return;
         }
+        self.feed.name(Named::Yes);
         loop {
             // Read before the queue is: what was given before the stop is
             // written.

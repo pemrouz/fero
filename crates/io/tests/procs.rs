@@ -55,7 +55,7 @@ impl Holding {
             dials: DIALS,
             held: Arc::default(),
         };
-        let taken = takes.take("a", &|| 1, waiting)?;
+        let taken = takes.take("a", &|| common::first_file(&life.files(), 1), waiting)?;
         Ok(Holding { life, takes, taken })
     }
 

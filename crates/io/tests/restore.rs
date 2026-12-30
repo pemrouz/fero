@@ -80,7 +80,7 @@ fn tables() -> Vec<(String, [u8; 16])> {
 fn before(m: &mut Machine, dials: JDials) -> (Opened, Journal, Rows) {
     let (_d, o) = m.life().unwrap();
     for (name, id) in tables() {
-        let mut t = o.takes.take(&name, &|| o.next, &|_| {}).unwrap();
+        let mut t = o.takes.take(&name, &|| o.own_from(), &|_| {}).unwrap();
         if t.holds[0].start.table == Table::None {
             o.takes.mark(&name, &mut t.holds, Table::Kept(id)).unwrap();
         }

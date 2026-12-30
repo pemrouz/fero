@@ -29,10 +29,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use ::io::dir::{self, Life, Opts};
+use ::io::dir::{self, Files, Life, Opts};
 use ::io::lease::{Dials, Error, OnLost};
 use ::io::Refused;
 use wire::file::Header;
+use wire::journal::{put_segment, Segment};
 
 use fault::{FaultDisk, Who, World};
 pub use scratch::{Scratch, DIALS};
@@ -203,4 +204,22 @@ pub fn shown<T>(r: &Result<T, Error>) -> String {
 /// A process of a test world, with its disk.
 pub fn process(world: &Arc<World>, w: Who) -> Arc<FaultDisk> {
     FaultDisk::new(w, world)
+}
+
+/// The first log file of a start, from chain `first`, named with no row and
+/// flushed, as its journal does before any `start` names the start (DISK
+/// 2.3 step 4): for a take with no journal running yet. One a journal
+/// names later goes over it. Gives `first`, where the take's own lines
+/// begin; `None` when the disk failed.
+pub fn first_file(files: &Files, first: u64) -> Option<u64> {
+    let mut head = Vec::new();
+    let header = Header { epoch: files.word(), member: files.member() };
+    put_segment(&mut head, &Segment { header, first, reserve: false });
+    let d = files.disk();
+    let made = files.create(&files.name(&first.to_string())).and_then(|h| {
+        d.write_all_at(&h, 0, &head)?;
+        d.sync_all(&h)?;
+        files.sync()
+    });
+    made.or_else(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { Ok(()) } else { Err(e) }).ok().map(|()| first)
 }

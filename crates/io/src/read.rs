@@ -125,11 +125,16 @@ pub(crate) struct Found {
 }
 
 impl Found {
+    /// Its rows, when its head reads with its own chain number.
+    fn rows(&self) -> Option<Reader<'_>> {
+        let mut r = Reader::new(&self.bytes);
+        r.journal_segment().is_ok_and(|s| s.first == self.n).then_some(r)
+    }
+
     /// Whether its head reads with its own chain number, and so does its
     /// first row.
     pub(crate) fn has_row(&self) -> bool {
-        let mut r = Reader::new(&self.bytes);
-        r.journal_segment().is_ok_and(|s| s.first == self.n) && r.log_row().is_ok_and(|row| row.chain == self.n)
+        self.rows().is_some_and(|mut r| r.log_row().is_ok_and(|row| row.chain == self.n))
     }
 }
 
@@ -169,11 +174,14 @@ fn rows_past((rest, blank): (&[u8], usize), bad: u64, later: &[Found]) -> Vec<([
         }
     }
     look((rest, blank), start, (bad + 1, bad), &mut groups);
-    for seg in later {
-        let rows = seg.bytes.get(usize::try_from(HEAD).unwrap_or(45)..).unwrap_or_default();
-        look((rows, seg.blank), 0, (seg.n, seg.n), &mut groups);
-    }
+    later.iter().for_each(|seg| look_in(seg, &mut groups));
     groups.into_iter().collect()
+}
+
+/// The look through the whole of `seg`, whatever its head says.
+fn look_in(seg: &Found, groups: &mut BTreeSet<([u8; 16], u16)>) {
+    let rows = seg.bytes.get(usize::try_from(HEAD).unwrap_or(45)..).unwrap_or_default();
+    look((rows, seg.blank), 0, (seg.n, seg.n), groups);
 }
 
 /// The rows of `bytes` that read whole from byte `start` on, each with a
@@ -197,14 +205,25 @@ fn look((bytes, blank): (&[u8], usize), start: usize, (low, base): (u64, u64), g
     }
 }
 
-/// Reads one segment's rows from chain `from`, to chain `ends` when the
-/// segment has one, else to where its chain stops, with a look past that
-/// place through the rest and the folder's `later` segments. Gives the
-/// next chain.
-pub(crate) fn read_segment(seg: &Found, from: u64, ends: Option<u64>, later: &[Found], read: &mut Read) -> u64 {
-    let mut r = Reader::new(seg.bytes.get(usize::try_from(HEAD).unwrap_or(45)..).unwrap_or_default());
-    let mut next = from;
+/// Reads one segment's rows, to chain `ends` when the segment has one, else
+/// to where its chain stops, with a look past that place through the rest
+/// and the folder's `later` segments. Gives the next chain: at or below
+/// `ends` with no bad row told, its rows stop there with nothing after them.
+pub(crate) fn read_segment(seg: &Found, ends: Option<u64>, later: &[Found], read: &mut Read) -> u64 {
     let end = rule!("journal.4", ends, off = None);
+    let mut next = seg.n;
+    let Some(mut r) = seg.rows() else {
+        // The head is flushed before the file has its name, so one that
+        // does not read is damage, once a row is in the file or after it.
+        let mut groups = BTreeSet::new();
+        look_in(seg, &mut groups);
+        later.iter().for_each(|seg| look_in(seg, &mut groups));
+        if end.is_some() || !groups.is_empty() {
+            read.bad.push((next, None));
+            read.past.extend(groups.into_iter().map(|g| (next, g)));
+        }
+        return next;
+    };
     while end.is_none_or(|e| next <= e) {
         let mut probe = r;
         match probe.log_row() {
@@ -217,6 +236,9 @@ pub(crate) fn read_segment(seg: &Found, from: u64, ends: Option<u64>, later: &[F
             }
             Ok(_) | Err(_) => {
                 if end.is_some() {
+                    if r.rest().iter().all(|&b| b == 0) {
+                        break;
+                    }
                     // `.16`: a row that cannot be read inside a segment that
                     // has an end; the look names the groups of the rows
                     // after it there.

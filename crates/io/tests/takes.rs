@@ -48,6 +48,11 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() {
 }
 
 #[test]
+fn a_range_that_stops_short_of_its_end_is_missing_its_next_file() {
+    row("a_range_that_stops_short_of_its_end_is_missing_its_next_file");
+}
+
+#[test]
 fn a_value_of_zeros_as_long_as_a_read_is_read_whole() {
     row("a_value_of_zeros_as_long_as_a_read_is_read_whole");
 }

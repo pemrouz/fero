@@ -157,7 +157,7 @@ fn the_look_beside_a_round_s_flush() {
     let watches: Vec<Arc<Watch>> = (0..500u16)
         .map(|t| {
             let name = format!("t{t}");
-            let taken = o.takes.take(&name, &|| 1, &|_| {}).unwrap();
+            let taken = o.takes.take(&name, &|| Some(1), &|_| {}).unwrap();
             let w = Watch::new(o.takes.clone(), &name, taken.holds.iter().map(|h| h.eye.clone()).collect());
             Arc::new(w)
         })

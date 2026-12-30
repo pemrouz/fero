@@ -102,3 +102,13 @@ fn a_missing_file_found_twice_stops_the_table_broken() {
 fn a_first_start_killed_at_each_call_then_a_power_cut_loses_no_answered_write() {
     row("a_first_start_killed_at_each_call_then_a_power_cut_loses_no_answered_write");
 }
+
+#[test]
+fn a_dead_holder_s_log_gone_or_damaged_is_never_read_as_empty() {
+    row("a_dead_holder_s_log_gone_or_damaged_is_never_read_as_empty");
+}
+
+#[test]
+fn a_start_file_waits_for_the_first_log_file_s_name() {
+    row("a_start_file_waits_for_the_first_log_file_s_name");
+}

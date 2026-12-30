@@ -55,6 +55,10 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
         "a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table",
         a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table,
     ),
+    (
+        "a_range_that_stops_short_of_its_end_is_missing_its_next_file",
+        a_range_that_stops_short_of_its_end_is_missing_its_next_file,
+    ),
     ("a_value_of_zeros_as_long_as_a_read_is_read_whole", a_value_of_zeros_as_long_as_a_read_is_read_whole),
     ("a_folder_two_names_share_is_refused_config_naming_both", a_folder_two_names_share_is_refused_config_naming_both),
     ("a_name_has_its_folder_and_two_names_never_share_one", a_name_has_its_folder_and_two_names_never_share_one),
@@ -70,8 +74,13 @@ fn takes(root: &Path, word: u64, disk: Arc<dyn Disk>) -> Takes {
     Takes { disk, root: root.to_path_buf(), word, member: MEMBER, me, dials: DIALS, held: Arc::default() }
 }
 
+/// A take of `TABLE`, by a start whose first log file is named, as its
+/// journal names it before any `start` does (DISK 2.3 step 4).
 fn take(t: &Takes) -> Result<Taken, String> {
-    t.take(TABLE, &|| 1, &|_| {}).map_err(|e| format!("a take: {e}"))
+    if !log_file(&t.root, t.word, 1).exists() {
+        segment(&t.root, t.word, 1, &[]);
+    }
+    t.take(TABLE, &|| Some(1), &|_| {}).map_err(|e| format!("a take: {e}"))
 }
 
 fn folder(root: &Path, g: u16) -> PathBuf {
@@ -102,12 +111,17 @@ fn record(root: &Path, word: u64, address: &str) {
     fs::write(log.join(format!("{word:016x}")), line).expect("a record");
 }
 
-/// A log segment of `word` from chain 1: each row its group and, for an
-/// entry, its index; a hard row (term 3, vote 1, commit 2) has none.
-fn segment(root: &Path, word: u64, rows: &[(Group, Option<u64>)]) {
+/// The log file of `word` from chain `first`.
+fn log_file(root: &Path, word: u64, first: u64) -> PathBuf {
+    root.join("data").join("#log").join(format!("{word:016x}-{first}"))
+}
+
+/// Writes it: each row its group and, for an entry, its index; a hard row
+/// (term 3, vote 1, commit 2) has none.
+fn segment(root: &Path, word: u64, first: u64, rows: &[(Group, Option<u64>)]) {
     let mut out = Vec::new();
-    put_segment(&mut out, &Segment { header: Header { epoch: word, member: MEMBER }, first: 1, reserve: false });
-    for (chain, (group, index)) in (1..).zip(rows) {
+    put_segment(&mut out, &Segment { header: Header { epoch: word, member: MEMBER }, first, reserve: false });
+    for (chain, (group, index)) in (first..).zip(rows) {
         match index {
             Some(index) => put_entry(&mut out, chain, group, &Entry { index: *index, term: 1, batch: None }),
             None => {
@@ -116,9 +130,8 @@ fn segment(root: &Path, word: u64, rows: &[(Group, Option<u64>)]) {
             }
         }
     }
-    let log = root.join("data").join("#log");
-    fs::create_dir_all(&log).expect("data/#log");
-    fs::write(log.join(format!("{word:016x}-1")), out).expect("a segment");
+    fs::create_dir_all(root.join("data").join("#log")).expect("data/#log");
+    fs::write(log_file(root, word, first), out).expect("a segment");
 }
 
 fn chains(rows: &[KRow]) -> Vec<(u16, u64)> {
@@ -182,7 +195,7 @@ fn a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go() -> 
     let told: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
     let t = Arc::clone(&told);
     let waiter = thread::spawn(move || {
-        b.take(TABLE, &|| 1, &|w| t.lock().unwrap_or_else(PoisonError::into_inner).push(w.map(str::to_string)))
+        b.take(TABLE, &|| Some(1), &|w| t.lock().unwrap_or_else(PoisonError::into_inner).push(w.map(str::to_string)))
     });
     while told.lock().unwrap_or_else(PoisonError::into_inner).is_empty() {
         thread::yield_now();
@@ -212,12 +225,12 @@ fn a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_wait
     let waits = Arc::new(AtomicBool::new(false));
     let w = Arc::clone(&waits);
     let waiter = thread::spawn(move || {
-        b.take(TABLE, &|| 1, &|h| w.store(h.is_some() || w.load(Ordering::Acquire), Ordering::Release))
+        b.take(TABLE, &|| Some(1), &|h| w.store(h.is_some() || w.load(Ordering::Acquire), Ordering::Release))
     });
     while !waits.load(Ordering::Acquire) {
         thread::yield_now();
     }
-    segment(&r, 0xa, &[(g0, Some(1)), (g1, None), (g0, Some(2))]);
+    segment(&r, 0xa, 1, &[(g0, Some(1)), (g1, None), (g0, Some(2))]);
     let_go(&a, &ta, 3)?;
     let tb = waiter.join().map_err(|_| "the take panicked".to_string())?.map_err(|e| format!("a take: {e}"))?;
     // Each group's rows in chain order, group 0's first.
@@ -243,7 +256,7 @@ fn beaten(plant: u64) -> Result<(Option<bool>, u64), String> {
     let b = takes(&r, 0xb, Arc::new(Hooked { hook, free: None }));
     let started = Mutex::new(None);
     let t = b
-        .take(TABLE, &|| 1, &|w| {
+        .take(TABLE, &|| Some(1), &|w| {
             let mut s = started.lock().unwrap_or_else(PoisonError::into_inner);
             if w.is_some() && s.is_none() {
                 *s = Some(names(&r, 0).iter().any(|n| n.starts_with("start-")));
@@ -305,10 +318,10 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() -> Re
     let (g0, g1) = (Group { resource: ID, group: 0 }, Group { resource: ID, group: 1 });
     let a = takes(r, 0xa, Arc::new(RealDisk));
     // A's own lines begin at chain 2: chain 1 was queued before its take.
-    let mut ta = a.take(TABLE, &|| 2, &|_| {}).map_err(|e| format!("a take: {e}"))?;
+    let mut ta = a.take(TABLE, &|| Some(2), &|_| {}).map_err(|e| format!("a take: {e}"))?;
     a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
     let other = Group { resource: [1; 16], group: 0 };
-    segment(r, 0xa, &[(g0, Some(1)), (g0, Some(1)), (other, Some(1)), (g1, None), (g0, Some(2))]);
+    segment(r, 0xa, 1, &[(g0, Some(1)), (g0, Some(1)), (other, Some(1)), (g1, None), (g0, Some(2))]);
     let_go(&a, &ta, 4)?;
     let b = takes(r, 0xb, Arc::new(RealDisk));
     let tb = take(&b)?;
@@ -327,9 +340,36 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() -> Re
     check!(chains(&tc.rows) == [(0, 2), (1, 4)], "the take after an empty let-go read {:?}", chains(&tc.rows));
     let_go(&c, &tc, 0)?;
     fs::remove_file(r.join("data").join("#log").join("000000000000000a-1")).map_err(|e| e.to_string())?;
-    let broken = takes(r, 0xd, Arc::new(RealDisk)).take(TABLE, &|| 1, &|_| {});
+    let broken = takes(r, 0xd, Arc::new(RealDisk)).take(TABLE, &|| Some(1), &|_| {});
     check!(broken.as_ref().is_err_and(|e| e.to_string().contains("broken")), "the table is not broken: {broken:?}");
     check!(root::read(&RealDisk, r, TABLE).is_err(), "the reader with no server reads a table whose file is gone");
+    Ok(())
+}
+
+/// DISK 2.3, "A missing file": rows that stop, with nothing after them,
+/// before the place where the range or the next file says they end mean the
+/// file after them is gone, and the table is broken. A's lines are in three
+/// files, and it let go at chain 6: the last one is deleted, or the one in
+/// the middle.
+fn a_range_that_stops_short_of_its_end_is_missing_its_next_file() -> Result<(), String> {
+    let g = Group { resource: ID, group: 0 };
+    for gone in [5, 3] {
+        let root = Scratch::new();
+        let r = root.path();
+        let a = takes(r, 0xa, Arc::new(RealDisk));
+        let mut ta = take(&a)?;
+        a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
+        for first in [1, 3, 5] {
+            segment(r, 0xa, first, &[(g, Some(first)), (g, Some(first + 1))]);
+        }
+        let_go(&a, &ta, 6)?;
+        fs::remove_file(log_file(r, 0xa, gone)).map_err(|e| e.to_string())?;
+        let said = take(&takes(r, 0xb, Arc::new(RealDisk))).err().unwrap_or_default();
+        check!(
+            said.contains("is broken") && said.contains(&format!("a-{gone}, is not there")),
+            "the file from chain {gone} is gone, and the take says {said:?}"
+        );
+    }
     Ok(())
 }
 
@@ -427,7 +467,7 @@ fn a_folder_two_names_share_is_refused_config_naming_both() -> Result<(), String
         let s = e.to_string();
         s.contains("config") && s.contains("orders") && s.contains("Orders")
     };
-    match a.take("Orders", &|| 1, &|_| {}) {
+    match a.take("Orders", &|| Some(1), &|_| {}) {
         Err(e) if both(&e) => {}
         other => return Err(format!("the second name's take by the holder came to {:?}", other.map(|t| numbers(&t)))),
     }
@@ -440,7 +480,7 @@ fn a_folder_two_names_share_is_refused_config_naming_both() -> Result<(), String
     let_go(&a, &ta, 0)?;
     a.forget(TABLE);
     let b = takes(root.path(), 0xb, Arc::new(RealDisk));
-    match b.take("Orders", &|| 1, &|_| {}) {
+    match b.take("Orders", &|| Some(1), &|_| {}) {
         Err(e) if both(&e) => {}
         other => return Err(format!("a take of the second name came to {:?}", other.map(|t| numbers(&t)))),
     }

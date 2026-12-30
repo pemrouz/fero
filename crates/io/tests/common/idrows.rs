@@ -10,6 +10,7 @@ use std::thread;
 use std::time::Instant;
 
 use ::io::disk::Disk;
+use ::io::journal::{Journal, Start};
 use ::io::port::Bell;
 use ::io::store::{self, name_hash, Bad, Ends, Store, StoreThread, Stored};
 use ::io::tables::Tables;
@@ -17,7 +18,7 @@ use kernel::opens::{StoreAsk, CREATE, KEEP, WRITE};
 use wire::start::Table;
 
 use super::fault::{FaultDisk, Keep, Op, World};
-use super::jr::Opened;
+use super::jr::{Opened, JD};
 use super::*;
 use crate::check;
 
@@ -51,7 +52,11 @@ fn life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Open
     let life = open(disk, dir).map_err(|e| format!("not opened: {e}"))?;
     let d: Arc<dyn Disk> = Arc::clone(disk) as Arc<dyn Disk>;
     let o = Opened::new(life, d, dir.path().to_path_buf(), 1);
-    let tables = Tables::new(o.takes.clone(), Arc::default(), &[]);
+    // The journal gives its takes a place once its first file is named, and
+    // goes: no row here writes a line.
+    let feed = Journal::start(o.files(), Start { next: 1, ..Start::default() }, JD).map_err(|e| e.to_string())?.feed();
+    check!(feed.place() == Some(1), "the journal named no file");
+    let tables = Tables::new(o.takes.clone(), feed, &[]);
     let s = Store::open(tables, o.files(), &objects.join("objects"), "shop").map_err(|e| format!("no store: {e}"))?;
     Ok((o, s))
 }
@@ -87,7 +92,7 @@ fn next_life(w: &Arc<World>, before: &Arc<FaultDisk>, dir: &Scratch) -> Result<V
     let known = o.takes.known().map_err(|e| format!("the tables known: {e}"))?;
     // Its take carries the table's id into its own `start`.
     if let Some((name, t)) = known.first() {
-        let taken = o.takes.take(name, &|| 1, &|_| {}).map_err(|e| format!("the next take: {e}"))?;
+        let taken = o.takes.take(name, &|| o.own_from(), &|_| {}).map_err(|e| format!("the next take: {e}"))?;
         check!(taken.holds.iter().all(|h| h.start.table == *t), "the take did not carry {t:?}");
     }
     Ok(known)

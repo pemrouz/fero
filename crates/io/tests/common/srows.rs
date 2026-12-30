@@ -328,7 +328,7 @@ impl WaitingTake {
                     w.store(true, Ordering::Release);
                 }
             };
-            o.takes.take("orders", &|| o.next, &told).map(|_| ()).map_err(|e| format!("the starter's take: {e}"))
+            o.takes.take("orders", &|| o.own_from(), &told).map(|_| ()).map_err(|e| format!("the starter's take: {e}"))
         });
         let take = WaitingTake { waited, thread };
         let end = Instant::now() + Duration::from_secs(30);
