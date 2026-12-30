@@ -1165,11 +1165,9 @@ fn an_idle_wake_is_given_at_once() {
 /// server halts.
 ///
 /// This row found a bug Node has since fixed (spec/SHELL.md 2.6): the
-/// leader let a read-back's pin go whenever Raft's `recent_active` was off
-/// at a tick, and with `check_quorum` Raft clears it every election
-/// timeout, so a catch-up that took longer than one started again for ever.
-/// Whether this catch-up takes that long hangs on the box's timing; the
-/// door table's D34 holds the fix with none.
+/// leader let a read-back's pin go at a tick where Raft's `recent_active`
+/// was off, so a catch-up longer than an election timeout started again for
+/// ever. The door table's D34 holds the fix with no clock.
 #[test]
 fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
     use common::server::turn_all;
@@ -1202,6 +1200,8 @@ fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
     let two: Vec<&Server> = servers.iter().collect();
     assert!(turn_all(&two, &mut room, 60_000, || writer.is_finished()), "load ends");
     writer.join().unwrap().unwrap();
+    // Two election timeouts let server 2's pin go, and the log in memory.
+    let _ = turn_all(&two, &mut room, 2_500, || false);
     let st = Arc::clone(servers[0].stats());
     let commit = [st.commit[0].load(Ordering::Acquire), st.commit[1].load(Ordering::Acquire)];
     let backs = st.backs.load(Ordering::Acquire);
