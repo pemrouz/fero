@@ -28,6 +28,9 @@ export function rule<T>(id: string, body: () => T, offValue?: T): T | undefined 
   return body()
 }
 
+/** A marker's body that holds no state, so asking it makes nothing: `rule(id, on, false)`. */
+export const on = (): boolean => true
+
 /** Switch one rule off, by id. It stays off until switchAllOn(). */
 export const switchOff = (id: string): void => { off = id; hits = 0 }
 /** Switch every rule back on. */

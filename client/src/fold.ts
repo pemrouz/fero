@@ -9,7 +9,7 @@
 // A record `data` refuses, and a throw from the commit, go to the fault printer, and the fold
 // goes on (`fold-all.4`). What cannot fold at all, a version past 2^53 or a key the client
 // does not hold, is `Unfoldable`, checked before the call, and stops its subscription.
-import { rule } from './rule.ts'
+import { on, rule } from './rule.ts'
 import { type Rec as LaneRec, type Store, freeze } from './data.ts'
 import { Refused } from './codec/num.ts'
 import { type Change, type Step, typeCode } from './codec/change.ts'
@@ -327,9 +327,6 @@ export const commit = (tally: FoldTally, first: boolean, diff: readonly Entry[],
   tally.commits++
   return new Made(tally, first, diff, time, at, cursor, from, resource)
 }
-
-/** A marker's body that holds no state, so asking it makes nothing. */
-const on = (): boolean => true
 
 /**
  * The state rule (`state-rule.1`, SURFACE 5.21 pick 11): whether a commit that reached a lens's

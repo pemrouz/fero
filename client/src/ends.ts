@@ -4,7 +4,7 @@
 // `abort` listener however many reads name it: a map from the signal to its set of ends, an
 // entry a read, the listener dropped with the last. An `until` target carries one close listener
 // so. Each read keeps the drop `listen` gives it and calls it at its end, whichever end it is.
-import { rule } from './rule.ts'
+import { on, rule } from './rule.ts'
 import { type Stop } from './world.ts'
 import { type FeroError, refused } from './error.ts'
 
@@ -50,9 +50,6 @@ const shut = (u: Target): boolean => ('destroyed' in u && u.destroyed) || ('read
 interface Watch { readonly ends: Set<() => void>, readonly off: () => void }
 const signals = new Map<object, Watch>()
 const targets = new Map<object, Watch>()
-
-/** A marker's body that holds no state, so asking it makes nothing. */
-const on = (): boolean => true
 
 /**
  * Adds `end` to the ends that `key` fires; the first puts its one listener (`link-ends.5`). Gives

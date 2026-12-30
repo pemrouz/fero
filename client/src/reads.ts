@@ -17,7 +17,7 @@
 // group comes while a partition of it has its own `SUB`, the two hand over so no row goes back;
 // when the whole ends, a partition it covered subscribes again from the whole's place for its
 // slot, or, not ready yet, for a fresh picture (`selection.5`).
-import { rule } from './rule.ts'
+import { on, rule } from './rule.ts'
 import { Refused } from './codec/num.ts'
 import { type Message, DELTA, END, SNAP } from './codec/frame.ts'
 import { BACKPRESSURE, ENDED, END_CODE, EXPIRED, MOVED, RETRY, codeName } from './codec/code.ts'
@@ -114,9 +114,6 @@ interface Read {
   readonly ok: (v: unknown) => void
   readonly err: (e: unknown) => void
 }
-
-/** A marker's body that holds no state, so asking it makes nothing. */
-const on = (): boolean => true
 
 /** What a subscription serves: a selection, or a one-time read. */
 export type Served = Whole | Part | Read

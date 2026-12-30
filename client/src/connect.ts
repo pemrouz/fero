@@ -12,7 +12,7 @@
 // come, rejects `aborted` (`connect.10`); at an end for a reason both reject with it (`connect.8`).
 // `closed` is made when first read, with a quiet handler, so no rejection is ever unhandled; an
 // end for a reason that no one reads `closed` for is one fault line (`connect.7`).
-import { rule } from './rule.ts'
+import { on, rule } from './rule.ts'
 import { type Printer } from './fault.ts'
 import { type Step } from './codec/change.ts'
 import { type Commit } from './fold.ts'
@@ -55,9 +55,6 @@ export type By = 'disconnect' | 'signal' | 'until' | 'close'
 const ABORTS_READY: ReadonlySet<By> = new Set<By>(['disconnect', 'signal', 'until', 'close'])
 
 const ENDED_BY: Readonly<Record<By, string>> = { disconnect: 'disconnect()', signal: 'its signal', until: 'its until', close: 'close()' }
-
-/** A marker's body that holds no state, so asking it makes nothing. */
-const on = (): boolean => true
 
 /**
  * Whether an end for a reason prints its one fault line (`connect.7`): where some link it ends

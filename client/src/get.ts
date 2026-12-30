@@ -12,7 +12,7 @@
 // the answer is `{ value, version }`, the row's version as text, from the store's version column
 // where held and from the picture's row on a trip, or `undefined` with no row there. `{ when }`
 // waits (`get.4`; pick 8); `signal` and `timeout` end a wait `aborted`. `{ fresh }` is A7b's.
-import { rule } from './rule.ts'
+import { on, rule } from './rule.ts'
 import { type Store, freeze } from './data.ts'
 import { type Step } from './codec/change.ts'
 import { FeroError, refused } from './error.ts'
@@ -38,8 +38,6 @@ export const VERSIONED: GetOpts = Object.freeze({ ...PLAIN, version: true })
 
 const OPTIONS = new Set(['version', 'fresh', 'when', 'signal', 'timeout'])
 const TAKES = 'get() takes version: true, when: a function, signal: an AbortSignal and timeout: a Duration such as \'5s\'.'
-/** A marker's body that holds no state, so asking it makes nothing. */
-const on = (): boolean => true
 
 /**
  * `get()`'s one option reader (spec/READS.md pick 7), which A9's handler reads take too: nothing,
