@@ -17,7 +17,8 @@ import { App, Draw, PART_LINK, type Still, TakeAway } from './app.ts'
 import { type History } from './history.ts'
 import { Watch, awayOf, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
-import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, churns, directs, namesOf, rests } from './wasm.ts'
+import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, directs, namesOf, rests, writesChurn } from './wasm.ts'
+import { Readers } from './readers.ts'
 
 /**
  * The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 5.1), and,
@@ -94,6 +95,8 @@ export class Endpoint {
   readonly fill: (into: Uint8Array) => void
   readonly client: Client
   readonly app: App
+  /** On `log`, the client's `changes()` readers (readers.ts); null elsewhere. */
+  readonly readers: Readers | null
   readonly scripted: Scripted | null
   /** The frames of the client's own links, for M-flow. */
   readonly watch: Watch
@@ -146,9 +149,12 @@ export class Endpoint {
     // On `methods`, the calls draw from a third stream, so the writes and reads keep theirs.
     const calls = config === 'methods' ? new Draw(mix(mix(mix(own)))) : null
     // On `churn` and `short`, its removes and second writes draw from a fourth, so `base`'s keep theirs.
-    const churn = churns(config) ? new Draw(mix(mix(mix(mix(own))))) : null
+    const churn = writesChurn(config) ? new Draw(mix(mix(mix(mix(own))))) : null
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn, config === 'still' ? still : null)
     this.app.onEnd = (part) => { this.watch.appEnded(part) }
+    this.app.games = config !== 'log'
+    // On `log`, its readers draw from a seventh stream, so every other draw stays `base`'s.
+    this.readers = config === 'log' ? new Readers(index, () => this.app.handleOf('orders'), new Draw(mix(mix(mix(mix(mix(mix(mix(own))))))))) : null
     this.watch.finds = directs(config)
     if (config === 'dirhost' && index === 1) {
       this.app.opensWhen = () => {
@@ -199,6 +205,12 @@ export class Endpoint {
       if (kind !== CLIENT_TICK) return
       this.client.tick(now)
       this.app.tick(healing)
+      this.readers?.tick(tick, now, healing)
+      // Client 0's readers draw the tick the world cuts `orders`' log at, once.
+      if (this.readers?.cutOwed === true && tick >= this.readers.cutAt) {
+        this.readers.cutOwed = false
+        this.readers.cuts.push(...this.#sim.cut('orders'))
+      }
       this.scripted?.tick(tick, healing)
     } finally {
       useClient(null)
@@ -259,7 +271,7 @@ export class Endpoint {
   pending(): boolean { return this.#sim.next(this.at) !== null }
 
   /** Whether the step may have left app code a reaction to run. */
-  started(): boolean { return this.app.started() }
+  started(): boolean { return this.app.started() || (this.readers?.started() ?? false) }
 
   /** The step's end: the drain, when the client asked for one. */
   finish(): void {

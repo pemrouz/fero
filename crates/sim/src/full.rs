@@ -314,6 +314,11 @@ impl FullConfig {
         ..FullConfig::BASE
     };
 
+    /// `log` (spec/LOG.md, "The world"): `base`'s world with `flow`'s ring at
+    /// 1 KB, so log readers start below it, and the TypeScript clients'
+    /// `changes()` readers; the runner cuts `orders`' log once.
+    pub const LOG: FullConfig = FullConfig { name: "log", ring_cap: 1 << 10, ..FullConfig::BASE };
+
     /// `flow`'s dials as this configuration sets them under a setting; the
     /// past cap is always `flow`'s own. A replay makes each Node with them.
     #[must_use]
@@ -331,7 +336,7 @@ impl FullConfig {
     }
 
     /// The configurations, in the WASM build's order.
-    pub const ALL: [FullConfig; 20] = [
+    pub const ALL: [FullConfig; 21] = [
         Self::BASE,
         Self::SOLO,
         Self::DERIVE,
@@ -352,6 +357,7 @@ impl FullConfig {
         Self::DIRECTORY,
         Self::DIRHOST,
         Self::PACE,
+        Self::LOG,
     ];
 
     /// A configuration by its name.

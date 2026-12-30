@@ -42,6 +42,7 @@ export const WORLDS: Readonly<Record<string, World>> = {
   directory: { ...BASE, name: 'directory', changes: 'directory' },
   dirhost: { ...BASE, name: 'dirhost', changes: 'dirhost' },
   pace: { ...BASE, name: 'pace', ring_cap: 1 << 10, part_cap: 24, queue_cap: 16 << 10, thread_queue_cap: 16 << 10, frame_budget: 4 << 10, pace: true },
+  log: { ...BASE, name: 'log', ring_cap: 1 << 10 },
 }
 /** The heal's most calm ticks with the TypeScript clients (world/runner.ts; the test holds them to it). */
 export const HEAL = { typescript: 4300, methods: 10_300 }
@@ -70,6 +71,7 @@ const DOES: Record<ConfigName, string> = {
   directory: '`base` with the directory: one machine hosts its table, bound by the first take-over try, and each server announces what it opens there and withdraws what it closes. Each server life also opens `extra`, which no client asks, and closes it 20 to 119 ticks later. At the end the table must list each resource a live machine holds, and nothing else (spec/HEAL.md 5.1).',
   dirhost: '`directory`, but the host\'s machine is killed for good at a tick from 100 to 299, so another must take the table over and each server announce there again. Red at its end, as `heal` is, until the group heals the dead machine out.',
   pace: '`base`, but each client link carries at most 4 KiB its client has not read, and the rest wait at the server, so a client that stops reading holds its links back; `flow`\'s ring is 1 KiB, its pictures go in parts of 24 bytes, its queues hold 16 KiB and its frames 4 KiB. Each client stops reading once, for 30 to 149 ticks from a tick from 20 to 319, and every client\'s links are cut at one tick from 50 to 349, so all dial again at once. With the Rust driver, its reader alone stops, and grants a window of 0 to 64 KiB, so its links pause and its subscriptions skip to a fresh picture.',
+  log: '`base` with `flow`\'s ring at 1 KiB, whose apps write rows `{ n }`, set `n` alone and remove rows. Each client also opens readers of `orders`\' log, at the root, at a row or below it, from the newest place, the earliest, a cursor, a time, a version or a count back, with windows from 0 to 64 KiB, and stops reading now and then; the world cuts `orders`\' log once. Each reader\'s entries must be exactly the log\'s from its start to its end.',
 }
 /** A configuration's words: the sentences above, and its fresh points from `CONFIG`. */
 const does = (c: ConfigName): string => `${DOES[c]}${CONFIG[c].points === true ? ' Each server life also asks whether its copies have caught up (a fresh point).' : ''}`
