@@ -259,13 +259,14 @@ pub fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
     Opts { lease: DIALS, threads: SETTING.get(), ..server::opts(dir, hosts, me, halts) }
 }
 
-/// A server of one under `group` with `orders` open and led.
+/// A server of one under `group` with `orders` open and led, its id kept:
+/// a later open of the name asks nothing (HEAL 2.3, "The wait").
 pub fn one_server(dir: &Scratch, halts: &Halts) -> Result<(Server, Vec<String>, Room), String> {
     let hosts = ports(1);
     let s = Server::start(opts(dir, &hosts, 0, halts)).map_err(|e| e.to_string())?;
     open_orders(&s);
     let mut room = Room::new(1 << 20);
-    check!(turn_all(&[&s], &mut room, 10_000, || leads(&s)), "the server leads both groups");
+    check!(turn_all(&[&s], &mut room, 10_000, || leads(&s) && s.is_open(1)), "the server leads both groups");
     Ok((s, hosts, room))
 }
 
