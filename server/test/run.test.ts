@@ -217,6 +217,23 @@ test('a write after its run ended, or with a from, is refused at issue; get and 
   })
 })
 
+test('left of connect() in a handler, whose server holds every row: an operator on ctx.data is no-such-method, not built yet, and not not-held; a function as its argument, and limit(), are unencodable (line.1, .2; spec/READS.md pick 18)', async () => {
+  await withMain(async (line, m) => {
+    const got: string[] = []
+    await open(line, m, {
+      ops(_v: unknown, ctx: Ctx) {
+        const root = ctx.data as { filter(a: unknown): unknown, limit(n: number): unknown }
+        const ops = [() => root.filter({ n: 1 }), () => root.filter({ by: 'n' }), () => root.filter((x: unknown) => x), () => root.limit(1)]
+        for (const op of ops) got.push(code((() => { try { return op() } catch (e) { return e } })()))
+        return null
+      },
+    })
+    await call(line, m, 0, 'ops', null)
+    assert.deepEqual(finish(line, m).map(brief), [[['ended', null], []]])
+    assert.deepEqual(got, ['no-such-method refused', 'no-such-method refused', 'unencodable refused', 'unencodable refused'])
+  })
+})
+
 test('a handler\'s write wrong in two ways is refused with one code, on a row of the run\'s group and on another\'s: its guard is checked before set(fn), its value before its row\'s slot', async () => {
   await withMain(async (line, m) => {
     await open(line, m, {
