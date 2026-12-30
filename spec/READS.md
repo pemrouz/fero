@@ -10,7 +10,8 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 - `String(lens)` gives the path, the same text for the same path (`lens.5`);
 - a cursor's text of another resource is `bad-cursor` (`positions.ts`, under `subscribe.35`'s marker);
 - a server's own main thread asks a fresh point (call 9, server DESIGN 2.13);
-- a one-time read follows `END moved` to its `where`, and `retry` and a lost link to another member (`reads.ts`).
+- a one-time read follows `END moved` to its `where`, and `retry` and a lost link to another member (`reads.ts`);
+- `at(...keys)` (`lens.4`), and a step into an array by a name refused `bad-path` where it is read (`lens.6`), by `get()` and by a link, whose `ready` and `closed` reject (pick 23 but the loop's turn).
 
 **What each rule needs.** Each id was looked for in the code; where it has no site, nothing of it is built.
 

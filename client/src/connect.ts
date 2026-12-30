@@ -14,6 +14,7 @@ import { type Printer } from './fault.ts'
 import { type Step } from './codec/change.ts'
 import { type Commit } from './fold.ts'
 import { type FeroError, refused } from './error.ts'
+import { NAMED, namedStep } from './get.ts'
 
 /** A link's callback. */
 export type Callback = (value: unknown, c: Commit) => void
@@ -21,6 +22,8 @@ export type Callback = (value: unknown, c: Commit) => void
 /** What a link asks of its selection. */
 export interface LinkSource {
   readonly resource: string
+  /** The selection's row key: empty on the root. */
+  readonly key: readonly string[]
   ready(): boolean
   /** The value at `path` below the selection's row, or of the whole, now. */
   value(path: readonly Step[]): unknown
@@ -72,6 +75,16 @@ export const callbackOf = (resource: string, args: readonly unknown[]): Callback
   return fn
 }
 
+/** A promise and its two ends. A quiet handler is on it, so a rejection nobody reads is never unhandled. */
+interface Promised<T> { readonly promise: Promise<T>, readonly ok: (v: T) => void, readonly err: (e: unknown) => void }
+const promised = <T>(): Promised<T> => {
+  let ok: (v: T) => void = () => {}
+  let err: (e: unknown) => void = () => {}
+  const promise = new Promise<T>((a, b) => { ok = a; err = b })
+  promise.catch(() => {})
+  return { promise, ok, err }
+}
+
 /** A link: what its selection and the fold call, and the handle app code holds. */
 export class LiveLink {
   readonly fn: Callback | null
@@ -83,9 +96,13 @@ export class LiveLink {
   last: unknown = undefined
   readonly #source: LinkSource
   readonly handle: Handle
-  #ready: { promise: Promise<Handle>, ok: (h: Handle) => void } | null = null
-  #closed: { promise: Promise<void>, ok: () => void } | null = null
+  #ready: Promised<Handle> | null = null
+  #closed: Promised<void> | null = null
+  /** Its picture came: `ready` resolves. */
+  #readied = false
   #ended = false
+  /** Why it ended, where it ended for a reason, not by the app: `ready` and `closed` reject with it. */
+  #why: FeroError | null = null
 
   constructor(source: LinkSource, path: readonly Step[], fn: Callback | null) {
     this.#source = source
@@ -104,6 +121,8 @@ export class LiveLink {
   /** The selection is ready: the first call is queued, and `ready` resolves behind it. */
   due(): void {
     if (this.first !== 'wait') return
+    if (this.value() === NAMED) return this.named()
+    this.#readied = true
     this.first = this.fn === null ? 'done' : 'queued'
     if (this.fn !== null) {
       // Off, the first call is made at once: before connect() returns, when the selection is ready.
@@ -118,28 +137,31 @@ export class LiveLink {
     if (this.first !== 'queued') return
     this.first = 'done'
     const v = this.value()
+    if (v === NAMED) return this.named()
     this.last = v
     call(this, v, this.#source.first(), this.#source.print)
   }
 
   readyPromise(): Promise<Handle> {
     if (this.#ready === null) {
-      let ok: (h: Handle) => void = () => {}
-      const promise = new Promise<Handle>((resolve) => { ok = resolve })
-      this.#ready = { promise, ok }
-      if (this.first !== 'wait') ok(this.handle)
+      this.#ready = promised()
+      if (this.#readied) this.#ready.ok(this.handle)
+      else if (this.#why !== null) this.#ready.err(this.#why)
     }
     return this.#ready.promise
   }
 
   closedPromise(): Promise<void> {
     if (this.#closed === null) {
-      let ok: () => void = () => {}
-      const promise = new Promise<void>((resolve) => { ok = resolve })
-      this.#closed = { promise, ok }
-      if (this.#ended) ok()
+      this.#closed = promised()
+      if (this.#ended) this.#settle(this.#closed)
     }
     return this.#closed.promise
+  }
+
+  #settle(closed: Promised<void>): void {
+    if (this.#why === null) closed.ok()
+    else closed.err(this.#why)
   }
 
   readValue(): unknown {
@@ -147,7 +169,22 @@ export class LiveLink {
       // Off, value reads undefined before the picture is in.
       return rule('connect.2', () => { throw this.#notReady('value') }, undefined)
     }
-    return this.value()
+    const v = this.value()
+    if (v === NAMED) throw this.#named()
+    return v
+  }
+
+  #named(): FeroError { return namedStep(this.#source.resource, [...this.#source.key, ...this.path]) }
+
+  /** Its value steps into an array by a name (`lens.6`): it ends with that `bad-path`. */
+  named(): void { this.fail(this.#named()) }
+
+  /** Ends the link for a reason, not by the app: `ready`, if it is still to come, and `closed` reject with `e`. */
+  fail(e: FeroError): void {
+    if (this.#ended) return
+    this.#why = e
+    if (!this.#readied) this.#ready?.err(e)
+    this.end()
   }
 
   readCursor(): string {
@@ -165,7 +202,7 @@ export class LiveLink {
     this.#ended = true
     this.first = 'ended'
     this.#source.drop(this)
-    this.#closed?.ok()
+    if (this.#closed !== null) this.#settle(this.#closed)
   }
 }
 

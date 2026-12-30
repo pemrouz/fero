@@ -104,7 +104,6 @@ test('what is not built yet is refused where it is called, and its hint says so'
   const s = new Script()
   const f = await opened(s)
   const lens = (f.data as Any).k
-  throwsCode(() => lens.at('x'), 'bad-path', /not built yet/)
   throwsCode(() => lens.past(), 'no-such-method', /not built yet/)
   // batch() is the handle's (spec/SURFACE.md 5.8 pick 9): on a lens, its hint names it there.
   throwsCode(() => lens.batch([]), 'no-such-method', /f\.batch/)

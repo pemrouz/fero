@@ -7,9 +7,9 @@
 // first open, and resolves once both are answered: a server reached, the layout and the leaders
 // learned, no rows (`open.2`'s client half).
 //
-// The handle is `{ name, data, set, remove, touch, batch, close }`: `data` is the root lens
-// (lens.ts), `set`, `remove` and `touch` the array forms (API 3.4), `batch` several changes to one partition, all or
-// none (API 3.6; batch.ts). Each open gives a handle of its own, and `close()`
+// The handle is `{ name, data, at, set, remove, touch, batch, close }`: `data` is the root lens
+// (lens.ts), `at(...keys)` the lens of those keys (`lens.4`), `set`, `remove` and `touch` the array
+// forms (API 3.4), `batch` several changes to one partition, all or none (API 3.6; batch.ts). Each open gives a handle of its own, and `close()`
 // closes that one alone: it answers that handle's writes and calls in flight `closed`, and
 // the resource ends at its last handle (`open.6`'s client half). `f.data.get()` and
 // `f.data.connect()` read through the lens (reads.ts).
@@ -19,7 +19,7 @@
 import { rule } from './rule.ts'
 import { type Client } from './client.ts'
 import { type OpenEvent, type Resource } from './opens.ts'
-import { type LensHost, lens } from './lens.ts'
+import { type LensHost, at, lens } from './lens.ts'
 import { FeroError, refused } from './error.ts'
 import { type Ack, type Handle, asHandle, ended } from './handle.ts'
 import { depthOf, pathOf } from './key.ts'
@@ -34,6 +34,8 @@ export interface Opened {
   readonly name: string
   /** The root lens. */
   readonly data: unknown
+  /** The lens of these keys, with no Proxy: `f.at(k, 'n')` is `f.data[k].n` (`lens.4`). */
+  at(...keys: readonly unknown[]): unknown
   /** The array form of a write: `f.set([k, 'stock'], 4)`. */
   set(path: readonly unknown[], value: unknown, opts?: unknown): Handle<Ack>
   /** The array form of a remove: `f.remove([k])`. */
@@ -150,6 +152,7 @@ const handleOf = (c: Client, res: Resource): Opened => {
   return {
     name,
     data: lens(host, []),
+    at: (...keys) => at(host, [], keys),
     set: (path, value, opts) => write(path, 'set', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),
     touch: (path, opts) => {

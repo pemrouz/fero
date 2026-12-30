@@ -17,6 +17,7 @@ import { type Parts, partsOf, versionNumber, versionText } from './codec/version
 import { type Printer } from './fault.ts'
 import { type LiveLink, call } from './connect.ts'
 import { refused } from './error.ts'
+import { NAMED } from './get.ts'
 
 /** One changed row of a commit (API 3.10's `c.diff`). */
 export interface Entry {
@@ -345,6 +346,10 @@ export const deliver = (tally: FoldTally, links: Iterable<LiveLink>, made: () =>
   for (const l of links) {
     if (l.first !== 'done' || l.fn === null) continue
     const v = l.value()
+    if (v === NAMED) {
+      l.named()
+      continue
+    }
     if (l.path.length > 0) {
       if (Object.is(v, l.last)) continue
       l.last = v

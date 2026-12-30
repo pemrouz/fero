@@ -115,7 +115,7 @@ Not built yet: a group's incarnation read from an answer, and a link again after
 
 ### 2.3 The lens and a write
 
-`f.data` is a `Proxy` over a frozen path. A step makes a new lens, and sends and keeps nothing (`lens.1`). A call reads its last step as the verb (`lens.2`): `set`, `remove`, `touch`, `get`, `connect`; any other name is a method call (2.6). Seven names that other code probes for (`then`, `toJSON`, `constructor`, `$$typeof`, `asymmetricMatch`, `nodeType`, `subscribe`) read `undefined` (`lens.3`). `String(lens)` is the resource and its path, dot-joined. An assignment is a `set` and `delete` a `remove`; with no handle to give, a refusal at issue throws there.
+`f.data` is a `Proxy` over a frozen path. A step makes a new lens, and sends and keeps nothing (`lens.1`). A call reads its last step as the verb (`lens.2`): `set`, `remove`, `touch`, `get`, `connect`, `changes`, `at`; any other name is a method call (2.6). Seven names that other code probes for (`then`, `toJSON`, `constructor`, `$$typeof`, `asymmetricMatch`, `nodeType`, `subscribe`) read `undefined` (`lens.3`). `String(lens)` is the resource and its path, dot-joined. `at(...keys)`, on the handle and on every lens, builds the lens the steps build, with no `Proxy` (`lens.4`): a finite number key is its text, a probe name a key like any other, and any other kind, or `__proto__`, is `bad-key` at the call. An assignment is a `set` and `delete` a `remove`; with no handle to give, a refusal at issue throws there.
 
 #### What is checked at issue
 
@@ -349,6 +349,8 @@ The handle has:
 
 **`get()`** answers from the store, with no trip, when a selection holds the row and is at the floor (`get.2`). Else it is one `SUB` of selector 3 with the floor as its cursor, and the client keeps nothing of it (`get.1`, `subscribe.28`). A lost link, `retry`, `backpressure`, `moved` and an `end` before its picture send it to another member after 200 ms; any other code rejects it, outcome `refused`. A stop that has no wire code, such as a value the client must understand and does not, rejects `ended` until SHAPES question 33 gives it a name.
 
+A read that steps into an array by a name, not an index's text (`'01'`, `'-1'` and `'length'` are names), is `bad-path` (`lens.6`): `get()` rejects with it, and a link ends with it, its `ready` and `closed` rejecting, at its picture or at the first commit that makes it so; `value` throws it. A step past an array's end reads `undefined`. A log reader below a row reads such a name as a field.
+
 `get({ version: true })` on a row's or a field's lens gives a frozen `{ value, version }`, or `undefined` with no row (`get.3`). On the root it is `bad-arg`. Two version texts compare with `<` only inside one partition.
 
 On the root, `get()` gives a plain frozen object of a ready whole's rows, once it is at the floor in every slot. With no ready whole, or with a stopped group behind the floor, it is refused `not-held` and the hint names `connect()`; whether it should scan instead is the owner's (7.3 item 6).
@@ -491,7 +493,7 @@ An option or a form that is not built is refused at issue by name, never dropped
 | `bad-arg` | `get`'s arguments but `{ version: true }` on a row or a field (`get.5`); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; any call option; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
 | `bad-target` | `signal` and `until` on `connect` |
-| `bad-path` | `at()`; `for await` on a link; a write on the root; a call of the root lens itself; a key of one step where rows have two |
+| `bad-path` | `for await` on a link; a write on the root; a call of the root lens itself; a key of one step where rows have two |
 | `no-such-method` | with no trip: `past`, `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens alone, the operators' names (`filter`, `map`, `group`, `sum` and the rest) |
 
 A write's refusal rejects its handle. These have no handle to reject, so they throw at the call: `connect`'s, `at()`'s, a call of the root lens itself and the `no-such-method` ones.
@@ -502,7 +504,7 @@ Not built yet on the live link:
 
 - a loop over a link (`connect.4`), and `signal` and `until` (`link-ends.3`, `link-ends.5`, `connect.10`);
 - `closed` that rejects with the reason when a link stops (`connect.8`, with `connect.7`'s line), and a value that throws once its link has ended (`link-ends.7`): today `value` after `disconnect()` still reads the store;
-- `hold: 'all'` at the open (`open.3`), `at()` (`lens.4`) and `get({ when })` (`get.4`);
+- `hold: 'all'` at the open (`open.3`) and `get({ when })` (`get.4`);
 - the guards that a moved slot needs (`subscribe.38`, `whole-hold.2`);
 - reads inside a method, and user resources of two-step keys (SURFACE 7.2 item 19).
 

@@ -31,7 +31,7 @@ import { type Store, freeze, store as newStore } from './data.ts'
 import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
 import { type Entry, type Folder, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
 import { type Callback, type Handle, type LinkSource, LiveLink } from './connect.ts'
-import { answersHere, everyRow, keepsRow, leafAt, notHeld, valueHere, withVersion } from './get.ts'
+import { NAMED, answersHere, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
 import { fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
 import { type Net } from './net.ts'
@@ -257,6 +257,7 @@ export class Reads {
     const { tally, print } = this.#net
     return {
       resource: this.name,
+      key: sel.kind === 'whole' ? [] : [sel.key],
       ready: () => sel.ready,
       value: (path) => (sel.kind === 'whole' ? sel.view : valueHere(store, sel.key, path)),
       cursor: () => this.#cursorNow(sel)(),
@@ -442,7 +443,8 @@ export class Reads {
     const held = h !== null && h.at !== null && (floor === undefined || atOrPast(h.at, floor))
     if (answersHere(held)) {
       // The row and its version from the version column, read in the same turn (5.5 pick 2).
-      return Promise.resolve(version ? withVersion(store.row(key), path, storedText(store, key)) : valueHere(store, key, path))
+      const v = version ? withVersion(store.row(key), path, storedText(store, key)) : valueHere(store, key, path)
+      return v === NAMED ? Promise.reject(namedStep(this.name, [key, ...path])) : Promise.resolve(v)
     }
     // CL6's count: a trip for a row held is one too many.
     if (held) this.#net.tally.heldTrips++
@@ -460,8 +462,10 @@ export class Reads {
     this.#subs.close(s, 'ended', false)
     this.#onetime.delete(read)
     // With `version`, the picture row's version as text (SNAP field 7; 5.5 pick 2).
-    if (read.version) read.ok(row === null ? undefined : withVersion(row.value, read.path, versionText(row.version.epoch, row.version.seq)))
-    else read.ok(row === null ? undefined : leafAt(freeze(row.value), read.path))
+    const v = row === null ? undefined
+      : read.version ? withVersion(row.value, read.path, versionText(row.version.epoch, row.version.seq)) : leafAt(freeze(row.value), read.path)
+    if (v === NAMED) read.err(namedStep(this.name, [read.key, ...read.path]))
+    else read.ok(v)
     this.#told()
   }
 

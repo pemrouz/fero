@@ -52,9 +52,12 @@ export const getArgs = (resource: string, args: readonly unknown[], root: boolea
   return refused('bad-arg', resource, { detail: 'an argument to get()', hint: 'Call get() with nothing, or with { version: true }: its other options are not built yet.' })
 }
 
-/** A `get({ version: true })`'s answer: `{ value, version }`, or undefined with no row there. */
-export const withVersion = (row: unknown, path: readonly Step[], version: string | undefined): { value: unknown, version: string } | undefined =>
-  row === undefined || version === undefined ? undefined : Object.freeze({ value: leafAt(freeze(row), path), version })
+/** A `get({ version: true })`'s answer: `{ value, version }`, or undefined with no row there; `NAMED` as `leafAt` gives it. */
+export const withVersion = (row: unknown, path: readonly Step[], version: string | undefined): { value: unknown, version: string } | undefined | typeof NAMED => {
+  if (row === undefined || version === undefined) return undefined
+  const value = leafAt(freeze(row), path)
+  return value === NAMED ? NAMED : Object.freeze({ value, version })
+}
 
 /** Whether the store answers: the partition is held on purpose here (`get.2`). Off, every get makes a trip. */
 export const answersHere = (held: boolean): boolean => rule('get.2', () => held, false)
@@ -62,18 +65,38 @@ export const answersHere = (held: boolean): boolean => rule('get.2', () => held,
 /** Whether a one-time read's row is kept in the store. It never is (`get.1`); off, it is. */
 export const keepsRow = (): boolean => !rule('get.1', () => true, false)
 
-/** The value at `path` in a row, or undefined where a step finds nothing. */
-export const leafAt = (row: unknown, path: readonly Step[]): unknown => {
+/**
+ * What a read gives where a step meets an array by a name, not an index's text (`lens.6`;
+ * spec/READS.md pick 23): no value, and `bad-path` where it is read. The client sees the array
+ * only when its rows come, so the test is here, in the read.
+ */
+export const NAMED: unique symbol = Symbol('fero.named')
+
+/** An array index's text: 0, or no leading 0, below 2^32 - 1. `'01'`, `'-1'` and `'length'` are names. */
+const INDEX = /^(?:0|[1-9]\d{0,9})$/
+
+/**
+ * The value at `path` in a row, or undefined where a step finds nothing. A step into an array by
+ * a name gives `NAMED` (`lens.6`); with `strict` false, it reads as a field, as a log reader below
+ * a row reads it.
+ */
+export const leafAt = (row: unknown, path: readonly Step[], strict = true): unknown => {
   let v = row
   for (const s of path) {
     if (v === null || typeof v !== 'object') return undefined
+    // Off, a name steps into an array as into an object: `length` reads its length.
+    if (strict && Array.isArray(v) && !(INDEX.test(String(s)) && Number(s) < 2 ** 32 - 1) && rule('lens.6', () => true, false)) return NAMED
     v = Object.prototype.hasOwnProperty.call(v, s) ? (v as Record<string, unknown>)[String(s)] : undefined
   }
   return v
 }
 
-/** The value of a row's field, or of the row, from the store, frozen. */
-export const valueHere = (store: Store, key: string, path: readonly Step[]): unknown => leafAt(freeze(store.row(key)), path)
+/** `lens.6`'s refusal of a read of `key`, the lens's row and its path. */
+export const namedStep = (resource: string, key: readonly Step[]): FeroError =>
+  refused('bad-path', resource, { key: key.map(String), detail: 'a read that steps into an array by a name', hint: 'Step into an array by an index, such as 0 or \'1\': a name such as length is no step into one.' })
+
+/** The value of a row's field, or of the row, from the store, frozen; `NAMED` as `leafAt` gives it. */
+export const valueHere = (store: Store, key: string, path: readonly Step[], strict = true): unknown => leafAt(freeze(store.row(key)), path, strict)
 
 /**
  * A plain object of every row the store holds, frozen with each row: a ready whole resource's

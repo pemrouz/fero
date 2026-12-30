@@ -828,7 +828,7 @@ test('C5: with commit-object.4 off a commit gives no records', async (t) => {
 /** A link of a selection of depth 2 below partition `p`: on row `path[0]`, or a field below it. */
 const deepLink = (path: readonly Step[], value: () => unknown, got: Commit[]): LiveLink => {
   const l = new LiveLink({
-    resource: 'chat', ready: () => true, value: () => value(), cursor: () => '', first: () => commit({ lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, true, [], undefined, undefined, () => ''),
+    resource: 'chat', key: ['p'], ready: () => true, value: () => value(), cursor: () => '', first: () => commit({ lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, true, [], undefined, undefined, () => ''),
     drop: () => {}, print: () => {},
   }, path, (_v, c) => { got.push(c) })
   l.first = 'done'

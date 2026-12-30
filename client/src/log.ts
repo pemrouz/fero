@@ -429,7 +429,7 @@ export class Reader implements Changes<Entry> {
     const f = (this.#folder ??= { store: newStore(net.rt, fault, false), tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, fault })
     const key = this.key as string
     foldIn(f, row !== null ? pictureWrite([], [{ key, version: row.version, value: row.value }]) : pictureWrite(f.store.row(key) === undefined ? [] : [key], []))
-    this.#value = valueHere(f.store, key, this.path)
+    this.#value = valueHere(f.store, key, this.path, false)
   }
 
   /**
@@ -448,7 +448,7 @@ export class Reader implements Changes<Entry> {
     // does not hold (LOG.md pick 6): the row is a clean object there, as the plain fold makes it.
     if (c.path.length > 0 && f.store.row(this.key as string) === undefined) foldIn(f, pictureWrite([], [{ key: this.key as string, version: v, value: {} }]))
     foldIn(f, runWrite([{ change: c, version: v }]))
-    const now = this.#value = valueHere(f.store, this.key as string, this.path)
+    const now = this.#value = valueHere(f.store, this.key as string, this.path, false)
     if (!give) return null
     const changed = c.path.length === this.path.length || (c.path.length > this.path.length ? !Object.is(was, now)
       : (typeof now === 'object' && now !== null && !ArrayBuffer.isView(now)) || !same(was, now))

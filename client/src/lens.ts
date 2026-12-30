@@ -6,8 +6,8 @@
 //
 // The verbs: `set(value, opts)`, `remove(opts)` and, on a row, `touch(opts)` (a row's new end, its
 // value kept) write; `get()` reads once, `connect()` keeps a value live (client.ts, reads.ts) and
-// `changes()` reads the log (log.ts); `at` is slice 4's (`lens.4`), refused `bad-path`; `past` and
-// `scan` are refused `no-such-method` with no trip (2.11), and so is `batch`, which is the
+// `changes()` reads the log (log.ts); `at(...keys)` steps by keys app code holds (`lens.4`); `past`
+// and `scan` are refused `no-such-method` with no trip (2.11), and so is `batch`, which is the
 // handle's (`f.batch`, batch.ts), its hint naming it there. Any other called step is a method call
 // (2.6), its first argument the method's and its second the call's options, which the host checks
 // (call.ts: none is built yet). An assignment is `set` with no answer, and `delete` is `remove`: a
@@ -21,7 +21,7 @@ import { refused } from './error.ts'
 const PROBES = new Set(['then', 'toJSON', 'constructor', '$$typeof', 'asymmetricMatch', 'nodeType', 'subscribe'])
 
 /** The verbs a lens knows; any other called step is a method call. */
-const VERBS = new Set(['set', 'remove', 'touch', 'get', 'connect', 'changes'])
+const VERBS = new Set(['set', 'remove', 'touch', 'get', 'connect', 'changes', 'at'])
 
 /**
  * Verbs not built yet, refused where they are called, with no trip (2.11), each hint naming what
@@ -78,6 +78,25 @@ const verbAt = (path: readonly string[]): number => {
   return rule('lens.2', () => path.length - 1, first < 0 ? path.length - 1 : first)
 }
 
+/**
+ * `at(...keys)` from `path` (`lens.4`; spec/READS.md pick 22): the lens the Proxy builds, a finite
+ * number key as its text, so `f.at(1, 'n')` is `f.data[1].n`, and a probe name a key like any
+ * other. Any other kind of key, and `__proto__`, is `bad-key` at the call.
+ */
+export const at = (host: LensHost, path: readonly string[], keys: readonly unknown[]): unknown => {
+  const steps = path.slice()
+  for (const k of keys) {
+    // Off, a key is taken as its text, whatever its kind.
+    if (rule('lens.4', () => (typeof k === 'number' ? !Number.isFinite(k) : typeof k !== 'string' || k === '__proto__'), false)) {
+      throw refused('bad-key', host.name, k === '__proto__'
+        ? { key: steps, detail: 'at() given the key __proto__', hint: 'Use another key: __proto__ names an object\'s prototype, so no row or field has it.' }
+        : { key: steps, detail: `at() given ${typeof k === 'number' ? `the number ${k}` : `a key of type ${typeof k}`}`, hint: 'Give at() each key as text or a finite number.' })
+    }
+    steps.push(String(k))
+  }
+  return lens(host, steps)
+}
+
 /** A lens over `path`. */
 export const lens = (host: LensHost, path: readonly string[]): unknown => {
   const frozen = Object.freeze(path.slice())
@@ -107,9 +126,9 @@ export const lens = (host: LensHost, path: readonly string[]): unknown => {
     setPrototypeOf() { return false },
     apply(_t, _this, args: unknown[]) {
       if (frozen.length === 0) throw refused('bad-path', host.name, { detail: 'the lens of no step was called' })
-      const at = verbAt(frozen)
-      const verb = frozen[at] as string
-      const steps = frozen.slice(0, at)
+      const v = verbAt(frozen)
+      const verb = frozen[v] as string
+      const steps = frozen.slice(0, v)
       switch (verb) {
         case 'set': return host.write(steps, 'set', args[0], args[1], false)
         case 'remove': return host.write(steps, 'remove', undefined, args[0], false)
@@ -117,7 +136,7 @@ export const lens = (host: LensHost, path: readonly string[]): unknown => {
         case 'get': return host.get(steps, args)
         case 'connect': return host.connect(steps, args)
         case 'changes': return host.changes(steps, args)
-        case 'at': throw refused('bad-path', host.name, { key: steps, detail: 'at()', hint: 'Step with the lens itself: at() is not built yet.' })
+        case 'at': return at(host, steps, args)
         default: {
           if (verb === 'batch') throw refused('no-such-method', host.name, { key: steps, detail: 'batch() on a lens', hint: 'Call batch() on the resource\'s handle: f.batch([{ key: [k], value }]).' })
           const later = LATER.get(verb)
