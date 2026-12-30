@@ -578,20 +578,7 @@ impl FaultDisk {
                 Undo::Back { from, to } => fs::rename(from, to),
             };
         }
-        // A folder seen may have been renamed since (a live folder
-        // retired), so its neighbours are looked in too.
-        let mut folders: BTreeSet<PathBuf> = BTreeSet::new();
         for folder in &d.seen {
-            folders.insert(folder.clone());
-            for near in [Some(folder.as_path()), folder.parent()].into_iter().flatten() {
-                for e in fs::read_dir(near).into_iter().flatten().flatten() {
-                    if e.file_type().is_ok_and(|t| t.is_dir()) {
-                        folders.insert(e.path());
-                    }
-                }
-            }
-        }
-        for folder in &folders {
             let Ok(entries) = fs::read_dir(folder) else { continue };
             // A folder may carry the id of a file removed before it was made.
             for e in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())) {
