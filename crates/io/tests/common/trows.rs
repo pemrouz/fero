@@ -39,6 +39,7 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
         a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go,
     ),
     ("a_dead_start_s_side_files_go_with_the_old_holds", a_dead_start_s_side_files_go_with_the_old_holds),
+    ("old_holds_and_starts_go_lowest_number_first", old_holds_and_starts_go_lowest_number_first),
     (
         "a_hold_made_at_the_same_number_stands_and_the_take_waits",
         a_hold_made_at_the_same_number_stands_and_the_take_waits,
@@ -47,6 +48,7 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
         "a_hold_made_above_before_the_second_list_wins_and_the_take_waits",
         a_hold_made_above_before_the_second_list_wins_and_the_take_waits,
     ),
+    ("a_hold_made_above_as_a_start_is_written_beats_the_take", a_hold_made_above_as_a_start_is_written_beats_the_take),
     (
         "a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_waits",
         a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_waits,
@@ -59,6 +61,14 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
     (
         "a_range_that_stops_short_of_its_end_is_missing_its_next_file",
         a_range_that_stops_short_of_its_end_is_missing_its_next_file,
+    ),
+    (
+        "a_condemned_start_s_lines_are_refused_whoever_held_after_it",
+        a_condemned_start_s_lines_are_refused_whoever_held_after_it,
+    ),
+    (
+        "a_take_that_reads_its_candidate_s_first_entry_keeps_the_id",
+        a_take_that_reads_its_candidate_s_first_entry_keeps_the_id,
     ),
     ("a_value_of_zeros_as_long_as_a_read_is_read_whole", a_value_of_zeros_as_long_as_a_read_is_read_whole),
     ("a_folder_two_names_share_is_refused_config_naming_both", a_folder_two_names_share_is_refused_config_naming_both),
@@ -206,6 +216,33 @@ fn a_dead_start_s_side_files_go_with_the_old_holds() -> Result<(), String> {
     Ok(())
 }
 
+/// `.18`, DISK 2.5: the old holds and `start` files go lowest number first.
+/// A hung holder at a lower number that finds its hold gone, and none above
+/// it yet, would take the table for its own.
+fn old_holds_and_starts_go_lowest_number_first() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let a = takes(r, 0xa, Arc::new(RealDisk));
+    let_go(&a, &take(&a)?, 0)?;
+    for n in 2..=3 {
+        fs::write(folder(r, 0).join(format!("hold-{n}")), hold_line(0xc, 1)).map_err(|e| e.to_string())?;
+    }
+    let gone: Arc<Mutex<Vec<String>>> = Arc::default();
+    let g = Arc::clone(&gone);
+    let hook = move |op: Op, path: &Path| -> io::Result<()> {
+        if matches!(op, Op::RemoveFile) && path.exists() && path.parent().is_some_and(|p| p.ends_with("0")) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            g.lock().unwrap_or_else(PoisonError::into_inner).push(name);
+        }
+        Ok(())
+    };
+    take(&takes(r, 0xb, Arc::new(Hooked { hook, free: None })))?;
+    let mut gone = gone.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    gone.retain(|n| !n.ends_with(".new"));
+    check!(gone == [start_of(1, 0xa).as_str(), "hold-1", "hold-2", "hold-3"], "the files went as {gone:?}");
+    Ok(())
+}
+
 /// A live holder: the take waits, says the holder's address, and takes
 /// once it is let go; the wait's end is told too.
 fn a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go() -> Result<(), String> {
@@ -260,18 +297,18 @@ fn a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_wait
     Ok(())
 }
 
-/// A live start C makes `hold-<plant>` of group 0 just as this take
-/// makes `hold-1` there, and lets it go once the take waits: whether the
+/// A live start C makes `hold-<plant>` of group 0 just as this take comes
+/// to the call `op` on `at`, and lets it go once the take waits: whether the
 /// take had written a `start` by then, and the hold it took.
-fn beaten(plant: u64) -> Result<(Option<bool>, u64), String> {
+fn beaten(plant: u64, (op, at): (Op, &'static str)) -> Result<(Option<bool>, u64), String> {
     let root = Scratch::new();
     let r = root.path().to_path_buf();
     record(&r, 0xc, "127.0.0.1:4002");
     let planted = Arc::new(AtomicBool::new(false));
-    let (p, at) = (Arc::clone(&planted), r.clone());
-    let hook = move |op: Op, path: &Path| -> io::Result<()> {
-        if matches!(op, Op::HardLink) && path.ends_with("0/hold-1") && !p.swap(true, Ordering::AcqRel) {
-            fs::write(folder(&at, 0).join(format!("hold-{plant}")), hold_line(0xc, 1))?;
+    let (p, to) = (Arc::clone(&planted), r.clone());
+    let hook = move |called: Op, path: &Path| -> io::Result<()> {
+        if called == op && path.ends_with(at) && !p.swap(true, Ordering::AcqRel) {
+            fs::write(folder(&to, 0).join(format!("hold-{plant}")), hold_line(0xc, 1))?;
         }
         Ok(())
     };
@@ -295,7 +332,7 @@ fn beaten(plant: u64) -> Result<(Option<bool>, u64), String> {
 /// `.1`: a hold another start made at the number this take makes stands;
 /// the take waits for it, and takes above it once it is let go.
 fn a_hold_made_at_the_same_number_stands_and_the_take_waits() -> Result<(), String> {
-    let got = beaten(1)?;
+    let got = beaten(1, (Op::HardLink, "0/hold-1"))?;
     check!(got == (Some(false), 2), "the take wrote a start, or held {:?}, under another's hold-1: {got:?}", got.1);
     Ok(())
 }
@@ -304,8 +341,17 @@ fn a_hold_made_at_the_same_number_stands_and_the_take_waits() -> Result<(), Stri
 /// and its second list wins: the take closes its file and waits, with no
 /// read and no `start` written.
 fn a_hold_made_above_before_the_second_list_wins_and_the_take_waits() -> Result<(), String> {
-    let got = beaten(2)?;
+    let got = beaten(2, (Op::HardLink, "0/hold-1"))?;
     check!(got == (Some(false), 3), "the take went on below a live hold-2: {got:?}");
+    Ok(())
+}
+
+/// DISK 2.3 step 5: the look after the `start` files are written. A live
+/// start took this one for hung and made `hold-2` as it wrote group 1's:
+/// the take gives way, and takes above it once it is let go.
+fn a_hold_made_above_as_a_start_is_written_beats_the_take() -> Result<(), String> {
+    let got = beaten(2, (Op::Rename, "1/start-1-000000000000000b.new"))?;
+    check!(got == (Some(true), 3), "the take went on below a live hold-2: {got:?}");
     Ok(())
 }
 
@@ -395,30 +441,79 @@ fn a_range_that_stops_short_of_its_end_is_missing_its_next_file() -> Result<(), 
     Ok(())
 }
 
-/// A log file is made ahead with zeros, and a take that knows where its
-/// range ends reads each file to its first piece of zeros. A value may hold
-/// as many: a batch of 1 MiB of zeros, a file's first row or a later one, is
-/// read whole, and so are the rows after it. The file rolls at chain 2.
-fn a_value_of_zeros_as_long_as_a_read_is_read_whole() -> Result<(), String> {
-    let g = Group { resource: ID, group: 0 };
-    for long in 1..=3u64 {
+/// `journal.12`, DISK 2.3 step 3: a take refuses the table when a start
+/// whose lines it would read is marked condemned, here one before the last
+/// holder: that one wrote a `start` that names those lines, or was killed
+/// before it wrote one.
+fn a_condemned_start_s_lines_are_refused_whoever_held_after_it() -> Result<(), String> {
+    for wrote in [true, false] {
         let root = Scratch::new();
         let r = root.path();
         let a = takes(r, 0xa, Arc::new(RealDisk));
         let mut ta = take(&a)?;
         a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
-        let log = r.join("data").join("#log");
-        fs::create_dir_all(&log).map_err(|e| e.to_string())?;
-        for (first, last) in [(1, 1), (2, 3)] {
-            let mut out = Vec::new();
-            put_segment(&mut out, &Segment { header: Header { epoch: 0xa, member: MEMBER }, first, reserve: false });
-            for n in first..=last {
-                let batch = batch(g, n, 1, if n == long { 1 << 20 } else { 100 }, 0);
-                put_entry(&mut out, n, &g, &Entry { index: n, term: 1, batch: Some(&batch) });
-            }
-            out.resize(2 << 20, 0);
-            fs::write(log.join(format!("000000000000000a-{first}")), &out).map_err(|e| e.to_string())?;
+        batches(r, 0xa, 1, &[100], 0);
+        let_go(&a, &ta, 1)?;
+        if wrote {
+            let b = takes(r, 0xb, Arc::new(RealDisk));
+            let_go(&b, &take(&b)?, 0)?;
+        } else {
+            fs::write(folder(r, 0).join("hold-2"), hold_line(0xb, 1)).map_err(|e| e.to_string())?;
         }
+        fs::write(r.join("data/#log/000000000000000a-condemned"), b"").map_err(|e| e.to_string())?;
+        let said = take(&takes(r, 0xc, Arc::new(RealDisk))).err().unwrap_or_default();
+        check!(said.contains("dir-condemned"), "a start written after it: {wrote}; the take says {said:?}");
+    }
+    Ok(())
+}
+
+/// A log file of `word` from chain `first`: group 0's entries, each with a
+/// batch as long as its place in `lens` says, then zeros to `room`.
+fn batches(root: &Path, word: u64, first: u64, lens: &[usize], room: usize) {
+    let g = Group { resource: ID, group: 0 };
+    let mut out = Vec::new();
+    put_segment(&mut out, &Segment { header: Header { epoch: word, member: MEMBER }, first, reserve: false });
+    for (n, len) in (first..).zip(lens) {
+        put_entry(&mut out, n, &g, &Entry { index: n, term: 1, batch: Some(&batch(g, n, 1, *len, 0)) });
+    }
+    out.resize(room.max(out.len()), 0);
+    fs::create_dir_all(root.join("data").join("#log")).expect("data/#log");
+    fs::write(log_file(root, word, first), out).expect("a segment");
+}
+
+/// DISK 2.9: a take that reads its candidate's first entry marks the id
+/// kept in every group's `start`, so the opener asks the store nothing
+/// more. With no entry the id stays a candidate.
+fn a_take_that_reads_its_candidate_s_first_entry_keeps_the_id() -> Result<(), String> {
+    for (upto, want) in [(0, Table::Candidate(ID)), (1, Table::Kept(ID))] {
+        let root = Scratch::new();
+        let r = root.path();
+        let a = takes(r, 0xa, Arc::new(RealDisk));
+        let mut ta = take(&a)?;
+        a.mark(TABLE, &mut ta.holds, Table::Candidate(ID)).map_err(|e| e.to_string())?;
+        batches(r, 0xa, 1, &[100], 0);
+        let_go(&a, &ta, upto)?;
+        let tb = take(&takes(r, 0xb, Arc::new(RealDisk)))?;
+        let marks: Vec<Table> = tb.holds.iter().map(|h| h.start.table).collect();
+        check!(marks == [want; 2], "let go at chain {upto}, the next take marks {marks:?}");
+    }
+    Ok(())
+}
+
+/// A log file is made ahead with zeros, and a take that knows where its
+/// range ends reads each file to its first piece of zeros. A value may hold
+/// as many: a batch of 1 MiB of zeros, a file's first row or a later one, is
+/// read whole, and so are the rows after it. The file rolls at chain 2.
+fn a_value_of_zeros_as_long_as_a_read_is_read_whole() -> Result<(), String> {
+    for long in 1..=3 {
+        let root = Scratch::new();
+        let r = root.path();
+        let a = takes(r, 0xa, Arc::new(RealDisk));
+        let mut ta = take(&a)?;
+        a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
+        let len = |n| if n == long { 1 << 20 } else { 100 };
+        batches(r, 0xa, 1, &[len(1)], 2 << 20);
+        batches(r, 0xa, 2, &[len(2), len(3)], 2 << 20);
         let_go(&a, &ta, 3)?;
         let got = take(&takes(r, 0xb, Arc::new(RealDisk)))?;
         check!(chains(&got.rows) == [(0, 1), (0, 2), (0, 3)], "long row {long}: the take read {:?}", chains(&got.rows));

@@ -475,8 +475,8 @@ impl Takes {
             };
             let mut rows = Vec::new();
             let mut named = Vec::new();
-            self.sound(s.word)?;
             for r in &ranges_of(s, let_go_of(&*self.disk, &folder, s.hold)?) {
+                self.sound(r.word)?;
                 let (got, last) = reads.read((&*self.disk, &self.log(), self.member), r, id, g)?;
                 // A range that holds none of the group's rows is not named
                 // again.

@@ -33,6 +33,11 @@ fn a_dead_start_s_side_files_go_with_the_old_holds() {
 }
 
 #[test]
+fn old_holds_and_starts_go_lowest_number_first() {
+    row("old_holds_and_starts_go_lowest_number_first");
+}
+
+#[test]
 fn a_hold_made_at_the_same_number_stands_and_the_take_waits() {
     row("a_hold_made_at_the_same_number_stands_and_the_take_waits");
 }
@@ -40,6 +45,11 @@ fn a_hold_made_at_the_same_number_stands_and_the_take_waits() {
 #[test]
 fn a_hold_made_above_before_the_second_list_wins_and_the_take_waits() {
     row("a_hold_made_above_before_the_second_list_wins_and_the_take_waits");
+}
+
+#[test]
+fn a_hold_made_above_as_a_start_is_written_beats_the_take() {
+    row("a_hold_made_above_as_a_start_is_written_beats_the_take");
 }
 
 #[test]
@@ -55,6 +65,16 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() {
 #[test]
 fn a_range_that_stops_short_of_its_end_is_missing_its_next_file() {
     row("a_range_that_stops_short_of_its_end_is_missing_its_next_file");
+}
+
+#[test]
+fn a_condemned_start_s_lines_are_refused_whoever_held_after_it() {
+    row("a_condemned_start_s_lines_are_refused_whoever_held_after_it");
+}
+
+#[test]
+fn a_take_that_reads_its_candidate_s_first_entry_keeps_the_id() {
+    row("a_take_that_reads_its_candidate_s_first_entry_keeps_the_id");
 }
 
 #[test]
