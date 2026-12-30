@@ -11,7 +11,7 @@
 5. A table is held whole until groups can be handed over: group 0 first, and only its holder takes the others. A table taken away ends that table alone. A log file that lost its name, as when `data/` is deleted, stops the whole server.
 6. What a holder stands on is one file, `start`, written whole: the saved rows, ranges of older log lines, and the term, vote and commit.
 7. A log file is deleted only under four rules, in order.
-8. On one computer, a table is founded by the server that takes its home group and finds its log empty. No object store is asked.
+8. On one computer, a table is founded through today's store, `objects/` beside the roots, while one computer may have several roots. Once it has one, the server that takes the home group and finds its log empty founds, and the store goes.
 9. A copy's id is its root's, drawn once when `data/` is made. It no longer depends on a server's address.
 10. Build order: the folder and the take on one computer (D1), saves and deletes (D2), handing groups between servers (D3), a follower in memory (D4), a second form in the test world (D5), then several machines.
 
@@ -46,7 +46,7 @@
 
 Every name a server start makes carries its word, a random `u64` drawn at the start, written as 16 hex digits. Only `hold-<n>` carries a bare number, since the exclusive create needs a name every taker can guess. The word takes the place of today's epoch: there is no root-wide lock to count epochs under, and a word stays unique when someone deletes `data/` and the numbers start again *(modelled: `ShareWipe.tla` breaks in 14 steps with the number alone; finished clean at 3,003,805 states with the word)*.
 
-Gone from today's tree: `lock`, `takeover`, the side files, `e<epoch>/`, `retired-<epoch>/`, `boot-<epoch>`, `resource-<hash>-<epoch>` and `objects/` on one computer.
+Gone from today's tree: `lock`, `takeover`, the side files, `e<epoch>/`, `retired-<epoch>/`, `boot-<epoch>`, `resource-<hash>-<epoch>`. Beside the roots, today's founding store `objects/` stays until a computer has one root (2.9).
 
 ### 2.2 A server start
 
@@ -72,7 +72,7 @@ Take first, read second: with the order reversed a write is lost in 1,345 states
 
 ### 2.4 What `start` says
 
-`start-<n>-<word>` names, for its group: the copy's id, the table's id, the hold number and word; the term, vote and commit at the take or the last save; the newest saved rows (file, index, term, or none); for each older hold whose lines are still needed, in the order of the holds, its server start's word and a range of chain numbers that count (one server start may appear more than once); and the chain number from which this holder's own lines begin.
+`start-<n>-<word>` names, for its group: the copy's id, the table's id (before the first entry, a candidate or a kept one, 2.9), the hold number and word; the term, vote and commit at the take or the last save; the newest saved rows (file, index, term, or none); for each older hold whose lines are still needed, in the order of the holds, its server start's word and a range of chain numbers that count (one server start may appear more than once); and the chain number from which this holder's own lines begin.
 
 **Where its own lines begin** is after everything this server start has queued for the journal, not after what it has written: the journal thread gives the place, asked through the same queue as the rows. A server start that lost or let go a table and takes it again may still have the older hold's lines in the queue; inside the new range, the next taker would read an old line at an index already filled, which either replaces an answered write (Raft's rule) or stops the restore (the kernel's check that a restore's entry rows follow each other) *(searched: broken in 16 steps with "after the last line written", clean at 857,059 states with "after the last line queued")*.
 
@@ -120,7 +120,9 @@ In this order, all of them:
 
 **The root's id.** `data/id` is made once, by a side file hard-linked onto the name, so two servers that start at once agree on it. It is the copy's id for every group on this root, and the peer id is the first eight bytes of its hash (HEAL 2.1 changes to say so). A server at a new address with the same root is the same peer; a root whose `data/` was deleted is a new one, as a wiped dir is today.
 
-**Founding.** The opener of a table with no folder makes `data/<table>/` and group 0's folder, and takes `hold-1` there. A taker of group 0 whose read finds an empty log founds: it writes the first entry, with an id it draws (HEAL 2.3, steps 4 and 5). A taker that finds a first entry adopts the id in it. So the founding store's put-if-absent is the take itself, and the candidate id needs no file: a founder that dies before its first entry is flushed answered nobody, and the next taker founds with its own id *(reasoned on the take's model; the founding model's `Cand` and `Put` become one step here, and are run again before D1's code)*. Several machines still found only where the settings name one computer (`genesis-conditional-create.7`).
+**Founding, while a computer may have several roots.** The opener of a table with no folder makes `data/<table>/` and group 0's folder, and takes `hold-1` there. A taker of group 0 whose read finds an empty log founds as HEAL 2.3 says: its candidate id is the table's id in its `start`, marked a candidate and written whole before the store is asked; the store is today's, `objects/` beside the roots, one for the computer; the store thread looks at group 0's hold before the create, as it looks at the lock today. An adopted id is kept the same way, marked kept. A taker that finds a first entry takes the id in it. *(Checked: `HealFound`'s sixth reading. The take alone founds once for each root, not once for each computer: two roots of one computer each find an empty log and found, `OneId` broken in 5 states; with one store for the computer every run holds.)*
+
+**When the store goes.** Once `fero run --servers 3` shares one root (D3 and D4 in), a computer has one root, and the take founds alone: the candidate needs no mark, since a founder that dies before its first entry is flushed answered nobody, and the next taker founds with its own id *(checked: the same reading, every run with one take for a computer holds, a crash included)*. Then `objects/` goes, and with it `store-calls.1`; `genesis-conditional-create.7` is said of the take. Several machines still found only where the settings name one computer.
 
 ### 2.10 A table is held whole, until D3
 
@@ -148,22 +150,23 @@ A person, the debugger or `unpack` reads a group by its newest `start`, as a tak
 
 ## 4. Rules
 
-The `dir-lease` family is said again of holds, in place: `.1` (a hold made in one atomic step), `.2` (take before read), `.3` to `.7` (the start record judged and touched as the lock is today), `.8` (the look, per group), `.13` (a new, higher number), `.14` (names carry the word), `.16` (`start` written whole before any add), `.17` (older lines read only within a `start`'s ranges), `.18` (roll by a new file). `.9` to `.12` (the takeover marker) and `.15` (retired folders) retire, since an exclusive create of the next hold does their work. New: the second list after a take; own lines begin after what is queued; the look's order, and the segment's name once a round; old holds deleted lowest first, and old files only after a new `start` and a look; a lost table reaches its thread before the mark; beaten ends the table; gone stops the server; let go, with where the lines stop; a table held whole. `journal.9` and `.10` become the delete rule of 2.8; `disk-incarnation.2` is said of the root's id; `genesis-conditional-create.7` and `store-calls.1` of the take. The count stays inside slice 2's budget plus its 5 % (ledger-gate).
+The `dir-lease` family is said again of holds, in place: `.1` (a hold made in one atomic step), `.2` (take before read), `.3` to `.7` (the start record judged and touched as the lock is today), `.8` (the look, per group), `.13` (a new, higher number), `.14` (names carry the word), `.16` (`start` written whole before any add), `.17` (older lines read only within a `start`'s ranges), `.18` (roll by a new file). `.9` to `.12` (the takeover marker) and `.15` (retired folders) retire, since an exclusive create of the next hold does their work. New: the second list after a take; own lines begin after what is queued; the look's order, and the segment's name once a round; old holds deleted lowest first, and old files only after a new `start` and a look; a lost table reaches its thread before the mark; beaten ends the table; gone stops the server; let go, with where the lines stop; a table held whole. `journal.9` and `.10` become the delete rule of 2.8; `disk-incarnation.2` is said of the root's id; `genesis-conditional-create.7` and `store-calls.1` stay as they are until the store goes (2.9). The count stays inside slice 2's budget plus its 5 % (ledger-gate).
 
 ## 5. Tests
 
 - **Rows tables** in `io` over `FaultDisk`: each step of the take killed at each point; a taker held up between the list and the make; a table let go and taken again by one server with lines still queued; a hung holder that wakes; `data/` deleted and moved aside under a live server, and `rm -rf data/` one file at a time under two servers; one table's folder deleted; each order of the look and of the deletes, the three bad ones red (`look.py`'s cases); an idle group beside a busy one, the log staying bounded; a missing file found once and twice.
 - **The test world** gains roots shared by several servers, a server that hangs past the lease, and `data/` deleted under a live server. Its monitors: no answer from a beaten holder; nothing answered is lost; a reader sees only what a `start` names. Every kept line moves once, with the file names and the start order.
-- **The models** (`models/disk-form/`): `Take.tla`, `Wipe.tla`, `Share.tla`, `ShareWipe.tla`, `Speak.tla`, and the searches `look.py`, `names.py`, `ranges.py`, `wipe.py`, run again with the page; `HealFound`'s founding runs again with `Cand` and `Put` folded into the take.
+- **The models** (`models/disk-form/`): `Take.tla`, `Wipe.tla`, `Share.tla`, `ShareWipe.tla`, `Speak.tla`, and the searches `look.py`, `names.py`, `ranges.py`, `wipe.py`, run again with the page; `HealFound`'s sixth reading, the take in place of the store (2.9), done.
 - **Timing**: the look (2.5), a take with and without saved rows, and a clean stop's hand to the next server.
 
 ## 6. Order of work
 
-- **D1.** The tree, the server start, the take of a whole table, the look, lost and gone, let go, the restore from `start`, founding by the take, an open that waits for a table held elsewhere and `moved` for its clients. Kernel: a fresh read waits for a look; a lost table closes before its flush's mark. `io`: `dir.rs`, `lease.rs`, `boot.rs`, `store.rs` and `reader.rs` give way to the hold, the start and reads by range.
+- **D1.** The tree, the server start, the take of a whole table, the look, lost and gone, let go, the restore from `start`, founding through today's store with the candidate in `start`, an open that waits for a table held elsewhere and `moved` for its clients. Kernel: a fresh read waits for a look; a lost table closes before its flush's mark. `io`: `dir.rs`, `lease.rs`, `boot.rs`, `store.rs` and `reader.rs` give way to the hold, the start and reads by range.
 - **D2.** Saves into `rows/` (`snap.rs` wired), the delete rule, the tidier for tables nobody opens.
 - **D3.** Handing a group to another server of the root, one at a time, and the client following it.
 - **D4.** A follower with no folder, in memory, so a take reads only the tail.
 - **D5.** A tiny second form in the test world (a map with a conditional write) that passes the same answer tests.
+- **Once a computer has one root** (D3 and D4): founding by the take, and `objects/` goes (2.9).
 - Then several machines, each with its own root.
 
 ## 7. Open points
@@ -171,3 +174,4 @@ The `dir-lease` family is said again of holds, in place: `.1` (a hold made in on
 1. A copied root (2.12). Before several machines.
 2. How many groups a table starts with. Measure open time, memory and idle cost at 2, 6 and 12 groups a table, with ten tables open. If 6 costs little it is the builder's pick, with a line to the owner; if it costs much, it is the owner's, with the numbers. The test world keeps 2, with one setting at 6.
 3. Who gives a group to a joining server, and how a save does not move every group away and back (D3).
+4. Two roots on one computer named in one `hosts` list, once the store goes (2.9): refused at the start, or founding only at the root named first. Before the store goes.
