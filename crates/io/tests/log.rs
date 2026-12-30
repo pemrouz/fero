@@ -254,7 +254,9 @@ fn now_ms() -> u64 {
 }
 
 /// A reader: its lens's field path, its start and cursor, the first
-/// sequence it is fed (to 8), and its second `SNAP`'s place, if any.
+/// sequence it is fed (to 8), and its second `SNAP`'s place, if any:
+/// from `'earliest'`, each slot at the cut's place, here none, so 0
+/// (LOG.md pick 2).
 type Case = (&'static [&'static str], Start, Option<u64>, u64, Option<u64>);
 
 /// The row: a server whose ring holds `ring_cap`, and eight writes to
@@ -302,12 +304,12 @@ fn each_start(ring_cap: u64) -> Result<(), String> {
     let v = |q| Start::Version(Version::new(0, q).unwrap());
     let cases: [Case; 10] = [
         (&[], Start::Place, Some(4), 5, None),
-        (&[], Start::Earliest, None, 1, None),
+        (&[], Start::Earliest, None, 1, Some(0)),
         (&[], Start::Back(2), None, 6, Some(5)),
         (&[], v(3), None, 3, Some(2)),
         (&[], Start::Time(time), None, 5, Some(4)),
         (a, Start::Place, Some(4), 2, None),
-        (a, Start::Earliest, None, 1, None),
+        (a, Start::Earliest, None, 1, Some(0)),
         (a, Start::Back(2), None, 2, Some(3)),
         (a, v(6), None, 2, Some(5)),
         (a, Start::Time(time), None, 2, Some(4)),
