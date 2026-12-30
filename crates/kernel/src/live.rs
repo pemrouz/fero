@@ -244,12 +244,28 @@ impl Node {
         if verb == SUB {
             let s = wire::flow::sub(body).expect(kept);
             let group = self.named(&s);
-            self.flow.step(FlowIn::Sub { link: remote(link), group, sub: s }, &mut self.ffx);
+            let holder = self.ids.get(&s.resource).and_then(|n| self.resources[n].lost.as_ref()?.holder());
+            let input = match holder.and_then(|h| self.elsewhere(h)) {
+                Some(to) => FlowIn::SubMoved { link: remote(link), sub: s.sub, group, to },
+                None => FlowIn::Sub { link: remote(link), group, sub: s },
+            };
+            self.flow.step(input, &mut self.ffx);
         } else {
             let e = wire::flow::end(body).expect(kept);
             self.flow.step(FlowIn::End { link: remote(link), sub: e.sub }, &mut self.ffx);
         }
         self.flowed(None, false);
+    }
+
+    /// The table numbered `number` is lost, and its rows here stand still:
+    /// each remote subscription of it goes to the live server at `holder`,
+    /// when that is one (spec/DISK.md 2.6).
+    pub(crate) fn subs_moved(&mut self, number: u64, holder: &str) {
+        let Some(to) = self.elsewhere(holder) else { return };
+        for group in (0..2).map(|g| group_no(number, g)) {
+            self.flow.step(FlowIn::Moved { group, to }, &mut self.ffx);
+        }
+        self.ffx.clear();
     }
 
     /// Form 9 (spec/SHELL.md 2.15): sub `sub` on `link` ends in `flow`

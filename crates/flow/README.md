@@ -39,6 +39,8 @@ the effects first.
 | `Past` | One entry of the log below the ring for a reader, read strictly: see the log read below. |
 | `Paused` | Tape form 13: the link's thread holds a frame of it past its credit. See a paused link below. |
 | `Go` | Tape form 14: the thread holds nothing of it again. Its runs go on from the ring, and each subscription that skipped takes a fresh picture (`NeedPicture`) on the same sub. |
+| `Moved` | The group's rows stand still here from now on, and the server it names serves them ([DISK](../../spec/DISK.md) 2.6): each remote subscription of it ends `moved` there. A local one stays. |
+| `SubMoved` | A remote link's `SUB` of such a group: it ends `moved` too. |
 
 | Effect | What Node does |
 |---|---|

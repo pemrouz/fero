@@ -5,7 +5,8 @@
 //! The copies here close, so nothing that waited for their rows is ever
 //! said. The table stays open to the main thread, its rows as they stand,
 //! with no leader: a write judged and not answered is `unknown`, and an ask
-//! is told `moved`, to the server that holds the table now.
+//! is told `moved`, to the server that holds the table now, as each
+//! subscription a client's link has of it is.
 //!
 //! The open the app was given still stands, so the step that loses the
 //! table asks the store thread for it again, as a first open does. `io`
@@ -29,6 +30,13 @@ pub(crate) struct Lost {
     held: bool,
 }
 
+impl Lost {
+    /// The live server that holds it while this one waits for it.
+    pub(crate) fn holder(&self) -> Option<&str> {
+        (!self.held).then_some(&self.holder)
+    }
+}
+
 impl Node {
     /// Form 15: the live server at `address` holds the table numbered
     /// `number`, `""` when none does. An open that waits for the table says
@@ -40,9 +48,11 @@ impl Node {
         };
         let waits = r.lost.as_ref().is_some_and(|l| !l.held);
         r.lost = Some(Lost { holder: String::from(address), held: false });
+        self.subs_moved(number, address);
         if waits {
             return;
         }
+        let r = &self.resources[&number];
         let id = r.id;
         let led = r.groups.each_ref().map(|h| h.as_ref().map(|h| h.term.is_some()));
         out.stores.push(StoreAsk { resource: number, form: WRITE, name: r.name.clone(), id });

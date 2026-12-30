@@ -193,14 +193,20 @@ impl Node {
         }
     }
 
-    /// What ask `ask` for a table that the server at `holder` holds, `""`
-    /// for none known, is told (spec/DISK.md 2.10): `moved` there, after the
-    /// wait of an early `retry`, so a client that two servers send to each
-    /// other goes round no faster. This server's own address, which a dead
-    /// start's record from another computer may name, sends nobody
-    /// anywhere: `retry`.
+    /// Where a client of a table that the server at `holder` holds, `""`
+    /// for none known, is sent: there. This server's own address, which a
+    /// dead start's record from another computer may name, sends nobody
+    /// anywhere (spec/DISK.md 2.10).
+    pub(crate) fn elsewhere<'s>(&self, holder: &'s str) -> Option<&'s str> {
+        Some(holder).filter(|h| !h.is_empty() && *h != self.address_of(self.me))
+    }
+
+    /// What ask `ask` for a table that the server at `holder` holds is told
+    /// (spec/DISK.md 2.10): `moved` there, after the wait of an early
+    /// `retry`, so a client that two servers send to each other goes round
+    /// no faster; `retry` when that is nowhere.
     fn sent_on<'s>(&self, ask: u64, holder: &'s str) -> Said<'s> {
-        let to = Some(holder).filter(|h| !h.is_empty() && *h != self.address_of(self.me));
+        let to = self.elsewhere(holder);
         let code = if to.is_some() { MOVED } else { RETRY };
         Said { moved_to: to, retry_after: Some(EARLY_MS), ..said(ask, code) }
     }

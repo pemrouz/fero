@@ -217,6 +217,12 @@ impl Links {
             fx.list.push(Effect::Ended { link, sub, code, earliest });
             return;
         }
+        self.ending(link, sub, group);
+        self.queue_end(link, sub, code, None, earliest);
+    }
+
+    /// Remote subscription `sub`, which has nothing left but its `END`.
+    pub(crate) fn ending(&mut self, link: LinkId, sub: u64, group: GroupNo) {
         let s = Sub {
             group,
             mode: 0,
@@ -232,14 +238,20 @@ impl Links {
             due: false,
         };
         self.subs.insert((link, sub), s);
-        self.queue_end(link, sub, code, earliest);
     }
 
     /// Puts an `END` last on a subscription's queue; it goes, and the
     /// subscription with it, at a seal.
-    pub(crate) fn queue_end(&mut self, link: LinkId, sub: u64, code: u8, earliest: Option<&[(u16, Version)]>) {
+    pub(crate) fn queue_end(
+        &mut self,
+        link: LinkId,
+        sub: u64,
+        code: u8,
+        to: Option<&str>,
+        earliest: Option<&[(u16, Version)]>,
+    ) {
         let mut msg = Vec::new();
-        let _ = put_end(&mut msg, sub, code, None, earliest);
+        let _ = put_end(&mut msg, sub, code, to, earliest);
         self.enqueue(link, sub, Item::Msg(msg));
     }
 

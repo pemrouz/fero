@@ -523,7 +523,7 @@ impl Picture<'_> {
             if let Some(g) = self.links.groups.get_mut(&self.group) {
                 g.leave((link, sub), s.part().map(|p| p.0));
             }
-            self.links.queue_end(link, sub, code::END, None);
+            self.links.queue_end(link, sub, code::END, None, None);
         } else if s.state == State::Picture {
             // The runs kept since the start go after the last part; their
             // bytes are counted in the link's queue already, and are on

@@ -7,7 +7,7 @@ use kernel::opens::{StoreAsk, KEEP, WRITE};
 use kernel::Group;
 use wire::tape::Hand;
 
-use super::subs::whole;
+use super::subs::{reader, whole};
 use super::*;
 
 const B: &str = "10.0.0.2:4000";
@@ -53,6 +53,20 @@ fn logged(t: &T) -> Vec<RowBody> {
     t.peers.journal.values().filter(of).map(|r| r.body.clone()).collect()
 }
 
+/// The `END`s in the last step's frames on `link`: each one's sub number,
+/// its code and where it sends the client.
+fn ends(t: &T, link: u32) -> Vec<(u64, u8, Option<String>)> {
+    let mut got = Vec::new();
+    for (_, f) in t.out.frames.iter().filter(|(l, _)| *l == link) {
+        let read = frame::read(f, frame::CAP).unwrap();
+        for m in read.messages().filter(|m| m.verb == END) {
+            let e = wire::flow::end(m.body).unwrap();
+            got.push((e.sub, e.code, e.moved_to.map(String::from)));
+        }
+    }
+    got
+}
+
 /// The last entry group 0 of `NAME` applied.
 fn at(t: &T) -> u64 {
     t.node.group(1, 0).map(|(g, _): (&Group, _)| g.applied()).unwrap()
@@ -61,7 +75,7 @@ fn at(t: &T) -> u64 {
 /// The write that waited is `unknown`, and the mark of its flush, which
 /// comes next, answers nothing. The rows stay readable, and an ask is told
 /// `moved` to the holder; a holder named later, or none, is told from then
-/// on. A `SUB` ends `retry`. The table beside it leads on.
+/// on. The table beside it leads on.
 #[test]
 fn n_lost_a_lost_table_answers_nothing_more_and_sends_its_clients_on() {
     let (mut t, sent) = lost(B);
@@ -74,11 +88,43 @@ fn n_lost_a_lost_table_answers_nothing_more_and_sends_its_clients_on() {
     assert_eq!(t.send(1, &[w(2, 0, 3), w(3, 1, 3)]), [moved(2, B), moved(3, B)]);
     t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: "" }));
     assert_eq!(t.send(1, &[w(4, 0, 3)]), [a(1, 4, NO_LEADER).hints(NONE).sent()]);
-    t.client(3);
-    t.frame(3, &framed(&whole(1, 0), 1));
-    let ended = t.out.frames.iter().any(|(l, f)| *l == 3 && f.contains(&RETRY));
-    assert!(ended, "a SUB of a lost table ends retry");
     t.done();
+}
+
+/// DISK 2.6: a client that only reads the table is sent on too, since its
+/// rows here stand still: each `SUB` its link holds of either group ends
+/// `moved` to the holder, once, and so does one that comes while the table
+/// is lost. With no holder known, or this server's own address, the ones
+/// held wait and a new one ends `retry`; a holder named later sends them
+/// all on. The app's own reader stays, and gets what comes once the table
+/// is held again.
+#[test]
+fn n_lost_a_lost_table_s_readers_are_sent_to_its_holder() {
+    let to = |sub: u64, to: &str| (sub, MOVED, Some(String::from(to)));
+    let mut t = applied();
+    t.client(3);
+    t.frame(3, &framed(&[whole(1, 0), whole(2, 1)].concat(), 1));
+    t.call3(&reader(1, &[]));
+    t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: B }));
+    assert_eq!(ends(&t, 3), [to(1, B), to(2, B)]);
+    t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: C }));
+    assert_eq!(ends(&t, 3), [], "one ended is told nothing more");
+    t.frame(3, &framed(&whole(3, 0), 1));
+    assert_eq!(ends(&t, 3), [to(3, C)]);
+    assert!(items(&t.take(1 << 16)).iter().all(|i| i.0 != 11), "the app's own reader stays");
+    t.done();
+    for address in ["", MEMBERS[0].address] {
+        let mut t = applied();
+        t.client(3);
+        t.frame(3, &framed(&whole(1, 0), 1));
+        t.step(NodeIn::Hand(Hand::Holder { resource: 1, address }));
+        assert_eq!(ends(&t, 3), [], "one held waits: {address:?}");
+        t.frame(3, &framed(&whole(2, 0), 1));
+        assert_eq!(ends(&t, 3), [(2, RETRY, None)], "{address:?}");
+        t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: B }));
+        assert_eq!(ends(&t, 3), [to(1, B)], "{address:?}");
+        t.done();
+    }
 }
 
 /// The open the app was given still stands: the step that loses the table
