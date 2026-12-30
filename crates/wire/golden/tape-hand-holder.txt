@@ -1,0 +1,7 @@
+= {"form":"tape-event","event":{"kind":"hand","form":"holder","resource":"3","address":"127.0.0.1:4000"}}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+11                       # SHAPES 10.4 field 2 length: varint, 17 bytes of body
+0f                       # SHAPES 10.4 body: form u8: 15, a holder
+03                       # SHAPES 10.4 body: the resource number varint, 3
+0e 31 32 37 2e 30 2e 30  # SHAPES 10.4 body: the holder's address, text: "127.0.0.1:4000"
+2e 31 3a 34 30 30 30     # SHAPES 10.4 body: (the address's last 7 bytes)

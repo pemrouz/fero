@@ -80,12 +80,16 @@ impl Homes {
     }
 }
 
-/// One open waiting for its id.
+/// One open waiting for its id: its name, its options, its opener, the
+/// wall time of its open, and the live server that holds its table, once
+/// `io` names one (form 15; spec/DISK.md 2.10).
 #[derive(Debug)]
 pub(crate) struct Waiting {
     pub(crate) name: String,
     options: Vec<u8>,
     opener: Opener,
+    wall: u64,
+    holder: Option<String>,
 }
 
 /// The ids the dir held, the opens waiting, and the front's ids named.
@@ -144,6 +148,22 @@ impl Opens {
     /// early: its id is held and not open, or its open waits for its id.
     pub(crate) fn early(&self, name: &str, id: &[u8; 16]) -> bool {
         self.held.get(name).is_some_and(|h| *id == [0; 16] || id == h) || self.waiting.values().any(|w| w.name == name)
+    }
+
+    /// The live server that holds the table `name`'s open waits for, if
+    /// `io` named one (spec/DISK.md 2.10).
+    pub(crate) fn holder(&self, name: &str) -> Option<&str> {
+        self.waiting.values().find(|w| w.name == name)?.holder.as_deref()
+    }
+
+    /// Form 15: the live server at `address` holds the table open `number`
+    /// waits for. The open says so once (kind 15), and a check of its name
+    /// is answered `moved` to the holder from then on (spec/DISK.md 2.10).
+    pub(crate) fn held_by(&mut self, number: u64, address: &str) {
+        let Some(w) = self.waiting.get_mut(&number) else { return };
+        if w.holder.replace(String::from(address)).is_none() {
+            self.said.push((number, w.wall));
+        }
     }
 
     /// At a gather, each kind 15 owed: the open's number and the wall
@@ -207,7 +227,7 @@ impl Node {
         let fits = self.founding(options, |f| found::check(f, &Seed::none()));
         let draw = drawn(&self.seed, number);
         let (opener, first) = Opener::open(self.now, dir, home, self.opens.one_box, fits, draw, found::Opts::default());
-        let w = Waiting { name: String::from(name), options: options.to_vec(), opener };
+        let w = Waiting { name: String::from(name), options: options.to_vec(), opener, wall: self.wall, holder: None };
         self.opens.waiting.insert(number, w);
         self.opener_out(number, first, out)
     }

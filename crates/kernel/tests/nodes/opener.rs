@@ -35,6 +35,7 @@
 //!   that hears a leader first says nothing.
 
 use super::*;
+use wire::tape::Hand;
 
 use crate::common::peers::{append, appended, timeout_now, LINK};
 use kernel::found::{Dir, Held};
@@ -658,4 +659,43 @@ fn o15_an_adopted_id_no_server_holds_says_once_that_it_waits_for_a_holder() {
         assert_eq!(waits(&mut t), Vec::<Vec<u8>>::new(), "and never again");
         t.done();
     }
+}
+
+/// O16: an open waits for a table a live server holds. `io` names the
+/// holder (form 15): the take holds one kind 15, the open's number and the
+/// wall time of the open, and a client's check of the name, `retry` until
+/// then, is answered `moved` to the holder. A second naming says nothing
+/// again; one for an open not waiting is dropped. Once the store answers
+/// and the open goes on, the check reaches the open (spec/DISK.md 2.10).
+#[test]
+fn o16_an_open_that_waits_on_a_holder_says_so_once_and_sends_checks_there() {
+    let waits = |t: &mut T| -> Vec<Vec<u8>> {
+        let took = t.take(1 << 16);
+        items(&took).into_iter().filter(|i| i.0 == wire::line::item::WAITS).map(|i| i.1).collect()
+    };
+    let mut t = booted(&[], [7; 16]);
+    t.tick(5);
+    t.client(1);
+    let n = t.open(NAME);
+    let [(_, WRITE, c)] = asks(&mut t)[..] else { panic!("it writes") };
+    let early = A { retry: Some(kernel::EARLY_MS), ..a(1, 0, RETRY) };
+    assert_eq!(t.send(1, &[w(0, 0, 1)]), [early.sent()], "no holder named: retry");
+    let holder = "10.0.0.2:4000";
+    t.step(NodeIn::Hand(Hand::Holder { resource: n, address: holder }));
+    assert!(t.out.wake, "the main thread is woken for it");
+    let mut said = Vec::new();
+    wire::num::put_varint(&mut said, n);
+    wire::num::put_varint(&mut said, 1_700_000_000_005);
+    assert_eq!(waits(&mut t), [said], "one kind 15");
+    assert_eq!(t.send(1, &[w(1, 0, 1)]), [a(1, 1, MOVED).to(holder).sent()], "moved to the holder");
+    t.step(NodeIn::Hand(Hand::Holder { resource: n, address: holder }));
+    t.step(NodeIn::Hand(Hand::Holder { resource: n + 1, address: "other:1" }));
+    assert_eq!(waits(&mut t), Vec::<Vec<u8>>::new(), "said once");
+    let x = id();
+    answer(&mut t, n, WRITE, c);
+    answer(&mut t, n, CREATE, x);
+    answer(&mut t, n, KEEP, x);
+    assert_eq!(t.node.id(n), Some(x), "the open goes on");
+    assert_eq!(t.send(1, &[w(2, 0, 1)])[0], a(1, 2, NO_LEADER).hints(NONE).sent());
+    t.done();
 }

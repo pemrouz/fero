@@ -234,7 +234,13 @@ impl Node {
         };
         let Some(number) = found else {
             if self.early(link, a) {
-                let said = Said { retry_after: Some(EARLY_MS), ..said(a.ask, RETRY) };
+                // An open that waits for a table a live server holds sends
+                // the client there (spec/DISK.md 2.10).
+                let holder = a.check.and_then(|c| self.opens.holder(c.name)).map(alloc::string::String::from);
+                let said = match &holder {
+                    Some(address) => Said { moved_to: Some(address), ..said(a.ask, MOVED) },
+                    None => Said { retry_after: Some(EARLY_MS), ..said(a.ask, RETRY) },
+                };
                 self.answer_with(link, &said, None, None, out);
             } else {
                 self.answer_code(link, a.ask, WRONG_CLUSTER, None, out);

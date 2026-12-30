@@ -42,6 +42,9 @@ pub mod hand {
     pub const PAUSED: u8 = 13;
     /// A link go: the link thread holds no frame of it.
     pub const GO: u8 = 14;
+    /// A holder: the address of the live server that holds a table an open
+    /// waits for, from `io` (spec/DISK.md 2.10).
+    pub const HOLDER: u8 = 15;
     /// Sessions known: a register applied on a `#sessions` thread, to every
     /// other thread; or the life's known sessions, from `io` right after a
     /// thread's first open (spec/SURFACE.md 5.17).
@@ -180,6 +183,14 @@ pub enum Hand<'a> {
         /// The link.
         link: u32,
     },
+    /// Form 15: the live server that holds the table resource number
+    /// `resource`'s open waits for.
+    Holder {
+        /// The resource number.
+        resource: u64,
+        /// The holder's address.
+        address: &'a str,
+    },
     /// Form 25: the take the thread made ahead is taken, so its closed
     /// windows' copies may go (spec/ROWSTORE.md part 2).
     Taken,
@@ -222,6 +233,7 @@ impl Hand<'_> {
             Hand::Gather => hand::GATHER,
             Hand::Paused { .. } => hand::PAUSED,
             Hand::Go { .. } => hand::GO,
+            Hand::Holder { .. } => hand::HOLDER,
             Hand::Known { .. } => hand::KNOWN,
             Hand::Taken => hand::TAKEN,
             Hand::Records { .. } => hand::RECORDS,
@@ -268,6 +280,10 @@ impl Hand<'_> {
             Hand::Fresh { resource, point } => v(*resource) + v(*point),
             Hand::Gather | Hand::Taken => 0,
             Hand::Paused { .. } | Hand::Go { .. } => 4,
+            Hand::Holder { resource, address } => {
+                let n = len64(address.as_bytes());
+                v(*resource) + v(n) + n
+            }
             Hand::Known { sessions } => len64(sessions),
             Hand::Records { resource, index, records } => v(*resource) + v(*index) + v(len64(records)) + len64(records),
         }
@@ -335,6 +351,10 @@ pub fn put_hand(out: &mut Vec<u8>, h: &Hand<'_>) {
         }
         Hand::Gather | Hand::Taken => {}
         Hand::Paused { link } | Hand::Go { link } => put_u32(out, *link),
+        Hand::Holder { resource, address } => {
+            put_varint(out, *resource);
+            put_text(out, address);
+        }
         Hand::Known { sessions } => out.extend_from_slice(sessions),
         Hand::Records { resource, index, records } => {
             put_varint(out, *resource);
@@ -412,6 +432,7 @@ pub(super) fn hand_body<'a>(b: &mut Reader<'a>, keys: &mut Keys) -> Result<Hand<
         hand::GATHER => Hand::Gather,
         hand::PAUSED => Hand::Paused { link: b.u32()? },
         hand::GO => Hand::Go { link: b.u32()? },
+        hand::HOLDER => Hand::Holder { resource: b.varint()?, address: b.text()? },
         hand::KNOWN => Hand::Known { sessions: session_list(b)? },
         hand::TAKEN => Hand::Taken,
         hand::RECORDS => {
