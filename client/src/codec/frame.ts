@@ -131,6 +131,18 @@ export const endMessage = (w: Writer, at: number): void => {
   u32At(w, at + 2, len)
 }
 
+/** Puts one message, `body` what follows its head. A refusal leaves the writer as it was. */
+export const message = (w: Writer, verb: number, flags: number, body: () => void): void => {
+  const at = beginMessage(w, verb, flags)
+  try {
+    body()
+    endMessage(w, at)
+  } catch (e) {
+    w.n = at
+    throw e
+  }
+}
+
 /**
  * Puts one whole message from its verb, flags and body as they stand, as a server passes one
  * on. It refuses what the frame's walk refuses (a verb not read here, a flag bit not named),

@@ -30,7 +30,7 @@
 // frame's walk gave them, and must take the whole body (Trailing).
 import { Reader, Writer, Refused, SAFE_END, checkList, checkUint } from './num.ts'
 import { readText, putText } from './text.ts'
-import { HELLO, PING, beginMessage, checkFlags, endMessage } from './frame.ts'
+import { HELLO, PING, checkFlags, message } from './frame.ts'
 import { checkId16, isZeroId, readId16 } from './cursor.ts'
 
 /** HELLO field 4: who is calling. */
@@ -63,44 +63,36 @@ const roleCode = (role: Role): number => {
 }
 
 /** Puts a HELLO message. A refusal leaves the writer as it was. */
-export const putHello = (w: Writer, h: Hello): void => {
-  const start = w.n
-  try {
-    const at = beginMessage(w, HELLO, 0)
-    putText(w, h.project)
-    w.u8(checkUint(h.version, 0xff, 'protocol version'))
-    w.u8(checkUint(h.lowest, 0xff, 'lowest version'))
-    const role = roleCode(h.role)
-    w.u8(role)
-    const bare = isBare(h.role, h.project)
-    const member = checkId16(h.member, 'member id')
-    const disk = checkId16(h.disk, 'disk id')
-    if (bare && !(isZeroId(member) && isZeroId(disk))) throw new Refused('NotZero', 'an id from a client or a directory')
-    w.raw(member)
-    w.raw(disk)
-    w.raw(checkId16(h.nonce, 'nonce'))
-    checkList(h.hashes, 'code hashes')
-    if (bare && h.hashes.length !== 0) throw new Refused('BadCount', 'a code hash from a client or a directory')
-    w.varint(h.hashes.length)
-    for (const x of h.hashes) w.raw(checkId16(x, 'code hash'))
-    checkList(h.folds, 'fold versions')
-    if (h.role !== 'member' && h.folds.length !== 0) throw new Refused('BadCount', 'a fold version not from a member')
-    w.varint(h.folds.length)
-    let last: Fold | undefined
-    for (const f of h.folds) {
-      if (typeof f.schedule !== 'bigint' || typeof f.fold !== 'bigint' || f.schedule < 0n || f.fold < 0n
-        || f.schedule >= 2n ** 64n || f.fold >= 2n ** 64n) throw new Refused('Unencodable', 'a fold version that is not a u64')
-      if (last !== undefined && !rises(last, f)) throw new Refused('BadList', 'fold versions that do not rise')
-      w.varintBig(f.schedule)
-      w.varintBig(f.fold)
-      last = f
-    }
-    endMessage(w, at)
-  } catch (e) {
-    w.n = start
-    throw e
+export const putHello = (w: Writer, h: Hello): void => message(w, HELLO, 0, () => {
+  putText(w, h.project)
+  w.u8(checkUint(h.version, 0xff, 'protocol version'))
+  w.u8(checkUint(h.lowest, 0xff, 'lowest version'))
+  const role = roleCode(h.role)
+  w.u8(role)
+  const bare = isBare(h.role, h.project)
+  const member = checkId16(h.member, 'member id')
+  const disk = checkId16(h.disk, 'disk id')
+  if (bare && !(isZeroId(member) && isZeroId(disk))) throw new Refused('NotZero', 'an id from a client or a directory')
+  w.raw(member)
+  w.raw(disk)
+  w.raw(checkId16(h.nonce, 'nonce'))
+  checkList(h.hashes, 'code hashes')
+  if (bare && h.hashes.length !== 0) throw new Refused('BadCount', 'a code hash from a client or a directory')
+  w.varint(h.hashes.length)
+  for (const x of h.hashes) w.raw(checkId16(x, 'code hash'))
+  checkList(h.folds, 'fold versions')
+  if (h.role !== 'member' && h.folds.length !== 0) throw new Refused('BadCount', 'a fold version not from a member')
+  w.varint(h.folds.length)
+  let last: Fold | undefined
+  for (const f of h.folds) {
+    if (typeof f.schedule !== 'bigint' || typeof f.fold !== 'bigint' || f.schedule < 0n || f.fold < 0n
+      || f.schedule >= 2n ** 64n || f.fold >= 2n ** 64n) throw new Refused('Unencodable', 'a fold version that is not a u64')
+    if (last !== undefined && !rises(last, f)) throw new Refused('BadList', 'fold versions that do not rise')
+    w.varintBig(f.schedule)
+    w.varintBig(f.fold)
+    last = f
   }
-}
+})
 
 /** A client, and a directory as it answers on its own link, name no machine (SHAPES 7.3). */
 const isBare = (role: Role, project: string): boolean => role === 'client' || (role === 'directory' && project === '')

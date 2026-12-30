@@ -50,7 +50,7 @@ import { SLOTS } from './slot.ts'
 import { readText, putText } from './text.ts'
 import { readValue, putValue } from './value.ts'
 import { type Parts, putPosition, readPosition } from './version.ts'
-import { ANSWER, beginMessage, checkFlags, endMessage } from './frame.ts'
+import { ANSWER, checkFlags, message } from './frame.ts'
 import { checkId16, readId16 } from './cursor.ts'
 import { checkStage, readStage } from './ask.ts'
 
@@ -184,13 +184,11 @@ const putCheckAnswer = (w: Writer, c: CheckAnswer): boolean => {
 
 /** Puts an ANSWER message in its one legal form. A refusal leaves the writer as it was. */
 export const putAnswer = (w: Writer, a: Answer): void => {
-  const start = w.n
-  try {
-    if (typeof a.skipped !== 'boolean') throw new Refused('Unencodable', `skipped of ${String(a.skipped)}`)
-    const grant = a.grant ?? null
-    const flags = (a.skipped ? SKIPPED : 0) | (a.check !== null ? HAS_CHECK : 0) | (a.result !== null ? HAS_RESULT : 0) | (a.version !== null ? HAS_VERSION : 0)
-      | (grant !== null ? HAS_GRANT : 0)
-    const at = beginMessage(w, ANSWER, flags)
+  if (typeof a.skipped !== 'boolean') throw new Refused('Unencodable', `skipped of ${String(a.skipped)}`)
+  const grant = a.grant ?? null
+  const flags = (a.skipped ? SKIPPED : 0) | (a.check !== null ? HAS_CHECK : 0) | (a.result !== null ? HAS_RESULT : 0) | (a.version !== null ? HAS_VERSION : 0)
+    | (grant !== null ? HAS_GRANT : 0)
+  message(w, ANSWER, flags, () => {
     let wide = isWide(a.ask, 'ask number')
     w.varint(wide ? 0 : a.ask)
     w.u8(checkStage(a.stage))
@@ -225,11 +223,7 @@ export const putAnswer = (w: Writer, a: Answer): void => {
       w.varint(wide ? 0 : grant)
     }
     if (wide) throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
-    endMessage(w, at)
-  } catch (e) {
-    w.n = start
-    throw e
-  }
+  })
 }
 
 /** A resource check's answer (field 12), read strictly; its incarnations are checked by the caller. */

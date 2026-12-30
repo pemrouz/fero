@@ -12,7 +12,7 @@
 // and must take the whole body (Trailing).
 import { Reader, Refused, SAFE_END, type Writer } from './num.ts'
 import { putText, readText } from './text.ts'
-import { LOOKUP, beginMessage, endMessage } from './frame.ts'
+import { LOOKUP, message } from './frame.ts'
 
 /** The kind of a lookup and its listing: a resource, by name. */
 export const RESOURCE = 1
@@ -23,19 +23,11 @@ export const MACHINES = 2
 export interface Listing { number: number, addresses: string[] }
 
 /** Puts a LOOKUP of kind 1: lookup `number`, of the resource `name`. A refusal leaves the writer as it was. */
-export const putLookup = (w: Writer, number: number, name: string): void => {
-  const start = w.n
-  try {
-    const at = beginMessage(w, LOOKUP, 0)
-    w.varint(number)
-    w.u8(RESOURCE)
-    putText(w, name)
-    endMessage(w, at)
-  } catch (e) {
-    w.n = start
-    throw e
-  }
-}
+export const putLookup = (w: Writer, number: number, name: string): void => message(w, LOOKUP, 0, () => {
+  w.varint(number)
+  w.u8(RESOURCE)
+  putText(w, name)
+})
 
 /** A LISTING's body, read strictly. It has no flag: the frame's walk refused any. */
 export const readListing = (body: Uint8Array): Listing => {

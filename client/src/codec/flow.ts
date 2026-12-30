@@ -67,7 +67,7 @@ import { readValue } from './value.ts'
 import { type Parts, putPosition, readPosition } from './version.ts'
 import { type Step, putSteps, readSteps } from './change.ts'
 import { type LogRecord, checkSafe, readRecordLoose } from './record.ts'
-import { SUB, SNAP, END, CREDIT, beginMessage, checkFlags, endMessage } from './frame.ts'
+import { SUB, SNAP, END, CREDIT, beginMessage, checkFlags, endMessage, message } from './frame.ts'
 import { type SlotAt, checkId16, putSlots, readId16, readSlots } from './cursor.ts'
 
 /** Selector kind 1: the whole resource. */
@@ -103,7 +103,7 @@ const END_CODES: readonly number[] = [MOVED, EXPIRED, RETRY, END_CODE, BACKPRESS
  * partition's, one step, for kinds 2 and 3; `log` is kind 4's body, and there only.
  */
 export interface Sub {
-  sub: number, resource: Uint8Array, selector: number, mode: number, group: number, cursor: SlotAt[], key: Step[] | null, log?: LogRead, fresh?: true
+  sub: number, resource: Uint8Array, selector: number, mode: number, group: number, cursor: SlotAt[], key: Step[] | null, log?: LogRead, fresh?: boolean
 }
 
 /** Where a log read starts (spec/LOG.md pick 1): after field 6's place (or now), all the log keeps, a version, a count back, a time. */
@@ -265,44 +265,36 @@ export const putRowKey = (w: Writer, key: readonly Step[]): void => {
 }
 
 /** Puts a SUB message. A refusal leaves the writer as it was. */
-export const putSub = (w: Writer, s: Sub): void => {
-  const start = w.n
-  try {
-    const at = beginMessage(w, SUB, s.fresh ? 1 : 0)
-    const wide = isWide(s.sub, 'sub number')
-    w.varint(wide ? 0 : s.sub)
-    w.raw(checkId16(s.resource, 'resource id'))
-    const selector = checkUint(s.selector, 0xff, 'selector kind')
-    const mode = checkUint(s.mode, 0xff, 'mode')
-    w.u8(selector)
-    w.u8(mode)
-    checkSelector(selector, mode)
-    w.u16(checkUint(s.group, 0xffff, 'group number'))
-    putSlots(w, s.cursor, true)
-    // A partition's cursor names the partition's slot alone (SHAPES 7.6 field 6), checked as it is put.
-    if (selector === PARTITION && s.cursor.length > 1) throw new Refused('BadCursor', 'a partition\'s cursor of more than one slot')
-    let big = false
-    if (selector === WHOLE || selector === LOG_READ) {
-      if (s.key !== null) throw new Refused('Unencodable', `a key on selector ${selector}'s SUB`)
-    } else {
-      if (s.key === null) throw new Refused('Unencodable', `selector ${selector} with no key`)
-      putRowKey(w, s.key)
-      if (s.key.length !== 1) throw new Refused('BadCount', `a partition's key of ${s.key.length} steps`)
-    }
-    if (selector === LOG_READ) {
-      if (s.log == null) throw new Refused('Unencodable', 'a log read with no body')
-      big = putLogRead(w, s.log, s.cursor.length > 0)
-    } else if (s.log != null) {
-      throw new Refused('Unencodable', `a log read's body on selector ${selector}`)
-    }
-    if (s.fresh && selector !== ONE_READ) throw new Refused('BadFlags')
-    if (wide || big) throw new Refused('UnsafeNumber', wide ? 'a sub number of 2^53 or more' : 'a count back or a time of 2^53 or more')
-    endMessage(w, at)
-  } catch (e) {
-    w.n = start
-    throw e
+export const putSub = (w: Writer, s: Sub): void => message(w, SUB, s.fresh ? 1 : 0, () => {
+  const wide = isWide(s.sub, 'sub number')
+  w.varint(wide ? 0 : s.sub)
+  w.raw(checkId16(s.resource, 'resource id'))
+  const selector = checkUint(s.selector, 0xff, 'selector kind')
+  const mode = checkUint(s.mode, 0xff, 'mode')
+  w.u8(selector)
+  w.u8(mode)
+  checkSelector(selector, mode)
+  w.u16(checkUint(s.group, 0xffff, 'group number'))
+  putSlots(w, s.cursor, true)
+  // A partition's cursor names the partition's slot alone (SHAPES 7.6 field 6), checked as it is put.
+  if (selector === PARTITION && s.cursor.length > 1) throw new Refused('BadCursor', 'a partition\'s cursor of more than one slot')
+  let big = false
+  if (selector === WHOLE || selector === LOG_READ) {
+    if (s.key !== null) throw new Refused('Unencodable', `a key on selector ${selector}'s SUB`)
+  } else {
+    if (s.key === null) throw new Refused('Unencodable', `selector ${selector} with no key`)
+    putRowKey(w, s.key)
+    if (s.key.length !== 1) throw new Refused('BadCount', `a partition's key of ${s.key.length} steps`)
   }
-}
+  if (selector === LOG_READ) {
+    if (s.log == null) throw new Refused('Unencodable', 'a log read with no body')
+    big = putLogRead(w, s.log, s.cursor.length > 0)
+  } else if (s.log != null) {
+    throw new Refused('Unencodable', `a log read's body on selector ${selector}`)
+  }
+  if (s.fresh && selector !== ONE_READ) throw new Refused('BadFlags')
+  if (wide || big) throw new Refused('UnsafeNumber', wide ? 'a sub number of 2^53 or more' : 'a count back or a time of 2^53 or more')
+})
 
 /** A SUB's body and flags, read strictly. */
 export const readSub = (body: Uint8Array, flags = 0): Sub => {
@@ -323,7 +315,7 @@ export const readSub = (body: Uint8Array, flags = 0): Sub => {
   if (!r.done()) throw new Refused('Trailing')
   if (flags !== 0 && selector !== ONE_READ) throw new Refused('BadFlags')
   if (!(sub < SAFE_END)) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
-  if (log === null) return { sub, resource, selector, mode, group, cursor, key, ...(flags === 0 ? {} : { fresh: true as const }) }
+  if (log === null) return { sub, resource, selector, mode, group, cursor, key, ...(flags === 0 ? {} : { fresh: true }) }
   if (wideLog(log)) throw new Refused('UnsafeNumber', 'a count back or a time of 2^53 or more')
   return { sub, resource, selector, mode, group, cursor, key, log }
 }
@@ -412,26 +404,18 @@ export const readDelta = (body: Uint8Array): Delta => {
 }
 
 /** Puts an END message. A refusal leaves the writer as it was. */
-export const putEnd = (w: Writer, e: End): void => {
-  const start = w.n
-  try {
-    const at = beginMessage(w, END, 0)
-    const wide = isWide(e.sub, 'sub number')
-    w.varint(wide ? 0 : e.sub)
-    const code = checkUint(e.code, 0xff, 'code')
-    if (!END_CODES.includes(code)) throw new Refused('BadCode', `an END of code ${code}`)
-    w.u8(code)
-    if ((code === MOVED) !== (e.where !== null)) throw new Refused('Unencodable', 'where rides with moved, and only with it')
-    if (e.where !== null) putText(w, e.where)
-    if ((code === EXPIRED) !== (e.earliest !== null)) throw new Refused('Unencodable', 'the earliest place rides with expired, and only with it')
-    if (e.earliest !== null) putSlots(w, e.earliest, false)
-    if (wide) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
-    endMessage(w, at)
-  } catch (err) {
-    w.n = start
-    throw err
-  }
-}
+export const putEnd = (w: Writer, e: End): void => message(w, END, 0, () => {
+  const wide = isWide(e.sub, 'sub number')
+  w.varint(wide ? 0 : e.sub)
+  const code = checkUint(e.code, 0xff, 'code')
+  if (!END_CODES.includes(code)) throw new Refused('BadCode', `an END of code ${code}`)
+  w.u8(code)
+  if ((code === MOVED) !== (e.where !== null)) throw new Refused('Unencodable', 'where rides with moved, and only with it')
+  if (e.where !== null) putText(w, e.where)
+  if ((code === EXPIRED) !== (e.earliest !== null)) throw new Refused('Unencodable', 'the earliest place rides with expired, and only with it')
+  if (e.earliest !== null) putSlots(w, e.earliest, false)
+  if (wide) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
+})
 
 /** An END's body, read strictly. It has no flag: the frame's walk refused any. */
 export const readEnd = (body: Uint8Array): End => {
