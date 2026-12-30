@@ -160,7 +160,7 @@ export const open = (name: string, opts?: OpenOptions, client: Client | (() => C
       // With no server found it goes on with no rows (`open.4`). Off, with a server it does too.
       if (held?.all == null || !res.learned || !rule('open.3', on, false)) return go()
       // A stop ends the whole before its pictures came: no open, and no handle left behind.
-      held.all.readyPromise().then(go, (why: unknown) => {
+      held.all.readyPromise(undefined).then(go, (why: unknown) => {
         reject(res.closed ? shut(name) : why)
         c.release(held)
       })

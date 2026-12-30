@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { type OpenConfig, type Runs, type Sources, NOT_CONFIG, PROCESS_KEYS, addonNamed, commandConfig, fileText, openConfig, outside, rungOf, sourcesSeam, unlike } from '../config.ts'
+import { type OpenConfig, type Runs, type Sources, NOT_CONFIG, PROCESS_KEYS, addonNamed, commandConfig, developing, fileText, openConfig, outside, rungOf, sourcesSeam, unlike } from '../config.ts'
 import { readOpt } from '../opt-file.ts'
 import { fero } from '../index.ts'
 import { aroundMain, outcome } from './stub.ts'
@@ -928,6 +928,19 @@ test('T8: addonNamed() gives the loader FERO_ADDON: from the sources given, the 
     if (had === undefined) delete process.env['FERO_ADDON']
     else process.env['FERO_ADDON'] = had
   }
+})
+
+test('T8: developing() says whether the app is in development: unless NODE_ENV is production, from the sources given, the seam\'s, else the process\'s (spec/READS.md pick 14)', () => {
+  for (const [v, want] of [['production', false], ['development', true], ['test', true], ['', true], ['Production', true]] as const) {
+    assert.equal(developing(sources({ env: { NODE_ENV: v } })), want, v)
+  }
+  assert.equal(developing(sources()), true)
+  // It is the app's, not config: FERO_CONFIG=off leaves it read.
+  assert.equal(developing(sources({ env: { NODE_ENV: 'production', FERO_CONFIG: 'off' } })), false)
+  sourcesSeam(sources({ env: { NODE_ENV: 'production' } }))
+  assert.equal(developing(), false)
+  sourcesSeam(null)
+  assert.equal(developing(), process.env['NODE_ENV'] !== 'production')
 })
 
 // ── T9, the one reader (`config-cascade.1`) ─────────────────────────────────────────────────

@@ -30,7 +30,7 @@ Words used throughout:
 ```
 client/src/   index.ts (the open)  opening.ts (what a server's open checks too)
               client.ts (the step object)  live.ts (drives one on Node's sockets)
-              world.ts (clock, ids, timers)  node.ts (sockets, child processes)
+              world.ts (clock, ids, timers, collector)  node.ts (sockets, child processes)
               rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
               data.ts (the one seam onto data 5)
               net link opens route stream attempt attempts queue behind lease (each keeps its part's state)
@@ -49,7 +49,7 @@ crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  
 - Only `world.ts` names `Date`, `performance`, `Math.random`, `crypto` or a timer. Only `node.ts` names `net` or `child_process`.
 - The import cone of `index.ts` names no `node:` module and has no top-level `await`, so a browser can load it.
 - Only `data.ts` imports `data`. No fero table keeps `data`'s rows or compares them by identity (`fold-all.6`), with two exceptions on a client (V5-61): one fold compares a row's object before and after its own `lane()` call, and a field's link keeps the last value it gave.
-- No `WeakRef` and no `FinalizationRegistry` (`link-ends.1`).
+- No `WeakRef`, and `FinalizationRegistry` in `world.ts` alone, for the line in development (2.9): the collector never ends a link (`link-ends.1`).
 - `flow` has no std, no `unsafe`, no I/O, no clock and no randomness. It depends on `wire` and `rule` only, never on `kernel`.
 
 ## 2. How it works
@@ -355,10 +355,12 @@ The handle has:
 - `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is the link's own live view, made at its first read. After the link's end `value` throws `ended`, and so does a read through its view taken before: at the end each trap of the view is shadowed by one that throws, so a live read tests nothing for it (`link-ends.7`; spec/READS.md pick 13). A row taken from either stays the app's. `cursor` still says the place the link ended at.
 - `ready`, which resolves behind the callback's first call, so code that waited for it finds what the callback wrote. Every link's first step, with a callback or none, comes a microtask after `connect()` returned, held here or not, so a link that ends in that turn, or before its picture, rejects it: `aborted` at an end by the app, any of them (`connect.10`; SURFACE 7.3 item 47's lean), else with the reason.
 - `closed`, which resolves when the app ends the link (`disconnect()`, its signal, its `until`, its resource's `close()`) and rejects with the reason at any other end (`connect.8`): a stop's code, or a name into an array's `bad-path`. Each promise is made when first read, with a quiet handler, so no rejection is ever unhandled; an end for a reason with `closed` never read prints one fault line (`connect.7`), one a stop however many links it ends.
-- a bound `disconnect`, safe twice.
+- a bound `disconnect`, safe twice, which holds the handle.
 - no `then` (`connect.5`).
 
 **A loop over the handle** (`connect.4`; spec/READS.md pick 9): `for await (const [value, c] of lens.connect())`. The loop is the link's callback. Each call hands it the value and the commit, and it keeps the newest value and the changes since its last turn: one commit as it came, with no copy, or past one, a row's first entry and its last, merged when the turn is made (the first `prev` and the last row; an add then a remove leave none). So a slow loop holds one entry a changed row and skips to the newest. A turn comes for changes, and on a field for a value not `Object.is` the last turn's (`moved`); the first is the picture, on a handle whose picture came before the loop began too. A turn waited for is made a microtask after the call, so the commits one frame folds make one turn. Its `c` has `first`, `diff` and the last commit's `time`, `version` and `cursor`, and no `recs()` or `text()` (API 3.10). One loop a handle: a second, or a loop over a handle made with a callback, is `bad-path`. `break`, `return()` or a throw in the loop ends the link by the app. An end by the app ends the loop; an end for a reason rejects its next turn with it, once, and prints no line, since the loop reads it.
+
+**The line in development** (`link-ends.6`; spec/READS.md pick 14). A link holds its handle only while `ready` waits. `connect()` puts the handle of a link with no signal and no `until` into the client's registry (`collected` in [world.ts](src/world.ts), null under a world), and the link's end takes it out. A handle collected before that gives one line with the path, and the link runs on. A loop over the link gives none, and its bound `disconnect` holds the handle. The registry is made only when the client's maker says `development`, which on Node is `developing()` in [config.ts](../server/config.ts), at SURFACE 7.3 item 45's lean; the command line's client has none.
 
 **How a link ends** ([ends.ts](src/ends.ts); spec/READS.md pick 12). A link ends at the first of `disconnect()`, its `signal`, its `until`'s close and its resource's `close()`. Each end runs once, however often it comes, and drops the other ends' listeners (`link-ends.2`). A signal carries one `abort` listener however many reads name it, links, readers and waiting `get()`s alike: a map from the signal to its set of ends, the listener dropped with the last (`link-ends.5`); an `until` target carries one close listener so. `until` takes, by shape, a Node socket, stream or response (`once` and `destroyed`), a `ws` socket (`once` and a number `readyState`) or a WebSocket (`close`, `readyState`, `onclose` and `addEventListener`); an HTTP request, which has a `method` as text, and anything else are `bad-target` at the call (`link-ends.3`). A signal already aborted, or a target closed or closing, ends the link at once, with nothing sent. A signal's join costs 0.08 to 0.18 µs and its leave 0.02 to 0.06 µs, at 1,000 and at 10,000 reads on it (recorded, not a bar).
 

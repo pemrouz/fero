@@ -16,7 +16,7 @@
 // two that every verb shares: `#to` here, and `Attempts.issue`, which numbers and queues the ask.
 // A process has one client and one session, shared by every resource it opens (API 7).
 import { rule } from './rule.ts'
-import { randomBytes } from './world.ts'
+import { type Collected, collected, randomBytes } from './world.ts'
 import { type Printer, type Sink, printer, stderr } from './fault.ts'
 import { EMPTY, END_CODE, STALE_ATTEMPT } from './codec/code.ts'
 import { type Answer, readAnswer } from './codec/answer.ts'
@@ -43,7 +43,7 @@ import { KEYS } from './opening.ts'
 import { Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
-import { linkArgs } from './connect.ts'
+import { Handle as LinkHandle, type LiveLink, linkArgs } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { VERSIONED, aborted, getArgs } from './get.ts'
 import { runSetFn, setFnAtIssue } from './setfn.ts'
@@ -68,8 +68,10 @@ export interface ClientOptions {
   now?: number
   /** Where a throw from app code's callback goes: the fault printer unless given (2.1). */
   print?: Printer
-  /** Where a line of fero's own goes, `connect.wait`'s: stderr unless given. */
+  /** Where a line of fero's own goes, `connect.wait`'s and `link-ends.6`'s: stderr unless given. */
   say?: Sink
+  /** Whether the app is in development: a lost link gives a line then (`link-ends.6`). Off unless true. */
+  development?: boolean
   /**
    * The line (the server page's 2.10): a server life's client for its own asks. Its one link is
    * the line's, local link 0; and a copy goes again with no wait, since Node answers each own ask
@@ -126,6 +128,8 @@ export class Client {
   #setFns = 0
   /** What its parts are given (net.ts). */
   readonly #net: Net
+  /** In development, the open handles that nothing but app code ends (`link-ends.6`). */
+  readonly #lost: Collected<LiveLink> | null
   /** The session's lease (2.7); null on the line unless its maker asked for one. */
   readonly #lease: Lease | null
   /** The lease's writes issued, its register and renews: attempts no app made, for the world's CL2. */
@@ -166,6 +170,7 @@ export class Client {
       after: (ms, fire) => this.#timers.add(this.#now + ms, fire),
     }
     this.#net = net
+    this.#lost = opts.development === true ? collected((l) => { l.lost(net.say) }) : null
     const lineWait = opts.lineWait ?? 0
     if (!(lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
     this.reads = new Selections(net)
@@ -456,7 +461,10 @@ export class Client {
     if (opts instanceof FeroError) throw opts
     const key = readKey(res.name, steps)
     if (key instanceof FeroError) throw key
-    return this.reads.connect(res, key.rows, key.path, opts.fn, opts).handle
+    const link = this.reads.connect(res, key.rows, key.path, opts.fn, opts)
+    const h = new LinkHandle(link)
+    if (this.#lost !== null && opts.signal === null && opts.until === null) link.watch(h, this.#lost)
+    return h
   }
 
   /**

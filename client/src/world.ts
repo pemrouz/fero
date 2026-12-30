@@ -1,4 +1,4 @@
-// The one file that reads a clock, a random source or a timer (client DESIGN 1,
+// The one file that reads a clock, a random source, a timer or the collector (client DESIGN 1,
 // its walls; spec/RECORDER.md 2.9, TEST-02's clock lint). Every other file asks here, so a
 // test world can stand in for all of them and a seed runs the same way twice.
 //
@@ -63,6 +63,15 @@ export type When = Date
 
 /** A signal that ends a read, as app code's types give it (`changes({ signal })`): only this file names it. */
 export type Stop = AbortSignal
+
+/** What tells of an object the collector took: only this file names the class. */
+export type Collected<T> = FinalizationRegistry<T>
+
+/**
+ * A registry of objects: `fn` is given what each was registered with, some time after the
+ * collector took it. Live alone, null under a world, where when the collector runs is no seed's.
+ */
+export const collected = <T>(fn: (held: T) => void): Collected<T> | null => (world === null ? new FinalizationRegistry(fn) : null)
 
 /** A clock that never goes back, in milliseconds, for timers and deadlines: world time under a world. */
 export const mono = (): number => {

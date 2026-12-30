@@ -16,11 +16,11 @@
 // `closed` is made when first read, with a quiet handler, so no rejection is ever unhandled; an
 // end for a reason that no one reads `closed` for is one fault line (`connect.7`).
 import { on, rule } from './rule.ts'
-import { type Printer } from './fault.ts'
+import { type Printer, type Sink, clean } from './fault.ts'
 import { type Step } from './codec/change.ts'
 import { type Commit, type Entry, moved } from './fold.ts'
 import { FeroError, refused } from './error.ts'
-import { type Stop } from './world.ts'
+import { type Collected, type Stop } from './world.ts'
 import { type Target, listen, signalOf, untilOf } from './ends.ts'
 import { isFn, isLens, isPlainObject, optionsOf } from './lens.ts'
 import { NAMED, namedStep } from './get.ts'
@@ -134,8 +134,8 @@ export class LiveLink {
   /** On the root, its own view of the whole, made at its first read (`link-ends.7`). */
   view: View | null = null
   readonly #source: LinkSource
-  readonly handle: Handle
-  #ready: Promised<Handle> | null = null
+  /** The two ends of its one `ready`, kept until its picture comes: they hold the handle, which nothing else here does (`link-ends.6`). */
+  #ready: { readonly ok: () => void, readonly err: (e: unknown) => void } | null = null
   #closed: Promised<void> | null = null
   /** Its picture came: `ready` resolves. */
   #readied = false
@@ -144,7 +144,7 @@ export class LiveLink {
   #why: Error | null = null
   /** What `ready` rejects with, where the link ended before its picture: the reason, or `aborted`. */
   #noReady: Error | null = null
-  /** Its signal's and its until's listeners, dropped at its end, whichever end it is (`link-ends.2`). */
+  /** Its signal's and its until's listeners, or what watches its handle, dropped at its end, whichever end it is (`link-ends.2`). */
   #unlisten: (() => void) | null = null
   #loop: Loop | null = null
   /** Its place at its end, where its picture had come: its cursor from then on, as its selection moves on. */
@@ -154,7 +154,6 @@ export class LiveLink {
     this.#source = source
     this.path = path
     this.fn = fn
-    this.handle = new Handle(this)
   }
 
   get ended(): boolean { return this.#ended }
@@ -192,20 +191,21 @@ export class LiveLink {
     if (v === NAMED) return this.named()
     this.first = 'done'
     this.#readied = true
-    this.#ready?.ok(this.handle)
+    this.#ready?.ok()
+    this.#ready = null
     if (this.fn === null) return
     // Only a field's link asks its last value (`state-rule.1`): a row's would keep its old row.
     if (this.path.length > 0) this.last = v
     call(this, v, this.#source.first(), this.#source.print)
   }
 
-  readyPromise(): Promise<Handle> {
-    if (this.#ready === null) {
-      this.#ready = promised()
-      if (this.#readied) this.#ready.ok(this.handle)
-      else if (this.#noReady !== null) this.#ready.err(this.#noReady)
-    }
-    return this.#ready.promise
+  /** A `ready` that resolves to `v`: its handle's to the handle, which asks once and keeps it; or the open's, for its whole. */
+  readyPromise<T>(v: T): Promise<T> {
+    const { promise, ok, err } = promised<T>()
+    if (this.#readied) ok(v)
+    else if (this.#noReady !== null) err(this.#noReady)
+    else this.#ready = { ok: () => { ok(v) }, err }
+    return promise
   }
 
   closedPromise(): Promise<void> {
@@ -306,6 +306,27 @@ export class LiveLink {
     // Off, a view taken before the end reads the store after it.
     const view = this.view
     if (view !== null) rule('link-ends.7', () => { view.end(() => this.#endedRead()) })
+  }
+
+  /**
+   * In development: it has no signal, `until` or parent, so `lost` is told when `h`, its handle, is
+   * collected, until its end (spec/READS.md pick 14). The end takes it out at once, since an
+   * error it keeps (`ready`'s `aborted`) may hold the handle by its stack.
+   */
+  watch(h: Handle, lost: Collected<LiveLink>): void {
+    lost.register(h, this, this)
+    this.#unlisten = () => { lost.unregister(this) }
+  }
+
+  /**
+   * Its handle was collected while it is open: one line says so, unless a loop runs over it,
+   * which ends it (`link-ends.6`). It runs on: the collector ends no link.
+   */
+  lost(say: Sink): void {
+    if (this.#loop !== null) return
+    rule('link-ends.6', () => {
+      say(`fero: a link on ${clean([this.resource, ...this.#source.key, ...this.path].join('.'))} was collected while open, with no signal, until or parent; it still runs. End it with disconnect(), a signal or until.`)
+    })
   }
 
   /**
@@ -491,18 +512,19 @@ class Loop implements AsyncIterableIterator<readonly [unknown, Turn], undefined>
 /** The handle `connect()` gives (API 3.10). It has no `then` (`connect.5`). */
 export class Handle {
   readonly #link: LiveLink
-  /** Ends the link; bound, so it can be passed on, and safe twice. */
+  /** Ends the link; bound, so it can be passed on, and safe twice. Held alone it holds the handle, so the link is no lost one (`link-ends.6`). */
   readonly disconnect: () => void
+  #ready: Promise<Handle> | null = null
 
   constructor(link: LiveLink) {
     this.#link = link
-    this.disconnect = () => { link.end('disconnect') }
+    this.disconnect = () => { this.#link.end('disconnect') }
   }
 
   /** The state now: throws `not-ready` until the picture is in (`connect.2`). */
   get value(): unknown { return this.#link.readValue() }
   /** Resolves to the handle once the picture is in. */
-  get ready(): Promise<Handle> { return this.#link.readyPromise() }
+  get ready(): Promise<Handle> { return this.#ready ??= this.#link.readyPromise(this) }
   /** Resolves when the app ends the link, and rejects with the reason at any other end (`connect.8`). */
   get closed(): Promise<void> { return this.#link.closedPromise() }
   /** The place of this state, as text. */
