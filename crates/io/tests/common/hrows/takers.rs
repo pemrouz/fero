@@ -13,6 +13,12 @@ use super::*;
 use crate::common::first_file;
 
 pub const TAKER_ROWS: &[(&str, Row)] = &[
+    ("two_takers_never_each_keep_one_group", two_takers_never_each_keep_one_group),
+    (
+        "a_take_that_waits_for_group_1_gives_way_once_group_0_is_taken",
+        a_take_that_waits_for_group_1_gives_way_once_group_0_is_taken,
+    ),
+    ("a_folder_deleted_under_a_waiting_take_is_made_again", a_folder_deleted_under_a_waiting_take_is_made_again),
     ("a_hold_half_made_is_never_judged_free", a_hold_half_made_is_never_judged_free),
     ("starts_at_one_moment_on_an_empty_root_all_open_it", starts_at_one_moment_on_an_empty_root_all_open_it),
 ];
@@ -65,6 +71,75 @@ fn within(ms: u64, what: impl Fn() -> bool) -> bool {
         thread::sleep(Duration::from_millis(1));
     }
     true
+}
+
+/// DISK 2.3 step 1: a take that does not end with both groups lets go every
+/// hold it made. A holds both and is held up past its lease before its
+/// `start`; B takes group 0 above it, and A wakes while B judges it again at
+/// group 1. One of the two takes ends.
+fn two_takers_never_each_keep_one_group() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let r = root.path();
+    // Of another pid namespace, so judged by its touch.
+    let da = FaultDisk::new(who_ns2(41), &world);
+    let start = da.pause(&[Op::CreateNew], "start-1-*");
+    let a = Taker::start(r, &da, "127.0.0.1:4001")?;
+    check!(start.arrived(), "A never writes its start");
+    da.touches(false);
+    let b = Taker::start(r, &FaultDisk::new(who(42), &world), "127.0.0.1:4002")?;
+    check!(within(20_000, || top(r, TABLE, 0) == Some(2)), "B never takes group 0 above a hung start");
+    da.touches(true);
+    start.go();
+    check!(
+        within(10_000, || a.thread.is_finished() || b.thread.is_finished()),
+        "neither take ends: A waits for {:?}, B for {:?}",
+        a.waits_for(),
+        b.waits_for()
+    );
+    Ok(())
+}
+
+/// DISK 2.3 step 1: a take that waits for group 1 looks that group 0 is
+/// still its own each time it judges again. Group 1's holder lives; X waits
+/// for it, and another live start takes group 0 above X's hold: X waits for
+/// that one from then on, with nothing of its own in its way.
+fn a_take_that_waits_for_group_1_gives_way_once_group_0_is_taken() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let r = root.path();
+    let holders = [(1u16, "127.0.0.1:4001"), (0, "127.0.0.1:4002")].map(|(g, at)| {
+        let d = FaultDisk::new(who(50 + u32::from(g)), &world);
+        let opts = dir::Opts { project: "shop".into(), address: at.into(), dials: DIALS };
+        (g, at, dir::open(d as Arc<dyn Disk>, r, &opts, Box::new(|_| {})))
+    });
+    let [(g1, at1, h1), (g0, at0, h0)] = holders;
+    let (h1, h0) = (h1.map_err(|e| e.to_string())?, h0.map_err(|e| e.to_string())?);
+    fs::create_dir_all(group(r, TABLE, 1)).map_err(|e| e.to_string())?;
+    plant_hold(r, TABLE, g1, 1, &format!("{:016x}", h1.word()))?;
+    let x = Taker::start(r, &FaultDisk::new(who(42), &world), "127.0.0.1:4003")?;
+    check!(within(5_000, || x.waits_for().as_deref() == Some(at1)), "X waits for {:?}", x.waits_for());
+    plant_hold(r, TABLE, g0, 2, &format!("{:016x}", h0.word()))?;
+    check!(within(5_000, || x.waits_for().as_deref() == Some(at0)), "X still waits for {:?}", x.waits_for());
+    check!(let_go(r, TABLE, 0, 1), "X keeps the hold of group 0 it was beaten at");
+    x.disk.kill();
+    Ok(())
+}
+
+/// A take waits for a live holder, and the table's folder is deleted: the
+/// holder has lost the table (DISK 2.6), and the take makes the folder
+/// again and holds it.
+fn a_folder_deleted_under_a_waiting_take_is_made_again() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let r = root.path();
+    let a = Taker::start(r, &FaultDisk::new(who(41), &world), "127.0.0.1:4001")?;
+    check!(within(5_000, || a.thread.is_finished()), "A never takes the table");
+    let a = a.done()?;
+    // A's process lives, and so its record does.
+    let b = Taker::start(r, &FaultDisk::new(who(42), &world), "127.0.0.1:4002")?;
+    check!(within(5_000, || b.waits_for().is_some()), "B does not wait for A");
+    fs::remove_dir_all(r.join("data").join(TABLE)).map_err(|e| e.to_string())?;
+    check!(within(5_000, || b.thread.is_finished()), "B still waits for {:?}", b.waits_for());
+    check!(b.done()?() && !a(), "B holds nothing, or A still holds a table whose folder went");
+    Ok(())
 }
 
 /// DISK 2.3 step 1: a hold is whole or not there. A is held up as it writes

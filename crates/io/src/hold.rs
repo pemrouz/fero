@@ -11,8 +11,9 @@
 //!    makes the take wait, its address told, and judge again. Then make
 //!    `hold-<n+1>` with this start's word, whole or not at all
 //!    ([`make_file`]), flush the folder, and list it again: a hold above it
-//!    means this take lost (`.13`). The folders are made and flushed before
-//!    ([`Takes::make`]).
+//!    means this take is beaten (`.13`). The folders are made and flushed
+//!    before ([`Takes::make`]). A take beaten at any step, or refused, lets
+//!    go every hold it made, and a beaten one begins again.
 //! 2. **Read.** The newest `start` below the hold, the ranges it names and
 //!    the lines of its holder from where they begin to its let-go line or
 //!    to where its chain stops (`.17`), each read once for both groups.
@@ -25,8 +26,7 @@
 //!
 //! A file a `start` names that is not there: a look at the hold and a read
 //! of the newest `start` again; if the take still holds and the `start`
-//! still names it, the table is broken. A take that is beaten meanwhile
-//! judges again.
+//! still names it, the table is broken.
 //!
 //! A file system that does not tell two names apart gives two tables one
 //! folder (2.1): a take of a folder this start holds for another table, or
@@ -134,6 +134,10 @@ struct Made {
 /// What a take read of each group: its newest `start`, the ranges that
 /// held its rows, and the rows.
 type Groups = Vec<(Option<Start>, Vec<Range>, Vec<Row>)>;
+
+/// What a take that stands wrote and read: each group's `start`, and the
+/// table's rows, group 0's first.
+type Stood = (Vec<Start>, Vec<Row>);
 
 /// A group this start holds: its hold's number, its open file, where a
 /// let-go line goes, the look at it, and the `start` it wrote.
@@ -259,8 +263,6 @@ impl Takes {
             let why = format!("no table is named {table}: data/{table} is fero's own (DISK 2.1)");
             return Err(Refused::config(why).into());
         }
-        self.make(table)?;
-        self.claim(table)?;
         let taken = self.taking(table, own_from, waiting);
         if taken.is_err() {
             self.forget(table);
@@ -275,20 +277,39 @@ impl Takes {
         waiting: &dyn Fn(Option<&str>),
     ) -> Result<Taken, Error> {
         loop {
+            // Again each time: a table's folder may be deleted under a wait.
+            self.make(table)?;
+            self.claim(table)?;
             // `dir-lease.2`: every group held before anything of it is
             // read. Off, the groups are read first and held after, so the
             // lines a holder writes while the take waits count for nothing.
             let early = rule!("dir-lease.2", None, off = Some(self.read_groups(table, &[u64::MAX; 2])));
-            let mut made = Vec::new();
-            for g in 0..2 {
-                made.push(self.hold(table, g, waiting)?);
+            let (mut made, mut place) = (Vec::new(), 1);
+            let stood = self.both(table, &mut made, waiting).and_then(|both| {
+                if !both {
+                    return Ok(None);
+                }
+                waiting(None);
+                place = own_from().ok_or_else(|| io::Error::other("the journal stopped"))?;
+                self.stand(table, &made, place, early)
+            });
+            if let Ok(Some((starts, rows))) = stood {
+                let hold = |(m, start): (Made, _)| Hold { n: m.n, handle: m.handle, end: m.end, eye: m.eye, start };
+                return Ok(Taken { holds: made.into_iter().zip(starts).map(hold).collect(), rows });
             }
-            waiting(None);
-            let own_from = own_from().ok_or_else(|| io::Error::other("the journal stopped"))?;
-            if let Some(t) = self.stand(table, made, own_from, early)? {
-                return Ok(t);
+            // Beaten or refused, it keeps no hold another take would wait
+            // for; it wrote no line of the table from `place` on.
+            for m in &made {
+                self.end(&m.handle, m.end, place - 1)?;
             }
+            stood?;
         }
+    }
+
+    /// Step 1 for both groups, group 0 first, each hold made put in `made`:
+    /// false when the take is beaten.
+    fn both(&self, table: &str, made: &mut Vec<Made>, waiting: &dyn Fn(Option<&str>)) -> Result<bool, Error> {
+        Ok(self.hold(table, 0, made, waiting)? && self.hold(table, 1, made, waiting)?)
     }
 
     /// Makes `table`'s folder and its groups' where they are not there, and
@@ -312,11 +333,13 @@ impl Takes {
         d.sync_dir(&own)
     }
 
-    /// Step 1 for group `g`: its new hold.
-    fn hold(&self, table: &str, g: u16, waiting: &dyn Fn(Option<&str>)) -> Result<Made, Error> {
+    /// Step 1 for group `g`: its new hold, put in `made`. False when a hold
+    /// came above it or above one made before it, or the folder went.
+    fn hold(&self, table: &str, g: u16, made: &mut Vec<Made>, waiting: &dyn Fn(Option<&str>)) -> Result<bool, Error> {
         let folder = self.folder(table, g);
         loop {
-            let n = holds(&self.disk.list(&folder)?).last().copied().unwrap_or(0);
+            let Some(names) = found(self.disk.list(&folder))? else { return Ok(false) };
+            let n = holds(&names).last().copied().unwrap_or(0);
             if n > 0 {
                 match self.judge(&folder, n)? {
                     Judged::Gone => {}
@@ -324,6 +347,9 @@ impl Takes {
                     Judged::Live(address) => {
                         waiting(Some(&address));
                         thread::sleep(Duration::from_nanos(self.dials.poll_ns));
+                        if !self.looks(made.iter().map(|m| &m.eye))? {
+                            return Ok(false);
+                        }
                         continue;
                     }
                 }
@@ -333,20 +359,21 @@ impl Takes {
             // `dir-lease.1`: one atomic step. Off, a hold another start
             // made at the name is written over.
             let over = rule!("dir-lease.1", false, off = true);
-            // A start that judged this one hung may delete its side file.
-            let made = found(make_file(&*self.disk, &path, self.word, line.as_bytes(), over))?;
-            let Some(handle) = made.flatten() else { continue };
+            // The folder may be deleted under it, or a start that judged
+            // this one hung may delete its side file.
+            let handle = match found(make_file(&*self.disk, &path, self.word, line.as_bytes(), over))? {
+                Some(Some(h)) => h,
+                Some(None) => continue,
+                None => return Ok(false),
+            };
             self.disk.sync_dir(&folder)?;
-            // `.13`: listing and making are two steps, and old holds are
-            // deleted, so a make can land below the true holder: the file
-            // is closed and the group judged again. Off, the take holds
-            // whatever came above it.
-            let above = holds(&self.disk.list(&folder)?).last().is_some_and(|&top| top > n + 1);
-            if rule!("dir-lease.13", above, off = false) {
-                continue;
-            }
             let eye = Eye { above: folder.join(format!("hold-{}", n + 2)), own: path, id: self.disk.file_id(&handle)? };
-            return Ok(Made { n: n + 1, handle, end: wire::num::len64(line.as_bytes()), eye });
+            made.push(Made { n: n + 1, handle, end: wire::num::len64(line.as_bytes()), eye });
+            // `.13`: listing and making are two steps, and old holds are
+            // deleted, so a make can land below the true holder: the take
+            // is beaten. Off, it holds whatever came above it.
+            let above = holds(&self.disk.list(&folder)?).last().is_some_and(|&top| top > n + 1);
+            return Ok(!rule!("dir-lease.13", above, off = false));
         }
     }
 
@@ -357,16 +384,21 @@ impl Takes {
             return Ok(Judged::Changed);
         };
         Ok(match read_hold(&bytes) {
-            // A taker condemned before it wrote a `start`: a flush of a
-            // file it read failed.
-            Some((w, _)) if w != self.word && self.is_condemned(w)? => {
-                return Err(self.condemn(&format!("a flush failed in the server start {} that held it", word_name(w))));
-            }
             // A hold is made whole, so one that does not read is damaged,
             // and names no holder to wait for.
-            None | Some((_, Some(_))) => Judged::Gone,
-            Some((w, None)) if w == self.word => Judged::Gone,
-            Some((w, None)) => judge_start(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w)))?,
+            None => Judged::Gone,
+            Some((w, upto)) => {
+                // A taker condemned before it wrote a `start`: a flush of a
+                // file it read failed.
+                if w != self.word && self.is_condemned(w)? {
+                    let why = format!("a flush failed in the server start {} that held it", word_name(w));
+                    return Err(self.condemn(&why));
+                }
+                if upto.is_some() || w == self.word {
+                    return Ok(Judged::Gone);
+                }
+                judge_start(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w)))?
+            }
         })
     }
 
@@ -375,10 +407,10 @@ impl Takes {
     fn stand(
         &self,
         table: &str,
-        made: Vec<Made>,
+        made: &[Made],
         own_from: u64,
         mut early: Option<Result<Groups, Lack>>,
-    ) -> Result<Option<Taken>, Error> {
+    ) -> Result<Option<Stood>, Error> {
         let mut missed = None;
         loop {
             let tops: Vec<u64> = made.iter().map(|m| m.n).collect();
@@ -473,7 +505,7 @@ impl Takes {
 
     /// Steps 4 and 5: each group's `start` written whole, then a look, then
     /// the old holds and `start` files deleted.
-    fn write(&self, table: &str, made: Vec<Made>, read: Groups, own_from: u64) -> Result<Option<Taken>, Error> {
+    fn write(&self, table: &str, made: &[Made], read: Groups, own_from: u64) -> Result<Option<Stood>, Error> {
         let mut rows = Vec::new();
         let mut mark = read.first().and_then(|(s, _, _)| s.as_ref()).map_or(Table::None, |s| s.table);
         // A take that reads its candidate's first entry keeps the id
@@ -485,8 +517,8 @@ impl Takes {
                 mark = Table::Kept(c);
             }
         }
-        let mut holds = Vec::new();
-        for (g, (m, (s, named, got))) in (0u16..).zip(made.into_iter().zip(read)) {
+        let mut starts = Vec::new();
+        for (g, (m, (s, named, got))) in (0u16..).zip(made.iter().zip(read)) {
             let (mut term, mut vote, mut commit) = s.as_ref().map_or((0, 0, 0), |s| (s.term, s.vote, s.commit));
             for r in &got {
                 if let RowBody::Hard { term: t, vote: v, commit: c } = r.body {
@@ -507,17 +539,20 @@ impl Takes {
                 ranges: named,
                 own_from,
             };
-            self.put(&self.folder(table, g), &start)?;
+            // The folder may be deleted under it, as in the take's step 1.
+            if found(self.put(&self.folder(table, g), &start))?.is_none() {
+                return Ok(None);
+            }
             rows.extend(got);
-            holds.push(Hold { n: m.n, handle: m.handle, end: m.end, eye: m.eye, start });
+            starts.push(start);
         }
-        if !self.looks(holds.iter().map(|h| &h.eye))? {
+        if !self.looks(made.iter().map(|m| &m.eye))? {
             return Ok(None);
         }
-        for (g, h) in (0u16..).zip(&holds) {
-            self.tidy(&self.folder(table, g), h.n)?;
+        for (g, m) in (0u16..).zip(made) {
+            self.tidy(&self.folder(table, g), m.n)?;
         }
-        Ok(Some(Taken { holds, rows }))
+        Ok(Some((starts, rows)))
     }
 
     /// Writes `s` as `folder`'s `start-<hold>-<word>`, whole (`.16`): a side
@@ -664,9 +699,15 @@ impl Takes {
     /// # Errors
     /// The disk's error.
     pub fn let_go(&self, h: &Hold, upto: u64) -> io::Result<()> {
+        self.end(&h.handle, h.end, upto)
+    }
+
+    /// The let-go line of a hold's open file, written at `end`, its first
+    /// line's.
+    fn end(&self, h: &Handle, end: u64, upto: u64) -> io::Result<()> {
         let line = format!("let-go {} upto={upto}\n", clock::wall_ns());
-        self.disk.write_all_at(&h.handle, h.end, line.as_bytes())?;
-        self.disk.sync_data(&h.handle)
+        self.disk.write_all_at(h, end, line.as_bytes())?;
+        self.disk.sync_data(h)
     }
 }
 

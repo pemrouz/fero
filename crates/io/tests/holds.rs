@@ -115,6 +115,21 @@ fn a_start_file_waits_for_the_first_log_file_s_name() {
 }
 
 #[test]
+fn two_takers_never_each_keep_one_group() {
+    row("two_takers_never_each_keep_one_group");
+}
+
+#[test]
+fn a_take_that_waits_for_group_1_gives_way_once_group_0_is_taken() {
+    row("a_take_that_waits_for_group_1_gives_way_once_group_0_is_taken");
+}
+
+#[test]
+fn a_folder_deleted_under_a_waiting_take_is_made_again() {
+    row("a_folder_deleted_under_a_waiting_take_is_made_again");
+}
+
+#[test]
 fn a_hold_half_made_is_never_judged_free() {
     row("a_hold_half_made_is_never_judged_free");
 }
