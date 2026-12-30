@@ -203,9 +203,9 @@ Only the latest copy's answer counts (`client-sessions.1`).
 | `retry` | goes again after the wait below; also for an ask behind its writer's own live call (`stream-numbers.16`) | the same |
 | `no-leader` | the same, to the member after the one that answered (`route-smart.2`) | the same |
 | `moved` | the leader is the address named (`route-smart.1`), and it goes at once, but on the line | the same |
-| `unknown` | goes again with the same number, after the wait below | final, a hole (`stream-numbers.14`) |
+| `unknown` | goes again with the same number, after the wait below | final, a hole (`stream-numbers.14`); with `retry`, asked anew after the same wait (2.6) |
 | any other refusal | rejects; a hole if it left no record | the same |
-| link lost | goes again at once, to the next guess | `unknown`, a hole |
+| link lost | goes again at once, to the next guess | `unknown`, a hole; with `retry`, asked anew at once |
 
 An answer that the ask cannot get is a link fault: `end`, `stale-attempt` or `empty`, a write's `done` with neither a version nor `skipped`, a mark's `done` with a version. Answers to different asks come in no promised order (V5-61): they are matched by session, stream and number.
 
@@ -258,11 +258,13 @@ A name on a lens that is not one of its verbs is a method call: an `ASK` of kind
 
 A call goes again only after an answer that says it was not taken (`retry`, `no-leader`, `moved`, `gap`), since a second copy could run it twice.
 
-**Its deadline** is 10 s (`CALL_MS`; `error-shape.3`). Past it the call ends `timeout`: outcome `refused` when no copy left, else `unknown`, with `cause` the last answer's code, or `unknown` when none came. Its number becomes a hole. A call whose every copy was answered "not taken" still ends with the outcome `unknown`, wider than the truth (7.2 item 12).
+**Its options**, after its argument ([METHODS.md](../spec/METHODS.md) pick 4), are a plain object of `timeout` and `retry: true`. Anything else in it is `bad-arg`, `once` too, which is not built yet: dropping it in silence would let a call meant once run twice. The client has no method table yet, so it sends any name and the server answers `no-such-method`.
+
+**`retry: true`** (`methods.11`, `methods.13`): a call lost with its server or its link is asked anew until its deadline. That is a new ask, of the session as it is then, with a new number and call id; the lost number is a hole, and the one handle ends with the last ask. The method may then run twice. An answer that says how the call went (`threw`, any refusal) ends it, as without `retry`; after a lost ask its outcome is `unknown` whatever the code, since the lost one may have run.
+
+**Its deadline** is its `timeout`, a Duration from 1 ms to 24 h, or 10 s (`CALL_MS`; `error-shape.3`). Past it the call ends `timeout`: outcome `refused` when no copy left, else `unknown`, with `cause` the last answer's code, or `unknown` when none came. Its number becomes a hole. A call whose every copy was answered "not taken" still ends with the outcome `unknown`, wider than the truth (7.2 item 12).
 
 **The call id.** Every write, mark and call takes its stream's next call id at issue, from 1 a life, and every copy carries it. A hint has 0. A method gets it as its idempotency key.
-
-A call takes no option yet: any key in its second argument (`once`, `retry`) is `bad-arg`. Dropping one in silence would let a call meant once run twice. The client has no method table yet, so it sends any name and the server answers `no-such-method`.
 
 ### 2.7 The session's lease and a lapse
 
@@ -511,7 +513,7 @@ An option or a form that is not built is refused at issue by name, never dropped
 | Code | For |
 |---|---|
 | `config` | an open's keys but `hosts`, `rendezvous`, `server: false`, `linger`, `connect` and `hold` |
-| `bad-arg` | `get`'s `fresh` (`get.3`'s other half); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; any call option; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
+| `bad-arg` | `get`'s `fresh` (`get.3`'s other half); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; a call's `once`; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
 | `bad-path` | a second loop over a link, or a loop over a link made with a callback; a write on the root; a call of the root lens itself; a key of one step where rows have two |
 | `no-such-method` | with no trip: `past`, `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens where every row is held, a server's handler's, an operator of plain data (`filter`, `map`, `group`, `sum` and the rest) |

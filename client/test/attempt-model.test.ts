@@ -1,10 +1,10 @@
 // The attempts against a plain model of the leaders (client DESIGN 2.4, 2.7). One client writes,
-// ties, batches, calls and runs `set(fn)` on a few keys, while its links drop, its dials fail, the
+// ties, batches, calls, calls with `retry` and runs `set(fn)` on a few keys, while its links drop, its dials fail, the
 // leaders move, its session lapses, its handle is closed, and asks and answers come late, in any
 // order, or not at all. The model keeps each stream's mark and kept answers as the kernel does, and
 // is written apart from the client on purpose. When the faults stop, each handle must have ended
 // once, with what the log says of it. `stream-numbers.1`, `.2`, `.9` and `.14`,
-// `client-sessions.7` and `route-smart.1` and `.2` each turn it red when switched off.
+// `client-sessions.7`, `route-smart.1` and `.2` and `methods.13` each turn it red when switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError } from '../src/error.ts'
@@ -20,13 +20,15 @@ import { type Any, type Got, type Reply, groupOfSlot, layout, MEMBERS, opened, p
 /** What the servers keep of one stream in one slot: its mark, its kept answers, and whether a call of it runs. */
 interface Table { mark: number, kept: Map<number, Reply>, live: boolean }
 
-/** One thing the app issued, and how it ended. */
-interface Issue { id: number, key: string, kind: 'write' | 'call' | 'fn', ends: number, ok: boolean, value: unknown }
+/** One thing the app issued, and how it ended; a call made with `retry` names its deadline, and when it ended. */
+interface Issue { id: number, key: string, kind: 'write' | 'call' | 'retry' | 'fn', until: number, at: number, ends: number, ok: boolean, value: unknown }
 
 const DISK_FULL = 71
 const LAPSED = 60
 /** The span a server ends a lease at. */
 const LEASE_MS = 3_000
+/** The longest tick. */
+const LONG = 2_000
 
 /** One run of `steps` steps from `seed`. */
 const run = async (seed: number, steps: number): Promise<void> => {
@@ -172,18 +174,21 @@ const run = async (seed: number, steps: number): Promise<void> => {
   const issue = (): void => {
     if (f === null) return
     const id = issues.length
-    const kind = one(['call', 'write', 'write', 'write', 'fn'] as const)
+    const kind = one(['call', 'retry', 'write', 'write', 'write', 'fn'] as const)
     const key = kind === 'fn' ? 'n0' : one(keys)
-    const x: Issue = { id, key, kind, ends: 0, ok: false, value: undefined }
+    const timeout = one([200, 5_000, 60_000])
+    const x: Issue = { id, key, kind, until: s.now + timeout, at: 0, ends: 0, ok: false, value: undefined }
     const form = below(4)
     issues.push(x)
     const h = kind === 'fn' ? f.set([key], (now: { c: number } | undefined) => ({ id, c: (now?.c ?? 0) + 1 }))
       : kind === 'call' ? (f.data as Any)[key].add({ id })
+      : kind === 'retry' ? (f.data as Any)[key].add({ id }, { retry: true, timeout })
       : form === 0 ? f.set([key], { id }, { while: 'session' })
       : form === 1 ? f.batch([{ key: [key], value: { id } }, { key: [key, 'more'], value: id }])
       : f.set([key], { id })
     const end = (ok: boolean) => (value: unknown): void => {
       x.ends++
+      x.at = s.now
       x.ok = ok
       x.value = value
     }
@@ -221,7 +226,10 @@ const run = async (seed: number, steps: number): Promise<void> => {
         c.table.live = false
         s.reply(c.got, { code: 0, result: { value: c.id } })
       }
-    } else s.tick(one([1, 10, 60, 300, 2_000]))
+    } else {
+      s.tick(one([1, 10, 60, 300, LONG]))
+      await settle()
+    }
     if (below(3) > 0) await go()
   }
 
@@ -251,11 +259,14 @@ const run = async (seed: number, steps: number): Promise<void> => {
   for (const x of issues) {
     const what = `seed ${seed}: ${x.kind} ${x.id}`
     assert.equal(x.ends, 1, `${what} ended ${x.ends} times`)
-    const took = x.kind === 'call' ? ran.get(x.id) ?? 0 : log.filter((l) => l.id === x.id).length
-    assert.ok(took <= 1, `${what} taken ${took} times`)
+    const call = x.kind === 'call' || x.kind === 'retry'
+    const took = call ? ran.get(x.id) ?? 0 : log.filter((l) => l.id === x.id).length
+    // One made with `retry` may run again after each loss, until its deadline, and ends by the tick past it.
+    if (x.kind === 'retry') assert.ok(x.at < x.until + LONG, `${what} ended ${x.at - x.until} ms past its deadline`)
+    else assert.ok(took <= 1, `${what} taken ${took} times`)
     if (x.ok) {
-      assert.equal(took, 1, `${what} done, and never taken`)
-      if (x.kind === 'call') assert.equal(x.value, x.id, what)
+      assert.ok(took >= 1, `${what} done, and never taken`)
+      if (call) assert.equal(x.value, x.id, what)
       else {
         const ack = (Array.isArray(x.value) ? x.value.at(-1) : x.value) as Ack
         assert.ok(ack.skipped === undefined, `${what} skipped`)
@@ -265,6 +276,8 @@ const run = async (seed: number, steps: number): Promise<void> => {
       const e = x.value
       if (!(e instanceof FeroError)) throw e
       if (e.outcome === 'refused') assert.equal(took, 0, `${what} refused ${e.code}, and taken`)
+      // A loss alone never ends a call made with `retry`: its deadline does, or its handle's close.
+      if (x.kind === 'retry') assert.notEqual(e.code, 'unknown', what)
     }
   }
   const fns = log.filter((l) => l.key === 'n0')

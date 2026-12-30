@@ -11,7 +11,7 @@ import { VERSION } from './codec/frame.ts'
 import { slotOfStep } from './codec/slot.ts'
 import { acksOf } from './batch.ts'
 import { type Behind } from './behind.ts'
-import { CALL_MS, MISPLACED, callTarget, pastDeadline, unknownIsFinal } from './call.ts'
+import { MISPLACED, asksAnew, callTarget, newNumber, pastDeadline, unknownIsFinal } from './call.ts'
 import { FeroError, NEVER_LEFT, refused } from './error.ts'
 import { Ack, Handle } from './handle.ts'
 import { type Key } from './key.ts'
@@ -59,6 +59,9 @@ export interface Ask {
   readonly items?: Attempt['items']
   /** What it asks, encoded once by the verb (`write-surface.2`). */
   readonly body: AskBody
+  /** How long a call has (`WRITE_MS` for a write to leave), and whether it is asked anew once lost. */
+  readonly timeout?: number
+  readonly retry?: boolean
   /** Called with the answer, after the handle. */
   readonly told?: Told | undefined
   /** A deriver's write whose `from` is a log entry: that entry's reader (`srchi-marks.13`). */
@@ -70,6 +73,12 @@ const tiedBody = (body: AskBody): boolean => body.kind === 'item' && body.tied =
 
 /** No steps: a write's head carries none, since its key rides its body. */
 const NONE: readonly never[] = []
+
+/** What names an ask made in `stream`: its next number in `resource`'s `slot` (none on the root), and its next call id. */
+const under = (stream: Stream, resource: string, slot: number | null): Pick<Attempt, 'stream' | 'number' | 'call' | 'life' | 'name'> => {
+  const call = ++stream.calls
+  return { stream, number: slot === null ? 0n : stream.take(resource, slot), call, life: stream.life, name: { stream: stream.id, call } }
+}
 
 /** The key an attempt's FeroError names: a batch's names none (spec/SURFACE.md 7.3 item 15). */
 const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
@@ -186,7 +195,7 @@ export class Attempts {
       kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body,
       rows: kind === 'call' ? key.rows : NONE, path: kind === 'call' ? key.path : NONE, key: key.text, items,
       name: { stream: stream.id, call },
-      resource: res.name, holder, made: now, queued: -1, place: null, copies: 0, state: 'line', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
+      resource: res.name, holder, until: now + (ask.timeout ?? WRITE_MS), retry: ask.retry === true, queued: -1, place: null, copies: 0, state: 'line', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
       // A log reader not open yet holds the writes made after its call to its selection (`changes.1`). Off, none waits.
       held: rule('changes.1', () => this.#reads.logs.holdOf(res.name, slot), null), reader: ask.reader,
       end: (ok, value) => {
@@ -310,11 +319,7 @@ export class Attempts {
       if (a.life === old.life) old.settle(a.resource, a.slot, a.number, true)
       if (a.state === 'grant') this.#unwait(a)
       if (a.state !== 'lease') this.#held++
-      a.stream = fresh
-      a.number = fresh.take(a.resource, a.slot)
-      a.call = ++fresh.calls
-      a.life = fresh.life
-      a.name = { stream: fresh.id, call: a.call }
+      Object.assign(a, under(fresh, a.resource, a.slot))
       a.wait = null
       a.state = this.#leased.has(fresh) ? 'new' : 'lease'
       if (a.state === 'new') this.#held--
@@ -380,7 +385,7 @@ export class Attempts {
       copy,
       // The call id, taken at issue: the same on every copy (SHAPES 7.5 field 19).
       callId: a.call,
-      timeLeft: a.kind === 'call' ? Math.max(0, Math.floor(a.made + CALL_MS - now)) : span,
+      timeLeft: a.kind === 'call' ? Math.max(0, Math.floor(a.until - now)) : span,
       stage: 0,
       rows: a.rows.slice(),
       path: a.path.slice(),
@@ -474,10 +479,9 @@ export class Attempts {
   tick(): void {
     const { now } = this.#net
     for (const a of this.#open) {
-      if (a.state === 'done') continue
-      if (a.kind === 'call') {
-        if (now - a.made >= CALL_MS) this.#end(a, false, pastDeadline(a), true)
-      } else if (!a.left && rule('admission-credits.2', () => now - a.made >= WRITE_MS, false)) {
+      if (a.state === 'done' || now < a.until) continue
+      if (a.kind === 'call') this.#end(a, false, pastDeadline(a), true)
+      else if (!a.left && rule('admission-credits.2', () => true, false)) {
         this.#end(a, false, refused('timeout', a.resource, { key: keyOf(a), attempt: a.name, hint: NEVER_LEFT, detail: 'never sent within 10 s' }), true)
       }
     }
@@ -606,10 +610,8 @@ export class Attempts {
         this.#again(a, ans.retryAfter ?? 0, onLine)
         return
       case UNKNOWN:
-        // A write goes again as one refused `retry` does (2.4, "The wait after `unknown`").
-        if (a.kind !== 'call') this.#again(a, 0, true)
-        else if (unknownIsFinal()) this.#end(a, false, refusal(a, ans, 'unknown'), true)
-        else this.#again(a, 0)
+        // Again as one refused `retry` goes (2.4, "The wait after `unknown`").
+        this.#lost(a, () => refusal(a, ans, 'unknown'), true)
         return
       case WRONG_CLUSTER:
         // An ask with no check names an id alone, and a server whose app has not opened it yet
@@ -625,9 +627,9 @@ export class Attempts {
         return
     }
     // Another refusal: block 90's codes may have committed; so may an earlier copy, when a refusal
-    // that adds no record (70 to 89, not now) answers a later one. `bad-shape` is logged on a
-    // resend, so it is final on any copy, as `conflict` is.
-    const outcome = (ans.code >= 90 && ans.code < 100) || (a.unsure && neverLogged(ans.code)) ? 'unknown' : 'refused'
+    // that adds no record (70 to 89, not now) answers a later one, and a call's lost ask, whatever
+    // answers a later one. `bad-shape` is logged on a resend, so it is final on any copy, as `conflict` is.
+    const outcome = (ans.code >= 90 && ans.code < 100) || (a.unsure && (a.kind === 'call' || neverLogged(ans.code))) ? 'unknown' : 'refused'
     this.#end(a, false, refusal(a, ans, outcome), leftOut(copy, a, ans.code))
   }
 
@@ -695,8 +697,7 @@ export class Attempts {
   /**
    * `link` is lost (2.4's last row). What waited on it while it dialed goes again as it was, to
    * the group's next guess, after 200 ms, no copy of it having been put. A write's copy out goes
-   * again at once to the group's next guess; a call's is final, `unknown`, and its number a hole
-   * (`stream-numbers.14`).
+   * again at once to the group's next guess, and a call's is lost with it (`#lost`).
    */
   lost(link: Link): void {
     for (const a of this.#open) {
@@ -708,10 +709,27 @@ export class Attempts {
     for (const { attempt: a, copy } of link.asks.values()) {
       if (a === null || a.state === 'done' || copy !== a.copies - 1) continue
       this.#elsewhere(a, link)
-      if (a.kind === 'call' && unknownIsFinal()) {
-        this.#end(a, false, new FeroError({ code: 'unknown', outcome: 'unknown', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'its link was lost after a copy left' }), true)
-      } else this.#again(a, 0)
+      this.#lost(a, () => new FeroError({ code: 'unknown', outcome: 'unknown', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'its link was lost after a copy left' }))
     }
+  }
+
+  /**
+   * `a`'s copy is lost with its server or its link: nobody can say whether it ran. A write goes
+   * again, as itself. A call ends with `error`, its number a hole (`stream-numbers.14`); or, made
+   * with `retry`, it is asked anew until its deadline: a new ask of the session now, under its next
+   * number and call id (`methods.11`, `.13`), which ends the same handle.
+   */
+  #lost(a: Attempt, error: () => Error, notNow = false): void {
+    if (a.kind !== 'call' || !unknownIsFinal()) return this.#again(a, 0, notNow)
+    if (!asksAnew(a)) return this.#end(a, false, error(), true)
+    if (!newNumber()) return this.#again(a, 0, notNow)
+    this.#end(a, false, null, true, true)
+    let { stream } = a
+    while (stream.after !== null) stream = stream.after
+    const b: Attempt = { ...a, ...under(stream, a.resource, a.slot), copies: 0, wait: null, unsure: true }
+    this.#open.push(b)
+    this.#goes(b, -1)
+    if (b.state === 'new') this.#again(b, 0, notNow)
   }
 
   /** `a`'s next copy does not go where `link` led: to the next guess at its group's leader, or a root call's next seed. */

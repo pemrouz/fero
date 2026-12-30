@@ -66,6 +66,8 @@ export class Stream {
   calls = 0
   /** Its count of lives: an attempt of an older life is ended, never sent under the new id. */
   life = 0
+  /** The session that took over at this one's lapse (2.7); null for the session now, and any other stream. */
+  after: Stream | null = null
   /** Told at each new life: the client ends the old life's open attempts. */
   onLife: (() => void) | null = null
   /** Asked before a new life takes `next` as its id: the client refuses an id one of its streams holds. */
@@ -271,6 +273,7 @@ export class Streams {
   renew(): Stream {
     const old = this.session
     this.session = this.add(new Stream(sessionId(), false))
+    old.after = this.session
     this.#past.push(old)
     return old
   }

@@ -205,11 +205,11 @@ export const textMs = (t: string, per: number, up = true): number | null => {
  * A `Duration` (API 3.1; spec/SURFACE.md 5.13 pick 12) in whole milliseconds, rounded up: a
  * number of milliseconds, or a text of a number and one of `ms`, `s`, `m`, `h` or `d`, its number
  * read as the type `Duration` takes it, by `Number()` ([`textMs`]), so `'1e3s'`, `'.5s'`, `'+1s'`,
- * `' 1s'` and `'0x10s'` are taken. From 1 to 2^53 − 1 ms once rounded; anything else, a negative
- * or `'NaNs'` among them, `bad-arg`, nothing sent. With `up` false it is rounded down, for a bound
- * the value as given must meet.
+ * `' 1s'` and `'0x10s'` are taken. From 1 to `most` ms once rounded; anything else, a negative
+ * or `'NaNs'` among them, is null. With `up` false it is rounded down, for a bound the value as
+ * given must meet.
  */
-export const durationOf = (resource: string, v: unknown, what = 'ttl', up = true): number | FeroError => {
+export const durationMs = (v: unknown, most: number, up = true): number | null => {
   let ms: number | null = null
   if (typeof v === 'number') {
     if (Number.isFinite(v) && v > 0) ms = up ? Math.ceil(v) : Math.floor(v)
@@ -217,11 +217,16 @@ export const durationOf = (resource: string, v: unknown, what = 'ttl', up = true
     const unit = UNIT.exec(v)
     if (unit !== null) ms = textMs(v.slice(0, unit.index), UNITS[unit[1] as string] as number, up)
   }
-  if (ms === null || ms < 1 || ms > TTL_MOST) {
-    return refused('bad-arg', resource, { detail: `a ${what} of ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : typeof v === 'number' ? String(v) : typeof v}`, hint: durationHint(what) })
-  }
-  return ms
+  return ms === null || ms < 1 || ms > most ? null : ms
 }
+
+/** What a refusal names of the value `v` given as a `what`. */
+export const named = (what: string, v: unknown): string =>
+  `a ${what} of ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : typeof v === 'number' ? String(v) : typeof v}`
+
+/** A `Duration` of up to 2^53 − 1 ms ([`durationMs`]); anything else is `bad-arg`, nothing sent. */
+export const durationOf = (resource: string, v: unknown, what = 'ttl', up = true): number | FeroError =>
+  durationMs(v, TTL_MOST, up) ?? refused('bad-arg', resource, { detail: named(what, v), hint: durationHint(what) })
 
 /**
  * `field-ttl` for a `ttl` or a `while` on a field write or a field batch item (`field-records.2`,

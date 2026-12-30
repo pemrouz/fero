@@ -772,7 +772,7 @@ The client's timers hold nothing, and a refused dial leaves no socket, so Node.j
 - **What does not:** a socket, or the client's own lease in `#sessions`, so an idle client lets its process end with nothing closed.
 - **The cost, taken by the owner:** a script that forgets to end its `connect()` never exits.
 
-A failed dial, or one not up after `DIAL_MS`, 5 s, goes to the next seed after `AGAIN_MS`, 200 ms. An open waits `connect.wait`, 10 s. A write never sent ends `timeout` after `WRITE_MS`, a call after `CALL_MS`, 10 s.
+A failed dial, or one not up after `DIAL_MS`, 5 s, goes to the next seed after `AGAIN_MS`, 200 ms. An open waits `connect.wait`, 10 s. A write never sent ends `timeout` after `WRITE_MS`, a call at its `timeout`, 10 s.
 
 A client that reaches a server before that server's app has opened the resource is answered `retry` after 100 ms when the dir holds its id, and `wrong-cluster` when not; the dir holds it, by HEAL 2.13's pick, when its journal held rows of it at boot and its app has not closed it since.
 

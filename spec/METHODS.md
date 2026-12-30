@@ -2,7 +2,7 @@
 
 Step A9 of the full API (slice 4), but for the method that acts alone, which is [STEPS.md](STEPS.md). It was section 2.7 of [SURFACE.md](SURFACE.md), whose words it uses. This page is the frame: what is not under **Built** is not built yet.
 
-**Built.** What runs today is slice 1's form ([server DESIGN](../server/DESIGN.md) 2.9): a handler is `(arg, ctx)`, `ctx` holds `at`, `data` and `batch`, and each of its writes lands on its own. A run that ends by an uncaught `FeroError` hands down that error's code and reason, so a caller two levels up sees why (`methods.10`). In a handler, reads, `connect`, `touch`, `set(fn)`, a write to a room of its own group and every call option are refused `bad-arg`.
+**Built.** What runs today is slice 1's form ([server DESIGN](../server/DESIGN.md) 2.9): a handler is `(arg, ctx)`, `ctx` holds `at`, `data` and `batch`, and each of its writes lands on its own. A run that ends by an uncaught `FeroError` hands down that error's code and reason, so a caller two levels up sees why (`methods.10`). In a handler, reads, `connect`, `touch`, `set(fn)` and a write to a room of its own group are refused `bad-arg`. Picks 1 to 4 below are built: a method's place and its name, `call()`, and a call's `timeout` and `retry` ([client DESIGN](../client/DESIGN.md) 2.6).
 
 ```ts
 const shop = await fero('shop', { methods: {
