@@ -179,6 +179,14 @@ export class Subs {
     s.next = null
     s.awaiting = cursor.length === 0 || sel.kind === 'read'
     s.lastTime = null
+    // A partition taken back behind the floor as it went again: it went elsewhere with its cursor
+    // (`subscribe.18`, `.20`), and now takes its fresh picture there, since no `DELTA` comes for
+    // another row of its slot. Both go in this drain: were the link lost between them, its next
+    // `SUB` would go with no cursor.
+    if (sel.kind === 'part' && !sel.ready && !s.awaiting) {
+      this.refresh(s)
+      this.send()
+    }
   }
 
   /** A `SUB`'s cursor: the selection's places in its group, the server's positions (`selection.2`); a read's floor. */

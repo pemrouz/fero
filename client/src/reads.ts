@@ -312,8 +312,9 @@ export class Reads {
    * new one's picture does (2.8): where it is behind the floor it is not ready until it gets
    * there. A whole waits as for its picture's floor (`need`): its `DELTA`s carry every record
    * of its groups. So does a partition that reads the whole's rows. A partition's own `SUB`
-   * carries its row's records alone, and the floor may be another row's of its slot: it takes
-   * a fresh picture, as one behind the floor goes again (`#floorPast`).
+   * carries its row's records alone, and the floor may be another row's of its slot: it
+   * takes a fresh picture, from its server where its `SUB` is out, else where it goes again to
+   * (`Subs`, `#go`).
    */
   #retake(sel: Whole | Part): void {
     if (!sel.ready) return
@@ -323,7 +324,7 @@ export class Reads {
     } else if (sel.sub === null || this.#floorPast({ slot: sel.slot, at: sel.places.get(sel.slot) ?? ZERO }) !== null) {
       sel.ready = false
       if (sel.sub === null) this.#coverReady(sel)
-      else this.#subs.refresh(sel.sub)
+      else if (sel.sub.on) this.#subs.refresh(sel.sub)
     }
   }
 
@@ -399,11 +400,7 @@ export class Reads {
   #linger(sel: Whole | Part): void {
     const ms = this.res.linger
     if (ms === 0 || !rule('share.2', on, false)) return this.#endSel(sel)
-    sel.linger = this.#net.after(ms, () => {
-      sel.linger = null
-      this.#endSel(sel)
-      this.#net.poke()
-    })
+    sel.linger = this.#net.after(ms, () => { sel.linger = null; this.#endSel(sel); this.#net.poke() })
     this.#told()
   }
 

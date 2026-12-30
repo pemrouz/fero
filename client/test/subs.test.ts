@@ -623,6 +623,45 @@ test('C6 a write that waits for its selection waits on through the selection\'s 
   }
 })
 
+/** A row key of another partition in `K`'s slot. */
+const MATE = Array.from({ length: 200_000 }, (_, i) => `m${i}`).find((k) => slot(k) === slot(K)) as string
+
+test('C6 a lingering partition whose link is lost, taken back behind the floor, goes again to another member with its cursor and takes a fresh picture there, whichever row of its slot set the floor (share.2; subscribe.18, .20, .25)', async () => {
+  for (const wrote of [K, MATE]) {
+    const { s, f } = await lingering(500)
+    s.put({ [K]: { n: 1 } })
+    const h = f.data[K].connect()
+    await h.ready
+    h.disconnect()
+    await settle()
+    const p0 = subOf(s, PARTITION, K)
+    s.auto.deltas = false
+    const w = f.set([wrote], { n: 2 })
+    await settle()
+    s.drop(p0.link)
+    await settle()
+    const got = keeper()
+    f.data[K].connect(got.fn)
+    await go(s)
+    assert.equal(got.got.length, 0, `${wrote}: behind the floor, the link waits`)
+    const before = s.subs.length
+    // Drain by drain: both `SUB`s go in one. Were the link lost between them, the next `SUB` would
+    // go with no cursor.
+    s.now += AGAIN_MS
+    s.client.tick(s.now)
+    for (let i = 0; i < 5 && s.subs.length === before; i++) s.turn()
+    assert.equal(s.subs.length - before, 2, `${wrote}: both in one drain`)
+    await go(s)
+    const [again, fresh, ...more] = s.subs.slice(before)
+    assert.ok(again !== undefined && fresh !== undefined && more.length === 0, `${wrote}: two SUBs`)
+    assert.notEqual(again.address, p0.address, `${wrote}: not the server whose link it lost`)
+    assert.ok(again.sub.cursor.length > 0, `${wrote}: with its cursor: its places stay`)
+    assert.deepEqual([fresh.address, fresh.sub.cursor.length, endsOf(s, again)], [again.address, 0, 1], `${wrote}: then a fresh picture there`)
+    assert.equal(await settled(w), true, `${wrote}: the write is told done`)
+    assert.deepEqual(got.got.map((x) => x.v), [{ n: wrote === K ? 2 : 1 }], `${wrote}: the first call shows the row as of the floor`)
+  }
+})
+
 test('C6 share.2 bites switched off: the END goes at the last disconnect', async () => {
   try {
     switchOff('share.2')
