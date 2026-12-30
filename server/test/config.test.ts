@@ -416,6 +416,32 @@ test('T4: a server reads the keys that tune it from any layer, each in its range
   isConfig(settings(BASE, sources(twice)), /holds one key twice, as spin\.us and spin\.us/)
 })
 
+test('T4: a client\'s open reads linger.ms and connect.wait from every layer and the name rung, each in its range; the call\'s own the client reads (spec/READS.md pick 15; 7.3 item 46)', () => {
+  const keys = (name: string, call: Record<string, unknown>, s: Sources): unknown => {
+    const c = openConfig(name, call, false, s)
+    return c instanceof FeroError ? c : c.keys()
+  }
+  assert.deepEqual(notError(keys('orders', {}, sources())), {}, 'none: the client\'s defaults')
+  assert.deepEqual(notError(keys('orders', { linger: { ms: 5 }, connect: { wait: '2s' } }, sources())), {}, 'the call\'s: the client reads them')
+  assert.deepEqual(notError(keys('orders', {}, sources({ env: { FERO_LINGER_MS: '0', FERO_CONNECT_WAIT: '2s' } }))), { linger: { ms: 0 }, connect: { wait: 2000 } })
+  const file = { files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt({ linger: { ms: 250 }, 'connect.wait': 30_000, orders: { linger: { ms: 7 } } }) } }
+  assert.deepEqual(notError(keys('items', {}, sources(file))), { linger: { ms: 250 }, connect: { wait: 30_000 } }, 'a file, nested and dotted')
+  assert.deepEqual(notError(keys('orders', {}, sources(file))), { linger: { ms: 7 }, connect: { wait: 30_000 } }, 'the name rung first')
+  assert.deepEqual(notError(keys('orders', { linger: { ms: 9 } }, sources({ ...file, argv: ['--fero.orders.linger.ms=60000', '--fero.connect.wait', '10m'] }))),
+    { linger: { ms: 60_000 }, connect: { wait: 600_000 } }, 'a flag over the call over the file')
+  assert.deepEqual(notError(keys('orders', { linger: { ms: 9 } }, sources(file))), { connect: { wait: 30_000 } }, 'the call over the file: the client reads its linger')
+  for (const [env, said] of [
+    [{ FERO_LINGER_MS: '60001' }, /linger\.ms "60001" from FERO_LINGER_MS: it must be a whole number of milliseconds from 0 to 60000/],
+    [{ FERO_LINGER_MS: '5ms' }, /linger\.ms "5ms" from FERO_LINGER_MS/],
+    [{ FERO_CONNECT_WAIT: '500' }, /connect\.wait "500" from FERO_CONNECT_WAIT: it must be a Duration from 100 ms to 10 minutes/],
+    [{ FERO_CONNECT_WAIT: '11m' }, /connect\.wait "11m" from FERO_CONNECT_WAIT/],
+  ] as const) isConfig(keys('orders', {}, sources({ env })), said)
+  const bad = (o: Record<string, unknown>): Sources => sources({ files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt(o) } })
+  isConfig(keys('orders', {}, bad({ linger: { ms: '5' } })), /linger\.ms "5" from the project.s fero\.opt\.ts .* it must be a whole number/)
+  isConfig(keys('orders', {}, bad({ connect: { wait: 50 } })), /connect\.wait 50 from the project.s fero\.opt\.ts .* it must be a Duration/)
+  isConfig(keys('orders', {}, sources({ argv: ['--fero.linger=5'] })), /the unknown option --fero\.linger/)
+})
+
 // ── T5, unknown names (`config-cascade.2`) ──────────────────────────────────────────────────
 
 test('T5: an unknown name in a flag, a variable or a file is config naming it, with the nearest key (config-cascade.2)', () => {
@@ -845,6 +871,25 @@ test('T8: a client\'s hosts from a variable or a flag pass over the call\'s rend
       assert.equal(await outcome(fero('items', { hosts: 'c:1', rendezvous: 'r:1' })), 'waiting', 'the flag\'s hosts are over the call\'s')
     })
     assert.deepEqual(seen.map((a) => a.slice(0, 2)), [['items', ['a:1']], ['items', ['f:1']]], 'each open\'s seeds are the layer\'s hosts')
+  } finally {
+    useClient(null)
+  }
+})
+
+test('T8: a client\'s reading keys from a variable or a flag reach its client, over the call\'s (spec/READS.md pick 15)', async () => {
+  const seen: unknown[][] = []
+  const client = { resource: (...a: unknown[]) => { seen.push(a); return { name: a[0] } }, listen: () => {} }
+  useClient(client as unknown as Client)
+  try {
+    sourcesSeam(sources({ env: { FERO_LINGER_MS: '0' }, argv: ['--fero.orders.connect.wait=2s'] }))
+    await aroundMain({}, async () => {
+      assert.equal(await outcome(fero('orders', { hosts: 'c:1', linger: { ms: 9 }, connect: { wait: 300 } })), 'waiting')
+      assert.equal(await outcome(fero('items', { hosts: 'c:1', linger: { ms: 9 }, connect: { wait: 300 } })), 'waiting')
+      assert.equal(await outcome(fero('stock', { hosts: 'c:1' })), 'waiting')
+      isConfig(await outcome(fero('totals', { hosts: 'c:1', linger: { ms: -1 } })), /linger\.ms -1/)
+    })
+    assert.deepEqual(seen.map((a) => [a[0], a[3]]), [['orders', { linger: 9, wait: 2000 }], ['items', { linger: 9, wait: 300 }], ['stock', { linger: 0, wait: 10_000 }]],
+      'orders\' flag over the call, the call over the variable, the variable over the default')
   } finally {
     useClient(null)
   }

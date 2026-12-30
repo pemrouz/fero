@@ -1,15 +1,17 @@
 // Subscriptions against the scripted server (client DESIGN 2.8, "How a subscription ends"): sent
 // again elsewhere with their cursors, the numbers a link keeps of them, and each end that stops
-// one for good. Each test goes red on the mistake it names.
+// one for good. Each test goes red on the mistake it names. Last, C6 (spec/READS.md pick 16): the
+// linger, a selection's END sent `linger.ms` after its last link ended.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AGAIN_MS } from '../src/net.ts'
 import { BACKPRESSURE, BAD_CURSOR, END_CODE, EXPIRED, MOVED, REDEPLOYED, RETRY, VIEW_TOO_BIG, codeName } from '../src/codec/code.ts'
 import { FeroError } from '../src/error.ts'
+import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { Writer } from '../src/codec/num.ts'
 import { ONE_READ, PARTITION, putDelta, putSnap } from '../src/codec/flow.ts'
 import { type LogRecord } from '../src/codec/record.ts'
-import { EPOCH_MS, frameOf, groupOfSlot, rejection, settle, settled, type Any, type ServerSub } from './script.ts'
+import { EPOCH_MS, Script, frameOf, groupOfSlot, opened, rejection, settle, settled, type Any, type ServerSub } from './script.ts'
 import { K, J, M, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, deltaOn, placeOf, plain } from './reading.ts'
 
 // ---- Sent again ----
@@ -376,4 +378,168 @@ test('a version past 2^53 or a number step in a key stops the subscription with 
     await settle()
     assert.equal(s.subs.length, n, bad)
   }
+})
+
+// ---- The linger (C6; `share.2`, spec/READS.md pick 16) ----
+
+const isCode = (e: unknown, code: string): boolean => e instanceof FeroError && e.code === code
+
+/** A script and a resource opened with `linger.ms` of `ms`. */
+const lingering = async (ms: number): Promise<{ s: Script, f: Any }> => {
+  const s = new Script()
+  const f: Any = await opened(s, 'orders', { hosts: ['a', 'b', 'c'], linger: { ms } } as Any)
+  return { s, f }
+}
+
+/** The ENDs the client sent for `sub`. */
+const endsOf = (s: Script, sub: ServerSub): number => s.ends.filter((e) => e.link === sub.link && e.end.sub === sub.sub.sub).length
+
+test('C6 a selection\'s END goes linger.ms after its last link ended, by the client\'s ticks, which due() names; its rows go then (share.2)', async () => {
+  for (const on of ['row', 'root'] as const) {
+    const { s, f } = await lingering(500)
+    s.put({ [K]: { n: 1 } })
+    const h = on === 'row' ? f.data[K].connect() : f.data.connect()
+    await h.ready
+    const subs = on === 'row' ? [subOf(s, PARTITION, K)] : [whole(s, 0), whole(s, 1)]
+    h.disconnect()
+    await settle()
+    assert.deepEqual(subs.map((x) => endsOf(s, x)), subs.map(() => 0), `${on}: no END at the last disconnect`)
+    assert.equal(await h.closed, undefined, `${on}: the link ended at once`)
+    assert.equal(s.client.due(), s.now + 500, `${on}: due() names the linger's end`)
+    s.tick(499)
+    await settle()
+    assert.deepEqual(subs.map((x) => endsOf(s, x)), subs.map(() => 0), `${on}: none before linger.ms`)
+    assert.deepEqual(s.client.reads.held('orders'), [K], `${on}: its rows stay while it lingers`)
+    s.tick(1)
+    await settle()
+    assert.deepEqual(subs.map((x) => endsOf(s, x)), subs.map(() => 1), `${on}: END at linger.ms`)
+    assert.deepEqual(s.client.reads.held('orders'), [], `${on}: its rows go with it`)
+    assert.equal(s.client.reads.live, 0)
+  }
+  // A get({ when }) lets go as a link does: the selection lingers (pick 8).
+  {
+    const { s, f } = await lingering(500)
+    s.put({ [K]: { n: 1 } })
+    assert.deepEqual(await f.data[K].get({ when: () => true }), { n: 1 })
+    await settle()
+    const sub = subOf(s, PARTITION, K)
+    assert.equal(endsOf(s, sub), 0, 'when: no END as it lets go')
+    s.tick(500)
+    await settle()
+    assert.equal(endsOf(s, sub), 1, 'when: END at linger.ms')
+  }
+  // linger.ms 0: the END goes at once.
+  const { s, f } = await lingering(0)
+  const h = f.data[K].connect()
+  await h.ready
+  h.disconnect()
+  await settle()
+  assert.equal(endsOf(s, subOf(s, PARTITION, K)), 1)
+})
+
+test('C6 a link made inside the linger takes the selection back with no trip; the selection then lingers again from its next last link (share.2)', async () => {
+  for (const on of ['row', 'field', 'root'] as const) {
+    const { s, f } = await lingering(500)
+    s.put({ [K]: { n: 1, m: 2 } })
+    const lens = (): Any => (on === 'row' ? f.data[K] : on === 'field' ? f.data[K].m : f.data)
+    const h = lens().connect()
+    await h.ready
+    h.disconnect()
+    s.tick(300)
+    await settle()
+    const [subs, lanes] = [s.subs.length, s.client.folds.lanes]
+    let calls = 0
+    const g = lens().connect(() => { calls++ })
+    assert.equal(await g.ready, g, `${on}: ready with no trip`)
+    assert.equal(s.subs.length, subs, `${on}: no SUB`)
+    assert.equal(calls, 1, `${on}: its first call, the picture`)
+    assert.deepEqual(on === 'root' ? g.value[K] : g.value, on === 'field' ? 2 : { n: 1, m: 2 }, `${on}: the rows it kept`)
+    s.tick(500)
+    await settle()
+    assert.equal(s.ends.length, 0, `${on}: the first linger's END never goes`)
+    s.put({ [K]: { n: 1, m: 3 } })
+    await settle()
+    assert.ok(s.client.folds.lanes > lanes, `${on}: the link is live`)
+    g.disconnect()
+    s.tick(499)
+    await settle()
+    assert.equal(s.ends.length, 0, `${on}: a new linger from the last link's end`)
+    s.tick(1)
+    await settle()
+    assert.ok(s.ends.length > 0, `${on}: END at its end`)
+  }
+})
+
+test('C6 close() ends a lingering selection at once; a stop ends a lingering one at once, and a live one with no linger (share.2)', async () => {
+  {
+    const { s, f } = await lingering(500)
+    const [h, g] = [f.data[K].connect(), f.data[J].connect()]
+    await h.ready
+    await g.ready
+    h.disconnect()
+    await settle()
+    assert.equal(s.client.reads.live, 2, 'K lingers')
+    await f.close()
+    await settle()
+    assert.equal(s.client.reads.live, 0, 'close(): the lingering and the live end at once')
+    const n = s.ends.length
+    s.tick(500)
+    await settle()
+    assert.equal(s.ends.length, n, 'no linger was left to end')
+  }
+  {
+    const { s, f } = await lingering(500)
+    const h = f.data[K].connect()
+    await h.ready
+    h.disconnect()
+    await settle()
+    assert.equal(s.client.reads.live, 1, 'it lingers')
+    const ss = subOf(s, PARTITION, K)
+    s.end(ss.link, { sub: ss.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+    await go(s)
+    assert.equal(s.client.reads.live, 0, 'a stop ends a lingering selection at once')
+    const n = s.subs.length
+    const g = f.data[K].connect()
+    await g.ready
+    assert.equal(s.subs.length, n + 1, 'a new link after it: a new SUB')
+    void g.closed
+    const gs = subOf(s, PARTITION, K)
+    s.end(gs.link, { sub: gs.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+    await go(s)
+    assert.equal(s.client.reads.live, 0, 'a stop of a live selection: it ends with its links, no linger')
+    const m = s.subs.length
+    f.data[K].connect()
+    await settle()
+    assert.equal(s.subs.length, m + 1, 'and a link after it makes a new SUB')
+  }
+})
+
+test('C6 a lingering selection is not held on purpose: get() never answers from it, a root get() is not-held, and no link watches (share.2)', async () => {
+  const { s, f } = await lingering(500)
+  s.put({ [K]: { n: 1 } })
+  const [h, w] = [f.data[K].connect(), f.data.connect()]
+  await h.ready
+  await w.ready
+  h.disconnect()
+  w.disconnect()
+  await settle()
+  assert.ok(s.client.reads.live > 0, 'they linger')
+  assert.equal(s.client.reads.watching(), false, 'no link watches')
+  const reads = s.subs.filter((x) => x.sub.selector === ONE_READ).length
+  assert.deepEqual(await f.data[K].get(), { n: 1 })
+  assert.equal(s.subs.filter((x) => x.sub.selector === ONE_READ).length, reads + 1, 'a row\'s get() makes its trip')
+  assert.ok(isCode(await rejection(f.data.get()), 'not-held'), 'a root get(): no whole is held')
+})
+
+test('C6 share.2 bites switched off: the END goes at the last disconnect', async () => {
+  try {
+    switchOff('share.2')
+    const { s, f } = await lingering(500)
+    const h = f.data[K].connect()
+    await h.ready
+    h.disconnect()
+    await settle()
+    assert.equal(endsOf(s, subOf(s, PARTITION, K)), 1, 'off: at once')
+    assert.ok(offHits() > 0)
+  } finally { switchAllOn() }
 })

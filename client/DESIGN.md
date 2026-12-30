@@ -84,7 +84,7 @@ One link an address (`links.1`), which carries every resource. The first message
 Refused at issue:
 
 - `bad-name`: a name that is empty, starts with `#`, is too long for a frame, or has no UTF-8 form.
-- `config`: both `hosts` and `rendezvous`; an empty list, or an address that is not text, in either; any key but those two and `server: false` (a server's keys and unknown ones alike).
+- `config`: both `hosts` and `rendezvous`; an empty list, or an address that is not text, in either; a reading key out of its form or range (below); any key but those, `server: false`, `linger` and `connect` (a server's keys and unknown ones alike).
 
 The steps (`open.2`):
 
@@ -108,6 +108,8 @@ A failed open is forgotten, so the next open of the name starts again.
 **The handle** is `{ name, data, set, remove, touch, batch, close }`, one an open. `close()` gives true the first time. It answers only this handle's writes and calls in flight, `closed`: outcome `unknown` once a copy left, else `refused`, and their numbers become holes (2.4). The resource ends with its last handle: its selections end, reads in flight reject `closed`, and a later write is `closed` at issue. Links close only with the client's last resource, closed or refused at its open; then `#sessions` is forgotten and the lease stops, and the next open starts as the first did (`open.6`).
 
 **Config.** The one reader of flags, variables and files is `server/config.ts`, never `client/`: a browser's cone names no Node module, so a browser reads its call alone. On Node `hosts` and `server` come from the first of a flag, the call, a variable, then a `fero.opt.ts` file, and in each layer but the call the resource's own name comes first (`--fero.orders.hosts`, `FERO_ORDERS_HOSTS`). A `false` for `server` on any rung keeps the resource a client, and a `true` above it is refused `config`. `FERO_CONFIG=off` gives the call alone. The project is read so too, at the open that starts the process's client ([SHELL](../spec/SHELL.md) 2.12); while that client runs, another project is refused `config` (`config-cascade.3`).
+
+**The reading keys** (spec/READS.md pick 15). `linger: { ms }` is how long a selection with no link stays subscribed (2.8): whole milliseconds from 0 to 60000, 1000 unless given. `connect: { wait }` is how long an open looks before it says who is missing: a Duration from 100 ms to 10 minutes, 10 s unless given; it is read and checked, and nothing waits on it yet. Anything else in either is `config`. A resource takes both at its first open; a later open of the name changes neither. On Node each comes from the first of a flag, the call, a variable, then a file, as `hosts` does, the resource's own name first in each layer but the call (`--fero.orders.linger.ms`, `FERO_ORDERS_LINGER_MS`). The names, defaults and ranges are SURFACE 7.3 item 46's lean, in `opening.ts` (`KEYS`, `lingerOf`, `waitOf`).
 
 **Finding** (`find.ts`, [HEAL](../spec/HEAL.md) 2.13). With no `hosts`, a resource's seeds come from a directory: its `rendezvous` addresses (`127.0.0.1:3376` unless given) are dialed in turn as role directory, each link's `HELLO` must name the role directory and no project, and one `LOOKUP` asks for the name. The `LISTING`'s addresses are the seeds, in order. The first lookup goes at once; after a listing of none or a lost link, as one that gave no listing in 5 s is taken to be, the next waits 100 ms, then twice the last, at most 5 s, and never gives up (`soft-directory.10`). A link to a directory closes once no lookup waits on it. A check answered `wrong-cluster`, or naming another id than the first check gave (`soft-directory.13`), drops its address; once every listed one is dropped, the client looks up again. Once a check is answered, the members it names are the seeds, and a lookup goes again only when each has failed since, while they are still tried (`soft-directory.9`). With `hosts`, a hint goes to those then, after 200 ms, if one of them is no member it knows: a server just started names itself alone, and its group may have other members by the time it dies. An attempt's answer whose check names another id is a fault of its link.
 
@@ -275,7 +277,7 @@ The lease stops at the client's last `close()`. On the line there is none unless
 
 ### 2.8 The live link: the client's half
 
-Every `connect` on the same whole resource, or on the same partition, shares one selection, by a count of links (`hold.1`). The last `disconnect` ends it with an `END` (`subscribe.27`), with no linger, and the rows no other selection holds go. A `connect` after that takes a fresh picture.
+Every `connect` on the same whole resource, or on the same partition, shares one selection, by a count of links (`hold.1`). The last `disconnect` ends it with an `END` (`subscribe.27`) `linger.ms` later, by the client's ticks, so `due()` names it, and the rows no other selection holds go then (`share.2`; spec/READS.md pick 16). A link made in that time takes the selection back with no trip, its picture the rows kept, and the selection lingers again after its next last link. A lingering selection is not held on purpose: `get()` never answers from it, a root `get()` is `not-held`, and no link watches. `close()` ends it at once, and so does a stop. With `linger.ms` 0 the `END` goes at once. A `connect` after the `END` takes a fresh picture.
 
 | Selection | Its `SUB`s |
 |---|---|
@@ -316,7 +318,7 @@ For each record, against its slot's cursor (`selection.3`):
 | `moved` | the same, at the address it names |
 | `end`, `bad-cursor`, `expired` (`subscribe.22`), `redeployed`, `view-too-big`; a refused check; a version past 2^53; a number step in a key | stops: its selection's links end with the code, or `ended` with none |
 
-A cursor is each slot's position as the server gave it, never a count of what came (`selection.2`). A lost link is never read as `expired` (`subscribe.21`). A stop ends its selection's links for its reason: `closed`, and `ready` if the picture had not come, reject with the code, or with `ended` for a stop with no code of its own (`connect.8`; SURFACE 7.3 item 47's lean), and its named fault line is printed once, where some link never had `closed` read (`connect.7`). With its last link the selection ends, as at a last `disconnect()`: `END` on its other subscriptions, the rows no one holds let go, what a whole covered subscribed again (`selection.5`). A later `connect` is a new selection.
+A cursor is each slot's position as the server gave it, never a count of what came (`selection.2`). A lost link is never read as `expired` (`subscribe.21`). A stop ends its selection's links for its reason: `closed`, and `ready` if the picture had not come, reject with the code, or with `ended` for a stop with no code of its own (`connect.8`; SURFACE 7.3 item 47's lean), and its named fault line is printed once, where some link never had `closed` read (`connect.7`). With its last link the selection ends at once, with no linger: `END` on its other subscriptions, the rows no one holds let go, what a whole covered subscribed again (`selection.5`). A later `connect` is a new selection.
 
 #### The link's credit
 
@@ -498,7 +500,7 @@ An option or a form that is not built is refused at issue by name, never dropped
 
 | Code | For |
 |---|---|
-| `config` | an open's keys but `hosts` and `server: false` |
+| `config` | an open's keys but `hosts`, `rendezvous`, `server: false`, `linger` and `connect` |
 | `bad-arg` | `get`'s `fresh` (`get.3`'s other half); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; any call option; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
 | `bad-path` | a second loop over a link, or a loop over a link made with a callback; a write on the root; a call of the root lens itself; a key of one step where rows have two |

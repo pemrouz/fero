@@ -15,6 +15,7 @@ import { Routes } from './route.ts'
 import { AGAIN_MS, type Net } from './net.ts'
 import { type Selections } from './select.ts'
 import { type Finder, Seeds } from './find.ts'
+import { type Keys } from './opening.ts'
 
 /** The system resource whose hint rides beside a client's first open. */
 export const SESSIONS = '#sessions'
@@ -37,6 +38,9 @@ export interface Resource {
   told: boolean
   /** Its handles not closed: the resource ends at its last (`open.6`). */
   handles: number
+  /** Its reading keys, in ms, from its first open (opening.ts): `linger.ms` and `connect.wait`. */
+  readonly linger: number
+  readonly wait: number
   closed: boolean
   /**
    * Its method table's names, empty while none is known: a client's plain write and bare mark
@@ -101,9 +105,9 @@ export class Opens {
   apps(): Resource[] { return [...this.#resources.values()].filter((r) => r.name !== SESSIONS) }
 
   /** Opens `name` on its `hosts`, or, with none, through `rendezvous`: its hint goes at the next drain. */
-  add(name: string, hosts: readonly string[], rendezvous: readonly string[]): Resource {
+  add(name: string, hosts: readonly string[], rendezvous: readonly string[], keys: Keys): Resource {
     const seeds = new Seeds(name, hosts, rendezvous, this.#net.now)
-    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, handles: 0, closed: false, methods: [], listeners: [] }
+    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, handles: 0, closed: false, methods: [], listeners: [], linger: keys.linger, wait: keys.wait }
     this.#resources.set(name, res)
     this.#finder.add(seeds)
     this.#hint(res, null)

@@ -39,6 +39,7 @@ import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
 import { isFn } from './lens.ts'
 import { AGAIN_MS, type Net, Timers } from './net.ts'
+import { KEYS } from './opening.ts'
 import { Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
@@ -209,14 +210,14 @@ export class Client {
    * is open already. At the client's first open, `#sessions`' hint goes beside its own, to the
    * same seed, or found as it is found (2.2 step 2).
    */
-  resource(name: string, hosts: readonly string[], rendezvous: readonly string[] = []): Resource {
+  resource(name: string, hosts: readonly string[], rendezvous: readonly string[] = [], keys = KEYS): Resource {
     const had = this.#opens.get(name)
     if (had !== undefined) return had
     this.#ended = false
-    const res = this.#opens.add(name, hosts, rendezvous)
+    const res = this.#opens.add(name, hosts, rendezvous, keys)
     if (hosts.length === 0) this.#finds = true
     if (this.#opens.get(SESSIONS) === undefined) {
-      this.#opens.add(SESSIONS, hosts, rendezvous)
+      this.#opens.add(SESSIONS, hosts, rendezvous, KEYS)
       // The lease's register, beside `#sessions`' hint (2.7).
       if (this.#lease !== null) this.#leaseRegister()
     }

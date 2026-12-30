@@ -113,6 +113,35 @@ test('server: false, hosts and rendezvous are taken; any other key, both lists, 
   assert.equal(await codeOf(open('#sessions', { hosts: 'a' }, s.client)), 'bad-name')
 })
 
+test('the reading keys: linger: { ms } and connect: { wait } in the call, each in its range, else config; left out, 1000 ms and 10 s; the first open of a name sets them (spec/READS.md pick 15; 7.3 item 46)', async () => {
+  const s = new Script()
+  await opened(s, 'orders', { hosts: 'a', linger: { ms: 250 }, connect: { wait: '2s' } })
+  const res = s.client.resource('orders', [])
+  assert.deepEqual([res.linger, res.wait], [250, 2000])
+  await opened(s, 'orders', { hosts: 'a', linger: { ms: 9 } })
+  assert.deepEqual([s.client.resource('orders', []).linger], [250], 'a later open keeps the first open\'s')
+  await opened(s, 'items', { hosts: 'a' })
+  const items = s.client.resource('items', [])
+  assert.deepEqual([items.linger, items.wait], [1000, 10_000], 'the defaults')
+  for (const [ms, wait] of [[0, 100], [60_000, 600_000], [undefined, '10m'], [1, '100ms']] as const) {
+    const t = new Script()
+    await opened(t, 'x', { hosts: 'a', linger: { ms }, connect: { wait } } as never)
+    const r = t.client.resource('x', [])
+    assert.deepEqual([r.linger, r.wait], [ms ?? 1000, typeof wait === 'number' ? wait : wait === '10m' ? 600_000 : 100])
+  }
+  for (const [opts, said] of [
+    [{ linger: 5 }, /linger 5: it must be \{ ms \}/], [{ linger: { ms: 5, n: 1 } }, /linger object: it must be \{ ms \}/],
+    [{ linger: { ms: -1 } }, /linger\.ms -1: it must be a whole number of milliseconds from 0 to 60000/], [{ linger: { ms: 60_001 } }, /linger\.ms 60001/],
+    [{ linger: { ms: 1.5 } }, /linger\.ms 1\.5/], [{ linger: { ms: '5' } }, /linger\.ms "5"/],
+    [{ connect: { wait: 99 } }, /connect\.wait 99: it must be a Duration from 100 ms to 10 minutes/], [{ connect: { wait: '11m' } }, /connect\.wait "11m"/],
+    [{ connect: { wait: '500' } }, /connect\.wait "500"/], [{ connect: 'soon' }, /connect "soon": it must be \{ wait \}/],
+  ] as const) {
+    const e = await open('other', { hosts: 'a', ...opts } as never, s.client).then(() => null, (x: unknown) => x)
+    assert.ok(e instanceof FeroError && e.code === 'config', JSON.stringify(opts))
+    assert.match(e.message, said, JSON.stringify(opts))
+  }
+})
+
 test('an open with no client is a named fault; useClient names the process\'s client', async () => {
   useClient(null)
   await assert.rejects(open('orders', { hosts: 'a' }), /no client runs in this process yet/)

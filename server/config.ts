@@ -25,6 +25,7 @@ import path from 'node:path'
 import { rule } from '../client/src/rule.ts'
 import { crc32 } from '../client/src/codec/crc.ts'
 import { FeroError, refused } from '../client/src/error.ts'
+import { lingerOf, waitOf } from '../client/src/opening.ts'
 import type { Settings } from './line.ts'
 import { readOpt } from './opt-file.ts'
 
@@ -120,6 +121,8 @@ const ROWS: Readonly<Record<string, Row>> = Object.assign(Object.create(null) as
   'link.threads': { layers: 'fcep', rung: false, why: 'this process\'s link threads carry every resource it serves' },
   'spin.us': { layers: 'fcep', rung: false, why: 'this process\'s kernel threads serve every resource it serves' },
   'write.grant': { layers: 'fcep', rung: false, why: 'this process\'s kernel threads serve every resource it serves' },
+  'linger.ms': { layers: 'fcep', rung: true, why: '' },
+  'connect.wait': { layers: 'fcep', rung: true, why: '' },
 })
 const KEYS = Object.keys(ROWS)
 const isKey = (k: string): boolean => Object.hasOwn(ROWS, k)
@@ -554,6 +557,15 @@ const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
       const n = typeof v === 'string' && text && /^\d{1,3}$/.test(v) ? Number(v) : v
       return Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= 512 ? { ok: n } : { why: 'it must be a whole number of writes from 1 to 512' }
     }
+    case 'linger.ms': {
+      const n = lingerOf(typeof v === 'string' && text && /^\d{1,5}$/.test(v) ? Number(v) : v)
+      return typeof n === 'number' ? { ok: n } : { why: n }
+    }
+    case 'connect.wait': {
+      // A Duration's text, as a flag or a variable gives it, or a number of milliseconds.
+      const n = waitOf(v)
+      return typeof n === 'number' ? { ok: n } : { why: n }
+    }
     case 'server':
       if (v === true || (text && (v === 'true' || v === '1'))) return { ok: true }
       if (v === false || (text && (v === 'false' || v === '0'))) return { ok: false }
@@ -582,6 +594,8 @@ const HOW: Readonly<Record<string, string>> = {
   'link.threads': 'the threads that carry this server\'s sockets: 1, 2 or 4',
   'spin.us': 'how long a kernel thread spins before it parks, in whole microseconds: 0 for none, at most 1000',
   'write.grant': 'the most writes a group grants a client at a time, from 1 to 512',
+  'linger.ms': 'how long a selection with no link stays subscribed, in whole milliseconds: 0 for none, at most 60000',
+  'connect.wait': 'how long an open looks before it says who is missing: a Duration from 100 ms to 10 minutes',
 }
 
 /** Nothing gave a project, a folder included. */
@@ -778,6 +792,11 @@ export interface OpenConfig {
   seeds(own?: string): { readonly hosts: readonly string[] } | { readonly rendezvous: string } | undefined | FeroError
   /** Those of the process's `keys` the call gives, each as the layers settle it (pick 9). */
   given(keys: readonly string[]): Given | FeroError
+  /**
+   * A client's reading keys from a flag, a variable or a file, the name rung first, as the open
+   * passes them on (spec/READS.md pick 15); the call's own the client reads, so none is here.
+   */
+  keys(): { readonly linger?: { readonly ms: number }, readonly connect?: { readonly wait: number } } | FeroError
   /** The project of a client this open starts. */
   project(): string | FeroError
   /** What a server this open starts runs with; its project is `running`, this process's client's, when there is one. */
@@ -830,6 +849,18 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
         const v = key === 'project' ? projectOn(read, call, resource, takenOf) : named(key, read, call, resource)
         if (v instanceof FeroError) return v
         out[key] = v
+      }
+      return out
+    },
+    keys: () => {
+      const out: Record<string, unknown> = {}
+      for (const key of ['linger.ms', 'connect.wait']) {
+        const f = take(read, call, key, rung)
+        if (f === undefined || f.from === 'call') continue
+        const v = checked(key, f, resource)
+        if (v instanceof FeroError) return v
+        const [a, b] = key.split('.') as [string, string]
+        out[a] = { [b]: v }
       }
       return out
     },

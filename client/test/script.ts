@@ -656,8 +656,12 @@ export const slotOfAsk = (a: Ask): number => {
   return item.kind === 'mark' ? item.slot : slotOfStep(item.write.change.rows[0] as string)
 }
 
-/** Opens `name` on the script's client, and pumps it until the open's hints are answered. */
-export const opened = async (s: Script, name = 'orders', opts: OpenOptions = { hosts: ['a', 'b', 'c'] }): Promise<Opened> => {
+/**
+ * Opens `name` on the script's client, and pumps it until the open's hints are answered. By
+ * default a selection does not linger, so a test that ends its last link sees the `END` at once;
+ * the linger's own tests give `linger.ms` (subs.test.ts, C6).
+ */
+export const opened = async (s: Script, name = 'orders', opts: OpenOptions = { hosts: ['a', 'b', 'c'], linger: { ms: 0 } }): Promise<Opened> => {
   const p = open(name, opts, s.client)
   s.pump()
   return p

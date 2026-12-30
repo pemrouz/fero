@@ -1,7 +1,27 @@
 // What a client's open (index.ts) and a server's (server/open.ts) check the same way: the name,
-// and the options that ask for a server (`open.1`).
+// the options that ask for a server (`open.1`), and the reading keys' values, which the config
+// reader (server/config.ts) and a browser's open, its call alone, read alike.
 import { type FeroError, refused } from './error.ts'
 import { pastCap } from './size.ts'
+import { durationOf } from './write.ts'
+
+/**
+ * A resource's reading keys (spec/READS.md pick 15, 7.3 item 46's lean), in milliseconds: how
+ * long a selection with no link stays subscribed (`linger.ms`), and how long an open looks
+ * before it says who is missing (`connect.wait`). The first open of a name sets them.
+ */
+export interface Keys { readonly linger: number, readonly wait: number }
+export const KEYS: Keys = Object.freeze({ linger: 1000, wait: 10_000 })
+
+/** `linger.ms`: whole milliseconds from 0, the `END` at once, to 60,000; else why not. */
+export const lingerOf = (v: unknown): number | string =>
+  Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= 60_000 ? v as number : 'it must be a whole number of milliseconds from 0 to 60000'
+
+/** `connect.wait`: a Duration from 100 ms to 10 minutes, as milliseconds; else why not. */
+export const waitOf = (v: unknown): number | string => {
+  const ms = durationOf('', v)
+  return typeof ms === 'number' && ms >= 100 && ms <= 600_000 ? ms : 'it must be a Duration from 100 ms to 10 minutes, as 10000 or \'10s\''
+}
 
 /** The options that make an open a server's; on a client's open each is refused `config`. */
 export const SERVER_KEYS: readonly string[] = ['listen', 'dir', 'data', 'copies', 'standbys', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape']

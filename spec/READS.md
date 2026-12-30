@@ -12,11 +12,12 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 - a server's own main thread asks a fresh point (call 9, server DESIGN 2.13);
 - a one-time read follows `END moved` to its `where`, and `retry` and a lost link to another member (`reads.ts`);
 - `at(...keys)` (`lens.4`), and a step into an array by a name refused `bad-path` where it is read (`lens.6`), by `get()`, by a link, whose `ready` and `closed` reject, and by a loop's turn (pick 23);
-- `get`'s one option reader, `get.ts`'s `getArgs`, with `signal` and `timeout` (pick 7), and `get({ when })` (`get.4`; pick 8 but the linger);
+- `get`'s one option reader, `get.ts`'s `getArgs`, with `signal` and `timeout` (pick 7), and `get({ when })` (`get.4`; pick 8);
 - how a link ends, `ends.ts` (`link-ends.2`, `.3`, `.5`; pick 12), which `changes()` and a waiting `get()` take too;
 - `closed` and `ready` (`connect.7`, `.8`, `.10`; pick 10, 7.3 item 47 as its lean): a stop ends its links with its code, or `ended`, and the selection with its last;
 - the loop over `connect()` (`connect.4`; pick 9), the link's own callback in `connect.ts`: one commit kept as it came, more merged a row when the turn is made, a microtask after the call that it waits for;
-- ended reads (`link-ends.7`; pick 13): `h.value` after the end, and a read through the root's view taken before, throw `ended`; the view, `View` in `reads.ts`, is the link's own.
+- ended reads (`link-ends.7`; pick 13): `h.value` after the end, and a read through the root's view taken before, throw `ended`; the view, `View` in `reads.ts`, is the link's own;
+- the linger (`share.2`'s first half; pick 16), in `reads.ts`: a selection's `END` by the client's ticks, a link inside it with no trip, `close()` and a stop at once; and the keys' reader (pick 15), the names, defaults and ranges 7.3 item 46's lean in `opening.ts`, `server/config.ts` reading the layers on Node.
 
 **What each rule needs.** Each id was looked for in the code; where it has no site, nothing of it is built.
 
@@ -24,7 +25,7 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 |---|---|---|---|
 | `get.3` | `{ fresh: true }` sent to the partition's leader | the version half | A7b; in a handler, A9 |
 | `raft-readindex.4` | a fresh read answered only once the leader's fold has reached the read's index | no site (the port's host list names it) | A7b |
-| `get.4` | `{ when }`: hold the partition until the test passes, read, let go; signal or timeout give `aborted` | all but the linger: a wait lets go at once (pick 16) | A7a, the linger at step 9 |
+| `get.4` | `{ when }`: hold the partition until the test passes, read, let go; signal or timeout give `aborted` | all of pick 8, the linger after it too | A7a |
 | `lens.4`, `.6` | `at(...keys)`; an array stepped into by a name is `bad-path` when read | both, by `get()`, a link and a loop | A7a |
 | `state-rule.1` | one rule for every state form | `moved` (`fold.ts`), which a callback, `get({ when })` and the loop ask | `past`'s form, A13 |
 | `connect.4` | a loop over `connect()` | all of pick 9 | A7a |
@@ -32,9 +33,9 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 | `link-ends.2`, `.3`, `.5` | ends safe twice; `until`'s kinds; one listener a signal or a target | all three, in `ends.ts`, for a link, a loop, `changes()` and a `get()` that waits | A7a |
 | `link-ends.6` | the line in development | nothing | A7a, once 7.3 item 45 is answered; the browser's, A12 |
 | `link-ends.7` | `ended` for a read after the link's end | on a row, a field and the root, through `h.value` and the root's view | a partition's view where keys have two steps, with 7.3 item 22: a room's link gives its room frozen today, no view |
-| `share.2`, `.3` | the linger; a hold as a size | nothing: the unsubscribe goes at once | A7a |
+| `share.2`, `.3` | the linger; a hold as a size | the linger (`share.2`): at its end the rows go | A7a, the size at step 12 |
 | `line.1`, `.2` | only plain data left of `connect()`; `not-held` for an operator over rows not held | every root operator `no-such-method` | A7a; served views, slice 5 |
-| `open.3`, `.4` | `hold: 'all'`; `connect.wait` | nothing | A7a |
+| `open.3`, `.4` | `hold: 'all'`; `connect.wait` | `connect.wait` read and checked; nothing waits on it | A7a, at step 10 |
 | `open.5` | `config-differs` for a resource key unlike the stored one | nothing | slice 2's settings record |
 | `selection.6` | a read over every row waits while a group is down; health names it | nothing | A7a the wait; health, A10 (`f.cluster`) |
 | `subscribe.35` | `bad-cursor` for a bad text, another resource or incarnation, an older slot epoch; `retry` for a newer one | the text, another resource and another incarnation, on the client | A7a `flow`'s half (pick 21); epochs, slice 3 |

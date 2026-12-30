@@ -64,6 +64,8 @@ class Stopped extends Error {
 interface Base {
   readonly reads: Reads
   holds: number
+  /** While it lingers, its last link ended: the drop of the timer that ends it (`share.2`). */
+  linger: (() => void) | null
   ready: boolean
   readonly links: Set<LiveLink>
   /** Its count of commits: only `selection.2`'s off form reads it. */
@@ -212,6 +214,9 @@ export class Reads {
       sel = share && had !== undefined && !had.done ? had : this.#newPart(key)
     }
     sel.holds++
+    // Inside its linger it is taken back, with no trip.
+    sel.linger?.()
+    sel.linger = null
     const link = new LiveLink(this.#source(sel), path, fn)
     sel.links.add(link)
     // Its ends first: one that has come ends it before its picture, held here or not (`connect.10`).
@@ -224,7 +229,7 @@ export class Reads {
   #newWhole(): Whole {
     const { routes } = this.res
     if (routes === null) throw new Error('fero: a selection before its resource\'s layout is known')
-    const w: Whole = { kind: 'whole', reads: this, holds: 0, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), subs: new Map(), has: new Set(), left: new Map() }
+    const w: Whole = { kind: 'whole', reads: this, holds: 0, linger: null, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), subs: new Map(), has: new Set(), left: new Map() }
     this.#whole = w
     for (const g of routes.groups()) w.subs.set(g, this.#subs.open(w, g))
     return w
@@ -235,7 +240,7 @@ export class Reads {
     if (routes === null) throw new Error('fero: a selection before its resource\'s layout is known')
     const slot = slotOfText(key)
     const group = routes.groupOf(slot)
-    const p: Part = { kind: 'part', reads: this, key, slot, group, holds: 0, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), sub: null }
+    const p: Part = { kind: 'part', reads: this, key, slot, group, holds: 0, linger: null, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), sub: null }
     this.#parts.set(key, p)
     // Inside a live whole, no SUB of its own (`selection.4`). Off, it sends its own.
     if (rule('selection.4', () => this.#covers(group), false)) this.#coverReady(p)
@@ -289,12 +294,15 @@ export class Reads {
    * when none holds it.
    */
   holding(key: string, slot: number): { at: Parts | null } | null {
-    // A number step's text names no partition: its slot is not the text's.
+    // A number step's text names no partition: its slot is not the text's. A lingering
+    // selection holds nothing on purpose (`share.2`), but a live partition reads a lingering
+    // whole's rows.
     const p = this.#parts.get(key)
-    if (p !== undefined && p.slot === slot && !p.done && p.sub !== null) return { at: p.ready ? p.places.get(slot) : null }
+    const mine = p !== undefined && p.slot === slot && !p.done && p.holds > 0
+    if (mine && p.sub !== null) return { at: p.ready ? p.places.get(slot) : null }
     const w = this.#whole
     const g = this.res.routes?.groupOf(slot)
-    if (w === null || w.done || g === undefined) return null
+    if (w === null || w.done || g === undefined || (w.holds === 0 && !mine)) return null
     return { at: w.has.has(g) ? w.places.get(slot) : null }
   }
 
@@ -353,13 +361,37 @@ export class Reads {
 
   // ---- A selection's end ----
 
-  /** A link ended: at the selection's last, it ends (`subscribe.27`). */
+  /** A link ended: at the selection's last, it lingers, then ends (`subscribe.27`). */
   #drop(sel: Whole | Part, link: LiveLink): void {
     if (!sel.links.delete(link)) return
     sel.holds--
     // Off, the last disconnect sends no END and the selection stays.
-    if (sel.holds <= 0) rule('subscribe.27', () => { this.#endSel(sel) })
+    if (sel.holds <= 0) rule('subscribe.27', () => { this.#linger(sel) })
     this.#net.poke()
+  }
+
+  /**
+   * The selection's `END` goes `linger.ms` later, on the client's ticks, so a link made inside
+   * that time takes it back with no trip (`share.2`; spec/READS.md pick 16); with 0, at once.
+   * Off, at once. A root `get()` that waits is told now: the whole is held on purpose no more.
+   */
+  #linger(sel: Whole | Part): void {
+    const ms = this.res.linger
+    if (ms === 0 || !rule('share.2', on, false)) return this.#endSel(sel)
+    sel.linger = this.#net.after(ms, () => {
+      sel.linger = null
+      this.#endSel(sel)
+      this.#net.poke()
+    })
+    this.#told()
+  }
+
+  /** A lingering selection ends at once: at a stop and at the resource's end. */
+  #endNow(sel: Whole | Part | null | undefined): void {
+    if (sel?.linger == null) return
+    sel.linger()
+    sel.linger = null
+    this.#endSel(sel)
   }
 
   /** Ends a selection: `END` on each subscription, the rows no one holds removed, what it covered subscribed again. */
@@ -400,6 +432,8 @@ export class Reads {
   end(): void {
     for (const p of [...this.#parts.values()]) for (const l of [...p.links]) l.end('close')
     if (this.#whole !== null) for (const l of [...this.#whole.links]) l.end('close')
+    for (const p of [...this.#parts.values()]) this.#endNow(p)
+    this.#endNow(this.#whole)
     for (const [read, s] of [...this.#onetime]) {
       this.#subs.close(s, 'ended', true)
       this.#onetime.delete(read)
@@ -541,7 +575,7 @@ export class Reads {
    */
   #rootRead(): 'answer' | 'wait' | 'none' {
     const w = this.#whole
-    if (w === null || w.done || !w.ready) return 'none'
+    if (w === null || w.done || !w.ready || w.holds === 0) return 'none'
     return this.positions.reached(w.places) ? 'answer' : 'wait'
   }
 
@@ -970,6 +1004,8 @@ export class Reads {
       let unread = false
       for (const l of [...sel.links]) if (l.fail(reason)) unread = true
       if (says(unread)) this.#net.fault(-1, e)
+      // A stopped selection does not linger.
+      this.#endNow(sel)
     }
     this.#told()
   }
