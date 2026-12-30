@@ -19,7 +19,7 @@ import { check, checkTrace, isDone, sealLost } from '../view.ts'
 import { ROOT, type Threads } from '../wasm.ts'
 import { type Entry, logOf, replayRun } from '../debug.ts'
 
-const RELEASE = path.join(ROOT, 'target', 'release')
+const RELEASE = path.join(process.env['CARGO_TARGET_DIR'] ?? path.join(ROOT, 'target'), 'release')
 /**
  * The settings it runs, and what `bare` is told for each. `shared2`: two threads that `orders`' groups
  * share with `#sessions`' and `totals`', one of each on either (spec/SHELL.md 2.15).

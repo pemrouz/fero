@@ -13,11 +13,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fero, type ServerOpened } from '../index.ts'
-import { endAll, ownDir, port, repo, until } from './real.ts'
+import { endAll, ownDir, port, release, repo, until } from './real.ts'
 
 const built = spawnSync('cargo', ['build', '-q', '--release', '-p', 'io', '--example', 'trace'], { cwd: repo, stdio: 'inherit' })
 if (built.status !== 0) throw new Error('cargo build -p io --example trace failed')
-const TRACE = path.join(repo, 'target', 'release', 'examples', 'trace')
+const TRACE = path.join(release, 'examples', 'trace')
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-exit-'))
 after(() => { fs.rmSync(scratch, { recursive: true, force: true }) })
