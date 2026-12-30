@@ -919,7 +919,7 @@ pub(crate) fn item(out: &mut Vec<u8>, kind: u8, body: impl FnOnce(&mut Vec<u8>))
 
 /// A group as SHAPES 10.4 writes it: the resource id, then the group's
 /// number as a `u16`: 18 bytes.
-fn put_group(out: &mut Vec<u8>, id: &[u8; 16], group: u16) {
+pub(crate) fn put_group(out: &mut Vec<u8>, id: &[u8; 16], group: u16) {
     out.extend_from_slice(id);
     put_u16(out, group);
 }

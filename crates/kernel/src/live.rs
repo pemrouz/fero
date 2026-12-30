@@ -27,10 +27,11 @@ use wire::batch::Checked;
 use wire::flow::{put_end, BACKPRESSURE};
 use wire::frame::{self, END, MESSAGE_HEAD, SUB};
 use wire::line::item;
-use wire::num::{ix, ix64, len64, put_u32, put_varint};
+use wire::num::{ix, ix64, len64, put_varint};
 use wire::slot::SLOTS;
 use wire::Version;
 
+use crate::line::{item, put_group};
 use crate::link;
 use crate::node::{LogRead, Node, NodeOut};
 use crate::view::TableItem;
@@ -217,8 +218,7 @@ impl Node {
                 }
             }
         });
-        self.flow.step(FlowIn::Loaded { group: group_no(number, group), slots: &slots, seqs: &seqs }, &mut self.ffx);
-        self.flowed(None, false);
+        self.flows(FlowIn::Loaded { group: group_no(number, group), slots: &slots, seqs: &seqs });
     }
 
     /// After a group applied the entry at `index`: `Applied`, Raft's own
@@ -226,10 +226,14 @@ impl Node {
     /// read or open, so `flow` opens the batch and does not read it again
     /// (`batch-checksum.1`); then `Loaded`, if it is due.
     pub(crate) fn applied(&mut self, number: u64, group: u16, batch: &[u8], index: u64, checked: Option<Checked>) {
-        let input = FlowIn::Applied { group: group_no(number, group), batch, applied: index, checked };
+        self.flows(FlowIn::Applied { group: group_no(number, group), batch, applied: index, checked });
+        self.load(number, group);
+    }
+
+    /// One input to `flow`, no read of the log, and what it asks.
+    fn flows(&mut self, input: FlowIn<'_>) {
         self.flow.step(input, &mut self.ffx);
         self.flowed(None, false);
-        self.load(number, group);
     }
 
     /// The group a `SUB` names: the number of its resource, 0 for one not
@@ -262,8 +266,7 @@ impl Node {
     /// Form 9 (spec/SHELL.md 2.15): sub `sub` on `link` ends in `flow`
     /// with no `END` sent, as a client's `END` ends it.
     pub(crate) fn end_remote(&mut self, link: u32, sub: u64) {
-        self.flow.step(FlowIn::End { link: remote(link), sub }, &mut self.ffx);
-        self.flowed(None, false);
+        self.flows(FlowIn::End { link: remote(link), sub });
     }
 
     /// Call 3: a local reader's `SUB` or `END` on the local link `link`,
@@ -538,8 +541,7 @@ impl Node {
     /// 14 each subscription that skipped asks its fresh picture (pick 5).
     pub(crate) fn paused(&mut self, link: u32, paused: bool) {
         let link = remote(link);
-        self.flow.step(if paused { FlowIn::Paused { link } } else { FlowIn::Go { link } }, &mut self.ffx);
-        self.flowed(None, false);
+        self.flows(if paused { FlowIn::Paused { link } } else { FlowIn::Go { link } });
     }
 
     /// A link that went down: `flow` drops its subscriptions.
@@ -646,31 +648,20 @@ impl Node {
 /// Appends a kind 1 item: the sub number, the group (18 bytes), then the
 /// batch (SHAPES 10.3).
 fn put_batch(out: &mut Vec<u8>, sub: u64, id: &[u8; 16], group: u16, batch: &[u8]) {
-    out.push(item::BATCHES);
-    let at = len64(out);
-    put_u32(out, 0);
-    put_varint(out, sub);
-    out.extend_from_slice(id);
-    out.extend_from_slice(&group.to_le_bytes());
-    out.extend_from_slice(batch);
-    end_item(out, at);
+    item(out, item::BATCHES, |b| {
+        put_varint(b, sub);
+        put_group(b, id, group);
+        b.extend_from_slice(batch);
+    });
 }
 
 /// Appends a kind 11 item: the sub number, then the `END` body (SHAPES
 /// 10.3, 7.6), its places with `expired`.
 fn put_ended(out: &mut Vec<u8>, sub: u64, code: u8, earliest: Option<&[(u16, Version)]>) {
-    out.push(item::ENDED);
-    let at = len64(out);
-    put_u32(out, 0);
-    put_varint(out, sub);
     let mut msg = Vec::new();
     put_end(&mut msg, sub, code, None, earliest).expect("kernel: an END fits its message");
-    out.extend_from_slice(&msg[ix(MESSAGE_HEAD)..]);
-    end_item(out, at);
-}
-
-/// Fills the length of the item whose length field is at `at`.
-fn end_item(out: &mut [u8], at: u64) {
-    let len = u32::try_from(len64(out) - at - 4).expect("kernel: an item's body is under 4 GiB");
-    out[ix64(at)..ix64(at + 4)].copy_from_slice(&len.to_le_bytes());
+    item(out, item::ENDED, |b| {
+        put_varint(b, sub);
+        b.extend_from_slice(&msg[ix(MESSAGE_HEAD)..]);
+    });
 }

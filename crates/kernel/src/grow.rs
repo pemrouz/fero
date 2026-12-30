@@ -18,9 +18,7 @@ use wire::Reader;
 
 use crate::consensus::Key;
 use crate::heal::{Facts, Fx, Heal, Opts, Out, Words};
-use crate::lead::{MOVED, NO_LEADER};
 use crate::node::{HandTo, Node, NodeOut};
-use crate::route::said;
 
 /// `again`, in Raft ticks: 1 s in the shell (spec/HEAL.md 2.4, "Numbers").
 const AGAIN_TICKS: u64 = 20;
@@ -398,10 +396,7 @@ impl Node {
             self.answer_code(link, a.ask, DONE, None, out);
             return;
         }
-        let address = leader.map(|l| alloc::string::String::from(self.address_of(l)));
-        let code = if address.is_some() { MOVED } else { NO_LEADER };
-        let answer = wire::answer::Answer { moved_to: address.as_deref(), ..said(a.ask, code) };
-        self.answer_with(link, &answer, None, None, out);
+        self.elsewhere(link, a.ask, leader, None, out);
     }
 
     /// System record `bytes` for the open batch of the copy of `key`,
