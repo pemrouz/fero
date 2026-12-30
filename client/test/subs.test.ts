@@ -858,6 +858,36 @@ test('C6 a whole taken back beside its partitions: one with its own SUB keeps th
   assert.equal(s.client.folds.parts, 3, 'two pictures of the whole and one of K: M\'s never came')
 })
 
+test('C6 a whole taken back over a partition that waits behind the floor leaves the partition its newer row (share.3; selection.4)', async () => {
+  const s = new Script()
+  const f: Any = await opened(s, 'orders', { hosts: ['a', 'b', 'c'], linger: { ms: 100 }, hold: '1MB' } as Any)
+  s.put({ [K]: { n: 1 }, [MATE]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  const p = f.data[K].connect()
+  await p.ready
+  w.disconnect()
+  await settle()
+  s.tick(100)
+  await settle()
+  // K's own SUB takes a record the kept whole lacks; then it lingers, and a write to another row of its slot raises the floor.
+  s.put({ [K]: { n: 2 } })
+  await settle()
+  p.disconnect()
+  await settle()
+  await f.set([MATE], { n: 2 })
+  s.auto.subs = false
+  const q = f.data[K].connect()
+  assert.equal(await settled(q.ready), false, 'behind the floor, it waits for a fresh picture')
+  const h = f.data.connect()
+  await settle()
+  // The whole's servers answer first, with what came past the place its rows were good at.
+  for (const g of [0, 1]) s.answer(whole(s, g))
+  await go(s)
+  await h.ready
+  assert.deepEqual([plain(h.value), plain(q.value), await f.data[K].get()], [{ [K]: { n: 2 }, [MATE]: { n: 2 } }, { n: 2 }, { n: 2 }])
+})
+
 test('C6 a partition that read a whole\'s rows leaves its row with the whole\'s place (share.3; selection.4)', async () => {
   const { s, f } = await start('1MB')
   s.put({ [K]: { n: 1 } })

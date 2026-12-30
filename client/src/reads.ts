@@ -37,7 +37,7 @@ import { type FeroError, fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
 import { type Net } from './net.ts'
 import { type Resource } from './opens.ts'
-import { type Kept, KeptRows } from './kept.ts'
+import { KeptRows } from './kept.ts'
 import { Picture } from './picture.ts'
 import { depthOf } from './key.ts'
 import { type Sub, type Subs } from './subs.ts'
@@ -217,19 +217,19 @@ export class Reads {
 
   /**
    * A link on `rows` (none: the root; one: a row) and `path` below it, ended by `ends`'s signal and
-   * until too. With `back` false a new selection takes a fresh picture, never rows kept.
+   * until too.
    */
-  connect(rows: readonly string[], path: readonly Step[], fn: Callback | null, ends?: LinkArgs, back = true): LiveLink {
+  connect(rows: readonly string[], path: readonly Step[], fn: Callback | null, ends?: LinkArgs): LiveLink {
     // Off, each connect makes a selection of its own, with its own SUBs.
     const share = rule('hold.1', () => true, false)
     let sel: Whole | Part
     if (rows.length === 0) {
       const had = this.#whole
-      sel = share && had !== null && !had.done ? had : this.#newWhole(back)
+      sel = share && had !== null && !had.done ? had : this.#newWhole()
     } else {
       const key = rows[0] as string
       const had = this.#parts.get(key)
-      sel = share && had !== undefined && !had.done ? had : this.#newPart(key, back)
+      sel = share && had !== undefined && !had.done ? had : this.#newPart(key)
     }
     sel.holds++
     // Inside its linger it is taken back, with no trip where it is at the floor.
@@ -243,28 +243,23 @@ export class Reads {
     return link
   }
 
-  #newWhole(back: boolean): Whole {
-    const kept = this.#keptOf(null, back)
+  #newWhole(): Whole {
+    const kept = this.#kept.take(null)
     const w: Whole = { kind: 'whole', reads: this, holds: 0, linger: null, ready: false, links: new Set(), commits: 0, done: false, places: (kept?.at as Places | undefined) ?? new Places(), need: new Map(), subs: new Map(), has: new Set(), left: new Map() }
     this.#whole = w
     this.#subscribe(w)
     if (kept !== null) {
-      // The store holds partitions' rows alone now: a ready one's is as new or newer, and stays.
-      this.#putBack(kept.rows.filter((r) => this.#parts.get(r.key)?.ready !== true))
-      w.ready = true
-      this.#retake(w)
+      // As at a picture ("The handover"): a partition ahead of their place keeps its own row, ready or not.
+      const ahead = new Set<string>()
       for (const g of w.subs.keys()) {
         w.has.add(g)
-        this.#handOverReached(g, (slot) => w.places.get(slot))
+        for (const k of this.#ahead(g, (slot) => w.places.get(slot))) ahead.add(k)
       }
+      this.#putBack(kept.rows.filter((r) => !ahead.has(r.key)))
+      w.ready = true
+      this.#retake(w)
     }
     return w
-  }
-
-  /** What the selection of `key`, the whole's null, left under a hold as a size: used or not, it is kept no more. */
-  #keptOf(key: string | null, back: boolean): Kept | null {
-    const kept = this.#kept.take(key)
-    return back ? kept : null
   }
 
   /** Rows kept go back into the store, as one change no link is told: none shows them yet. */
@@ -277,8 +272,8 @@ export class Reads {
 
   #groupOf(slot: number): number { return this.res.routes?.groupOf(slot) ?? -1 }
 
-  #newPart(key: string, back: boolean): Part {
-    const kept = this.#keptOf(key, back)
+  #newPart(key: string): Part {
+    const kept = this.#kept.take(key)
     const slot = slotOfText(key)
     const group = this.#groupOf(slot)
     const p: Part = { kind: 'part', reads: this, key, slot, group, holds: 0, linger: null, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), sub: null }
@@ -491,11 +486,7 @@ export class Reads {
   }
 
   /** The most bytes closed selections may keep: the largest size of the opens not closed, 0 with none. */
-  #most(): number {
-    let most = 0
-    for (const h of this.res.holds) most = Math.max(most, h.size)
-    return most
-  }
+  #most(): number { return Math.max(0, ...[...this.res.holds].map((h) => h.size)) }
 
   /** What closed selections keep fits the sizes left, as an open closed. */
   fit(): void { this.#kept.fit(this.#most()) }
@@ -646,6 +637,8 @@ export class Reads {
         go()
         h?.end('disconnect')
       }
+      // A read, so never of rows kept (`share.3`): they go, for a fresh picture.
+      this.#kept.take(rows[0] ?? null)
       // Once it is done its link has ended, so no call comes.
       h = this.connect(rows, path, (v) => {
         let pass: unknown
@@ -655,7 +648,7 @@ export class Reads {
           return fin(() => { ends.err(e) })
         }
         if (pass) fin(() => { ends.ok(rows.length === 0 ? everyRow(this.#store) : v) })
-      }, undefined, false)
+      })
       h.closedPromise().then(
         () => { fin(() => { ends.err(refused('closed', this.name, { key: [...rows, ...path].map(String), detail: 'close() while get({ when }) waited' })) }) },
         (e: unknown) => { fin(() => { ends.err(e) }) },
@@ -783,8 +776,7 @@ export class Reads {
     }
     const store = this.#store
     // The handover: a partition with its own SUB that is ahead keeps its row.
-    if (sel.kind === 'whole') this.#handOverReached(s.group, (slot) => named?.get(slot))
-    const ahead = sel.kind === 'whole' ? this.#ahead(s.group) : NONE
+    const ahead = sel.kind === 'whole' ? this.#ahead(s.group, (slot) => named?.get(slot)) : NONE
     const removes: string[] = []
     // Held rows of its slots that the picture lacks are removed (`subscribe.11`). Off, none is.
     if (rule('subscribe.11', () => true, false)) {
@@ -1013,8 +1005,9 @@ export class Reads {
     }
   }
 
-  /** The keys of group `g`'s partitions that keep their own `SUB`, or ended so: ahead of the whole, once it has handed over those it reached. */
-  #ahead(g: number): ReadonlySet<string> {
+  /** Hands over as above, then gives the keys of group `g`'s partitions that keep their own `SUB`, or ended so: those ahead of the whole. */
+  #ahead(g: number, at: (slot: number) => Parts | null | undefined): ReadonlySet<string> {
+    this.#handOverReached(g, at)
     const keys = new Set<string>()
     for (const p of this.#parts.values()) if (!p.done && p.sub !== null && p.group === g) keys.add(p.key)
     for (const [key, x] of this.#whole?.left ?? []) if (this.res.routes?.groupOf(x.slot) === g) keys.add(key)
