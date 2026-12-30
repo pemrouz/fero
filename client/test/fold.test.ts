@@ -522,3 +522,15 @@ test('a fold whose fault throws past its commit leaves no version behind for a l
   assert.deepEqual(got.map((e) => [e.type, e.key, e.version]), [['update', K, versionText(0, 9)]])
   assert.equal(st.version(K), 9)
 })
+
+test('a write whose diff no one reads leaves no commit behind: the rows a selection\'s end removed are let go with it', async () => {
+  const { runtime, store } = await import('../src/data.ts')
+  const { foldIn, pictureWrite } = await import('../src/fold.ts')
+  const st = store(runtime(), () => {})
+  const f = { store: st, tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0 }, fault: () => {} }
+  foldIn(f, pictureWrite([], [{ key: K, version: { epoch: 0, seq: 1 }, value: { n: 1 } }]))
+  assert.deepEqual([st.row(K), st.changed().size], [{ n: 1 }, 0])
+  foldIn(f, pictureWrite([K], []))
+  assert.deepEqual([st.keys(), st.changed().size], [[], 0])
+  assert.deepEqual([f.tally.lanes, f.tally.runs], [2, 2])
+})

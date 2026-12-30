@@ -221,10 +221,14 @@ export const fold = (f: Folder, w: Write, places?: (Parts | undefined)[]): Entry
   return entries
 }
 
-/** One write into a store whose diff no one reads, a log reader's row below its lens (`log-reader.7`): one `lane()` call, no entries. */
+/**
+ * One write whose diff no one reads, one `lane()` call with no entries: a log reader's row below its
+ * lens (`log-reader.7`), and rows no one holds any more.
+ */
 export const foldIn = (f: Folder, w: Write): void => {
+  f.tally.runs++
   f.tally.lanes++
-  try { f.store.apply(w.recs, w.versions, true) } catch (e) { f.fault(e) }
+  try { f.store.apply(w.recs, w.versions, true, false) } catch (e) { f.fault(e) }
 }
 
 /**

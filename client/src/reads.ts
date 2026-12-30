@@ -29,7 +29,7 @@ import { SLOTS, slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
 import { type Store, freeze, store as newStore } from './data.ts'
 import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
-import { type Entry, type Folder, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
+import { type Entry, type Folder, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, foldIn, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
 import { type Callback, type LinkArgs, type LinkSource, LiveLink, says } from './connect.ts'
 import { listen } from './ends.ts'
 import { type GetOpts, NAMED, aborted, answersHere, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
@@ -289,7 +289,7 @@ export class Reads {
       return () => cursorText(res.id, res.incarnation, slotsOf(copy))
     }
     // A partition's place: its own, or while it reads the whole's rows, the whole's for its slot.
-    const at = sel.sub !== null || sel.done ? sel.places.get(sel.slot) : this.#whole?.places.get(sel.slot) ?? null
+    const at = sel.sub !== null ? sel.places.get(sel.slot) : this.#whole?.places.get(sel.slot) ?? null
     const slots: SlotAt[] = at === null ? [] : [{ slot: sel.slot, at }]
     return () => cursorText(res.id, res.incarnation, slots)
   }
@@ -443,10 +443,6 @@ export class Reads {
         this.#subs.close(sel.sub, 'ended', true)
         const at = sel.places.get(sel.slot)
         if (at !== null && this.#whole?.has.has(sel.group) === true) this.#whole.left.set(sel.key, { slot: sel.slot, at })
-      } else {
-        // It read the whole's rows: a handle kept says the place it had there, its own from now on.
-        const at = this.#whole?.places.get(sel.slot) ?? null
-        if (at !== null) sel.places.set(sel.slot, at)
       }
       if (this.#parts.get(sel.key) === sel) this.#parts.delete(sel.key)
     }
@@ -461,7 +457,7 @@ export class Reads {
     const w = this.#whole
     const holds = (g: number): boolean => w !== null && !w.done && w.has.has(g)
     const gone = this.#store.keys().filter((k) => !this.#parts.has(k) && !holds(routes.groupOf(slotOfText(k))))
-    if (gone.length > 0) fold(this.#folder, pictureWrite(gone, []))
+    if (gone.length > 0) foldIn(this.#folder, pictureWrite(gone, []))
   }
 
   /**
