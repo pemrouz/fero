@@ -111,8 +111,8 @@ interface Read {
   readonly key: string
   readonly slot: number
   readonly path: readonly Step[]
-  /** Whether it answers `{ value, version }` (`get.3`). */
-  readonly version: boolean
+  /** Whether it answers `{ value, version }`, and whether its group's leader does (`get.3`). */
+  readonly opts: GetOpts
   readonly ok: (v: unknown) => void
   readonly err: (e: unknown) => void
 }
@@ -577,10 +577,10 @@ export class Reads {
     const key = rows[0] as string
     const slot = slotOfText(key)
     // The store answers where a holder's picture is in and its place is at the floor this
-    // process holds for the slot (M-mono).
+    // process holds for the slot (M-mono); a fresh read never (`get.3`).
     const h = this.holding(key, slot)
     const floor = this.positions.at(slot)
-    const held = h !== null && h.at !== null && (floor === undefined || atOrPast(h.at, floor))
+    const held = !opts.fresh && h !== null && h.at !== null && (floor === undefined || atOrPast(h.at, floor))
     if (answersHere(held)) {
       // The row and its version from the version column, read in the same turn (5.5 pick 2).
       const v = version ? withVersion(store.row(key), path, storedText(store, key)) : valueHere(store, key, path)
@@ -595,7 +595,7 @@ export class Reads {
         this.#onetime.delete(read)
         this.#net.poke()
       }, ok, err)
-      const read: Read = { kind: 'read', reads: this, key, slot, path, version, ok: ends.ok, err: ends.err }
+      const read: Read = { kind: 'read', reads: this, key, slot, path, opts, ok: ends.ok, err: ends.err }
       this.#onetime.set(read, this.#subs.open(read, this.#groupOf(slot)))
       this.#net.poke()
     })
@@ -652,7 +652,7 @@ export class Reads {
     this.#onetime.delete(read)
     // With `version`, the picture row's version as text (SNAP field 7; 5.5 pick 2).
     const v = row === null ? undefined
-      : read.version ? withVersion(row.value, read.path, versionText(row.version.epoch, row.version.seq)) : leafAt(freeze(row.value), read.path)
+      : read.opts.version ? withVersion(row.value, read.path, versionText(row.version.epoch, row.version.seq)) : leafAt(freeze(row.value), read.path)
     if (v === NAMED) read.err(namedStep(this.name, [read.key, ...read.path]))
     else read.ok(v)
     this.#told()

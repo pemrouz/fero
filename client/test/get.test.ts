@@ -11,9 +11,10 @@ import { FeroError } from '../src/error.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { Writer } from '../src/codec/num.ts'
 import { ONE_READ, PARTITION, STATE } from '../src/codec/flow.ts'
+import { NO_LEADER_HINT } from '../src/codec/answer.ts'
 import { versionText } from '../src/codec/version.ts'
-import { type ServerSub, Script, EPOCH_MS, frameOf, groupOfSlot, settle, settled } from './script.ts'
-import { K, J, M, slot, start, go, whole, subOf, seqIn, change, deltaOn } from './reading.ts'
+import { type ServerSub, Script, EPOCH_MS, layout, frameOf, groupOfSlot, settle, settled } from './script.ts'
+import { K, J, M, X, slot, start, go, whole, subOf, seqIn, change, deltaOn } from './reading.ts'
 import { putSnap } from './server-half.ts'
 
 test('the object of every row: each key an own property, `__proto__` among them; frozen with each row, a key put twice its last row', () => {
@@ -261,10 +262,10 @@ test('C2 the option reader: a plain object of version, fresh, when, signal and t
     assert.equal(e.code, 'bad-arg', String(args))
     assert.match(e.hint, hint, `${String(args)}: ${e.hint}`)
   }
-  // fresh is A7b's: until then a not-built refusal.
-  const fresh = await rejection(f.data[K].get({ fresh: true }))
+  // The root is no one row to ask fresh (pick 6).
+  const fresh = await rejection(f.data.get({ fresh: true }))
   assert.equal(fresh.code, 'bad-arg')
-  assert.match(fresh.hint, /not built yet/)
+  assert.match(fresh.hint, /a row's lens, get\(\{ fresh: true \}\)/)
   // The root's version is refused for good (SURFACE 7.3 item 44's lean), its hint naming a row's.
   const root = await rejection(f.data.get({ version: true }))
   assert.equal(root.code, 'bad-arg')
@@ -283,6 +284,68 @@ test('C2 the option reader: a plain object of version, fresh, when, signal and t
   assert.deepEqual(await f.data.get({ signal }), { [K]: { n: 1 } })
   assert.deepEqual(await f.data.get({ when: fn }), { [K]: { n: 1 } })
   assert.deepEqual(s.faults, [])
+})
+
+test('C2 get({ fresh: true }) asks its group\'s leader by one flagged SUB, a held row\'s too, never the store; with version, both (get.3; spec/READS.md pick 6)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [X]: { n: 2 } })
+  const all = f.data.connect()
+  await all.ready
+  for (const [key, leader, n] of [[K, 'a', 1], [X, 'b', 2]] as const) {
+    const before = s.subs.length
+    assert.deepEqual(await f.data[key].get({ fresh: true, version: true }), { value: { n }, version: versionText(0, 1) })
+    assert.equal(s.subs.length, before + 1, 'one trip, though the row is held')
+    const r = subOf(s, ONE_READ, key)
+    assert.deepEqual([r.address, r.sub.fresh], [leader, true], 'to the leader, asked fresh')
+  }
+  assert.equal(await f.data[K].n.get({ fresh: true }), 1)
+  assert.equal(s.client.folds.heldTrips, 0, 'no trip was one too many')
+  all.disconnect()
+  await settle()
+  assert.deepEqual(await f.data[K].get(), { n: 1 })
+  assert.equal(subOf(s, ONE_READ, K).sub.fresh, undefined, 'a plain read asks nothing fresh')
+  assert.deepEqual(s.faults, [])
+})
+
+test('C2 a fresh read follows moved, and leaves a leader that ended it retry or whose link is lost; the reads after it go where it learned (spec/READS.md picks 3, 6)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 }, [J]: { n: 2 }, [M]: { n: 3 } })
+  s.auto.subs = false
+  // From here no check's answer says who leads group 0: what the reads learn is what they are told.
+  s.check = layout(NO_LEADER_HINT)
+  // Asks `key` fresh, and lets go of the SUB before it: gives the SUB that went.
+  const asked = async (key: string): Promise<ServerSub> => {
+    void f.data[key].get({ fresh: true })
+    await settle()
+    return subOf(s, ONE_READ, key)
+  }
+  // Ends `r` with `code`, and gives where its read goes next.
+  const next = async (r: ServerSub, code: number, where: string | null): Promise<ServerSub> => {
+    s.end(r.link, { sub: r.sub.sub, code, where, earliest: null })
+    await go(s)
+    s.tick(AGAIN_MS)
+    await settle()
+    const n = subOf(s, ONE_READ, r.sub.key?.[0] as string)
+    assert.notEqual(n, r, 'it went again')
+    assert.equal(n.sub.fresh, true, 'asked fresh again')
+    return n
+  }
+  const k = await asked(K)
+  assert.equal(k.address, 'a')
+  const k2 = await next(k, MOVED, 'c')
+  assert.equal(k2.address, 'c', 'where moved named')
+  const j = await asked(J)
+  assert.equal(j.address, 'c', 'the next read goes to the leader learned')
+  assert.notEqual((await next(j, RETRY, null)).address, 'c', 'not the one that ended it')
+  const m = await asked(M)
+  assert.notEqual(m.address, 'c', 'nor does the read after it')
+  s.drop(m.link)
+  await go(s)
+  s.tick(AGAIN_MS)
+  await settle()
+  const m2 = subOf(s, ONE_READ, M)
+  assert.ok(m2 !== m && m2.address !== m.address && m2.sub.fresh === true, 'a lost link sends it elsewhere')
 })
 
 test('C2 a signal that has aborted rejects aborted at the call, and nothing is sent: a row not held, the root, a when (spec/READS.md pick 7)', async () => {

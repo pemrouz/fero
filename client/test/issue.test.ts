@@ -108,10 +108,6 @@ test('what is not built yet is refused where it is called, and its hint says so'
   // batch() is the handle's (spec/SURFACE.md 5.8 pick 9): on a lens, its hint names it there.
   throwsCode(() => lens.batch([]), 'no-such-method', /f\.batch/)
   throwsCode(() => lens.scan(), 'no-such-method', /not built yet/)
-  // get's fresh: get() itself is built.
-  const g = await fails(lens.get({ fresh: true }))
-  assert.equal(g.code, 'bad-arg')
-  assert.match(g.hint, /not built yet/)
   for (const opts of [{ while: 'session' }, { once: 'x' }, { timeout: 5 }, { if: { lock: 'x' } }, { if: { version: '11', equals: 1 } }, { from: {} }, 5]) {
     const e = await fails(f.set(['k'], 1, opts))
     assert.equal(e.code, 'bad-arg', JSON.stringify(opts))
@@ -135,7 +131,7 @@ test('no hint or message a user reads names a build step or a slice', async () =
   for (const fn of [() => lens.at('x'), () => lens.changes({ from: 5 }), () => lens.changes({ credit: '1KB' }), () => lens.past(), () => lens.batch([]), () => lens.scan(),
     () => lens.connect({ until: 1 }), () => lens.connect(5), () => (f.data as Any).filter(1)]) tryIt(fn)
   take(await fails(lens.get({ consistency: 'any' })))
-  take(await fails(lens.get({ fresh: true })))
+  take(await fails((f.data as Any).get({ fresh: true })))
   for (const w of [f.set(['k'], 1n), f.set(['k'], 1, { while: 'session' }), f.set(['k'], 1, { if: { lock: 'x' } })]) take(await fails(w))
   // A ttl's and a touch's refusals (spec/SURFACE.md 5.13 pick 12), and the leader's bad-arg of a
   // touch with no ttl (pick 7).

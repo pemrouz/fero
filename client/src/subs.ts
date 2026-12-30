@@ -69,6 +69,9 @@ export class Sub {
   /** Whether its `SUB` is out on a link, or served there. */
   get on(): boolean { return this.state === 'out' || this.state === 'live' }
 
+  /** Whether only its group's leader serves it: a fresh read (`get.3`). */
+  get leads(): boolean { return this.sel.kind === 'read' && this.sel.opts.fresh }
+
   /** Whether it ended, or stopped, for good. */
   get over(): boolean { return this.state === 'ended' || this.state === 'stopped' }
 
@@ -129,9 +132,14 @@ export class Subs {
     for (const s of [...this.#all]) if (this.#isDue(s)) this.#go(s)
   }
 
-  /** The copy a subscription goes to: its group's members turned by the session id, a linked one first, none it left. */
+  /**
+   * The copy a subscription goes to: its group's members turned by the session id, a linked one
+   * first, none it left. A fresh read's is an attempt's: the leader, else the next in turn.
+   */
   #target(s: Sub): string {
-    const members = s.sel.reads.res.routes?.members(s.group) ?? []
+    const routes = s.sel.reads.res.routes as Routes
+    if (s.leads) return routes.target(s.group)
+    const members = routes.members(s.group)
     if (members.length === 0) throw new LinkFault(`the layout names group ${s.group} with no member`)
     const start = Number(this.#net.session % BigInt(members.length))
     const order = [...members.slice(start), ...members.slice(0, start)]
@@ -171,7 +179,7 @@ export class Subs {
     link.subs.set(no, s)
     const selector = sel.kind === 'whole' ? WHOLE : sel.kind === 'part' ? PARTITION : sel.kind === 'log' ? LOG_READ : ONE_READ
     const key = sel.kind === 'whole' || sel.kind === 'log' ? null : [sel.key]
-    link.message((w) => { putSub(w, { sub: no, resource: res.id, selector, mode: log === null ? STATE : LOG, group: s.group, cursor, key, log: log?.log }) })
+    link.message((w) => { putSub(w, { sub: no, resource: res.id, selector, mode: log === null ? STATE : LOG, group: s.group, cursor, key, log: log?.log, fresh: s.leads }) })
     // A log reader's own window, its credit, goes after its SUB (spec/LOG.md pick 8).
     if (log !== null) link.message((w) => { putCredit(w, no, log.credit) })
     s.link = link
@@ -267,13 +275,16 @@ export class Subs {
 
   /**
    * Sends it elsewhere with its cursor (`subscribe.18`, `.20`): `where` if `END moved` named
-   * one, else a member it did not leave, after `AGAIN_MS`. `tell` as [`close`] has it.
+   * one, else a member it did not leave, after `AGAIN_MS`. A fresh read's end teaches the routes
+   * its group's leader, as an attempt's does. `tell` as [`close`] has it.
    */
   again(s: Sub, where: string | null, tell: boolean): void {
     if (tell) this.#tell(s)
     const from = s.link?.address ?? s.waitOn?.address
     // Leave that server. Off, it may go back there.
     if (from !== undefined) rule('subscribe.18', () => { s.left.add(from) })
+    const { routes } = s.sel.reads.res
+    if (s.leads && routes !== null) where === null ? routes.next(s.group, from ?? null) : routes.moved(s.group, where)
     s.next = where
     this.#leave(s)
     s.waitOn = null

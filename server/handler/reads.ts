@@ -117,7 +117,7 @@ export class Copy {
   /** `get()` at `steps`, or of every row on the root, for `run`, while `life` lasts: its options, its key and its answer as a client's `get()`'s. */
   get(run: Asker, life: Life, steps: readonly unknown[], args: readonly unknown[]): Promise<unknown> {
     const { name } = this.#main
-    const opts = getArgs(name, args, steps.length === 0, true)
+    const opts = getArgs(name, args, steps.length === 0)
     if (opts instanceof FeroError) return Promise.reject(opts)
     const key = keyToRead(name, steps)
     if (key instanceof FeroError) return Promise.reject(key)

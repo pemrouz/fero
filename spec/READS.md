@@ -27,8 +27,8 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 
 | Id | What it needs | Built | Goes to |
 |---|---|---|---|
-| `get.3` | `{ fresh: true }` sent to the partition's leader | the version half | A7b; in a handler, A9 |
-| `raft-readindex.4` | a fresh read answered only once the leader's fold has reached the read's index | no site (the port's host list names it) | A7b |
+| `get.3` | `{ fresh: true }` sent to the partition's leader | both halves, on a client and in a handler | A7b |
+| `raft-readindex.4` | a fresh read answered only once the leader's fold has reached the read's index | in the kernel's `fresh.rs` | A7b |
 | `get.4` | `{ when }`: hold the partition until the test passes, read, let go; signal or timeout give `aborted` | all of pick 8, the linger after it too | A7a |
 | `lens.4`, `.6` | `at(...keys)`; an array stepped into by a name is `bad-path` when read | both, by `get()`, a link and a loop | A7a |
 | `state-rule.1` | one rule for every state form | `moved` (`fold.ts`), which a callback, `get({ when })` and the loop ask | `past`'s form, A13 |
@@ -44,9 +44,9 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 | `selection.6` | a read over every row waits while a group is down; health names it | the wait | A7a; health, A10 (`f.cluster`) |
 | `subscribe.35` | `bad-cursor` for a bad text, another resource or incarnation, an older slot epoch; `retry` for a newer one | the text, another resource and another incarnation, on the client | A7a `flow`'s half (pick 21); epochs, slice 3 |
 
-Also left: reads in a handler, and `get({ fresh })` there as call 9, to A9; `past` to A13; reads at depth 2 wait on 7.3 item 22, so A7's tests reach them only through the test-only names (7.2 item 19); a name for an item a client must understand and does not stays SHAPES question 33.
+Also left: `past` to A13; reads at depth 2 wait on 7.3 item 22, so A7's tests reach them only through the test-only names (7.2 item 19); a name for an item a client must understand and does not stays SHAPES question 33.
 
-**The split.** A7 is built in two parts. **A7a**, the client's reads, moves no byte and touches no Rust: every row of the table but `get.3`'s `fresh` and `raft-readindex.4`. **A7b**, `fresh` at a leader, needs a byte (pick 1) and touches `wire`, the kernel, the client and the test world. A7a goes first; nothing in it waits on A7b. Until A7b, `{ fresh: true }` stays `bad-arg` with its not-built hint.
+**The split.** A7 is built in two parts. **A7a**, the client's reads, moves no byte and touches no Rust: every row of the table but `get.3`'s `fresh` and `raft-readindex.4`. **A7b**, `fresh` at a leader, needs a byte (pick 1) and touches `wire`, the kernel, the client and the test world. A7a goes first; nothing in it waits on A7b.
 
 **The picks.**
 
@@ -61,7 +61,7 @@ Also left: reads in a handler, and `get({ fresh })` there as call 9, to A9; `pas
 5. **Ends while it waits.** A lead lost or a leader change: Raft's reset drops its read-only queue, so no read state will come, and the waiting `SUB`s end `retry` at the step Node sees it. At `fresh_ms` with no read state, and at the resource's close: `retry`, so no client is left to wait. Dropped with no `END`: at the client's `END` or a new `SUB` on its number, at the link's end or form 9. `raft-readindex.1` to `.3` are the port's, as built; the Raft crate does not change.
 
 *The client's half* (`client/src`; A7a but for pick 6's `fresh`):
-6. **`get({ fresh: true })`** (`get.3`, A7b): never answered from the store, even where the partition is held. It is one selector 3 `SUB` with the flag, sent to the group's leader when the routes know it, else to a member as now, and it follows `moved` and `retry` as built. `{ fresh: true, version: true }` gives both. On the root, `fresh` is `bad-arg`, as `version` is.
+6. **`get({ fresh: true })`** (`get.3`, A7b): never answered from the store, even where the partition is held. It is one selector 3 `SUB` with the flag, sent where an attempt of the group goes: to its leader when the routes know it, else to the next member in turn. It follows `moved` and `retry` as built, and each teaches the routes, so a client that only reads learns a new leader from one read. `{ fresh: true, version: true }` gives both. On the root, `fresh` is `bad-arg`, as `version` is.
 7. **One reader of `get`'s options** (`get.ts`), which A9's handler reads take too. A plain object with only `version`, `fresh`, `when`, `signal` and `timeout`: `version` and `fresh` only `true`; `when` a function; `signal` an `AbortSignal`, else `bad-arg`, as `changes()` refuses it; `timeout` a Duration, as a `ttl`'s text is read. `when` beside `version` or `fresh` is `bad-arg`. Anything else is `bad-arg`, as built. A `signal` that has aborted rejects `aborted` at the call, and nothing is sent.
 8. **`get({ when: test })`** (`get.4`) holds the selection as a link does, so it shares the link's `SUB`. It calls the test with the value at ready, then at each commit that changes the lens (pick 11). At the first true it resolves with that value and lets go; the selection then lingers (pick 16). A test that throws rejects with its throw. Its `timeout` (none unless given, as API.md has it) and its `signal` reject `aborted`, a close `closed`. A group that cannot be reached keeps it waiting.
 9. **The loop** (`connect.4`): `for await (const [value, c] of lens.connect())`. Each turn gives the newest value and the changes since the last turn, merged per row: the first `prev` and the last row; an add and then a remove leave no entry. A turn comes when the merged changes are not empty, and on a field when the value is not `Object.is` the last turn's. The first turn is the picture (`c.first`). A turn's `c` has no `recs()` or `text()`. One loop a handle: a second, or a loop on a handle made with a callback, is `bad-path`. `break`, `return()` or a throw in the loop ends the link. An end by the app (pick 12) ends the loop; an end for a reason rejects its next turn with `closed`'s error.

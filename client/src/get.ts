@@ -11,7 +11,9 @@
 // `{ version: true }` (`get.3`; spec/SURFACE.md 5.5 picks 1 to 3): on a row's or a field's lens
 // the answer is `{ value, version }`, the row's version as text, from the store's version column
 // where held and from the picture's row on a trip, or `undefined` with no row there. `{ when }`
-// waits (`get.4`; pick 8); `signal` and `timeout` end a wait `aborted`. `{ fresh }` is A7b's.
+// waits (`get.4`; pick 8); `signal` and `timeout` end a wait `aborted`. `{ fresh: true }` (pick 6)
+// always makes the trip, to the group's leader, which answers once it holds every write answered
+// before the `SUB` came.
 import { on, rule } from './rule.ts'
 import { type Store, freeze } from './data.ts'
 import { type Step } from './codec/change.ts'
@@ -24,7 +26,7 @@ import { durationOf } from './write.ts'
 /** What a `get()` asks (spec/READS.md pick 7): its value, with the row's version or not; a test to wait for; what ends a wait. */
 export interface GetOpts {
   readonly version: boolean
-  /** The newest row there is, by a point asked now: a handler's alone until a link can ask it. */
+  /** The newest row there is: from the group's leader, or a handler's by a point asked now. */
   readonly fresh: boolean
   /** `get({ when })`'s test (`get.4`): read once it gives a truthy answer. */
   readonly when: ((value: unknown) => unknown) | null
@@ -39,18 +41,18 @@ export const PLAIN: GetOpts = Object.freeze({ version: false, fresh: false, when
 export const VERSIONED: GetOpts = Object.freeze({ ...PLAIN, version: true })
 
 const OPTIONS = ['version', 'fresh', 'when', 'signal', 'timeout']
-const TAKES = 'get() takes version: true, when: a function, signal: an AbortSignal and timeout: a Duration such as \'5s\'.'
+const TAKES = 'get() takes version: true, fresh: true, when: a function, signal: an AbortSignal and timeout: a Duration such as \'5s\'.'
 
 /**
  * `get()`'s one option reader (spec/READS.md pick 7), which A9's handler reads take too: nothing,
  * or a plain object (its prototype `Object.prototype`, or none) of enumerable data properties
  * named `version`, `fresh`, `when`, `signal` and `timeout`, each `undefined` or its one form.
- * `when` beside `version` or `fresh` is `bad-arg`; so is `fresh`, not built until A7b, and
- * `version` on the root (`root`), which has no one version to give (SURFACE 7.3 item 44's lean:
- * the other way returns its opts here). Anything else is `bad-arg`. Off, `version` is read as
+ * `when` beside `version` or `fresh` is `bad-arg`; so are both on the root (`root`): it has no
+ * one version to give (SURFACE 7.3 item 44's lean: the other way returns its opts here), and no
+ * one leader to ask. Anything else is `bad-arg`. Off, `version` is read as
  * absent (`get.3`).
  */
-export const getArgs = (resource: string, args: readonly unknown[], root: boolean, handler = false): GetOpts | FeroError => {
+export const getArgs = (resource: string, args: readonly unknown[], root: boolean): GetOpts | FeroError => {
   const bad = (detail: string, hint = TAKES): FeroError => refused('bad-arg', resource, { detail, hint })
   const o = args[0]
   if (args.every((a) => a === undefined)) return PLAIN
@@ -85,7 +87,6 @@ export const getArgs = (resource: string, args: readonly unknown[], root: boolea
   if (when !== null && (version || fresh)) {
     return bad(`get() given when beside ${version ? 'version' : 'fresh'}`, 'Wait with when alone; then read the version with get({ version: true }): when gives the value alone.')
   }
-  if (fresh && !handler) return bad('get({ fresh: true })', 'Leave fresh out: it is not built yet. get() reads a copy that is never behind what this process saw.')
   if (version && root) return bad('get({ version: true }) of every row', 'Call it on a row\'s lens, get({ version: true }): each row has its own version, so the root has no one version to give.')
   if (fresh && root) return bad('get({ fresh: true }) of every row', 'Call it on a row\'s lens, get({ fresh: true }).')
   return { version: version && rule('get.3', on, false), fresh, when, signal, timeout }

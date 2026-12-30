@@ -248,7 +248,7 @@ What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any
 3. **An expiry and a remove that fero made.** Built (5.13): record kind 3 with a reason byte, `ttl`, `max`, `where` or `session`. An entry of `changes()` is to show the reason.
 4. **A room write's `ASK`.** Built (5.9).
 5. **`CREDIT`** (7.6). Built (5.19 pick 1): its fields stay, sub number 0 the link and the count bytes. A write's answer carries its group's grant (V5-99).
-6. **Mode 2 over a link and selector 4** (7.6 field 4, 11.8): 5.20 pick 1. Not drawn: for `get({ fresh: true })`, a flag on a selector 3 `SUB` that makes the copy wait for a read index first.
+6. **Mode 2 over a link and selector 4** (7.6 field 4, 11.8): 5.20 pick 1. `SUB` flag bit 0 asks a selector 3 read fresh (V5-107; SHAPES 7.6).
 7. **The method table** (7.5 field 12 part 4, and field 11). Not drawn: the names, each with its declared place and kind, and the table's version.
 8. **A drop.** Not drawn: an ask kind of its own; a system body code in SHAPES 8 for the drop entry and the last home entry; `END` code `end` on each subscription of a dropped group, one of the codes a client acts on by itself (11.7); and code 92, `closed`, on an `ANSWER`. No byte in the dir: a copy that was down asks the store.
 9. **A WebSocket frame.** Settled: one frame a binary message.
@@ -907,7 +907,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
 | A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
 | A6 | a log reader's rate (LOG.md, *The lines*): `load` has no `--log` yet | the line read, three runs in one sitting | nothing |
-| A7 | reads, but for the versions of 5.5 (5.21): A7a, the client's; A7b, `fresh` at a leader | the client's tables; `fresh` at a leader | A6, AD; slice 2's settings record for `open.5` |
+| A7 | reads, but for the versions of 5.5 (5.21): A7a, the client's; A7b, `fresh` at a leader | both | A6, AD; slice 2's settings record for `open.5` |
 | A8 | `methods-only` by the server that receives the write (7.2 item 22); a row past 64 MiB refused where it is issued (`write-surface.4`'s row half, 5.10); a write's `timeout` option (2.6) | the client's and the server's tables | A9's method table |
 | A9 | methods in full ([METHODS.md](METHODS.md), which has its pieces A9a to A9d); then a method on a row or a partition as a step (2.17), A9e | `methods` for TEST-09; J12, the test of `ctx.now()` and `ctx.id()`; `steps` and `alone` | A7; for the step, A4's hold and AN |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
