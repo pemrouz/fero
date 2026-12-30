@@ -31,7 +31,7 @@
 // each call with its attempt's stream, slot and number, read from the client's open attempts as its
 // handle is made, and its answer; client 0's callbacks, each with its rows, diff, time and place;
 // and each row read. M-inside and M-ryw run here, at each reaction.
-import { type Opened, open } from '../client/src/index.ts'
+import { type OpenOptions, type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
 import { type Ack } from '../client/src/handle.ts'
@@ -248,6 +248,9 @@ export class App {
 
   /** Whether `churn`'s link games run: not on `log`, whose writes alone are `churn`'s. */
   games = true
+
+  /** Its opens' reading keys: on `churn`, the `linger.ms` its endpoint drew; none elsewhere. */
+  keys: OpenOptions = {}
 
   /** A resource as its open gave it, once it has. */
   handleOf(name: string): Opened | undefined { return this.#opened.get(name) }
@@ -616,7 +619,7 @@ export class App {
   #open(name: string): void {
     this.#opening++
     // With no servers given, it finds them through the world's directory (spec/HEAL.md 5.1).
-    open(name, this.#hosts.length === 0 ? {} : { hosts: this.#hosts }).then((f) => {
+    open(name, this.#hosts.length === 0 ? this.keys : { ...this.keys, hosts: this.#hosts }).then((f) => {
       this.#opening--
       this.#opened.set(name, f)
       if (this.#still === null && this.#index === 0 && name === 'orders') {

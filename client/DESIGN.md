@@ -789,6 +789,8 @@ It is `base` with `flow`'s dials made small, so pictures come in parts and a cli
 - as client 0, hold row `p3` inside a whole of `orders`, by two links, then end the whole and keep the row;
 - as client 1, end the link on `p3` and make it again.
 
+Each of its clients draws its `linger.ms` for the seed, 0 or the default, one as likely as the other, from a stream of its own, so no other draw moves. With 0 a selection's `END` goes with its last link, so its next `SUB`s are new ones; with the default most links made again find their selection still subscribed (2.8). `short`, which is about disks, keeps the default.
+
 #### Reach counts
 
 They say that a run met the rare cases, and go on the error stream as `client reach <config>: ...`:

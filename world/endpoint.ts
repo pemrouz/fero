@@ -153,6 +153,8 @@ export class Endpoint {
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn, config === 'still' ? still : null)
     this.app.onEnd = (part) => { this.watch.appEnded(part) }
     this.app.games = config !== 'log'
+    // On `churn`, its linger draws from an eighth, 0 or the default, so every other draw keeps its own (client DESIGN 5.5).
+    if (config === 'churn' && new Draw(mix(mix(mix(mix(mix(mix(mix(mix(own))))))))).chance(500)) this.app.keys = { linger: { ms: 0 } }
     // On `log`, its readers draw from a seventh stream, so every other draw stays `base`'s.
     this.readers = config === 'log' ? new Readers(index, () => this.app.handleOf('orders'), new Draw(mix(mix(mix(mix(mix(mix(mix(own))))))))) : null
     this.watch.finds = directs(config)

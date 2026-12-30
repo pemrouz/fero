@@ -61,12 +61,12 @@ sweep cut-one: seeds 1..1000, 1000 green, 0 red, 0 not run; 1228.6 ms a seed (pr
   handoffs: 1 450534, 2 44250, 3 8850, 4 142446, 5 68781, 6 1010, 7 44250, 8 66396, 9 0, 10 142446, 11 2024, 12 2295566, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 2264822; at 0: 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
   lapse: removed 2986, ended 420, told lapsed 714
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 229; at 0: renewed late, answered late
-sweep churn: seeds 1..1000, 1000 green, 0 red, 0 not run; 652.0 ms a seed (provisional)
-  client reach: a 227, b 227, c 34, d 2376, e 8
-  refused: bad-shape 421, absent-row 9755, conflict 6959, unknown 10103, no-leader 694594, moved 67634, gap 11917, lapsed 841, retry 1
-  handoffs: 1 305495, 2 25425, 3 5085, 4 62618, 5 30992, 6 0, 7 25425, 8 30534, 9 0, 10 62618, 11 0, 12 854704, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 851492; at 0: 6, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
-  lapse: removed 1719, ended 377, told lapsed 841
-  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 228; at 0: renewed late, answered late
+sweep churn: seeds 1..1000, 1000 green, 0 red, 0 not run; 780.4 ms a seed (provisional)
+  client reach: a 236, b 236, c 226, d 1487, e 6
+  refused: bad-shape 404, absent-row 9895, conflict 7226, unknown 10213, no-leader 701239, moved 68982, gap 12008, lapsed 795, retry 1
+  handoffs: 1 305204, 2 25680, 3 5136, 4 62660, 5 30967, 6 0, 7 25680, 8 30497, 9 0, 10 62660, 11 0, 12 861891, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 858715; at 0: 6, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+  lapse: removed 1732, ended 392, told lapsed 795
+  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 229; at 0: renewed late, answered late
 sweep disk: seeds 1..1000, 1000 green, 0 red, 0 not run; 1038.8 ms a seed (provisional)
   client reach: a 248, b 248, c 0, d 0, e 0; at 0: c, d, e
   refused: conflict 2300, unknown 12354, no-leader 1087605, moved 120742, lapsed 829, retry 1
