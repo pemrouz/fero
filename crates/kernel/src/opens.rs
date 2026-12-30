@@ -273,10 +273,13 @@ impl Node {
             self.resources.get_mut(&number).filter(|r| form == KEEP && r.id == id && r.founds == Founds::Keep)
         {
             r.founds = Founds::No;
-            let name = r.name.clone();
+            let (name, lost) = (r.name.clone(), r.lost.is_some());
             self.opens.holds(&name, Dir::Id(id));
             self.touch(number);
-            return;
+            // One lost meanwhile and asked for again hears so by this too.
+            if !lost {
+                return;
+            }
         }
         self.taken_again(number, form, id);
     }
