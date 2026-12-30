@@ -282,8 +282,7 @@ export class LiveLink {
   /**
    * Ends the link by the app, once: no call comes after it, `closed` resolves, and `ready`, if
    * the picture had not come, rejects `aborted` (`connect.10`; off, it waits for good). At every
-   * end by the app, 7.3 item 47's lean, so `await h.ready` never waits for good; its other way,
-   * a signal's alone, would test `by === 'signal'` here too.
+   * end by the app (V5-108), so `await h.ready` never waits for good.
    */
   end(by: By): void {
     if (this.#ended) return

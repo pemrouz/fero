@@ -871,8 +871,8 @@ export const addonNamed = (sources?: Sources): string | undefined => {
 }
 
 /**
- * Whether the app is in development, for the line of `link-ends.6`, which only prints: the lean of
- * SURFACE 7.3 item 45, whose answer is the owner's. Another answer (a key, always, never) changes this alone.
+ * Whether the app is in development, for the line of `link-ends.6`, which only prints
+ * (V5-108).
  */
 export const developing = (sources?: Sources): boolean => (sources ?? seam ?? processSources()).env['NODE_ENV'] !== 'production'
 

@@ -51,7 +51,7 @@ function fault(what: string): never { throw new LinkFault(what) }
 /**
  * A subscription that stops for good, and its named fault. `code` is the 11.7 code a one-time
  * read and a link's `closed` reject with (`error-shape.1`; `connect.8`): `ended` when it has no
- * wire code of its own (7.3 item 47). A name for a must-understand item is SHAPES question 33's.
+ * wire code of its own (V5-108). A name for a must-understand item is SHAPES question 33's.
  */
 class Stopped extends Error {
   readonly code: number

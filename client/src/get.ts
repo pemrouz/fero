@@ -48,8 +48,8 @@ const TAKES = 'get() takes version: true, fresh: true, when: a function, signal:
  * or a plain object (its prototype `Object.prototype`, or none) of enumerable data properties
  * named `version`, `fresh`, `when`, `signal` and `timeout`, each `undefined` or its one form.
  * `when` beside `version` or `fresh` is `bad-arg`; so are both on the root (`root`): it has no
- * one version to give (SURFACE 7.3 item 44's lean: the other way returns its opts here), and no
- * one leader to ask. Anything else is `bad-arg`. Off, `version` is read as
+ * one version to give until its place is built (V5-108; spec/LOG.md, "A whole resource's
+ * place"), and no one leader to ask. Anything else is `bad-arg`. Off, `version` is read as
  * absent (`get.3`).
  */
 export const getArgs = (resource: string, args: readonly unknown[], root: boolean): GetOpts | FeroError => {

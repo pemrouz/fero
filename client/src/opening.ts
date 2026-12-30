@@ -16,7 +16,7 @@ export const sizeOf = (v: unknown): number | null => {
   const unit = typeof v === 'string' ? SIZE.exec(v) : null
   return unit === null ? null : textMs((v as string).slice(0, unit.index), UNITS[unit[1] as string] as number)
 }
-/** The least a hold as a size may be (`share.3`; 7.3 item 46's lean): 1MB. */
+/** The least a hold as a size may be (`share.3`; V5-108): 1MB. */
 const HOLD_LEAST = 2 ** 20
 /** An open's `hold`: `'all'`, every row; a size in bytes, the most closed selections' rows keep, 0 with none given; null for anything else. */
 export const holdOf = (v: unknown): 'all' | number | null => {
@@ -27,7 +27,7 @@ export const holdOf = (v: unknown): 'all' | number | null => {
 }
 
 /**
- * A resource's reading keys (spec/READS.md pick 15, 7.3 item 46's lean), in milliseconds: how
+ * A resource's reading keys (spec/READS.md pick 15; V5-108), in milliseconds: how
  * long a selection with no link stays subscribed (`linger.ms`), and how long an open looks
  * before it says who is missing (`connect.wait`). The first open of a name sets them.
  */
