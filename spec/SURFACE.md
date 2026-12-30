@@ -134,7 +134,7 @@ The fold version is to be `data`'s build digest (`fold-version.2`, `data-contrac
 **Built** (5.20). Pick 6: a reader over a link is served as one in a server's own process is, from `flow`'s ring and below its floor from the group's log, by a `SUB` in mode 2 with selector 4 (SHAPES 11.8).
 ### 2.5 Reads
 
-**Built, in part**: a version with every read of a row (5.5), and of A7 what [READS.md](READS.md)'s **Built** list names. The rest is A7's, framed on that page of its own (5.21): `get({ fresh })`, the loop over `connect()`, how a link ends, sharing, left of `connect()`, the open and a group that is down.
+**Built, in part**: a version with every read of a row (5.5), and of A7 what [READS.md](READS.md)'s **Built** list names. The rest is A7's, framed there (5.21): `get({ fresh })`, the loop, ended reads, the line in development, sharing, left of `connect()`, the open and a group that is down.
 
 ### 2.6 Writes at any path
 

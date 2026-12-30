@@ -22,12 +22,12 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 |---|---|---|---|
 | `get.3` | `{ fresh: true }` sent to the partition's leader | the version half | A7b; in a handler, A9 |
 | `raft-readindex.4` | a fresh read answered only once the leader's fold has reached the read's index | no site (the port's host list names it) | A7b |
-| `get.4` | `{ when }`: hold the partition until the test passes, read, let go; signal or timeout give `aborted` | nothing | A7a |
-| `lens.4`, `.6` | `at(...keys)`; an array stepped into by a name is `bad-path` when read | a comment in `lens.ts`; `at()` refused `bad-path` | A7a |
-| `state-rule.1` | one rule for every state form | a callback's, as the `Object.is` skip in `deliver` (`fold.ts`) | A7a; `past`'s form, A13 |
+| `get.4` | `{ when }`: hold the partition until the test passes, read, let go; signal or timeout give `aborted` | all but the linger: a wait lets go at once (pick 16) | A7a, the linger at step 9 |
+| `lens.4`, `.6` | `at(...keys)`; an array stepped into by a name is `bad-path` when read | both, by `get()` and by a link | A7a, a loop's first turn at step 7 |
+| `state-rule.1` | one rule for every state form | `moved` (`fold.ts`), which a callback and `get({ when })` ask | A7a, the loop's at step 7; `past`'s form, A13 |
 | `connect.4` | a loop over `connect()` | the refusal of `for await` | A7a |
-| `connect.7`, `.8`, `.10` | `closed` made when read, rejecting with the reason, with a line if unread; `ready` rejecting `aborted` | at a stop, one fault line, and `closed` stays unsettled (client 7.3 item 5) | A7a |
-| `link-ends.2`, `.3`, `.5` | ends safe twice; `until`'s kinds; one listener a signal or a target | `signal` and `until` refused `bad-target`; `changes()` has its own | A7a |
+| `connect.7`, `.8`, `.10` | `closed` made when read, rejecting with the reason, with a line if unread; `ready` rejecting `aborted` | all three, `ready` at every end by the app (7.3 item 47's lean) | A7a |
+| `link-ends.2`, `.3`, `.5` | ends safe twice; `until`'s kinds; one listener a signal or a target | all three, in `ends.ts`, for a link, `changes()` and a `get()` that waits | A7a, a loop's end at step 7 |
 | `link-ends.6` | the line in development | nothing | A7a, once 7.3 item 45 is answered; the browser's, A12 |
 | `link-ends.7` | `ended` for a read after the link's end | nothing | A7a |
 | `share.2`, `.3` | the linger; a hold as a size | nothing: the unsubscribe goes at once | A7a |
@@ -35,7 +35,7 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 | `open.3`, `.4` | `hold: 'all'`; `connect.wait` | nothing | A7a |
 | `open.5` | `config-differs` for a resource key unlike the stored one | nothing | slice 2's settings record |
 | `selection.6` | a read over every row waits while a group is down; health names it | nothing | A7a the wait; health, A10 (`f.cluster`) |
-| `subscribe.35` | `bad-cursor` for a bad text, another resource or incarnation, an older slot epoch; `retry` for a newer one | the text and another resource, on the client | A7a the incarnation; epochs, slice 3 |
+| `subscribe.35` | `bad-cursor` for a bad text, another resource or incarnation, an older slot epoch; `retry` for a newer one | the text, another resource and another incarnation, on the client | A7a `flow`'s half (pick 21); epochs, slice 3 |
 
 Also left: reads in a handler, and `get({ fresh })` there as call 9, to A9; `past` to A13; reads at depth 2 wait on 7.3 item 22, so A7's tests reach them only through the test-only names (7.2 item 19); a name for an item a client must understand and does not stays SHAPES question 33.
 

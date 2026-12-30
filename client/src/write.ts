@@ -172,7 +172,6 @@ const UNIT = /(ms|s|m|h|d)$/
 /** A number's text in decimal, trimmed, as `Number()` reads one of 0 or more: digits, maybe a point, maybe an exponent. */
 const DECIMAL = /^\+?(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/
 
-/** The hint of a ttl that is not a `Duration`. */
 /** The hint of a Duration refused: a `ttl`'s, a `lease`'s or a `get()`'s `timeout`. */
 const durationHint = (what: string): string => `Give a ${what} as milliseconds, or as text such as '30s', '10m', '2h' or '7d': more than 0 and less than 2^53 ms.`
 

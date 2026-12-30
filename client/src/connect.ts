@@ -7,9 +7,10 @@
 // calls `fn(value, c)` once with the picture, a microtask after `connect()` returned (so the
 // callback may end its own link, `link-ends.4`), then once per commit (`connect.3`). A throw
 // in `fn` is one line of the fault printer, never a throw into the link's step (`fault.1`).
-// A link ends by `disconnect()` or its resource's end, never by the collector (`link-ends.1`):
-// nothing here is weak. At an end by the app `closed` resolves, and `ready`, if the picture had not
-// come, rejects `aborted` (`connect.10`); at an end for a reason both reject with it (`connect.8`).
+// A link ends by `disconnect()`, its signal, its `until` (ends.ts) or its resource's `close()`,
+// never by the collector (`link-ends.1`): nothing here is weak. At an end by the app `closed`
+// resolves, and `ready`, if the link's first step had not come, rejects `aborted` (`connect.10`);
+// at an end for a reason both reject with it (`connect.8`).
 // `closed` is made when first read, with a quiet handler, so no rejection is ever unhandled; an
 // end for a reason that no one reads `closed` for is one fault line (`connect.7`).
 import { on, rule } from './rule.ts'
@@ -297,7 +298,7 @@ export class Handle {
   get value(): unknown { return this.#link.readValue() }
   /** Resolves to the handle once the picture is in. */
   get ready(): Promise<Handle> { return this.#link.readyPromise() }
-  /** Resolves when the link ends by its own end. */
+  /** Resolves when the app ends the link, and rejects with the reason at any other end (`connect.8`). */
   get closed(): Promise<void> { return this.#link.closedPromise() }
   /** The place of this state, as text. */
   get cursor(): string { return this.#link.readCursor() }
