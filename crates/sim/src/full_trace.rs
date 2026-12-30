@@ -299,7 +299,15 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
                 pointed(rows, part, false, view)
                     .map_err(|w| format!("event {n}, a frame in part in its pointer form: {w}"))?;
             }
-            Event::Sub { link, message } => sub_or_end(n, link, message, &mut readers)?,
+            Event::Sub { link, message } => {
+                let body = message.get(ix(MESSAGE_HEAD)..).unwrap_or_default();
+                sub_or_end(n, link, message.first().copied(), body, &mut readers)?;
+            }
+            Event::Frame { link, frame } if wire::frame::read(frame, wire::frame::CAP).is_ok() => {
+                remote(link, frame, &mut readers);
+            }
+            Event::Part { link, part, .. } => remote(link, part, &mut readers),
+            Event::LinkDown { link } => readers.retain(|&(l, _), _| l != link),
             _ => {}
         }
     }
@@ -343,21 +351,42 @@ fn pointed(rows: &[u8], frame: &[u8], entire: bool, view: &View<'_, '_>) -> Resu
 }
 
 /// A local subscription on a tape: a `SUB` makes a reader of its group, an
-/// `END` ends it.
-fn sub_or_end(n: u64, link: u32, message: &[u8], readers: &mut BTreeMap<(u32, u64), Group>) -> Result<(), String> {
-    let body = message.get(ix(MESSAGE_HEAD)..).unwrap_or_default();
-    match message.first() {
-        Some(&SUB) => {
+/// `END` ends it. Its message is `verb`, its flags and length, then `body`.
+fn sub_or_end(
+    n: u64,
+    link: u32,
+    verb: Option<u8>,
+    body: &[u8],
+    readers: &mut BTreeMap<(u32, u64), Group>,
+) -> Result<(), String> {
+    match verb {
+        Some(SUB) => {
             let s = wire::flow::sub(body).map_err(|e| format!("event {n}: a SUB that does not read: {e:?}"))?;
             readers.insert((link, s.sub), Group { resource: s.resource, group: s.group });
         }
-        Some(&END) => {
+        Some(END) => {
             let end = wire::flow::end(body).map_err(|e| format!("event {n}: an END that does not read: {e:?}"))?;
             readers.remove(&(link, end.sub));
         }
         _ => return Err(format!("event {n}: a local subscription of neither SUB nor END")),
     }
     Ok(())
+}
+
+/// A reader over a link: each `SUB` or `END` of a frame the thread took
+/// (LOG.md pick 5), whole or in part, that reads; one that does not is
+/// Node's to refuse. Its link's going down ends them all.
+fn remote(link: u32, frame: &[u8], readers: &mut BTreeMap<(u32, u64), Group>) {
+    for m in wire::frame::messages(frame) {
+        match m.verb {
+            SUB => drop(
+                wire::flow::sub(m.body)
+                    .map(|s| readers.insert((link, s.sub), Group { resource: s.resource, group: s.group })),
+            ),
+            END => drop(wire::flow::end(m.body).map(|e| readers.remove(&(link, e.sub)))),
+            _ => {}
+        }
+    }
 }
 
 /// `tape-read` natively: every tape and stand-in journal of a run of seeds
