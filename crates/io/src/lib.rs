@@ -17,8 +17,6 @@ pub mod start;
 pub use refuse::Refused;
 
 #[cfg(target_os = "linux")]
-pub mod boot;
-#[cfg(target_os = "linux")]
 pub mod clock;
 #[cfg(target_os = "linux")]
 pub mod dials;
@@ -57,6 +55,8 @@ pub mod names;
 #[cfg(target_os = "linux")]
 pub mod port;
 #[cfg(target_os = "linux")]
+pub mod read;
+#[cfg(target_os = "linux")]
 pub mod reader;
 #[cfg(target_os = "linux")]
 pub mod room;
@@ -72,6 +72,8 @@ pub mod sock;
 pub mod steps;
 #[cfg(target_os = "linux")]
 pub mod store;
+#[cfg(target_os = "linux")]
+pub mod tables;
 #[cfg(target_os = "linux")]
 pub mod tape;
 #[cfg(target_os = "linux")]

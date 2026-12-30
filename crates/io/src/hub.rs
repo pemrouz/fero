@@ -857,7 +857,12 @@ impl Door for At<'_> {
 
     fn place(&mut self, number: u64, name: &str, id: [u8; 16]) -> [u64; 2] {
         let threads = self.k.place(self.env, number, id, name);
-        let first = *self.k.first.get_or_insert(id) == id;
+        // The life's first open is number 1, placed when its take ends,
+        // which may be after a later open's (spec/DISK.md 2.10).
+        if number == 1 {
+            self.k.first = Some(id);
+        }
+        let first = self.k.first == Some(id);
         // Its two threads alone: a hand-off names its own step's resource.
         for t in threads {
             self.k.give(t, Lined::Route { resource: number, threads, first });

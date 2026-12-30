@@ -42,13 +42,13 @@ use rule::rule;
 use wire::file::Header;
 use wire::start::{put_start, read_start, Range, Start, Table};
 
-use crate::boot::{head_of, read_segment, Found, Head, Read, Refusal};
 use crate::clock;
 use crate::dir::{chain_of, segments};
 use crate::disk::{found, Disk, FileId, Handle};
 use crate::journal::Offsets;
-use crate::lease::{judge_start, Dials, Error, Judged, Me};
-use crate::root::{folder_name, word_name, word_of, DATA, LOG};
+use crate::lease::{judge_start, live_now, Dials, Error, Judged, Me};
+use crate::read::{head_of, read_segment, Found, Head, Read, Refusal};
+use crate::root::{folder_name, own, word_name, word_of, DATA, LOG};
 use crate::Refused;
 
 /// A hold line's head (DISK 3).
@@ -158,7 +158,8 @@ pub struct Takes {
 }
 
 /// The id a `start`'s mark names, if any.
-const fn id_of(t: Table) -> Option<[u8; 16]> {
+#[must_use]
+pub const fn id_of(t: Table) -> Option<[u8; 16]> {
     match t {
         Table::None => None,
         Table::Candidate(id) | Table::Kept(id) => Some(id),
@@ -168,6 +169,24 @@ const fn id_of(t: Table) -> Option<[u8; 16]> {
 impl Takes {
     fn log(&self) -> PathBuf {
         self.root.join(DATA).join(LOG)
+    }
+
+    /// Whether server start `w` was condemned: a write or a flush failed
+    /// in it (`journal.12`).
+    fn is_condemned(&self, w: u64) -> io::Result<bool> {
+        Ok(found(self.disk.file_id_of(&self.log().join(format!("{}-condemned", word_name(w)))))?.is_some())
+    }
+
+    /// `journal.12` in a take: this start's `<word>-condemned` made and
+    /// flushed, so a later take of a table it held or was taking refuses
+    /// too, as the next start refused a condemned dir; the refusal.
+    fn condemn(&self, why: &str) -> Error {
+        let log = self.log();
+        // One there already says the same.
+        if let Ok(h) = self.disk.create_new(&log.join(format!("{}-condemned", word_name(self.word)))) {
+            let _ = self.disk.sync_all(&h).and_then(|()| self.disk.sync_dir(&log));
+        }
+        Refused::dir_condemned(format!("{why}; the dir {} is condemned", self.root.display())).into()
     }
 
     /// Group `g`'s folder of `table`.
@@ -214,6 +233,10 @@ impl Takes {
         own_from: &dyn Fn() -> u64,
         waiting: &dyn Fn(Option<&str>),
     ) -> Result<Taken, Error> {
+        if own(table) {
+            let why = format!("no table is named {table}: data/{table} is fero's own (DISK 2.1)");
+            return Err(Refused::config(why).into());
+        }
         self.make(&self.folder(table, 0))?;
         self.claim(table)?;
         let taken = self.taking(table, own_from, waiting);
@@ -225,12 +248,16 @@ impl Takes {
 
     fn taking(&self, table: &str, own_from: &dyn Fn() -> u64, waiting: &dyn Fn(Option<&str>)) -> Result<Taken, Error> {
         loop {
+            // `dir-lease.2`: every group held before anything of it is
+            // read. Off, the groups are read first and held after, so the
+            // lines a holder writes while the take waits count for nothing.
+            let early = rule!("dir-lease.2", None, off = Some(self.read_groups(table, &[u64::MAX; 2])?));
             let mut made = Vec::new();
             for g in 0..2 {
                 made.push(self.hold(table, g, waiting)?);
             }
             waiting(None);
-            if let Some(t) = self.stand(table, made, own_from())? {
+            if let Some(t) = self.stand(table, made, own_from(), early)? {
                 return Ok(t);
             }
         }
@@ -307,6 +334,11 @@ impl Takes {
             return Ok(Judged::Changed);
         };
         Ok(match read_hold(&bytes) {
+            // A taker condemned before it wrote a `start`: a flush of a
+            // file it read failed.
+            Some((w, _)) if w != self.word && self.is_condemned(w)? => {
+                return Err(self.condemn(&format!("a flush failed in the server start {} that held it", word_name(w))));
+            }
             // A first line that does not read whole: its maker died before
             // its flush, or is still before its second list, where this
             // take's hold above makes it give way.
@@ -318,10 +350,21 @@ impl Takes {
 
     /// Steps 2 to 5 on the groups held: the table taken, or `None` when a
     /// look found the take beaten.
-    fn stand(&self, table: &str, made: Vec<Made>, own_from: u64) -> Result<Option<Taken>, Error> {
+    fn stand(
+        &self,
+        table: &str,
+        made: Vec<Made>,
+        own_from: u64,
+        mut early: Option<Result<Groups, Missing>>,
+    ) -> Result<Option<Taken>, Error> {
         let mut missed = None;
         loop {
-            match self.read_groups(table, &made)? {
+            let tops: Vec<u64> = made.iter().map(|m| m.n).collect();
+            let read = match early.take() {
+                Some(read) => read,
+                None => self.read_groups(table, &tops)?,
+            };
+            match read {
                 Ok(read) => return self.write(table, made, read, own_from),
                 // A taker above may have deleted it: a look, then the
                 // newest `start` read again.
@@ -362,16 +405,16 @@ impl Takes {
         self.looks(table, std::iter::once((h.n, &h.handle)))
     }
 
-    /// Steps 2 and 3 for every group held: each group's newest `start`
-    /// below its hold, the ranges it names with its holder's lines, and
-    /// the rows of each; each log file read flushed.
-    fn read_groups(&self, table: &str, made: &[Made]) -> Result<Result<Groups, Missing>, Error> {
+    /// Steps 2 and 3 for every group, held at `tops`: each group's newest
+    /// `start` below its hold, the ranges it names with its holder's
+    /// lines, and the rows of each; each log file read flushed.
+    fn read_groups(&self, table: &str, tops: &[u64]) -> Result<Result<Groups, Missing>, Error> {
         let mut out = Vec::new();
         let mut id = None;
         let mut reads = Reads::default();
-        for (g, m) in (0u16..).zip(made) {
+        for (g, &top) in (0u16..).zip(tops) {
             let folder = self.folder(table, g);
-            let s = match self.newest(table, &folder, m.n)? {
+            let s = match self.newest(table, &folder, top)? {
                 Ok(s) => s,
                 Err(missing) => return Ok(Err(missing)),
             };
@@ -385,6 +428,11 @@ impl Takes {
             };
             let mut rows = Vec::new();
             let mut named = Vec::new();
+            if self.is_condemned(s.word)? {
+                let why =
+                    format!("a flush failed in the server start {} whose lines the table stands on", word_name(s.word));
+                return Err(self.condemn(&why));
+            }
             for r in &ranges_of(s, let_go_of(&*self.disk, &folder, s.hold)?) {
                 let (got, last) = match reads.read((&*self.disk, &self.log(), self.member), r, id, g)? {
                     Ok(got) => got,
@@ -397,10 +445,11 @@ impl Takes {
                 }
                 rows.extend(got);
             }
+            chained(id, g, &rows)?;
             out.push((Some(s.clone()), named, rows));
         }
         for h in &reads.files {
-            self.disk.sync_data(h).map_err(|e| Refused::dir_condemned(format!("a flush of a log file read: {e}")))?;
+            self.disk.sync_data(h).map_err(|e| self.condemn(&format!("a flush of a log file read failed: {e}")))?;
         }
         Ok(Ok(out))
     }
@@ -408,7 +457,7 @@ impl Takes {
     /// The newest `start` of `folder` at or below hold `n`, read; `None`
     /// for a group with none yet.
     fn newest(&self, table: &str, folder: &Path, n: u64) -> Result<Result<Option<Start>, Missing>, Error> {
-        let names = self.disk.list(folder)?;
+        let names = found(self.disk.list(folder))?.unwrap_or_default();
         let Some(&(m, w)) = starts(&names).iter().rev().find(|(m, _)| *m <= n) else { return Ok(Ok(None)) };
         let path = folder.join(start_name(m, w));
         let Some(h) = found(self.disk.open_read(&path))? else { return Ok(Err(Missing(path.display().to_string()))) };
@@ -515,6 +564,72 @@ impl Takes {
         Ok(())
     }
 
+    /// The rows of resource `id` in `groups` that `starts` (each group's,
+    /// as this start wrote it) stand on: the ranges each names, then this start's own lines
+    /// from where they begin to chain `mark` (a restore's or a read-back's,
+    /// SHELL 2.6), each range read once.
+    ///
+    /// # Errors
+    /// As [`Takes::take`]'s read: a file a `start` names that is gone is
+    /// `journal-unreadable`.
+    pub fn rows(&self, starts: &[Start], id: [u8; 16], groups: &[u16], mark: u64) -> Result<[Vec<Row>; 2], Error> {
+        let mut reads = Reads::default();
+        let mut out = [Vec::new(), Vec::new()];
+        for &g in groups {
+            let Some(s) = starts.get(usize::from(g)) else { continue };
+            for r in &ranges_of(s, Some(mark)) {
+                match reads.read((&*self.disk, &self.log(), self.member), r, id, g)? {
+                    Ok((got, _)) => out[usize::from(g.min(1))].extend(got),
+                    Err(Missing(file)) => {
+                        let why = format!("a file this start's take named, {file}, is not there");
+                        return Err(Refused::journal_unreadable(why).into());
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The tables of this root and each one's id as group 0's newest
+    /// `start` marks it, read at a server start's boot for the ids it
+    /// knows (DISK 2.9), rising by name. A table whose highest hold of
+    /// group 0 another start holds and that looks live now is left out:
+    /// its open waits on the take, which says who holds it (2.10).
+    ///
+    /// # Errors
+    /// The disk's error.
+    pub fn known(&self) -> io::Result<Vec<(String, Table)>> {
+        let data = self.root.join(DATA);
+        let mut out = Vec::new();
+        for entry in found(self.disk.list(&data))?.unwrap_or_default() {
+            if own(&entry) || entry.starts_with(&format!("{}.", crate::root::ID)) {
+                continue;
+            }
+            let folder = data.join(&entry).join("0");
+            let names = match self.disk.list(&folder) {
+                Ok(n) => n,
+                // Not a table's folder.
+                Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(20) => continue,
+                Err(e) => return Err(e),
+            };
+            let Some(&(m, w)) = starts(&names).last() else { continue };
+            let Some(h) = found(self.disk.open_read(&folder.join(start_name(m, w))))? else { continue };
+            let Ok(s) = read_start(&self.disk.read_all(&h)?) else { continue };
+            if let Some(&top) = holds(&names).last() {
+                let line = found(self.disk.read_small(&folder.join(format!("hold-{top}"))))?;
+                if let Some((word, None)) = line.as_deref().and_then(read_hold) {
+                    let record = self.log().join(word_name(word));
+                    if word != self.word && live_now(&*self.disk, &self.me, self.dials, &record)? {
+                        continue;
+                    }
+                }
+            }
+            out.push((s.name, s.table));
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(out)
+    }
+
     /// Writes the table's id `t` into each group's `start` (DISK 2.9).
     ///
     /// # Errors
@@ -537,6 +652,28 @@ impl Takes {
         self.disk.write_all_at(&h.handle, h.end, line.as_bytes())?;
         self.disk.sync_data(&h.handle)
     }
+}
+
+/// The group check (`journal.8`): group `g`'s entries follow each other
+/// from 1, each cut no higher than one past the last entry, as the rows
+/// replay the log; else the group is tainted. Off, the cuts are not
+/// checked.
+fn chained(id: [u8; 16], g: u16, rows: &[Row]) -> Result<(), Error> {
+    let check_cuts = rule!("journal.8", true, off = false);
+    let mut at = 0u64;
+    for row in rows {
+        let (breaks, next) = match &row.body {
+            RowBody::Entry { index, .. } | RowBody::Member { index, .. } => (*index != at + 1, *index),
+            RowBody::Cut { from } if check_cuts => (*from > at + 1, from.saturating_sub(1)),
+            _ => continue,
+        };
+        if breaks {
+            let why = format!("group {g}'s log does not chain at chain {}", row.chain);
+            return Err(Refusal::Tainted { groups: vec![(id, g)], why }.named().into());
+        }
+        at = next;
+    }
+    Ok(())
 }
 
 /// `config` for a folder of `other` that `table` would share: a file system
@@ -579,6 +716,11 @@ struct Got {
     last: u64,
 }
 
+/// The first row a range's read could not read: its chain number, the
+/// group its head names, its segment, and the groups the look found past
+/// it.
+type BadRow = (u64, Option<wire::tape::Group>, usize, Vec<([u8; 16], u16)>);
+
 /// Each range read once for both groups, and the files read. A group
 /// takes its own rows out, so no row is copied.
 #[derive(Default)]
@@ -615,9 +757,10 @@ impl Reads {
 
 /// The rows of resource `id` among start `r.word`'s lines from chain
 /// `r.lo` to `r.hi`, read as boot reads (SHELL 2.5): each segment's end
-/// from the next one's name, the last read to where its chain stops; an
-/// open range's torn end is cut. Each file read kept in `files`. A range
-/// whose first line or a later one is in no file is [`Missing`].
+/// from the next one's name, trailing segments whose first row is not
+/// their own passed over, the last read to where its chain stops; an open
+/// range's torn end is cut. Each file read kept in `files`. A range whose
+/// first line or a later one is in no file is [`Missing`].
 fn read_range(
     d: &dyn Disk,
     log: &Path,
@@ -630,60 +773,97 @@ fn read_range(
         // A holder let go with no line of its own: nothing to read.
         return Ok(Ok(Got { rows: [Vec::new(), Vec::new()], last: r.hi }));
     }
+    let open = r.hi == u64::MAX;
     let names = segments(d, log, r.word)?;
     let segs: Vec<(u64, &String)> = names.iter().filter_map(|n| Some((chain_of(n, r.word)?, n))).collect();
     let missing = |c: u64| Ok(Err(Missing(log.join(format!("{}-{c}", word_name(r.word))).display().to_string())));
     let Some(k0) = segs.iter().rposition(|(n, _)| *n <= r.lo) else {
-        return if r.hi == u64::MAX && segs.is_empty() { Ok(Ok(Got::default())) } else { missing(r.lo) };
+        return if open && segs.is_empty() { Ok(Ok(Got::default())) } else { missing(r.lo) };
+    };
+    let read = |(n, name): (u64, &String), files: &mut Vec<Handle>| -> Result<Result<Found, Missing>, Error> {
+        let path = log.join(name);
+        let Some(h) = found(d.open_read(&path))? else { return Ok(Err(Missing(path.display().to_string()))) };
+        let bytes = d.read_all(&h)?;
+        files.push(h);
+        let head = bytes.get(..usize::try_from(wire::file::HEADER).unwrap_or(36)).unwrap_or(&bytes);
+        match head_of(head, wire::journal::FILE_KIND, wire::journal::VERSION) {
+            Head::Other => return Err(Refusal::Version(path.display().to_string()).named().into()),
+            Head::Good(h) if h.member != member => {
+                let why = format!("{}: a file of another dir", path.display());
+                return Err(Refusal::Condemned(why).named().into());
+            }
+            _ => {}
+        }
+        Ok(Ok(Found { n, bytes }))
+    };
+    // Past `hi`, a hung holder's late files: no row of them counts
+    // (`journal.4`). Off, they are read.
+    let past = rule!("journal.4", r.hi, off = u64::MAX);
+    let mut segs_read = Vec::new();
+    for &seg in segs.iter().skip(k0).take_while(|(n, _)| *n <= past) {
+        match read(seg, files)? {
+            Ok(f) => segs_read.push(f),
+            Err(m) => return Ok(Err(m)),
+        }
+    }
+    // The trailing segments whose head or first row is not their own are
+    // passed over as empty: a cut can leave a named empty one after a
+    // torn one. A closed range's first one, with no row, is damage.
+    let Some(last) = segs_read.iter().rposition(Found::has_row).or((!open).then_some(0)) else {
+        return Ok(Ok(Got { rows: [Vec::new(), Vec::new()], last: r.lo.saturating_sub(1) }));
     };
     let mut got = Got { rows: [Vec::new(), Vec::new()], last: r.lo.saturating_sub(1) };
-    for (k, &(n, name)) in segs.iter().enumerate().skip(k0) {
-        if n > r.hi || n > got.last + 1 {
-            break;
-        }
-        let ends = match (segs.get(k + 1), r.hi) {
-            (Some((m, _)), hi) => Some(m.saturating_sub(1).min(hi)),
-            (None, u64::MAX) => None,
-            (None, hi) => Some(hi),
+    let ours = |row: &Row| row.chain >= r.lo && row.group.resource == id && row.group.group < 2;
+    // The first row that cannot be read, its file and the groups the look
+    // found past it; the read goes on from the next segment, so the
+    // groups with a row after it are known.
+    let mut bad: Option<BadRow> = None;
+    for (k, seg) in segs_read.iter().enumerate().take(last + 1) {
+        let ends = match segs_read.get(k + 1) {
+            Some(next) if k < last => Some(next.n.saturating_sub(1).min(r.hi)),
+            _ if open => None,
+            _ => Some(r.hi),
         };
-        let path = log.join(name);
-        // A holder not proven gone may be writing as the file is read: a
-        // bad row with whole rows after it in an open range is read again
-        // once before it is judged (DISK 2.3 step 2).
-        let mut tries = if ends.is_none() { 2 } else { 1 };
-        let (read, to) = loop {
-            let Some(h) = found(d.open_read(&path))? else { return missing(n) };
-            let bytes = d.read_all(&h)?;
-            files.push(h);
-            let head = bytes.get(..usize::try_from(wire::file::HEADER).unwrap_or(36)).unwrap_or(&bytes);
-            match head_of(head, wire::journal::FILE_KIND, wire::journal::VERSION) {
-                Head::Other => return Err(Refusal::Version(path.display().to_string()).named().into()),
-                Head::Good(h) if h.member != member => {
-                    let why = format!("{}: a file of another dir", path.display());
-                    return Err(Refusal::Condemned(why).named().into());
-                }
-                _ => {}
-            }
-            let seg = Found { folder: 0, name: name.clone(), n, bytes, has_row: false };
-            let mut read = Read::default();
-            let to = read_segment(&seg, n, ends, &[], &mut read);
-            tries -= 1;
-            if read.bad.is_empty() || tries == 0 {
-                break (read, to);
-            }
-        };
-        if let Some(&(chain, g)) = read.bad.first() {
-            let groups = g.map(|g| vec![(g.resource, g.group)]).unwrap_or_default();
-            let why = format!("the row at chain {chain} of {} cannot be read", path.display());
-            return Err(Refusal::Tainted { groups, why }.named().into());
+        let later = if k == last { segs_read.get(last + 1..).unwrap_or_default() } else { &[] };
+        let mut one = Read::default();
+        let mut to = read_segment(seg, seg.n, ends, later, &mut one);
+        if !one.bad.is_empty() && ends.is_none() {
+            // A holder not proven gone may be writing as the file is read:
+            // a bad row with whole rows after it in an open range is read
+            // again once before it is judged (DISK 2.3 step 2).
+            let again = match read(segs[k0 + k], files)? {
+                Ok(f) => f,
+                Err(m) => return Ok(Err(m)),
+            };
+            one = Read::default();
+            to = read_segment(&again, seg.n, ends, later, &mut one);
         }
-        let ours = |row: &Row| row.chain >= r.lo && row.group.resource == id && row.group.group < 2;
-        for row in read.rows.into_iter().filter(ours) {
+        if let (None, Some(&(chain, g))) = (&bad, one.bad.first()) {
+            bad = Some((chain, g, k, one.past.iter().map(|(_, g)| *g).collect()));
+        }
+        for row in one.rows.into_iter().filter(ours) {
             got.rows[usize::from(row.group.group)].push(row);
         }
         got.last = got.last.max(to.saturating_sub(1));
     }
-    if r.hi != u64::MAX && got.last < r.hi {
+    if let Some((chain, g, k, past)) = bad {
+        // Judged for this table's groups (DISK 2.3 step 2): its own group
+        // when its head reads, and, by `journal.16`, every group with a
+        // row after it. Off, only its own is named. A head that names
+        // another table is under no checksum that held, so the take
+        // refuses whatever it names.
+        let mut groups: Vec<([u8; 16], u16)> = g.map(|g| (g.resource, g.group)).into_iter().collect();
+        rule!("journal.16", {
+            let after = got.rows.iter().flatten().filter(|row| row.chain > chain);
+            groups.extend(after.map(|row| (row.group.resource, row.group.group)).chain(past));
+        });
+        groups.retain(|(res, _)| *res == id);
+        groups.sort_unstable();
+        groups.dedup();
+        let why = format!("the row at chain {chain} of {} cannot be read", log.join(segs[k0 + k].1).display());
+        return Err(Refusal::Tainted { groups, why }.named().into());
+    }
+    if !open && got.last < r.hi {
         return missing(got.last + 1);
     }
     Ok(Ok(got))
@@ -727,6 +907,37 @@ pub(crate) fn read(disk: &dyn Disk, root: &Path, table: &str) -> io::Result<Vec<
             return Ok(rows);
         }
     }
+}
+
+/// Each table group's newest `start` in the root at `root`, read as a
+/// reader reads it (DISK 2.11): its group, by the table's id, and the
+/// ranges it names, its taker's own last. A group with no id yet is left
+/// out.
+///
+/// # Errors
+/// The disk's; `InvalidData` for a `start` that does not read.
+pub(crate) fn newest(disk: &dyn Disk, root: &Path) -> io::Result<Vec<(wire::tape::Group, Vec<Range>)>> {
+    let data = root.join(DATA);
+    let mut out = Vec::new();
+    for t in found(disk.list(&data))?.unwrap_or_default().iter().filter(|t| !t.starts_with('#')) {
+        let mut id = None;
+        for g in 0..2u16 {
+            let folder = data.join(t).join(g.to_string());
+            let names = match disk.list(&folder) {
+                Ok(names) => names,
+                Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => break,
+                Err(e) => return Err(e),
+            };
+            let Some(&(m, w)) = starts(&names).last() else { break };
+            let path = folder.join(start_name(m, w));
+            let s = read_start(&disk.read_all(&disk.open_read(&path)?)?)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e:?}", path.display())))?;
+            id = id.or(id_of(s.table));
+            let Some(resource) = id else { break };
+            out.push((wire::tape::Group { resource, group: g }, ranges_of(&s, None)));
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

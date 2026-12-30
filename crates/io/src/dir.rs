@@ -1,37 +1,28 @@
-//! Opening a root for one server start (spec/DISK.md 2.1, 2.2): the lock,
-//! the root's id, the start's word and record, and the files earlier starts
-//! left in `data/#log/`: `dir-lease.2`, `.14` and `.17` to `.19`.
+//! Opening a root for one server start (spec/DISK.md 2.1, 2.2): the
+//! root's id, the start's word and record, and its files in `data/#log/`:
+//! `.14`, `.18` and `.19` of `dir-lease`.
 //!
 //! The open, in order: refuse a root of the older tree, whose `e<k>/` and
 //! `retired-<k>/` folders hold journal format 2 (`journal.17`), and a root
 //! whose `project` names another project (`.19`), each before anything is
-//! taken or made; refuse a network or synced `data/` (2.12); take the lock
-//! and start the lease thread (`.2`: before anything in `data/` is read);
-//! make `data/`, `data/#log/` and the root's id; draw the word and write the
-//! record `#log/<word>` whole (a side name, a rename, the file and the
-//! folder flushed), touched with the lock from then on; raise the soft
-//! limit of open files to the hard one; then list the earlier starts, by
-//! their records' epochs, and take the size of each of their files once.
-//! A start makes only names that carry its word (`.14`) and rolls a file by
-//! a new file and an unlink (`.18`).
-//!
-//! **The sizes taken once** (SHELL 2.4). A start the lock was taken from
-//! while it hung may still write its files. Every read of an earlier
-//! start's files in this start stops at the sizes the open took (`.17`),
-//! and a later start ends each earlier one's lines where the next one's
-//! begin (`journal.4`), so its late lines count for nothing.
+//! made; refuse a network or synced `data/` (2.12); make `data/`,
+//! `data/#log/` and the root's id; draw the word and write the record
+//! `#log/<word>` whole (a side name, a rename, the file and the folder
+//! flushed), then start the lease thread that touches it; raise the soft
+//! limit of open files to the hard one. Nothing of another start is read
+//! here: a table is read by its take (`hold.rs`). A start makes only names
+//! that carry its word (`.14`) and rolls a file by a new file and an
+//! unlink (`.18`).
 
-use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rule::rule;
 
-use crate::boot::Refusal;
-use crate::clock;
 use crate::disk::{found, Disk, Handle};
-use crate::lease::{self, Dials, Error, Lease, Look, Me, OnLost, Record};
+use crate::lease::{Dials, Error, Lease, Look, Me, OnLost, Record};
+use crate::read::Refusal;
 use crate::root::{self, word_name};
 use crate::Refused;
 
@@ -44,15 +35,6 @@ pub struct Opts {
     pub address: String,
     /// The lease's dials.
     pub dials: Dials,
-}
-
-/// An open root: this start's own files, and those earlier starts left.
-#[derive(Debug)]
-pub struct Opened {
-    /// This start.
-    pub life: Life,
-    /// The earlier starts, in epoch order.
-    pub retired: Vec<Retired>,
 }
 
 /// A log segment's chain number, from its name `<word>-<chain>`.
@@ -68,32 +50,6 @@ pub(crate) fn segments(disk: &dyn Disk, folder: &Path, word: u64) -> io::Result<
     found.sort_unstable();
     Ok(found.into_iter().map(|(_, n)| n).collect())
 }
-
-/// The earlier starts in `log`, each its word and epoch, in epoch order,
-/// and the names of each with their sizes as they stand now; `me` left
-/// out. A start with no record that reads is gone (DISK 2.2): its names
-/// are passed over.
-fn earlier(disk: &dyn Disk, log: &Path, me: Option<u64>) -> Result<Vec<Start>, Error> {
-    let names = found(disk.list(log))?.unwrap_or_default();
-    let mut starts: BTreeMap<u64, (u64, BTreeMap<String, u64>)> = root::starts(disk, log, &names)?
-        .into_iter()
-        .filter(|(w, _)| Some(*w) != me)
-        .map(|(w, r)| (w, (r.epoch, BTreeMap::new())))
-        .collect();
-    for name in names {
-        let Some((_, sizes)) = root::word_of(&name).and_then(|w| starts.get_mut(&w)) else { continue };
-        if let Some(n) = found(disk.size_of(&log.join(&name)))? {
-            sizes.insert(name, n);
-        }
-    }
-    let mut out: Vec<Start> = starts.into_iter().map(|(w, (epoch, sizes))| (w, epoch, sizes)).collect();
-    out.sort_by_key(|(_, epoch, _)| *epoch);
-    Ok(out)
-}
-
-/// An earlier start: its word, its epoch, and its names' sizes at the
-/// open.
-type Start = (u64, u64, BTreeMap<String, u64>);
 
 /// A root of the older tree, whose folders `e<k>/` and `retired-<k>/` hold
 /// journal format 2, is refused `dir-version`, naming a file of it, and
@@ -138,17 +94,16 @@ fn put_project(disk: &dyn Disk, dir: &Path, project: &str) -> io::Result<()> {
 /// Opens the root at `dir` for this process: see the module's page.
 ///
 /// # Errors
-/// `dir-held` when the root is held (`crate::lease::take`); `dir-version`
-/// for the older tree; `config` for another project or a network file
-/// system; the disk's error; `InvalidInput` for dials that do not hold
-/// together (`crate::lease::Dials::check`), before any disk call.
-pub fn open(disk: Arc<dyn Disk>, dir: &Path, opts: &Opts, on_lost: OnLost) -> Result<Opened, Error> {
+/// `dir-version` for the older tree; `config` for another project or a
+/// network file system; the disk's error; `InvalidInput` for dials that do
+/// not hold together (`crate::lease::Dials::check`), before any disk call.
+pub fn open(disk: Arc<dyn Disk>, dir: &Path, opts: &Opts, on_lost: OnLost) -> Result<Life, Error> {
     opts.dials.check()?;
     let d = &*disk;
     let me = Me::read(d)?;
     older(d, dir)?;
-    // `dir-lease.19`: a root of another project is refused before its lock,
-    // so nothing in it is taken or written. Off, it is opened.
+    // `dir-lease.19`: a root of another project is refused before anything
+    // in it is made or written. Off, it is opened.
     let kept = project_file(d, dir)?;
     if let Some(other) = kept.as_deref().filter(|p| *p != opts.project) {
         if rule!("dir-lease.19", true, off = false) {
@@ -157,67 +112,54 @@ pub fn open(disk: Arc<dyn Disk>, dir: &Path, opts: &Opts, on_lost: OnLost) -> Re
         }
     }
     root::refuse_shared(d, dir)?;
-    // `.2`'s off form reads the earlier starts before the lock is taken.
-    let early = rule!("dir-lease.2", None, off = Some(earlier(d, &dir.join(root::DATA).join(root::LOG), None)?));
-    let held = lease::take(d, dir, &me, opts.dials)?;
-    let record = held.record().clone();
-    let lease = Lease::start(Arc::clone(&disk), dir, held, opts.dials, on_lost)?;
-    match after_the_lock(&disk, dir, opts, &record, &lease, early, kept.is_some()) {
-        Ok((files, retired)) => Ok(Opened { life: Life { files, lease }, retired }),
-        Err(e) => {
-            // The open failed with the lock held: it goes, if still ours.
-            let _ = lease.release();
-            Err(e)
-        }
-    }
-}
-
-/// The open's steps after the lock is held and its lease thread runs:
-/// this start's files, and the earlier starts'.
-fn after_the_lock(
-    disk: &Arc<dyn Disk>,
-    dir: &Path,
-    opts: &Opts,
-    record: &Record,
-    lease: &Lease,
-    early: Option<Vec<Start>>,
-    kept: bool,
-) -> Result<(Files, Vec<Retired>), Error> {
-    let d = &**disk;
-    if !kept {
+    if kept.is_none() {
         rule!("dir-lease.19", {
             put_project(d, dir, &opts.project)?;
         });
     }
     let log = root::make(d, dir)?;
-    let word = clock::word()?;
+    let word = crate::clock::word()?;
     let member = root::id(d, dir, word)?;
     // The record, whole before its name (DISK 2.2): written to a side
     // name, flushed, renamed, and the folder flushed.
+    let record = Record::now(&me);
+    let path = log.join(word_name(word));
     let side = log.join(format!("{}.new", word_name(word)));
     let h = d.create_new(&side)?;
     d.write_all_at(&h, 0, record.start_line(&opts.address).as_bytes())?;
     d.sync_all(&h)?;
-    d.rename(&side, &log.join(word_name(word)))?;
-    d.sync_dir(&log)?;
-    lease.touch_also(h);
-    root::raise_files()?;
-    let runs = root::run(d, dir, record.made)?;
-    let look = lease.look()?;
-    let starts = match early {
-        Some(s) => s,
-        None => earlier(d, &log, Some(word))?,
+    d.rename(&side, &path)?;
+    let made = record.made;
+    let started = d
+        .sync_dir(&log)
+        .and_then(|()| Lease::start(Arc::clone(&disk), (path.clone(), record, h), &opts.address, opts.dials, on_lost));
+    let lease = match started {
+        Ok(l) => l,
+        Err(e) => {
+            // A start that never ran leaves no record behind.
+            if found(d.remove_file(&path)).is_ok() {
+                let _ = d.sync_dir(&log);
+            }
+            return Err(e.into());
+        }
     };
-    let retired = starts
-        .into_iter()
-        .map(|(word, epoch, limits)| Retired { disk: Arc::clone(disk), word, epoch, path: log.clone(), limits })
-        .collect();
-    let (disk, root, epoch) = (Arc::clone(disk), dir.to_path_buf(), record.epoch);
-    Ok((Files { disk, root, folder: log, runs, word, epoch, member, look }, retired))
+    let files = (|| -> io::Result<Files> {
+        root::raise_files()?;
+        let runs = root::run(d, dir, made)?;
+        let look = lease.look()?;
+        Ok(Files { disk: Arc::clone(&disk), root: dir.to_path_buf(), folder: log, runs, word, member, look })
+    })();
+    match files {
+        Ok(files) => Ok(Life { files, lease }),
+        Err(e) => {
+            let _ = lease.release();
+            Err(e.into())
+        }
+    }
 }
 
-/// This start: its word, the lock's epoch it holds, the root's id, its
-/// folders, and the lease it holds the root by.
+/// This start: its word, the root's id, its folders, and its record's
+/// lease.
 #[derive(Debug)]
 pub struct Life {
     files: Files,
@@ -229,13 +171,6 @@ impl Life {
     #[must_use]
     pub const fn word(&self) -> u64 {
         self.files.word
-    }
-
-    /// The lock's epoch this start holds, which orders it among the root's
-    /// starts.
-    #[must_use]
-    pub const fn epoch(&self) -> u64 {
-        self.files.epoch
     }
 
     /// The root's id, written into every file this start makes.
@@ -256,7 +191,7 @@ impl Life {
         &self.files.runs
     }
 
-    /// The lease this start holds the root by.
+    /// This start's record's lease.
     #[must_use]
     pub const fn lease(&self) -> &Lease {
         &self.lease
@@ -279,7 +214,7 @@ impl Life {
         self.files.clone()
     }
 
-    /// A look at the lock for another thread ([`Lease::look`]).
+    /// A look at the record for another thread ([`Lease::look`]).
     #[must_use]
     pub fn look(&self) -> Look {
         self.files.look.clone()
@@ -317,8 +252,9 @@ impl Life {
         Ok(h)
     }
 
-    /// Ends this start's hold on the root: the lease thread stops and the
-    /// lock goes, if its record is still this start's (`.12`).
+    /// Ends this start: the lease thread stops and the record goes, if its
+    /// name still names this start's file (DISK 2.6: after every let-go
+    /// line).
     ///
     /// # Errors
     /// The disk's error.
@@ -337,7 +273,6 @@ pub struct Files {
     folder: PathBuf,
     runs: PathBuf,
     word: u64,
-    epoch: u64,
     member: [u8; 16],
     look: Look,
 }
@@ -347,12 +282,6 @@ impl Files {
     #[must_use]
     pub const fn word(&self) -> u64 {
         self.word
-    }
-
-    /// The lock's epoch this start holds.
-    #[must_use]
-    pub const fn epoch(&self) -> u64 {
-        self.epoch
     }
 
     /// The root's id.
@@ -447,10 +376,8 @@ impl Files {
 
     /// Condemns the root after a failed write or flush (`journal.12`, SHELL
     /// 2.14): `<word>-condemned` made, flushed and the folder flushed, if
-    /// it can be. Gives the stop's sentence, `why` first. A start the root
-    /// was taken from makes no mark: its files count for nothing past the
-    /// sizes its taker took, and its mark would refuse the root to every
-    /// start after.
+    /// it can be. Gives the stop's sentence, `why` first. A start whose
+    /// record is gone or another's makes no mark.
     #[must_use]
     pub fn condemn(&self, why: &str) -> String {
         if !self.look.lost() {
@@ -462,14 +389,12 @@ impl Files {
         format!("{why}; the dir {} is condemned", self.root.display())
     }
 
-    /// The stop once the lock no longer names this start's file: `so` says
-    /// what is not done for it.
+    /// The stop once the record no longer names this start's file: `so`
+    /// says what is not done for it.
     #[must_use]
     pub fn taken(&self, so: &str) -> Refused {
         let folder = self.folder.display();
-        Refused::dir_held(format!(
-            "the dir of {folder} was taken over: its lock no longer names this life's file, so {so}"
-        ))
+        Refused::dir_held(format!("the record of this server start in {folder} no longer names its file, so {so}"))
     }
 
     /// Flushes the folder's names.
@@ -496,97 +421,6 @@ impl Files {
     pub fn open_read(&self, name: &str) -> io::Result<Handle> {
         self.own(name)?;
         self.disk.open_read(&self.folder.join(name))
-    }
-}
-
-/// An earlier start's files, read only: never written, and never read past
-/// the sizes the open took once (`.17`).
-#[derive(Debug)]
-pub struct Retired {
-    disk: Arc<dyn Disk>,
-    word: u64,
-    epoch: u64,
-    path: PathBuf,
-    /// How far each file may be read: its size at the open.
-    limits: BTreeMap<String, u64>,
-}
-
-/// A file of an earlier start, open to read.
-#[derive(Debug)]
-pub struct RetiredFile {
-    name: String,
-    handle: Handle,
-}
-
-impl Retired {
-    /// Its word.
-    #[must_use]
-    pub const fn word(&self) -> u64 {
-        self.word
-    }
-
-    /// The lock's epoch it held.
-    #[must_use]
-    pub const fn epoch(&self) -> u64 {
-        self.epoch
-    }
-
-    /// Where its files are, `data/#log/`.
-    #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// Its names as the open found them, sorted.
-    #[must_use]
-    pub fn names(&self) -> Vec<String> {
-        self.limits.keys().cloned().collect()
-    }
-
-    /// Opens one of its files, to read only. A name with a `/` in it, which
-    /// could reach out of the folder, and a name that does not carry its
-    /// word are refused before the disk is touched.
-    ///
-    /// # Errors
-    /// `InvalidInput` for such a name; else the disk's error.
-    pub fn open(&self, name: &str) -> io::Result<RetiredFile> {
-        if name.contains('/') || root::word_of(name) != Some(self.word) {
-            let why = format!("{name} is not a file of the server start {}", word_name(self.word));
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
-        }
-        Ok(RetiredFile { name: name.to_string(), handle: self.disk.open_read(&self.path.join(name))? })
-    }
-
-    /// How far a file may be read: its size at the open; nothing, for a
-    /// file made after the open took the sizes.
-    #[must_use]
-    pub fn limit_of(&self, f: &RetiredFile) -> u64 {
-        self.limits.get(&f.name).copied().unwrap_or(0)
-    }
-
-    /// Flushes a file through its read-only handle (`fdatasync` needs only
-    /// an open file): boot flushes each segment it read before it hands out
-    /// a row (SHELL 2.5 step 3).
-    ///
-    /// # Errors
-    /// The disk's error.
-    pub fn flush(&self, f: &RetiredFile) -> io::Result<()> {
-        self.disk.sync_data(&f.handle)
-    }
-
-    /// Reads at `at` into `buf`, never past the file's limit; gives how
-    /// many bytes it read, 0 at the limit or the end.
-    ///
-    /// # Errors
-    /// The disk's error.
-    pub fn read_at(&self, f: &RetiredFile, at: u64, buf: &mut [u8]) -> io::Result<usize> {
-        let limit = rule!("dir-lease.17", Some(self.limit_of(f)), off = None);
-        let Some(limit) = limit else { return self.disk.read_at(&f.handle, at, buf) };
-        let room = usize::try_from(limit.saturating_sub(at)).unwrap_or(usize::MAX);
-        match buf.get_mut(..room.min(buf.len())) {
-            Some(b) if !b.is_empty() => self.disk.read_at(&f.handle, at, b),
-            _ => Ok(0),
-        }
     }
 }
 

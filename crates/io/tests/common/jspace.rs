@@ -132,10 +132,9 @@ fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, o) = m.life()?;
     let b = booted(&o)?;
-    let look = o.life.look();
+    let look = o.look();
     let dials = Dials { segment: 4 << 20, ..JD };
-    let mut j =
-        Journal::start(o.life.files(), look, b.start.clone(), dials).map_err(|e| format!("the journal: {e}"))?;
+    let mut j = Journal::start(o.files(), look, b.start.clone(), dials).map_err(|e| format!("the journal: {e}"))?;
     made(&m, &["spare-2", "reserve"])?;
     d.room(1 << 20);
     let _front = j.port(1 << 20).ok_or("no port")?;
@@ -218,8 +217,8 @@ fn a_thread_s_snapshot_room_is_posted_to_every_thread() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, o) = m.life()?;
     let b = booted(&o)?;
-    let look = o.life.look();
-    let mut j = Journal::start(o.life.files(), look, b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
+    let look = o.look();
+    let mut j = Journal::start(o.files(), look, b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
     // The spare and the reserve made: from here no file grows.
     made(&m, &["spare-2", "reserve"])?;
     d.room(ROOM);
@@ -247,8 +246,8 @@ fn a_join_posts_every_thread_the_new_count() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, o) = m.life()?;
     let b = booted(&o)?;
-    let look = o.life.look();
-    let mut j = Journal::start(o.life.files(), look, b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
+    let look = o.look();
+    let mut j = Journal::start(o.files(), look, b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
     // The spare and the reserve made: from here no file grows.
     made(&m, &["spare-2", "reserve"])?;
     d.room(ROOM);
@@ -341,6 +340,6 @@ fn the_reserve_is_opened_when_no_spare_can_be_made() -> Result<(), String> {
     let most = marks.iter().max().copied().unwrap_or(0);
     let (_d2, o2) = m.life()?;
     let b2 = booted(&o2)?;
-    check!(b2.start.next > most, "a marked row was lost: boot read to {}", b2.start.next - 1);
+    check!(read_to(&b2) >= most, "a marked row was lost: the takes read to {}", read_to(&b2));
     Ok(())
 }

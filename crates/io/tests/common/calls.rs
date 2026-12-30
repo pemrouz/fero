@@ -37,9 +37,9 @@
 //!   group's asks are one batch, applied and answered in one step, so its
 //!   thread's take made ahead holds them all.
 //! - (13) `a_start_reads_the_journal_once_for_both_groups`: a second
-//!   life's open: its two threads' restores read the retired segment once,
+//!   life's open: its two threads' restores take the rows its take read,
 //!   and each group has its own rows, told by a write guarded as new; and
-//!   a reopen in the life the same.
+//!   a reopen in the life reads the table's lines once for both.
 //! - (19) `no_wake_after_a_stop`: a thread held through a stop; the stop
 //!   returns only once it has ended, and no thread holds the wake after.
 //! - `a_call_that_faults_a_group_s_thread_is_on_the_front_s_tape`: a
@@ -742,7 +742,7 @@ fn a_start_reads_the_journal_once_for_both_groups() -> Result<(), String> {
                 }
             }
             // Both groups judged a write, so both restores are in.
-            read.push(s.restored());
+            read.push(s.reads());
             if open_no == 0 {
                 let _ = s.call(Call::Close { resource: number });
                 number = open(&s, "orders");
@@ -751,9 +751,9 @@ fn a_start_reads_the_journal_once_for_both_groups() -> Result<(), String> {
         }
         check!(s.stop(), "a clean stop");
     }
-    // Life 1: no journal at its first open, its own segment at the reopen.
-    // Life 2: the retired segment, then it and its own.
-    check!(read == [0, 1, 1, 3], "the segments each open's restores had read: {read:?}, not once a segment");
+    // Each life: its take's one pass, whose rows the first open's two
+    // restores take; then one pass for the reopen's two.
+    check!(read == [1, 2, 1, 2], "the passes over the table's lines after each open: {read:?}, not once an open");
     let bad: Vec<&(bool, u8)> =
         codes.iter().filter(|(new, code)| *code != if *new { DONE } else { kernel::judge::CONFLICT }).collect();
     check!(bad.is_empty(), "a row guarded as new (new, code): {bad:?}");

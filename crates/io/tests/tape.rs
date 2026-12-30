@@ -15,11 +15,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::dir::Opened;
 use ::io::disk::RealDisk;
 use ::io::tape::{events_in, Dials, Made, TapeEnd, TapeWriter, Trace};
 use common::fault::{FaultDisk, Op};
 use common::jr::Machine;
+use common::jr::Opened;
 use common::tape_files;
 use wire::tape::{put_event, Event};
 
@@ -36,7 +36,7 @@ fn buffer(from: u64, n: u64) -> Vec<u8> {
 fn writer(dials: Dials) -> (Machine, Arc<FaultDisk>, Opened, TapeWriter, TapeEnd) {
     let mut m = Machine::new();
     let (d, o) = m.life().unwrap();
-    let w = TapeWriter::start(o.life.files(), dials).unwrap();
+    let w = TapeWriter::start(o.files(), dials).unwrap();
     let end = w.end(0, 1 << 20).unwrap();
     (m, d, o, w, end)
 }
@@ -74,11 +74,11 @@ fn buffers_go_whole_and_in_order_behind_the_header() {
     written(&mut end);
     let counts = Arc::clone(w.counts());
     w.stop();
-    let files = tape_files(o.life.runs());
+    let files = tape_files(o.runs());
     assert_eq!(files.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [0], "one file, named by event 0");
     let read = wire::tape::read(&files[0].1).unwrap();
-    assert_eq!(read.header.epoch, o.life.word(), "the header holds the start's word");
-    assert_eq!(read.header.member, o.life.member(), "the header holds the dir's member id");
+    assert_eq!(read.header.epoch, o.word(), "the header holds the start's word");
+    assert_eq!(read.header.member, o.member(), "the header holds the dir's member id");
     assert_eq!((read.events, read.torn), (&all[..], 0));
     assert_eq!(counts.events.load(Ordering::Acquire), 500);
     assert_eq!(counts.done.load(Ordering::Acquire), 50);
@@ -112,7 +112,7 @@ fn a_file_rolls_before_a_buffer_at_its_size() {
     }
     written(&mut end);
     w.stop();
-    let files = tape_files(o.life.runs());
+    let files = tape_files(o.runs());
     assert!(files.len() > 3, "no roll came: {} files", files.len());
     let most = u64::try_from(*sizes.iter().max().unwrap()).unwrap();
     let mut joined = Vec::new();
@@ -121,7 +121,7 @@ fn a_file_rolls_before_a_buffer_at_its_size() {
         assert_eq!(*n, events, "a file is named by its first event's number");
         let read = wire::tape::read(bytes).unwrap();
         assert_eq!(read.torn, 0, "file {n} ends inside an event");
-        assert_eq!(read.header.member, o.life.member());
+        assert_eq!(read.header.member, o.member());
         let len = u64::try_from(bytes.len()).unwrap();
         assert!(len < roll + most, "file {n} holds {len} bytes, past the roll by more than a buffer");
         events += events_in(read.events);
@@ -146,7 +146,7 @@ fn the_window_keeps_the_newest_files() {
     written(&mut end);
     let counts = Arc::clone(w.counts());
     w.stop();
-    let files = tape_files(o.life.runs());
+    let files = tape_files(o.runs());
     let made = counts.files.load(Ordering::Acquire);
     let removed = counts.removed.load(Ordering::Acquire);
     assert!(removed > 0, "the window removed nothing");
@@ -197,7 +197,7 @@ fn a_failed_write_ends_the_tape_and_the_buffers_still_come_back() {
     assert_eq!(counts.lost.load(Ordering::Acquire), lost + u64::try_from(buffer(0, 5).len()).unwrap());
     w.stop();
     // What went is one file of whole events, a torn last one cut.
-    let files = tape_files(o.life.runs());
+    let files = tape_files(o.runs());
     assert_eq!(files.len(), 1);
     assert!(files[0].1.len() <= 3_000);
     let read = wire::tape::read(&files[0].1).unwrap();
@@ -209,7 +209,7 @@ fn a_failed_write_ends_the_tape_and_the_buffers_still_come_back() {
 fn a_stalled_writer_fills_the_outbox_past_its_cap() {
     let mut m = Machine::new();
     let (d, o) = m.life().unwrap();
-    let w = TapeWriter::start(o.life.files(), Dials { hand: 1, queue: 2, ..Dials::SHELL }).unwrap();
+    let w = TapeWriter::start(o.files(), Dials { hand: 1, queue: 2, ..Dials::SHELL }).unwrap();
     let mut end = w.end(0, 2_000).unwrap();
     let pause = d.pause(&[Op::WriteAllAt], "tape-*");
     give(&mut end, buffer(0, 50));
@@ -225,7 +225,7 @@ fn a_stalled_writer_fills_the_outbox_past_its_cap() {
     written(&mut end);
     assert!(end.under_half());
     w.stop();
-    let files = tape_files(o.life.runs());
+    let files = tape_files(o.runs());
     let read = wire::tape::read(&files[0].1).unwrap();
     assert_eq!(read.events, &buffer(0, k * 50)[..], "the outbox kept the buffers in order");
 }
@@ -241,7 +241,7 @@ fn a_stop_writes_every_buffer_given() {
     let counts = Arc::clone(w.counts());
     w.stop();
     assert_eq!(counts.done.load(Ordering::Acquire), 300);
-    let files = tape_files(o.life.runs());
+    let files = tape_files(o.runs());
     let read = wire::tape::read(&files[0].1).unwrap();
     assert_eq!(read.events, &buffer(0, 6_000)[..]);
 }
@@ -289,7 +289,7 @@ fn made() -> Made {
 /// it is in, the life and the tape it wrote.
 fn rolled(dials: Dials) -> (Machine, Opened, Vec<u8>) {
     let (m, _d, o, w, mut end) = writer(dials);
-    made().write(&o.life.files()).unwrap();
+    made().write(&o.files()).unwrap();
     let mut all = Vec::new();
     for k in 0..60 {
         let b = buffer(k * 30, 30);
@@ -302,7 +302,7 @@ fn rolled(dials: Dials) -> (Machine, Opened, Vec<u8>) {
 }
 
 fn dir_of(o: &Opened) -> &Path {
-    o.life.folder().parent().and_then(Path::parent).unwrap()
+    o.folder().parent().and_then(Path::parent).unwrap()
 }
 
 /// The trace's reader checks the files follow one another: a hole between
@@ -311,12 +311,12 @@ fn dir_of(o: &Opened) -> &Path {
 #[test]
 fn a_hole_between_two_tape_files_is_refused() {
     let (_m, o, _all) = rolled(Dials { hand: 1, roll: 1_000, window: 1 << 20, ..Dials::SHELL });
-    let files = tape_files(o.life.runs());
+    let files = tape_files(o.runs());
     assert!(files.len() > 3, "no roll came: {} files", files.len());
     let ok = Trace::read(&RealDisk, dir_of(&o)).unwrap();
     assert_eq!((ok.lives.len(), ok.lives[0].from), (1, 0), "a whole tape reads from event 0");
     let gone = files[1].0;
-    fs::remove_file(o.life.runs().join(format!("tape-0-{gone}"))).unwrap();
+    fs::remove_file(o.runs().join(format!("tape-0-{gone}"))).unwrap();
     let err = Trace::read(&RealDisk, dir_of(&o)).unwrap_err().to_string();
     assert!(err.contains("begins at event"), "{err}");
 }
@@ -327,7 +327,7 @@ fn a_hole_between_two_tape_files_is_refused() {
 #[test]
 fn a_life_past_the_window_reads_from_its_first_kept_event() {
     let (_m, o, all) = rolled(Dials { hand: 1, roll: 1_000, window: 3_500, ..Dials::SHELL });
-    let files = tape_files(o.life.runs());
+    let files = tape_files(o.runs());
     assert!(files[0].0 > 0, "the window took nothing");
     let t = Trace::read(&RealDisk, dir_of(&o)).unwrap();
     let life = &t.lives[0];
@@ -384,7 +384,7 @@ fn a_quiet_buffer_is_handed_at_its_age() {
     end.aged(&mut b, 20_000).unwrap();
     written(&mut end);
     w.stop();
-    let bytes: usize = tape_files(o.life.runs()).iter().map(|(_, b)| b.len()).sum();
+    let bytes: usize = tape_files(o.runs()).iter().map(|(_, b)| b.len()).sum();
     assert_eq!(bytes % tick(), usize::try_from(wire::file::HEADER).unwrap() % tick(), "whole ticks behind one header");
 }
 
@@ -419,11 +419,11 @@ fn a_file_at_exactly_the_roll_size_rolls() {
     give(&mut end, buffer(0, 3));
     give(&mut end, buffer(3, 1));
     written(&mut end);
-    assert_eq!(tape_files(o.life.runs()).len(), 1, "a file one tick under the roll size rolled");
+    assert_eq!(tape_files(o.runs()).len(), 1, "a file one tick under the roll size rolled");
     give(&mut end, buffer(4, 1));
     written(&mut end);
     w.stop();
-    let files = tape_files(o.life.runs());
+    let files = tape_files(o.runs());
     assert_eq!(
         files.iter().map(|(n, b)| (*n, u64::try_from(b.len()).unwrap())).collect::<Vec<_>>(),
         [(0, roll), (4, head + t)]
@@ -455,13 +455,13 @@ fn a_buffer_is_handed_at_the_dial_exactly() {
 fn a_file_the_window_finds_gone_does_not_end_the_tape() {
     let (_m, _d, o, w, mut end) = writer(Dials { hand: 1, roll: 1_000, window: 3_500, ..Dials::SHELL });
     let mut from = 0;
-    while tape_files(o.life.runs()).len() < 3 {
+    while tape_files(o.runs()).len() < 3 {
         give(&mut end, buffer(from, 30));
         from += 30;
         written(&mut end);
     }
-    let oldest = tape_files(o.life.runs())[0].0;
-    fs::remove_file(o.life.runs().join(format!("tape-0-{oldest}"))).unwrap();
+    let oldest = tape_files(o.runs())[0].0;
+    fs::remove_file(o.runs().join(format!("tape-0-{oldest}"))).unwrap();
     for _ in 0..60 {
         give(&mut end, buffer(from, 30));
         from += 30;
@@ -471,7 +471,7 @@ fn a_file_the_window_finds_gone_does_not_end_the_tape() {
     w.stop();
     assert!(counts.failed.get().is_none(), "the tape ended: {:?}", counts.failed.get());
     assert_eq!(counts.lost.load(Ordering::Acquire), 0);
-    let held: usize = tape_files(o.life.runs()).iter().map(|(_, b)| b.len()).sum();
+    let held: usize = tape_files(o.runs()).iter().map(|(_, b)| b.len()).sum();
     assert!(u64::try_from(held).unwrap() < 3_500 + 1_000 + 1_000, "{held} bytes kept: the window did not hold");
 }
 

@@ -1,6 +1,6 @@
 //! Real `bare` processes on loopback, for `three.rs` and `recorder.rs`
 //! (spec/SHELL.md 2.2; 2.9): a process and its lines, `load` on a thread,
-//! and a dir booted and read back as each group's log.
+//! and a dir read back as each group's log.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -11,12 +11,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::boot;
-use ::io::dir::{self, Opts as DirOpts};
 use ::io::disk::RealDisk;
-use ::io::journal;
-use ::io::lease::{self, OnLost};
 use ::io::load::{self, Load, Shown};
+use ::io::root;
 use kernel::{Row, RowBody};
 
 use super::server::ports;
@@ -330,15 +327,16 @@ impl Running {
     }
 }
 
-/// A dir opened and booted as server `me` of `hosts`: its rows.
-pub fn boot_dir(dir: &Path, hosts: &[String], me: usize) -> Vec<Row> {
-    let o = DirOpts { project: PROJECT.into(), address: hosts[me].clone(), dials: lease::Dials::SHELL };
-    let quiet: OnLost = Box::new(|_| {});
-    let opened = dir::open(Arc::new(RealDisk), dir, &o, quiet).unwrap();
-    let b = boot::boot(&opened.retired, opened.life.member(), journal::Dials::SHELL.piece).unwrap();
-    let rows = b.pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect();
-    assert!(opened.life.release().unwrap());
-    rows
+/// Every table of a dir, read as a reader with no server reads it (DISK
+/// 2.11): its rows. Each test table's name is its folder's.
+pub fn read_back(dir: &Path) -> Vec<Row> {
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("data"))
+        .unwrap()
+        .filter_map(|e| e.unwrap().file_name().into_string().ok())
+        .filter(|n| !n.starts_with('#'))
+        .collect();
+    names.sort();
+    names.iter().flat_map(|n| root::read(&RealDisk, dir, n).unwrap()).collect()
 }
 
 /// A group, as a key: its resource and its number.

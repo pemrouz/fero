@@ -30,7 +30,7 @@ use wire::line::item;
 use wire::tape::Event;
 use wire::version::Version;
 
-use common::bare::{boot_dir, cluster_up, logs, tokens, until, Draw, Proc, PROJECT};
+use common::bare::{cluster_up, logs, read_back, tokens, until, Draw, Proc, PROJECT};
 use common::client::{call_under, head, int, part, sealed, write_under, Client};
 use common::grows::{opts, red_rows};
 use common::replay::{replay_dir, Replayed};
@@ -137,6 +137,19 @@ fn opened(s: &Server, room: &mut Room, numbers: &[u64]) {
     }
 }
 
+/// Opens each of `names` once the one before it is placed, so the threads
+/// each takes follow the order of the names: an open is placed when its
+/// take ends, and takes end in any order (spec/DISK.md 2.10).
+fn opened_in_turn(s: &Server, room: &mut Room, names: &[&str]) -> Vec<u64> {
+    let mut numbers = Vec::new();
+    for name in names {
+        let n = open(s, name);
+        opened(s, room, &[n]);
+        numbers.push(n);
+    }
+    numbers
+}
+
 /// Each kernel thread's `node-1-<k>` in the dir.
 fn node_records(dir: &Path) -> Vec<String> {
     let trace = Trace::read(&RealDisk, dir).unwrap();
@@ -151,10 +164,9 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
     let s = start(&dir, &hosts, Threads::Shared(2), &halts);
     let mut room = Room::new(1 << 20);
     let names = ["a", "b", "c"];
-    let numbers: Vec<u64> = names.iter().map(|n| open(&s, n)).collect();
-    assert_eq!(numbers, [1, 2, 3]);
     // Each open is placed at the take after its id is named (HEAL 2.3).
-    opened(&s, &mut room, &numbers);
+    let numbers = opened_in_turn(&s, &mut room, &names);
+    assert_eq!(numbers, [1, 2, 3]);
     // A home thread does a little more, so the second resource's is the
     // other one, and the third's groups go as the first's.
     let seats: Vec<_> = numbers.iter().map(|&n| s.seats(n)).collect();
@@ -251,10 +263,7 @@ fn a_root_call_ends_after_another_resource_of_its_thread_closed() {
     let hosts = ports(1);
     let s = start(&dir, &hosts, Threads::Shared(2), &halts);
     let mut room = Room::new(1 << 20);
-    let first = open(&s, "a");
-    open(&s, "b");
-    open(&s, "c");
-    opened(&s, &mut room, &[1, 2, 3]);
+    let first = opened_in_turn(&s, &mut room, &["a", "b", "c"])[0];
     assert_eq!(s.seats(3), Some([1, 2]), "`c`'s home thread holds `a`'s group 0 too");
     let mut c = Client::new(&hosts[0]);
     let mut m = Vec::new();
@@ -650,7 +659,7 @@ fn three_servers_of_different_widths_serve_one_cluster_through_kills() {
     for d in &dirs {
         assert_same(d.path(), true);
     }
-    let logs: Vec<_> = (0..3).map(|i| logs(&boot_dir(dirs[i].path(), &hosts, i))).collect();
+    let logs: Vec<_> = (0..3).map(|i| logs(&read_back(dirs[i].path()))).collect();
     assert_eq!(logs[0].len(), 6, "three resources of two groups");
     for (name, stream, done) in done {
         let id = founded(dirs[0].path(), PROJECT, name);
@@ -705,10 +714,14 @@ fn bare_shares_as_many_threads_as_it_is_told() {
     let (hosts, dir) = (ports(1), Scratch::new());
     let env = [("FERO_BARE_CORES", "3"), ("FERO_BARE_MORE", "stock,users"), ("FERO_BARE_METER", "1")];
     let mut p = Proc::start_up(dir.path(), &hosts, 0, &env);
-    // Three threads made by the first two opens; the rest go to the least
-    // loaded: `stock`'s group 1 to thread 1, then `users`' two.
-    let seats: Vec<String> = p.lines().into_iter().filter(|l| l.starts_with("seats ")).collect();
-    assert_eq!(seats, ["seats 1 1 2", "seats 2 3 1", "seats 3 2 3"]);
+    // Three threads made by the first two resources placed; the rest go to
+    // the least loaded: the second's group 1 to thread 1, then the third's
+    // two. Each is placed when its take ends, in any order (spec/DISK.md
+    // 2.10), so the seats are these three, whichever resource has which.
+    let mut seats: Vec<String> =
+        p.lines().into_iter().filter_map(|l| Some(l.strip_prefix("seats ")?.split_once(' ')?.1.to_string())).collect();
+    seats.sort();
+    assert_eq!(seats, ["1 2", "2 3", "3 1"]);
     // Each of the six groups leads, and the placement and group records
     // its growth puts (spec/HEAL.md 2.4), a step or two after its lead,
     // are in before the counts are read: they hold still.

@@ -1,478 +1,258 @@
-//! The journal reader (spec/SHELL.md 2.5): it answers a reopen's restore
-//! (`NodeOut.restores`, SHELL 2.6).
+//! The journal reader (spec/SHELL.md 2.5, spec/DISK.md 2.3): it answers
+//! a reopen's restore (`NodeOut.restores`, SHELL 2.6) and Raft's
+//! read-backs (SHELL 2.2), from the tables this start took.
 //!
-//! It holds, after boot, the segments boot read (their folders read only,
-//! each to where boot found its rows end), and lists this life's folder for
-//! its own segments when it reads. A restore is every row from the
-//! journal's first to the chain number Node asks, given once the durable
-//! mark has reached it: as boot read them, then this life's own, in tape
-//! kind 6's pieces, the last marked. Node takes the rows of the resource it
-//! restores and passes over the rest. Each entry's batch is checked under
-//! its own checksum, as boot checks it: a row head's checksum does not
-//! cover the batch, and this life's own segments were never read before
-//! (SHELL 2.5).
+//! A restore names its resource, which names its table. The table's rows
+//! are those its take read, given once, to the first restore of each group;
+//! a later restore (a table closed and opened again) reads them again from
+//! the ranges each group's `start` names, then this start's own lines from
+//! where they begin to the durable mark ([`Takes::rows`]). Every row is
+//! checked under its checksum as the take checks it. The pieces (tape kind
+//! 6) number the rows from 1 in the order read (DISK 2.3 step 5): both
+//! groups under `one`, the group a restore names under `group` (SHELL
+//! 2.15). A restore of a table whose take still runs waits and holds up no
+//! other ask. Under `group` a group's restore waits [`PAIR_NS`] at most
+//! for its resource's other group's, which its other thread asks a moment
+//! later, so a reopen reads the table's lines once and not once a group
+//! (SHELL 2.3).
 //!
-//! A restore under `group` (SHELL 2.15) names its group, and its last is
-//! how many rows the group wrote in this life, which for a thread that
-//! holds one group is the thread's own number of its last row
-//! (spec/SHELL.md 2.15): the reader gives only the group's rows, the
-//! lives' before and that many of this life's, in pieces that tile chain
-//! numbers from the journal's first row read to the last of them. And it
-//! takes every restore asked before a pass into that one pass, each
-//! segment read once ([`JournalReader::restores`]). The reader's thread,
-//! asked for one group's restore, waits [`PAIR_NS`] at most for the
-//! resource's other group's, which its other thread asks a moment later,
-//! so a start reads the journal once and not once a group; every other ask
-//! is answered meanwhile.
-//!
-//! It answers Raft's read-backs too (SHELL 2.2) ([`JournalReader::back`]):
-//! a group's entries from a first index to a last, read as boot reads, the
-//! top part of the range given. For each segment it has read whole, up to
-//! the mark, that is not the newest, it keeps each group's lowest and
-//! highest index of its entries and cuts, so a read-back opens only the
-//! segments that can touch its range and the newest. And it runs on a
+//! A read-back reads its group's rows the same way and gives the top part
+//! of its range, each entry's last row, cuts applied. The reader runs on a
 //! thread of its own ([`ReaderThread`]), so a read holds up neither the
 //! kernel thread nor a flush.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use kernel::{Back, Restore, Row, RowBody};
-use wire::tape::Group;
-use wire::Reader;
+use wire::journal::ROW_HEAD;
+use wire::start::Start;
 
-use crate::boot::{pieces, read_whole, whole, Booted, Piece, Span};
 use crate::clock;
-use crate::dir::{chain_of, Files, Retired};
+use crate::lease::Error;
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
-use crate::segment::HEAD;
+use crate::tables::{Table, Tables};
 use crate::Refused;
 
 /// The most bytes of batches a read-back's answer gives: the top part of
 /// its range, at least one entry (SHELL 2.2), as the world's disk gives.
 pub const BACK_MOST: u64 = 1 << 20;
 
-/// How long a group's restore waits for its resource's other group's, in
-/// nanoseconds: 50 ms at most, and no longer than the other takes to come.
-/// Two threads of one open ask within a flush of each other; one that never
-/// asks is a group that wrote nothing in a life that began on no journal.
-pub const PAIR_NS: u64 = 50_000_000;
-
-/// How long the reader remembers that a group's restore went without its
-/// resource's other group's, whose own then goes at once: 1 s, far past two
-/// asks of one open, so a reopen long after waits for its pair again.
-const APART_NS: u64 = 1_000_000_000;
-
-/// A segment the reader reads: a retired one by its folder, or one of this
-/// life's, by its name; its first chain number, and its last when a later
-/// segment names the end.
-#[derive(Clone, Debug)]
-struct Seg {
-    folder: Option<usize>,
-    name: String,
-    first: u64,
-    last: Option<u64>,
-}
-
-/// Each group's span in a segment, by its resource and number: the lowest
-/// index its entries and cuts name, and the highest its entries name, or
-/// `u64::MAX` when a cut is there, since a cut drops every entry from its
-/// index on.
-type Spans = BTreeMap<([u8; 16], u16), (u64, u64)>;
-
-/// A group as the index keys it.
-const fn key_of(g: Group) -> ([u8; 16], u16) {
-    (g.resource, g.group)
+/// One piece of a restore (tape kind 6): its first and last chain number,
+/// whether it is the last, and its rows in chain order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Piece {
+    /// Its first chain number.
+    pub first: u64,
+    /// Its last.
+    pub last: u64,
+    /// Whether it is the last piece.
+    pub end: bool,
+    /// The rows, in chain order.
+    pub rows: Vec<Row>,
 }
 
 /// A read-back's answer: the entries from `first` to the read-back's last,
-/// each its index, its term and its batch, and the chain number of each
-/// one's row.
+/// each its index, its term and its batch, and each one's row by its place
+/// in the order read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackRead {
     /// The first entry's index.
     pub first: u64,
     /// Each entry: its index, its term and its batch.
     pub entries: Vec<(u64, u64, Vec<u8>)>,
-    /// Each entry's row, by its chain number.
+    /// Each entry's row, by its place in the order read.
     pub chains: Vec<u64>,
 }
 
-/// The journal reader of one life.
+/// What an ask came to: answered, or waiting for its table's take.
+enum Asked2 {
+    Wait,
+    Done(ReadAnswer),
+}
+
+/// The journal reader of one server start.
 #[derive(Debug)]
 pub struct JournalReader {
-    retired: Vec<Retired>,
-    spans: Vec<Span>,
-    files: Files,
-    /// This life's first chain number.
-    next: u64,
+    tables: Arc<Tables>,
     /// A piece's cap, in bytes of bodies.
     piece: u64,
-    /// Each segment's spans by group, once read whole: by its folder (none
-    /// for this life's) and name.
-    index: BTreeMap<(Option<usize>, String), Spans>,
-    /// The segments a read-back opened: a view for tests.
-    opened: u64,
-    /// The segments restore passes read: a view for tests.
-    passed: u64,
 }
 
-/// One restore of a pass, as its rows come in chain order.
-#[derive(Debug)]
-struct Want<'a> {
-    r: &'a Restore,
-    rows: Vec<Row>,
-    /// Under `group`: this life's rows of the group taken, and the chain
-    /// number of the last, once as many are taken as the restore names.
-    count: u64,
-    to: Option<u64>,
-}
-
-impl Want<'_> {
-    /// Takes `row` if the restore reads it; `next` is the life's first
-    /// chain number.
-    fn see(&mut self, row: &Row, next: u64) {
-        match self.r.group {
-            None => {
-                if row.chain <= self.r.last {
-                    self.rows.push(row.clone());
-                }
-            }
-            Some(g) => {
-                if row.group != (Group { resource: self.r.resource, group: g }) {
-                    return;
-                }
-                if row.chain < next {
-                    self.rows.push(row.clone());
-                } else if self.count < self.r.last {
-                    self.count += 1;
-                    self.rows.push(row.clone());
-                    if self.count == self.r.last {
-                        self.to = Some(row.chain);
-                    }
-                }
-            }
-        }
-    }
-
-    /// Whether the restore needs no row past chain `read`, every row to
-    /// it read; `next` is the life's first chain number.
-    fn done(&self, read: u64, next: u64) -> bool {
-        match self.r.group {
-            None => read >= self.r.last,
-            Some(_) if self.r.last == 0 => read + 1 >= next,
-            Some(_) => self.count == self.r.last,
-        }
-    }
+/// What the reader has of a table: each group's `start`, and the rows its
+/// take read that no restore took yet, for the groups asked.
+enum Have {
+    Wait,
+    Failed(Refused),
+    Held(Vec<Start>, Vec<(u16, Option<Vec<Row>>)>),
 }
 
 impl JournalReader {
-    /// The reader of this life: the folders boot read, what it read there,
-    /// this life's folder, and the pieces' cap.
+    /// The reader of this start's tables, with the pieces' cap.
     #[must_use]
-    pub fn new(retired: Vec<Retired>, booted: &Booted, files: Files, piece: u64) -> JournalReader {
-        JournalReader {
-            retired,
-            spans: booted.spans.clone(),
-            files,
-            next: booted.start.next,
-            piece,
-            index: BTreeMap::new(),
-            opened: 0,
-            passed: 0,
-        }
+    pub fn new(tables: Arc<Tables>, piece: u64) -> JournalReader {
+        JournalReader { tables, piece }
     }
 
-    /// Answers a restore, given the durable mark `mark`: every row up to
-    /// `r.last`, in pieces; under `group`, the group's rows to the thread's
-    /// own row `r.last` (the module's page).
-    ///
-    /// # Panics
-    /// A restore past the mark is the caller's fault, and so is one under
-    /// `group` of no row at all.
+    /// Resource `id`'s table, its take started; and, for `groups`, what
+    /// the reader has (the take's own rows taken out when `fresh`).
+    fn have(&self, id: [u8; 16], groups: &[u16], fresh: bool) -> Result<(String, Have), Refused> {
+        let Some(name) = self.tables.name_of(id) else {
+            let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
+            return Err(Refused::journal_unreadable(format!("no table this server start opened has the id {id}")));
+        };
+        self.tables.want(&name).map_err(|e| Refused::dir_condemned(format!("the take of the table {name}: {e}")))?;
+        let have = self.tables.with(&name, |t| match t {
+            Table::Taking(_) => Have::Wait,
+            Table::Failed(r) => Have::Failed(r.clone()),
+            Table::Held(holds, rows) => {
+                let starts = holds.iter().map(|h| h.start.clone()).collect();
+                let got = groups.iter().map(|&g| (g, if fresh { rows[usize::from(g.min(1))].take() } else { None }));
+                Have::Held(starts, got.collect())
+            }
+        });
+        Ok((name, have.unwrap_or(Have::Wait)))
+    }
+
+    /// The rows of resource `id`'s `groups` up to chain `mark`, each
+    /// group's in the order read; `None` while its take runs.
+    fn rows(&self, id: [u8; 16], groups: &[u16], mark: u64, fresh: bool) -> Result<Option<Vec<Vec<Row>>>, Refused> {
+        let (name, have) = self.have(id, groups, fresh)?;
+        let (starts, got) = match have {
+            Have::Wait => return Ok(None),
+            Have::Failed(r) => return Err(r),
+            Have::Held(starts, got) => (starts, got),
+        };
+        let missing: Vec<u16> = got.iter().filter(|(_, r)| r.is_none()).map(|(g, _)| *g).collect();
+        let mut read = if missing.is_empty() {
+            [Vec::new(), Vec::new()]
+        } else {
+            self.tables.read_once();
+            self.tables.takes().rows(&starts, id, &missing, mark).map_err(|e| match e {
+                Error::Refused(r) => r,
+                Error::Disk(e) => Refused::journal_unreadable(format!("the table {name} could not be read: {e}")),
+            })?
+        };
+        let out =
+            got.into_iter().map(|(g, rows)| rows.unwrap_or_else(|| std::mem::take(&mut read[usize::from(g.min(1))])));
+        Ok(Some(out.collect()))
+    }
+
+    /// Answers restores of one resource asked together, given each one's
+    /// durable mark: its rows, both groups' under `one` and its group's
+    /// under `group`, numbered from 1, in kind 6's pieces; `None` while
+    /// its take runs. One pass reads them all, to the highest mark: no line
+    /// of a group is written before its restore.
     ///
     /// # Errors
-    /// The disk's error; `InvalidData` when a row the mark covers does not
-    /// read, or its batch fails its checksum, or under `group` when the
-    /// thread's own last row is not in the journal under the mark.
-    pub fn restore(&self, r: &Restore, mark: u64) -> io::Result<Vec<Piece>> {
-        let (mut out, _) = self.pass(&[(r, mark)]);
-        out.pop().unwrap_or_else(|| Err(io::Error::from(io::ErrorKind::InvalidData)))
+    /// What stops the server: the take's refusal, or a read that failed.
+    pub fn restores(&self, asks: &[(&Restore, u64)]) -> Result<Option<Vec<Vec<Piece>>>, Refused> {
+        let Some((first, _)) = asks.first() else { return Ok(Some(Vec::new())) };
+        let groups: Vec<u16> = asks.iter().flat_map(|(r, _)| r.group.map_or(vec![0, 1], |g| vec![g])).collect();
+        let mark = asks.iter().map(|(_, m)| *m).max().unwrap_or(0);
+        let Some(rows) = self.rows(first.resource, &groups, mark, true)? else { return Ok(None) };
+        let mut rows = rows.into_iter();
+        let mut out = Vec::new();
+        for (r, _) in asks {
+            let mut mine: Vec<Row> = Vec::new();
+            for _ in 0..r.group.map_or(2, |_| 1) {
+                mine.extend(rows.next().unwrap_or_default());
+            }
+            for (c, row) in (1..).zip(mine.iter_mut()) {
+                row.chain = c;
+            }
+            let n = wire::num::len64(&mine);
+            out.push(spread(mine, self.piece, 1, n));
+        }
+        Ok(Some(out))
     }
 
-    /// Answers every restore of `asks`, each with the durable mark when it
-    /// was asked, in one pass over the journal: each segment read once,
-    /// as far as the restores need (spec/SHELL.md 2.15). The answers, in
-    /// the order asked.
+    /// Answers a restore, given the durable mark `mark`
+    /// ([`JournalReader::restores`]).
     ///
-    /// # Panics
-    /// As [`JournalReader::restore`]'s.
-    pub fn restores(&mut self, asks: &[(Restore, u64)]) -> Vec<io::Result<Vec<Piece>>> {
-        let asks: Vec<(&Restore, u64)> = asks.iter().map(|(r, m)| (r, *m)).collect();
-        let (out, read) = self.pass(&asks);
-        self.passed += read;
-        out
-    }
-
-    /// The segments restore passes read since the reader began: a view
-    /// for tests.
-    #[must_use]
-    pub fn passed(&self) -> u64 {
-        self.passed
-    }
-
-    /// One pass for `asks`: each restore's answer, and how many segments
-    /// it read.
-    fn pass(&self, asks: &[(&Restore, u64)]) -> (Vec<io::Result<Vec<Piece>>>, u64) {
-        let mut wants: Vec<Want<'_>> = Vec::with_capacity(asks.len());
-        let mut top = 0;
-        for &(r, mark) in asks {
-            assert!(
-                r.last <= mark || r.group.is_some(),
-                "io: a restore to chain {} past the durable mark {mark} is the caller's fault (spec/SHELL.md 2.5)",
-                r.last
-            );
-            // A group's restore reads every row of the life before, whatever
-            // the mark it is given (a thread's own mark may not have moved in
-            // this life), and then to the stream's mark for this life's own.
-            top = top.max(if r.group.is_some() { mark.max(self.next - 1) } else { r.last });
-            wants.push(Want { r, rows: Vec::new(), count: 0, to: None });
-        }
-        let first = self.spans.first().map_or(self.next, |s| s.first);
-        let mut read = 0u64;
-        let failed = self.read_to(top, &mut wants, &mut read).err();
-        let out = wants
-            .into_iter()
-            .zip(asks)
-            .map(|(w, &(r, mark))| match &failed {
-                Some(e) => Err(io::Error::new(e.kind(), e.to_string())),
-                None => self.answer(w, r, mark, first),
-            })
-            .collect();
-        (out, read)
-    }
-
-    /// Reads the journal's rows in chain order up to chain `top`, boot's
-    /// segments then this life's, each segment once, until every restore
-    /// of `wants` is done; each row seen by each.
-    fn read_to(&self, top: u64, wants: &mut [Want<'_>], read: &mut u64) -> io::Result<()> {
-        let next = self.next;
-        let mut rows = Vec::new();
-        let mut at = 0;
-        for span in &self.spans {
-            if span.first > top || wants.iter().all(|w| w.done(at, next)) {
-                return Ok(());
-            }
-            let f = &self.retired[span.folder];
-            let file = f.open(&span.name)?;
-            let bytes = read_whole(f, &file)?;
-            *read += 1;
-            rows.clear();
-            take(&bytes, span.first, span.last.min(top), &mut rows)?;
-            for row in &rows {
-                wants.iter_mut().for_each(|w| w.see(row, next));
-            }
-            at = span.last.min(top);
-        }
-        if top < next {
-            return Ok(());
-        }
-        let mut own: Vec<(u64, String)> =
-            self.files.list()?.into_iter().filter_map(|n| chain_of(&n, self.files.word()).map(|c| (c, n))).collect();
-        own.sort_unstable();
-        at = at.max(next - 1);
-        for (k, (n, name)) in own.iter().enumerate() {
-            if *n > top || wants.iter().all(|w| w.done(at, next)) {
-                break;
-            }
-            let end = own.get(k + 1).map_or(top, |(m, _)| (m - 1).min(top));
-            let h = self.files.open_read(name)?;
-            let bytes = self.files.disk().read_all(&h)?;
-            *read += 1;
-            rows.clear();
-            take(&bytes, *n, end, &mut rows)?;
-            for row in &rows {
-                wants.iter_mut().for_each(|w| w.see(row, next));
-            }
-            at = end;
-        }
-        Ok(())
-    }
-
-    /// One restore's answer from its rows: kind 6's pieces, checked whole;
-    /// `first` is the journal's first chain number read.
-    fn answer(&self, w: Want<'_>, r: &Restore, mark: u64, first: u64) -> io::Result<Vec<Piece>> {
-        let Some(g) = r.group else {
-            let start = w.rows.first().map_or(1, |row: &Row| row.chain);
-            let whole = (start..).zip(&w.rows).all(|(c, row)| row.chain == c)
-                && w.rows.last().is_none_or(|l| l.chain == r.last);
-            if !whole {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("the journal's rows up to chain {} do not read whole", r.last),
-                ));
-            }
-            return Ok(pieces(w.rows, self.piece));
-        };
-        let to = match w.to {
-            Some(to) => to,
-            None if r.last == 0 => self.next - 1,
-            None => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("group {g}'s own row {} is not in the journal under chain {mark}", r.last),
-                ))
-            }
-        };
-        assert!(first <= to, "io: a restore under group of no row at all is the caller's fault (spec/SHELL.md 2.15)");
-        Ok(spread(w.rows, self.piece, first, to))
+    /// # Errors
+    /// What stops the server: the take's refusal, or a read that failed.
+    pub fn restore(&self, r: &Restore, mark: u64) -> Result<Option<Vec<Piece>>, Refused> {
+        Ok(self.restores(&[(r, mark)])?.and_then(|mut p| p.pop()))
     }
 
     /// Answers a read-back, given the durable mark `mark`: the group's
-    /// entries from `b.first` to `b.last` as the journal holds them (each
+    /// entries from `b.first` to `b.last` as its rows hold them (each
     /// index's last row, cuts applied), the top part of them, whole
     /// entries that end at `b.last`, at most [`BACK_MOST`] bytes of
-    /// batches and at least one entry. `None` when an index it reaches, down
-    /// from the last, is not in the journal up to the mark.
-    ///
-    /// The segments are read from the newest back, and only until the part
-    /// is whole: a voter far behind is asked for a part at a time, so a part
-    /// that read its whole range would make a catch-up cost its square.
+    /// batches and at least one entry. `Ok(None)` while its take runs;
+    /// `Some(None)` when an index it reaches, down from the last, is not
+    /// in its rows.
     ///
     /// # Errors
-    /// The disk's error; `InvalidData` when a row does not read, or its
-    /// batch fails its checksum.
-    pub fn back(&mut self, b: &Back, mark: u64) -> io::Result<Option<BackRead>> {
+    /// What stops the server: the take's refusal, or a read that failed.
+    pub fn back(&self, b: &Back, mark: u64) -> Result<Option<Option<BackRead>>, Refused> {
+        let Some(rows) = self.rows(b.group.resource, &[b.group.group], mark, false)? else { return Ok(None) };
+        let rows = rows.into_iter().flatten();
         if b.first == 0 || b.first > b.last {
-            return Ok(None);
+            return Ok(Some(None));
         }
-        // Each index's term, row and batch, the last row's; and the lowest
-        // index a newer segment cut, from which an older one's rows are gone.
         let mut kept: BTreeMap<u64, (u64, u64, Vec<u8>)> = BTreeMap::new();
-        let mut gone = u64::MAX;
-        for seg in self.segments(mark)?.into_iter().rev() {
-            if let Some(spans) = self.index.get(&(seg.folder, seg.name.clone())) {
-                match spans.get(&key_of(b.group)) {
-                    Some(&(lo, hi)) if lo <= b.last && hi >= b.first => {}
-                    _ => continue,
-                }
-            }
-            let mut own = BTreeMap::new();
-            let mut cut = gone;
-            for row in self.read_seg(&seg, mark)?.into_iter().filter(|r| r.group == b.group) {
-                match row.body {
-                    RowBody::Entry { index, term, batch } if (b.first..=b.last).contains(&index) => {
-                        own.insert(index, (term, row.chain, batch));
+        for (at, row) in (1..).zip(rows) {
+            match row.body {
+                RowBody::Entry { index, term, batch } if index <= b.last => {
+                    kept.split_off(&index);
+                    if index >= b.first {
+                        kept.insert(index, (term, at, batch));
                     }
-                    // A member change's entry reads back with no bytes (spec/HEAL.md 2.4).
-                    RowBody::Member { index, term, .. } if (b.first..=b.last).contains(&index) => {
-                        own.insert(index, (term, row.chain, Vec::new()));
-                    }
-                    RowBody::Cut { from } => {
-                        own.split_off(&from);
-                        cut = cut.min(from);
-                    }
-                    _ => {}
                 }
-            }
-            for (i, e) in own.into_iter().filter(|(i, _)| *i < gone) {
-                kept.entry(i).or_insert(e);
-            }
-            gone = cut;
-            if let Some(first) = top(&kept, b) {
-                let (mut entries, mut chains) = (Vec::new(), Vec::new());
-                for (i, (term, chain, batch)) in kept.split_off(&first) {
-                    entries.push((i, term, batch));
-                    chains.push(chain);
+                // A member change's entry reads back with no bytes (spec/HEAL.md 2.4).
+                RowBody::Member { index, term, .. } if index <= b.last => {
+                    kept.split_off(&index);
+                    if index >= b.first {
+                        kept.insert(index, (term, at, Vec::new()));
+                    }
                 }
-                return Ok(Some(BackRead { first, entries, chains }));
+                RowBody::Cut { from } => {
+                    kept.split_off(&from);
+                }
+                _ => {}
             }
         }
-        Ok(None)
-    }
-
-    /// The segments a read-back opened since the reader began: a view for
-    /// tests.
-    #[must_use]
-    pub fn opened(&self) -> u64 {
-        self.opened
-    }
-
-    /// Every segment whose rows start at or under `mark`, in chain order:
-    /// boot's, then this life's.
-    fn segments(&self, mark: u64) -> io::Result<Vec<Seg>> {
-        let mut out: Vec<Seg> = self
-            .spans
-            .iter()
-            .filter(|s| s.first <= mark)
-            .map(|s| Seg { folder: Some(s.folder), name: s.name.clone(), first: s.first, last: Some(s.last) })
-            .collect();
-        if mark >= self.next {
-            let mut own: Vec<(u64, String)> = self
-                .files
-                .list()?
-                .into_iter()
-                .filter_map(|n| chain_of(&n, self.files.word()).map(|c| (c, n)))
-                .collect();
-            own.sort_unstable();
-            for (k, (n, name)) in own.iter().enumerate() {
-                if *n > mark {
-                    break;
-                }
-                let last = own.get(k + 1).map(|(m, _)| m - 1);
-                out.push(Seg { folder: None, name: name.clone(), first: *n, last });
-            }
+        let Some(first) = top(&kept, b) else { return Ok(Some(None)) };
+        let (mut entries, mut chains) = (Vec::new(), Vec::new());
+        for (i, (term, chain, batch)) in kept.split_off(&first) {
+            entries.push((i, term, batch));
+            chains.push(chain);
         }
-        Ok(out)
+        Ok(Some(Some(BackRead { first, entries, chains })))
     }
 
-    /// A segment's rows from its first chain number to its last or to
-    /// `mark`, whichever comes first; a segment read whole to its last, at
-    /// or under the mark, has its spans kept.
-    fn read_seg(&mut self, seg: &Seg, mark: u64) -> io::Result<Vec<Row>> {
-        let bytes = match seg.folder {
-            Some(f) => {
-                let folder = &self.retired[f];
-                let file = folder.open(&seg.name)?;
-                read_whole(folder, &file)?
-            }
-            None => {
-                let h = self.files.open_read(&seg.name)?;
-                self.files.disk().read_all(&h)?
-            }
-        };
-        self.opened += 1;
-        let to = seg.last.map_or(mark, |l| l.min(mark));
-        let mut rows = Vec::new();
-        take(&bytes, seg.first, to, &mut rows)?;
-        let key = (seg.folder, seg.name.clone());
-        if seg.last.is_some_and(|l| l <= mark) && !self.index.contains_key(&key) {
-            let mut spans = Spans::new();
-            for row in &rows {
-                let (lo, hi) = match row.body {
-                    RowBody::Entry { index, .. } | RowBody::Member { index, .. } => (index, index),
-                    RowBody::Cut { from } => (from, u64::MAX),
-                    RowBody::Hard { .. } => continue,
-                };
-                let s = spans.entry(key_of(row.group)).or_insert((lo, hi));
-                *s = (s.0.min(lo), s.1.max(hi));
-            }
-            self.index.insert(key, spans);
+    /// One ask: its answer, or a wait for its table's take.
+    fn answer(&self, ask: &ReadAsk) -> Asked2 {
+        match ask {
+            ReadAsk::Restore(r, mark) => match self.restore(r, *mark) {
+                Ok(None) => Asked2::Wait,
+                Ok(Some(pieces)) => Asked2::Done(ReadAnswer::Restore(r.clone(), pieces)),
+                Err(e) => Asked2::Done(ReadAnswer::Failed(e)),
+            },
+            ReadAsk::Back(b, mark) => match self.back(b, *mark) {
+                Ok(None) => Asked2::Wait,
+                Ok(Some(Some(read))) => Asked2::Done(ReadAnswer::Back(b.clone(), read)),
+                Ok(Some(None)) => Asked2::Done(ReadAnswer::Failed(Refused::journal_unreadable(format!(
+                    "the journal does not hold group {}'s entries {} to {} under chain {mark}",
+                    b.group.group, b.first, b.last
+                )))),
+                Err(e) => Asked2::Done(ReadAnswer::Failed(e)),
+            },
         }
-        Ok(rows)
     }
 }
 
-/// A group's rows in kind 6's pieces under `group` (spec/SHELL.md 2.15):
-/// at most `cap` bytes of bodies a piece, one row at least; the pieces
-/// tile the chain numbers from `first` to `to`, each from one past the
-/// last one's end and to its last row, the last piece to `to`, marked the
-/// end. No row: one piece of none.
+/// A group's rows in kind 6's pieces: at most `cap` bytes of bodies a
+/// piece, one row at least; the pieces tile the chain numbers from `first`
+/// to `to`, each from one past the last one's end and to its last row, the
+/// last piece to `to`, marked the end. No row: one piece of none.
 #[must_use]
 pub fn spread(rows: Vec<Row>, cap: u64, first: u64, to: u64) -> Vec<Piece> {
     let mut out = pieces(rows, cap);
@@ -484,6 +264,32 @@ pub fn spread(rows: Vec<Row>, cap: u64, first: u64, to: u64) -> Vec<Piece> {
     match out.last_mut() {
         Some(p) => p.last = to,
         None => out.push(Piece { first, last: to, end: true, rows: Vec::new() }),
+    }
+    out
+}
+
+/// Rows in kind 6's pieces of at most `cap` bytes of bodies, one row at
+/// least, the last marked the end.
+#[must_use]
+pub fn pieces(rows: Vec<Row>, cap: u64) -> Vec<Piece> {
+    let mut out: Vec<Piece> = Vec::new();
+    let mut bytes = 0u64;
+    for row in rows {
+        let len = row.bytes() - u64::from(ROW_HEAD);
+        match out.last_mut() {
+            Some(p) if bytes + len <= cap => {
+                p.last = row.chain;
+                p.rows.push(row);
+                bytes += len;
+            }
+            _ => {
+                bytes = len;
+                out.push(Piece { first: row.chain, last: row.chain, end: false, rows: vec![row] });
+            }
+        }
+    }
+    if let Some(p) = out.last_mut() {
+        p.end = true;
     }
     out
 }
@@ -564,8 +370,6 @@ pub struct ReaderThread {
     /// the reader's thread as the thread is made ([`ReaderThread::join`]).
     joins: Option<Sender<Joined>>,
     stop: Arc<AtomicBool>,
-    /// The segments its restore passes read so far.
-    passed: Arc<AtomicU64>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -579,19 +383,13 @@ impl ReaderThread {
         let (atx, answers) = mpsc::channel();
         let (jtx, joins) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let passed = Arc::new(AtomicU64::new(0));
-        let (st, pa) = (Arc::clone(&stop), Arc::clone(&passed));
+        let st = Arc::clone(&stop);
+        let tables = Arc::clone(&reader.tables);
         let thread = thread::Builder::new()
             .name("fero-reader".into())
-            .spawn(move || serve(reader, (rx, atx, bell), &joins, &st, &pa))?;
-        Ok(ReaderThread { tx: Some(tx), answers: Some(answers), joins: Some(jtx), stop, passed, thread: Some(thread) })
-    }
-
-    /// The segments the restore passes read since the thread began
-    /// ([`JournalReader::passed`]): a view for tests.
-    #[must_use]
-    pub fn passed(&self) -> u64 {
-        self.passed.load(Ordering::Acquire)
+            .spawn(move || serve(&reader, (rx, atx, bell), &joins, &st))?;
+        tables.bind(thread.thread().clone());
+        Ok(ReaderThread { tx: Some(tx), answers: Some(answers), joins: Some(jtx), stop, thread: Some(thread) })
     }
 
     /// Kernel thread's own ends under a thread a group (spec/SHELL.md
@@ -638,8 +436,19 @@ impl Drop for ReaderThread {
 /// bell.
 type Joined = (Receiver<ReadAsk>, Sender<ReadAnswer>, Bell);
 
-/// An ask not yet answered: whose queue it came on, and, for a restore whose
-/// resource's other group's is not asked, until when it waits.
+/// How long a group's restore waits for its resource's other group's, in
+/// nanoseconds: 50 ms at most, and no longer than the other takes to come
+/// (spec/SHELL.md 2.3). Two threads of one open ask within a flush of each
+/// other; a reopen's two restores then read the table's lines once.
+pub const PAIR_NS: u64 = 50_000_000;
+
+/// How long the reader remembers that a group's restore went without its
+/// resource's other group's, whose own then goes at once: 1 s, far past two
+/// asks of one open, so a reopen long after waits for its pair again.
+const APART_NS: u64 = 1_000_000_000;
+
+/// An ask not yet answered: which thread's, and until when it may wait
+/// for its pair.
 #[derive(Debug)]
 struct Waiting {
     ask: ReadAsk,
@@ -655,7 +464,7 @@ fn group_of(ask: &ReadAsk) -> Option<([u8; 16], u16)> {
     }
 }
 
-/// Which asks go now and which wait (spec/SHELL.md 2.15).
+/// Which asks go now and which wait for their pair (spec/SHELL.md 2.3).
 #[derive(Debug, Default)]
 struct Pairs {
     /// The groups whose resource's other group's restore went without
@@ -670,7 +479,6 @@ impl Pairs {
     fn due(&mut self, asks: &mut Vec<Waiting>, now: u64) -> Vec<Waiting> {
         self.apart.retain(|_, until| *until > now);
         let asked: BTreeSet<([u8; 16], u16)> = asks.iter().filter_map(|w| group_of(&w.ask)).collect();
-        // The other group of each restore that comes alone.
         let lone = |w: &Waiting| {
             let (resource, g) = group_of(&w.ask).filter(|own| !self.apart.contains_key(own))?;
             let other = (resource, 1 - g.min(1));
@@ -690,15 +498,53 @@ impl Pairs {
     }
 }
 
-/// The reader's thread: every ask queued when it wakes taken at once, each
-/// kernel thread's, the restores among them read in one pass
-/// (spec/SHELL.md 2.15), and each answered on its thread's queue. A
-/// group's restore first waits [`PAIR_NS`] at most for its resource's
-/// other group's, and holds up no other ask ([`Pairs`]), so a later one of
-/// its thread's may be answered first; [`Asked`] puts them back in order.
-fn serve(mut reader: JournalReader, first: Joined, joins: &Receiver<Joined>, stop: &AtomicBool, passed: &AtomicU64) {
+/// The answers to the asks `due`, each with its place in `due`, and those
+/// that wait for their table's take: a group's restore and its
+/// resource's other group's, both due, read in one pass.
+fn answer_due(reader: &JournalReader, due: Vec<Waiting>) -> (Vec<(usize, ReadAnswer)>, Vec<Waiting>) {
+    let (mut done, mut wait) = (Vec::new(), Vec::new());
+    let mut left: Vec<Option<Waiting>> = due.into_iter().map(Some).collect();
+    for k in 0..left.len() {
+        let Some(w) = left[k].take() else { continue };
+        let pair = group_of(&w.ask).and_then(|(resource, g)| {
+            let other = Some((resource, 1 - g.min(1)));
+            left.iter().position(|o| o.as_ref().is_some_and(|o| group_of(&o.ask) == other))
+        });
+        let (ReadAsk::Restore(r, mark), Some(p)) = (&w.ask, pair) else {
+            match reader.answer(&w.ask) {
+                Asked2::Wait => wait.push(w),
+                Asked2::Done(a) => done.push((w.from, a)),
+            }
+            continue;
+        };
+        let Some(o) = left[p].take() else { continue };
+        let ReadAsk::Restore(r2, mark2) = &o.ask else { continue };
+        match reader.restores(&[(r, *mark), (r2, *mark2)]) {
+            Ok(None) => wait.extend([w, o]),
+            Ok(Some(mut pieces)) => {
+                let (b, a) = (pieces.pop().unwrap_or_default(), pieces.pop().unwrap_or_default());
+                done.push((w.from, ReadAnswer::Restore(r.clone(), a)));
+                done.push((o.from, ReadAnswer::Restore(r2.clone(), b)));
+            }
+            Err(e) => {
+                done.push((w.from, ReadAnswer::Failed(e.clone())));
+                done.push((o.from, ReadAnswer::Failed(e)));
+            }
+        }
+    }
+    (done, wait)
+}
+
+/// The reader's thread: every ask queued when it wakes taken, each kernel
+/// thread's, and each answered on its thread's queue once its table is
+/// taken. A group's restore first waits [`PAIR_NS`] at most for its
+/// resource's other group's ([`Pairs`]). An ask that waits, for its pair
+/// or its take, holds up no other, so a later one of its thread's may be
+/// answered first; [`Asked`] puts them back in order. A change of a table
+/// wakes the thread.
+fn serve(reader: &JournalReader, first: Joined, joins: &Receiver<Joined>, stop: &AtomicBool) {
     let mut queues = vec![first];
-    let mut asks = Vec::new();
+    let mut asks: Vec<Waiting> = Vec::new();
     let mut pairs = Pairs::default();
     loop {
         if stop.load(Ordering::Acquire) {
@@ -721,62 +567,23 @@ fn serve(mut reader: JournalReader, first: Joined, joins: &Receiver<Joined>, sto
                 }
             }
         }
-        let due = pairs.due(&mut asks, now);
-        if due.is_empty() {
-            match asks.iter().map(|w| w.until).min() {
-                Some(end) => thread::park_timeout(Duration::from_nanos(end.saturating_sub(clock::steady_ns()))),
-                None if gone == queues.len() => return,
-                None => thread::park(),
-            }
-            continue;
+        if asks.is_empty() && gone == queues.len() {
+            return;
         }
-        let (due, from): (Vec<ReadAsk>, Vec<usize>) = due.into_iter().map(|w| (w.ask, w.from)).unzip();
-        let answers = answer_all(&mut reader, due);
-        passed.store(reader.passed(), Ordering::Release);
-        for (answer, i) in answers.into_iter().zip(from) {
+        let due = pairs.due(&mut asks, now);
+        let (done, wait) = answer_due(reader, due);
+        asks.extend(wait);
+        for (i, answer) in done {
             let (_, tx, bell) = &queues[i];
             if tx.send(answer).is_ok() {
                 bell.ring();
             }
         }
+        match asks.iter().map(|w| w.until).filter(|u| *u > now).min() {
+            Some(end) => thread::park_timeout(Duration::from_nanos(end.saturating_sub(clock::steady_ns()))),
+            None => thread::park(),
+        }
     }
-}
-
-/// The answers to `asks`, in the order asked: its restores read in one
-/// pass ([`JournalReader::restores`]), its read-backs each as now.
-pub fn answer_all(reader: &mut JournalReader, asks: Vec<ReadAsk>) -> Vec<ReadAnswer> {
-    let restores: Vec<(Restore, u64)> = asks
-        .iter()
-        .filter_map(|a| match a {
-            ReadAsk::Restore(r, mark) => Some((r.clone(), *mark)),
-            ReadAsk::Back(..) => None,
-        })
-        .collect();
-    let mut restored = if restores.is_empty() { Vec::new() } else { reader.restores(&restores) }.into_iter();
-    let mut out = Vec::with_capacity(asks.len());
-    for ask in asks {
-        out.push(match ask {
-            ReadAsk::Restore(r, _) => match restored.next() {
-                Some(Ok(pieces)) => ReadAnswer::Restore(r, pieces),
-                Some(Err(e)) => ReadAnswer::Failed(Refused::journal_unreadable(format!(
-                    "the journal could not be read for a restore to row {}: {e}",
-                    r.last
-                ))),
-                None => ReadAnswer::Failed(Refused::journal_unreadable("a restore went unanswered".into())),
-            },
-            ReadAsk::Back(b, mark) => match reader.back(&b, mark) {
-                Ok(Some(read)) => ReadAnswer::Back(b, read),
-                Ok(None) => ReadAnswer::Failed(Refused::journal_unreadable(format!(
-                    "the journal does not hold group {}'s entries {} to {} under chain {mark}",
-                    b.group.group, b.first, b.last
-                ))),
-                Err(e) => ReadAnswer::Failed(Refused::journal_unreadable(format!(
-                    "the journal could not be read for a read-back: {e}"
-                ))),
-            },
-        });
-    }
-    out
 }
 
 /// Where `b`'s top part starts in `kept`: down from its last with no index
@@ -793,83 +600,9 @@ fn top(kept: &BTreeMap<u64, (u64, u64, Vec<u8>)>, b: &Back) -> Option<u64> {
     Some(b.first)
 }
 
-/// The rows of one segment's bytes from chain `from` to `to`, appended.
-fn take(bytes: &[u8], from: u64, to: u64, rows: &mut Vec<Row>) -> io::Result<()> {
-    let mut r = Reader::new(bytes.get(usize::try_from(HEAD).unwrap_or(45)..).unwrap_or_default());
-    let mut next = from;
-    while next <= to {
-        match r.log_row() {
-            Ok(row) if row.chain == next && whole(&row) => {
-                rows.push(Row::of(&row).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?);
-                next += 1;
-            }
-            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, format!("chain {next} does not read"))),
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const S: u64 = 1_000_000_000;
-
-    /// A restore of group `g` of resource `r`, and a read-back, each asked
-    /// at `at`.
-    fn restore(r: u8, g: u16, at: u64) -> Waiting {
-        let restore = Restore { resource: [r; 16], group: Some(g), last: 1 };
-        Waiting { ask: ReadAsk::Restore(restore, 1), from: 0, until: at + PAIR_NS }
-    }
-
-    fn back(at: u64) -> Waiting {
-        let back = Back { group: Group { resource: [9; 16], group: 0 }, voter: 1, first: 1, last: 2 };
-        Waiting { ask: ReadAsk::Back(back, 1), from: 0, until: at + PAIR_NS }
-    }
-
-    /// What goes at `now` of those waiting and `more`: each restore's
-    /// resource and group, and 9 for the read-back.
-    fn go(p: &mut Pairs, waiting: &mut Vec<Waiting>, more: Vec<Waiting>, now: u64) -> Vec<(u8, u16)> {
-        waiting.extend(more);
-        p.due(waiting, now).iter().map(|w| group_of(&w.ask).map_or((9, 0), |(r, g)| (r[0], g))).collect()
-    }
-
-    /// A lone restore waits for its pair and holds up nothing else: a
-    /// read-back and another resource's pair go at once, and each lone one
-    /// has an end of its own.
-    #[test]
-    fn a_lone_restore_waits_and_every_other_ask_goes() {
-        let (mut p, mut w) = (Pairs::default(), Vec::new());
-        assert_eq!(go(&mut p, &mut w, vec![restore(1, 0, S)], S), []);
-        let more = vec![back(S), restore(2, 1, S), restore(2, 0, S)];
-        assert_eq!(go(&mut p, &mut w, more, S), [(9, 0), (2, 1), (2, 0)]);
-        // A second lone one, 40 ms later, waits its own 50 ms.
-        let later = S + 40_000_000;
-        assert_eq!(go(&mut p, &mut w, vec![restore(3, 1, later)], later), []);
-        assert_eq!(go(&mut p, &mut w, vec![], S + PAIR_NS), [(1, 0)], "the first one's time is out");
-        assert_eq!(go(&mut p, &mut w, vec![restore(3, 0, S + PAIR_NS)], S + PAIR_NS), [(3, 1), (3, 0)], "one pass");
-        assert!(w.is_empty());
-    }
-
-    /// A restore whose other group's went without it does not wait; long
-    /// after, or once a pair was served, it does.
-    #[test]
-    fn a_restore_left_behind_goes_at_once_and_only_then() {
-        let (mut p, mut w) = (Pairs::default(), Vec::new());
-        assert_eq!(go(&mut p, &mut w, vec![restore(1, 0, S)], S + PAIR_NS), [(1, 0)]);
-        let soon = S + 2 * PAIR_NS;
-        assert_eq!(go(&mut p, &mut w, vec![restore(1, 1, soon)], soon), [(1, 1)], "left behind");
-        assert_eq!(go(&mut p, &mut w, vec![restore(1, 1, soon)], soon), [], "that was its one time");
-        assert_eq!(go(&mut p, &mut w, vec![], soon + PAIR_NS), [(1, 1)]);
-        // A pair served takes the note away.
-        let pair = vec![restore(1, 0, soon + PAIR_NS), restore(1, 1, soon + PAIR_NS)];
-        assert_eq!(go(&mut p, &mut w, pair, soon + PAIR_NS).len(), 2);
-        assert_eq!(go(&mut p, &mut w, vec![restore(1, 0, 3 * S)], 3 * S), []);
-        // And so does a second.
-        assert_eq!(go(&mut p, &mut w, vec![], 3 * S + PAIR_NS), [(1, 0)]);
-        let long = 5 * S;
-        assert_eq!(go(&mut p, &mut w, vec![restore(1, 1, long)], long), []);
-    }
 
     /// Whatever order the answers come in, a thread steps its restores in
     /// the order it asked them, each once and whole.

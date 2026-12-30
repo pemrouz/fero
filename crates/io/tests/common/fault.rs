@@ -935,11 +935,25 @@ impl Disk for FaultDisk {
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         let call = self.enter(Op::Rename, from)?;
-        if lock(&self.durable).is_some() {
+        // A rename over a name replaces it in one step: a cut before the
+        // folder's flush brings the old file back, kept by a link.
+        let mut kept = None;
+        self.follow(|d| {
             assert_eq!(parent(from), parent(to), "a cut follows renames within one folder only");
-            assert!(fs::symlink_metadata(to).is_err(), "a cut follows no rename over a name");
-        }
+            let k = d.stash.join(d.kept.to_string());
+            d.kept += 1;
+            if fs::hard_link(to, &k).is_ok() {
+                kept = Some(k);
+            }
+        });
         let r = self.real.rename(from, to);
+        match (&r, kept) {
+            (Ok(()), Some(k)) => self.made(to, false, Undo::Back { from: k, to: to.to_path_buf() }),
+            (_, Some(k)) => {
+                let _ = fs::remove_file(k);
+            }
+            _ => {}
+        }
         if r.is_ok() {
             self.made(from, false, Undo::Back { from: to.to_path_buf(), to: from.to_path_buf() });
         }

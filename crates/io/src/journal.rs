@@ -50,7 +50,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle, Thread};
 
 use kernel::{Row, RowBody};
@@ -217,6 +217,39 @@ pub struct Start {
     pub next: u64,
     /// Each group's offsets.
     pub offsets: Offsets,
+}
+
+/// What the journal shares with the takes (spec/DISK.md 2.3): where this
+/// start's own lines begin next, the chain number it gives next (a take's
+/// `own_from`), and the offsets of the groups a take read, which the
+/// journal takes in before its next row, for a cut row's field 1.
+#[derive(Debug, Default)]
+pub struct Feed {
+    place: AtomicU64,
+    offsets: Mutex<Offsets>,
+    fresh: AtomicBool,
+}
+
+impl Feed {
+    /// The chain number the journal gives next.
+    #[must_use]
+    pub fn place(&self) -> u64 {
+        self.place.load(Ordering::Acquire)
+    }
+
+    /// Adds the offsets of groups just taken.
+    pub fn add(&self, o: Offsets) {
+        self.offsets.lock().unwrap_or_else(PoisonError::into_inner).0.extend(o.0);
+        self.fresh.store(true, Ordering::Release);
+    }
+
+    /// The offsets added since the last take of them, if any.
+    fn take(&self) -> Option<Offsets> {
+        if !self.fresh.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        Some(std::mem::take(&mut *self.offsets.lock().unwrap_or_else(PoisonError::into_inner)))
+    }
 }
 
 /// One group's record offsets, for a cut row's field 1: the last offset
@@ -394,6 +427,7 @@ pub struct Journal {
     meter: Arc<OnceLock<Arc<Meter>>>,
     /// The stream's durable mark, a chain number, as the last flush left it.
     durable: Arc<AtomicU64>,
+    feed: Arc<Feed>,
     said: Option<Receiver<Said>>,
     stop: Arc<AtomicBool>,
     waits: Arc<AtomicU64>,
@@ -419,6 +453,8 @@ impl Journal {
         let gauge: Arc<OnceLock<Arc<Meter>>> = Arc::default();
         let durable = Arc::new(AtomicU64::new(start.next.max(1) - 1));
         let d = Arc::clone(&durable);
+        let feed = Arc::new(Feed { place: AtomicU64::new(start.next.max(1)), ..Feed::default() });
+        let f = Arc::clone(&feed);
         let (ask_tx, ask_rx) = mpsc::channel();
         let (made_tx, made_rx) = mpsc::channel();
         let slot = Arc::new(OnceLock::new());
@@ -432,6 +468,7 @@ impl Journal {
             w.bell = b;
             w.meter = g;
             w.durable = d;
+            w.feed = f;
             w.joins = Some(jrx);
             w.disk = room;
             w.run();
@@ -454,6 +491,7 @@ impl Journal {
             bell,
             meter: gauge,
             durable,
+            feed,
             said: Some(said),
             stop,
             waits,
@@ -535,6 +573,12 @@ impl Journal {
         self.durable.load(Ordering::Acquire)
     }
 
+    /// What the journal shares with the takes ([`Feed`]).
+    #[must_use]
+    pub fn feed(&self) -> Arc<Feed> {
+        Arc::clone(&self.feed)
+    }
+
     /// What the journal gave since, if anything; never waits.
     #[must_use]
     pub fn said(&self) -> Option<Said> {
@@ -556,6 +600,20 @@ impl Journal {
     /// Stops both threads, once every row given is written (spec/SHELL.md
     /// 2.15), as a drop does.
     pub fn stop(self) {}
+
+    /// A clean stop: every row written flushed, then both threads stopped,
+    /// as a drop does; the durable mark they left, the last row's chain
+    /// number, which a let-go names (spec/DISK.md 2.6).
+    #[must_use]
+    pub fn stopped(self) -> u64 {
+        // On the queue the kernel threads used, after their last rows.
+        if let Some(tx) = self.tx.as_ref().or(self.spare.as_ref()) {
+            let _ = tx.send(Buffer { thread: 0, rows: Vec::new(), flush: true, room: 0 });
+        }
+        let durable = Arc::clone(&self.durable);
+        drop(self);
+        durable.load(Ordering::Acquire)
+    }
 }
 
 impl Drop for Journal {
@@ -625,6 +683,7 @@ struct Writer {
     meter: Arc<OnceLock<Arc<Meter>>>,
     /// The stream's mark, for [`Journal::durable`].
     durable: Arc<AtomicU64>,
+    feed: Arc<Feed>,
     ends: Ends,
     stop: Arc<AtomicBool>,
     waits: Arc<AtomicU64>,
@@ -682,6 +741,7 @@ impl Writer {
             joined: BTreeMap::new(),
             meter: Arc::default(),
             durable: Arc::default(),
+            feed: Arc::default(),
             ends,
             stop,
             waits,
@@ -879,6 +939,7 @@ impl Writer {
             self.given += 1;
             self.queue.push_back(Queued { row: Row { chain, ..row }, flush: b.flush, thread: b.thread, own: expected });
         }
+        self.feed.place.store(self.given, Ordering::Release);
     }
 
     /// One round: see the module's page.
@@ -932,6 +993,11 @@ impl Writer {
     /// row at least), as SHAPES 6.3's bytes: the bytes, whether a row asked
     /// a flush, and the rows' bytes counted.
     fn take_round(&mut self) -> (Vec<u8>, bool, u64) {
+        // A take's offsets are added before its restore is read, so before
+        // any row of its groups comes.
+        if let Some(o) = self.feed.take() {
+            self.offsets.0.extend(o.0);
+        }
         let mut bytes = Vec::new();
         let mut flush = false;
         let mut taken = 0u64;

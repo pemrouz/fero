@@ -15,9 +15,9 @@
 //! Ignored in the suite: run it alone, under the box's timing lock, with
 //! `cargo test --release -p io --test flush_time -- --ignored --nocapture`.
 //!
-//! The second reading (2.5, the look at the lock; 7.2, a paused holder):
+//! The second reading (2.5, the look at the record; 7.2, a paused holder):
 //! the look the journal thread makes after each flush and before its mark,
-//! one `stat` of `lock`, timed beside the lease thread. 100,000 looks a
+//! one `stat` of the start's record, timed beside the lease thread. 100,000 looks a
 //! run, one after another, each timed in nanoseconds; A beside the shell's
 //! lease thread (a touch each second), B beside one that touches each
 //! millisecond (a lease of 10 ms), so a touch of the same file often runs
@@ -32,10 +32,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::boot;
 use ::io::dir::{self, Files};
 use ::io::disk::RealDisk;
-use ::io::journal::{Buffer, Dials, Journal, Said};
+use ::io::journal::{Buffer, Dials, Journal, Said, Start};
 use ::io::lease;
 use common::jr::{batch, chain_of, GA};
 use common::Scratch;
@@ -105,13 +104,13 @@ fn a_small_flush_beside_a_segment_being_made() {
     let opts = dir::Opts { project: "shop".into(), address: common::ADDRESS.into(), dials: lease::Dials::SHELL };
     let (on, _) = common::hook();
     let o = dir::open(Arc::new(RealDisk), dir.path(), &opts, on).unwrap();
-    let b = boot::boot(&o.retired, o.life.member(), Dials::SHELL.piece).unwrap();
-    let (mut next, mut index) = (b.start.next, 1);
-    let j = Journal::start(o.life.files(), o.life.look(), b.start, Dials::SHELL).unwrap();
+    // An empty root: its own lines from chain 1 (DISK 2.3).
+    let (mut next, mut index) = (1, 1);
+    let j = Journal::start(o.files(), o.look(), Start { next, ..Start::default() }, Dials::SHELL).unwrap();
     // A first round, then time for the maker's spare to be made.
     let _ = run_one(&j, &mut next, &mut index);
     thread::sleep(Duration::from_secs(2));
-    let spares = o.life.files().list().unwrap().iter().filter(|n| n.contains("-spare-")).count();
+    let spares = o.files().list().unwrap().iter().filter(|n| n.contains("-spare-")).count();
     assert_eq!(spares, 1, "the maker's spare is not made");
 
     let mut out = std::io::stderr();
@@ -119,7 +118,7 @@ fn a_small_flush_beside_a_segment_being_made() {
     for k in 0..6 {
         let beside = k % 2 == 1;
         let stop = Arc::new(AtomicBool::new(false));
-        let m = beside.then(|| maker(o.life.files(), Dials::SHELL.segment, Arc::clone(&stop)));
+        let m = beside.then(|| maker(o.files(), Dials::SHELL.segment, Arc::clone(&stop)));
         let times = run(&j, &mut next, &mut index);
         stop.store(true, Ordering::Relaxed);
         let made = m.map_or(0, |m| m.join().unwrap());
@@ -147,7 +146,7 @@ fn a_small_flush_beside_a_segment_being_made() {
         );
     }
     drop(j);
-    assert!(o.life.release().unwrap());
+    assert!(o.release().unwrap());
 }
 
 /// Looks a run, for the look's reading.
@@ -155,7 +154,7 @@ const LOOKS: usize = 100_000;
 
 #[test]
 #[ignore = "a timed reading: run it alone, under the box's timing lock"]
-fn a_look_at_the_lock_beside_the_lease_thread() {
+fn a_look_at_the_record_beside_the_lease_thread() {
     let fast = lease::Dials { lease_ns: 10_000_000, touch_ns: 1_000_000, poll_ns: 1_000_000 };
     let mut out = std::io::stderr();
     let mut reads: [Vec<(u64, u64, u64)>; 2] = [Vec::new(), Vec::new()];
@@ -166,7 +165,7 @@ fn a_look_at_the_lock_beside_the_lease_thread() {
         let opts = dir::Opts { project: "shop".into(), address: common::ADDRESS.into(), dials };
         let (on, lost) = common::hook();
         let o = dir::open(Arc::new(RealDisk), dir.path(), &opts, on).unwrap();
-        let look = o.life.look();
+        let look = o.look();
         // The lease thread's first touches, before the run.
         thread::sleep(Duration::from_millis(50));
         let mut times = Vec::with_capacity(LOOKS);
@@ -174,7 +173,7 @@ fn a_look_at_the_lock_beside_the_lease_thread() {
             let t = Instant::now();
             let held = look.holds();
             times.push(u64::try_from(t.elapsed().as_nanos()).unwrap());
-            assert!(held, "the look lost the lock");
+            assert!(held, "the look lost the record");
         }
         assert!(common::lost_of(&lost).is_none(), "the lease was lost during the run");
         times.sort_unstable();
@@ -182,7 +181,7 @@ fn a_look_at_the_lock_beside_the_lease_thread() {
         let which = if beside_fast { 'B' } else { 'A' };
         let _ = writeln!(out, "{which} run {}: p50 {p50} ns, p99 {p99} ns, largest {most} ns", k / 2 + 1);
         reads[usize::from(beside_fast)].push((p50, p99, most));
-        assert!(o.life.release().unwrap());
+        assert!(o.release().unwrap());
     }
     for (which, r) in ['A', 'B'].iter().zip(&reads) {
         let median = |f: fn(&(u64, u64, u64)) -> u64| {

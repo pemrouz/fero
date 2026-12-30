@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use ::io::dir::{self, Opened, Opts};
+use ::io::dir::{self, Life, Opts};
 use ::io::lease::{Dials, Error, OnLost};
 use ::io::Refused;
 use wire::file::Header;
@@ -84,10 +84,6 @@ pub fn line(head: &str, w: &Who, epoch: u64) -> String {
 
 pub fn lock_line(w: &Who, epoch: u64) -> String {
     line("fero-lock 1", w, epoch)
-}
-
-pub fn marker_line(w: &Who, epoch: u64) -> String {
-    line("fero-takeover 1", w, epoch)
 }
 
 /// A server start's record, `data/#log/<word>` (spec/DISK.md 3): the lock's
@@ -180,25 +176,20 @@ pub fn opts() -> Opts {
 }
 
 /// Opens the dir as the process `disk` plants.
-pub fn open(disk: &Arc<FaultDisk>, dir: &Scratch) -> Result<Opened, Error> {
+pub fn open(disk: &Arc<FaultDisk>, dir: &Scratch) -> Result<Life, Error> {
     open_with(disk, dir).map(|(o, _)| o)
 }
 
 /// Opens the dir, keeping the lost lease's hook.
-pub fn open_with(disk: &Arc<FaultDisk>, dir: &Scratch) -> Result<(Opened, Lost), Error> {
+pub fn open_with(disk: &Arc<FaultDisk>, dir: &Scratch) -> Result<(Life, Lost), Error> {
     open_as(disk, dir, ADDRESS)
 }
 
 /// The same, at the address `address`, which the start's record names.
-pub fn open_as(disk: &Arc<FaultDisk>, dir: &Scratch, address: &str) -> Result<(Opened, Lost), Error> {
+pub fn open_as(disk: &Arc<FaultDisk>, dir: &Scratch, address: &str) -> Result<(Life, Lost), Error> {
     let (on, lost) = hook();
     let d: Arc<dyn ::io::disk::Disk> = Arc::clone(disk) as Arc<dyn ::io::disk::Disk>;
     dir::open(d, dir.path(), &Opts { address: address.into(), ..opts() }, on).map(|o| (o, lost))
-}
-
-/// Whether an open was refused `dir-held`.
-pub fn held_off<T>(r: &Result<T, Error>) -> bool {
-    matches!(r, Err(Error::Refused(Refused { name: "dir-held", code: 122, .. })))
 }
 
 /// What an open gave, for a message.
@@ -207,11 +198,6 @@ pub fn shown<T>(r: &Result<T, Error>) -> String {
         Ok(_) => "taken".into(),
         Err(e) => e.to_string(),
     }
-}
-
-/// The line `lock` holds now, or "" with none.
-pub fn lock_now(dir: &Scratch) -> String {
-    fs::read_to_string(dir.join("lock")).unwrap_or_default()
 }
 
 /// A process of a test world, with its disk.

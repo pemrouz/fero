@@ -10,8 +10,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::boot::Refusal;
-use ::io::dir::Opened;
 use ::io::journal::{Dials, Journal, Stop};
 use kernel::Row;
 use wire::file::put_header;
@@ -21,7 +19,7 @@ use wire::Reader;
 
 use super::fault::{FaultDisk, Keep, Op, Tear};
 use super::jr::*;
-use super::{earlier_start, named, plant, word, Scratch, OLD};
+use super::named;
 use crate::check;
 
 /// The journal table: rounds, marks, the switch, the maker, a full disk, a
@@ -38,8 +36,7 @@ pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
     ("full_disk_shows_only_at_a_spare", full_disk_shows_only_at_a_spare),
     ("segment_is_named_only_at_full_size", segment_is_named_only_at_full_size),
     ("a_clean_stop_leaves_no_spare", a_clean_stop_leaves_no_spare),
-    ("a_mark_needs_the_lock", a_mark_needs_the_lock),
-    ("a_live_holder_judged_dead_answers_for_no_row_after_it", a_live_holder_judged_dead_answers_for_no_row_after_it),
+    ("a_mark_needs_the_record", a_mark_needs_the_record),
     (
         "an_empty_buffer_asking_a_flush_flushes_what_came_before",
         an_empty_buffer_asking_a_flush_flushes_what_came_before,
@@ -146,19 +143,17 @@ pub fn flip(path: &std::path::Path, at: usize) {
     fs::write(path, b).unwrap();
 }
 
-/// Boot's rows must be `want`, and its next chain number one past them.
+/// The takes' rows must be `want`.
 pub fn reads_as(o: &Opened, want: &[Row]) -> Result<(), String> {
     let b = booted(o)?;
     let got = rows_of(&b);
     check!(
         got == want,
-        "boot read chains {:?}, not {:?}{}",
+        "the takes read chains {:?}, not {:?}{}",
         chains(&got),
         chains(want),
         if chains(&got) == chains(want) { " (other bytes)" } else { "" }
     );
-    let next = want.last().map_or(1, |r| r.chain + 1);
-    check!(b.start.next == next, "boot's next chain number is {}, not {next}", b.start.next);
     Ok(())
 }
 
@@ -192,13 +187,13 @@ fn rows_switch_segments_and_read_back() -> Result<(), String> {
     check!(segs.iter().filter(|n| is_seg(n)).count() >= 3, "segments: {segs:?}");
     let (_d2, o2) = m.life()?;
     reads_as(&o2, &all)?;
-    let b = booted(&o2)?;
-    for p in &b.pieces {
+    let pieces = ::io::reader::pieces(all.clone(), JD.piece);
+    for p in &pieces {
         let bytes: u64 = p.rows.iter().map(|r| r.bytes() - 40).sum();
         check!(bytes <= JD.piece || p.rows.len() == 1, "a piece of {bytes} bytes");
         check!(p.first == p.rows[0].chain && p.last == p.rows.last().unwrap().chain, "a piece's ends");
     }
-    check!(b.pieces.iter().filter(|p| p.end).count() == 1 && b.pieces.last().unwrap().end, "the last piece marked");
+    check!(pieces.iter().filter(|p| p.end).count() == 1 && pieces.last().unwrap().end, "the last piece marked");
     Ok(())
 }
 
@@ -405,7 +400,7 @@ fn a_mark_covers_only_rows_written_before_its_flush() -> Result<(), String> {
     drop(j);
     let (_d2, o2) = m.life()?;
     let b = booted(&o2)?;
-    check!(b.start.next > most, "a marked row was lost: boot read to chain {}", b.start.next - 1);
+    check!(read_to(&b) >= most, "a marked row was lost: the takes read to chain {}", read_to(&b));
     Ok(())
 }
 
@@ -502,7 +497,7 @@ fn failed_flush_condemns_and_posts_no_mark() -> Result<(), String> {
     j.stop();
     let (_d2, o2) = m.life()?;
     let refusal = refused(&o2)?;
-    check!(matches!(refusal, Refusal::Condemned(_)), "boot: {refusal:?}");
+    check!(refusal.name == "dir-condemned", "boot: {refusal:?}");
     Ok(())
 }
 
@@ -538,7 +533,7 @@ fn full_disk_shows_only_at_a_spare() -> Result<(), String> {
     check!(most > 40, "only {most} rows marked before the disk was full");
     let (_d2, o2) = m.life()?;
     let b2 = booted(&o2)?;
-    check!(b2.start.next > most, "a marked row was lost: boot read to {}", b2.start.next - 1);
+    check!(read_to(&b2) >= most, "a marked row was lost: the takes read to {}", read_to(&b2));
     Ok(())
 }
 
@@ -601,63 +596,21 @@ fn a_clean_stop_leaves_no_spare() -> Result<(), String> {
     reads_as(&o2, &all)
 }
 
-/// The look (`dir-lease.8`, SHELL 2.3 step 4): a flush after another
-/// process took the dir over posts no mark, and the journal stops
-/// `dir-held`.
-fn a_mark_needs_the_lock() -> Result<(), String> {
+/// The look (`dir-lease.8`, SHELL 2.3 step 4): once this start's record
+/// is no longer the file it wrote, a flush posts no mark, and the journal
+/// stops `dir-held`.
+fn a_mark_needs_the_record() -> Result<(), String> {
     let mut m = Machine::new();
     let (_d, _o, j, mut r) = first(&mut m)?;
     write_all(&j, &r.entries(GA, 2, 100), 2)?;
-    let other = m.path("lock-other");
-    fs::write(&other, "fero-lock 1 pid=9 start=9 boot=b ns=n host=h epoch=2 made=1\n").unwrap();
-    fs::rename(&other, m.path("lock")).unwrap();
+    let other = m.log().join("other");
+    fs::write(&other, "fero-lock 1 pid=9 start=9 boot=b ns=n host=h epoch=0 made=1 address=a:1\n").unwrap();
+    fs::rename(&other, m.log().join(format!("{:016x}", m.words[0]))).unwrap();
     let rows = r.entries(GA, 2, 100);
     send(&j, rows.clone(), true)?;
     let (marks, stop) = until(&j, rows.last().unwrap().chain);
-    check!(marks.is_empty(), "a mark after the takeover: {marks:?}");
+    check!(marks.is_empty(), "a mark after the record changed: {marks:?}");
     check!(matches!(&stop, Some(Stop::Held(h)) if h.name == "dir-held"), "the stop: {stop:?}");
-    Ok(())
-}
-
-/// The look when a live holder is judged dead (`dir-lease.8`): its pid's
-/// `/proc` entry reads as gone while it runs, and its touches land an hour
-/// behind, so a second life takes the dir over at once. The first life
-/// then writes and flushes a round: it posts no mark, so it answers no ask,
-/// and its journal stops `dir-held`. A segment is reserved whole
-/// (`journal.18`), so the second life may read rows of that round, as rows
-/// flushed and never answered before a crash: each row it reads past the
-/// rows before its open is one that no mark covers.
-fn a_live_holder_judged_dead_answers_for_no_row_after_it() -> Result<(), String> {
-    let mut m = Machine::new();
-    let (d1, o1, j1, mut r1) = first(&mut m)?;
-    let before = r1.entries(GA, 4, 200);
-    write_all(&j1, &before, 2)?;
-    d1.touches_behind(OLD);
-    let lock = m.path("lock");
-    let end = Instant::now() + Duration::from_secs(2);
-    while fs::metadata(&lock).and_then(|x| x.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() < OLD / 2) {
-        check!(Instant::now() < end, "the first life never touched its lock");
-        thread::sleep(Duration::from_millis(1));
-    }
-    m.world.kill(o1.life.lease().record().who.pid);
-    let d2 = m.next();
-    let o2 = super::open(&d2, &m.dir).map_err(|e| format!("the second life: {e}"))?;
-    let held = fs::read_to_string(&lock).unwrap_or_default();
-    check!(held == o2.life.lease().record_line(), "the lock holds {held:?}");
-    let after = r1.entries(GA, 3, 200);
-    send(&j1, after.clone(), true)?;
-    let (marks, stop) = until(&j1, after.last().unwrap().chain);
-    check!(marks.is_empty(), "a mark after the takeover: {marks:?}");
-    check!(matches!(&stop, Some(Stop::Held(h)) if h.name == "dir-held"), "the stop: {stop:?}");
-    let got = rows_of(&booted(&o2)?);
-    let past = got.get(before.len()..).unwrap_or_default();
-    check!(
-        got.starts_with(&before) && after.starts_with(past),
-        "the second life read chains {:?}, not {:?} and some of {:?}",
-        chains(&got),
-        chains(&before),
-        chains(&after)
-    );
     Ok(())
 }
 
@@ -740,15 +693,16 @@ fn a_torn_prefix_is_cut() -> Result<(), String> {
 
 /// The crash model's cost, `.16`: a power cut that leaves a zeroed hole
 /// inside the rows no flush covered, with whole rows after it. The bytes
-/// cannot say no flush covered those rows, so boot taints, naming the
-/// group of the rows after the hole, though no marked row is lost.
+/// cannot say no flush covered those rows, so the take of the table of
+/// the rows after the hole taints, naming their group, though no marked
+/// row is lost.
 fn a_zeroed_hole_with_rows_after_it_taints() -> Result<(), String> {
     let mut m = Machine::new();
     unflushed_then_cut(&mut m, &[(GA, 3), (GB, 3)], Tear::Hole)?;
     let (_d2, o2) = m.life()?;
-    let refusal = refused(&o2)?;
-    let after = (GB.resource, GB.group);
-    check!(matches!(&refusal, Refusal::Tainted { groups, .. } if groups.contains(&after)), "boot: {refusal:?}");
+    let got = refusals(&o2)?;
+    let after = GB;
+    check!(got[1].as_ref().is_some_and(|r| taints(r, after)), "the takes: {got:?}");
     Ok(())
 }
 
@@ -811,7 +765,7 @@ fn failed_flush_condemns_across_a_power_cut() -> Result<(), String> {
     drop(j);
     let (_d2, o2) = m.life()?;
     let refusal = refused(&o2)?;
-    check!(matches!(refusal, Refusal::Condemned(_)), "boot: {refusal:?}");
+    check!(refusal.name == "dir-condemned", "boot: {refusal:?}");
     Ok(())
 }
 
@@ -839,8 +793,8 @@ fn torn_end_is_cut() -> Result<(), String> {
 
 /// `.3` and `.16`: a bad row inside the newest segment, with whole rows
 /// after it that a flush covered, is never cut and never skipped: the look
-/// past it finds the rows after it, and boot taints the bad row's group
-/// and every group with a row after it.
+/// past it finds the rows after it, and each table's take taints its
+/// group the bad row's head names and every one with a row after it.
 fn a_bad_row_with_rows_after_it_taints() -> Result<(), String> {
     let mut m = Machine::new();
     let (_d, _o, j, mut r) = first(&mut m)?;
@@ -851,11 +805,11 @@ fn a_bad_row_with_rows_after_it_taints() -> Result<(), String> {
     let seg = m.seg(1, 1);
     flip(&seg, offset_of(&seg, all[2].chain).unwrap() + 42);
     let (_d2, o2) = m.life()?;
-    let refusal = refused(&o2)?;
-    let want = vec![(GA.resource, GA.group), (GB.resource, GB.group)];
-    check!(matches!(&refusal, Refusal::Tainted { groups, .. } if *groups == want), "boot: {refusal:?}");
+    let got = refusals(&o2)?;
+    let named = |k: usize, g: Group| got[k].as_ref().is_some_and(|r| tainted(r, &[g]));
+    check!(named(0, GA) && named(1, GB), "the takes: {got:?}");
     // The name the start passes on (V5-59, SHELL 2.14): `group-tainted`, 130.
-    let named = refusal.named();
+    let named = got[1].clone().ok_or("no refusal")?;
     check!(
         (named.name, named.code) == ("group-tainted", 130) && named.to_string().starts_with("group-tainted (130): "),
         "named: {named}"
@@ -877,7 +831,8 @@ fn zombie_rows_change_no_size_and_no_read() -> Result<(), String> {
     check!(rows_of(&b2) == all, "the second life read {:?}", chains(&rows_of(&b2)));
     let seg = m.seg(1, 1);
     let before = size(&seg);
-    let zombie = r1.entries(GB, 3, 200);
+    // Rows of a group the second life's take named the first's lines for.
+    let zombie = r1.entries(GA, 3, 200);
     send(&j1, zombie.clone(), false)?;
     wait_row(&seg, zombie.last().unwrap().chain)?;
     check!(size(&seg) == before, "the zombie moved the segment's size from {before} to {}", size(&seg));
@@ -905,8 +860,9 @@ fn a_hung_start_s_late_segment_is_passed_over() -> Result<(), String> {
     write_all(&j1, &all, 5)?;
     let (_d2, o2) = m.life()?;
     let b2 = booted(&o2)?;
-    // The hung start wakes: rows into its segment, and a later segment.
-    let zombie = r1.entries(GB, 3, 200);
+    // The hung start wakes: rows into its segment, and a later segment,
+    // of a group whose `start` names its lines.
+    let zombie = r1.entries(GA, 3, 200);
     send(&j1, zombie.clone(), false)?;
     wait_row(&m.seg(1, 1), zombie.last().unwrap().chain)?;
     let late = b2.start.next + 5;
@@ -914,7 +870,7 @@ fn a_hung_start_s_late_segment_is_passed_over() -> Result<(), String> {
     let header = wire::file::Header { epoch: m.words[0], member: o1.life.member() };
     wj::put_segment(&mut seg, &wj::Segment { header, first: late, reserve: false });
     let mut offsets = ::io::journal::Offsets::default();
-    for row in Rows::from(late).entries(GB, 2, 200) {
+    for row in Rows::from(late).entries(GA, 2, 200) {
         ::io::journal::put(&mut seg, &row, &mut offsets);
     }
     fs::write(m.seg(1, late), seg).unwrap();
@@ -930,7 +886,9 @@ fn a_hung_start_s_late_segment_is_passed_over() -> Result<(), String> {
 
 /// `.16`: a row that cannot be read inside a segment that has an end
 /// taints every group with a row after it, its own too, even a group whose
-/// own log still chains; boot refuses.
+/// own log still chains; each take refuses for its table's groups, and
+/// a table with no row after it refuses naming none, since the bad row's
+/// head, under no checksum that held, may be its.
 fn a_bad_row_taints_every_group_after_it() -> Result<(), String> {
     let mut m = Machine::new();
     let (_d, _o, j, mut r) = first(&mut m)?;
@@ -944,9 +902,10 @@ fn a_bad_row_taints_every_group_after_it() -> Result<(), String> {
     let seg = m.seg(1, 1);
     flip(&seg, offset_of(&seg, all[10].chain).unwrap() + 45);
     let (_d2, o2) = m.life()?;
-    let refusal = refused(&o2)?;
-    let want = vec![(GA.resource, GA.group), (GC.resource, GC.group)];
-    check!(matches!(&refusal, Refusal::Tainted { groups, .. } if *groups == want), "boot: {refusal:?}");
+    let got = refusals(&o2)?;
+    let named = |k: usize, g: &[Group]| got[k].as_ref().is_some_and(|r| tainted(r, g));
+    let none = got[1].as_ref().is_some_and(|r| r.name == "group-tainted" && !taints(r, GA) && !taints(r, GC));
+    check!(named(0, &[GA]) && none && named(2, &[GC]), "the takes: {got:?}");
     Ok(())
 }
 
@@ -967,55 +926,64 @@ fn cut_rows_keep_the_group_check() -> Result<(), String> {
     reads_as(&o2, &all)
 }
 
-/// `.17`: a segment whose header reads whole but names a version boot
-/// cannot read refuses the root, naming the file: format version 1, whose
-/// records' ends had no length (SHAPES 6.6, 5.2 field 15), and 2, whose
-/// header named the lock's epoch and the old dir's member id
+/// A life that takes the three tables and dies with no line written: its
+/// word, its root's member id, and its first chain number, from which
+/// the range of its own lines that every `start` it wrote names begins.
+fn a_dead_taker(m: &mut Machine) -> Result<(u64, [u8; 16], u64), String> {
+    let (_d, o) = m.life()?;
+    booted(&o)?;
+    Ok((o.word(), o.member(), o.next))
+}
+
+/// `.17`: a segment whose header reads whole but names a version a take
+/// cannot read refuses the table, naming the file: format version 1,
+/// whose records' ends had no length (SHAPES 6.6, 5.2 field 15), and 2,
+/// whose header named the lock's epoch and the old dir's member id
 /// (spec/DISK.md 3).
 fn a_file_of_another_version_is_refused() -> Result<(), String> {
-    const M: [u8; 16] = [3; 16];
     for version in [1, 2] {
         let mut m = Machine::new();
-        earlier_start(&m.dir, word(3), 3, M, &[]);
+        let (w, member, next) = a_dead_taker(&mut m)?;
         let mut head = Vec::new();
-        put_header(&mut head, wj::FILE_KIND, version, &wire::file::Header { epoch: word(3), member: M });
+        put_header(&mut head, wj::FILE_KIND, version, &wire::file::Header { epoch: w, member });
         head.extend_from_slice(&[0u8; 64]);
-        let file = named(word(3), "1");
+        let file = named(w, &next.to_string());
         fs::write(m.log().join(&file), head).unwrap();
         let (_d, o) = m.life()?;
         let refusal = refused(&o)?;
         check!(
-            matches!(&refusal, Refusal::Version(p) if p.ends_with(&format!("data/#log/{file}"))),
+            refusal.name == "dir-version" && refusal.to_string().contains(&format!("data/#log/{file}")),
             "version {version}: {refusal:?}"
         );
     }
     Ok(())
 }
 
-/// A start's `<word>-condemned` refuses the root, and so does a segment of
-/// another root (SHAPES 6.2 field 6).
+/// A server start's `<word>-condemned` refuses a table whose `start` it
+/// wrote, and so does a segment of another root in a range a `start`
+/// names (SHAPES 6.2 field 6).
 fn a_condemned_dir_or_another_dir_s_file_is_refused() -> Result<(), String> {
-    const M: [u8; 16] = [3; 16];
     let mut m = Machine::new();
-    earlier_start(&m.dir, word(2), 2, M, &[]);
-    fs::write(m.log().join(named(word(2), "condemned")), b"").unwrap();
-    earlier_start(&m.dir, word(3), 3, M, &[]);
+    let (w, _, _) = a_dead_taker(&mut m)?;
+    let condemned = named(w, "condemned");
+    fs::write(m.log().join(&condemned), b"").unwrap();
     let (_d, o) = m.life()?;
     let refusal = refused(&o)?;
-    let condemned = named(word(2), "condemned");
-    check!(matches!(&refusal, Refusal::Condemned(p) if p.contains(&condemned)), "condemned: {refusal:?}");
+    check!(
+        refusal.name == "dir-condemned" && refusal.to_string().contains(&format!("start {w:016x}")),
+        "condemned: {refusal:?}"
+    );
     let mut m = Machine::new();
-    earlier_start(&m.dir, word(3), 3, M, &[]);
+    let (w, _, next) = a_dead_taker(&mut m)?;
     let mut seg = Vec::new();
     wj::put_segment(
         &mut seg,
-        &wj::Segment { header: wire::file::Header { epoch: word(3), member: [4; 16] }, first: 1, reserve: false },
+        &wj::Segment { header: wire::file::Header { epoch: w, member: [4; 16] }, first: next, reserve: false },
     );
-    fs::write(m.log().join(named(word(3), "1")), seg).unwrap();
+    fs::write(m.log().join(named(w, &next.to_string())), seg).unwrap();
     let (_d, o) = m.life()?;
     let refusal = refused(&o)?;
-    check!(matches!(&refusal, Refusal::Condemned(p) if p.contains("another dir")), "another root: {refusal:?}");
-    let _ = (plant, OLD, Scratch::new);
+    check!(refusal.name == "dir-condemned" && refusal.to_string().contains("another dir"), "another root: {refusal:?}");
     Ok(())
 }
 
@@ -1111,9 +1079,8 @@ fn a_named_empty_segment_is_passed_over() -> Result<(), String> {
     j.stop();
     let (_d2, o2) = m.life()?;
     let b2 = booted(&o2)?;
-    check!(b2.start.next == n, "the next chain number is {}, not {n}", b2.start.next);
     let j2 = journal(&o2, b2.start.clone())?;
-    let own = Rows::from(n).entries(GB, 3, 200);
+    let own = Rows::from(b2.start.next).entries(GB, 3, 200);
     write_all(&j2, &own, 3)?;
     j2.stop();
     all.extend(own);
@@ -1218,7 +1185,7 @@ fn landed(j: &Journal, d: &FaultDisk, folder: &std::path::Path, chain: u64, mark
 fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
     let (d, o) = m.life()?;
     let b = booted(&o)?;
-    let look = o.life.look();
+    let look = o.look();
     let start = d.calls();
     if let Some(a) = at {
         d.tear(a.tear);
@@ -1228,7 +1195,7 @@ fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
             d.cut_at_call(start + a.call, a.keep);
         }
     }
-    let j = Journal::start(o.life.files(), look, b.start.clone(), SMALL).map_err(|e| format!("the journal: {e}"))?;
+    let j = Journal::start(o.files(), look, b.start.clone(), SMALL).map_err(|e| format!("the journal: {e}"))?;
     let mut r = Rows::from(b.start.next);
     let (mut rows, mut marks) = (Vec::new(), Vec::new());
     let folder = m.log();

@@ -11,11 +11,11 @@
 //! marked.
 //!
 //! The parent kills it once a mark reaches a chain number the seed draws,
-//! and reads what it printed until its end. Then it opens the dir and
-//! boots: every row up to the last mark printed is read back with the
-//! bytes written, the rows read are the first rows written, in order, with
-//! no hole, and a second life's rows follow on and read back after them.
-//! 20 seeds.
+//! and reads what it printed until its end. Then it opens the root and
+//! takes its tables: every row up to the last mark printed is read back
+//! with the bytes written, the rows read are the first rows written, in
+//! order, with no hole, and a second life's rows, let go at a clean stop,
+//! read back after them. 20 seeds.
 
 mod common;
 
@@ -26,12 +26,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use ::io::boot;
-use ::io::dir::{self, Opened};
+use ::io::dir;
 use ::io::disk::RealDisk;
 use ::io::journal::{Buffer, Dials, Journal, Said};
 use ::io::lease::stop_process;
-use common::jr::{chain_of, mark, rows_of, Rows, GA, GB, GC};
+use common::jr::{base, boot_of, chain_of, mark, rows_of, Opened, Rows, GA, GB, GC};
 use common::{opts, Scratch};
 use kernel::Row;
 
@@ -113,9 +112,10 @@ fn rows_of_script(seed: u64) -> Vec<Row> {
 fn child() {
     let Some(at) = std::env::var_os("IO_CRASH_CHILD") else { return };
     let seed: u64 = std::env::var("IO_CRASH_SEED").unwrap().parse().unwrap();
-    let o = dir::open(Arc::new(RealDisk), Path::new(&at), &opts(), stop_process()).unwrap();
-    let b = boot::boot(&o.retired, o.life.member(), D.piece).unwrap();
-    let j = Journal::start(o.life.files(), o.life.look(), b.start, D).unwrap();
+    let life = dir::open(Arc::new(RealDisk), Path::new(&at), &opts(), stop_process()).unwrap();
+    let o = Opened::new(life, Arc::new(RealDisk), Path::new(&at).to_path_buf(), 1);
+    let b = boot_of(&o).unwrap();
+    let j = Journal::start(o.files(), o.look(), b.start, D).unwrap();
     let mut out = std::io::stdout();
     let said = |j: &Journal, out: &mut std::io::Stdout| {
         while let Some(s) = j.said() {
@@ -176,15 +176,11 @@ fn crash(dir: &Scratch, seed: u64, at: u64) -> u64 {
     last
 }
 
-fn open_here(dir: &Scratch) -> Opened {
+/// The root opened as life `k`.
+fn open_here(dir: &Scratch, k: usize) -> Opened {
     let (on, _) = common::hook();
-    dir::open(Arc::new(RealDisk), dir.path(), &opts(), on).unwrap()
-}
-
-/// Boots the dir; every row handed out.
-fn boot_here(o: &Opened) -> Vec<Row> {
-    let b = boot::boot(&o.retired, o.life.member(), D.piece).unwrap_or_else(|e| panic!("boot: {e:?}"));
-    rows_of(&b)
+    let life = dir::open(Arc::new(RealDisk), dir.path(), &opts(), on).unwrap();
+    Opened::new(life, Arc::new(RealDisk), dir.path().to_path_buf(), base(k))
 }
 
 #[test]
@@ -196,11 +192,12 @@ fn a_killed_life_loses_no_marked_row_and_the_next_follows_on() {
         let dir = Scratch::new();
         let marked = crash(&dir, seed, at);
 
-        let o = open_here(&dir);
-        let read = boot_here(&o);
+        let o = open_here(&dir, 2);
+        let b = boot_of(&o).unwrap_or_else(|e| panic!("seed {seed}: the takes: {e}"));
+        let read = rows_of(&b);
         let n = read.len();
         // The killed child's segments: `<word>-<chain>` of another word.
-        let me = format!("{:016x}-", o.life.word());
+        let me = format!("{:016x}-", o.word());
         let theirs = |n: &str| !n.starts_with(&me) && n.get(17..).is_some_and(|c| c.parse::<u64>().is_ok());
         let segments = std::fs::read_dir(dir.path().join("data").join("#log"))
             .map(|d| d.flatten().filter(|e| theirs(&e.file_name().to_string_lossy())).count())
@@ -208,31 +205,30 @@ fn a_killed_life_loses_no_marked_row_and_the_next_follows_on() {
         most = most.max(segments);
         assert!(
             u64::try_from(n).unwrap() >= marked,
-            "seed {seed}: boot read to chain {n}, but the child's mark reached {marked}"
+            "seed {seed}: the takes read to chain {n}, but the child's mark reached {marked}"
         );
         assert!(read.iter().map(|r| r.chain).eq(1..=u64::try_from(n).unwrap()), "seed {seed}: a hole");
         assert!(read[..] == want[..n], "seed {seed}: a row read back is not the row written");
 
-        // A second life's rows follow on.
-        let next = u64::try_from(n).unwrap() + 1;
-        let b = boot::boot(&o.retired, o.life.member(), D.piece).unwrap();
-        let j = Journal::start(o.life.files(), o.life.look(), b.start, D).unwrap();
+        // A second life's rows follow on, let go at its clean stop.
+        let next = b.start.next;
+        let j = Journal::start(o.files(), o.look(), b.start, D).unwrap();
         let second = Rows::from(next).entries(GC, 20, 500);
         j.send(Buffer { thread: 0, rows: second.clone(), flush: true, room: 0 }).unwrap();
         mark(&j, next + 19).unwrap();
         drop(j);
-        assert!(o.life.release().unwrap());
+        assert!(o.release_to(next + 19).unwrap());
 
-        let o = open_here(&dir);
-        let again = boot_here(&o);
+        let o = open_here(&dir, 3);
+        let again = rows_of(&boot_of(&o).unwrap_or_else(|e| panic!("seed {seed}: the third takes: {e}")));
         assert_eq!(again.len(), n + 20, "seed {seed}");
         assert!(again[..n] == read[..], "seed {seed}: the first life's rows read again differ");
         assert!(again[n..] == second[..], "seed {seed}: the second life's rows");
-        assert!(o.life.release().unwrap());
+        assert!(o.release().unwrap());
         // Shown with `--nocapture`: where each seed's child was killed.
         let _ = writeln!(
             std::io::stderr(),
-            "seed {seed}: killed at mark {marked} of {}, boot read {n} from {segments} segments",
+            "seed {seed}: killed at mark {marked} of {}, the takes read {n} from {segments} segments",
             want.len()
         );
     }

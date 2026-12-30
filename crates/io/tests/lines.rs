@@ -440,8 +440,11 @@ fn a_dir_of_several_journal_segments_replays() {
         assert!(s.stop(), "a clean stop");
     }
     let trace = Trace::read(&RealDisk, dir.path()).unwrap();
-    let [(_, first, rows), (_, next, _)] = &trace.journals[..] else { panic!("two folders") };
-    assert_eq!(first + u64::try_from(rows.len()).unwrap(), *next, "life 1's rows up to life 2's first");
+    // Each start's own lines begin at chain 1; life 2's take read life 1's
+    // rows of the table (spec/DISK.md 2.3).
+    let [(_, first, _), (_, next, _)] = &trace.journals[..] else { panic!("two folders") };
+    assert_eq!((*first, *next), (1, 1), "each start's own chain numbers");
+    assert!(trace.taken(2).iter().all(|(_, rows)| !rows.is_empty()), "life 2's take read life 1's rows");
     for l in &trace.lives {
         assert!(viewed(&trace, l).is_ok(), "life {} thread {}", l.epoch, l.thread);
     }

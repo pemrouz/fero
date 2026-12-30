@@ -1,22 +1,28 @@
-//! What the journal and boot tables share (spec/SHELL.md 2.5): a machine
-//! whose lives are processes of one `World`, each opening the dir, booting
-//! and running a journal over its `FaultDisk`; Node's rows made by hand;
-//! and waits for the journal's marks.
+//! What the journal and read tables share (spec/SHELL.md 2.5, spec/DISK.md
+//! 2.3): a machine whose lives are processes of one `World`, each opening
+//! the root, taking its three tables and running a journal over its
+//! `FaultDisk`; Node's rows made by hand; and waits for the journal's
+//! marks.
 
 use std::fs;
+use std::ops::Deref;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::boot::{self, Booted, Error as BootError, Refusal};
-use ::io::dir::Opened;
-use ::io::journal::{Buffer, Dials, Journal, Mark, Said, Start, Stop};
+use ::io::dir::Life;
+use ::io::disk::Disk;
+use ::io::hold::{Taken, Takes};
+use ::io::journal::{Buffer, Dials, Journal, Mark, Offsets, Said, Start, Stop};
+use ::io::lease::Error;
+use ::io::Refused;
 use kernel::{Row, RowBody};
+use wire::start::Table;
 use wire::tape::Group;
 
 use super::fault::{FaultDisk, World};
-use super::{log_of, named, open_as, who, Scratch, ADDRESS};
+use super::{log_of, named, open_as, who, Scratch, ADDRESS, DIALS};
 
 /// The tables' dials: segments of 64 KiB, a margin of 16 KiB, rounds of
 /// 4 KiB, rows of 8 KiB at most, pieces of 4 KiB.
@@ -26,6 +32,18 @@ pub const JD: Dials = Dials { segment: 64 << 10, margin: 16 << 10, cap: 4 << 10,
 pub const GA: Group = Group { resource: [0xa; 16], group: 0 };
 pub const GB: Group = Group { resource: [0xb; 16], group: 1 };
 pub const GC: Group = Group { resource: [0xc; 16], group: 0 };
+
+/// The tables the groups are of: each its name and its id.
+pub const TABLES: [(&str, [u8; 16]); 3] = [("a", [0xa; 16]), ("b", [0xb; 16]), ("c", [0xc; 16])];
+
+/// Life `k`'s first chain number, from 1: each life's lines far above the
+/// last one's, so the rows a take reads of lives one after another rise in
+/// chain order as the old one-chain journal's did (a server's own lines
+/// begin at 1 each start, DISK 2.3; here the journal is the tests').
+#[must_use]
+pub fn base(k: usize) -> u64 {
+    (u64::try_from(k).unwrap() - 1) * (1 << 24) + 1
+}
 
 /// A segment's open file keeps the name it was made by: a pause or a fault
 /// on the journal's own writes and flushes names the spare.
@@ -42,6 +60,57 @@ pub struct Machine {
     pub words: Vec<u64>,
 }
 
+/// One life's root, opened: the start, how it takes tables, and its
+/// journal's first chain number.
+pub struct Opened {
+    pub life: Life,
+    pub takes: Takes,
+    pub next: u64,
+    taken: Mutex<Vec<Taken>>,
+}
+
+impl Deref for Opened {
+    type Target = Life;
+
+    fn deref(&self) -> &Life {
+        &self.life
+    }
+}
+
+impl Opened {
+    /// The start on `life` over `disk`, its lines from `next`.
+    pub fn new(life: Life, disk: Arc<dyn Disk>, root: PathBuf, next: u64) -> Opened {
+        let me = life.lease().record().who.clone();
+        let takes =
+            Takes { disk, root, word: life.word(), member: life.member(), me, dials: DIALS, held: Arc::default() };
+        Opened { life, takes, next, taken: Mutex::default() }
+    }
+
+    /// Lets each table it took go, its own lines to `upto`, then deletes
+    /// the record (DISK 2.6): whether the record was its own.
+    pub fn release_to(self, upto: u64) -> std::io::Result<bool> {
+        for t in self.taken.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+            for h in &t.holds {
+                self.takes.let_go(h, upto)?;
+            }
+        }
+        self.life.release()
+    }
+
+    /// A clean stop that wrote nothing: [`Opened::release_to`] at 0.
+    pub fn release(self) -> std::io::Result<bool> {
+        self.release_to(0)
+    }
+}
+
+/// What a life's takes read: every table's rows, in chain order, and
+/// where its journal starts.
+#[derive(Debug)]
+pub struct Booted {
+    pub rows: Vec<Row>,
+    pub start: Start,
+}
+
 impl Machine {
     pub fn new() -> Machine {
         let dir = Arc::new(Scratch::new());
@@ -49,8 +118,8 @@ impl Machine {
     }
 
     /// The next process of the machine, its disk following what is
-    /// flushed. The processes before it are dead to the world, so the dir
-    /// is taken over at once (`dir-lease.4`); their threads may still run,
+    /// flushed. The processes before it are dead to the world, so their
+    /// tables are taken at once (`dir-lease.4`); their threads may still run,
     /// as a paused holder's that wakes, but their touches land nowhere.
     pub fn process(&mut self) -> Arc<FaultDisk> {
         for &p in &self.pids {
@@ -84,9 +153,19 @@ impl Machine {
     /// The same, at the address `address`.
     pub fn life_as(&mut self, address: &str) -> Result<(Arc<FaultDisk>, Opened), String> {
         let d = self.process();
-        let (o, _) = open_as(&d, &self.dir, address).map_err(|e| format!("the open: {e}"))?;
-        self.words.push(o.life.word());
-        Ok((d, o))
+        let (life, _) = open_as(&d, &self.dir, address).map_err(|e| format!("the open: {e}"))?;
+        self.words.push(life.word());
+        let disk: Arc<dyn Disk> = Arc::clone(&d) as Arc<dyn Disk>;
+        Ok((d, Opened::new(life, disk, self.dir.path().to_path_buf(), base(self.words.len()))))
+    }
+
+    /// The root opened by the process `d` as the next life, its lines from
+    /// [`base`] of it.
+    pub fn opened(&mut self, d: &Arc<FaultDisk>) -> Result<Opened, Error> {
+        let (life, _) = open_as(d, &self.dir, ADDRESS)?;
+        self.words.push(life.word());
+        let disk: Arc<dyn Disk> = Arc::clone(d) as Arc<dyn Disk>;
+        Ok(Opened::new(life, disk, self.dir.path().to_path_buf(), base(self.words.len())))
     }
 
     /// A path in the root.
@@ -110,33 +189,87 @@ impl Machine {
     }
 }
 
-/// Boot over an open dir.
-pub fn boot_of(o: &Opened) -> Result<Booted, BootError> {
-    boot::boot(&o.retired, o.life.member(), JD.piece)
+/// The takes of a life's three tables (DISK 2.3): each table's rows, in
+/// chain order, its id kept at its first take; the journal from the life's
+/// first chain number, with the offsets of the groups read.
+///
+/// # Errors
+/// The first take's error.
+pub fn boot_of(o: &Opened) -> Result<Booted, Error> {
+    let mut taken = o.taken.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(taken.is_empty(), "a life takes its tables once");
+    let mut rows = Vec::new();
+    for (name, id) in TABLES {
+        let mut t = o.takes.take(name, &|| o.next, &|_| {})?;
+        if t.holds[0].start.table == Table::None {
+            o.takes.mark(name, &mut t.holds, Table::Kept(id))?;
+        }
+        rows.extend(t.rows.iter().cloned());
+        taken.push(t);
+    }
+    rows.sort_by_key(|r| r.chain);
+    let mut offsets = Offsets::default();
+    rows.iter().for_each(|r| offsets.see(r));
+    Ok(Booted { rows, start: Start { next: o.next, offsets } })
 }
 
-/// Boot that must give rows.
+/// The takes, which must give rows.
 pub fn booted(o: &Opened) -> Result<Booted, String> {
-    boot_of(o).map_err(|e| format!("boot: {e:?}"))
+    boot_of(o).map_err(|e| format!("the takes: {e}"))
 }
 
-/// Boot that must refuse; the refusal.
-pub fn refused(o: &Opened) -> Result<Refusal, String> {
+/// The takes, which must refuse; the refusal.
+pub fn refused(o: &Opened) -> Result<Refused, String> {
     match boot_of(o) {
-        Err(BootError::Refused(r)) => Ok(r),
-        Err(BootError::Disk(e) | BootError::Flush(e)) => Err(format!("boot failed on the disk: {e}")),
-        Ok(b) => Err(format!("boot gave rows to chain {}", b.start.next - 1)),
+        Err(Error::Refused(r)) => Ok(r),
+        Err(Error::Disk(e)) => Err(format!("a take failed on the disk: {e}")),
+        Ok(b) => Err(format!("the takes gave rows to chain {:?}", b.rows.last().map(|r| r.chain))),
     }
 }
 
-/// The journal of this life, from where boot left it.
-pub fn journal(o: &Opened, start: Start) -> Result<Journal, String> {
-    Journal::start(o.life.files(), o.life.look(), start, JD).map_err(|e| format!("the journal: {e}"))
+/// Each table taken on its own, a refusal not stopping the others (DISK
+/// 2.3 judges a bad row for the table taken): each one's refusal, or
+/// `None` for a take that read.
+pub fn refusals(o: &Opened) -> Result<Vec<Option<Refused>>, String> {
+    let mut out = Vec::new();
+    for (name, _) in TABLES {
+        match o.takes.take(name, &|| o.next, &|_| {}) {
+            Ok(_) => out.push(None),
+            Err(Error::Refused(r)) => out.push(Some(r)),
+            Err(Error::Disk(e)) => return Err(format!("the take of {name} failed on the disk: {e}")),
+        }
+    }
+    Ok(out)
 }
 
-/// Every row boot handed out, in order.
+/// The three tables read as a reader with no server reads them (DISK
+/// 2.11): their rows, in chain order.
+///
+/// # Errors
+/// The read's: `InvalidData` for what a take refuses.
+pub fn read_tables(root: &std::path::Path) -> std::io::Result<Vec<Row>> {
+    let mut rows = Vec::new();
+    for (name, _) in TABLES {
+        rows.extend(::io::root::read(&::io::disk::RealDisk, root, name)?);
+    }
+    rows.sort_by_key(|r| r.chain);
+    Ok(rows)
+}
+
+/// The highest chain number a life's takes read, or 0.
+#[must_use]
+pub fn read_to(b: &Booted) -> u64 {
+    b.rows.last().map_or(0, |r| r.chain)
+}
+
+/// The journal of this life, from where its takes left it.
+pub fn journal(o: &Opened, start: Start) -> Result<Journal, String> {
+    Journal::start(o.files(), o.look(), start, JD).map_err(|e| format!("the journal: {e}"))
+}
+
+/// Every row the takes read, in chain order.
 pub fn rows_of(b: &Booted) -> Vec<Row> {
-    b.pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect()
+    b.rows.clone()
 }
 
 /// The stream's mark a journal mark gives, after the check every table
@@ -151,8 +284,15 @@ pub fn chain_of(m: &Mark) -> u64 {
 /// What the journal gave until a mark reached `chain`, or it stopped, or
 /// 3 s passed: the marks, and the stop if one came.
 pub fn until(j: &Journal, chain: u64) -> (Vec<u64>, Option<Stop>) {
+    until_up(j, chain, || true)
+}
+
+/// [`until`], but once `up` says the process is down, only what the
+/// journal posted by 50 ms later: a power cut posts no mark after it.
+pub fn until_up(j: &Journal, chain: u64, up: impl Fn() -> bool) -> (Vec<u64>, Option<Stop>) {
     let mut marks = Vec::new();
-    let end = Instant::now() + Duration::from_secs(3);
+    let mut end = Instant::now() + Duration::from_secs(3);
+    let mut down = false;
     while Instant::now() < end {
         match j.said() {
             Some(Said::Mark(m)) => {
@@ -163,7 +303,13 @@ pub fn until(j: &Journal, chain: u64) -> (Vec<u64>, Option<Stop>) {
             }
             Some(Said::Stop(s)) => return (marks, Some(s)),
             Some(Said::Free(_)) => {}
-            None => thread::sleep(Duration::from_millis(1)),
+            None => {
+                if !down && !up() {
+                    down = true;
+                    end = end.min(Instant::now() + Duration::from_millis(50));
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
         }
     }
     (marks, None)
@@ -275,4 +421,23 @@ pub fn chains(rows: &[Row]) -> Vec<u64> {
 /// The size of a file now.
 pub fn size(path: &std::path::Path) -> u64 {
     fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+/// A group as a refusal names it: its resource's first four bytes in hex,
+/// then its number.
+pub fn group_name(g: Group) -> String {
+    let head: String = g.resource.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    format!("{head}../{}", g.group)
+}
+
+/// Whether `r` is `group-tainted` (130), naming exactly `groups`, in order.
+pub fn tainted(r: &Refused, groups: &[Group]) -> bool {
+    let names: Vec<String> = groups.iter().map(|g| group_name(*g)).collect();
+    (r.name, r.code) == ("group-tainted", 130)
+        && r.to_string().contains(&format!("the log of {} cannot", names.join(", ")))
+}
+
+/// Whether `r` is `group-tainted`, naming `g` among others.
+pub fn taints(r: &Refused, g: Group) -> bool {
+    r.name == "group-tainted" && r.to_string().contains(&group_name(g))
 }

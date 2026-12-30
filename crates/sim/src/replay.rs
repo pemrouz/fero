@@ -312,6 +312,29 @@ pub struct Made<'a> {
     pub plant: Option<&'static str>,
     /// How the Node's own row numbers name the journal's rows.
     pub own: Own<'a>,
+    /// For a real life: the rows its takes read, each group's, in the order
+    /// read ([`Taken`]). None for a world's life, whose restores and
+    /// read-backs name the rows of its view by their chain numbers.
+    pub taken: Option<Taken<'a>>,
+}
+
+/// The rows a real life's takes read, each group's apart, in the order
+/// read (spec/DISK.md 2.3 step 2). Its restores and read-backs number a
+/// group's rows from 1: these, then the group's own rows in the life's
+/// view (step 5).
+pub type Taken<'a> = &'a [(tape::Group, Vec<&'a [u8]>)];
+
+/// The rows of `g` a real life's restore or read-back numbers from 1
+/// ([`Taken`]): what its take read, then its own rows of `g` in the view,
+/// as far as `own` lets them go: by chain number under `one`, by count of
+/// the group's rows under every other setting.
+fn numbered<'j>(taken: Taken<'j>, g: tape::Group, rows: &[&'j [u8]], own: (bool, u64)) -> Vec<&'j [u8]> {
+    let mut out: Vec<&'j [u8]> = taken.iter().filter(|t| t.0 == g).flat_map(|t| t.1.iter().copied()).collect();
+    let mine = (1u64..).zip(rows).filter(|(_, raw)| Reader::new(raw).log_row().is_ok_and(|r| r.group == g));
+    let (by_chain, most) = own;
+    let kept = mine.zip(1u64..).take_while(|((c, _), k)| if by_chain { *c <= most } else { *k <= most });
+    out.extend(kept.map(|((_, raw), _)| *raw));
+    out
 }
 
 /// How a replayed Node's own row numbers name the rows of the life's view
@@ -494,7 +517,7 @@ pub(crate) fn replay_life(
     let groups = groups_of(t);
     let own = if o.setting == Setting::One { Own::Chain } else { Own::Groups { groups: &groups, first } };
     let who = u64::from(life) | u64::from(thread) << 32;
-    replay_with(&Made { opts, every: o.every, plant: o.plant, own }, who, t, rows, at, views)
+    replay_with(&Made { opts, every: o.every, plant: o.plant, own, taken: None }, who, t, rows, at, views)
 }
 
 /// The loop over one life's tape, with a Node made as `made` says; `who` is
@@ -525,6 +548,10 @@ fn replay_with(
     // A frame in its pointer form, put back whole from the life's view.
     let mut whole: Vec<u8> = Vec::new();
     let mut copies = Copies::default();
+    // A real life's restores asked and not yet answered whole, and the rows
+    // of the one answered now, numbered from 1 ([`Taken`]).
+    let mut asked: alloc::collections::VecDeque<kernel::Restore> = alloc::collections::VecDeque::new();
+    let mut restoring: Option<Vec<&[u8]>> = None;
     let map = Map::new(made.own, rows);
     if views.sent.is_some() {
         copies.index(rows, &map);
@@ -616,12 +643,33 @@ fn replay_with(
             }
             Event::Boot { first, last, end } => {
                 // Under `group`, the piece holds the thread's group's rows
-                // in its range alone.
+                // in its range alone. A real life's numbers its restore's
+                // rows from 1 ([`Taken`]).
                 let mut taken = Vec::new();
-                for c in first..=last {
-                    let raw = row_at(rows, c, n)?;
-                    if map.holds(raw) {
-                        taken.push(node_row(raw).ok_or_else(|| format!("input {n}: chain {c} does not read"))?);
+                if let Some(t) = made.taken {
+                    if restoring.is_none() {
+                        let r = asked.front().ok_or_else(|| format!("input {n}: a boot piece no restore asked"))?;
+                        let groups = r.group.map_or([Some(0), Some(1)], |g| [Some(g), None]);
+                        let own = (made.own == Own::Chain, r.last);
+                        let g = |k| tape::Group { resource: r.resource, group: k };
+                        restoring =
+                            Some(groups.into_iter().flatten().flat_map(|k| numbered(t, g(k), rows, own)).collect());
+                    }
+                    let all = restoring.as_deref().unwrap_or_default();
+                    for (c, raw) in (first..=last).zip(all.get(ix64(first.saturating_sub(1))..).unwrap_or_default()) {
+                        let row = node_row(raw).ok_or_else(|| format!("input {n}: row {c} does not read"))?;
+                        taken.push(kernel::Row { chain: c, ..row });
+                    }
+                    if end {
+                        restoring = None;
+                        asked.pop_front();
+                    }
+                } else {
+                    for c in first..=last {
+                        let raw = row_at(rows, c, n)?;
+                        if map.holds(raw) {
+                            taken.push(node_row(raw).ok_or_else(|| format!("input {n}: chain {c} does not read"))?);
+                        }
                     }
                 }
                 boot = taken;
@@ -630,7 +678,15 @@ fn replay_with(
             Event::Back { group, first, rows: list, .. } => {
                 chains.clear();
                 chains.extend(tape::chains(list));
-                back = chains.iter().map(|&c| entry_at(rows, c, n)).collect::<Result<_, _>>()?;
+                let seq;
+                let from = match made.taken {
+                    Some(t) => {
+                        seq = numbered(t, group, rows, (false, u64::MAX));
+                        &seq[..]
+                    }
+                    None => rows,
+                };
+                back = chains.iter().map(|&c| entry_at(from, c, n)).collect::<Result<_, _>>()?;
                 NodeIn::Back { group, first, entries: &back, chains: &chains }
             }
             line => NodeIn::Line(
@@ -640,6 +696,9 @@ fn replay_with(
         };
         *at = [who, n, e, u64::from(k)];
         node.step(input, &mut mine, &mut out);
+        if made.taken.is_some() {
+            asked.extend(out.restores.iter().cloned());
+        }
         match views.line.as_mut() {
             Some(Calls::View(v)) => line_record(v, k, n, out.line, &room),
             Some(Calls::Parts(p)) => p.stepped(&ev, &rest[..span], n, &out, &room),

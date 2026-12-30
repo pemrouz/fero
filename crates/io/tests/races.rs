@@ -1,23 +1,34 @@
-//! Random races for one dir against a plain model (spec/SHELL.md 2.4 and
-//! 5.3): four starters at a time, each a `FaultDisk` with an identity of
+//! Random races for one table against a plain model (spec/DISK.md 2.3 to
+//! 2.6): four starters at a time, each a `FaultDisk` with an identity of
 //! its own, each with a pause of a few ms or a crash at a random call. The
-//! model is the list of lives so far. At each open the new epoch is higher
-//! than every life's before it (`dir-lease.13`), the open is handed each
-//! earlier life's folder with the segment that life wrote (`.15`, `.17`)
-//! and the first life's member id, and no other life holds the dir. Once
-//! every process is gone, a last start takes the dir. Each starter is of
-//! this boot and pid namespace, so a dead one's lock is taken at once
-//! (`dir-lease.4`).
+//! model is the list of lives so far: each start that took the table. At
+//! each take both groups' holds are above every earlier life's
+//! (`dir-lease.13`), the take reads every entry the earlier lives wrote,
+//! in order (`.17`), the root keeps the first life's member id, and no
+//! other life holds the table. Once every process is gone, a last start
+//! takes it. Each starter is of this boot and pid namespace, so a dead
+//! one's hold is taken at once (`dir-lease.4`).
 
 mod common;
 
+use std::fs;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use ::io::dir::Opened;
+use ::io::disk::Disk;
+use ::io::hold::{Taken, Takes};
 use common::fault::{Op, World};
-use common::{process, who, Scratch};
+use common::{process, who, Scratch, DIALS};
+use kernel::RowBody;
+use wire::file::Header;
+use wire::journal::{put_entry, put_segment, Entry, Segment};
+use wire::start::Table;
+use wire::tape::Group;
+
+/// The table, and the id its first life keeps.
+const TABLE: &str = "a";
+const ID: [u8; 16] = [9; 16];
 
 /// SplitMix64: this file's draws, from a fixed seed.
 struct Draw(u64);
@@ -32,31 +43,58 @@ impl Draw {
     }
 }
 
-/// The lives so far, in order: each one's epoch, word and member id; and
-/// whether one holds the dir now.
+/// The lives so far, in order: each one's holds and member id; the
+/// entries they wrote; and whether one holds the table now.
 #[derive(Default)]
 struct Lives {
-    ended: Vec<(u64, u64, [u8; 16])>,
+    ended: Vec<([u64; 2], [u8; 16])>,
+    entries: u64,
     held: bool,
 }
 
-/// Checks an open against the lives before it.
-fn check(o: &Opened, lives: &Lives, seed: u64) {
-    let epoch = o.life.epoch();
-    assert!(!lives.held, "seed {seed}: epoch {epoch} was taken while another life held the dir");
-    for (before, word, member) in &lives.ended {
-        assert!(epoch > *before, "seed {seed}: epoch {epoch} was taken after {before}");
-        assert_eq!(o.life.member(), *member, "seed {seed}: epoch {epoch} has another member id than {before}");
-        let r = o.retired.iter().find(|r| r.epoch() == *before);
-        let r = r.unwrap_or_else(|| panic!("seed {seed}: epoch {epoch} was not given the folder of {before}"));
-        let f = r.open(&format!("{word:016x}-1")).unwrap();
-        let read = r.read_at(&f, 0, &mut [0; 256]).unwrap();
-        assert_eq!(read, 100, "seed {seed}: epoch {epoch} read {read} of 100 of {before}");
-    }
+/// The holds of a take.
+fn holds(t: &Taken) -> [u64; 2] {
+    [t.holds[0].n, t.holds[1].n]
 }
 
-/// One starter: opens the dir under its fault, and as a life writes its
-/// segment, stays a moment, and ends by a release or a crash.
+/// The entry indexes a take read.
+fn entries(t: &Taken) -> Vec<u64> {
+    t.rows
+        .iter()
+        .filter_map(|r| match r.body {
+            RowBody::Entry { index, .. } => Some(index),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Checks a take against the lives before it.
+fn check(t: &Taken, member: [u8; 16], lives: &Lives, seed: u64) {
+    let n = holds(t);
+    assert!(!lives.held, "seed {seed}: holds {n:?} were taken while another life held the table");
+    for (before, m) in &lives.ended {
+        assert!(n[0] > before[0] && n[1] > before[1], "seed {seed}: holds {n:?} were taken after {before:?}");
+        assert_eq!(member, *m, "seed {seed}: holds {n:?} have another member id than {before:?}");
+    }
+    let want: Vec<u64> = (1..=lives.entries).collect();
+    assert_eq!(entries(t), want, "seed {seed}: holds {n:?} read other entries than the lives wrote");
+}
+
+/// `count` entries of group 0 from index `from`, as start `word`'s
+/// segment from chain 1.
+fn segment(root: &std::path::Path, word: u64, member: [u8; 16], from: u64, count: u64) {
+    let mut out = Vec::new();
+    put_segment(&mut out, &Segment { header: Header { epoch: word, member }, first: 1, reserve: false });
+    let group = Group { resource: ID, group: 0 };
+    for (chain, index) in (1..).zip(from..from + count) {
+        put_entry(&mut out, chain, &group, &Entry { index, term: 1, batch: None });
+    }
+    fs::write(root.join("data/#log").join(format!("{word:016x}-1")), out).unwrap();
+}
+
+/// One starter: opens the root and takes the table under its fault, and
+/// as a life writes its entries, stays a moment, and ends by a clean stop
+/// or a crash.
 fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: u64) {
     const OPS: [Op; 12] = [
         Op::CreateNew,
@@ -67,7 +105,7 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: 
         Op::Rename,
         Op::OpenRead,
         Op::FileIdOf,
-        Op::Hold,
+        Op::ReadSmall,
         Op::SyncDir,
         Op::List,
         Op::CreateDir,
@@ -76,7 +114,7 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: 
     let d = process(w, who(pid));
     thread::sleep(Duration::from_micros(draw.below(4000)));
     let op = OPS[usize::try_from(draw.below(12)).unwrap()];
-    let name = ["*", "lock*", "takeover*"][usize::try_from(draw.below(3)).unwrap()];
+    let name = ["*", "hold*", "start*"][usize::try_from(draw.below(3)).unwrap()];
     let pause = match draw.below(4) {
         0 => {
             d.crash_at(op, name);
@@ -86,7 +124,22 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: 
         _ => Some((d.pause(&[op], name), Duration::from_micros(draw.below(12_000)))),
     };
     let opened = thread::scope(|s| {
-        let t = s.spawn(|| common::open(&d, dir));
+        let t = s.spawn(|| {
+            let life = common::open(&d, dir).map_err(|e| e.to_string())?;
+            let me = life.lease().record().who.clone();
+            let disk: Arc<dyn Disk> = d.clone();
+            let takes = Takes {
+                disk,
+                root: dir.path().into(),
+                word: life.word(),
+                member: life.member(),
+                me,
+                dials: DIALS,
+                held: Arc::default(),
+            };
+            let taken = takes.take(TABLE, &|| 1, &|_| {}).map_err(|e| e.to_string())?;
+            Ok::<_, String>((life, takes, taken))
+        });
         if let Some((p, long)) = pause {
             while !p.try_arrived() && !t.is_finished() {
                 thread::sleep(Duration::from_micros(100));
@@ -96,24 +149,32 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: 
         }
         t.join().unwrap()
     });
-    if let Ok(o) = opened {
-        let (epoch, word, member) = (o.life.epoch(), o.life.word(), o.life.member());
+    if let Ok((life, takes, mut taken)) = opened {
+        let (word, member) = (life.word(), life.member());
         {
             let mut l = lives.lock().unwrap();
-            check(&o, &l, seed);
+            check(&taken, member, &l, seed);
             l.held = true;
         }
-        std::fs::write(o.life.folder().join(format!("{word:016x}-1")), [0xab; 100]).unwrap();
+        let marked =
+            taken.holds[0].start.table != Table::None || takes.mark(TABLE, &mut taken.holds, Table::Kept(ID)).is_ok();
+        let count = if marked { 1 + draw.below(3) } else { 0 };
+        let from = lives.lock().unwrap().entries + 1;
+        if count > 0 {
+            segment(dir.path(), word, member, from, count);
+        }
         thread::sleep(Duration::from_micros(draw.below(3000)));
         let mut l = lives.lock().unwrap();
         l.held = false;
-        l.ended.push((epoch, word, member));
+        l.ended.push((holds(&taken), member));
+        l.entries += count;
         if draw.below(2) == 0 {
             w.kill(pid);
         }
         drop(l);
         if draw.below(2) == 0 {
-            let _ = o.life.release();
+            let _ = taken.holds.iter().try_for_each(|h| takes.let_go(h, count));
+            let _ = life.release();
         }
     }
     w.kill(pid);
@@ -133,9 +194,21 @@ fn random_races_keep_every_life_in_order() {
             }
         });
         let last = process(&w, who(6000));
-        let o = common::open(&last, &dir).unwrap_or_else(|e| panic!("seed {seed}: the last start: {e}"));
+        let life = common::open(&last, &dir).unwrap_or_else(|e| panic!("seed {seed}: the last start: {e}"));
+        let me = life.lease().record().who.clone();
+        let disk: Arc<dyn Disk> = last.clone();
+        let takes = Takes {
+            disk,
+            root: dir.path().into(),
+            word: life.word(),
+            member: life.member(),
+            me,
+            dials: DIALS,
+            held: Arc::default(),
+        };
+        let taken = takes.take(TABLE, &|| 1, &|_| {}).unwrap_or_else(|e| panic!("seed {seed}: the last take: {e}"));
         let lives = lives.into_inner().unwrap();
-        check(&o, &lives, seed);
+        check(&taken, life.member(), &lives, seed);
         opens += lives.ended.len();
     }
     assert!(opens > usize::try_from(rounds).unwrap() * 2, "only {opens} lives in {rounds} rounds");

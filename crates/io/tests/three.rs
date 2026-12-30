@@ -59,7 +59,7 @@ use std::time::{Duration, Instant};
 
 use ::io::load::{self, Load};
 use common::bare::{
-    boot_dir, cluster_up, cluster_up_on, counts, group0, load_on, logs, tokens, until, Draw, Proc, NAME, PROJECT, WAIT,
+    cluster_up, cluster_up_on, counts, group0, load_on, logs, read_back, tokens, until, Draw, Proc, NAME, PROJECT, WAIT,
 };
 use common::server::ports;
 use common::Scratch;
@@ -215,7 +215,7 @@ fn three_servers_keep_counting_through_twenty_kills() {
         procs.iter().map(Proc::at).collect::<Vec<_>>()
     );
     procs.into_iter().for_each(Proc::stop);
-    let logs: Vec<_> = (0..3).map(|i| logs(&boot_dir(dirs[i].path(), &hosts, i))).collect();
+    let logs: Vec<_> = (0..3).map(|i| logs(&read_back(dirs[i].path()))).collect();
     for (g, (_, _)) in &logs[0] {
         let lowest = logs.iter().map(|l| l.get(g).map_or(0, |x| x.1)).min().unwrap();
         let first: Vec<_> = logs[0][g].0.range(..=lowest).collect();
@@ -274,7 +274,7 @@ fn kill_all_after(answers: u64, plant: bool) -> Vec<u64> {
     let last = done.iter().map(|d| d.0).max().expect("a write answered");
     (0..3)
         .map(|i| {
-            let rows = boot_dir(dirs[i].path(), &hosts, i);
+            let rows = read_back(dirs[i].path());
             let batches = rows.iter().filter_map(|r| match &r.body {
                 RowBody::Entry { batch, .. } => Some(batch.as_slice()),
                 _ => None,

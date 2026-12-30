@@ -114,8 +114,23 @@ fn hold_word(root: &Path, table: &str, g: u16, n: u64) -> Result<String, String>
 
 /// Whether hold `n` of group `g` was let go: its second line (DISK 3).
 fn let_go(root: &Path, table: &str, g: u16, n: u64) -> bool {
+    upto(root, table, g, n).is_some()
+}
+
+/// The `upto` of hold `n`'s let-go line, if it was let go.
+fn upto(root: &Path, table: &str, g: u16, n: u64) -> Option<u64> {
     let text = fs::read_to_string(group(root, table, g).join(format!("hold-{n}"))).unwrap_or_default();
-    text.lines().nth(1).is_some_and(|l| l.starts_with("let-go ") && l.contains(" upto="))
+    let line = text.lines().nth(1).filter(|l| l.starts_with("let-go "))?;
+    line.split_once(" upto=")?.1.parse().ok()
+}
+
+/// The chain number of the last line the start of `word` wrote, or 0.
+fn last_line(root: &Path, word: &str) -> Result<u64, String> {
+    let w = u64::from_str_radix(word, 16).map_err(|e| format!("the word {word}: {e}"))?;
+    let log = root.join("data").join("#log");
+    let journal = ::io::tape::Trace::journal(&RealDisk, &log, 1, w).map_err(|e| format!("the log of {word}: {e}"))?;
+    let rows = journal.map(|j| j.2).unwrap_or_default();
+    Ok(rows.last().and_then(|raw| wire::Reader::new(raw).log_row().ok()).map_or(0, |r| r.chain))
 }
 
 /// The server starts' records in `data/#log/`: each name that is a bare word.
@@ -415,6 +430,13 @@ fn a_second_server_waits_and_takes_when_the_first_dies() -> Result<(), String> {
     check!(b.stop(), "the second server's stop is not clean");
     check!(let_go(root.path(), TABLE, 0, 2), "a clean stop leaves hold-2 not let go");
     check!(!records(root.path()).contains(&word), "a clean stop leaves its record log/{word}");
+    // Its let-go names the last line it wrote, flushed at the stop, so a
+    // reader misses none of them (DISK 2.6).
+    let last = last_line(root.path(), &word)?;
+    for g in 0..2 {
+        let to = upto(root.path(), TABLE, g, 2);
+        check!(to == Some(last), "group {g}'s let-go is up to {to:?}, its start's last line {last}");
+    }
     kept(root.path(), TABLE, &[(FIRST, answered)])
 }
 

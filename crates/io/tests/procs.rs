@@ -1,19 +1,21 @@
-//! The dir's lock between real processes (spec/SHELL.md 2.4, 5.2 and 5.3),
-//! on real temporary dirs and the real `/proc`: a child that holds the dir
-//! against this test until it is killed with `SIGKILL`; a child left a
-//! zombie; two children racing for one stale lock; six children racing for
-//! a stale lock and a stale marker, never two holding at once.
+//! A table's take between real processes (spec/DISK.md 2.3 to 2.6), on
+//! real temporary roots and the real `/proc`: a child that holds table
+//! `a` until it is killed with `SIGKILL`, while this test's take waits; a
+//! child left a zombie; two children racing for a table whose holder died;
+//! six children racing for a table held by a dead start, never two holding
+//! at once.
 //!
 //! A child is this test binary run again on its test `child`, which does
-//! nothing unless `IO_LEASE_CHILD` names a dir. It opens the dir, prints
-//! `held <epoch>` or `refused <code>`, then, by `IO_LEASE_MODE`: `hold`
-//! holds until it is killed; `exit` ends at once, the lock left behind;
-//! `race` holds for a second, then releases and ends; `named` takes a name
-//! that is not UTF-8 before its open, `renamed` after it, and both hold. `stress` prints only
-//! once it has held: it makes the file `holding` in the dir, a name only a
-//! holder makes and which it removes before it releases, so a second holder
-//! at the same time fails to make it; it prints `held <epoch> ok`, or
-//! `held <epoch> double` if `holding` was there.
+//! nothing unless `IO_LEASE_CHILD` names a root. It opens the root, takes
+//! `a`, prints `held <n>` (group 0's hold) or `refused <code>`, then, by
+//! `IO_LEASE_MODE`: `hold` holds until it is killed; `exit` ends at once,
+//! its hold and record left behind; `race` holds for a second, then lets
+//! go and ends; `named` takes a name that is not UTF-8 before its open,
+//! `renamed` after it, and both hold. `stress` prints only once it has
+//! let go: while it holds it makes the file `holding` in the root, a name
+//! only a holder makes and which it removes before it lets go, so a second
+//! holder at the same time fails to make it; it prints `held <n> ok`, or
+//! `held <n> double` if `holding` was there.
 
 mod common;
 
@@ -21,14 +23,55 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::dir::{self, Opened};
+use ::io::dir::{self, Life};
 use ::io::disk::{Disk, RealDisk};
-use ::io::lease::{stop_process, Error, Me};
-use common::{opts, Scratch};
+use ::io::hold::{Taken, Takes};
+use ::io::lease::{stop_process, Error, Me, OnLost};
+use common::{opts, Scratch, DIALS};
+
+/// A start on the root and its take of `a`.
+struct Holding {
+    life: Life,
+    takes: Takes,
+    taken: Taken,
+}
+
+impl Holding {
+    /// Opens `at` and takes `a`, telling `waiting` each holder it waits on.
+    fn take(at: &Path, on: OnLost, waiting: &dyn Fn(Option<&str>)) -> Result<Holding, Error> {
+        let disk: Arc<dyn Disk> = Arc::new(RealDisk);
+        let life = dir::open(disk.clone(), at, &opts(), on)?;
+        let me = life.lease().record().who.clone();
+        let takes = Takes {
+            disk,
+            root: at.into(),
+            word: life.word(),
+            member: life.member(),
+            me,
+            dials: DIALS,
+            held: Arc::default(),
+        };
+        let taken = takes.take("a", &|| 1, waiting)?;
+        Ok(Holding { life, takes, taken })
+    }
+
+    /// Group 0's hold.
+    fn n(&self) -> u64 {
+        self.taken.holds[0].n
+    }
+
+    /// A clean stop: each hold let go, then the record deleted (DISK 2.6).
+    fn release(self) {
+        for h in &self.taken.holds {
+            self.takes.let_go(h, 0).unwrap();
+        }
+        assert!(self.life.release().unwrap());
+    }
+}
 
 /// The child's side: see the module's page.
 #[test]
@@ -39,8 +82,7 @@ fn child() {
     if mode == "named" {
         rename();
     }
-    let disk: Arc<dyn Disk> = Arc::new(RealDisk);
-    let r = dir::open(disk, Path::new(&at), &opts(), stop_process());
+    let r = Holding::take(Path::new(&at), stop_process(), &|_| {});
     let mut out = std::io::stdout();
     let o = match r {
         Ok(o) if mode == "stress" => o,
@@ -48,7 +90,7 @@ fn child() {
             if mode == "renamed" {
                 rename();
             }
-            writeln!(out, "held {}", o.life.epoch()).unwrap();
+            writeln!(out, "held {}", o.n()).unwrap();
             o
         }
         Err(Error::Refused(r)) => {
@@ -67,13 +109,13 @@ fn child() {
             if alone {
                 fs::remove_file(&holding).unwrap();
             }
-            let epoch = o.life.epoch();
-            o.life.release().unwrap();
-            writeln!(out, "held {epoch} {}", if alone { "ok" } else { "double" }).unwrap();
+            let n = o.n();
+            o.release();
+            writeln!(out, "held {n} {}", if alone { "ok" } else { "double" }).unwrap();
         }
         "race" => {
             thread::sleep(Duration::from_secs(1));
-            o.life.release().unwrap();
+            o.release();
         }
         _ => {
             thread::sleep(Duration::from_secs(30));
@@ -82,7 +124,7 @@ fn child() {
     }
 }
 
-/// A child on `dir` in `mode`, and what it said: `held <epoch>` or
+/// A child on `dir` in `mode`, and what it said: `held <n>` or
 /// `refused <code>`.
 fn spawn(dir: &Scratch, mode: &str) -> (Child, BufReader<ChildStdout>) {
     let mut child = Command::new(std::env::current_exe().unwrap())
@@ -109,9 +151,44 @@ fn said(out: &mut BufReader<ChildStdout>) -> String {
     "nothing".into()
 }
 
-fn open_here(dir: &Scratch) -> Result<Opened, Error> {
-    let (on, _) = common::hook();
-    dir::open(Arc::new(RealDisk), dir.path(), &opts(), on)
+/// The holders a take waited on, by address.
+type Seen = Arc<Mutex<Vec<String>>>;
+
+/// This test's take of `a` on a thread, and the holders it waited on.
+fn take_here(dir: &Scratch) -> (thread::JoinHandle<Result<Holding, Error>>, Seen) {
+    let at = dir.path().to_path_buf();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let saw = seen.clone();
+    let t = thread::spawn(move || {
+        let (on, _) = common::hook();
+        Holding::take(&at, on, &|h| {
+            if let Some(h) = h {
+                saw.lock().unwrap().push(h.to_string());
+            }
+        })
+    });
+    (t, seen)
+}
+
+/// This test's take of `a`, which must not wait.
+fn open_here(dir: &Scratch) -> Holding {
+    let (t, seen) = take_here(dir);
+    let o = t.join().unwrap().unwrap();
+    assert!(seen.lock().unwrap().is_empty(), "the take waited on {:?}", seen.lock().unwrap());
+    o
+}
+
+/// Waits until the take has waited on a holder at least once, and
+/// stays waiting for `more`.
+fn waits(t: &thread::JoinHandle<Result<Holding, Error>>, seen: &Mutex<Vec<String>>, more: Duration) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while seen.lock().unwrap().is_empty() {
+        assert!(Instant::now() < until, "the take never waited");
+        thread::sleep(Duration::from_millis(5));
+    }
+    thread::sleep(more);
+    assert!(!t.is_finished(), "the take did not wait for its holder");
+    assert!(seen.lock().unwrap().iter().all(|h| h == common::ADDRESS), "{:?}", seen.lock().unwrap());
 }
 
 /// A pid's state letter in `/proc`, or `None` once it is gone.
@@ -131,36 +208,35 @@ fn wait_for(pid: u32, want: char) {
 }
 
 #[test]
-fn a_live_child_holds_the_dir_until_it_is_killed() {
+fn a_live_child_holds_the_table_until_it_is_killed() {
     let dir = Scratch::new();
     let (mut child, mut out) = spawn(&dir, "hold");
     assert_eq!(said(&mut out), "held 1");
-    let r = open_here(&dir);
-    assert!(common::held_off(&r), "taken from a live child: {}", common::shown(&r));
+    let (t, seen) = take_here(&dir);
+    waits(&t, &seen, Duration::from_nanos(2 * DIALS.lease_ns));
     child.kill().unwrap();
     child.wait().unwrap();
-    let o = open_here(&dir).unwrap();
-    assert_eq!(o.life.epoch(), 2);
-    assert_eq!(o.retired.iter().map(::io::dir::Retired::epoch).collect::<Vec<_>>(), [1]);
-    assert!(o.life.release().unwrap());
+    let o = t.join().unwrap().unwrap();
+    assert_eq!(o.n(), 2);
+    o.release();
 }
 
 #[test]
-fn a_zombie_child_is_stale() {
+fn a_zombie_child_is_gone() {
     let dir = Scratch::new();
     let (mut child, mut out) = spawn(&dir, "exit");
     assert_eq!(said(&mut out), "held 1");
     wait_for(child.id(), 'Z');
-    let o = open_here(&dir).unwrap();
-    assert_eq!(o.life.epoch(), 2);
-    assert!(o.life.release().unwrap());
+    let o = open_here(&dir);
+    assert_eq!(o.n(), 2);
+    o.release();
     child.wait().unwrap();
 }
 
 /// A process's name may be any bytes: Linux cuts a long one at 15, which
-/// may be inside a letter. A child with such a name takes the dir.
+/// may be inside a letter. A child with such a name takes the table.
 #[test]
-fn a_child_whose_name_is_cut_inside_a_letter_takes_the_dir() {
+fn a_child_whose_name_is_cut_inside_a_letter_takes_the_table() {
     let dir = Scratch::new();
     let (mut child, mut out) = spawn(&dir, "named");
     let said = said(&mut out);
@@ -172,46 +248,62 @@ fn a_child_whose_name_is_cut_inside_a_letter_takes_the_dir() {
 /// `.4`: a holder that takes such a name and is then stopped past its
 /// lease still lives, by its pid.
 #[test]
-fn a_stopped_child_whose_name_is_cut_inside_a_letter_holds_the_dir() {
+fn a_stopped_child_whose_name_is_cut_inside_a_letter_holds_the_table() {
     let dir = Scratch::new();
     let (mut child, mut out) = spawn(&dir, "renamed");
     assert_eq!(said(&mut out), "held 1");
     assert!(Command::new("sh").args(["-c", &format!("kill -STOP {}", child.id())]).status().unwrap().success());
     wait_for(child.id(), 'T');
-    let r = open_here(&dir);
+    let (t, seen) = take_here(&dir);
+    waits(&t, &seen, Duration::from_nanos(2 * DIALS.lease_ns));
     child.kill().unwrap();
     child.wait().unwrap();
-    assert!(common::held_off(&r), "taken from a live child: {}", common::shown(&r));
+    t.join().unwrap().unwrap().release();
 }
 
 /// A pid no process can have: past the most Linux ever gives (2^22).
 const NO_PID: u32 = 4_194_311;
 
 #[test]
-fn six_children_race_for_a_stale_lock_and_marker_and_never_hold_at_once() {
+fn six_children_race_for_a_table_whose_holder_died_and_never_hold_at_once() {
     let dir = Scratch::new();
     let me = Me::read(&RealDisk).unwrap();
-    let line = |head: &str, epoch: u64| {
-        format!(
-            "{head} pid={NO_PID} start=1 boot={} ns={} host={} epoch={epoch} made=1700000000000000000\n",
-            me.boot, me.ns, me.host
-        )
-    };
-    common::plant(&dir, "lock", &line("fero-lock 1", 3), common::OLD);
-    common::plant(&dir, "takeover", &line("fero-takeover 1", 4), common::OLD);
+    // A record of a start that is gone, and its hold of both groups.
+    let word = 0x00dd_00dd_00dd_00ddu64;
+    let record = format!(
+        "fero-lock 1 pid={NO_PID} start=1 boot={} ns={} host={} epoch=0 made=1700000000000000000 address={}\n",
+        me.boot,
+        me.ns,
+        me.host,
+        common::ADDRESS
+    );
+    fs::create_dir_all(dir.join("data/#log")).unwrap();
+    common::plant(&dir, &format!("data/#log/{word:016x}"), &record, common::OLD);
+    for g in 0..2 {
+        fs::create_dir_all(dir.join(&format!("data/a/{g}"))).unwrap();
+        common::plant(&dir, &format!("data/a/{g}/hold-1"), &::io::hold::hold_line(word, 1), common::OLD);
+    }
     let mut kids: Vec<_> = (0..6).map(|_| spawn(&dir, "stress")).collect();
-    let mut lines: Vec<String> = kids.iter_mut().map(|(_, out)| said(out)).collect();
+    let lines: Vec<String> = kids.iter_mut().map(|(_, out)| said(out)).collect();
     for (child, _) in &mut kids {
         child.wait().unwrap();
     }
-    lines.sort();
-    assert!(lines.iter().all(|l| l == "refused 122" || (l.starts_with("held ") && l.ends_with(" ok"))), "{lines:?}");
-    assert!(lines.iter().any(|l| l.starts_with("held ")), "none held: {lines:?}");
-    assert!(!dir.join("takeover").exists() && !dir.join("lock").exists(), "a marker or a lock left: {lines:?}");
+    // Each holds alone, at a hold of its own above the dead one's. A make
+    // that lands above a hold still empty gives that one's maker way
+    // (`dir-lease.13`), so a number may go unheld.
+    let mut held: Vec<u64> = lines
+        .iter()
+        .map(|l| l.strip_prefix("held ").and_then(|l| l.strip_suffix(" ok")).and_then(|n| n.parse().ok()))
+        .collect::<Option<_>>()
+        .unwrap_or_else(|| panic!("each child holds in its turn, one at a time: {lines:?}"));
+    held.sort_unstable();
+    held.dedup();
+    assert!(held.len() == 6 && held[0] >= 2, "each child holds a hold of its own: {lines:?}");
+    assert!(!dir.join("holding").exists(), "a holder's file left: {lines:?}");
 }
 
 #[test]
-fn two_children_race_for_a_stale_lock_and_one_holds() {
+fn two_children_race_for_a_table_whose_holder_died_and_each_holds_in_turn() {
     let dir = Scratch::new();
     let (mut first, mut out) = spawn(&dir, "hold");
     assert_eq!(said(&mut out), "held 1");
@@ -223,5 +315,5 @@ fn two_children_race_for_a_stale_lock_and_one_holds() {
     lines.sort();
     a.wait().unwrap();
     b.wait().unwrap();
-    assert!(lines[0].starts_with("held ") && lines[1] == "refused 122", "{lines:?}");
+    assert_eq!(lines, ["held 2", "held 3"]);
 }

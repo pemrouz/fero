@@ -1,18 +1,19 @@
-//! One server's threads put together (spec/SHELL.md 2.2): the dir and its
-//! lease, boot, the journal thread, the reader's thread, the link threads
-//! and the kernel thread, with the line for a main thread.
+//! One server's threads put together (spec/SHELL.md 2.2, spec/DISK.md
+//! 2.2): the root and the start's record, the journal thread, the tables'
+//! takes, the store's and the reader's threads, the link threads and the
+//! kernel thread, with the line for a main thread.
 //!
-//! The start, in 2.5's order: the cluster from `hosts`; the root opened
-//! (the lock, the lease thread, the start's word and record,
-//! spec/DISK.md 2.2); boot's read of the earlier starts' files; the
-//! journal from boot's next chain number; the
-//! reader on boot's read; the links; then Node, made with `first_chain`
-//! at boot's next chain number and told whether the journal held rows, so
-//! each open restores its copies from it, and `ping_idle` on; and the
-//! kernel thread over all of them. Boot's rows are let go: each open's
-//! restore reads them again (risk 5). A clean stop ends the kernel
-//! thread, then the links, the reader and the journal, and releases the
-//! lock.
+//! The start, in order: the cluster from `hosts`; the root opened (the
+//! start's word and record, its lease thread); the hosts' disk ids; the
+//! journal from chain 1; the ids each table's newest `start` marks, for
+//! the opener (DISK 2.9); the store and the reader over the tables; the
+//! links; then Node, made with `first_chain` 1 and `held`, so each open
+//! restores its copies from its table's take, and `ping_idle` on; and the
+//! kernel thread over all of them. A table is taken at its first open, by
+//! the store's ask or the reader's restore, whichever comes first. A clean
+//! stop ends the kernel thread, then the links, the reader and the
+//! journal, lets each table go with the chain number where this start's
+//! own lines stop, and deletes the record last (DISK 2.6).
 //!
 //! The tape writer (2.9) starts with the journal, and stops after the
 //! kernel thread, once it has written every buffer it was given; before
@@ -30,13 +31,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use kernel::found::{Dir, Held};
 use kernel::{Node, Tape};
+use wire::start::Table as Mark;
 use wire::tape::{Event, Header};
 
-use crate::boot::{self, Error as BootError};
 use crate::clock;
-use crate::dir::{self, Life, Retired};
+use crate::dir::{self, Life};
 use crate::disk::{Disk, RealDisk};
+use crate::hold::Takes;
 use crate::hosts::Kept;
 use crate::hub::{Env, Halter, Hub, Kt, Template, Ticks, View};
 use crate::journal::{self, Journal};
@@ -52,7 +55,8 @@ use crate::refuse::Refused;
 use crate::room::Room;
 use crate::sock;
 use crate::steps::StepTimes;
-use crate::tape::{self, Counts, Made, TapeWriter, Threads};
+use crate::tables::Tables;
+use crate::tape::{self, Counts, Id, Made, TapeWriter, Threads};
 use crate::timing::AskTimes;
 use crate::wake::Hook;
 
@@ -263,10 +267,11 @@ pub struct Server {
     tape: Option<TapeWriter>,
     tape_counts: Arc<Counts>,
     life: Option<Life>,
+    /// The tables this start took.
+    tables: Option<Arc<Tables>>,
     folder: PathBuf,
     runs: PathBuf,
     word: u64,
-    epoch: u64,
     member: [u8; 16],
     first_chain: u64,
     /// The wake count the main thread last turned for.
@@ -293,57 +298,77 @@ impl Server {
         let cluster = Cluster::new(&o.project, &refs, o.me)?;
         let dopts = dir::Opts { project: o.project.clone(), address: cluster.mine().text.clone(), dials: o.lease };
         let on_lost = std::mem::replace(&mut o.on_lost, Box::new(|_| {}));
-        let opened = dir::open(Arc::clone(&o.disk), &o.dir, &dopts, on_lost).map_err(|e| match e {
+        let life = dir::open(Arc::clone(&o.disk), &o.dir, &dopts, on_lost).map_err(|e| match e {
             LeaseError::Refused(r) => r,
             LeaseError::Disk(e) => Refused::from(e),
         })?;
-        let life = opened.life;
-        match Server::start_in(o, cluster, &life, opened.retired) {
+        let mut tables = None;
+        match Server::start_in(o, cluster, &life, &mut tables) {
             Ok(mut s) => {
                 s.life = Some(life);
                 Ok(s)
             }
             Err(r) => {
-                // The process may live on and start again, so the lock goes
-                // with the start that failed (spec/SHELL.md 2.4).
+                // The process may live on and start again, so what the start
+                // took is let go and its record goes (spec/DISK.md 2.6).
+                if let Some(t) = tables {
+                    let _ = t.let_go(0);
+                }
                 let _ = life.release();
                 Err(r)
             }
         }
     }
 
-    /// The start's steps after the dir is open. The server it gives has no
-    /// `life` yet.
-    fn start_in(o: Opts, cluster: Cluster, life: &Life, retired: Vec<Retired>) -> Result<Server, Refused> {
+    /// The start's steps after the root is open. The server it gives has
+    /// no `life` yet; `tables` holds the tables once they can be taken, so
+    /// a start that fails lets go what it took.
+    fn start_in(o: Opts, cluster: Cluster, life: &Life, tables: &mut Option<Arc<Tables>>) -> Result<Server, Refused> {
         // A piece of a restore is one step, which a shared thread's other
         // groups wait behind (spec/SHELL.md 2.15).
         let piece = if o.threads.most().is_some() { o.journal.piece.min(SHARED_PIECE) } else { o.journal.piece };
-        let booted = match boot::boot(&retired, life.member(), piece) {
-            Ok(b) => b,
-            Err(BootError::Refused(r)) => return Err(r.named()),
-            Err(BootError::Disk(e)) => return Err(e.into()),
-            Err(BootError::Flush(e)) => {
-                let why = format!("boot's flush of a journal segment failed: {e}");
-                return Err(Refused::dir_condemned(life.files().condemn(&why)));
-            }
+        let kept = Arc::new(Kept::open(&cluster, life.files(), life.look())?);
+        // Chain numbers start at 1 each server start (spec/DISK.md 2.2).
+        let first_chain = 1;
+        let mut journal =
+            Journal::start(life.files(), life.look(), journal::Start { next: 1, ..Default::default() }, o.journal)?;
+        let takes = Takes {
+            disk: Arc::clone(&o.disk),
+            root: o.dir.clone(),
+            word: life.word(),
+            member: life.member(),
+            me: life.lease().record().who.clone(),
+            dials: o.lease,
+            held: Arc::default(),
         };
-        let kept = Arc::new(Kept::open(&retired, &cluster, life.files(), life.look())?);
-        let first_chain = booted.start.next;
-        // The id files the dir holds, each with what the journal holds of
-        // its home group (spec/HEAL.md 2.3, "Wired in Node and `io`").
-        let ids = crate::store::ids(&retired, &life.files(), &booted.start.offsets).map_err(std::io::Error::from)?;
-        let store = crate::store::Store::open(life.files(), life.look(), &o.objects, &o.project)?;
+        // The ids this start knows at boot, from each table's newest start
+        // (DISK 2.9); what the take then finds answers the opener.
+        let known = takes.known()?;
+        let ids: Vec<Id> = known
+            .iter()
+            .filter_map(|(name, mark)| {
+                let dir = match *mark {
+                    Mark::None => return None,
+                    Mark::Candidate(c) => Dir::Candidate(c),
+                    Mark::Kept(id) => Dir::Id(id),
+                };
+                Some(Id { name: name.clone(), dir, home: Held::Nothing })
+            })
+            .collect();
+        let named: Vec<(String, [u8; 16])> =
+            known.iter().filter_map(|(n, m)| crate::hold::id_of(*m).map(|id| (n.clone(), id))).collect();
+        let t = Tables::new(takes, journal.feed(), &named);
+        *tables = Some(Arc::clone(&t));
+        let store = crate::store::Store::open(Arc::clone(&t), life.files(), &o.objects, &o.project)?;
         let store = crate::store::StoreThread::start(store)?;
         let bell = Bell::new();
-        let mut journal = Journal::start(life.files(), life.look(), booted.start.clone(), o.journal)?;
         journal.tell(bell.clone());
         if let Some(m) = &o.meter {
             journal.meter(Arc::clone(m));
         }
         let jport = journal.port(o.run.outbox).ok_or_else(|| std::io::Error::other("the journal's port"))?;
         let said = journal.said_port().ok_or_else(|| std::io::Error::other("the journal's marks"))?;
-        let reader = JournalReader::new(retired, &booted, life.files(), piece);
-        drop(booted);
+        let reader = JournalReader::new(Arc::clone(&t), piece);
         let mut reader = ReaderThread::start(reader, bell.clone())?;
         let reads = reader.port(o.run.outbox).ok_or_else(|| std::io::Error::other("the reader's port"))?;
         let answers = reader.answers().ok_or_else(|| std::io::Error::other("the reader's answers"))?;
@@ -385,10 +410,10 @@ impl Server {
                 return Err(r);
             }
         };
-        // Under `group` each thread's own rows are numbered from 1 each
-        // life, the front's too.
-        let own_first = if grouped { 1 } else { first_chain };
-        let raft = kernel::Dials { first_chain: own_first, held: first_chain > 1, ping_idle: true, ..o.raft };
+        // Every open restores by its take, its rows numbered from 1 (DISK
+        // 2.3 step 5), and every thread's own rows are numbered from 1.
+        let own_first = 1;
+        let raft = kernel::Dials { first_chain: own_first, held: true, ping_idle: true, ..o.raft };
         let election_ms = raft.tick_ms * 10;
         let made = Made {
             every: DIGEST_EVERY,
@@ -579,7 +604,7 @@ impl Server {
             folder: life.folder().to_path_buf(),
             runs: life.runs().to_path_buf(),
             word: life.word(),
-            epoch: life.epoch(),
+            tables: Some(t),
             member: life.member(),
             life: None,
             first_chain,
@@ -699,11 +724,12 @@ impl Server {
         self.hub.as_ref().map(|h| self.at(h).given())
     }
 
-    /// The segments the restore passes of this life's opens read so far
-    /// ([`ReaderThread::passed`]): a view for tests.
+    /// The passes over its tables' lines this start made so far, each a
+    /// take's or a restore's or a read-back's ([`Tables::reads`]): a view
+    /// for tests.
     #[must_use]
-    pub fn restored(&self) -> u64 {
-        self.reader.as_ref().map_or(0, ReaderThread::passed)
+    pub fn reads(&self) -> u64 {
+        self.tables.as_ref().map_or(0, |t| t.reads())
     }
 
     /// Under `group`, a hand-off's body on thread `t`'s line queue, as
@@ -841,12 +867,6 @@ impl Server {
         self.word
     }
 
-    /// The lock's epoch this start holds, which orders the root's starts.
-    #[must_use]
-    pub const fn epoch(&self) -> u64 {
-        self.epoch
-    }
-
     /// The root's id, which every file of the root carries.
     #[must_use]
     pub const fn member(&self) -> [u8; 16] {
@@ -860,15 +880,19 @@ impl Server {
             && self.hub.as_ref().is_none_or(|h| self.at(h).ended())
     }
 
-    /// Stops cleanly: under `group` the links' reads first, then the kernel
-    /// threads, the links, the reader and the journal, then the lock
-    /// released. Whether the release found its own record.
+    /// Stops cleanly (spec/DISK.md 2.6): under `group` the links' reads
+    /// first, then the kernel threads, the links, the reader and the
+    /// journal; then each table's holds let go, with the chain number
+    /// where this start's own lines stop, flushed; then the record deleted,
+    /// last. Whether the stop let go every hold and found its own record.
     pub fn stop(mut self) -> bool {
-        self.halt_threads();
-        self.life.take().is_some_and(|l| l.release().unwrap_or(false))
+        let upto = self.halt_threads();
+        let let_go = self.tables.take().is_none_or(|t| t.let_go(upto).is_ok());
+        let_go && self.life.take().is_some_and(|l| l.release().unwrap_or(false))
     }
 
-    fn halt_threads(&mut self) {
+    /// Stops every thread; the journal's durable mark it left.
+    fn halt_threads(&mut self) -> u64 {
         // Under `group` a frame is cut between threads: the links stop
         // reading first and hand out what they cut, so each kernel thread's
         // last pass has every part (spec/SHELL.md 2.15).
@@ -898,13 +922,14 @@ impl Server {
         }
         // Each stops as it drops, in this order.
         self.reader = None;
-        self.journal = None;
+        let upto = self.journal.take().map_or(0, Journal::stopped);
         self.tape = None;
+        upto
     }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        self.halt_threads();
+        let _ = self.halt_threads();
     }
 }

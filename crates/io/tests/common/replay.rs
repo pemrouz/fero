@@ -53,7 +53,7 @@ pub fn replay_life(trace: &Trace, life: &Traced) -> Result<Replayed, String> {
     }
     let rows = trace.rows(life.epoch).map_err(|e| format!("life {}: {e}", life.epoch))?;
     let mut at = [0u64; 4];
-    let r = with_made(life, |made, n| {
+    let r = with_made(trace, life, |made, n| {
         catch_unwind(AssertUnwindSafe(|| sim::replay::replay_made(made, n, &life.tape, &rows, &mut at)))
     });
     match r.map_err(|e| format!("life {}: {e}", life.epoch))? {
@@ -87,7 +87,7 @@ pub fn text(p: &(dyn std::any::Any + Send)) -> String {
 /// # Errors
 /// What does not read, and a tape that opens a group its record does not
 /// name, or one its setting keeps off the thread.
-pub fn with_made<T>(life: &Traced, f: impl FnOnce(&Made<'_>, u32) -> T) -> Result<T, String> {
+pub fn with_made<T>(trace: &Trace, life: &Traced, f: impl FnOnce(&Made<'_>, u32) -> T) -> Result<T, String> {
     let m = &life.made;
     let hosts: Vec<&str> = m.hosts.iter().map(String::as_str).collect();
     let cluster = Cluster::new(&m.project, &hosts, m.me).map_err(|r| format!("its names: {r}"))?;
@@ -122,7 +122,16 @@ pub fn with_made<T>(life: &Traced, f: impl FnOnce(&Made<'_>, u32) -> T) -> Resul
     let disk = wire::Reader::new(&life.tape).tape_header().map_or([0; 16], |h| h.member);
     let members = cluster.for_node(&disk, &m.disks);
     let ids = m.known();
-    let made = Made { opts: m.opts(cluster.mine().name, disk, &members, &ids), every: m.every, plant: None, own };
+    // Its restores and read-backs number the rows its takes read, then its
+    // own (spec/DISK.md 2.3 step 5).
+    let taken = trace.taken(life.epoch);
+    let made = Made {
+        opts: m.opts(cluster.mine().name, disk, &members, &ids),
+        every: m.every,
+        plant: None,
+        own,
+        taken: Some(&taken),
+    };
     let n = u32::try_from(life.epoch).map_err(|_| String::from("an epoch past u32"))?;
     Ok(f(&made, n))
 }
@@ -150,7 +159,7 @@ pub fn viewed(trace: &Trace, life: &Traced) -> Result<Viewed, String> {
     }
     let rows = trace.rows(life.epoch).map_err(|e| format!("its view of the journal: {e}"))?;
     let mut at = [0u64; 4];
-    let r = with_made(life, |made, n| {
+    let r = with_made(trace, life, |made, n| {
         let replay = || sim::replay::replay_made_views(made, n, &life.tape, &rows, &mut at, &mut seen);
         catch_unwind(AssertUnwindSafe(replay))
     })?;

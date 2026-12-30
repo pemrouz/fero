@@ -337,7 +337,7 @@ fn drive(threads: Option<Threads>) {
     // process's one take room, where the first life's was: a restart makes
     // no second room.
     let mut again = start(s, Box::new(|| {})).unwrap();
-    assert!(again.first_chain() > 1, "boot read the first life's rows");
+    assert_eq!(again.first_chain(), 1, "a server start's own lines begin at chain 1");
     assert_eq!(again.take_room(), (ptr, len), "the second life's take room is the first's");
     assert_eq!(io::line::take_room_place(), Some((ptr.addr(), len)));
     assert!(again.stop());

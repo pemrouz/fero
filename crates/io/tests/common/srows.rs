@@ -8,10 +8,11 @@
 //! piece cap past the journal's size, so its restore is one piece and one
 //! `Boot` step that applies every write, longer than a whole lease. While
 //! that step runs, a starter in another pid namespace, which judges the
-//! holder by its lease alone, opens the dir. With `.7` on, the lease
-//! thread touches the lock through the step and the starter is refused
-//! `dir-held`; off, only the kernel thread's ticks touch it, none comes
-//! during the step, and the starter takes the dir.
+//! holder by its lease alone, takes the table. With `.7` on, the lease
+//! thread touches the record through the step and the starter's take
+//! waits, naming the holder, until the holder stops; off, only the kernel
+//! thread's ticks touch it, none comes during the step, and the starter
+//! takes the table from a live holder.
 //!
 //! `a_kernel_fault_leaves_its_input_last_on_the_tape`: a server of one on
 //! loopback leads, `load` writes, and the test thread posts a fresh point
@@ -33,10 +34,10 @@
 //! `a_long_step_on_a_group_thread_keeps_the_lease`: the lease row with
 //! both lives under `group`. The writes are of one partition, so the
 //! second life's restore is one long `Boot` step on that group's thread.
-//! With `.7` on the starter is refused `dir-held`; off, the front touches
-//! the lease only once every kernel thread has ticked since its last
-//! touch, none of that thread's comes during the step, and the starter
-//! takes the dir.
+//! With `.7` on the starter's take waits; off, the front touches the
+//! record only once every kernel thread has ticked since its last touch,
+//! none of that thread's comes during the step, and the starter takes the
+//! table.
 //!
 //! `the_journal_s_stop_halts_every_kernel_thread`: a server of one under
 //! `group` whose journal's next flush fails: the journal's stop halts the
@@ -65,8 +66,9 @@ use ::io::tape::Threads;
 use wire::tape::{kind, Event};
 
 use super::fault::{FaultDisk, World};
+use super::jr::Opened;
 use super::server::{self, leads, load_while_turning, open, ports, turn_all, turn_until, Halts};
-use super::{held_off, open_as, shown, tape_files, who, who_ns2, Row, Scratch, DIALS};
+use super::{open_as, tape_files, who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
 /// The rows on one server's threads, or on three servers' in one process.
@@ -224,16 +226,15 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
         thread::sleep(Duration::from_millis(1));
     }
     let starter = FaultDisk::new(who_ns2(42), &world);
-    let r = open_as(&starter, &dir, &hosts[0]);
+    let take = WaitingTake::start(&starter, &dir, &hosts[0])?;
     let still = stats.steps.load(Ordering::Acquire) == last;
-    if let Ok((o, _)) = r {
+    if take.took() {
         drop(s);
-        let _ = o.life.release();
-        return Err("the starter took the dir from a live holder, whose kernel thread was in a long step".into());
+        return Err("the starter took the table from a live holder, whose kernel thread was in a long step".into());
     }
     let caught = turn_until(&s, 30_000, |s| s.stats().applied[0].load(Ordering::Acquire) >= applied);
     drop(s);
-    check!(held_off(&r), "the starter was refused, not dir-held: {}", shown(&r));
+    take.ends()?;
     check!(still, "the starter's judgement outlasted the step: no bite here");
     check!(caught, "the second life restored what the first applied");
     let h = halts.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -287,25 +288,66 @@ fn a_long_step_on_a_group_thread_keeps_the_lease() -> Result<(), String> {
         thread::sleep(Duration::from_millis(1));
     };
     let starter = FaultDisk::new(who_ns2(42), &world);
-    let r = open_as(&starter, &dir, &hosts[0]);
+    let take = WaitingTake::start(&starter, &dir, &hosts[0])?;
     let still = views[long].stats.steps.load(Ordering::Acquire) == last[long].0;
-    // Before any turn: a holder that lost its dir halts, and a turn on a
-    // halted server panics.
-    if let Ok((o, _)) = r {
+    if take.took() {
         drop(s);
-        let _ = o.life.release();
-        return Err("the starter took the dir from a live holder, whose group's thread was in a long step".into());
+        return Err("the starter took the table from a live holder, whose group's thread was in a long step".into());
     }
     let caught = turn_until(&s, 30_000, |s| {
         s.stats().applied.iter().zip(&applied).all(|(a, &b)| a.load(Ordering::Acquire) >= b)
     });
     drop(s);
-    check!(held_off(&r), "the starter was refused, not dir-held: {}", shown(&r));
+    take.ends()?;
     check!(still, "the starter's judgement outlasted the step: no bite here");
     check!(caught, "the second life restored what the first applied");
     let h = halts.lock().unwrap_or_else(PoisonError::into_inner).clone();
     check!(h.is_empty(), "the server stopped: {h:?}");
     Ok(())
+}
+
+/// A starter's take of `orders` on a thread of its own: it judges the
+/// holder by its record, and waits while that one is live.
+struct WaitingTake {
+    waited: Arc<AtomicBool>,
+    thread: thread::JoinHandle<Result<(), String>>,
+}
+
+impl WaitingTake {
+    /// The take by a start on `disk`, once it judged: it waits, naming
+    /// the holder, or it took.
+    fn start(disk: &Arc<FaultDisk>, dir: &Scratch, address: &str) -> Result<WaitingTake, String> {
+        let (life, _) = open_as(disk, dir, address).map_err(|e| format!("the starter's open: {e}"))?;
+        let d: Arc<dyn Disk> = Arc::clone(disk) as Arc<dyn Disk>;
+        let o = Opened::new(life, d, dir.path().to_path_buf(), 1);
+        let waited = Arc::new(AtomicBool::new(false));
+        let w = Arc::clone(&waited);
+        let thread = thread::spawn(move || {
+            let told = |holder: Option<&str>| {
+                if holder.is_some() {
+                    w.store(true, Ordering::Release);
+                }
+            };
+            o.takes.take("orders", &|| o.next, &told).map(|_| ()).map_err(|e| format!("the starter's take: {e}"))
+        });
+        let take = WaitingTake { waited, thread };
+        let end = Instant::now() + Duration::from_secs(30);
+        while !take.waited.load(Ordering::Acquire) && !take.thread.is_finished() {
+            check!(Instant::now() < end, "the starter neither waited nor took in 30 s");
+            thread::sleep(Duration::from_millis(1));
+        }
+        Ok(take)
+    }
+
+    /// Whether it took the table, not waiting first.
+    fn took(&self) -> bool {
+        self.thread.is_finished() && !self.waited.load(Ordering::Acquire)
+    }
+
+    /// Its end once the holder stopped: the table taken.
+    fn ends(self) -> Result<(), String> {
+        self.thread.join().map_err(|_| String::from("the starter's take panicked"))?
+    }
 }
 
 /// A server of one under `group` on `d`, with `orders` open and both its

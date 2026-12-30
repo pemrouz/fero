@@ -7,22 +7,23 @@
 //! whole and flushed, before the kernel thread that took the `HELLO` steps
 //! it. With no room for it the server stops `disk-full`; one that cannot be
 //! written for another reason, or flushed, condemns the root (SHELL 2.14).
-//! A boot reads them back from the newest earlier start that holds one, the
-//! highest `n` that reads, and Node
-//! takes them as `NodeOpts.disks`, with their peer ids: a host heard once
-//! is a row from the start, and one back with another disk id is a new
-//! peer (`raft-config.15`).
+//! A start reads them back from every `<word>-hosts-<n>` in `#log/` that
+//! reads, of any word, with a record or not: each host's disk id from the
+//! oldest such file that names it, by its modified time, so the first one
+//! kept stands (spec/DISK.md 2.2). Node takes them as `NodeOpts.disks`,
+//! with their peer ids: a host heard once is a row from the start, and one
+//! back with another disk id is a new peer (`raft-config.15`).
 
 use std::io;
 use std::sync::{Mutex, PoisonError};
 
 use wire::link::Role;
 
-use crate::boot::read_whole;
-use crate::dir::{Files, Retired};
+use crate::dir::Files;
+use crate::disk::found;
 use crate::lease::Look;
 use crate::names::Cluster;
-use crate::root::word_name;
+use crate::root::word_of;
 use crate::segment::full;
 use crate::Refused;
 
@@ -47,23 +48,33 @@ struct Held {
 }
 
 impl Kept {
-    /// What `retired` keeps of `cluster`'s hosts, to keep more in `files`.
+    /// What the root keeps of `cluster`'s hosts (the module's page), to
+    /// keep more in `files`.
     ///
     /// # Errors
     /// `config` with the disk's words, for a file that cannot be read.
-    pub fn open(retired: &[Retired], cluster: &Cluster, files: Files, look: Look) -> Result<Kept, Refused> {
+    pub fn open(cluster: &Cluster, files: Files, look: Look) -> Result<Kept, Refused> {
         let names: Vec<[u8; 16]> = cluster.members.iter().map(|m| m.name).collect();
         let mut disks = vec![None; names.len()];
-        'folders: for folder in retired.iter().rev() {
-            let head = format!("{}-hosts-", word_name(folder.word()));
-            let mut ns: Vec<u64> =
-                folder.names().iter().filter_map(|n| n.strip_prefix(&head).and_then(|n| n.parse().ok())).collect();
-            ns.sort_unstable_by(|a, b| b.cmp(a));
-            for n in ns {
-                let bytes = read_whole(folder, &folder.open(&format!("{head}{n}"))?)?;
-                if let Some(read) = read(&bytes, &names, cluster.me) {
-                    disks = read;
-                    break 'folders;
+        let d = files.disk();
+        let mut kept = Vec::new();
+        for name in d.list(files.folder())? {
+            let Some((w, n)) = name.split_once("-hosts-") else { continue };
+            if word_of(w).is_none() || w.len() != 16 || n.parse::<u64>().is_err() {
+                continue;
+            }
+            // A file gone meanwhile was another start's tidy: passed over.
+            let Some(h) = found(d.open_read(&files.folder().join(&name)))? else { continue };
+            let bytes = d.read_all(&h)?;
+            if let Some(read) = read(&bytes, &names, cluster.me) {
+                kept.push((d.modified_ns(&h)?, name, read));
+            }
+        }
+        kept.sort_unstable();
+        for (_, _, read) in kept {
+            for (slot, got) in disks.iter_mut().zip(read) {
+                if slot.is_none() {
+                    *slot = got;
                 }
             }
         }
@@ -99,8 +110,8 @@ impl Kept {
         held.next += 1;
         let disk = self.files.disk();
         let why = |e: &io::Error| format!("the hosts file {name} could not be kept: {e}");
-        // Once the root is taken over, a make or flush that fails is put
-        // down to the lost lock (`dir-lease.8`), not the disk.
+        // Once the record is gone, a make or flush that fails is put down
+        // to it (`dir-lease.8`), not the disk.
         let bad = |e: io::Error| match self.look.lost() {
             true => self.files.taken(&format!("the hosts file {name} is not kept")),
             false => Refused::dir_condemned(self.files.condemn(&why(&e))),
@@ -110,8 +121,8 @@ impl Kept {
         let h = self.files.create(&name).map_err(unmade)?;
         disk.write_all_at(&h, 0, line(&self.names, &held.disks).as_bytes()).map_err(unmade)?;
         disk.sync_all(&h).and_then(|()| self.files.sync()).map_err(bad)?;
-        // A start taken over still makes its own names, so a look comes
-        // before the `HELLO` is stepped (`dir-lease.8`).
+        // A start whose record went still makes its own names, so a look
+        // comes before the `HELLO` is stepped (`dir-lease.8`).
         match self.look.lost() {
             true => Err(self.files.taken(&format!("the hosts file {name} is not kept"))),
             false => Ok(()),

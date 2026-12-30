@@ -1,28 +1,37 @@
-//! The restore table (spec/SHELL.md 2.5 and 2.6): the journal reader's
-//! side of a reopen's restore, against the kernel's own input, the kernel
-//! unchanged.
+//! The restore table (spec/SHELL.md 2.5 and 2.6, spec/DISK.md 2.3): the
+//! journal reader's side of a reopen's restore and of Raft's read-backs,
+//! against the kernel's own input, the kernel unchanged.
 //!
-//! Node runs over this crate's journal thread: each step's
-//! rows go to the journal, and each mark comes back as `Durable`. A dir
-//! that had a life before holds that life's rows, of another resource.
-//! The resource closed and opened again asks a restore
-//! (`NodeOut.restores`); the reader reads every row up to its last chain
-//! number, the last life's segments as boot read them and then this life's
-//! own across segment ends, and gives tape kind 6's pieces, which Node
-//! takes as its `Boot` input: its copy keeps its vote and its entries.
+//! Node runs over this crate's journal thread: each step's rows go to the
+//! journal, and each mark comes back as `Durable`. A root that had a life
+//! before holds that life's rows. This life takes each table as its first
+//! restore or read-back asks for it; the open's restore gives the rows the
+//! take read. The resource closed and opened again asks a restore
+//! (`NodeOut.restores`); the reader reads the table's rows again, the
+//! ranges each group's `start` names and then this life's own lines across
+//! segment ends to the durable mark, and gives tape kind 6's pieces,
+//! numbered from 1 in the order read, which Node takes as its `Boot`
+//! input: its copy keeps its vote and its entries.
 
 mod common;
 
-use ::io::boot::Piece;
-use ::io::dir::{Life, Opened};
-use ::io::journal::{Buffer, Dials as JDials, Journal};
-use ::io::reader::JournalReader;
-use common::jr::{booted, journal, mark, rows_of, send, Machine, Rows, GA, GB, GC};
-use kernel::{name_hash, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, Tape};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ::io::disk::RealDisk;
+use ::io::journal::{Buffer, Dials as JDials, Journal, Start};
+use ::io::reader::{BackRead, JournalReader, Piece};
+use ::io::tables::Tables;
+use ::io::tape::Trace;
+use ::io::Refused;
+use common::jr::{mark, send, Machine, Opened, Rows, GA, GB, GC};
+use kernel::{name_hash, Back, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape};
 use wire::answer::Member;
 use wire::frame;
 use wire::link::{put_hello, Hello};
 use wire::raft::{self as rv, AppendHead, Data, Head, Kind, Vote};
+use wire::start::Table;
 use wire::tape::{Group, Hand, Header};
 
 /// Dials small enough that a few dozen of Node's rows cross segment ends
@@ -50,9 +59,97 @@ fn id() -> [u8; 16] {
     name_hash("shop", NAME)
 }
 
-/// The dir's id file of `NAME`, founded in an earlier life, so its open
+/// The root's id of `NAME`, founded in an earlier life, so its open
 /// restores at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
 const KNOWN: &[kernel::Known<'static>] = &[kernel::Known::kept(NAME, name_hash("shop", NAME))];
+
+/// A resource's two groups, as two kernel threads hold them under `group`.
+const D0: Group = Group { resource: [0xd; 16], group: 0 };
+const D1: Group = Group { resource: [0xd; 16], group: 1 };
+
+/// The tables of these rows, each its name and its id: `NAME`'s, the
+/// journal tables' three, and `D0`'s.
+fn tables() -> Vec<(String, [u8; 16])> {
+    [(NAME, id()), ("a", GA.resource), ("b", GB.resource), ("c", GC.resource), ("d", D0.resource)]
+        .map(|(n, id)| (String::from(n), id))
+        .to_vec()
+}
+
+/// A life before: it takes every table and keeps its id, as the store
+/// does at a founding, and starts its journal at its first chain number.
+fn before(m: &mut Machine, dials: JDials) -> (Opened, Journal, Rows) {
+    let (_d, o) = m.life().unwrap();
+    for (name, id) in tables() {
+        let mut t = o.takes.take(&name, &|| o.next, &|_| {}).unwrap();
+        if t.holds[0].start.table == Table::None {
+            o.takes.mark(&name, &mut t.holds, Table::Kept(id)).unwrap();
+        }
+    }
+    let j = Journal::start(o.files(), o.look(), Start { next: o.next, ..Start::default() }, dials).unwrap();
+    let r = Rows::from(o.next);
+    (o, j, r)
+}
+
+/// This life: its journal on `dials` from its first chain number, and its
+/// reader over its tables, each taken as a restore or a read-back first
+/// asks for it.
+fn this(m: &mut Machine, dials: JDials) -> (Opened, Journal, JournalReader, Arc<Tables>) {
+    let (_d, o) = m.life().unwrap();
+    let j = Journal::start(o.files(), o.look(), Start { next: o.next, ..Start::default() }, dials).unwrap();
+    let tables = Tables::new(o.takes.clone(), j.feed(), &tables());
+    (o, j, JournalReader::new(Arc::clone(&tables), dials.piece), tables)
+}
+
+/// Waits out `f` while it gives `None`: a table's take that still runs.
+fn waited<T>(mut f: impl FnMut() -> Result<Option<T>, Refused>) -> Result<T, Refused> {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(t) = f()? {
+            return Ok(t);
+        }
+        assert!(Instant::now() < end, "the table's take never ended");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Restores asked together, answered once their table is taken.
+fn restored(reader: &JournalReader, asks: &[(Restore, u64)]) -> Result<Vec<Vec<Piece>>, Refused> {
+    let asks: Vec<(&Restore, u64)> = asks.iter().map(|(r, m)| (r, *m)).collect();
+    waited(|| reader.restores(&asks))
+}
+
+/// One restore, answered once its table is taken.
+fn restore(reader: &JournalReader, r: &Restore, mark: u64) -> Result<Vec<Piece>, Refused> {
+    waited(|| reader.restore(r, mark))
+}
+
+/// One read-back, answered once its table is taken.
+fn back(reader: &JournalReader, b: &Back, mark: u64) -> Result<Option<BackRead>, Refused> {
+    waited(|| reader.back(b, mark))
+}
+
+/// The opens' restores of `groups`' resources, each both groups, before
+/// this life writes a row of them: the rows each take read.
+fn opened(reader: &JournalReader, groups: &[Group]) -> Vec<Vec<Row>> {
+    groups
+        .iter()
+        .map(|g| {
+            let r = Restore { resource: g.resource, last: 0, group: None };
+            let pieces = restore(reader, &r, 0).unwrap_or_else(|e| panic!("{g:?}'s open: {e}"));
+            pieces.into_iter().flat_map(|p| p.rows).collect()
+        })
+        .collect()
+}
+
+/// `rows` numbered from 1, as a restore numbers what it read.
+fn numbered<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Vec<Row> {
+    (1..).zip(rows).map(|(chain, r)| Row { chain, ..r.clone() }).collect()
+}
+
+/// The rows of group `g`.
+fn of(rows: &[Row], g: Group) -> Vec<&Row> {
+    rows.iter().filter(|r| r.group == g).collect()
+}
 
 fn head(from: u64, to: u64, term: u64) -> Head {
     Head { group: Group { resource: id(), group: 0 }, incarnation: 0, from, to, term }
@@ -127,7 +224,7 @@ impl Run {
             fresh_ms: 20,
             session_ms: 1_500,
             election_ms: 10,
-            consensus: Dials { tick_ms: 1, first_chain, held: first_chain > 1, ..Dials::default() },
+            consensus: Dials { tick_ms: 1, first_chain, held: true, ..Dials::default() },
             threads: kernel::Threads::One,
             ids: KNOWN,
             one_box: true,
@@ -143,7 +240,7 @@ impl Run {
         };
         r.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
         for asked in std::mem::take(&mut r.restores) {
-            r.boot(&reader.restore(&asked, r.mark).unwrap());
+            r.boot(&restore(reader, &asked, r.mark).unwrap());
         }
         for (link, member) in [(TO_PEER, PEER), (TO_OTHER, OTHER)] {
             let h = hello(member);
@@ -195,39 +292,45 @@ impl Run {
     }
 }
 
-/// A life before: rows of another resource, flushed; the next life opens
-/// the dir and boots over them.
+/// A life before: a hard state of `NAME` (term 1, a vote for `PEER`) and
+/// rows of another table, flushed; the next life opens the root over them.
 fn a_life_before(m: &mut Machine) -> Vec<Row> {
-    let (_d, o) = m.life().unwrap();
-    let b = booted(&o).unwrap();
-    let j = journal(&o, b.start.clone()).unwrap();
-    let mut r = Rows::from(b.start.next);
+    let (_o, j, mut r) = before(m, common::jr::JD);
+    let first = r.next;
+    let hard = Row {
+        chain: 0,
+        group: Group { resource: id(), group: 0 },
+        body: RowBody::Hard { term: 1, vote: PEER_ID, commit: 0 },
+    };
+    r.next += 1;
     let mut rows = r.entries(GA, 5, 60);
+    rows.insert(2, hard);
+    for (chain, row) in (first..).zip(rows.iter_mut()) {
+        row.chain = chain;
+    }
     rows.push(r.hard(GA, 3));
     send(&j, rows.clone(), true).unwrap();
     mark(&j, rows.last().unwrap().chain).unwrap();
     rows
 }
 
-/// This life: booted over the life before, its journal on the tiny dials,
-/// its reader, and Node from boot's next chain number.
-fn this_life(m: &mut Machine) -> (Life, JournalReader, Run, Vec<Row>) {
-    let (_d, o) = m.life().unwrap();
-    let b = booted(&o).unwrap();
-    let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
-    let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
-    let run = Run::new(j, &reader, b.start.next);
-    (life, reader, run, rows_of(&b))
+/// This life: its journal on the tiny dials, its reader, and Node from its
+/// first chain number, `NAME` open. The reader's pieces are of 128 bytes:
+/// a restore gives only its table's rows, and two dozen small ones fill
+/// several.
+fn this_life(m: &mut Machine) -> (Opened, JournalReader, Run) {
+    let (o, j, reader, _) = this(m, JDials { piece: 128, ..TINY });
+    let run = Run::new(j, &reader, o.next);
+    (o, reader, run)
 }
 
 /// The pieces' rows, after checking the pieces are as `Boot` takes them:
-/// each piece's rows every chain number from its first to its last, each
-/// piece starting where the one before ended, only the last one marked the
-/// end, and it ending at the restore's last.
-fn pieces_whole(pieces: &[Piece], r: &Restore) -> Vec<Row> {
+/// each piece's rows every chain number from its first to its last, from
+/// 1, each piece starting where the one before ended, only the last one
+/// marked the end.
+fn pieces_whole(pieces: &[Piece]) -> Vec<Row> {
     assert!(!pieces.is_empty());
-    let mut next = pieces[0].first;
+    let mut next = 1;
     for (k, p) in pieces.iter().enumerate() {
         assert_eq!(p.first, next, "piece {k} does not start where the last ended");
         assert!(p.first <= p.last);
@@ -235,22 +338,20 @@ fn pieces_whole(pieces: &[Piece], r: &Restore) -> Vec<Row> {
         assert_eq!(p.end, k + 1 == pieces.len(), "piece {k}'s end");
         next = p.last + 1;
     }
-    assert_eq!(pieces.last().unwrap().last, r.last);
     pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect()
 }
 
-/// The reader answers a reopen's restore with every row of the journal up
-/// to the restore's last chain number, those of the life before as boot
-/// read them and this life's own across three segments, in pieces that
-/// Node takes as its `Boot` input: the copy keeps its vote, its entries
-/// and its commit, and takes the leader's next entry after them.
+/// The reader answers a reopen's restore with the table's rows, those of
+/// the life before as its take read them and this life's own across three
+/// segments to the mark, numbered from 1, in pieces that Node takes as its
+/// `Boot` input: the copy keeps its vote, its entries and its commit, and
+/// takes the leader's next entry after them. Another table's rows are not
+/// among them.
 #[test]
-fn a_reopen_s_restore_is_answered_from_the_journal() {
+fn a_reopen_s_restore_is_answered_from_the_table() {
     let mut m = Machine::new();
     let before = a_life_before(&mut m);
-    let (o, reader, mut run, booted_rows) = this_life(&mut m);
-    assert_eq!(booted_rows, before, "boot read the life before");
-    let first = before.last().unwrap().chain + 1;
+    let (o, reader, mut run) = this_life(&mut m);
 
     // A vote for PEER in term 1, then 24 entries in appends of 4, the
     // commit one append behind: 16 at the end.
@@ -262,7 +363,7 @@ fn a_reopen_s_restore_is_answered_from_the_journal() {
     }
     assert_eq!(run.node.group(1, 0).unwrap().0.applied(), 16);
     let last = run.handed.last().unwrap().chain;
-    assert_eq!(run.handed.first().unwrap().chain, first);
+    assert_eq!(run.handed.first().unwrap().chain, o.next, "Node's rows from this life's first chain number");
     let segments =
         o.files().list().unwrap().iter().filter(|n| n.get(17..).is_some_and(|c| c.parse::<u64>().is_ok())).count();
     assert!(segments >= 3, "this life's rows are in {segments} segments, wanted 3 or more");
@@ -274,13 +375,13 @@ fn a_reopen_s_restore_is_answered_from_the_journal() {
     assert_eq!(run.node.kept(2, 0), None, "no copy before the restore's last piece");
 
     let mark = run.marked(r.last);
-    let pieces = reader.restore(&r, mark).unwrap();
+    let pieces = restore(&reader, &r, mark).unwrap();
     assert!(pieces.len() > 3, "{} pieces, wanted them small", pieces.len());
-    let rows = pieces_whole(&pieces, &r);
-    assert_eq!(rows[0].chain, 1, "the restore starts at the journal's first row");
-    let (old, new) = rows.split_at(usize::try_from(first - 1).unwrap());
-    assert_eq!(old, &before[..], "the life before's rows, as boot read them");
-    assert_eq!(new, &run.handed[..], "this life's rows, as Node handed them out");
+    let rows = pieces_whole(&pieces);
+    let mut want = of(&before, Group { resource: id(), group: 0 });
+    assert_eq!(want.len(), 1, "the life before's hard state");
+    want.extend(&run.handed);
+    assert_eq!(rows, numbered(want), "the life before's row, then this life's as Node handed them out");
 
     run.boot(&pieces);
     assert_eq!(run.node.kept(2, 0), Some((17, 24)), "applied 16, entries 17 to 24 above it");
@@ -291,23 +392,24 @@ fn a_reopen_s_restore_is_answered_from_the_journal() {
     let handed = run.handed.len();
     run.heard(TO_OTHER, &vote(OTHER_ID, 1, (1, 24)));
     assert_eq!(run.handed.len(), handed, "a refused vote hands out no row");
-    // PEER's next entry follows entry 24: its row follows the restore's.
+    // PEER's next entry follows entry 24: its row follows this life's own.
     run.heard(TO_PEER, &append(24, 24, 1));
     assert!(
-        matches!(run.handed.get(handed), Some(Row { chain, body: kernel::RowBody::Entry { index: 25, .. }, .. }) if *chain == last + 1),
+        matches!(run.handed.get(handed), Some(Row { chain, body: RowBody::Entry { index: 25, .. }, .. }) if *chain == last + 1),
         "{:?}",
         run.handed.get(handed)
     );
 }
 
-/// A restore past the durable mark is the caller's fault: the reader is
-/// given one only once the mark reaches its last chain number.
+/// The open's restore of a table no life wrote a row of: one empty last
+/// piece, and the copy starts empty.
 #[test]
-#[should_panic(expected = "past the durable mark")]
-fn a_restore_past_the_mark_is_the_caller_s_fault() {
+fn a_restore_of_a_table_with_no_row_is_one_empty_piece() {
     let mut m = Machine::new();
-    let (_o, reader, run, _) = this_life(&mut m);
-    let _ = reader.restore(&Restore { resource: id(), last: run.mark + 1, group: None }, run.mark);
+    let (_o, j, reader, _) = this(&mut m, TINY);
+    let pieces = restore(&reader, &Restore { resource: id(), last: 0, group: None }, 0).unwrap();
+    assert_eq!(pieces, [Piece { first: 1, last: 0, end: true, rows: Vec::new() }]);
+    j.stop();
 }
 
 /// The buffer of no rows asking a flush, through Node: a hard state that
@@ -315,7 +417,7 @@ fn a_restore_past_the_mark_is_the_caller_s_fault() {
 #[test]
 fn rows_that_asked_no_flush_get_their_mark() {
     let mut m = Machine::new();
-    let (_o, _reader, mut run, _) = this_life(&mut m);
+    let (_o, _reader, mut run) = this_life(&mut m);
     run.heard(TO_PEER, &vote(PEER_ID, 1, (0, 0)));
     run.heard(TO_PEER, &append(0, 0, 2));
     run.heard(TO_PEER, &append(2, 2, 0));
@@ -349,115 +451,85 @@ fn three_resources(j: &Journal, r: &mut Rows, n: usize) -> (Vec<Row>, u64) {
     (rows, *marks.last().unwrap())
 }
 
-/// SHELL.md 2.5: Node asks a restore up to the last chain number it handed
-/// out for one resource, which in real use sits below later rows of other
-/// resources. Rows of three resources across segment ends, in the life
-/// before and in this life; restores whose last sits inside a retired
-/// segment with rows after it, at this life's first chain number, inside
-/// one of this life's segments that is not its last, and at the first row
-/// of one of this life's later segments: each gives exactly the rows up to
-/// its last.
+/// DISK 2.3 step 5 and SHELL 2.6: a restore gives its table's rows alone,
+/// in the order read, numbered from 1: the life before's, then this life's
+/// own up to the durable mark it is given. Rows of three tables across
+/// segment ends, in the life before and in this life; restores at a mark
+/// below this life's first row, inside one of its segments that is not
+/// its last, and at its last row: each gives exactly its table's rows to
+/// that mark.
 #[test]
-fn a_restore_reads_only_to_its_last() {
+fn a_restore_gives_its_table_s_rows_to_its_mark() {
     let mut m = Machine::new();
     let before = {
-        let (_d, o) = m.life().unwrap();
-        let b = booted(&o).unwrap();
-        let j = Journal::start(o.life.files(), o.life.look(), b.start.clone(), TINY).unwrap();
-        let (rows, _) = three_resources(&j, &mut Rows::from(b.start.next), 6);
+        let (_o, j, mut r) = before(&mut m, TINY);
+        let (rows, _) = three_resources(&j, &mut r, 6);
         j.stop();
         rows
     };
-    let (_d, o) = m.life().unwrap();
-    let b = booted(&o).unwrap();
-    assert_eq!(rows_of(&b), before, "boot read the life before");
-    let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
-    let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
-    let (own, mark) = three_resources(&j, &mut Rows::from(b.start.next), 9);
-    let all: Vec<Row> = before.iter().chain(&own).cloned().collect();
+    let (o, j, reader, _) = this(&mut m, TINY);
+    let took = opened(&reader, &[GA, GB, GC]);
+    assert_eq!(took[0], numbered(of(&before, GA)), "the open's restore gives what the take read");
+    let (own, mark) = three_resources(&j, &mut Rows::from(o.next), 9);
 
-    let old = firsts(life.folder(), m.words[0]);
-    let new = firsts(life.folder(), life.word());
+    let old = firsts(o.folder(), m.words[0]);
+    let new = firsts(o.folder(), o.word());
     assert!(old.len() >= 2 && new.len() >= 3, "segments: {old:?} before, {new:?} now");
-    assert!(old[0] + 1 < old[1] - 1, "the first retired segment holds rows after its second");
-    let lasts = [old[0] + 1, b.start.next, new[0] + 1, new[1]];
-    for last in lasts {
-        let r = Restore { resource: GA.resource, last, group: None };
-        let pieces = reader.restore(&r, mark).unwrap_or_else(|e| panic!("a restore to {last}: {e}"));
-        let rows: Vec<Row> = pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect();
-        assert_eq!(rows, all[..usize::try_from(last).unwrap()], "a restore to {last}");
+    for to in [o.next - 1, new[1], mark] {
+        let r = Restore { resource: GA.resource, last: to, group: None };
+        let pieces = restore(&reader, &r, to).unwrap_or_else(|e| panic!("a restore to {to}: {e}"));
+        let rows = pieces_whole(&pieces);
+        let mut want = of(&before, GA);
+        want.extend(of(&own, GA).into_iter().filter(|row| row.chain <= to));
+        assert_eq!(rows, numbered(want), "a restore to {to}");
     }
     j.stop();
 }
 
-/// The restore checks each entry's batch under its own checksum, as boot
-/// does (spec/SHELL.md 2.5): this life's own segments were never read
+/// The restore checks each entry's batch under its own checksum, as the
+/// take does (spec/SHELL.md 2.5): this life's own lines were never read
 /// before, and a row head's checksum does not cover its batch. A byte of
 /// an own row's batch flipped on disk, after its mark: the restore that
-/// reaches it gives `InvalidData`.
+/// reaches it is refused.
 #[test]
 fn a_restore_checks_each_batch() {
     let mut m = Machine::new();
-    let (_d, o) = m.life().unwrap();
-    let b = booted(&o).unwrap();
-    let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
-    let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
-    let (rows, mark) = three_resources(&j, &mut Rows::from(b.start.next), 2);
+    let (o, j, reader, _) = this(&mut m, TINY);
+    opened(&reader, &[GA, GB, GC]);
+    let (rows, mark) = three_resources(&j, &mut Rows::from(o.next), 2);
     let r = Restore { resource: GA.resource, last: rows[1].chain, group: None };
-    assert!(reader.restore(&r, mark).is_ok(), "the restore before the flip");
-    let seg = life.folder().join(format!("{:016x}-{}", life.word(), rows[0].chain));
+    assert!(restore(&reader, &r, mark).is_ok(), "the restore before the flip");
+    let seg = o.folder().join(format!("{:016x}-{}", o.word(), rows[0].chain));
     let mut bytes = std::fs::read(&seg).unwrap();
     // The segment's head, the row's head, its entry's 17 bytes, then the
     // batch.
     let at = usize::try_from(::io::segment::HEAD).unwrap() + 40 + 17 + 10;
     bytes[at] ^= 0x5a;
     std::fs::write(&seg, bytes).unwrap();
-    let e = reader.restore(&r, mark).expect_err("a restore over a batch that fails its checksum");
-    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{e}");
+    let e = restore(&reader, &r, mark).expect_err("a restore over a batch that fails its checksum");
+    assert_eq!(e.name, "group-tainted", "{e}");
     j.stop();
 }
 
 /// Read-backs (spec/SHELL.md 2.2): a group's entries from a first index to
 /// a last, each index's last row, cuts applied, across the life before and
-/// this one, the top part given; a range the journal does not hold reads
-/// as none; and a second read-back opens fewer segments, since each
-/// segment read whole keeps its groups' spans.
+/// this one, the top part given, each entry's row by its place in the
+/// order read; a range the table does not hold reads as none.
 #[test]
-fn a_read_back_gives_the_top_of_its_range_as_the_journal_holds_it() {
-    use kernel::{Back, RowBody};
+fn a_read_back_gives_the_top_of_its_range_as_the_table_holds_it() {
     let mut m = Machine::new();
-    let mut r = Rows::from(1);
-    let before = {
-        let (_d, o) = m.life().unwrap();
-        let b = booted(&o).unwrap();
-        let j = Journal::start(o.life.files(), o.life.look(), b.start.clone(), TINY).unwrap();
+    let (before, mut r) = {
+        let (_o, j, mut r) = before(&mut m, TINY);
         let (rows, _) = three_resources(&j, &mut r, 9);
         j.stop();
-        rows
+        (rows, r)
     };
-    let (_d, o) = m.life().unwrap();
-    let b = booted(&o).unwrap();
-    let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
-    let mut reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
-    assert_eq!(r.next, b.start.next);
+    let (o, j, reader, _) = this(&mut m, TINY);
+    opened(&reader, &[GA, GB, GC]);
+    r.next = o.next;
     let (own, _) = three_resources(&j, &mut r, 9);
     // GA's entries so far: 6 in each life. A cut from index 10 and two
     // entries at 10 and 11 again, of another term.
-    let ga = |rows: &[Row]| -> Vec<(u64, u64, Vec<u8>, u64)> {
-        rows.iter()
-            .filter(|row| row.group == GA)
-            .filter_map(|row| match &row.body {
-                RowBody::Entry { index, term, batch } => Some((*index, *term, batch.clone(), row.chain)),
-                _ => None,
-            })
-            .collect()
-    };
-    let mut held = ga(&before);
-    held.extend(ga(&own));
-    assert_eq!(held.iter().map(|e| e.0).collect::<Vec<_>>(), (1..=12).collect::<Vec<_>>());
     let cut = Row { chain: r.next, group: GA, body: RowBody::Cut { from: 10 } };
     r.next += 1;
     let again: Vec<Row> = (10..=11)
@@ -468,33 +540,34 @@ fn a_read_back_gives_the_top_of_its_range_as_the_journal_holds_it() {
             Row { chain, group: GA, body: RowBody::Entry { index, term: 2, batch } }
         })
         .collect();
-    let mut rows = vec![cut];
+    let mut rows = vec![cut.clone()];
     rows.extend(again.iter().cloned());
     send(&j, rows, true).unwrap();
     let mark = *mark(&j, again[1].chain).unwrap().last().unwrap();
-    held.truncate(9);
-    held.extend(ga(&again));
+    // GA's rows in the order read, each entry with its place.
+    let mut ga: Vec<&Row> = of(&before, GA);
+    ga.extend(of(&own, GA));
+    ga.push(&cut);
+    ga.extend(&again);
+    let mut held: Vec<(u64, u64, Vec<u8>, u64)> = Vec::new();
+    for (at, row) in (1..).zip(&ga) {
+        match &row.body {
+            RowBody::Entry { index, term, batch } => held.push((*index, *term, batch.clone(), at)),
+            RowBody::Cut { from } => held.retain(|e| e.0 < *from),
+            _ => {}
+        }
+    }
+    assert_eq!(held.iter().map(|e| e.0).collect::<Vec<_>>(), (1..=11).collect::<Vec<_>>());
     // The whole of 3 to 11: entries of both lives, the cut's two again.
-    let back = |first, last| Back { group: GA, voter: 1, first, last };
-    let read = reader.back(&back(3, 11), mark).unwrap().expect("3 to 11 is held");
+    let b = |first, last| Back { group: GA, voter: 1, first, last };
+    let read = back(&reader, &b(3, 11), mark).unwrap().expect("3 to 11 is held");
     let want: Vec<_> = held[2..11].to_vec();
     assert_eq!(read.first, 3);
     assert_eq!(read.entries, want.iter().map(|e| (e.0, e.1, e.2.clone())).collect::<Vec<_>>());
     assert_eq!(read.chains, want.iter().map(|e| e.3).collect::<Vec<_>>());
     // Index 12 went with the cut and was not written again.
-    assert_eq!(reader.back(&back(3, 12), mark).unwrap(), None, "12 is not held");
-    assert_eq!(reader.back(&back(0, 4), mark).unwrap(), None, "index 0 is no row's");
-    // A second read-back of a range in this life alone opens fewer
-    // segments than the first, which read every one.
-    let opened = reader.opened();
-    let read = reader.back(&back(10, 11), mark).unwrap().unwrap();
-    assert_eq!((read.first, read.entries.len()), (10, 2));
-    let first_cost = opened;
-    let second = reader.opened() - opened;
-    let all =
-        u64::try_from(firsts(life.folder(), m.words[0]).len() + firsts(life.folder(), life.word()).len()).unwrap();
-    assert!(second < all, "the index let the read-back pass segments: {second} of {all} opened");
-    assert!(first_cost >= all, "the first read-backs read every segment: {first_cost} of {all}");
+    assert_eq!(back(&reader, &b(3, 12), mark).unwrap(), None, "12 is not held");
+    assert_eq!(back(&reader, &b(0, 4), mark).unwrap(), None, "index 0 is no row's");
     j.stop();
 }
 
@@ -502,17 +575,14 @@ fn a_read_back_gives_the_top_of_its_range_as_the_journal_holds_it() {
 /// batches, whole entries that end at its last, and always one.
 #[test]
 fn a_read_back_past_a_mebibyte_gives_its_top_part() {
-    use kernel::{Back, RowBody};
     const BIG: JDials = JDials { segment: 4 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20 };
     let mut m = Machine::new();
-    let (_d, o) = m.life().unwrap();
-    let b = booted(&o).unwrap();
-    let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look(), b.start.clone(), BIG).unwrap();
-    let mut reader = JournalReader::new(retired, &b, life.files(), BIG.piece);
-    let rows: Vec<Row> = (1..=5u64)
-        .map(|index| Row {
-            chain: index,
+    let (o, j, reader, _) = this(&mut m, BIG);
+    opened(&reader, &[GA]);
+    let rows: Vec<Row> = (o.next..o.next + 5)
+        .zip(1..=5u64)
+        .map(|(chain, index)| Row {
+            chain,
             group: GA,
             body: RowBody::Entry {
                 index,
@@ -522,79 +592,70 @@ fn a_read_back_past_a_mebibyte_gives_its_top_part() {
         })
         .collect();
     send(&j, rows, true).unwrap();
-    let mark = *mark(&j, 5).unwrap().last().unwrap();
-    let read = reader.back(&Back { group: GA, voter: 1, first: 1, last: 5 }, mark).unwrap().unwrap();
+    let mark = *mark(&j, o.next + 4).unwrap().last().unwrap();
+    let read = back(&reader, &Back { group: GA, voter: 1, first: 1, last: 5 }, mark).unwrap().unwrap();
     // 300 KiB each: three fit in 1 MiB, four do not.
     assert_eq!((read.first, read.chains), (3, vec![3, 4, 5]));
-    let one = reader.back(&Back { group: GA, voter: 1, first: 5, last: 5 }, mark).unwrap().unwrap();
+    let one = back(&reader, &Back { group: GA, voter: 1, first: 5, last: 5 }, mark).unwrap().unwrap();
     assert_eq!(one.entries.len(), 1);
     j.stop();
 }
 
 /// A voter far behind is asked for the top of its gap again and again
-/// (spec/SHELL.md 2.6, "Read-backs"), so each part opens the segments that
-/// hold it, and the newest, not every one its range runs over.
+/// (spec/SHELL.md 2.6, "Read-backs"): each part ends where the one before
+/// began, the entries whole, until the first.
 #[test]
-fn a_read_back_of_a_long_range_opens_the_segments_of_its_top_part_alone() {
-    use kernel::{Back, RowBody};
+fn a_read_back_of_a_long_range_comes_in_parts_from_the_top() {
     const BIG: JDials = JDials { segment: 3 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20 };
     let mut m = Machine::new();
-    let (_d, o) = m.life().unwrap();
-    let b = booted(&o).unwrap();
-    let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look(), b.start.clone(), BIG).unwrap();
-    let mut reader = JournalReader::new(retired, &b, life.files(), BIG.piece);
+    let (o, j, reader, _) = this(&mut m, BIG);
+    opened(&reader, &[GA]);
     for index in 1..=40u64 {
         let batch = common::jr::batch(GA, 3 * index, 3, 300 << 10, u8::try_from(index).unwrap());
-        let row = Row { chain: index, group: GA, body: RowBody::Entry { index, term: 1, batch } };
+        let row = Row { chain: o.next + index - 1, group: GA, body: RowBody::Entry { index, term: 1, batch } };
         send(&j, vec![row], true).unwrap();
-        mark(&j, index).unwrap();
+        mark(&j, o.next + index - 1).unwrap();
     }
-    let all = u64::try_from(firsts(life.folder(), life.word()).len()).unwrap();
+    let all = firsts(o.folder(), o.word()).len();
     assert!(all >= 5, "{all} segments");
     // As Node asks: from the voter's place up to a floor that each part lowers.
     let (mut last, mut parts) = (40, 0);
     while last > 1 {
-        let read = reader.back(&Back { group: GA, voter: 1, first: 1, last }, 40).unwrap().unwrap();
+        let read = back(&reader, &Back { group: GA, voter: 1, first: 1, last }, o.next + 39).unwrap().unwrap();
         assert_eq!(read.chains, (read.first..=last).collect::<Vec<_>>());
         (last, parts) = (read.first, parts + 1);
     }
-    let opened = reader.opened();
-    assert!(opened <= 3 * parts, "{parts} parts of {all} segments opened {opened}");
+    assert!(parts >= 13, "{parts} parts of 1 MiB at most");
     j.stop();
 }
 
 /// SHELL 2.14's `journal-unreadable` (132, since V5-59): a read the
-/// journal cannot answer comes back from the reader's thread as that
-/// named stop, which the kernel thread halts on, so the process exits with
-/// the name and the number. A read-back of a range the journal does not
-/// hold: group A has entries 1 to 3 here, the ask is 1 to 9.
+/// reader cannot answer comes back from the reader's thread as that named
+/// stop, which the kernel thread halts on, so the process exits with the
+/// name and the number. A read-back of a range the table does not hold:
+/// group A has entries 1 to 3 here, the ask is 1 to 9.
 #[test]
 fn a_read_the_journal_cannot_answer_is_journal_unreadable() {
     use ::io::port::Bell;
     use ::io::reader::{ReadAnswer, ReadAsk, ReaderThread};
-    use kernel::Back;
     let mut m = Machine::new();
-    let (_d, o) = m.life().unwrap();
-    let b = booted(&o).unwrap();
-    let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
-    let mut r = Rows::from(b.start.next);
+    let (o, j, reader, _) = this(&mut m, TINY);
+    opened(&reader, &[GA]);
+    let mut r = Rows::from(o.next);
     let rows = r.entries(GA, 3, 60);
     send(&j, rows.clone(), true).unwrap();
     let mark = *mark(&j, rows.last().unwrap().chain).unwrap().last().unwrap();
-    let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
     let mut t = ReaderThread::start(reader, Bell::new()).unwrap();
     let mut asks = t.port(1 << 20).unwrap();
     let answers = t.answers().unwrap();
     asks.try_send(ReadAsk::Back(Back { group: GA, voter: 1, first: 1, last: 9 }, mark)).unwrap();
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(10);
     let answer = loop {
         if let Some(a) = answers.try_recv().unwrap() {
             break a;
         }
-        assert!(std::time::Instant::now() < end, "the reader's thread gave no answer");
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        assert!(Instant::now() < end, "the reader's thread gave no answer");
+        thread::sleep(Duration::from_millis(1));
     };
     match answer {
         ReadAnswer::Failed(why) => {
@@ -608,29 +669,20 @@ fn a_read_the_journal_cannot_answer_is_journal_unreadable() {
     j.stop();
 }
 
-/// A resource's two groups, as two kernel threads hold them under `group`.
-const D0: Group = Group { resource: [0xd; 16], group: 0 };
-const D1: Group = Group { resource: [0xd; 16], group: 1 };
-
-/// Row 13's reader half (spec/SHELL.md 2.15): a life before holds both
-/// groups' rows and another resource's; in this life three kernel threads,
-/// one a group, each number their rows from 1, the journal giving chain
-/// numbers as their buffers come, across segments. The two restores one
-/// open asks, each by its thread's own last row and its group, and a third
-/// by own row 0, read the journal in one pass, each segment once: each is
-/// given the rows of its group alone, the life before's and this life's to
-/// its thread's own last, in pieces that tile the chain numbers from the
-/// journal's first to that row. Red with a pass a restore, and with own
-/// numbers read as chain numbers.
+/// Row 13's reader half (spec/SHELL.md 2.3, 2.15): a life before holds
+/// both groups' rows and another table's; in this life three kernel
+/// threads, one a group, each number their rows from 1, the journal giving
+/// chain numbers as their buffers come, across segments. Opened again, the
+/// two restores of one resource, each by its group, read the table once
+/// together: each is given the rows of its group alone, the life before's
+/// and this life's to the mark, numbered from 1. Asked one at a time, they
+/// read it twice. Red with a pass a restore.
 #[test]
-fn a_resource_s_two_restores_read_the_journal_once() {
-    use ::io::journal::{Buffer, Said};
+fn a_resource_s_two_restores_read_the_table_once() {
+    use ::io::journal::Said;
     let mut m = Machine::new();
     let before = {
-        let (_d, o) = m.life().unwrap();
-        let b = booted(&o).unwrap();
-        let j = Journal::start(o.life.files(), o.life.look(), b.start.clone(), TINY).unwrap();
-        let mut r = Rows::from(b.start.next);
+        let (_o, j, mut r) = before(&mut m, TINY);
         let mut rows = Vec::new();
         for k in 0..9 {
             let part = r.entries([D0, GC, D1][k % 3], 2, 60);
@@ -641,12 +693,12 @@ fn a_resource_s_two_restores_read_the_journal_once() {
         j.stop();
         rows
     };
-    let (_d, o) = m.life().unwrap();
-    let b = booted(&o).unwrap();
-    let next = b.start.next;
-    let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
-    let mut reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
+    let (o, j, reader, tables) = this(&mut m, TINY);
+    let took = opened(&reader, &[D0, GC]);
+    assert_eq!(tables.reads(), 2, "two takes, and the opens read nothing more");
+    let mut want0 = of(&before, D0);
+    want0.extend(of(&before, D1));
+    assert_eq!(took[0], numbered(want0), "the open of both groups: the take's rows, group 0's first");
     // Threads 1, 2 and 3 hold D0, GC and D1; each numbers its rows from 1.
     let mut own = [Rows::from(1), Rows::from(1), Rows::from(1)];
     let mut came: Vec<(u64, Row)> = Vec::new();
@@ -656,98 +708,72 @@ fn a_resource_s_two_restores_read_the_journal_once() {
         came.extend(part.iter().map(|r| (u64::try_from(t).unwrap() + 1, r.clone())));
         j.send(Buffer { thread: u64::try_from(t).unwrap() + 1, rows: part, flush: true, room: 0 }).unwrap();
     }
-    let lasts = [own[0].next - 1, own[1].next - 1, own[2].next - 1];
     let mut stream = 0;
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while stream < next - 1 + u64::try_from(came.len()).unwrap() && std::time::Instant::now() < end {
+    let end = Instant::now() + Duration::from_secs(3);
+    let top = o.next - 1 + u64::try_from(came.len()).unwrap();
+    while stream < top && Instant::now() < end {
         match j.said() {
             Some(Said::Mark(mk)) => stream = stream.max(mk.chain),
             Some(Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
             Some(Said::Free(_)) => {}
-            None => std::thread::sleep(std::time::Duration::from_millis(1)),
+            None => thread::sleep(Duration::from_millis(1)),
         }
     }
-    let all: Vec<Row> = (next..).zip(&came).map(|(chain, (_, r))| Row { chain, ..r.clone() }).collect();
-    assert_eq!(stream, all.last().unwrap().chain, "every row marked");
-    let segments = firsts(life.folder(), m.words[0]).len() + firsts(life.folder(), life.word()).len();
+    assert_eq!(stream, top, "every row marked");
+    let all: Vec<Row> = (o.next..).zip(&came).map(|(chain, (_, r))| Row { chain, ..r.clone() }).collect();
+    let segments = firsts(o.folder(), m.words[0]).len() + firsts(o.folder(), o.word()).len();
     assert!(segments >= 4, "{segments} segments");
 
-    // Thread 1 asks to its own row 4, thread 3 to its last, and a thread of
-    // D1 that wrote nothing in this life to own row 0.
     let asks = [
-        (Restore { resource: D0.resource, last: 4, group: Some(0) }, stream),
-        (Restore { resource: D1.resource, last: lasts[2], group: Some(1) }, stream),
-        (Restore { resource: D1.resource, last: 0, group: Some(1) }, stream),
+        (Restore { resource: D0.resource, last: own[0].next - 1, group: Some(0) }, stream),
+        (Restore { resource: D1.resource, last: own[2].next - 1, group: Some(1) }, stream),
     ];
-    let answers = reader.restores(&asks);
-    let one = reader.passed();
-    assert!(one <= u64::try_from(segments).unwrap(), "one pass read {one} of {segments} segments");
-    for ((r, _), a) in asks.iter().zip(answers) {
-        let pieces = a.unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    let reads = tables.reads();
+    let answers = restored(&reader, &asks).unwrap();
+    assert_eq!(tables.reads() - reads, 1, "the two restores read the table once");
+    for ((r, _), pieces) in asks.iter().zip(answers) {
         let g = Group { resource: r.resource, group: r.group.unwrap() };
-        let thread = if g == D0 { 1 } else { 3 };
-        // The group's rows of the life before, then this life's thread's
-        // rows to its own row `last`.
-        let mut want: Vec<Row> = before.iter().filter(|row| row.group == g).cloned().collect();
-        let mine: Vec<&Row> = all.iter().zip(&came).filter(|(_, c)| c.0 == thread).map(|(row, _)| row).collect();
-        want.extend(mine.iter().take(usize::try_from(r.last).unwrap()).map(|row| (*row).clone()));
-        let to = if r.last == 0 { next - 1 } else { mine[usize::try_from(r.last).unwrap() - 1].chain };
-        let mut at = 1;
-        for (k, p) in pieces.iter().enumerate() {
-            assert_eq!(p.first, at, "{r:?}: piece {k} starts where the last ended");
-            assert!(p.first <= p.last && p.rows.iter().all(|row| (p.first..=p.last).contains(&row.chain)));
-            assert_eq!(p.end, k + 1 == pieces.len());
-            at = p.last + 1;
-        }
-        assert_eq!(pieces.last().unwrap().last, to, "{r:?}: the last piece ends at its own last row's chain number");
-        let got: Vec<Row> = pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect();
-        assert_eq!(got, want, "{r:?}: its group's rows alone");
+        let mut want = of(&before, g);
+        want.extend(of(&all, g));
+        assert_eq!(pieces_whole(&pieces), numbered(want), "{r:?}: its group's rows alone");
     }
-    // The same restores asked one at a time read more.
+    // The same restores asked one at a time read twice.
+    let reads = tables.reads();
     for a in &asks {
-        let _ = reader.restores(core::slice::from_ref(a));
+        restored(&reader, core::slice::from_ref(a)).unwrap();
     }
-    let apart = reader.passed() - one;
-    assert!(apart > one, "apart {apart} against one pass {one}");
+    assert_eq!(tables.reads() - reads, 2, "apart, a pass each");
     j.stop();
 }
 
-/// A group's restore to its own row 0, given a mark below the life's first
-/// chain number (a thread whose own mark has not moved in this life) reads
-/// the group's rows of the life before all the same: it never reads less
-/// than to the chain number before this life's first. Red when the pass
-/// reads only to the mark: no row of the group, one empty piece, and `Ok`.
+/// A group's first restore in a life, the open's, gives the rows its take
+/// read whatever its mark: the mark covers this life's own lines, and the
+/// group has none yet. Red when it reads to the mark instead. Each mark is
+/// a life of its own, as only a life's first restore of the group is this.
 #[test]
-fn a_group_restore_to_own_row_0_reads_the_boot_rows_whatever_its_mark() {
-    let mut m = Machine::new();
-    let before = {
-        let (_d, o) = m.life().unwrap();
-        let b = booted(&o).unwrap();
-        let j = Journal::start(o.life.files(), o.life.look(), b.start.clone(), TINY).unwrap();
-        let mut r = Rows::from(b.start.next);
-        let mut rows = Vec::new();
-        for k in 0..9 {
-            let part = r.entries([D0, GC, D1][k % 3], 2, 60);
-            send(&j, part.clone(), true).unwrap();
-            rows.extend(part);
-        }
-        mark(&j, rows.last().unwrap().chain).unwrap();
+fn a_group_s_first_restore_gives_the_take_s_rows_whatever_its_mark() {
+    for at in [|_: u64| 0, |next: u64| next - 1, |next: u64| next + 5] {
+        let mut m = Machine::new();
+        let before = {
+            let (_o, j, mut r) = before(&mut m, TINY);
+            let mut rows = Vec::new();
+            for k in 0..9 {
+                let part = r.entries([D0, GC, D1][k % 3], 2, 60);
+                send(&j, part.clone(), true).unwrap();
+                rows.extend(part);
+            }
+            mark(&j, rows.last().unwrap().chain).unwrap();
+            j.stop();
+            rows
+        };
+        let (o, j, reader, _) = this(&mut m, TINY);
+        let want = numbered(of(&before, D0));
+        assert!(want.len() >= 6, "{} rows of the group before", want.len());
+        let r = Restore { resource: D0.resource, last: 0, group: Some(0) };
+        let mark = at(o.next);
+        let pieces = restore(&reader, &r, mark).unwrap_or_else(|e| panic!("mark {mark}: {e}"));
+        assert_eq!(pieces_whole(&pieces), want, "mark {mark}: the group's rows before");
         j.stop();
-        rows
-    };
-    let (_d, o) = m.life().unwrap();
-    let b = booted(&o).unwrap();
-    let next = b.start.next;
-    let Opened { life, retired } = o;
-    let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
-    let want: Vec<Row> = before.iter().filter(|row| row.group == D0).cloned().collect();
-    assert!(want.len() >= 6, "{} boot rows of the group", want.len());
-    let r = Restore { resource: D0.resource, last: 0, group: Some(0) };
-    for mark in [0, next / 2, next - 1, next + 5] {
-        let pieces = reader.restore(&r, mark).unwrap_or_else(|e| panic!("mark {mark}: {e}"));
-        assert_eq!(pieces.last().map(|p| p.last), Some(next - 1), "mark {mark}: to the chain before this life's first");
-        let got: Vec<Row> = pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect();
-        assert_eq!(got, want, "mark {mark}: the group's boot rows");
     }
 }
 
@@ -764,9 +790,9 @@ impl Shared {
     /// Waits for thread `thread`'s mark at its own row `own` or past it;
     /// the stream's mark then.
     fn wait(&mut self, thread: u64, own: u64) -> u64 {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let end = Instant::now() + Duration::from_secs(3);
         while self.marks.get(&thread).is_none_or(|m| m.own < own) {
-            assert!(std::time::Instant::now() < end, "no mark of thread {thread} reached its row {own}");
+            assert!(Instant::now() < end, "no mark of thread {thread} reached its row {own}");
             match self.journal.said() {
                 Some(::io::journal::Said::Mark(m)) => {
                     assert!(self.marks.get(&m.thread).is_none_or(|o| o.own < m.own), "marks rise: {m:?}");
@@ -774,7 +800,7 @@ impl Shared {
                 }
                 Some(::io::journal::Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
                 Some(::io::journal::Said::Free(_)) => {}
-                None => std::thread::sleep(std::time::Duration::from_millis(1)),
+                None => thread::sleep(Duration::from_millis(1)),
             }
         }
         self.marks.values().map(|m| m.chain).max().unwrap_or(0)
@@ -816,8 +842,8 @@ fn group_opts(thread: u64) -> NodeOpts<'static> {
 
 impl GRun {
     /// Thread `thread`, holding group `g` of `NAME` as resource 1, its open's
-    /// restore answered by `reader` from the journal's rows up to `mark`.
-    fn new(s: &mut Shared, reader: &mut JournalReader, mark: u64, thread: u64, g: u16) -> GRun {
+    /// restore answered by `reader` from the take's rows.
+    fn new(s: &mut Shared, reader: &JournalReader, mark: u64, thread: u64, g: u16) -> GRun {
         let mut r = GRun {
             thread,
             node: Node::new(&group_opts(thread)),
@@ -832,8 +858,8 @@ impl GRun {
             NodeIn::Hand(Hand::Open { resource: 1, group: g, id: id(), founds: false, name: NAME, options: &[8, 0] }),
         );
         let asks: Vec<_> = std::mem::take(&mut r.restores).into_iter().map(|a| (a, mark)).collect();
-        for pieces in reader.restores(&asks) {
-            r.boot(s, g, &pieces.unwrap());
+        for pieces in restored(reader, &asks).unwrap() {
+            r.boot(s, g, &pieces);
         }
         for (link, member) in [(TO_PEER, PEER), (TO_OTHER, OTHER)] {
             let h = hello(member);
@@ -902,30 +928,19 @@ fn append_of(g: u16, prev: u64, commit: u64, entries: &[Option<&[u8]>]) -> Vec<u
     m
 }
 
-/// Row 13 with Node, and its replay (spec/SHELL.md 2.15): two kernel
-/// threads hold a resource's two groups, each its own Node under `group`
-/// over one journal, after a life whose rows are another resource's. Each
-/// follows `PEER` from frames it takes in part, some of their entries with
-/// batches; its rows numbered from 1 by itself, its marks its own. Closed
-/// and opened again, each asks a restore by its own last row and its
-/// group, both read in one pass, and each copy comes back as it was. Each
-/// thread's tape then replays `same` on the next life's view of the
-/// journal through the map, pointer forms and pieces and all. Red with own
-/// numbers read as chain numbers, with the map left out, and with kind
-/// 25's other batches left out.
-#[test]
-fn two_threads_restore_by_own_numbers_and_replay_through_the_map() {
+/// Two kernel threads hold a resource's two groups, each its own Node
+/// under `group` over one journal, after a life whose rows are another
+/// table's and one hard state of `NAME`. Each follows `PEER` from frames it
+/// takes in part, some of their entries with batches; its rows numbered
+/// from 1 by itself, its marks its own. Closed and opened again, each asks
+/// a restore by its own last row and its group, both read in one pass, and
+/// each copy comes back as it was. The machine and the threads.
+fn two_threads() -> (Machine, [GRun; 2], Shared) {
     let mut m = Machine::new();
-    let before = a_life_before(&mut m);
-    let (_d, o) = m.life().unwrap();
-    let b = booted(&o).unwrap();
-    let next = b.start.next;
-    assert_eq!(next, before.last().unwrap().chain + 1);
-    let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
-    let mut reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
+    a_life_before(&mut m);
+    let (o, j, reader, _) = this(&mut m, TINY);
     let mut s = Shared { journal: j, marks: std::collections::BTreeMap::new() };
-    let mut ts = [(1, 0), (2, 1)].map(|(t, g)| GRun::new(&mut s, &mut reader, next - 1, t, g));
+    let mut ts = [(1, 0), (2, 1)].map(|(t, g)| GRun::new(&mut s, &reader, 0, t, g));
 
     // PEER's vote in term 1, a group each.
     for (t, g) in ts.iter_mut().zip([0u16, 1]) {
@@ -1002,35 +1017,49 @@ fn two_threads_restore_by_own_numbers_and_replay_through_the_map() {
         let chain = t.marked(&mut s, last);
         asks.push((r, chain));
     }
-    let answers = reader.restores(&asks);
+    let answers = restored(&reader, &asks).unwrap();
     for ((t, g), pieces) in ts.iter_mut().zip([0u16, 1]).zip(answers) {
-        t.boot(&mut s, g, &pieces.unwrap());
+        t.boot(&mut s, g, &pieces);
     }
     let again: Vec<_> = ts.iter().zip([0u16, 1]).map(|(t, g)| copy(t, 2, g)).collect();
     assert_eq!(again, kept, "each copy comes back as it was");
-    s.journal.stop();
+    drop(o);
+    (m, ts, s)
+}
 
-    // The next life's view of the journal, whole rows by chain number.
-    let (_d2, o2) = m.life().unwrap();
-    let rows = rows_of(&booted(&o2).unwrap());
-    assert_eq!(rows.len(), usize::try_from(next - 1).unwrap() + ts[0].handed.len() + ts[1].handed.len());
-    let mut offsets = ::io::journal::Offsets::default();
-    let raw: Vec<Vec<u8>> = rows
-        .iter()
-        .map(|row| {
-            let mut out = Vec::new();
-            ::io::journal::put(&mut out, row, &mut offsets);
-            out
-        })
-        .collect();
-    let view: Vec<&[u8]> = raw.iter().map(Vec::as_slice).collect();
+/// Row 13 with Node (spec/SHELL.md 2.15): [`two_threads`]. Red with own
+/// numbers read as chain numbers.
+#[test]
+fn two_threads_restore_by_own_numbers() {
+    let (_m, _ts, s) = two_threads();
+    s.journal.stop();
+}
+
+/// Row 13's replay: each thread's tape replays `same` on the next life's
+/// own lines through the map, its restore's pieces numbering the rows its
+/// take read, life 1's, from 1 (spec/DISK.md 2.3 step 5), pointer forms
+/// and pieces and all. Red with the map left out, with kind 25's other
+/// batches left out, and with the take's rows left out.
+#[test]
+fn two_threads_replay_through_the_map() {
+    let (m, ts, s) = two_threads();
+    s.journal.stop();
+    let journal = |k: usize| Trace::journal(&RealDisk, &m.log(), 1, m.words[k - 1]).unwrap().unwrap().2;
+    let (before, own) = (journal(1), journal(2));
+    let view: Vec<&[u8]> = own.iter().map(Vec::as_slice).collect();
     for (t, g) in ts.iter().zip([0u16, 1]) {
-        let groups = [Group { resource: id(), group: g }];
+        let group = Group { resource: id(), group: g };
+        let of = |raw: &&Vec<u8>| wire::Reader::new(raw).log_row().is_ok_and(|r| r.group == group);
+        let taken = [(group, before.iter().filter(of).map(Vec::as_slice).collect::<Vec<&[u8]>>())];
+        let groups = [group];
         let made = sim::replay::Made {
             opts: group_opts(t.thread),
             every: 1,
             plant: None,
-            own: sim::replay::Own::Groups { groups: &groups, first: next },
+            // The view numbers its rows from 1, as a life's own lines
+            // begin at 1 (DISK 2.3); these tests' journals start higher.
+            own: sim::replay::Own::Groups { groups: &groups, first: 1 },
+            taken: Some(&taken),
         };
         let mut at = [0; 4];
         let n = sim::replay::replay_made(&made, 2, &t.tape.buf, &view, &mut at)

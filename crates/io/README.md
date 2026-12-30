@@ -13,19 +13,20 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `clock.rs` | the one file that reads a clock or random bytes |
 | `disk.rs` | `Disk`, the seam every disk and `/proc` call goes through |
 | `port.rs` | a kernel thread's ends of its queues, with no call that waits; `Bell`, which wakes it |
-| **The dir and the journal** | |
-| `lease.rs` | the dir's lock, its takeover, and the lease thread |
+| **The root and the journal** | |
+| `lease.rs` | a server start's record in `data/#log/`, and the lease thread that touches it ([DISK](../../spec/DISK.md) 2.2) |
 | `hold.rs` | taking a table ([DISK](../../spec/DISK.md) 2.3): the holds, the read of what the newest `start` names, the new `start`, the let-go line; and the same read with no server (2.11) |
-| `dir.rs` | the open of a dir, this life's own files, the retired folders |
+| `dir.rs` | the open of a root for one server start: its checks, its word and record, its own files |
 | `journal.rs`, `segment.rs` | the journal thread, which posts each kernel thread the disk's free space; the thread that makes each segment and the reserve ahead |
-| `boot.rs` | boot's read of the retired folders |
-| `reader.rs` | the reader thread: a group's restore, and Raft's read-backs |
+| `read.rs` | a log file read in rows, as a take reads each range |
+| `tables.rs` | the tables this start took, each on a thread of its own, group 0 first ([DISK](../../spec/DISK.md) 2.10) |
+| `reader.rs` | the reader thread: a group's restore, and Raft's read-backs, from the tables taken |
 | `root.rs` | the root's tree: `data/`, `data/#log/`, the root's id, a start's `runs/` folder, and `read`, the root read with no server ([DISK](../../spec/DISK.md) 2.11) |
-| `store.rs` | the store thread's work: the dir's resource id files, sealed, carried into each life; the store's exclusive create ([HEAL](../../spec/HEAL.md) 2.3); the store thread, which does each kernel thread's asks and answers them as tape kind 5 |
-| `tape.rs` | the tape writer thread; `Made`, what a Node was made with; `Trace`, a dir read back |
+| `store.rs` | the store thread's work: each ask answered from the table's `start` ([DISK](../../spec/DISK.md) 2.9); the store's exclusive create ([HEAL](../../spec/HEAL.md) 2.3); the store thread, which does each kernel thread's asks and answers them as tape kind 5 |
+| `tape.rs` | the tape writer thread; `Made`, what a Node was made with; `Trace`, a root read back |
 | **The links** | |
 | `names.rs` | the members off `hosts`, their peer ids, and which of two dials |
-| `hosts.rs` | each other host's disk id, kept in the dir from its first `HELLO` and read back at boot ([HEAL](../../spec/HEAL.md) 2.1) |
+| `hosts.rs` | each other host's disk id, kept in the root from its first `HELLO` and read back at the start ([DISK](../../spec/DISK.md) 2.2) |
 | `link.rs` | one link's bytes, with no socket: frames cut and read, the `HELLO` checked |
 | `links.rs`, `links/` | the link threads: the port, the dials, the reads; a link's writes, the routing to kernel threads; a client link's credit, its frames held past the window and forms 13 and 14 (`credit.rs`, [SURFACE](../../spec/SURFACE.md) 5.19) |
 | `dirhost.rs` | the directory host: the box's soft directory at its `rendezvous` address, on a thread of its own, and the take-over when its host stops ([HEAL](../../spec/HEAL.md) 2.13) |

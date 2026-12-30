@@ -45,6 +45,10 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
         "a_hold_made_above_before_the_second_list_wins_and_the_take_waits",
         a_hold_made_above_before_the_second_list_wins_and_the_take_waits,
     ),
+    (
+        "a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_waits",
+        a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_waits,
+    ),
     ("a_start_outlives_a_power_cut_after_the_take", a_start_outlives_a_power_cut_after_the_take),
     (
         "a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table",
@@ -188,6 +192,34 @@ fn a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go() -> 
     let told = told.lock().unwrap_or_else(PoisonError::into_inner).clone();
     check!(told.first() == Some(&Some("127.0.0.1:4001".to_string())), "the holder's address is not told: {told:?}");
     check!(told.last() == Some(&None), "the wait's end is not told: {told:?}");
+    Ok(())
+}
+
+/// `.2`: a take reads nothing of a group before it holds it. A live
+/// holder A writes its lines while B's take waits, then lets go: B reads
+/// every one of them. Read before the take, B would miss them.
+fn a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_waits() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path().to_path_buf();
+    let (g0, g1) = (Group { resource: ID, group: 0 }, Group { resource: ID, group: 1 });
+    let a = takes(&r, 0xa, Arc::new(RealDisk));
+    record(&r, 0xa, "127.0.0.1:4001");
+    let mut ta = take(&a)?;
+    a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
+    let b = takes(&r, 0xb, Arc::new(RealDisk));
+    let waits = Arc::new(AtomicBool::new(false));
+    let w = Arc::clone(&waits);
+    let waiter = thread::spawn(move || {
+        b.take(TABLE, &|| 1, &|h| w.store(h.is_some() || w.load(Ordering::Acquire), Ordering::Release))
+    });
+    while !waits.load(Ordering::Acquire) {
+        thread::yield_now();
+    }
+    segment(&r, 0xa, &[(g0, Some(1)), (g1, None), (g0, Some(2))]);
+    let_go(&a, &ta, 3)?;
+    let tb = waiter.join().map_err(|_| "the take panicked".to_string())?.map_err(|e| format!("a take: {e}"))?;
+    // Each group's rows in chain order, group 0's first.
+    check!(chains(&tb.rows) == [(0, 1), (0, 3), (1, 2)], "the take read {:?}", chains(&tb.rows));
     Ok(())
 }
 

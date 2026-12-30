@@ -49,7 +49,6 @@ use std::time::Duration;
 use kernel::{HandTo, Node, NodeIn, NodeOut, Restore, Tape};
 use wire::tape::Hand;
 
-use crate::boot::Piece;
 use crate::clock;
 use crate::hosts::Kept;
 use crate::hub::Records;
@@ -59,8 +58,9 @@ use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::meter::{self, Meter};
 use crate::port::{Bell, Lane, PortBack, PortIn, PortOut, NONE};
-use crate::reader::{Asked, ReadAnswer, ReadAsk};
+use crate::reader::{Asked, Piece, ReadAnswer, ReadAsk};
 use crate::steps::{Input, StepTimes};
+use crate::store::Stored;
 use crate::tape::TapeEnd;
 use crate::wake::Hook;
 
@@ -546,7 +546,10 @@ impl Run {
         while let Some(d) = self.take(|k| k.store.done.try_recv()) {
             any = true;
             match d {
-                Ok((resource, form, id)) => self.step(Input::Read, NodeIn::Store { resource, form, id }),
+                Ok(Stored::Id(resource, form, id)) => self.step(Input::Read, NodeIn::Store { resource, form, id }),
+                Ok(Stored::Holder(resource, address)) => {
+                    self.step(Input::Read, NodeIn::Hand(Hand::Holder { resource, address: &address }));
+                }
                 Err(h) => self.halt(h),
             }
             self.line();

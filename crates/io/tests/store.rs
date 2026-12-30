@@ -22,6 +22,11 @@ fn a_kept_id_replaces_the_candidate() {
 }
 
 #[test]
+fn a_kept_id_answers_kept_with_no_create() {
+    row("a_kept_id_answers_kept_with_no_create");
+}
+
+#[test]
 fn a_cut_before_the_rename_leaves_the_candidate() {
     row("a_cut_before_the_rename_leaves_the_candidate");
 }
@@ -62,8 +67,8 @@ fn another_project_s_object_is_refused() {
 }
 
 #[test]
-fn a_create_waits_for_the_lock() {
-    row("a_create_waits_for_the_lock");
+fn a_create_looks_at_group_0_s_hold_first() {
+    row("a_create_looks_at_group_0_s_hold_first");
 }
 
 #[test]

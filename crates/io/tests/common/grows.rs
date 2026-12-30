@@ -246,10 +246,17 @@ pub fn holders() -> usize {
     }
 }
 
-/// Opens `orders`, resource 1, and those beside it.
+/// Opens `orders`, resource 1, and those beside it, each once the one
+/// before it is placed. A resource is placed on its threads when its take
+/// ends, and takes end in any order (spec/DISK.md 2.10): so `orders` holds
+/// threads 1 and 2, as the rows read it, and every thread is there.
 fn open_orders(s: &Server) {
+    let mut room = Room::new(1 << 20);
     for name in std::iter::once(&"orders").chain(beside()) {
-        open(s, name);
+        let n = open(s, name);
+        if !beside().is_empty() {
+            assert!(turn_all(&[s], &mut room, 10_000, || s.seats(n).is_some()), "{name} is never placed");
+        }
     }
 }
 

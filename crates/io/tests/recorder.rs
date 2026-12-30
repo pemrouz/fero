@@ -54,7 +54,7 @@ use ::io::load;
 use ::io::server::{Opts, Server};
 use ::io::tape::Trace;
 use ::io::{journal, tape};
-use common::bare::{boot_dir, cluster_up, group0, load_on, logs, tokens, until, Proc};
+use common::bare::{cluster_up, group0, load_on, logs, read_back, tokens, until, Proc};
 use common::client::{answer_to, hello, root_call, sealed, write};
 use common::grows;
 use common::replay::{replay_dir, replay_life, Replayed};
@@ -626,7 +626,7 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
     assert!(holds > 0, "no life held a seal, so none replayed one");
 
     // Each dir booted: nothing told `done` is lost (BUILD 4.3).
-    let logs: Vec<_> = (0..3).map(|i| logs(&boot_dir(dirs[i].path(), &hosts, i))).collect();
+    let logs: Vec<_> = (0..3).map(|i| logs(&read_back(dirs[i].path()))).collect();
     let g0 = group0(dirs[0].path());
     let lowest = logs.iter().map(|l| l[&g0].1).min().unwrap();
     for (i, l) in logs.iter().enumerate().skip(1) {
