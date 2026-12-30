@@ -832,7 +832,7 @@ impl Links {
             self.need_picture(link, sub, fx);
             return;
         } else if below {
-            self.need_log(link, sub, no, cursor, fx);
+            self.need_log(link, sub, no, cursor, false, fx);
             return;
         } else {
             g.ring.first_past(g.ring.first(), &self.cursor)

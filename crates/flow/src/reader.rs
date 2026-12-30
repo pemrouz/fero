@@ -306,7 +306,7 @@ impl Links {
             Start::Place if below && placed.is_some() => Find::Whole(placed),
             Start::Place if below => return,
             Start::Place => return self.join(link, sub, no, s.cursor, fx),
-            Start::Earliest => return self.need_log(link, sub, no, s.cursor, fx),
+            Start::Earliest => return self.need_log(link, sub, no, s.cursor, true, fx),
             Start::Back(n) => Find::Back(n),
             Start::Version(v) => Find::Version(me_slot, v.seq()),
             Start::Time(t) => Find::Time(t),
@@ -613,7 +613,7 @@ impl Links {
         let to = g.log_to();
         s.set(State::Log);
         cursor.sort_unstable();
-        s.feed = Some(Feed { to, next: None, started: true, cursor, from: index.max(1) });
+        s.feed = Some(Feed { to, next: None, started: true, cursor, from: index.max(1), earliest: false });
         fx.list.push(Effect::NeedLog { link, sub, group: s.group, to, ask: Ask::From(index.max(1)) });
     }
 
@@ -930,6 +930,6 @@ fn read_dropped(s: &mut Sub, index: u64) -> bool {
     }
     // `log_dropped`, next, asks the log up to the ring's new first entry.
     s.set(State::Log);
-    s.feed = Some(Feed { to: 0, next: None, started: true, cursor: Vec::new(), from: index.max(1) });
+    s.feed = Some(Feed { to: 0, next: None, started: true, cursor: Vec::new(), from: index.max(1), earliest: false });
     true
 }

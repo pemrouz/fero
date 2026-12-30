@@ -68,6 +68,8 @@ pub(crate) struct Feed {
     /// The index it reads from, a remote reader's (`reader.rs`); 0 from
     /// the log's start, past its cursor.
     pub(crate) from: u64,
+    /// A reader's from `'earliest'`: all that the log keeps.
+    pub(crate) earliest: bool,
 }
 
 impl Feed {
@@ -96,6 +98,7 @@ impl Links {
         sub: u64,
         no: GroupNo,
         cursor: wire::cursor::Slots<'_>,
+        earliest: bool,
         fx: &mut Effects,
     ) {
         let Some(g) = self.groups.get_mut(&no) else { return };
@@ -105,7 +108,7 @@ impl Links {
         seqs.dedup_by_key(|c| c.0);
         let to = g.log_to();
         s.set(State::Log);
-        s.feed = Some(Feed { to, next: None, started: false, cursor: seqs, from: 0 });
+        s.feed = Some(Feed { to, next: None, started: false, cursor: seqs, from: 0, earliest });
         g.join((link, sub), s.part());
         fx.list.push(Effect::NeedLog { link, sub, group: no, to, ask: Ask::From(0) });
     }
@@ -157,6 +160,12 @@ impl Links {
         // The log starts past the next index the feed takes: entries the
         // reader has not had are gone, unless its cursor is past them all.
         if f.next.is_none_or(|next| first > next) {
+            // From `'earliest'`, before a batch has gone up, it reads from
+            // the cut's places (LOG.md pick 6).
+            if f.earliest && !f.started {
+                f.cursor = cut.iter().filter(|c| own.is_none_or(|o| o == c.0)).map(|&(s, v)| (s, v.seq())).collect();
+                f.cursor.sort_unstable();
+            }
             let below = cut.iter().any(|&(slot, v)| own.is_none_or(|o| o == slot) && f.at(slot) < v.seq());
             if f.started || below {
                 if cut.is_empty() {

@@ -2,7 +2,7 @@
 //! the review after it: a log reader over a link whose walk meets a cut,
 //! an empty entry, a batch applied while it walks, or an end at the last
 //! entry the log feeds; a version past the fold; a time past every batch;
-//! an end that no later write passes.
+//! an end that no later write passes; 'earliest' on a cut log.
 
 use flow::Dials;
 use wire::flow::{Start, Until, EXPIRED, RETRY};
@@ -25,6 +25,7 @@ pub const ROWS: Table = &[
     ("a_time_over_raft_entries_alone_waits", a_time_over_raft_entries_alone_waits),
     ("a_time_below_raft_entries_at_the_top_is_found", a_time_below_raft_entries_at_the_top_is_found),
     ("an_end_no_write_passes_ends_at_once", an_end_no_write_passes_ends_at_once),
+    ("earliest_on_a_cut_log_reads_from_the_cut", earliest_on_a_cut_log_reads_from_the_cut),
 ];
 
 /// A time's search below the ring meets Raft's own entries, which have no
@@ -376,4 +377,29 @@ fn an_end_no_write_passes_ends_at_once() -> Result<(), String> {
         check(seqs == want && code == Some(wire::code::END), &format!("fed past {end:?}: {seqs:?} then {code:?}"))?;
     }
     Ok(())
+}
+
+/// A reader from `'earliest'` on a cut log reads all that the log keeps:
+/// from its first kept index, each slot from the cut's place (a row's
+/// reader, its own slot's), and never ends `expired` for its start (LOG.md
+/// pick 6). At the root, at a row and below it, the ring one batch so the
+/// feed reads the log. Red when it ends `expired` at once, as its feed
+/// named no place and every slot's place lay below the cut.
+fn earliest_on_a_cut_log_reads_from_the_cut() -> Result<(), String> {
+    let (a, b) = (slot("u1"), slot("u2"));
+    // The model's log cut below index 9: u1's and u2's places 4, each
+    // kept from its sequence 5.
+    let u1s: Vec<u64> = (5..=10).collect();
+    let root: Vec<u64> = u1s.iter().flat_map(|&q| [q, q]).collect();
+    for (lens, want) in [((&[][..], &[][..]), &root[..]), ((&["u1"][..], &[][..]), &u1s[..])] {
+        let (mut l, log) = model(20, 1);
+        let fx = reader(&mut l, 1, lens, Start::Earliest, Until::Never, &[]);
+        let (seqs, _, end) = got(&serve(&mut l, &fx, &log[8..], &[(a, 4), (b, 4)], 2)?, 1);
+        check(seqs == want && end.is_none(), &format!("{lens:?}: {seqs:?} then {end:?}, want {want:?}"))?;
+    }
+    // Below a row: the field log cut below index 5, u1's place 3.
+    let (mut l, log) = field_log(1);
+    let fx = reader(&mut l, 1, (&["u1"], &["a"]), Start::Earliest, Until::Never, &[]);
+    let (seqs, _, end) = got(&serve_with(&mut l, &fx, &log[4..], &[(a, 3), (b, 1)], 2, &field_rows())?, 1);
+    check(seqs == [4, 5, 6, 7, 8, 9] && end.is_none(), &format!("below a row: {seqs:?} then {end:?}"))
 }
