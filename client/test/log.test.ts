@@ -12,6 +12,7 @@ import { type LogRecord, MARK_STREAM } from '../src/codec/record.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type Step } from '../src/codec/change.ts'
 import { cursorText } from '../src/positions.ts'
+import { DEEP } from '../src/key.ts'
 import { type Commit, type Entry as Diffed, commit, deliver } from '../src/fold.ts'
 import { LiveLink } from '../src/connect.ts'
 import { AGAIN_MS } from '../src/net.ts'
@@ -632,6 +633,24 @@ test('C3: break, disconnect(), signal and until each end the reader: its SUB is 
   assert.equal(listeners.length, 1)
   five.r.disconnect()
   assert.equal(listeners.length, 0, 'its listener dropped')
+})
+
+test('C3: at depth 2 a row\'s reader gives its row\'s records alone: the partition\'s others are counted, not given', async () => {
+  DEEP.add('orders')
+  try {
+    const { s, data } = await start()
+    const { it } = reader(data[K][J])
+    await settle()
+    const ss = lastLog(s)
+    snapOn(s, ss, [at(slot(K), 0)])
+    const two = (row: string, seq: number): LogRecord => ({ ...change(K, seq, { n: seq }), body: { kind: 'change', numbers: { stream: 1n, number: seq, floor: 0 }, change: { type: 'update', rows: [K, row], path: [], at: null, value: { n: seq } } } })
+    feed(s, ss, [two(J, 1), two(X, 2), two(J, 3)])
+    await go(s)
+    const { entries } = await drain(it)
+    assert.deepEqual(entries.map((e) => [e.rec.key, e.version]), [[[K, J], versionText(0, 1)], [[K, J], versionText(0, 3)]])
+  } finally {
+    DEEP.delete('orders')
+  }
 })
 
 // ---- C4: a retry before and after the first entry ----

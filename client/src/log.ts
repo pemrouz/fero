@@ -258,11 +258,11 @@ export class LogPart {
         const v = rule('positions.4', () => ({ epoch: top.epoch, seq: rec.seq }), top)
         if (!past(v, this.at.get(slot) ?? ZERO)) {
           // At or below its place: had, and dropped; below a row, from a place before now, folded into the lens's value.
-          if (r.deep && !this.fromSnap && b.kind === 'change') r.below(b.change, v, time, rec.reason, false)
+          if (r.deep && !this.fromSnap && b.kind === 'change' && r.mine(b.change)) r.below(b.change, v, time, rec.reason, false)
           continue
         }
         this.at.set(slot, v)
-        if (b.kind !== 'change') continue
+        if (b.kind !== 'change' || !r.mine(b.change)) continue
         const c = b.change
         const made = r.deep ? null : recOf(c)
         const e = made === null ? r.below(c, v, time, rec.reason, true) : r.entry(c, made, Reader.valueOf(c, made), v, time, rec.reason)
@@ -309,6 +309,8 @@ export class Reader implements Changes<Entry> {
   readonly res: Resource
   /** The row's key, or null on the root. */
   readonly key: string | null
+  /** At depth 2, the row's in its partition: the partition's other rows' records are counted, not given. */
+  readonly second: string | undefined
   /** Below a row: the lens's field path. */
   readonly path: string[]
   readonly deep: boolean
@@ -339,6 +341,7 @@ export class Reader implements Changes<Entry> {
     this.id = ++logs.made
     this.res = res
     this.key = rows[0] ?? null
+    this.second = rows[1]
     this.path = path
     this.deep = path.length > 0
     this.credit = credit
@@ -355,6 +358,9 @@ export class Reader implements Changes<Entry> {
    * starts or ends at now and its first `SNAP` is not in. A reader waiting for its promise holds them all.
    */
   holds(slot: number): boolean { return !this.#ending && !this.#done && this.covers(slot) && (this.plan === null || this.parts.some((p) => p.holds && !p.open && !p.ended && p.covers(slot))) }
+
+  /** Whether `c` is of its selection's rows: at depth 2, of its row in the partition. */
+  mine(c: Change): boolean { return this.second === undefined || c.rows[1] === this.second }
 
   /** Whether `slot` is its selection's. */
   covers(slot: number): boolean { return this.key === null || slot === slotOfText(this.key) }
