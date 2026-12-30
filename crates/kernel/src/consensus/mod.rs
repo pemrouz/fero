@@ -133,7 +133,7 @@ pub struct Restore {
 /// pieces still taken and passed over), the last chain number it reads,
 /// the next chain number a piece must start at (none before the first),
 /// and each group's state so far.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Restoring {
     resource: Option<[u8; 16]>,
     last: u64,
@@ -147,6 +147,9 @@ struct Restoring {
     group: Option<u16>,
     /// Whether the home copy is gated ([`Gate`]).
     gate: bool,
+    /// Which groups were made while it ran, each made at its last piece
+    /// ([`Drive::bootstrap`]).
+    made: [bool; 2],
 }
 
 /// One group's state as its rows replay: the hard state (the commit the
@@ -632,10 +635,8 @@ impl Drive {
             self.founding.push((resource, 0));
         }
         if self.dials.held || self.wrote.contains_key(&resource) {
-            let wrote = self.wrote.get(&resource).copied().unwrap_or(0);
-            let last = if group.is_some() { wrote } else { self.next - 1 };
-            let groups = [Replay::default(), Replay::default()];
-            let r = Restoring { resource: Some(resource), last, next: None, groups, held, group, gate };
+            let last = if group.is_some() { self.wrote.get(&resource).copied().unwrap_or(0) } else { self.next - 1 };
+            let r = Restoring { resource: Some(resource), last, held, group, gate, ..Restoring::default() };
             self.restoring.push_back(r);
             self.restores.push(Restore { resource, last, group });
             return;
@@ -811,8 +812,7 @@ impl Drive {
             let log = Log::restored(config.conf_state(), (g.applied, g.applied_term), hard, &tail);
             // Restored rows are flushed: a log that applied a batch or holds
             // one may stand.
-            let shut = r.gate && group == 0 && !g.batch && log.bytes() == 0;
-            let gate = if shut { Gate::Shut } else { Gate::Open };
+            let gate = if r.gate && group == 0 && !g.batch && log.bytes() == 0 { Gate::Shut } else { Gate::Open };
             self.start(key, log, (g.applied, config), gate);
             let me = self.id();
             if let Some(c) = self.copies.get_mut(&key) {
@@ -822,7 +822,7 @@ impl Drive {
             }
             self.said.push((key, Said::Leader { term: g.term, leader: None }));
             self.said.push((key, Said::Committed { index: g.commit }));
-            if self.founding.contains(&key) {
+            if self.founding.contains(&key) || r.made[ix(u32::from(group))] {
                 self.bootstrap(key);
             }
             self.drain(key);

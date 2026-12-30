@@ -216,6 +216,10 @@ impl Drive {
     /// (HEAL 2.4, "The config"): a group's founding copy.
     pub(crate) fn bootstrap(&mut self, key: Key) {
         let me = self.id();
+        // A copy whose restore runs is made at its last piece: under `group`
+        // the home entry that makes it may come first.
+        let at = wire::num::ix(u32::from(key.1));
+        self.restoring.iter_mut().filter(|r| r.resource == Some(key.0)).for_each(|r| r.made[at] = true);
         let Some(c) = self.copies.get_mut(&key) else { return };
         if self.dials.members_vote || c.log.last() > 0 || !c.config.voters.is_empty() || !c.config.learners.is_empty() {
             return;

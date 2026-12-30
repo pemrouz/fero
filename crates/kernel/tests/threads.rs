@@ -1955,6 +1955,35 @@ fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
     }
 }
 
+/// Row 14, a group made while its restore runs (spec/HEAL.md 2.4, "The config"; `growth.5`): under `held`, as on the
+/// disk form, where every open restores (spec/DISK.md 2.3), group 1's thread may take the home entry's records (form
+/// 26), which name this server the group's one voter, before its restore's last piece. The make waits for that piece,
+/// and the copy, its log empty, is then made, this server its one voter. Red on a build that drops the make of a copy
+/// whose restore runs, which left the group with no voter for ever.
+#[test]
+fn row_14_a_group_made_while_its_restore_runs_is_made_at_its_last_piece() {
+    let dials = kernel::Dials { held: true, members_vote: false, ..peers::DIALS };
+    let mut t = T::with(2, dials);
+    t.open(ORDERS_NO, 1, ORDERS);
+    assert!(t.node.copies().all(|(k, _)| k != key_of(ORDERS, 1)), "no copy before the last piece");
+    let me = t.peers.me_id();
+    let founder =
+        wire::system::Member { peer: me, name: [1; 16], disk: [1; 16], address: MEMBERS[0].address, gone: false };
+    let settings =
+        wire::system::Settings { version: 1, options: &[8, 0], hashes: &[7; 16], gate: wire::system::Gate::Open };
+    let f = kernel::found::Founding { founder, settings, version: 1, groups: 2 };
+    let mut records = Vec::new();
+    kernel::found::first_entry(&f, &kernel::found::Seed::none(), &mut records).expect("a founding of two groups");
+    t.form(&Hand::Records { resource: ORDERS_NO, index: 1, records: &records });
+    t.step(NodeIn::Boot { first: 1, last: 0, end: true, rows: &[] });
+    for ms in [2, 60] {
+        t.durable();
+        t.tick(ms);
+    }
+    assert_eq!(t.node.stored_voters(ORDERS_NO, 1), Some(vec![me]), "made at the last piece, this server its voter");
+    assert!(t.view(key_of(ORDERS, 1)).leads, "and it leads, its one voter");
+}
+
 /// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15): two follower threads take one leader frame in part, each
 /// the `APPEND` of its own group. Each tape puts the frame in its pointer form: the list, its own row of its batch by
 /// its own number, and its `APPEND` with that batch left out, which `wire` puts back from the rows, and no byte of the
