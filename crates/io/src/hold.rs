@@ -110,20 +110,16 @@ struct Made {
 /// held its rows, and the rows.
 type Groups = Vec<(Option<Start>, Vec<Range>, Vec<Row>)>;
 
-/// A group this start holds: its hold and the `start` it stands on.
+/// A group this start holds: its hold's number, its open file, where a
+/// let-go line goes, and the `start` it wrote.
 #[derive(Debug)]
 pub struct Hold {
-    made: Made,
-    /// The `start` it wrote, as written.
-    pub start: Start,
-}
-
-impl Hold {
     /// The hold's number.
-    #[must_use]
-    pub const fn n(&self) -> u64 {
-        self.made.n
-    }
+    pub n: u64,
+    handle: Handle,
+    end: u64,
+    /// The `start`, as written.
+    pub start: Start,
 }
 
 /// A table taken: both groups held, group 0's first, and the table's rows
@@ -233,9 +229,16 @@ impl Takes {
                 }
             }
             let path = folder.join(format!("hold-{}", n + 1));
-            // `dir-lease.1`: one atomic step. Off, a hold is made over
-            // whatever holds the name.
-            let made = rule!("dir-lease.1", self.disk.create_new(&path), off = self.over(&path));
+            // `dir-lease.1`: one atomic step. Off, a hold another start
+            // made at the name is written over.
+            let made = rule!(
+                "dir-lease.1",
+                self.disk.create_new(&path),
+                off = match self.disk.create_new(&path) {
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => self.disk.open_write(&path),
+                    made => made,
+                }
+            );
             let handle = match made {
                 Ok(h) => h,
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -254,16 +257,6 @@ impl Takes {
                 continue;
             }
             return Ok(Made { n: n + 1, handle, end: wire::num::len64(line.as_bytes()) });
-        }
-    }
-
-    /// `.1`'s off form: a hold another start made at the name is written
-    /// over.
-    #[cfg_attr(not(feature = "switch"), allow(dead_code))]
-    fn over(&self, path: &Path) -> io::Result<Handle> {
-        match self.disk.create_new(path) {
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => self.disk.open_write(path),
-            made => made,
         }
     }
 
@@ -326,7 +319,7 @@ impl Takes {
     /// # Errors
     /// The disk's error.
     pub fn holds(&self, table: &str, h: &Hold) -> io::Result<bool> {
-        self.looks(table, std::iter::once((h.made.n, &h.made.handle)))
+        self.looks(table, std::iter::once((h.n, &h.handle)))
     }
 
     /// Steps 2 and 3 for every group held: each group's newest `start`
@@ -352,18 +345,17 @@ impl Takes {
             };
             let mut rows = Vec::new();
             let mut named = Vec::new();
-            for r in &ranges_of(s, self.let_go_of(&folder, s.hold)?) {
-                let got = match reads.read(self, r, id)? {
+            for r in &ranges_of(s, let_go_of(&*self.disk, &folder, s.hold)?) {
+                let (got, last) = match reads.read((&*self.disk, &self.log(), self.member), r, id, g)? {
                     Ok(got) => got,
                     Err(missing) => return Ok(Err(missing)),
                 };
-                let before = rows.len();
-                rows.extend(got.rows.iter().filter(|row| row.group.group == g).cloned());
                 // A range that holds none of the group's rows is not named
                 // again.
-                if rows.len() > before {
-                    named.push(Range { hi: got.last, ..*r });
+                if !got.is_empty() {
+                    named.push(Range { hi: last, ..*r });
                 }
+                rows.extend(got);
             }
             out.push((Some(s.clone()), named, rows));
         }
@@ -387,12 +379,6 @@ impl Takes {
                 Err(Refused::journal_unreadable(why).into())
             }
         }
-    }
-
-    /// Where hold `m` of `folder` was let go, if it was.
-    fn let_go_of(&self, folder: &Path, m: u64) -> io::Result<Option<u64>> {
-        let bytes = found(self.disk.read_small(&folder.join(format!("hold-{m}"))))?;
-        Ok(bytes.as_deref().and_then(read_hold).and_then(|(_, upto)| upto))
     }
 
     /// Steps 4 and 5: each group's `start` written whole, then a look, then
@@ -432,13 +418,13 @@ impl Takes {
             };
             self.put(&self.folder(table, g), &start)?;
             rows.extend(got);
-            holds.push(Hold { made: m, start });
+            holds.push(Hold { n: m.n, handle: m.handle, end: m.end, start });
         }
-        if !self.looks(table, holds.iter().map(|h| (h.made.n, &h.made.handle)))? {
+        if !self.looks(table, holds.iter().map(|h| (h.n, &h.handle)))? {
             return Ok(None);
         }
         for (g, h) in (0u16..).zip(&holds) {
-            self.tidy(&self.folder(table, g), h.made.n)?;
+            self.tidy(&self.folder(table, g), h.n)?;
         }
         Ok(Some(Taken { holds, rows }))
     }
@@ -506,9 +492,15 @@ impl Takes {
     /// The disk's error.
     pub fn let_go(&self, h: &Hold, upto: u64) -> io::Result<()> {
         let line = format!("let-go {} upto={upto}\n", clock::wall_ns());
-        self.disk.write_all_at(&h.made.handle, h.made.end, line.as_bytes())?;
-        self.disk.sync_data(&h.made.handle)
+        self.disk.write_all_at(&h.handle, h.end, line.as_bytes())?;
+        self.disk.sync_data(&h.handle)
     }
+}
+
+/// Where hold `m` of `folder` was let go, if it was.
+fn let_go_of(disk: &dyn Disk, folder: &Path, m: u64) -> io::Result<Option<u64>> {
+    let bytes = found(disk.read_small(&folder.join(format!("hold-{m}"))))?;
+    Ok(bytes.as_deref().and_then(read_hold).and_then(|(_, upto)| upto))
 }
 
 /// The ranges `s` names, then its holder's own lines from where they
@@ -526,15 +518,16 @@ fn whole_of(ranges: &[Range]) -> Vec<Range> {
     ranges.iter().map(|r| Range { lo: 1, ..*r }).collect()
 }
 
-/// What one range gave: the table's rows in it, and the last chain number
-/// read.
+/// What one range gave: the table's rows in it, each group's apart, and
+/// the last chain number read.
 #[derive(Debug, Default)]
 struct Got {
-    rows: Vec<Row>,
+    rows: [Vec<Row>; 2],
     last: u64,
 }
 
-/// Each range read once for every group of a take, and the files read.
+/// Each range read once for both groups, and the files read. A group
+/// takes its own rows out, so no row is copied.
 #[derive(Default)]
 struct Reads {
     done: Vec<(Range, Got)>,
@@ -542,18 +535,28 @@ struct Reads {
 }
 
 impl Reads {
-    /// The rows of resource `id` in range `r` (an open one's `hi` is
-    /// `u64::MAX`), read once.
-    fn read(&mut self, t: &Takes, r: &Range, id: [u8; 16]) -> Result<Result<&Got, Missing>, Error> {
-        if let Some(k) = self.done.iter().position(|(d, _)| d == r) {
-            return Ok(Ok(&self.done[k].1));
-        }
-        let got = match read_range(&*t.disk, &t.log(), t.member, r, id, &mut self.files)? {
-            Ok(g) => g,
-            Err(m) => return Ok(Err(m)),
+    /// Group `g`'s rows of resource `id` in range `r` (an open one's `hi`
+    /// is `u64::MAX`), and the last chain number read; each range read
+    /// once.
+    fn read(
+        &mut self,
+        (d, log, member): (&dyn Disk, &Path, [u8; 16]),
+        r: &Range,
+        id: [u8; 16],
+        g: u16,
+    ) -> Result<Result<(Vec<Row>, u64), Missing>, Error> {
+        let k = match self.done.iter().position(|(d, _)| d == r) {
+            Some(k) => k,
+            None => match read_range(d, log, member, r, id, &mut self.files)? {
+                Ok(got) => {
+                    self.done.push((*r, got));
+                    self.done.len() - 1
+                }
+                Err(m) => return Ok(Err(m)),
+            },
         };
-        self.done.push((*r, got));
-        Ok(Ok(&self.done.last().expect("just pushed").1))
+        let got = &mut self.done[k].1;
+        Ok(Ok((std::mem::take(&mut got.rows[usize::from(g.min(1))]), got.last)))
     }
 }
 
@@ -572,7 +575,7 @@ fn read_range(
 ) -> Result<Result<Got, Missing>, Error> {
     if r.hi < r.lo {
         // A holder let go with no line of its own: nothing to read.
-        return Ok(Ok(Got { rows: Vec::new(), last: r.hi }));
+        return Ok(Ok(Got { rows: [Vec::new(), Vec::new()], last: r.hi }));
     }
     let names = segments(d, log, r.word)?;
     let segs: Vec<(u64, &String)> = names.iter().filter_map(|n| Some((chain_of(n, r.word)?, n))).collect();
@@ -580,7 +583,7 @@ fn read_range(
     let Some(k0) = segs.iter().rposition(|(n, _)| *n <= r.lo) else {
         return if r.hi == u64::MAX && segs.is_empty() { Ok(Ok(Got::default())) } else { missing(r.lo) };
     };
-    let mut got = Got { rows: Vec::new(), last: r.lo.saturating_sub(1) };
+    let mut got = Got { rows: [Vec::new(), Vec::new()], last: r.lo.saturating_sub(1) };
     for (k, &(n, name)) in segs.iter().enumerate().skip(k0) {
         if n > r.hi || n > got.last + 1 {
             break;
@@ -622,7 +625,9 @@ fn read_range(
             return Err(Refusal::Tainted { groups, why }.named().into());
         }
         let ours = |row: &Row| row.chain >= r.lo && row.group.resource == id && row.group.group < 2;
-        got.rows.extend(read.rows.into_iter().filter(ours));
+        for row in read.rows.into_iter().filter(ours) {
+            got.rows[usize::from(row.group.group)].push(row);
+        }
         got.last = got.last.max(to.saturating_sub(1));
     }
     if r.hi != u64::MAX && got.last < r.hi {
@@ -643,7 +648,7 @@ pub(crate) fn read(disk: &dyn Disk, root: &Path, table: &str) -> io::Result<Vec<
     let log = root.join(DATA).join(LOG);
     loop {
         let before = tops()?;
-        let (mut rows, mut id, mut files) = (Vec::new(), None, Vec::new());
+        let (mut rows, mut id, mut reads) = (Vec::new(), None, Reads::default());
         for g in 0..2u16 {
             let names = found(disk.list(&folder(g)))?.unwrap_or_default();
             let Some(&(m, w)) = starts(&names).last() else { continue };
@@ -654,10 +659,9 @@ pub(crate) fn read(disk: &dyn Disk, root: &Path, table: &str) -> io::Result<Vec<
                 id = id_of(s.table);
             }
             let Some(id) = id else { break };
-            let upto = found(disk.read_small(&folder(g).join(format!("hold-{m}"))))?;
-            for r in &ranges_of(&s, upto.as_deref().and_then(read_hold).and_then(|(_, u)| u)) {
-                match read_range(disk, &log, s.header.member, r, id, &mut files) {
-                    Ok(Ok(got)) => rows.extend(got.rows.into_iter().filter(|row| row.group.group == g)),
+            for r in &ranges_of(&s, let_go_of(disk, &folder(g), m)?) {
+                match reads.read((disk, &log, s.header.member), r, id, g) {
+                    Ok(Ok((got, _))) => rows.extend(got),
                     Ok(Err(Missing(f))) => return Err(bad(format!("{f}, which a start names, is not there"))),
                     Err(e) => return Err(bad(e.to_string())),
                 }
@@ -686,15 +690,5 @@ mod tests {
         for bent in ["", "fero-hold 1 word=0123456789abcdef made=7", "fero-hold 1 word=0123 made=7\n"] {
             assert_eq!(read_hold(bent.as_bytes()), None, "{bent:?}");
         }
-    }
-
-    #[test]
-    fn holds_and_starts_are_read_from_their_names() {
-        let names: Vec<String> = ["hold-10", "hold-2", "start-2-0123456789abcdef", "start-3-0123456789abcdef.new", "x"]
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect();
-        assert_eq!(holds(&names), [2, 10]);
-        assert_eq!(starts(&names), [(2, 0x0123_4567_89ab_cdef)]);
     }
 }

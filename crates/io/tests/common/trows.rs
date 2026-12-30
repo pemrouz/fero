@@ -81,7 +81,7 @@ fn names(root: &Path, g: u16) -> Vec<String> {
 }
 
 fn numbers(t: &Taken) -> Vec<u64> {
-    t.holds.iter().map(|h| h.n()).collect()
+    t.holds.iter().map(|h| h.n).collect()
 }
 
 /// A record of this process in `data/log/` for `word`: a live start.
@@ -216,7 +216,7 @@ fn beaten(plant: u64) -> Result<(Option<bool>, u64), String> {
         })
         .map_err(|e| format!("a take: {e}"))?;
     check!(planted.load(Ordering::Acquire), "no hold was planted");
-    let n = t.holds[0].n();
+    let n = t.holds[0].n;
     Ok((started.into_inner().unwrap_or_else(PoisonError::into_inner), n))
 }
 
@@ -292,4 +292,51 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() -> Re
     check!(broken.as_ref().is_err_and(|e| e.to_string().contains("broken")), "the table is not broken: {broken:?}");
     check!(root::read(&RealDisk, r, TABLE).is_err(), "the reader with no server reads a table whose file is gone");
     Ok(())
+}
+
+/// The take's time over a log of about 64 MiB of one table's rows (DISK
+/// 2.3, the take against today's restart): entries with an empty batch,
+/// each checked under its checksum as boot checks it, the two groups in
+/// turn. Each round a new server start takes the table from the last one,
+/// let go; the page cache is warm. The times in microseconds: each
+/// take's, then each read with no server's.
+pub fn timed_take_of_64_mib(rounds: u64) -> (Vec<u64>, Vec<u64>) {
+    let root = Scratch::new();
+    let r = root.path();
+    let a = takes(r, 0xa, Arc::new(RealDisk));
+    let mut ta = take(&a).expect("a take");
+    a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).expect("a mark");
+    let mut out = Vec::new();
+    put_segment(&mut out, &Segment { header: Header { epoch: 0xa, member: MEMBER }, first: 1, reserve: false });
+    let (mut chain, mut index) = (1u64, [0u64; 2]);
+    while out.len() < 64 << 20 {
+        let g = u16::try_from(chain % 2).unwrap_or(0);
+        index[usize::from(g)] += 1;
+        let mut batch = Vec::new();
+        wire::batch::begin(&mut batch);
+        let head = wire::batch::Head { resource: ID, group: g, term: 1, base: index[usize::from(g)], time: 1 };
+        wire::batch::seal(&mut batch, &head, 0).expect("a batch");
+        let e = Entry { index: index[usize::from(g)], term: 1, batch: Some(&batch) };
+        put_entry(&mut out, chain, &Group { resource: ID, group: g }, &e);
+        chain += 1;
+    }
+    let log = r.join("data").join("log");
+    fs::create_dir_all(&log).expect("data/log");
+    fs::write(log.join("000000000000000a-1"), &out).expect("a segment");
+    let_go(&a, &ta, chain - 1).expect("a let-go");
+    let (mut taking, mut reading) = (Vec::new(), Vec::new());
+    let us = |at: std::time::Instant| u64::try_from(at.elapsed().as_micros()).unwrap_or(u64::MAX);
+    for word in (0xb..).take(usize::try_from(rounds).unwrap_or(0)) {
+        let t = takes(r, word, Arc::new(RealDisk));
+        let at = std::time::Instant::now();
+        let got = take(&t).expect("a take");
+        taking.push(us(at));
+        assert_eq!(got.rows.len(), usize::try_from(chain - 1).unwrap_or(0), "every row read");
+        let_go(&t, &got, 0).expect("a let-go");
+        let at = std::time::Instant::now();
+        let read = root::read(&RealDisk, r, TABLE).expect("a read");
+        reading.push(us(at));
+        assert_eq!(read.len(), got.rows.len());
+    }
+    (taking, reading)
 }

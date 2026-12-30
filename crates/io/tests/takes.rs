@@ -46,3 +46,17 @@ fn a_start_outlives_a_power_cut_after_the_take() {
 fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() {
     row("a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table");
 }
+
+/// Timed, so not in the quick set: `cargo test -p io --release --test
+/// takes -- --ignored --nocapture` under the perf lock.
+#[test]
+#[ignore = "timed"]
+fn a_take_of_64_mib_of_log_timed() {
+    let (mut take, mut read) = common::trows::timed_take_of_64_mib(11);
+    take.sort_unstable();
+    read.sort_unstable();
+    let ms = |us: u64| format!("{}.{}", us / 1000, us % 1000 / 100);
+    let line = |t: &[u64]| format!("median {} ms ({} to {})", ms(t[t.len() / 2]), ms(t[0]), ms(t[t.len() - 1]));
+    let said = format!("take of 64 MiB: {}; read with no server: {}\n", line(&take), line(&read));
+    let _ = std::io::Write::write_all(&mut std::io::stderr(), said.as_bytes());
+}
