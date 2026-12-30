@@ -38,13 +38,13 @@ import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
 import { isFn } from './lens.ts'
-import { AGAIN_MS, type Net } from './net.ts'
+import { AGAIN_MS, type Net, Timers } from './net.ts'
 import { Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
 import { callbackOf } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
-import { getArgs } from './get.ts'
+import { VERSIONED, aborted, getArgs } from './get.ts'
 import { runSetFn, setFnAtIssue } from './setfn.ts'
 import { FeroError, refused } from './error.ts'
 
@@ -107,6 +107,7 @@ export class Client {
   readonly #fault: (link: number, e: unknown) => void
   #woken = false
   #now: number
+  readonly #timers = new Timers()
   readonly #links: Links
   /** The lookups of each resource opened with no `hosts` (find.ts). */
   readonly #finder: Finder
@@ -158,6 +159,7 @@ export class Client {
       moved: (res) => { this.#behind.moved(res) },
       lined: (reader) => this.#attempts.lined(reader),
       whenShort: () => this.#attempts.whenShort(),
+      after: (ms, fire) => this.#timers.add(this.#now + ms, fire),
     }
     this.#net = net
     const lineWait = opts.lineWait ?? 0
@@ -331,7 +333,7 @@ export class Client {
     runSetFn(name, text, path.length > 0, fn, {
       read: () => {
         if (res.closed || holder?.closed === true) return Promise.reject(refused('closed', name, { key: text, detail: 'set(fn) on a closed handle' }))
-        return this.reads.get(res, rows, path, true)
+        return this.reads.get(res, rows, path, VERSIONED)
       },
       wait: (current, go, stop) => this.#behind.add({ res: name, slot: slotOfStep(row), row, at: current, go, fn: { holder, stop } }),
       write: (value, cond, told) => {
@@ -471,7 +473,9 @@ export class Client {
     if (opts instanceof FeroError) return Promise.reject(opts)
     const key = readKey(res.name, steps)
     if (key instanceof FeroError) return Promise.reject(key)
-    return this.reads.get(res, key.rows, key.path, opts.version)
+    // A signal that has aborted ends the read before anything is sent (spec/READS.md pick 7).
+    if (opts.signal?.aborted === true) return Promise.reject(aborted(res.name, [...key.rows, ...key.path], opts.when !== null, null))
+    return this.reads.get(res, key.rows, key.path, opts)
   }
 
   /**
@@ -689,7 +693,7 @@ export class Client {
    * client only on a wake ticks it then too (the server page's 2.12).
    */
   due(): number | null {
-    const at = soonest(this.#lease?.due ?? null, this.#attempts.nextWait())
+    const at = soonest(soonest(this.#lease?.due ?? null, this.#attempts.nextWait()), this.#timers.next())
     return this.#finds ? soonest(at, this.#finder.next()) : at
   }
 
@@ -712,6 +716,7 @@ export class Client {
       else this.#leaseWrite(due)
     }
     this.#attempts.tick()
+    this.#timers.tick(this.#now)
     if (this.#links.tick() || this.#due()) this.#poke()
   }
 

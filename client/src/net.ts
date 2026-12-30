@@ -39,4 +39,40 @@ export interface Net {
   lined(reader: unknown): boolean
   /** Resolves once the queue's line is short. */
   whenShort(): Promise<void>
+  /** Runs `fire` at the first tick `ms` from now, unless the drop it gives is called first. */
+  after(ms: number, fire: () => void): () => void
+}
+
+/** A deadline: `fire` runs at the first tick at or past `at`. */
+interface Timer { readonly at: number, readonly fire: () => void }
+
+/**
+ * The client's deadlines, a `get()`'s timeout among them (spec/READS.md pick 7), on its ticks:
+ * the host's timers stay in world.ts. Few are ever set at once, so a set and a walk serve.
+ */
+export class Timers {
+  readonly #all = new Set<Timer>()
+
+  add(at: number, fire: () => void): () => void {
+    const t = { at, fire }
+    this.#all.add(t)
+    return () => { this.#all.delete(t) }
+  }
+
+  /** The soonest deadline, or null. */
+  next(): number | null {
+    let at: number | null = null
+    for (const t of this.#all) if (at === null || t.at < at) at = t.at
+    return at
+  }
+
+  /** Each deadline at or before `now` runs, dropped first. */
+  tick(now: number): void {
+    if (this.#all.size === 0) return
+    for (const t of [...this.#all]) {
+      if (t.at > now) continue
+      this.#all.delete(t)
+      t.fire()
+    }
+  }
 }

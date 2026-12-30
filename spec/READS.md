@@ -11,7 +11,8 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 - a cursor's text of another resource, or of another incarnation of it than the open learned, is `bad-cursor` (`positions.ts`, under `subscribe.35`'s marker; pick 21);
 - a server's own main thread asks a fresh point (call 9, server DESIGN 2.13);
 - a one-time read follows `END moved` to its `where`, and `retry` and a lost link to another member (`reads.ts`);
-- `at(...keys)` (`lens.4`), and a step into an array by a name refused `bad-path` where it is read (`lens.6`), by `get()` and by a link, whose `ready` and `closed` reject (pick 23 but the loop's turn).
+- `at(...keys)` (`lens.4`), and a step into an array by a name refused `bad-path` where it is read (`lens.6`), by `get()` and by a link, whose `ready` and `closed` reject (pick 23 but the loop's turn);
+- `get`'s one option reader, `get.ts`'s `getArgs`, with `signal` and `timeout` (pick 7), and `get({ when })` (`get.4`; pick 8 but the linger).
 
 **What each rule needs.** Each id was looked for in the code; where it has no site, nothing of it is built.
 

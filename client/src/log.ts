@@ -41,6 +41,7 @@ import { type Resource } from './opens.ts'
 import { Picture } from './picture.ts'
 import { type Sub, type Subs } from './subs.ts'
 import { READ, textMs } from './write.ts'
+import { isSignal } from './ends.ts'
 
 // ---- The types (API's `changes()`; pick 10's types half) ----
 
@@ -94,9 +95,6 @@ export const creditOf = (resource: string, v: unknown): number | FeroError => {
   if (n !== null && n >= 2 ** 16 && n <= 2 ** 26) return n
   return refused('bad-arg', resource, { detail: `a credit of ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : typeof v}`, hint: 'Give credit as a size from 64KB to 64MB, such as \'1MB\': 1KB is 1,024 bytes.' })
 }
-
-/** An `AbortSignal`, by its shape. */
-const isSignal = (v: unknown): v is Stop => typeof (v as Stop | null)?.aborted === 'boolean' && typeof (v as Stop).addEventListener === 'function'
 
 /** Whether `v` is a `Closes`: a Node or `ws` socket, listened to by `once`, or a browser WebSocket, by its events. */
 const isCloses = (v: unknown): boolean => {

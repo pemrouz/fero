@@ -31,7 +31,7 @@ import { type Store, freeze, store as newStore } from './data.ts'
 import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
 import { type Entry, type Folder, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
 import { type Callback, type Handle, type LinkSource, LiveLink } from './connect.ts'
-import { NAMED, answersHere, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
+import { type GetOpts, NAMED, aborted, answersHere, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
 import { fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
 import { type Net } from './net.ts'
@@ -116,6 +116,9 @@ interface Read {
   readonly ok: (v: unknown) => void
   readonly err: (e: unknown) => void
 }
+
+/** A marker's body that holds no state, so asking it makes nothing. */
+const on = (): boolean => true
 
 /** What a subscription serves: a selection, or a one-time read. */
 export type Served = Whole | Part | Read
@@ -422,17 +425,27 @@ export class Reads {
 
   // ---- get (2.9) ----
 
-  /** A one-time read of `rows` at `path`; on the root, every row. With `version`, the row's version beside the value (`get.3`). */
-  get(rows: readonly string[], path: readonly Step[], version: boolean): Promise<unknown> {
+  /**
+   * A one-time read of `rows` at `path`; on the root, every row. With `version`, the row's version
+   * beside the value (`get.3`); with `when`, a wait (`get.4`); a wait ends at its `signal` or its
+   * `timeout` (spec/READS.md pick 7).
+   */
+  get(rows: readonly string[], path: readonly Step[], opts: GetOpts): Promise<unknown> {
     const { routes } = this.res
     // An open resolves once the layout is learned (`open.2`), so only that rule's off form gets here.
     if (routes === null) return Promise.reject(refused('not-ready', this.name, { detail: 'get() before the resource\'s layout is known', hint: 'Wait for open() to resolve, then read.' }))
+    // Off, a when is not waited for: the value is read once.
+    if (opts.when !== null && rule('get.4', on, false)) return this.#when(rows, path, opts.when, opts)
+    const { version } = opts
     const store = this.#store
     if (rows.length === 0) {
       const now = this.#rootRead()
       if (now === 'answer') return Promise.resolve(everyRow(store))
       if (now !== 'wait') return Promise.reject(notHeld(this.name, now.stopped))
-      return new Promise<unknown>((ok, err) => { this.#waiting.push({ ok, err }) })
+      return new Promise<unknown>((ok, err) => {
+        const x = this.#ends(opts, [], false, () => { this.#waiting.splice(this.#waiting.indexOf(x), 1) }, ok, err)
+        this.#waiting.push(x)
+      })
     }
     const key = rows[0] as string
     const slot = slotOfText(key)
@@ -449,9 +462,76 @@ export class Reads {
     // CL6's count: a trip for a row held is one too many.
     if (held) this.#net.tally.heldTrips++
     return new Promise<unknown>((ok, err) => {
-      const read: Read = { kind: 'read', reads: this, key, slot, path, version, ok, err }
+      const ends = this.#ends(opts, [key, ...path], false, () => {
+        const s = this.#onetime.get(read)
+        if (s !== undefined) this.#subs.close(s, 'ended', true)
+        this.#onetime.delete(read)
+        this.#net.poke()
+      }, ok, err)
+      const read: Read = { kind: 'read', reads: this, key, slot, path, version, ok: ends.ok, err: ends.err }
       this.#onetime.set(read, this.#subs.open(read, routes.groupOf(slot)))
       this.#net.poke()
+    })
+  }
+
+  /**
+   * A wait's ends (spec/READS.md pick 7): `ok` and `err` as given, and with a `signal` or a
+   * `timeout`, an end at either, which lets go of what the wait holds (`drop`) and rejects
+   * `aborted`. Settled either way, its listener and its timer are dropped.
+   */
+  #ends<T>(opts: GetOpts, key: readonly Step[], when: boolean, drop: () => void, ok: (v: T) => void, err: (e: unknown) => void): { ok: (v: T) => void, err: (e: unknown) => void } {
+    const { signal, timeout } = opts
+    if (signal === null && timeout === null) return { ok, err }
+    let off = (): void => {}
+    const end = (ms: number | null): void => {
+      off()
+      drop()
+      err(aborted(this.name, key, when, ms))
+    }
+    const onAbort = (): void => { end(null) }
+    signal?.addEventListener('abort', onAbort)
+    const untime = timeout === null ? null : this.#net.after(timeout, () => { end(timeout) })
+    off = () => {
+      off = () => {}
+      signal?.removeEventListener('abort', onAbort)
+      untime?.()
+    }
+    return { ok: (v) => { off(); ok(v) }, err: (e) => { off(); err(e) } }
+  }
+
+  /**
+   * `get({ when: test })` (`get.4`; spec/READS.md pick 8): a link on the lens, so it shares its
+   * selection's `SUB`, whose callback calls the test where the state rule gives the lens a change
+   * (pick 11), as a callback's call is made. The first truthy answer resolves with that value (the
+   * root's rows, once) and lets go; a throw rejects with it; an end of the link not its own, a
+   * close's, rejects `closed`, or with the link's reason (a name into an array, `lens.6`).
+   */
+  #when(rows: readonly string[], path: readonly Step[], test: (v: unknown) => unknown, opts: GetOpts): Promise<unknown> {
+    return new Promise<unknown>((ok, err) => {
+      let h: Handle | null = null
+      let done = false
+      const ends = this.#ends(opts, [...rows, ...path], true, () => { done = true; h?.disconnect() }, ok, err)
+      // The answer is made before the link lets go, which may prune the rows it held.
+      const fin = (go: () => void): void => {
+        if (done) return
+        done = true
+        go()
+        h?.disconnect()
+      }
+      h = this.connect(rows, path, (v) => {
+        if (done) return
+        let pass: unknown
+        try {
+          pass = test(v)
+        } catch (e) {
+          return fin(() => { ends.err(e) })
+        }
+        if (pass) fin(() => { ends.ok(rows.length === 0 ? everyRow(this.#store) : v) })
+      })
+      h.closed.then(
+        () => { fin(() => { ends.err(refused('closed', this.name, { key: [...rows, ...path].map(String), detail: 'close() while get({ when }) waited' })) }) },
+        (e: unknown) => { fin(() => { ends.err(e) }) },
+      )
     })
   }
 

@@ -7,6 +7,7 @@ import { AGAIN_MS } from '../src/net.ts'
 import { BAD_CURSOR, EXPIRED, MOVED, RETRY, VIEW_TOO_BIG } from '../src/codec/code.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { FeroError } from '../src/error.ts'
+import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { Writer } from '../src/codec/num.ts'
 import { ONE_READ, PARTITION, STATE, putSnap } from '../src/codec/flow.ts'
 import { versionText } from '../src/codec/version.ts'
@@ -225,43 +226,218 @@ test('C2: get({ version: true }) on a row not held: one SUB of selector 3, and t
   assert.equal(s.faults.length, 0)
 })
 
-test('C3: get()\'s other arguments, and { version: true } on the root, are bad-arg where called, and nothing is sent (spec/SURFACE.md 5.5 pick 3)', async () => {
+// ---- Its options (spec/READS.md picks 7 and 8, test C2; get.4) ----
+
+/** The error a promise rejects with; it fails the test where the promise resolves. */
+const rejection = async (p: unknown): Promise<FeroError> => {
+  const e = await Promise.resolve(p).then(() => null, (x: unknown) => x)
+  assert.ok(e instanceof FeroError, String(e))
+  return e
+}
+
+test('C2 the option reader: a plain object of version, fresh, when, signal and timeout, each of its one form; anything else is bad-arg where called, and nothing is sent (spec/READS.md pick 7)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
   const w = f.data.connect()
   await w.ready
   const subs = s.subs.length
   const drains = s.drains.length
-  const fails = async (p: unknown): Promise<FeroError> => {
-    const e = await Promise.resolve(p).then(() => null, (x: unknown) => x)
-    assert.ok(e instanceof FeroError, String(e))
-    return e
-  }
+  const fn = (): boolean => true
+  const signal = new AbortController().signal
   const getter = Object.defineProperty({}, 'version', { get: () => true, enumerable: true })
   // Not a plain object, or a version hidden: each looks like { version: true } and is not it.
   const inherits = Object.create({ fresh: true }, { version: { value: true, enumerable: true } })
   const hidden = Object.defineProperty({}, 'version', { value: true })
   const made = new (class Opts { version = true })()
-  const odd = [[{ fresh: true }], [{ when: 'x' }], [{ version: false }], [{}], [{ version: true, fresh: true }], [{ version: 1 }],
-    [{ version: true }, 2], [{ version: 'true' }], [getter], [{ version: true, [Symbol('s')]: 1 }], [[true]], [true],
-    [inherits], [hidden], [made]]
-  for (const args of odd) {
-    const e = await fails(f.data[K].get(...args))
+  const odd: [unknown[], RegExp][] = [
+    [[{ when: 'x' }], /when/], [[{ when: f.data[K] }], /when/], [[{ version: false }], /version/], [[{ version: 1 }], /version/],
+    [[{ version: 'true' }], /version/], [[{ fresh: false }], /fresh/], [[{ signal: {} }], /signal/], [[{ signal: true }], /signal/],
+    [[{ timeout: -1 }], /timeout/], [[{ timeout: 0 }], /timeout/], [[{ timeout: 'soon' }], /timeout/], [[{ timeout: NaN }], /timeout/],
+    [[{ when: fn, version: true }], /when/], [[{ when: fn, fresh: true }], /when/], [[{ at: 1 }], /takes/], [[{ x: 1 }], /takes/],
+    [[{ version: true }, 2], /one options object/], [[getter], /takes/], [[{ version: true, [Symbol('s')]: 1 }], /takes/], [[[true]], /one options object/],
+    [[true], /one options object/], [[5], /one options object/], [[inherits], /one options object/], [[hidden], /takes/], [[made], /one options object/],
+  ]
+  for (const [args, hint] of odd) {
+    const e = await rejection(f.data[K].get(...args))
     assert.equal(e.code, 'bad-arg', String(args))
-    assert.match(e.hint, /\{ version: true \}/, 'the hint names the one option built')
+    assert.match(e.hint, hint, `${String(args)}: ${e.hint}`)
   }
-  const root = await fails(f.data.get({ version: true }))
+  // fresh is A7b's: until then a not-built refusal.
+  const fresh = await rejection(f.data[K].get({ fresh: true }))
+  assert.equal(fresh.code, 'bad-arg')
+  assert.match(fresh.hint, /not built yet/)
+  // The root's version is refused for good (SURFACE 7.3 item 44's lean), its hint naming a row's.
+  const root = await rejection(f.data.get({ version: true }))
   assert.equal(root.code, 'bad-arg')
-  assert.match(root.hint, /a row's lens/)
-  // Not built yet on the root, in 2.11's words: the hint makes no rule of it.
-  assert.match(root.hint, /on the root it is not built yet\.$/)
-  assert.doesNotMatch(root.hint, /has none/)
+  assert.match(root.hint, /a row's lens, get\(\{ version: true \}\)/)
+  assert.doesNotMatch(root.hint, /not built/)
   assert.equal(s.subs.length, subs, 'no SUB')
   assert.equal(s.drains.length, drains, 'nothing sent')
+  // Each option's one form is taken.
   assert.deepEqual(await f.data[K].get(undefined), { n: 1 }, 'undefined is no argument, as before')
   const bare = Object.assign(Object.create(null), { version: true })
-  assert.equal((await f.data[K].get(bare)).version, versionText(0, 1), 'a plain object with no prototype is { version: true }')
-  assert.deepEqual(await f.data.get(), { [K]: { n: 1 } })
+  assert.equal((await f.data[K].get(bare)).version, versionText(0, 1), 'a plain object with no prototype')
+  assert.deepEqual(await f.data[K].get({ signal, timeout: '5s' }), { n: 1 })
+  assert.deepEqual(await f.data[K].get({ timeout: 10 }), { n: 1 })
+  assert.equal((await f.data[K].get({ version: true, signal, timeout: '1m' })).version, versionText(0, 1))
+  assert.deepEqual(await f.data[K].get({ when: fn, signal, timeout: 50 }), { n: 1 })
+  assert.deepEqual(await f.data.get({ signal }), { [K]: { n: 1 } })
+  assert.deepEqual(await f.data.get({ when: fn }), { [K]: { n: 1 } })
+  assert.deepEqual(s.faults, [])
+})
+
+test('C2 a signal that has aborted rejects aborted at the call, and nothing is sent: a row not held, the root, a when (spec/READS.md pick 7)', async () => {
+  const { s, f } = await start()
+  const ac = new AbortController()
+  ac.abort()
+  const subs = s.subs.length
+  for (const p of [f.data[K].get({ signal: ac.signal }), f.data[K].n.get({ signal: ac.signal, version: true }), f.data.get({ signal: ac.signal }), f.data[K].get({ when: () => true, signal: ac.signal })]) {
+    const e = await rejection(p)
+    assert.equal(e.code, 'aborted')
+    assert.match(e.message, /signal/)
+  }
+  await settle()
+  assert.equal(s.subs.length, subs, 'no SUB')
+})
+
+test('C2 a one-time read that waits ends at its signal or its timeout, aborted, and its SUB ends; a root read that waits too; the client asks a tick at the timeout (spec/READS.md pick 7)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.auto.subs = false
+  const ac = new AbortController()
+  const a = f.data[K].get({ signal: ac.signal })
+  await settle()
+  const sa = subOf(s, ONE_READ, K)
+  ac.abort()
+  const ea = await rejection(a)
+  assert.equal(ea.code, 'aborted')
+  assert.deepEqual(ea.key, [K])
+  await settle()
+  assert.ok(s.ends.some((e) => e.link === sa.link && e.end.sub === sa.sub.sub), 'its SUB ended')
+  const t0 = s.now
+  const b = f.data[K].n.get({ timeout: '2s' })
+  await settle()
+  const sb = s.subs.at(-1) as ServerSub
+  assert.equal(s.client.due(), t0 + 2000, 'a tick asked at the timeout')
+  s.tick(1999)
+  assert.equal(await settled(b), false, 'not before')
+  s.tick(1)
+  const eb = await rejection(b)
+  assert.equal(eb.code, 'aborted')
+  assert.match(eb.message, /2000 ms/)
+  await settle()
+  assert.ok(s.ends.some((e) => e.link === sb.link && e.end.sub === sb.sub.sub), 'its SUB ended')
+  assert.equal(s.client.due() === t0 + 2000, false, 'its tick is dropped')
+  // An answer after the end changes nothing; a later get goes on as before.
+  s.answer(sb)
+  await settle()
+  s.auto.subs = true
+  assert.equal(await f.data[K].n.get({ timeout: 50 }), 1)
+  // The root, waiting for the whole to reach this process's floor.
+  const { s: r, f: g } = await start()
+  r.put({ [K]: { n: 1 } })
+  const all = g.data.connect()
+  await all.ready
+  r.auto.deltas = false
+  // Its ack raises the floor; the whole's DELTA does not come, so the write and the read wait.
+  void g.set([K, 'n'], 2)
+  await settle()
+  const c = g.data.get({ timeout: 100 })
+  const d = new AbortController()
+  const e2 = g.data.get({ signal: d.signal })
+  await settle()
+  assert.equal(await settled(c), false, 'it waits for the floor')
+  d.abort()
+  assert.equal((await rejection(e2)).code, 'aborted')
+  r.tick(100)
+  assert.equal((await rejection(c)).code, 'aborted')
+  assert.deepEqual(s.faults, [])
+})
+
+test('C2 get({ when }): the test at ready, then at each commit that changes the lens, never for one beside it; its first true resolves with that value and lets go; it shares a link\'s SUB (get.4; spec/READS.md pick 8)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1, m: 1 } })
+  const link = f.data[K].connect()
+  await link.ready
+  const subs = s.subs.length
+  const seen: unknown[] = []
+  const p = f.data[K].n.get({ when: (v: unknown) => { seen.push(v); return (v as number) >= 3 } })
+  await settle()
+  assert.deepEqual(seen, [1], 'at ready')
+  assert.equal(s.subs.length, subs, 'the link\'s SUB, shared')
+  await f.set([K, 'm'], 2)
+  await settle()
+  assert.deepEqual(seen, [1], 'a commit beside the lens: no call')
+  await f.set([K, 'n'], 2)
+  await f.set([K, 'n'], 3)
+  assert.equal(await p, 3)
+  assert.deepEqual(seen, [1, 2, 3])
+  await f.set([K, 'n'], 4)
+  await settle()
+  assert.deepEqual(seen, [1, 2, 3], 'let go: no call after')
+  // True at ready: no wait. With no link before it, its own SUB, ended once it lets go.
+  const { s: t, f: g } = await start()
+  t.put({ [K]: { n: 5 } })
+  const before = t.subs.length
+  assert.deepEqual(await g.data[K].get({ when: (v: Record<string, number>) => v.n === 5 }), { n: 5 })
+  assert.equal(t.subs.length, before + 1, 'one SUB')
+  await settle()
+  const ss = t.subs.at(-1) as ServerSub
+  assert.ok(t.ends.some((e) => e.link === ss.link && e.end.sub === ss.sub.sub), 'let go: its SUB ended')
+  // The root's value is every row.
+  assert.deepEqual(await g.data.get({ when: (all: Record<string, unknown>) => K in all }), { [K]: { n: 5 } })
+  assert.deepEqual(s.faults, [])
+  assert.deepEqual(s.printed, [])
+})
+
+test('C2 get({ when }) ends: a test that throws rejects with its throw; a timeout or a signal rejects aborted; a close rejects closed; a name into an array bad-path; each lets go (get.4; spec/READS.md picks 8, 23)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1, items: [1, 2] } })
+  const boom = new Error('boom')
+  let calls = 0
+  const thrown = await f.data[K].n.get({ when: () => { calls++; throw boom } }).then(() => null, (e: unknown) => e)
+  assert.equal(thrown, boom, 'its own throw')
+  await f.set([K, 'n'], 2)
+  await settle()
+  assert.equal(calls, 1, 'let go')
+  const t0 = s.now
+  const late = f.data[K].n.get({ when: () => false, timeout: '1s' })
+  await settle()
+  assert.equal(s.client.due(), t0 + 1000)
+  s.tick(1000)
+  const el = await rejection(late)
+  assert.equal(el.code, 'aborted')
+  assert.match(el.message, /get\(\{ when \}\) waited past its timeout of 1000 ms/)
+  const ac = new AbortController()
+  const stopped = f.data[K].get({ when: () => false, signal: ac.signal })
+  await settle()
+  ac.abort()
+  assert.equal((await rejection(stopped)).code, 'aborted')
+  const named = await rejection(f.data[K].items.length.get({ when: () => true }))
+  assert.equal(named.code, 'bad-path')
+  await settle()
+  assert.equal(s.subs.filter((x) => x.sub.selector === PARTITION && !x.ended).length, 0, 'every SUB let go')
+  const open = f.data[K].get({ when: () => false })
+  await settle()
+  await f.close()
+  const ec = await rejection(open)
+  assert.equal(ec.code, 'closed')
+  assert.match(ec.message, /close\(\) while get\(\{ when \}\) waited/)
+  assert.deepEqual(s.faults, [])
+  assert.deepEqual(s.printed, [], 'a throw is the test\'s answer, no fault line')
+})
+
+// After the C2 rows that need get.4 on: switchAllOn() turns on a rule that RULE_OFF switched off.
+test('C2 the markers bite: get.4 off, a when is not waited for', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  try {
+    switchOff('get.4')
+    let calls = 0
+    assert.equal(await f.data[K].n.get({ when: () => { calls++; return false } }), 1, 'off: read once')
+    assert.equal(calls, 0)
+    assert.ok(offHits() > 0)
+  } finally { switchAllOn() }
 })
 
 // ---- The floor it carries (positions.2) ----

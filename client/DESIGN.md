@@ -351,7 +351,11 @@ The handle has:
 
 A read that steps into an array by a name, not an index's text (`'01'`, `'-1'` and `'length'` are names), is `bad-path` (`lens.6`): `get()` rejects with it, and a link ends with it, its `ready` and `closed` rejecting, at its picture or at the first commit that makes it so; `value` throws it. A step past an array's end reads `undefined`. A log reader below a row reads such a name as a field.
 
-`get({ version: true })` on a row's or a field's lens gives a frozen `{ value, version }`, or `undefined` with no row (`get.3`). On the root it is `bad-arg`. Two version texts compare with `<` only inside one partition.
+`get({ version: true })` on a row's or a field's lens gives a frozen `{ value, version }`, or `undefined` with no row (`get.3`). On the root it is `bad-arg`: each row has its own version, so the root has no one version to give (SURFACE 7.3 item 44's lean). Two version texts compare with `<` only inside one partition.
+
+**Its options** have one reader, `getArgs` in [get.ts](src/get.ts) (spec/READS.md pick 7): nothing, or a plain object of enumerable data properties named `version`, `fresh`, `when`, `signal` and `timeout`, each left out, `undefined` or its one form: `version: true`; `when` a function; `signal` an `AbortSignal`; `timeout` a Duration, read as a `ttl` is. `when` beside `version` or `fresh` is `bad-arg`, and so is anything else. `{ fresh: true }` is not built yet. A signal that has aborted rejects `aborted` at the call, with nothing sent; one that aborts later, or a timeout that passes, ends a read that waits (its `SUB`, or a root read's wait for the floor) and rejects `aborted`. A timeout is a deadline on the client's ticks, so `due()` names it.
+
+**`get({ when: test })`** (`get.4`; pick 8) is a link on the lens, so it shares a selection's `SUB` with the links there. Its callback calls the test where the state rule gives the lens a change (2.9's `connect`): at the picture, then never for a write beside the lens. The first truthy answer resolves with that value (on the root, its rows once, as `get()` gives them) and lets go, as a last `disconnect()` does. A test that throws rejects with its throw, and prints nothing. Its signal and its timeout reject `aborted`, a `close()` rejects `closed`, and a name into an array `bad-path`. A group that cannot be reached keeps it waiting.
 
 On the root, `get()` gives a plain frozen object of a ready whole's rows, once it is at the floor in every slot. With no ready whole, or with a stopped group behind the floor, it is refused `not-held` and the hint names `connect()`; whether it should scan instead is the owner's (7.3 item 6).
 
@@ -490,7 +494,7 @@ An option or a form that is not built is refused at issue by name, never dropped
 | Code | For |
 |---|---|
 | `config` | an open's keys but `hosts` and `server: false` |
-| `bad-arg` | `get`'s arguments but `{ version: true }` on a row or a field (`get.5`); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; any call option; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
+| `bad-arg` | `get`'s `fresh` (`get.3`'s other half); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; any call option; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
 | `bad-target` | `signal` and `until` on `connect` |
 | `bad-path` | `for await` on a link; a write on the root; a call of the root lens itself; a key of one step where rows have two |
@@ -504,7 +508,7 @@ Not built yet on the live link:
 
 - a loop over a link (`connect.4`), and `signal` and `until` (`link-ends.3`, `link-ends.5`, `connect.10`);
 - `closed` that rejects with the reason when a link stops (`connect.8`, with `connect.7`'s line), and a value that throws once its link has ended (`link-ends.7`): today `value` after `disconnect()` still reads the store;
-- `hold: 'all'` at the open (`open.3`) and `get({ when })` (`get.4`);
+- `hold: 'all'` at the open (`open.3`);
 - the guards that a moved slot needs (`subscribe.38`, `whole-hold.2`);
 - reads inside a method, and user resources of two-step keys (SURFACE 7.2 item 19).
 

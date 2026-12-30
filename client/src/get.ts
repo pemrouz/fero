@@ -9,48 +9,103 @@
 // nothing is kept (`get.1`, `subscribe.28`). On the root, the ready whole's rows once its place
 // is at the floor in every slot; refused `not-held` with no whole ready, or where a stopped
 // group is behind the floor. reads.ts decides and takes the answer; this file holds the
-// checks and the rules. One option is built, `{ version: true }` (`get.3`; spec/SURFACE.md 5.5
-// picks 1 to 3): on a row's or a field's lens the answer is `{ value, version }`, the row's
-// version as text, from the store's version column where held and from the picture's row on a
-// trip, or `undefined` with no row there. `{ fresh }` and `{ when }` are not built (2.11).
+// checks and the rules, and the one reader of its options (spec/READS.md pick 7).
+// `{ version: true }` (`get.3`; spec/SURFACE.md 5.5 picks 1 to 3): on a row's or a field's lens
+// the answer is `{ value, version }`, the row's version as text, from the store's version column
+// where held and from the picture's row on a trip, or `undefined` with no row there. `{ when }`
+// waits (`get.4`; pick 8); `signal` and `timeout` end a wait `aborted`. `{ fresh }` is A7b's.
 import { rule } from './rule.ts'
 import { type Store, freeze } from './data.ts'
 import { type Step } from './codec/change.ts'
-import { type FeroError, refused } from './error.ts'
+import { FeroError, refused } from './error.ts'
+import { type Stop } from './world.ts'
+import { isSignal } from './ends.ts'
+import { isFn, isLens } from './lens.ts'
+import { durationOf } from './write.ts'
 
-/** What a `get()` asks: its value alone, or its value with the row's version. */
-export interface GetOpts { readonly version: boolean }
-
-/**
- * Whether `o` is `{ version: true }`: a plain object (its prototype `Object.prototype`, or none)
- * whose one own key is `version`, an enumerable data property whose value is `true`. So an object
- * that inherits another option, a class's instance and a hidden `version` are not it.
- */
-const versionOnly = (o: unknown): boolean => {
-  if (o === null || typeof o !== 'object') return false
-  const proto: unknown = Object.getPrototypeOf(o)
-  if (proto !== Object.prototype && proto !== null) return false
-  const keys = Reflect.ownKeys(o)
-  if (keys.length !== 1 || keys[0] !== 'version') return false
-  const d = Object.getOwnPropertyDescriptor(o, 'version')
-  return d !== undefined && 'value' in d && d.value === true && d.enumerable === true
+/** What a `get()` asks (spec/READS.md pick 7): its value, with the row's version or not; a test to wait for; what ends a wait. */
+export interface GetOpts {
+  readonly version: boolean
+  /** `get({ when })`'s test (`get.4`): read once it gives a truthy answer. */
+  readonly when: ((value: unknown) => unknown) | null
+  readonly signal: Stop | null
+  /** In whole milliseconds. */
+  readonly timeout: number | null
 }
 
+/** A `get()` with no options. */
+export const PLAIN: GetOpts = Object.freeze({ version: false, when: null, signal: null, timeout: null })
+/** `get({ version: true })`, as `set(fn)` reads its row. */
+export const VERSIONED: GetOpts = Object.freeze({ ...PLAIN, version: true })
+
+const OPTIONS = new Set(['version', 'fresh', 'when', 'signal', 'timeout'])
+const TAKES = 'get() takes version: true, when: a function, signal: an AbortSignal and timeout: a Duration such as \'5s\'.'
+/** A marker's body that holds no state, so asking it makes nothing. */
+const on = (): boolean => true
+
 /**
- * `get()`'s arguments (spec/SURFACE.md 5.5 pick 3): none, or `{ version: true }` alone on a row's
- * or a field's lens (`get.3`); anything else is `bad-arg` (2.11). On the root (`root`) it is
- * refused too, as not built yet: what it answers there is open (spec/SURFACE.md 7.2 item 12).
- * Off, `{ version: true }` is read as no argument: the value alone.
+ * `get()`'s one option reader (spec/READS.md pick 7), which A9's handler reads take too: nothing,
+ * or a plain object (its prototype `Object.prototype`, or none) of enumerable data properties
+ * named `version`, `fresh`, `when`, `signal` and `timeout`, each `undefined` or its one form.
+ * `when` beside `version` or `fresh` is `bad-arg`; so is `fresh`, not built until A7b, and
+ * `version` on the root (`root`), which has no one version to give (SURFACE 7.3 item 44's lean:
+ * the other way returns its opts here). Anything else is `bad-arg`. Off, `version` is read as
+ * absent (`get.3`).
  */
 export const getArgs = (resource: string, args: readonly unknown[], root: boolean): GetOpts | FeroError => {
-  const given = args.filter((a) => a !== undefined)
-  if (given.length === 0) return { version: false }
-  if (given.length === 1 && versionOnly(args[0])) {
-    if (root) return refused('bad-arg', resource, { detail: 'get({ version: true }) of every row', hint: 'Call get({ version: true }) on a row\'s lens: on the root it is not built yet.' })
-    return { version: rule('get.3', () => true, false) }
+  const bad = (detail: string, hint = TAKES): FeroError => refused('bad-arg', resource, { detail, hint })
+  const o = args[0]
+  if (args.every((a) => a === undefined)) return PLAIN
+  if (args.some((a, i) => i > 0 && a !== undefined) || !plain(o)) {
+    return bad('an argument to get() that is not one options object', 'Call get() with nothing, or with one options object, such as { version: true }, { when } or { timeout: \'5s\' }.')
   }
-  return refused('bad-arg', resource, { detail: 'an argument to get()', hint: 'Call get() with nothing, or with { version: true }: its other options are not built yet.' })
+  let version = false
+  let fresh = false
+  let when: ((value: unknown) => unknown) | null = null
+  let signal: Stop | null = null
+  let timeout: number | null = null
+  for (const k of Reflect.ownKeys(o)) {
+    const d = Object.getOwnPropertyDescriptor(o, k)
+    if (typeof k !== 'string' || !OPTIONS.has(k) || d === undefined || !('value' in d) || d.enumerable !== true) return bad(`get() option ${String(k)}`)
+    const v: unknown = d.value
+    if (v === undefined) continue
+    if (k === 'version' || k === 'fresh') {
+      if (v !== true) return bad(`get() given ${k}: ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : String(v)}`, `Pass ${k}: true, or leave it out.`)
+      if (k === 'version') version = true
+      else fresh = true
+    } else if (k === 'when') {
+      if (!isFn(v)) return bad(`a when that is ${isLens(v) ? 'a lens' : `of type ${typeof v}`}`, 'Pass when a function of the value that gives true once the wait is over.')
+      when = v
+    } else if (k === 'signal') {
+      if (!isSignal(v)) return bad('a signal that is no AbortSignal', 'Pass signal as an AbortController\'s signal.')
+      signal = v
+    } else {
+      const ms = durationOf(resource, v, 'timeout')
+      if (ms instanceof FeroError) return ms
+      timeout = ms
+    }
+  }
+  if (when !== null && (version || fresh)) {
+    return bad(`get() given when beside ${version ? 'version' : 'fresh'}`, 'Wait with when alone; then read the version with get({ version: true }): when gives the value alone.')
+  }
+  if (fresh) return bad('get({ fresh: true })', 'Leave fresh out: it is not built yet. get() reads a copy that is never behind what this process saw.')
+  if (version && root) return bad('get({ version: true }) of every row', 'Call it on a row\'s lens, get({ version: true }): each row has its own version, so the root has no one version to give.')
+  return { version: version && rule('get.3', on, false), when, signal, timeout }
 }
+
+/** Whether `o` is a plain object: its prototype `Object.prototype`, or none. */
+const plain = (o: unknown): o is object => {
+  if (o === null || typeof o !== 'object') return false
+  const proto: unknown = Object.getPrototypeOf(o)
+  return proto === Object.prototype || proto === null
+}
+
+/** A get's wait ended by its signal (`ms` null) or by its timeout of `ms` (spec/READS.md pick 7). */
+export const aborted = (resource: string, key: readonly Step[], when: boolean, ms: number | null): FeroError => refused('aborted', resource, {
+  key: key.map(String),
+  detail: `${when ? 'get({ when })' : 'get()'} ${ms === null ? 'ended by its signal' : `waited past its timeout of ${ms} ms`}`,
+  hint: ms === null ? 'Its signal was aborted: call get() again with a signal that is not.' : 'Call get() again with a longer timeout, or with none.',
+})
 
 /** A `get({ version: true })`'s answer: `{ value, version }`, or undefined with no row there; `NAMED` as `leafAt` gives it. */
 export const withVersion = (row: unknown, path: readonly Step[], version: string | undefined): { value: unknown, version: string } | undefined | typeof NAMED => {

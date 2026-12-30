@@ -1,5 +1,5 @@
 // C5 (spec/READS.md): the state forms. Here so far: the state rule's table (`state-rule.1`, pick
-// 11) over a callback, for writes at, below, above and beside each lens. A write at or below a
+// 11) over a callback and `get({ when })`, for writes at, below, above and beside each lens. A write at or below a
 // lens gives it a change; above it, one only where its value changed, a new object counting;
 // beside it, none.
 import { test } from 'node:test'
@@ -46,6 +46,19 @@ const CALLBACK: Form = {
   },
 }
 
+/** `get({ when })`, whose test answers false, so it waits on: its signal ends it. */
+const WHEN: Form = {
+  name: 'when',
+  async on(lens, count) {
+    let first = true
+    const ac = new AbortController()
+    lens.get({ when: () => { if (first) first = false; else count(); return false }, signal: ac.signal }).catch(() => {})
+    await settle()
+    assert.equal(first, false, 'the test is called at ready')
+    return () => { ac.abort() }
+  },
+}
+
 /** Runs the table over `form`: each write, then what each lens was given, against `gives`. */
 const table = async (form: Form): Promise<void> => {
   const s = new Script()
@@ -70,8 +83,9 @@ const table = async (form: Form): Promise<void> => {
   assert.deepEqual(s.printed, [])
 }
 
-test('C5 the state rule\'s table over a callback: a write at or below a lens gives it a change, above it one where its value changed (a new object counts), beside it none (state-rule.1, .2)', async () => {
+test('C5 the state rule\'s table over a callback and get({ when }): a write at or below a lens gives it a change, above it one where its value changed (a new object counts), beside it none (state-rule.1, .2; get.4)', async () => {
   await table(CALLBACK)
+  await table(WHEN)
 })
 
 // Last in the file: a test that switches a rule off resets every rule after it.
@@ -79,7 +93,9 @@ test('C5 the state rule\'s marker bites: off, every commit counts, a write besid
   try {
     switchOff('state-rule.1')
     // The first write is at n and beside m and m.x: off, m and m.x are given it.
-    await assert.rejects(table(CALLBACK), (e: Error) => /callback, at n\n/.test(e.message) && /\+ {3}'m\.x'/.test(e.message))
+    for (const form of [CALLBACK, WHEN]) {
+      await assert.rejects(table(form), (e: Error) => e.message.startsWith(`${form.name}, at n\n`) && /\+ {3}'m\.x'/.test(e.message))
+    }
     assert.ok(offHits() > 0, 'the marker was reached')
   } finally { switchAllOn() }
 })

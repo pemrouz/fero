@@ -173,7 +173,8 @@ const UNIT = /(ms|s|m|h|d)$/
 const DECIMAL = /^\+?(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/
 
 /** The hint of a ttl that is not a `Duration`. */
-const TTL_HINT = 'Give a ttl as milliseconds, or as text such as \'30s\', \'10m\', \'2h\' or \'7d\': more than 0 and less than 2^53 ms.'
+/** The hint of a Duration refused: a `ttl`'s, a `lease`'s or a `get()`'s `timeout`. */
+const durationHint = (what: string): string => `Give a ${what} as milliseconds, or as text such as '30s', '10m', '2h' or '7d': more than 0 and less than 2^53 ms.`
 
 /**
  * The milliseconds of a `Duration` text's number `t` in a unit of `per` ms, rounded up: the number
@@ -207,7 +208,7 @@ export const textMs = (t: string, per: number): number | null => {
  * `' 1s'` and `'0x10s'` are taken. From 1 to 2^53 − 1 ms once rounded; anything else, a negative
  * or `'NaNs'` among them, `bad-arg`, nothing sent.
  */
-export const durationOf = (resource: string, v: unknown): number | FeroError => {
+export const durationOf = (resource: string, v: unknown, what = 'ttl'): number | FeroError => {
   let ms: number | null = null
   if (typeof v === 'number') {
     if (Number.isFinite(v) && v > 0) ms = Math.ceil(v)
@@ -216,7 +217,7 @@ export const durationOf = (resource: string, v: unknown): number | FeroError => 
     if (unit !== null) ms = textMs(v.slice(0, unit.index), UNITS[unit[1] as string] as number)
   }
   if (ms === null || ms < 1 || ms > TTL_MOST) {
-    return refused('bad-arg', resource, { detail: `a ttl of ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : typeof v === 'number' ? String(v) : typeof v}`, hint: TTL_HINT })
+    return refused('bad-arg', resource, { detail: `a ${what} of ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : typeof v === 'number' ? String(v) : typeof v}`, hint: durationHint(what) })
   }
   return ms
 }

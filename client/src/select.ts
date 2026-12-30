@@ -8,6 +8,7 @@ import { type Link } from './link.ts'
 import { type Net } from './net.ts'
 import { type Resource } from './opens.ts'
 import { type Positions } from './positions.ts'
+import { type GetOpts, PLAIN } from './get.ts'
 import { Reads } from './reads.ts'
 import { Subs } from './subs.ts'
 import { Logs } from './log.ts'
@@ -41,8 +42,8 @@ export class Selections {
     return this.#of(res).connect(rows, path, fn)
   }
 
-  get(res: Resource, rows: readonly string[], path: readonly Step[], version = false): Promise<unknown> {
-    return this.#of(res).get(rows, path, version)
+  get(res: Resource, rows: readonly string[], path: readonly Step[], opts: GetOpts = PLAIN): Promise<unknown> {
+    return this.#of(res).get(rows, path, opts)
   }
 
   /** The positions seen of `res`. */
