@@ -57,7 +57,7 @@ A server start flushes the root and `data/`, whether it made what is in them or 
 
 Its journal is today's: one stream, rounds, group commit, segments made at full size ahead, the reserve (SHELL 2.3). Chain numbers start at 1 each server start. Several server starts write their own files in `#log/` at once.
 
-It reads the hosts' disk ids from every `<word>-hosts-<n>` in `#log/` that reads, of any word, with a record or not: each host's from the oldest such file that names it, by its modified time, so the first one kept stands, and none goes when a record is deleted or two starts keep at once *(the builder's pick)*.
+It reads the hosts' disk ids from every `<word>-hosts-<n>` in `#log/` that reads, of any word, with a record or not: each host's from the oldest such file that names it, by its modified time, so the first one kept stands, and none goes when a record is deleted or two starts keep at once *(the builder's pick)*. A root is at one address: one heard at a host and then at another that has none kept is kept for the other, and the first is again a host not heard; and a host heard on this server's own root is not kept *(the builder's pick: a Node made with one peer id at two hosts does not start)*.
 
 Before it holds anything, the start raises its soft file limit to the hard one, since it keeps one open hold file a group *(reasoned: 2,000 groups pass a soft limit of 1,024)*.
 
