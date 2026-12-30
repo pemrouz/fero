@@ -44,7 +44,7 @@ use wire::start::{put_start, read_start, Range, Start, Table};
 
 use crate::clock;
 use crate::dir::{chain_of, segments};
-use crate::disk::{found, Disk, FileId, Handle};
+use crate::disk::{found, read_pieces, Disk, FileId, Handle};
 use crate::journal::Offsets;
 use crate::lease::{judge_start, live_now, Dials, Error, Judged, Me};
 use crate::read::{head_of, read_segment, Found, Head, Read, Refusal};
@@ -786,12 +786,21 @@ fn read_range(
     let Some(k0) = segs.iter().rposition(|(n, _)| *n <= r.lo) else {
         return if open && segs.is_empty() { Ok(Got::default()) } else { missing(r.lo) };
     };
-    let read = |(n, name): (u64, &String), files: &mut Vec<Handle>| -> Result<Found, Lack> {
+    // A closed range's rows end at `hi`, so its files are read to their
+    // first piece of zeros, where a file made ahead has its last row; one
+    // whose rows do not read so (a value may hold as many zeros) is read
+    // whole.
+    let read = |(n, name): (u64, &String), files: &mut Vec<Handle>, short| -> Result<Found, Lack> {
         let path = log.join(name);
         let Some(h) = found(d.open_read(&path))? else { return Err(Lack::missing(&path)) };
-        let bytes = d.read_all(&h)?;
+        let room = usize::try_from(crate::journal::Dials::SHELL.segment).unwrap_or(0);
+        let bytes = |short| read_pieces(d, &h, room, short).map(|(bytes, blank)| Found { n, bytes, blank });
+        let mut f = bytes(short)?;
+        if short && !f.has_row() {
+            f = bytes(false)?;
+        }
         files.push(h);
-        let head = bytes.get(..usize::try_from(wire::file::HEADER).unwrap_or(36)).unwrap_or(&bytes);
+        let head = f.bytes.get(..usize::try_from(wire::file::HEADER).unwrap_or(36)).unwrap_or(&f.bytes);
         match head_of(head, wire::journal::FILE_KIND, wire::journal::VERSION) {
             Head::Other => return Err(Refusal::Version(path.display().to_string()).named().into()),
             Head::Good(h) if h.member != member => {
@@ -800,14 +809,14 @@ fn read_range(
             }
             _ => {}
         }
-        Ok(Found { n, bytes })
+        Ok(f)
     };
     // Past `hi`, a hung holder's late files: no row of them counts
     // (`journal.4`). Off, they are read.
     let past = rule!("journal.4", r.hi, off = u64::MAX);
     let mut segs_read = Vec::new();
     for &seg in segs.iter().skip(k0).take_while(|(n, _)| *n <= past) {
-        segs_read.push(read(seg, files)?);
+        segs_read.push(read(seg, files, !open)?);
     }
     // The trailing segments whose head or first row is not their own are
     // passed over as empty: a cut can leave a named empty one after a
@@ -830,11 +839,11 @@ fn read_range(
         let later = if k == last { segs_read.get(last + 1..).unwrap_or_default() } else { &[] };
         let mut one = Read::default();
         let mut to = read_segment(seg, seg.n, ends, later, &mut one);
-        if !one.bad.is_empty() && ends.is_none() {
+        if !one.bad.is_empty() && (!open || ends.is_none()) {
             // A holder not proven gone may be writing as the file is read:
             // a bad row with whole rows after it in an open range is read
             // again once before it is judged (DISK 2.3 step 2).
-            let again = read(segs[k0 + k], files)?;
+            let again = read(segs[k0 + k], files, false)?;
             one = Read::default();
             to = read_segment(&again, seg.n, ends, later, &mut one);
         }

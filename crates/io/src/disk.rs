@@ -225,6 +225,32 @@ fn not_utf8(path: &Path) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("a name that is not UTF-8 in {}", path.display()))
 }
 
+/// Reads file `h`, of about `room` bytes, from its start in pieces of at
+/// most 256 KiB, which stay in the processor's cache between the read and
+/// the copy; with `short`, to its first piece of zeros alone. Gives its
+/// bytes and how many at their end are pieces of zeros. A log file is made
+/// ahead of its rows with zeros: those are made here as room never written,
+/// which costs no page and no copy.
+pub(crate) fn read_pieces(d: &dyn Disk, h: &Handle, room: usize, short: bool) -> io::Result<(Vec<u8>, usize)> {
+    const PAGE: [u8; 4096] = [0; 4096];
+    let (mut out, mut piece) = (vec![0; if short { 0 } else { room }], vec![0; room.clamp(4096, 256 << 10)]);
+    let (mut at, mut end) = (0, 0);
+    loop {
+        let n = d.read_at(h, at as u64, &mut piece)?;
+        let blank = piece[..n].chunks(PAGE.len()).all(|p| *p == PAGE[..p.len()]);
+        if n == 0 || (short && blank) {
+            out.resize(at, 0);
+            return Ok((out, at - end));
+        }
+        at += n;
+        if !blank {
+            out.resize(out.len().max(at), 0);
+            out[at - n..at].copy_from_slice(&piece[..n]);
+            end = at;
+        }
+    }
+}
+
 impl Disk for RealDisk {
     fn create_new(&self, path: &Path) -> io::Result<Handle> {
         let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path)?;
@@ -245,17 +271,7 @@ impl Disk for RealDisk {
     }
 
     fn read_all(&self, h: &Handle) -> io::Result<Vec<u8>> {
-        let mut out = Vec::new();
-        let mut at = 0u64;
-        let mut buf = [0u8; 8192];
-        loop {
-            let n = h.file.read_at(&mut buf, at)?;
-            if n == 0 {
-                return Ok(out);
-            }
-            out.extend_from_slice(buf.get(..n).unwrap_or_default());
-            at += u64::try_from(n).unwrap_or(u64::MAX);
-        }
+        Ok(read_pieces(self, h, usize::try_from(h.file.metadata()?.len()).unwrap_or(0), false)?.0)
     }
 
     fn write_all_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<()> {

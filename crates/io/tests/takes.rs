@@ -48,6 +48,11 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() {
 }
 
 #[test]
+fn a_value_of_zeros_as_long_as_a_read_is_read_whole() {
+    row("a_value_of_zeros_as_long_as_a_read_is_read_whole");
+}
+
+#[test]
 fn a_folder_two_names_share_is_refused_config_naming_both() {
     row("a_folder_two_names_share_is_refused_config_naming_both");
 }

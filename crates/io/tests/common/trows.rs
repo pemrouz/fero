@@ -21,6 +21,7 @@ use wire::start::{read_start, Range, Table};
 use wire::tape::Group;
 
 use super::fault::{FaultDisk, Keep, Who, World};
+use super::jr::batch;
 use super::{who, Row, Scratch, DIALS};
 use crate::check;
 
@@ -54,6 +55,7 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
         "a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table",
         a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table,
     ),
+    ("a_value_of_zeros_as_long_as_a_read_is_read_whole", a_value_of_zeros_as_long_as_a_read_is_read_whole),
     ("a_folder_two_names_share_is_refused_config_naming_both", a_folder_two_names_share_is_refused_config_naming_both),
     ("a_name_has_its_folder_and_two_names_never_share_one", a_name_has_its_folder_and_two_names_never_share_one),
     ("a_long_name_keeps_its_first_180_bytes_and_its_hash", a_long_name_keeps_its_first_180_bytes_and_its_hash),
@@ -326,6 +328,39 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() -> Re
     let broken = takes(r, 0xd, Arc::new(RealDisk)).take(TABLE, &|| 1, &|_| {});
     check!(broken.as_ref().is_err_and(|e| e.to_string().contains("broken")), "the table is not broken: {broken:?}");
     check!(root::read(&RealDisk, r, TABLE).is_err(), "the reader with no server reads a table whose file is gone");
+    Ok(())
+}
+
+/// A log file is made ahead with zeros, and a take that knows where its
+/// range ends reads each file to its first piece of zeros. A value may hold
+/// as many: a batch of 1 MiB of zeros, a file's first row or a later one, is
+/// read whole, and so are the rows after it. The file rolls at chain 2.
+fn a_value_of_zeros_as_long_as_a_read_is_read_whole() -> Result<(), String> {
+    let g = Group { resource: ID, group: 0 };
+    for long in 1..=3u64 {
+        let root = Scratch::new();
+        let r = root.path();
+        let a = takes(r, 0xa, Arc::new(RealDisk));
+        let mut ta = take(&a)?;
+        a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
+        let log = r.join("data").join("#log");
+        fs::create_dir_all(&log).map_err(|e| e.to_string())?;
+        for (first, last) in [(1, 1), (2, 3)] {
+            let mut out = Vec::new();
+            put_segment(&mut out, &Segment { header: Header { epoch: 0xa, member: MEMBER }, first, reserve: false });
+            for n in first..=last {
+                let batch = batch(g, n, 1, if n == long { 1 << 20 } else { 100 }, 0);
+                put_entry(&mut out, n, &g, &Entry { index: n, term: 1, batch: Some(&batch) });
+            }
+            out.resize(2 << 20, 0);
+            fs::write(log.join(format!("000000000000000a-{first}")), &out).map_err(|e| e.to_string())?;
+        }
+        let_go(&a, &ta, 3)?;
+        let got = take(&takes(r, 0xb, Arc::new(RealDisk)))?;
+        check!(chains(&got.rows) == [(0, 1), (0, 2), (0, 3)], "long row {long}: the take read {:?}", chains(&got.rows));
+        let read = root::read(&RealDisk, r, TABLE).map_err(|e| e.to_string())?;
+        check!(read == got.rows, "long row {long}: the reader with no server read other rows");
+    }
     Ok(())
 }
 
