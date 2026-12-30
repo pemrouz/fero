@@ -167,8 +167,10 @@ export class Readers {
     if (loop === null || r.waiting || r.state !== 'open' || r.pausedTo > this.#tick) return
     r.waiting = true
     loop.next().then((x) => {
-      if (r.loop !== loop) return
-      r.waiting = false
+      // An entry given just before the reader was closed and opened again is read: the cursor it opened from is past it.
+      const left = r.loop !== loop
+      if (left && x.done === true) return
+      if (!left) r.waiting = false
       if (x.done === true) {
         this.#place(r)
         r.state = 'done'
@@ -182,6 +184,7 @@ export class Readers {
       if (vs === undefined) this.#versions.set(e.partition, [e.version])
       else if (vs.length < 16) vs.push(e.version)
       if (this.#times.length < 64) this.#times.push(e.time)
+      if (left) return
       this.#place(r)
       this.#pull(r)
     }, (e: unknown) => {
