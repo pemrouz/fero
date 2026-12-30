@@ -140,16 +140,7 @@ impl Links {
         if system {
             return;
         }
-        self.scratch.sort_unstable();
-        // One entry a slot, taking the slot's records in order.
-        let slots = self.scratch.chunk_by(|x, y| x.0 == y.0).count();
-        let mut touched: Vec<Touched> = Vec::with_capacity(slots);
-        for &(slot, seq, change) in &self.scratch {
-            match touched.last_mut() {
-                Some(t) if t.slot == slot => t.take(seq, change),
-                _ => touched.push(Touched::new(slot, seq, change)),
-            }
-        }
+        let touched = crate::ring::touched(&mut self.scratch);
         // The slots touched are read from this batch's records. Off, they
         // are the batch before's.
         let touched = rule!(
@@ -157,7 +148,6 @@ impl Links {
             touched,
             off = g.ring.end().checked_sub(1).and_then(|n| g.ring.get(n)).map_or_else(Vec::new, |e| e.touched.clone())
         );
-        let records = b.records_bytes();
         let mut made: Vec<Rc<Part>> = parts
             .into_iter()
             .filter_map(|(key, (bytes, count, slot))| Part::new(key, bytes, count, slot, &touched, b.head().time))
@@ -167,18 +157,10 @@ impl Links {
             len64(batch) + ENTRY_COST + TOUCHED_COST * len64(&touched) + made.iter().map(|p| p.cost()).sum::<u64>();
         let entry = Entry {
             n: g.ring.end(),
-            index: applied,
-            batch: batch.to_vec(),
-            checked: b.checked(),
-            records_at: u64::from(wire::batch::HEAD),
-            records_len: len64(records),
-            count: b.count(),
-            time: b.head().time,
-            touched,
-            crc: Cell::new(None),
             parts: RefCell::new(made),
             walked: Cell::new(g.holds),
             cost: Cell::new(cost),
+            ..Entry::new(applied, batch, &b, touched)
         };
         let mut dropped = Vec::new();
         let e = g.ring.push(entry, self.dials.ring_cap, &mut g.floor, &mut g.lost, &mut dropped);

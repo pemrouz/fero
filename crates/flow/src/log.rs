@@ -235,9 +235,7 @@ impl Links {
                     }
                     // A remote reader's batch goes to its queue as its run.
                     if up && !link.local {
-                        if let Err(why) = self.read_past(link, sub, batch, applied) {
-                            fx.list.push(Effect::Fault { group: no, why: Cause::Bytes(why) });
-                        }
+                        self.read_past(link, sub, &b, batch, applied);
                     }
                 }
                 Err(why) => {

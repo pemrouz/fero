@@ -39,25 +39,23 @@
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::{vec, vec::Vec};
-use core::cell::{Cell, RefCell};
 
 use rule::rule;
-use wire::batch::read;
+use wire::batch::{read, Batch};
 use wire::change::Steps;
 use wire::code::END;
 use wire::edit::{leaf_at, Leaf};
 use wire::flow::{begin_snap, end_snap, Start, Until, BAD_CURSOR};
-use wire::num::len64;
 use wire::record::{Body, Record};
 use wire::value::{by_value, put_value, Value, BYTES, OBJECT, UNDEFINED};
-use wire::{Reader, Refused, Version};
+use wire::{Reader, Version};
 
 use crate::delta::{is_system, slot_of};
 use crate::effect::{Ask, Effect, Effects};
 use crate::log::Feed;
 use crate::part::{partition_of, Part, Run};
 use crate::queue::Item;
-use crate::ring::{Entry, Touched};
+use crate::ring::Entry;
 use crate::{GroupNo, LinkId, Links, State, Sub, EPOCH};
 
 /// A log reader on a remote link.
@@ -215,7 +213,7 @@ impl Read {
     }
 
     /// Whether the batch `b` of `time` is past its end.
-    fn past_end(&self, b: &wire::batch::Batch<'_>, mask: u16) -> bool {
+    fn past_end(&self, b: &Batch<'_>, mask: u16) -> bool {
         match &self.end {
             Until::Never => false,
             Until::Time(t) => b.head().time > *t,
@@ -714,17 +712,15 @@ impl Links {
         true
     }
 
-    /// A batch fed from the log for a remote reader: its run, last on its
-    /// queue, or its end.
+    /// A batch fed from the log for a remote reader, as `past` read it:
+    /// its run, last on its queue, or its end.
     #[inline(never)]
-    pub(crate) fn read_past(&mut self, link: LinkId, sub: u64, batch: &[u8], index: u64) -> Result<(), Refused> {
-        let Some(s) = self.subs.get_mut(&(link, sub)) else { return Ok(()) };
-        let Some(g) = self.groups.get(&s.group) else { return Ok(()) };
+    pub(crate) fn read_past(&mut self, link: LinkId, sub: u64, b: &Batch<'_>, batch: &[u8], index: u64) {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let Some(g) = self.groups.get(&s.group) else { return };
         let mask = g.mask;
-        let b = read(batch, &mut self.keys)?;
-        if s.read.as_ref().is_some_and(|r| r.past_end(&b, mask)) {
-            self.read_end(link, sub);
-            return Ok(());
+        if s.read.as_ref().is_some_and(|r| r.past_end(b, mask)) {
+            return self.read_end(link, sub);
         }
         self.scratch.clear();
         for rec in b.records() {
@@ -732,14 +728,7 @@ impl Links {
                 self.scratch.push((slot, rec.seq, matches!(rec.body, Body::Change { .. })));
             }
         }
-        self.scratch.sort_unstable();
-        let mut touched: Vec<Touched> = Vec::new();
-        for &(slot, seq, change) in &self.scratch {
-            match touched.last_mut() {
-                Some(t) if t.slot == slot => t.take(seq, change),
-                _ => touched.push(Touched::new(slot, seq, change)),
-            }
-        }
+        let touched = crate::ring::touched(&mut self.scratch);
         // Fed up to its end in every slot, with nothing past it owed, it
         // ends at once after this batch.
         let mut ends = false;
@@ -756,23 +745,7 @@ impl Links {
             }
             Part::new(key, bytes, count, slot, &touched, time).map(Run::Part)
         } else {
-            (!touched.is_empty()).then(|| {
-                Run::Whole(Rc::new(Entry {
-                    n: u64::MAX,
-                    index,
-                    batch: batch.to_vec(),
-                    checked: b.checked(),
-                    records_at: u64::from(wire::batch::HEAD),
-                    records_len: len64(b.records_bytes()),
-                    count: b.count(),
-                    time,
-                    touched,
-                    crc: Cell::new(None),
-                    parts: RefCell::new(Vec::new()),
-                    walked: Cell::new(0),
-                    cost: Cell::new(len64(batch)),
-                }))
-            })
+            (!touched.is_empty()).then(|| Run::Whole(Rc::new(Entry::new(index, batch, b, touched))))
         };
         if let Some(run) = run {
             self.enqueue(link, sub, Item::Run(run));
@@ -780,7 +753,6 @@ impl Links {
         if ends {
             self.read_end(link, sub);
         }
-        Ok(())
     }
 
     /// The reader's end: `END` `end` after what waits for it.
@@ -833,9 +805,14 @@ impl Links {
     #[cold]
     #[inline(never)]
     pub(crate) fn seal_readers(&mut self, due: &mut Vec<(LinkId, u64)>, fx: &mut Effects) {
-        let (readers, rest): (Vec<_>, Vec<_>) =
-            core::mem::take(due).into_iter().partition(|at| self.subs.get(at).is_some_and(|s| s.read.is_some()));
-        *due = rest;
+        let mut readers = Vec::new();
+        due.retain(|&at| {
+            let reads = self.subs.get(&at).is_some_and(|s| s.read.is_some());
+            if reads {
+                readers.push(at);
+            }
+            !reads
+        });
         for (link, sub) in readers {
             self.ends_in_ring(link, sub);
             let Some(s) = self.subs.get_mut(&(link, sub)) else { continue };
