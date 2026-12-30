@@ -1,14 +1,14 @@
-//! The hosts' disk ids, kept in the dir (spec/HEAL.md 2.1, "The table's
-//! rows"; SHAPES 6.1, `hosts-<E>-<n>`).
+//! The hosts' disk ids, kept in the root (spec/HEAL.md 2.1, "The table's
+//! rows"; SHAPES 6.1), as `data/log/<word>-hosts-<n>`.
 //!
-//! A host's peer id is made from its member name and its dir's disk id
-//! (`names`), and only its `HELLO` names the disk id. So the first member
-//! `HELLO` of each other host is kept: a new file `hosts-<E>-<n>` with every
-//! host kept so far, written whole and flushed, before the kernel thread
-//! that took the `HELLO` steps it. With no room for it the server stops
-//! `disk-full`; one that cannot be written for another reason, or flushed,
-//! condemns the dir (SHELL 2.14). A boot reads them back from the newest
-//! retired folder that holds one, the highest `n` that reads, and Node
+//! A host's peer id is made from its root's id (`names`), and only its
+//! `HELLO` names that id. So the first member `HELLO` of each other host is
+//! kept: a new file `<word>-hosts-<n>` with every host kept so far, written
+//! whole and flushed, before the kernel thread that took the `HELLO` steps
+//! it. With no room for it the server stops `disk-full`; one that cannot be
+//! written for another reason, or flushed, condemns the root (SHELL 2.14).
+//! A boot reads them back from the newest earlier start that holds one, the
+//! highest `n` that reads, and Node
 //! takes them as `NodeOpts.disks`, with their peer ids: a host heard once
 //! is a row from the start, and one back with another disk id is a new
 //! peer (`raft-config.15`).
@@ -22,6 +22,7 @@ use crate::boot::read_whole;
 use crate::dir::{Files, Retired};
 use crate::lease::Look;
 use crate::names::Cluster;
+use crate::root::word_name;
 use crate::segment::full;
 use crate::Refused;
 
@@ -41,7 +42,7 @@ pub struct Kept {
 #[derive(Debug)]
 struct Held {
     disks: Vec<Option<[u8; 16]>>,
-    /// The next file's `n` in this life.
+    /// The next file's `n` in this start.
     next: u64,
 }
 
@@ -54,7 +55,7 @@ impl Kept {
         let names: Vec<[u8; 16]> = cluster.members.iter().map(|m| m.name).collect();
         let mut disks = vec![None; names.len()];
         'folders: for folder in retired.iter().rev() {
-            let head = format!("hosts-{}-", folder.epoch());
+            let head = format!("{}-hosts-", word_name(folder.word()));
             let mut ns: Vec<u64> =
                 folder.names().iter().filter_map(|n| n.strip_prefix(&head).and_then(|n| n.parse().ok())).collect();
             ns.sort_unstable_by(|a, b| b.cmp(a));
@@ -94,12 +95,12 @@ impl Kept {
             Some(d @ None) => *d = Some(h.disk),
             _ => return Ok(()),
         }
-        let name = format!("hosts-{}-{}", self.files.epoch(), held.next);
+        let name = self.files.name(&format!("hosts-{}", held.next));
         held.next += 1;
         let disk = self.files.disk();
         let why = |e: &io::Error| format!("the hosts file {name} could not be kept: {e}");
-        // Once the dir is taken over this life's folder has another name and
-        // every make fails: the lock is lost (`dir-lease.8`), not the disk.
+        // Once the root is taken over, a make or flush that fails is put
+        // down to the lost lock (`dir-lease.8`), not the disk.
         let bad = |e: io::Error| match self.look.lost() {
             true => self.files.taken(&format!("the hosts file {name} is not kept")),
             false => Refused::dir_condemned(self.files.condemn(&why(&e))),
@@ -108,7 +109,13 @@ impl Kept {
         let unmade = |e: io::Error| if full(&e) { Refused::disk_full(why(&e)) } else { bad(e) };
         let h = self.files.create(&name).map_err(unmade)?;
         disk.write_all_at(&h, 0, line(&self.names, &held.disks).as_bytes()).map_err(unmade)?;
-        disk.sync_all(&h).and_then(|()| self.files.sync()).map_err(bad)
+        disk.sync_all(&h).and_then(|()| self.files.sync()).map_err(bad)?;
+        // A start taken over still makes its own names, so a look comes
+        // before the `HELLO` is stepped (`dir-lease.8`).
+        match self.look.lost() {
+            true => Err(self.files.taken(&format!("the hosts file {name} is not kept"))),
+            false => Ok(()),
+        }
     }
 }
 

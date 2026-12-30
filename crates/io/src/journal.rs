@@ -1090,8 +1090,8 @@ impl Writer {
     }
 
     /// The stop for a segment that could not be made. Once another process
-    /// took the dir, this life's folder has another name and every make
-    /// fails: that is the lock lost (`dir-lease.8`), not a bad disk.
+    /// took the root, a make that fails is put down to the lock lost
+    /// (`dir-lease.8`), not a bad disk.
     fn unmade(&self, e: &io::Error) -> Stop {
         let stop = self.condemn(&format!("the next journal segment could not be made: {e}"));
         if self.look.lost() {

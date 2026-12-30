@@ -141,7 +141,7 @@ fn a_live_child_holds_the_dir_until_it_is_killed() {
     child.wait().unwrap();
     let o = open_here(&dir).unwrap();
     assert_eq!(o.life.epoch(), 2);
-    assert_eq!(o.retired.iter().map(|r| (r.epoch(), r.bound())).collect::<Vec<_>>(), [(1, Some(0))]);
+    assert_eq!(o.retired.iter().map(::io::dir::Retired::epoch).collect::<Vec<_>>(), [1]);
     assert!(o.life.release().unwrap());
 }
 

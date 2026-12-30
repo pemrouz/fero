@@ -115,7 +115,7 @@ fn child() {
     let seed: u64 = std::env::var("IO_CRASH_SEED").unwrap().parse().unwrap();
     let o = dir::open(Arc::new(RealDisk), Path::new(&at), &opts(), stop_process()).unwrap();
     let b = boot::boot(&o.retired, o.life.member(), D.piece).unwrap();
-    let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start, D).unwrap();
+    let j = Journal::start(o.life.files(), o.life.look(), b.start, D).unwrap();
     let mut out = std::io::stdout();
     let said = |j: &Journal, out: &mut std::io::Stdout| {
         while let Some(s) = j.said() {
@@ -199,11 +199,11 @@ fn a_killed_life_loses_no_marked_row_and_the_next_follows_on() {
         let o = open_here(&dir);
         let read = boot_here(&o);
         let n = read.len();
-        let segments = std::fs::read_dir(dir.path().join("retired-1"))
-            .map(|d| {
-                d.filter(|e| e.as_ref().is_ok_and(|e| e.file_name().to_string_lossy().starts_with("journal-1-")))
-                    .count()
-            })
+        // The killed child's segments: `<word>-<chain>` of another word.
+        let me = format!("{:016x}-", o.life.word());
+        let theirs = |n: &str| !n.starts_with(&me) && n.get(17..).is_some_and(|c| c.parse::<u64>().is_ok());
+        let segments = std::fs::read_dir(dir.path().join("data").join("log"))
+            .map(|d| d.flatten().filter(|e| theirs(&e.file_name().to_string_lossy())).count())
             .unwrap_or(0);
         most = most.max(segments);
         assert!(
@@ -216,7 +216,7 @@ fn a_killed_life_loses_no_marked_row_and_the_next_follows_on() {
         // A second life's rows follow on.
         let next = u64::try_from(n).unwrap() + 1;
         let b = boot::boot(&o.retired, o.life.member(), D.piece).unwrap();
-        let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start, D).unwrap();
+        let j = Journal::start(o.life.files(), o.life.look(), b.start, D).unwrap();
         let second = Rows::from(next).entries(GC, 20, 500);
         j.send(Buffer { thread: 0, rows: second.clone(), flush: true, room: 0 }).unwrap();
         mark(&j, next + 19).unwrap();

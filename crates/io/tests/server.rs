@@ -10,7 +10,7 @@
 //! restores what the first life applied, through the reader's thread.
 //! The counted block (5.5) is read in both lives: it must be 0. Each life's
 //! clean stop leaves its tape whole, its last event a digest of every
-//! input, and `node-<E>`, what its Node was made with (2.9).
+//! input, and `node-<k>`, what its Node was made with (2.9).
 
 mod common;
 
@@ -49,20 +49,20 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
     }
 }
 
-/// What a stopped life left: its tape files' events joined, checked whole
-/// and behind headers that name the life; and its `node-<E>`.
-fn tape_of(folder: &std::path::Path, epoch: u64, member: [u8; 16]) -> (Vec<u8>, Made) {
-    let files = tape_files(folder, epoch);
-    assert!(!files.is_empty(), "no tape file in {}", folder.display());
+/// What a stopped start left in `runs`: its tape files' events joined,
+/// checked whole and behind headers that name the start; its `node-0`.
+fn tape_of(runs: &std::path::Path, word: u64, member: [u8; 16]) -> (Vec<u8>, Made) {
+    let files = tape_files(runs);
+    assert!(!files.is_empty(), "no tape file in {}", runs.display());
     let mut events = Vec::new();
     for (n, bytes) in &files {
         let read = wire::tape::read(bytes).unwrap();
-        assert_eq!((read.header.epoch, read.header.member), (epoch, member), "tape-{epoch}-0-{n}'s header");
+        assert_eq!((read.header.epoch, read.header.member), (word, member), "tape-0-{n}'s header");
         assert_eq!(read.torn, 0, "a clean stop leaves no torn event");
         assert_eq!(*n, ::io::tape::events_in(&events), "a file named by its first event");
         events.extend_from_slice(read.events);
     }
-    let made = Made::read(&RealDisk, folder, epoch, 0).unwrap();
+    let made = Made::read(&RealDisk, runs, 0).unwrap();
     (events, made)
 }
 
@@ -81,8 +81,8 @@ fn kinds(events: &[u8]) -> Vec<(u8, u64)> {
 }
 
 /// A clean stop's tape: whole, and its last event a digest of every input.
-fn clean_tape_at(folder: &std::path::Path, epoch: u64, member: [u8; 16], first: u64, hosts: &[String]) -> Made {
-    let (events, made) = tape_of(folder, epoch, member);
+fn clean_tape_at(runs: &std::path::Path, word: u64, member: [u8; 16], first: u64, hosts: &[String]) -> Made {
+    let (events, made) = tape_of(runs, word, member);
     let kinds = kinds(&events);
     // A seal held is no input (kind 27, spec/SHELL.md 2.2).
     let inputs = kinds.iter().filter(|(k, _)| *k != wire::tape::kind::DIGEST && *k != wire::tape::kind::HELD).count();
@@ -229,9 +229,9 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     assert_eq!(st.blocks.load(Ordering::Acquire), 0, "the counted block");
     assert!(st.parks.load(Ordering::Acquire) > 0, "the loop parked");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
-    let (folder, epoch, member, first) = (s.folder().to_path_buf(), s.epoch(), s.member(), s.first_chain());
+    let (runs, word, member, first) = (s.runs().to_path_buf(), s.word(), s.member(), s.first_chain());
     assert!(s.stop(), "the clean stop releases its own record");
-    let made = clean_tape_at(&folder, epoch, member, first, &hosts);
+    let made = clean_tape_at(&runs, word, member, first, &hosts);
 
     // A second life: boot reads the dir, the open restores the copies.
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
@@ -239,7 +239,7 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     // Its front is made with the id file the first life kept, its home
     // group's first entry held, so a check of the name before its open is
     // answered `retry` (spec/HEAL.md 2.3 and 2.13).
-    let made2 = Made::read(&RealDisk, s.folder(), s.epoch(), 0).unwrap();
+    let made2 = Made::read(&RealDisk, s.runs(), 0).unwrap();
     let kept = |i: &::io::tape::Id| i.name == NAME && matches!(i.dir, Dir::Id(_)) && i.home == Held::First;
     assert!(made2.ids.iter().any(kept), "{:?}", made2.ids);
     assert_eq!(early_check(&s, &hosts[0]), Some(wire::code::RETRY), "a check before the open");
@@ -253,15 +253,15 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     // The lock, both lives' folders and all in them: the rows, the seed and
     // the key are no other user's to read (spec/SHELL.md 2.4).
     assert_eq!(open_to_others(dir.path()), Vec::<String>::new(), "files other users may open");
-    let (folder, epoch, member2, first) = (s.folder().to_path_buf(), s.epoch(), s.member(), s.first_chain());
+    let (runs, word, member2, first) = (s.runs().to_path_buf(), s.word(), s.member(), s.first_chain());
     assert!(s.stop());
     assert_eq!(member2, member, "one dir, one member id");
-    let again = clean_tape_at(&folder, epoch, member, first, &hosts);
+    let again = clean_tape_at(&runs, word, member, first, &hosts);
     assert_ne!(again.seed, made.seed, "each life reads its own seed");
 }
 
 /// RT1's off form (spec/SHELL.md 5.5): with `tape_off` the server answers
-/// as before, but its dir holds no tape event; `node-<E>` is still written.
+/// as before, but its dir holds no tape event; `node-0` is still written.
 #[test]
 fn a_server_with_its_tape_off_answers_and_records_nothing() {
     let dir = Scratch::new();
@@ -273,14 +273,14 @@ fn a_server_with_its_tape_off_answers_and_records_nothing() {
     let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
     assert_eq!(load_while_turning(&[&s], o, 50, 20_000).unwrap().len(), 50, "each write answered");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
-    let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
+    let runs = s.runs().to_path_buf();
     assert_eq!(s.tape_counts().lost.load(Ordering::Acquire), 0, "nothing let go");
     assert!(s.stop(), "a clean stop");
-    let files = tape_files(&folder, epoch);
+    let files = tape_files(&runs);
     let events: usize = files.iter().map(|(_, bytes)| wire::tape::read(bytes).unwrap().events.len()).sum();
     assert_eq!(events, 0, "no tape event with the tape off");
-    let made = Made::read(&RealDisk, &folder, epoch, 0).unwrap();
-    assert_eq!(made.project, PROJECT, "node-<E> is still written");
+    let made = Made::read(&RealDisk, &runs, 0).unwrap();
+    assert_eq!(made.project, PROJECT, "node-0 is still written");
 }
 
 /// The meter (spec/SHELL.md 5.5, "PERF-09's look"): with it on, the
@@ -655,7 +655,7 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
     let s = led(o);
     let st = Arc::clone(s.stats());
     // The journal's next flush: its segment's handle was opened as a spare.
-    let pause = d.pause(&[Op::SyncData], "spare-*");
+    let pause = d.pause(&[Op::SyncData], "*-spare-*");
     let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
     o.window = 4096;
     o.frame = 1;
@@ -772,20 +772,20 @@ fn a_panic_on_the_kernel_thread_outside_a_step_is_a_fault_with_its_tape() {
         halts.len() == 1 && halts[0].starts_with("Fault(") && halts[0].contains("outside a step"),
         "the halts: {halts:?}"
     );
-    let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
+    let runs = s.runs().to_path_buf();
     drop(s);
-    let events = common::srows::tape_events(&folder, epoch).expect("the fault wrote no tape file");
+    let events = common::srows::tape_events(&runs).expect("the fault wrote no tape file");
     assert!(::io::tape::events_in(&events) > 0, "the tape holds no event");
 }
 
 /// A server of one with its tape writer's first write held, and its clean
-/// stop begun on a thread: the server's stats, folder and epoch, the
+/// stop begun on a thread: the server's stats and recording folder, the
 /// pause, the stop's thread, and the disk (SHELL 2.9). The tape is far
 /// under its hand size and never handed by its age, so the writer's first
 /// write is the clean stop's own.
 fn stopping_with_a_held_writer(
     wait_ns: u64,
-) -> (Arc<::io::kthread::Stats>, std::path::PathBuf, u64, common::fault::Pause, thread::JoinHandle<bool>, Scratch) {
+) -> (Arc<::io::kthread::Stats>, std::path::PathBuf, common::fault::Pause, thread::JoinHandle<bool>, Scratch) {
     let dir = Scratch::new();
     let hosts = ports(1);
     let halts: Halts = Arc::default();
@@ -795,14 +795,14 @@ fn stopping_with_a_held_writer(
     o.tape = ::io::tape::Dials { wait_ns, age_ns: u64::MAX, ..::io::tape::Dials::SHELL };
     let s = led(o);
     let pause = d.pause(&[Op::WriteAllAt], "tape-*");
-    let (stats, folder, epoch) = (Arc::clone(s.stats()), s.folder().to_path_buf(), s.epoch());
+    let (stats, runs) = (Arc::clone(s.stats()), s.runs().to_path_buf());
     // The dir outlives the thread that stops the server: the caller holds
     // it, so a stop that ends does not remove the tape a row reads after.
     let stopper = thread::spawn(move || {
         let _keep = d;
         s.stop()
     });
-    (stats, folder, epoch, pause, stopper, dir)
+    (stats, runs, pause, stopper, dir)
 }
 
 /// The clean stop waits for the writer: while the writer's first write is
@@ -812,7 +812,7 @@ fn stopping_with_a_held_writer(
 /// row is red.
 #[test]
 fn a_clean_stop_waits_for_the_tape_writer() {
-    let (stats, folder, epoch, pause, stopper, _dir) = stopping_with_a_held_writer(20_000_000_000);
+    let (stats, runs, pause, stopper, _dir) = stopping_with_a_held_writer(20_000_000_000);
     assert!(pause.arrived(), "the writer never came to its write");
     thread::sleep(Duration::from_millis(300));
     assert!(!stats.tape_closed.load(Ordering::Acquire), "the stop ended with the writer still holding its buffer");
@@ -825,7 +825,7 @@ fn a_clean_stop_waits_for_the_tape_writer() {
     // The kernel thread's stop is over: the digest is on disk already, and
     // still there when the whole stop has ended (the dir is the row's).
     assert!(stopper.join().unwrap(), "a clean stop");
-    let events = common::srows::tape_events(&folder, epoch).expect("no tape file");
+    let events = common::srows::tape_events(&runs).expect("no tape file");
     let last = common::srows::last_event(&events).map(|e| e.0);
     assert_eq!(last, Some(wire::tape::kind::DIGEST), "the tape's last event, when the stop was over");
 }
@@ -836,7 +836,7 @@ fn a_clean_stop_waits_for_the_tape_writer() {
 /// at once), and so is waiting for ever.
 #[test]
 fn a_clean_stop_gives_a_stuck_writer_its_dial_and_no_more() {
-    let (stats, _folder, _epoch, pause, stopper, _dir) = stopping_with_a_held_writer(400_000_000);
+    let (stats, _runs, pause, stopper, _dir) = stopping_with_a_held_writer(400_000_000);
     assert!(pause.arrived(), "the writer never came to its write");
     let from = Instant::now();
     let end = from + Duration::from_secs(8);
@@ -866,7 +866,7 @@ fn a_halt_that_is_no_clean_stop_counts_the_tape_it_drops() {
     o.disk = Arc::clone(&d) as Arc<dyn Disk>;
     o.tape = ::io::tape::Dials { hand: 1 << 30, age_ns: u64::MAX, ..::io::tape::Dials::SHELL };
     let s = led(o);
-    d.fail_flush("spare-*");
+    d.fail_flush("*-spare-*");
     let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0xd15c);
     o.window = 16;
     let stop = Arc::new(AtomicBool::new(false));
@@ -889,10 +889,10 @@ fn a_halt_that_is_no_clean_stop_counts_the_tape_it_drops() {
         "the halts: {halts:?}"
     );
     assert!(s.tape_counts().lost.load(Ordering::Acquire) > 0, "the tape's tail was dropped with no count");
-    assert!(common::srows::tape_events(s.folder(), s.epoch()).is_none(), "a tape was written");
+    assert!(common::srows::tape_events(s.runs()).is_none(), "a tape was written");
 }
 
-/// `node-<E>` holds each option the Node was made from (SHELL 2.9; plant:
+/// `node-<k>` holds each option the Node was made from (SHELL 2.9; plant:
 /// `fresh_ms` written as the election timeout, which a replay could not see
 /// since it reads what was written): a server whose dials are all away from
 /// their defaults, its record read back field by field. The election
@@ -926,9 +926,9 @@ fn node_e_holds_each_option_it_was_made_from() {
     o.raft = raft;
     o.flow = flow;
     let s = Server::start(o).unwrap();
-    let (folder, epoch, first) = (s.folder().to_path_buf(), s.epoch(), s.first_chain());
+    let (runs, first) = (s.runs().to_path_buf(), s.first_chain());
     assert!(s.stop());
-    let made = Made::read(&RealDisk, &folder, epoch, 0).unwrap();
+    let made = Made::read(&RealDisk, &runs, 0).unwrap();
     assert_eq!(made.every, ::io::server::DIGEST_EVERY);
     assert_eq!((made.me, made.hosts.as_slice(), made.project.as_str()), (0, hosts.as_slice(), PROJECT));
     assert_eq!(made.raft, kernel::Dials { first_chain: first, held: first > 1, ping_idle: true, ..raft });
@@ -942,7 +942,7 @@ fn node_e_holds_each_option_it_was_made_from() {
 /// Kernel DESIGN 2.2, fix 1: a server's Node is made with the life's key. A
 /// tape's digests cannot see a wrong key (no answer hangs on where a key's
 /// entry sits), so this reads it: the Node `node_of` makes, from the
-/// `node-<E>` a running server wrote, hashes each of its resource's groups
+/// `node-<k>` a running server wrote, hashes each of its resource's groups
 /// by `Key::group` of the key in that file, and by no other (not the fixed
 /// key, not the seed).
 #[test]
@@ -953,9 +953,9 @@ fn a_servers_node_hashes_each_group_by_a_key_from_the_life_key_in_node_e() {
     let hosts = ports(1);
     let halts: Halts = Arc::default();
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-    let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
+    let runs = s.runs().to_path_buf();
     assert!(s.stop());
-    let mut made = Made::read(&RealDisk, &folder, epoch, 0).unwrap();
+    let mut made = Made::read(&RealDisk, &runs, 0).unwrap();
     // "k" founded in an earlier life, so it opens at once (HEAL 2.3).
     let id = [0x6b; 16];
     made.ids = vec![::io::tape::Id { name: "k".into(), dir: Dir::Id(id), home: Held::First }];
@@ -1014,7 +1014,7 @@ fn a_made_records_debug_shows_neither_the_key_nor_the_seed() {
 }
 
 /// A project with a newline, spaces, a NUL and a high byte reads back
-/// (`node-<E>` is one line; the project is hex in it).
+/// (`node-<k>` is one line; the project is hex in it).
 #[test]
 fn a_made_record_keeps_any_project_name() {
     let (dr, df) = (kernel::Dials::default(), kernel::flow::Dials::default());
@@ -1232,21 +1232,21 @@ fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
 #[test]
 fn a_dir_boot_refuses_stops_the_start_with_its_name() {
     use ::io::Refused;
-    // One life, stopped cleanly: its folder is the next life's retired one.
+    // One start, stopped cleanly: its files are the next one's earlier ones.
     let life = |plant: &dyn Fn(&std::path::Path, u64, [u8; 16])| -> Refused {
         let dir = Scratch::new();
         let hosts = ports(1);
         let halts: Halts = Arc::default();
         let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-        let (folder, epoch, member) = (s.folder().to_path_buf(), s.epoch(), s.member());
+        let (folder, word, member) = (s.folder().to_path_buf(), s.word(), s.member());
         assert!(s.stop());
-        plant(&folder, epoch, member);
+        plant(&folder, word, member);
         match Server::start(opts(&dir, &hosts, 0, &halts)) {
             Err(r) => r,
             Ok(_) => panic!("a server started on a dir boot refuses"),
         }
     };
-    let condemned = life(&|folder, epoch, _| std::fs::write(folder.join(format!("condemned-{epoch}")), b"").unwrap());
+    let condemned = life(&|folder, w, _| std::fs::write(folder.join(format!("{w:016x}-condemned")), b"").unwrap());
     let named = |r: &Refused| (r.name, r.code);
     assert_eq!(named(&condemned), ("dir-condemned", 129), "{condemned}");
     assert!(condemned.why.contains("flush failed"), "{condemned}");
@@ -1254,24 +1254,22 @@ fn a_dir_boot_refuses_stops_the_start_with_its_name() {
     // A whole header that names a version boot cannot read (a torn one is
     // read past): a segment of format version 1, whose records' ends had
     // no length (SHAPES 6.6, 5.2 field 15).
-    let version = life(&|folder, epoch, member| {
+    let version = life(&|folder, word, member| {
         let mut head = Vec::new();
-        wire::file::put_header(&mut head, wire::journal::FILE_KIND, 1, &wire::file::Header { epoch, member });
+        wire::file::put_header(&mut head, wire::journal::FILE_KIND, 1, &wire::file::Header { epoch: word, member });
         head.extend_from_slice(&[0u8; 64]);
-        std::fs::write(folder.join(format!("journal-{epoch}-1")), head).unwrap();
+        std::fs::write(folder.join(format!("{word:016x}-1")), head).unwrap();
     });
     assert_eq!(named(&version), ("dir-version", 131), "{version}");
-    assert!(version.why.contains("journal-"), "{version}");
+    assert!(version.why.contains("data/log/"), "{version}");
     // A segment of another dir's member id (SHAPES 6.2 field 6).
-    let other = life(&|folder, epoch, member| {
+    let other = life(&|folder, word, member| {
         let mut other = member;
         other[0] ^= 0xff;
+        let header = wire::file::Header { epoch: word, member: other };
         let mut seg = Vec::new();
-        wire::journal::put_segment(
-            &mut seg,
-            &wire::journal::Segment { header: wire::file::Header { epoch, member: other }, first: 1, reserve: false },
-        );
-        std::fs::write(folder.join(format!("journal-{epoch}-1")), seg).unwrap();
+        wire::journal::put_segment(&mut seg, &wire::journal::Segment { header, first: 1, reserve: false });
+        std::fs::write(folder.join(format!("{word:016x}-1")), seg).unwrap();
     });
     assert_eq!(named(&other), ("dir-condemned", 129), "{other}");
     assert!(other.why.contains("another dir"), "{other}");
@@ -1305,8 +1303,8 @@ fn a_start_that_fails_on_the_system_is_refused_config() {
 /// (SHELL 2.14, V5-59): its sentence on the error stream with the name and
 /// the number, `dir-condemned (129): ...`, and status 1 (V5-61: every named
 /// stop exits 1; the number is in the sentence). A
-/// first life stopped cleanly; a flush failure planted in its folder; the
-/// second life's start refuses.
+/// first start stopped cleanly; a flush failure planted by its word; the
+/// second start refuses.
 #[test]
 fn a_real_process_on_a_condemned_dir_exits_1_with_the_name_and_129_in_its_sentence() {
     use common::bare::{until, Proc};
@@ -1314,13 +1312,11 @@ fn a_real_process_on_a_condemned_dir_exits_1_with_the_name_and_129_in_its_senten
     let hosts = ports(1);
     let first = Proc::start_up(dir.path(), &hosts, 0, &[]);
     first.stop();
-    let lives: Vec<u64> = std::fs::read_dir(dir.path())
-        .unwrap()
-        .filter_map(|e| e.ok()?.file_name().to_str()?.strip_prefix('e')?.parse().ok())
-        .collect();
-    assert_eq!(lives.len(), 1, "one life's folder: {lives:?}");
-    let epoch = lives[0];
-    std::fs::write(dir.path().join(format!("e{epoch}/condemned-{epoch}")), b"").unwrap();
+    let log = dir.path().join("data").join("log");
+    let names = std::fs::read_dir(&log).unwrap().filter_map(|e| e.ok()?.file_name().into_string().ok());
+    let records: Vec<String> = names.filter(|n| n.len() == 16).collect();
+    assert_eq!(records.len(), 1, "one start's record: {records:?}");
+    std::fs::write(log.join(format!("{}-condemned", records[0])), b"").unwrap();
     let mut second = Proc::start(dir.path(), &hosts, 0, &[]);
     let end = Instant::now() + Duration::from_secs(30);
     let status = loop {

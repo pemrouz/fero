@@ -199,6 +199,12 @@ pub trait Disk: Send + Sync + fmt::Debug {
     /// # Errors
     /// The system's error.
     fn free(&self, h: &Handle) -> io::Result<u64>;
+    /// The kind of file system that holds the folder `path`: `statfs`'s
+    /// `f_type`, the kind's magic number (spec/DISK.md 2.12).
+    ///
+    /// # Errors
+    /// The system's error.
+    fn fs_kind(&self, path: &Path) -> io::Result<i64>;
 }
 
 /// A call's result with "no such file" as `None`.
@@ -355,6 +361,13 @@ impl Disk for RealDisk {
         let s = nix::sys::statvfs::fstatvfs(h.file.as_fd()).map_err(io::Error::from)?;
         Ok(u64::from(s.blocks_available()).saturating_mul(u64::from(s.fragment_size())))
     }
+
+    // The kind's width differs between targets.
+    #[allow(clippy::useless_conversion)]
+    fn fs_kind(&self, path: &Path) -> io::Result<i64> {
+        let s = nix::sys::statfs::statfs(path).map_err(io::Error::from)?;
+        Ok(i64::from(s.filesystem_type().0))
+    }
 }
 
 /// Each call [`Disk`] has, by name, for a disk that treats some its own way.
@@ -387,6 +400,7 @@ pub enum Op {
     FileId,
     FileIdOf,
     Free,
+    FsKind,
 }
 
 /// The real disk, with a hook run before each call: it is given the call
@@ -539,5 +553,9 @@ impl<F: Fn(Op, &Path) -> io::Result<()> + Send + Sync> Disk for Hooked<F> {
     fn free(&self, h: &Handle) -> io::Result<u64> {
         (self.hook)(Op::Free, h.path())?;
         self.free.map_or_else(|| RealDisk.free(h), Ok)
+    }
+    fn fs_kind(&self, path: &Path) -> io::Result<i64> {
+        (self.hook)(Op::FsKind, path)?;
+        RealDisk.fs_kind(path)
     }
 }

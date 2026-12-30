@@ -52,8 +52,8 @@ pub fn time_of(ns: u64) -> SystemTime {
 }
 
 /// 16 random bytes from `/dev/urandom`: once a life for `NodeOpts.seed`,
-/// once a life for `NodeOpts.index_key` (SHELL 2.9), and once a dir for its
-/// disk incarnation (SHELL 2.5).
+/// once a life for `NodeOpts.index_key` (SHELL 2.9), and once a root for its
+/// id (spec/DISK.md 2.9).
 ///
 /// # Errors
 /// The read's error, when the file cannot be read.
@@ -61,6 +61,16 @@ pub fn random16() -> io::Result<[u8; 16]> {
     let mut out = [0u8; 16];
     File::open("/dev/urandom")?.read_exact(&mut out)?;
     Ok(out)
+}
+
+/// A server start's word: a random `u64`, drawn once at the start
+/// (spec/DISK.md 2.1). Every name the start makes under `data/` carries it.
+///
+/// # Errors
+/// As [`random16`].
+pub fn word() -> io::Result<u64> {
+    let [a, b, c, d, e, f, g, h, ..] = random16()?;
+    Ok(u64::from_le_bytes([a, b, c, d, e, f, g, h]))
 }
 
 #[cfg(test)]
@@ -94,5 +104,6 @@ mod tests {
     #[test]
     fn random_bytes_differ() {
         assert_ne!(random16().unwrap(), random16().unwrap());
+        assert_ne!(word().unwrap(), word().unwrap());
     }
 }

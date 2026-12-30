@@ -10,19 +10,21 @@
 //! a hard kill loses little of its tape too (2.15). The writer writes each
 //! buffer whole at the end of the life's tape file by one positioned
 //! write, never flushed, and hands the buffer back emptied. A file is
-//! SHAPES 6.2's header and whole events, named `tape-<E>-<n>` by the
-//! number of its first event in the life; a new one begins before a
+//! SHAPES 6.2's header and whole events, in the start's recording folder
+//! `runs/<time>/` (spec/DISK.md 2.1), named `tape-<k>-<n>` for kernel
+//! thread `k` by the number of its first event in the life; a new one
+//! begins before a
 //! buffer once the one being written holds `roll` bytes, and after each
 //! roll the life's oldest files go while its files hold more than
 //! `window`. A write that fails ends the life's tape: the writer lets every
 //! later buffer go, counted, and still hands each back, so the kernel
 //! thread never waits on it.
 //!
-//! Each life also writes `node-<E>` ([`Made`]), one line of text: what its
-//! Node was made with, so a replay of its tape makes the same Node. A dir
-//! is then a trace as it stands ([`Trace`]): each life's tape files joined
-//! behind one header, its `node-<E>`, and each folder's journal rows,
-//! read with the readers the world's traces are read with.
+//! Each life also writes `node-<k>` ([`Made`]) there, one line of text:
+//! what its Node was made with, so a replay of its tape makes the same
+//! Node. A root is then a trace as it stands ([`Trace`]): each life's tape
+//! files joined behind one header, its `node-<k>`, and each server start's
+//! journal rows, read with the readers the world's traces are read with.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
@@ -39,8 +41,9 @@ use wire::tape::Header;
 
 use crate::boot::whole;
 use crate::dir::{chain_of, segments, Files};
-use crate::disk::{Disk, Handle};
+use crate::disk::{found, Disk, Handle};
 use crate::port::{Gone, PortIn, PortOut, Taker, Weigh};
+use crate::root;
 
 /// The tape's dials (SHELL 2.9; each a first value).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,7 +159,7 @@ impl TapeWriter {
         let (jtx, joins) = mpsc::channel();
         let counts = Arc::new(Counts::default());
         let stop = Arc::new(AtomicBool::new(false));
-        let header = Header { epoch: files.epoch(), member: files.member() };
+        let header = Header { epoch: files.word(), member: files.member() };
         let mut w = Writer {
             files,
             header,
@@ -174,7 +177,7 @@ impl TapeWriter {
     }
 
     /// Kernel thread `thread`'s end, with an outbox of `cap` bytes; one a
-    /// thread, its buffers written to its own files, `tape-<E>-<k>-<n>`.
+    /// thread, its buffers written to its own files, `tape-<k>-<n>`.
     /// None once the writer stopped.
     pub fn end(&self, thread: u64, cap: usize) -> Option<TapeEnd> {
         let tx = self.tx.clone()?;
@@ -336,8 +339,8 @@ impl Writer {
     /// A new file of thread `thread`, its header first, named by the
     /// thread's events so far; then the window, over every thread's files.
     fn roll(&mut self, thread: u64, events: u64) -> io::Result<()> {
-        let name = format!("tape-{}-{thread}-{events}", self.header.epoch);
-        let handle = self.files.create(&name)?;
+        let name = format!("tape-{thread}-{events}");
+        let handle = self.files.create_run(&name)?;
         let mut head = Vec::new();
         wire::tape::put_header(&mut head, &self.header);
         self.files.disk().write_all_at(&handle, 0, &head)?;
@@ -357,7 +360,7 @@ impl Writer {
                 self.kept.push_front((old, size));
                 break;
             }
-            match self.files.remove(&old) {
+            match self.files.remove_run(&old) {
                 Ok(()) => {
                     self.counts.removed.fetch_add(1, Ordering::AcqRel);
                 }
@@ -543,7 +546,7 @@ impl TapeEnd {
     }
 }
 
-/// What a life's Node was made with (SHELL 2.9; SHAPES 6.1, `node-<E>`):
+/// What a life's Node was made with (SHELL 2.9; `runs/<time>/node-<k>`):
 /// one line of text, written once before the life's first step, so a
 /// replay of the life's tape makes the same Node. Its `Debug` shows
 /// neither `key` nor `seed`, as `Key`'s shows `Key(..)`.
@@ -700,11 +703,11 @@ impl core::fmt::Debug for Made {
 const MADE_HEAD: &str = "fero-node 6";
 
 impl Made {
-    /// The record's name in the folder of life `epoch`, for kernel thread
+    /// The record's name in a start's recording folder, for kernel thread
     /// `thread`.
     #[must_use]
-    pub fn name(epoch: u64, thread: u64) -> String {
-        format!("node-{epoch}-{thread}")
+    pub fn name(thread: u64) -> String {
+        format!("node-{thread}")
     }
 
     /// The record's line, with its end.
@@ -881,22 +884,23 @@ impl Made {
         })
     }
 
-    /// Writes the record in this life's folder, once, with no flush.
+    /// Writes the record in this start's recording folder, once, with no
+    /// flush.
     ///
     /// # Errors
     /// The disk's error (`AlreadyExists` for a second write).
     pub fn write(&self, files: &Files) -> io::Result<()> {
-        let h = files.create(&Made::name(files.epoch(), self.thread))?;
+        let h = files.create_run(&Made::name(self.thread))?;
         files.disk().write_all_at(&h, 0, self.line().as_bytes())
     }
 
-    /// Reads kernel thread `thread`'s record of life `epoch` from its
+    /// Reads kernel thread `thread`'s record from a start's recording
     /// folder.
     ///
     /// # Errors
     /// The disk's error; `InvalidData` for a record that does not read.
-    pub fn read(disk: &dyn Disk, folder: &Path, epoch: u64, thread: u64) -> io::Result<Made> {
-        let h = disk.open_read(&folder.join(Made::name(epoch, thread)))?;
+    pub fn read(disk: &dyn Disk, folder: &Path, thread: u64) -> io::Result<Made> {
+        let h = disk.open_read(&folder.join(Made::name(thread)))?;
         let bytes = disk.read_all(&h)?;
         let text = String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not UTF-8"))?;
         Made::parse(&text).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))
@@ -958,17 +962,17 @@ impl Made {
     }
 }
 
-/// One kernel thread of one life of a dir read back as a trace.
+/// One kernel thread of one server start of a root read back as a trace.
 #[derive(Debug)]
 pub struct Traced {
-    /// The life's epoch.
+    /// The life: the lock's epoch its start held, which orders the starts.
     pub epoch: u64,
     /// The kernel thread's number in the life.
     pub thread: u64,
     /// The life's first chain number, as its journal's first segment
-    /// names it; none when the life's folder holds no journal.
+    /// names it; none when the start wrote no journal.
     pub first: Option<u64>,
-    /// Its folder.
+    /// Its recording folder, `runs/<time>/`.
     pub folder: PathBuf,
     /// Its tape: the first file's header, then each file's events in
     /// order, a torn last event cut. Empty when the life left no tape
@@ -986,24 +990,23 @@ pub struct Traced {
     pub made: Made,
 }
 
-/// A record's name read back: the life's epoch and the thread's number.
-fn made_of(name: &str) -> Option<(u64, u64)> {
-    let (e, k) = name.strip_prefix("node-")?.split_once('-')?;
-    Some((e.parse().ok()?, k.parse().ok()?))
+/// A record's name read back: the thread's number.
+fn made_of(name: &str) -> Option<u64> {
+    name.strip_prefix("node-")?.parse().ok()
 }
 
-/// One folder's journal: its epoch, its first chain number, and its rows'
-/// whole bytes in chain order.
+/// One server start's journal: its life, its first chain number, and its
+/// rows' whole bytes in chain order.
 pub type Journal = (u64, u64, Vec<Vec<u8>>);
 
-/// A dir read back as a trace (SHELL 2.9): each life's kernel threads'
-/// tapes and `node-<E>-<k>`, and each folder's journal rows.
+/// A root read back as a trace (SHELL 2.9): each life's kernel threads'
+/// tapes and `node-<k>`, and each server start's journal rows.
 #[derive(Debug, Default)]
 pub struct Trace {
-    /// Each kernel thread of each life that wrote its `node-<E>-<k>`, in
+    /// Each kernel thread of each life that wrote its `node-<k>`, in
     /// epoch order, then thread order.
     pub lives: Vec<Traced>,
-    /// Each folder's journal, in epoch order: its epoch, its first chain
+    /// Each start's journal, in epoch order: its epoch, its first chain
     /// number, and its rows' whole bytes in chain order, read from its
     /// segments to where the chain stops.
     pub journals: Vec<Journal>,
@@ -1036,47 +1039,53 @@ fn bad(why: String) -> io::Error {
 }
 
 impl Trace {
-    /// Reads the dir at `dir`: its folders `retired-<k>/` and `e<k>/`.
+    /// Reads the root at `dir`: each server start by its record in
+    /// `data/log/`, its journal's segments there, and its recording
+    /// `runs/<time>/`, the time its record's `made`.
     ///
     /// # Errors
-    /// The disk's error; `InvalidData` for a tape file that does not read,
-    /// whose header is not its life's first file's, that is not named by
-    /// its first event's number or holds a torn event but at the end of
-    /// the last file, or a tape with no `node-<E>`.
+    /// The disk's error; `InvalidData` for a recording of no start, a tape
+    /// file that does not read, whose header is not its life's first
+    /// file's, that is not named by its first event's number or holds a
+    /// torn event but at the end of the last file, or a tape with no
+    /// `node-<k>`.
     pub fn read(disk: &dyn Disk, dir: &Path) -> io::Result<Trace> {
-        let mut folders: Vec<(u64, PathBuf)> = disk
-            .list(dir)?
-            .into_iter()
-            .filter_map(|n| {
-                let k = n.strip_prefix("retired-").or_else(|| n.strip_prefix('e'))?.parse().ok()?;
-                Some((k, dir.join(n)))
-            })
-            .collect();
-        folders.sort();
+        let log = dir.join(root::DATA).join(root::LOG);
+        let names = found(disk.list(&log))?.unwrap_or_default();
+        let mut starts: Vec<(u64, u64, u64)> =
+            root::starts(disk, &log, &names)?.into_iter().map(|(w, r)| (r.epoch, w, r.made)).collect();
+        starts.sort_unstable();
+        let runs = dir.join(root::RUNS);
+        let recorded = found(disk.list(&runs))?.unwrap_or_default();
+        for name in &recorded {
+            if !starts.iter().any(|s| s.2.to_string() == *name) {
+                return Err(bad(format!("{}: a recording of no server start", runs.join(name).display())));
+            }
+        }
         let mut t = Trace::default();
-        for (k, folder) in folders {
-            let journal = Trace::journal(disk, &folder, k)?;
+        for (k, word, made) in starts {
+            let journal = Trace::journal(disk, &log, k, word)?;
             let first = journal.as_ref().map(|j| j.1);
             if let Some(rows) = journal {
                 t.journals.push(rows);
             }
-            let names = disk.list(&folder)?;
-            if names.iter().any(|n| *n == format!("node-{k}")) {
-                return Err(bad(format!("{}: a node record of an older head, node-{k}", folder.display())));
+            let folder = runs.join(made.to_string());
+            if !recorded.contains(&made.to_string()) {
+                continue;
             }
-            let mut threads: Vec<u64> =
-                names.iter().filter_map(|n| made_of(n).filter(|m| m.0 == k).map(|m| m.1)).collect();
+            let names = disk.list(&folder)?;
+            let mut threads: Vec<u64> = names.iter().filter_map(|n| made_of(n)).collect();
             threads.sort_unstable();
             for n in &names {
-                let Some(rest) = n.strip_prefix(&format!("tape-{k}-")) else { continue };
+                let Some(rest) = n.strip_prefix("tape-") else { continue };
                 let thread = rest.split_once('-').and_then(|(t, _)| t.parse::<u64>().ok());
                 if !thread.is_some_and(|th| threads.contains(&th)) {
                     return Err(bad(format!("{}: {n} with no node record of its thread", folder.display())));
                 }
             }
             for thread in threads {
-                let made = Made::read(disk, &folder, k, thread)?;
-                let (tape, torn, files) = Trace::tape(disk, &folder, k, thread, &names)?;
+                let made = Made::read(disk, &folder, thread)?;
+                let (tape, torn, files) = Trace::tape(disk, &folder, thread, &names)?;
                 let from = files.first().copied().unwrap_or(0);
                 let folder = folder.clone();
                 t.lives.push(Traced { epoch: k, thread, first, folder, tape, torn, files, from, made });
@@ -1086,20 +1095,14 @@ impl Trace {
     }
 
     /// A kernel thread's tape files joined, checked against each other.
-    fn tape(
-        disk: &dyn Disk,
-        folder: &Path,
-        k: u64,
-        thread: u64,
-        names: &[String],
-    ) -> io::Result<(Vec<u8>, u64, Vec<u64>)> {
+    fn tape(disk: &dyn Disk, folder: &Path, thread: u64, names: &[String]) -> io::Result<(Vec<u8>, u64, Vec<u64>)> {
         let mut files: Vec<u64> =
-            names.iter().filter_map(|n| n.strip_prefix(&format!("tape-{k}-{thread}-"))?.parse().ok()).collect();
+            names.iter().filter_map(|n| n.strip_prefix(&format!("tape-{thread}-"))?.parse().ok()).collect();
         files.sort_unstable();
         let from = files.first().copied().unwrap_or(0);
         let (mut tape, mut torn, mut events, mut first) = (Vec::new(), 0, from, None);
         for &n in &files {
-            let name = format!("tape-{k}-{thread}-{n}");
+            let name = format!("tape-{thread}-{n}");
             let mut file = Pieces { disk, h: disk.open_read(&folder.join(&name))?, bytes: Vec::new() };
             while file.more()? {}
             let bytes = file.bytes;
@@ -1126,21 +1129,21 @@ impl Trace {
         Ok((tape, torn, files))
     }
 
-    /// A folder's journal rows, read from its segments in chain order, each
+    /// A start's journal rows, read from its segments in chain order, each
     /// up to a row that does not read whole, to where the chain stops: a
     /// segment that does not begin where the one before ended. A segment is
     /// made at its full size and rolled with room left, so zeros follow its
     /// last row; it is read a piece at a time and only as far as its rows
     /// go.
-    fn journal(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Option<Journal>> {
+    fn journal(disk: &dyn Disk, folder: &Path, k: u64, word: u64) -> io::Result<Option<Journal>> {
         let head = usize::try_from(crate::segment::HEAD).unwrap_or(usize::MAX);
         let (mut first, mut next, mut rows) = (None, 0, Vec::new());
-        for name in segments(disk, folder, k)? {
+        for name in segments(disk, folder, word)? {
             let mut file = Pieces { disk, h: disk.open_read(&folder.join(&name))?, bytes: Vec::new() };
             file.more()?;
             let mut r = wire::Reader::new(&file.bytes);
             let Ok(seg) = r.journal_segment() else { break };
-            if chain_of(&name, k) != Some(seg.first) || first.is_some_and(|_| seg.first != next) {
+            if chain_of(&name, word) != Some(seg.first) || first.is_some_and(|_| seg.first != next) {
                 break;
             }
             if first.is_none() {
@@ -1169,7 +1172,7 @@ impl Trace {
         Ok(first.map(|f| (k, f, rows)))
     }
 
-    /// Life `epoch`'s view of the journal: each folder's rows up to that
+    /// Life `epoch`'s view of the journal: each start's rows up to that
     /// life, in epoch order, each ending the rows before it at its first
     /// chain number, as the life's boot and its own writes made them;
     /// `rows[c - 1]` the whole row of chain `c`.

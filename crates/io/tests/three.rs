@@ -475,7 +475,7 @@ fn two_servers_restarted_with_the_third_down_elect() {
     let two: Vec<Proc> = (0..2).map(|i| Proc::start_up(dirs[i].path(), &hosts, i, &[])).collect();
     assert!(until(|| two.iter().any(|p| p.leads0().is_some())), "the two elect no leader of group 0");
     for (i, d) in dirs.iter().take(2).enumerate() {
-        let nodes = files_under(d.path(), "node-2-0");
+        let nodes: Vec<_> = node_files(d.path(), 2).into_iter().filter(|n| n.0 == "node-0").collect();
         let text = std::fs::read_to_string(&nodes.first().expect("a node record").1).unwrap();
         let disks = text.split(' ').find_map(|f| f.strip_prefix("disks=")).expect("disks=");
         let each: Vec<&str> = disks.split(',').collect();
@@ -488,21 +488,21 @@ fn two_servers_restarted_with_the_third_down_elect() {
     drop(two);
 }
 
-/// Every file under `dir` whose name starts with `head`, by name.
-fn files_under(dir: &std::path::Path, head: &str) -> Vec<(String, std::path::PathBuf)> {
-    let mut out = Vec::new();
-    let mut folders = vec![dir.to_path_buf()];
-    while let Some(f) = folders.pop() {
-        for e in std::fs::read_dir(&f).unwrap() {
-            let path = e.unwrap().path();
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-            if path.is_dir() {
-                folders.push(path);
-            } else if name.starts_with(head) {
-                out.push((name, path));
-            }
-        }
-    }
+/// The node files of the `k`th server start of `dir`, from 1: its
+/// `runs/<time>/node-<k>`, by name.
+fn node_files(dir: &std::path::Path, k: usize) -> Vec<(String, std::path::PathBuf)> {
+    let runs = dir.join("runs");
+    let mut times: Vec<u64> =
+        std::fs::read_dir(&runs).unwrap().filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok()).collect();
+    times.sort_unstable();
+    let folder = std::fs::read_dir(runs.join(times[k - 1].to_string())).unwrap();
+    let mut out: Vec<(String, std::path::PathBuf)> = folder
+        .filter_map(|e| {
+            let path = e.ok()?.path();
+            let name = path.file_name()?.to_str()?.to_string();
+            name.starts_with("node-").then_some((name, path))
+        })
+        .collect();
     out.sort();
     out
 }
@@ -564,12 +564,12 @@ fn bare_s_threads_switch_picks_where_the_groups_run_and_meters_each() {
         // came whole or in parts (kind 25).
         let asks: u64 = m.iter().map(|l| field(l, "asks").expect("asks=")).sum();
         assert!(asks >= 40, "{threads:?}: {asks} asks for 40 writes: {m:?}");
-        let nodes = files_under(dir.path(), "node-1-");
+        let nodes = node_files(dir.path(), 1);
         let names: Vec<&str> = nodes.iter().map(|n| n.0.as_str()).collect();
         if lines == 1 {
             assert!(!m[0].contains("thread="), "{m:?}");
             assert!(field(&m[0], "jrows").is_some() && field(&m[0], "applied0").is_some(), "{m:?}");
-            assert_eq!(names, ["node-1-0"]);
+            assert_eq!(names, ["node-0"]);
         } else {
             for (k, l) in m.iter().enumerate() {
                 assert!(l.starts_with(&format!("meter thread={k} group=")), "{l}");
@@ -580,7 +580,7 @@ fn bare_s_threads_switch_picks_where_the_groups_run_and_meters_each() {
                 assert!(!front || field(l, "records") == Some(0), "the front holds no group: {l}");
             }
             assert!(m[1].contains(":0 ") && m[2].contains(":1 "), "{m:?}");
-            assert_eq!(names, ["node-1-0", "node-1-1", "node-1-2"]);
+            assert_eq!(names, ["node-0", "node-1", "node-2"]);
         }
         let want = format!(" threads={} ", threads.unwrap_or("shared"));
         for (name, path) in &nodes {

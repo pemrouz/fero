@@ -323,8 +323,8 @@ fn drive(threads: Option<Threads>) {
     // could is joined.
     assert!(shell.stop(), "the lock released its own record");
     assert_eq!(Arc::strong_count(&wakes), 1, "nothing holds the wake after the stop");
-    // What each kernel thread's node file says it ran.
-    let folders = fs::read_dir(&dir).unwrap().map(|f| f.unwrap().path()).filter(|p| p.is_dir());
+    // What each kernel thread's node file in `runs/<time>/` says it ran.
+    let folders = fs::read_dir(dir.join("runs")).unwrap().map(|f| f.unwrap().path());
     let ran: Vec<String> = folders
         .flat_map(|d| fs::read_dir(d).unwrap().map(|f| f.unwrap().path()))
         .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("node-"))

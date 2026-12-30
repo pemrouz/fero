@@ -2,9 +2,10 @@
 //! lease, boot, the journal thread, the reader's thread, the link threads
 //! and the kernel thread, with the line for a main thread.
 //!
-//! The start, in 2.5's order: the cluster from `hosts`; the dir opened
-//! (the lock, the old folder retired, the lease thread); boot's read of
-//! the retired folders; the journal from boot's next chain number; the
+//! The start, in 2.5's order: the cluster from `hosts`; the root opened
+//! (the lock, the lease thread, the start's word and record,
+//! spec/DISK.md 2.2); boot's read of the earlier starts' files; the
+//! journal from boot's next chain number; the
 //! reader on boot's read; the links; then Node, made with `first_chain`
 //! at boot's next chain number and told whether the journal held rows, so
 //! each open restores its copies from it, and `ping_idle` on; and the
@@ -15,7 +16,7 @@
 //!
 //! The tape writer (2.9) starts with the journal, and stops after the
 //! kernel thread, once it has written every buffer it was given; before
-//! the kernel thread starts, the life writes `node-<E>`, what its Node is
+//! the kernel thread starts, the life writes `node-<k>`, what its Node is
 //! made with, and Node is made from that record ([`Made`]), so the two
 //! cannot differ. [`panic_hook`] is the binary's: a panic on any thread
 //! but the kernel thread stops the process.
@@ -178,7 +179,7 @@ impl std::fmt::Debug for Opts {
 /// the kernel threads (spec/SHELL.md 2.15).
 pub const SHARED_PIECE: u64 = 64 << 10;
 
-/// The Node a server runs: made from the life's record, `node-<E>`, as it
+/// The Node a server runs: made from the life's record, `node-<k>`, as it
 /// was written, so the two cannot differ. The kernel thread's closure is
 /// this call and nothing else; a test makes a Node of a written record
 /// through it and reads the key each group hashes by (kernel DESIGN 2.2,
@@ -263,6 +264,8 @@ pub struct Server {
     tape_counts: Arc<Counts>,
     life: Option<Life>,
     folder: PathBuf,
+    runs: PathBuf,
+    word: u64,
     epoch: u64,
     member: [u8; 16],
     first_chain: u64,
@@ -288,7 +291,7 @@ impl Server {
         }
         let refs: Vec<&str> = o.hosts.iter().map(String::as_str).collect();
         let cluster = Cluster::new(&o.project, &refs, o.me)?;
-        let dopts = dir::Opts { project: o.project.clone(), name: cluster.mine().name, dials: o.lease };
+        let dopts = dir::Opts { project: o.project.clone(), address: cluster.mine().text.clone(), dials: o.lease };
         let on_lost = std::mem::replace(&mut o.on_lost, Box::new(|_| {}));
         let opened = dir::open(Arc::clone(&o.disk), &o.dir, &dopts, on_lost).map_err(|e| match e {
             LeaseError::Refused(r) => r,
@@ -324,15 +327,15 @@ impl Server {
                 return Err(Refused::dir_condemned(life.files().condemn(&why)));
             }
         };
-        let kept = Arc::new(Kept::open(&retired, &cluster, life.files(), life.look()?)?);
+        let kept = Arc::new(Kept::open(&retired, &cluster, life.files(), life.look())?);
         let first_chain = booted.start.next;
         // The id files the dir holds, each with what the journal holds of
         // its home group (spec/HEAL.md 2.3, "Wired in Node and `io`").
         let ids = crate::store::ids(&retired, &life.files(), &booted.start.offsets).map_err(std::io::Error::from)?;
-        let store = crate::store::Store::open(life.files(), life.look()?, &o.objects, &o.project)?;
+        let store = crate::store::Store::open(life.files(), life.look(), &o.objects, &o.project)?;
         let store = crate::store::StoreThread::start(store)?;
         let bell = Bell::new();
-        let mut journal = Journal::start(life.files(), life.look()?, booted.start.clone(), o.journal)?;
+        let mut journal = Journal::start(life.files(), life.look(), booted.start.clone(), o.journal)?;
         journal.tell(bell.clone());
         if let Some(m) = &o.meter {
             journal.meter(Arc::clone(m));
@@ -376,7 +379,7 @@ impl Server {
             Err(r) => {
                 journal.stop();
                 let files = life.files();
-                if files.remove(&format!("journal-{}-{first_chain}", life.epoch())).is_ok() {
+                if files.remove(&files.name(&first_chain.to_string())).is_ok() {
                     let _ = files.sync();
                 }
                 return Err(r);
@@ -424,7 +427,7 @@ impl Server {
         let mut tape = if o.tape_off {
             Tape::off()
         } else {
-            Tape::new(&Header { epoch: life.epoch(), member: life.member() }, DIGEST_EVERY)
+            Tape::new(&Header { epoch: life.word(), member: life.member() }, DIGEST_EVERY)
         };
         // The writer writes each file's header itself.
         tape.buf.clear();
@@ -514,7 +517,7 @@ impl Server {
                     cluster: template_cluster,
                     kept,
                     files: life.files(),
-                    header: Header { epoch: life.epoch(), member: life.member() },
+                    header: Header { epoch: life.word(), member: life.member() },
                     tape_off: o.tape_off,
                     run: o.run,
                     links: links_template,
@@ -574,6 +577,8 @@ impl Server {
             tape: Some(writer),
             tape_counts,
             folder: life.folder().to_path_buf(),
+            runs: life.runs().to_path_buf(),
+            word: life.word(),
             epoch: life.epoch(),
             member: life.member(),
             life: None,
@@ -818,19 +823,31 @@ impl Server {
         &self.tape_counts
     }
 
-    /// This life's folder, `e<epoch>/`.
+    /// The folder of this start's files, `data/log/`.
     #[must_use]
     pub fn folder(&self) -> &Path {
         &self.folder
     }
 
-    /// This life's epoch.
+    /// This start's recording folder, `runs/<time>/`.
+    #[must_use]
+    pub fn runs(&self) -> &Path {
+        &self.runs
+    }
+
+    /// This start's word, which every name it makes carries.
+    #[must_use]
+    pub const fn word(&self) -> u64 {
+        self.word
+    }
+
+    /// The lock's epoch this start holds, which orders the root's starts.
     #[must_use]
     pub const fn epoch(&self) -> u64 {
         self.epoch
     }
 
-    /// The dir's member id, which every file of the dir carries.
+    /// The root's id, which every file of the root carries.
     #[must_use]
     pub const fn member(&self) -> [u8; 16] {
         self.member

@@ -16,7 +16,7 @@ use kernel::{Row, RowBody};
 use wire::tape::Group;
 
 use super::fault::{FaultDisk, World};
-use super::{open_as, who, Scratch, NAME};
+use super::{log_of, named, open_as, who, Scratch, ADDRESS};
 
 /// The tables' dials: segments of 64 KiB, a margin of 16 KiB, rounds of
 /// 4 KiB, rows of 8 KiB at most, pieces of 4 KiB.
@@ -29,20 +29,23 @@ pub const GC: Group = Group { resource: [0xc; 16], group: 0 };
 
 /// A segment's open file keeps the name it was made by: a pause or a fault
 /// on the journal's own writes and flushes names the spare.
-pub const SEG: &str = "spare-*";
+pub const SEG: &str = "*-spare-*";
 
-/// A machine and its dir: each life a process of it, which shares with the
-/// ones before it what was flushed.
+/// A machine and its root: each life a process of it, which shares with
+/// the ones before it what was flushed.
 pub struct Machine {
     pub world: Arc<World>,
     pub dir: Arc<Scratch>,
     pids: Vec<u32>,
     disks: Vec<Arc<FaultDisk>>,
+    /// Each life's word, in the order [`Machine::life`] opened them.
+    pub words: Vec<u64>,
 }
 
 impl Machine {
     pub fn new() -> Machine {
-        Machine { world: World::new(), dir: Arc::new(Scratch::new()), pids: Vec::new(), disks: Vec::new() }
+        let dir = Arc::new(Scratch::new());
+        Machine { world: World::new(), dir, pids: Vec::new(), disks: Vec::new(), words: Vec::new() }
     }
 
     /// The next process of the machine, its disk following what is
@@ -73,22 +76,37 @@ impl Machine {
         d
     }
 
-    /// The next life: a process, the dir opened.
+    /// The next life: a process, the root opened.
     pub fn life(&mut self) -> Result<(Arc<FaultDisk>, Opened), String> {
-        self.life_as(NAME)
+        self.life_as(ADDRESS)
     }
 
-    /// The same, as the member `name`: a server's own dir is opened under
-    /// its own name (HEAL 2.4, "The config").
-    pub fn life_as(&mut self, name: [u8; 16]) -> Result<(Arc<FaultDisk>, Opened), String> {
+    /// The same, at the address `address`.
+    pub fn life_as(&mut self, address: &str) -> Result<(Arc<FaultDisk>, Opened), String> {
         let d = self.process();
-        let (o, _) = open_as(&d, &self.dir, name).map_err(|e| format!("the open: {e}"))?;
+        let (o, _) = open_as(&d, &self.dir, address).map_err(|e| format!("the open: {e}"))?;
+        self.words.push(o.life.word());
         Ok((d, o))
     }
 
-    /// A path in the dir.
+    /// A path in the root.
     pub fn path(&self, rel: &str) -> PathBuf {
         self.dir.join(rel)
+    }
+
+    /// `data/log/`.
+    pub fn log(&self) -> PathBuf {
+        log_of(self.dir.path())
+    }
+
+    /// The file `kind` of life `k`, from 1: `data/log/<word>-<kind>`.
+    pub fn file(&self, k: usize, kind: &str) -> PathBuf {
+        self.log().join(named(self.words[k - 1], kind))
+    }
+
+    /// The segment of life `k` that begins at chain `chain`.
+    pub fn seg(&self, k: usize, chain: u64) -> PathBuf {
+        self.file(k, &chain.to_string())
     }
 }
 
@@ -113,8 +131,7 @@ pub fn refused(o: &Opened) -> Result<Refusal, String> {
 
 /// The journal of this life, from where boot left it.
 pub fn journal(o: &Opened, start: Start) -> Result<Journal, String> {
-    let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
-    Journal::start(o.life.files(), look, start, JD).map_err(|e| format!("the journal: {e}"))
+    Journal::start(o.life.files(), o.life.look(), start, JD).map_err(|e| format!("the journal: {e}"))
 }
 
 /// Every row boot handed out, in order.

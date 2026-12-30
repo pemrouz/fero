@@ -39,7 +39,7 @@
 //!
 //! The loop over one life's tape can also take (spec/SHELL.md 2.9)
 //! the life's Node options from its caller ([`replay_made`]): for a real
-//! dir's life, the options its `node-<E>` file holds, on the view of the
+//! dir's life, the options its `node-<k>` file holds, on the view of the
 //! journal its caller reads from the dir's segments. The world's replays
 //! build their own options and run the same loop, so the two cannot
 //! drift. A real life's clean stop ends its tape with one more digest

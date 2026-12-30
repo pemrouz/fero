@@ -1,9 +1,14 @@
 //! The dir's lock and its lease: `dir-lease.1` and `.3` to `.13`
-//! (spec/SHELL.md 2.4).
+//! (spec/SHELL.md 2.4). The lock keeps one server on a root until a
+//! group's hold does (spec/DISK.md 2.3), and its epoch orders the server
+//! starts' files in `data/log/` for boot.
 //!
 //! **The record.** One line of text, written whole to a side file and
 //! hard-linked onto `lock` (`.1`):
 //! `fero-lock 1 pid=.. start=.. boot=.. ns=.. host=.. epoch=.. made=..`.
+//! A server start's own record, `data/log/<word>` (DISK 2.2), is the same
+//! line with ` address=..` before its end; the lease thread touches it
+//! with the lock.
 //! The takeover marker is the same line under `fero-takeover 1`, put in
 //! place onto `takeover` the same way (`.9`). The touch time is the file's
 //! modified time: the holder sets it through the handle of the file it
@@ -36,7 +41,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -230,6 +235,23 @@ impl Record {
         )
     }
 
+    /// A server start's record (spec/DISK.md 3): the lock's line with the
+    /// start's address.
+    #[must_use]
+    pub fn start_line(&self, address: &str) -> String {
+        let line = self.line(Kind::Lock);
+        format!("{} address={address}\n", line.trim_end())
+    }
+
+    /// Reads a server start's record strictly: the record and its address.
+    #[must_use]
+    pub fn read_start(bytes: &[u8]) -> Option<(Record, String)> {
+        let text = core::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
+        let (lock, address) = text.rsplit_once(" address=")?;
+        let r = Record::parse(Kind::Lock, format!("{lock}\n").as_bytes())?;
+        (!address.is_empty() && !address.contains(char::is_whitespace)).then(|| (r, address.to_string()))
+    }
+
     /// Reads a line strictly: the head, then each field in its place.
     fn parse(kind: Kind, bytes: &[u8]) -> Option<Record> {
         let text = core::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
@@ -322,16 +344,17 @@ fn next_n() -> u64 {
     N.fetch_add(1, Ordering::Relaxed)
 }
 
-/// The epoch a name in the dir carries, if any.
+/// The epoch a side name in the dir carries, if any.
 fn epoch_in(name: &str) -> Option<u64> {
-    if let Some(k) = name.strip_prefix("retired-") {
-        return k.parse().ok();
-    }
-    if let Some(k) = name.strip_prefix('e') {
-        return k.parse().ok();
-    }
     let side = name.strip_prefix("lock.").or_else(|| name.strip_prefix("takeover."))?;
     side.split('.').next()?.parse().ok()
+}
+
+/// The epochs the server starts' records in `data/log/` name.
+fn started(disk: &dyn Disk, dir: &Path) -> io::Result<Vec<u64>> {
+    let log = dir.join(crate::root::DATA).join(crate::root::LOG);
+    let names = found(disk.list(&log))?.unwrap_or_default();
+    Ok(crate::root::starts(disk, &log, &names)?.into_iter().map(|(_, r)| r.epoch).collect())
 }
 
 impl Taker<'_> {
@@ -352,9 +375,10 @@ impl Taker<'_> {
         Ok(Some(Seen { handle, line, touched }))
     }
 
-    /// The epoch to take (`.13`): one more than any the dir names.
+    /// The epoch to take (`.13`): one more than any the dir names, its
+    /// server starts' records among them.
     fn next_epoch(&self) -> io::Result<u64> {
-        let mut most = 0;
+        let mut most = started(self.disk, self.dir)?.into_iter().max().unwrap_or(0);
         for name in self.disk.list(self.dir)? {
             most = most.max(epoch_in(&name).unwrap_or(0));
         }
@@ -673,7 +697,9 @@ impl Taker<'_> {
                 None => Ok(None),
             });
             match taken {
-                Ok(Some(handle)) => return Ok(Held { record, line, handle, lock: self.path(Kind::Lock) }),
+                Ok(Some(handle)) => {
+                    return Ok(Held { record, line, handle, start: OnceLock::new(), lock: self.path(Kind::Lock) })
+                }
                 Ok(None) => {}
                 Err(e) => {
                     // The step's own error is the one the open gives.
@@ -710,11 +736,10 @@ impl Taker<'_> {
         }
     }
 
-    /// Whether the dir holds a folder of `epoch` or a later one. Asked with
-    /// the lock held, when no other life makes one.
+    /// Whether a server start's record names `epoch` or a later one. Asked
+    /// with the lock held, when no other start writes one.
     fn behind(&self, epoch: u64) -> io::Result<bool> {
-        let folder = |n: &String| n.starts_with('e') || n.starts_with("retired-");
-        Ok(self.disk.list(self.dir)?.iter().filter(|n| folder(n)).filter_map(|n| epoch_in(n)).any(|k| k >= epoch))
+        Ok(started(self.disk, self.dir)?.into_iter().any(|k| k >= epoch))
     }
 
     /// Lets go of `lock` if it holds this take's own record, `line`: a
@@ -759,6 +784,8 @@ pub struct Held {
     record: Record,
     line: String,
     handle: Handle,
+    /// The server start's record, touched with the lock (DISK 2.2).
+    start: OnceLock<Handle>,
     lock: PathBuf,
 }
 
@@ -838,7 +865,11 @@ impl Inner {
         match self.disk.read_small(&self.held.lock) {
             Ok(b) if b == self.held.line.as_bytes() => {
                 // A touch that fails is tried again next time; the look decides.
-                let _ = self.disk.set_modified_ns(&self.held.handle, clock::wall_ns());
+                let now = clock::wall_ns();
+                let _ = self.disk.set_modified_ns(&self.held.handle, now);
+                if let Some(h) = self.held.start.get() {
+                    let _ = self.disk.set_modified_ns(h, now);
+                }
                 Ok(())
             }
             Ok(_) => Err(self.lost()),
@@ -966,6 +997,12 @@ impl Lease {
         &self.inner.held.line
     }
 
+    /// From now on each touch of the lock touches the server start's
+    /// record `h` too (DISK 2.2), once a lease.
+    pub fn touch_also(&self, h: Handle) {
+        let _ = self.inner.held.start.set(h);
+    }
+
     /// A look at the lock for another thread: whether `lock` still names
     /// the file this process linked there (SHELL 2.5: the journal thread
     /// looks after each flush, before its mark).
@@ -1071,9 +1108,21 @@ mod tests {
     }
 
     #[test]
+    fn a_start_s_record_is_the_lock_s_line_with_its_address() {
+        let who = Me { pid: 7, start: 99, boot: "b-1".into(), ns: "n".into(), host: "-".into() };
+        let r = Record { who, epoch: 3, made: 1 };
+        let line = r.start_line("127.0.0.1:4000");
+        assert_eq!(line, "fero-lock 1 pid=7 start=99 boot=b-1 ns=n host=- epoch=3 made=1 address=127.0.0.1:4000\n");
+        assert_eq!(Record::read_start(line.as_bytes()), Some((r.clone(), "127.0.0.1:4000".into())));
+        assert_eq!(Record::read_start(r.line(Kind::Lock).as_bytes()), None);
+        assert_eq!(
+            Record::read_start(b"fero-lock 1 pid=7 start=99 boot=b-1 ns=n host=- epoch=3 made=1 address=\n"),
+            None
+        );
+    }
+
+    #[test]
     fn names_give_their_epochs() {
-        assert_eq!(epoch_in("e12"), Some(12));
-        assert_eq!(epoch_in("retired-3"), Some(3));
         assert_eq!(epoch_in("lock.5.4101.0"), Some(5));
         assert_eq!(epoch_in("takeover.6.4101.2"), Some(6));
         assert_eq!(epoch_in("lock"), None);

@@ -366,7 +366,7 @@ fn listened(s: &Server, room: &mut Room, hosts: &[String], (name, number): (&str
     let _ = s.call(Call::Listen { resource: number, on: true, fields: vec![0] });
     let mut c = Client::new(&hosts[0]);
     let mut ask = 0;
-    let id = founded(s.folder().parent().unwrap(), "shop", name);
+    let id = founded(s.folder().parent().and_then(Path::parent).unwrap(), "shop", name);
     for g in [0u16, 1] {
         let before = |i: &(u8, Vec<u8>)| {
             i.0 == item::NOTICES && i.1[..16] == id && i.1[16..18] == g.to_le_bytes() && i.1[18] & 4 != 0

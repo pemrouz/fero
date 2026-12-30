@@ -84,7 +84,7 @@ fn maker(files: Files, size: u64, stop: Arc<AtomicBool>) -> thread::JoinHandle<u
         let mut n = 0u64;
         while !stop.load(Ordering::Relaxed) {
             n += 1;
-            let name = format!("spare-{}-{}", files.epoch(), 1_000_000 + n);
+            let name = files.name(&format!("spare-{}", 1_000_000 + n));
             let d = files.disk();
             let h = files.create(&name).unwrap();
             d.reserve(&h, size).unwrap();
@@ -102,16 +102,16 @@ fn maker(files: Files, size: u64, stop: Arc<AtomicBool>) -> thread::JoinHandle<u
 #[ignore = "a timed reading: run it alone, under the box's timing lock"]
 fn a_small_flush_beside_a_segment_being_made() {
     let dir = Scratch::new();
-    let opts = dir::Opts { project: "shop".into(), name: [7; 16], dials: lease::Dials::SHELL };
+    let opts = dir::Opts { project: "shop".into(), address: common::ADDRESS.into(), dials: lease::Dials::SHELL };
     let (on, _) = common::hook();
     let o = dir::open(Arc::new(RealDisk), dir.path(), &opts, on).unwrap();
     let b = boot::boot(&o.retired, o.life.member(), Dials::SHELL.piece).unwrap();
     let (mut next, mut index) = (b.start.next, 1);
-    let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start, Dials::SHELL).unwrap();
+    let j = Journal::start(o.life.files(), o.life.look(), b.start, Dials::SHELL).unwrap();
     // A first round, then time for the maker's spare to be made.
     let _ = run_one(&j, &mut next, &mut index);
     thread::sleep(Duration::from_secs(2));
-    let spares = o.life.files().list().unwrap().iter().filter(|n| n.starts_with("spare-")).count();
+    let spares = o.life.files().list().unwrap().iter().filter(|n| n.contains("-spare-")).count();
     assert_eq!(spares, 1, "the maker's spare is not made");
 
     let mut out = std::io::stderr();
@@ -163,10 +163,10 @@ fn a_look_at_the_lock_beside_the_lease_thread() {
         let beside_fast = k % 2 == 1;
         let dir = Scratch::new();
         let dials = if beside_fast { fast } else { lease::Dials::SHELL };
-        let opts = dir::Opts { project: "shop".into(), name: [7; 16], dials };
+        let opts = dir::Opts { project: "shop".into(), address: common::ADDRESS.into(), dials };
         let (on, lost) = common::hook();
         let o = dir::open(Arc::new(RealDisk), dir.path(), &opts, on).unwrap();
-        let look = o.life.look().unwrap();
+        let look = o.life.look();
         // The lease thread's first touches, before the run.
         thread::sleep(Duration::from_millis(50));
         let mut times = Vec::with_capacity(LOOKS);

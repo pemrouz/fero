@@ -700,8 +700,8 @@ fn a_fault_on_a_group_thread_stops_with_every_tape_written() -> Result<(), Strin
     Ok(())
 }
 
-/// Every tape file's bytes in the dir's life folders, by kernel thread
-/// (`tape-<E>-<k>-<n>`).
+/// Every tape file's bytes in the root's recording folders, by kernel
+/// thread (`runs/<time>/tape-<k>-<n>`).
 pub fn tape_bytes(dir: &Path) -> std::collections::BTreeMap<u64, u64> {
     let mut by = std::collections::BTreeMap::new();
     let mut folders = vec![dir.to_path_buf()];
@@ -710,7 +710,7 @@ pub fn tape_bytes(dir: &Path) -> std::collections::BTreeMap<u64, u64> {
             let name = f.file_name().to_string_lossy().into_owned();
             if f.path().is_dir() {
                 folders.push(f.path());
-            } else if let Some(k) = name.strip_prefix("tape-").and_then(|r| r.split('-').nth(1)) {
+            } else if let Some(k) = name.strip_prefix("tape-").and_then(|r| r.split('-').next()) {
                 let k: u64 = k.parse().unwrap_or(u64::MAX);
                 *by.entry(k).or_insert(0) += f.metadata().map_or(0, |m| m.len());
             }

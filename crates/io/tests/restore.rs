@@ -215,7 +215,7 @@ fn this_life(m: &mut Machine) -> (Life, JournalReader, Run, Vec<Row>) {
     let (_d, o) = m.life().unwrap();
     let b = booted(&o).unwrap();
     let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
     let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
     let run = Run::new(j, &reader, b.start.next);
     (life, reader, run, rows_of(&b))
@@ -263,7 +263,8 @@ fn a_reopen_s_restore_is_answered_from_the_journal() {
     assert_eq!(run.node.group(1, 0).unwrap().0.applied(), 16);
     let last = run.handed.last().unwrap().chain;
     assert_eq!(run.handed.first().unwrap().chain, first);
-    let segments = o.files().list().unwrap().iter().filter(|n| n.starts_with("journal-")).count();
+    let segments =
+        o.files().list().unwrap().iter().filter(|n| n.get(17..).is_some_and(|c| c.parse::<u64>().is_ok())).count();
     assert!(segments >= 3, "this life's rows are in {segments} segments, wanted 3 or more");
 
     run.step(NodeIn::Line(LineCall::Close { resource: 1 }));
@@ -325,11 +326,11 @@ fn rows_that_asked_no_flush_get_their_mark() {
 }
 
 /// The first chain numbers of the journal segments in a folder, in order.
-fn firsts(folder: &std::path::Path, epoch: u64) -> Vec<u64> {
+fn firsts(folder: &std::path::Path, word: u64) -> Vec<u64> {
     let mut out: Vec<u64> = std::fs::read_dir(folder)
         .unwrap()
         .flatten()
-        .filter_map(|e| e.file_name().into_string().ok()?.strip_prefix(&format!("journal-{epoch}-"))?.parse().ok())
+        .filter_map(|e| e.file_name().into_string().ok()?.strip_prefix(&format!("{word:016x}-"))?.parse().ok())
         .collect();
     out.sort_unstable();
     out
@@ -362,7 +363,7 @@ fn a_restore_reads_only_to_its_last() {
     let before = {
         let (_d, o) = m.life().unwrap();
         let b = booted(&o).unwrap();
-        let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start.clone(), TINY).unwrap();
+        let j = Journal::start(o.life.files(), o.life.look(), b.start.clone(), TINY).unwrap();
         let (rows, _) = three_resources(&j, &mut Rows::from(b.start.next), 6);
         j.stop();
         rows
@@ -371,13 +372,13 @@ fn a_restore_reads_only_to_its_last() {
     let b = booted(&o).unwrap();
     assert_eq!(rows_of(&b), before, "boot read the life before");
     let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
     let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
     let (own, mark) = three_resources(&j, &mut Rows::from(b.start.next), 9);
     let all: Vec<Row> = before.iter().chain(&own).cloned().collect();
 
-    let old = firsts(&m.path("retired-1"), 1);
-    let new = firsts(life.folder(), 2);
+    let old = firsts(life.folder(), m.words[0]);
+    let new = firsts(life.folder(), life.word());
     assert!(old.len() >= 2 && new.len() >= 3, "segments: {old:?} before, {new:?} now");
     assert!(old[0] + 1 < old[1] - 1, "the first retired segment holds rows after its second");
     let lasts = [old[0] + 1, b.start.next, new[0] + 1, new[1]];
@@ -401,12 +402,12 @@ fn a_restore_checks_each_batch() {
     let (_d, o) = m.life().unwrap();
     let b = booted(&o).unwrap();
     let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
     let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
     let (rows, mark) = three_resources(&j, &mut Rows::from(b.start.next), 2);
     let r = Restore { resource: GA.resource, last: rows[1].chain, group: None };
     assert!(reader.restore(&r, mark).is_ok(), "the restore before the flip");
-    let seg = life.folder().join(format!("journal-{}-{}", life.epoch(), rows[0].chain));
+    let seg = life.folder().join(format!("{:016x}-{}", life.word(), rows[0].chain));
     let mut bytes = std::fs::read(&seg).unwrap();
     // The segment's head, the row's head, its entry's 17 bytes, then the
     // batch.
@@ -431,7 +432,7 @@ fn a_read_back_gives_the_top_of_its_range_as_the_journal_holds_it() {
     let before = {
         let (_d, o) = m.life().unwrap();
         let b = booted(&o).unwrap();
-        let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start.clone(), TINY).unwrap();
+        let j = Journal::start(o.life.files(), o.life.look(), b.start.clone(), TINY).unwrap();
         let (rows, _) = three_resources(&j, &mut r, 9);
         j.stop();
         rows
@@ -439,7 +440,7 @@ fn a_read_back_gives_the_top_of_its_range_as_the_journal_holds_it() {
     let (_d, o) = m.life().unwrap();
     let b = booted(&o).unwrap();
     let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
     let mut reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
     assert_eq!(r.next, b.start.next);
     let (own, _) = three_resources(&j, &mut r, 9);
@@ -490,7 +491,8 @@ fn a_read_back_gives_the_top_of_its_range_as_the_journal_holds_it() {
     assert_eq!((read.first, read.entries.len()), (10, 2));
     let first_cost = opened;
     let second = reader.opened() - opened;
-    let all = u64::try_from(firsts(&m.path("retired-1"), 1).len() + firsts(life.folder(), 2).len()).unwrap();
+    let all =
+        u64::try_from(firsts(life.folder(), m.words[0]).len() + firsts(life.folder(), life.word()).len()).unwrap();
     assert!(second < all, "the index let the read-back pass segments: {second} of {all} opened");
     assert!(first_cost >= all, "the first read-backs read every segment: {first_cost} of {all}");
     j.stop();
@@ -506,7 +508,7 @@ fn a_read_back_past_a_mebibyte_gives_its_top_part() {
     let (_d, o) = m.life().unwrap();
     let b = booted(&o).unwrap();
     let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), BIG).unwrap();
+    let j = Journal::start(life.files(), life.look(), b.start.clone(), BIG).unwrap();
     let mut reader = JournalReader::new(retired, &b, life.files(), BIG.piece);
     let rows: Vec<Row> = (1..=5u64)
         .map(|index| Row {
@@ -540,7 +542,7 @@ fn a_read_back_of_a_long_range_opens_the_segments_of_its_top_part_alone() {
     let (_d, o) = m.life().unwrap();
     let b = booted(&o).unwrap();
     let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), BIG).unwrap();
+    let j = Journal::start(life.files(), life.look(), b.start.clone(), BIG).unwrap();
     let mut reader = JournalReader::new(retired, &b, life.files(), BIG.piece);
     for index in 1..=40u64 {
         let batch = common::jr::batch(GA, 3 * index, 3, 300 << 10, u8::try_from(index).unwrap());
@@ -548,7 +550,7 @@ fn a_read_back_of_a_long_range_opens_the_segments_of_its_top_part_alone() {
         send(&j, vec![row], true).unwrap();
         mark(&j, index).unwrap();
     }
-    let all = u64::try_from(firsts(life.folder(), 1).len()).unwrap();
+    let all = u64::try_from(firsts(life.folder(), life.word()).len()).unwrap();
     assert!(all >= 5, "{all} segments");
     // As Node asks: from the voter's place up to a floor that each part lowers.
     let (mut last, mut parts) = (40, 0);
@@ -576,7 +578,7 @@ fn a_read_the_journal_cannot_answer_is_journal_unreadable() {
     let (_d, o) = m.life().unwrap();
     let b = booted(&o).unwrap();
     let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
     let mut r = Rows::from(b.start.next);
     let rows = r.entries(GA, 3, 60);
     send(&j, rows.clone(), true).unwrap();
@@ -627,7 +629,7 @@ fn a_resource_s_two_restores_read_the_journal_once() {
     let before = {
         let (_d, o) = m.life().unwrap();
         let b = booted(&o).unwrap();
-        let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start.clone(), TINY).unwrap();
+        let j = Journal::start(o.life.files(), o.life.look(), b.start.clone(), TINY).unwrap();
         let mut r = Rows::from(b.start.next);
         let mut rows = Vec::new();
         for k in 0..9 {
@@ -643,7 +645,7 @@ fn a_resource_s_two_restores_read_the_journal_once() {
     let b = booted(&o).unwrap();
     let next = b.start.next;
     let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
     let mut reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
     // Threads 1, 2 and 3 hold D0, GC and D1; each numbers its rows from 1.
     let mut own = [Rows::from(1), Rows::from(1), Rows::from(1)];
@@ -667,7 +669,7 @@ fn a_resource_s_two_restores_read_the_journal_once() {
     }
     let all: Vec<Row> = (next..).zip(&came).map(|(chain, (_, r))| Row { chain, ..r.clone() }).collect();
     assert_eq!(stream, all.last().unwrap().chain, "every row marked");
-    let segments = firsts(&m.path("retired-1"), 1).len() + firsts(life.folder(), 2).len();
+    let segments = firsts(life.folder(), m.words[0]).len() + firsts(life.folder(), life.word()).len();
     assert!(segments >= 4, "{segments} segments");
 
     // Thread 1 asks to its own row 4, thread 3 to its last, and a thread of
@@ -721,7 +723,7 @@ fn a_group_restore_to_own_row_0_reads_the_boot_rows_whatever_its_mark() {
     let before = {
         let (_d, o) = m.life().unwrap();
         let b = booted(&o).unwrap();
-        let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start.clone(), TINY).unwrap();
+        let j = Journal::start(o.life.files(), o.life.look(), b.start.clone(), TINY).unwrap();
         let mut r = Rows::from(b.start.next);
         let mut rows = Vec::new();
         for k in 0..9 {
@@ -920,7 +922,7 @@ fn two_threads_restore_by_own_numbers_and_replay_through_the_map() {
     let next = b.start.next;
     assert_eq!(next, before.last().unwrap().chain + 1);
     let Opened { life, retired } = o;
-    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let j = Journal::start(life.files(), life.look(), b.start.clone(), TINY).unwrap();
     let mut reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
     let mut s = Shared { journal: j, marks: std::collections::BTreeMap::new() };
     let mut ts = [(1, 0), (2, 1)].map(|(t, g)| GRun::new(&mut s, &mut reader, next - 1, t, g));

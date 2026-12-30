@@ -2,17 +2,17 @@
 //! `.18`.
 //!
 //! A thread of its own keeps one spare segment and the reserve. It makes
-//! `spare-<E>-<n>` through this life's epoch check (`dir-lease.14`), writes
+//! `<word>-spare-<n>` through this start's word check (`dir-lease.14`), writes
 //! SHAPES 6.2's header, reserves the whole segment by `fallocate` (`.18`),
 //! flushes the file with its size, then the folder (`.11`). Asked to name
 //! it N, it writes the segment head's fields 2 and 3 (N, and 0 for "from
-//! the reserve"), flushes the file, renames it `journal-<E>-<N>`, flushes
-//! the folder, hands the journal thread the open file, and makes what is
-//! missing: the reserve, then the next spare. So a name `journal-*` always
+//! the reserve"), flushes the file, renames it `<word>-<N>`, flushes the
+//! folder, hands the journal thread the open file, and makes what is
+//! missing: the reserve, then the next spare. So a segment's name always
 //! names a file at full size with its whole head on disk.
 //!
 //! The reserve (`.13`; spec/HEAL.md 2.11) is made as a spare is, as
-//! `reserve-<E>`, after the first spare. Asked for a segment when its
+//! `<word>-reserve`, after the first spare. Asked for a segment when its
 //! spare could not be made for want of space, the maker tries once more,
 //! since space may have been freed; only when that fails too, or there is no
 //! room to name the spare, does it name the reserve, field 3 set to 1
@@ -246,13 +246,13 @@ impl Making {
     /// taken.
     fn spare(&mut self) -> Spare {
         self.spare += 1;
-        let name = format!("spare-{}-{}", self.files.epoch(), self.spare);
+        let name = self.files.name(&format!("spare-{}", self.spare));
         Ok((self.make(&name, true)?, name))
     }
 
     /// Makes the reserve (`.13`), whose room is never counted.
     fn reserve(&self) -> Spare {
-        let name = format!("reserve-{}", self.files.epoch());
+        let name = self.files.name("reserve");
         Ok((self.make(&name, false)?, name))
     }
 
@@ -291,7 +291,7 @@ impl Making {
     fn whole(&self, h: &Handle, taken: &mut bool, counted: bool) -> io::Result<()> {
         let d = self.files.disk();
         let mut head = Vec::new();
-        let header = Header { epoch: self.files.epoch(), member: self.files.member() };
+        let header = Header { epoch: self.files.word(), member: self.files.member() };
         put_header(&mut head, journal::FILE_KIND, journal::VERSION, &header);
         d.write_all_at(h, 0, &head)?;
         rule!("journal.18", {
@@ -322,7 +322,7 @@ impl Making {
         }
     }
 
-    /// Names a spare, or the reserve, `journal-<E>-<n>`: the head's fields
+    /// Names a spare, or the reserve, `<word>-<n>`: the head's fields
     /// 2 and 3, flushed, then the rename, flushed (`.11`), at a site of its
     /// own: the next spare's make flushes the folder a moment later, but a
     /// power cut in between would lose the name (SHELL 2.5). A write or a
@@ -331,13 +331,13 @@ impl Making {
     fn name(&self, h: &Handle, from: &str, n: u64, reserve: bool) -> Result<(), Made> {
         let unmade = |e: io::Error| if full(&e) { Made::Full(e) } else { Made::Failed(e) };
         let d = self.files.disk();
-        let header = Header { epoch: self.files.epoch(), member: self.files.member() };
+        let header = Header { epoch: self.files.word(), member: self.files.member() };
         let mut head = Vec::new();
         put_segment(&mut head, &Segment { header, first: n, reserve });
         let rest = head.get(usize::try_from(HEADER).unwrap_or(36)..).unwrap_or_default();
         d.write_all_at(h, u64::from(HEADER), rest).map_err(unmade)?;
         d.sync_data(h).map_err(Made::Failed)?;
-        self.files.rename(from, &format!("journal-{}-{n}", self.files.epoch())).map_err(unmade)?;
+        self.files.rename(from, &self.files.name(&n.to_string())).map_err(unmade)?;
         rule!("journal.11", {
             self.files.sync().map_err(Made::Failed)?;
         });

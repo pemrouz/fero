@@ -21,7 +21,7 @@ use wire::Reader;
 
 use super::fault::{FaultDisk, Keep, Op, Tear};
 use super::jr::*;
-use super::{life_folder, plant, Scratch, OLD};
+use super::{earlier_start, named, plant, word, Scratch, OLD};
 use crate::check;
 
 /// The journal table: rounds, marks, the switch, the maker, a full disk, a
@@ -66,6 +66,7 @@ pub const BOOT_ROWS: &[(&str, super::Row)] = &[
     ("torn_end_is_cut", torn_end_is_cut),
     ("a_bad_row_with_rows_after_it_taints", a_bad_row_with_rows_after_it_taints),
     ("zombie_rows_change_no_size_and_no_read", zombie_rows_change_no_size_and_no_read),
+    ("a_hung_start_s_late_segment_is_passed_over", a_hung_start_s_late_segment_is_passed_over),
     ("a_bad_row_taints_every_group_after_it", a_bad_row_taints_every_group_after_it),
     ("cut_rows_keep_the_group_check", cut_rows_keep_the_group_check),
     ("a_file_of_another_version_is_refused", a_file_of_another_version_is_refused),
@@ -187,8 +188,8 @@ fn rows_switch_segments_and_read_back() -> Result<(), String> {
     check!(j.waits() < 100, "{} waits", j.waits());
     j.stop();
     let segs: Vec<String> =
-        fs::read_dir(m.path("e1")).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
-    check!(segs.iter().filter(|n| n.starts_with("journal-1-")).count() >= 3, "segments: {segs:?}");
+        fs::read_dir(m.log()).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+    check!(segs.iter().filter(|n| is_seg(n)).count() >= 3, "segments: {segs:?}");
     let (_d2, o2) = m.life()?;
     reads_as(&o2, &all)?;
     let b = booted(&o2)?;
@@ -417,7 +418,7 @@ fn an_empty_buffer_asking_a_flush_flushes_what_came_before() -> Result<(), Strin
     let rows = r.entries(GA, 3, 100);
     let last = rows.last().unwrap().chain;
     send(&j, rows, false)?;
-    wait_row(&m.path("e1/journal-1-1"), last)?;
+    wait_row(&m.seg(1, 1), last)?;
     thread::sleep(Duration::from_millis(50));
     let mut said = std::iter::from_fn(|| j.said());
     check!(!said.any(|s| matches!(s, ::io::journal::Said::Mark(_))), "a mark came for rows that asked no flush");
@@ -460,7 +461,7 @@ fn a_cut_row_comes_before_the_entries_it_cuts_for() -> Result<(), String> {
     let cut_chain = tail[0].chain;
     all.extend(tail);
     j.stop();
-    let seg = m.path("e1/journal-1-1");
+    let seg = m.seg(1, 1);
     let at = offset_of(&seg, cut_chain).ok_or("the cut row is not there")?;
     let bytes = fs::read(&seg).unwrap();
     let body = &bytes[at + 40..at + 56];
@@ -485,7 +486,7 @@ fn a_named_segment_survives_a_power_cut() -> Result<(), String> {
 }
 
 /// `.12`: a failed flush posts no mark, stops the journal `condemned`,
-/// leaves `condemned-1`, and the next boot refuses the dir.
+/// leaves `<word>-condemned`, and the next boot refuses the root.
 fn failed_flush_condemns_and_posts_no_mark() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
@@ -497,7 +498,7 @@ fn failed_flush_condemns_and_posts_no_mark() -> Result<(), String> {
     let (marks, stop) = until(&j, lost.last().unwrap().chain);
     check!(marks.is_empty(), "a mark after the failed flush: {marks:?}");
     check!(matches!(stop, Some(Stop::Condemned(_))), "the journal's stop: {stop:?}");
-    check!(m.path("e1/condemned-1").exists(), "no condemned file");
+    check!(m.file(1, "condemned").exists(), "no condemned file");
     j.stop();
     let (_d2, o2) = m.life()?;
     let refusal = refused(&o2)?;
@@ -541,7 +542,7 @@ fn full_disk_shows_only_at_a_spare() -> Result<(), String> {
     Ok(())
 }
 
-/// 7.2's point, `.18` and `.11`: every name `journal-*`, from its rename
+/// 7.2's point, `.18` and `.11`: every segment's name, from its rename
 /// on, names a file of the whole segment size with its head flushed: in
 /// the disk's log, each spare is reserved whole and flushed before it is
 /// named, its folder flushed after each.
@@ -554,7 +555,7 @@ fn segment_is_named_only_at_full_size() -> Result<(), String> {
     let log = d.log();
     let mut named = 0;
     for (k, c) in log.iter().enumerate() {
-        if c.op != Op::Rename || !c.path.to_string_lossy().contains("spare-") {
+        if c.op != Op::Rename || !c.path.to_string_lossy().contains("-spare-") {
             continue;
         }
         named += 1;
@@ -570,9 +571,9 @@ fn segment_is_named_only_at_full_size() -> Result<(), String> {
         check!(synced_after && synced_made, "{}: its folder not flushed after it was made and named", spare.display());
     }
     check!(named >= 2, "{named} segments named");
-    for e in fs::read_dir(m.path("e1")).unwrap().flatten() {
+    for e in fs::read_dir(m.log()).unwrap().flatten() {
         let n = e.file_name().into_string().unwrap();
-        if n.starts_with("journal-") || n.starts_with("spare-") {
+        if is_seg(&n) || n.contains("-spare-") {
             check!(size(&e.path()) == JD.segment, "{n} is {} bytes", size(&e.path()));
         }
     }
@@ -589,11 +590,11 @@ fn a_clean_stop_leaves_no_spare() -> Result<(), String> {
     write_all(&j, &all, 2)?;
     j.stop();
     d.power_cut_now(Keep::Nothing);
-    let left: Vec<String> = fs::read_dir(m.path("e1"))
+    let left: Vec<String> = fs::read_dir(m.log())
         .unwrap()
         .flatten()
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| n.starts_with("spare-") || n.starts_with("reserve-"))
+        .filter(|n| n.contains("-spare-") || n.ends_with("-reserve"))
         .collect();
     check!(left.is_empty(), "a clean stop left {left:?}");
     let (_d2, o2) = m.life()?;
@@ -663,9 +664,8 @@ fn a_live_holder_judged_dead_answers_for_no_row_after_it() -> Result<(), String>
 /// A power cut that falls on one process's call stops every process of the
 /// machine. The first life's lease thread still runs while the second life
 /// opens; the cut lands on that thread's next call while the second life's
-/// open waits before its boot record. The open then fails as a crashed
-/// process, never on a folder taken back under it, and a third life boots
-/// every marked row.
+/// open waits before its record. The open then fails as a crashed
+/// process, and a third life boots every marked row.
 fn a_power_cut_stops_every_process_of_the_machine() -> Result<(), String> {
     let mut m = Machine::new();
     let (d1, o1, j, mut r) = first(&mut m)?;
@@ -674,14 +674,14 @@ fn a_power_cut_stops_every_process_of_the_machine() -> Result<(), String> {
     j.stop();
     // The lease thread waits in a touch until the second open is there, so
     // its next call is the cut's: planted with the thread free, the cut
-    // could come before the open reached its boot record.
+    // could come before the open reached its record.
     let touch = d1.pause(&[Op::SetModified], "*");
     check!(touch.arrived(), "the first life's lease thread made no touch");
     let d2 = m.process();
-    let pause = d2.pause(&[Op::CreateNew], "boot-*");
+    let pause = d2.pause(&[Op::CreateNew], "*.new");
     let (d, dir) = (Arc::clone(&d2), Arc::clone(&m.dir));
     let opening = thread::spawn(move || super::open(&d, &dir).map(|_| ()).map_err(|e| e.to_string()));
-    check!(pause.arrived(), "the second open never came to its boot record");
+    check!(pause.arrived(), "the second open never came to its record");
     let next = d1.calls();
     d1.cut_at_call(next, Keep::Nothing);
     touch.go();
@@ -713,7 +713,7 @@ pub fn unflushed_then_cut(m: &mut Machine, loose: &[(Group, usize)], tear: Tear)
         rows.extend(r.entries(g, n, 300));
     }
     send(&j, rows.clone(), false)?;
-    wait_row(&m.path("e1/journal-1-1"), rows.last().map_or(0, |r| r.chain))?;
+    wait_row(&m.seg(1, 1), rows.last().map_or(0, |r| r.chain))?;
     j.stop();
     d.tear(tear);
     d.power_cut_now(Keep::Nothing);
@@ -765,12 +765,12 @@ fn rows_that_asked_no_flush_are_flushed_at_a_switch() -> Result<(), String> {
     write_all(&j, &all, 2)?;
     let loose = r.entries(GB, 2, 1000);
     send(&j, loose.clone(), false)?;
-    wait_row(&m.path("e1/journal-1-1"), loose.last().map_or(0, |r| r.chain))?;
+    wait_row(&m.seg(1, 1), loose.last().map_or(0, |r| r.chain))?;
     let after = r.entries(GA, 2, 1000);
     all.extend(loose);
     all.extend(after.clone());
     write_all(&j, &after, 2)?;
-    check!(m.path("e1/journal-1-49").exists(), "rows 49 and 50 are not in a segment of their own");
+    check!(m.seg(1, 49).exists(), "rows 49 and 50 are not in a segment of their own");
     j.stop();
     d.power_cut_now(Keep::Nothing);
     let (_d2, o2) = m.life()?;
@@ -784,10 +784,10 @@ fn rows_that_asked_no_flush_are_flushed_at_a_switch() -> Result<(), String> {
 fn a_renamed_segment_survives_a_power_cut_before_the_next_spare() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
-    let pause = d.pause(&[Op::CreateNew], "spare-1-3");
+    let pause = d.pause(&[Op::CreateNew], &named(m.words[0], "spare-3"));
     let all = r.entries(GA, 52, 1000);
     write_all(&j, &all, 2)?;
-    check!(m.path("e1/journal-1-49").exists(), "segment 49 was never named");
+    check!(m.seg(1, 49).exists(), "segment 49 was never named");
     check!(pause.arrived(), "the maker never came to its next spare");
     d.power_cut_now(Keep::Nothing);
     pause.go();
@@ -796,8 +796,8 @@ fn a_renamed_segment_survives_a_power_cut_before_the_next_spare() -> Result<(), 
     reads_as(&o2, &all)
 }
 
-/// `.12`: `condemned-<E>` is made, flushed and its folder flushed, so a
-/// power cut after a failed flush still leaves the dir refused.
+/// `.12`: `<word>-condemned` is made, flushed and its folder flushed, so a
+/// power cut after a failed flush still leaves the root refused.
 fn failed_flush_condemns_across_a_power_cut() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
@@ -826,7 +826,7 @@ fn torn_end_is_cut() -> Result<(), String> {
     let all = r.entries(GA, 5, 200);
     write_all(&j, &all, 5)?;
     j.stop();
-    let seg = m.path("e1/journal-1-1");
+    let seg = m.seg(1, 1);
     let at = offset_of(&seg, all.last().unwrap().chain).unwrap() + 40 + 17 + 200;
     let mut torn = Vec::new();
     ::io::journal::put(&mut torn, &r.entries(GA, 1, 200)[0], &mut ::io::journal::Offsets::default());
@@ -848,7 +848,7 @@ fn a_bad_row_with_rows_after_it_taints() -> Result<(), String> {
     all.extend(r.entries(GB, 5, 200));
     write_all(&j, &all, 5)?;
     j.stop();
-    let seg = m.path("e1/journal-1-1");
+    let seg = m.seg(1, 1);
     flip(&seg, offset_of(&seg, all[2].chain).unwrap() + 42);
     let (_d2, o2) = m.life()?;
     let refusal = refused(&o2)?;
@@ -864,9 +864,9 @@ fn a_bad_row_with_rows_after_it_taints() -> Result<(), String> {
 }
 
 /// `.4` and 7.2's point: a paused holder that wakes writes rows into its
-/// retired segment after the next life's open; the segment's size does not
-/// move, and the third life reads that folder only to the second life's
-/// first chain number.
+/// segment after the next life's open; the segment's size does not move,
+/// and the third life reads that start only to the second life's first
+/// chain number.
 fn zombie_rows_change_no_size_and_no_read() -> Result<(), String> {
     let mut m = Machine::new();
     let (_d1, _o1, j1, mut r1) = first(&mut m)?;
@@ -875,7 +875,7 @@ fn zombie_rows_change_no_size_and_no_read() -> Result<(), String> {
     let (_d2, o2) = m.life()?;
     let b2 = booted(&o2)?;
     check!(rows_of(&b2) == all, "the second life read {:?}", chains(&rows_of(&b2)));
-    let seg = m.path("retired-1/journal-1-1");
+    let seg = m.seg(1, 1);
     let before = size(&seg);
     let zombie = r1.entries(GB, 3, 200);
     send(&j1, zombie.clone(), false)?;
@@ -884,6 +884,42 @@ fn zombie_rows_change_no_size_and_no_read() -> Result<(), String> {
     let j2 = journal(&o2, b2.start.clone())?;
     let mut r2 = Rows::from(b2.start.next);
     let own = r2.entries(GC, 5, 200);
+    write_all(&j2, &own, 5)?;
+    j2.stop();
+    drop(j1);
+    all.extend(own);
+    let (_d3, o3) = m.life()?;
+    reads_as(&o3, &all)
+}
+
+/// `.4`, spec/DISK.md 2.1: a hung start that wakes may also name a new
+/// segment of its own, past where the next start's rows begin, beside the
+/// rows it adds to the one it had. Every name stays in `data/log/`, so the
+/// third life sees both; it ends the hung start at the second's first chain
+/// number and passes over that start's later segment, so no row of it is
+/// read twice.
+fn a_hung_start_s_late_segment_is_passed_over() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (_d1, o1, j1, mut r1) = first(&mut m)?;
+    let mut all = r1.entries(GA, 10, 200);
+    write_all(&j1, &all, 5)?;
+    let (_d2, o2) = m.life()?;
+    let b2 = booted(&o2)?;
+    // The hung start wakes: rows into its segment, and a later segment.
+    let zombie = r1.entries(GB, 3, 200);
+    send(&j1, zombie.clone(), false)?;
+    wait_row(&m.seg(1, 1), zombie.last().unwrap().chain)?;
+    let late = b2.start.next + 5;
+    let mut seg = Vec::new();
+    let header = wire::file::Header { epoch: m.words[0], member: o1.life.member() };
+    wj::put_segment(&mut seg, &wj::Segment { header, first: late, reserve: false });
+    let mut offsets = ::io::journal::Offsets::default();
+    for row in Rows::from(late).entries(GB, 2, 200) {
+        ::io::journal::put(&mut seg, &row, &mut offsets);
+    }
+    fs::write(m.seg(1, late), seg).unwrap();
+    let j2 = journal(&o2, b2.start.clone())?;
+    let own = Rows::from(b2.start.next).entries(GC, 5, 200);
     write_all(&j2, &own, 5)?;
     j2.stop();
     drop(j1);
@@ -904,8 +940,8 @@ fn a_bad_row_taints_every_group_after_it() -> Result<(), String> {
     all.extend(r.entries(GC, 6, 1000));
     write_all(&j, &all, 3)?;
     j.stop();
-    check!(m.path("e1/journal-1-49").exists(), "group C's rows are not in a segment of their own");
-    let seg = m.path("e1/journal-1-1");
+    check!(m.seg(1, 49).exists(), "group C's rows are not in a segment of their own");
+    let seg = m.seg(1, 1);
     flip(&seg, offset_of(&seg, all[10].chain).unwrap() + 45);
     let (_d2, o2) = m.life()?;
     let refusal = refused(&o2)?;
@@ -931,53 +967,63 @@ fn cut_rows_keep_the_group_check() -> Result<(), String> {
     reads_as(&o2, &all)
 }
 
-/// `.17`: a segment, or a boot record, whose header reads whole but names
-/// a version boot cannot read refuses the dir, naming the file: a segment
-/// of format version 1, whose records' ends had no length (SHAPES 6.6,
-/// 5.2 field 15), and a boot record of version 2.
+/// `.17`: a segment whose header reads whole but names a version boot
+/// cannot read refuses the root, naming the file: format version 1, whose
+/// records' ends had no length (SHAPES 6.6, 5.2 field 15), and 2, whose
+/// header named the lock's epoch and the old dir's member id
+/// (spec/DISK.md 3).
 fn a_file_of_another_version_is_refused() -> Result<(), String> {
     const M: [u8; 16] = [3; 16];
-    for (file, kind, version) in [("journal-3-1", wj::FILE_KIND, 1), ("boot-3", wire::boot::FILE_KIND, 2)] {
+    for version in [1, 2] {
         let mut m = Machine::new();
-        life_folder(&m.dir, "e3", 3, M, &[]);
+        earlier_start(&m.dir, word(3), 3, M, &[]);
         let mut head = Vec::new();
-        put_header(&mut head, kind, version, &wire::file::Header { epoch: 3, member: M });
+        put_header(&mut head, wj::FILE_KIND, version, &wire::file::Header { epoch: word(3), member: M });
         head.extend_from_slice(&[0u8; 64]);
-        fs::write(m.path("e3").join(file), head).unwrap();
+        let file = named(word(3), "1");
+        fs::write(m.log().join(&file), head).unwrap();
         let (_d, o) = m.life()?;
         let refusal = refused(&o)?;
         check!(
-            matches!(&refusal, Refusal::Version(p) if p.ends_with(&format!("retired-3/{file}"))),
-            "{file}: {refusal:?}"
+            matches!(&refusal, Refusal::Version(p) if p.ends_with(&format!("data/log/{file}"))),
+            "version {version}: {refusal:?}"
         );
     }
     Ok(())
 }
 
-/// A `condemned-*` file in any retired folder refuses the dir, and so
-/// does a segment of another dir (SHAPES 6.2 field 6).
+/// A start's `<word>-condemned` refuses the root, and so does a segment of
+/// another root (SHAPES 6.2 field 6).
 fn a_condemned_dir_or_another_dir_s_file_is_refused() -> Result<(), String> {
     const M: [u8; 16] = [3; 16];
     let mut m = Machine::new();
-    life_folder(&m.dir, "retired-2", 2, M, &[]);
-    fs::write(m.path("retired-2/condemned-2"), b"").unwrap();
-    life_folder(&m.dir, "e3", 3, M, &[]);
+    earlier_start(&m.dir, word(2), 2, M, &[]);
+    fs::write(m.log().join(named(word(2), "condemned")), b"").unwrap();
+    earlier_start(&m.dir, word(3), 3, M, &[]);
     let (_d, o) = m.life()?;
     let refusal = refused(&o)?;
-    check!(matches!(&refusal, Refusal::Condemned(p) if p.contains("condemned-2")), "condemned: {refusal:?}");
+    let condemned = named(word(2), "condemned");
+    check!(matches!(&refusal, Refusal::Condemned(p) if p.contains(&condemned)), "condemned: {refusal:?}");
     let mut m = Machine::new();
-    life_folder(&m.dir, "e3", 3, M, &[]);
+    earlier_start(&m.dir, word(3), 3, M, &[]);
     let mut seg = Vec::new();
     wj::put_segment(
         &mut seg,
-        &wj::Segment { header: wire::file::Header { epoch: 3, member: [4; 16] }, first: 1, reserve: false },
+        &wj::Segment { header: wire::file::Header { epoch: word(3), member: [4; 16] }, first: 1, reserve: false },
     );
-    fs::write(m.path("e3/journal-3-1"), seg).unwrap();
+    fs::write(m.log().join(named(word(3), "1")), seg).unwrap();
     let (_d, o) = m.life()?;
     let refusal = refused(&o)?;
-    check!(matches!(&refusal, Refusal::Condemned(p) if p.contains("another dir")), "another dir: {refusal:?}");
+    check!(matches!(&refusal, Refusal::Condemned(p) if p.contains("another dir")), "another root: {refusal:?}");
     let _ = (plant, OLD, Scratch::new);
     Ok(())
+}
+
+/// Whether a name of `data/log/` is a segment's: `<word>-<chain>`.
+fn is_seg(name: &str) -> bool {
+    name.get(16..)
+        .and_then(|r| r.strip_prefix('-'))
+        .is_some_and(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// 7.2's point: rows a life wrote and never flushed, read by the next
@@ -990,7 +1036,7 @@ fn read_only_flush_survives_a_power_cut() -> Result<(), String> {
         let (d1, _o, j, mut r) = first(&mut m)?;
         let all = r.entries(GA, 6, 300);
         send(&j, all.clone(), false)?;
-        wait_row(&m.path("e1/journal-1-1"), all.last().unwrap().chain)?;
+        wait_row(&m.seg(1, 1), all.last().unwrap().chain)?;
         j.stop();
         let want: Vec<Row> = if boot_between {
             let (d2, o2) = m.life()?;
@@ -1007,22 +1053,22 @@ fn read_only_flush_survives_a_power_cut() -> Result<(), String> {
     Ok(())
 }
 
-/// 7.2's point: a life that crashes after its rename and before its boot
-/// record leaves a folder with no segment. The folder before it is read by
-/// the next life to its chain's end, rows a paused holder added after the
-/// rename among them, and by the life after that only to the next folder's
-/// first chain number: rows the holder added later are never read.
+/// 7.2's point: a life that crashes after the lock and before its record
+/// leaves no file. The start before it is read by the next life to its
+/// chain's end, rows a paused holder added meanwhile among them, and by the
+/// life after that only to the next start's first chain number: rows the
+/// holder added later are never read.
 fn unnamed_folder_ends_at_the_next_folder() -> Result<(), String> {
     let mut m = Machine::new();
     let (_d1, _o1, j1, mut r1) = first(&mut m)?;
     let mut all = r1.entries(GA, 10, 200);
     write_all(&j1, &all, 5)?;
-    // The second life crashes before its boot record.
+    // The second life crashes before its record.
     let d2 = m.process();
-    d2.crash_at(Op::CreateNew, "boot-*");
+    d2.crash_at(Op::CreateNew, "*.new");
     check!(super::open(&d2, &m.dir).is_err(), "the second life opened");
-    // The paused holder wakes: two rows into its folder, retired now.
-    let seg = m.path("retired-1/journal-1-1");
+    // The paused holder wakes: two rows into its segment.
+    let seg = m.seg(1, 1);
     let woke = r1.entries(GB, 2, 200);
     send(&j1, woke.clone(), false)?;
     wait_row(&seg, woke.last().unwrap().chain)?;
@@ -1056,7 +1102,7 @@ fn a_named_empty_segment_is_passed_over() -> Result<(), String> {
     let mut all = r.entries(GA, 48, 1000);
     write_all(&j, &all, 2)?;
     let n = all.last().unwrap().chain + 1;
-    let named = m.path(&format!("e1/journal-1-{n}"));
+    let named = m.seg(1, n);
     let end = Instant::now() + Duration::from_secs(3);
     while !named.exists() && Instant::now() < end {
         thread::sleep(Duration::from_millis(1));
@@ -1086,14 +1132,14 @@ fn a_segment_whose_first_row_is_not_its_own_is_passed_over() -> Result<(), Strin
     let (_d, _o, j, mut r) = first(&mut m)?;
     let all = r.entries(GA, 48, 1000);
     write_all(&j, &all, 2)?;
-    let named = m.path("e1/journal-1-49");
+    let named = m.seg(1, 49);
     let end = Instant::now() + Duration::from_secs(3);
     while !named.exists() && Instant::now() < end {
         thread::sleep(Duration::from_millis(1));
     }
     j.stop();
     check!(named.exists(), "segment 49 was never named");
-    let seg = m.path("e1/journal-1-1");
+    let seg = m.seg(1, 1);
     let mut bytes = fs::read(&seg).unwrap();
     let first_row = offset_of(&seg, 1).ok_or("row 1 is not there")?;
     let last_row = offset_of(&seg, 48).ok_or("row 48 is not there")?;
@@ -1154,7 +1200,8 @@ fn landed(j: &Journal, d: &FaultDisk, folder: &std::path::Path, chain: u64, mark
             return true;
         }
         let names = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path());
-        if names.filter(|p| p.to_string_lossy().contains("/journal-")).any(|p| chains_in(&p).contains(&chain)) {
+        let seg = |p: &std::path::PathBuf| p.file_name().and_then(|n| n.to_str()).is_some_and(is_seg);
+        if names.filter(seg).any(|p| chains_in(&p).contains(&chain)) {
             return true;
         }
         thread::sleep(Duration::from_micros(200));
@@ -1171,7 +1218,7 @@ fn landed(j: &Journal, d: &FaultDisk, folder: &std::path::Path, chain: u64, mark
 fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
     let (d, o) = m.life()?;
     let b = booted(&o)?;
-    let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
+    let look = o.life.look();
     let start = d.calls();
     if let Some(a) = at {
         d.tear(a.tear);
@@ -1184,7 +1231,7 @@ fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
     let j = Journal::start(o.life.files(), look, b.start.clone(), SMALL).map_err(|e| format!("the journal: {e}"))?;
     let mut r = Rows::from(b.start.next);
     let (mut rows, mut marks) = (Vec::new(), Vec::new());
-    let folder = m.path("e1");
+    let folder = m.log();
     for k in 0..24u64 {
         let g = if k % 2 == 0 { GA } else { GB };
         let mut buffer = r.entries(g, usize::try_from(1 + k % 2).unwrap_or(1), 60);

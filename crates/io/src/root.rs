@@ -1,23 +1,197 @@
-//! A root read with no server (spec/DISK.md 2.11): each group of a table
-//! by its newest `start`, as a taker reads it, with no hold made and no
-//! file deleted. A person, the debugger and `unpack` read a root so.
+//! A root's tree (spec/DISK.md 2.1): `data/` with the root's id and the
+//! log of every server start, and `runs/` with what each start records;
+//! and a root read with no server (2.11).
 //!
-//! The disk form's tree is not built yet, so the read refuses for now; its
-//! rows are `tests/common/hrows.rs`.
+//! `data/` is made once, its id with it: 16 random bytes put in place by a
+//! side file hard-linked onto `data/id`, so two starts that make it at once
+//! agree on one (`disk-incarnation.2`, 2.9). A root on a network or synced
+//! file system is refused before anything in it is made or read (2.12).
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use kernel::Row;
+use rule::rule;
 
-use crate::disk::Disk;
+use crate::clock;
+use crate::disk::{found, Disk};
+use crate::lease::Record;
+use crate::Refused;
+
+/// The folder of a root's copies and its log.
+pub const DATA: &str = "data";
+/// The folder under `data/` of every server start's record and files.
+pub const LOG: &str = "log";
+/// The folder of each start's recording, safe to delete.
+pub const RUNS: &str = "runs";
+
+/// A server start's word as every name it makes writes it: 16 hex digits.
+#[must_use]
+pub fn word_name(word: u64) -> String {
+    format!("{word:016x}")
+}
+
+/// The word a name of `data/log/` begins with, if it begins with one: 16
+/// lowercase hex digits, alone or before a `-`.
+#[must_use]
+pub fn word_of(name: &str) -> Option<u64> {
+    let w = name.get(..16).filter(|w| w.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))?;
+    let rest = name.get(16..)?;
+    (rest.is_empty() || rest.starts_with('-')).then(|| u64::from_str_radix(w, 16).ok()).flatten()
+}
+
+/// The server starts whose records `log/<word>` are among `names` and
+/// read whole (2.2), each its word and record.
+///
+/// # Errors
+/// The disk's error.
+pub fn starts(disk: &dyn Disk, log: &Path, names: &[String]) -> io::Result<Vec<(u64, Record)>> {
+    let mut out = Vec::new();
+    for (name, word) in names.iter().filter(|n| n.len() == 16).filter_map(|n| Some((n, word_of(n)?))) {
+        if let Some((r, _)) = found(disk.read_small(&log.join(name)))?.as_deref().and_then(Record::read_start) {
+            out.push((word, r));
+        }
+    }
+    Ok(out)
+}
+
+/// The file systems a root is refused on, by `statfs`'s magic number: on
+/// each, another machine's new file may be seen late, so a look could lie
+/// (2.12).
+const SHARED: &[(i64, &str)] = &[
+    (0x6969, "NFS"),
+    (0x517b, "SMB"),
+    (0xff53_4d42, "CIFS"),
+    (0xfe53_4d42, "SMB2"),
+    (0x0102_1997, "9p"),
+    (0x6573_5546, "FUSE"),
+    (0x00c3_6400, "Ceph"),
+    (0x5346_414f, "AFS"),
+    (0x6b41_4653, "AFS"),
+    (0x0116_1970, "GFS2"),
+    (0x7461_636f, "OCFS2"),
+];
+
+/// Refuses a root whose `data/` is on a network or synced file system:
+/// `data/` itself when it is there, else the root, which it will be made
+/// in.
+///
+/// # Errors
+/// `config`, naming the folder and the kind; the disk's error as `config`.
+pub fn refuse_shared(disk: &dyn Disk, root: &Path) -> Result<(), Refused> {
+    let data = root.join(DATA);
+    let at = if found(disk.file_id_of(&data))?.is_some() { data } else { root.to_path_buf() };
+    let kind = disk.fs_kind(&at)?;
+    match SHARED.iter().find(|(magic, _)| *magic == kind) {
+        Some((_, name)) => Err(Refused::config(format!(
+            "the folder {} is on a {name} file system, which another machine may see late: give the server a \
+             folder on a disk of this machine",
+            at.display()
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Makes `data/` and `data/log/` where they are not there, each flushed
+/// into its parent (`journal.11`). Gives `data/log/`.
+///
+/// # Errors
+/// The disk's error.
+pub fn make(disk: &dyn Disk, root: &Path) -> io::Result<PathBuf> {
+    let data = root.join(DATA);
+    let log = data.join(LOG);
+    for (folder, parent) in [(&data, root), (&log, data.as_path())] {
+        match disk.create_dir(folder) {
+            Ok(()) => disk.sync_dir(parent)?,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(log)
+}
+
+/// The root's id (`disk-incarnation.2`): `data/id` as it is, or, with none
+/// yet, 16 random bytes written to a side file named by `word`, flushed,
+/// hard-linked onto `data/id` and `data/` flushed. A link that finds the
+/// name taken reads the one another start made first.
+///
+/// # Errors
+/// `dir-condemned` for an id file that does not hold 16 bytes; the disk's
+/// error as `config`.
+pub fn id(disk: &dyn Disk, root: &Path, word: u64) -> Result<[u8; 16], Refused> {
+    let data = root.join(DATA);
+    let path = data.join("id");
+    if let Some(bytes) = found(disk.read_small(&path))? {
+        return id_of(&path, &bytes);
+    }
+    let made = clock::random16()?;
+    let side = data.join(format!("id-{}", word_name(word)));
+    let h = disk.create_new(&side)?;
+    disk.write_all_at(&h, 0, &made)?;
+    disk.sync_all(&h)?;
+    drop(h);
+    // Off, the id goes over the name, so two starts at once can each keep
+    // their own.
+    let linked = rule!("disk-incarnation.2", disk.hard_link(&side, &path), off = disk.rename(&side, &path));
+    let won = match linked {
+        Ok(()) => true,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => false,
+        Err(e) => return Err(e.into()),
+    };
+    found(disk.remove_file(&side))?;
+    disk.sync_dir(&data)?;
+    if won {
+        return Ok(made);
+    }
+    id_of(&path, &disk.read_small(&path)?)
+}
+
+/// An id file's 16 bytes.
+fn id_of(path: &Path, bytes: &[u8]) -> Result<[u8; 16], Refused> {
+    bytes
+        .try_into()
+        .map_err(|_| Refused::dir_condemned(format!("the root's id file {} does not hold 16 bytes", path.display())))
+}
+
+/// Raises this process's soft limit of open files to its hard one (2.2):
+/// a start keeps a file open for each group it holds, past a soft limit's
+/// usual 1,024 at 2,000 groups.
+///
+/// # Errors
+/// The system's error.
+pub fn raise_files() -> io::Result<()> {
+    use nix::sys::resource::{getrlimit, setrlimit, Resource};
+    let (soft, hard) = getrlimit(Resource::RLIMIT_NOFILE)?;
+    if soft < hard {
+        setrlimit(Resource::RLIMIT_NOFILE, hard, hard)?;
+    }
+    Ok(())
+}
+
+/// Makes this start's folder of `runs/`, `runs/<time>/`, named by `made`,
+/// the time in its record (nanoseconds since 1970), so a reader finds the
+/// start a recording is of. Nothing in it is flushed: a recording is safe
+/// to lose.
+///
+/// # Errors
+/// The disk's error.
+pub fn run(disk: &dyn Disk, root: &Path, made: u64) -> io::Result<PathBuf> {
+    let runs = root.join(RUNS);
+    match disk.create_dir(&runs) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    let folder = runs.join(made.to_string());
+    disk.create_dir(&folder)?;
+    Ok(folder)
+}
 
 /// The rows of every group of `table` under `root`, each group's as its
 /// newest `start` names them, read through `disk`.
 ///
 /// # Errors
-/// The disk's, and `Unsupported` while the disk form is not read.
+/// The disk's, and `Unsupported` while a group's `start` is not read.
 pub fn read(disk: &dyn Disk, root: &Path, table: &str) -> io::Result<Vec<Row>> {
     let _ = (disk, root, table);
-    Err(io::Error::new(io::ErrorKind::Unsupported, "a root's disk form is not read yet (spec/DISK.md 2.11)"))
+    Err(io::Error::new(io::ErrorKind::Unsupported, "a root's groups are not read yet (spec/DISK.md 2.11)"))
 }

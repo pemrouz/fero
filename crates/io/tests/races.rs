@@ -32,11 +32,11 @@ impl Draw {
     }
 }
 
-/// The lives so far, in order: each one's epoch and member id; and whether
-/// one holds the dir now.
+/// The lives so far, in order: each one's epoch, word and member id; and
+/// whether one holds the dir now.
 #[derive(Default)]
 struct Lives {
-    ended: Vec<(u64, [u8; 16])>,
+    ended: Vec<(u64, u64, [u8; 16])>,
     held: bool,
 }
 
@@ -44,12 +44,12 @@ struct Lives {
 fn check(o: &Opened, lives: &Lives, seed: u64) {
     let epoch = o.life.epoch();
     assert!(!lives.held, "seed {seed}: epoch {epoch} was taken while another life held the dir");
-    for (before, member) in &lives.ended {
+    for (before, word, member) in &lives.ended {
         assert!(epoch > *before, "seed {seed}: epoch {epoch} was taken after {before}");
         assert_eq!(o.life.member(), *member, "seed {seed}: epoch {epoch} has another member id than {before}");
         let r = o.retired.iter().find(|r| r.epoch() == *before);
         let r = r.unwrap_or_else(|| panic!("seed {seed}: epoch {epoch} was not given the folder of {before}"));
-        let f = r.open(&format!("journal-{before}-1")).unwrap();
+        let f = r.open(&format!("{word:016x}-1")).unwrap();
         let read = r.read_at(&f, 0, &mut [0; 256]).unwrap();
         assert_eq!(read, 100, "seed {seed}: epoch {epoch} read {read} of 100 of {before}");
     }
@@ -97,17 +97,17 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: 
         t.join().unwrap()
     });
     if let Ok(o) = opened {
-        let (epoch, member) = (o.life.epoch(), o.life.member());
+        let (epoch, word, member) = (o.life.epoch(), o.life.word(), o.life.member());
         {
             let mut l = lives.lock().unwrap();
             check(&o, &l, seed);
             l.held = true;
         }
-        std::fs::write(o.life.folder().join(format!("journal-{epoch}-1")), [0xab; 100]).unwrap();
+        std::fs::write(o.life.folder().join(format!("{word:016x}-1")), [0xab; 100]).unwrap();
         thread::sleep(Duration::from_micros(draw.below(3000)));
         let mut l = lives.lock().unwrap();
         l.held = false;
-        l.ended.push((epoch, member));
+        l.ended.push((epoch, word, member));
         if draw.below(2) == 0 {
             w.kill(pid);
         }

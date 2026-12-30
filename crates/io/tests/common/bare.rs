@@ -17,7 +17,6 @@ use ::io::disk::RealDisk;
 use ::io::journal;
 use ::io::lease::{self, OnLost};
 use ::io::load::{self, Load, Shown};
-use ::io::names::Cluster;
 use kernel::{Row, RowBody};
 
 use super::server::ports;
@@ -333,9 +332,7 @@ impl Running {
 
 /// A dir opened and booted as server `me` of `hosts`: its rows.
 pub fn boot_dir(dir: &Path, hosts: &[String], me: usize) -> Vec<Row> {
-    let refs: Vec<&str> = hosts.iter().map(String::as_str).collect();
-    let name = Cluster::new(PROJECT, &refs, me).unwrap().mine().name;
-    let o = DirOpts { project: PROJECT.into(), name, dials: lease::Dials::SHELL };
+    let o = DirOpts { project: PROJECT.into(), address: hosts[me].clone(), dials: lease::Dials::SHELL };
     let quiet: OnLost = Box::new(|_| {});
     let opened = dir::open(Arc::new(RealDisk), dir, &o, quiet).unwrap();
     let b = boot::boot(&opened.retired, opened.life.member(), journal::Dials::SHELL.piece).unwrap();

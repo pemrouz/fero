@@ -25,8 +25,8 @@ pub const HEADER: u32 = 36;
 /// alike: its kind and its version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// Field 5: the lease epoch of the process that wrote it; under a test
-    /// world, the life.
+    /// Field 5: in a journal segment or a tape, the word of the server
+    /// start that wrote it (spec/DISK.md 3); under a test world, the life.
     pub epoch: u64,
     /// Field 6: the disk's member id; under a test world, the world's id for
     /// the server.

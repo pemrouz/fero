@@ -24,14 +24,13 @@ pub mod server;
 pub mod srows;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use ::io::dir::{self, Opened, Opts};
 use ::io::lease::{Dials, Error, OnLost};
 use ::io::Refused;
-use wire::boot::{put_boot, Boot};
 use wire::file::Header;
 
 use fault::{FaultDisk, Who, World};
@@ -43,8 +42,8 @@ pub type Row = fn() -> Result<(), String>;
 /// One lease, as nanoseconds.
 pub const LEASE: u64 = DIALS.lease_ns;
 
-/// The member name the dirs open under.
-pub const NAME: [u8; 16] = [7; 16];
+/// The address the roots open under, which each start's record names.
+pub const ADDRESS: &str = "127.0.0.1:4000";
 
 /// Fails the row with a message when `cond` is false.
 #[macro_export]
@@ -90,6 +89,28 @@ pub fn marker_line(w: &Who, epoch: u64) -> String {
     line("fero-takeover 1", w, epoch)
 }
 
+/// A server start's record, `data/log/<word>` (spec/DISK.md 3): the lock's
+/// line with its address.
+pub fn start_line(w: &Who, epoch: u64) -> String {
+    format!("{} address={ADDRESS}\n", lock_line(w, epoch).trim_end())
+}
+
+/// The word of an earlier start the tests make, `k` in its last digits.
+#[must_use]
+pub const fn word(k: u64) -> u64 {
+    0xa000_0000_0000_0000 | k
+}
+
+/// A start's file of `kind`: `<word>-<kind>`.
+pub fn named(word: u64, kind: &str) -> String {
+    format!("{word:016x}-{kind}")
+}
+
+/// A root's `data/log/`.
+pub fn log_of(dir: &Path) -> PathBuf {
+    dir.join("data").join("log")
+}
+
 /// Sets a file's touch time to `ago` before now.
 pub fn touch_ago(path: &Path, ago: Duration) {
     let f = fs::File::options().write(true).open(path).unwrap();
@@ -107,52 +128,31 @@ pub const OLD: Duration = Duration::from_secs(3600);
 /// Just now.
 pub const NOW: Duration = Duration::ZERO;
 
-/// Makes an earlier life's folder `e<k>/` with its boot record (member
-/// `member`, naming `retired` and `end`) and journal segments of these
-/// sizes, by first chain number.
-pub fn life_folder(dir: &Scratch, name: &str, k: u64, member: [u8; 16], segs: &[(u64, usize)]) {
-    life_folder_naming(dir, name, k, member, segs, (0, 0));
-}
-
-/// As `life_folder`, with a boot record that names the retired folder
-/// `named.0` and its bound `named.1`.
-pub fn life_folder_naming(
-    dir: &Scratch,
-    name: &str,
-    k: u64,
-    member: [u8; 16],
-    segs: &[(u64, usize)],
-    named: (u64, u64),
-) {
-    let f = dir.join(name);
-    fs::create_dir_all(&f).unwrap();
-    let mut b = Vec::new();
-    let (retired, end) = named;
-    put_boot(
-        &mut b,
-        &Boot {
-            header: Header { epoch: k, member },
-            project: "shop",
-            retired,
-            end,
-            peer: kernel::members::peer_id(&NAME, &member),
-        },
-    );
-    fs::write(f.join(format!("boot-{k}")), b).unwrap();
+/// Makes an earlier server start of word `word` that held the lock at
+/// `epoch`: the root's id `member` (unless it has one), the start's record,
+/// and journal segments of these sizes, by first chain number.
+pub fn earlier_start(dir: &Scratch, word: u64, epoch: u64, member: [u8; 16], segs: &[(u64, usize)]) {
+    let log = log_of(dir.path());
+    fs::create_dir_all(&log).unwrap();
+    let id = dir.join("data").join("id");
+    if !id.exists() {
+        fs::write(&id, member).unwrap();
+    }
+    fs::write(log.join(format!("{word:016x}")), start_line(&who(4100), epoch)).unwrap();
     for (chain, size) in segs {
-        fs::write(f.join(format!("journal-{k}-{chain}")), vec![0xab; *size]).unwrap();
+        fs::write(log.join(named(word, &chain.to_string())), vec![0xab; *size]).unwrap();
     }
 }
 
-/// Life `epoch`'s tape files of kernel thread 0 in `folder`, in order: each
-/// one's number, its first event's, and its bytes.
-pub fn tape_files(folder: &Path, epoch: u64) -> Vec<(u64, Vec<u8>)> {
-    let mut out: Vec<(u64, Vec<u8>)> = fs::read_dir(folder)
+/// A start's tape files of kernel thread 0 in its recording folder `runs`,
+/// in order: each one's number, its first event's, and its bytes.
+pub fn tape_files(runs: &Path) -> Vec<(u64, Vec<u8>)> {
+    let mut out: Vec<(u64, Vec<u8>)> = fs::read_dir(runs)
         .unwrap()
         .filter_map(|e| {
             let name = e.unwrap().file_name().into_string().unwrap();
-            let n = name.strip_prefix(&format!("tape-{epoch}-0-"))?.parse().unwrap();
-            Some((n, fs::read(folder.join(&name)).unwrap()))
+            let n = name.strip_prefix("tape-0-")?.parse().unwrap();
+            Some((n, fs::read(runs.join(&name)).unwrap()))
         })
         .collect();
     out.sort_by_key(|(n, _)| *n);
@@ -175,7 +175,7 @@ pub fn lost_of(l: &Lost) -> Option<Refused> {
 }
 
 pub fn opts() -> Opts {
-    Opts { project: "shop".into(), name: NAME, dials: DIALS }
+    Opts { project: "shop".into(), address: ADDRESS.into(), dials: DIALS }
 }
 
 /// Opens the dir as the process `disk` plants.
@@ -185,15 +185,14 @@ pub fn open(disk: &Arc<FaultDisk>, dir: &Scratch) -> Result<Opened, Error> {
 
 /// Opens the dir, keeping the lost lease's hook.
 pub fn open_with(disk: &Arc<FaultDisk>, dir: &Scratch) -> Result<(Opened, Lost), Error> {
-    open_as(disk, dir, NAME)
+    open_as(disk, dir, ADDRESS)
 }
 
-/// The same, as the member `name`: a server's own dir is opened under its
-/// own name (HEAL 2.4, "The config").
-pub fn open_as(disk: &Arc<FaultDisk>, dir: &Scratch, name: [u8; 16]) -> Result<(Opened, Lost), Error> {
+/// The same, at the address `address`, which the start's record names.
+pub fn open_as(disk: &Arc<FaultDisk>, dir: &Scratch, address: &str) -> Result<(Opened, Lost), Error> {
     let (on, lost) = hook();
     let d: Arc<dyn ::io::disk::Disk> = Arc::clone(disk) as Arc<dyn ::io::disk::Disk>;
-    dir::open(d, dir.path(), &Opts { name, ..opts() }, on).map(|o| (o, lost))
+    dir::open(d, dir.path(), &Opts { address: address.into(), ..opts() }, on).map(|o| (o, lost))
 }
 
 /// Whether an open was refused `dir-held`.

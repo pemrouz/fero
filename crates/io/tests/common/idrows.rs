@@ -46,7 +46,7 @@ const C2: [u8; 16] = [0xc2; 16];
 /// A life of `dir` on `disk`, with its store at `objects`.
 fn life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Opened, Store), String> {
     let o = open(disk, dir).map_err(|e| format!("not opened: {e}"))?;
-    let look = o.life.look().map_err(|e| format!("no look: {e}"))?;
+    let look = o.life.look();
     let s =
         Store::open(o.life.files(), look, &objects.join("objects"), "shop").map_err(|e| format!("no store: {e}"))?;
     Ok((o, s))
@@ -60,9 +60,9 @@ fn next_life(w: &Arc<World>, before: &Arc<FaultDisk>, dir: &Scratch, o: Opened) 
     let b = FaultDisk::after(before, who(NEXT));
     let o = open(&b, dir).map_err(|e| format!("the next life: {e}"))?;
     let read = store::boot(&o.retired, &o.life.files()).map_err(|e| format!("boot: {e:?}"))?;
-    // The ids are carried into the new life's folder.
+    // The ids are carried into the new start's names.
     for (name, _) in &read {
-        let carried = o.life.folder().join(format!("resource-{}-{}", name_hash("shop", name), o.life.epoch()));
+        let carried = o.life.folder().join(o.life.files().name(&format!("resource-{}", name_hash("shop", name))));
         check!(carried.exists(), "{name}'s file is not carried into {}", o.life.folder().display());
     }
     Ok(read)
@@ -109,7 +109,7 @@ fn a_cut_before_the_rename_leaves_the_candidate() -> Result<(), String> {
     let a = process(&w, who(ME));
     let (o, mut s) = life(&a, &dir, &objects)?;
     s.write("orders", State::Candidate, C1).map_err(|e| format!("write: {e:?}"))?;
-    a.cut_at(Op::Rename, "part-*", Keep::Nothing);
+    a.cut_at(Op::Rename, "*-part-*", Keep::Nothing);
     check!(s.write("orders", State::Id, C2).is_err(), "the keep ran past the cut");
     let read = next_life(&w, &a, &dir, o)?;
     check!(read == [("orders".into(), Dir::Candidate(C1))], "read {read:?}");
@@ -123,7 +123,7 @@ fn a_cut_after_the_rename_reads_whole() -> Result<(), String> {
         let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
         let a = process(&w, who(ME));
         let (o, mut s) = life(&a, &dir, &objects)?;
-        a.cut_after(Op::Rename, "part-*", keep);
+        a.cut_after(Op::Rename, "*-part-*", keep);
         check!(s.write("orders", State::Candidate, C1).is_err(), "the write ran past the cut");
         let read = next_life(&w, &a, &dir, o)?;
         check!(read.is_empty() || read == [("orders".into(), Dir::Candidate(C1))], "{keep:?}: read {read:?}");

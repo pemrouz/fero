@@ -283,7 +283,7 @@ impl JournalReader {
             return Ok(());
         }
         let mut own: Vec<(u64, String)> =
-            self.files.list()?.into_iter().filter_map(|n| chain_of(&n, self.files.epoch()).map(|c| (c, n))).collect();
+            self.files.list()?.into_iter().filter_map(|n| chain_of(&n, self.files.word()).map(|c| (c, n))).collect();
         own.sort_unstable();
         at = at.max(next - 1);
         for (k, (n, name)) in own.iter().enumerate() {
@@ -417,7 +417,7 @@ impl JournalReader {
                 .files
                 .list()?
                 .into_iter()
-                .filter_map(|n| chain_of(&n, self.files.epoch()).map(|c| (c, n)))
+                .filter_map(|n| chain_of(&n, self.files.word()).map(|c| (c, n)))
                 .collect();
             own.sort_unstable();
             for (k, (n, name)) in own.iter().enumerate() {

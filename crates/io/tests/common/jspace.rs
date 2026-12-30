@@ -29,6 +29,7 @@ use wire::file::HEADER;
 
 use super::jr::*;
 use super::jrows::first;
+use super::named;
 use crate::check;
 
 /// The table.
@@ -44,11 +45,11 @@ pub const SPACE_ROWS: &[(&str, super::Row)] = &[
 /// The room a row plants, past every line of the tables' dials.
 const ROOM: u64 = 50 << 20;
 
-/// Waits for each of `names` in this life's folder.
-fn made(m: &Machine, names: &[&str]) -> Result<(), String> {
+/// Waits for each of `kinds` of the first life's names.
+fn made(m: &Machine, kinds: &[&str]) -> Result<(), String> {
     let end = Instant::now() + Duration::from_secs(3);
-    while !names.iter().all(|n| m.path(&format!("e1/{n}")).exists()) {
-        check!(Instant::now() < end, "the maker never made {names:?}");
+    while !kinds.iter().all(|k| m.file(1, k).exists()) {
+        check!(Instant::now() < end, "the maker never made {kinds:?}");
         thread::sleep(Duration::from_millis(1));
     }
     Ok(())
@@ -87,7 +88,7 @@ fn a_flushing_round_posts_free_space_after_its_marks() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
     // The spare and the reserve made: from here no file grows.
-    made(&m, &["spare-1-2", "reserve-1"])?;
+    made(&m, &["spare-2", "reserve"])?;
     d.room(ROOM);
     let rows = r.entries(GA, 3, 100);
     let bytes: u64 = rows.iter().map(Row::bytes).sum();
@@ -131,11 +132,11 @@ fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, o) = m.life()?;
     let b = booted(&o)?;
-    let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
+    let look = o.life.look();
     let dials = Dials { segment: 4 << 20, ..JD };
     let mut j =
         Journal::start(o.life.files(), look, b.start.clone(), dials).map_err(|e| format!("the journal: {e}"))?;
-    made(&m, &["spare-1-2", "reserve-1"])?;
+    made(&m, &["spare-2", "reserve"])?;
     d.room(1 << 20);
     let _front = j.port(1 << 20).ok_or("no port")?;
     let (mut port, said) = j.join(1, 1 << 20, Bell::new()).ok_or("no join of thread 1")?;
@@ -217,10 +218,10 @@ fn a_thread_s_snapshot_room_is_posted_to_every_thread() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, o) = m.life()?;
     let b = booted(&o)?;
-    let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
+    let look = o.life.look();
     let mut j = Journal::start(o.life.files(), look, b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
     // The spare and the reserve made: from here no file grows.
-    made(&m, &["spare-1-2", "reserve-1"])?;
+    made(&m, &["spare-2", "reserve"])?;
     d.room(ROOM);
     let _front = j.port(1 << 20).ok_or("no port")?;
     let (mut one, said1) = j.join(1, 1 << 20, Bell::new()).ok_or("no join of thread 1")?;
@@ -246,10 +247,10 @@ fn a_join_posts_every_thread_the_new_count() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, o) = m.life()?;
     let b = booted(&o)?;
-    let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
+    let look = o.life.look();
     let mut j = Journal::start(o.life.files(), look, b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
     // The spare and the reserve made: from here no file grows.
-    made(&m, &["spare-1-2", "reserve-1"])?;
+    made(&m, &["spare-2", "reserve"])?;
     d.room(ROOM);
     let _front = j.port(1 << 20).ok_or("no port")?;
     let (_one, said1) = j.join(1, 1 << 20, Bell::new()).ok_or("no join of thread 1")?;
@@ -271,7 +272,7 @@ fn a_join_posts_every_thread_the_new_count() -> Result<(), String> {
 fn a_post_counts_no_room_of_the_reserve() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
-    made(&m, &["spare-1-2", "reserve-1"])?;
+    made(&m, &["spare-2", "reserve"])?;
     d.room(1000);
     for _ in 0..300 {
         let rows = r.entries(GA, 1, 900);
@@ -279,7 +280,7 @@ fn a_post_counts_no_room_of_the_reserve() -> Result<(), String> {
         send(&j, rows, true)?;
         let got = said(&j, last, 0);
         check!(!got.iter().any(|s| matches!(s, Said::Stop(_))), "the journal stopped first: {got:?}");
-        if m.path("e1/reserve-1").exists() {
+        if m.file(1, "reserve").exists() {
             continue;
         }
         let rows = r.entries(GA, 1, 100);
@@ -303,8 +304,8 @@ fn from_reserve(path: &std::path::Path) -> u8 {
 fn the_reserve_is_opened_when_no_spare_can_be_made() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
-    made(&m, &["spare-1-2", "reserve-1"])?;
-    let size = std::fs::metadata(m.path("e1/reserve-1")).map_or(0, |f| f.len());
+    made(&m, &["spare-2", "reserve"])?;
+    let size = std::fs::metadata(m.file(1, "reserve")).map_or(0, |f| f.len());
     check!(size == JD.segment, "the reserve is {size} bytes");
     // Room for no spare: the spare in hand is named, then the reserve.
     d.room(1000);
@@ -324,19 +325,19 @@ fn the_reserve_is_opened_when_no_spare_can_be_made() -> Result<(), String> {
     }
     check!(matches!(&stop, Some(::io::journal::Stop::Full(f)) if f.code == 71), "the stop: {stop:?}");
     drop(j);
-    let mut segs: Vec<(u64, u8)> = std::fs::read_dir(m.path("e1"))
+    let mut segs: Vec<(u64, u8)> = std::fs::read_dir(m.log())
         .map_err(|e| e.to_string())?
         .flatten()
         .filter_map(|e| {
             let n = e.file_name().into_string().ok()?;
-            let chain = n.strip_prefix("journal-1-")?.parse().ok()?;
+            let chain = n.strip_prefix(&named(m.words[0], ""))?.parse().ok()?;
             Some((chain, from_reserve(&e.path())))
         })
         .collect();
     segs.sort_unstable();
     let marked: Vec<u8> = segs.iter().map(|s| s.1).collect();
     check!(marked.len() == 3 && marked[..2] == [0, 0] && marked[2] == 1, "segments, by field 3: {segs:?}");
-    check!(!m.path("e1/reserve-1").exists(), "the reserve is still there");
+    check!(!m.file(1, "reserve").exists(), "the reserve is still there");
     let most = marks.iter().max().copied().unwrap_or(0);
     let (_d2, o2) = m.life()?;
     let b2 = booted(&o2)?;

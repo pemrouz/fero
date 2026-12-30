@@ -1,6 +1,6 @@
 //! A real dir replayed (spec/SHELL.md 2.9): each kernel thread of each
 //! life read back as a trace (`io::tape::Trace`), its Node made from its
-//! `node-<E>-<k>`, and its tape fed through the world's replay loop
+//! `node-<k>`, and its tape fed through the world's replay loop
 //! (`sim::replay::replay_made`), on its view of the dir's journal. The
 //! example `trace` makes a life's views by this file too.
 //!
@@ -76,7 +76,7 @@ pub fn text(p: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_default()
 }
 
-/// Gives `f` what a thread's Node was made with, by its `node-<E>-<k>`,
+/// Gives `f` what a thread's Node was made with, by its `node-<k>`,
 /// and its life's number. The groups its own row numbers count are the
 /// ones its tape opens (spec/SHELL.md 2.15), so a thread that held none,
 /// one or several reads the same way; a record that names what its Node

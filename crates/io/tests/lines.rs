@@ -412,8 +412,10 @@ fn a_closed_resources_answer_keeps_its_place() {
 fn a_dir_of_several_journal_segments_replays() {
     let (dir, hosts) = (Scratch::new(), ports(1));
     let segments = || {
-        let folder = std::fs::read_dir(dir.path().join("e1")).unwrap();
-        folder.filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with("journal-")).count()
+        // Every start's segments, `<word>-<chain>` in `data/log/`.
+        let folder = std::fs::read_dir(dir.path().join("data").join("log")).unwrap();
+        let segment = |n: &str| n.get(16..17) == Some("-") && n[17..].parse::<u64>().is_ok();
+        folder.filter(|f| segment(&f.as_ref().unwrap().file_name().to_string_lossy())).count()
     };
     for n in 0..2u64 {
         let halts = Halts::default();

@@ -347,7 +347,9 @@ impl Slow {
     fn before(&self, op: Op, path: &Path) -> stdio::Result<()> {
         match op {
             Op::ReadAt | Op::ReadAll => {
-                let segment = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("journal-"));
+                // A segment, `<word>-<chain>`.
+                let n = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let segment = n.get(16..17) == Some("-") && n[17..].parse::<u64>().is_ok();
                 if segment && self.on.load(Ordering::Acquire) {
                     thread::sleep(Duration::from_millis(self.ms));
                 }

@@ -224,7 +224,7 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
         thread::sleep(Duration::from_millis(1));
     }
     let starter = FaultDisk::new(who_ns2(42), &world);
-    let r = open_as(&starter, &dir, ::io::names::name("shop", &hosts[0]));
+    let r = open_as(&starter, &dir, &hosts[0]);
     let still = stats.steps.load(Ordering::Acquire) == last;
     if let Ok((o, _)) = r {
         drop(s);
@@ -287,7 +287,7 @@ fn a_long_step_on_a_group_thread_keeps_the_lease() -> Result<(), String> {
         thread::sleep(Duration::from_millis(1));
     };
     let starter = FaultDisk::new(who_ns2(42), &world);
-    let r = open_as(&starter, &dir, ::io::names::name("shop", &hosts[0]));
+    let r = open_as(&starter, &dir, &hosts[0]);
     let still = views[long].stats.steps.load(Ordering::Acquire) == last[long].0;
     // Before any turn: a holder that lost its dir halts, and a turn on a
     // halted server panics.
@@ -344,7 +344,7 @@ fn the_journal_s_stop_halts_every_kernel_thread() -> Result<(), String> {
     let d = FaultDisk::new(who(41), &World::new());
     let s = group_server(&d, &dir, &hosts, &halts)?;
     let mut room = Room::new(64 << 10);
-    d.fail_flush("spare-*");
+    d.fail_flush("*-spare-*");
     let (mut load, writes) = spread(&hosts, 200_000, 0);
     let stop = Arc::new(AtomicBool::new(false));
     let sp = Arc::clone(&stop);
@@ -428,11 +428,11 @@ fn a_short_disk_refuses_writes_on_every_group_thread_until_freed() -> Result<(),
 /// (server/DESIGN.md 2.13).
 pub const FAULT: &str = "a fresh point of a resource not open is the caller's fault";
 
-/// A life's tape files, joined in order: each file's events after its
-/// header, the last one's torn end cut. `None` when the life wrote no
-/// tape file.
-pub fn tape_events(folder: &std::path::Path, epoch: u64) -> Option<Vec<u8>> {
-    let files = tape_files(folder, epoch);
+/// A start's tape files in its recording folder `runs`, joined in order:
+/// each file's events after its header, the last one's torn end cut.
+/// `None` when the start wrote no tape file.
+pub fn tape_events(runs: &std::path::Path) -> Option<Vec<u8>> {
+    let files = tape_files(runs);
     let mut events = Vec::new();
     for (_, bytes) in &files {
         events.extend_from_slice(wire::tape::read(bytes).ok()?.events);
@@ -483,8 +483,7 @@ fn a_kernel_fault_leaves_its_input_last_on_the_tape() -> Result<(), String> {
     let still = s.stats().steps.load(Ordering::Acquire) == steps;
     stop.store(true, Ordering::Release);
     let _ = writer.join();
-    let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
-    let events = tape_events(&folder, epoch);
+    let events = tape_events(s.runs());
     drop(s);
     check!(wrote, "the tape writer took no buffer while load wrote");
     check!(ended, "the kernel thread did not end at the fault");

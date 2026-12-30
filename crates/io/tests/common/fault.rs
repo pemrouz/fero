@@ -164,14 +164,23 @@ struct Gate {
     go: Receiver<()>,
 }
 
-/// Whether a path's file name matches `pattern`: whole, or by its start
-/// when the pattern ends in `*`.
+/// Whether a path's file name matches `pattern`, where each `*` stands for
+/// any run of characters: a start's names begin with its word, drawn at
+/// the start, so `*-spare-*` names its spares.
 fn matches(path: &Path, pattern: &str) -> bool {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    match pattern.strip_suffix('*') {
-        Some(start) => name.starts_with(start),
-        None => name == pattern,
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = name.strip_prefix(first) else { return false };
+    let mut parts: Vec<&str> = parts.collect();
+    let Some(last) = parts.pop() else { return rest.is_empty() };
+    for part in parts {
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
+        }
     }
+    rest.len() >= last.len() && rest.ends_with(last)
 }
 
 /// What a power cut keeps of the changes of names no folder flush covered.
@@ -360,6 +369,8 @@ pub struct FaultDisk {
     short: Mutex<Option<(String, usize)>>,
     /// The disk's room left, in bytes, when planted.
     room: Mutex<Option<u64>>,
+    /// The file system's kind every folder is on, when planted.
+    kind: Mutex<Option<i64>>,
     /// Touches land nowhere: a holder paused past its lease, whose
     /// threads may still wake.
     quiet: AtomicBool,
@@ -418,6 +429,7 @@ impl FaultDisk {
             fail_flush: Mutex::new(None),
             short: Mutex::new(None),
             room: Mutex::new(None),
+            kind: Mutex::new(None),
             quiet: AtomicBool::new(false),
             tear: Mutex::new(Tear::Lost),
         })
@@ -466,6 +478,12 @@ impl FaultDisk {
     /// space" (a write first writes what fits, short).
     pub fn room(&self, bytes: u64) {
         *lock(&self.room) = Some(bytes);
+    }
+
+    /// Every folder is on a file system of this kind, by `statfs`'s
+    /// magic number (spec/DISK.md 2.12).
+    pub fn kind(&self, magic: i64) {
+        *lock(&self.kind) = Some(magic);
     }
 
     /// How many of `len` bytes at `at` fit in the room, which they take;
@@ -1017,6 +1035,12 @@ impl Disk for FaultDisk {
             Some(left) => Ok(left),
             None => self.real.free(h),
         }
+    }
+
+    fn fs_kind(&self, path: &Path) -> io::Result<i64> {
+        let call = self.enter(Op::FsKind, path)?;
+        let planted = *lock(&self.kind);
+        self.leave(call, planted.map_or_else(|| self.real.fs_kind(path), Ok))
     }
 }
 

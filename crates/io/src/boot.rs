@@ -1,12 +1,14 @@
-//! Boot's read of the retired folders (spec/SHELL.md 2.5): `journal.3`,
+//! Boot's read of the earlier starts' files (spec/SHELL.md 2.5): `journal.3`,
 //! `.4`, `.5`, `.8`, `.16` and `.17`.
 //!
-//! In order: refuse what slice 1 cannot read (a `condemned-*` file, a file
-//! whose kind or version boot cannot read, a segment of another dir); list
-//! every `journal-<k>-<N>` by epoch and then N, spares and other names
-//! passed over; end each folder at the next folder's first N less one, and
-//! each segment where the next one's name says, trailing segments with no
-//! first row passed over; read each segment's rows, each chain number one
+//! In order: refuse what slice 1 cannot read (a start's `<word>-condemned`,
+//! a file whose kind or version boot cannot read, a segment of another
+//! root); list every segment `<word>-<N>` by its start's epoch and then N,
+//! spares and other names passed over; end each start at the next start's
+//! first N less one, its segments past that passed over (a hung start's
+//! late files), and each segment where the next one's name says, trailing
+//! segments with no first row passed over; read each segment's rows, each
+//! chain number one
 //! more than the last, never past its end (`.4`), the newest folder's last
 //! segment to where its chain stops (`.3`), where a look past the bad bytes
 //! tells a torn end, cut (`.5`), from a row that cannot be read with whole
@@ -28,6 +30,7 @@ use wire::Reader;
 
 use crate::dir::{chain_of, Retired, RetiredFile};
 use crate::journal::{Offsets, Start};
+use crate::root::word_name;
 use crate::segment::HEAD;
 use crate::Refused;
 
@@ -45,11 +48,12 @@ pub struct Piece {
     pub rows: Vec<Row>,
 }
 
-/// Rows boot read in one segment, for the journal reader: the folder (its
-/// place in the retired list), the file, and the chain numbers read.
+/// Rows boot read in one segment, for the journal reader: the start (its
+/// place in the list of earlier starts), the file, and the chain numbers
+/// read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span {
-    /// The folder's place in the list boot was given.
+    /// The start's place in the list boot was given.
     pub folder: usize,
     /// The segment's name.
     pub name: String,
@@ -75,8 +79,8 @@ pub struct Booted {
 /// (SHELL 2.14): [`Refusal::named`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// A flush failed in an earlier life (`journal.12`), or a file is
-    /// another dir's.
+    /// A flush failed in an earlier start (`journal.12`), or a file is
+    /// another root's.
     Condemned(String),
     /// A file whose kind or version boot cannot read (`journal.17`): its
     /// path.
@@ -173,7 +177,7 @@ fn head_of(bytes: &[u8], kind: u8, version: u16) -> Head {
     }
 }
 
-/// A file of a retired folder read whole, up to its limit.
+/// A file of an earlier start read whole, up to its limit.
 pub(crate) fn read_whole(f: &Retired, file: &RetiredFile) -> io::Result<Vec<u8>> {
     let mut out = vec![0u8; usize::try_from(f.limit_of(file)).unwrap_or(usize::MAX)];
     let mut at = 0usize;
@@ -349,9 +353,9 @@ fn skip_bad(r: &mut Reader<'_>) -> bool {
     r.take(skip).is_err()
 }
 
-/// Reads the retired folders, `retired` in epoch order, of the dir whose
-/// member id is `member`, and gives the rows in pieces of at most `piece`
-/// bytes of bodies. See the module's page.
+/// Reads the earlier starts, `retired` in epoch order, of the root whose
+/// id is `member`, and gives the rows in pieces of at most `piece` bytes of
+/// bodies. See the module's page.
 ///
 /// # Errors
 /// A [`Refusal`], or the disk's error.
@@ -360,35 +364,25 @@ pub fn boot(retired: &[Retired], member: [u8; 16], piece: u64) -> Result<Booted,
     let mut folders: Vec<(usize, Vec<(u64, String)>)> = Vec::new();
     for (fi, f) in retired.iter().enumerate() {
         let mut segs = Vec::new();
+        let condemned = format!("{}-condemned", word_name(f.word()));
         for name in f.names() {
             let path = f.path().join(&name).display().to_string();
-            if name.starts_with("condemned-") {
+            if name == condemned {
                 return Err(Error::Refused(Refusal::Condemned(format!("{path}: a flush failed in that life"))));
             }
-            let is_boot = name == format!("boot-{}", f.epoch());
-            let n = chain_of(&name, f.epoch());
-            if !is_boot && n.is_none() {
-                continue;
-            }
+            let Some(n) = chain_of(&name, f.word()) else { continue };
             let file = f.open(&name)?;
             let mut head = vec![0u8; usize::try_from(HEADER).unwrap_or(36)];
             let got = f.read_at(&file, 0, &mut head)?;
             head.truncate(got);
-            let (k, v) = if is_boot {
-                (wire::boot::FILE_KIND, wire::boot::VERSION)
-            } else {
-                (journal::FILE_KIND, journal::VERSION)
-            };
-            match head_of(&head, k, v) {
+            match head_of(&head, journal::FILE_KIND, journal::VERSION) {
                 Head::Other => return Err(Error::Refused(Refusal::Version(path))),
-                Head::Good(h) if !is_boot && h.member != member => {
+                Head::Good(h) if h.member != member => {
                     return Err(Error::Refused(Refusal::Condemned(format!("{path}: a file of another dir"))));
                 }
                 _ => {}
             }
-            if let Some(n) = n {
-                segs.push((n, name));
-            }
+            segs.push((n, name));
         }
         segs.sort_unstable();
         if !segs.is_empty() {
@@ -396,7 +390,7 @@ pub fn boot(retired: &[Retired], member: [u8; 16], piece: u64) -> Result<Booted,
         }
     }
 
-    // 2. Each folder's segments, read whole, and the rows in chain order.
+    // 2. Each start's segments, read whole, and the rows in chain order.
     let mut read = Read::default();
     let mut next: Option<u64> = None;
     let mut files: Vec<(usize, RetiredFile)> = Vec::new();
@@ -404,7 +398,10 @@ pub fn boot(retired: &[Retired], member: [u8; 16], piece: u64) -> Result<Booted,
         let f = &retired[*fi];
         let folder_end = folders.get(bi + 1).and_then(|(_, s)| s.first()).map(|(n, _)| n.saturating_sub(1));
         let mut found = Vec::new();
-        for (n, name) in segs {
+        // A segment past the start's end is a hung start's late file: no
+        // row of it counts (`journal.4`).
+        let past = rule!("journal.4", folder_end, off = None);
+        for (n, name) in segs.iter().filter(|(n, _)| past.is_none_or(|e| *n <= e)) {
             let file = f.open(name)?;
             let bytes = read_whole(f, &file)?;
             let mut r = Reader::new(&bytes);

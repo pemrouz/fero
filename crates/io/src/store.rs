@@ -1,10 +1,10 @@
 //! The store thread's work (spec/HEAL.md 2.3, "Wired in Node and `io`"):
-//! the dir's resource id files (SHAPES 6.10) and the store's id objects
+//! the root's resource id files (SHAPES 6.10) and the store's id objects
 //! (SHAPES 6.12), each ask done whole and flushed before it is answered.
 //!
-//! - [`Store::write`]: a resource id file, sealed: a part file in the life's
-//!   folder, flushed, renamed onto `resource-<name hash>-<epoch>`, and the
-//!   folder flushed. A candidate (state 1) and a kept id (state 2) are
+//! - [`Store::write`]: a resource id file, sealed: a part file of this
+//!   start, `<word>-part-<n>` in `data/log/`, flushed, renamed onto
+//!   `<word>-resource-<name hash>`, and the folder flushed. A candidate (state 1) and a kept id (state 2) are
 //!   written alike, so a kept id replaces a candidate by a rename, never a
 //!   write in place.
 //! - [`Store::create`]: the look at the lock, then the exclusive create:
@@ -12,8 +12,8 @@
 //!   id, flushed, hard-linked onto `id-<name hash>` (which fails when the
 //!   name is taken), the side name unlinked and the folder flushed. The
 //!   answer is the id the store holds after it.
-//! - [`boot`]: the ids the dir keeps, read from the newest retired folder
-//!   that holds each name's file, and carried into this life's folder by a
+//! - [`boot`]: the ids the root keeps, read from the newest earlier start
+//!   that holds each name's file, and carried to this start's name by a
 //!   hard link.
 //! - [`StoreThread`]: the store thread, one a server, which does each
 //!   kernel thread's asks in order and answers each, once flushed, to the
@@ -41,6 +41,7 @@ use crate::kthread::Halt;
 use crate::lease::Look;
 use crate::port::{Bell, PortIn};
 use crate::refuse::Refused;
+use crate::root::word_name;
 use crate::tape::Id;
 
 /// What a store ask may meet that is not the disk's error.
@@ -110,7 +111,7 @@ impl Store {
     }
 
     fn header(&self) -> Header {
-        Header { epoch: self.files.epoch(), member: self.files.member() }
+        Header { epoch: self.files.word(), member: self.files.member() }
     }
 
     /// Writes `name`'s resource id file, sealed: a candidate or a kept id.
@@ -121,14 +122,13 @@ impl Store {
         let mut bytes = Vec::new();
         put_resource_id(&mut bytes, &ResourceId { header: self.header(), state, id, name });
         self.made += 1;
-        let e = self.files.epoch();
-        let part = format!("part-{e}-{}", self.made);
+        let part = self.files.name(&format!("part-{}", self.made));
         let d = self.files.disk();
         let h = self.files.create(&part)?;
         d.write_all_at(&h, 0, &bytes)?;
         d.sync_all(&h)?;
         drop(h);
-        self.files.rename(&part, &format!("resource-{}-{e}", name_hash(&self.project, name)))?;
+        self.files.rename(&part, &self.files.name(&format!("resource-{}", name_hash(&self.project, name))))?;
         self.files.sync()?;
         Ok(())
     }
@@ -205,18 +205,18 @@ impl Store {
     }
 }
 
-/// The ids this dir keeps, by name: each name's file from the newest
-/// retired folder that holds one that reads, hard-linked into this life's
-/// folder under this life's epoch, which is then flushed.
+/// The ids this root keeps, by name: each name's file from the newest
+/// earlier start that holds one that reads, hard-linked to this start's
+/// name for it, and the folder then flushed.
 ///
 /// # Errors
 /// The disk's error; [`Bad::Unread`] for a file that does not read.
 pub fn boot(retired: &[Retired], files: &Files) -> Result<Vec<(String, Dir)>, Bad> {
     let mut kept: Vec<(String, String, Dir)> = Vec::new();
     for folder in retired.iter().rev() {
-        let tail = format!("-{}", folder.epoch());
+        let head = format!("{}-resource-", word_name(folder.word()));
         for file in folder.names() {
-            let Some(hash) = file.strip_prefix("resource-").and_then(|n| n.strip_suffix(&tail)) else { continue };
+            let Some(hash) = file.strip_prefix(&head) else { continue };
             if kept.iter().any(|k| k.0 == hash) {
                 continue;
             }
@@ -226,10 +226,8 @@ pub fn boot(retired: &[Retired], files: &Files) -> Result<Vec<(String, Dir)>, Ba
                 State::Candidate => Dir::Candidate(f.id),
                 State::Id => Dir::Id(f.id),
             };
-            files.disk().hard_link(
-                &folder.path().join(&file),
-                &files.folder().join(format!("resource-{hash}-{}", files.epoch())),
-            )?;
+            let to = files.folder().join(files.name(&format!("resource-{hash}")));
+            files.disk().hard_link(&folder.path().join(&file), &to)?;
             kept.push((hash.into(), f.name.into(), dir));
         }
     }

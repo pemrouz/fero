@@ -27,7 +27,7 @@ use super::fault::{FaultDisk, Keep, Tear, World};
 use super::jr::*;
 use super::jrows::{first, flip, offset_of, reads_as, unflushed_then_cut, wait_row, write_all};
 use super::server::{opts as server_opts, ports, Halts};
-use super::{hook, opts, who, Scratch};
+use super::{hook, named, opts, who, Scratch};
 use crate::check;
 
 /// The table.
@@ -43,7 +43,7 @@ pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
     ("no_room_to_name_a_segment_is_a_full_disk", no_room_to_name_a_segment_is_a_full_disk),
     ("no_room_for_the_hosts_file_is_a_full_disk", no_room_for_the_hosts_file_is_a_full_disk),
     ("a_maker_paused_through_a_takeover_stops_dir_held", a_maker_paused_through_a_takeover_stops_dir_held),
-    ("a_failing_make_during_a_takeover_stops_dir_held", a_failing_make_during_a_takeover_stops_dir_held),
+    ("a_make_during_a_takeover_stops_dir_held", a_make_during_a_takeover_stops_dir_held),
     ("a_first_hello_after_a_takeover_stops_dir_held", a_first_hello_after_a_takeover_stops_dir_held),
     ("a_disk_that_is_gone_at_a_make_condemns", a_disk_that_is_gone_at_a_make_condemns),
     ("no_damage_loses_a_row_in_silence", no_damage_loses_a_row_in_silence),
@@ -57,7 +57,7 @@ const SMALL: Dials = Dials { segment: 1 << 10, margin: 384, cap: 256, row: 128, 
 
 /// This life's journal under the small dials.
 fn small(o: &Opened, b: &::io::boot::Booted) -> Result<Journal, String> {
-    let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
+    let look = o.life.look();
     Journal::start(o.life.files(), look, b.start.clone(), SMALL).map_err(|e| format!("the journal: {e}"))
 }
 
@@ -88,7 +88,7 @@ fn an_older_folder_whose_first_row_is_bad_taints() -> Result<(), String> {
             write_all(&j2, &[r.hard(GA, 1)], 1)?;
         }
         j2.stop();
-        let seg = m.path("retired-1/journal-1-1");
+        let seg = m.seg(1, 1);
         flip(&seg, offset_of(&seg, 1).ok_or("row 1 is not there")? + 42);
         let (_d3, o3) = m.life()?;
         let refusal = refused(&o3).map_err(|e| format!("{later} rows in the later life: {e}, of {rows} flushed"))?;
@@ -107,29 +107,31 @@ fn a_boot_flush_that_fails_condemns() -> Result<(), String> {
     let hosts = ports(1);
     let halts: Halts = Arc::default();
     let world = World::new();
-    let start = |pid: u32, fail: bool| {
+    // The segments boot reads are the first start's: its word and a chain.
+    let start = |pid: u32, fail: Option<u64>| {
         if pid > 60 {
             world.kill(pid - 1);
         }
         let d = FaultDisk::new(who(pid), &world);
-        if fail {
-            d.fail_flush("journal-*");
+        if let Some(word) = fail {
+            d.fail_flush(&named(word, "*"));
         }
         let mut o = server_opts(&dir, &hosts, 0, &halts);
         o.disk = d;
         o.lease = super::DIALS;
         Server::start(o)
     };
-    let s = start(60, false).map_err(|e| format!("the first start: {e}"))?;
+    let s = start(60, None).map_err(|e| format!("the first start: {e}"))?;
+    let word = s.word();
     super::server::open(&s, "orders");
     check!(super::server::turn_until(&s, 10_000, super::server::leads), "this server leads both groups");
     check!(s.stop(), "the first stop");
-    let named = |r: Result<Server, ::io::Refused>| match r {
+    let said = |r: Result<Server, ::io::Refused>| match r {
         Err(r) => r.to_string(),
         Ok(_) => "a server that started".into(),
     };
-    let failed = named(start(61, true));
-    let next = named(start(62, false));
+    let failed = said(start(61, Some(word)));
+    let next = said(start(62, None));
     check!(
         failed.starts_with("dir-condemned (129)") && next.starts_with("dir-condemned (129)"),
         "the start whose flush failed gave {failed}; the next one {next}"
@@ -141,12 +143,12 @@ fn a_boot_flush_that_fails_condemns() -> Result<(), String> {
 /// stops `condemned` with no segment asked for, and the next boot refuses
 /// the dir.
 fn a_spare_or_reserve_flush_that_fails_condemns() -> Result<(), String> {
-    for file in ["spare-1-2", "reserve-1"] {
+    for file in ["-spare-2", "-reserve"] {
         let dir = Scratch::new();
         let failed = Arc::new(AtomicBool::new(false));
         let f = Arc::clone(&failed);
         let o = open_hooked(&dir, move |op, path| {
-            if op == Call::SyncAll && path.ends_with(file) && !f.swap(true, Ordering::AcqRel) {
+            if op == Call::SyncAll && path.to_string_lossy().ends_with(file) && !f.swap(true, Ordering::AcqRel) {
                 return Err(io::Error::other("a planted flush error"));
             }
             Ok(())
@@ -186,7 +188,7 @@ fn bytes_inside_a_torn_batch_are_no_row() -> Result<(), String> {
     let all = r.entries(GA, 3, 300);
     write_all(&j, &all, 3)?;
     send(&j, vec![with_a_row_inside(4)?], false)?;
-    wait_row(&m.path("e1/journal-1-1"), 4)?;
+    wait_row(&m.seg(1, 1), 4)?;
     j.stop();
     d.tear(Tear::Prefix);
     d.power_cut_now(Keep::Nothing);
@@ -219,7 +221,7 @@ fn a_second_torn_batch_is_not_looked_in() -> Result<(), String> {
     let all = r.entries(GA, 3, 300);
     write_all(&j, &all, 3)?;
     send(&j, vec![with_a_row_inside(4)?, with_a_row_inside(5)?], false)?;
-    wait_row(&m.path("e1/journal-1-1"), 5)?;
+    wait_row(&m.seg(1, 1), 5)?;
     j.stop();
     d.tear(Tear::Quarters);
     d.power_cut_now(Keep::Nothing);
@@ -257,7 +259,7 @@ fn refused_before_a_quota_stops(call: Call) -> Result<(), String> {
     let used = Arc::clone(&over);
     let before = move |op, path: &Path| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let make = op == call && ["spare-", "reserve-"].iter().any(|n| name.starts_with(n));
+        let make = op == call && ["-spare-", "-reserve"].iter().any(|n| name.contains(n));
         let fits = !make || made.fetch_add(1, Ordering::AcqRel) < 3 || !used.load(Ordering::Acquire);
         fits.then_some(()).ok_or_else(no_quota)
     };
@@ -299,7 +301,7 @@ fn no_room_to_name_a_segment_is_a_full_disk() -> Result<(), String> {
             // A segment's first write is its make's, the second its naming's.
             let headed = [AtomicBool::new(false), AtomicBool::new(false)];
             let stop = written_until_a_stop(move |op, path| {
-                let which = ["spare-1-2", "reserve-1"].iter().position(|n| path.ends_with(n));
+                let which = ["-spare-2", "-reserve"].iter().position(|n| path.to_string_lossy().ends_with(n));
                 let Some(k) = which.filter(|&k| op == call && (k == 0 || both)) else { return false };
                 op == Call::Rename || headed[k].swap(true, Ordering::AcqRel)
             })?;
@@ -356,7 +358,7 @@ fn no_room_for_the_hosts_file_is_a_full_disk() -> Result<(), String> {
     let mut o = server_opts(&dir, &hosts, 0, &halts);
     let hook = |op, path: &Path| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if op == Call::WriteAllAt && name.starts_with("hosts-") {
+        if op == Call::WriteAllAt && name.contains("-hosts-") {
             Err(no_quota())
         } else {
             Ok(())
@@ -377,11 +379,11 @@ fn no_room_for_the_hosts_file_is_a_full_disk() -> Result<(), String> {
 }
 
 /// `dir-lease.8` and `journal.12`: a process paused while its maker makes
-/// a segment wakes after another took the dir and renamed its folder. The
-/// make fails since the folder is gone, not since the disk is bad: the
-/// journal stops `dir-held`.
+/// a segment wakes after another took the dir. The make goes on under its
+/// own word, and the next flush looks at the lock: the journal stops
+/// `dir-held`, and calls no disk bad.
 fn a_maker_paused_through_a_takeover_stops_dir_held() -> Result<(), String> {
-    for file in ["reserve-1", "spare-1-2"] {
+    for file in ["*-reserve", "*-spare-2"] {
         let mut m = Machine::new();
         let (d, o) = m.life()?;
         let pause = d.pause(&[Call::CreateNew], file);
@@ -393,8 +395,7 @@ fn a_maker_paused_through_a_takeover_stops_dir_held() -> Result<(), String> {
         let (_d2, o2) = m.life()?;
         reads_as(&o2, &all)?;
         pause.go();
-        // A journal the make's failure does not stop looks at the lock at
-        // its next flush.
+        // The journal looks at the lock at its next flush.
         let stop = stopped(&j).or_else(|_| {
             send(&j, r.entries(GA, 1, 100), true)?;
             stopped(&j)
@@ -406,12 +407,11 @@ fn a_maker_paused_through_a_takeover_stops_dir_held() -> Result<(), String> {
 
 /// `dir-lease.8` and `journal.12`: a process paused with its maker in a
 /// make and its journal in the write that asks for the next segment. When it
-/// wakes after a takeover the maker may fail and end before the ask: the
-/// lock is lost, and the disk is not bad.
-fn a_failing_make_during_a_takeover_stops_dir_held() -> Result<(), String> {
+/// wakes after a takeover the lock is lost, and the disk is not bad.
+fn a_make_during_a_takeover_stops_dir_held() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, o) = m.life()?;
-    let make = d.pause(&[Call::CreateNew], "spare-1-2");
+    let make = d.pause(&[Call::CreateNew], "*-spare-2");
     let j = journal(&o, booted(&o)?.start)?;
     let mut r = Rows::from(1);
     check!(make.arrived(), "the second spare was never made");
@@ -438,15 +438,15 @@ fn a_failing_make_during_a_takeover_stops_dir_held() -> Result<(), String> {
 }
 
 /// `dir-lease.8` and `journal.12`: a process paused as it keeps a peer's
-/// first `HELLO` wakes after another took the dir and renamed its folder.
-/// The hosts file fails since the folder is gone: the server stops
-/// `dir-held`, and calls no disk bad.
+/// first `HELLO` wakes after another took the dir. Its hosts file is made
+/// under its own word, and the look after its flush finds the lock lost:
+/// the server stops `dir-held`, and calls no disk bad.
 fn a_first_hello_after_a_takeover_stops_dir_held() -> Result<(), String> {
     let (mut m, other) = (Machine::new(), Scratch::new());
     let hosts = ports(2);
     let (halts, others): (Halts, Halts) = Default::default();
     let d = m.process();
-    let kept = d.pause(&[Call::CreateNew], "hosts-*");
+    let kept = d.pause(&[Call::CreateNew], "*-hosts-*");
     let mut o = server_opts(&m.dir, &hosts, 0, &halts);
     o.disk = Arc::<FaultDisk>::clone(&d);
     let s = Server::start(o).map_err(|e| format!("the start: {e}"))?;
@@ -454,7 +454,7 @@ fn a_first_hello_after_a_takeover_stops_dir_held() -> Result<(), String> {
     let came = (0..5).any(|_| kept.arrived());
     // The whole process is paused, its lease thread too.
     let lease = d.pause(&[Call::ReadSmall], "lock");
-    let taken = m.life_as(::io::names::name("shop", &hosts[0])).map(|_| ());
+    let taken = m.life_as(&hosts[0]).map(|_| ());
     kept.go();
     let halted = super::server::turn_until(&s, 10_000, |_| !super::server::halted(&halts).is_empty());
     let stop = super::server::halted(&halts);
@@ -471,7 +471,7 @@ fn a_first_hello_after_a_takeover_stops_dir_held() -> Result<(), String> {
 fn a_disk_that_is_gone_at_a_make_condemns() -> Result<(), String> {
     let (dir, gone) = (Scratch::new(), AtomicBool::new(false));
     let o = open_hooked(&dir, move |op, path| {
-        if op == Call::CreateNew && path.ends_with("spare-1-2") {
+        if op == Call::CreateNew && path.to_string_lossy().ends_with("-spare-2") {
             gone.store(true, Ordering::Release);
         }
         match gone.load(Ordering::Acquire) {
@@ -531,10 +531,11 @@ fn no_damage_loses_a_row_in_silence() -> Result<(), String> {
     let (_d, o) = m.life()?;
     check!(rows_of(&booted(&o)?) == all, "the whole journal");
     let mut segs: Vec<(u64, std::path::PathBuf)> = Vec::new();
-    for e in [1, 3] {
-        for f in fs::read_dir(m.path(&format!("retired-{e}"))).map_err(|e| e.to_string())?.flatten() {
+    for k in [1, 3] {
+        let head = named(m.words[k - 1], "");
+        for f in fs::read_dir(m.log()).map_err(|e| e.to_string())?.flatten() {
             let name = f.file_name().into_string().unwrap_or_default();
-            if let Some(n) = name.strip_prefix(&format!("journal-{e}-")).and_then(|n| n.parse().ok()) {
+            if let Some(n) = name.strip_prefix(&head).and_then(|n| n.parse().ok()) {
                 segs.push((n, f.path()));
             }
         }
@@ -620,7 +621,7 @@ fn cut_twice(at: Option<(u64, Tear, Keep)>) -> Result<u64, String> {
     send(&j, loose.clone(), false)?;
     // Rows of 117 bytes: the first segment takes six before less than the
     // margin is left.
-    wait_row(&m.path("e1/journal-1-7"), loose[0].chain)?;
+    wait_row(&m.seg(1, 7), loose[0].chain)?;
     sent.extend(loose);
     d1.kill();
     drop(j);
