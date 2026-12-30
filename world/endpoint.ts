@@ -19,6 +19,7 @@ import { Watch, awayOf, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
 import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, directs, namesOf, rests, writesChurn } from './wasm.ts'
 import { Readers } from './readers.ts'
+import { Reads } from './reads.ts'
 
 /**
  * The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 5.1), and,
@@ -49,6 +50,9 @@ export class WorldClient extends Client {
  * takes a new session soon after, so the stop begins on one.
  */
 export const STOP_MS = SESSION_MS + 10 + 200
+
+/** `linger.ms`' default (spec/CONFIG.md). */
+const LINGER_MS = 1_000
 
 /** Where the stop's tick is drawn: [STOP_FROM, STOP_FROM + STOP_SPAN). */
 const STOP_FROM = 20
@@ -155,8 +159,12 @@ export class Endpoint {
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn, config === 'still' ? still : null)
     this.app.onEnd = (part) => { this.watch.appEnded(part) }
     this.app.games = config !== 'log'
-    // On `churn`, its linger draws from an eighth, 0 or the default, so every other draw keeps its own (client DESIGN 5.5).
-    if (config === 'churn' && new Draw(mix(mix(mix(mix(mix(mix(mix(mix(own))))))))).chance(500)) this.app.keys = { linger: { ms: 0 } }
+    // On `churn` and `reads`, its linger draws from an eighth, 0 or the default, so every other draw keeps its own (client DESIGN 5.5).
+    const eighth = mix(mix(mix(mix(mix(mix(mix(mix(own))))))))
+    const lingers = !((config === 'churn' || config === 'reads') && new Draw(eighth).chance(500))
+    if (!lingers) this.app.keys = { linger: { ms: 0 } }
+    // On `reads`, its reads draw from a ninth.
+    if (config === 'reads') this.app.reads = new Reads(this.app, this.at, history, new Draw(mix(eighth)), lingers ? LINGER_MS : 0)
     // On `log`, its readers draw from a seventh stream, so every other draw stays `base`'s.
     this.readers = config === 'log' ? new Readers(index, () => this.app.handleOf('orders'), new Draw(mix(mix(mix(mix(mix(mix(mix(own))))))))) : null
     this.watch.finds = directs(config)

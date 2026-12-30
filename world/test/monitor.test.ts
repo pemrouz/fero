@@ -22,6 +22,7 @@ import { Fold, LogFault, readLog, withField } from '../log.ts'
 import { type DiffEntry, History, Place, placeOfCursor } from '../history.ts'
 import { Watch, awayOf, callKey, rowBytes } from '../watch.ts'
 import { type Final, MonitorRed, type SeedView, behindCalls, checkSeed, insideFault, rywFault } from '../monitor.ts'
+import { type Pair, loopLast } from '../reads.ts'
 import { putBatch, putDelta, putRecordLoose, putSnap } from '../../client/test/server-half.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -295,6 +296,30 @@ test('M-mono: a read gives a version below what the process had seen', () => {
   red(seed({ history: (h) => { const r = h.reads[0]; if (r !== undefined) { (r as { floor: Parts }).floor = parts(2); r.answer = { ok: true, value: 5 } } } }), 'M-mono', /row p3 gave 5, which no version at or past sequence 2 holds/)
   checkSeed(seed({ history: (h) => { const r = h.reads[0]; if (r !== undefined) r.answer = { ok: true, value: 5 } } }))
   red(seed({ history: (h) => { const r = h.reads[0]; if (r !== undefined) r.answer = { ok: true, value: undefined } } }), 'M-mono', /gave absent/)
+})
+
+test('fresh-read: a fresh read below what a client was told done, by its value or by its version, and one whose version names another value (spec/READS.md)', () => {
+  // Made at tick 12, once p3's second write was told done at sequence 2.
+  const read = (answer: { value: unknown, version?: string }) => (h: History): void => {
+    h.at = 12
+    const op = h.invokeRead({ process: PROCESS + 1, resource: 'orders', row: 'p3', slot: P3, floor: h.told('orders', 'p3'), fresh: true })
+    h.answerRead(op, { ok: true, ...answer })
+  }
+  checkSeed(seed({ history: read({ value: 7, version: v(2) }) }))
+  red(seed({ history: read({ value: 5, version: v(1) }) }), 'fresh-read', /row p3 gave 5, which no version at or past sequence 2 holds/)
+  red(seed({ history: read({ value: undefined }) }), 'fresh-read', /gave absent/)
+  red(seed({ history: read({ value: 7, version: v(1) }) }), 'fresh-read', /at version .*, below sequence 2, told done before it/)
+  red(seed({ history: read({ value: 7, version: v(3) }) }), 'fresh-read', /where the log holds another value/)
+})
+
+test('loop-last: a pair whose callback or whose loop\'s last turn is not the log\'s row (spec/READS.md)', () => {
+  const { folds } = seed()
+  const pair = (called: unknown, turned: unknown): Pair => ({ client: PROCESS, row: 'p3', by: 'loop', called, turned, end: () => {} })
+  const last = (p: Pair): string | null => loopLast([p], folds.get('orders') as Fold)
+  assert.equal(last(pair(7, 7)), null)
+  assert.match(last(pair(5, 7)) ?? '', /^loop-last: client 3: the callback on totals row p3 gave 5, where the log leaves 7$/)
+  assert.match(last(pair(7, 5)) ?? '', /the loop's last turn on totals row p3 gave 5/)
+  assert.match(last(pair(undefined, 7)) ?? '', /the callback on totals row p3 gave undefined/)
 })
 
 test('M-flow and M-time over the frames: each planted frame is red', () => {

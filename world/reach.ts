@@ -173,4 +173,6 @@ const ROWS: readonly Row[] = [
   { when: (x) => CONFIG[x.config].points === true && x.client !== null,
     line: (x, { counts: { fresh } }) => `fresh ${x.config}: asked ${fresh[0] ?? 0}, reached ${fresh[1] ?? 0}, not ${fresh[2] ?? 0}, another life's ${fresh[3] ?? 0}\n`,
     reach: (x, { counts: { fresh } }) => never(x, 'fresh', fresh[1] ?? 0, 'no point reached') },
+  { when: (x) => x.config === 'reads' && x.client !== null, line: (x, { counts: { reads } }) => letters('got', x, reads),
+    reach: (x, { counts: { reads } }) => zero('got', x, reads, Object.keys(reads) as (keyof typeof reads)[]) },
 ]

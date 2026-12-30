@@ -280,6 +280,7 @@ No world draws an op, a batch, a merge, a room write, a ttl, a touch, or a guard
 | `steps` | methods on rows and partitions that read one row, several, or the whole, beside other writers, slow commits, clashes, holds and leader kills | `alone`: the answers and the rows are those of a plain model that runs each taken step whole, one by one, in log order |
 | `pace` | readers that grant little, a reconnect storm (every client's links cut at one tick), credits given back on a retry | `credit`: no link has more out than it granted, but one frame sent when none was (5.19) |
 | `log` | log readers from versions, cursors, counts back and times, below the ring's floor too | `log-exact`: a reader's records are exactly the log's (`past-reader.5`) |
+| `reads` | fresh reads, waits, callbacks and loops ended each way, lingers | `fresh-read`, `loop-last` (spec/READS.md) |
 | `drop` | drops under writes and live links, a home leader killed at each point of the drop, a copy that is down across it, a name opened again | `no-old-row`; `dropped-freed`: every copy frees it within `settle.ms`; `no-done-after`: no ask to a dropped resource is answered `done` once the drop has resolved |
 
 `methods` runs today with one table of handlers. For TEST-09 it is widened: a table for each server, a copy that dies between ask and answer, two copies that race, a retry that lands twice, and a planner whose hints come late, twice and out of order.

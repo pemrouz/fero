@@ -26,6 +26,7 @@ import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } 
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, batchesIn, readLog } from './log.ts'
 import { logExact } from './readers.ts'
+import { READS, loopLast } from './reads.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
 import type { Options } from './options.ts'
 import type { Outputs } from './outputs.ts'
@@ -107,6 +108,8 @@ export interface Counts {
   stopped: number
   /** On `text-key`: the `outputs` monitor's captures and states compared across servers, and the takes told to `data`. */
   outputs: { captures: number, compared: number, told: number }
+  /** On `reads`: what the clients' fresh reads, waits and links did (reads.ts). */
+  reads: typeof READS
   /** The answers that carried each refusal code, by the code's number, and the hand-offs a Node stepped, by form. */
   refused: number[], hands: number[]
 }
@@ -173,7 +176,7 @@ export class Runner {
   waited = 0
   /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap. */
   rowMost = 0
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, reads: { ...READS }, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -614,6 +617,14 @@ export class Runner {
           logExact(rs.reads, orders, cuts, (r) => rs.paused(r))
         }
       }
+      // `loop-last` (spec/READS.md, "The world"): each link left open, against the plain fold.
+      for (const { reads } of this.#endpoints.map((p) => p.app)) {
+        if (reads === null) continue
+        const red = loopLast(reads.pairs.values(), folds.get('totals') as Fold)
+        if (red !== null) throw new Red(`tick ${this.#tick}`, `monitor: ${red}`)
+        reads.counts['last turns'] += reads.pairs.size
+        for (const k of Object.keys(READS) as (keyof typeof READS)[]) this.counts.reads[k] += reads.counts[k]
+      }
       // The D-monitors; the reach counts.
       const d = this.#derivation
       if (d !== null) {
@@ -728,6 +739,8 @@ export class Runner {
         throw e
       }
       if (lag !== null) return `client ${p.at}: ${lag}`
+      const late = p.app.reads === null ? null : loopLast(p.app.reads.pairs.values(), v.folds.get('totals') as Fold)
+      if (late !== null) return late
       if (p.app.notReady() !== null) continue
       for (const f of p.app.finals()) {
         const fold = v.folds.get(f.resource)

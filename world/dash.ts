@@ -71,6 +71,7 @@ const DOES: Record<ConfigName, string> = {
   directory: '`base` with the directory: one machine hosts its table, bound by the first take-over try, and each server announces what it opens there and withdraws what it closes. Each server life also opens `extra`, which no client asks, and closes it 20 to 119 ticks later. At the end the table must list each resource a live machine holds, and nothing else (spec/HEAL.md 5.1).',
   dirhost: '`directory`, but the host\'s machine is killed for good at a tick from 100 to 299, so another must take the table over and each server announce there again. Red at its end, as `heal` is, until the group heals the dead machine out.',
   pace: '`base`, but each client link carries at most 4 KiB its client has not read, and the rest wait at the server, so a client that stops reading holds its links back; `flow`\'s ring is 1 KiB, its pictures go in parts of 24 bytes, its queues hold 16 KiB and its frames 4 KiB. Each client stops reading once, for 30 to 149 ticks from a tick from 20 to 319, and every client\'s links are cut at one tick from 50 to 349, so all dial again at once. With the Rust driver, its reader alone stops, and grants a window of 0 to 64 KiB, so its links pause and its subscriptions skip to a fresh picture.',
+  reads: '`disk`, but the clients also read rows fresh, from the group\'s leader, wait for a row to pass a test, and link rows of `totals`: a callback and a loop on each, ended together by `disconnect()`, a signal, an `until` or the loop\'s end, and made again. A fresh read must give the row at or past every version told `done` before it, and a loop\'s last turn must be the row as the log leaves it. Each client lingers for a second or not at all, drawn.',
   log: '`base` with `flow`\'s ring at 1 KiB, whose apps write rows `{ n }`, set `n` alone and remove rows. Each client also opens readers of `orders`\' log, at the root, at a row or below it, from the newest place, the earliest, a cursor, a time, a version or a count back, with windows from 0 to 64 KiB, and stops reading now and then; the world cuts `orders`\' log once. Each reader\'s entries must be exactly the log\'s from its start to its end.',
 }
 /** A configuration's words: the sentences above, and its fresh points from `CONFIG`. */
@@ -90,7 +91,7 @@ const WORDS: Record<typeof FIELDS[number] | 'hash', string> = {
 }
 const SEED = /^(\S+) (\d+) \d+ [0-9a-f]{16} heal \d+ crashes \d+ cuts \d+ lost \d+ gains \d+$/
 const RED = /^FAIL world (\S+) seed (\d+) (tick \d+|after tick \d+|at its end): /
-const RUN_RED = /^FAIL (?:world|reach|client reach|lease|lapse|fresh|outputs) (\S+?): /
+const RUN_RED = /^FAIL (?:world|reach|client reach|lease|lapse|fresh|outputs|got) (\S+?): /
 const KEEP = 'node world/run.ts --config {c} --seeds {s}..{s} --keep target/world/keep'
 const VIEW = 'node world/view.ts target/world/keep/{c}-{s}'
 const command = (t: string, c: string, s: number | string): string => t.replaceAll('{c}', c).replaceAll('{s}', String(s))
