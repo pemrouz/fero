@@ -53,6 +53,14 @@ const RIGHT: ReadonlyMap<string, string> = new Map([
   ['byFn', '; left of it, sort by a field: az(field)'], ['lookup', ''],
 ])
 
+/**
+ * Whether `name` is fero's own on a lens, so that no method called there may take it (`methods.5`):
+ * a probe name, a verb, `batch`, a verb not built yet; and, but on a row, an operator. It is what
+ * the lens below hands to no method.
+ */
+export const isTaken = (name: string, onRow: boolean): boolean =>
+  PROBES.has(name) || VERBS.has(name) || name === 'batch' || LATER.has(name) || (!onRow && OPS.has(name))
+
 /** The refusal of the operator `op` on the root, given `args` (pick 18). */
 const leftOf = (host: LensHost, op: string, args: readonly unknown[]): FeroError => {
   const right = RIGHT.get(op)

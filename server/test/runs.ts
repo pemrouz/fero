@@ -19,9 +19,13 @@ export const P1 = rowOf(1)
 export const withMain = (fn: (line: Script, m: Main) => Promise<void>): Promise<void> =>
   aroundMain({ client: (o) => new Client({ ...o, project: 'shop', lease: false }) }, fn)
 
-/** `orders` opened with `methods`, held, and its group `g` led in term 1. */
-export const open = async (line: Script, m: Main, methods: unknown, g = 0): Promise<ServerOpened> => {
-  const p = fero('orders', { server: true, ...(methods === undefined ? {} : { methods }) })
+/** `handlers` as a table's methods, each called anywhere. */
+export const anywhere = (handlers: object): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(handlers).map(([k, run]) => [k, { at: 'any', run }]))
+
+/** `orders` opened with `handlers`, held, and its group `g` led in term 1. */
+export const open = async (line: Script, m: Main, handlers: object | undefined, g = 0): Promise<ServerOpened> => {
+  const p = fero('orders', { server: true, ...(handlers === undefined ? {} : { methods: anywhere(handlers) }) })
   line.takes.push(take([LEADERSHIP, leadership(g, true, 1)], [OPENED, opened(1)]))
   m.turn()
   return await p as ServerOpened

@@ -65,6 +65,16 @@ test('a wrong method name is sent, and comes back no-such-method', async () => {
   assert.deepEqual(await codeOf(c), ['no-such-method', 'refused'])
 })
 
+test('a call its server refuses bad-path says how a method names its place (call-path.1)', async () => {
+  const { s, f } = await manual()
+  const c = (f.data as Any).sell(1) as Handle<unknown>
+  await settle()
+  await answer(s, s.last(), { code: 4 })
+  const e = await rejection(c) as FeroError
+  assert.deepEqual([e.code, e.outcome], ['bad-path', 'refused'])
+  assert.match(e.hint, /^Call it where it is declared: a function on the root, \{ at: 'row', run \} on a row\.$/)
+})
+
 test('off the line, a root call refused no-leader with a retry after of 0 waits 50 ms (2.4)', async () => {
   const { s, f } = await manual()
   ;(f.data as Any).ping(1)

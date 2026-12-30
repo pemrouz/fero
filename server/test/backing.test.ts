@@ -469,7 +469,7 @@ test('a sink that stops the server as a take is told: no call of that take start
   await withData(async ({ line, m, rows }) => {
     rows.put('p0', 1)
     let ran = 0
-    void fero('orders', { server: true, methods: { go() { ran++ } } })
+    void fero('orders', { server: true, methods: { go: { at: 'row', run() { ran++ } } } })
     line.takes.push(take([LEADERSHIP, leadership(0, true, 1)], [LEADERSHIP, leadership(1, true, 1)], [OPENED, opened(1)]))
     m.turn()
     await settle()
@@ -620,7 +620,7 @@ test('a call after the notices in one take sees data told first (the flush at th
     const { sets, obj } = mirror()
     d.connect(obj, 'v')
     let seen = -1
-    m.giveMethods('orders', { peek: () => { seen = sets.length } })
+    m.giveMethods('orders', { peek: { at: 'row', run: () => { seen = sets.length } } })
     line.takes.push(take(...rows.items([['p0', 10]], 'listened'), [CALL, callItem(9, 0, 'peek', null, ['p3'])]))
     m.turn()
     assert.equal(seen, 2, 'the handler ran after the take was told: the initial set and the commit')

@@ -29,7 +29,7 @@
 // (the backing's), and `touch` (spec/SURFACE.md 7.2 item 28).
 import { lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
-import { DONE, NO_SUCH_METHOD, THREW, UNENCODABLE, UNKNOWN, codeNumber } from '../client/src/codec/code.ts'
+import { DONE, THREW, UNENCODABLE, UNKNOWN, codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, fromWire, refused } from '../client/src/error.ts'
 import { type Ack, Handle, asHandle, ended } from '../client/src/handle.ts'
 import { depthOf, stepOf } from '../client/src/key.ts'
@@ -63,7 +63,7 @@ export interface Ctx {
   batch(writes: readonly unknown[], opts?: unknown): Handle<Ack[]>
 }
 
-/** A method's handler, as app code gives it in `methods`. */
+/** A method's handler, as app code gives it in `methods` (methods.ts). */
 export type Handler = (arg: unknown, ctx: Ctx) => unknown
 
 /** Where a run's own asks go: the life's client, the run's resource there, and a new stream. */
@@ -176,12 +176,8 @@ export class Run {
 
   constructor(place: Place) { this.place = place }
 
-  /** Ends the run at once with `no-such-method`: its table holds no `method`. */
-  static none(place: Place, method: string): Run {
-    const r = new Run(place)
-    r.#end = { kind: 'refuse', code: NO_SUCH_METHOD, reason: method }
-    return r
-  }
+  /** Ends the run at once with `code`, its handler never called: no such `method`, or one not called there. */
+  deny(code: number, method: string): void { this.#end = { kind: 'refuse', code, reason: method } }
 
   /** Calls the handler, in the turn: a throw before its first `await` is the run's throw. */
   start(handler: Handler, arg: unknown, path: readonly Step[]): void {

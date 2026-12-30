@@ -6,12 +6,12 @@
 import { rule } from './rule.ts'
 import { type AskBody, type AskHead } from './codec/ask.ts'
 import { type Answer } from './codec/answer.ts'
-import { DONE, FENCED, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
+import { BAD_PATH, DONE, FENCED, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
 import { VERSION } from './codec/frame.ts'
 import { slotOfStep } from './codec/slot.ts'
 import { acksOf } from './batch.ts'
 import { type Behind } from './behind.ts'
-import { CALL_MS, callTarget, pastDeadline, unknownIsFinal } from './call.ts'
+import { CALL_MS, MISPLACED, callTarget, pastDeadline, unknownIsFinal } from './call.ts'
 import { FeroError, NEVER_LEFT, refused } from './error.ts'
 import { Ack, Handle } from './handle.ts'
 import { type Key } from './key.ts'
@@ -74,9 +74,9 @@ const NONE: readonly never[] = []
 /** The key an attempt's FeroError names: a batch's names none (spec/SURFACE.md 7.3 item 15). */
 const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
 
-/** The FeroError `a` ends with at an answer's refusal. */
+/** The FeroError `a` ends with at an answer's refusal: a call's `bad-path` says how a method names its place. */
 const refusal = (a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error =>
-  refusalOf(ans, { outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body.kind === 'item' && a.body.kept === true)
+  refusalOf(ans, { ...(a.body.kind === 'call' && ans.code === BAD_PATH ? MISPLACED : {}), outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body.kind === 'item' && a.body.kept === true)
 
 /** The attempts not ended. */
 export class Attempts {

@@ -17,8 +17,11 @@ the row: { stock: 3, sold: 2 }
 
 ## What to look at
 
-- `methods: { sell(n, ctx) { ... } }` declares it, and `shop.data.tea.sell(2)` calls it on the row
-  `tea`. A method takes one value, then `ctx`. In the method, `ctx.at` is that row and `ctx.data` the whole table.
+- `sell: { at: 'row', run(n, ctx) { ... } }` declares it, and `shop.data.tea.sell(2)` calls it on the
+  row `tea`. A method takes one value, then `ctx`. In the method, `ctx.at` is that row and `ctx.data`
+  the whole table.
+- `at` says where it may be called: a call elsewhere is refused `bad-path`, and your code does not
+  run. A plain function, `sell(n, ctx) { ... }`, is called on the whole table: `shop.data.sell(2)`.
 - What the method returns is the caller's answer. It comes once the method's writes are safe.
 - What it throws reaches the caller as a `FeroError` with the code `threw`, and your words in
   `reason`.

@@ -15,10 +15,8 @@
 // last closes the resource (`open.6`), its source disposed first, and the last of a process's
 // server ends the server before it resolves.
 //
-// `methods` (2.9): an object whose own values are functions, each the handler of the method
-// its key names, anything else refused `config`. A resource's table is given once a life: a
-// later open of the name that gives `methods` too is refused `config`, and one that gives none
-// joins the first.
+// `methods` (2.9; methods.ts): the resource's table, given once a life: a later open of the name
+// that gives `methods` too is refused `config`, and one that gives none joins the first.
 //
 // `rows` (spec/SURFACE.md 5.18): `false` makes a stream, a resource that keeps no rows, and
 // takes no `methods`; `true` is as if left out; anything else is `config`. A later open of the
@@ -39,7 +37,7 @@ import { liveClient } from '../client/src/live.ts'
 import { pathOf } from '../client/src/key.ts'
 import { type Ack, type Handle, asHandle, ended } from '../client/src/handle.ts'
 import { type Founding, type Main, currentMain } from './main.ts'
-import type { Handler } from './run.ts'
+import { type Methods, methodsOf } from './methods.ts'
 import { clientFor, runsNow, startServer, startsNow } from './shared.ts'
 import { settingsNow } from './shell.ts'
 import type { Data } from './backing.ts'
@@ -93,22 +91,6 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: 
     return refused('config', name, { detail: `${key} asks for ${asked} voter${asked === 1 ? '' : 's'}, and ${has}`, hint: founding === null ? `Start ${asked} servers with fero run --copies ${asked}; node alone runs one.` : `Open it as ${live ? 'its hosts found it' : 'the world is founded'}: ${founded}.` })
   }
   return asked
-}
-
-/** A server's method table, checked: a copy of its handlers, none when not given, or a FeroError `config`. */
-const methodsOf = (name: string, o: Readonly<Record<string, unknown>>): Readonly<Record<string, Handler>> | null | FeroError => {
-  const given = o['methods']
-  if (given === undefined) return null
-  if (given === null || typeof given !== 'object' || Array.isArray(given)) {
-    return refused('config', name, { detail: 'methods that is not an object', hint: 'Give methods as an object of functions: { name(arg, ctx) { ... } }.' })
-  }
-  const table: Record<string, Handler> = Object.create(null)
-  for (const k of Object.keys(given)) {
-    const f = (given as Record<string, unknown>)[k]
-    if (typeof f !== 'function') return refused('config', name, { detail: `the method ${k}, which is not a function`, hint: 'Give each method as a function.' })
-    table[k] = f as Handler
-  }
-  return Object.freeze(table)
 }
 
 /** Opens `name`: as a server with a server marker, else as a client (`open.1`). */
@@ -192,10 +174,10 @@ const serve = (name: string, o: Readonly<Record<string, unknown>>, c: OpenConfig
 }
 
 /** What a server's open asks for, checked; or a FeroError `config`. `founding` is null for a server of its folder's own, one voter. */
-const optionsOf = (name: string, o: Readonly<Record<string, unknown>>, founding: Founding | null): { readonly methods: Readonly<Record<string, Handler>> | null, readonly rows: boolean } | FeroError => {
+const optionsOf = (name: string, o: Readonly<Record<string, unknown>>, founding: Founding | null): { readonly methods: Methods | null, readonly rows: boolean } | FeroError => {
   const voters = votersOf(name, o, founding)
   if (voters instanceof FeroError) return voters
-  const methods = methodsOf(name, o)
+  const methods = methodsOf(name, o['methods'])
   return methods instanceof FeroError ? methods : { methods, rows: o['rows'] !== false }
 }
 

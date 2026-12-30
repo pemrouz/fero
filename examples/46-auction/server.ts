@@ -11,7 +11,7 @@ const open: any = {}
 const lots: any = await fero('lots', {
   server: true,
   methods: {
-    async bid({ who, amount }: { who: string, amount: number }, ctx: any) {
+    bid: { at: 'row', async run({ who, amount }: { who: string, amount: number }, ctx: any) {
       const name = String(ctx.at).slice('lots.'.length)
       for (;;) {
         const lot = open.lots?.[name]
@@ -31,7 +31,7 @@ const lots: any = await fero('lots', {
           if (!(e instanceof FeroError && e.code === 'conflict')) throw e
         }
       }
-    },
+    } },
   },
 })
 lots.data.connect(open, 'lots')

@@ -30,7 +30,7 @@ import type { MakeClient } from '../server/main.ts'
 import type { Stream } from '../client/src/stream.ts'
 import { Reader, Writer, sameBytes as same } from '../client/src/codec/num.ts'
 import { readValue } from '../client/src/codec/value.ts'
-import { DONE } from '../client/src/codec/code.ts'
+import { DONE, NO_SUCH_METHOD } from '../client/src/codec/code.ts'
 import { type Answer, putAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, encodeAskCall, encodeAskItem, putAsk, readAsk, readAskWrite } from '../client/src/codec/ask.ts'
 import { ASK, beginFrame, readFrame, sealFrame } from '../client/src/codec/frame.ts'
@@ -374,12 +374,9 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         calls.push(c)
         const place: Place = { link: it.link, ask: ask.ask, name: r.name, id, group, term, groupOf, own: () => own(c), poke: () => {} }
         const handler = feed.tables(r.name)?.[call.method]
-        if (handler === undefined) {
-          c.run = Run.none(place, call.method)
-          return
-        }
         c.run = new Run(place)
-        c.run.start(handler, call.arg, [...ask.rows, ...ask.path])
+        if (handler === undefined) c.run.deny(NO_SUCH_METHOD, call.method)
+        else c.run.start(handler, call.arg, [...ask.rows, ...ask.path])
         return
       }
       case ANSWERS: {

@@ -5,7 +5,7 @@ const bank = await fero('bank', {
   server: true,
   methods: {
     // The same `id` moves the money once, however often it is called.
-    async send({ id, from, to, amount, at }: any, ctx: any) {
+    send: { at: 'row', async run({ id, from, to, amount, at }: any, ctx: any) {
       if (!Number.isSafeInteger(amount) || amount < 1) throw new Error('send a whole number, 1 or more')
       if (from === to) throw new Error('send it to someone else')
       const send = { from, to, amount, at }
@@ -20,7 +20,7 @@ const bank = await fero('bank', {
         // Which one said no? If this very send is there, an earlier try did it. If not, this is a conflict too.
         await ctx.at.sends[id].set(send, { if: { equals: send } })
       }
-    },
+    } },
   },
 })
 

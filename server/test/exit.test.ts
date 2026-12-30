@@ -27,12 +27,12 @@ const SERVER = path.join(scratch, 'server.ts')
 fs.writeFileSync(SERVER, `import { fero } from ${JSON.stringify(path.join(import.meta.dirname, '..', 'index.ts'))}
 const [dir, host] = process.argv.slice(2)
 await fero('orders', { server: true, project: 'exit-test', hosts: [host], me: 0, dir, methods: {
-  place: (n, ctx) => { ctx.at.set({ n }).then(() => {}, () => {}); return n },
-  end: (marks, ctx) => {
+  place: { at: 'row', run: (n, ctx) => { ctx.at.set({ n }).then(() => {}, () => {}); return n } },
+  end: { at: 'row', run: (marks, ctx) => {
     ctx.at.set({ words: marks.words }).then(() => {}, () => {})
     setTimeout(() => { if (marks.how === 'throw') throw new Error('nothing catches this'); process.exit(7) }, 10)
     return new Promise(() => {})
-  },
+  } },
 } })
 console.log('up')
 `)

@@ -1,10 +1,12 @@
 // C1 of spec/READS.md (SURFACE 5.21): `at(...keys)` builds the lens the Proxy builds (`lens.4`,
 // pick 22), and a step into an array by a name is `bad-path` where it is read (`lens.6`, pick 23):
-// by `get()`, and by a link, whose `ready` and `closed` reject. Each test goes red on the
-// mistake it names.
+// by `get()`, and by a link, whose `ready` and `closed` reject. And the words fero keeps on a lens
+// (`methods.5`; spec/METHODS.md, D2). Each test goes red on the mistake it names.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { FeroError } from '../src/error.ts'
+import { type LensHost, isTaken, lens } from '../src/lens.ts'
 import { switchAllOn, switchOff } from '../src/rule.ts'
 import { Script, lastWrite, opened, rejection, settle, settled, throwsCode, type Any } from './script.ts'
 import { K, start } from './reading.ts'
@@ -133,6 +135,26 @@ test('C1 lens.6: a link that steps into an array by a name: its ready and closed
     await settle()
     assert.deepEqual(calls, withFn ? [1] : [], 'none after its end')
     assert.equal(t.printed.length, 0)
+  }
+})
+
+// ---- Fero's own words (methods.5) ----
+
+test('C1: isTaken() is each word the lens hands to no method, read from its own source: on a row, and on the root', () => {
+  const text = fs.readFileSync(new URL('../src/lens.ts', import.meta.url), 'utf8')
+  const words = [...new Set([...text.matchAll(/'([$\w]+)'/g)].map((m) => m[1] as string))]
+  assert.ok(words.length > 45, `${words.length} words`)
+  const called: string[] = []
+  const no = (): never => { throw new Error('a verb') }
+  const host: LensHost = { name: 'orders', every: true, write: no, touch: no, get: no, connect: no, changes: no,
+    call: (_steps, method) => { called.push(String(method)) } }
+  for (const path of [['k'], []]) {
+    for (const w of [...words, 'sell', 'toString']) {
+      called.length = 0
+      let l = lens(host, path) as Any
+      try { l = l[w]; l('x') } catch { /* not a method's */ }
+      assert.equal(isTaken(w, path.length === 1), called[0] !== w, `${w} on [${path}]`)
+    }
   }
 })
 

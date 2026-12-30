@@ -37,14 +37,16 @@
 import { type Line, line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, WAITS, readItems } from './items.ts'
 import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
-import { type Handler, type Own, Run } from './run.ts'
+import { type Methods, fits } from './methods.ts'
+import { type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'
 import { mono } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { refused } from '../client/src/error.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
-import { END_CODE } from '../client/src/codec/code.ts'
+import { BAD_PATH, END_CODE, NO_SUCH_METHOD } from '../client/src/codec/code.ts'
+import { depthOf } from '../client/src/key.ts'
 import { type End, putEnd, readSub } from '../client/src/codec/flow.ts'
 import { ASK, MESSAGE_HEAD, SUB, beginFrame, putMessage, readFrame, sealFrame } from '../client/src/codec/frame.ts'
 import type { Client, ClientOptions } from '../client/src/client.ts'
@@ -116,7 +118,7 @@ interface Res {
   id: Uint8Array | null
   layout: readonly SlotRun[]
   /** Its method table, given once a life by an open (2.9). */
-  methods: Readonly<Record<string, Handler>> | null
+  methods: Methods | null
   /** Whether `Main.system` opened it, with no handle and so no backing. */
   readonly system: boolean
   /** Its backed source, made at the first read of a handle's `data` (2.8). */
@@ -615,16 +617,15 @@ export class Main {
     }
     const name = r.name
     const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), poke: this.#runPoke }
-    const handler = r.methods === null ? undefined : r.methods[call.method]
+    const method = r.methods?.[call.method]
     this.counts.calls++
     this.#reacting = true
-    if (handler === undefined) {
-      this.#runs.set(k, Run.none(place, call.method))
-      return
-    }
     const run = new Run(place)
     this.#runs.set(k, run)
-    run.start(handler, call.arg, [...ask.rows, ...ask.path])
+    if (method === undefined) run.deny(NO_SUCH_METHOD, call.method)
+    // Its path is checked before its handler runs (`call-path.1`). Off, it runs on any path.
+    else if (rule('call-path.1', () => !fits(method, ask.rows.length, ask.path.length, depthOf(name)), false)) run.deny(BAD_PATH, call.method)
+    else run.start(method.run, call.arg, [...ask.rows, ...ask.path])
   }
 
   /**
@@ -691,7 +692,7 @@ export class Main {
   holdsMethods(name: string): boolean { return this.#byName.get(name)?.methods != null }
 
   /** Gives `name`, opened, its method table: once a life (2.9). */
-  giveMethods(name: string, table: Readonly<Record<string, Handler>>): void {
+  giveMethods(name: string, table: Methods): void {
     const r = this.#byName.get(name)
     if (r === undefined) throw new Error(`fero: methods for ${name}, which is not open`)
     if (r.methods !== null) throw new Error(`fero: ${name} was given its methods already`)

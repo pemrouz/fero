@@ -447,11 +447,13 @@ An end for a root call Node does not hold is the caller's fault on one kernel th
 
 #### The method table
 
-`methods` in the open's options is an object whose own keys are functions, else `config`. It is given once while the resource is open: a second open that names `methods` is `config`, and one without joins. Servers that name different methods (`methods.7`) are slice 4's.
+`methods` in the open's options is an object, each of its own keys a method ([methods.ts](methods.ts)). A method is a function, called on the root, or `{ at, run }`, called where `at` says: `'row'`, `'partition'` (at depth 1, the row) or `'any'`, which takes a field's lens too. Any other form is `config`. A name that is one of fero's own words on the lens it would be called on is `bad-name` (`methods.5`); the words stand in the client's `lens.ts`. The open copies the table, and checks it before it starts anything.
+
+The table is given once while the resource is open: a second open that names `methods` is `config`, and one without joins. Servers that name different methods (`methods.7`) are [METHODS](../spec/METHODS.md) piece A9c's.
 
 #### A run
 
-- A run starts in the turn that took its call, and is bound to its group's term. A method that is not in the table ends the call `no-such-method`, with the method's name. A call for a group this copy does not lead is Node's fault.
+- A run starts in the turn that took its call, and is bound to its group's term. A method that is not in the table ends the call `no-such-method`, and one called on a path its `at` does not take ends it `bad-path` (`call-path.1`); no code of the app's ran. A call for a group this copy does not lead is Node's fault.
 - The handler gets `(arg, ctx)`. `ctx` is frozen: `at`, a lens on the call's path (`methods.2`), `data`, the root lens, and `batch`. In a root call `at` is the root too.
 - Code cannot see an `await`. So at each `finish()` a run hands down the writes made since the last one, with outcome 0. A write, a batch or an end made after an `await` that left the step asks the live shell for a step ([SHELL 2.8](../spec/SHELL.md), "The live main thread"); one made in a step waits for that step's `finish()`.
 - The end goes down only once every own ask of the run has ended (`writer-judging.10`). Its value is encoded then.

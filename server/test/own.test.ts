@@ -198,7 +198,7 @@ test('close() of a handle that is not the last leaves a run\'s own ask in flight
     const row = (g: number): string => { for (let k = 0; ; k++) if ((slotOfStep(`p${k}`) >= 2048 ? 1 : 0) === g) return `p${k}` }
     let w: PromiseLike<unknown> | null = null
     const p = fero('orders', { server: true, methods: {
-      async spread(_: unknown, ctx: Ctx) { await (w = (ctx.data as unknown as Record<string, { set(v: unknown): PromiseLike<unknown> }>)[row(1)]!.set(1)) },
+      spread: { at: 'row', async run(_: unknown, ctx: Ctx) { await (w = (ctx.data as unknown as Record<string, { set(v: unknown): PromiseLike<unknown> }>)[row(1)]!.set(1)) } },
     } })
     line.takes.push(take([LEADERSHIP, leadership(0, true, 1)], [OPENED, opened(1)]))
     m.turn()

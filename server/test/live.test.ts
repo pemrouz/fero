@@ -107,6 +107,7 @@ test('an open that is refused, and a start that fails, leave no server, and the 
   const no = (more: Record<string, unknown>, re: RegExp): Promise<void> => assert.rejects(fero('orders', { server: true, ...at, ...more }), isConfig(re))
   await no({ copies: 3 }, /copies asks for 3 voters, and this cluster has 1 host/)
   await no({ methods: { m: 1 } }, /the method m, which is not a function/)
+  await assert.rejects(fero('orders', { server: true, ...at, methods: { set: () => 1 } }), (e: unknown) => e instanceof FeroError && e.code === 'bad-name')
   await no({ listen: false }, /listen: false, which only a test world has yet/)
   await no({ validation: {} }, /the option validation/)
   await no({ run: 'x' }, /the option run/)

@@ -284,9 +284,10 @@ export class ServerApp {
     return this.#pointsOpen > 0 ? `${this.#pointsOpen} fresh point${this.#pointsOpen === 1 ? '' : 's'} never ended` : null
   }
 
-  /** The handlers of `totals` on `methods`, each on the row it is called on, each write watched. */
-  #table(): Record<(typeof METHODS)[number], (v: number, ctx: Ctx) => unknown> {
-    return methodTable((at, v) => this.#runWrite(at, v))
+  /** `totals`' methods on `methods`, `fan` called on the root and the others on a row (`call-path.1`), each write watched. */
+  #table(): Record<string, unknown> {
+    const { fan, ...onRow } = methodTable((at, v) => this.#runWrite(at, v))
+    return { fan, ...Object.fromEntries(Object.entries(onRow).map(([k, run]) => [k, { at: 'row', run }])) }
   }
 
   /** One write of a handler, watched by `run-writes`: done or `unknown`, unless refused at issue. */
