@@ -25,7 +25,7 @@ import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, O
 import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, batchesIn, readLog } from './log.ts'
-import { type Cutting, logExact } from './readers.ts'
+import { logExact } from './readers.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
 import type { Options } from './options.ts'
 import type { Outputs } from './outputs.ts'
@@ -33,7 +33,7 @@ import { otherRows, porcupine } from './porcupine.ts'
 import { ServerApp } from './server-app.ts'
 import { type SeedTrace, Recorder } from './tape.ts'
 import {
-  type ConfigName, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, EXTRA, HAND_FORMS, PROJECT, START, START_MS, Sim,
+  type ConfigName, type Cut, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, EXTRA, HAND_FORMS, PROJECT, START, START_MS, Sim,
   TURN, churns, directs, namesOf, rests,
 } from './wasm.ts'
 import { type ClientReach, clientReach } from './watch.ts'
@@ -606,7 +606,7 @@ export class Runner {
       if (config === 'log') {
         const orders = folds.get('orders') as Fold
         // Each cut's first kept batch: its place in the log, past the entries the cut took.
-        const kept = (c: Cutting): number => (orders.logs.find((l) => l.group === c.group)?.times.length ?? 0) - batchesIn(this.sim.committed('orders', c.group, c.index + 1).batches)
+        const kept = (c: Cut): number => (orders.logs.find((l) => l.group === c.group)?.times.length ?? 0) - batchesIn(this.sim.committed('orders', c.group, c.index + 1).batches)
         const cuts = this.#endpoints.flatMap((p) => p.readers?.cuts ?? []).map((c) => ({ ...c, kept: kept(c) }))
         for (const p of this.#endpoints) {
           const rs = p.readers

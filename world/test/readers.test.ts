@@ -14,7 +14,8 @@ const record = (k: number): Rec => ({
   value: k === 0 ? { n: 1 } : k + 1, path: k === 0 ? [] : ['n'], refusal: null, record: {} as Rec['record'],
 })
 const records = Array.from({ length: 9 }, (_, k) => record(k))
-const fold = new Fold([{ resource: 'orders', group: 0, records, times: records.map((r) => r.time) }])
+const foldOf = (rs: readonly Rec[]): Fold => new Fold([{ resource: 'orders', group: 0, records: rs, times: rs.map((r) => r.time) }])
+const fold = foldOf(records)
 const CUT: Cutting = { group: 0, index: 5, at: new Map([[SLOT, 5]]), tick: 100, kept: 5 }
 
 /** A reader on row `a` that ended `expired` at tick 200, having read to sequence `read`, with no entry given. */
@@ -27,9 +28,9 @@ const expired = (o: { start: Read['start'], deep?: boolean, read?: number, again
     ended: o.ended ?? 200, firsts: new Map([[0, first]]), resent: o.again !== undefined,
   }
 }
-const judge = (r: Read, cut: Cutting = CUT): void => logExact([r], fold, [cut], () => false)
-const green = (what: string, r: Read, cut?: Cutting): void => assert.doesNotThrow(() => judge(r, cut), what)
-const red = (what: string, r: Read, cut?: Cutting): void => assert.throws(() => judge(r, cut), /log-exact.*it ended expired at tick/, what)
+const judge = (r: Read, cut: Cutting = CUT, log = fold): void => logExact([r], log, [cut], () => false)
+const green = (what: string, r: Read, cut?: Cutting, log?: Fold): void => assert.doesNotThrow(() => judge(r, cut, log), what)
+const red = (what: string, r: Read, cut?: Cutting, log?: Fold): void => assert.throws(() => judge(r, cut, log), /log-exact.*it ended expired at tick/, what)
 
 test('a time is taken as expired where the first batch the cut kept is stamped after it, and past that it is red', () => {
   green('a time the cut took', expired({ start: { kind: 'time', ms: 1020 } }))
@@ -42,6 +43,11 @@ test('a reader the cut passed is taken as expired, and one at or past the cut\'s
   green('its place below the cut\'s', expired({ start: { kind: 'latest' }, read: 4 }))
   red('its place at the cut\'s', expired({ start: { kind: 'latest' }, read: 5 }))
   red('no place read yet, from now', expired({ start: { kind: 'latest' } }))
+  // The cut's places name changes alone: with an outcome at 5, the last batch it took, it names 4.
+  const outcome = foldOf(records.map((r) => r.seq === 5 ? { ...r, kind: 'outcome', path: [], value: undefined } : r))
+  const cut = { ...CUT, at: new Map([[SLOT, 4]]) }
+  green('an outcome past its place went with the cut', expired({ start: { kind: 'latest' }, read: 4 }), cut, outcome)
+  red('its place at the outcome\'s', expired({ start: { kind: 'latest' }, read: 5 }), cut, outcome)
 })
 
 test('below a row, one sent again is taken as expired where the cut took the whole value it walks for, else it is red', () => {

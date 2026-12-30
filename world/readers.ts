@@ -56,8 +56,8 @@ export interface Read {
   resent: boolean
 }
 
-/** A cut of a group's log, the world's tick it was made at, and, at the seed's end, the first batch it kept. */
-export interface Cutting extends Cut { readonly tick: number, readonly kept?: number }
+/** A cut of a group's log, the world's tick it was made at, and the first batch it kept, known at the seed's end. */
+export interface Cutting extends Cut { readonly tick: number, readonly kept: number }
 
 /** What a reader has at its open. */
 const FRESH = (): Pick<Read, 'now' | 'got' | 'cursor' | 'state' | 'reader' | 'loop' | 'waiting' | 'ended' | 'firsts' | 'resent'> =>
@@ -69,7 +69,7 @@ export class Readers {
   /** Client 0's: the tick its world cuts `orders`' log at, once, and the cuts made. */
   readonly cutAt: number
   cutOwed: boolean
-  readonly cuts: Cutting[] = []
+  readonly cuts: Omit<Cutting, 'kept'>[] = []
   readonly #draw: Draw
   readonly #client: number
   readonly #handle: () => Opened | undefined
@@ -326,20 +326,22 @@ const inGroup = (r: Read, log: Fold['logs'][number], slots: ReadonlySet<number>,
   const upTo = (x: Rec): boolean => placed !== undefined ? x.seq <= placed : x.batch < first
   const wholeAt = (below: (x: Rec) => boolean): number => all.filter((x) => x.row === r.row && x.kind === 'change' && below(x) && (x.path.length === 0 || (x.path.length === 1 && x.path[0] === FIELD))).at(-1)?.seq ?? 0
   const whole = walks ? wholeAt(upTo) : Infinity
-  // Where it may end `expired` (LOG.md, "The world"; V5-105): after a cut, by a slot it reads that the cut names.
+  // Where it may end `expired` (LOG.md, "The world"; V5-105): after a cut, by what the cut took of the slots it reads.
   const part = r.reader?.parts?.find((p) => p.group === log.group)
   for (const c of cuts.filter((x) => x.group === log.group && x.tick <= r.ended)) {
     // A time: `flow` cannot tell whether the cut took a batch stamped after it, where the first kept is.
-    const late = s.kind === 'time' && (log.times[Math.min(c.kept ?? 0, log.times.length - 1)] ?? 0) > s.ms
+    const late = s.kind === 'time' && (log.times[Math.min(c.kept, log.times.length - 1)] ?? 0) > s.ms
+    // The place it had read, once it had one: a batch of a slot it reads, past it, went with the cut.
+    f.expirable ||= part?.placed === true && all.some((x) => (slot === null || x.slot === slot) && x.batch < c.kept && x.seq > (part.at.get(x.slot)?.seq ?? 0))
     for (const [cs, cq] of c.at) {
       if (slot !== null && cs !== slot) continue
       // Its start, or below a row the whole value its feed begins at.
       const firstHere = all.find((x) => x.slot === cs && from(x))
       const start = (firstHere?.seq ?? Infinity) - 1
-      // The place it had read, once it had one; below a row, sent again from there before a later now, the walk's whole value.
+      // Below a row, sent again from the place it had read, before a later now: the walk's whole value.
       const read = part?.at.get(cs)?.seq ?? 0
       const walked = r.deep && r.resent && read < (part?.first.at?.seq ?? 0) ? wholeAt((x) => x.seq <= read) : Infinity
-      f.expirable ||= late || start < cq || whole <= cq || (part?.placed === true && read < cq) || walked <= cq
+      f.expirable ||= late || start < cq || whole <= cq || walked <= cq
     }
   }
   // The end: the first batch it reads that is past it (`flow`'s `past_end`).
