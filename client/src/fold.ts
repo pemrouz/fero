@@ -357,13 +357,14 @@ export const deliver = (tally: FoldTally, links: Iterable<LiveLink>, made: () =>
   let cuts: Map<string, Commit> | null = null
   let calls = 0
   for (const l of links) {
-    if (l.first !== 'done' || l.fn === null) continue
+    if (l.first !== 'done' || (l.fn === null && l.path.length === 0)) continue
     const v = l.value()
+    // A link with no callback is called for nothing, but a name into an array ends it too (`lens.6`).
     if (v === NAMED) {
       l.named()
       continue
     }
-    if (!moved(l.path, l.last, v)) continue
+    if (l.fn === null || !moved(l.path, l.last, v)) continue
     l.last = v
     // Off, each link gets an object of its own.
     let c = rule('commit-object.1', () => true, false) ? (shared ??= make()) : make()

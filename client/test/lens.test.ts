@@ -115,20 +115,25 @@ test('C1 lens.6: a link that steps into an array by a name: its ready and closed
     assert.ok(c instanceof FeroError && c.code === 'bad-path')
     assert.deepEqual(calls, [])
   }
-  // A link it was fine for, until a commit made an array of what it steps into by a name.
-  const calls: unknown[] = []
-  const h = f.data[K].a.b.connect((v: unknown) => { calls.push(v) })
-  await h.ready
-  await settle()
-  assert.equal(await settled(h.closed), false, 'live')
-  s.put({ [K]: { a: [5] } })
-  await settle()
-  const c = await rejection(h.closed)
-  assert.ok(c instanceof FeroError && c.code === 'bad-path')
-  s.put({ [K]: { a: { b: 2 } } })
-  await settle()
-  assert.deepEqual(calls, [1], 'none after its end')
-  assert.equal(s.printed.length, 0)
+  // A link it was fine for, until a commit made an array of what it steps into by a name: it
+  // ends at that commit, with a callback or with none.
+  for (const withFn of [true, false]) {
+    const { s: t, f: g } = await start()
+    t.put({ [K]: ROW })
+    const calls: unknown[] = []
+    const h = withFn ? g.data[K].a.b.connect((v: unknown) => { calls.push(v) }) : g.data[K].a.b.connect()
+    await h.ready
+    await settle()
+    assert.equal(await settled(h.closed), false, 'live')
+    t.put({ [K]: { a: [5] } })
+    await settle()
+    const c = await rejection(h.closed)
+    assert.ok(c instanceof FeroError && c.code === 'bad-path', `a callback: ${withFn}`)
+    t.put({ [K]: { a: { b: 2 } } })
+    await settle()
+    assert.deepEqual(calls, withFn ? [1] : [], 'none after its end')
+    assert.equal(t.printed.length, 0)
+  }
 })
 
 // Last, since a switch here ends a rule RULE_OFF switched off for the file.
