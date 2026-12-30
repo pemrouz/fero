@@ -9,7 +9,7 @@
 // A record `data` refuses, and a throw from the commit, go to the fault printer, and the fold
 // goes on (`fold-all.4`). What cannot fold at all, a version past 2^53 or a key the client
 // does not hold, is `Unfoldable`, checked before the call, and stops its subscription.
-import { on, rule } from './rule.ts'
+import { rule } from './rule.ts'
 import { type Rec as LaneRec, type Store, freeze } from './data.ts'
 import { Refused } from './codec/num.ts'
 import { type Change, type Step, typeCode } from './codec/change.ts'
@@ -338,8 +338,10 @@ export const commit = (tally: FoldTally, first: boolean, diff: readonly Entry[],
  * the loop ask here, and nothing else does.
  */
 export const moved = (path: readonly Step[], last: unknown, now: unknown): boolean =>
-  // Off, every commit counts, a write beside the lens too.
-  path.length === 0 || !rule('state-rule.1', on, false) || !Object.is(last, now)
+  // Off, every commit counts, a write beside the lens too. It is asked only for a value that did
+  // not change, and its body is an arrow written here, which the call takes in: an imported one
+  // cost a call a link a commit.
+  path.length === 0 || !Object.is(last, now) || !rule('state-rule.1', () => true, false)
 
 /**
  * Hands one commit to every link of a selection that has had its first call (`connect.3`): one
@@ -361,12 +363,14 @@ export const deliver = (tally: FoldTally, links: Iterable<LiveLink>, made: () =>
     const v = l.value()
     // A row's or the root's link meets no name step, and takes every commit (`state-rule.1`).
     if (l.path.length > 0) {
+      // A name into an array is never a link's last value, so a skip needs no test for it.
+      if (!moved(l.path, l.last, v)) continue
       // A link with no callback is called for nothing, but a name into an array ends it too (`lens.6`).
       if (v === NAMED) {
         l.named()
         continue
       }
-      if (l.fn === null || !moved(l.path, l.last, v)) continue
+      if (l.fn === null) continue
       l.last = v
     }
     // Off, each link gets an object of its own.
