@@ -476,7 +476,7 @@ Raft may drop the batch just sealed, at a leader transfer for one. A drop with n
 | an answer to a copy of a call: a repeat waiting on its take record, or a `skipped` judged on its log end; and the answer of a call that ended a lapsed session, or was told `lapsed` | `unknown`: only a plain write's answer names the target |
 | a running call whose newest record, its take record or a handed-in write's, is in it | `unknown`, and it leaves the running calls, ended or not (2.5) |
 
-Every other waiting answer stays, as a rest on its entry's index. Then the log end is built again: what the tail names is reset, the overlay and the tail go, and the log's tail is folded as at a gain, with no walk of the streams and slots. A drop is rare, so this beats keeping overlay ids alive. An entry of the term this copy leads in folds as its own and applies from the rows the fold gave, which are the rows its judge gave.
+Every other waiting answer stays, as a rest on its entry's index. Then the log end is built again: what the tail names is reset, the overlay and the tail go, and the log's tail is folded as at a gain, with no walk of the streams and slots. A drop is rare, so this beats keeping overlay ids alive. An entry of the term this copy leads in folds as its own and applies from the rows the fold gave, which are the rows its judge gave. One whose records did not each make a row, as system records make none, applies from its bytes, as its seal had it, so its records reach Node and count in the group's offsets.
 
 The full-stack world never judges between a seal and its `Appended`; the runs beside the plain model do. Node refuses a write that comes during a transfer before the judge (4.3).
 
