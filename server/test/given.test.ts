@@ -116,9 +116,9 @@ test('H5: notes with nothing to ride wait for the next hand-in, and go alone onc
   })
 })
 
-test('H5: fero.now() and fero.id() are the world\'s, and write no note', async () => {
+test('H5: fero.now() and fero.id() are the world\'s, and write no note; ctx.now() is the world\'s too', async () => {
   await aroundMain({ now: () => 5_000 }, async (line, m) => {
-    await open(line, m, { go: () => [fero.now(), fero.id()] })
+    await open(line, m, { go: () => [fero.now(), fero.id()], given: (_: unknown, ctx: Ctx) => ctx.now() })
     await call(line, m, 1, 'go', null)
     await settle()
     const [h] = finish(line, m)
@@ -127,6 +127,10 @@ test('H5: fero.now() and fero.id() are the world\'s, and write no note', async (
     assert.equal(now, 5_000)
     assert.match(id, /^0000000/)
     assert.deepEqual(line.notes(), [])
+    await call(line, m, 2, 'given', null)
+    await settle()
+    const [g] = finish(line, m)
+    assert.deepEqual(g?.outcome, { kind: 'ended', value: 5_000 })
   })
   assert.equal(await outcome(Promise.resolve(fero.id().length)), 26)
 })

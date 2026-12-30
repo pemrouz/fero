@@ -19,10 +19,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const ENV = path.join(root, 'client/src/rule-env.ts')
 
 const PARTS = {
-  // The clock's rule sits in the client's world.ts and the server's tests hold it.
-  client: { code: 'client/src', tests: 'client/test', not: ['world.2'] },
-  // The last three are marked in the client's code, which a handler's write runs too.
-  server: { code: 'server', tests: 'server/test', not: [], also: ['world.2', 'field-records.2', 'write-surface.4'] },
+  // The clocks' rules sit in the client's world.ts and the server's tests hold them.
+  client: { code: 'client/src', tests: 'client/test', not: ['world.2', 'world.5'] },
+  // `also`: marked in the client's code, which a handler's write runs too.
+  server: { code: 'server', tests: 'server/test', not: [], also: ['world.2', 'world.5', 'field-records.2', 'write-surface.4'] },
   derive: { code: 'server/derive', tests: 'server/derive/test', not: [] },
 }
 /**
