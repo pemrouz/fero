@@ -564,6 +564,65 @@ test('C6 a live partition that reads a lingering whole\'s rows holds its row: ge
   assert.equal(s.subs.filter((x) => x.sub.selector === ONE_READ).length, reads, 'no trip')
 })
 
+/** The script's last batch goes, as a `DELTA`, to each subscription still live: a fresh one's picture holds it already. */
+const deliverLast = async (s: Script): Promise<void> => {
+  const batch = s.book().batches.at(-1)
+  assert.ok(batch !== undefined)
+  for (const ss of s.subs) if (ss.live && !ss.ended) s.deltaOf(ss, [batch])
+  await go(s)
+}
+
+test('C6 a write under a lingering selection is told done only once the selection has its version, as under a live one, and a link made inside the linger after its answer shows it (share.2; subscribe.25)', async () => {
+  for (const on of ['row', 'root'] as const) {
+    const { s, f } = await lingering(500)
+    s.put({ [K]: { n: 1 } })
+    const lens = (): Any => (on === 'row' ? f.data[K] : f.data)
+    const h = lens().connect()
+    await h.ready
+    h.disconnect()
+    await settle()
+    s.auto.deltas = false
+    const w = f.set([K], { n: 2 })
+    await settle()
+    assert.ok(s.kind('write').at(-1)!.answered, `${on}: its done came`)
+    assert.equal(await settled(w), false, `${on}: it waits for the lingering selection`)
+    // Taken back, it shows no row older than its write's place, which this process has seen: the
+    // whole waits for its DELTA, the partition takes a fresh picture.
+    const subs = s.subs.length
+    const got = keeper()
+    lens().connect(got.fn)
+    await go(s)
+    if (on === 'root') assert.deepEqual(got.got, [], 'root: the link taken back waits for the DELTA')
+    else assert.deepEqual(s.subs.slice(subs).map((x) => x.sub.cursor.length), [0], 'row: one SUB, for a fresh picture')
+    await deliverLast(s)
+    assert.equal(await settled(w), true, `${on}: the selection has its version`)
+    assert.deepEqual(got.got.map((x) => (on === 'row' ? x.v : (x.v as Any)[K])), [{ n: 2 }], `${on}: the first call shows the write`)
+  }
+})
+
+test('C6 a write that waits for its selection waits on through the selection\'s last disconnect, as it lingers; a link made then shows the write (share.2; subscribe.25)', async () => {
+  for (const on of ['row', 'root'] as const) {
+    const { s, f } = await lingering(500)
+    s.put({ [K]: { n: 1 } })
+    const lens = (): Any => (on === 'row' ? f.data[K] : f.data)
+    const h = lens().connect()
+    await h.ready
+    s.auto.deltas = false
+    const w = f.set([K], { n: 2 })
+    await settle()
+    assert.equal(await settled(w), false, `${on}: it waits for the live selection`)
+    h.disconnect()
+    await settle()
+    assert.equal(await settled(w), false, `${on}: it waits on as the selection lingers`)
+    const got = keeper()
+    lens().connect(got.fn)
+    await go(s)
+    await deliverLast(s)
+    assert.equal(await settled(w), true, `${on}: the selection has its version`)
+    assert.deepEqual(got.got.map((x) => (on === 'row' ? x.v : (x.v as Any)[K])), [{ n: 2 }], `${on}: the first call shows the write`)
+  }
+})
+
 test('C6 share.2 bites switched off: the END goes at the last disconnect', async () => {
   try {
     switchOff('share.2')

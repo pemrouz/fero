@@ -151,7 +151,7 @@ A row's own bound of 64 MiB is not checked here: the client does not see the row
 
 A write gives a handle, `PromiseLike`, whose promise is made at the first `then`: a refusal nobody awaits raises no unhandled rejection. `received` and `replicated` read as handles that end `bad-arg`.
 
-It resolves with an `Ack`: `{ key, version, attempt, skipped?, value? }`. When a selection on this client holds the write's partition, or is still fetching its picture, the write resolves once that selection's cursor has passed the version, or once the selection ends (`subscribe.25`, `subscribe.26`), so a reader sees its own write. With no such selection it resolves at the answer (`subscribe.24`). No row shows before its commit is folded (`write-surface.10`): there is no optimistic row to roll back.
+It resolves with an `Ack`: `{ key, version, attempt, skipped?, value? }`. When a selection on this client holds the write's partition, a lingering one too (2.8), or is still fetching its picture, the write resolves once that selection's cursor has passed the version, or once the selection ends (`subscribe.25`, `subscribe.26`), so a reader sees its own write. With no such selection it resolves at the answer (`subscribe.24`). No row shows before its commit is folded (`write-surface.10`): there is no optimistic row to roll back.
 
 A version reaches users as text only ([SHAPES](../spec/SHAPES.md) 3.2): `ack.version`, an error's `current`, `c.version`, and back in as `if: { version }`, which is read strictly, else `bad-position`.
 
@@ -277,7 +277,7 @@ The lease stops at the client's last `close()`. On the line there is none unless
 
 ### 2.8 The live link: the client's half
 
-Every `connect` on the same whole resource, or on the same partition, shares one selection, by a count of links (`hold.1`). The last `disconnect` ends it with an `END` (`subscribe.27`) `linger.ms` later, by the client's ticks, so `due()` names it, and the rows no other selection holds go then (`share.2`; spec/READS.md pick 16). A link made in that time takes the selection back with no trip, its picture the rows kept, and the selection lingers again after its next last link. A lingering selection is not held on purpose: `get()` never answers from it, a root `get()` is `not-held`, and no link watches. `close()` ends it at once, and so does a stop. With `linger.ms` 0 the `END` goes at once. A `connect` after the `END` takes a fresh picture.
+Every `connect` on the same whole resource, or on the same partition, shares one selection, by a count of links (`hold.1`). The last `disconnect` ends it with an `END` (`subscribe.27`) `linger.ms` later, by the client's ticks, so `due()` names it, and the rows no other selection holds go then (`share.2`; spec/READS.md pick 16). A link made in that time takes the selection back with no trip, its picture the rows kept, and the selection lingers again after its next last link. Where the selection is behind the floor ("Never behind", below), it waits as a new one does, so no link shows a row older than one seen here: a whole, and a partition that reads its rows, until their `DELTA`s get there; a partition with its own `SUB`, which carries its row's records alone, for a fresh picture. A lingering selection is not held on purpose: `get()` never answers from it, a root `get()` is `not-held`, and no link watches. `close()` ends it at once, and so does a stop. With `linger.ms` 0 the `END` goes at once. A `connect` after the `END` takes a fresh picture.
 
 | Selection | Its `SUB`s |
 |---|---|

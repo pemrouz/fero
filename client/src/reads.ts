@@ -214,8 +214,8 @@ export class Reads {
       sel = share && had !== undefined && !had.done ? had : this.#newPart(key)
     }
     sel.holds++
-    // Inside its linger it is taken back, with no trip.
-    this.#unlinger(sel)
+    // Inside its linger it is taken back, with no trip where it is at the floor.
+    if (this.#unlinger(sel)) this.#retake(sel)
     const link = new LiveLink(this.#source(sel), path, fn)
     sel.links.add(link)
     // Its ends first: one that has come ends it before its picture, held here or not (`connect.10`).
@@ -290,19 +290,41 @@ export class Reads {
   /**
    * Who holds `key`'s row in `slot` here on purpose: a partition's own subscription, else the
    * whole's for the group. `at` is its place there, or null while its picture is pending; null
-   * when none holds it.
+   * when none holds it. With `lingering`, a lingering selection holds it too: a write's `done`
+   * waits for one as for a live one (`subscribe.25`), since a link made inside its linger shows
+   * its rows (client DESIGN 2.3, 2.8).
    */
-  holding(key: string, slot: number): { at: Parts | null } | null {
+  holding(key: string, slot: number, lingering = false): { at: Parts | null } | null {
     // A number step's text names no partition: its slot is not the text's. A lingering
     // selection holds nothing on purpose (`share.2`), but a live partition reads a lingering
     // whole's rows.
     const p = this.#parts.get(key)
-    const mine = p !== undefined && p.slot === slot && !p.done && p.holds > 0
+    const mine = p !== undefined && p.slot === slot && !p.done && (lingering || p.holds > 0)
     if (mine && p.sub !== null) return { at: p.ready ? p.places.get(slot) : null }
     const w = this.#whole
     const g = this.res.routes?.groupOf(slot)
-    if (w === null || w.done || g === undefined || (w.holds === 0 && !mine)) return null
+    if (w === null || w.done || g === undefined || (w.holds === 0 && !mine && !lingering)) return null
     return { at: w.has.has(g) ? w.places.get(slot) : null }
+  }
+
+  /**
+   * A selection taken back from its linger shows no row older than this process has seen, as a
+   * new one's picture does (2.8): where it is behind the floor it is not ready until it gets
+   * there. A whole waits as for its picture's floor (`need`): its `DELTA`s carry every record
+   * of its groups. So does a partition that reads the whole's rows. A partition's own `SUB`
+   * carries its row's records alone, and the floor may be another row's of its slot: it takes
+   * a fresh picture, as one behind the floor goes again (`#floorPast`).
+   */
+  #retake(sel: Whole | Part): void {
+    if (!sel.ready) return
+    if (sel.kind === 'whole') {
+      for (const slot of this.positions.behind(sel.places)) sel.need.set(slot, this.positions.at(slot) as Parts)
+      sel.ready = sel.need.size === 0
+    } else if (sel.sub === null || this.#floorPast({ slot: sel.slot, at: sel.places.get(sel.slot) ?? ZERO }) !== null) {
+      sel.ready = false
+      if (sel.sub === null) this.#coverReady(sel)
+      else this.#subs.refresh(sel.sub)
+    }
   }
 
   /**

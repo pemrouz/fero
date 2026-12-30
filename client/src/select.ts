@@ -50,8 +50,8 @@ export class Selections {
   positions(res: Resource): Positions { return this.#of(res).positions }
 
   /** Who holds `key`'s row in `slot` on this client, as `Reads.holding` says; a pending picture holds a write too. */
-  heldAt(res: string, slot: number, key: string): { at: Parts | null } | null {
-    return this.#reads.get(res)?.holding(key, slot) ?? null
+  heldAt(res: string, slot: number, key: string, lingering = false): { at: Parts | null } | null {
+    return this.#reads.get(res)?.holding(key, slot, lingering) ?? null
   }
 
   /** The resource ended. */
