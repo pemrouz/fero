@@ -33,19 +33,18 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 1. **Slice 1's speed:** delivery's round ([client/DESIGN.md](client/DESIGN.md) 2.10, "What a delivery costs") is done: its three steps and a 5 ms wait before a delivery took PERF-11 from 611,556 to 1,154,120 on the laptop (V5-91, V5-92). The disk round is done too ([probes/disk](probes/disk/README.md)): of four designs one is in, a smaller tape, which took PERF-09 from 401,046 to 445,096 (V5-98).
 2. **Healing:** the kernel's pieces wired into Node, the shell and the test world, one example that kills a server and heals.
-3. **Full API:** app rules ([spec/SURFACE.md](spec/SURFACE.md) section 6), then methods that act alone (V5-69).
+3. **Full API:** methods in full ([spec/METHODS.md](spec/METHODS.md)), app rules ([spec/SURFACE.md](spec/SURFACE.md) section 6), then methods that act alone (V5-69).
 4. **Clean-up:** the pages say what is true now; the code follows, a small step at a time. [tools/tidy.json](tools/tidy.json) names the files still over their cap.
 
 ## Open bugs
 
 1. **A take that something listens to stops the server past 4 GiB of notices** in one group. Legal writes can reach it: about 32 rows near 64 MiB changed in one take. No wrong answer goes out ([spec/SURFACE.md](spec/SURFACE.md) 7.2 item 30). Closes with `row-store.8` in slice 2.
 2. **The client model's lapse part catches 16 of 20 planted mistakes**, bar 17; accepted for slice 1 with the bar missed (V5-57, [models/client](models/client/README.md)). Closes when a wider model catches 17.
-3. **A reader from `'earliest'` sent again with its cursor ends `expired`** where it read a cut log from the cut and its cursor names no place in a slot the cut holds (LOG.md pick 6 says it never ends `expired` for its start; world seed 128 under one). Closes when the reader's place after the cut holds the cut's places.
-4. **Raft: a plain `u64` sum may panic where Go's wraps**, on a run longer than one node and four messages, on the copy's own numbers alone. A peer cannot cause it (`links.7`). Closes with an edge value check over longer runs ([crates/raft-harness](crates/raft-harness/README.md)).
+3. **Raft: a plain `u64` sum may panic where Go's wraps**, on a run longer than one node and four messages, on the copy's own numbers alone. A peer cannot cause it (`links.7`). Closes with an edge value check over longer runs ([crates/raft-harness](crates/raft-harness/README.md)).
 
 ## Waiting on the owner
 
 Each is written out, with a lean, in section 7.3 of its page, and is asked when its step is near.
 
-- **Full API** ([spec/SURFACE.md](spec/SURFACE.md) 7.3): the words users read in hints and refusals, a room write's answer, which web pages may open a link, a live `ctx.now()`, whether a throw nothing catches ends the server; and for reads, the byte that asks a fresh read, the root's version, how a process knows it is in development, two keys, functions in a server's root operators, and a loop's cost.
+- **Full API** ([spec/SURFACE.md](spec/SURFACE.md) 7.3): the words users read in hints and refusals, a room write's answer, which web pages may open a link, a live `ctx.now()`, what an id looks like, whether a throw nothing catches ends the server; and for reads, the byte that asks a fresh read, the root's version, how a process knows it is in development, two keys, functions in a server's root operators, and a loop's cost.
 - **Healing** ([spec/HEAL.md](spec/HEAL.md) 7.3): the recover call's words, the hint call, defaults users see, a power cut of a whole box.
