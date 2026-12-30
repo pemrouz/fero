@@ -497,6 +497,9 @@ export class Client {
    */
   stream(id: bigint, given = true): Stream { return this.#streams.add(new Stream(id, given)) }
 
+  /** The caller of `s` makes no more asks on it: its id is let go once the last of them has ended. */
+  streamOver(s: Stream): void { this.#streams.over(s) }
+
   // ---- The lease (2.7) ----
 
   /**

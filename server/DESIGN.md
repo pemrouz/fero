@@ -137,7 +137,7 @@ World time is `START_MS` plus 1 ms a tick on the wall clock, and it stands still
 
 `client/src/world.ts` is the one source of time, random bytes and timers for the server and the client. Under a world it gives the running process's clock and seeded bytes (`world.2`), and setting a timer throws: the world ticks each process. A name the world does not bind is refused `unbound` (127) at the open, before any frame leaves (`world.1`).
 
-**Not built yet:** `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()`. [METHODS](../spec/METHODS.md) pick 12 draws them (`world.5`).
+`fero.now()` gives the time and `fero.id()` a new id, for code outside a handler; `ctx.now()` and `ctx.id()` are a handler's (2.9).
 
 ### 2.3 Below this world
 
@@ -455,12 +455,13 @@ The table is given once while the resource is open: a second open that names `me
 #### A run
 
 - A run starts in the turn that took its call, and is bound to its group's term. A method that is not in the table ends the call `no-such-method`, and one called on a path its `at` does not take ends it `bad-path` (`call-path.1`); no code of the app's ran. A call for a group this copy does not lead is Node's fault.
-- The handler gets `(arg, ctx)`. `ctx` is frozen: `at`, a lens on the call's path (`methods.2`), `data`, the root lens, `batch`, and `signal`. In a root call `at` is the root too.
+- The handler gets `(arg, ctx)`. `ctx` is frozen: `at`, a lens on the call's path (`methods.2`), `data`, the root lens, `batch`, `signal`, `now` and `id`. In a root call `at` is the root too.
 - Code cannot see an `await`. So at each `finish()` a run hands down the writes made since the last one, with outcome 0. A write, a batch or an end made after an `await` that left the step asks the live shell for a step ([SHELL 2.8](../spec/SHELL.md), "The live main thread"); one made in a step waits for that step's `finish()`.
 - The end goes down only once every own ask and every `set(fn)` of the run has ended (`writer-judging.10`). Its value is encoded then.
 - **`ctx.signal`** (`methods.3`) is an `AbortSignal`, made at its first read. It aborts once: when the handler has settled, or when the run's group or resource goes first. Its reason is a `FeroError` `aborted`.
+- **`ctx.now()` and `ctx.id()`** (`world.5`; METHODS pick 12). The time is read at the first ask and is the same until the handler next waits. An id is new at each call. Each is written down as a note of the run (SHAPES 10.2), with the id of its stream and how its reads that waited went ([given.ts](given.ts)): the notes ride the step's hand-in, so the tape holds them, and the replay of a call gives them back ([RECORDER](../spec/RECORDER.md) 2.8).
 
-**Not built yet**, and refused `bad-arg` in a handler: `connect`, `changes` and `touch`. `ctx.now()` and `ctx.id()` (`world.5`) come with [SURFACE](../spec/SURFACE.md) step A9. A method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
+**Not built yet**, and refused `bad-arg` in a handler: `connect`, `changes` and `touch`. A method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
 
 #### A handler's reads
 
@@ -586,7 +587,7 @@ An open whose home copy has heard of no leader for 10 s while it may not stand (
 
 #### `fero.spawn`, clocks and ids
 
-`fero.spawn` starts a child process, for scripts and checks (`spawn.1`; [SHELL 2.12](../spec/SHELL.md)). A world refuses it. There, every clock and random byte of the client and the server is the world's, seeded (`world.2`). **Not built yet:** `fero.now()` and `fero.id()`.
+`fero.spawn` starts a child process, for scripts and checks (`spawn.1`; [SHELL 2.12](../spec/SHELL.md)). A world refuses it. There, every clock and random byte of the client and the server is the world's, seeded (`world.2`). `fero.now()` and `fero.id()` read them, and a handler's `ctx.now()` and `ctx.id()` (`world.5`).
 
 #### What the world opens
 
@@ -756,7 +757,7 @@ Each table (5.3) runs again with the id off and must go red. `world/sweep/tally.
 | J9 | `fault.1` | `main.ts`: no fault boundary | J-turn |
 | J10 | `world.1` | `open.ts`: an unbound name opens | J-open |
 | J11 | `world.2` | `client/src/world.ts`: the machine's clock and `Math.random` | `sources.test.ts` |
-| J12 | `world.5` | not built yet: `ctx.now()` and `ctx.id()` (2.2) | none |
+| J12 | `world.5` | `client/src/world.ts`: the machine's clock in a handler | `given.test.ts` |
 | J14 | `data-backing.5` | `backing.ts`: a key is its row number's text | J-backing |
 | J15 | `data-backing.3` | `backing.ts`: call 7 is never made | J-backing |
 
@@ -858,7 +859,7 @@ The sweep, by hand, is `node world/sweep.ts`: every configuration but `still`, s
 
 What this page designs is built, but for:
 
-- `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()` (7.2), with methods in full ([METHODS](../spec/METHODS.md)) and a method that acts alone (V5-69; SURFACE 2.17);
+- methods in full ([METHODS](../spec/METHODS.md)) and a method that acts alone (V5-69; SURFACE 2.17);
 - in a handler, `connect`, `changes`, `touch` and a write to a room of the handler's own group, each refused `bad-arg` until then (METHODS);
 - the scripted configurations, and the model bound that 2.5 owes (7.2);
 - founding through the store, in place of the fixed layout (HEAL 2.1, 2.3), and a clean stop that hands its groups' lead away (HEAL 2.7);
@@ -879,7 +880,6 @@ What this page designs is built, but for:
 
 #### The product
 
-- **Time and ids.** `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()` are not built, so `world.5` has no site and J12 is not run. Closed by [METHODS](../spec/METHODS.md) pick 12, once the owner has said what a live `ctx.now()` is and what an id looks like (SURFACE 7.3 items 8 and 52).
 - **A client-role open in a server's process.** It runs on the process's client, over sockets (`links.1`). Should it use the line instead when the process is itself a server of that cluster? Closed when one of the two is picked and tested.
 - **An item larger than the take's room.** A take cuts only kinds 7 and 8 into parts. Any other item that does not fit `TAKE_ROOM` (1 MiB) stops the server: a batch near its own 1 MiB cap makes such a kind 1 item, and one listened row past it such an entry. Closed when a take can say that its room is too small, or can cut the item (SHAPES question 27).
 - **Streams with no lease.** A run's stream and a slot leader's own stream 0 belong to no session, so no lapse ends them (2.12). Which lease binds them, if any? The draft is the lease of the server life that runs them.

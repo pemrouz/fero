@@ -51,6 +51,9 @@ export const now = (): number => {
   return w !== null ? w.now() : Date.now()
 }
 
+/** A handler's clock, `now()`'s (`world.5`). Off, the live clock under a world too. */
+export const handlerNow = (): number => rule('world.5', () => now, Date.now)()
+
 /**
  * The milliseconds of a Date app code gave as a time (a position, spec/LOG.md pick 10), NaN
  * for one not valid, or null for a value that is no Date. It reads no clock: it lives here

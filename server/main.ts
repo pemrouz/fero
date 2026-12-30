@@ -41,6 +41,7 @@ import { type Methods, fits } from './methods.ts'
 import { type Own, Run } from './run.ts'
 import { Room } from './rows.ts'
 import { Copy } from './reads.ts'
+import { type Given, Noted, Notes } from './given.ts'
 import { rule } from '../client/src/rule.ts'
 import { mono } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
@@ -56,7 +57,6 @@ import { ASK, MESSAGE_HEAD, SUB, beginFrame, putMessage, readFrame, sealFrame } 
 import type { Client, ClientOptions } from '../client/src/client.ts'
 import type { Ask } from '../client/src/codec/ask.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
-import { freshStreamId } from '../client/src/stream.ts'
 
 /** A take's room: 1 MiB. An item past it makes Node panic, the caller's fault (7.2). */
 export const TAKE_ROOM = 1 << 20
@@ -90,8 +90,12 @@ export interface Founding {
 /** The line's one local link: call 1 and call 3 serve local link 0 alone in slice 1. */
 const LINE_LINK = 0
 
-/** Call 1's verb for a run's hand-in (2.9, "In Node", item 5); an own ask's is ASK. */
+/** Call 1's verb for a run's hand-in (2.9, "In Node", item 5), and for the notes (SHAPES 10.2); an own ask's is ASK. */
 const HAND_IN = 0
+const NOTES = 255
+
+/** Notes past this many bytes go down with no other entry to ride: a handler that only reads makes no hand-in. */
+const NOTES_MOST = 1 << 14
 
 /**
  * Makes a server life's client for its own asks, on the line (`line: true`), with the project
@@ -185,6 +189,8 @@ export class Main {
   /** The step's own asks for its hand-in, each the local link and a whole ASK, and their count. */
   readonly #out = new Writer(0)
   #asks = 0
+  /** What the runs were given since the last hand-in (given.ts). */
+  readonly #notes = new Notes()
   /** The life's client for own asks, made at its first own write, and its maker. */
   readonly #maker: MakeClient | null
   #client: Client | null = null
@@ -349,11 +355,7 @@ export class Main {
     let entries = 0
     for (const [k, run] of this.#runs) {
       for (const e of run.entries()) {
-        this.#out.u32(LINE_LINK)
-        this.#out.u8(HAND_IN)
-        this.#out.u8(0)
-        this.#out.u32(e.length)
-        this.#out.raw(e)
+        this.#entry(HAND_IN, e)
         entries++
       }
       if (run.done) this.#runs.delete(k)
@@ -369,9 +371,17 @@ export class Main {
         for (const f of d.frames) this.#hand(f.link, f.bytes)
       }
     }
-    if (this.#out.n > 0) {
+    const { w: notes } = this.#notes
+    if (this.#out.n > 0 || notes.n >= NOTES_MOST) {
+      let gave = this.#asks + entries
+      if (notes.n > 0) {
+        this.#entry(NOTES, notes.bytes())
+        notes.clear()
+        gave++
+      }
       const took = this.#line().handIn(this.#out.b, this.#out.n)
-      if (took !== this.#asks + entries) throw new Error(`fero: Node took ${took} entries of the ${this.#asks + entries} handed in`)
+      if (took !== gave) throw new Error(`fero: Node took ${took} entries of the ${gave} handed in`)
+      this.#notes.trips++
       this.counts.handIns++
       this.counts.asks += this.#asks
       this.counts.entries += entries
@@ -389,6 +399,15 @@ export class Main {
 
   /** A step that settles, or may settle, a promise of app code's: the open's. */
   reacts(): void { this.#reacting = true }
+
+  /** An entry of the step's hand-in that is no message of a link. */
+  #entry(verb: number, body: Uint8Array): void {
+    this.#out.u32(LINE_LINK)
+    this.#out.u8(verb)
+    this.#out.u8(0)
+    this.#out.u32(body.length)
+    this.#out.raw(body)
+  }
 
   /** A frame the client sealed on the line: each ASK into the hand-in, as the local link and the whole message. */
   #hand(link: number, frame: Uint8Array): void {
@@ -408,6 +427,7 @@ export class Main {
     // A take without kind 13 left nothing behind: no take after it (SHAPES 10.3, 10.7).
     for (let more = true; more;) {
       const n = l.take(this.#room)
+      this.#notes.trips++
       if (n === 0) break
       took = true
       more = false
@@ -636,7 +656,8 @@ export class Main {
       term = lead.term
     }
     const name = r.name
-    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), copy: () => this.#copy(r, groupOf), print: this.#print, unread: this.unread, poke: this.#runPoke }
+    const given = new Noted(this.#notes, link, ask.ask)
+    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name, given), copy: () => this.#copy(r, groupOf), given, print: this.#print, unread: this.unread, poke: this.#runPoke }
     const method = r.methods?.[call.method]
     this.counts.calls++
     this.#reacting = true
@@ -665,10 +686,10 @@ export class Main {
    * Where a run's own asks go (2.9): the life's client, `name` as it knows it, on the line, with
    * no holder, and a maker of run streams; null when the shell gave no client.
    */
-  #own(name: string): Own | null {
+  #own(name: string, given: Given): Own | null {
     const c = this.client()
     if (c === null) return null
-    return { client: c, resource: c.resource(name, ['line']), stream: () => c.stream(freshStreamId(), false) }
+    return { client: c, resource: c.resource(name, ['line']), stream: () => c.stream(given.stream(), false) }
   }
 
   /** Runs app code: a throw is one line of the fault printer, never into the turn (`fault.1`). */

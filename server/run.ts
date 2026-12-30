@@ -50,7 +50,9 @@ import type { Answer } from '../client/src/codec/answer.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
+import { idText } from '../client/src/id.ts'
 import { type Asker, type Copy, type Life } from './reads.ts'
+import { type Given } from './given.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
 import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'
@@ -73,6 +75,10 @@ export interface Ctx {
   batch(writes: readonly unknown[], opts?: unknown): Handle<Ack[]>
   /** Aborts once the handler has ended, or the call can no more be answered from here (`methods.3`). */
   readonly signal: Stop
+  /** The clock, in milliseconds since 1970: read at the first ask, and the same until the handler next waits. */
+  now(): number
+  /** A new id at each call, as text to use as a row's key: ids sort by the millisecond they were made in. */
+  id(): string
 }
 
 /** A method's handler, as app code gives it in `methods` (methods.ts). */
@@ -82,7 +88,7 @@ export type Handler = (arg: unknown, ctx: Ctx) => unknown
 export interface Own {
   readonly client: Client
   readonly resource: Resource
-  /** A new stream the client numbers: 8 of the life's seeded bytes, bit 63 clear. */
+  /** A new stream the client numbers, by the id the run is given. */
   stream(): Stream
 }
 
@@ -102,6 +108,8 @@ export interface Place {
   readonly own: () => Own | null
   /** This server's copy of the resource, which its reads are answered from; null once the resource closed. */
   readonly copy: () => Copy | null
+  /** The clock, the ids and the stream it is given, each noted (given.ts). */
+  readonly given: Given
   /** Where app code's throws go that nothing else hears. */
   readonly print: Printer
   /** Where what its handler asked and never read is said (`error-shape.2`). */
@@ -187,8 +195,11 @@ export class Run {
   /** Whether its last entry has gone, or a loss or a close ended it: nothing more goes down. */
   #over = false
   readonly #tally: Tally = { encodes: 0, frames: 0 }
-  /** Its own stream, made at its first own ask. */
+  /** Its own stream, made at its first own ask, and the client it is one of. */
   #stream: Stream | null = null
+  #client: Client | null = null
+  /** The time given since the handler last waited. */
+  #now: number | null = null
   /** Its own asks' handles not yet seen ended. */
   #asks: { readonly settled: boolean }[] = []
   /** Its nested calls not yet seen ended, and how many have. */
@@ -204,7 +215,7 @@ export class Run {
 
   constructor(place: Place) {
     this.place = place
-    this.#asker = { group: place.group, called: () => this.#called(), held: 0 }
+    this.#asker = { group: place.group, called: () => this.#called(), held: 0, reads: 0, given: place.given }
   }
 
   /** Ends the run at once with `code`, its handler never called: no such `method`, or one not called there. */
@@ -221,6 +232,8 @@ export class Run {
       at, data: root,
       batch: (writes: readonly unknown[], opts?: unknown) => this.#given(this.#batch(writes, opts), 'batch', []),
       get signal() { return signal() },
+      now: () => this.#clock(),
+      id: () => idText(this.place.given.id()),
     })
     let got: unknown
     let then: unknown
@@ -313,6 +326,15 @@ export class Run {
     return s.signal
   }
 
+  /** `ctx.now()`. A handler that waited goes on in a later microtask, past the one that forgets the time here. */
+  #clock(): number {
+    if (this.#now === null) {
+      this.#now = this.place.given.now()
+      queueMicrotask(() => { this.#now = null })
+    }
+    return this.#now
+  }
+
   /** An end, the handler's or the run's: a read that waits no longer than it ends too. */
   #finish(life: Life): void { for (const end of [...life.waits]) end() }
 
@@ -332,6 +354,7 @@ export class Run {
     // Each run is a writer of its own (`stream-numbers.15`): its asks go in a stream of its own,
     // made at its first own ask. Off, in the life's session, the stream of the server's own code (J4).
     const stream = rule('stream-numbers.15', () => (this.#stream ??= o.stream()), o.client.session)
+    this.#client = o.client
     const h = issue(o.client, o.resource, stream)
     if (h instanceof Handle) this.#asks.push(h)
     return h
@@ -489,7 +512,7 @@ export class Run {
       const before = this.#wholes()
       return this.#waiting.length > 0 ? [...before, this.#hand({ kind: 'goes' }, this.#take())] : before
     }
-    this.#over = true
+    this.#ends()
     switch (end.kind) {
       case 'refuse': return [...this.#wholes(), ...this.#refuse(end.code, end.reason)]
       case 'value': {
@@ -512,6 +535,12 @@ export class Run {
         return [...before, this.#hand({ kind: 'refused', code: THREW, reason: text(reasonOf(e)) }, keep ? writes : [])]
       }
     }
+  }
+
+  /** Nothing more goes down, so no more of its own asks come on its stream: the client lets it go. */
+  #ends(): void {
+    this.#over = true
+    if (this.#stream !== null) this.#client?.streamOver(this.#stream)
   }
 
   /** An end of outcome 2 with no change: the writes waiting go first, in an entry of their own. */
@@ -618,7 +647,7 @@ export class Run {
    */
   lose(code: 'unknown' | 'closed' = 'unknown', detail = 'the call\'s server lost its group before the write left'): void {
     if (this.#over) return
-    this.#over = true
+    this.#ends()
     this.#finish(this.#handler)
     this.#finish(this.#whole)
     for (const m of this.#take()) {

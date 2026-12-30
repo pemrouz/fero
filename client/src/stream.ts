@@ -225,7 +225,7 @@ export const sessionId = (): bigint => {
 }
 
 /**
- * A client's streams: the session now, the past sessions with an attempt still open, and those its
+ * A client's streams: the session now, the past ones with an attempt still open, and those its
  * callers name. One id is held by one stream at a time, so no two attempts of the client share an
  * attempt's text, the stream and the call id (SHAPES 2; V5-49 item 2).
  */
@@ -234,7 +234,7 @@ export class Streams {
   /** Its own streams, whose ids `#ids` keeps apart: an attempt rides only one of them. */
   readonly #mine = new WeakSet<Stream>()
   readonly #onLife: () => void
-  /** Past sessions, each let go once no attempt of it is open (2.7). */
+  /** Past sessions, and streams their callers ended, each let go once no attempt of it is open (2.7). */
   #past: Stream[] = []
   /** The session now: a lapse gives a new one (2.7). */
   session: Stream
@@ -278,7 +278,10 @@ export class Streams {
     return old
   }
 
-  /** Lets go each past session that no open attempt rides. */
+  /** No later ask rides `s`: it is let go once no open attempt does. */
+  over(s: Stream): void { this.#past.push(s) }
+
+  /** Lets go each past stream that no open attempt rides. */
   letGo(rides: (s: Stream) => boolean): void {
     if (this.#past.length === 0) return
     this.#past = this.#past.filter((s) => {

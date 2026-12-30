@@ -20,6 +20,8 @@ import { freeze } from '../client/src/data.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import { type GetOpts, NAMED, aborted, endsOf, getArgs, leafAt, namedStep, withVersion } from '../client/src/get.ts'
 import { keyToRead } from '../client/src/key.ts'
+import { TIMEOUT } from '../client/src/codec/code.ts'
+import { type Given } from './given.ts'
 import { Places, type Positions, atOrPast, past } from '../client/src/positions.ts'
 import { type Room, type Row, everyRow, rowOf } from './rows.ts'
 
@@ -37,6 +39,11 @@ export interface Seams {
   readonly point: () => Promise<boolean>
   /** Runs `fire` at the first step `ms` from now, unless the drop it gives is called first. */
   readonly after: (ms: number, fire: () => void) => () => void
+  /**
+   * A replay's (spec/METHODS.md pick 13), which is told how each read of the run went and does not
+   * find it out: whether its read `n` waited, and, once it does here, what looks at the copy for it.
+   */
+  readonly replay?: { waited(n: number): boolean, waits(n: number, look: () => void): void }
 }
 
 /** A run, as its reads know it. */
@@ -47,6 +54,10 @@ export interface Asker {
   readonly called: () => number
   /** How many ended nested calls the copy is known to hold the writes of. */
   held: number
+  /** How many reads it has made. */
+  reads: number
+  /** Where how a read that waited went is written down. */
+  readonly given: Pick<Given, 'waits' | 'ended'>
 }
 
 /** What a read's wait ends with: a run's handler, or, for its `set(fn)`s, the run. */
@@ -63,6 +74,8 @@ const NONE: readonly SlotAt[] = []
 /** One read, from its call to its answer. */
 interface Read {
   readonly run: Asker
+  /** Which of its run's reads it is, from 1. */
+  readonly n: number
   readonly life: Life
   /** The row's key; undefined for the root. */
   readonly row: string | undefined
@@ -110,9 +123,12 @@ export class Copy {
     if (opts.signal?.aborted === true) return Promise.reject(aborted(name, named, opts.when !== null, null))
     const row = key.rows[0]
     const called = run.called()
-    const r: Read = { run, life, row, path: key.path, opts, group: null, places: NONE, point: opts.fresh, called, tested: undefined, value: undefined, ok: unsettled, err: unsettled }
+    const n = ++run.reads
+    const { replay } = this.#main
+    const r: Read = { run, n, life, row, path: key.path, opts, group: null, places: NONE, point: opts.fresh, called, tested: undefined, value: undefined, ok: unsettled, err: unsettled }
     try {
-      this.#needs(r)
+      if (replay === undefined) this.#needs(r)
+      else r.point = replay.waited(n)
       if (this.#look(r)) return Promise.resolve(r.value)
     } catch (e) {
       return Promise.reject(e)
@@ -181,6 +197,7 @@ export class Copy {
     if (when && r.life.over()) return Promise.reject(why())
     if (this.#closed) return Promise.reject(closed(name, named))
     if (r.row !== undefined) r.group = this.#main.groupOf(slotOfText(r.row))
+    r.run.given.waits(r.n)
     const p = new Promise<unknown>((ok, err) => {
       const over = (): void => {
         // No one may be left to read it, and a read nobody reads is no failure.
@@ -191,12 +208,14 @@ export class Copy {
         this.#waiting.delete(r)
         r.life.waits.delete(over)
       }
-      const ends = endsOf(name, after, r.opts, named, when, off, ok, err)
+      const late = (ms: number, fire: () => void): (() => void) => after(ms, () => { r.run.given.ended(r.n, TIMEOUT); fire() })
+      const ends = endsOf(name, late, r.opts, named, when, off, ok, err)
       r.ok = (v) => { off(); ends.ok(v) }
       r.err = (e) => { off(); ends.err(e) }
       this.#waiting.add(r)
       r.life.waits.add(over)
-      if (r.point || r.places.length > 0) this.#ask(r)
+      if (this.#main.replay !== undefined) this.#main.replay.waits(r.n, () => { r.point = false; this.#again(r) })
+      else if (r.point || r.places.length > 0) this.#ask(r)
     })
     return p
   }
@@ -233,11 +252,14 @@ export class Copy {
 
   /** One more look at a read that waits: its end, if that gave its answer or threw. */
   #again(r: Read): void {
+    let end = (): void => { r.ok(r.value) }
     try {
-      if (this.#look(r)) r.ok(r.value)
+      if (!this.#look(r)) return
     } catch (e) {
-      r.err(e)
+      end = () => { r.err(e) }
     }
+    r.run.given.ended(r.n, 0)
+    end()
   }
 
   /** A take told of `group`. Gives whether a read waits here, so that `taken()` is owed. */
