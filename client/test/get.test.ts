@@ -404,6 +404,11 @@ test('C2 get({ when }) ends: a test that throws rejects with its throw; a timeou
   assert.equal((await rejection(stopped)).code, 'aborted')
   const named = await rejection(f.data[K].items.length.get({ when: () => true }))
   assert.equal(named.code, 'bad-path')
+  // On a row held here too: its link ends after the wait reads its closed, so no line.
+  const row = f.data[K].connect()
+  await row.ready
+  assert.equal((await rejection(f.data[K].items.length.get({ when: () => true }))).code, 'bad-path')
+  row.disconnect()
   await settle()
   assert.equal(s.subs.filter((x) => x.sub.selector === PARTITION && !x.ended).length, 0, 'every SUB let go')
   const open = f.data[K].get({ when: () => false })

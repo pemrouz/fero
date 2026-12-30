@@ -310,6 +310,19 @@ test('C4 an end by the app resolves closed: disconnect(), a signal, an until, cl
       assert.equal(s.faults.length, 0, `${what}: no line`)
     }
   }
+  // On a row held here too, an end in the turn of connect() comes before the link's first step,
+  // which a microtask makes: ready rejects aborted, as on a row not held, and no call comes.
+  for (const withFn of [false, true]) {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    await f.data[K].connect().ready
+    let calls = 0
+    const h = withFn ? f.data[K].connect(() => { calls++ }) : f.data[K].connect()
+    h.disconnect()
+    assert.ok(isCode(await rejection(h.ready), 'aborted'), `a callback: ${withFn}`)
+    assert.equal(await h.closed, undefined)
+    assert.equal(calls, 0)
+  }
   // A signal aborted before connect() ends the link before its picture, on a row held or not.
   for (const held of [false, true]) {
     for (const withFn of [false, true]) {
@@ -344,15 +357,20 @@ test('C4 a link that ends for a reason with closed never read prints one fault l
     if (read < 2) assert.match(String(s.faults[0]), /stopped: END bad-cursor/)
     for (const h of hs) assert.ok(isCode(await rejection(h.closed), 'bad-cursor'))
   }
-  // A name into an array ends a link for a reason too (lens.6).
-  for (const read of [false, true]) {
-    const { s, f } = await start()
-    s.put({ [K]: { items: [1] } })
-    const h = f.data[K].items.length.connect()
-    if (read) void h.closed
-    await settle()
-    assert.equal(s.faults.length, read ? 0 : 1, `closed read: ${read}`)
-    assert.ok(isCode(await rejection(h.closed), 'bad-path'))
+  // A name into an array ends a link for a reason too (lens.6), a microtask after connect()
+  // returned, so closed read at once is read in time, on a row held here or not.
+  for (const held of [false, true]) {
+    for (const read of [false, true]) {
+      const { s, f } = await start()
+      s.put({ [K]: { items: [1] } })
+      if (held) await f.data[K].connect().ready
+      const h = f.data[K].items.length.connect()
+      if (read) void h.closed
+      await settle()
+      assert.equal(s.faults.length, read ? 0 : 1, `held: ${held}, closed read: ${read}`)
+      assert.ok(isCode(await rejection(h.closed), 'bad-path'))
+      assert.ok(isCode(await rejection(h.ready), 'bad-path'))
+    }
   }
 })
 

@@ -160,26 +160,30 @@ export class LiveLink {
     if (!this.#ended) this.#unlisten = listen(signal, until, () => { this.end(signal?.aborted === true ? 'signal' : 'until') })
   }
 
-  /** The selection is ready: the first call is queued, and `ready` resolves behind it. */
+  /**
+   * The selection is ready: the link's first step is queued, a microtask after `connect()`
+   * returned, held here or not, so the app may end the link or read `closed` first (`link-ends.4`).
+   */
   due(): void {
     if (this.first !== 'wait') return
-    if (this.value() === NAMED) return this.named()
-    this.#readied = true
-    this.first = this.fn === null ? 'done' : 'queued'
-    if (this.fn !== null) {
-      // Off, the first call is made at once: before connect() returns, when the selection is ready.
-      if (rule('link-ends.4', () => true, false)) queueMicrotask(() => this.#call())
-      else this.#call()
-    }
-    this.#ready?.ok(this.handle)
+    this.first = 'queued'
+    // Off, the first step is made at once: before connect() returns, when the selection is ready.
+    if (rule('link-ends.4', on, false)) queueMicrotask(() => { this.#call() })
+    else this.#call()
   }
 
-  /** The first call: the link's own commit, the rows it holds as adds. */
+  /**
+   * The first step: a name into an array ends the link (`lens.6`); else `ready` resolves, behind
+   * the first call where there is a callback: the link's own commit, the rows it holds as adds.
+   */
   #call(): void {
     if (this.first !== 'queued') return
-    this.first = 'done'
     const v = this.value()
     if (v === NAMED) return this.named()
+    this.first = 'done'
+    this.#readied = true
+    this.#ready?.ok(this.handle)
+    if (this.fn === null) return
     this.last = v
     call(this, v, this.#source.first(), this.#source.print)
   }
