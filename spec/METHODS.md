@@ -24,7 +24,7 @@ await shop.data.tea.call('sell', 2)
 | Piece | What | Where | Waits on |
 |---|---|---|---|
 | A9a, the door | picks 1 to 5: a method's place, its name, `call()`, `timeout` and `retry`, a failure nobody reads | the client's and the server's TypeScript | nothing |
-| A9b, inside a handler | picks 6 to 13: reads, `set(fn)`, `ctx.signal`, `ctx.now()`, `ctx.id()`, the replay | the server's TypeScript; two forms of the line | A9a; 7.3 items 8 and 52 for the last two |
+| A9b, inside a handler | picks 6 to 13: reads, `set(fn)`, `ctx.signal`, `ctx.now()`, `ctx.id()`, the replay | the server's TypeScript; an entry of call 1 | A9a; 7.3 items 8 and 52 for the last two |
 | A9c, the table | the method table on an answer, `methods-only` by the server (SURFACE 5.10 pick 10; `methods.6` to `.8`) | SHAPES 7.5, `route.rs`, the client | its own frame: the table's bytes are the owner's |
 | A9d, the rest of a handler | `touch` and a room write of its own group in a hand-in (SURFACE 7.2 items 20 and 28), a lease, `connect()` and `changes()` | the kernel's hand-in; the line | A9b; its own frame |
 | A9e, the step | a method on a row or a partition acts alone (V5-69) | [STEPS.md](STEPS.md) | A9b, A4's hold, AN |
@@ -68,11 +68,15 @@ await shop.data.tea.call('sell', 2)
 10. **`set(fn)`** is the client's, `setfn.ts` as it stands, over the run as its host: it reads by picks 6 and 7, and writes as the run's `set` does, in the hand-in or as an own ask. After a `conflict` its next read is at the refusal's `current`, by pick 7. The run's end waits for it, through each of its tries, as for an own ask, so one the handler never awaited lands before the call is answered.
 11. **`ctx.signal`** (`methods.3`) is made at its first read, so a handler that never asks pays nothing. It aborts once, when the handler has settled, or when the run's group or resource goes first. Its reason is a `FeroError` `aborted` that says so. An `AbortController` is named in `client/src/world.ts` alone.
 12. **`ctx.now()` and `ctx.id()`**, with `fero.now()` and `fero.id()` (`world.2`, `world.5`). The lean, SURFACE 7.3 items 8 and 52:
-    - `ctx.now()` is the wall clock in milliseconds, read once a turn, at the first ask, and the same until the handler next waits.
-    - `ctx.id()` is a new id at each call, from the platform's random bytes.
-    - **Both are written down.** The first `ctx.now()` of a turn and each `ctx.id()` make call 10, a **note**: form 1 a time, form 2 the 16 bytes an id was made from. Node does nothing with it but tape it, in its order among the line's calls. So a replay gives the same values, on a real tape too, and the clock is not a tick behind.
-    - `fero.now()` and `fero.id()` are for code outside a handler and write no note.
-13. **The replay of one call** (RECORDER 2.8) serves a read, a point and a note from the line view, in the order the run made them. A read the old code never made is asked of the replayed kernel, stepped as the walk goes. The id of a run's own stream is drawn as an id is, with a note before it, so the replay knows which recorded stream is the call's, where today it guesses.
+    - `ctx.now()` is the wall clock in milliseconds, read at the first ask and the same until the handler next waits.
+    - `ctx.id()` is a new id at each call: 16 bytes, 48 bits of the time and 80 random bits, as 26 letters and digits of Crockford's base 32. So ids sort by the millisecond they were made in, and two of one millisecond in no order.
+    - **Both are written down, as notes.** A note is what the main thread gave a run by itself, which no other event of the tape shows. There are four: a time, an id's 16 bytes, the id of the run's own stream, and the end of a read that waited (the read's number in its run, how many takes and hand-ins came before that end, and its code).
+    - **A note rides call 1.** The notes a step made go down as one entry of the next hand-in, with a verb of its own (SHAPES 10.2). The tape holds call 1's input whole, so a note needs no call, no event and no trip of its own, and Node counts the entry and does nothing else with it. Notes that no hand-in follows are never written, and nothing the run did after them was either.
+    - *Not* a call of its own. It would cost a trip to a kernel's thread at each `ctx.now()`, 3.5 µs, and lie among the line's calls without its run's name.
+    - `fero.now()` and `fero.id()` are for code outside a handler, and write no note.
+13. **The replay of one call** (RECORDER 2.8) gives a run its notes back in their order: its next time, its next id, its stream. So it knows which recorded stream is the call's, where it guessed.
+    - **A read** that did not wait is answered from the bytes of the run's own call 6, which stands next on the tape for that row. One that waited is answered, or refused, at the place its note names, from the call 6 there. So what made it wait is not played again: a run depends on what it was told, and when.
+    - A read that is on the tape in neither way waits for ever, and the difference found next names it.
     - A run **ends its stream** when it ends: the life's client lets its id go (server DESIGN 7.2), since no more asks come on it.
 
 **Not a pick.** A time budget for a handler, beyond its caller's `timeout`, is the owner's (SURFACE 7.3 item 6). The lean is none: a handler past its caller's deadline runs on, and its later writes land.
@@ -89,7 +93,7 @@ Written before the code; each plant turns its test red, and each new marker bite
 - **H2** (same file): a write to the other group, then a read, the copy held back: the read waits, and gives the write once its record is here, before the point is. A row at the place asks no point. By the point alone: the row removed, another row of its slot, after a nested call, the root. A point not reached is asked again; reads of one turn share one; a slot proved asks none. Each end of a wait: a signal, a timeout, a close, the run's end awaited or not. Plants: a read that skips the place; a point asked before the answer taken as proof; a wait left after the run ended.
 - **H3** (`server/test/waits.test.ts`, `run-setfn.test.ts`): `when` over a row that comes, goes and changes back; a wait ended by each end; `set(fn)`'s table F1 to F7 run in a handler, on a row of its own group and on one of the other's; one never awaited, and one whose read waits past the handler's end. Plants: a wait left after the run ended; an end that does not wait for a `set(fn)`.
 - **H4** (`run-setfn.test.ts`): `ctx.signal` at a return, a throw, a lost group, a close; never made when never read. Plant: an abort before the handler settled.
-- **H5** (J12): `ctx.now()` the same through a turn, another after an `await`; ids never the same twice; a seed gives the same ones twice; each on the tape once. Plants: `world.5` off; a note left out.
+- **H5** (J12): `ctx.now()` the same through a turn, another after an `await`; ids never the same twice, and in order over milliseconds; a seed gives the same ones twice; each on the tape once, its run named. Plants: `world.5` off; a note left out; a note of another run.
 - **The world**: `totals`' methods gain a read after a write to each group, a `set(fn)`, a time and an id, so the lines of `methods` move and are kept again. Monitor `run-reads`: each read of a run gives its row at or past every version the run was told of before. `call-replay` holds every one of them. Seeds 1 to 200 twice, the same lines, then 1 to 1,000.
 - **A real server** (`server/test/live.test.ts`): a handler that reads its write to a row another server leads, over three servers, 1,000 times.
 
@@ -99,4 +103,4 @@ Written before the code; each plant turns its test red, and each new marker bite
 - a turn's tape bytes, for a call with and without `ctx.now()`;
 - a plain write's count: the same, since no plain write meets any of this.
 
-**The build**, about 1,900 lines with tests *(a guess)*. A9a: 1, picks 1 and 2 (350); 2, picks 3 and 4 (300); 3, pick 5 (200). A9b: 4, pick 6 (200); 5, pick 7 (300); 6, picks 8 to 10 (250); 7, picks 11 and 12 (150); 8, the replay and the world (150, and the lines kept again). Step 7 touches `crates/kernel` and `crates/wire`, so gate 9 and the timed frames are read after it.
+**The build**, about 1,900 lines with tests *(a guess)*. A9a: 1, picks 1 and 2 (350); 2, picks 3 and 4 (300); 3, pick 5 (200). A9b: 4, pick 6 (200); 5, pick 7 (300); 6, picks 8 to 10 (250); 7, picks 11 and 12 (150); 8, the replay and the world (150, and the lines kept again). Step 7 touches `crates/kernel`, where call 1's entries are read, so gate 9 is read after it.

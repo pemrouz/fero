@@ -252,7 +252,7 @@ What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any
 7. **The method table** (7.5 field 12 part 4, and field 11). Not drawn: the names, each with its declared place and kind, and the table's version.
 8. **A drop.** Not drawn: an ask kind of its own; a system body code in SHAPES 8 for the drop entry and the last home entry; `END` code `end` on each subscription of a dropped group, one of the codes a client acts on by itself (11.7); and code 92, `closed`, on an `ANSWER`. No byte in the dir: a copy that was down asks the store.
 9. **A WebSocket frame.** Settled: one frame a binary message.
-10. **The tape.** No new kind of event. A root handler's read is call 6, already recorded, and a step's is a new form of it ([STEPS.md](STEPS.md) (j)). `ctx.now()` reads a tick's time, already recorded.
+10. **The tape.** No new kind of event. A root handler's read is call 6, already recorded, and a step's is a new form of it ([STEPS.md](STEPS.md) (j)). What the main thread gives a run by itself, a time, an id, its stream and a wait's end, goes down as notes in call 1's input, which the tape holds whole ([METHODS.md](METHODS.md) pick 12; SHAPES 10.2).
 11. **A hand-in taken whole or not at all** (10.2), for a batch and for a step's end. Built with batches (5.8): field 3's bit 7 says so, and field 7 counts its checks. A batch has none, so the reader refuses any count but 0. Not drawn: the checks of a step, each a kind byte and its fields:
     - a row and its version;
     - a row and the number of the round's step that left it;
