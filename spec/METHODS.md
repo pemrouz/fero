@@ -57,7 +57,7 @@ await shop.data.tea.call('sell', 2)
    - The row comes with its version. At or past the place: that is the answer, and nothing waits, the usual case in the run's own group.
    - Else the read waits for the first of two. **The row itself**, read again after each take that told of its group, once its version is at the place: the usual lag, over as soon as the write's record is here. **A fresh point** (call 9), asked as the wait begins: once it is reached the copy holds all that was committed before it was asked, so the row then is the answer, whatever its version. That is the only end where the row is gone.
    - A read of another row of the slot looks first at the row a run was told of: a slot is applied in its order, so with that record here nothing waits. The place a point or a row proved is kept for the slot, so a later read there does not ask again.
-   - An answer to a **nested call** carries no version, though its handler may have written. So after one, the run's next read waits for a point, once.
+   - An answer to a **nested call** says where its run wrote (pick 20), so a read after it waits for those places alone. One that says it wrote more than it names, or that refused, may have written anywhere: after it the run's next read waits for a point, once.
    - On the root, any place not proved yet asks a point, then the pass.
    - Reads of one turn that ask share one point. One not reached, as while a group knows no leader, is asked again 200 ms later while a read waits.
    - *Not* a form of call 9 that names a slot and a version and takes no Raft round: it needs the kernel, the wire and a tape kind, and it saves only that round, which no read waits for in the usual case.
@@ -81,6 +81,16 @@ await shop.data.tea.call('sell', 2)
     - A run **ends its stream** when it ends: the life's client lets its id go (server DESIGN 7.2), since no more asks come on it.
 
 **No time budget** for a handler, beyond its caller's `timeout` (V5-106): one past its caller's deadline runs on, and its later writes land.
+
+## A9b: a call's answer says where its run wrote
+
+A client's read after its own write is never older than the write, since the write's answer brings its version. A call's answer brought none: on three servers, 194 of 2,000 reads made right after a call gave the row as it was before it.
+
+20. **The places of a run** (V5-106 item 3). A call's done answer carries each slot its run wrote with the last version it gave there, rising by slot, up to 16 (SHAPES 7.5 field 15). The caller takes each as a position seen (`positions.2`), so its next read of any row there is at or past what its method wrote.
+   - **More than it names**: past 16 slots, or where a write of the run ended `unknown`, or was a repeat whose version is no longer known, the count is 0. It says that the run wrote more, and names nothing. A caller that must see those writes asks for a fresh read; a handler does so by itself (pick 7).
+   - **Nothing** is said by a run that wrote nothing, so a call that only reads has the answer it had. Nor by a refusal: a `threw` leaves its writes, but its caller has no answer to build on.
+   - **Who knows them.** The kernel knows a write of the run's own group as it logs it, though the handler never waits for its answer: it keeps, for each running call, a slot and a version for each slot, on a list of its own whose room is used again. The main thread knows the rest, each an own ask of the run: a write to the other group by its answer's version, a nested call by its answer's own places. It hands those down with the run's end (SHAPES 10.2 field 8), and the kernel's answer names both. A root call has no group, so its places are the end's.
+   - *Not* the slot's place as it stands when the answer goes: that one may rest on another writer's record, not committed yet, and a read held to it could wait for a record no one will ever have. Nor the row's version alone: a method writes other rows.
 
 ## A9c: the method table
 
@@ -113,6 +123,10 @@ Written before the code; each plant turns its test red, and each new marker bite
 - **H3** (`server/test/waits.test.ts`, `run-setfn.test.ts`): `when` over a row that comes, goes and changes back; a wait ended by each end; `set(fn)`'s table F1 to F7 run in a handler, on a row of its own group and on one of the other's; one never awaited, and one whose read waits past the handler's end. Plants: a wait left after the run ended; an end that does not wait for a `set(fn)`.
 - **H4** (`run-setfn.test.ts`): `ctx.signal` at a return, a throw, a lost group, a close; never made when never read. Plant: an abort before the handler settled.
 - **H5** (J12; `server/test/given.test.ts`, `client/test/id.test.ts`): `ctx.now()` the same through a turn, another after an `await`; ids never the same twice, and in order over milliseconds; a seed gives the same ones twice; each on the tape once, its run named. Plants: `world.5` off; a note left out; a note of another run.
+- **P1** (`crates/wire/tests`, golden both ways): `ANSWER` field 15 and a hand-in's field 8, with 0, 1 and 16 slots; each other form refused by name (17, out of order, a slot twice, bit 5 on a refusal, beside a version or a skipped; bit 6 on outcomes 0 and 2).
+- **P2** (`crates/kernel/tests`): a run's places are its records', each slot once at its last version, in the order of their slots, from one hand-in or many, a write refused or changing nothing leaving none; the end's joined with them, the later version kept; 16 named and 17 not; a refused end none; a call that comes after in its place starts with none. Plants: the first version kept; the end's left out; a list not given back.
+- **P3** (`client/test/call.test.ts`, `server/test/calls.test.ts`): a read after a call waits for its place, on a link held behind and with none; a run's own asks, a nested call, one `unknown` and one over 16 in its end; a handler's read after a nested call asks no point where the row is there. Plants: the places dropped on the relay; a nested call's; `unknown` left out.
+- **P4** (the world, `methods`): a call's return value names what its run wrote, and the caller takes it as seen, so M-mono holds its next read to it.
 - **The world**: `totals`' methods gain a read after a write to each group, a `set(fn)`, a time and an id, so the lines of `methods` move and are kept again. Monitor `run-reads`: each read of a run gives its row at or past every version the run was told of before. `call-replay` holds every one of them. Seeds 1 to 200 twice, the same lines, then 1 to 1,000.
 - **A real server** (`server/test/live.test.ts`): a handler that reads its write to a row another server leads, over three servers, 1,000 times.
 
