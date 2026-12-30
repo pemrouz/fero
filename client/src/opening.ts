@@ -13,15 +13,31 @@ import { durationOf } from './write.ts'
 export interface Keys { readonly linger: number, readonly wait: number }
 export const KEYS: Keys = Object.freeze({ linger: 1000, wait: 10_000 })
 
-/** `linger.ms`: whole milliseconds from 0, the `END` at once, to 60,000; else why not. */
-export const lingerOf = (v: unknown): number | string =>
-  Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= 60_000 ? v as number : 'it must be a whole number of milliseconds from 0 to 60000'
+/**
+ * `linger.ms`: whole milliseconds from 0, the `END` at once, to 60,000, and from a flag or a
+ * variable (`text`) their digits; else why not.
+ */
+const lingerOf = (v: unknown, text: boolean): number | string => {
+  const n = text && typeof v === 'string' && /^\d{1,5}$/.test(v) ? Number(v) : v
+  return Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= 60_000 ? n as number : 'it must be a whole number of milliseconds from 0 to 60000'
+}
 
-/** `connect.wait`: a Duration from 100 ms to 10 minutes, as milliseconds; else why not. */
-export const waitOf = (v: unknown): number | string => {
+/** `connect.wait`: a Duration from 100 ms to 10 minutes, as milliseconds, its text from any layer; else why not. */
+const waitOf = (v: unknown): number | string => {
   const ms = durationOf('', v)
   return typeof ms === 'number' && ms >= 100 && ms <= 600_000 ? ms : 'it must be a Duration from 100 ms to 10 minutes, as 10000 or \'10s\''
 }
+
+/**
+ * The reading keys' one table, which a client's call (index.ts) and the config reader
+ * (server/config.ts) read: each key's object and word in a call (`linger: { ms }`), dot-joined its
+ * name in every other layer (`linger.ms`); the field of `Keys` it sets; its reader, given whether
+ * the value is a flag's or a variable's text; and how to give it, for a refusal's hint.
+ */
+export const READING = [
+  { key: 'linger', word: 'ms', field: 'linger', read: lingerOf, how: 'how long a selection with no link stays subscribed, in whole milliseconds from 0 to 60000' },
+  { key: 'connect', word: 'wait', field: 'wait', read: waitOf, how: 'how long an open looks before it says who is missing, a Duration from 100 ms to 10 minutes' },
+] as const
 
 /** The options that make an open a server's; on a client's open each is refused `config`. */
 export const SERVER_KEYS: readonly string[] = ['listen', 'dir', 'data', 'copies', 'standbys', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape']

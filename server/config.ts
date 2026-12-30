@@ -25,7 +25,7 @@ import path from 'node:path'
 import { rule } from '../client/src/rule.ts'
 import { crc32 } from '../client/src/codec/crc.ts'
 import { FeroError, refused } from '../client/src/error.ts'
-import { lingerOf, waitOf } from '../client/src/opening.ts'
+import { READING } from '../client/src/opening.ts'
 import type { Settings } from './line.ts'
 import { readOpt } from './opt-file.ts'
 
@@ -121,8 +121,8 @@ const ROWS: Readonly<Record<string, Row>> = Object.assign(Object.create(null) as
   'link.threads': { layers: 'fcep', rung: false, why: 'this process\'s link threads carry every resource it serves' },
   'spin.us': { layers: 'fcep', rung: false, why: 'this process\'s kernel threads serve every resource it serves' },
   'write.grant': { layers: 'fcep', rung: false, why: 'this process\'s kernel threads serve every resource it serves' },
-  'linger.ms': { layers: 'fcep', rung: true, why: '' },
-  'connect.wait': { layers: 'fcep', rung: true, why: '' },
+  // A client's reading keys, by the resource's name too (spec/READS.md pick 15).
+  ...Object.fromEntries(READING.map((r) => [`${r.key}.${r.word}`, { layers: 'fcep', rung: true, why: '' }])),
 })
 const KEYS = Object.keys(ROWS)
 const isKey = (k: string): boolean => Object.hasOwn(ROWS, k)
@@ -525,6 +525,11 @@ const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
   const text = f.from === 'flag' || f.from === 'env'
   // A flag given more than once gives a list: `hosts` takes it, every other key one value.
   if (f.from === 'flag' && Array.isArray(v) && key !== 'hosts') return { why: `a flag given more than once gives a list, and ${key} takes one value` }
+  const reading = READING.find((r) => `${r.key}.${r.word}` === key)
+  if (reading !== undefined) {
+    const n = reading.read(v, text)
+    return typeof n === 'number' ? { ok: n } : { why: n }
+  }
   switch (key) {
     case 'project':
     case 'dir':
@@ -556,15 +561,6 @@ const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
     case 'write.grant': {
       const n = typeof v === 'string' && text && /^\d{1,3}$/.test(v) ? Number(v) : v
       return Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= 512 ? { ok: n } : { why: 'it must be a whole number of writes from 1 to 512' }
-    }
-    case 'linger.ms': {
-      const n = lingerOf(typeof v === 'string' && text && /^\d{1,5}$/.test(v) ? Number(v) : v)
-      return typeof n === 'number' ? { ok: n } : { why: n }
-    }
-    case 'connect.wait': {
-      // A Duration's text, as a flag or a variable gives it, or a number of milliseconds.
-      const n = waitOf(v)
-      return typeof n === 'number' ? { ok: n } : { why: n }
     }
     case 'server':
       if (v === true || (text && (v === 'true' || v === '1'))) return { ok: true }
@@ -854,13 +850,12 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
     },
     keys: () => {
       const out: Record<string, unknown> = {}
-      for (const key of ['linger.ms', 'connect.wait']) {
-        const f = take(read, call, key, rung)
+      for (const { key, word } of READING) {
+        const f = take(read, call, `${key}.${word}`, rung)
         if (f === undefined || f.from === 'call') continue
-        const v = checked(key, f, resource)
+        const v = checked(`${key}.${word}`, f, resource)
         if (v instanceof FeroError) return v
-        const [a, b] = key.split('.') as [string, string]
-        out[a] = { [b]: v }
+        out[key] = { [word]: v }
       }
       return out
     },

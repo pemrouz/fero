@@ -24,7 +24,7 @@ import { type LensHost, at, isPlainObject, lens, optionsOf } from './lens.ts'
 import { FeroError, refused } from './error.ts'
 import { type Ack, type Handle, asHandle, ended } from './handle.ts'
 import { depthOf, pathOf } from './key.ts'
-import { type Keys, KEYS, SERVER_KEYS, badName, lingerOf, serverKey, waitOf } from './opening.ts'
+import { type Keys, KEYS, READING, SERVER_KEYS, badName, serverKey } from './opening.ts'
 import { RENDEZVOUS } from './find.ts'
 
 /**
@@ -79,16 +79,10 @@ const listOf = (v: unknown): string[] | null => {
   return list !== null && list.every((s) => typeof s === 'string' && s !== '') ? list as string[] : null
 }
 
-/** The reading keys' words in a call: each key's object, its one word, its reader, and how to give it. */
-const READING = [
-  ['linger', 'ms', lingerOf, 'how long a selection with no link stays subscribed, in whole milliseconds from 0 to 60000'],
-  ['connect', 'wait', waitOf, 'how long an open looks before it says who is missing, a Duration from 100 ms to 10 minutes'],
-] as const
-
 /** The call's reading keys, checked, each left out its default; or a FeroError `config`. */
 const keysOf = (name: string, o: Readonly<Record<string, unknown>>): Keys | FeroError => {
-  let { linger, wait } = KEYS
-  for (const [key, word, read, how] of READING) {
+  const keys = { ...KEYS }
+  for (const { key, word, field, read, how } of READING) {
     const v = o[key]
     if (v === undefined) continue
     const shown = (x: unknown): string => (typeof x === 'string' ? JSON.stringify(x.slice(0, 32)) : typeof x === 'number' ? String(x) : typeof x)
@@ -97,12 +91,11 @@ const keysOf = (name: string, o: Readonly<Record<string, unknown>>): Keys | Fero
     if (given === null || typeof given === 'string') return bad(`${key} ${shown(v)}`, `it must be { ${word} }`)
     const x = given[word]
     if (x === undefined) continue
-    const n = read(x)
+    const n = read(x, false)
     if (typeof n === 'string') return bad(`${key}.${word} ${shown(x)}`, n)
-    if (key === 'linger') linger = n
-    else wait = n
+    keys[field] = n
   }
-  return { linger, wait }
+  return keys
 }
 
 /** The open's options, checked: its `hosts`, empty when it finds, and its `rendezvous`; or a FeroError `config`. */
@@ -114,7 +107,7 @@ const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: st
     return refused('config', name, { detail: 'a server\'s option on a client\'s open', hint: 'Open a server where it serves; a client takes hosts and server: false.' })
   }
   for (const k of Object.keys(o)) {
-    if (o[k] === undefined || k === 'hosts' || k === 'rendezvous' || k === 'server' || k === 'linger' || k === 'connect' || SERVER_KEYS.includes(k)) continue
+    if (o[k] === undefined || k === 'hosts' || k === 'rendezvous' || k === 'server' || READING.some((r) => r.key === k) || SERVER_KEYS.includes(k)) continue
     return refused('config', name, { detail: `the option ${k}`, hint: `Leave ${k} out: a client takes hosts, rendezvous, server: false, linger, connect and, on Node, project.` })
   }
   const hosts = listOf(o['hosts'])
