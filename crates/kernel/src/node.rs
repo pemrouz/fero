@@ -1578,6 +1578,14 @@ impl Node {
         self.names.get(name).copied()
     }
 
+    /// The open resource whose id is `id`, but one lost that waits for its
+    /// folder (`lost.rs`): a restore of it that finds the folder not held
+    /// says it is lost. A view.
+    #[must_use]
+    pub fn held(&self, id: &[u8; 16]) -> Option<u64> {
+        self.ids.get(id).copied().filter(|n| self.resources[n].lost.as_ref().is_none_or(|l| l.holder().is_none()))
+    }
+
     /// Whether the copy that asked read-back `b` still waits for it: one
     /// that a close or a loss of its table took waits for nothing. A view.
     #[must_use]

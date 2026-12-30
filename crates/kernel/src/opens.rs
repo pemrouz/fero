@@ -82,7 +82,8 @@ impl Homes {
 
 /// One open waiting for its id: its name, its options, its opener, the
 /// wall time of its open, and the live server that holds its table, once
-/// `io` names one (form 15; spec/DISK.md 2.10).
+/// `io` names one, `""` once it says the table is broken (form 15;
+/// spec/DISK.md 2.3, 2.10).
 #[derive(Debug)]
 pub(crate) struct Waiting {
     pub(crate) name: String,
@@ -116,7 +117,7 @@ pub(crate) struct Opens {
     /// On the home group's Node: each open whose home copy may not stand
     /// and has heard of no leader, by its number and id, with the steady
     /// and wall times of its open; then each kind 15 owed, its number and
-    /// that wall time (HEAL 2.3, "Wired").
+    /// the wall time its wait began at (HEAL 2.3, "Wired").
     pub(crate) unled: Vec<(u64, [u8; 16], u64, u64)>,
     pub(crate) said: Vec<(u64, u64)>,
 }
@@ -157,17 +158,17 @@ impl Opens {
     }
 
     /// Form 15: the live server at `address` holds the table open `number`
-    /// waits for. The open says so once (kind 15), and a check of its name
-    /// is answered `moved` to the holder from then on (spec/DISK.md 2.10).
+    /// waits for, or, with `""`, the table is broken. The open says so each
+    /// time (kind 15), and a check of its name is answered `moved` to the
+    /// holder from then on (spec/DISK.md 2.3, 2.10).
     pub(crate) fn held_by(&mut self, number: u64, address: &str) {
         let Some(w) = self.waiting.get_mut(&number) else { return };
-        if w.holder.replace(String::from(address)).is_none() {
-            self.said.push((number, w.wall));
-        }
+        w.holder = Some(String::from(address));
+        self.said.push((number, w.wall));
     }
 
     /// At a gather, each kind 15 owed: the open's number and the wall
-    /// time of its open.
+    /// time its wait began at.
     pub(crate) fn said(&mut self, items: &mut Vec<u8>) {
         for (number, wall) in core::mem::take(&mut self.said) {
             item(items, wire::line::item::WAITS, |b| {

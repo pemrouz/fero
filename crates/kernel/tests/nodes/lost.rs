@@ -158,6 +158,35 @@ fn n_lost_a_lost_table_is_asked_for_and_comes_back_where_it_stood() {
     t.done();
 }
 
+/// The app hears of it as of an open that waits (kind 15), from the store
+/// thread's word alone: each naming after the loss is one item, the table's
+/// number and the wall time of the loss, whether a server holds the table
+/// or, with no address, it is broken (spec/DISK.md 2.3, 2.10). Until `io`
+/// holds it, a restore of its id is one of no table held here.
+#[test]
+fn n_lost_a_lost_table_that_waits_says_what_for() {
+    let waits = |t: &mut T| -> Vec<Vec<u8>> {
+        let took = t.take(1 << 16);
+        items(&took).into_iter().filter(|i| i.0 == wire::line::item::WAITS).map(|i| i.1).collect()
+    };
+    let mut t = applied();
+    t.tick(40);
+    assert_eq!(t.node.held(&id()), Some(1));
+    t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: "" }));
+    assert_eq!((waits(&mut t), t.node.held(&id())), (vec![], None), "the loss itself says nothing");
+    t.tick(90);
+    let mut said = vec![1];
+    wire::num::put_varint(&mut said, 1_700_000_000_040);
+    for address in [B, C, ""] {
+        t.step(NodeIn::Hand(Hand::Holder { resource: 1, address }));
+        assert!(t.out.wake, "{address:?}");
+        assert_eq!(waits(&mut t), [&said[..]], "{address:?}");
+    }
+    t.step(NodeIn::Store { resource: 1, form: KEEP, id: id() });
+    assert_eq!(t.node.held(&id()), Some(1), "its restore is asked");
+    t.done();
+}
+
 /// Lost again before its rows came back: nothing of the first try starts,
 /// and it is asked for again.
 #[test]

@@ -21,13 +21,15 @@ use crate::node::{Fact, Node, NodeOut, IN};
 use crate::opens::{Founds, StoreAsk, KEEP, WRITE};
 
 /// A table lost, until a copy of it speaks again.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Lost {
     /// The live server that holds it, `""` when none is known.
     pub(crate) holder: String,
     /// Whether `io` holds it again, its restore asked: else the store
     /// thread's answer is waited for.
     held: bool,
+    /// The wall time of the loss.
+    wall: u64,
 }
 
 impl Lost {
@@ -41,15 +43,20 @@ impl Node {
     /// Form 15: the live server at `address` holds the table numbered
     /// `number`, `""` when none does. An open that waits for the table says
     /// so (spec/DISK.md 2.10); a table open here is lost, and asked for
-    /// again at once.
+    /// again at once. From then on the form says what the ask waits for:
+    /// the holder, or, with `""`, nothing more, since the table is broken
+    /// (2.3). The home group's Node says so each time (kind 15).
     pub(crate) fn holder(&mut self, number: u64, address: &str, out: &mut NodeOut) {
         let Some(r) = self.resources.get_mut(&number) else {
             return self.opens.held_by(number, address);
         };
-        let waits = r.lost.as_ref().is_some_and(|l| !l.held);
-        r.lost = Some(Lost { holder: String::from(address), held: false });
+        let waits = r.lost.as_ref().filter(|l| !l.held).map(|l| l.wall);
+        r.lost = Some(Lost { holder: String::from(address), held: false, wall: waits.unwrap_or(self.wall) });
+        if let Some(wall) = waits.filter(|_| r.holds(0)) {
+            self.opens.said.push((number, wall));
+        }
         self.subs_moved(number, address);
-        if waits {
+        if waits.is_some() {
             return;
         }
         let r = &self.resources[&number];
