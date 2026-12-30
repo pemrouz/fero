@@ -115,9 +115,11 @@ export class Readers {
   #open(f: Opened, now: number): void {
     const d = this.#draw
     const lens = d.below(3)
-    const row = lens === 0 ? null : PARTS[d.below(PARTS.length)] as string
-    const versions = row === null ? [] : this.#versions.get(row) ?? []
     const pick = <T>(xs: readonly T[]): T | undefined => xs.length === 0 ? undefined : xs[d.below(xs.length)]
+    // Half the time a row read before, and half of such a row's starts at a version of it: a seed
+    // opens some 7 readers, so left to the draws below one start in 30 was at a version.
+    const row = lens === 0 ? null : (d.chance(500) ? pick([...this.#versions.keys()]) : undefined) ?? PARTS[d.below(PARTS.length)] as string
+    const versions = row === null ? [] : this.#versions.get(row) ?? []
     const back = (): number => -(1 + d.below(8))
     const at = (): number => (pick(this.#times) ?? now) - 2 + d.below(5)
     // A cursor of the lens: on a row, one that names its place (`bad-cursor` else).
@@ -125,7 +127,7 @@ export class Readers {
     const c = pick(slot === null ? this.#cursors : this.#cursors.filter((t) => placeOfCursor(t).get(slot) !== undefined))
     const v = pick(versions)
     let start: Start
-    switch (d.below(row === null ? 4 : 6)) {
+    switch (v !== undefined && d.chance(500) ? 4 : d.below(row === null ? 4 : 6)) {
       case 0: start = { kind: 'earliest' }; break
       case 1: start = c === undefined ? { kind: 'latest' } : { kind: 'cursor', text: c }; break
       case 2: start = { kind: 'time', ms: d.chance(500) ? at() : now - d.below(3000) }; break
