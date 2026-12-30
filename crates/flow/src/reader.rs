@@ -374,9 +374,11 @@ impl Links {
     /// below the ring.
     fn walk_ring(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
         let Some(no) = self.subs.get(&(link, sub)).map(|s| s.group) else { return };
-        let Some(g) = self.groups.get(&no) else { return };
-        let entries: Vec<Rc<Entry>> = g.ring.from(g.ring.first()).cloned().collect();
-        for e in entries.iter().rev() {
+        let Some((first, mut n)) = self.groups.get(&no).map(|g| (g.ring.first(), g.ring.end())) else { return };
+        // An entry at a time, so a start found near now costs no more.
+        while n > first {
+            n -= 1;
+            let Some(e) = self.groups.get(&no).and_then(|g| g.ring.get(n)).cloned() else { break };
             if let Some(found) = self.walk_one(link, sub, e.index, &e.batch) {
                 return self.found(link, sub, found, fx);
             }
@@ -494,6 +496,7 @@ impl Links {
         let (mut open, mut last) = (None, None);
         // An entry before a time's start, past it, is not met.
         let before = matches!(k.find, Find::Index(at) if index < at);
+        let field = steps(&r.path).is_some_and(|p| p.left() > 0);
         for rec in b.records().filter(|rec| !is_system(rec)) {
             let slot = slot_of(&rec, mask);
             if let Some(f) = k.firsts.iter_mut().find(|f| !before && Some(f.0) == slot) {
@@ -506,7 +509,7 @@ impl Links {
                 holds = Some(rule!("positions.7", partition_of(&rec) == Some(&key[..]), off = true));
             }
             let (Some(on), Body::Change { change, .. }) = (reach(&r.rows, &r.path, &rec), rec.body) else { continue };
-            if r.path.is_empty() {
+            if !field {
                 reached = true;
                 continue;
             }
