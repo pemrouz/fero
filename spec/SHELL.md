@@ -210,8 +210,10 @@ A row needs one when an answer waits on it: an entry, a cut, and a hard state wh
 1. Take the rows queued, up to `cap` (4 MiB) and at least one.
 2. Write them at the segment's end with one positioned write. A short write goes on from where it stopped (`journal.6`).
 3. If a row written since the last flush came in a buffer marked "flush", one `fdatasync`.
-4. Look at the lock: `lock` must still name this life's file. If not, no mark, and the stop `dir-held` (`dir-lease.8`). So a holder taken over never answers for rows a later life lacks.
+4. Look (`dir-lease.8`; [DISK](DISK.md) 2.5), for the groups with a row flushed that came in a marked buffer: once, that the segment being written still has its name, else no mark, and the stop `dir-held`; then at each such group's hold. A table whose hold is gone is lost, and every kernel thread is told before a mark. So a holder taken over never answers for rows a later one lacks.
 5. Post the mark: the last row written before the flush began (`journal.2`).
+
+A buffer also names the groups whose fresh reads wait for a look (DISK 2.5). The thread makes that look before its next write, with no flush, and tells the kernel thread its last mark again.
 
 Rows that come during a flush go into the next round: that is group commit. A round with no marked buffer flushes nothing, and the next flush covers its rows. So one write in flight costs one flush, not two, and PERF-08's bar rests on that.
 
@@ -271,8 +273,6 @@ Two things here must not be undone. **The hold**: Linux cannot remove a name onl
 #### The lease thread
 
 It starts as soon as the lock is held and touches it each `touch_ns` (`.7`), so a long step cannot starve the lease. If `lock` is gone or holds another record, the process stops `dir-held` (`.8`). If the thread cannot start, the lock is let go.
-
-A known gap (V5-61): a live holder taken over, as one judged by its lease that paused past it, can write in its retired folder until its next touch or flush. It posts no mark (2.3, "A round"), so no answer rests on those rows; but the new life may read them, as rows flushed and unanswered before a crash: a segment is reserved whole (`journal.18`), so step 3's size cannot stop them (V5-97).
 
 #### The open, in order
 
