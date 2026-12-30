@@ -8,8 +8,9 @@ import { on, rule } from './rule.ts'
 import { type Stop } from './world.ts'
 import { type FeroError, refused } from './error.ts'
 
-/** Whether `v` is an `AbortSignal`, as a read takes it: an `aborted` flag and listeners. */
-export const isSignal = (v: unknown): v is Stop => typeof (v as Stop | null)?.aborted === 'boolean' && typeof (v as Stop).addEventListener === 'function'
+/** Whether `v` is an `AbortSignal`, as a read takes it: an `aborted` flag, and a listener it can put and drop. */
+export const isSignal = (v: unknown): v is Stop =>
+  typeof (v as Stop | null)?.aborted === 'boolean' && typeof (v as Stop).addEventListener === 'function' && typeof (v as Stop).removeEventListener === 'function'
 
 /** A read's `signal` (spec/READS.md pick 7), else its `bad-arg`: `connect()`, `get()` and `changes()` take it so. */
 export const signalOf = (resource: string, v: unknown): Stop | FeroError =>

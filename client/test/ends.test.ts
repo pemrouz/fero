@@ -160,6 +160,11 @@ test('C3 until refuses an HTTP request and anything else bad-target, and connect
   // A key an object inherits steers nowhere: the hint is the plain one.
   for (const k of ['constructor', 'toString', '__proto__']) throwsCode(() => f.data[K].connect(JSON.parse(`{"${k}": 1}`)), 'bad-arg', /^connect\(\) takes signal and until\.$/)
   throwsCode(() => f.data[K].changes({ signal: {} }), 'bad-arg', /signal/)
+  // A signal that cannot drop its listener is none: at its end the link could not let go.
+  const half = { aborted: false, addEventListener: () => {} }
+  throwsCode(() => f.data[K].connect({ signal: half }), 'bad-arg', /signal/)
+  throwsCode(() => f.data[K].changes({ signal: half }), 'bad-arg', /signal/)
+  assert.equal(((await rejection(f.data[K].get({ signal: half }))) as FeroError).code, 'bad-arg')
   // Options are a plain object of data properties, for connect(), get() and changes() alike.
   const getter = Object.defineProperty({}, 'signal', { get: () => new AbortController().signal, enumerable: true })
   const made = new (class Opts { credit = '1MB' })()
